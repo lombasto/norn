@@ -72,7 +72,7 @@ test('keyed refetch: a pulse refreshes the strip only; a rec refetches the open 
   assert.deepEqual(keysOf('pulse', {}), ['strip']);
   assert.deepEqual(refetchFor('runs', keysOf('pulse', {})), { strip: true, page: false });
   assert.deepEqual(refetchFor('runs', keysOf('rec', { file: 'runs' })), { strip: true, page: true });
-  assert.deepEqual(refetchFor('records', keysOf('rec', { file: 'runs' })), { strip: true, page: false }, 'Records reads records.jsonl only');
+  assert.deepEqual(refetchFor('records', keysOf('rec', { file: 'runs' })), { strip: true, page: true }, 'Records weights include run notes');
   assert.deepEqual(refetchFor('records', keysOf('rec', { file: 'records' })), { strip: true, page: true });
   assert.deepEqual(refetchFor('settings', keysOf('reset', { file: 'runs' })), { strip: true, page: true }, 'a reset refetches everything');
   assert.deepEqual(refetchFor('lanes', ['chat']), { strip: false, page: false }, 'a chat line is the thread only (Controller)');

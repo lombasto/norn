@@ -115,8 +115,9 @@ export const PAGE_KEYS = {
   lanes: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'],   // /api/lanes (worldOf: deliverables from git, the plan, the branch scan, the tree), /api/plan, /api/branches
   runs: ['runs', 'records', 'mail', ...PARTS],
   spend: ['records', 'runs', ...PARTS], slop: PARTS, tests: ['runs', ...PARTS], code: PARTS, context: PARTS,
-  records: ['records'], ledger: ['ledger'], docs: ['docs', 'ins'],   // /api/docs: the project's docs and the instruction scan's rows
-  dwarves: ['runs', 'records', 'deliverables'], roadmap: ['records', 'runs', 'deliverables'], settings: ['state', ...PARTS], adopt: ['records', ...PARTS],
+  records: ['records', 'mail', 'runs', 'ledger'],   // Mail rows and the weights from run notes and ledger lines
+  ledger: ['ledger'], docs: ['docs', 'ins'],   // /api/docs: the project's docs and the instruction scan's rows
+  dwarves: ['runs', 'records', 'deliverables'], roadmap: ['roadmap', 'records', 'runs', 'deliverables'], settings: ['state', ...PARTS], adopt: ['records', ...PARTS],
 };
 // what /api/strip reads (routes/shell.mjs statusStrip): the fold (records, runs), the lane counts (worldOf: deliverables, the deliverables
 // from git, the plan, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live usage,
