@@ -118,10 +118,9 @@ const spanOf = r => { const h = r.history || [], s = h.find(x => x.ev === 'start
 // main's commit when it merged origin/main first (RUN-b-2555: base other than head, its head on main) - so the end head alone would read
 // a stopped plan, a limit or a no-result done. Head other than base AND the branches scan not saying 0 own commits (W.own); no line in the
 // scan = the record alone; unknown base / head = not proven. -> { after, how, ts } | null
-const landedRun = (r, built, branches, W) => {
+const landedRun = (r, built, on, branches, W) => {
   if (!built || r.state !== 'exited' || r.end?.outcome === 'done') return null;
   const end = runTs(r), after = runWord(r);
-  const on = runOnMain(W.scan(r.id), r);
   if (on) return { after, how: on, ts: end + 1 };
   for (const b of branches) {
     const t = b.on_main && b.dlv && W.dlvById[b.dlv]?.lane === r.data?.lane ? [...b.merges, b.on_main_ts].filter(x => x > end).sort((x, y) => x - y)[0] : null;
@@ -129,10 +128,12 @@ const landedRun = (r, built, branches, W) => {
   }
   return null;
 };
-// the landed stages of an item's runs: each stage's (lane / stage) last started run -> landedRun; it built when any run of the stage made a commit
+// the landed stages of an item's runs: each stage's (lane / stage) last started run -> landedRun; it built when any run of the stage made a commit;
+// its work on main is the answer of the stage's last run that built (MC1: a later run with no commit of its own leaves that answer standing)
 const landedStages = (runs, branches, W) => { const last = new Map();
-  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${stageOf(r)}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r, W.own(r.id)) }); }
-  return new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1])); };
+  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${stageOf(r)}`, p = last.get(k), made = madeCommit(r, W.own(r.id));
+    last.set(k, { r, built: p?.built || made, on: made === false ? p?.on ?? null : runOnMain(W.scan(r.id), r) }); }
+  return new Map([...last.values()].map(({ r, built, on }) => [r.id, landedRun(r, built, on, branches, W)]).filter(x => x[1])); };
 // road-match S2 (RM-b-104 read building 7/9 with all its work on main): a further round (S2b-r2, S2b-r3) is a run of its stage, not a
 // stage of its own - the row is S2b, so the declared row S2b is carried; the round mark is stuck.mjs stageKey's, the one rule of both folds
 const stageOf = r => stageKey(r) ?? '(run)';

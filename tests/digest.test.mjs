@@ -23,12 +23,11 @@ const T0 = Date.parse('2026-11-09T00:00:00Z');
 const at = min => () => new Date(T0 + min * 60000);
 const fwd = p => String(p).replace(/\\/g, '/').toLowerCase();
 
-// fake git: rev-parse --abbrev-ref HEAD in a worktree -> its branch; merge-base --is-ancestor <branch> main -> ok when merged
-function fakeGit({ branches = {}, merged = new Set() } = {}) {
+// fake git: rev-parse --abbrev-ref HEAD in a worktree -> its branch. "On main" is not git's here: the branches scan's fact (merge-credit MC1)
+function fakeGit({ branches = {} } = {}) {
   const g = (repo, args, { allowFail = false } = {}) => {
     g.calls++;
     if (args[0] === 'rev-parse' && args.includes('--abbrev-ref')) { const b = branches[fwd(repo)]; if (b) return b + '\n'; }
-    if (args[0] === 'merge-base' && args[1] === '--is-ancestor' && merged.has(args[2])) return '';
     if (allowFail) return null;
     throw new Error('fake git: ' + args.join(' '));
   };
@@ -39,6 +38,8 @@ const start = (state, min, data = {}) => record(state, { kind: 'run', ev: 'start
 const end = (state, id, min, data = {}) => record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, ...data } }, { now: at(min), run: null });
 const review = (state, id, min, by, refs) => record(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs } }, { now: at(min), run: by });
 const ids = rows => rows.map(r => r.id);
+// the tick's branches scan says these runs' work is on main (branches.json runs[RUN-n], branches.mjs runOnMain reads it)
+const onMain = (state, ...runs) => fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ refs: [], worktrees: [], runs: Object.fromEntries(runs.map(r => [r.id, { own: 1, on_main: 'yes' }])) }));
 // the CLI reads the real clock: a CLI test derives its record times from it (minutes since T0, ending ~5 min ago), never T0 itself
 const nowMin = () => Math.floor((Date.now() - T0) / 60000) - 10;
 const dg = (state, o = {}) => digest(state, {}, { now: T0 + (o.min ?? 120) * 60000, git: o.git || fakeGit(), dlv: o.dlv ?? [] });
@@ -58,7 +59,7 @@ test('digest sec 1: a DONE run with an empty review (refs = its reviewer) whose 
   assert.deepEqual(ids(d.sections.finished), [w.id]);
   assert.equal(d.sections.finished[0].branch, 'feat/meta-ops');
   assert.equal(d.sections.finished[0].review, 'empty');
-  assert.deepEqual(ids(dg(state, { git: fakeGit({ branches, merged: new Set(['feat/meta-ops']) }) }).sections.finished), []);
+  onMain(state, w); assert.deepEqual(ids(dg(state, { git: fakeGit({ branches }) }).sections.finished), []);
   assert.deepEqual(ids(dg(state, { min: 30 + 73 * 60, git: fakeGit({ branches }) }).sections.finished), [], 'older than 72 h: out of the run window');
 });
 
@@ -202,8 +203,8 @@ test('S5 digest sec 1: the branch + head recorded at the end are preferred; the 
   const branches = { 'c:/wt/reused': 'feat/norn-visual', 'c:/wt/old': 'feat/o' };
   let d = dg(state, { git: fakeGit({ branches }) });
   assert.deepEqual(d.sections.finished.map(r => [r.id, r.branch]), [[w.id, 'feat/a'], [old.id, 'feat/o']]);
-  d = dg(state, { git: fakeGit({ branches, merged: new Set(['a1b2c3d']) }) });
-  assert.deepEqual(ids(d.sections.finished), [old.id], 'the recorded head on main = merged, whatever the branch name is now');
+  onMain(state, w); d = dg(state, { git: fakeGit({ branches }) });
+  assert.deepEqual(ids(d.sections.finished), [old.id], 'the run\'s work on main = merged, whatever the branch name is now');
 });
 
 test('L-21: a digest that cannot be built is an {error} STATUS prints; a corrupt deliverables or roadmap log is never "nothing to do"', () => {
