@@ -169,6 +169,14 @@ function modelWords(flags, o, prev, project) {
 // refusal, never a changed exit code; the class is the one the run record stamps (workclass.mjs). A launch with no --stage has no stage to split: no fold
 const splitOf = (state, o, project) => o.stage && splitLine(predictTurns(state, { lane: o.lane, stage: o.stage, agent: o.agent ?? null, cls: workClass(o, o.workPolicy).class }), project?.policy);
 
+/** META-OOTB F-1: how `norn run --wait` says the run item `it` of executor `ex` (entry: its project entry) ended */
+export function waitEndWords(state, it, ex, entry) {
+  const e = it.end || {};
+  return it.state === 'running' ? 'still running' : e.outcome === 'done' ? 'exited: DONE' : e.outcome === 'stopped' ? `exited: STOPPED: ${e.why ?? ''}`.trimEnd()
+    : e.outcome === 'handoff' ? 'exited: HANDOFF' : e.outcome === 'auth' ? (e.auth_class === 'vendor' ? 'exited: auth - a vendor outage, not the login (held runs resume by themselves; no login needed)' : `exited: auth - the login is down: run ${loginCommand(ex, entry)} (held runs resume by themselves)`)   // OOTB-R2 N-5
+    : `${it.state}: ${e.outcome ?? it.history.at(-1)?.data?.why ?? '?'}`;
+}
+
 export function runCmd(argv, env, out, err) {
   const [cmd, ...rest] = argv;
   try {
@@ -257,12 +265,9 @@ export function runCmd(argv, env, out, err) {
         if (!running(sup)) break;   // a zombie supervisor (our own unreaped child: this loop blocks the loop) has exited
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
       }
-      const it = loadState(state).items[r.run], e = it.end || {};
-      const how = it.state === 'running' ? 'still running' : e.outcome === 'done' ? 'exited: DONE' : e.outcome === 'stopped' ? `exited: STOPPED: ${e.why ?? ''}`.trimEnd()
-        : e.outcome === 'handoff' ? 'exited: HANDOFF' : e.outcome === 'auth' ? (e.auth_class === 'vendor' ? 'exited: auth - a vendor outage, not the login (held runs resume by themselves; no login needed)' : `exited: auth - the login is down: run ${loginCommand(ex, project?.executors?.[ex])} (held runs resume by themselves)`)   // OOTB-R2 N-5
-        : `${it.state}: ${e.outcome ?? it.history.at(-1)?.data?.why ?? '?'}`;
-      out(`${r.run} ${how}`);
-      return e.outcome === 'done' ? 0 : 1;
+      const it = loadState(state).items[r.run];
+      out(`${r.run} ${waitEndWords(state, it, ex, project?.executors?.[ex])}`);
+      return it.end?.outcome === 'done' ? 0 : 1;
     }
     return 0;
   } catch (e) {
