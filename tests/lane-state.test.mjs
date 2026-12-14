@@ -912,6 +912,7 @@ test('laneWorld reads the files once: the fixture\'s world from its state dir, a
   assert.deepEqual(roadmapLeft([{ id: 'RM-1', links: ['lane:x'], status: 'building' }, { id: 'RM-2', links: ['lane:b/y', 'doc:z'], status: 'shipped' }, { id: 'RM-3', links: ['lane:a/x'], status: 'planned' }], 'b'),
     { x: [{ item: 'RM-1', stage: null }], y: [], 'a/x': [{ item: 'RM-3', stage: null }] }, 'an item that names no stage: the item is all there is to name');
   assert.deepEqual(w.away, {}, 'no home.json: a solo dir has no copies');
+  assert.deepEqual(w.auth, {}, 'no auth-down.json: no auth episode (LC2: an open one words a run that ended auth, tests/auth-vendor.test.mjs)');
 });
 
 // scenarios 4 and 6 again over a real repo and the real scan (branches.mjs refreshBranches), so their hand-written git facts cannot drift
