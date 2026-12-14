@@ -88,8 +88,10 @@ test('the answers are the ones before the change: branchesView, every runClosure
   // on_main none whose base is not their head now read 'made no commit of its own' (was 'made no commit'), nothing else moved;
   // lane-words S1 re-pinned it: laneClosure's ready is nothing_lost (no 'ready for archive' words) and work off main reads what is missing and
   // the act ('N commits not on main: no pull request, no run - open a pull request, or drop them', 'pull request #n is open for them'), nothing else moved;
-  // lane-state S3a re-pinned it (was cee127d0...): laneClosure is deleted, so its lane answers left the digest; branchesView and runClosure unchanged
-  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), '1b017349ac548173131f7c7e401fedd98493629e937fc7f2ec68bb3b7d44b1d6');
+  // lane-state S3a re-pinned it (was cee127d0...): laneClosure is deleted, so its lane answers left the digest; branchesView and runClosure unchanged;
+  // merge-credit MC1-r2 re-pinned it (was 1b017349...): the 130 fixture runs ended without DONE, not reviewed, whose own work is on main read closed,
+  // '<head> on main' (was waits-for-review); nothing else moved
+  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), '4ce2b3df8a04b34061b14aab916b5c6a71e7523c7f2de951c82d61e17ac3dab1');
 });
 
 // dash-process P5: the keys read on fs.promises (viewKeysA) build the same view with no sync realpath
