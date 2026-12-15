@@ -1,6 +1,6 @@
 // Code list and the shared source drawer. History opens a commit in the file already shown.
 const select = ({ S, tabUrl, render }, id) => { S.codeFile = id; history.pushState(null, '', tabUrl()); render(); };
-const list = ({ S, render }, key, value) => { S[key] = value; S.subLimit = null; render(); };
+export const list = ({ S, render }, key, value) => { S[key] = value; S.subLimit = null; render(); };
 export const acts = {
   'code-file': (b, c) => select(c, b.dataset.id),
   'code-file-close': (b, c) => select(c, null),

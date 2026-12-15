@@ -1,6 +1,6 @@
 // Tests: the open case is in the URL; a different filter or sort restarts the list.
+import { list } from './code-acts.mjs';
 const select = ({ S, tabUrl, render }, id) => { S.case = id; history.pushState(null, '', tabUrl()); render(); };
-const list = ({ S, render }, key, value) => { S[key] = value; S.subLimit = null; render(); };
 export const acts = {
   'tests-case': (b, c) => select(c, b.dataset.id),
   'tests-case-close': (b, c) => select(c, null),
