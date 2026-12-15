@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseCodexLog, buildCommand, acquireLock, lockPath, sweepLost, startRun, queueRun, stopRun, RunRefused, RunError, hbPath, fillQueue, parseIntent, stopIntent, intentWords, STOP_INTENTS, INTENT_USAGE } from '../engine/lib/runs.mjs';
+import { buildCommand, acquireLock, lockPath, sweepLost, startRun, queueRun, stopRun, RunRefused, RunError, hbPath, fillQueue, parseIntent, stopIntent, intentWords, STOP_INTENTS, INTENT_USAGE } from '../engine/lib/runs.mjs';
+import { parseCodexLog } from '../engine/lib/harness/codex.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { resolveShim } from '../engine/lib/paths.mjs';
 import { GROK } from './helpers/command-matrix.mjs';
@@ -39,6 +40,11 @@ function sandbox() {
 }
 
 // ---------- pure parts ----------
+test('launcher exports leave adapter details and the executor registry to their owners', async () => {
+  const launcher = await import('../engine/lib/runs.mjs');
+  assert.deepEqual(['claudeCmd', 'CLAUDE_RO_NOPE', 'parseCodexLog', 'EXECUTORS'].filter(k => k in launcher), []);
+});
+
 test('codex exit banner: model, effort, session id and tokens used parse from the fixture', () => {
   const r = parseCodexLog(fs.readFileSync(path.join(HERE, 'fixtures', 'runs', 'codex-banner.log'), 'utf8'));
   assert.deepEqual(r, { model: 'gpt-6-astra', effort: 'xhigh', session_id: '01a18e15-b95e-7293-b130-0cf69a414641', tokens: 119286 });

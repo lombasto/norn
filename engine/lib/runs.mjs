@@ -1,5 +1,5 @@
 // Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree lock, heartbeats,
-// usage parsers + executor command lines (re-exported from the harness adapters), lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
+// executor command lines via harness adapters, lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,18 +61,12 @@ export class RunRefused extends Error { constructor(msg, code) { super(msg); thi
 export class RunError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 
 // built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
-export const EXECUTORS = BUILTIN;
 const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
 const infoOf = o => executorInfo(o.executor, o.provider);
-const unknownExecutor = ex => new RunError(`unknown executor ${JSON.stringify(ex)} (${Object.keys(EXECUTORS).join(' | ')} | a configured typed executor name)`);
+const unknownExecutor = ex => new RunError(`unknown executor ${JSON.stringify(ex)} (${Object.keys(BUILTIN).join(' | ')} | a configured typed executor name)`);
 
-// ---------- usage parsers + executor command lines: the harness adapters (engine/lib/harness/<family>.mjs, H2) ----------
-export { CLAUDE_RO_NOPE } from './harness/claude.mjs';
-export { parseCodexLog } from './harness/codex.mjs';
+// ---------- executor command lines: the harness adapters (engine/lib/harness/<family>.mjs, H2) ----------
 export { prompt } from './harness/common.mjs';
-// a provider runs the claude CLI path minus --remote-control (that would bind the session to the owner's claude.ai account)
-export const claudeCmd = (o, remote) => adapterFor('claude').command({ ...o, remote });
-/** The command { exe, args, stdin, stdout, parse } of run spec `o`, built by its executor's harness adapter. */
 // META-GTP-MAIL delivery (a): a run whose adapter runs the mail hook (caps.hooks settings + adapter.mailHook: claude) gets the
 // PostToolUse hook (norn-hook mail -> `norn mail check --inject` while its flag is up); the others read mail by MCP norn_mail + their headless line (HEADLESS_MAIL)
 export function mailHookOf(o) {
@@ -92,9 +86,11 @@ const policySource = o => o.ctx_from ?? o.refill?.project_file ?? o.env?.META_PR
 
 // a landing run's prompt has the landing DONE line (no hand-off: oh-handoff S8); the adapters build it from the same flag
 const runPrompt = o => basePrompt({ ...o, landing: isLandingStage(o.stage) });
+/** The command { exe, args, stdin, stdout, parse } of run spec `o`, built by its executor's harness adapter. */
 export function buildCommand(o) {
   const family = harnessOf(o.executor, o.provider);
   if (!family) throw unknownExecutor(o.executor);
+  // A provider runs the claude CLI without --remote-control (that would bind the session to the owner's claude.ai account).
   return adapterFor(family).command({ ...o, landing: isLandingStage(o.stage), remote: o.executor === 'claude' });
 }
 
@@ -634,7 +630,7 @@ export function inMergeSlot(o, staleMs = STALE_MS, extra = []) {
 // wait (waiting, every project on this machine) than the free merge slots take
 function capFull(o, staleMs, extra = [], { reserve = 0, waiting = 0 } = {}) {   // extra: run data that would start first (the dry walk, META-GTP-DAG)
   if (o.kind === 'checkin') return null;
-  const typed = !EXECUTORS[o.executor];
+  const typed = !BUILTIN[o.executor];
   const capOf = k => (Number.isInteger(o.budget?.[k]) ? o.budget[k] : typed ? capDefault(o.provider) : null);  // a typed executor always has a cap
   const caps = (infoOf(o).caps || []).filter(k => capOf(k) !== null);
   if (!caps.length) return null;
