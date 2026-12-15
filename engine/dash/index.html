@@ -86,7 +86,7 @@ import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip }
 import { matchText, setHead, SETK, valueOf, changed, invalidateReview } from '/pages/settings.mjs';
 import { LANE_SHOW } from '/pages/lanes.mjs';
 import { laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
-import { runsClose, runLoad } from '/pages/runs-acts.mjs';
+import { runLoad } from '/pages/runs-acts.mjs';
 import { answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { mailGo } from '/pages/ledger-acts.mjs';
 import { dwarfOpen } from '/pages/dwarves-acts.mjs';
@@ -302,7 +302,7 @@ function settingsClose() {
   discardSettings(); $('#setview').hidden = true;
   history.pushState(null, '', S.setFrom || `?project=${encodeURIComponent(S.project)}&tab=lanes`); S.setFrom = null; fromUrl();
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setview').hidden && !e.defaultPrevented) settingsClose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setview').hidden && !e.defaultPrevented) { e.preventDefault(); ACTS['settings-close'](null, C, e); } });
 async function render(force = false, why = []) {
   try {
     // perf-decay D5: what the owner feels, the ms from a tab switch's click to `ready`. A direct render (no why: a click, Back) runs in the
@@ -312,7 +312,7 @@ async function render(force = false, why = []) {
     // NORN-UI-NAV: a pulse = the strip only. dash-speed S11d: the Guard header on a direct render, `all` and the key `guard` only
     // a strip-only poke's read is shared (joinable): a tap while it is out joins it as it joins a page render's (CI 48668431867: a state
     // event pokes only the strip of a page whose keys lack 'state', and the tap sent a second /api/strip)
-    const re = refetchFor(S.tab, why); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(shared, true); return; }
+    const re = refetchFor(S.tab, why, S.sub); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(shared, true); return; }
     const keep = mayKeep(why, force); if (!keep) S.shown = null;   // S11d: a direct, forced or record-poked render always paints, and so does any render after it (S.shown: the reads the last
     // paint used; not S.painted, paintMain's html that keeps the code map's frame - one field for both repainted the map on every render)
     if (!why.length) sched.drop();   // dash-latency: this direct render's fetches leave after the waiting pokes, so they cover them (one strip fetch)
@@ -685,7 +685,7 @@ document.addEventListener('change', e => {
 // ---- the run document's live feed: pages/runs-feed.mjs (a live run that hands off opens the next run) ----
 const { F, mountFeed } = createFeed({ onFollow: (p, r) => feedGo(p, r) });
 // the Runs drawer: Esc closes it (the focus back on its row)
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.tab === 'runs' && S.run && document.getElementById('run-doc')) runsClose(C); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && S.tab === 'runs' && S.run && document.getElementById('run-doc')) ACTS['runs-close'](null, C, e); });
 // the pages' handlers (pages/*-acts.mjs): one registry, one context
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C, e); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) ACTS['tests-case-close'](null, C); else if (S.tab === 'code' && S.codeFile) ACTS['code-file-close'](null, C); } });

@@ -44,29 +44,29 @@ const byProject = load => ({ project, get, ctx }) => load(project, get, ctx);
 // Page order = bar, More, cog, then the setup page (no nav entry). read/write own the page-specific query,
 // clear lists selections incompatible with a different subview. Records and Ledger share one actions module.
 export const PAGES = {
-  lanes: { render: lanesPage, load: loadLanes, acts: laneActs, keys: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'],
+  lanes: { render: lanesPage, load: loadLanes, acts: laneActs, keys: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'], clear: ['place', 'placeGo'],
     read: q => ({ laneShow: laneShowQs(q.get('show')), laneType: q.get('type') || null }),
     write: s => '&show=' + [...s.laneShow].join(',') + param('type', s.laneType) },
   runs: { render: runs, load: loadRuns, acts: runActs, keys: ['runs', 'records', 'mail', ...PARTS], clear: ['run'],
     read: q => ({ run: q.get('run') || null, runsView: runsViewOf(q) }), write: s => param('run', s.run) + runsViewQs(s.runsView) },
   spend: { render: spend, load: loadSpend, acts: spendActs, keys: ['records', 'runs', ...PARTS] },
-  slop: { render: slopPage, load: loadSlop, acts: slopActs, keys: PARTS, one: true, clear: ['finding', 'findScroll', 'slopKind'],
+  slop: { render: slopPage, load: loadSlop, acts: slopActs, keys: ['records', 'runs', 'waivers', ...PARTS], one: true, clear: ['finding', 'findScroll', 'slopKind'],
     read: q => ({ finding: q.get('finding'), findScroll: !!q.get('finding'), slopKind: q.get('kind') === 'ready' ? 'ready' : null }),
     write: s => param('finding', s.finding) + param('kind', s.slopKind) },
-  tests: { acts: testsActs, render: tests, load: byProject(testsLoad), keys: ['runs', ...PARTS], one: true, ...detail('case', 'case'), clear: ['case'] },
+  tests: { acts: testsActs, render: tests, load: byProject(testsLoad), keys: ['records', 'runs', ...PARTS], one: true, ...detail('case', 'case'), clear: ['case'] },
   code: { acts: codeActs, render: code, load: byProject(codeLoad), keys: PARTS, one: true, ...detail('file', 'codeFile'), clear: ['codeFile'] },
-  context: { render: context, load: loadContext, acts: contextActs, keys: PARTS, one: true },
+  context: { render: context, load: loadContext, acts: contextActs, keys: ['records', ...PARTS], one: true },
   records: { render: records, module: 'ledger', acts: recordActs, actsUrl: '/pages/ledger-acts.mjs', keys: ['records', 'mail', 'runs', 'ledger'], one: true,   // Mail and weights from run notes and ledger lines
     load: ({ q, get, ctx }) => recordsLoad(q, get, { limit: ctx.limit, open: ctx.place?.tab === 'records' ? ctx.place.id : null }) },
   ledger: { render: ledger, acts: ledgerActs, keys: ['ledger'], one: true,
     load: ({ q, get, ctx }) => get(`/api/ledger?${q}${ctx.ledgerN ? `&count=${ctx.ledgerN}` : ''}`) },
-  docs: { acts: docsActs, render: docs, load: loadDocs, keys: ['docs', 'ins'], one: true, clear: ['doc', 'docLine', 'docFind', 'docScroll'],
+  docs: { acts: docsActs, render: docs, load: loadDocs, keys: ['docs', 'ins'], viewKeys: { rules: ['runs'] }, one: true, clear: ['doc', 'docLine', 'docFind', 'docScroll'],
     read: q => ({ doc: q.get('doc') || null, docLine: Number(q.get('line')) || null, docFind: q.get('find') || null, docScroll: !!q.get('line'), docShow: docShowQs(q.get('show')) }),
     write: s => (s.sub === 'rules' && s.docShow !== 'all' ? param('show', s.docShow) : '') + (s.doc ? param('doc', s.doc) + param('line', s.docLine) + param('find', s.docFind) : '') },
   dwarves: { render: dwarves, load: byProject(dwarvesLoad), acts: dwarfActs, keys: ['runs', 'records', 'deliverables'], ...detail('dwarf', 'dwarf'), leave: ['dwarf'] },
   roadmap: { acts: roadmapActs, render: roadmap, load: loadRoadmap, keys: ['roadmap', 'records', 'runs', 'deliverables'] },
-  settings: { render: settings, load: loadSettings, acts: settingsActs, actsUrl: '/pages/settings.mjs', keys: ['state', ...PARTS], one: true },
-  adopt: { acts: adoptActs, render: renderAdopt, load: loadAdopt, url: '/adopt.mjs', keys: ['records', ...PARTS], setup: true },
+  settings: { render: settings, load: loadSettings, acts: settingsActs, actsUrl: '/pages/settings.mjs', keys: ['state', 'records', 'runs', ...PARTS], one: true },
+  adopt: { acts: adoptActs, render: renderAdopt, load: loadAdopt, url: '/adopt.mjs', keys: ['adopt', 'records', 'runs', ...PARTS], setup: true },
 };
 const ids = Object.keys(PAGES);
 export const TABS = ids.filter(id => !PAGES[id].setup).map(id => [id, id[0].toUpperCase() + id.slice(1)]);

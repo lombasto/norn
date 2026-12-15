@@ -168,8 +168,9 @@ export function keysOf(ev, data = {}) {
 }
 /** what a render with these reasons refetches on page tab. Reasons outside the keys (the scheduler's 'again' / 'visible', a chat
  *  line - the Controller's thread repaints itself) add nothing; an empty list is a direct render (both) */
-export function refetchFor(tab, why = []) {
+export function refetchFor(tab, why = [], sub = null) {
   if (!why.length || why.includes('all')) return { strip: true, page: true };
-  const keys = new Set(why);
-  return { strip: keys.has('strip'), page: (PAGE_KEYS[tab] || []).some(k => keys.has(k)) };
+  const keys = new Set(why), views = PAGES[tab]?.viewKeys;
+  const extra = views && Object.hasOwn(views, sub) ? views[sub] : [];
+  return { strip: keys.has('strip'), page: [...(PAGE_KEYS[tab] || []), ...extra].some(k => keys.has(k)) };
 }

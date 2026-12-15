@@ -10,7 +10,7 @@ const inner = b => { const x = b.tagName === 'TR' && globalThis.event?.target?.c
 // Enter / Space on a focused row opens it (index.html's key path covers data-feed rows only)
 globalThis.document?.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('tr.rrow[data-act="run-open"]')) { e.preventDefault(); e.target.click(); } });
 /** close the run drawer: drop the &run= (a URL step, so Back reopens it) and give the focus back to the run's row; its details go with it */
-export async function runsClose({ S, render, tabUrl }) {
+async function runsClose({ S, render, tabUrl }) {
   const run = S.run; S.run = null; S.runDet = null; runView.run = null; history.pushState(null, '', tabUrl()); await render(); document.getElementById(`node-${run}`)?.focus();
 }
 // runs-size S2a: the drawer's run whole (GET /api/run) into S.runDet = { key: project|run, v }, as Lanes' laneLoad: v null while it loads,
