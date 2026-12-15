@@ -10,6 +10,7 @@ import { refreshAccountUsage, readAccountUsage, accountUsage, accountSessions, s
 import { liveRunCost, usageUsd } from '../engine/lib/livecost.mjs';
 import { spendSince } from '../engine/lib/usage.mjs';
 import { transcriptTrace } from '../engine/lib/standing.mjs';
+import { transcriptInfo } from '../engine/lib/agents.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-acct-');
@@ -25,14 +26,16 @@ function setup() {
 
 test('all transcript meters replace partial usage once, both in a single read and after a tail refresh', () => {
   const s = setup(), transcript = s.f('C--a/sid.jsonl'), cache = new Map(), cacheFile = path.join(s.d, 'weekly.json');
-  const block = cr => line('m', 'r', cr, '2026-11-08T10:00:00Z');
+  const block = cr => line('m', 'r', cr, '2026-11-08T11:50:00Z');
   const check = (cr, expected = u(cr)) => {
     const tokens = transcriptUsage(transcript, cache).tokens, trace = transcriptTrace(transcript, cache);
-    const weekly = spendSince(s.pd, SINCE, { cacheFile }), live = liveRunCost({ transcript });
+    const runs = transcriptInfo(transcript, cache, { now: NOW });
+    const weekly = spendSince(s.pd, SINCE, { cacheFile }), live = liveRunCost({ transcript }, { now: NOW });
     refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW });
     const account = readAccountUsage({ cacheFile: s.cacheFile, since: SINCE, now: NOW });
-    assert.deepEqual([tokens.cache_read, account.cache_read, weekly.cr, trace.e[0][1]], Array(4).fill(cr));
+    assert.deepEqual([tokens.cache_read, account.cache_read, weekly.cr, trace.e[0][1], runs.cacheR], Array(5).fill(cr));
     assert.equal(trace.reqs[0], cr + expected.cache_creation_input_tokens + expected.input_tokens);
+    assert.deepEqual([runs.ctx, runs.peak, runs.burn30], [trace.reqs[0], trace.reqs[0], cr + expected.cache_creation_input_tokens]);
     assert.equal(trace.e[0][4], expected.output_tokens);
     assert.deepEqual([account.messages, trace.e.length], [1, 1]);
     for (const usd of [tokens.usd, account.usd, weekly.usd, weekly.usdByFamily.opus, live.usd])
@@ -45,11 +48,11 @@ test('all transcript meters replace partial usage once, both in a single read an
   check(400);
   // A partial block without the cache split looks more expensive. It loses in either order, even across refreshes.
   const partial = { ...u(400), cache_creation_input_tokens: 9000, output_tokens: 20 };
-  const full = { ...partial, cache_creation: { ephemeral_5m_input_tokens: 9000 }, output_tokens: 700 };
+  const full = { ...partial, cache_read_input_tokens: 500, cache_creation: { ephemeral_5m_input_tokens: 9000 }, output_tokens: 700 };
   for (const [usage, expected] of [[partial, partial], [full, full], [partial, full]]) {
     const j = JSON.parse(block(400)); j.message.usage = usage;
     fs.appendFileSync(transcript, JSON.stringify(j) + '\n');
-    check(400, expected);
+    check(expected.cache_read_input_tokens, expected);
   }
 });
 
