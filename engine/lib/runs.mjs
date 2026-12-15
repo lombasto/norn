@@ -1,5 +1,5 @@
 // Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree lock, heartbeats,
-// usage parsers + executor command lines (re-exported from the harness adapters), lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
+// executor command lines via harness adapters, lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,18 +61,12 @@ export class RunRefused extends Error { constructor(msg, code) { super(msg); thi
 export class RunError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 
 // built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
-export const EXECUTORS = BUILTIN;
 const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
 const infoOf = o => executorInfo(o.executor, o.provider);
-const unknownExecutor = ex => new RunError(`unknown executor ${JSON.stringify(ex)} (${Object.keys(EXECUTORS).join(' | ')} | a configured typed executor name)`);
+const unknownExecutor = ex => new RunError(`unknown executor ${JSON.stringify(ex)} (${Object.keys(BUILTIN).join(' | ')} | a configured typed executor name)`);
 
-// ---------- usage parsers + executor command lines: the harness adapters (engine/lib/harness/<family>.mjs, H2) ----------
-export { CLAUDE_RO_NOPE } from './harness/claude.mjs';
-export { parseCodexLog } from './harness/codex.mjs';
+// ---------- executor command lines: the harness adapters (engine/lib/harness/<family>.mjs, H2) ----------
 export { prompt } from './harness/common.mjs';
-// a provider runs the claude CLI path minus --remote-control (that would bind the session to the owner's claude.ai account)
-export const claudeCmd = (o, remote) => adapterFor('claude').command({ ...o, remote });
-/** The command { exe, args, stdin, stdout, parse } of run spec `o`, built by its executor's harness adapter. */
 // META-GTP-MAIL delivery (a): a run whose adapter runs the mail hook (caps.hooks settings + adapter.mailHook: claude) gets the
 // PostToolUse hook (norn-hook mail -> `norn mail check --inject` while its flag is up); the others read mail by MCP norn_mail + their headless line (HEADLESS_MAIL)
 export function mailHookOf(o) {
@@ -92,9 +86,11 @@ const policySource = o => o.ctx_from ?? o.refill?.project_file ?? o.env?.META_PR
 
 // a landing run's prompt has the landing DONE line (no hand-off: oh-handoff S8); the adapters build it from the same flag
 const runPrompt = o => basePrompt({ ...o, landing: isLandingStage(o.stage) });
+/** The command { exe, args, stdin, stdout, parse } of run spec `o`, built by its executor's harness adapter. */
 export function buildCommand(o) {
   const family = harnessOf(o.executor, o.provider);
   if (!family) throw unknownExecutor(o.executor);
+  // A provider runs the claude CLI without --remote-control (that would bind the session to the owner's claude.ai account).
   return adapterFor(family).command({ ...o, landing: isLandingStage(o.stage), remote: o.executor === 'claude' });
 }
 
@@ -634,7 +630,7 @@ export function inMergeSlot(o, staleMs = STALE_MS, extra = []) {
 // wait (waiting, every project on this machine) than the free merge slots take
 function capFull(o, staleMs, extra = [], { reserve = 0, waiting = 0 } = {}) {   // extra: run data that would start first (the dry walk, META-GTP-DAG)
   if (o.kind === 'checkin') return null;
-  const typed = !EXECUTORS[o.executor];
+  const typed = !BUILTIN[o.executor];
   const capOf = k => (Number.isInteger(o.budget?.[k]) ? o.budget[k] : typed ? capDefault(o.provider) : null);  // a typed executor always has a cap
   const caps = (infoOf(o).caps || []).filter(k => capOf(k) !== null);
   if (!caps.length) return null;
@@ -953,10 +949,14 @@ export function noteCollideFree(state, run, now = Date.now()) {
   for (const col of was.cols || []) caseAction(state, col, 'released', { args: { run, held_min } });
   writeHolds(state, ({ [run]: _x, ...rest }) => rest);
 }
+function launchWarnings(j) {
+  const shown = j.warns.filter(h => h.verdict === 'warn');
+  return { shown, line: j.P.auto.tell_worker ? workerLine(shown) : null };
+}
 /**
  * the door at a start: null (not judged) | { held: [hits], j, lines } (a direct start that waits: startRun queues it) | { stamp, lines,
- * promptText } (it starts: the hits for the start record, the `collide:` lines for `norn run`, the prompt with the worker's line or
- * undefined). A fill's start that is held throws CollideHeld (it stays queued; the walk names the holder).
+ * line } (it starts: the hits for the start record, the `collide:` lines for `norn run`, the worker's line or null).
+ * A fill's start that is held throws CollideHeld (it stays queued; the walk names the holder).
  */
 export function collideDoor(o) {
   const j = judgeLaunch(o, { queued: o.fromQueue ?? null });
@@ -967,12 +967,10 @@ export function collideDoor(o) {
     throw new CollideHeld(n.why);
   }
   if (o.fromQueue) noteCollideFree(o.state, o.fromQueue);
-  const shown = j.warns.filter(h => h.verdict === 'warn');
+  const { shown, line } = launchWarnings(j);
   for (const h of shown) caseOf(o.state, h, j, 'run');
-  const line = j.P.auto.tell_worker ? workerLine(shown) : null;
   if (line) for (const h of shown.filter(x => x.kind === 'territory' && x.files?.length)) caseAction(o.state, h.col, 'told', { args: { line } });
-  return { stamp: shown.map(h => drop({ kind: h.kind, grade: h.grade ?? undefined, other: h.other, verdict: h.verdict, col: h.col })), lines: shown.flatMap(h => hitLines(h, j.me)),
-    promptText: line && !o.promptText ? `${runPrompt(o)}\n\n${line}` : undefined };
+  return { stamp: shown.map(h => drop({ kind: h.kind, grade: h.grade ?? undefined, other: h.other, verdict: h.verdict, col: h.col })), lines: shown.flatMap(h => hitLines(h, j.me)), line };
 }
 // the walk's term for queued spec q: the door's judgement with the walk's cache and ttl -> { held: [hits] | null, j }
 function collideTerm(spec, q, cache, now, order, rings) {
@@ -1012,19 +1010,30 @@ function gateDirectStart(o) {
   return null;
 }
 
+function withLaunchWarnings(o, col) {
+  // A corrective resume needs current warnings, but never a second admission decision or another case action.
+  const fix = o.resumeOf && (o.dodOf === o.resumeOf || o.slopOf === o.resumeOf);
+  const intent = fix ? { ...o, resumeOf: undefined } : o;
+  if (collideExempt(intent)) return o;
+  const j = fix ? judgeLaunch(intent, { queued: o.fromQueue ?? null }) : null;
+  const line = j ? launchWarnings(j).line : col?.line;
+  const needed = s => s && !o.promptText?.includes(s);
+  const folds = foldLines(o.state, o.lane).filter(needed);
+  const notices = [needed(line) && line, folds.join('\n')].filter(Boolean);
+  if (!notices.length) return o;
+  const promptText = [o.promptText ?? runPrompt(o), ...notices].join('\n\n');
+  // Only a generated prompt can be discarded wholesale on the next hand-off.
+  return { ...o, promptText, ...(o.promptText == null ? { collide_prompt: promptText } : {}) };
+}
+
 function applyCollideAndClaim(o) {
   const col = collideDoor(o);
   if (col?.held) {
     const q = queueRun(o), n = noteCollideHeld(o.state, q.run, col.j, { door: 'run' });
     return { queued: { ...q, queued: true, why: n.why, collide: col.held.flatMap(h => hitLines(h, col.j.me)) } };
   }
-  if (col?.promptText) o = { ...o, promptText: col.promptText, collide_prompt: col.promptText };
-  const fl = collideExempt(o) ? [] : foldLines(o.state, o.lane);
-  if (fl.length && (!o.promptText || o.promptText === o.collide_prompt)) {
-    const pt = `${o.promptText ?? runPrompt(o)}\n\n${fl.join('\n')}`;
-    o = { ...o, promptText: pt, collide_prompt: pt };
-  }
-  try { return { o, col, claim: claimDoor(o) }; } catch (e) {
+  const launch = withLaunchWarnings(o, col);
+  try { return { o: launch, col, claim: claimDoor(o) }; } catch (e) {
     if (!(e instanceof ClaimHeld) || o.fromQueue) throw e;
     const q = queueRun(o);
     noteClaimHold(o.state, q.run, e);
