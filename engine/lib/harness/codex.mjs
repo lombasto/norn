@@ -131,8 +131,8 @@ async function feed(run, cursor, env = {}) {   // META-DASH-ASYNC R1: every look
 }
 
 /**
- * META-CONTROLLER C0: one `codex exec --json` line -> Norn's normalised chat events (the shapes recorded so far: a quota-refused
- * turn; C7 adds the rest): session { session_id } | notice { text } | turn { ok: false, error }.
+ * tests/chat-events.test.mjs replays the C0 `codex exec --json` quota refusal here. This covers session, notice and
+ * failed turn only. No chatCommand or chat seat (caps.chat is none); the worker feed reads rolloutEvents above.
  */
 export function chatEvents(line) {
   const j = jsonObject(line);

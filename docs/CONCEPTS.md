@@ -16,6 +16,8 @@ Norn has no tag and no release step, and nothing bumps the version automatically
 
 For Antigravity, `agy --resume` takes a conversation ID (`--conversation` in the [recorded help](../tests/fixtures/help/agy.txt)). A fresh `agy` run starts without a Norn-assigned session ID. Norn records the CLI's `conversation_id`, when present, as `agy_session` on the run's end record. This is telemetry: the supervisor does not use it to resume a session. A hand-off passes the brief and hand-off file to a fresh worker. A Done or Slop correction passes the findings, without promising the previous conversation.
 
+Codex can run workers and scheduled check-ins, but not the dashboard chat (`chat: none`). Its worker feed reads the rollout or the run log. The separate `chatEvents` parser handles a [recorded quota refusal](../tests/fixtures/chat/README.md) replayed in `tests/chat-events.test.mjs`. That fixture covers no successful turn, and the adapter has no command to start a chat.
+
 ## Pictures and benchmark pairs (orders)
 
 Norn's chat has no raw shell, so it orders pictures and benchmark pairs: `norn_order` queues ONE runner run that runs the project's own command. The commands are keys of `project.json`: `tools.pictures` and `tools.bench_pair`, each `{ "cmd": ..., "timeout_min": 30, "out": "out/owner" }`. There is no default command: a project without the key refuses the order and the refusal names the key to set. `cmd` is a string or an argument list; `out` is the folder the command writes into (required for pictures).
