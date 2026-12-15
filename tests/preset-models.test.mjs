@@ -1,0 +1,147 @@
+// grok-support G1: a preset CLI found without PATH (its install_dirs, a {home} placeholder) and the models its login is offered (its
+// model_list: args + how a line is read) asked by `norn models refresh`, stored per preset beside the harness sources, shown by `norn models`
+// and offered by the Settings routing rows. A fake CLI script stands in for grok (never the real one); the sample is
+// tests/fixtures/models/grok-models.txt (grok 2.0.21's `grok models`, its login line made neutral).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { presetFor, presetExe } from '../engine/lib/presets.mjs';
+import { readModelList, refreshCatalogue, catalogueFile, loadCatalogue, sourceLines, routingModels, labelOf, modelInfo } from '../engine/lib/models.mjs';
+import { main } from '../engine/bin/norn.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SAMPLE = fs.readFileSync(path.join(HERE, 'fixtures', 'models', 'grok-models.txt'), 'utf8');
+const W = process.platform === 'win32', fwd = p => p.replace(/\\/g, '/'), T0 = Date.parse('2026-12-15T10:00:00Z');
+const GROK = () => ({ preset: 'grok', ...presetFor('grok') });
+// a fake `grok` in dir: an npm-style .cmd shim (Windows) or an executable script (POSIX) running `js` -> its path as which() finds it
+function fakeGrok(dir, js = 'process.exit(0);') {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'grok.js'), js + '\n');
+  if (W) { fs.writeFileSync(path.join(dir, 'grok.cmd'), `@ECHO off\r\nnode "%dp0%\\grok.js" %*\r\n`); return fwd(path.join(dir, 'grok.cmd')); }
+  fs.writeFileSync(path.join(dir, 'grok'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, 'grok.js')}" "$@"\n`); fs.chmodSync(path.join(dir, 'grok'), 0o755);
+  return fwd(path.join(dir, 'grok'));
+}
+// a temp machine: an empty PATH dir, a home, a state home -> { root, bin, home, state, env (the PATH dir, the home) }
+function machine() {
+  const root = mkTmp('meta-preset-models-'), bin = path.join(root, 'bin'), home = path.join(root, 'home');
+  fs.mkdirSync(bin); fs.mkdirSync(home);
+  return { root, bin, home, state: path.join(root, 'state'), env: { PATH: bin, PATHEXT: '.CMD;.EXE', USERPROFILE: home, HOME: home, META_ROOT: root } };
+}
+const installDir = m => path.join(m.home, '.grok', 'bin');
+// the answer of `grok models`: the recorded sample, its argv written beside it (what was asked)
+const answers = `require('fs').writeFileSync(require('path').join(__dirname, 'argv.json'), JSON.stringify(process.argv.slice(2))); process.stdout.write(${JSON.stringify(SAMPLE)});`;
+const HARNESS = { claude: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/claude.exe', how: 'claude -p stream-json initialize', error: null, models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], aliases: {} },
+  codex: { at: '2026-12-14T08:00:00.000Z', ok: false, cli: 'C:/c/codex.exe', how: 'codex debug models', error: 'exit 1: x', models: [], aliases: {} },
+  agy: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/agy.exe', how: 'agy models', error: null, models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon' }], aliases: {} } };
+const seed = m => { fs.mkdirSync(m.state, { recursive: true }); fs.writeFileSync(catalogueFile(m.state), JSON.stringify({ refreshed: '2026-12-14T08:00:00.000Z', sources: HARNESS })); };
+
+test('(a) presetExe: a PATH hit wins over the preset\'s install folder', () => {
+  const m = machine(), onPath = fakeGrok(m.bin), inHome = fakeGrok(installDir(m));
+  assert.equal(presetExe(GROK(), { ...m.env, PATH: '' }), inHome, 'the install folder copy is detectable on its own');
+  assert.equal(presetExe(GROK(), m.env), onPath);
+});
+
+test('(b) presetExe: no PATH hit, the program in the preset\'s install folder under the home: detected, that path', () => {
+  const m = machine(), inHome = fakeGrok(installDir(m));
+  assert.equal(presetExe(GROK(), m.env), inHome);
+  assert.deepEqual(presetFor('grok').install_dirs, ['{home}/.grok/bin']);
+});
+
+test('(c) presetExe: neither on PATH nor in the install folder: null; no home in the env: the install folder is not looked in', () => {
+  const m = machine();
+  assert.equal(presetExe(GROK(), m.env), null);
+  fakeGrok(installDir(m));
+  assert.equal(presetExe(GROK(), { PATH: m.bin, PATHEXT: '.CMD;.EXE' }), null);
+});
+
+test('(d) presetExe: a hand-written entry (no preset) keeps its exe as written, install_dirs or not', () => {
+  const m = machine();
+  fakeGrok(installDir(m));
+  assert.equal(presetExe({ type: 'cli', exe: 'C:/x/grok.exe' }, m.env), 'C:/x/grok.exe');
+  assert.equal(presetExe({ type: 'cli', exe: 'grok', install_dirs: ['{home}/.grok/bin'] }, m.env), 'grok');
+});
+
+test('(e) the model-list reader on a recorded `grok models`: every id, the default, nothing from the header lines', () => {
+  const got = readModelList(SAMPLE, presetFor('grok').model_list), ids = got.models.map(x => x.id);
+  assert.equal(ids.length, 56);
+  assert.deepEqual([ids[0], ids[1], ids.at(-1)], ['auto-smart', 'grok-4.7', 'muse-ember-1.1']);
+  assert.equal(got.default, 'grok-4.7');
+  assert.ok(ids.every(id => /^[a-z0-9][a-z0-9.-]*$/.test(id)), ids.join(' '));
+  assert.ok(!ids.some(id => /logged|example|default|model/i.test(id)), 'no id from "You are logged in ..." or "Default model: ..."');
+  assert.equal(readModelList('You are logged in with example.com.\nDefault model: grok-4.7\n', presetFor('grok').model_list), null, 'no id line: nothing readable');
+});
+
+test('(f) refresh with a fake preset CLI: its source is written with ids and default; the claude, codex and agy sources are untouched', () => {
+  const m = machine(), exe = fakeGrok(m.bin, answers);
+  seed(m);
+  const r = refreshCatalogue(m.state, { machine: {}, env: m.env, presets: { grok: presetFor('grok') }, now: T0 });
+  const file = JSON.parse(fs.readFileSync(catalogueFile(m.state), 'utf8'));
+  assert.deepEqual(file.sources, HARNESS, 'the harness sources as they were');
+  const s = file.presets.grok;
+  assert.deepEqual([s.ok, s.at, s.cli, s.how, s.error, s.default, s.models.length], [true, '2026-12-15T10:00:00.000Z', exe, 'grok models', null, 'grok-4.7', 56]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(m.bin, 'argv.json'), 'utf8')), ['models'], 'asked with the list args only: no prompt');
+  assert.deepEqual(r, file);
+  assert.ok(sourceLines(r).includes('grok models: 56 offered (list of 2026-12-15 10:00Z), default grok-4.7'), sourceLines(r).join('\n'));
+  const cat = loadCatalogue(m.state);
+  assert.equal(modelInfo(cat, 'grok-4.7').harness, 'grok');
+  assert.equal(modelInfo(cat, 'claude-opus-5-5').harness, 'claude', 'an id two lists share stays its harness\'s');
+  assert.equal(labelOf(cat, 'grok-4.7'), 'grok-4.7 (default) · pinned');
+  assert.equal(labelOf(cat, 'grok-9'), 'grok-9 · not in the model list', 'an id the list lacks: as an unlisted Claude id');
+  const opts = routingModels(cat);
+  assert.ok(opts.includes('grok-4.7') && opts.includes('kimi-k3'), 'a routing row offers the preset\'s ids');
+  assert.equal(opts.length, new Set(opts).size, 'each id once');
+  // a preset not asked (no env: norn doctor) keeps its source
+  refreshCatalogue(m.state, { machine: {}, presets: { grok: presetFor('grok') }, now: T0 + 1 });
+  assert.equal(JSON.parse(fs.readFileSync(catalogueFile(m.state), 'utf8')).presets.grok.at, '2026-12-15T10:00:00.000Z');
+});
+
+test('(g) the fake CLI exits 1: an error row for that source, its last list kept, the others untouched; norn models refresh still exits 0', () => {
+  const m = machine();
+  seed(m);
+  fakeGrok(m.bin, answers);
+  refreshCatalogue(m.state, { machine: {}, env: m.env, presets: { grok: presetFor('grok') }, now: T0 });
+  fakeGrok(m.bin, 'process.stderr.write("not logged in\\n"); process.exit(1);');
+  const state = path.join(m.state, 'kestrel'); fs.mkdirSync(state);
+  const o = [], e = [], code = main(['models', 'refresh', '--state', state], m.env, s => o.push(s), s => e.push(s));
+  assert.equal(code, 0, e.join('\n'));
+  const file = JSON.parse(fs.readFileSync(catalogueFile(m.state), 'utf8')), s = file.presets.grok;
+  assert.deepEqual(file.sources, HARNESS);
+  assert.deepEqual([s.ok, s.error, s.at, s.models.length, s.default], [false, 'exit 1: not logged in', '2026-12-15T10:00:00.000Z', 56, 'grok-4.7']);
+  assert.match(o.join('\n'), /^grok models: refresh failed: exit 1: not logged in \(list of 2026-12-15 10:00Z kept, 56 offered\)$/m);
+  // not detected: an error row too
+  fs.rmSync(path.join(m.bin, W ? 'grok.cmd' : 'grok'));
+  const r = refreshCatalogue(m.state, { machine: {}, env: m.env, presets: { grok: presetFor('grok') }, now: T0 + 1 });
+  assert.match(r.presets.grok.error, /^grok not detected \(PATH, \{home\}\/\.grok\/bin\)$/);
+  assert.deepEqual(r.sources, HARNESS);
+});
+
+test('(h) norn models prints the preset\'s block in the form of the others, the default named', () => {
+  const m = machine();
+  seed(m);
+  fakeGrok(m.bin, answers);
+  refreshCatalogue(m.state, { machine: {}, env: m.env, presets: { grok: presetFor('grok') }, now: T0 });
+  const state = path.join(m.state, 'kestrel'); fs.mkdirSync(state);
+  const o = [], code = main(['models', '--state', state], m.env, s => o.push(s), () => {});
+  assert.equal(code, 0);
+  const out = o.join('\n');
+  assert.match(out, /^grok: live list of 2026-12-15 10:00Z \(grok models\)$/m);
+  assert.match(out, /^ {2}grok-4\.7 +grok-4\.7 \(default\) +offered yes$/m);
+  assert.match(out, /^ {2}auto-smart +auto-smart +offered yes$/m);
+  assert.match(out, /^claude: live list of 2026-12-14 08:00Z/m, 'the harness blocks stay');
+});
+
+test('the Settings API lists the preset\'s model list and a routing row offers its ids', async () => {
+  const { fixture } = await import('./helpers/dash-fixture.mjs');
+  const f = await fixture();
+  try {
+    const m = machine(), stateHome = path.dirname(path.resolve(f.pa.state));
+    fakeGrok(m.bin);
+    refreshCatalogue(stateHome, { machine: {}, env: m.env, presets: { grok: presetFor('grok') }, now: T0, run: () => ({ status: 0, stdout: SAMPLE, stderr: '', error: null }) });
+    const d = (await f.get('/api/settings?project=kestrel')).data, row = d.settings.find(s => /^policy\.executors\.[a-z_]+\.model$/.test(s.key));
+    assert.ok(row.options.includes('grok-4.7'), row.key);
+    assert.ok(d.model_lists.some(l => l.harness === 'grok' && /^grok models: live list of /.test(l.text)), JSON.stringify(d.model_lists));
+  } finally { await f.done(); }
+});
