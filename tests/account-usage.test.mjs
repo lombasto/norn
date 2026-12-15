@@ -26,21 +26,31 @@ function setup() {
 test('all transcript meters replace partial usage once, both in a single read and after a tail refresh', () => {
   const s = setup(), transcript = s.f('C--a/sid.jsonl'), cache = new Map(), cacheFile = path.join(s.d, 'weekly.json');
   const block = cr => line('m', 'r', cr, '2026-11-08T10:00:00Z');
-  const check = cr => {
+  const check = (cr, expected = u(cr)) => {
     const tokens = transcriptUsage(transcript, cache).tokens, trace = transcriptTrace(transcript, cache);
     const weekly = spendSince(s.pd, SINCE, { cacheFile }), live = liveRunCost({ transcript });
     refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW });
     const account = readAccountUsage({ cacheFile: s.cacheFile, since: SINCE, now: NOW });
-    assert.deepEqual([tokens.cache_read, account.cache_read, weekly.cr, trace.e[0][1], trace.reqs[0]], Array(5).fill(cr));
+    assert.deepEqual([tokens.cache_read, account.cache_read, weekly.cr, trace.e[0][1]], Array(4).fill(cr));
+    assert.equal(trace.reqs[0], cr + expected.cache_creation_input_tokens + expected.input_tokens);
+    assert.equal(trace.e[0][4], expected.output_tokens);
     assert.deepEqual([account.messages, trace.e.length], [1, 1]);
     for (const usd of [tokens.usd, account.usd, weekly.usd, weekly.usdByFamily.opus, live.usd])
-      assert.ok(Math.abs(usd - usageUsd(u(cr), 'claude-opus-5-5')) < 1e-12);
+      assert.ok(Math.abs(usd - usageUsd(expected, 'claude-opus-5-5')) < 1e-12);
   };
   fs.writeFileSync(transcript, block(100) + block(200) + block(200));
   check(200);
   fs.appendFileSync(transcript, block(400) + block(400) + block(100));
   check(400);
   check(400);
+  // A partial block without the cache split looks more expensive. It loses in either order, even across refreshes.
+  const partial = { ...u(400), cache_creation_input_tokens: 9000, output_tokens: 20 };
+  const full = { ...partial, cache_creation: { ephemeral_5m_input_tokens: 9000 }, output_tokens: 700 };
+  for (const [usage, expected] of [[partial, partial], [full, full], [partial, full]]) {
+    const j = JSON.parse(block(400)); j.message.usage = usage;
+    fs.appendFileSync(transcript, JSON.stringify(j) + '\n');
+    check(400, expected);
+  }
 });
 
 test('account usage: deduped on message id + request id across files and within one; claude-* only; subagents count', () => {

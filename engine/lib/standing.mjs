@@ -271,7 +271,7 @@ function onTrace(c, j) {
     if (u && m.model !== '<synthetic>') {
       // Keep the first block's time and position: content written here is read from the NEXT call on.
       const k = messageKey(j), pos = c.seen.get(k)?.row ?? { at: c.e.length, req: j.isSidechain ? null : c.reqs.length };
-      if (messageDelta(c.seen, k, usageUsd(u, m.model), pos)) {
+      if (messageDelta(c.seen, k, u.output_tokens, usageUsd(u, m.model), pos)) {
         const cw = num(u.cache_creation_input_tokens), ts = c.e[pos.at]?.[0] ?? Date.parse(j.timestamp);
         c.e[pos.at] = [ts, num(u.cache_read_input_tokens), num(u.input_tokens), cw, num(u.output_tokens), String(m.model ?? ''), Math.min(cw, num(u.cache_creation?.ephemeral_5m_input_tokens))];
         if (pos.req !== null) c.reqs[pos.req] = usageCtx(u);

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { modelInfo, loadCatalogue } from './models.mjs';
 import { messageDelta, messageKey, usageUsd, resultUsd } from './livecost.mjs';
 
-const CACHE_V = 4;   // keep model ids, not family answers that can go stale on a catalogue refresh
+const CACHE_V = 5;   // retain cumulative output for comparing blocks of the same message
 function loadCache(file) {
   try { const c = JSON.parse(fs.readFileSync(file, 'utf8')); if (c.v === CACHE_V) return c; } catch { /* none / torn */ }
   return { v: CACHE_V, files: {} };
@@ -33,7 +33,7 @@ export function familyOf(model, cat = loadCatalogue()) {
   return byId.get(model);
 }
 const addTo = (o, fam, v) => { if (fam && v) o[fam] = (o[fam] || 0) + v; };
-// parse complete lines of buf; entries = [tMs, key, cacheR, model, usd]; unknown record types / fields ignored (design 13: tolerant reader)
+// parse complete lines of buf; entries = [tMs, key, cacheR, model, usd, output]; unknown record types / fields ignored (design 13: tolerant reader)
 function parse(buf, entries) {
   const nl = buf.lastIndexOf(10);
   if (nl < 0) return 0;
@@ -45,13 +45,13 @@ function parse(buf, entries) {
     if (!claudePlan(m.model)) continue;  // a claude-compatible provider run (GLM / Kimi ...) bills its own account (META-EXEC-S1)
     const t = Date.parse(j.timestamp);
     if (Number.isNaN(t)) continue;
-    entries.push([t, messageKey(j), m.usage.cache_read_input_tokens || 0, m.model, usageUsd(m.usage, m.model)]);
+    entries.push([t, messageKey(j), m.usage.cache_read_input_tokens || 0, m.model, usageUsd(m.usage, m.model), m.usage.output_tokens ?? 0]);
   }
   return nl + 1;
 }
 
 /** The spend over transcripts under projectsDir in [sinceMs, until): { usd (list price), cr (cache reads), usdByFamily { <family>: usd },
- *  bytesRead, files }. A message on several content-block lines counts once, at its largest usd (livecost's rule). */
+ *  bytesRead, files }. A message on several content-block lines counts once, at its fullest snapshot (livecost's rule). */
 export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity, cat = meterCatalogue(cacheFile) } = {}) {
   const cache = cacheFile ? loadCache(cacheFile) : { v: CACHE_V, files: {} };
   let bytesRead = 0, files = 0;
@@ -73,9 +73,9 @@ export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity, 
         c.offset += used; bytesRead += used;
       } finally { fs.closeSync(fd); }
     }
-    for (const [t, k, v, model, $] of c.entries) {
+    for (const [t, k, v, model, $, output] of c.entries) {
       if (t < sinceMs || t >= until) continue;
-      messageDelta(seen, k, $, { cr: v, model });
+      messageDelta(seen, k, output, $, { cr: v, model });
     }
   }
   for (const { row, usd: price } of seen.values()) {

@@ -42,7 +42,7 @@ const COST_KEY = '\u0000cost:';   // own entries in a shared tail cache (the Run
 function onAssistant(c, j) {
   const m = j.message, us = m?.usage;
   if (j.type !== 'assistant' || !us || m.model === '<synthetic>') return;
-  const t = fromUsage(us, m.model), change = messageDelta(c.seen, messageKey(j), t.usd, t);
+  const t = fromUsage(us, m.model), change = messageDelta(c.seen, messageKey(j), t.output, t.usd, t);
   if (!change) return;
   for (const k of SUMS) c.sum[k] += t[k] - (change.previous?.[k] ?? 0);
 }
@@ -264,7 +264,7 @@ export function costRollup(items, o = {}) {
 // file or one whose head changed is rescanned (its entries and keys dropped first); a deleted one leaves. Entries / keys older
 // than RETAIN_DAYS are pruned at save. The first scan reads the whole root (minutes): run it OFF the request path
 // (account-refresh.mjs: the dash's background worker or the CLI); readers only read the cache file.
-const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 6;   // 6: keep the largest block and its id to reclassify on catalogue refresh
+const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 7;   // 7: recompute the winning block by cumulative output before price
 const keyOf = j => createHash('sha1').update(messageKey(j)).digest('base64url').slice(0, 16);
 function jsonlFiles(dir, out = []) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
@@ -297,7 +297,7 @@ function scanFile(file, x, size, seen, floor, cat) {
         const ts = Date.parse(j.timestamp);
         if (!(ts >= floor)) continue;
         const k = keyOf(j), t = fromUsage(us, m.model), row = seen.get(k)?.row ?? [ts];
-        if (!messageDelta(seen, k, t.usd, row)) continue;
+        if (!messageDelta(seen, k, t.output, t.usd, row)) continue;
         if (row.length === 1) { x.keys.push(k); x.e.push(row); }
         row.splice(1, row.length, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd, familyOf(m.model, cat), t.thinking, m.model);
       }
@@ -319,7 +319,7 @@ export function refreshAccountUsage(o) {
   for (const f of list) if (old[f]) old[f].e.forEach((row, i) => {
     if (row[0] < floor) return;
     row[7] = familyOf(row[9], cat);
-    seen.set(old[f].keys[i], { usd: row[6], row });
+    seen.set(old[f].keys[i], { output: row[4], usd: row[6], row });
   });
   let bytesRead = 0, rescanned = 0, opened = 0;
   for (const f of list) {

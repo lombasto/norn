@@ -48,13 +48,13 @@ export function resultUsd(j = {}) {
     cache_creation_input_tokens: x?.cacheCreationInputTokens, cache_creation: { ephemeral_5m_input_tokens: x?.cacheCreationEphemeral5mInputTokens }, speed }, model, null, { aggregate: true }), 0);
 }
 
-// A message's blocks repeat a cumulative usage snapshot. Keep the highest-priced complete row, not
-// independent maxima per token type. Callers can replace the previous row or add just the dollar delta.
+// Output grows across a message's blocks. An earlier snapshot missing the cache split can cost MORE
+// than the final one. Keep the whole row with the most output, using price only to break ties.
 export const messageKey = j => (j.message.id || '') + ':' + (j.requestId || '');
-export function messageDelta(seen, key, usd, row) {
-  const prev = seen.get(key);
-  if (prev && usd <= prev.usd) return null;
-  seen.set(key, { usd, row });
+export function messageDelta(seen, key, outputTokens, usd, row) {
+  const prev = seen.get(key), output = n(outputTokens);
+  if (prev && (output < prev.output || (output === prev.output && usd <= prev.usd))) return null;
+  seen.set(key, { output, usd, row });
   return { previous: prev?.row, delta: usd - (prev?.usd ?? 0) };
 }
 
@@ -78,7 +78,7 @@ function tailUsd(file, fromMs, fallback, now) {
           const m = j.message;
           if (j.type !== 'assistant' || !m?.usage || m.model === '<synthetic>') continue;
           if (fromMs && Date.parse(j.timestamp ?? '') < fromMs) continue;
-          const change = messageDelta(c.seen, messageKey(j), usageUsd(m.usage, m.model, fallback));
+          const change = messageDelta(c.seen, messageKey(j), m.usage.output_tokens, usageUsd(m.usage, m.model, fallback));
           if (change) c.usd += change.delta;
         }
         c.offset += nl + 1;
