@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { beat } from '../engine/lib/beat.mjs';
-import { deliverablesView, latchMerged, loadDeliverables } from '../engine/lib/deliverables.mjs';
+import { closeLandedQuestions, deliverablesView, latchMerged, loadDeliverables } from '../engine/lib/deliverables.mjs';
 import { checksWord, readPrs, redPrLanes } from '../engine/lib/prcache.mjs';
 import { dlvMerged, judge, repoScanner, landedOf } from '../engine/lib/dlvmerge.mjs';
 import { dlvCopyRow, derive, worldOf } from '../engine/lib/roadmap.mjs';
@@ -58,7 +58,7 @@ function heldLatch() {
   };
   const hold = why => rec({ kind: 'lane', ev: 'claim', id: 'L:x', by: 'controller', data: { until: new Date(Math.max(Date.now(), NOW) + 3600e3).toISOString(), why } });
   const gh = fakeGh({ state: 'MERGED', headRefOid: tip, mergedAt: at(-0.5).toISOString() });
-  const latch = opts => latchMerged(state, { project: p, now: () => at(0), gh, ...opts });
+  const latch = opts => latchMerged(state, { project: p, now: () => at(0), git: () => '', gh, ...opts });
   return { state, p, add, hold, tip, gh, url, latch, rec };
 }
 
@@ -113,6 +113,7 @@ test('a hold leaves both ruling choices and their apply to the holder; a fact st
     if (choice) f.rec({ kind: 'question', ev: 'answer', id, by: 'owner', data: { choice, text: choice, via: 'dashboard' } });
     else f.rec({ kind: 'deliverable', ev: 'pr', id: x, by: 'launcher', data: { url: f.url(1), number: 1 } });
     f.hold('mine'); f.latch();
+    if (!choice) assert.deepEqual(closeLandedQuestions(f.state, { project: f.p, now: () => at(0), git: () => '' }), [], 'the tick does not report the refusal again');
     assert.equal(loadState(f.state).items[id].state, choice ? 'answered' : 'open');
     assert.equal(loadDeliverables(f.state)[x].history.at(-1).ev, choice ? 'create' : 'merged');
     f.rec({ kind: 'lane', ev: 'release', id: 'L:x', by: 'controller', data: {} }); f.latch();
@@ -369,7 +370,7 @@ test('a DONE run or a merged PR after the revert reads merged again', () => {
   const { repo, tip, mc, rv } = revertedRepo();
   const mk = () => {
     const state = tmp('state'), id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString() });
-    record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
+    record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
     record(state, { kind: 'deliverable', ev: 'revert', id, by: 'owner', data: { how: 'ruling', commit: rv, why: 'w' } }, { now: () => at(-1), views: false });
     assert.equal(row(state, repo).state, 'done');
     return { state, id };
@@ -394,7 +395,7 @@ test('a DONE run or a merged PR after the revert reads merged again', () => {
 const spyGit = calls => makeGit((repo, args, env, input) => { calls.push(args[0]); return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...GENV, ...(env || {}) }, input, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); });
 const latchedMerged = (repo, mc, tip) => {
   const state = tmp('state'), id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
-  record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
+  record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
   return { state, id };
 };
 const tick = (state, repo, git = makeGit(), h = 0) => latchMerged(state, { project: project(repo, state), git, now: () => at(h), nowMs: NOW + h * 3600e3 });

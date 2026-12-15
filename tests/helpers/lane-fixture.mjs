@@ -49,7 +49,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     awayQueue: (name, h2, h = -0.5) => rec2(h2, { kind: 'run', ev: 'queue', by: 'launcher', data: runData(name, {}) }, h).id,
     awayLanded: (name, h2, n, h = -30) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, {}) }, h).id; rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } }, h + 0.5);
       const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: 'abc1234', run: r, delivers: name } }, h + 0.6).id;
-      rec2(h2, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h + 1) } }, h + 1); },
+      rec2(h2, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h + 1) } }, h + 1); },
     park: (name, why, { h = -1, q, by = 'controller' } = {}) => rec({ kind: 'lane', ev: 'park', id: `L:${name}`, by, data: { why, ...(q ? { q } : {}) } }, h),
     claim: (name, why, min, h = -0.5) => rec({ kind: 'lane', ev: 'claim', id: `L:${name}`, by: 'controller', data: { until: iso(h + min / 60), why } }, h),
     /** a run queued (it has no start, no end) -> its id */
@@ -80,12 +80,12 @@ export function laneFixture(build, { home = 'b' } = {}) {
     dlv: (lane, r, { h = -9, branch = `norn/b/${lane}` } = {}) => rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', run: r, delivers: lane } }, h).id,
     done: (d, r, h) => dlvEv('done', d, { run: r, tip: 'def5678' }, h),
     pr: (d, n, h = -8) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n }, h),
-    merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h, 'checkin'),
+    merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h),
     /** merged by git with no PR (the tick's latch: how git, the merge commit), a deliverable ruled dropped, one superseded by another */
-    mergedGit: (d, commit, h = -6) => dlvEv('merged', d, { how: 'git', tip: commit, merge_commit: commit }, h, 'checkin'),
+    mergedGit: (d, commit, h = -6) => dlvEv('merged', d, { how: 'git', tip: commit, merge_commit: commit }, h),
     dropDlv: (d, why, h = -3) => dlvEv('drop', d, { why }, h, 'checkin'),
     supersede: (d, by, why, h = -3) => dlvEv('supersede', d, { by, why }, h, 'controller'),
-    revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h, 'checkin'),
+    revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h),
     /** GitHub's answer for the deliverable's last PR, written as the tick's ask stores it (deliverables.mjs latchMerged: deliverables-pr.json
      *  by URL), answered at h; the world's rows are read back from it (prRows). A PR with no answer is not read. checks: prcache.mjs checksWord */
     prRow: (d, { state: said = 'open', auto = false, approved = false, draft = false, checks = null }, h = -0.25) => {

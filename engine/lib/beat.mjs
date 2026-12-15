@@ -31,7 +31,11 @@ function probe(p, row, { git, gh }) {
   else if (sha !== b.sha) {
     Object.assign(row, { act: 'moved', from: b.sha ?? null, to: sha });
     if (git(p.root, ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main']) === null) Object.assign(row, { act: 'offline', why: 'git fetch origin main failed' });
-    else row.latched = latchMerged(p.state, { project: p, gh, fresh: true }).filter(x => x.ev === 'merged').map(x => x.dlv);
+    else {
+      const changes = latchMerged(p.state, { project: p, gh, fresh: true });
+      for (const c of changes) if (['refused', 'error', 'question not asked'].includes(c.ev)) tickLog(p.state, `beat ${p.name}: ${c.dlv} ${c.ev} - ${c.why}`);
+      row.latched = changes.filter(x => x.ev === 'merged').map(x => x.dlv);
+    }
   }
   writeBeat(p.state, { ...b, ...(row.act === 'moved' ? { sha, moved_at: new Date().toISOString() } : {}), since: b.since ?? new Date().toISOString(), beats: (b.beats ?? 0) + 1, cpu_ms: (b.cpu_ms ?? 0) + cpuMs(process.cpuUsage(c0)) });
 }

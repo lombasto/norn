@@ -30,7 +30,7 @@ const run = (state, name, h, outcome, extra = {}) => { const id = rec(state, { k
   rec(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome, ...(outcome === 'stopped' ? { why: 'reds' } : {}) } }, h + 0.5); return id; };
 const dlv = (state, name, o = {}, h = -20) => rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: o.repo ?? 'C:/r', branch: o.branch ?? `norn/${name}`, lane: name, tip: o.tip ?? 'abc1234', run: o.run, delivers: name } }, h).id;
 const prEv = (state, id, n, h = -10) => rec(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: `https://github.com/o/r/pull/${n}`, number: n } }, h);
-const mergedEv = (state, id, n, h = -5) => rec(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: new Date(NOW + h * H).toISOString() } }, h);
+const mergedEv = (state, id, n, h = -5) => rec(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: new Date(NOW + h * H).toISOString() } }, h);
 const noGit = () => null;
 // the lane's one answer (lanestate.mjs) as [state, reason, who, acts]; world: what a test adds to the state dir's files (laneWorld's extra)
 const stateOf = (state, name, world = {}) => { const s = lanesState(laneWorld(state, { now: NOW, ...world })).find(x => x.lane === name); return [s.state, s.reason, s.who, s.acts]; };

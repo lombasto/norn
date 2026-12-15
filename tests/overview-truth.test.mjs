@@ -118,7 +118,7 @@ test('every run withdraw records its why: a bare withdraw is refused; a stop wit
 test('closeLandedQuestions: a question naming an open and a landed deliverable stays; all landed: withdrawn once; a branch is a whole name', () => {
   const state = mkTmp('ot-q-'), at = h => () => new Date(NOW + h * 3600e3);
   const mk = branch => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane: 'q', tip: 'abc1234', delivers: branch } }, { views: false, now: at(-30) }).id;
-  const land = (id, pr) => record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'pr', pr, url: `https://github.com/o/r/pull/${pr}` } }, { views: false, now: at(-1) });
+  const land = (id, pr) => record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr, url: `https://github.com/o/r/pull/${pr}` } }, { views: false, now: at(-1) });
   const ask = (title, body, extra = {}) => record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title, body, lane: 'q', options: [], ...extra } }, { views: false, now: at(-2) }).id;
   const old = mk('norn/b/capacity-ux'), newer = mk('norn/b/capacity-ux-s1b'), x = mk('norn/b/x'), y = mk('norn/b/y');
   land(newer, 284); land(x, 285); land(y, 286);
@@ -141,7 +141,7 @@ test('closeLandedQuestions: a question naming an open and a landed deliverable s
 test('closeLandedQuestions: a lane question goes only on landed deliverables of its own lane; another lane cited is no reason', () => {
   const state = mkTmp('ot-ql-'), at = h => () => new Date(NOW + h * 3600e3);
   const mk = (branch, lane) => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, ...(lane ? { lane } : {}), tip: 'abc1234', delivers: branch } }, { views: false, now: at(-30) }).id;
-  const land = (id, pr) => record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'pr', pr, url: `https://github.com/o/r/pull/${pr}` } }, { views: false, now: at(-1) });
+  const land = (id, pr) => record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr, url: `https://github.com/o/r/pull/${pr}` } }, { views: false, now: at(-1) });
   const ask = (title, body, lane) => record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title, body, lane: lane || 'none', options: [] } }, { views: false, now: at(-2) }).id;
   const unlane = () => { const f = recordsFile(state); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').split('"lane":"none",').join('')); };   // a question of before lanes were required
   const xLanded = mk('norn/b/x', 'x'), xOpen = mk('norn/b/x-s2', 'x'), yLanded = mk('norn/b/y'), zLanded = mk('norn/b/z', 'z');

@@ -138,7 +138,7 @@ test('Sappers RUN-87 (DEC-99): a stopped run waits for the check-in\'s review; t
   // p2: the same stopped stage, its commits taken to main by a deliverable merged after its end (PR #7)
   lane(state, 'p2', T0); const s2 = start(state, 'p2', T0 + 3 * H); end(state, s2, T0 + 4 * H, 'stopped', 'quota');
   const d = rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: path.join(state, 'no-repo'), branch: 'norn/p2', lane: 'p2', tip: 'abc1234', run: s2, delivers: 'p2' } }, { now: at(T0 + 4 * H + 60e3) }).id;
-  rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: new Date(T0 + 5 * H).toISOString() } }, { now: at(T0 + 5 * H) });
+  rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: new Date(T0 + 5 * H).toISOString() } }, { now: at(T0 + 5 * H) });
   // the scan after the ends: p1's stopped run has 2 commits on main, not reviewed
   scan(state, T0 + 5 * H, { [s]: { own: 2, on_main: 'yes', how: 'patches on main', took: null, reachable: null } });
   const now = T0 + 6 * H, p2 = `Finished: FIX landed as PR #7 (${s2})`;
@@ -170,7 +170,7 @@ test('a done lane whose work is merged is archived archive_days after its end (b
   for (const id of [m, u, l]) end(state, id, T0 + H, 'done');
   const dlv = (name, run) => rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: path.join(state, 'no-repo'), branch: `norn/${name}`, lane: name, tip: 'abc1234', run, delivers: name } }, { now: at(T0 + H + 60e3) }).id;
   const dm = dlv('merged', m); dlv('unmerged', u);
-  rec(state, { kind: 'deliverable', ev: 'merged', id: dm, by: 'checkin', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
+  rec(state, { kind: 'deliverable', ev: 'merged', id: dm, by: 'launcher', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
   scan(state, T0 + 2 * H);
   start(state, 'live', T0 + 2 * H);   // a new round is running: never archived
   const fin = `Finished: FIX landed as PR #6 (${m})`, mg = lane1(state, 'merged', T0 + 5 * D);
@@ -442,7 +442,7 @@ test('no lane due, roadmap with items: a done lane whose archive day is ahead as
   const t = mkTmp('lc-ahead-'), { state, repo } = branchRepo(t, { on: ['base'] });
   lane(state, 'merged', T0); const m = start(state, 'merged', T0); end(state, m, T0 + H, 'done');
   const dm = rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo, branch: 'norn/base', lane: 'merged', tip: 'abc1234', run: m, delivers: 'merged' } }, { now: at(T0 + H + 60e3) }).id;
-  rec(state, { kind: 'deliverable', ev: 'merged', id: dm, by: 'checkin', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
+  rec(state, { kind: 'deliverable', ev: 'merged', id: dm, by: 'launcher', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
   scan(state, T0 + 2 * H);
   rec(state, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'a theme', kind: 'theme' } }, { now: at(T0) });   // laneWorld cannot derive what is left
   const now = T0 + 5 * D, git = counted();
@@ -476,7 +476,7 @@ test('a due lane not reached is archived by the next call', () => {
   for (const n of ['m1', 'm2']) {
     lane(state, n, T0); const id = start(state, n, T0); end(state, id, T0 + H, 'done');
     const d = rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: path.join(state, 'no-repo'), branch: `norn/${n}`, lane: n, tip: 'abc1234', run: id, delivers: n } }, { now: at(T0 + H + 60e3) }).id;
-    rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
+    rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
   }
   scan(state, T0 + 2 * H);
   const now = T0 + 8 * D, first = tickLanes(state, { now, git: noGit, stop: stopAfter(1) });

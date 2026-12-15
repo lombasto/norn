@@ -42,7 +42,7 @@ const ran = (g, lane, ms, outcome = 'done') => {
 };
 // the run's stage landed: its deliverable, merged as PR #n after the run's end (the records' own proof, lanestate.mjs whereOf)
 const merged = (g, lane, run, n = 5) => { const d = rec(g.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/a/${lane}`, lane, tip: 'abc1234', run, delivers: lane } }, T0 + 70 * S).id;
-  rec(g.state, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}` } }, T0 + 80 * S); };
+  rec(g.state, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}` } }, T0 + 80 * S); };
 const pass = (g, now) => claimsPass(g.state, { ledger: g.ledger, policy: { sync: POL }, now });
 // the remote's post-receive hook, once: a dispatch's own-file write (claimDoor's updateSync) for key under nonce, mid-pass
 function dispatchMidPass(g, key, nonce) {

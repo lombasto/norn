@@ -9,10 +9,10 @@
 // makes the deliverable land after that work (an automatic after in its done record, liveAfters / afterHold: the merge queue skips it).
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum, withLock } from './records.mjs';
+import { fold, readEvents, recordsFile, loadState, loadShared, record, RecordError, HELD_EXIT, idNum, withLock } from './records.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
-import { POLICY_DEFAULTS } from './policy.mjs';
+import { atomicWrite, POLICY_DEFAULTS } from './policy.mjs';
 import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf } from './dlvmerge.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
@@ -650,7 +650,12 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
     const back = q.data?.deliverable ? byId.get(q.data.deliverable) : null, r = reopened(q, back) ? back : named.length && named.every(ended) ? named[0] : null;
     if (!r) continue;
     const why = reopened(q, r) ? `PR #${r.pr.number ?? '?'} is open again` : r.dropped ? `${r.id} is dropped: nothing left to ask` : `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
-    if (!dry) record(stateDir, { kind: 'question', ev: 'withdraw', id: q.id, by: 'checkin', data: { why } }, { views: project.views || {}, ...(now ? { now } : {}) });
+    if (!dry) try { record(stateDir, { kind: 'question', ev: 'withdraw', id: q.id, by: 'checkin', data: { why } }, { views: project.views || {}, ...(now ? { now } : {}) }); }
+    catch (e) {
+      // The latch already reports a held ruling's refused withdrawal. Leave it to the holder and close the other questions.
+      if (q.data.ruling && e instanceof RecordError && e.code === HELD_EXIT) continue;
+      throw e;
+    }
     out.push({ q: q.id, dlv: r.id, why });
   }
   return out;
@@ -713,7 +718,7 @@ function wholeLatch(repo, m, main, git) {
 /** the tick's revert scan (latchMerged, last): a revert of a deliverable's latched merge commit = `revert` { how: git } when that commit is
  * all of the deliverable (wholeLatch), else a digest row; a revert of that revert = `merged` { how: git }; a commit it touches but does
  * not name = a digest row (revertRows), never an event */
-function scanReverts(stateDir, { mains = [], git, dlv, now, dry }) {
+function scanReverts(stateDir, { mains = [], git, dlv, attempt, now, dry }) {
   const cache = readCache(stateDir), before = JSON.stringify(cache);
   for (const { repo, sha } of mains) {
     const r = ((cache[fwd(repo).toLowerCase()] ||= {}).reverts ||= { sha: null, rows: [] });
@@ -721,6 +726,7 @@ function scanReverts(stateDir, { mains = [], git, dlv, now, dry }) {
     const log = range => git(repo, ['log', '--reverse', '-E', `--grep=${REVERT_GREP}`, '--format=%H%x1f%s%x1f%B%x1e', range], { allowFail: true });
     const out = (r.sha && log(`${r.sha}..${sha}`)) ?? log(sha);   // first scan, or the last scanned sha is gone (main rewritten): all of main
     if (out === null) continue;   // asked again next tick
+    let complete = true;
     for (const c of out.split('\x1e')) {
       const [h, subj, body] = c.trimStart().split('\x1f');
       if (!h || !body) continue;
@@ -730,14 +736,19 @@ function scanReverts(stateDir, { mains = [], git, dlv, now, dry }) {
         if (mine.some(i => i.history.some(e => (e.ev === 'revert' && e.data?.commit === h) || (e.ev === 'merged' && e.data?.merge_commit === h)))) continue;
         const hit = mine.find(i => shaIs(mergeLatch(i)?.merged?.data?.merge_commit, x));
         if (hit) {
-          const m = mergeLatch(hit).merged.data.merge_commit, w = wholeLatch(repo, m, sha, git);
-          if (w.whole) dlv('revert', hit.id, { how: 'git', commit: h, why: subj }, `${h.slice(0, 9)} reverts its merge commit ${x.slice(0, 9)}`);
-          else if (!r.rows.some(q => q.dlv === hit.id && q.commit === h)) r.rows.push({ dlv: hit.id, commit: h, reverted: m, at: new Date(now).toISOString(),
-            why: `possible partial revert of ${hit.id}: ${h.slice(0, 9)} reverts ${m.slice(0, 9)}, its latched tip, ${w.n ? `one of the ${w.n} commits its merge brought in` : 'and git cannot tell if that is all of it'}` });
+          if (!attempt(hit.id, () => {
+            const m = mergeLatch(hit).merged.data.merge_commit, w = wholeLatch(repo, m, sha, git);
+            if (w.whole) dlv('revert', hit.id, { how: 'git', commit: h, why: subj }, `${h.slice(0, 9)} reverts its merge commit ${x.slice(0, 9)}`);
+            else if (!r.rows.some(q => q.dlv === hit.id && q.commit === h)) r.rows.push({ dlv: hit.id, commit: h, reverted: m, at: new Date(now).toISOString(),
+              why: `possible partial revert of ${hit.id}: ${h.slice(0, 9)} reverts ${m.slice(0, 9)}, its latched tip, ${w.n ? `one of the ${w.n} commits its merge brought in` : 'and git cannot tell if that is all of it'}` });
+          })) complete = false;
           continue;
         }
         const back = mine.find(i => shaIs(mergeLatch(i)?.reverted?.data?.commit, x));
-        if (back) { dlv('merged', back.id, { how: 'git', merge_commit: h }, `${h.slice(0, 9)} reverts its revert ${x.slice(0, 9)}`); continue; }
+        if (back) {
+          if (!attempt(back.id, () => dlv('merged', back.id, { how: 'git', merge_commit: h }, `${h.slice(0, 9)} reverts its revert ${x.slice(0, 9)}`))) complete = false;
+          continue;
+        }
         const merged = mine.flatMap(i => { const m = mergeLatch(i)?.merged?.data?.merge_commit; return m ? [[i, m]] : []; });
         for (const t of merged.length ? touched(repo, x, merged, sha, git) : []) if (!r.rows.some(w => w.dlv === t.it.id && w.commit === h))
           r.rows.push({ dlv: t.it.id, commit: h, reverted: t.x, at: new Date(now).toISOString(), why: t.kind === 'revert'
@@ -745,7 +756,7 @@ function scanReverts(stateDir, { mains = [], git, dlv, now, dry }) {
             : `possible partial revert of ${t.it.id}: ${h.slice(0, 9)} reverts ${t.x.slice(0, 9)}, a commit inside it (its merge ${t.via.slice(0, 9)})` });
       }
     }
-    r.sha = sha;
+    if (complete) r.sha = sha;   // retry failed writes even on an unchanged main; the commit check above skips successful ones
   }
   for (const c of Object.values(cache)) if (c?.reverts) c.reverts.rows = c.reverts.rows.filter(w => rowFresh(w, now));
   if (!dry) writeCache(stateDir, cache, before);
@@ -758,21 +769,34 @@ export function revertRows(stateDir, now = Date.now()) {
 }
 
 /**
- * latchMerged(stateDir, { project, git, gh ((args) -> { code, out, err }) | null = no PR step, now (() => Date), nowMs, dry, fresh }) ->
- * [{ dlv, ev, why }] (written unless dry). The page polls never call this; they read what it wrote (deliverablesView).
+ * latchMerged(stateDir, { project, git, gh ((args) -> { code, out, err }) | null = no PR step, now (() => Date), nowMs, dry, fresh, record }) ->
+ * [{ dlv, ev, why }] (written unless dry; refusals and errors only when new). The page polls never call this; they read what it wrote (deliverablesView).
  *  1. an open / parked deliverable with a recorded PR and no merge latched since its last DONE: `gh pr view <url> --json
  *     state,mergedAt,mergeCommit,headRefOid,...` (cached in deliverables-pr.json; fresh = an open PR is asked past the cache: the beat saw main move)
  *     - merged at or after its last DONE, with that tip in the PR head = a `merged` event
  *     { how: pr, tip, pr, url, merge_commit, merged_at };
- *  2. an answered ruling question: merged -> `merged` { how: ruling, q }, open -> `still_open` { q }; the question is applied;
+ *  2. an answered ruling question: merged -> `merged`, open -> `still_open`, both { how: ruling, q }; the question is applied;
  *  3. a row git or the content check finds merged, nothing latched yet = a `merged` event { how: git | equivalent, tip };
  *  4. a row that cannot tell, open, never asked since its last DONE: ONE ruling question (mark merged / still open); an open ruling
  *     whose row can tell again is withdrawn.
  *  5. road-hardening S2: main's new commits whose message says "This reverts commit <sha>" (scanReverts): `revert` / `merged` { how: git }.
  */
-export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null, now, nowMs, dry = false, fresh = false } = {}) {
+export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null, now, nowMs, dry = false, fresh = false, record: write = record } = {}) {
   const out = [], t = nowMs ?? (now ? now().getTime() : Date.now()), at = now ? { now } : {};
-  const dlv = (ev, id, data, why) => { if (!dry) record(stateDir, { kind: 'deliverable', ev, id, by: 'checkin', data }, { views: false, ...at }); out.push({ dlv: id, ev, why }); };
+  const failed = {};
+  const attempt = (id, fn) => {
+    try { fn(); return true; }
+    catch (e) {   // this deliverable's read or write failed: report it once, keep the others moving and retry next pass
+      failed[id] ??= { state: e instanceof RecordError ? 'refused' : 'error', why: e?.message ?? String(e) };
+      return false;
+    }
+  };
+  // A hold reserves rulings for the holder. Git and GitHub facts belong to the launcher, like create, done and pr.
+  const dlv = (ev, id, data, why) => {
+    const by = ['pr', 'git', 'equivalent'].includes(data.how) ? 'launcher' : 'checkin';
+    if (!dry) write(stateDir, { kind: 'deliverable', ev, id, by, data }, { views: false, ...at });
+    out.push({ dlv: id, ev, why });
+  };
   // Even two DONEs in the same second at the same tip are different generations. A changed record waits for the next pass.
   const latch = (it, data, why) => {
     if (dry) return dlv('merged', it.id, data, why);
@@ -780,7 +804,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
       if (loadDeliverables(stateDir)[it.id]?.history.at(-1).seq === it.history.at(-1).seq) dlv('merged', it.id, data, why);
     });
   };
-  const q = (e, why) => { if (!dry) record(stateDir, { kind: 'question', by: 'checkin', ...e }, { views: project.views || {}, ...at }); out.push({ dlv: e.data.deliverable ?? e.dlv, ev: `question ${e.ev}`, why }); };
+  const q = (e, why) => { if (!dry) write(stateDir, { kind: 'question', by: 'checkin', ...e }, { views: project.views || {}, ...at }); out.push({ dlv: e.data.deliverable ?? e.dlv, ev: `question ${e.ev}`, why }); };
   const lastDoneAt = it => { const e = lastEv(it, ['done', 'create']); return Date.parse(e?.data?.done_utc || e?.ts); };
   // road-hardening S1: a PR GitHub still reports MERGED is no evidence once it is older than the newest revert (it is the merge that was reverted)
   const lastRevertAt = it => { const e = lastEv(it, ['revert']); return e ? Date.parse(e.ts) : -Infinity; };
@@ -796,40 +820,42 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
       return (cache[url] = { at: new Date(t).toISOString(), state: j.state, merged_at: j.mergedAt || null, merge_commit: j.mergeCommit?.oid || null, review: j.reviewDecision || null, closed_at: j.closedAt || null,
         draft: !!j.isDraft, auto: !!j.autoMergeRequest, head: j.headRefOid || null, merge_state: j.mergeStateStatus || null, checks: checksWord(j.statusCheckRollup) });
     };
-    for (const it of open()) {
+    for (const it of open()) attempt(it.id, () => {
       const p = lastEv(it, ['pr'])?.data;
-      if (!p?.url) continue;
+      if (!p?.url) return;
       for (const h of it.history) if (h.ev === 'pr' && h.data?.url && h.data.url !== p.url) ask(h.data.url);   // the earlier rounds' PRs
       const c = ask(p.url, true);
-      if (!c) continue;
+      if (!c) return;
       const tip = lastEv(it, ['done', 'create'])?.data?.tip;
       if (c.state === 'MERGED' && c.merged_at && Date.parse(c.merged_at) >= lastDoneAt(it) && Date.parse(c.merged_at) > lastRevertAt(it)
         && tip && c.head && (tip === c.head || isAncestor(it.data.repo, tip, c.head, git)))
         latch(it, { how: 'pr', tip, pr: p.number ?? null, url: p.url, merged_at: c.merged_at, ...(c.merge_commit ? { merge_commit: c.merge_commit } : {}) }, `PR #${p.number ?? '?'} merged ${c.merged_at}`);
-    }
-    if (!dry && JSON.stringify(cache) !== before) { const tmp = prFile(stateDir) + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(cache)); fs.renameSync(tmp, prFile(stateDir)); }
+    });
+    // Answers survive a failed append and are on disk before any ruling or git scan can fail.
+    if (!dry && JSON.stringify(cache) !== before) atomicWrite(prFile(stateDir), JSON.stringify(cache));
   }
   const qs = () => Object.values(loadShared(stateDir, 'question').items).filter(x => x.kind === 'question' && x.data?.ruling && x.data?.deliverable);
   const byId = loadDeliverables(stateDir);
-  for (const x of qs().filter(x => x.state === 'answered')) {
+  for (const x of qs().filter(x => x.state === 'answered')) attempt(x.data.deliverable, () => {
     const it = byId[x.data.deliverable], choice = x.answer?.choice;
-    if (!Object.values(RULING).includes(choice)) continue;   // free words, no option: the check-in reads them
+    if (failed[x.data.deliverable] || !Object.values(RULING).includes(choice)) return;   // free words, no option: the check-in reads them
     if (it && ['open', 'parked'].includes(it.state) && !mergeLatch(it)?.merged) {
       if (choice === RULING.merged) dlv('merged', it.id, { how: 'ruling', q: x.id, why: String(x.answer.text || 'the owner ruled it merged').slice(0, 600) }, `${x.id}: the owner ruled it merged`);
-      else dlv('still_open', it.id, { q: x.id, ...(x.answer.text ? { why: String(x.answer.text).slice(0, 600) } : {}) }, `${x.id}: the owner ruled it still open`);
+      else dlv('still_open', it.id, { how: 'ruling', q: x.id, ...(x.answer.text ? { why: String(x.answer.text).slice(0, 600) } : {}) }, `${x.id}: the owner ruled it still open`);
     }
     q({ ev: 'apply', id: x.id, data: { refs: [x.data.deliverable] }, dlv: x.data.deliverable }, `${x.id} applied`);
-  }
+  });
   const items = loadDeliverables(stateDir), view = deliverablesView({ stateDir, project, now: t, git }), rows = view.rows, asked = qs();
-  for (const r of rows) {
+  for (const r of rows) attempt(r.id, () => {
     const it = items[r.id];
-    if (!it || !['open', 'parked'].includes(it.state)) continue;
+    if (!it || !['open', 'parked'].includes(it.state)) return;
     if (r.merged_how && !r.merge_latched)
       latch(it, { how: r.merged_how, ...(r.tip ? { tip: r.tip } : {}), ...(r.merge_commit ? { merge_commit: r.merge_commit } : {}) }, r.state_word);
+    if (failed[r.id]) return;   // no ruling on incomplete evidence
     const openQ = asked.find(x => x.data.deliverable === r.id && x.state === 'open');
-    if (r.state !== 'unknown') { if (openQ) q({ ev: 'withdraw', id: openQ.id, data: { why: `${r.id} is ${r.state_word}: no ruling needed (closed by the tick)` }, dlv: r.id }, `${openQ.id} withdrawn`); continue; }
-    if (it.state !== 'open' || openQ || asked.some(x => x.data.deliverable === r.id && Date.parse(x.created) >= lastDoneAt(it))) continue;
-    if (!r.lane) { out.push({ dlv: r.id, ev: 'question not asked', why: NO_LANE(r.id) }); continue; }
+    if (r.state !== 'unknown') { if (openQ) q({ ev: 'withdraw', id: openQ.id, data: { why: `${r.id} is ${r.state_word}: no ruling needed (closed by the tick)` }, dlv: r.id }, `${openQ.id} withdrawn`); return; }
+    if (it.state !== 'open' || openQ || asked.some(x => x.data.deliverable === r.id && Date.parse(x.created) >= lastDoneAt(it))) return;
+    if (!r.lane) { failed[r.id] = { state: 'question not asked', why: NO_LANE(r.id) }; return; }
     let title = `${r.id} ${r.branch}: cannot tell if merged - mark merged or still open?`;
     if (title.length > 120) title = title.slice(0, 119) + '~';
     const body = [`${r.id}: ${r.delivers}`, `Cannot tell if merged: ${r.unknown_why}.`,
@@ -837,8 +863,13 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
     q({ ev: 'create', data: { title, lane: r.lane, body, class: 'iii', blocks: [], source: `deliverable ${r.id}`, deliverable: r.id, ruling: 'merged',
       options: [{ key: RULING.merged, text: 'Mark it merged: its work is on main (it leaves the Inbox and the merge backlog)', cost: 'none' },
         { key: RULING.open, text: 'Still open: its work is not on main yet (it reads DONE again and waits for a merge)', cost: 'stays in the backlog' }] } }, `asked: ${r.unknown_why}`);
-  }
-  scanReverts(stateDir, { mains: view.mains, git, dlv, now: t, dry });   // 5. road-hardening S2: a git revert on main
+  });
+  scanReverts(stateDir, { mains: view.mains, git, dlv, attempt, now: t, dry });   // 5. road-hardening S2: a git revert on main
+  // As in tickPaths: keep only this pass's failures. The tick and beat share the last state and words per deliverable.
+  const file = path.join(stateDir, 'deliverables-latch.json'), before = readJsonS(file) ?? {};
+  for (const [dlv, { state, why }] of Object.entries(failed))
+    if (before[dlv]?.state !== state || before[dlv]?.why !== why) out.push({ dlv, ev: state, why });
+  if (!dry && JSON.stringify(failed) !== JSON.stringify(before)) atomicWrite(file, JSON.stringify(failed));
   return out;
 }
 

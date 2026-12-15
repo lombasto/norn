@@ -59,7 +59,7 @@ test('drop: from open or parked to dropped with a why (<= 600 chars), the roles 
   s.ev('drop', { why: 'not wanted', q: 'Q-1' }, -1, 'checkin');
   const it = s.dlvs()[s.id];
   assert.equal(it.state, 'dropped'); assert.deepEqual(it.drop, { why: 'not wanted', q: 'Q-1' });
-  for (const [e, data, by] of [['done', { run: 'RUN-9' }, 'launcher'], ['pr', { url: 'https://github.com/o/r/pull/7', number: 7 }, 'launcher'], ['merged', { how: 'git' }, 'checkin'],
+  for (const [e, data, by] of [['done', { run: 'RUN-9' }, 'launcher'], ['pr', { url: 'https://github.com/o/r/pull/7', number: 7 }, 'launcher'], ['merged', { how: 'git' }, 'launcher'],
     ['park', { why: 'p' }, 'owner'], ['unpark', {}, 'owner'], ['supersede', { by: 'abc1234', why: 'w' }, 'owner'], ['still_open', {}, 'owner'], ['drop', { why: 'again' }, 'owner']])
     assert.throws(() => s.ev(e, data, 0, by), RecordError, `${e} after a drop`);
   // the open state drops too (the owner's role)
