@@ -953,6 +953,10 @@ export function noteCollideFree(state, run, now = Date.now()) {
   for (const col of was.cols || []) caseAction(state, col, 'released', { args: { run, held_min } });
   writeHolds(state, ({ [run]: _x, ...rest }) => rest);
 }
+function launchWarnings(j) {
+  const shown = j.warns.filter(h => h.verdict === 'warn');
+  return { shown, line: j.P.auto.tell_worker ? workerLine(shown) : null };
+}
 /**
  * the door at a start: null (not judged) | { held: [hits], j, lines } (a direct start that waits: startRun queues it) | { stamp, lines,
  * line } (it starts: the hits for the start record, the `collide:` lines for `norn run`, the worker's line or null).
@@ -967,9 +971,8 @@ export function collideDoor(o) {
     throw new CollideHeld(n.why);
   }
   if (o.fromQueue) noteCollideFree(o.state, o.fromQueue);
-  const shown = j.warns.filter(h => h.verdict === 'warn');
+  const { shown, line } = launchWarnings(j);
   for (const h of shown) caseOf(o.state, h, j, 'run');
-  const line = j.P.auto.tell_worker ? workerLine(shown) : null;
   if (line) for (const h of shown.filter(x => x.kind === 'territory' && x.files?.length)) caseAction(o.state, h.col, 'told', { args: { line } });
   return { stamp: shown.map(h => drop({ kind: h.kind, grade: h.grade ?? undefined, other: h.other, verdict: h.verdict, col: h.col })), lines: shown.flatMap(h => hitLines(h, j.me)), line };
 }
@@ -1017,7 +1020,7 @@ function withLaunchWarnings(o, col) {
   const intent = fix ? { ...o, resumeOf: undefined } : o;
   if (collideExempt(intent)) return o;
   const j = fix ? judgeLaunch(intent, { queued: o.fromQueue ?? null }) : null;
-  const line = j?.P.auto.tell_worker ? workerLine(j.warns) : col?.line;
+  const line = j ? launchWarnings(j).line : col?.line;
   const needed = s => s && !o.promptText?.includes(s);
   const folds = foldLines(o.state, o.lane).filter(needed);
   const notices = [needed(line) && line, folds.join('\n')].filter(Boolean);
