@@ -132,7 +132,7 @@ const settle = async state => {   // the fake check-in a full pass started
     for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
   }
 };
-const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq automerge paths plans lanes collide fold savings prune';
+const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq paths plans lanes collide fold savings prune';
 
 test("takeLock's held line names the holder's pid, reason and since when", () => {
   const { state, base } = limitBase('meta-ticklockwho-'), ts = new Date(Date.now() - 3 * 60000 - 5000).toISOString();
@@ -153,6 +153,17 @@ test('past the limit the phases on the table are skipped and one line names them
   assert.equal(calls.length, 0, 'the speed reading waits a tick');
   assert.match(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/, 'the phases line ends late');
   await settle(state);
+});
+
+test('past the limit after routine: automerge still runs between skipped PR questions and lane walks', () => {
+  let t = 0; const ph = phaseClock(() => t, 15 * 60e3);
+  t += 18 * 60e3; ph.lap('routine');
+  assert.equal(ph.skip('overlap'), true);
+  assert.equal(ph.skip('deploy'), true);
+  assert.equal(ph.skip('prq'), true);
+  assert.equal(ph.skip('automerge'), false);
+  assert.equal(ph.skip('paths'), true);
+  assert.equal(ph.over(), 'over the limit (18 min) after routine: skipped overlap deploy prq paths');
 });
 
 test('a phase that is never skipped runs past the limit', async () => {

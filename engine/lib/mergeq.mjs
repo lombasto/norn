@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fold, readEvents, recordsFile, noteRed } from './records.mjs';
+import { fold, readEvents, recordsFile, noteRed, idNum } from './records.mjs';
 import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables, afterHold, droppedIn } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
@@ -102,7 +102,7 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
       slop: slop ? storedSlop(stateDir, r, hash, v.mains, git) : 0 };   // RM-44 D1: the stored check of its tip (null = unchecked; the pick checks it) - not while off (META-BETA-PREP)
     if (lh) held.push({ id: r.id, branch: r.branch, ...lh, row }); else rows.push(row);
   }
-  rows.sort((a, b) => b.score - a.score || Number(a.id.slice(4)) - Number(b.id.slice(4)));
+  rows.sort((a, b) => b.score - a.score || idNum(a.id) - idNum(b.id) || a.id.localeCompare(b.id));
   return { rows, cfg, held };
 }
 

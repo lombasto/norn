@@ -64,14 +64,21 @@ test('measure: turn-1 context, its cache create, total cache reads and turns of 
   assert.equal(live.turns, 3); assert.equal(live.role, 'worker'); assert.equal(live.day, '2026-11-13'); assert.equal(live.src, 'transcript');
   // an ended run: the CLI final's usage (= the transcript sum of that process) and its num_turns
   const fin = w(path.join(st, 'final.json'), L({ num_turns: 7, usage: { cache_read_input_tokens: 99999 } }));
-  const ended = measureRun({ id: 'RUN-2', state: 'exited', created: '2026-11-13T09:59:59Z', updated: 'y', data: { kind: 'worker', executor: 'claude', session_id: 'sid-1', final: fin, lane: 'merge-c5' },
+  const ended = measureRun({ id: 'RUN-2', state: 'exited', created: '2026-11-13T09:59:59Z', updated: 'y', data: { kind: 'worker', executor: 'claude', session_id: 'sid-1', final: fin, lane: 'mq', stage: 'MERGE' },
     end: { usage: { cache_read_input_tokens: 99999, cache_creation_input_tokens: 5 }, transcript: f } }, { projectsDir: pdir });
   assert.equal(ended.cache_read, 99999); assert.equal(ended.turns, 7); assert.equal(ended.turn1, 22002); assert.equal(ended.role, 'merge'); assert.equal(ended.src, 'end');
   // a resume of the same session: its turn 1 is the first API call at / after its own start
   const resumed = measureRun({ id: 'RUN-3', state: 'running', created: '2026-11-13T10:01:30Z', updated: 'z', data: { kind: 'worker', executor: 'claude', session_id: 'sid-1' } }, { projectsDir: pdir });
   assert.equal(resumed.turn1, 2 + 300 + 22000);
-  assert.equal(roleOfRun({ data: { kind: 'checkin' } }), 'checkin'); assert.equal(roleOfRun({ data: { kind: 'worker', lane: 'door-32' } }), 'merge');
+  assert.equal(roleOfRun({ data: { kind: 'checkin' } }), 'checkin'); assert.equal(roleOfRun({ data: { kind: 'worker', lane: 'door-32' } }), 'worker');
   assert.equal(roleOfRun({ data: { kind: 'worker', lane: 'water' } }), 'worker');
+});
+
+test('an ended run keeps its stored measurements but not a role inferred from its lane', () => {
+  const run = { id: 'RUN-1', state: 'exited', data: { kind: 'worker', lane: 'merge-policy', stage: 'S1' } };
+  const store = { runs: new Map([[run.id, { role: 'merge', turn1: 1234 }]]), set: () => null };
+  const m = measureRun(run, { store });
+  assert.deepEqual([m.role, m.turn1], ['worker', 1234]);
 });
 
 test('explain: the standing context split into its parts from the first request, ~tokens shared out by tokensOf of the measured turn 1', () => {
