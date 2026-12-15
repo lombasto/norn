@@ -44,15 +44,30 @@ test('page queries round-trip and do not apply another page’s filters', () => 
 test('each stream source refreshes its consumers even when it also refreshes the strip', () => {
   const parts = 'runs spend slop tests context code settings adopt';
   for (const [event, key, pages] of [
-    ['rec', 'runs', 'lanes runs spend tests records dwarves roadmap'],
-    ['rec', 'records', 'lanes runs spend records dwarves roadmap adopt'],
+    ['rec', 'runs', 'lanes runs spend slop tests records dwarves roadmap settings adopt'],
+    ['rec', 'records', 'lanes runs spend slop tests context records dwarves roadmap settings adopt'],
+    ['rec', 'adopt', 'adopt'], ['rec', 'waivers', 'slop'],
     ['rec', 'deliverables', 'lanes dwarves roadmap'], ['rec', 'mail', 'lanes runs records'], ['rec', 'collide', 'lanes'],
     ['derived', 'ledger', parts + ' records ledger'], ['derived', 'docs', parts + ' docs'], ['derived', 'ins', parts + ' docs'],
+    ['derived', 'dlv', parts + ' lanes'], ['derived', 'branches', parts + ' lanes'],
+    ['derived', 'reading', parts], ['derived', 'live', parts], ['derived', 'account', parts],
     ['derived', 'roadmap', parts + ' lanes roadmap'], ['derived', 'plan', parts + ' lanes'], ['derived', 'guard', parts], ['state', '', 'settings'],
   ]) {
     const why = keysOf(event, { file: key + '.jsonl', parts: [key] });
     for (const tab of Object.keys(PAGES)) assert.equal(refetchFor(tab, why).page, pages.split(' ').includes(tab), `${event} ${key}: ${tab}`);
   }
+});
+
+test('Docs reads proposal runs on Rules, not when reading a file', () => {
+  const why = keysOf('rec', { file: 'runs.jsonl' });
+  assert.equal(refetchFor('docs', why, 'rules').page, true);
+  assert.equal(refetchFor('docs', why, 'files').page, false);
+});
+
+test('switching away from Lanes clears the row targeted by the URL', () => {
+  const s = { tab: 'lanes', sub: 'lanes', place: { tab: 'lanes', id: 'a' }, placeGo: true };
+  changeSubview(s, 'lanes'); assert.equal(s.place.id, 'a');
+  changeSubview(s, 'branches'); assert.equal(s.place, null); assert.ok(!s.placeGo);
 });
 
 test('switching views drops incompatible selections, but a dossier keeps its dwarf until page navigation', () => {
