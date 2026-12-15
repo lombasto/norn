@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findExe } from './paths.mjs';
+import { LIVE_HARNESSES } from './models.mjs';
 import { cliProblems, capsProblems, CLI_TYPE } from './executors.mjs';
 
 export const PRESETS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets');
@@ -43,7 +44,10 @@ export function presetProblems(name, p) {
   const keys = KEY_FIELDS.filter(k => Object.hasOwn(p, k));
   if (keys.length) errs.push(`no keys or env in a preset (${keys.join(', ')})`);
   if (p.install_dirs !== undefined && !(Array.isArray(p.install_dirs) && p.install_dirs.every(d => typeof d === 'string' && d))) errs.push('install_dirs must be a list of folders');
-  if (p.model_list !== undefined) errs.push(...modelListProblems(p.model_list));
+  if (p.model_list !== undefined) {
+    if (Object.hasOwn(LIVE_HARNESSES, name)) errs.push('model_list shares a source name with a harness');
+    errs.push(...modelListProblems(p.model_list));
+  }
   const at = 'x', strip = s => s.replace(/^x./, '');
   errs.push(...cliProblems(at, { ...p, model: '-' }).filter(e => !e.startsWith('x.caps') && !/caps.modes lacks/.test(e)).map(strip));
   errs.push(...capsProblems(at, p, { required: true }).map(strip));
@@ -51,7 +55,8 @@ export function presetProblems(name, p) {
 }
 
 // model_list { args, line, default }: line = a pattern whose first group is the id of an id line; default = a pattern of the default's line
-const pattern = (s, groups) => { try { return typeof s === 'string' && new RegExp(`${s}|`).exec('').length - 1 >= groups; } catch { return false; } };   // not a pattern: false, so the preset is refused at load
+// An empty first alternative counts all captures without running the pattern or masking a trailing backslash.
+const pattern = (s, groups) => { try { return typeof s === 'string' && new RegExp(`|${s}`).exec('').length - 1 >= groups; } catch { return false; } };   // not a pattern: false, so the preset is refused at load
 function modelListProblems(l) {
   if (!l || typeof l !== 'object' || Array.isArray(l)) return ['model_list must be { args, line, default }'];
   return [...(Array.isArray(l.args) && l.args.length && l.args.every(a => typeof a === 'string') ? [] : ['model_list.args must be a non-empty list of strings']),
@@ -87,8 +92,5 @@ export function expandPresets(obj, dir = PRESETS_DIR) {
  */
 export function presetExe(entry, env = process.env) {
   if (!entry?.preset) return entry?.exe;
-  const exe = entry.exe;
-  if (!exe) return null;
-  if (path.isAbsolute(exe) || /[\/]/.test(exe)) return fs.existsSync(exe) ? exe : null;
-  return findExe(exe, entry.install_dirs, { env });
+  return entry.exe ? findExe(entry.exe, entry.install_dirs, { env }) : null;
 }
