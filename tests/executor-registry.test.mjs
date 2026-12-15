@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
+import { cycles } from '../engine/lib/codegraph.mjs';
 import { BUILTIN, capsOfRun, executorInfo, runHarness } from '../engine/lib/executors.mjs';
 import { adapterFor, capsMatrix, chatExecutors, checkinBar, checkinExecutors } from '../engine/lib/harness/index.mjs';
 import { knownExecutors, knownModels } from '../engine/lib/launchargs.mjs';
@@ -33,6 +34,19 @@ function launch(executor, budget = {}) {
   assert.ok(cmd.args.includes(parts.model));
   return { parts, adapter, row, cmd };
 }
+
+test('the model catalogue has no static import cycle through the registry, adapters or presets', () => {
+  // Walk the worktree, not a graph cached at HEAD: two branches can close a cycle only when merged.
+  const files = new Set(['engine/lib/models.mjs']), edges = [];
+  for (const from of files) {
+    const text = fs.readFileSync(new URL(`../${from}`, import.meta.url), 'utf8');
+    for (const [, spec] of text.matchAll(/^\s*(?:import|export)\s+(?:[^;]*?\bfrom\s*)?['"](\.\.?\/[^'"]+\.mjs)['"]/gm)) {
+      const to = path.posix.join(path.posix.dirname(from), spec);
+      files.add(to); edges.push({ from, to, kind: 'import' });
+    }
+  }
+  assert.deepEqual(cycles({ edges }).cycles, []);
+});
 
 test('built-in: worker budget, lean flags, controller and capability report agree', () => {
   const { parts, row, cmd } = launch('claude', { claude_model: 'sonnet', claude_effort: 'high' });
