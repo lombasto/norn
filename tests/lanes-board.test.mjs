@@ -11,6 +11,7 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
 import { LANE_SHOW, lanes, lanesPage, laneDetail } from '../engine/dash/pages/lanes.mjs';
+import { pageActions } from '../engine/dash/shell.mjs';
 import { pageState } from '../engine/dash/ui.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -321,7 +322,10 @@ test('lanes-planned S4: a 409 shows its reason on the row and the rows reload', 
 test('lanes-planned S4 (the S3 gap): a planned row\'s item chip carries its project under All projects (index.html passes data-project to ridGo); the select posts on change', () => {
   const html = fs.readFileSync(fileURLToPath(new URL('../engine/dash/index.html', import.meta.url)), 'utf8');
   assert.match(html, /const rid = e\.target\.closest\('a\[data-rid\]'\);[^\n]*\n\s*if \(rid\) \{ e\.preventDefault\(\); ridGo\(rid\.dataset\.rid, rid\.dataset\.project\); return; \}/);
-  assert.match(html, /if \(e\.target\.matches\('\[data-act="plan-hz"\]'\)\) planHz\(e\.target, C\);/, 'a change, not a click, posts');
+  assert.match(html, /ACTS\[e\.target\.dataset\.act\]\(e\.target, C, e\)/);
+  const b = { tagName: 'SELECT' };
+  const table = pageActions({ count: () => assert.fail('opening a select is not an edit') });
+  table['plan-hz'](b, {}, { type: 'click' });
 });
 
 // readable-text S4 (PLAN section 5, RM-b-30): a lane's texts go through the one renderer (prose.mjs) - the row's line, the story's rulings and

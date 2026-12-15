@@ -20,6 +20,7 @@ import { readPrs } from './prcache.mjs';
 import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
 import { record, loadState, laneName, idNum as runNum } from './records.mjs';
+import { sleepMs } from './views.mjs';
 import { readSync, writeSync } from './claims.mjs';
 import { isWork } from './gate.mjs';
 import { isMergeRun } from './checkins.mjs';
@@ -96,10 +97,16 @@ function readGatePr(gh, owner, name, number) {
   return { head: pr.headRefOid, base: pr.baseRefName, merge_state: pr.mergeStateStatus || null, rollup: last?.statusCheckRollup?.contexts?.nodes || [], rollup_of: last?.oid || null };
 }
 // the PR read (readGatePr) and its base branch's required contexts (the rules, type required_status_checks) -> { ...the PR, required } | { head?, why }
-function gateReads(gh, url) {
+function gateReads(gh, url, expectedHead, pause) {
   const [, slug, owner, name, number] = String(url).match(/github\.com\/(([^/]+)\/([^/]+))\/pull\/(\d+)/) || [];
   if (!slug) return { why: `the PR's checks could not be read: ${url} is no GitHub PR URL` };
-  const pr = readGatePr(gh, owner, name, number);
+  // After a merge into the base, the first read starts GitHub's recomputation. Give it a few seconds (3 pauses of 2 s
+  // cap the tick's added sleep at 6 s per PR). Judge only the last snapshot, including its head, rollup and base.
+  let pr = readGatePr(gh, owner, name, number);
+  for (let i = 0; i < 3 && !pr.why && pr.head === expectedHead && (!pr.merge_state || pr.merge_state === 'UNKNOWN'); i++) {
+    pause(2000);
+    pr = readGatePr(gh, owner, name, number);
+  }
   if (pr.why) return pr;
   const r = gh(['api', `repos/${slug}/rules/branches/${pr.base}`]), rules = ghJson(r);
   if (!Array.isArray(rules)) return { head: pr.head, why: `the rules of ${pr.base} could not be read: ${r.code === 0 ? 'no list' : firstLine(r)}` };
@@ -121,8 +128,11 @@ function prGate(g, o) {
   if (j.absent) return absentWait(j.absent.join(', '), head, o);
   return MERGEABLE_NOW.includes(g.merge_state) ? null : wait(`waits until GitHub can merge it now (${g.merge_state || 'no merge state'}): no auto-merge armed`);
 }
-export function autoMerge(gh, url, { expectedHead, prev = null, waitMin = checkWaitMin(), now = Date.now() } = {}) {
-  const g = gateReads(gh, url), head = g.head;
+export function autoMerge(gh, url, { expectedHead, prev = null, waitMin = checkWaitMin(), now = Date.now(), pause = sleepMs } = {}) {
+  let g;
+  try { g = gateReads(gh, url, expectedHead, pause); }
+  catch (e) { return { on: false, why: `the PR's checks could not be read: ${firstLine({ err: e?.message || String(e) })}` }; } // a thrown read refuses only this PR; the tick continues
+  const head = g.head;
   if (g.why) return { on: false, why: g.why, ...(head ? { head } : {}) };
   // The caller judged the fetched or cached head. A push since then needs a new review decision, even with green checks.
   if (head !== expectedHead) return { on: false, head, why: null, wait: `waits for review of the new head ${s7(head)}` };
@@ -273,7 +283,7 @@ export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) 
  */
 const AUTO_RETRY_MS = 60 * 60e3;   // the repository's auto-merge setting may have changed: one `gh pr merge` per refused PR per hour at most
 const askAgain = (t, c, now) => !t || t.held || t.head !== c.head || !!t.wait || (!t.on && ((MERGEABLE_NOW.includes(c.merge_state) && c.merge_state !== t.merge_state) || now - Date.parse(t.at) > AUTO_RETRY_MS));
-export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = false } = {}) {
+export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = false, pause } = {}) {
   if (dry) return [];
   const on = autoMergeOn(project.policy), { review, main, remote } = mergeConfig(project), cache = readPrs(stateDir), tries = readAutoTries(stateDir), waitMin = checkWaitMin(project.policy), out = [];
   const look = lookInputs(stateDir), git = makeGit();   // look-pr S1: the look hold dates a PR's head in the deliverable's repo
@@ -288,7 +298,7 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = fal
     const armed = c.auto && ownArm(t) && Date.parse(c.at) >= Date.parse(t.at);
     if (armed) { const back = takeBackArm(stateDir, gh, url, c.head); out.push({ dlv: it.id, url, auto: back.off ? 'held' : 'refused', why: back.why }); if (!back.off) continue; }
     else if (c.auto || !askAgain(t, c, Date.now())) continue;
-    const a = autoMerge(gh, url, { expectedHead: c.head, prev: t, waitMin });
+    const a = autoMerge(gh, url, { expectedHead: c.head, prev: t, waitMin, pause });
     noteAutoTry(stateDir, url, tryOf(a, c.head, { merge_state: c.merge_state ?? null }));
     if (!a.wait) out.push({ dlv: it.id, url, auto: a.on ? 'on' : 'refused', why: a.why });
   }

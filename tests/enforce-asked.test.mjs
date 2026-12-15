@@ -12,7 +12,8 @@ import { dupRefusal } from '../engine/dash/ui.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
+import { pageActions } from '../engine/dash/shell.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
 
 const NEW_ID = 'A-7e1ba66d76', OLD_ID = 'A-bf673feaf3';
 const card = (id = NEW_ID, members = ['DIR-8', 'DIR-11', 'DIR-20', 'DIR-23']) => ({ id, phase: 'P3', key: 'rule-repeated', severity: 'medium', surface: 'repeated correction',
@@ -53,9 +54,9 @@ test('the DIR-22 shape: card + its existing directive -> "Asked as DIR-n (active
 });
 
 test('Approve is one tap and records the card; a dashboard duplicate refusal names the match, Open / Replace it with this wording', async () => {
-  const html = fs.readFileSync(path.join(ENGINE, 'dash', 'index.html'), 'utf8');
-  assert.doesNotMatch(html, /adv-approve' && confirm/, 'no confirm() before Approve');
-  assert.match(html, /d\.act === 'adv-approve'\) \{ dirSend\(\{ project: d\.project \|\| p, text: d\.text, card: d\.id \}\)/);
+  const sent = [], dataset = { project: 'kestrel', id: NEW_ID, text: card().approve };
+  pageActions({ count() {} })['adv-approve']({ dataset }, { dirSend: x => sent.push(x) });
+  assert.deepEqual(sent, [{ project: 'kestrel', text: dataset.text, card: NEW_ID }]);
   const f = await fixture();
   try {
     const S = f.pa.state;

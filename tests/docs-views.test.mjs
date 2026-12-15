@@ -106,7 +106,7 @@ test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what t
   assert.match(html, /id="drule-D-rule-3">[^]*?slop · off/);
 });
 
-test('each filter chip: all, unchecked, broken lately (not measured), costly, cold - its count over every rule, &show= picks it', () => {
+test('each filter chip: all, unchecked, broken lately (not measured), costly, cold - its count over every rule, &show= picks it', t => {
   const v = scan(60), P = rulesPart(v);
   assert.deepEqual(RULE_SHOW.map(([k]) => k), ['all', 'unchecked', 'broken', 'costly', 'cold']);
   assert.equal(P.counts.all, 60);
@@ -126,10 +126,14 @@ test('each filter chip: all, unchecked, broken lately (not measured), costly, co
   assert.doesNotMatch(none + page('broken'), /not built yet/);
   assert.match(page('all'), /data-show="broken" aria-pressed="false" title="not measured"/);
   assert.match(page('bogus'), /data-show="all" aria-pressed="true"/, 'an unknown filter is all');
-  const idx = fs.readFileSync(path.join(ROOT, 'engine/dash/index.html'), 'utf8');
+  const old = globalThis.history, urls = [];
+  t.after(() => { if (old === undefined) delete globalThis.history; else globalThis.history = old; });
+  globalThis.history = { replaceState: (a, b, url) => urls.push(url) };
   const state = pageState('docs', new URLSearchParams('sub=rules&show=unchecked'));
   assert.equal(state.docShow, 'unchecked'); assert.equal(pageQuery(state), '&sub=rules&show=unchecked');
-  assert.match(idx, /d\.act === 'docs-show'/);
+  const show = pageActions({ count() {} })['docs-show'];
+  for (const key of ['broken', 'unknown']) show({ dataset: { show: key } }, { S: state, tabUrl: () => pageQuery(state), render() {} });
+  assert.deepEqual(urls, ['&sub=rules&show=broken', '&sub=rules']);
 });
 
 test('Guarantors: every check once with the rules it backs, what it stops, who it binds; a check no rule explains is a row with that mark', () => {

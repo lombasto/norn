@@ -162,7 +162,7 @@ test('the Basic / All bar heads Settings with the counts; the profile card lost 
       assert.ok(hid > 0); assert.equal(levelCounts(d).sections, hid);
       assert.ok(bar.includes(`data-hides="Basic hides ${all - basic} settings in ${hid} sections."`));
       assert.ok(bar.includes(level === 'basic' ? `>Basic hides ${all - basic} settings in ${hid} sections.<` : '>All settings shown.<'));
-      const more = html.match(/<button class="navmore" id="set-navmore" data-set-level="all"( hidden)?>(\d+) more sections in All<\/button>/);
+      const more = html.match(/<button data-act="set-level" class="navmore" id="set-navmore" data-set-level="all"( hidden)?>(\d+) more sections in All<\/button>/);
       assert.ok(more, 'the nav ends with the line to All'); assert.equal(Number(more[2]), hid); assert.equal(!!more[1], level === 'all');
       const card = html.match(/<div class="sprofile card" id="set-profile">[\s\S]*?<div class="settings">/)[0];
       assert.ok(!card.includes('data-set-level'), 'no Basic / All in the profile card');

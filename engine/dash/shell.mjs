@@ -8,7 +8,8 @@
 // (renderCog), which opens Settings over the page - Settings is on neither the bar nor the More sheet; right of the cog, Norn's version (renderVersion).
 // LANES and RUNS build on: BAR / MORE ids, renderBar / renderMore / renderStatus markup ids (#tabs, #tab-<id>, #more-sheet,
 // #status-strip), PAGE_KEYS (from the page descriptors in ui.mjs), routeTab.
-import { TABS, PAGES } from './ui.mjs';
+import { confirmAct } from './confirm.mjs';
+import { TABS, PAGES, changeSubview } from './ui.mjs';
 import { acts as inboxActs } from './pages/inbox-acts.mjs';
 import { esc, fin, int, pct, fmtTime, worstState, scopeWords } from './cells.mjs';
 import { reachPanel } from './pages/settings.mjs';
@@ -26,18 +27,45 @@ const LABEL = Object.fromEntries(TABS);
 /** the page a ?tab= value opens: a page id itself (or the setup page), anything else Lanes */
 export const routeTab = id => (Object.hasOwn(PAGES, id) ? id : 'lanes');
 
+// Shared navigation, viewers and the header's pause menu have no current-page owner.
+const acts = {
+  more: (b, c) => c.moreShow(!c.S.moreOpen),
+  rid: (b, c, e) => { e.preventDefault(); c.ridGo(b.dataset.rid, b.dataset.project); },
+  sub: ({ dataset: d }, { S, tabUrl, render }) => { changeSubview(S, d.sub); history.pushState(null, '', tabUrl()); render(); },
+  'sub-more': (b, { S, render }) => { S.subLimit = (S.subLimit || S.last?.limit || 40) + 40; render(); },
+  'reload-keep': (b, c) => c.reloadKeep(),
+  'pic-open': (b, c) => c.picView.open(b),
+  'pause-mode': ({ dataset: d }, { S, act, post }) => act(() => post('/api/pause', { project: S.project, mode: d.mode })),
+  'pause-half': (b, { S, post, pausePaint, err }) => post('/api/pause/half', { project: S.project }).then(h => { S.half = h; pausePaint(); }, e => err(e.message)),
+  'pause-half-go': ({ dataset: d }, { S, act, post }) => act(async () => { await post('/api/pause', { project: S.project, runs: d.runs.split(','), why: 'pause half' }); S.half = null; }),
+  'pause-resume-all': (b, { S, act, post }) => act(() => post('/api/pause', { project: S.project, resume: 'all' })),
+  'rate-lift': ({ dataset: d }, { S, act, post }) => { const t = prompt('Lift the rate hold for 2 h: new Claude work starts past the hourly cap in every project; the rate stays shown and the lift ends by itself. Why? (your words go in the decision)');
+    if (t?.trim()) act(() => post('/api/rate', { project: d.project || S.project, lift: 120, why: t })); },
+  'rate-end': (b, { S, act, post }) => { if (confirmAct({ does: 'End the rate hold lift now: the hourly cap holds again at once, in every project.', undo: 'Lift for 2 h again, in this menu' })) return act(() => post('/api/rate', { project: S.project, end: true })); },
+};
+// These must run before a nested row or the thread's own button listener can consume the same click.
+const captureActs = {
+  'diff-open': (b, c) => c.dvOpen(b),
+  'chat-older': (b, c) => c.chatView.older(),
+};
+
 // A handler has one owner. Capture the owner at registration so the dispatched function and its count cannot drift.
-export function pageActions(useCount, local = {}) {
+export function pageActions(useCount, pages = PAGES) {
   const table = Object.create(null);
-  function register(url, acts) {
-    for (const [key, run] of Object.entries(acts)) {
+  function register(url, handlers, capture = false) {
+    for (const [key, run] of Object.entries(handlers)) {
       if (table[key]) throw new Error(`duplicate dashboard action: ${key}`);
-      table[key] = (b, c, e) => { useCount.count(url, key); return run(b, c, e); };
+      table[key] = (b, c, e) => {
+        if (e?.type === 'click' && (b.tagName === 'INPUT' || b.tagName === 'SELECT')) return;   // opening a picker is not a change
+        useCount.count(url, key); return run(b, c, e);
+      };
+      table[key].capture = capture;
     }
   }
-  for (const [id, page] of Object.entries(PAGES)) if (page.acts) register(page.actsUrl ?? `/pages/${id}-acts.mjs`, page.acts);
+  for (const [id, page] of Object.entries(pages)) register(page.actsUrl ?? `/pages/${id}-acts.mjs`, page.acts);
   register('/pages/inbox-acts.mjs', inboxActs);   // controller window, on every page
-  register('/', local);
+  register('/shell.mjs', acts);
+  register('/shell.mjs', captureActs, true);
   return table;
 }
 
@@ -140,8 +168,9 @@ export function keysOf(ev, data = {}) {
 }
 /** what a render with these reasons refetches on page tab. Reasons outside the keys (the scheduler's 'again' / 'visible', a chat
  *  line - the Controller's thread repaints itself) add nothing; an empty list is a direct render (both) */
-export function refetchFor(tab, why = []) {
+export function refetchFor(tab, why = [], sub = null) {
   if (!why.length || why.includes('all')) return { strip: true, page: true };
-  const keys = new Set(why);
-  return { strip: keys.has('strip'), page: (PAGE_KEYS[tab] || []).some(k => keys.has(k)) };
+  const keys = new Set(why), views = PAGES[tab]?.viewKeys;
+  const extra = views && Object.hasOwn(views, sub) ? views[sub] : [];
+  return { strip: keys.has('strip'), page: [...(PAGE_KEYS[tab] || []), ...extra].some(k => keys.has(k)) };
 }

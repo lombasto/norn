@@ -1,6 +1,8 @@
 // ui-pass S6 (act without fear, RM-b-38): one confirmation helper (engine/dash/confirm.mjs confirmAct: what the act does, then "can't be
 // undone" or where the undo is), the acts that start paid work or cannot be undone ask first (owner Q-b-82), the state-changing controls
 // state their effect in a title, and act() ends in one "done: <what>" line with Undo where an inverse exists. Pure + source checks only.
+// reads: engine/dash/index.html, engine/dash/pages/*.mjs, engine/dash/shell.mjs
+import { pageActions } from '../engine/dash/shell.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,17 +36,27 @@ test('the result line: "done: <what>", escaped, with an Undo button only where a
   assert.equal(undoOf({ act: 'stop', project: 'p', run: 'RUN-2' }), null);
 });
 
-test('index.html: no one-off confirm() is left; every confirmation goes through confirmAct', () => {
-  const h = src('index.html');
+test('the page and its action modules use confirmAct for confirmations', () => {
+  const h = ['index.html', 'shell.mjs', ...fs.readdirSync(path.join(DASH, 'pages')).filter(f => f.endsWith('.mjs')).map(f => 'pages/' + f)].map(src).join('\n');
   assert.deepEqual(h.match(/(?<![\w.])confirm\(/g) ?? [], [], 'a bare confirm( call');
   assert.ok((h.match(/confirmAct\(\{ does: /g) ?? []).length >= 14, 'the 14 one-off confirms use the helper');
 });
 
-test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask first', () => {
+test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask first', t => {
   const h = src('index.html');
   assert.match(h, /\$\('#tick'\)\.onclick = \(\) => \{ if \(!confirmAct\(\{ does: [^\n]*check-in/, 'Run tick now asks first: it starts paid work');
-  assert.match(h, /d\.act === 'fixresult' && \(d\.declined === '1' \|\| confirmAct\(\{ does: d\.choice === 'discard'/, 'Discard asks first as Apply does; Close on a declined card (nothing left to throw away) does not');
-  assert.match(h, /d\.act === 'stop'\) \{ const t = prompt\(`Stop \$\{d\.run\} now: it ends where it is\. What is meant by it\?/, 'Stop asks what is meant (RM-a-134), not a yes / no');
+  const table = pageActions({ count() {} }), questions = [], calls = [], c = { S: {}, act: fn => fn(), post: (...a) => calls.push(a) };
+  const b = { dataset: { project: 'p', run: 'RUN-5', choice: 'discard' } };
+  const { confirm, prompt } = globalThis;
+  t.after(() => { if (confirm === undefined) delete globalThis.confirm; else globalThis.confirm = confirm;
+    if (prompt === undefined) delete globalThis.prompt; else globalThis.prompt = prompt; });
+  globalThis.confirm = globalThis.prompt = q => { questions.push(q); return null; };
+  table.fixresult(b, c); table.stop(b, c);
+  assert.match(questions[0], /^Discard the fix from RUN-5/); assert.match(questions[1], /^Stop RUN-5 now: it ends where it is\. What is meant by it\?/);
+  assert.deepEqual(calls, []);
+  b.dataset.declined = '1'; table.fixresult(b, c);
+  assert.equal(questions.length, 2, 'nothing to discard on a declined card');
+  assert.deepEqual(calls, [['/api/fixresult', { project: 'p', run: 'RUN-5', choice: 'discard', skip: [] }]]);
 });
 
 test('act() shows one result line and the clicked control names it', () => {

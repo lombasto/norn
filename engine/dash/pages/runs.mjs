@@ -15,9 +15,7 @@ import { LANE_SHOW, prioSelect, prioChip, laneUndoBar } from './lanes.mjs';
 import { closeBtn } from '../norn/assets.mjs';
 import { renderProse, pageProse, proseLine } from '../prose.mjs';
 
-// RM-34: a run's lane (a link to its row on Lanes, every filter on so it shows; data-act="rid" has no handler: inside a run-open row
-// the click falls through to index.html's data-rid path) and the stage beside it; a check-in reads "check-in",
-// a run with no lane (a talk session) a dash
+// A lane link inside a run-open row owns its click (the shell's rid action); a check-in shows no lane.
 const LANES_ALL = LANE_SHOW.map(([k]) => k).join(',');
 export const runLane = n => n.kind === 'checkin' ? 'check-in' : !n.lane ? dash
   : `<a class="lanelink" data-act="rid" data-rid="L:${esc(n.lane)}" href="?project=${encodeURIComponent(n.project ?? '')}&tab=lanes&show=${LANES_ALL}">${esc(n.lane)}</a>${n.stage ? ` · ${esc(n.stage)}` : ''}`;

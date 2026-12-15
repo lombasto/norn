@@ -9,7 +9,7 @@ import { pageActions } from '../engine/dash/shell.mjs';
 
 test('Save names resolves through the shell, counts once, and shows success or failure', async t => {
   const html = fs.readFileSync(`${ENGINE}/dash/index.html`, 'utf8');
-  assert.match(html, /const ACTS = pageActions\(useCount,/);
+  assert.match(html, /const ACTS = pageActions\(useCount\)/);
   const counts = [], registered = pageActions({ count: (...x) => counts.push(x) });
   const page = settings({ project: 'kestrel', sections: [{ id: 'sync', subs: [{ pane: true, id: 'machine' }] }], settings: [], sync: { home: 'a' } }, {});
   const [, act, project] = /data-act="([^"]+)" data-project="([^"]+)">Save names/.exec(page);
