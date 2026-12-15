@@ -178,11 +178,13 @@ test('adopt show: a pick part marks no line [x] until one is picked, then only t
 // ---------- apply ----------
 // Lose the reply after the write itself: even a checkpoint immediately following the write cannot have landed.
 for (const after of ['decision', 'directive', 'brief', 'link']) test(`interrupted adoption after ${after}: retry finishes each effect once`, async t => {
-  const b = base(), state = path.join(b, 'state', 'demo'), root = repo(path.join(b, 'repo'), { 'README.md': '# Demo\n' });
+  // A legacy line still matches after the link changes, so count link events, not just the folded links.
+  const legacy = after === 'link', files = legacy ? { 'ROADMAP.md': '# Roadmap\n\n## Now\n- [ ] Parse one file\n' } : { 'README.md': '# Demo\n' };
+  const b = base(), state = path.join(b, 'state', 'demo'), root = repo(path.join(b, 'repo'), files);
   const file = path.join(b, 'project.json'), project = { name: 'demo', root, file, state, lane_defaults: { worktree: path.join(state, 'wt', '${lane}') } };
   fs.writeFileSync(file, '{}');
   const by = 'owner', first = 'Parse one file', brief = path.join(state, 'briefs', 'parse-one-file.md');
-  const { parts } = adoptStart(state, { project, by, answers: { first } });
+  const { parts } = adoptStart(state, { project, by, answers: legacy ? {} : { first } });
   for (const { id: part } of parts) {
     const verdict = ['profile', 'roadmap', 'first'].includes(part) ? 'approve' : 'skip';
     const pick = part === 'profile' ? 'try-it' : part === 'first' ? 'f1' : undefined;
@@ -205,6 +207,7 @@ for (const after of ['decision', 'directive', 'brief', 'link']) test(`interrupte
   const open = proposalOf(state);
   assert.equal(open.state, 'open');
   assert.ok(!open.parts.find(p => p.id === 'first').applied);
+  if (after === 'brief' || after === 'link') fs.appendFileSync(brief, 'Owner note\n');
   const retry = after === 'decision' ? await adoptApply(state, { project, by }) : await adoptApplyAsync(state, { project, by: 'dashboard' });
   const creates = readEvents(recordsFile(state, 'decision')).filter(e => e.ev === 'create');
   const road = readEvents(recordsFile(state, 'item'));
@@ -212,6 +215,7 @@ for (const after of ['decision', 'directive', 'brief', 'link']) test(`interrupte
   assert.equal(road.filter(e => e.ev === 'create' && e.data.kind === 'item').length, 1);
   assert.deepEqual(road.filter(e => e.ev === 'link').map(e => e.data.links), [['lane:parse-one-file']]);
   assert.match(fs.readFileSync(brief, 'utf8'), /Parse one file/);
+  if (after === 'brief' || after === 'link') assert.match(fs.readFileSync(brief, 'utf8'), /Owner note/);
   if (after !== 'decision') assert.ok(open.parts.find(p => p.id === 'profile').applied, 'profile checkpoint precedes the lane');
   assert.ok(retry.complete);
   const p = proposalOf(state);
