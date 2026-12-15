@@ -75,14 +75,13 @@ export function mergeCatalogue(builtIn, live) {
     if (h === 'claude' && s.aliases && Object.keys(s.aliases).length) aliases.claude = { ...s.aliases };
   }
   // a preset's list goes after every harness's: an id two lists share (claude-opus-5-5 on grok) stays its harness's (modelInfo takes the first)
-  for (const [n, s] of Object.entries(live?.presets || {})) {
-    if (!s || typeof s !== 'object') continue;
-    sources[n] = { at: s.at ?? null, ok: !!s.ok, cli: s.cli ?? null, how: s.how ?? null, error: s.error ?? null, preset: n, default: s.default ?? null };
-    models = [...models, ...(Array.isArray(s.models) ? s.models : []).map(m => ({ id: m.id, harness: n, family: null, version: [0, 0], label: m.id === s.default ? `${m.id} (default)` : m.id,
-      tiers: [], efforts: [], coordinator: false, source: 'live', seen: s.at ?? null, offered: true }))];
-  }
-  return { ...builtIn, sources, aliases, models };
+  const ps = Object.entries(live?.presets || {}).filter(([, s]) => s && typeof s === 'object');
+  for (const [n, s] of ps) sources[n] = { at: s.at ?? null, ok: !!s.ok, cli: s.cli ?? null, how: s.how ?? null, error: s.error ?? null, preset: n, default: s.default ?? null };
+  return { ...builtIn, sources, aliases, models: [...models, ...ps.flatMap(([n, s]) => presetModels(n, s))] };
 }
+// a preset source's ids as catalogue entries: no family or version (no built-in entry), the default's label says so
+const presetModels = (n, s) => (Array.isArray(s.models) ? s.models : []).map(m => ({ id: m.id, harness: n, family: null, version: [0, 0],
+  label: m.id === s.default ? `${m.id} (default)` : m.id, tiers: [], efforts: [], coordinator: false, source: 'live', seen: s.at ?? null, offered: true }));
 /** the default `run` of a refresh: the command spec spawned (an npm shim resolved), stdin written, 20 s at most -> { status, stdout, stderr, error } */
 export function runModels(spec) {
   const sp = resolveShim(spec.exe, spec.args);
@@ -96,6 +95,18 @@ export function readModelList(text, list) {
   let def = null;
   for (const l of String(text ?? '').split(/\r?\n/)) { const m = line.exec(l); if (!m) continue; models.push({ id: m[1] }); if (!def && dflt.test(l)) def = m[1]; }
   return models.length ? { models, default: def } : null;
+}
+/** preset p's source after asking its CLI (found in env) by its model_list; a failure keeps `was`'s list and time, with the error */
+function askPreset(p, was, { env, run, at }) {
+  const exe = findExe(p.exe, p.install_dirs, { env }), how = [p.exe, ...p.model_list.args].join(' ');
+  let got = null, error = exe ? null : `${p.exe} not detected (${['PATH', ...(p.install_dirs || [])].join(', ')})`;
+  if (exe) try {
+    const r = run({ exe, args: p.model_list.args, timeout_ms: 20000 });
+    got = r.status === 0 ? readModelList(r.stdout, p.model_list) : null;
+    if (!got) error = r.error ? `no answer (${r.error})` : r.status ? `exit ${r.status}: ${firstLine(r.stderr) || 'no list'}` : 'no id line in its answer';
+  } catch (e) { error = e.message; }   // the spawn failed: an error row for this preset, the other sources go on
+  return got ? { at, ok: true, cli: exe, how, error: null, models: got.models, default: got.default }
+    : { at: was.at ?? null, ok: false, cli: exe, how, error, models: was.models ?? [], default: was.default ?? null };
 }
 /**
  * Ask each harness CLI the machine has (machine.<harness>.exe present) and write <state home>/model-catalogue.json atomically. A
@@ -121,19 +132,7 @@ export function refreshCatalogue(stateHome, { machine, env = null, presets = {},
       : { at: was.at ?? null, ok: false, cli: exe, how: HOW[h], error, models: was.models ?? [], aliases: was.aliases ?? {} };
   }
   const kept = { ...(old?.presets || {}) };
-  for (const [n, p] of Object.entries(env ? presets : {})) {
-    if (!p?.model_list) continue;
-    const exe = findExe(p.exe, p.install_dirs, { env }), how = [p.exe, ...p.model_list.args].join(' ');
-    let got = null, error = exe ? null : `${p.exe} not detected (${['PATH', ...(p.install_dirs || [])].join(', ')})`;
-    if (exe) try {
-      const r = run({ exe, args: p.model_list.args, timeout_ms: 20000 });
-      got = r.status === 0 ? readModelList(r.stdout, p.model_list) : null;
-      if (!got) error = r.error ? `no answer (${r.error})` : r.status ? `exit ${r.status}: ${firstLine(r.stderr) || 'no list'}` : 'no id line in its answer';
-    } catch (e) { error = e.message; }   // the spawn failed: an error row for this preset, the other sources go on
-    const was = kept[n] || {};
-    kept[n] = got ? { at, ok: true, cli: exe, how, error: null, models: got.models, default: got.default }
-      : { at: was.at ?? null, ok: false, cli: exe, how, error, models: was.models ?? [], default: was.default ?? null };
-  }
+  for (const [n, p] of Object.entries(env ? presets : {})) if (p?.model_list) kept[n] = askPreset(p, kept[n] || {}, { env, run, at });
   const out = { refreshed: at, sources, ...(Object.keys(kept).length ? { presets: kept } : {}) };
   fs.mkdirSync(stateHome, { recursive: true });
   const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
