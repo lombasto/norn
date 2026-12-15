@@ -74,14 +74,17 @@ export function mergeCatalogue(builtIn, live) {
     models = [...models.filter(x => x.harness !== h), ...fresh, ...gone];
     if (h === 'claude' && s.aliases && Object.keys(s.aliases).length) aliases.claude = { ...s.aliases };
   }
-  // a preset's list goes after every harness's: an id two lists share (claude-opus-5-5 on grok) stays its harness's (modelInfo takes the first)
-  const ps = Object.entries(live?.presets || {}).filter(([, s]) => s && typeof s === 'object');
-  for (const [n, s] of ps) sources[n] = { at: s.at ?? null, ok: !!s.ok, cli: s.cli ?? null, how: s.how ?? null, error: s.error ?? null, preset: n, default: s.default ?? null };
-  return { ...builtIn, sources, aliases, models: [...models, ...ps.flatMap(([n, s]) => presetModels(n, s))] };
+  const ps = presetPart(live);   // a preset's list goes after every harness's: an id two lists share (claude-opus-5-5 on grok) stays its harness's (modelInfo takes the first)
+  return { ...builtIn, sources: { ...sources, ...ps.sources }, aliases, models: [...models, ...ps.models] };
 }
-// a preset source's ids as catalogue entries: no family or version (no built-in entry), the default's label says so
-const presetModels = (n, s) => (Array.isArray(s.models) ? s.models : []).map(m => ({ id: m.id, harness: n, family: null, version: [0, 0],
-  label: m.id === s.default ? `${m.id} (default)` : m.id, tiers: [], efforts: [], coordinator: false, source: 'live', seen: s.at ?? null, offered: true }));
+// the preset sources of a live file -> { sources: { <preset>: { ..., preset, default } }, models: its ids as catalogue entries (no family or
+// version: no built-in entry; the default's label says so) }
+function presetPart(live) {
+  const ps = Object.entries(live?.presets || {}).filter(([, s]) => s && typeof s === 'object');
+  return { sources: Object.fromEntries(ps.map(([n, s]) => [n, { at: s.at ?? null, ok: !!s.ok, cli: s.cli ?? null, how: s.how ?? null, error: s.error ?? null, preset: n, default: s.default ?? null }])),
+    models: ps.flatMap(([n, s]) => (Array.isArray(s.models) ? s.models : []).map(m => ({ id: m.id, harness: n, family: null, version: [0, 0],
+      label: m.id === s.default ? `${m.id} (default)` : m.id, tiers: [], efforts: [], coordinator: false, source: 'live', seen: s.at ?? null, offered: true }))) };
+}
 /** the default `run` of a refresh: the command spec spawned (an npm shim resolved), stdin written, 20 s at most -> { status, stdout, stderr, error } */
 export function runModels(spec) {
   const sp = resolveShim(spec.exe, spec.args);
@@ -95,6 +98,12 @@ export function readModelList(text, list) {
   let def = null;
   for (const l of String(text ?? '').split(/\r?\n/)) { const m = line.exec(l); if (!m) continue; models.push({ id: m[1] }); if (!def && dflt.test(l)) def = m[1]; }
   return models.length ? { models, default: def } : null;
+}
+/** the file's `presets` after asking each of `presets` with a model_list (none without env: the old ones stay) -> { presets } | {} (none ever asked) */
+function askPresets(old, { env, presets, run, at }) {
+  const kept = { ...(old?.presets || {}) };
+  for (const [n, p] of Object.entries(env ? presets || {} : {})) if (p?.model_list) kept[n] = askPreset(p, kept[n] || {}, { env, run, at });
+  return Object.keys(kept).length ? { presets: kept } : {};
 }
 /** preset p's source after asking its CLI (found in env) by its model_list; a failure keeps `was`'s list and time, with the error */
 function askPreset(p, was, { env, run, at }) {
@@ -114,7 +123,7 @@ function askPreset(p, was, { env, run, at }) {
  * G1: with `env` (where a CLI is found: PATH, the home of install_dirs), each of `presets` ({ name: preset }) with a model_list is asked too;
  * not detected, a failure or nothing readable = an error row for it alone. No env (norn doctor): no preset is asked, its source stays.
  */
-export function refreshCatalogue(stateHome, { machine, env = null, presets = {}, run = runModels, now = Date.now() } = {}) {
+export function refreshCatalogue(stateHome, { machine, env, presets, run = runModels, now = Date.now() } = {}) {
   const file = catalogueFile(stateHome), at = new Date(now).toISOString();
   let old = null; try { old = readLive(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
   const sources = { ...(old?.sources || {}) };
@@ -131,9 +140,7 @@ export function refreshCatalogue(stateHome, { machine, env = null, presets = {},
     sources[h] = got ? { at, ok: true, cli: exe, how: HOW[h], error: null, models: got.models, aliases: got.aliases }
       : { at: was.at ?? null, ok: false, cli: exe, how: HOW[h], error, models: was.models ?? [], aliases: was.aliases ?? {} };
   }
-  const kept = { ...(old?.presets || {}) };
-  for (const [n, p] of Object.entries(env ? presets : {})) if (p?.model_list) kept[n] = askPreset(p, kept[n] || {}, { env, run, at });
-  const out = { refreshed: at, sources, ...(Object.keys(kept).length ? { presets: kept } : {}) };
+  const out = { refreshed: at, sources, ...askPresets(old, { env, presets, run, at }) };
   fs.mkdirSync(stateHome, { recursive: true });
   const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(out, null, 1) + '\n');
