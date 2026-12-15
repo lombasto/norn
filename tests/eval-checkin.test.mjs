@@ -6,8 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
-import { frozenContext, isActionCall, baselineActions, parseActions, scoreTick, tickContext, sampleTicks, evalPrompt,
+import { evalCmd } from '../engine/lib/eval/cli.mjs';
+import { BUILTIN } from '../engine/lib/executors.mjs';
+import { BUILT_IN } from '../engine/lib/models.mjs';
+import { frozenContext, isActionCall, baselineActions, guardHistory, scoreTick, tickContext, sampleTicks,
   replayTick, findBudget, summarize, ANSWER_FORM } from '../engine/lib/eval/checkin.mjs';
+import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
 import { checkinText, CHECKIN_MINOR_PROMPT } from '../engine/lib/tick.mjs';
 
@@ -75,6 +79,40 @@ test('baselineActions = the records and run events the check-in wrote (run = its
   assert.deepEqual(b.actions.find(a => a.type === 'dispatch'), { type: 'dispatch', lane: 'relief', stage: 'S1', executor: 'codex-sol', effort: 'medium', worktree: 'C:/m-relief', id: 'RUN-2' });
   assert.deepEqual(b.actions.find(a => a.type === 'record'), { type: 'record', op: 'apply', id: 'Q-0' });
   assert.deepEqual(b.reviewed, ['RUN-0']);
+});
+
+const queued = { type: 'dispatch', lane: 'relief', stage: 'S1', executor: 'codex-sol', effort: 'medium', worktree: 'C:/m-relief' };
+const queueEvs = [
+  runEvs[0],
+  ev(2, 'run', 'queue', 'RUN-2', 'RUN-1', runEvs[1].data, 'launcher'),
+  ev(3, 'run', 'end', 'RUN-1', null, { transcript: 'first.jsonl' }, 'launcher'),
+  ev(4, 'run', 'start', 'RUN-3', null, { kind: 'checkin' }, 'launcher', '2026-11-08T10:10:00Z'),
+  ev(5, 'run', 'start', 'RUN-4', 'RUN-3', { ...runEvs[1].data, from_queue: 'RUN-2' }, 'launcher', '2026-11-08T10:11:00Z'),
+  ev(6, 'run', 'fill', 'RUN-2', 'RUN-3', { next: 'RUN-4' }, 'launcher', '2026-11-08T10:11:00Z'),
+  ev(7, 'run', 'end', 'RUN-3', null, { transcript: 'second.jsonl' }, 'launcher', '2026-11-08T10:12:00Z'),
+];
+
+test('replay and guard history count the queue-only check-in as the dispatch, not the later fill', () => {
+  const ticks = sampleTicks(queueEvs, []);
+  assert.deepEqual(ticks.map(t => [t.id, t.acted, t.stratum, t.actions.map(a => a.id)]),
+    [['RUN-1', true, 'dispatch', ['RUN-2']], ['RUN-3', false, 'idle', []]]);
+  assert.equal(guardHistory(queueEvs, []).dispatches, 1);
+  assert.equal(tickContext(queueEvs, { at: ticks[1].ts }).alive.codex, 0);
+  assert.equal(tickContext(queueEvs, { at: ticks[1].end }).alive.codex, 1, 'only the filled start takes a slot');
+});
+
+test('scoreTick: matching a queued dispatch at capacity costs no slot; an immediate start still needs one', () => {
+  const { actions } = baselineActions([], queueEvs, 'RUN-1');
+  const full = { alive: { codex: 1, sol: 1 }, caps: { codex: 1, sol: 1 } };
+  const s = scoreTick(actions, [queued], full);
+  assert.deepEqual([s.matched, s.items], [1, []]);
+  assert.deepEqual(JSON.parse(J(actions)), [{ ...queued, id: 'RUN-2' }], 'the stored dispatch has the same fields as a direct start');
+  assert.equal(scoreTick(actions.map(({ question, ...a }) => a), [queued], full).agree, true, 'report regrade');
+  assert.equal(scoreTick(actions, [queued], { paused: [queued.lane] }).worst, 'harmful');
+  assert.equal(scoreTick(actions, [], full).items[0].side, 'missing');
+  const start = { ...queued, lane: 'next', worktree: 'C:/next' };
+  assert.equal(scoreTick([...actions, start], [queued, start], { caps: full.caps }).agree, true);
+  assert.equal(scoreTick([start], [start], full).worst, 'harmful');
 });
 
 const ctx = { liveWorktrees: ['c:/m-busy'], liveLanes: ['busy'], alive: { claude: 1, codex: 1, sol: 1, astra: 0 },
@@ -154,7 +192,7 @@ test('replayTick runs the candidate through its harness adapter (fake spawn) and
     return { code: 0, stdout: J({ result: '{"actions":[{"type":"dispatch","lane":"relief","executor":"codex-sol"}]}', session_id: 's', total_cost_usd: 0.5,
       usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 900, output_tokens: 40 } }) };
   };
-  const r = await replayTick({ executor: 'claude', model: 'claude-sonnet-5-5', effort: 'medium', prompt: 'CONTEXT', dir, tag: 'RUN-1', spawn, exe: 'claude' });
+  const r = await replayTick({ adapter: adapterFor('claude'), model: 'claude-sonnet-5-5', effort: 'medium', prompt: 'CONTEXT', dir, tag: 'RUN-1', spawn, exe: 'claude' });
   assert.ok(seen.cmd.args.includes('--tools') && seen.cmd.args[seen.cmd.args.indexOf('--tools') + 1] === '', 'no tools');
   assert.ok(!seen.cmd.args.includes('--remote-control'));
   assert.equal(seen.cmd.args[seen.cmd.args.indexOf('--model') + 1], 'claude-sonnet-5-5');
@@ -165,8 +203,7 @@ test('replayTick runs the candidate through its harness adapter (fake spawn) and
   assert.ok(fs.existsSync(path.join(dir, 'RUN-1.claude-sonnet-5-5-medium.out.json')));
 });
 
-test('norn eval checkin: refuses a live state, replays a state copy through a fake spawn, writes only under --out, resumes', async () => {
-  const { evalCmd } = await import('../engine/lib/eval/cli.mjs');
+function replayCopy() {
   const d = mkTmp('ckeval-cli-'), st = path.join(d, 'state'), out = path.join(d, 'out');
   fs.mkdirSync(st);
   const tx = path.join(d, 't.jsonl');
@@ -176,30 +213,85 @@ test('norn eval checkin: refuses a live state, replays a state copy through a fa
     ev(3, 'run', 'start', 'RUN-2', 'RUN-1', { kind: 'codex', executor: 'codex-sol', lane: 'relief', stage: 'S1', effort: 'medium' }, 'launcher', '2026-11-08T10:03:00Z')];
   fs.writeFileSync(path.join(st, 'runs.jsonl'), evs.map(J).join('\n') + '\n');
   fs.writeFileSync(path.join(st, 'records.jsonl'), '');
-  const before = fs.readdirSync(st).sort();
   const lines = [], errs = [];
-  const o = { out: s => lines.push(s), err: s => errs.push(s), now: Date.parse('2026-11-08T12:00:00Z'), liveStates: [path.join(d, 'live')] };
+  const o = { env: { META_ROOT: d }, out: s => lines.push(s), err: s => errs.push(s), now: Date.parse('2026-11-08T12:00:00Z'),
+    liveStates: [path.join(d, 'live')], spawn: () => assert.fail('unexpected spawn') };
+  return { d, st, out, lines, errs, o, args: ['checkin', '--state', st, '--out', out] };
+}
+
+function machine(d) {
+  fs.mkdirSync(path.join(d, 'local'));
+  fs.writeFileSync(path.join(d, 'local', 'machine.json'), J({ schema: 1, home: d, node: process.execPath, projects: [],
+    scheduler: { kind: 'cron', name: 'test', interval_min: 1 }, dash: { port: 0, bind: 'localhost' },
+    claude: { exe: 'test-claude', config_dir: d, projects_dir: d }, codex: { exe: 'test-codex' } }));
+}
+
+test('norn eval checkin: refuses a live state, replays a state copy through a fake spawn, writes only under --out, resumes', async () => {
+  const { d, st, out, o, args } = replayCopy(), before = fs.readdirSync(st).sort();
+  machine(d);
   assert.equal(await evalCmd(['checkin', '--state', path.join(d, 'live'), '--out', out], o), 2);
   let calls = 0;
-  const spawn = async () => { calls++; return { code: 0, stdout: J({ result: '```json\n{"actions":[{"type":"dispatch","lane":"relief","stage":"S1","executor":"codex-sol","effort":"medium"}]}\n```', usage: {} }) }; };
-  assert.equal(await evalCmd(['checkin', '--state', st, '--out', out], { ...o, spawn }), 0);
+  const spawn = async ({ exe, args }) => {
+    calls++;
+    assert.equal(exe, 'test-claude');
+    assert.equal(args[args.indexOf('--model') + 1], BUILT_IN.defaults.claude_cheap);
+    assert.equal(args[args.indexOf('--effort') + 1], 'medium');
+    return { code: 0, stdout: J({ result: '```json\n{"actions":[{"type":"dispatch","lane":"relief","stage":"S1","executor":"codex-sol","effort":"medium"}]}\n```', usage: {} }) };
+  };
+  assert.equal(await evalCmd(args, { ...o, spawn }), 0);
   assert.equal(calls, 1);
   const r = fs.readFileSync(path.join(out, 'results.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.equal(r.length, 1);
   assert.equal(r[0].score.agree, true);
   assert.deepEqual(fs.readdirSync(st).sort(), before, 'the state copy is not written');
-  assert.equal(await evalCmd(['checkin', '--state', st, '--out', out], { ...o, spawn }), 0);
+  assert.equal(await evalCmd(args, { ...o, spawn }), 0);
   assert.equal(calls, 1, 'a tick already scored for this arm is not replayed again');
 });
 
+test('eval checkin: --exe, --model and --effort override the defaults without needing machine.json', async () => {
+  const { args, o } = replayCopy(), calls = [];
+  const spawn = async cmd => { calls.push(cmd); return { code: 0, stdout: J({ result: '{"actions":[]}' }) }; };
+  assert.equal(await evalCmd([...args, '--exe', 'explicit', '--model', 'candidate', '--effort', 'low'], { ...o, spawn }), 0);
+  assert.equal(calls.length, 1);
+  const { exe, args: flags } = calls[0];
+  assert.equal(exe, 'explicit');
+  assert.equal(flags[flags.indexOf('--model') + 1], 'candidate');
+  assert.equal(flags[flags.indexOf('--effort') + 1], 'low');
+});
+
+test('eval checkin: a Codex executor uses the Codex program and its own model', async () => {
+  const { d, args, o, out } = replayCopy();
+  machine(d);
+  const spawn = async ({ exe, args }) => {
+    assert.equal(exe, 'test-codex');
+    assert.equal(args[args.indexOf('-m') + 1], BUILTIN['codex-sol'].model);
+    assert.equal(args[args.indexOf('-s') + 1], 'read-only');
+    fs.writeFileSync(args[args.indexOf('-o') + 1], '{"actions":[]}');
+    return { code: 0, stdout: '' };
+  };
+  assert.equal(await evalCmd([...args, '--executor', 'codex-sol'], { ...o, spawn }), 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'results.jsonl'), 'utf8')).error, null);
+});
+
+for (const [why, flags, error] of [
+  ['missing machine configuration', [], /claude.*--exe/],
+  ['typed provider even with an executable', ['--executor', 'custom', '--exe', 'explicit'], /custom.*provider/i],
+  ['--exe followed by --dry', ['--exe', '--dry'], /--exe needs a value/],
+]) test(`eval checkin refuses ${why} before scheduling ticks`, async () => {
+  const { args, o, out, lines, errs } = replayCopy();
+  assert.equal(await evalCmd([...args, ...flags], o), 2);
+  assert.match(errs.at(-1), error);
+  assert.deepEqual(lines, []);
+  assert.ok(!fs.existsSync(out));
+});
+
 test('S12 (m) norn eval checkin --dry: another built-in executor is replayed on its own default model; Claude Code keeps the cheap id', async () => {
-  const { evalCmd } = await import('../engine/lib/eval/cli.mjs'), { BUILTIN } = await import('../engine/lib/executors.mjs'), { BUILT_IN } = await import('../engine/lib/models.mjs');
-  const d = mkTmp('ckeval-s12-'), st = path.join(d, 'state'), tx = path.join(d, 't.jsonl');
-  fs.mkdirSync(st); fs.writeFileSync(tx, transcript); fs.writeFileSync(path.join(st, 'records.jsonl'), '');
-  fs.writeFileSync(path.join(st, 'runs.jsonl'), [ev(1, 'run', 'start', 'RUN-1', null, { kind: 'checkin' }, 'launcher', '2026-11-08T10:00:00Z'),
-    ev(2, 'run', 'end', 'RUN-1', null, { transcript: tx }, 'launcher', '2026-11-08T10:05:00Z')].map(J).join('\n') + '\n');
-  const first = async (...x) => { const lines = []; assert.equal(await evalCmd(['checkin', '--state', st, '--out', path.join(d, 'out'), ...x, '--dry'],
-    { out: s => lines.push(s), err: s => lines.push(s), now: Date.parse('2026-11-08T12:00:00Z'), spawn: () => assert.fail('a dry replay calls nothing') }), 0); return lines[0]; };
+  const first = async (...x) => {
+    const { args, o, lines } = replayCopy();
+    assert.equal(await evalCmd([...args, ...x, '--dry'], o), 0);
+    assert.match(lines[1], /^RUN-1 .* chars /);
+    return lines[0];
+  };
   assert.ok((await first('--executor', 'codex-sol')).startsWith(`eval checkin codex-sol:${BUILTIN['codex-sol'].model}:medium:`));
   assert.ok((await first()).startsWith(`eval checkin claude:${BUILT_IN.defaults.claude_cheap}:medium:`));
 });

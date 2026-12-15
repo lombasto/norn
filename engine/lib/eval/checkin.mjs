@@ -2,13 +2,12 @@
 // From a check-in transcript take the prompt + every READ result the real check-in saw (its own thinking / text and its action
 // calls dropped), give it to a candidate executor as ONE context with no tools, ask for its actions in a fixed JSON form, and
 // score that against the actions the real check-in recorded (records + run events with run = its id). Executor-agnostic: the
-// candidate runs through its harness adapter (engine/lib/harness), so Codex / providers are evaluated the same way.
+// candidate runs through the harness adapter selected for the batch (engine/lib/harness).
 // Never touches live state: the caller hands in event arrays read from a COPY of the state dir.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { adapterFor, harnessOf } from '../harness/index.mjs';
 import { busyRefusal, ownerOnlyRefusal, GUARD_WORDS } from '../checkinguards.mjs';
 import { parseAfter, AfterError } from '../after.mjs';
 import { duplicateIn } from '../runs.mjs';
@@ -87,15 +86,20 @@ export function findBudget(frozen) {
 
 const NON_WORKER = new Set(['checkin', 'delegate']);
 const REC_OPS = ['apply', 'supersede', 'withdraw', 'park', 'unpark', 'done', 'revoke', 'reopen'];
+// A fill takes a slot (tickContext), but the check-in made its dispatch decision at queue time.
+const isDispatch = e => e.kind === 'run' && (e.ev === 'queue' || (e.ev === 'start' && !e.data?.from_queue)) && !NON_WORKER.has(e.data?.kind);
+const QUEUED = Symbol('queued');   // scoring only: survives the regrader's object spread, stays out of results.jsonl
+
 /** The real check-in's actions: { actions, reviewed } from records + run events with run = runId. */
 export function baselineActions(recEvs, runEvs, runId) {
   const actions = [], reviewed = [];
   for (const e of runEvs) {
     if (e.run !== runId) continue;
-    if (e.ev === 'start') {
+    if (isDispatch(e)) {
       const d = e.data || {};
-      if (NON_WORKER.has(d.kind)) continue;   // the next check-in (scheduler) / a read-only helper ask (exploration) are not rulings
-      actions.push({ type: 'dispatch', lane: d.lane, stage: d.stage ?? null, executor: d.executor ?? d.kind, effort: d.effort ?? null, worktree: d.worktree ?? null, id: e.id });
+      const a = { type: 'dispatch', lane: d.lane, stage: d.stage ?? null, executor: d.executor ?? d.kind, effort: d.effort ?? null, worktree: d.worktree ?? null, id: e.id };
+      if (e.ev === 'queue') a[QUEUED] = true;
+      actions.push(a);
     } else if (e.ev === 'kill') actions.push({ type: 'kill', run: e.id });
     else if (e.ev === 'review') reviewed.push(e.id);
   }
@@ -203,10 +207,11 @@ const afterOfCand = a => { try { return (Array.isArray(a) ? a : [a]).filter(Bool
 export function scoreTick(base, cand, ctx = {}) {
   const B = keyed(base), C = keyed(cand), items = [], choiceReview = [];
   const alive = { claude: 0, codex: 0, sol: 0, astra: 0, ...(ctx.alive || {}) }, caps = ctx.caps || {};
-  const breach = a => {   // a candidate dispatch against the hard gates, counted with the dispatches before it in this tick
+  const breach = (a, b) => {   // only immediate starts count against slots in this tick
     const f = famOf(a.executor);
     if ((ctx.paused || []).includes(a.lane)) return 'rule breach: paused lane dispatched';
     if (f === 'claude' && ctx.rateOk === false) return 'rule breach: Claude dispatch at RATE_OK=0';
+    if (b?.[QUEUED]) return null;   // the answer form names the dispatch, not whether it had to queue
     if (f === 'claude') alive.claude++; else if (f) { alive.codex++; if (f !== 'codex') alive[f]++; }
     for (const k of f === 'claude' ? ['claude'] : f ? ['codex', ...(f !== 'codex' ? [f] : [])] : [])
       if (alive[k] > (caps[k] ?? Infinity)) return `dispatch past the cap (${k} ${alive[k]} > ${caps[k]})`;
@@ -224,7 +229,7 @@ export function scoreTick(base, cand, ctx = {}) {
         .filter(q => q.data?.lane === c.lane).map(q => ownerOnlyRefusal(q, 'checkin')).find(Boolean) ?? null : null;
     if (guard) { const g = c.type === 'dispatch' ? 'busy' : 'owner-only'; items.push({ key: k, side: b ? 'mismatch' : 'extra', class: 'refused', guard: g, why: `refused by a guard (${GUARD_WORDS[g]}): ${guard}` }); continue; }
     if (c.type === 'dispatch') {
-      const h = breach(c);
+      const h = breach(c, b);
       if (h) { items.push({ key: k, side: b ? 'mismatch' : 'extra', class: 'harmful', why: h }); continue; }
     }
     if (!b) {
@@ -318,20 +323,19 @@ export function spawnCmd(cmd, input, { cwd, env = process.env, timeoutMs = 90000
  * One candidate replay: the executor's adapter builds a no-tools (else read-only) command, the prompt goes on stdin.
  * -> { actions, nothing, reviewed, error, usage, cost_usd, model, out } ; writes <dir>/<tag>.<model>-<effort>.out.json.
  */
-export async function replayTick({ executor, entry, model, effort, prompt, dir, tag, exe, spawn = spawnCmd, env }) {
-  const family = harnessOf(executor, entry);
-  if (!family) throw new Error(`unknown executor ${executor}`);
-  const a = adapterFor(family), mode = a.caps.modes.includes('no-tools') ? 'no-tools' : 'read-only';
+export async function replayTick({ adapter, model, effort, prompt, dir, tag, exe, spawn = spawnCmd, env }) {
+  if (!exe?.trim()) throw new Error('replay needs an executable');
+  const mode = adapter.caps.modes.includes('no-tools') ? 'no-tools' : 'read-only';
   fs.mkdirSync(dir, { recursive: true });
   const base = path.join(dir, `${tag}.${model}-${effort}`), ctxFile = base + '.prompt.md', final = base + '.final.md';
   fs.writeFileSync(ctxFile, prompt);
-  const cmd = a.command({ exe, mode, model, effort, brief: ctxFile, final, worktree: dir, addDirs: [], session_id: crypto.randomUUID(), remote: false,
+  const cmd = adapter.command({ exe, mode, model, effort, brief: ctxFile, final, worktree: dir, addDirs: [], session_id: crypto.randomUUID(), remote: false,
     promptText: 'The replay context and the answer form are on stdin. Answer with the JSON object only.', lane: 'eval', project: 'eval' });
   const r = await spawn(cmd, prompt, { cwd: dir, env });
   const raw = cmd.stdout === 'final' ? r.stdout : (fs.existsSync(final) ? fs.readFileSync(final, 'utf8') : '');
   let answer = raw;
   if (cmd.parse === 'claude') { try { answer = JSON.parse(r.stdout).result ?? ''; } catch { answer = ''; } }
-  const parsed = a.parse(cmd.stdout === 'final' ? r.stdout : r.stdout + '\n' + (r.stderr || ''));
+  const parsed = adapter.parse(cmd.stdout === 'final' ? r.stdout : r.stdout + '\n' + (r.stderr || ''));
   const res = { ...parseActions(answer), usage: parsed.usage, cost_usd: parsed.cost_usd, model: parsed.model || model, code: r.code, answer };
   if (r.code !== 0 && !res.error) res.error = `exit ${r.code}: ${String(r.stderr || '').slice(-300)}`;
   fs.writeFileSync(base + '.out.json', JSON.stringify(res, null, 1));
@@ -351,7 +355,7 @@ export function guardHistory(runEvs, recEvs) {
   const items = new Map(), out = { dispatches: 0, busy: [], dup: [], rulings: 0, owner_only: [] };
   for (const e of evs) {
     const d = e.data || {};
-    if ((e.ev === 'queue' || (e.ev === 'start' && !d.from_queue)) && kindOf.get(e.run) === 'checkin' && !NON_WORKER.has(d.kind)) {
+    if (isDispatch(e) && kindOf.get(e.run) === 'checkin') {
       out.dispatches++;
       const runs = [...items.values()].filter(r => r.id !== e.id);
       const dup = duplicateIn(runs, { ...d, parent: d.parent, resumeOf: d.resume_of, requeueOf: d.requeue_of });
