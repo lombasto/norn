@@ -70,7 +70,7 @@ test('typed API: own model on the machine CLI, no profile switches, check-in or 
 test('listed preset: detection, template, modes, exit watch and cap override survive expansion', () => {
   const { parts, row, adapter, cmd } = launch('scout');
   assert.deepEqual([parts.model, parts.effort, cmd.exe, cmd.parse], ['local', 'low', process.execPath, 'none']);
-  assert.ok(cmd.args.includes('brief.md') && cmd.args.includes('80') && cmd.args.includes('low'));
+  assert.ok(cmd.args.includes('brief.md') && cmd.args.includes('250') && cmd.args.includes('low'));
   assert.equal(parts.provider.exit_after_s, 600);
   assert.deepEqual(adapter.profileArgs(parts.profile), []);
   assert.ok(adapter.profileGap);

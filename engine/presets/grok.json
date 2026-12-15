@@ -6,7 +6,7 @@
   "model_list": { "args": ["models"], "line": "^\\s+[-*] (\\S+)", "default": "^\\s+\\* .*\\(default\\)\\s*$" },
   "brief": "file",
   "output": "plain",
-  "turns": 80,
+  "turns": 250,
   "exit_after_s": 600,
   "args": ["--cwd", "{cwd}", "--prompt-file", "{brief}", "--output-format", "plain", "{mode}", "--max-turns", "{turns}", "--reasoning-effort", "{effort}", "-m", "{model}"],
   "modes": {
