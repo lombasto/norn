@@ -1,5 +1,5 @@
 // norn-code: the code graph's indexer (SPEC code-graph, docs/code-graph.md). `norn-code index --repo D --state S [--at REV]
-// [--worktree] [--exclude GLOB]... [--python-root DIR]...` parses each blob of the commit's tree that the store does not hold yet
+// [--worktree] [--exclude GLOB]... [--python-root DIR]...` parses blobs whose facts for this grammar are not in the store yet
 // (tree-sitter, in parallel), resolves imports over the whole tree, and writes the tree's snapshot; it prints one JSON line with
 // the commit, the tree, what it parsed and reused and where the time went. `--worktree` resolves uncommitted work over HEAD's tree
 // in memory and prints the snapshot instead of storing it. `norn-code query` answers symbols (one file or many), defs by body hash, refs, calls and callers over a commit
@@ -192,15 +192,15 @@ fn index(a: &Args) -> Result<Built, String> {
     }
     let text: HashMap<String, String> = manifests.iter().map(|p| (p.clone(), text_of(p))).collect();
 
-    // blobs: the stored facts are reused; the rest is read in one cat-file batch and parsed in parallel
+    // Facts depend on the grammar, but one cat-file read per SHA supplies every grammar.
     type Pairs = Vec<(String, String)>;
     let (have, need): (Pairs, Pairs) = sources
         .par_iter()
         .cloned()
-        .partition(|(_, sha)| st.blob_path(sha).is_file());
+        .partition(|(p, sha)| st.facts_path(p, sha).is_file());
     let mut facts: HashMap<String, Value> = have
         .par_iter()
-        .filter_map(|(p, sha)| Store::read(&st.blob_path(sha)).map(|f| (p.clone(), f)))
+        .filter_map(|(p, sha)| Store::read(&st.facts_path(p, sha)).map(|f| (p.clone(), f)))
         .collect();
     let need: Vec<(String, String)> = need
         .into_iter()
@@ -221,14 +221,14 @@ fn index(a: &Args) -> Result<Built, String> {
         .collect();
     phases.insert("parse_ms".into(), json!(ms(t)));
     let t = Instant::now();
-    // in parallel: one file per blob, and file creation is the slow part on Windows
-    let mut first: HashMap<&String, &Value> = HashMap::new();
-    for (_, sha, f) in &parsed {
-        first.entry(sha).or_insert(f);
+    // Write each facts path once, in parallel: file creation is the slow part on Windows.
+    let mut first = HashMap::new();
+    for (p, sha, f) in &parsed {
+        first.entry(st.facts_path(p, sha)).or_insert(f);
     }
     first
         .par_iter()
-        .map(|(sha, f)| Store::write(&st.blob_path(sha), f))
+        .map(|(path, f)| Store::write(path, f))
         .collect::<Result<Vec<()>, String>>()?;
     for (p, _, f) in parsed {
         facts.insert(p, f);
@@ -407,7 +407,7 @@ fn open(a: &Args) -> Result<Opened, String> {
 impl Opened {
     fn facts_of(&self, f: &str) -> Result<Value, String> {
         let sha = self.files.get(f).ok_or(format!("unknown file {f}"))?;
-        Store::read(&self.st.blob_path(sha))
+        Store::read(&self.st.facts_path(f, sha))
             .ok_or(format!("{f}: its blob facts are not in the store"))
     }
     /// the definitions of one file of the tree, or why it has none to give (unknown, excluded, not a graph language)
