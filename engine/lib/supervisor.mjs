@@ -592,14 +592,14 @@ function pausedEnd() {
 function continuation(sp) { const { fromQueue: _q, ...rest } = sp; return { ...rest, queue: true }; }
 
 function autoResume(handoff) {
-  let { refused, count, max } = autoResumeRefusal(spec, state);   // one home with the lost relaunch (runs.mjs)
+  let refused, count = spec.resumes || 0, max = spec.policy?.auto_resume_max ?? 2;
   let next = null, spawned = null, held = null;
-  if (!refused) {
-    try {
-      // a HANDOFF is a fresh agent on the same brief: never the nudged session or its mail prompt (META-GTP-MAIL)
-      ({ run: next, spawned, why: held } = startRun(resumeSpec(continuation(spec), { resumes: count + 1, resumeOf: run, handoffFile: handoff })));   // a pause, a full cap or runs ahead hold it queued (held = why)
-    } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
-  }
+  try {
+    // Judge the same live budget we launch under, before charging the next retry.
+    const resume = resumeSpec(continuation(spec), { resumeOf: run, handoffFile: handoff });
+    ({ refused, count, max } = autoResumeRefusal(resume, state));
+    if (!refused) ({ run: next, spawned, why: held } = startRun({ ...resume, resumes: count + 1 }));
+  } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
   try { record(state, { kind: 'run', ev: 'resume', id: run, by: 'launcher', data: next ? { next, count: count + 1, max, ...(held ? { held } : {}) } : { refused, count, max } }); }
   catch (e) { if (!(e instanceof RecordError)) throw e; logLine(`resume not recorded: ${e.message}`); }
   logLine(next ? `auto-resume -> ${next} (${count + 1}/${max}) ${held ? `queued, ${held}` : spawned}` : `auto-resume refused: ${refused}`);

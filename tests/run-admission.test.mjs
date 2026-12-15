@@ -1,11 +1,12 @@
-// Run admission and continuation decisions, with disposable local history and no supervisor or provider.
+// Run admission and continuation decisions, with disposable local history and the fake executor only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
+import { runEnded } from './helpers/wait.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { relaunchLost, startRun, readiness, stageChoice, queueOf, runOrder } from '../engine/lib/runs.mjs';
+import { relaunchLost, startRun, fillQueue, readiness, stageChoice, queueOf, runOrder } from '../engine/lib/runs.mjs';
 import { pickHalf, pausedHandoffs } from '../engine/lib/pause.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
 import { runCmd } from '../engine/bin/cmd/run.mjs';
@@ -20,25 +21,43 @@ function held() {
   return { t, state, brief, pause, write };
 }
 
-test('lost direct and filled workers both queue under a hold and retain one resume on release', () => {
-  for (const fromQueue of ['RUN-99', undefined]) {
-    const { state, t, brief, pause, write } = held();
-    const data = { lane: 'work', executor: 'fake', kind: 'fake' }, id = write('start', data);
+test('lost filled and direct workers wait in order, spend one retry on release and hand off under the current budget', async () => {
+  const { state, t, brief, pause, write } = held(), gate = path.join(t, 'go'), budget_file = path.join(t, 'budget.json');
+  const budget = { weekly_stop_pct: 70 }, live = { seven_day_pct: 80, at_utc: '2026-12-14T12:00:00Z' };
+  fs.writeFileSync(budget_file, JSON.stringify({ weekly_stop_pct: 90 }));   // relaxed since the lost runs
+  fs.writeFileSync(brief, `mode: handoff\nuntil: ${gate}\n`);
+  for (const [lane, fromQueue] of [['filled', 'RUN-99'], ['direct', undefined]]) {
+    const data = { lane, executor: 'fake', kind: 'fake' }, id = write('start', { ...data, from_queue: fromQueue });
     write('lost', { cause: 'gone', why: 'gone' }, id);
-    const spec = { ...data, state, brief, worktree: t, locksDir: path.join(t, 'locks'), budget_file: path.join(t, 'budget.json'), paused: [pause], fromQueue };
+    const worktree = path.join(t, lane); fs.mkdirSync(worktree);
+    const spec = { ...data, state, brief, worktree, locksDir: path.join(t, 'locks'), budget_file, budget, live, paused: [pause], fromQueue, policy: { trigger_on_exit: false } };
     fs.writeFileSync(path.join(state, 'runs', `${id}.spec.json`), JSON.stringify(spec));
-    const [r] = relaunchLost(state, { start: o => {
-      if (o.fromQueue) throw new Error('inherited admission');   // stop a regression before spawn
-      return startRun(o);
-    } });
-    assert.ok(r.next, r.refused);
-    const q = loadState(state).items[r.next];
-    assert.deepEqual([q.state, q.data.resumes, q.data.resume_of, q.data.priority], ['queued', 1, id, 'P1']);
-    assert.equal(readiness(state)[0].ready, false);
-    fs.unlinkSync(pause);
-    assert.equal(readiness(state)[0].ready, true);
-    assert.deepEqual(relaunchLost(state), []);
   }
+  const lost = relaunchLost(state, { start: o => {
+    if (o.fromQueue) throw new Error('inherited admission');   // stop a regression before spawn
+    return startRun(o);
+  } });
+  for (const { id, next, refused } of lost) {
+    assert.ok(next, refused);
+    const items = loadState(state).items, q = items[next];
+    assert.deepEqual([q.state, q.data.resumes, q.data.resume_of, q.data.priority, items[id].resume.count], ['queued', 1, id, 'P1', 1]);
+  }
+  assert.deepEqual(readiness(state).map(r => [r.lane, r.position, r.ready]), [['filled', 1, false], ['direct', 2, false]]);
+  assert.deepEqual(fillQueue(state), []);
+  assert.deepEqual(relaunchLost(state), []);
+  fs.unlinkSync(pause);
+  const starts = fillQueue(state);
+  // Hold again before the hand-offs so even a stale guard can only queue a second retry.
+  fs.writeFileSync(pause, JSON.stringify({ mode: 'queue' }));
+  fs.writeFileSync(budget_file, JSON.stringify(budget));
+  fs.writeFileSync(gate, '');
+  const ended = await Promise.all(starts.map(s => runEnded(state, s.next)));
+  assert.deepEqual(starts.map(s => s.queued), lost.map(r => r.next));
+  for (const [i, it] of ended.entries()) {
+    assert.deepEqual([it.data.from_queue, it.data.resume_of, it.data.resumes, it.end.outcome], [lost[i].next, lost[i].id, 1, 'handoff']);
+    assert.deepEqual(it.resume, { refused: 'weekly 80.0 % (live) >= guard 70 %', count: 1, max: 2 });
+  }
+  assert.deepEqual(readiness(state), []);
 });
 
 test('a queued --wait succeeds only on DONE, with or without --queue', () => {
