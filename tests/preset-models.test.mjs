@@ -2,13 +2,16 @@
 // model_list: args + how a line is read) asked by `norn models refresh`, stored per preset beside the harness sources, shown by `norn models`
 // and offered by the Settings routing rows. A fake CLI script stands in for grok (never the real one); the sample is
 // tests/fixtures/models/grok-models.txt (grok 2.0.21's `grok models`, its login line made neutral).
+// reads: tests/fixtures/models/grok-models.txt, engine/presets/*.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { presetFor, presetExe } from '../engine/lib/presets.mjs';
-import { readModelList, refreshCatalogue, catalogueFile, loadCatalogue, sourceLines, routingModels, labelOf, modelInfo } from '../engine/lib/models.mjs';
+import { findExe } from '../engine/lib/paths.mjs';
+import { presetFor, presetExe, presetProblems } from '../engine/lib/presets.mjs';
+import { BUILT_IN, mergeCatalogue, readModelList, refreshCatalogue, catalogueFile, loadCatalogue, sourceLines, routingModels, labelOf, modelInfo, listOf, listWords } from '../engine/lib/models.mjs';
+import { familyOf } from '../engine/lib/usage.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -64,6 +67,44 @@ test('(d) presetExe: a hand-written entry (no preset) keeps its exe as written, 
   assert.equal(presetExe({ type: 'cli', exe: 'grok', install_dirs: ['{home}/.grok/bin'] }, m.env), 'grok');
 });
 
+test('a bad install_dirs override cannot break PATH lookup or supply a folder', () => {
+  const m = machine(), exe = fakeGrok(m.bin);
+  for (const install_dirs of [null, m.bin, {}, [null]]) {
+    const entry = { ...GROK(), install_dirs };
+    assert.ok(presetProblems('grok', entry).some(e => e.includes('install_dirs')));
+    assert.equal(presetExe(entry, m.env), exe);
+    assert.equal(presetExe(entry, { PATH: '' }), null);
+  }
+});
+
+test('install folders stay whole even when the home contains the PATH separator', () => {
+  for (const platform of ['linux', 'win32']) {
+    const win = platform === 'win32', home = win ? 'C:/a;b' : '/a:b', exe = `${home}/bin/tool${win ? '.cmd' : ''}`;
+    const env = { [win ? 'USERPROFILE' : 'HOME']: home, PATHEXT: '.CMD' }, fs = { isFile: p => fwd(p) === exe };
+    assert.equal(findExe('tool', ['{home}/bin'], { platform, env, fs }), exe);
+    assert.equal(findExe('tool', ['{home}/other', home + '/bin'], { platform, env: {}, fs }), exe);
+  }
+});
+
+test('an absolute preset exe names the same file for detection and refresh, never a directory or PATH substitute', () => {
+  const m = machine(), exe = fakeGrok(installDir(m)), p = { ...GROK(), exe };
+  fakeGrok(m.bin);
+  assert.equal(presetExe(p, m.env), exe);
+  const r = refreshCatalogue(m.state, { machine: {}, env: m.env, presets: { grok: p }, run: () => ({ status: 0, stdout: SAMPLE }) });
+  assert.deepEqual([r.presets.grok.cli, presetExe({ ...p, exe: m.bin }, m.env)], [exe, null]);
+  assert.equal(presetExe({ ...p, exe: path.join(m.home, 'missing') }, m.env), null);
+});
+
+test('model_list validation counts captures without changing the pattern it checks', () => {
+  const p = GROK(), problems = line => presetProblems('grok', { ...p, model_list: { ...p.model_list, line } });
+  assert.deepEqual(problems('^(?:id: )(?<id>.+)$'), []);
+  for (const line of ['(?:id)', '\\(id\\)', '(id)|^$|\\']) assert.ok(problems(line).some(e => e.includes('model_list.line')), line);
+});
+
+test('a preset model list cannot overwrite a harness source of the same name', () => {
+  assert.ok(presetProblems('codex', GROK()).some(e => e.includes('harness')));
+});
+
 test('(e) the model-list reader on a recorded `grok models`: every id, the default, nothing from the header lines', () => {
   const got = readModelList(SAMPLE, presetFor('grok').model_list), ids = got.models.map(x => x.id);
   assert.equal(ids.length, 56);
@@ -72,6 +113,43 @@ test('(e) the model-list reader on a recorded `grok models`: every id, the defau
   assert.ok(ids.every(id => /^[a-z0-9][a-z0-9.-]*$/.test(id)), ids.join(' '));
   assert.ok(!ids.some(id => /logged|example|default|model/i.test(id)), 'no id from "You are logged in ..." or "Default model: ..."');
   assert.equal(readModelList('You are logged in with example.com.\nDefault model: grok-4.7\n', presetFor('grok').model_list), null, 'no id line: nothing readable');
+});
+
+test('a matching line without an id is not a model', () => {
+  const list = { line: '^header$|^id:(.*)$', default: '^id:' };
+  assert.deepEqual(readModelList('header\nid:\nid:one', list), { models: [{ id: 'one' }], default: 'one' });
+});
+
+test('a cached row without an id cannot break label lookup or appear in routing', () => {
+  const cat = mergeCatalogue(BUILT_IN, { presets: { tool: { models: [{}, { id: 'one' }] } } });
+  assert.equal(labelOf(cat, 'missing'), 'missing · not in the model list');
+  assert.ok(routingModels(cat).every(id => typeof id === 'string'));
+});
+
+test('a failed read preserves the last good ids, default and time even if stdout looks usable', () => {
+  const m = machine(), p = GROK();
+  fakeGrok(m.bin);
+  const ask = (run, line = p.model_list.line) => refreshCatalogue(m.state, { machine: {}, env: m.env, now: T0 + 1, run,
+    presets: { grok: { ...p, model_list: { ...p.model_list, line } } } }).presets.grok;
+  const good = refreshCatalogue(m.state, { machine: {}, env: m.env, now: T0, run: () => ({ status: 0, stdout: SAMPLE }), presets: { grok: p } }).presets.grok;
+  const failed = [ask(() => { throw new Error('spawn failed'); }), ask(() => ({ status: null, error: 'ETIMEDOUT' })),
+    ask(() => ({ status: 0, stdout: 'header' }), '^header$|^id:(.+)$'), ask(() => ({ status: 0, error: 'ENOBUFS', stdout: '  - partial' }))];
+  assert.deepEqual(failed.map(s => s.ok), [false, false, false, false]);
+  for (const s of failed) assert.deepEqual([s.at, s.models, s.default], [good.at, good.models, good.default]);
+});
+
+test('a preset-only Claude version keeps its calibrated family for the usage meter', () => {
+  const cat = mergeCatalogue(BUILT_IN, { presets: { grok: readModelList(SAMPLE, GROK().model_list) } });
+  assert.equal(modelInfo(cat, 'claude-haiku-4-5').harness, 'grok');
+  assert.equal(familyOf('claude-haiku-4-5', cat), 'haiku');
+  assert.equal(familyOf('grok-4.7', cat), null);
+});
+
+test('Settings: a preset has no built-in list to fall back on after its first failure', () => {
+  const cat = mergeCatalogue(BUILT_IN, { presets: { grok: { ok: false, error: 'not detected', models: [] } } });
+  const l = listOf(cat, 'grok');
+  assert.equal(l.kind, 'failed');
+  assert.equal(listWords(cat, l), 'grok models: no list yet (refresh failed: not detected)');
 });
 
 test('(f) refresh with a fake preset CLI: its source is written with ids and default; the claude, codex and agy sources are untouched', () => {
