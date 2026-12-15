@@ -1,23 +1,23 @@
 // The model catalogue (settings-models S2, SPEC section 3): the models each harness offers, their aliases and the words a row shows.
-// A leaf (Node built-ins and its JSON only) so executors.mjs and floor.mjs can import it. The shipped list is
+// The executor registry loads the shipped list from
 // engine/presets/models/built-in.json; a Norn release updates it. A saved value is either an alias (follows the newest model of its
 // family: Claude Code resolves it, Norn swaps nothing) or an id (pinned); a `[1m]` suffix chooses the 1M context marks (ctxlimit.mjs).
 // S4: the live lists - each harness CLI asked for the models this login is offered (harness models / parseModels, no turn, no plan
-// usage), cached per state home in model-catalogue.json and merged over the built-in list. The harness adapters and paths.mjs are its only
-// imports outside Node (their own imports never reach this module). grok-support G1: a preset's CLI that declares a model_list (its args, the
+// usage), cached per state home in model-catalogue.json and merged over the built-in list.
+// Outside Node this imports the executor registry, paths.mjs and harness/index.mjs. The harness index imports presets.mjs,
+// so presets.mjs must not import this module: that would close a cycle.
+// grok-support G1: a preset's CLI that declares a model_list (its args, the
 // pattern of an id line and of the default's) is asked too, as data: one source per preset in the file's `presets`, beside `sources`.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolveShim, findExe } from './paths.mjs';
-import claude from './harness/claude.mjs';
-import codex from './harness/codex.mjs';
-import agy from './harness/agy.mjs';
+import { BUILT_IN, BUILTIN, MACHINE_FAMILIES, isTyped } from './executors.mjs';
+import { adapterFor } from './harness/index.mjs';
 
-export const BUILT_IN = JSON.parse(fs.readFileSync(new URL('../presets/models/built-in.json', import.meta.url), 'utf8'));
-export const LIVE_HARNESSES = { claude, codex, agy };
-const HOW = { claude: 'claude -p stream-json initialize', codex: 'codex debug models', agy: 'agy models' };
+export { BUILT_IN };
+export const LIVE_HARNESSES = Object.fromEntries(Object.keys(MACHINE_FAMILIES).map(h => [h, adapterFor(h)]).filter(([, a]) => a.models && a.parseModels));
 export const REFRESH_MS = 24 * 3600e3;
 /** <state home>/model-catalogue.json, beside vendor-status.json: { refreshed, sources: { <harness>: { at, ok, cli, how, error, models, aliases } },
  *  presets: { <preset>: { at, ok, cli, how, error, models: [{ id }], default } } } */
@@ -137,9 +137,9 @@ export function refreshCatalogue(stateHome, { machine, env, presets, run = runMo
       got = a.parseModels(r.stdout);
       if (!got) error = r.error ? `no answer (${r.error})` : r.status ? `exit ${r.status}: ${firstLine(r.stderr) || 'no list'}` : 'an answer of an unknown shape';
     } catch (e) { error = e.message; }
-    const was = sources[h] || {};
-    sources[h] = got ? { at, ok: true, cli: exe, how: HOW[h], error: null, models: got.models, aliases: got.aliases }
-      : { at: was.at ?? null, ok: false, cli: exe, how: HOW[h], error, models: was.models ?? [], aliases: was.aliases ?? {} };
+    const was = sources[h] || {}, { how } = MACHINE_FAMILIES[h];
+    sources[h] = got ? { at, ok: true, cli: exe, how, error: null, models: got.models, aliases: got.aliases }
+      : { at: was.at ?? null, ok: false, cli: exe, how, error, models: was.models ?? [], aliases: was.aliases ?? {} };
   }
   const out = { refreshed: at, sources, ...askPresets(old, { env, presets, run, at }) };
   fs.mkdirSync(stateHome, { recursive: true });
@@ -154,10 +154,11 @@ export function refreshDue(stateHome, now = Date.now()) {
   const t = Date.parse(j?.refreshed);
   return !(now - t < REFRESH_MS);
 }
-const NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' }, when = s => (s ? s.slice(0, 16).replace('T', ' ') + 'Z' : 'never');
+const modelSource = h => `${MACHINE_FAMILIES[h]?.label || h} models`;
+const when = s => (s ? s.slice(0, 16).replace('T', ' ') + 'Z' : 'never');
 /** one line per asked harness, then per asked preset: "Claude models: 14 offered (list of 2026-11-30 17:19Z)" (a preset: ", default <id>") or its error, the kept list named */
 export function sourceLines(live) {
-  return [...Object.entries(live?.sources || {}), ...Object.entries(live?.presets || {})].map(([h, s]) => { const n = (s.models || []).filter(m => !m.hidden).length, name = `${NAMES[h] || h} models`;
+  return [...Object.entries(live?.sources || {}), ...Object.entries(live?.presets || {})].map(([h, s]) => { const n = (s.models || []).filter(m => !m.hidden).length, name = modelSource(h);
     return s.ok ? `${name}: ${n} offered (list of ${when(s.at)})${s.default ? `, default ${s.default}` : ''}` : `${name}: refresh failed: ${s.error}${s.at ? ` (list of ${when(s.at)} kept, ${n} offered)` : Object.hasOwn(live.sources || {}, h) ? ' (the built-in list stands)' : ' (no list yet)'}`; });
 }
 
@@ -208,7 +209,7 @@ export function ranOn(cat, models) {
 // The version: end.model (S7a: the main model of end.models; Codex: its log's), else the transcript's model the caller read (`ran`: a run
 // killed before its final, a live one), else data.model through the catalogue (a run that never started a model). The window is the
 // request's `[1m]` (no API fact records it: PLAN-effort 1.1); the effort the request's.
-const guessParts = id => ['claude', 'codex', 'agy'].map(h => idParts(h, id)).find(p => p.family) ?? { family: null };
+const guessParts = id => Object.keys(MACHINE_FAMILIES).map(h => idParts(h, id)).find(p => p.family) ?? { family: null };
 /** a run (records fold item) -> { model (version id | null), family, label ("Fable 5.1 1M", "Opus 5.5"; null = no model), window ('1m' | 'std'), effort | null }; o: { cat, ran } */
 export function runKey(r, { cat = BUILT_IN, ran = null } = {}) {
   const d = r.data || {}, window = /\[1m\]$/i.test(String(d.model ?? '')) ? '1m' : 'std', effort = d.effort || null;
@@ -230,15 +231,16 @@ export const listNames = cat => [...Object.keys(LIVE_HARNESSES), ...Object.keys(
  * pick, said as the Claude worker default; a typed executor (project.json executors.<name> with a type) brings its own model.
  */
 export function defaultModel(executor, { project, budget = {}, cat = BUILT_IN } = {}) {
-  const d = cat.defaults, xc = project?.executors?.[executor], claude = budget.claude_model || d.claude;
-  if (executor === 'codex-sol' || executor === 'codex-astra') return { model: d[executor], from: `the ${executor} executor` };
-  if (executor === 'agy') return { model: budget.agy_model || d.agy, from: 'the Antigravity worker model (agy_model)' };
-  if (executor === 'fake') return { model: 'fake', from: 'the fake executor' };
+  const xc = project?.executors?.[executor];
   if (executor === 'fable') return { model: 'fable', from: 'the fable executor' };
-  if (executor === 'auto') return { model: claude, from: 'the Claude worker model (claude_model) when the check-in picks a Claude worker' };
-  if (executor !== 'claude' && typeof xc?.type === 'string') return { model: xc.model, from: `the ${executor} executor (project.json)` };
-  return { model: claude, from: 'the Claude worker model (claude_model)' };
+  const builtin = Object.hasOwn(BUILTIN, executor);
+  if (!builtin && executor !== 'auto' && isTyped(xc)) return { model: xc.model, from: `the ${executor} executor (project.json)` };
+  const name = builtin ? executor : 'claude', b = BUILTIN[name], key = b.modelKey;
+  const model = (key && budget[key]) || catalogueDefault(cat, name);
+  const from = key ? `the ${MACHINE_FAMILIES[b.harness].label} worker model (${key})` : `the ${name} executor`;
+  return { model, from: executor === 'auto' ? `${from} when the check-in picks a Claude worker` : from };
 }
+const catalogueDefault = (cat, name) => cat.defaults?.[name] ?? BUILTIN[name]?.model;
 const offeredClaude = cat => cat.models.filter(m => m.harness === 'claude' && m.offered !== false);
 /** the values a worker row offers (claude_model, the staged-merge model; `norn run --model` on claude): every Claude alias, then every offered Claude id */
 export const workerModels = cat => [...Object.keys(cat.aliases?.claude || {}), ...offeredClaude(cat).map(m => m.id)];
@@ -249,7 +251,7 @@ export const isCoordinatorModel = (cat, m) => coordinatorModels(cat).includes(m)
 export const newestPerFamily = cat => cat.families.map(f => offeredClaude(cat).filter(m => m.family === f).sort((a, b) => cmpVer(b.version, a.version))[0]?.id).filter(Boolean);
 /** the listed Codex ids a built-in codex executor takes: its default's model line only (the caps max_sol / max_astra count by executor) */
 export function codexModels(cat, executor) {
-  const line = cat.models.find(m => m.id === cat.defaults?.[executor] && m.harness === 'codex')?.family;
+  const id = catalogueDefault(cat, executor), line = cat.models.find(m => m.id === id && m.harness === 'codex')?.family;
   return line ? cat.models.filter(m => m.harness === 'codex' && m.visibility === 'list' && m.family === line && m.offered !== false).map(m => m.id) : [];
 }
 /** the offered Antigravity CLI ids (agy executor) */
@@ -269,7 +271,7 @@ export function listOf(cat, h, now = Date.now()) {
 }
 /** the page's line of list `l` (listOf): "Claude models: live list of …" / "list of … (refresh failed: …)" / "built-in list of <date> (never asked on this home)" */
 export function listWords(cat, l) {
-  const name = `${NAMES[l.harness] || l.harness} models`;
+  const name = modelSource(l.harness);
   if (l.kind === 'live') return `${name}: live list of ${when(l.at)}`;
   if (l.kind === 'failed' && !l.at) return `${name}: no list yet (refresh failed: ${l.error})`;
   if (l.kind === 'failed') return `${name}: list of ${when(l.at)} (refresh failed: ${l.error})`;

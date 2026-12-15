@@ -9,7 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { loadProject } from './config.mjs';
 import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
-import { isTyped, agentFiles, executorInfo, typedExe } from './executors.mjs';
+import { isTyped, isCli, agentFiles, executorInfo, typedExe, MACHINE_FAMILIES } from './executors.mjs';
 import { presetExe } from './presets.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
@@ -222,14 +222,19 @@ export function agentRefusal(agent, o = {}) {
 // reaches a Codex executor, a Codex row never the Claude one (a codex executor takes its own model line only: models.mjs codexModels).
 // A row with a blank model belongs to the family of the executor it names (auto = any; a role agent runs as a Claude worker). The fake
 // and the typed executors bring their own model and effort: no row. A model the built-in list does not know fits no executor.
-const HARNESS = { claude: 'claude', 'codex-sol': 'codex', 'codex-astra': 'codex', agy: 'agy' };
 /** the row a launch of `executor` with work class `cls` takes a blank --model / --effort from: { model, effort } ('' = a blank cell), or null */
 export function rowFor(pol, cls, executor, project) {
-  const h = HARNESS[executor], e = cls && Object.hasOwn(WORK_CLASSES, cls) ? pol?.executors?.[cls] : null;
-  if (!h || !e) return null;
-  const named = !e.executor || e.executor === 'auto' ? h : HARNESS[e.executor] ?? (isTyped(project?.executors?.[e.executor] || {}) ? null : 'claude');
-  const fits = e.model ? (h === 'claude' ? modelInfo(BUILT_IN, e.model).harness === 'claude' : h === 'agy' ? modelInfo(BUILT_IN, e.model).harness === 'agy' : codexModels(BUILT_IN, executor).includes(e.model)) : named === h;
-  return fits ? { model: e.model || '', effort: e.effort || '' } : null;
+  const h = executorInfo(executor)?.harness, routing = MACHINE_FAMILIES[h]?.routing;
+  const e = cls && Object.hasOwn(WORK_CLASSES, cls) ? pol?.executors?.[cls] : null;
+  if (!routing || !e) return null;
+  if (e.model) {
+    const fits = routing === 'line' ? codexModels(BUILT_IN, executor).includes(e.model) : modelInfo(BUILT_IN, e.model).harness === h;
+    if (!fits) return null;
+  } else if (e.executor && e.executor !== 'auto') {
+    const named = executorInfo(e.executor)?.harness ?? (isTyped(project?.executors?.[e.executor]) ? null : 'claude');
+    if (named !== h) return null;
+  }
+  return { model: e.model || '', effort: e.effort || '' };
 }
 
 /** the parts the fill resolves again, in record order (profile: with the role's items, the lane's additions and the brief's Needs:) */
@@ -249,9 +254,8 @@ export function launchParts({ project, budget = {}, executor, lane, stage, kind,
   const pol = withDefaults(merged(budget, project?.policy)).policy;   // META-TEND P2: the class table the launcher stamps from (workclass.mjs)
   // a typed executor (claude-compatible / openai-compatible / cli): data only; its model / effort / exe come from the entry
   const prov = isTyped(xc) ? xc : undefined;
-  // settings-models S2: a blank model resolves in models.mjs defaultModel (the Settings rows show the same); the effort defaults stay here
-  const defEffort = { claude: budget.claude_effort || 'medium', 'codex-sol': budget.codex_sol_effort || 'medium', 'codex-astra': budget.codex_astra_effort || 'medium', agy: budget.agy_effort || 'high', fake: '-' }[executor]
-    ?? (prov ? prov.effort || 'medium' : undefined);
+  const info = executorInfo(executor, prov);
+  const defEffort = (info?.effortKey && budget[info.effortKey]) || info?.effort || (prov ? 'medium' : undefined);
   const role = roleOfSpec({ stage, kind }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
   const needs = briefNeeds(brief);
   let profile = profileOf(project?.policy, role, { lane, needs, claudeDir });
@@ -265,7 +269,7 @@ export function launchParts({ project, budget = {}, executor, lane, stage, kind,
     fromRow: rowParts.length ? { class: explicit.class, parts: rowParts } : undefined,   // always a key: a fill overwrites the queue-time source
     workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov,
     refusal: xc.enabled === false ? `executor ${executor} is disabled in ${project.name}'s project.json` : needsRefusal(needs, project?.policy, lane)
-      || (executorInfo(executor, prov)?.harness === 'claude' ? agentRefusal(agent, { claudeDir, worktree, project }) : null),
+      || (info?.harness === 'claude' ? agentRefusal(agent, { claudeDir, worktree, project }) : null),
   };
 }
 
@@ -297,7 +301,7 @@ export function resolveAtFill(spec) {
   if (refusal) throw new Error(refusal);
   if (spec.provider && !provider) throw new Error(`executor ${spec.executor} is no longer a typed executor in ${project.file}`);
   if (executorInfo(spec.executor, spec.provider)?.harness !== executorInfo(spec.executor, provider)?.harness) throw new Error(`executor ${spec.executor} changed harness in ${project.file}`);
-  const exe = provider?.type === 'cli' ? launchExe(spec.executor, provider) : spec.exe;
+  const exe = isCli(provider) ? launchExe(spec.executor, provider) : spec.exe;
   const bf = spec.budget_file;
   const { floor: _floor, limitFallback: _fallback, ...base } = spec;   // the walk applies today's floor and fallback
   return {

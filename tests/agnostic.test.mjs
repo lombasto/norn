@@ -18,15 +18,13 @@ import { delegateStart } from '../engine/lib/delegate.mjs';
 import { probeCommand } from '../engine/lib/probe.mjs';
 import { settingsView, generatedLines } from '../engine/lib/policy.mjs';
 import { GROK } from './helpers/command-matrix.mjs';
-import { settled } from './helpers/settled.mjs';
+import { runEnded } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { jargonIn } from './helpers/jargon.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(HERE, '..');
 const META = path.join(REPO, 'engine', 'bin', 'norn.mjs');
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function waitFor(fn, ms = 20000) { const t0 = performance.now(); for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); } }
 const at = (args, f) => args[args.indexOf(f) + 1];
 const proj = executors => ({ schema: 1, name: 'demo', title: 'Demo', root: '/r', executors });
 const OA = { type: 'openai-compatible', base_url: 'https://openrouter.ai/api/v1', api_key_env: 'META_TEST_OA_KEY', model: 'openrouter/auto' };
@@ -44,7 +42,7 @@ function sandbox() {
   for (const k of ['state', 'locks', 'wt']) fs.mkdirSync(d[k], { recursive: true });
   d.item = id => loadState(d.state).items[id];
   // ended AND its supervisor gone: its end-of-run tail (lock release, queue fill, tick) is done (FINDING L1)
-  d.ended = id => waitFor(() => { const it = d.item(id); return settled(it) && it; });
+  d.ended = id => runEnded(d.state, id);
   // a running parent: the fake lives until the test stops it - no clock a loaded machine can outrun; after() stops leftovers
   d.parent = () => {
     const tag = Math.random().toString(16).slice(2), b = path.join(t, `parent-${tag}.md`);

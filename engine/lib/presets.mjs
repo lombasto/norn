@@ -9,8 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findExe } from './paths.mjs';
-import { LIVE_HARNESSES } from './models.mjs';
-import { cliProblems, capsProblems, CLI_TYPE } from './executors.mjs';
+import { cliProblems, capsProblems, CLI_TYPE, MACHINE_FAMILIES } from './executors.mjs';
 
 export const PRESETS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets');
 const cache = new Map();
@@ -45,7 +44,7 @@ export function presetProblems(name, p) {
   if (keys.length) errs.push(`no keys or env in a preset (${keys.join(', ')})`);
   if (p.install_dirs !== undefined && !(Array.isArray(p.install_dirs) && p.install_dirs.every(d => typeof d === 'string' && d))) errs.push('install_dirs must be a list of folders');
   if (p.model_list !== undefined) {
-    if (Object.hasOwn(LIVE_HARNESSES, name)) errs.push('model_list shares a source name with a harness');
+    if (Object.hasOwn(MACHINE_FAMILIES, name)) errs.push('model_list shares a source name with a harness');
     errs.push(...modelListProblems(p.model_list));
   }
   const at = 'x', strip = s => s.replace(/^x./, '');
