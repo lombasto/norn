@@ -9,7 +9,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { evalCmd } from '../engine/lib/eval/cli.mjs';
 import { BUILTIN } from '../engine/lib/executors.mjs';
 import { BUILT_IN } from '../engine/lib/models.mjs';
-import { frozenContext, isActionCall, baselineActions, parseActions, scoreTick, tickContext, sampleTicks, evalPrompt,
+import { frozenContext, isActionCall, baselineActions, guardHistory, scoreTick, tickContext, sampleTicks,
   replayTick, findBudget, summarize, ANSWER_FORM } from '../engine/lib/eval/checkin.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
@@ -79,6 +79,40 @@ test('baselineActions = the records and run events the check-in wrote (run = its
   assert.deepEqual(b.actions.find(a => a.type === 'dispatch'), { type: 'dispatch', lane: 'relief', stage: 'S1', executor: 'codex-sol', effort: 'medium', worktree: 'C:/m-relief', id: 'RUN-2' });
   assert.deepEqual(b.actions.find(a => a.type === 'record'), { type: 'record', op: 'apply', id: 'Q-0' });
   assert.deepEqual(b.reviewed, ['RUN-0']);
+});
+
+const queued = { type: 'dispatch', lane: 'relief', stage: 'S1', executor: 'codex-sol', effort: 'medium', worktree: 'C:/m-relief' };
+const queueEvs = [
+  runEvs[0],
+  ev(2, 'run', 'queue', 'RUN-2', 'RUN-1', runEvs[1].data, 'launcher'),
+  ev(3, 'run', 'end', 'RUN-1', null, { transcript: 'first.jsonl' }, 'launcher'),
+  ev(4, 'run', 'start', 'RUN-3', null, { kind: 'checkin' }, 'launcher', '2026-11-08T10:10:00Z'),
+  ev(5, 'run', 'start', 'RUN-4', 'RUN-3', { ...runEvs[1].data, from_queue: 'RUN-2' }, 'launcher', '2026-11-08T10:11:00Z'),
+  ev(6, 'run', 'fill', 'RUN-2', 'RUN-3', { next: 'RUN-4' }, 'launcher', '2026-11-08T10:11:00Z'),
+  ev(7, 'run', 'end', 'RUN-3', null, { transcript: 'second.jsonl' }, 'launcher', '2026-11-08T10:12:00Z'),
+];
+
+test('replay and guard history count the queue-only check-in as the dispatch, not the later fill', () => {
+  const ticks = sampleTicks(queueEvs, []);
+  assert.deepEqual(ticks.map(t => [t.id, t.acted, t.stratum, t.actions.map(a => a.id)]),
+    [['RUN-1', true, 'dispatch', ['RUN-2']], ['RUN-3', false, 'idle', []]]);
+  assert.equal(guardHistory(queueEvs, []).dispatches, 1);
+  assert.equal(tickContext(queueEvs, { at: ticks[1].ts }).alive.codex, 0);
+  assert.equal(tickContext(queueEvs, { at: ticks[1].end }).alive.codex, 1, 'only the filled start takes a slot');
+});
+
+test('scoreTick: matching a queued dispatch at capacity costs no slot; an immediate start still needs one', () => {
+  const { actions } = baselineActions([], queueEvs, 'RUN-1');
+  const full = { alive: { codex: 1, sol: 1 }, caps: { codex: 1, sol: 1 } };
+  const s = scoreTick(actions, [queued], full);
+  assert.deepEqual([s.matched, s.items], [1, []]);
+  assert.deepEqual(JSON.parse(J(actions)), [{ ...queued, id: 'RUN-2' }], 'the stored dispatch has the same fields as a direct start');
+  assert.equal(scoreTick(actions.map(({ question, ...a }) => a), [queued], full).agree, true, 'report regrade');
+  assert.equal(scoreTick(actions, [queued], { paused: [queued.lane] }).worst, 'harmful');
+  assert.equal(scoreTick(actions, [], full).items[0].side, 'missing');
+  const start = { ...queued, lane: 'next', worktree: 'C:/next' };
+  assert.equal(scoreTick([...actions, start], [queued, start], { caps: full.caps }).agree, true);
+  assert.equal(scoreTick([start], [start], full).worst, 'harmful');
 });
 
 const ctx = { liveWorktrees: ['c:/m-busy'], liveLanes: ['busy'], alive: { claude: 1, codex: 1, sol: 1, astra: 0 },
