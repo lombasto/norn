@@ -9,8 +9,9 @@ import { relaunchLost, startRun, readiness, stageChoice, queueOf, runOrder } fro
 import { pickHalf, pausedHandoffs } from '../engine/lib/pause.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
 import { runCmd } from '../engine/bin/cmd/run.mjs';
-import { launchParts, resolveAtFill, roleOfSpec } from '../engine/lib/launchpolicy.mjs';
+import { launchParts, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
 import { sessionsOn } from '../engine/lib/instructions.mjs';
+import { measureRun } from '../engine/lib/standing.mjs';
 
 function held() {
   const t = mkTmp('norn-held-'), state = path.join(t, 'state', 'demo'), brief = path.join(t, 'brief.md'), pause = path.join(state, 'PAUSED');
@@ -59,18 +60,23 @@ test('a queued --wait succeeds only on DONE, with or without --queue', () => {
   }
 });
 
-test('dispatch, refill and instruction reporting classify landing by stage, never lane', () => {
+test('dispatch, refill, instructions and standing context agree on roles regardless of lane', () => {
   const { t, state, write } = held(), file = path.join(t, 'project.json');
-  const project = { schema: 1, name: 'demo', title: 'Demo', root: t.replace(/\\/g, '/'), policy: { launch: { roles: { merge: 'lean' }, memory: { merge: 'on' } } } };
+  const project = { schema: 1, name: 'demo', title: 'Demo', root: t.replace(/\\/g, '/'), policy: { launch: { roles: { merge: 'lean', checkin: 'controller' }, memory: { merge: 'on' } } } };
   fs.writeFileSync(file, JSON.stringify(project));
-  assert.equal(roleOfSpec({ kind: 'checkin', stage: 'MERGE' }), 'checkin');
-  for (const [lane, stage, role] of [['mq', 'MERGE', 'merge'], ['work', 'resolve', 'merge'], ['merge-policy', 'S1', 'worker'], ['door', 'S2', 'worker']]) {
-    const d = { executor: 'claude', kind: 'worker', lane, stage };
-    const id = write('start', d);
-    for (const p of [launchParts({ project, ...d }), resolveAtFill({ ...d, refill: { project_file: file, meta: t } }).spec])
-      assert.deepEqual([p.profile.name, p.memory], role === 'merge' ? ['lean', 'on'] : ['full', 'off']);
-    assert.equal(sessionsOn(state, project, loadState(state).items[id].created.slice(0, 10)).find(x => x.run === id).role, role);
+  const measured = [], expected = [];
+  for (const [lane, stage, role, kind = 'worker'] of [['mq', 'MERGE', 'merge'], ['work', 'resolve', 'merge'], ['merge-policy', 'S1', 'worker'],
+    ['door', 'S2', 'worker'], ['work', 'S3', 'worker'], ['mq', 'S4', 'worker'], ['checkin', 'MERGE', 'checkin', 'checkin']]) {
+    const d = { executor: 'claude', kind, lane, stage }, fill = resolveAtFill({ ...d, refill: { project_file: file, meta: t } }).spec;
+    const [profile, memory] = { merge: ['lean', 'on'], worker: ['full', 'off'], checkin: ['controller', 'on'] }[role];
+    for (const p of [launchParts({ project, ...d }), fill]) assert.deepEqual([p.profile.name, p.memory], [profile, memory], lane);
+    const id = write('start', { ...d, launch_profile: fill.profile.name, memory: fill.memory === 'off' ? 'off' : undefined });
+    const run = loadState(state).items[id], session = sessionsOn(state, project, run.created.slice(0, 10)).find(x => x.run === id);
+    assert.deepEqual([session.role, session.memory], [role, memory === 'on'], lane);
+    const m = measureRun(run);
+    measured.push([lane, stage, m.role, m.profile]); expected.push([lane, stage, role, profile]);
   }
+  assert.deepEqual(measured, expected);
 });
 
 test('home-qualified IDs use creation order, including same-time local numeric ties', () => {
