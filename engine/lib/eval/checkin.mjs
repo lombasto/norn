@@ -2,13 +2,12 @@
 // From a check-in transcript take the prompt + every READ result the real check-in saw (its own thinking / text and its action
 // calls dropped), give it to a candidate executor as ONE context with no tools, ask for its actions in a fixed JSON form, and
 // score that against the actions the real check-in recorded (records + run events with run = its id). Executor-agnostic: the
-// candidate runs through its harness adapter (engine/lib/harness), so Codex / providers are evaluated the same way.
+// candidate runs through the harness adapter selected for the batch (engine/lib/harness).
 // Never touches live state: the caller hands in event arrays read from a COPY of the state dir.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { adapterFor, harnessOf } from '../harness/index.mjs';
 import { busyRefusal, ownerOnlyRefusal, GUARD_WORDS } from '../checkinguards.mjs';
 import { parseAfter, AfterError } from '../after.mjs';
 import { duplicateIn } from '../runs.mjs';
@@ -318,20 +317,19 @@ export function spawnCmd(cmd, input, { cwd, env = process.env, timeoutMs = 90000
  * One candidate replay: the executor's adapter builds a no-tools (else read-only) command, the prompt goes on stdin.
  * -> { actions, nothing, reviewed, error, usage, cost_usd, model, out } ; writes <dir>/<tag>.<model>-<effort>.out.json.
  */
-export async function replayTick({ executor, entry, model, effort, prompt, dir, tag, exe, spawn = spawnCmd, env }) {
-  const family = harnessOf(executor, entry);
-  if (!family) throw new Error(`unknown executor ${executor}`);
-  const a = adapterFor(family), mode = a.caps.modes.includes('no-tools') ? 'no-tools' : 'read-only';
+export async function replayTick({ adapter, model, effort, prompt, dir, tag, exe, spawn = spawnCmd, env }) {
+  if (!exe?.trim()) throw new Error('replay needs an executable');
+  const mode = adapter.caps.modes.includes('no-tools') ? 'no-tools' : 'read-only';
   fs.mkdirSync(dir, { recursive: true });
   const base = path.join(dir, `${tag}.${model}-${effort}`), ctxFile = base + '.prompt.md', final = base + '.final.md';
   fs.writeFileSync(ctxFile, prompt);
-  const cmd = a.command({ exe, mode, model, effort, brief: ctxFile, final, worktree: dir, addDirs: [], session_id: crypto.randomUUID(), remote: false,
+  const cmd = adapter.command({ exe, mode, model, effort, brief: ctxFile, final, worktree: dir, addDirs: [], session_id: crypto.randomUUID(), remote: false,
     promptText: 'The replay context and the answer form are on stdin. Answer with the JSON object only.', lane: 'eval', project: 'eval' });
   const r = await spawn(cmd, prompt, { cwd: dir, env });
   const raw = cmd.stdout === 'final' ? r.stdout : (fs.existsSync(final) ? fs.readFileSync(final, 'utf8') : '');
   let answer = raw;
   if (cmd.parse === 'claude') { try { answer = JSON.parse(r.stdout).result ?? ''; } catch { answer = ''; } }
-  const parsed = a.parse(cmd.stdout === 'final' ? r.stdout : r.stdout + '\n' + (r.stderr || ''));
+  const parsed = adapter.parse(cmd.stdout === 'final' ? r.stdout : r.stdout + '\n' + (r.stderr || ''));
   const res = { ...parseActions(answer), usage: parsed.usage, cost_usd: parsed.cost_usd, model: parsed.model || model, code: r.code, answer };
   if (r.code !== 0 && !res.error) res.error = `exit ${r.code}: ${String(r.stderr || '').slice(-300)}`;
   fs.writeFileSync(base + '.out.json', JSON.stringify(res, null, 1));
