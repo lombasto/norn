@@ -77,12 +77,13 @@ export function mergeCatalogue(builtIn, live) {
   const ps = presetPart(live);   // a preset's list goes after every harness's: an id two lists share (claude-opus-5-5 on grok) stays its harness's (modelInfo takes the first)
   return { ...builtIn, sources: { ...sources, ...ps.sources }, aliases, models: ps.models.length ? [...models, ...ps.models] : models };
 }
+const hasId = id => typeof id === 'string' && id.trim().length > 0;
 // the preset sources of a live file -> { sources: { <preset>: { ..., preset, default } }, models: its ids as catalogue entries (no family or
 // version: no built-in entry; the default's label says so) }
 function presetPart(live) {
   const ps = Object.entries(live?.presets || {}).filter(([, s]) => s && typeof s === 'object');
   return { sources: Object.fromEntries(ps.map(([n, s]) => [n, { at: s.at ?? null, ok: !!s.ok, cli: s.cli ?? null, how: s.how ?? null, error: s.error ?? null, preset: n, default: s.default ?? null }])),
-    models: ps.flatMap(([n, s]) => (Array.isArray(s.models) ? s.models : []).map(m => ({ id: m.id, harness: n, family: null, version: [0, 0],
+    models: ps.flatMap(([n, s]) => (Array.isArray(s.models) ? s.models : []).filter(m => hasId(m?.id)).map(m => ({ id: m.id, harness: n, family: null, version: [0, 0],
       label: m.id === s.default ? `${m.id} (default)` : m.id, tiers: [], efforts: [], coordinator: false, source: 'live', seen: s.at ?? null, offered: true }))) };
 }
 /** the default `run` of a refresh: the command spec spawned (an npm shim resolved), stdin written, 20 s at most -> { status, stdout, stderr, error } */
@@ -96,7 +97,7 @@ const firstLine = s => String(s ?? '').trim().split(/\r?\n/)[0].slice(0, 200);
 export function readModelList(text, list) {
   const line = new RegExp(list.line), dflt = new RegExp(list.default), models = [];
   let def = null;
-  for (const l of String(text ?? '').split(/\r?\n/)) { const m = line.exec(l); if (!m) continue; models.push({ id: m[1] }); if (!def && dflt.test(l)) def = m[1]; }
+  for (const l of String(text ?? '').split(/\r?\n/)) { const id = line.exec(l)?.[1]; if (!hasId(id)) continue; models.push({ id }); if (!def && dflt.test(l)) def = id; }
   return models.length ? { models, default: def } : null;
 }
 /** the file's `presets` after asking each of `presets` with a model_list (none without env: the old ones stay) -> { presets } | {} (none ever asked) */
@@ -111,7 +112,7 @@ function askPreset(p, was, { env, run, at }) {
   let got = null, error = exe ? null : `${p.exe} not detected (${['PATH', ...(p.install_dirs || [])].join(', ')})`;
   if (exe) try {
     const r = run({ exe, args: p.model_list.args, timeout_ms: 20000 });
-    got = r.status === 0 ? readModelList(r.stdout, p.model_list) : null;
+    got = !r.error && r.status === 0 ? readModelList(r.stdout, p.model_list) : null;
     if (!got) error = r.error ? `no answer (${r.error})` : r.status ? `exit ${r.status}: ${firstLine(r.stderr) || 'no list'}` : 'no id line in its answer';
   } catch (e) { error = e.message; }   // the spawn failed: an error row for this preset, the other sources go on
   return got ? { at, ok: true, cli: exe, how, error: null, models: got.models, default: got.default }
