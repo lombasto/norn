@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record } from '../engine/lib/records.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
+import { beat } from '../engine/lib/beat.mjs';
 import { deliverablesView, latchMerged, loadDeliverables } from '../engine/lib/deliverables.mjs';
-import { checksWord, redPrLanes } from '../engine/lib/prcache.mjs';
+import { checksWord, readPrs, redPrLanes } from '../engine/lib/prcache.mjs';
 import { dlvMerged, judge, repoScanner, landedOf } from '../engine/lib/dlvmerge.mjs';
 import { dlvCopyRow, derive, worldOf } from '../engine/lib/roadmap.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
@@ -44,6 +45,82 @@ const mkDlv = (state, data) => record(state, { kind: 'deliverable', ev: 'create'
 const row = (state, repo) => deliverablesView({ stateDir: state, project: project(repo, state), now: NOW }).rows[0];
 const deleteBranch = repo => { g(repo, 'branch', '-q', '-D', 'feat/x'); g(repo, 'update-ref', '-d', 'refs/remotes/origin/feat/x'); };
 const fakeGh = (answer, calls = []) => args => { calls.push(args); return { code: 0, out: JSON.stringify(answer), err: '' }; };
+
+// RM-b-132: no git repo, so a missing PR answer leaves a ruling due. The beat reads the real clock for the hold.
+function heldLatch() {
+  const state = tmp('held'), p = project(state, state), tip = 'b'.repeat(40), url = n => `https://github.com/o/r/pull/${n}`;
+  const rec = e => record(state, e, { now: () => at(-1), views: false });
+  const add = (lane, n) => {
+    rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: lane } });
+    const id = mkDlv(state, { repo: state, branch: `feat/${lane}`, tip, lane });
+    if (n) rec({ kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: url(n), number: n } });
+    return id;
+  };
+  const hold = why => rec({ kind: 'lane', ev: 'claim', id: 'L:x', by: 'controller', data: { until: new Date(Math.max(Date.now(), NOW) + 3600e3).toISOString(), why } });
+  const gh = fakeGh({ state: 'MERGED', headRefOid: tip, mergedAt: at(-0.5).toISOString() });
+  const latch = opts => latchMerged(state, { project: p, now: () => at(0), gh, ...opts });
+  return { state, p, add, hold, tip, gh, url, latch, rec };
+}
+
+test('a held lane still latches a merged PR covering DONE and keeps the answer', () => {
+  const f = heldLatch(), id = f.add('x', 1); f.hold('mine');
+  f.latch();
+  const e = loadDeliverables(f.state)[id].history.at(-1), c = readPrs(f.state)[f.url(1)];
+  assert.deepEqual([e.ev, e.by, e.data.how, c.state, c.head], ['merged', 'launcher', 'pr', 'MERGED', f.tip]);
+});
+
+test('a held ruling question waits for the holder; the next lane gets its PR latch and cache row', () => {
+  const f = heldLatch(), x = f.add('x'), y = f.add('y', 2); f.hold('mine');
+  const out = f.latch();
+  assert.ok(out.some(c => c.dlv === x && /held by the controller/.test(c.why)));
+  assert.ok(!Object.values(loadState(f.state).items).some(i => i.kind === 'question'));
+  assert.equal(loadDeliverables(f.state)[y].history.at(-1).ev, 'merged');
+  assert.equal(readPrs(f.state)[f.url(2)].state, 'MERGED');
+});
+
+test('one failed record keeps the PR answers before, at and after it and retries from the cache', () => {
+  const f = heldLatch(), a = f.add('a', 1), x = f.add('x', 2), b = f.add('b', 3); f.hold('mine');
+  const out = f.latch({ record: (s, e, opts) => {
+    if (e.id === x) throw new Error('write failed');
+    return record(s, e, opts);
+  } });
+  assert.deepEqual(out.filter(c => c.ev === 'merged').map(c => c.dlv), [a, b]);
+  assert.ok(out.some(c => c.dlv === x && c.why === 'write failed'));
+  assert.deepEqual([1, 2, 3].map(n => readPrs(f.state)[f.url(n)].head), [f.tip, f.tip, f.tip]);
+  const calls = [];
+  assert.deepEqual(f.latch({ gh: fakeGh({}, calls) }).map(c => c.dlv), [x]);
+  assert.deepEqual(calls, []);
+});
+
+test('two beats log the same held ruling once; a change in the reason is news', () => {
+  const f = heldLatch(), x = f.add('x'); f.hold('mine');
+  const moved = sha => beat([f.p], { git: () => sha.repeat(40), gh: f.gh, fill: () => [] });
+  const lines = () => fs.readFileSync(path.join(f.state, 'tick.log'), 'utf8').split('\n').filter(l => l.includes('held by the controller'));
+  moved('a'); moved('b');
+  assert.equal(lines().length, 1);
+  assert.ok(lines()[0].includes(x));
+  assert.deepEqual(f.latch(), [], 'the tick sees the same refusal as the beat');
+  f.hold('new reason'); moved('c');
+  assert.equal(lines().length, 2);
+  assert.match(lines()[1], /new reason/);
+});
+
+test('a hold leaves both ruling choices and their apply to the holder; a fact still lands without withdrawing the question', () => {
+  for (const choice of ['merged', 'open', null]) {
+    const f = heldLatch(), x = f.add('x');
+    f.latch();
+    const id = Object.values(loadState(f.state).items).find(i => i.kind === 'question').id;
+    if (choice) f.rec({ kind: 'question', ev: 'answer', id, by: 'owner', data: { choice, text: choice, via: 'dashboard' } });
+    else f.rec({ kind: 'deliverable', ev: 'pr', id: x, by: 'launcher', data: { url: f.url(1), number: 1 } });
+    f.hold('mine'); f.latch();
+    assert.equal(loadState(f.state).items[id].state, choice ? 'answered' : 'open');
+    assert.equal(loadDeliverables(f.state)[x].history.at(-1).ev, choice ? 'create' : 'merged');
+    f.rec({ kind: 'lane', ev: 'release', id: 'L:x', by: 'controller', data: {} }); f.latch();
+    assert.equal(loadState(f.state).items[id].state, choice ? 'applied' : 'withdrawn');
+    const e = loadDeliverables(f.state)[x].history.at(-1);
+    if (choice) assert.deepEqual([e.ev, e.by, e.data.how], [choice === 'merged' ? 'merged' : 'still_open', 'checkin', 'ruling']);
+  }
+});
 
 test('a rebased-and-merged PR deliverable reads merged (PR #n) with its merge commit and time, and stays merged once its branch is deleted', () => {
   const { repo, tip } = repoWithBranch();
@@ -325,9 +402,14 @@ const tick = (state, repo, git = makeGit(), h = 0) => latchMerged(state, { proje
 test('the tick writes a revert event for a git revert of a deliverable\'s merge commit, and a merged event for the revert of that revert', () => {
   const { repo, tip, mc, rv } = revertedRepo();
   const { state, id } = latchedMerged(repo, mc, tip);
+  record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } }, { views: false });
+  record(state, { kind: 'lane', ev: 'claim', id: 'L:x', by: 'controller', data: { until: at(2).toISOString() } }, { views: false, now: () => at(-1) });
   const subj = g(repo, 'log', '-1', '--format=%s', rv);
+  const failed = latchMerged(state, { project: project(repo, state), now: () => at(0), record: () => { throw new Error('revert write failed'); } });
+  assert.equal(failed[0].why, 'revert write failed');
   const out = tick(state, repo);
   assert.deepEqual(out.map(c => [c.dlv, c.ev]), [[id, 'revert']]);
+  assert.equal(loadDeliverables(state)[id].history.at(-1).by, 'launcher', 'the scan retries the same main on a held lane');
   assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', commit: rv, why: subj });
   assert.equal(row(state, repo).state_word, `merged, then reverted on main (${rv.slice(0, 9)})`);
   // the revert of that revert lands the work again: `merged`, its merge commit the re-revert
