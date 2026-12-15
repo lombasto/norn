@@ -174,12 +174,13 @@ export function modelInfo(cat, value) {
   const v = String(value ?? '').trim(), tm = v.match(/^(.*)\[1m\]$/i), base = tm ? tm[1] : v, tier = tm ? '1m' : null;
   const hit = Object.entries(cat.aliases || {}).find(([, a]) => Object.hasOwn(a, base)), alias = hit ? base : null, id = hit ? hit[1][base] : base;
   const m = cat.models.find(x => x.id === id) || (hit ? null : cat.models.find(x => fold(x.label) === fold(base)));
+  // A version known only to a preset still counts toward its calibrated Claude family in the usage meter.
+  const parsed = m?.family ?? idParts('claude', m?.id ?? id).family, family = m?.family ?? (cat.families?.includes(parsed) ? parsed : null);
   if (!m) {
-    const parsed = idParts('claude', id).family, family = cat.families?.includes(parsed) ? parsed : null;
     return { id, alias, tier, family, harness: hit?.[0] ?? (family ? 'claude' : null), label: v, follows: !!alias, offered: null, source: null, seen: null, newer: null };
   }
   const top = alias ? null : cat.models.filter(x => x.harness === m.harness && x.family === m.family && cmpVer(x.version, m.version) > 0).sort((a, b) => cmpVer(b.version, a.version))[0];
-  return { id: m.id, alias, tier, family: m.family, harness: m.harness, label: m.label, follows: !!alias, offered: m.offered ?? null, source: m.source, seen: m.seen ?? null, newer: top?.label ?? null };
+  return { id: m.id, alias, tier, family, harness: m.harness, label: m.label, follows: !!alias, offered: m.offered ?? null, source: m.source, seen: m.seen ?? null, newer: top?.label ?? null };
 }
 /** the words of saved value `value`: "Fable 5.2 · follows the newest Fable", "Opus 5.5 · pinned", "... · 1M context marks" */
 export function labelOf(cat, value) {
@@ -263,13 +264,14 @@ export const STALE_MS = 48 * 3600e3;
  */
 export function listOf(cat, h, now = Date.now()) {
   const s = cat.sources?.[h], at = s?.at ?? null, young = at !== null && now - Date.parse(at) < STALE_MS;
-  const kind = !at ? 'built-in' : s.ok ? 'live' : 'failed';
+  const kind = !at && !s?.preset ? 'built-in' : s.ok ? 'live' : 'failed';
   return { harness: h, kind, at, error: s?.error ?? null, stale: !!s && !(s.ok && young), good: !!s?.ok && young };
 }
 /** the page's line of list `l` (listOf): "Claude models: live list of …" / "list of … (refresh failed: …)" / "built-in list of <date> (never asked on this home)" */
 export function listWords(cat, l) {
   const name = `${NAMES[l.harness] || l.harness} models`;
   if (l.kind === 'live') return `${name}: live list of ${when(l.at)}`;
+  if (l.kind === 'failed' && !l.at) return `${name}: no list yet (refresh failed: ${l.error})`;
   if (l.kind === 'failed') return `${name}: list of ${when(l.at)} (refresh failed: ${l.error})`;
   return `${name}: built-in list of ${cat.built_in ?? 'this release'} (${l.error ? `refresh failed: ${l.error}` : 'never asked on this home'})`;
 }
