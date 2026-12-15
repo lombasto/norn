@@ -6,7 +6,7 @@
 // by their own $ per 1 % (usage-priced S2); the total cache reads stay beside it (norn migrate prices an old cache-read calibration).
 import fs from 'node:fs';
 import path from 'node:path';
-import { modelInfo, loadCatalogue } from './models.mjs';
+import { BUILT_IN, modelInfo, loadCatalogue } from './models.mjs';
 import { messageDelta, messageKey, usageUsd, resultUsd } from './livecost.mjs';
 
 const CACHE_V = 5;   // retain cumulative output for comparing blocks of the same message
@@ -24,12 +24,18 @@ function walk(dir, out = []) {
 export const claudePlan = model => typeof model !== 'string' || !model || model.startsWith('claude') || model.startsWith('<');
 // Each project keeps its meter caches under <state home>/<project>. Resolve once per read, never per message.
 export const meterCatalogue = cacheFile => loadCatalogue(cacheFile && path.dirname(path.dirname(path.resolve(cacheFile))));
+export const usageCatalogue = ({ stateRoot, state, cacheFile }) => stateRoot || state
+  ? loadCatalogue(stateRoot ?? path.dirname(path.resolve(state))) : meterCatalogue(cacheFile);
 const families = new WeakMap();
-export function familyOf(model, cat = loadCatalogue()) {
+export function familyOf(model, cat = BUILT_IN) {
   if (!model) return null;
   if (!families.has(cat)) families.set(cat, new Map());
   const byId = families.get(cat);
-  if (!byId.has(model)) byId.set(model, modelInfo(cat, model).family);
+  if (!byId.has(model)) {
+    const i = modelInfo(cat, model);
+    // Launch accepts built-in aliases missing from a live list too. A live mapping always wins.
+    byId.set(model, !i.alias && !i.source && Object.hasOwn(BUILT_IN.aliases.claude, i.id) ? modelInfo(BUILT_IN, model).family : i.family);
+  }
   return byId.get(model);
 }
 const addTo = (o, fam, v) => { if (fam && v) o[fam] = (o[fam] || 0) + v; };

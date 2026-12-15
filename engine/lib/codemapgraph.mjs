@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync, execFile } from 'node:child_process';
-import { FAN_KINDS, LANGS, reach } from './codegraph.mjs';
+import { FAN_KINDS, LANGS, reachableFiles } from './codegraph.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
 import { sha } from './views.mjs';
@@ -171,8 +171,8 @@ export function browserOf(g, html) {
     }
   }
   if (!starts.size) return new Set();
-  const r = reach(g, [...starts], { reverse: false, kinds: FAN_KINDS });
-  return new Set([...starts, ...(r.rows || []).map(x => x.file)].filter(f => f.startsWith(pre)).map(f => f.slice(pre.length)));
+  const reached = reachableFiles(g, starts, FAN_KINDS);
+  return new Set([...reached].filter(f => f.startsWith(pre)).map(f => f.slice(pre.length)));
 }
 
 // ---- the map's own CSP ----
