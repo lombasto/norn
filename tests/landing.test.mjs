@@ -101,7 +101,7 @@ test('land-reuse (DEC-b-56): a reused deliverable whose PR merged lands again af
   assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
   // PR #41 merges (the tick latches it) and leaves GitHub's open list; the lane's next round ends DONE at a new head
   const merged_at = new Date(Date.now() - 60e3).toISOString();
-  record(f.state, { kind: 'deliverable', ev: 'merged', id: 'DLV-1', by: 'checkin', data: { how: 'pr', pr: 41, url: 'https://github.com/o/r/pull/41', merged_at } }, { views: false });
+  record(f.state, { kind: 'deliverable', ev: 'merged', id: 'DLV-1', by: 'launcher', data: { how: 'pr', pr: 41, url: 'https://github.com/o/r/pull/41', merged_at } }, { views: false });
   x.prs.delete('feat/a');
   const wt = path.join(f.t, 'wt-a'), tip = commit(wt, 'engine/a2.mjs', 'export const b = 2;\n', 'round 2'); g(wt, 'push', '-q', 'origin', 'feat/a');
   record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { run: 'RUN-9', tip, done_utc: new Date().toISOString() } }, { views: false });

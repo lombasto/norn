@@ -35,7 +35,7 @@ function world(lanes, { eol = false } = {}) {
     rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } }, { now: at(T0 + 1.1 * H) });   // DEC-99: a stopped run's lane archives once it is reviewed
     rec(state, { kind: 'lane', ev: 'park', id: `L:${n}`, by: 'controller', data: { why: 'waits on the owner' } }, { now: at(T0 + 1.2 * H) });
     const d = rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo, branch: `lane/${n}`, tip, lane: n, run: id, delivers: n } }, { now: at(T0 + 1.3 * H) }).id;
-    rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: i + 1, url: `https://github.com/o/r/pull/${i + 1}` } }, { now: at(T0 + 1.4 * H) });
+    rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: i + 1, url: `https://github.com/o/r/pull/${i + 1}` } }, { now: at(T0 + 1.4 * H) });
   });
   fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date(T0 + 1.5 * H).toISOString(), runs: {}, refs: [], worktrees: lanes.map(n => ({ path: wts[n], dirty: 0 })) }));
   return { t, repo, state, wts, ids };
