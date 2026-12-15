@@ -1,5 +1,5 @@
-// Configurable executors (META-EXEC-S1, META-AGNOSTIC-EXEC). Built-ins (claude, fake, codex-sol, codex-astra) keep their own code
-// paths; every other executor is DATA: project.json executors.<name> with a `type` (DIR-66, DEC-622):
+// Executor registry (META-EXEC-S1, META-AGNOSTIC-EXEC). Built-ins and project.json executors.<name> are data;
+// the selected harness adapter supplies the commands. A project entry has a `type` (DIR-66, DEC-622):
 //  - "claude-compatible": runs through the Claude Code CLI with ANTHROPIC_* vars from the entry (base_url, api_key_env, model, ...)
 //  - "openai-compatible": runs through the Codex CLI as a custom model provider (-c model_provider=<name> -c model_providers.<name>.*;
 //    base_url, api_key_env, model, wire_api? only "responses" - codex-cli 0.162.1 refuses "chat")
@@ -12,33 +12,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CAP_KEYS, HOOKS, RESUME_STYLES, CHATS, CHAT_TOOLS, CHAT_EVENTS } from './harness/common.mjs';
-import { BUILT_IN } from './models.mjs';
 
-// model = the executor's default model id, from the catalogue's defaults (models.mjs; launch, probe, check-in trial and policy defaults read it)
-const D = BUILT_IN.defaults;
-export const BUILTIN = {
-  claude: { kind: 'worker', harness: 'claude', caps: ['max_claude_workers'], model: D.claude },
-  fake: { kind: 'fake', harness: 'fake', caps: ['max_claude_workers'], model: 'fake' },
-  'codex-sol': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_sol'], model: D['codex-sol'] },
-  'codex-astra': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_astra'], model: D['codex-astra'] },
-  agy: { kind: 'agy', harness: 'agy', caps: ['max_agy'], model: D.agy },
+// Keep the shipped data below the adapters in the import graph: the CLI adapter needs cliMode, models needs the adapters.
+export const BUILT_IN = JSON.parse(fs.readFileSync(new URL('../presets/models/built-in.json', import.meta.url), 'utf8'));
+// Machine families only. project = how project new writes the entry: implicit worker, always a toggle, or only when found.
+export const MACHINE_FAMILIES = {
+  claude: { label: 'Claude', how: 'claude -p stream-json initialize', project: 'implicit', routing: 'family' },
+  codex: { label: 'Codex', how: 'codex debug models', project: 'always', routing: 'line', pack: true },
+  agy: { label: 'Antigravity', how: 'agy models', project: 'detected', routing: 'family', pack: true },
 };
-/** Canonical harness family of a run's data object (claude | codex | agy | cli | fake | null). */
+const definitions = {
+  claude: { kind: 'worker', harness: 'claude', caps: ['max_claude_workers'], modelKey: 'claude_model' },
+  fake: { kind: 'fake', harness: 'fake', caps: ['max_claude_workers'], model: 'fake', effort: '-' },
+  'codex-sol': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_sol'] },
+  'codex-astra': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_astra'] },
+  agy: { kind: 'agy', harness: 'agy', caps: ['max_agy'], modelKey: 'agy_model', effort: 'high' },
+};
+export const BUILTIN = Object.fromEntries(Object.entries(definitions).map(([name, b]) => [name, Object.hasOwn(MACHINE_FAMILIES, b.harness)
+  ? { model: BUILT_IN.defaults[name], effort: 'medium', effortKey: `${name.replaceAll('-', '_')}_effort`, ...b } : b]));
+export const machineExecutors = () => Object.entries(BUILTIN).filter(([, b]) => Object.hasOwn(MACHINE_FAMILIES, b.harness));
+/** A provider record alone does not identify its API family. Never guess an account from a project executor's name. */
 export function runHarness(d) {
   if (!d) return null;
-  if (d.kind === 'agy' || d.executor === 'agy') return 'agy';
-  if (d.kind === 'codex' || String(d.executor ?? '').startsWith('codex')) return 'codex';
-  if (d.kind === 'cli') return 'cli';
-  if (d.kind === 'fake' || d.executor === 'fake') return 'fake';
-  return BUILTIN[d.executor]?.harness ?? null;
+  if (Object.hasOwn(BUILTIN, d.executor)) return BUILTIN[d.executor].harness;
+  if (d.kind === CLI_KIND) return TYPED[CLI_TYPE].harness;
+  return Object.values(BUILTIN).find(b => b.kind === d.kind && b.kind === b.harness)?.harness ?? null;
 }
 export const PROVIDER_TYPE = 'claude-compatible';
 export const OPENAI_TYPE = 'openai-compatible';
 export const CLI_TYPE = 'cli';
-export const API_TYPES = [PROVIDER_TYPE, OPENAI_TYPE];
-export const TYPES = [...API_TYPES, CLI_TYPE];
 export const PROVIDER_KIND = 'provider';                  // RUN kind of an API-typed executor
 export const CLI_KIND = 'cli';                            // RUN kind of a cli-typed executor
+const TYPED = {
+  [PROVIDER_TYPE]: { kind: PROVIDER_KIND, harness: 'claude' },
+  [OPENAI_TYPE]: { kind: PROVIDER_KIND, harness: 'codex' },
+  [CLI_TYPE]: { kind: CLI_KIND, harness: 'cli' },
+};
+export const TYPES = Object.keys(TYPED);
+export const API_TYPES = TYPES.filter(t => TYPED[t].kind === PROVIDER_KIND);
 export const PROVIDER_CLASSES = ['chores', 'passfail'];   // default rank of every typed executor
 export const PROVIDER_CAP_DEFAULT = 1;                    // max_<name> when the machine budget and the entry have none
 export const ACCESS = ['write', 'read-only', 'no-tools'];
@@ -89,7 +100,7 @@ export const capDefault = entry => (Number.isInteger(entry?.cap) ? entry.cap : P
 // META-OOTB F-2: the role agents a project's policy may route work to = its own agent files (install.agents/*.md: `project new`
 // installs the engine's generic implementer / planner / runner there) + any other agent name its policy already routes to (a
 // project using another project's agents, e.g. norn on a product project's). Sorted; never a built-in, typed executor or fallback keyword.
-const NOT_AGENTS = ['auto', 'fable', 'opus-xhigh', 'wait', 'claude', 'fake'];
+const NOT_AGENTS = ['auto', 'fable', 'opus-xhigh', 'wait'];
 /** the agent names of an agents folder (its *.md files; none / no folder = []): roleAgents and launchpolicy knownAgents both scan with it */
 export const agentFiles = dir => { try { return dir ? fs.readdirSync(dir).filter(f => f.endsWith('.md') && fs.statSync(path.join(dir, f)).isFile()).map(f => f.slice(0, -3)) : []; } catch { return []; } };
 export function roleAgents(project) {
@@ -110,8 +121,8 @@ export const executorExtra = project => {
 export function executorInfo(name, entry) {
   if (Object.hasOwn(BUILTIN, name ?? '')) return BUILTIN[name];
   if (!isTyped(entry)) return null;
-  const harness = entry.runner === 'fake' ? 'fake' : isProvider(entry) ? 'claude' : isOpenAI(entry) ? 'codex' : 'cli';
-  return { kind: isCli(entry) ? CLI_KIND : PROVIDER_KIND, harness, caps: [capKey(name)] };
+  const { kind, harness } = TYPED[entry.type];
+  return { kind, harness: entry.runner === 'fake' ? 'fake' : harness, caps: [capKey(name)] };
 }
 
 /** The named mode of a cli entry: `want` = a mode name, else an access level (first mode with that access, in entry order). */
@@ -272,7 +283,7 @@ export function providerEnv(entry, env = process.env) {
 }
 export const keySet = (entry, env = process.env) => !!env[entry.api_key_env];
 /** The executable of a typed run: a cli entry names its own; an API type runs the machine's claude / codex CLI; runner fake: none. */
-export const typedExe = (entry, machine) => (entry.runner === 'fake' ? undefined : isCli(entry) ? entry.exe : isOpenAI(entry) ? machine?.codex?.exe : machine?.claude?.exe);
+export const typedExe = (entry, machine) => (entry.runner === 'fake' ? undefined : isCli(entry) ? entry.exe : machine?.[TYPED[entry.type]?.harness]?.exe);
 
 // ---------- usage-limit signatures (META-GT12): DATA per executor; the supervisor's classifier (runs.classifyLimit) is the code ----------
 // { match: [regex source, case-insensitive], reset: [regex source with a named group `epoch` (unix s) or `clock` (h[:mm] am/pm, local; + mon / day / year)] }.

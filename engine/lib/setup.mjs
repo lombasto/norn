@@ -13,8 +13,8 @@ import { adapterFor as schedAdapter, realIo as schedIo, schedName, schedState, n
 import { spawnSync } from 'node:child_process';
 import { loadMachine, loadProject, validate, portable, metaRoot, fwd, ConfigError, MACHINE_SCHEMA, PROJECT_SCHEMA, updateMachine } from './config.mjs';
 import { fileURLToPath } from 'node:url';
-import { providersOf, keySet, isCli, capKey, capDefault, BUILTIN, authPatterns } from './executors.mjs';
-import { ADAPTERS, checkinBar, checkinExecutors, noExeWhy } from './harness/index.mjs';
+import { providersOf, keySet, isCli, capKey, capDefault, BUILTIN, authPatterns, machineExecutors, MACHINE_FAMILIES } from './executors.mjs';
+import { adapterFor, checkinBar, checkinExecutors, noExeWhy } from './harness/index.mjs';
 import { listProcs, strays, strayLine, derelicts, derelictLine } from './strays.mjs';
 import { orphanLoops, orphanLoopLine } from './derelict.mjs';
 import { runFacts } from './runfacts.mjs';
@@ -91,13 +91,22 @@ export function frontmatter(text) {
   return { meta, body: text.slice(m[0].length) };
 }
 
-// families that get packs (HARNESS-DESIGN sec. 5): codex when the machine has it, and every enabled cli executor of the project
-// (named after the executor, the cli adapter's headless snippet); not claude (native agents) or fake (the claude test double).
-// norn-lifecycle item 6: never for an executor whose cap in force is 0 (local/budget.json: the Codex total / both Codex models,
-// max_<name> of a cli executor) - no run can use the pack, and a pack written before is removed by installProject (orphan packs).
-const packTargets = (p, machine, caps = capsInForce(p.meta)) => [...(machine.codex && allowedExecutors(CODEX_EXECUTORS, caps).length ? [['codex', ADAPTERS.codex]] : []),
-  ...(machine.agy && allowedExecutors(['agy'], caps).length ? [['agy', ADAPTERS.agy]] : []),
-  ...Object.entries(providersOf(p)).filter(([n, x]) => isCli(x) && x.enabled !== false && (Number.isInteger(caps[capKey(n)]) ? caps[capKey(n)] : capDefault(x)) > 0).map(([n]) => [n, ADAPTERS.cli])];
+// One pack per installed family with at least one open executor (both the shared and the model cap must allow it).
+// A project CLI gets its own named pack; API providers use the account CLI's instructions.
+function packTargets(p, machine, caps = capsInForce(p.meta)) {
+  const families = new Set();
+  for (const [, b] of machineExecutors()) {
+    if (!MACHINE_FAMILIES[b.harness].pack || !machine[b.harness]) continue;
+    if (b.caps.every(k => !Number.isFinite(caps[k]) || caps[k] > 0)) families.add(b.harness);
+  }
+  const targets = [...families].map(f => [f, adapterFor(f)]);
+  for (const [n, x] of Object.entries(providersOf(p))) {
+    if (!isCli(x) || x.enabled === false) continue;
+    const cap = caps[capKey(n)];
+    if ((Number.isInteger(cap) ? cap : capDefault(x)) > 0) targets.push([n, adapterFor('cli')]);
+  }
+  return targets;
+}
 // skill dirs per family: claude = today's target; codex = <home>/.codex/skills (MEASURED: exists, holds .system); agy = <home>/.gemini/config/skills;
 // opt-in per skill via `harnesses: [...]` in its SKILL.md (default [claude] = today). Other families: no known dir (GUESS paths are not written).
 const skillDir = (family, { claude, codex, agy }, home) => ({ claude: claude ? `${claude.config_dir}/skills` : null, codex: codex ? `${fwd(home)}/.codex/skills` : null, agy: agy ? `${fwd(home)}/.gemini/config/skills` : null })[family] || null;
@@ -275,7 +284,7 @@ export function projectAdd(file, { env = process.env, out, err }) {
 }
 
 // ---------- META-ONBOARD S3: `norn project new` (SPEC 3.3) ----------
-const CODEX_EXECUTORS = ['codex-sol', 'codex-astra'];
+const foundExecutors = machine => machineExecutors().filter(([, b]) => MACHINE_FAMILIES[b.harness].project === 'implicit' || machine[b.harness]?.exe).map(([name]) => name);
 const choose = o => { try { checkChoice(o); return getProfile(o.profile); } catch (e) { throw new SetupError(e.message); } };
 const under = (p, dir) => { const a = key(p), d = key(dir).replace(/\/+$/, ''); return a === d || a.startsWith(d + '/'); };
 
@@ -296,8 +305,7 @@ const seatWhy = (name, m, entry) => checkinBar(name, entry) || (exe => !exe ? no
  *  profile's keys merged in - Codex caps only when machine.json has a Codex (else 0), the worker raised to the floor in force */
 export function profileCaps(meta, prof, cost) {
   const cur = capsInForce(meta), raw = exists(machineFile(meta)) ? rawMachine(meta) : {};
-  const codex = !!raw.codex?.exe, agy = !!raw.agy?.exe;
-  return { cur, next: { ...cur, ...profileBudget(prof, { found: ['claude', ...(codex ? CODEX_EXECUTORS : []), ...(agy ? ['agy'] : [])], cost, floor: floorOf(cur) }) } };
+  return { cur, next: { ...cur, ...profileBudget(prof, { found: foundExecutors(raw), cost, floor: floorOf(cur) }) } };
 }
 
 /** o: { root, name, title, branch, ci, executors, dir, nonInteractive, register, print, env, out, err, ask } -> exit code */
@@ -316,8 +324,7 @@ export function projectNew(o) {
   const root = path.resolve(split.root);
   if (subdir && !exists(path.join(root, subdir))) throw new SetupError(`subdir ${subdir}: no such folder in ${fwd(root)}`);
   const facts = repoFacts(root, subdir), detected = { name: facts.name, branch: facts.default_branch, ci: githubRepo(facts.origin) || 'none' };
-  const hasCodex = !!machine.codex?.exe, hasAgy = !!machine.agy?.exe;
-  const have = ['claude', ...(hasCodex ? CODEX_EXECUTORS : []), ...(hasAgy ? ['agy'] : [])];
+  const have = foundExecutors(machine);
   detected.executors = have.join(',');
   const interactive = !o.nonInteractive && (process.stdin.isTTY || env.META_INTERACTIVE === '1');
   const ask = (label, def) => {
@@ -333,18 +340,22 @@ export function projectNew(o) {
   // META-OOTB-POLISH F-6: --profile / --cost (a cost alone = the default profile); refused before any question is asked
   const prof = o.profile !== undefined || o.cost !== undefined ? choose(o) : null;
   const exList = ask('executors', o.executors ?? detected.executors).split(',').map(s => s.trim()).filter(Boolean);
-  const knownNew = ['claude', ...CODEX_EXECUTORS, 'agy'];
+  const knownNew = machineExecutors().map(([n]) => n);
   for (const x of exList) {
     if (!knownNew.includes(x)) throw new SetupError(`unknown executor ${x} (project new knows: ${knownNew.join(', ')}; others are added by hand - SETUP.md)`);
-    if (!have.includes(x)) throw new SetupError(`executor ${x} not detected on this machine (${x === 'agy' ? 'agy' : 'codex'} not found: run norn setup after installing it)`);
+    if (!have.includes(x)) throw new SetupError(`executor ${x} not detected on this machine (${BUILTIN[x].harness} not found: run norn setup after installing it)`);
   }
+  const toggles = knownNew.filter(n => {
+    const mode = MACHINE_FAMILIES[BUILTIN[n].harness].project;
+    return mode === 'always' || (mode === 'detected' && have.includes(n));
+  });
   const draft = {
     schema: 1, name, title, root: fwd(root), ...(subdir ? { subdir } : {}),
     ledger: '${state}/progress.md', briefs_dir: '${state}/briefs',
     views: { questions: '${state}/views/OWNER-QUESTIONS.md', directives: '${state}/views/DIRECTIVES.md', decisions: '${state}/views/DECISIONS-LOG.md' },
     lane_defaults: { worktree: '${state}/wt/${lane}', notes: '${state}/notes/${lane}/NOTES.md' },
     ...(ciRepo && ciRepo !== 'none' ? { ci: { repo: ciRepo, branch } } : {}),
-    executors: Object.fromEntries([...CODEX_EXECUTORS.map(x => [x, { enabled: exList.includes(x) }]), ...(hasAgy || exList.includes('agy') ? [['agy', { enabled: exList.includes('agy') }]] : [])]),
+    executors: Object.fromEntries(toggles.map(x => [x, { enabled: exList.includes(x) }])),
     // META-OOTB F-2: the engine's generic role agents, copied next to project.json (yours to edit) and installed from there
     install: { agents: '${project_dir}/agents' },
     policy: prof
