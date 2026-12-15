@@ -9,7 +9,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { evalCmd } from '../engine/lib/eval/cli.mjs';
 import { BUILTIN } from '../engine/lib/executors.mjs';
 import { BUILT_IN } from '../engine/lib/models.mjs';
-import { frozenContext, isActionCall, baselineActions, guardHistory, parseActions, scoreTick, tickContext, sampleTicks, evalPrompt,
+import { frozenContext, isActionCall, baselineActions, guardHistory, scoreTick, tickContext, sampleTicks,
   replayTick, findBudget, summarize, ANSWER_FORM } from '../engine/lib/eval/checkin.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
