@@ -40,6 +40,19 @@ test('transcriptInfo: model, effort, ctx of the last call, cacheR sum with reque
   assert.equal(i.last, '2026-10-29T14:04:37.320Z');
 });
 
+test('transcriptInfo: a late correction replaces the old peak without moving that call into burn30 or making it last', () => {
+  const file = path.join(tmp('runs-blocks-'), 'sid.jsonl'), cache = new Map(), read = () => transcriptInfo(file, cache, { now: LAST });
+  const block = (requestId, minutes, cr, output) => JSON.stringify({ type: 'assistant', requestId, timestamp: new Date(LAST - minutes * 60000).toISOString(),
+    message: { id: 'm', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'word' }], usage: { cache_read_input_tokens: cr, output_tokens: output } } }) + '\n';
+  fs.writeFileSync(file, block('a', 31, 900, 1) + block('b', 2, 100, 1));
+  assert.equal(read().peak, 900);
+  const update = block('a', 1, 400, 2);
+  fs.appendFileSync(file, update + update);
+  const r = read();
+  assert.deepEqual([r.cacheR, r.burn30, r.ctx, r.peak, r.acts.words], [500, 100, 100, 400, 4]);
+  assert.equal(read().bytesRead, 0);
+});
+
 test('subagents: sub jsonl model + last usage, meta.json agentType / effort / finished, first record ts', () => {
   const { main } = fixtureDirs();
   const [s, ...rest] = subagents(main, new Map(), { now: LAST });
