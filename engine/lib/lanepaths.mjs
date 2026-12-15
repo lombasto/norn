@@ -49,10 +49,12 @@ export function pathGate(l, work, decisions, at) {
 
 // Both the push and the follower PR must respect a run's drop and a branch still carrying dropped work, even with no live row.
 export function pathDrop({ run, branch, tip }, dlvs, dropped) {
-  const why = dropped({ branch, tip });
-  if (why || (run.end?.head && run.end.head !== tip)) return why;
-  const w = workByRecords(run, dlvs.filter(d => d.data.lane === run.data.lane));
-  return w.where === 'dropped' && w.track?.step !== 'superseded' ? w.what : null;
+  // At the run's own tip, use the same ruling as the lane page. A replacement tip still needs the ancestry check.
+  if (!run.end?.head || run.end.head === tip) {
+    const w = workByRecords(run, dlvs.filter(d => d.data.lane === run.data.lane));
+    if (w.where === 'dropped' && w.track?.step !== 'superseded') return w.what;
+  }
+  return dropped({ branch, tip });
 }
 
 /**
