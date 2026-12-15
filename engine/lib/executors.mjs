@@ -31,13 +31,23 @@ const definitions = {
 export const BUILTIN = Object.fromEntries(Object.entries(definitions).map(([name, b]) => [name, Object.hasOwn(MACHINE_FAMILIES, b.harness)
   ? { model: BUILT_IN.defaults[name], effort: 'medium', effortKey: `${name.replaceAll('-', '_')}_effort`, ...b } : b]));
 export const machineExecutors = () => Object.entries(BUILTIN).filter(([, b]) => Object.hasOwn(MACHINE_FAMILIES, b.harness));
-/** A provider record alone does not identify its API family. Never guess an account from a project executor's name. */
-export function runHarness(d) {
+/** The saved adapter, not the account. For unstamped providers only the run's own adapter-specific evidence can tell. */
+export function runHarness(d, end) {
   if (!d) return null;
-  if (Object.hasOwn(BUILTIN, d.executor)) return BUILTIN[d.executor].harness;
+  if (d.harness) return d.harness;
+  // Claude's SessionStart hook records its session directly, without a launcher or executor.
+  if (d.kind === 'interactive' && !d.executor && d.session_id) return 'claude';
   if (d.kind === CLI_KIND) return TYPED[CLI_TYPE].harness;
+  if (d.kind === PROVIDER_KIND) {
+    if (end?.codex_session || Number.isFinite(end?.usage?.tokens)) return 'codex';
+    if (d.transcript || end?.transcript || Number.isFinite(end?.usage?.cache_read_input_tokens)) return 'claude';
+    return null;
+  }
+  if (Object.hasOwn(BUILTIN, d.executor)) return BUILTIN[d.executor].harness;
   return Object.values(BUILTIN).find(b => b.kind === d.kind && b.kind === b.harness)?.harness ?? null;
 }
+// The fake writes Claude-shaped usage. An unknown adapter must not fall through to this reader.
+export const claudeTranscript = fam => fam === 'claude' || fam === 'fake';
 export const PROVIDER_TYPE = 'claude-compatible';
 export const OPENAI_TYPE = 'openai-compatible';
 export const CLI_TYPE = 'cli';

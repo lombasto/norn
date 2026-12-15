@@ -87,7 +87,7 @@ function onAccount(runs) {
   return sessionUsage(cacheFile);
 }
 
-test('usageOfRun: Claude ended = its session in the account cache, running = live transcript; Codex totals only; provider own account; grok none', () => {
+test('usageOfRun: Claude ended = its session in the account cache, running = live transcript; Codex totals only; provider own account; unknown unpriced', () => {
   const d = tmp();
   try {
     const pd = path.join(d, 'projects'), wt = path.join(pd, 'C--wt');
@@ -111,7 +111,7 @@ test('usageOfRun: Claude ended = its session in the account cache, running = liv
       { family: 'codex', src: 'end', tokens: null, total: 7000 });
     const prov = usageOfRun(run('RUN-5', 2, { kind: 'provider', executor: 'glm', lane: 'r' }, { usage: u(10, 0, 5, 5) }), o);
     assert.equal(prov.family, 'provider'); assert.equal(prov.total, 20);
-    assert.deepEqual(usageOfRun(run('RUN-6', 2, { kind: 'worker', executor: 'grok', lane: 'r' }, { outcome: 'done' }), o), { family: 'grok', src: null, tokens: null, total: null });
+    assert.deepEqual(usageOfRun(run('RUN-6', 2, { kind: 'worker', executor: 'grok', lane: 'r' }, { outcome: 'done' }), o), { family: 'unknown', src: null, tokens: null, total: null });
     assert.deepEqual(usageOfRun(run('RUN-7', 2, { kind: 'worker', executor: 'claude', lane: 'r', session_id: 'nope' }, { outcome: 'done' }), o),
       { family: 'claude', src: null, tokens: null, total: null, why: 'no transcript left' });
   } finally { fs.rmSync(d, { recursive: true, force: true }); }

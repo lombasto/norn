@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
-import { runHarness } from './executors.mjs';
+import { claudeTranscript, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
@@ -67,7 +67,7 @@ const NONE = family => ({ family, src: null, tokens: null, total: null });
 const PRIMED_KEY = '\u0000codex-live:';   // a live codex run's measure, primed by primeUsage into the same shared cache
 /**
  * Usage of one run (a records fold item). o: { projectsDir, codexDir, cache (tail Map), memo (Map: ended runs, never re-read), stats,
- * sessions (sessionUsage: an ended Claude run is its session there) } -> { family: claude | codex | provider | grok, src: end | live |
+ * sessions (sessionUsage: an ended Claude run is its session there) } -> { family: billing account, harness (for providers), src: end | live |
  * transcript | session | null, tokens (Claude / provider types) | null, total, why? (no measure: the reason) }.
  * A live codex run primed in o.cache (primeUsage) answers its primed measure: no read here
  */
@@ -77,10 +77,12 @@ export function usageOfRun(r, o = {}) {
   if (!live && memo?.has(mk)) return memo.get(mk);
   const pr = live ? o.cache?.get(PRIMED_KEY + r.id) : null;
   if (pr?.mk === mk) return pr.v;
-  const v = measure(r, o, live);
+  const v = attributed(r, measure(r, o, live));
   if (!live && memo) memo.set(mk, v);
   return v;
 }
+// The adapter supplies the measure, not the bill. Both the async prime and the sync read cache the attributed result.
+const attributed = (r, v) => r.data?.kind === 'provider' ? { ...v, family: 'provider', harness: runHarness(r.data, r.end) ?? 'unknown' } : v;
 const codexFin = end => end.tokens ?? end.usage?.tokens;
 // the measure from the log's facts (b) and the rollout's tail (ci): the rollout's running total, else the log's
 const codexTotal = (b, ci, live) => (ci && ci.total !== null ? { family: 'codex', src: live ? 'live' : 'transcript', tokens: null, total: ci.total }
@@ -105,11 +107,11 @@ async function measureCodexA(d, end, o, cache, live) {
  *  run's record is unchanged). So a caller that shares o.cache primes before each roll-up: the primed measure is as fresh as its prime */
 export async function primeUsage(runs, o = {}) {
   const cache = o.cache || new Map();
-  await Promise.all(runs.filter(r => runHarness(r.data || {}) === 'codex').map(async r => {
+  await Promise.all(runs.filter(r => runHarness(r.data, r.end) === 'codex').map(async r => {
     const live = r.state === 'running', mk = r.id + '@' + r.updated, end = r.end || {};
     if (!live) cache.delete(PRIMED_KEY + r.id);   // an ended run is measured from its end (or memo): its live entry goes
     if (!live && (o.memo?.has(mk) || Number.isFinite(codexFin(end)))) return;
-    const v = await measureCodexA(r.data || {}, end, o, cache, live);
+    const v = attributed(r, await measureCodexA(r.data, end, o, cache, live));
     if (live) cache.set(PRIMED_KEY + r.id, { mk, v }); else o.memo?.set(mk, v);
   }));
 }
@@ -125,8 +127,8 @@ function measureAgy(d, end, cache, live) {
 
 // a running Claude run (its transcript's tail), or a provider run: its own account, so its end usage at the model it resolved to is its bill
 function measureClaude(r, d, end, o, cache, live) {
-  const family = d.kind === 'provider' ? 'provider' : 'claude', st = o.stats || {};
-  if (!live && family === 'provider' && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
+  const family = 'claude', st = o.stats || {};
+  if (!live && d.kind === 'provider' && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
   const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache) : null;
   if (!tu) return NONE(family);
   st.bytesRead = (st.bytesRead || 0) + tu.bytesRead;
@@ -138,7 +140,7 @@ function measureClaude(r, d, end, o, cache, live) {
 // A run takes its session's calls from its start to its end: a resumed session (a hand-off on the same id) is two runs, each its own span, once.
 // S1b: the cache is the only source - with none handed (no refresh has written one) an ended run is unpriced and says so, no other measure.
 // S1d (DEC-b-525): a run that started before the cache's span (pricedFrom) has only the tail of its session there, or none: before the price window
-const onAccount = d => !['codex', 'agy'].includes(runHarness(d)) && d.executor !== 'grok' && d.kind !== 'provider';
+const onAccount = d => d.kind !== 'provider' && d.kind !== 'cli' && claudeTranscript(runHarness(d));
 export const PRE_WINDOW = 'before the price window';
 function ofSession(r, sessions) {
   if (!sessions) return { ...NONE('claude'), why: 'no account cache' };
@@ -152,11 +154,12 @@ function ofSession(r, sessions) {
 export function runSession(r) { const v = r.data?.session_id ?? r.end?.transcript ?? r.data?.transcript; return v ? path.basename(v, '.jsonl') : null; }
 
 function measure(r, o, live) {
-  const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), fam = runHarness(d);
+  const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), fam = runHarness(d, end);
   if (fam === 'codex') return measureCodex(d, end, o, cache, live);
   if (fam === 'agy') return measureAgy(d, end, cache, live);
-  if (d.executor === 'grok') return NONE('grok');
-  return measureClaude(r, d, end, o, cache, live);
+  if (d.kind === 'cli') return NONE('cli');
+  if (claudeTranscript(fam)) return measureClaude(r, d, end, o, cache, live);
+  return NONE(fam ?? 'unknown');
 }
 
 const DAY = 86400000, WEEK = 7 * DAY;
@@ -190,7 +193,7 @@ export function runsTotal(runs, o = {}) {
 
 /**
  * The roll-up: o { now, days (rolling window), resetAt (budget weekly reset: the headline window is last reset -> now), usdPerPct (budget calibration), project, projectsDir, codexDir, cache, memo }.
- * rows: one per (day of start, lane, stage, executor) with runs / running / tokens by type / weighted / usd / pct (Claude only).
+ * rows: one per (day of start, lane, stage, executor, account, harness) with runs / running / tokens by type / weighted / usd / pct (Claude only).
  * %-of-week (usage-priced S1): a row's priced spend (usd: its tokens x their model's list price) / usd_per_pct, the calibration's own measure.
  */
 export function costRollup(items, o = {}) {
@@ -209,10 +212,11 @@ export function costRollup(items, o = {}) {
       if (c >= now - DAY) { sec.last24h.runs++; sec.last24h.cache_read += u.tokens.cache_read; sec.last24h.usd += u.tokens.usd; }
     }
     if (!(c >= since)) continue;
-    const key = [r.created.slice(0, 10), d.lane ?? '-', d.stage ?? '-', d.executor || d.kind || '-'].join('|');
+    const harness = runHarness(d, r.end) ?? 'unknown';
+    const key = [r.created.slice(0, 10), d.lane ?? '-', d.stage ?? '-', d.executor || d.kind || '-', u.family, harness].join('|');
     let x = rows.get(key);
     if (!x) rows.set(key, x = { project: o.project ?? null, day: r.created.slice(0, 10), lane: d.lane ?? '-', stage: d.stage ?? '-',
-      executor: d.executor || d.kind || '-', family: u.family, runs: 0, running: 0, unmeasured: 0, tokens: 0, ...zero(), pct: null });
+      executor: d.executor || d.kind || '-', family: u.family, harness, runs: 0, running: 0, unmeasured: 0, tokens: 0, ...zero(), pct: null });
     x.runs++; if (r.state === 'running') x.running++;
     if (u.total === null) { x.unmeasured++; continue; }
     x.tokens += u.total;
@@ -224,7 +228,7 @@ export function costRollup(items, o = {}) {
     }
   }
   const out = [...rows.values()];
-  for (const x of out) if (x.family !== 'claude' && x.family !== 'provider') for (const k of SUMS) x[k] = null;
+  for (const x of out) if (!claudeTranscript(x.harness)) for (const k of SUMS) x[k] = null;
   const claude = out.filter(x => x.family === 'claude'), tot = add(zero(), claude.reduce((a, x) => add(a, x), zero()));
   const pctOf = usd => (perPct ? usd / perPct : null);
   for (const x of claude) x.pct = pctOf(x.usd);

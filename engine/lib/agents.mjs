@@ -11,7 +11,7 @@ import { ctxView } from './ctxlimit.mjs';
 import { critiqueOfNode } from './critique.mjs';
 import { findRollout, findRolloutA } from './harness/codex.mjs';
 import { usageCtx as agyUsageCtx } from './harness/agy.mjs';
-import { runHarness } from './executors.mjs';
+import { claudeTranscript, runHarness } from './executors.mjs';
 import { statS, statA, readdirS, readdirA, readJsonS, readText, readTextA } from './fsnap.mjs';
 
 // the Runs page's window (owner 2026-11-19): ended runs stay in the tree for 2 h by default; the page widens it to 12 h, 24 h or
@@ -177,10 +177,10 @@ export function agyInfo(file, cache = new Map()) {
  * no session file (cli) has nothing to wait for: true. o: { projectsDir, codexDir, cache } (the tree's own tail cache).
  */
 export function runTalked(r, o = {}) {
-  const d = r?.data || {}, end = r?.end || {}, cache = o.cache || new Map(), fam = runHarness(d);
+  const d = r?.data || {}, end = r?.end || {}, cache = o.cache || new Map(), fam = runHarness(d, end);
   if (fam === 'codex') { const b = d.log ? parseCodexLog(readText(d.log)) : {}, f = findRollout(o.codexDir, end.codex_session ?? b.session_id); return !!(f && codexInfo(f, cache)?.ts); }
   if (fam === 'agy') return !!(d.final && agyInfo(d.final, cache)?.said);
-  if (fam === 'cli') return true;
+  if (!claudeTranscript(fam)) return fam === 'cli';
   const f = end.transcript || d.transcript || findTranscript(o.projectsDir, d.session_id);
   return !!(f && transcriptInfo(f, cache)?.said);
 }
@@ -199,14 +199,14 @@ export const stopOf = r => { const h = ended(r) ? [...(r.history || [])].reverse
   return h ? { ev: h.ev, by: h.by ?? null, why: h.data?.why ?? null } : null; };
 
 async function primeOne(r, o, cache) {
-  const d = r.data || {}, end = r.end || {}, fam = runHarness(d);
+  const d = r.data || {}, end = r.end || {}, fam = runHarness(d, end);
   if (fam === 'codex') {
     const b = d.log ? parseCodexLog(await readTextA(d.log).catch(() => null)) : {};
     const rollout = await findRolloutA(o.codexDir, end.codex_session ?? b.session_id);
     if (rollout) await tailA(rollout, cache, cInit, onRollout);
   } else if (fam === 'agy') {
     if (d.final) await tailA(d.final, cache, aInit, onAgyStream);
-  } else if (fam !== 'cli') {
+  } else if (claudeTranscript(fam)) {
     const file = end.transcript || d.transcript || await findTranscriptA(o.projectsDir, d.session_id);
     if (!file || !await tailA(file, cache, tInit, onTranscript)) return;
     const dir = subDir(file), names = subNames(await readdirA(dir));
@@ -243,7 +243,7 @@ function attachCodex(node, d, end, o, cache) {
   const rollout = findRollout(o.codexDir, end.codex_session ?? b.session_id);
   const ci = rollout ? codexInfo(rollout, cache) : null;
   if (ci && ci.total !== null) { node.tokens = ci.total; node.tokens_src = 'live'; node.ctx = ci.last; }
-  else if (Number.isInteger(end.tokens ?? b.tokens)) { node.tokens = end.tokens ?? b.tokens; node.tokens_src = 'end'; }
+  else if (Number.isInteger(end.tokens ?? end.usage?.tokens ?? b.tokens)) { node.tokens = end.tokens ?? end.usage?.tokens ?? b.tokens; node.tokens_src = 'end'; }
 }
 
 function attachAgy(node, r, d, end, cache) {
@@ -263,8 +263,7 @@ function attachClaude(node, d, end, o, cache, now) {
     node.children = subagents(file, cache, { now, live: node.state === 'running' });
   }
   if (d.kind === 'provider') {
-    node.burn30 = null; node.billing = d.executor || ''; node.children = node.children.map(c => ({ ...c, burn30: null }));
-    if (end.usage) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
+    node.burn30 = null; node.children = node.children.map(c => ({ ...c, burn30: null }));
   }
 }
 
@@ -290,15 +289,17 @@ export function agentsTree(runs, o = {}) {
   const ho = { now, wrote: o.wrote, talked: id => runTalked(items[id], { ...o, cache }) };
   for (const r of [...runs].filter(x => x.kind === 'run').sort(runOrder)) {
     if (!shown(r, now, o.window) || !inPart(r, o.part, items)) continue;
-    const d = r.data || {}, end = r.end || {}, fam = runHarness(d);
+    const d = r.data || {}, end = r.end || {}, fam = runHarness(d, end);
     const node = baseNode(r, runs, items, ho, now);
+    node.harness = fam ?? 'unknown';
+    if (d.kind === 'provider') node.billing = d.executor || '';
     if (fam === 'codex') attachCodex(node, d, end, o, cache);
     else if (fam === 'agy') attachAgy(node, r, d, end, cache);
     else if (fam === 'cli') node.tokens = '-';
-    else attachClaude(node, d, end, o, cache, now);
-    if (d.kind !== 'interactive' && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
+    else if (claudeTranscript(fam)) attachClaude(node, d, end, o, cache, now);
+    if (d.kind !== 'interactive' && fam && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
     if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
-    if (node.tokens === null && end.usage) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
+    if (node.tokens === null && end.usage && claudeTranscript(fam)) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
     roots.push(node);
   }
   nestHelpers(roots);
