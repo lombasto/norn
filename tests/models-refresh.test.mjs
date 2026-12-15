@@ -57,6 +57,15 @@ test('mergeCatalogue: no live list = the built-in list (offered not known); a li
   assert.ok(cat.models.filter(x => x.harness === 'claude').every(x => x.offered === null), 'a harness with no list stays not known');
 });
 
+test('mergeCatalogue: absent or empty presets leave the built-in array and harness source keys alone', () => {
+  const sources = { codex: { ok: false, models: [] } };
+  for (const live of [{ sources }, { sources, presets: {} }]) {
+    const cat = mergeCatalogue(BUILT_IN, live);
+    assert.equal(cat.models, BUILT_IN.models);
+    assert.deepEqual(Object.keys(cat.sources), ['codex']);
+  }
+});
+
 test('a failed source (no answer, an unknown shape, a throw) keeps its last good list and its time, with the error - never an empty offered list', () => {
   const h = home();
   refreshCatalogue(h.home, { machine: h.machine, now: T0, run: answers() });
@@ -104,7 +113,7 @@ test('norn models lists the merged catalogue with source and date; norn models r
   assert.match(r.out, /claude-opus-5-5 +Opus 5\.5 +offered \?/);
   r = run(['models', 'refresh', '--state', state]);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /no harness CLI on this machine/);
+  assert.match(r.out, /^grok models: refresh failed: grok not detected \(PATH, \{home\}\/\.grok\/bin\) \(no list yet\)$/m, 'grok-support G1: a preset with a model_list not found in this env (no PATH, no home)');
   assert.ok(fs.existsSync(catalogueFile(h.home)));
   refreshCatalogue(h.home, { machine: h.machine, now: T0, run: answers() });
   r = run(['models', '--state', state]);

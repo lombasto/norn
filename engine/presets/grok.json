@@ -1,7 +1,9 @@
 {
-  "source": { "fixture": "grok.txt", "checked": "grok --help (grok 1.0.70, 2026-11-09)" },
+  "source": { "fixture": "grok.txt", "checked": "grok --help (grok 2.0.21, 2026-12-15)" },
   "type": "cli",
   "exe": "grok",
+  "install_dirs": ["{home}/.grok/bin"],
+  "model_list": { "args": ["models"], "line": "^\\s+[-*] (\\S+)", "default": "^\\s+\\* .*\\(default\\)\\s*$" },
   "brief": "file",
   "output": "plain",
   "turns": 80,

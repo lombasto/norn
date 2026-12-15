@@ -43,10 +43,22 @@ const win = platform => platform === 'win32';
 const P = platform => (win(platform) ? path.win32 : path.posix);
 const exts = (platform, env) => (win(platform) ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean) : ['']);
 const first = (cands, vfs) => { const hit = cands.find(c => vfs.isFile(c)); return hit ? fwd(hit) : null; };
+const inDirs = (name, dirs, platform, env, vfs) => first(dirs.flatMap(d => exts(platform, env).map(e => P(platform).join(d, name + e))), vfs);
 
 export function which(name, { platform = process.platform, env = process.env, fs: vfs = realFs } = {}) {
   const dirs = (env.PATH ?? env.Path ?? '').split(win(platform) ? ';' : ':').filter(Boolean);
-  return first(dirs.flatMap(d => exts(platform, env).map(e => P(platform).join(d, name + e))), vfs);
+  return inDirs(name, dirs, platform, env, vfs);
+}
+// grok-support G1: a CLI whose installer puts it in a folder of its own is found by a process started before the install (its PATH is
+// older): PATH first, then `dirs` ({home} = the env's home; a dir that names it is skipped when the env has none), which's extension rule
+const homeOf = (env, platform) => (win(platform) ? env.USERPROFILE : env.HOME) || null;
+export function findExe(name, dirs = [], { platform = process.platform, env = process.env, fs: vfs = realFs } = {}) {
+  if (P(platform).isAbsolute(name) || name.includes('/')) return vfs.isFile(name) ? name : null;
+  const hit = which(name, { platform, env, fs: vfs });
+  if (hit || !Array.isArray(dirs)) return hit;
+  // Project overrides can bypass preset validation. Keep each folder intact even if the home contains a PATH separator.
+  const home = homeOf(env, platform), own = dirs.filter(d => typeof d === 'string' && d && (home || !d.includes('{home}'))).map(d => d.split('{home}').join(home ?? ''));
+  return inDirs(name, own, platform, env, vfs);
 }
 
 const SCHED = { win32: 'windows-task', darwin: 'launchd', linux: 'systemd' };

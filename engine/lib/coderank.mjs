@@ -13,7 +13,7 @@ import { projectHome } from './monorepo.mjs';
 import { useAt, homesText } from './codeusestore.mjs';
 import { timeAt } from './codetimestore.mjs';
 import { readSignals } from './codesignals.mjs';
-import { graphAt, FAN_KINDS } from './codegraph.mjs';
+import { graphAt, FAN_KINDS, reachableFiles } from './codegraph.mjs';
 import { testsOf } from './codemapdata.mjs';
 import { browserOf } from './codemapgraph.mjs';
 import { PK_PAGE } from './codemap/pick.mjs';
@@ -35,14 +35,6 @@ const ownTest = (f, p, tests) => {
   const [src, t] = tests.has(f) ? [p, f] : [f, p], s = stemOf(src), b = t.split('/').pop();
   return ['.', '-', '_'].some(c => b.startsWith(s + c)) || b.startsWith('test_' + s);
 };
-/** the files the entries reach over the kinds (repo-root paths): a full walk, uncapped */
-function reachedOf(g) {
-  const ks = new Set(RANK.reach_kinds), adj = new Map();
-  for (const e of g.edges) if (ks.has(e.kind)) (adj.get(e.from) || adj.set(e.from, []).get(e.from)).push(e.to);
-  const seen = new Set(RANK.entries.filter(f => g.files.has(f))), todo = [...seen];
-  while (todo.length) for (const to of adj.get(todo.pop()) || []) if (!seen.has(to)) { seen.add(to); todo.push(to); }
-  return seen;
-}
 /** the fewest functions holding split_hot_share of the total, most first; null: the list never gets there */
 function fewest(fns, total) {
   if (!(total > 0)) return null;
@@ -62,7 +54,8 @@ const useOf = (x, runs, browser = true, src = 'browser') => (x ? { listed: true,
 export function rank({ index, signals, use, time, graph, tests, browser, now }) {
   const sha = index.sha, u = use?.ok ? use : null, t = time?.ok ? time : null;
   const gWhy = !graph?.ok ? 'no code graph' : !graph.stamp.commit.startsWith(sha) ? `the code graph is of ${graph.stamp.commit.slice(0, 12)}, the index of ${sha}` : null;
-  const g = gWhy ? null : graph, pre = g?.prefix || '', reached = g ? reachedOf(g) : new Set();
+  const g = gWhy ? null : graph, pre = g?.prefix || '';
+  const reached = g ? reachableFiles(g, RANK.entries.filter(f => g.files.has(f)), RANK.reach_kinds) : new Set();
   const joined = new Set();
   for (const e of g?.edges || []) if (FAN_KINDS.includes(e.kind)) { joined.add(e.from + '\0' + e.to); joined.add(e.to + '\0' + e.from); }
   const sWhy = !signals ? 'no code signals stored: no change reading' : signals.sha !== sha ? `the signals are of ${signals.sha}, the index of ${sha}: no change reading` : null;

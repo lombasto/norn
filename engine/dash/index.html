@@ -73,8 +73,8 @@
 </aside>
 <script>const TOKEN = __TOKEN__, REMOTE = __REMOTE__, BOOT = __BOOT__;</script>
 <script type="module">
-import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl, pageFn, pageState, pageQuery, selectPage, changeSubview, docShowQs } from '/ui.mjs';
-import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
+import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl, pageFn, pageState, pageQuery, selectPage } from '/ui.mjs';
+import { rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
 import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import { useCounter } from '/usecount.mjs';
 // RM-a-95 S2: the page's own use (the page it rendered, the action it ran) leaves at most every 15 minutes and at pagehide. A keepalive
@@ -83,10 +83,10 @@ const useP = createPost({ fetch: (u, o) => fetch(u, { ...o, keepalive: true }), 
 addEventListener('pagehide', useCount.hide);
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
-import { matchText, syncLines, setHead, SETK, valueOf, changed, invalidateReview } from '/pages/settings.mjs';
+import { matchText, setHead, SETK, valueOf, changed, invalidateReview } from '/pages/settings.mjs';
 import { LANE_SHOW } from '/pages/lanes.mjs';
-import { laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
-import { runsClose, runLoad } from '/pages/runs-acts.mjs';
+import { laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
+import { runLoad } from '/pages/runs-acts.mjs';
 import { answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { mailGo } from '/pages/ledger-acts.mjs';
 import { dwarfOpen } from '/pages/dwarves-acts.mjs';
@@ -302,7 +302,7 @@ function settingsClose() {
   discardSettings(); $('#setview').hidden = true;
   history.pushState(null, '', S.setFrom || `?project=${encodeURIComponent(S.project)}&tab=lanes`); S.setFrom = null; fromUrl();
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setview').hidden && !e.defaultPrevented) settingsClose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setview').hidden && !e.defaultPrevented) { e.preventDefault(); ACTS['settings-close'](null, C, e); } });
 async function render(force = false, why = []) {
   try {
     // perf-decay D5: what the owner feels, the ms from a tab switch's click to `ready`. A direct render (no why: a click, Back) runs in the
@@ -312,7 +312,7 @@ async function render(force = false, why = []) {
     // NORN-UI-NAV: a pulse = the strip only. dash-speed S11d: the Guard header on a direct render, `all` and the key `guard` only
     // a strip-only poke's read is shared (joinable): a tap while it is out joins it as it joins a page render's (CI 48668431867: a state
     // event pokes only the strip of a page whose keys lack 'state', and the tap sent a second /api/strip)
-    const re = refetchFor(S.tab, why); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(shared, true); return; }
+    const re = refetchFor(S.tab, why, S.sub); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(shared, true); return; }
     const keep = mayKeep(why, force); if (!keep) S.shown = null;   // S11d: a direct, forced or record-poked render always paints, and so does any render after it (S.shown: the reads the last
     // paint used; not S.painted, paintMain's html that keeps the code map's frame - one field for both repainted the map on every render)
     if (!why.length) sched.drop();   // dash-latency: this direct render's fetches leave after the waiting pokes, so they cover them (one strip fetch)
@@ -544,7 +544,7 @@ async function chatSend(text = chatBox().value.trim()) {
 // the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1, B3: Enter in #ans-<Q> = its Answer button)
 document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.closest('.qanswer')?.querySelector('[data-act="answer"]') : null;
   if ((t.id !== 'cw-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
-  e.preventDefault(); if (ans) ACTS.answer(ans, C); else chatSend(); });
+  e.preventDefault(); if (ans) ACTS.answer(ans, C); else ACTS['chat-send'](null, C, e); });
 // inbox-live S3: an option card is selected by a click on it, by Space or by the arrow keys of its group (pages/inbox-acts.mjs); B3: words
 // in a question's field turn its Answer on
 document.addEventListener('click', pickClick); document.addEventListener('keydown', pickKey); document.addEventListener('input', pickInput);
@@ -553,17 +553,6 @@ document.addEventListener('click', pickClick); document.addEventListener('keydow
 const rmUrl = () => `?project=${encodeURIComponent(S.project)}&tab=roadmap${rmUrlHash(S.rm)}`;
 function rmSet(next) { S.rm = next; history.replaceState(null, '', rmUrl()); if (S.tab === 'roadmap' && S.last) paintMain(S.last); }
 addEventListener('hashchange', () => { const h = parseRmHash(location.hash); S.rm = { ...S.rm, scope: h.scope ?? null, item: h.item ?? null, proj: h.proj ?? null, view: h.view ?? S.rm.view }; S.rmJump = !!h.item; if (S.tab === 'roadmap' && S.last) paintMain(S.last); });
-document.addEventListener('click', e => {
-  const op = e.target.closest?.('[data-rm-project]');   // road-hardening S4: "Open <project>" on an All-projects root = a pick in the Workers box
-  if (op) { e.preventDefault(); choose(op.dataset.rmProject); return; }
-  const sc = e.target.closest?.('[data-rm-scope]');
-  if (sc) { rmSet({ ...S.rm, scope: rmScopeNext(S.rm.scope ?? null, sc.dataset.rmScope), item: null }); return; }
-  const vw = e.target.closest?.('[data-rm-view]');
-  if (vw) { rmSet({ ...S.rm, view: vw.dataset.rmView }); try { localStorage.setItem('meta-rmview', vw.dataset.rmView); } catch { /* private mode */ } return; }
-  if (e.target.closest?.('[data-rm-clear]')) { rmSet({ view: S.rm.view }); return; }
-  const fs = e.target.closest?.('[data-rmf-set]'); if (fs) { const k = fs.dataset.rmfSet; rmSet({ ...S.rm, [k]: !S.rm[k], item: null }); return; }
-  const j = e.target.closest?.('[data-rm-jump]'); if (j) { const el = document.getElementById(j.dataset.rmJump); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } }
-});
 document.addEventListener('input', e => { const el = e.target.closest?.('[data-rmf]'); if (el) rmSet({ ...S.rm, [el.dataset.rmf]: el.type === 'checkbox' ? el.checked : el.value, item: null }); });
 // RM-30 S1: a directive refused as a restatement (409 { dup }) = the plain-words notice under the bar (ui.mjs dupRefusal); its buttons
 // open the match, replace it with this wording (supersede, recorded) or keep both (new: true)
@@ -619,20 +608,6 @@ function applyFilters() {
     for (const tr of document.querySelectorAll(`[data-rows="${box.dataset.filter}"] tbody tr, [data-rows="${box.dataset.filter}"] .lrow`))
       tr.style.display = (!t || tr.textContent.toLowerCase().includes(t)) && (!states || states.includes(tr.dataset.state)) ? '' : 'none';
   }
-}
-// NORN-UI-SYNC: Settings > Sync's buttons (owner actions, by: dashboard); Apply asks first, a done Apply / Save re-renders the page
-function syncAct(d) {
-  const v = id => $(id)?.value.trim() ?? '', box = id => !!$(id)?.checked, k = d.act === 'sync-ledger' ? 'ledger' : d.act === 'sync-reconcile' ? 'reconcile' : 'setup', o = $(`#sync-${k}-out`);
-  const show = (r, again) => { o.textContent = S.syncOut[k] = syncLines(r).join('\n'); if (again) render(true); };   // kept in S: a re-render shows it again
-  if (d.act === 'sync-ledger') { const body = { project: S.project, version: d.version, remote: v('#sync-remote') || undefined }, t = v('#sync-topic'); if (t) body.topic = t;
-    if ($('#sync-remote')?.disabled) delete body.remote;
-    o.textContent = 'Saving ...'; post('/api/sync/ledger', body).then(r => show(r, r.changed), e => { o.textContent = e.message; }); return; }
-  if (d.act === 'sync-reconcile') { const dry = d.dry === '1'; if (!dry && !confirmAct({ does: 'Write one card into the Inbox for each pair of records that look like duplicates. Nothing else changes until you answer a card.' })) return;
-    o.textContent = dry ? 'Looking ...' : 'Writing ...'; post('/api/sync/reconcile', { project: S.project, dry }).then(r => show(r), e => { o.textContent = e.message; }); return; }
-  const apply = d.act === 'sync-apply', body = { project: S.project, home: v('#sync-home'), remote: v('#sync-setup-remote'), topic: v('#sync-setup-topic'), bare: box('#sync-bare'), checked: box('#sync-checked') };
-  if (apply && !confirmAct({ does: `Make this machine home ${body.home}: Norn pauses the project, hands it over to this machine, publishes it and resumes it.`, undo: 'make the old machine home again, the same way, from that machine' })) return;
-  o.textContent = apply ? 'Applying: pause, cut, publish, fetch, resume ...' : 'Checking ...';
-  post(apply ? '/api/sync/apply' : '/api/sync/plan', body).then(r => show(r, apply && r.ok), e => { o.textContent = e.message; });
 }
 // ui-pass S6: an act ends in one result line, "done: <what>", named by the control clicked (a capture listener, so it runs before every
 // handler, #tick's onclick too; cleared after the click's own turn, so a later act no click started shows no line), with its Undo where one exists
@@ -705,27 +680,23 @@ document.addEventListener('change', e => {
   if (e.target.matches('[data-set-profile]')) { const o = e.target.selectedOptions[0]; $('#set-profile-note').textContent = o ? o.title : ''; }
   if (e.target.matches('[data-filter-state]')) applyFilters();
   if (e.target.matches(SETK)) dirty();
-  // MERGE-FIRST: Plan > Up next - a queued run re-queued at the priority picked (its after: conditions kept)
-  if (e.target.matches('[data-act="prio"]')) { const d = e.target.dataset; act(() => post('/api/requeue', { project: d.project, run: d.run, priority: e.target.value })); }
-  // lanes-planned S4: a planned row's horizon (pages/lanes-acts.mjs planHz: one roadmap edit, the row moved from the reply)
-  if (e.target.matches('[data-act="plan-hz"]')) planHz(e.target, C);
+  if (e.target.dataset.act) ACTS[e.target.dataset.act](e.target, C, e);
 });
 // ---- the run document's live feed: pages/runs-feed.mjs (a live run that hands off opens the next run) ----
 const { F, mountFeed } = createFeed({ onFollow: (p, r) => feedGo(p, r) });
 // the Runs drawer: Esc closes it (the focus back on its row)
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.tab === 'runs' && S.run && document.getElementById('run-doc')) runsClose(C); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && S.tab === 'runs' && S.run && document.getElementById('run-doc')) ACTS['runs-close'](null, C, e); });
 // the pages' handlers (pages/*-acts.mjs): one registry, one context
-// dash-owner-1123: the Tests and Code pages' clicks (pages/tests.mjs + pages/code.mjs name them): the open case / file is in the URL, the
-// list's sort, filter, folder and length in module state (the filter box and the folder select act on change, below)
-const tcGo = (k, v) => { S[k] = v; history.pushState(null, '', tabUrl()); render(); }, tcList = (k, v) => { if (k) S[k] = v; else S.subLimit = v; if (k) S.subLimit = null; render(); };
-const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-close': () => tcGo('case', null), 'tests-sort': b => tcList('testsSort', b.dataset.sort), 'tests-more': b => tcList(null, Number(b.dataset.limit) || null),
-  'code-file': b => tcGo('codeFile', b.dataset.id), 'code-file-close': () => tcGo('codeFile', null), 'code-sort': b => tcList('codeSort', b.dataset.sort), 'code-more': b => tcList(null, Number(b.dataset.limit) || null),
-  'code-reading': b => tcList('codeReading', b.dataset.reading || null), 'tests-filter': () => {}, 'code-folder': () => {} };
-document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
-  if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-const ACTS = pageActions(useCount, { ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'pic-open': b => picView.open(b), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) });
-const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, cwDrop: id => cwin.drop(id), tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C, e); }
+  if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) ACTS['tests-case-close'](null, C); else if (S.tab === 'code' && S.codeFile) ACTS['code-file-close'](null, C); } });
+const ACTS = pageActions(useCount);
+const adoptGo = (o = {}) => { S.tab = 'adopt'; S.adoptAsk = o.ask ?? null; S.adoptAdd = !!o.add; S.adoptScan = o.scan ?? null; history.replaceState(null, '', S.project ? `?project=${encodeURIComponent(S.project)}&tab=adopt` : '?tab=adopt'); };
+const C = { S, render, get, post, $, go: goTo, act, err, step, tabUrl, sanitize, openStream, openSrc, ridGo, moreShow, reloadKeep, picView, dvOpen, pausePaint,
+  lanesRepaint, runsRepaint, F, feedGo: (p, r) => feedGo(p, r), fxKeys, fxCount, fxPaint,
+  adoptGo, loadProjects, paintMain, draftDrop, rmSet, openRmEd, submitRmEd,
+  cwin, cwDrop: id => cwin.drop(id), chatBox, draftNote, pickNow, chatSend, chatOut, chatView, dirSend, dirOut, paintDup,
+  settingsOpen, settingsClose, discardSettings, setFilter, dirty, choose, reachCheck, reachShow, remotePair, remoteTurn,
+  toggleLook: () => setLook(look() === 'norn' ? 'classic' : 'norn'), nextTheme: () => { theme(modes[(modes.indexOf(S.theme) + 1) % modes.length]); lookWords(); } };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
 // append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written.
@@ -742,11 +713,7 @@ async function openRmEd(id) {
 }
 $('#rmed-close').onclick = () => { $('#rmed').hidden = true; RE.id = null; };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#rmed').hidden) { $('#rmed').hidden = true; RE.id = null; } });
-document.addEventListener('click', async e => {
-  const ed = e.target.closest?.('[data-rm-edit]');
-  if (ed) { e.preventDefault(); e.stopPropagation(); openRmEd(ed.dataset.rmEdit); return; }
-  const a = e.target.closest?.('#rmed [data-rme-act]'); if (!a) return;
-  e.stopPropagation();
+async function submitRmEd(a) {
   const act = a.dataset.rmeAct;
   if (act === 'reload') { try { S.rmData = await get(`/api/roadmap?project=${encodeURIComponent(S.project)}`); if (rmFind(S.rmData, RE.id)) await rmRowGet(RE.id); } catch (x) { rmMsg(x.message, true); return; } paintRmEd(); rmMsg('reloaded'); return; }
   const vals = Object.fromEntries([...$('#rmed').querySelectorAll('[data-rme]')].map(x => [x.dataset.rme, x.value]));
@@ -762,9 +729,9 @@ document.addEventListener('click', async e => {
     paintRmEd(); rmMsg(`saved: ${b.op} ${r.id}`);
   } catch (x) {
     rmMsg(x.message, true); a.disabled = false;
-    if (/changed elsewhere/.test(x.message)) $('#rmed-msg').insertAdjacentHTML('beforeend', ' <button type="button" data-rme-act="reload">Reload</button>');
+    if (/changed elsewhere/.test(x.message)) $('#rmed-msg').insertAdjacentHTML('beforeend', ' <button type="button" data-act="rm-submit" data-rme-act="reload">Reload</button>');
   }
-}, true);
+}
 // ---- RM-35: the diff viewer, picture in picture. Opened by any [data-act=diff-open]: its source rides in data-dv-patch, or
 // data-dv-before / -after, or data-dv-url (GET -> { before, after, title, sub }). Unified / side by side (a phone: unified, full screen),
 // next / previous change (n / p), copy, close (Esc; focus goes back to the button). The panel lives outside #main: the page keeps its state. ----
@@ -799,7 +766,8 @@ async function dvOpen(b) {
   dvPaint();
 }
 function dvClose() { $('#dvpip').hidden = true; DV.ops = null; $('#dvpip-body').innerHTML = ''; if (DV.back?.isConnected) DV.back.focus(); }
-document.addEventListener('click', e => { const b = e.target.closest?.('[data-act="diff-open"]'); if (b) { e.preventDefault(); e.stopPropagation(); dvOpen(b); } }, true);
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-act]'), run = b && ACTS[b.dataset.act];
+  if (run?.capture) { e.preventDefault(); e.stopPropagation(); run(b, C, e); } }, true);
 $('#dvpip-close').onclick = dvClose;
 $('#dvpip').addEventListener('click', e => {
   const n = e.target.closest('[data-dv-nav]'); if (n) { dvNav(Number(n.dataset.dvNav)); return; }
@@ -899,128 +867,12 @@ document.addEventListener('click', e => {
   if (rid) { e.preventDefault(); ridGo(rid.dataset.rid, rid.dataset.project); return; }
   const b = e.target.closest('button,[data-t],a[data-tab]'); if (!b) return;
   if (b.tagName === 'A') { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); }   // RM-18 S2: a strip link - a plain click stays in the page, a modified one opens its URL
-  const p = b.dataset.project, d = b.dataset;
-  // R1: the filter lives in the URL too (a reload keeps it); a paint uses Home data only (S.last of another tab = a fresh render)
-  if (d.act === 'slash') { const t = chatBox(); t.value = d.slash + ' '; draftNote(t); t.focus(); for (const m of document.querySelectorAll('.slashmenu')) m.hidden = true; return; }
-  if (d.act === 'chat-pick') { act(async () => { await pickNow(); cwin.feedPoke(); }); return; }   // X2b: the window's chip shows the new model (its own feed)
-  if (d.act === 'chat-default') { act(async () => { await pickNow(); await post('/api/chat/default', { project: cwin.shows }); cwin.feedPoke(); }); return; }
-  if (d.act === 'open-setting') { settingsOpen(d.setting); return; }
-  if (d.act === 'settings-close') { settingsClose(); return; }
-  if (d.act === 'look') { setLook(look() === 'norn' ? 'classic' : 'norn'); return; }   // Settings' Look / Theme (this browser)
-  if (d.act === 'theme') { theme(modes[(modes.indexOf(S.theme) + 1) % 3]); lookWords(); return; }
-  if (d.act === 'chat-send') { chatSend(); return; }
-  if (d.act === 'chat-retry') { const x = chatOut.get('chat'); if (x?.state === 'failed') chatSend(x.text); return; }   // S14: the words that went back to the box leave it again (chatSend)
-  if (d.act === 'feed-doc') { if (F.project && F.project !== S.project) { S.project = F.project; openStream(); } goTo({ tab: 'docs', path: d.path }); return; }   // RM-36: a file the run touched opens in the Docs reader
-  // C3: an approval card's tap and a done card's Undo - straight to the records as the owner, no model in between
-  if (d.act === 'approve') { act(() => post('/api/chat/approve', { project: p, id: d.id, verdict: d.verdict })); return; }
-  if (d.act === 'undo' && confirmAct({ does: 'Undo this: Norn takes back what this card did.' })) { act(() => post('/api/chat/undo', { project: p, line: Number(d.line) })); return; }
-  if (d.act === 'more') { moreShow(!S.moreOpen); return; }
-  if (b.id === 'orc' || d.act === 'orc-call') { callUp(); return; }
+  const d = b.dataset;
+  if (b.id === 'orc') { callUp(); return; }
   if (d.go) { goTo({ tab: d.go, sub: d.gosub, ins: d.goins, line: d.goline, doc: d.godoc, jump: d.gojump, finding: d.gofinding }); return; }
-  if (d.act === 'docs-show') { S.docShow = docShowQs(d.show); history.replaceState(null, '', tabUrl()); render(); return; }   // doc-findings-view H3: a Rules filter chip
-  if (d.act === 'sub') { changeSubview(S, d.sub); history.pushState(null, '', tabUrl()); render(); return; }   // META-UX-BUILD S2
-  // META-UX-BUILD S6: the Fix all sheet - open / close, a picked way (one per batch; a second tap un-picks), Send the fixer (one POST)
-  if (d.act === 'fixall-open') { S.fixall = { keys: null, picks: {} }; window.scrollTo(0, 0); render(); return; }
-  if (d.act === 'fixall-close') { S.fixall = null; render(); return; }
-  if (d.act === 'fx-way') { const f = S.fixall; if (!f || f.sent) return; if (f.picks[d.key] === d.way) delete f.picks[d.key]; else f.picks[d.key] = d.way;
-    document.querySelectorAll('#fixall [data-act=fx-way]').forEach(x => x.setAttribute('aria-pressed', String(f.picks[x.dataset.key] === x.dataset.way))); fxCount(); return; }
-  if (d.act === 'fixall-send') { const f = S.fixall; if (!f || f.sent) return; fxKeys(); b.disabled = true;
-    act(async () => { f.sent = await post('/api/fixall', { project: S.project, sig: d.sig, keys: [...f.keys], picks: f.picks }); }).finally(() => { if (!f.sent) b.disabled = false; }); return; }
-  if (d.act === 'slop-rate') { b.disabled = true; act(() => post('/api/slop/rate', { project: S.project, fp: d.fp, up: d.up === '1' })); return; }   // RM-43: a thumb on a second-voice finding
-  if (d.act === 'slop-batch') { S.batch = d.batch || null; S.subLimit = null; render(); return; }   // META-UX-BUILD S5: open one batch (or close it)
-  if (d.act === 'test-src') { openSrc(d.file, Number(d.line) || null); return; }   // TESTS-RUNTIME: a test's file in the code viewer
-  if (d.act === 'src-view' && S.src) { openSrc(S.src.file, S.src.line, d.view); return; }   // RM-a-92 S8: the viewer's Code / History / Blame
-  if (d.act === 'src-commit' && S.src) { openSrc(S.src.file, S.src.line, 'history', d.hash); return; }   // a History row or a Blame entry: its commit's change
-  if (d.act === 'tests-impact') { const v = ($('#tests-impact-files')?.value || '').split(',').map(x => x.trim()).filter(Boolean).join(','); S.batch = v ? 'files:' + v : null; S.subLimit = null; render(); return; }
-  if (d.act === 'tests-rt') { const f = { window: '24h', over: false, saved: false, ...S.testsRt }; if (d.rt === 'window') f.window = d.v; else f[d.rt] = !f[d.rt]; S.testsRt = f; render(); return; }   // test-diet S1: Run time's filter chips
-  if (d.act === 'tests-impact-lane') { const v = $('#tests-impact-lane')?.value; S.batch = v ? 'lane:' + v : null; S.subLimit = null; render(); return; }
-  if (d.act === 'sub-more') { S.subLimit = (S.subLimit || S.last?.limit || 40) + 40; render(); return; }
   if (d.tab && routeTab(d.tab) === 'settings') { if (S.tab === 'settings' && b.id === 'tab-settings') settingsClose(); else settingsOpen(); return; }   // the cog toggles
   if (d.tab) { if (S.moreOpen) moreShow(false, false); selectPage(S, routeTab(d.tab)); history.pushState(null, '', S.tab === 'roadmap' ? rmUrl() : `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); render(); return; }
-  // META-UX-BUILD S3: Docs - a tap opens the file (pushed: Back returns to the list), Back on the reader, Rendered / Source
-  if (d.docfile) { S.doc = d.docfile; S.docLine = null; S.docFind = null; history.pushState(null, '', tabUrl()); render(); return; }
-  // doc-findings-view S3: a finding's name pins it (a second tap unpins), a pin is in the URL (&find=, pushed: Back removes it); a place
-  // chip or the bar's step in this file pins and scrolls to its line (the walk replaces the entry); close unpins
-  if (d.act === 'doc-pin' || d.act === 'doc-unpin') { S.docFind = d.act === 'doc-pin' && S.docFind !== d.pin ? d.pin : null; history.pushState(null, '', tabUrl()); render(); return; }
-  if (d.act === 'doc-place') { const fresh = S.docFind !== d.pin; S.docFind = d.pin; S.docLine = Number(d.line) || null; S.docScroll = !!S.docLine; history[fresh ? 'pushState' : 'replaceState'](null, '', tabUrl()); render(); if (!S.docLine) window.scrollTo(0, 0); return; }
-  if (d.act === 'doc-back') { S.doc = null; S.docLine = null; S.docFind = null; history.pushState(null, '', tabUrl()); render(); window.scrollTo(0, 0); return; }
-  if (d.act === 'doc-view') { S.docSrc = d.view === 'src'; render(); return; }
   if (d.ins) { goTo({ tab: 'docs', ins: d.ins, line: d.line }); return; }   // a Context file link lands on the Docs reader
-  if (d.setcat) { S.setCat = d.setcat; S.setQ = ''; $('#set-search').value = ''; setFilter();
-    const to = d.setsub && document.getElementById(d.setsub); if (to) to.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0); return; }
-  if (d.act === 'claim-take' && confirmAct({ does: `Take over ${d.lane}: its home stops the run at its next renew, and this home claims the lane.` })) { act(() => post('/api/claim/take', { project: p, lane: d.lane })); return; }
-  if (d.act === 'ledger-more') { S.ledgerN += 100; render(); return; }
-  if (b.dataset.setLevel) { S.setLevel = b.dataset.setLevel; try { localStorage.setItem('meta-setlevel', S.setLevel); } catch { /* private mode */ }
-    for (const x of document.querySelectorAll('#set-levelbar [data-set-level]')) { const on = x.dataset.setLevel === S.setLevel; x.className = on ? 'strong' : 'ghost'; x.setAttribute('aria-pressed', on); }   // the bar's two; the nav's "more sections" line switches too
-    setFilter(); return; }
-  if (d.act === 'set-billing') {   // billing modes: fill the billing key + the caps that fit it; Review changes + Save stay the human step
-    const sel = $('[data-set-billing]'), ch = JSON.parse(sel.dataset.billing)[sel.value]; let n = 0;
-    for (const [k, v] of Object.entries(ch)) {
-      const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue;
-      el.value = String(v ?? ''); n++;
-    }
-    dirty(); $('#set-billing-note').textContent = `Filled ${n} setting(s) for ${sel.selectedOptions[0].textContent}. Nothing is saved yet: Review changes, then Save.`; return; }
-  if (d.act === 'set-profile') {   // F-6: fill the form from the profile; Review changes + Save stay the human step
-    const sel = $('[data-set-profile]'), cost = $('[data-set-cost]').value, ch = JSON.parse(sel.dataset.profiles)[sel.value][cost]; let n = 0;
-    for (const [k, v] of Object.entries(ch)) {
-      const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue;
-      el.value = Array.isArray(v) ? v.join(', ') : String(v ?? ''); n++;
-    }
-    S.setProfile = { name: sel.value, cost };   // META-PROFILE-BUG R1: Save records the pick (the caps profile decision)
-    dirty(); $('#set-profile-note').textContent = `Filled ${n} settings from ${sel.value} (${cost}). Nothing is saved yet: Review changes, then Save.`; return; }
-  if (d.act === 'set-copy') {   // settings-models S6: another project's routing into the form (settings.mjs copyFrom); Review changes + Save stay the human step
-    const sel = $('[data-set-copy]'), c = JSON.parse(sel.dataset.copy)[sel.value]; let n = 0;
-    for (const [k, v] of Object.entries(c.changes)) { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue; el.value = String(v ?? ''); n++; }
-    dirty(); $('#set-copy-note').textContent = `Filled ${n} settings from ${sel.value}.${c.partial.length ? ` Not copied whole: ${c.partial.join('; ')}.` : ''} Nothing is saved yet: Review changes, then Save.`; return; }
-  if (d.act === 'set-project') { choose(d.project); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
-  if (d.act === 'set-reset') { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(d.for)}"]`), v = JSON.parse(d.default);
-    if (el) { el.value = Array.isArray(v) ? v.join(', ') : String(v ?? ''); dirty(); el.focus(); } return; }
-  // settings-models S5: Refresh now - the POST asks each harness CLI for its models; the page data is read again (act re-renders)
-  if (d.act === 'models-refresh') { $('#models-refresh-out').textContent = 'Asking the CLIs ...'; act(() => post('/api/models/refresh', { project: p })); return; }
-  if (d.act === 'notify-test') { const o = $('#notify-test-out'); o.textContent = 'Sending...';
-    post('/api/notify-test', { project: p }).then(r => { o.textContent = r.sent ? `Sent via ${r.backend}: check your phone / desktop.` : 'Not sent.'; }, e => { o.textContent = e.message; }); return; }
-  // NORN-UI-SYNC: Settings > Sync - each button posts /api/sync/* and shows the answer's lines (pages/settings.mjs syncLines) in its pane's <pre>
-  if (d.act?.startsWith('sync-')) { syncAct(d); return; }
-  if (d.act === 'remote-revoke' && confirmAct({ does: `Revoke ${d.name}: that device can no longer open Norn.`, undo: 'pair the device again with a new code' })) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
-  if (d.act === 'settings-discard') { discardSettings(); render(true); return; }
-  if (d.act?.startsWith('adopt-')) { adoptAct(b, d); return; }
-  if (d.act === 'handedit') act(() => post('/api/handedit', { project: d.project || p, file: d.file, choice: d.choice }));   // GAP-8
-  if (d.act === 'hold-resume') act(() => post('/api/pause', { project: d.project || p, resume: 'all' }));   // GAP-1: the hold row of a PAUSED file
-  // RM-37: the pause menu (a mode, Pause half: its pick line then Confirm, Resume all) and a row's Pause / Resume - each one POST /api/pause
-  if (d.act === 'pause-mode') act(() => post('/api/pause', { project: S.project, mode: d.mode }));
-  if (d.act === 'pause-half') { post('/api/pause/half', { project: S.project }).then(h => { S.half = h; pausePaint(); }, e => err(e.message)); return; }
-  if (d.act === 'pause-half-go') act(async () => { await post('/api/pause', { project: S.project, runs: d.runs.split(','), why: 'pause half' }); S.half = null; });
-  if (d.act === 'pause-resume-all') act(() => post('/api/pause', { project: S.project, resume: 'all' }));
-  // rate-override S3 (DEC-b-200): the Pause menu's rate row and the rate hold card - one POST /api/rate (norn rate lift --as dashboard); the
-  // lift asks the owner's words (the decision's why, required), End now asks a confirm
-  if (d.act === 'rate-lift') { const t = prompt('Lift the rate hold for 2 h: new Claude work starts past the hourly cap in every project; the rate stays shown and the lift ends by itself. Why? (your words go in the decision)');
-    if (t?.trim()) act(() => post('/api/rate', { project: p || S.project, lift: 120, why: t })); return; }
-  if (d.act === 'rate-end' && confirmAct({ does: 'End the rate hold lift now: the hourly cap holds again at once, in every project.', undo: 'Lift for 2 h again, in this menu' })) act(() => post('/api/rate', { project: S.project, end: true }));
-  if (d.act === 'run-pause' && confirmAct({ does: `Pause ${d.run}: it finishes the step in progress, saves its work, hands off and waits.`, undo: 'Resume on its row' })) act(() => post('/api/pause', { project: p, runs: [d.run] }));
-  if (d.act === 'run-resume') act(() => post('/api/pause', { project: p, resume: d.run }));
-  if (d.act === 'advice-apply') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'apply' }));   // META-TEND P4: the one tap (writes Settings + a decision)
-  if (d.act === 'audit-accept' && confirmAct({ does: 'Accept this change: Norn records a decision and a directive that ask the next check-in to make it. Norn edits no file itself.', undo: 'Revoke the directive on the Records page' })) act(() => post('/api/audit', { project: d.project || p, id: d.id, verdict: 'accept' }));   // META-TEND P5
-  if (d.act === 'fx-skip') { const k = (S.fxSkip ??= {})[d.run] ??= new Set(); if (k.has(d.file)) k.delete(d.file); else k.add(d.file); fxPaint(); return; }   // META-UX-BUILD S7
-  if (d.act === 'fixresult' && (d.declined === '1' || confirmAct({ does: d.choice === 'discard' ? `Discard the fix from ${d.run}: its changes are thrown away and nothing is applied.` : 'Apply these changes: Norn records a decision and a directive that ask the next check-in to make them. Norn edits no file itself.', undo: d.choice === 'discard' ? null : 'Revoke the directive on the Records page' }))) act(() => post('/api/fixresult', { project: d.project || p, run: d.run, choice: d.choice, skip: [...(S.fxSkip?.[d.run] || [])] }));
-  if (d.act === 'fixdecline') { const scope = d.verdict === 'rescope' ? ($(`#gscope-${CSS.escape(d.id)}`)?.value ?? '').trim() : null;
-    if (d.verdict === 'rescope' && !scope) { err('Type the new fix first (for example: trim it in place).'); return; }
-    act(() => post('/api/fixdecline', { project: d.project || p, id: d.id, verdict: d.verdict, ...(scope ? { scope } : {}) })); }
-  if (d.act === 'fixall-rest') act(() => post('/api/fixall', { project: d.project || p, rest: d.dir }));
-  if (d.act === 'audit-decline') act(() => post('/api/audit', { project: d.project || p, id: d.id, verdict: 'decline' }));
-  if (d.act === 'advice-keep') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'keep' }));
-  if (d.act === 'stop') { const t = prompt(`Stop ${d.run} now: it ends where it is. What is meant by it? withdrawn | paused-until RUN-n, Q-n, PR #n, a time or hand | blocked-on RUN-n, Q-n or lane NAME | superseded-by RUN-n | discarded-by DEC-n`);   // RM-a-134: the answer is the stop's intent, no default
-    if (t?.trim()) act(() => post('/api/stop', { project: p, run: d.run, confirm: true, intent: t.trim() })); }
-  if (d.act === 'revoke' && confirmAct({ does: `Revoke ${d.id}: the check-in no longer reads it.` })) act(() => post('/api/directive/revoke', { project: p, id: d.id }));
-  if (d.act === 'overrule') { const t = prompt(`Overrule ${d.id}: what instead?`); if (t) act(() => post('/api/decision/overrule', { project: p, id: d.id, text: t })); }
-  if (d.act === 'first-task') { const t = $('#first-task-text').value.trim(); if (t) act(async () => { await post('/api/first-task', { project: d.project || p, text: t }); draftDrop(null, '#first-task-text'); }); }
-  if (d.act === 'adv-approve') { dirSend({ project: d.project || p, text: d.text, card: d.id }); return; }   // META-TEND P3; RM-30 S1: one tap, the directive is the record
-  if (d.act === 'directive') { const t = prompt('New directive (binds the check-in):'); if (t) dirSend({ project: p, text: t }); return; }   // gap #5: a restatement = the dup notice
-  if (d.act === 'dup-close') { S.dupAsk = null; paintDup(); return; }
-  if (d.act === 'dup-replace' && S.dupAsk) { dirSend(S.dupAsk, { replace: d.id }); return; }
-  if (d.act === 'dup-new' && S.dupAsk) { dirSend(S.dupAsk, { new: true }); return; }
-  if (d.act === 'directive-retry') { const x = dirOut.get(Number(d.k)); if (x?.state !== 'failed') return; const t = prompt('New directive (binds the check-in):', x.text); if (t) dirSend({ ...x, text: t }); return; }   // S14: the words back in the box
-  if (d.act === 'dup-open') { S.dupAsk = null; paintDup(); S.tab = 'records'; S.find = d.id; S.jump = 'rec-' + d.id; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=records`); render(); return; }
-  if (d.act === 'cap-undo') act(() => post('/api/settings/capacity-undo', { project: p, id: d.id }));   // fair-slots 8d: the before-values, through the save path
 });
 $('#pause').onclick = () => { S.pauseOpen = !S.pauseOpen; S.half = null; pausePaint(); };
 // RM-37: the pause menu paints from the last overview (header() repaints it, so an open menu follows the live state)
@@ -1050,7 +902,6 @@ function remoteTurn(on, d = {}) {
 function reachShow(open) { S.reachOpen = open; reachPaint(); if (open) reachCheck(); else { S.reachNow = null; S.reachSwitched = null; reachPop(); } }
 document.addEventListener('click', e => {
   if (e.target.closest?.('#reach')) { reachShow(!S.reachOpen); return; }
-  if (e.target.closest?.('[data-act="reach-settings"]')) { e.preventDefault(); e.stopPropagation(); reachShow(false); S.setCat = 'notify'; settingsOpen(); return; }
   if (S.reachOpen && !e.target.closest?.('#reach-pop')) reachShow(false); }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.reachOpen) { e.stopPropagation(); reachShow(false); $('#reach').focus(); } }, true);
 // NORN-PAUSE-NAMES-PROJECT: Pause and the tick act on the picked project only, so their words name it; All projects has no pause of its
@@ -1069,73 +920,6 @@ async function loadProjects() {
   if (S.project || !S.adoptAdd) S.project = pickProject(projects, { url: S.project, saved: (() => { try { return localStorage.getItem('meta-project'); } catch { return null; } })() });   // META-HOME-POLISH R1
   paintWorkers();
   return projects;
-}
-const adoptGo = (o = {}) => { S.tab = 'adopt'; S.adoptAsk = o.ask ?? null; S.adoptAdd = !!o.add; S.adoptScan = o.scan ?? null; history.replaceState(null, '', S.project ? `?project=${encodeURIComponent(S.project)}&tab=adopt` : '?tab=adopt'); };
-const answers = () => Object.fromEntries([...document.querySelectorAll('#main [data-answer]')].map(x => [x.dataset.answer, x.value.trim()]).filter(([, v]) => v));
-async function adoptAct(b, d) {
-  const p = d.project || S.project;
-  if (d.act === 'adopt-open') { if (d.project) S.project = d.project; adoptGo({ ask: d.ask || null }); render(); return; }
-  if (d.act === 'adopt-review') { if (d.project && d.project !== S.project) { S.project = d.project; openStream(); } adoptGo(); render(); return; }
-  if (d.act === 'adopt-goto') { S.project = d.project; adoptGo(); openStream(); render(); return; }
-  if (d.act === 'adopt-again') { adoptGo({ ask: 'scan' }); render(); return; }
-  if (d.act === 'adopt-later') { S.tab = 'lanes'; history.replaceState(null, '', tabUrl()); await render(); err('Saved: every decision is recorded as you make it. "Review the draft setup" waits in Needs you.'); return; }
-  if (d.act === 'adopt-use') { const box = $('#main [data-adopt="root"]'); if (box) box.value = d.root; }
-  if (d.act === 'adopt-use' || d.act === 'adopt-scan') {
-    const root = $('#main [data-adopt="root"]')?.value.trim();
-    if (!root) { err('Type the folder of a git repository first.'); return; }
-    b.disabled = true; b.textContent = 'Looking ...';
-    try {
-      const r = await post('/api/adopt/scan', { root });
-      if (r.registered) { S.project = r.registered; adoptGo(); openStream(); }
-      else adoptGo({ scan: { project: null, root, facts: r.facts, interview: r.interview, consent: r.consent, proposal: null, read: null } });
-      draftDrop('adopt'); err(''); await render();
-    } catch (e) { err(e.message); b.disabled = false; b.textContent = 'Look at it'; }
-    return;
-  }
-  if (d.act === 'adopt-read' || d.act === 'adopt-facts') {
-    const read = d.act === 'adopt-read', a = answers();
-    b.disabled = true; b.textContent = read ? 'Starting the read ...' : 'Drafting ...';
-    await act(async () => {
-      let project = S.project;
-      if (S.adoptScan) {   // not a project yet: register it first (project.json beside the others, outside the repository)
-        const r = await post('/api/project/new', { root: S.adoptScan.root });
-        project = S.project = r.project; await loadProjects(); openStream();
-      }
-      await post('/api/adopt/draft', { project, read, answers: a });
-      S.adoptScan = null; S.adoptAsk = null; S.adoptAdd = false; draftDrop('adopt');
-      history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=adopt`);
-    });
-    return;
-  }
-  if (d.act === 'adopt-edit') {
-    const t = prompt('Edit this line (one line; the draft keeps the original):', d.text); if (t === null || !t.trim()) return;
-    (S.adoptEdits[d.part] ||= {})[d.line] = t.trim(); paintMain(S.last); return;
-  }
-  if (d.act === 'adopt-decide') {
-    const card = b.closest('section[data-part]'), part = card.dataset.part, body = { project: p, part, verdict: d.verdict, sha: card.dataset.sha };
-    const radio = card.querySelector('input[type=radio]:checked');
-    if (card.querySelector('input[type=radio]')) { if (d.verdict === 'approve') { if (!radio) { err('Pick one line first: it is never decided for you.'); return; } body.pick = radio.dataset.line; } }
-    else {
-      const boxes = [...card.querySelectorAll('input[type=checkbox][data-line]:not([disabled])')];
-      body.off = boxes.filter(x => !x.checked).map(x => x.dataset.line);
-      body.on = boxes.filter(x => x.checked && x.dataset.unverified).map(x => x.dataset.line);
-    }
-    if (S.adoptEdits[part] && Object.keys(S.adoptEdits[part]).length) body.edits = S.adoptEdits[part];
-    try { const r = await post('/api/adopt/decide', body); delete S.adoptEdits[part]; draftDrop('adopt'); err(''); S.last = { ...S.last, proposal: r.proposal }; paintMain(S.last); document.getElementById('part-' + part)?.scrollIntoView({ block: 'nearest' }); }
-    catch (e) { err(/changed since/.test(e.message) ? e.message + ' (the page reloads the draft)' : e.message); if (/changed since/.test(e.message)) render(); }
-    return;
-  }
-  if (d.act === 'adopt-apply') {
-    const n = (S.last?.proposal?.parts || []).filter(x => x.status === 'approved' && !x.applied).length;
-    if (!confirmAct({ does: `Apply ${n} approved part(s): Norn writes the records and the files beside project.json. Your repository is not touched.` })) return;
-    b.disabled = true; act(async () => { await post('/api/adopt/apply', { project: p }); S.adoptAsk = null; }); return;
-  }
-  if (d.act === 'adopt-notnow') { const why = prompt('Not now: why? (recorded; the draft is offered again only when you ask)', 'not now'); if (why === null) return; act(() => post('/api/adopt/close', { project: p, why: why.trim() || 'not now' })); return; }
-  if (d.act === 'adopt-rule') { const t = prompt('One rule every worker reads (written to rules/RULES.md beside project.json):'); if (t && t.trim()) act(() => post('/api/adopt/rule', { project: p, text: t.trim() })); return; }
-  if (d.act === 'adopt-caps-keep') { if (confirmAct({ does: 'Keep the starter caps: Norn records your choice, and the scheduler stays off.', undo: 'change the caps in Settings' })) act(() => post('/api/adopt/caps', { project: p })); return; }
-  if (d.act === 'setup-gate') { act(() => post('/api/adopt/gate', { project: p, cmd: d.cmd, version: d.version })); return; }
-  if (d.act === 'adopt-start') { act(async () => { await post('/api/checkin', { project: p }); err(''); }); return; }
-  if (d.act === 'adopt-rehearse') { act(async () => { await post('/api/adopt/rehearse', { project: p, lane: d.lane }); }); return; }
 }
 // ---- header-agents S5 (SPEC-header-agents section 10): the Workers box is the project picker. Total = every project ('all'), + Add a
 // project starts the add flow, Capacity settings opens Settings at Capacity. It paints in place: a new count keeps the row (and its

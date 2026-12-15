@@ -29,6 +29,8 @@ function laneLoad(S, p, lane, { get, lanesRepaint }) {
 }
 const setOpen = (b, on) => { const r = b.closest('.lrow'); b.setAttribute('aria-expanded', on); b.setAttribute('aria-label', `${on ? 'Close' : 'Open'} ${b.dataset.lane}`); r.querySelector('.lexp').hidden = !on; };
 export const acts = {
+  'plan-hz': planHz,
+  prio: (b, { act, post }) => act(() => post('/api/requeue', { project: b.dataset.project, run: b.dataset.run, priority: b.value })),
   // ui-pass S5 (owner, RM-b-38: "Lanes row opens the lane's story with the feed inside"): a row's Feed opens that row in place - its story
   // and its latest run's feed - never a page change; an open row stays open. Closing the row that holds the feed repaints, so the feed stops
   'lane-feed': P((d, p, c) => { const { S, tabUrl } = c; S.laneOpen.add(laneKey(p, d.lane)); laneMark(S, d.lane, true, tabUrl); laneLoad(S, p, d.lane, c);
@@ -57,7 +59,9 @@ export const acts = {
   'br-state': P((d, p, { S, lanesRepaint }) => { const s = S.br.states, all = S.last?.states || []; if (!s.size) for (const k of all) s.add(k); if (s.has(d.state)) s.delete(d.state); else s.add(d.state); if (s.size === all.length) s.clear(); lanesRepaint(); }),
   'br-where': P((d, p, { S, lanesRepaint }) => { S.br.where = d.where; lanesRepaint(); }),
   'br-scan': P((d, p, { S, post, act, err }) => { act(async () => { await post('/api/branches/refresh', { project: p }); S.brUndo = null; err(''); }); }),
-  'br-delete': P((d, p, c) => brAct('delete', d, p, c)), 'br-rmwt': P((d, p, c) => brAct('rmwt', d, p, c)), 'br-adopt': P((d, p, c) => brAct('adopt', d, p, c)),
+  'br-delete': P((d, p, c) => brAct('delete', d, p, c)),
+  'br-rmwt': P((d, p, c) => brAct('rmwt', d, p, c)),
+  'br-adopt': P((d, p, c) => brAct('adopt', d, p, c)),
   'br-undo': P((d, p, { S, post, act }) => { const u = S.brUndo; S.brUndo = null; if (u) act(() => (u.verb === 'adopt' ? post('/api/lane/archive', { project: u.project, lane: u.undo.lane, override: 'Undo of Adopt into a lane: the branch stays as it was' }) : post('/api/branches/act', { project: u.project, act: 'undo', undo: u.undo }))); }),
 };
 /** a Branches row action (delete / rmwt / adopt): `norn branches <verb>` through the server, then its Undo bar */

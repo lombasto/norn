@@ -225,6 +225,13 @@ function adjacency(g, kinds, reverse) {
   for (const e of g.edges) if (ks.has(e.kind) && e.from !== e.to) { const k = reverse ? e.to : e.from; (m.get(k) || m.set(k, []).get(k)).push(e); }
   return m;
 }
+/** Classification needs the full set of entry files and their imports, without reach's display cap or per-row paths. */
+export function reachableFiles(g, starts, kinds) {
+  const seen = new Set(starts), adj = adjacency(g, kinds, false);
+  // Set iteration visits newly added files too, once each even in a cycle.
+  for (const file of seen) for (const e of adj.get(file) || []) seen.add(e.to);
+  return seen;
+}
 const capped = rows => ({ rows: rows.slice(0, LIMITS.rows), truncated: Math.max(0, rows.length - LIMITS.rows) });
 /** a breadth-first walk from the start files -> [{ file, depth, via, path }] in walk order (each file once, at its least depth) */
 function walk(g, starts, { depth = Infinity, kinds, reverse }) {

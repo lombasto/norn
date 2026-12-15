@@ -15,7 +15,7 @@ import { homeOf as homeIdOf } from '../../lib/records.mjs';
 import { hbPath, STALE_MS } from '../../lib/runs.mjs';
 import { SHARE_KEY, RESERVE, shareOf } from '../../lib/share.mjs';
 import { executorExtra, capsOfRun } from '../../lib/executors.mjs';
-import { loadCatalogue, loadCatalogueA, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../../lib/models.mjs';
+import { loadCatalogue, loadCatalogueA, listNames, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../../lib/models.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../../lib/notify.mjs';
 import { statA, prime } from '../../lib/fsnap.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
@@ -53,7 +53,7 @@ export default cx => {
   }
   // settings-models S5: the list each harness stands on (Settings > Executors & models, one line each); Refresh now = a POST that runs
   // `norn models refresh` for the project's state home (o.refreshModels: a test's stand-in) and reads the catalogue again
-  const modelLists = p => { const cat = exExtra(p).catalogue; return Object.keys(LIVE_HARNESSES).map(h => { const l = listOf(cat, h); return { ...l, text: listWords(cat, l) }; }); };
+  const modelLists = p => { const cat = exExtra(p).catalogue; return listNames(cat).map(h => { const l = listOf(cat, h); return { ...l, text: listWords(cat, l) }; }); };
   const refreshModels = o.refreshModels ?? (p => metaCli(['models', 'refresh', '--state', p.state], { timeout: 90000 }));
   async function modelsRefresh(p) {
     const r = await refreshModels(p);

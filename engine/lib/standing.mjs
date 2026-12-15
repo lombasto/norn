@@ -26,7 +26,7 @@ import { harnessOf } from './harness/index.mjs';
 import { agentFiles } from './executors.mjs';
 import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
-import { profileOf, PROFILE_ROLES, LEAN_DROP_TOOLS, syncedPlugins } from './launchpolicy.mjs';
+import { profileOf, roleOfSpec, PROFILE_ROLES, LEAN_DROP_TOOLS, syncedPlugins } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
 import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
@@ -157,12 +157,8 @@ export function splitOf(set, total) {
 export const splitParts = (head, o = {}) => (head ? splitOf(itemsOf(head, o), head.usage.context) : null);
 
 // ---------- measure: one run ----------
-/** worker | merge | checkin (a chat segment is measured apart) */
-export function roleOfRun(r) {
-  const d = r.data || {};
-  if (d.kind === 'checkin') return 'checkin';
-  return /merge|door/i.test(String(d.lane || '')) ? 'merge' : 'worker';
-}
+/** Same as launch: check-in first, MERGE and resolve together, otherwise worker (chat is measured apart). */
+export const roleOfRun = r => roleOfSpec(r.data || {});
 const KEY = '\u0000standing:';
 // META-GUARD R1: the one transcript reader also keeps the run's TRACE - per API message [ts, cache_read, input, cache_create, output]
 // and each piece of text appended to the context ([after call #, source, tokens (tokens.mjs)]: tool:<key> = a tool result, model = the model's own
@@ -359,7 +355,8 @@ export function measureRun(r, o = {}) {
     dwarf_memory: d.dwarf_memory ?? null };   // S5b: what the start loaded of its dwarf's memory (runs.mjs withDwarf), from the record: never stored
   const rec = !live && o.store?.runs.get(r.id);
   if (rec) {
-    const v = { ...base, ...Object.fromEntries(REC_KEYS.filter(k => k in rec).map(k => [k, rec[k]])), items: o.store.set(rec.set) };
+    // The start has the kind and stage; a stored role may have been guessed from the lane.
+    const v = { ...base, ...Object.fromEntries(REC_KEYS.filter(k => k !== 'role' && k in rec).map(k => [k, rec[k]])), items: o.store.set(rec.set) };
     if (o.memo) o.memo.set(mk, v);
     return v;
   }

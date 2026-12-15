@@ -10,7 +10,7 @@ const inner = b => { const x = b.tagName === 'TR' && globalThis.event?.target?.c
 // Enter / Space on a focused row opens it (index.html's key path covers data-feed rows only)
 globalThis.document?.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('tr.rrow[data-act="run-open"]')) { e.preventDefault(); e.target.click(); } });
 /** close the run drawer: drop the &run= (a URL step, so Back reopens it) and give the focus back to the run's row; its details go with it */
-export async function runsClose({ S, render, tabUrl }) {
+async function runsClose({ S, render, tabUrl }) {
   const run = S.run; S.run = null; S.runDet = null; runView.run = null; history.pushState(null, '', tabUrl()); await render(); document.getElementById(`node-${run}`)?.focus();
 }
 // runs-size S2a: the drawer's run whole (GET /api/run) into S.runDet = { key: project|run, v }, as Lanes' laneLoad: v null while it loads,
@@ -23,6 +23,11 @@ export function runLoad(S, project, run, { get, runsRepaint }) {
   get(`/api/run?project=${encodeURIComponent(project)}&run=${encodeURIComponent(run)}`).then(put, e => put({ error: e.message }));
 }
 export const acts = {
+  'run-pause': ({ dataset: d }, { act, post }) => { if (confirmAct({ does: `Pause ${d.run}: it finishes the step in progress, saves its work, hands off and waits.`, undo: 'Resume on its row' })) return act(() => post('/api/pause', { project: d.project, runs: [d.run] })); },
+  'run-resume': ({ dataset: d }, { act, post }) => act(() => post('/api/pause', { project: d.project, resume: d.run })),
+  'stop': ({ dataset: d }, { act, post }) => { const t = prompt(`Stop ${d.run} now: it ends where it is. What is meant by it? withdrawn | paused-until RUN-n, Q-n, PR #n, a time or hand | blocked-on RUN-n, Q-n or lane NAME | superseded-by RUN-n | discarded-by DEC-n`);
+    if (t?.trim()) act(() => post('/api/stop', { project: d.project, run: d.run, confirm: true, intent: t.trim() })); },
+  'feed-doc': ({ dataset: d }, { S, F, openStream, go }) => { if (F.project && F.project !== S.project) { S.project = F.project; openStream(); } go({ tab: 'docs', path: d.path }); },
   'runs-show': P((d, { S, runsRepaint }) => { const s = S.runsView[d.group]; if (s.has(d.show)) s.delete(d.show); else s.add(d.show); runsRepaint(); }),
   'runs-window': P((d, { S, render, tabUrl }) => { S.runsView.window = d.window; history.replaceState(null, '', tabUrl()); render(); }),
   'runs-checkins': P((d, { S, runsRepaint }) => { S.runsView.ck = !S.runsView.ck; runsRepaint(); }),

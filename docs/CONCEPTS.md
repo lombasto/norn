@@ -14,6 +14,11 @@ Norn has no tag and no release step, and nothing bumps the version automatically
 
 `norn executors --caps` describes the CLI's switches. A `resume_style` of `flag` does not mean Norn automatically reopens a worker's conversation.
 
+A preset (`engine/presets/<name>.json`) is the data of a CLI executor. It stays inert until a project lists it and its program is found. Two fields help Norn find the program and its models:
+
+- `install_dirs`: the folders its installer uses (`{home}` is the home folder). Norn looks there after PATH, so a process started before the install still finds the program.
+- `model_list`: how the CLI lists the models this login is offered. It holds the `args`, a `line` pattern whose group is a model id, and a `default` pattern for the default's line. `norn models refresh` asks each found preset CLI that has one, and `norn models` prints its list beside the harness lists.
+
 For Antigravity, `agy --resume` takes a conversation ID (`--conversation` in the [recorded help](../tests/fixtures/help/agy.txt)). A fresh `agy` run starts without a Norn-assigned session ID. Norn records the CLI's `conversation_id`, when present, as `agy_session` on the run's end record. This is telemetry: the supervisor does not use it to resume a session. A hand-off passes the brief and hand-off file to a fresh worker. A Done or Slop correction passes the findings, without promising the previous conversation.
 
 Codex can run workers and scheduled check-ins, but not the dashboard chat (`chat: none`). Its worker feed reads the rollout or the run log. The separate `chatEvents` parser handles a [recorded quota refusal](../tests/fixtures/chat/README.md) replayed in `tests/chat-events.test.mjs`. That fixture covers no successful turn, and the adapter has no command to start a chat.

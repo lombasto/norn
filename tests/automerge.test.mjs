@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { openPrs, openProjectPrs, prLine, autoMergeOpen } from '../engine/lib/mergeland.mjs';
+import { openPrs, openProjectPrs, prLine, autoMerge, autoMergeOpen } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, fold, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { deliverablesView, formatDeliverable, askDeliverable, AUTO_FILE } from '../engine/lib/deliverables.mjs';
@@ -67,6 +67,84 @@ const tries = state => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), '
 const heldRow = (state, project, dlv, re) => { const r = deliverablesView({ stateDir: state, project }).rows.find(x => x.id === dlv), line = formatDeliverable(r);
   assert.match(r.pr.held ?? '', re); assert.equal(r.pr.refused, null); assert.match(line, /PR #\d+ auto-merge held \(/); assert.doesNotMatch(line, /refused/); };
 const land = (b, gh, o = {}) => openPrs({ repo: b.f.repo, wt: b.wt, branches: ['feat/a'], stateDir: b.state, git: b.git, gh, ...o })[0];
+
+// A merge into the base makes GitHub compute the other PRs' merge states again. Move the answer on each PR read, never on a rules read.
+function greenGh(answer) {
+  const fg = fakeGh(), reads = [], pauses = [];
+  Object.assign(fg.o, { required: ['ci'], rollup: [run('ci', 'SUCCESS')] });
+  const gh = args => {
+    if (args[1] === 'graphql') {
+      const n = Number(args.at(-1).split('=')[1]);
+      reads.push(n);
+      Object.assign(fg.o, { head: `h${n}` }, answer(n, reads.length, fg.merges()));
+    }
+    return fg.gh(args);
+  };
+  return { ...fg, gh, reads, pauses, pause: ms => pauses.push(ms) };
+}
+
+test('a green PR goes from UNKNOWN to CLEAN: ask the merge in this pass, read the rules once', () => {
+  const fg = greenGh((n, i) => ({ mergeState: i === 1 ? 'UNKNOWN' : 'CLEAN' }));
+  const a = autoMerge(fg.gh, URL41, { expectedHead: 'h41', pause: fg.pause });
+  assert.equal(a.on, true, a.wait); assert.deepEqual(fg.reads, [41, 41]); assert.deepEqual(fg.pauses, [2000]);
+  assert.equal(fg.calls.filter(c => c[1].includes('/rules/')).length, 1);
+  assert.deepEqual(fg.merges(), [['pr', 'merge', URL41, '--auto', '--merge', '--match-head-commit', 'h41']]);
+});
+
+test('a green PR stays UNKNOWN: four reads, then the same wait and no merge', () => {
+  const fg = greenGh(() => ({ mergeState: 'UNKNOWN' }));
+  const a = autoMerge(fg.gh, URL41, { expectedHead: 'h41', pause: fg.pause });
+  assert.equal(a.wait, 'waits until GitHub can merge it now (UNKNOWN): no auto-merge armed');
+  assert.deepEqual(fg.reads, [41, 41, 41, 41]); assert.deepEqual(fg.pauses, [2000, 2000, 2000]); assert.deepEqual(fg.merges(), []);
+});
+
+function twoOpenPrs() {
+  const state = mkTmp('meta-am-two-'), cache = {};
+  for (const number of [41, 42]) {
+    const url = `https://github.com/o/r/pull/${number}`, branch = `norn/x${number}`;
+    const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane: `x${number}`, delivers: branch } }, { views: false }).id;
+    record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number, repo: 'o/r', head: branch, base: 'main', merge: 'abc' } }, { views: false });
+    cache[url] = { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: `h${number}` };
+  }
+  fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify(cache));
+  return state;
+}
+
+test('the tick asks both green PRs in one pass when the first merge leaves the second UNKNOWN then CLEAN', () => {
+  const fg = greenGh((n, i, merges) => ({ mergeState: n === 42 && merges.length && i === 2 ? 'UNKNOWN' : 'CLEAN' }));
+  const t = autoMergeOpen(twoOpenPrs(), { gh: fg.gh, pause: fg.pause });
+  assert.deepEqual(t.map(x => x.auto), ['on', 'on']);
+  assert.deepEqual(fg.reads, [41, 42, 42]); assert.deepEqual(fg.pauses, [2000]);
+  assert.deepEqual(fg.merges().map(c => c[2]), [URL41, 'https://github.com/o/r/pull/42']);
+});
+
+test('a missing merge state gets another read; a new head or a failed check on that read stops the merge', () => {
+  for (const [last, reason] of [[{ head: 'new', mergeState: 'UNKNOWN' }, 'waits for review of the new head new'],
+    [{ mergeState: 'CLEAN', rollup: [run('ci', 'FAILURE')] }, 'required check ci concluded FAILURE: not merged']]) {
+    const fg = greenGh((n, i) => i === 1 ? { mergeState: null } : last);
+    const a = autoMerge(fg.gh, URL41, { expectedHead: 'h41', pause: fg.pause });
+    assert.equal(a.wait || a.why, reason); assert.deepEqual(fg.reads, [41, 41]); assert.deepEqual(fg.merges(), []);
+  }
+});
+
+test('a computed merge state that cannot merge now waits without another read', () => {
+  for (const mergeState of ['BLOCKED', 'BEHIND', 'DIRTY', 'DRAFT']) {
+    const fg = greenGh(() => ({ mergeState }));
+    const a = autoMerge(fg.gh, URL41, { expectedHead: 'h41', pause: fg.pause });
+    assert.equal(a.wait, `waits until GitHub can merge it now (${mergeState}): no auto-merge armed`);
+    assert.deepEqual(fg.reads, [41]); assert.deepEqual(fg.pauses, []); assert.deepEqual(fg.merges(), []);
+  }
+});
+
+test('a read that throws while GitHub recomputes one PR cannot stop the next PR', () => {
+  const fg = greenGh((n, i) => {
+    if (n === 41 && i === 2) throw new Error('read failed');
+    return { mergeState: n === 41 ? 'UNKNOWN' : 'CLEAN' };
+  });
+  const t = autoMergeOpen(twoOpenPrs(), { gh: fg.gh, pause: fg.pause });
+  assert.deepEqual(t.map(x => x.auto), ['refused', 'on']); assert.match(t[0].why, /read failed/);
+  assert.deepEqual(fg.reads, [41, 41, 42]); assert.deepEqual(fg.merges().map(c => c.at(-1)), ['h42']);
+});
 
 test('merge-land turns auto-merge on after it opened the PR and after it found it: exactly `pr merge <url> --auto --merge --match-head-commit <head>`, never --admin', () => {
   const b = box(), fg = fakeGh({ head: b.f.tip });
