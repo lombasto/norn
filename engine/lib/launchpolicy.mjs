@@ -13,6 +13,7 @@ import { isTyped, isCli, agentFiles, executorInfo, typedExe, MACHINE_FAMILIES } 
 import { presetExe } from './presets.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
+import { catalogueOf, presetIds } from './launchargs.mjs';
 import { frontOf } from './instrchecks.mjs';
 import { readJsonS as readJson } from './fsnap.mjs';
 
@@ -220,14 +221,21 @@ export function agentRefusal(agent, o = {}) {
 
 // settings-models S8: the routing row of a launch. The row is taken only by an executor of its model family: a Claude row never
 // reaches a Codex executor, a Codex row never the Claude one (a codex executor takes its own model line only: models.mjs codexModels).
-// A row with a blank model belongs to the family of the executor it names (auto = any; a role agent runs as a Claude worker). The fake
-// and the typed executors bring their own model and effort: no row. A model the built-in list does not know fits no executor.
+// A blank built-in row belongs to the named executor's family (auto = any; a role agent runs as a Claude worker).
+// Two entries can use the same preset with different accounts: only the named one takes the row.
+function fitsPreset(e, executor, project) {
+  const x = project?.executors?.[executor];
+  if (!x?.preset || e.executor !== executor) return false;
+  return !e.model || e.model === x.model || presetIds(catalogueOf(project.state), x.preset).includes(e.model);
+}
 /** the row a launch of `executor` with work class `cls` takes a blank --model / --effort from: { model, effort } ('' = a blank cell), or null */
 export function rowFor(pol, cls, executor, project) {
   const h = executorInfo(executor)?.harness, routing = MACHINE_FAMILIES[h]?.routing;
   const e = cls && Object.hasOwn(WORK_CLASSES, cls) ? pol?.executors?.[cls] : null;
-  if (!routing || !e) return null;
-  if (e.model) {
+  if (!e) return null;
+  if (!routing) {
+    if (h || !fitsPreset(e, executor, project)) return null;
+  } else if (e.model) {
     const fits = routing === 'line' ? codexModels(BUILT_IN, executor).includes(e.model) : modelInfo(BUILT_IN, e.model).harness === h;
     if (!fits) return null;
   } else if (e.executor && e.executor !== 'auto') {
@@ -252,7 +260,7 @@ const EXPLICIT = { model: 'model', effort: 'effort', agent: 'agent', class: 'cls
 export function launchParts({ project, budget = {}, executor, lane, stage, kind, explicit = {}, claudeDir, worktree, brief }) {
   const xc = project?.executors?.[executor] || {};
   const pol = withDefaults(merged(budget, project?.policy)).policy;   // META-TEND P2: the class table the launcher stamps from (workclass.mjs)
-  // a typed executor (claude-compatible / openai-compatible / cli): data only; its model / effort / exe come from the entry
+  // A typed executor supplies its own executable and defaults.
   const prov = isTyped(xc) ? xc : undefined;
   const info = executorInfo(executor, prov);
   const defEffort = (info?.effortKey && budget[info.effortKey]) || info?.effort || (prov ? 'medium' : undefined);

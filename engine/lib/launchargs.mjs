@@ -56,6 +56,8 @@ export function knownModels(executor, { project, budget = {}, cat = loadCatalogu
 }
 /** the catalogue of the state home of project state dir `state` (its live lists; no state = the built-in list) */
 export const catalogueOf = state => loadCatalogue(state ? path.dirname(path.resolve(state)) : null);
+/** Read the preset's own rows: modelInfo gives a shared id to its built-in harness first. */
+export const presetIds = (cat, preset) => cat.sources?.[preset]?.preset === preset ? cat.models.filter(m => m.harness === preset).map(m => m.id) : [];
 /** the models of a launch line or a refusal: the built-in list's and the live list's (a not-offered id is known: S5 checks it apart) */
 export const launchModels = (executor, { project, budget, cat }) => { const a = knownModels(executor, { project, budget }), b = knownModels(executor, { project, budget, cat }); return a && uniq([...a, ...(b || [])]); };
 /** the models the good list of executor's harness offers (workerModels / codexModels / agyModels) */
