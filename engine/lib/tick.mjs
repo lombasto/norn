@@ -82,12 +82,13 @@ export const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state
 // the next tick does the same work from the same state. Every phase off this table runs past the limit (the dead-run sweep, the orphan
 // stop, the guard, the claims, the merge queue start, the merge latch, the questions, the owner asks, the refill, the status, the
 // controller step, the notices, the ledger, the sync, the lock release); so do the routine ends (one left over wakes a model check-in)
-// and the stuck sweep (STATUS's lane lines read its tree)
+// and the stuck sweep (STATUS's lane lines read its tree). automerge starts the landing of finished work and takes under a second;
+// on a busy machine every tick runs over the limit, so skipping it would leave green PRs open indefinitely.
 export const CAN_WAIT = new Set([
   // timed readings and refreshes behind their own marks (once a window, a day, an hour, 10 min): the next tick finds them still due
   'derelicts', 'slop', 'models', 'tests', 'speed', 'code', 'bench', 'branches', 'overlap', 'savings', 'prune',
-  // starts by code the next tick derives again: a follower's PR, the fixer, a deploy, a PR question, an auto-merge - a tick later
-  'prs', 'fix', 'deploy', 'prq', 'automerge',
+  // starts by code the next tick derives again: a follower's PR, the fixer, a deploy, a PR question - a tick later
+  'prs', 'fix', 'deploy', 'prq',
   // the walks over every lane (lanes 9 min, paths 3 min at p95): a pushed branch, a plan stage, an archive, a collision row a tick later;
   // stage S2 puts the limit inside the paths and lanes loops
   'paths', 'plans', 'lanes', 'collide', 'fold']);
