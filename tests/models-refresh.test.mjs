@@ -57,6 +57,15 @@ test('mergeCatalogue: no live list = the built-in list (offered not known); a li
   assert.ok(cat.models.filter(x => x.harness === 'claude').every(x => x.offered === null), 'a harness with no list stays not known');
 });
 
+test('mergeCatalogue: absent or empty presets leave the built-in array and harness source keys alone', () => {
+  const sources = { codex: { ok: false, models: [] } };
+  for (const live of [{ sources }, { sources, presets: {} }]) {
+    const cat = mergeCatalogue(BUILT_IN, live);
+    assert.equal(cat.models, BUILT_IN.models);
+    assert.deepEqual(Object.keys(cat.sources), ['codex']);
+  }
+});
+
 test('a failed source (no answer, an unknown shape, a throw) keeps its last good list and its time, with the error - never an empty offered list', () => {
   const h = home();
   refreshCatalogue(h.home, { machine: h.machine, now: T0, run: answers() });

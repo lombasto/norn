@@ -75,7 +75,7 @@ export function mergeCatalogue(builtIn, live) {
     if (h === 'claude' && s.aliases && Object.keys(s.aliases).length) aliases.claude = { ...s.aliases };
   }
   const ps = presetPart(live);   // a preset's list goes after every harness's: an id two lists share (claude-opus-5-5 on grok) stays its harness's (modelInfo takes the first)
-  return { ...builtIn, sources: { ...sources, ...ps.sources }, aliases, models: [...models, ...ps.models] };
+  return { ...builtIn, sources: { ...sources, ...ps.sources }, aliases, models: ps.models.length ? [...models, ...ps.models] : models };
 }
 // the preset sources of a live file -> { sources: { <preset>: { ..., preset, default } }, models: its ids as catalogue entries (no family or
 // version: no built-in entry; the default's label says so) }
