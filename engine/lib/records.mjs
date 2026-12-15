@@ -1,6 +1,8 @@
 // Records core (META-GENERAL-DESIGN section 3): append-only JSONL event logs, one validated writer, state = fold of events.
 // records.jsonl holds question / decision / directive / lane; runs.jsonl holds run (D3). Node built-ins only.
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { runSteps, runStepsAsync } from './steps.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import path from 'node:path';
@@ -265,8 +267,6 @@ export const MAIL_TO_RE = new RegExp(`^(${NID('RUN')}|lane:${LANE_REF}|role:(che
 export const MAIL_VIA = ['hook', 'mcp', 'cli', 'chat'];   // chat: META-CONTROLLER C4, the NEWS block of the controller chat
 export const PRIORITIES = ['P0', 'P1', 'P2', 'P3', 'P4'];   // Gas Town's 0-4 (bd create); P2 = the default
 export const normRepo = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-const CREATE_EV = { run: 'start' };
-const createEv = kind => CREATE_EV[kind] || 'create';
 
 /** a --kind value: a kind name, or its record prefix (DIR = directive, as in DIR-7); unknown values come back as given */
 export const kindNamed = k => Object.keys(KINDS).find(n => KINDS[n].prefix.replace(/[-:]$/, '') === k) ?? k;
@@ -547,14 +547,14 @@ export async function loadStateAsync(stateDir) {
   return joinFolds(fold(qa), withDwarves(fold(ru), crewDwarves(cw)));
 }
 
-// ---------- lock (exclusive link of a written record, retry 25 ms, stale after 10 s or at once when its holder pid on this host is gone) ----------
+// ---------- lock (exclusive link of a written record, retry 25 ms) ----------
 const sleepMs = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // dash-speed S2: a sleep blocks the whole dashboard (its budget is 0); the dashboard sets `dash`, then each sleep is counted for its
 // watcher (speedwatch.mjs) and on the request whose snapshot it ran in
 export const lockSleeps = { dash: false, n: 0 };
 // NORN-LOCK-DEAD-PID: the record names its holder on this machine (host, pid, the holder's start ms); a waiter breaks it at once when
 // the host is ours and that pid runs no more (a dashboard restart left home.lock: every publish stalled 2 min on the age rule). A running
-// pid - even a reused one - waits for staleMs as before, so a live holder's lock is never broken early; another host / no pid: age only.
+// pid - even a reused one - keeps the lock. A lock on another host cannot be proved dead here.
 const lockStart = Math.round(Date.now() - process.uptime() * 1000);
 // CI-47541145262: os.hostname() is a Winsock call on Windows (28 ms the first time, 0.3 ms after, 60x a kill(pid, 0)) and a lock wait
 // asked it twice per 25 ms retry: on a loaded windows-latest runner one call stalled the dashboard's loop 221 ms under a held records lock
@@ -579,54 +579,65 @@ export const holderWords = (text, now = Date.now()) => {
   return w.length ? `holder ${w.join(' ')}` : 'no holder record';
 };
 const lockBreakable = (text, staleMs) => {
-  if (deadHolder(text) !== null) return true;
   let r; try { r = JSON.parse(text); } catch { return false; }   // being written / removed
-  const ts = Date.parse(r?.ts); return Number.isFinite(ts) && Date.now() - ts > staleMs;
+  if (r?.host && Number.isInteger(r.pid) && r.pid > 0) return deadHolder(text) !== null;
+  const ts = Date.parse(r?.ts); return Number.isFinite(ts) && Date.now() - ts > staleMs;   // anonymous marker
 };
 // CI-48026662442: a lock appears with its record in one step - the record goes to a temp file beside it, then link() makes it the lock
 // (EEXIST while held: still one holder). writeFile(wx) opened the lock, then wrote it: the dash's async acquire stalled between the two
 // (the test's sync record() blocked its loop), and a holder killed there leaves the same empty lock - no rule breaks one (no pid, no ts),
 // so every writer failed "held > 60000 ms". The temp name is unique per attempt (this process's async acquires overlap) and ends in
 // .lock, so every rule that leaves locks out (the ledger walk and its .gitignore) leaves it out too
-let lockTmps = 0;
-const lockTmp = lockFile => `${lockFile}.${process.pid}-${++lockTmps}.lock`;
-const takeLock = lockFile => { const t = lockTmp(lockFile); try { fs.writeFileSync(t, lockRecord()); fs.linkSync(t, lockFile); } finally { try { fs.unlinkSync(t); } catch { /* not written */ } } };
-const takeLockAsync = async lockFile => { const t = lockTmp(lockFile), fp = fs.promises; try { await fp.writeFile(t, lockRecord()); await fp.link(t, lockFile); } finally { try { await fp.unlink(t); } catch { /* not written */ } } };
-export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = {}) {
-  const t0 = Date.now();
+// A live owner is the only possible remover of its generation. For a dead owner there
+// can be many reapers: serialize them and re-read under that lock. If a reaper dies,
+// its own lock is recoverable by the same rule, always in the same nesting order.
+function* releaseSteps(file, expected) {
+  try { if ((yield ['read', file, 'utf8']) === expected) yield ['unlink', file]; }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+function* acquireSteps(lockFile, opts, t0 = Date.now()) {
+  const { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = opts;
+  const token = randomUUID(), tmp = `${lockFile}.${token}.lock`;
   for (;;) {
+    const own = lockRecord({ token });
     try {
-      takeLock(lockFile);
-      break;
+      yield ['write', tmp, own, { flag: 'wx' }];
+      try { yield ['link', tmp, lockFile]; }
+      finally { try { yield ['unlink', tmp]; } catch { /* temp only */ } }
+      return own;
     } catch (e) {
       if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
       let text = null;
-      try { text = fs.readFileSync(lockFile, 'utf8'); } catch { /* being written / removed */ }
-      if (text !== null && lockBreakable(text, staleMs)) { try { fs.unlinkSync(lockFile); } catch { /* someone else broke it */ } continue; }
+      try { text = yield ['read', lockFile, 'utf8']; } catch { /* being removed */ }
+      if (text !== null && lockBreakable(text, staleMs)) {
+        const guard = `${lockFile}.reap.lock`, key = yield* acquireSteps(guard, opts, t0);
+        try { yield* releaseSteps(lockFile, text); }
+        finally { yield* releaseSteps(guard, key); }
+        continue;
+      }
       if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms; ${holderWords(text)})`, 1);
-      if (lockSleeps.dash) { lockSleeps.n++; const s = snap.getStore(); if (s) s.sleeps = (s.sleeps ?? 0) + 1; }
-      sleepMs(retryMs);
+      yield ['wait', retryMs];
     }
   }
-  heldLocks.add(lockFile);
-  try { return fn(); } finally { heldLocks.delete(lockFile); try { fs.unlinkSync(lockFile); } catch { /* already gone */ } }
 }
-/** withLock on fs.promises (the dash server's writes): the same lock file, retry, stale break and timeout; the wait is a timer */
-export async function withLockAsync(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = {}) {
-  const t0 = Date.now(), fp = fs.promises;
-  for (;;) {
-    try { await takeLockAsync(lockFile); break; }
-    catch (e) {
-      if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
-      let text = null;
-      try { text = await fp.readFile(lockFile, 'utf8'); } catch { /* being written / removed */ }
-      if (text !== null && lockBreakable(text, staleMs)) { try { await fp.unlink(lockFile); } catch { /* someone else broke it */ } continue; }
-      if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms; ${holderWords(text)})`, 1);
-      await new Promise(r => setTimeout(r, retryMs));
-    }
-  }
-  heldLocks.add(lockFile);
-  try { return await fn(); } finally { heldLocks.delete(lockFile); try { await fp.unlink(lockFile); } catch { /* already gone */ } }
+function* lockSteps(file, opts) {
+  const own = yield* acquireSteps(file, opts);
+  heldLocks.add(file);
+  try { return yield ['work']; }
+  finally { heldLocks.delete(file); yield* releaseSteps(file, own); }
+}
+export function withLock(file, work, opts = {}) {
+  return runSteps(lockSteps(file, opts), { work, read: fs.readFileSync, write: fs.writeFileSync, link: fs.linkSync, unlink: fs.unlinkSync, wait(ms) {
+    if (lockSleeps.dash) { lockSleeps.n++; const s = snap.getStore(); if (s) s.sleeps = (s.sleeps ?? 0) + 1; }
+    sleepMs(ms);
+  } });
+}
+/** Dashboard writes use the same ownership protocol without blocking the event loop. */
+export function withLockAsync(file, work, opts = {}) {
+  const fp = fs.promises;
+  return runStepsAsync(lockSteps(file, opts), {
+    work, read: fp.readFile, write: fp.writeFile, link: fp.link, unlink: fp.unlink, wait: ms => new Promise(r => setTimeout(r, ms)),
+  });
 }
 
 // ---------- validation ----------
@@ -682,6 +693,14 @@ const via = (v, allowed) => { if (!(typeof v === 'string' && VIA_CLIENT_RE.test(
 export const authorOf = it => (it.by === 'migration' && it.data?.legacy_by) || it.by;
 const isOwnerRecord = it => it && (it.kind === 'directive' || (it.kind === 'question' && ['answered', 'applied'].includes(it.state))
   || (it.kind === 'decision' && OWNER.includes(authorOf(it))));
+
+// foldHomes inserts items in committed creation order, including its deterministic ties.
+// An ID's counter is comparable only within the home that allocated it.
+function newer(st, candidate, target, home) {
+  if (homeOfId(candidate.id, home?.bare_home) === homeOfId(target.id, home?.bare_home)) return idNum(candidate.id) > idNum(target.id);
+  const ids = Object.keys(st.items);
+  return ids.indexOf(candidate.id) > ids.indexOf(target.id);
+}
 
 function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'waiver') {
@@ -775,7 +794,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       str(d.by, 'by'); str(d.why, 'why');
       const c = st.items[d.by];
       if (!c) fail(`supersede cites ${d.by}, which does not exist`);
-      const newerQ = c.kind === 'question' && idNum(c.id) > idNum(target.id);
+      const newerQ = c.kind === 'question' && newer(st, c, target, home);
       if (!isOwnerRecord(c) && !newerQ) fail(`a question is superseded only by an owner record (DIR / answered Q / owner DEC) or a newer Q; ${d.by} is neither`);
     }
   }
@@ -801,7 +820,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       const c = st.items[d.by];
       if (!c) fail(`supersede cites ${d.by}, which does not exist`);
       if (OWNER.includes(authorOf(target))) { if (!isOwnerRecord(c)) fail(`${target.id} is an owner decision: only an owner record may supersede it (rule iv)`); }
-      else if (!(c.kind === 'decision' && idNum(c.id) > idNum(target.id))) fail(`a decision is superseded only by a newer DEC; ${d.by} is not`);
+      else if (!(c.kind === 'decision' && newer(st, c, target, home))) fail(`a decision is superseded only by a newer DEC; ${d.by} is not`);
     }
   }
   if (kind === 'directive') {
@@ -816,7 +835,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       str(d.by, 'by');
       const c = st.items[d.by];
       if (!c) fail(`supersede cites ${d.by}, which does not exist`);
-      const ok = (c.kind === 'directive' && idNum(c.id) > idNum(target.id)) || (c.kind === 'question' && ['answered', 'applied'].includes(c.state));
+      const ok = (c.kind === 'directive' && newer(st, c, target, home)) || (c.kind === 'question' && ['answered', 'applied'].includes(c.state));
       if (!OWNER.includes(by) && !ok) fail(`a directive is superseded only citing a newer owner DIR or an owner answer; ${d.by} is neither`);
     }
   }
@@ -1329,7 +1348,7 @@ function recordCtx(stateDir, evIn, opts) {
       // inbox-thread S3: first writer wins on the thread - another writer's fresh seen mark on the waiting messages holds it
       const held = c.kind === 'question' && (c.ev === 'reply' || c.ev === 'seen') ? seenFresh(st.items[c.id], now().getTime()) : null;
       if (held && held.who !== c.by) throw new RecordError(seenMessage(c.id, held), HELD_EXIT);
-      const p = hs && c.ev !== createEv(c.kind) ? primaryOf(st.items[c.id], home.bare_home) : home?.id;
+      const p = hs && def.from !== null ? primaryOf(st.items[c.id], home.bare_home) : home?.id;
       if (hs && p !== home.id) {
         const twin = (st.pending[c.id] || []).find(x => x.ev === c.ev);
         if (twin) fail(`${c.id} already has a pending ${c.ev} from home ${twin.home} (seq ${twin.seq}), waiting for home ${p} to commit it - nobody ${c.ev}s twice`);
@@ -1339,7 +1358,10 @@ function recordCtx(stateDir, evIn, opts) {
         ...(opts.from_home ? { from_home: opts.from_home } : {}), data: c.data };
       if (hs && p !== home.id) pend.add(env);
       batch.push(env);
-      st = refold();
+      // Local seq is strictly increasing and this fold is private until the whole
+      // batch validates. A shared event can reorder or relay pending work.
+      if (hs) st = refold();
+      else { st.seq = env.seq; applyEv(st, env); }
       return env;
     };
     const primaries = [];
@@ -1385,10 +1407,17 @@ function recordCtx(stateDir, evIn, opts) {
       }
       return a;
     };
+    const parkFor = (id, q, by) => push({ kind: 'lane', ev: 'park', id, by, data: { why: `blocked by ${q.id}: ${q.data.title}`, q: q.id } });
     const unparkFor = (qid, by) => {
+      if (by !== 'migration' && !KINDS.lane.events.unpark.roles.includes(by)) return;
       for (const l of Object.values(st.items)) {
-        if (l.kind === 'lane' && l.state === 'parked' && l.park?.q === qid && (by === 'migration' || KINDS.lane.events.unpark.roles.includes(by)))
-          push({ kind: 'lane', ev: 'unpark', id: l.id, by, data: { q: qid } });
+        if (l.kind !== 'lane' || l.state !== 'parked' || l.park?.q !== qid) continue;
+        // Only the first blocker could park an active lane. Transfer its park
+        // within this append, using each question's home for unqualified names.
+        const next = Object.values(st.items).find(q => q.kind === 'question' && ['open', 'answered'].includes(q.state)
+          && q.data.blocks?.some(name => laneIdIn(name, homeOfId(q.id, home?.bare_home)) === l.id));
+        push({ kind: 'lane', ev: 'unpark', id: l.id, by, data: { q: qid } });
+        if (next) parkFor(l.id, next, by);
       }
     };
     // the reply before the answer (one act): the thread reads the owner's words, the reply, then the close it announces
@@ -1403,17 +1432,13 @@ function recordCtx(stateDir, evIn, opts) {
     if (kind === 'question' && ev.ev === 'create') {
       for (const name of primary.data.blocks || []) {
         const l = st.items[laneIdIn(name, ids.home?.id)];
-        if (l && l.state === 'active') push({ kind: 'lane', ev: 'park', id: l.id, by: ev.by, data: { why: `blocked by ${primary.id}: ${primary.data.title}`, q: primary.id } });
+        if (l?.state === 'active') parkFor(l.id, primary, ev.by);
       }
     }
-    if (kind === 'question' && ['apply', 'supersede', 'withdraw'].includes(ev.ev)) {
-      for (const l of Object.values(st.items)) {
-        if (l.kind === 'lane' && l.state === 'parked' && l.park?.q === primary.id && (ev.by === 'migration' || KINDS.lane.events.unpark.roles.includes(ev.by)))
-          push({ kind: 'lane', ev: 'unpark', id: l.id, by: ev.by, data: { q: primary.id } });
-      }
+    if (kind === 'question' && ['apply', 'supersede', 'withdraw'].includes(ev.ev)) unparkFor(primary.id, ev.by);
     }
-    }
-    return { text: batch.map(e => JSON.stringify(e) + '\n').join(''), st, views: opts.views !== false && KINDS[kind].file === 'records',
+    // Local reminders share the file but not the merged projections.
+    return { text: batch.map(e => JSON.stringify(e) + '\n').join(''), st, views: opts.views !== false && KINDS[kind].file === 'records' && SHARED_KINDS.includes(kind),
       out: many ? primaries : primaries[0] };
   }
 }

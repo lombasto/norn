@@ -151,9 +151,14 @@ export function guardScan(state, p = {}, o = {}) {
       sources: { standing: s.standing, top: s.sources.slice(0, 5), tool_share: s.tool_share, max: s.max } };
     // runs-look S1: each flag's detail - what was measured and against what - goes on its GRD for the Runs drawer (progress.mjs alarmWords)
     // 1. runaway: k x the peers' median (cache reads or turns), above the floor
-    if (pm.length >= G.min_peers && tot.cache_read >= G.floor_m * 1e6 && ((mc && tot.cache_read > G.k * mc) || (mt && tot.turns > G.k * mt)))
-      x.flags.push({ cls: 'runaway', why: `${M(tot.cache_read)} cache reads = ${x.ratio.toFixed(1)}x the median ${M(mc)} of ${pm.length} peers (${key}); ${tot.turns} turns (median ${mt ?? '-'})`,
-        detail: { cache_read: tot.cache_read, turns: tot.turns, ctx: s.last_ctx, ratio: r3(x.ratio), k: G.k, floor_m: G.floor_m, peers: { key, n: pm.length, median_cr: mc, median_turns: mt } } });
+    const highReads = mc > 0 && tot.cache_read > G.k * mc, highTurns = mt > 0 && tot.turns > G.k * mt;
+    if (pm.length >= G.min_peers && tot.cache_read >= G.floor_m * 1e6 && (highReads || highTurns)) {
+      const comparison = highReads
+        ? `${M(tot.cache_read)} cache reads = ${x.ratio.toFixed(1)}x the median ${M(mc)} of ${pm.length} peers (${key}); ${tot.turns} turns (median ${mt ?? '-'})`
+        : `${tot.turns} turns (${(tot.turns / mt).toFixed(1)}x the median ${mt} of ${pm.length} peers, ${key}); ${M(tot.cache_read)} cache reads (median ${M(mc)})`;
+      x.flags.push({ cls: 'runaway', why: comparison,
+        detail: { metric: highReads ? 'cache_read' : 'turns', cache_read: tot.cache_read, turns: tot.turns, ctx: s.last_ctx, ratio: r3(x.ratio), k: G.k, floor_m: G.floor_m, peers: { key, n: pm.length, median_cr: mc, median_turns: mt } } });
+    }
     // 2. above the hand-off line for the last N calls and still going
     let above = 0;
     for (let i = s.ctx.length - 1; i >= 0 && s.ctx[i] > hk * 1000; i--) above++;

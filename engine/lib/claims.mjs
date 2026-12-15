@@ -3,7 +3,7 @@
 // writes), allow/<p>/<h~lane>+<h~lane>.json (an owner's pass for one pair; RM-b-87 S1: it outlives every release of either claim and ends
 // when one of its lanes is done or archived - that lane's home deletes it, dropAllows). claimWork is the core startRun calls (S2b: runs.mjs claimDoor);
 // S2b adds renew (renewWork), the observer's stale clock (observeClaims / isStale) and the owner's take over (takeWork); the home's own
-// bookkeeping (its claims, the n it saw per foreign claim, the runs a claim holds, the digest rows) lives in <state>/sync/*.json. Two claims of different homes overlap by item, branch or scope (collide.mjs overlapOf): item and
+// bookkeeping (its claims, the nonce and n it saw per foreign claim, the runs a claim holds, the digest rows) lives in <state>/sync/*.json. Two claims of different homes overlap by item, branch or scope (collide.mjs overlapOf): item and
 // branch refuse, scope queues. Own claims never block own dispatch. Every CAS round re-reads and re-checks overlap: a rejected push is
 // never retried blind (a retry would hide a lost race), and a rejected-looking push that landed is found by nonce + n.
 import fs from 'node:fs';
@@ -198,15 +198,19 @@ export function renewWork(f, own, o = {}) {
     }, o));
   } catch (e) { if (netErr(e)) return { offline: true, why: UNREACHABLE }; throw e; }
 }
-/** the observer's clock (SPEC 4.5): { key: { n, first_seen_ms } } of every other home's work and leader claim - a new n restarts its timer, a gone file leaves */
+// A release can go unseen between fetches. The next claim starts again at n=1 but has a new nonce.
+const sameObservation = (seen, c) => typeof c?.nonce === 'string' && c.nonce.length > 0 && Number.isSafeInteger(c.n)
+  && seen?.nonce === c.nonce && seen.n === c.n && Number.isFinite(seen.first_seen_ms);
+/** the observer's clock (SPEC 4.5): a new acquisition or renewal restarts the timer, a gone file leaves */
 export function observeClaims(claims, seen = {}, { home, now = Date.now() }) {
   const out = {};
-  for (const [k, c] of Object.entries(claims)) if (owned(c) && c.home !== home) out[k] = seen[k]?.n === c.n ? seen[k] : { n: c.n, first_seen_ms: now };
+  for (const [k, c] of Object.entries(claims)) if (owned(c) && c.home !== home)
+    out[k] = sameObservation(seen[k], c) ? seen[k] : { nonce: c.nonce, n: c.n, first_seen_ms: now };
   return out;
 }
 const staleAfterS = (c, pol) => (c.lease_s ?? pol.lease_s) + pol.stale_grace_s;
-/** stale = its n unchanged for lease_s + stale_grace_s on THIS home's clock since it first saw that n (clock offset cancels out) */
-export const isStale = (seen, c, now, pol = syncPolicy()) => !!seen && !!c && seen.n === c.n && now - seen.first_seen_ms >= staleAfterS(c, pol) * 1000;
+/** stale = the same nonce and n for lease_s + stale_grace_s on THIS home's clock (clock offset cancels out) */
+export const isStale = (seen, c, now, pol = syncPolicy()) => sameObservation(seen, c) && now - seen.first_seen_ms >= staleAfterS(c, pol) * 1000;
 /** the owner takes over another home's STALE work claim: { ok, key, claim } | { gone } | { notStale, why } (CAS delete of the claim file;
  *  its allow files stay, as at a release) */
 export function takeWork(f, { project, home, lane, seen = {}, now = Date.now(), pol = syncPolicy(), by = 'owner' }, o = {}) {
@@ -215,7 +219,7 @@ export function takeWork(f, { project, home, lane, seen = {}, now = Date.now(), 
     const c = claims[key];
     if (!c) return { gone: true, key };
     if (!isStale(seen[key], c, now, pol)) {
-      const forS = seen[key]?.n === c.n ? Math.floor((now - seen[key].first_seen_ms) / 1000) : 0;
+      const forS = sameObservation(seen[key], c) ? Math.floor((now - seen[key].first_seen_ms) / 1000) : 0;
       return { notStale: true, key, why: `${home}/${lane} is not stale: n=${c.n} unchanged for ${forS} s on this home's clock (stale after ${staleAfterS(c, pol)} s)` };
     }
     return { edits: { [key]: null }, msg: `take over ${home}/${lane} (${project}) by ${by}: stale at n=${c.n}`, ok: { ok: true, key, claim: c }, landed: x => !x[key] };

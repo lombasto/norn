@@ -23,6 +23,7 @@ import { killTree, killTreeAsync } from './killtree.mjs';
 import { projectStates, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
+import { isApi as apiBilling } from './billing.mjs';
 import { fixFacts } from './prcache.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
@@ -446,11 +447,16 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
   for (const it of runsOf(state)) {
     if (!relaunchable(it, now)) continue;
     const spec = readJson(path.join(state, 'runs', it.id + '.spec.json'));
-    let { refused, count, max } = spec ? autoResumeRefusal(spec, state) : { refused: 'no spec file', count: 0, max: 0 };
-    let next = null;
-    if (!refused) {
-      for (const f of spec.lockFiles ?? (spec.lockFile ? [spec.lockFile] : [])) releaseLock(f, it.id);   // the dead supervisor's locks
-      try { ({ run: next } = start(resumeSpec(spec, { resumes: count + 1, resumeOf: it.id }))); } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
+    let next = null, refused = 'no spec file', count = spec?.resumes || 0, max = spec?.policy?.auto_resume_max ?? 2;
+    if (spec) {
+      try {
+        const resume = resumeSpec(spec, { resumes: count + 1, resumeOf: it.id, queue: true });
+        ({ refused, count, max } = autoResumeRefusal({ ...spec, budget: resume.budget }, state));
+        if (!refused) {
+          for (const f of spec.lockFiles ?? (spec.lockFile ? [spec.lockFile] : [])) releaseLock(f, it.id);   // the dead supervisor's locks
+          ({ run: next } = start(resume));
+        }
+      } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
     }
     const why = `${it.lost.cause}: ${it.lost.why}`;
     if (tryRecord(state, { kind: 'run', ev: 'resume', id: it.id, by: 'launcher', data: next ? { next, count: count + 1, max, why } : { refused, count, max, why } }) && next)
@@ -823,8 +829,7 @@ export function queuedAhead(o) {
     try { if (!runsOf(s).some(r => r.kind === 'run' && r.state === 'queued')) continue; rows = walkQueue(s, { now: o.now ?? Date.now(), act: null, fair: false, resources: o.resources || sampleResources }); } catch { continue; }
     for (const r of rows) {
       if (PRIORITIES.indexOf(r.priority ?? DEFAULT_PRIORITY) > mine && !r.main_fix) continue;   // work-order W6: no start passes a main fix
-      const rc = infoOf(readJson(queueSpecPath(s, r.id)) ?? {})?.caps ?? [];   // a typed executor's caps come with its entry (the queue spec's provider)
-      if (!rc.some(k => caps.includes(k))) continue;
+      if (!r.caps?.some(k => caps.includes(k))) continue;
       if (r.ready || (r.terms.length && r.terms.every(x => CAPACITY_TERM.test(x)))) out.push({ id: r.id, project: path.basename(s), priority: r.priority ?? DEFAULT_PRIORITY, position: r.position });
     }
   }
@@ -976,6 +981,8 @@ function collideTerm(spec, q, cache, now, order, rings) {
   return j && { held: j.held.length ? j.held : null, j };
 }
 
+// Plan pacing is a queue rule. The API dollar ceiling binds every start billed to this account.
+const accountRefusal = (o, now = o.now) => onAccount(infoOf(o)) ? usageRefusal(o, o.state, { now }) : null;
 function queueImmediate(o) {
   const { queue: _q, ...rest } = o, staleMs = rest.staleMs ?? STALE_MS;
   const mh = heldTrees(rest, staleMs).find(h => !h.own);
@@ -986,14 +993,15 @@ function queueImmediate(o) {
   if (dw) return { ...queueRun(rest), queued: true, why: dw };
   const ahead = queuedAhead(rest);
   if (ahead.length) return { ...queueRun(rest), queued: true, why: aheadWords(ahead) };
-  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || (onAccount(infoOf(rest)) ? usageRefusal(rest, rest.state) : null) || authGate(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
+  // gateDirectStart takes the canary once, after these checks.
+  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
   if (refused) return { ...queueRun(rest), queued: true, why: refused };
   try { return startRun(rest); } catch (e) { if (!(e instanceof RunRefused) || e.code !== 4) throw e; return { ...queueRun(rest), queued: true, why: e.message }; }
 }
 
 function gateDirectStart(o) {
   if (o.fromQueue) return null;
-  const lr = limitRefusal(o.state, o, { now: o.now });
+  const lr = limitRefusal(o.state, o, { now: o.now }) || (apiBilling(o.budget) && accountRefusal(o));
   if (lr) throw new RunRefused(lr, 4);
   const ahead = queuedAhead(o);
   if (ahead.length) throw new RunRefused(`${aheadWords(ahead)} (norn run --queue joins the queue)`, 4);
@@ -1024,10 +1032,15 @@ function applyCollideAndClaim(o) {
   }
 }
 
-function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
+function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
   let lock = o.lock === false ? { file: null, files: [], refresh() {}, release() {} } : acquireTrees(o.locksDir, writeTrees(o), { run: 'pending', staleMs });
   try {
     if (isMergeWtSpec(o) && o.lock !== false) lock = handleOf([...lock.hs, acquireSlot(o, { run: 'pending', staleMs })]);
+    if (o.fromQueue) {
+      const pause = readPause(o.paused);
+      const held = holdsStarts(pause) ? pauseTerm(pause) : limitRefusal(o.state, o, { now }) || accountRefusal(o, now);
+      if (held) throw new RunRefused(held, 3);   // changed during acquisition: keep the row without blocking its cap
+    }
     capCheck(o, staleMs);
     if (!o.fromQueue) shareCheck(o, staleMs);
     if (isMergeWtSpec(o)) prepareMergeWt(o);
@@ -1067,10 +1080,14 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
   } catch (e) { lock.release(); throw e; }
 }
 
-export function startRun(o) {
-  if (!o.fromQueue) heldRefusal(o.state, o.lane, o.caller);
-  const caller = o.caller;
-  o = limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now });
+export function startRun({ fromQueue: _prior, ...o }) {
+  // Only fillPass may present a current admission to startResolved.
+  heldRefusal(o.state, o.lane, o.caller);
+  return startResolved(limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now }), o.caller, o.now);
+}
+
+// A fill has already selected its route. Never re-default it or choose a second fallback after admission.
+function startResolved(o, caller, now) {
   if (o.resumeOf && o.collide_prompt) { const { collide_prompt: cp, promptText: pt, ...r } = o; o = pt === cp ? r : { ...r, promptText: pt }; }
   duplicateCheck(o);
   busyDoor({ ...o, caller });
@@ -1090,7 +1107,7 @@ export function startRun(o) {
   if (cc.queued) return cc.queued;
   o = cc.o;
   if (o.lock === false && o.kind !== 'checkin') helperLockCheck(o);
-  return spawnTrackedRun(o, info, cc.claim, cc.col, hbMs, staleMs);
+  return spawnTrackedRun(o, info, cc.claim, cc.col, hbMs, staleMs, now);
 }
 
 // META-AUTONOMY R1 cause 3 (DEC-92 / 94: meta-adopt A1 queued twice from two worktrees; the per-worktree writer gate cannot see it): a
@@ -1113,6 +1130,13 @@ function duplicateCheck(o) {
     + ` resume it with --parent ${dup.id}, or re-queue it: norn requeue ${dup.id} --after ... --why DEC-n`, 3);
 }
 
+// The run stream is local: creation seq orders its bare and qualified IDs even if the clock stepped.
+// For rows without history use creation time, then home and its numeric counter, never the digits in a home.
+const runHome = id => id.slice(0, id.lastIndexOf('-'));
+export const runOrder = (a, b) => (a.history?.[0]?.seq ?? 0) - (b.history?.[0]?.seq ?? 0)
+  || (Date.parse(a.created) || 0) - (Date.parse(b.created) || 0)
+  || runHome(a.id).localeCompare(runHome(b.id)) || idNum(a.id) - idNum(b.id);
+
 // RM-b-87 S10 (solve-shack RUN-609: view3d-wgpu-plan S4 ran on Fable high three times, came back on the default after a withdraw): the
 // newest earlier worker run of lane + stage on executor `executor`, in any state - withdrawn, stopped, killed, handoff, failed and done
 // alike (a new round of a finished stage is the same stage: the same choice unless told otherwise); the round is not part of the key
@@ -1120,7 +1144,7 @@ function duplicateCheck(o) {
 export function stageChoice(state, { lane, stage, executor }) {
   if (!lane || !stage) return null;
   return runsOf(state).filter(r => r.kind === 'run' && r.data.lane === lane && r.data.stage === stage && r.data.executor === executor && r.data.kind !== 'checkin' && r.data.role !== 'helper')
-    .sort((a, b) => Number(b.id.slice(4)) - Number(a.id.slice(4)))[0] ?? null;
+    .sort(runOrder).at(-1) ?? null;
 }
 
 // ---------- queue (META-GT12): a run waiting for a cap slot; filled FIFO per cap on every run exit and by norn status ----------
@@ -1134,7 +1158,7 @@ export const queueSpecPath = (state, run) => path.join(state, 'runs', run + '.qu
 //    STATUS are paths derived from the state dir; their existence / content is read at each fill, so they never go stale.
 //  - PER-RUN, kept as queued: executor, lane, brief, worktree, notes, stage, round, after / inputs, priority, parent / via,
 //    the flags the dispatcher gave (refill.explicit: --model / --effort / --agent / --class), budget_min, the state / locks dirs.
-// Not refreshed (machine.json, rarely changed): exe, git_ledger. The queue spec keeps NO copy of the budget: queueRun names
+// Not refreshed (machine.json, rarely changed): machine harness paths, git_ledger. The queue spec keeps NO copy of the budget: queueRun names
 // the file (the caller's budget_file, else this install's local/budget.json) and drops the object, so every fill reads the file. A file
 // that is gone = {} (as `norn run` reads it); one that does not parse holds the run this pass (a term), never a launch on a guess.
 export const machineBudgetFile = (env = process.env) => path.join(metaRoot(env), 'local', 'budget.json');
@@ -1149,7 +1173,7 @@ export function liveBudget(spec) {
 // RM-b-14: the spec of a resume (hand-off, fix, nudge, a lost run's relaunch) from its old run's spec, under the budget file of NOW - the
 // owner's budget change must reach a resume, never the copy the first run started under; a file that does not parse throws (liveBudget)
 export function resumeSpec(spec, extra = {}, { env = process.env } = {}) {
-  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, budget: _b, ...rest } = spec;
+  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, budget: _b, fromQueue: _prior, ...rest } = spec;
   if (spec.nudge) delete rest.promptText;   // a nudged run's mail prompt is its own, never its resume's
   const budget_file = path.resolve(spec.budget_file ?? machineBudgetFile(env));
   return { ...rest, budget_file, budget: liveBudget({ budget_file }), ...extra };
@@ -1200,8 +1224,8 @@ export const fillOrder = state => queueOf(runsOf(state), {}, fixFacts(state)).ma
  * prs (prcache.mjs fixFacts): the lanes whose open PR is red, a row of one carries pr_fix { number, url }; main's red CI run, a row that
  * fixes it carries main_fix { run } (work-order W6) */
 export function queueOf(runs, pins = {}, prs = null) {
-  const by = Object.fromEntries(runs.map(r => [r.id, r])), since = r => queuedSince(by, r), first = r => idNum(familyOf(by, r)[0]);   // work-order W1: a re-queue keeps its family's place (a same-ms tie: the older family's first id)
-  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a, prs) - fillKey(b, prs) || since(a) - since(b) || first(a) - first(b) || idNum(a.id) - idNum(b.id))
+  const by = Object.fromEntries(runs.map(r => [r.id, r])), since = r => queuedSince(by, r), first = r => by[familyOf(by, r)[0]];   // a re-queue keeps its family's place
+  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a, prs) - fillKey(b, prs) || since(a) - since(b) || runOrder(first(a), first(b)) || runOrder(a, b))
     .map((r, i) => ({ id: r.id, pr_fix: isPrFix(r.data, prs) ? prs.red[r.data.lane] : null, main_fix: fixesMain(r.data, prs) ? { run: prs.main.run } : null, dwarf: pins[r.data.lane] ?? null, state: r.state, position: i + 1, lane: r.data.lane ?? null, stage: r.data.stage ?? null, kind: r.data.kind ?? null, role: r.data.role ?? null,
       executor: r.data.executor ?? null, model: r.data.model ?? null, not_before: r.data.not_before ?? null, requeue_of: r.data.requeue_of ?? null, queued: r.created,
       after: r.data.after ?? [], inputs: r.data.inputs ?? [], priority: r.data.priority ?? null }));
@@ -1317,7 +1341,7 @@ function fillPass(state, now, resources, authProbe) {
     withdraw,
     hold,
     start: (q, spec) => {
-      try { return startRun({ ...atFill(spec), fromQueue: q.id }); } catch (e) { if (e instanceof ClaimHeld) noteClaimHold(state, q.id, e); throw e; }   // RM-46 S2b: stays queued, the digest names the holder
+      try { return startResolved({ ...spec, fromQueue: q.id }, undefined, now); } catch (e) { if (e instanceof ClaimHeld) noteClaimHold(state, q.id, e); throw e; }   // RM-46 S2b: stays queued, the digest names the holder
     },
     started(q, next) {
       record(state, { kind: 'run', ev: 'fill', id: q.id, by: 'launcher', data: { next: next.run } });
@@ -1510,14 +1534,20 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     if (q.not_before && Date.parse(q.not_before) > now) row.terms.push(`not_before ${q.not_before}`);
     let spec = readJson(queueSpecPath(state, q.id));
     if (!spec) { gone('queue spec missing'); continue; }
-    try { spec = { ...spec, budget: liveBudget(spec) }; } catch (e) { row.terms.push(e.message); continue; }   // GAP-2: caps, usage guard, floor of NOW
-    spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });   // model-limits S1: the caps and gates of the executor it would start on
+    try {
+      spec = withFloor(atFill({ ...spec, budget: liveBudget(spec) }));
+      spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });
+      launchable(spec);
+      if (infoOf(spec).harness === 'cli') buildCommand(spec);   // a mode or a required argument may have disappeared
+    } catch (e) { row.terms.push(e.message); continue; }
+    row.executor = spec.executor; row.model = spec.model; row.effort = spec.effort;
     { const lw = leaderRefusal({ ...spec, now }); if (lw) { if (leaderGone(lw)) { gone(lw); continue; } row.terms.push(lw); } }   // merge-slot: never shown as held by a cap / the CPU
     const paused = readPause(spec.paused);   // RM-37: Hold the queue / Pause everything hold every queued run; Pause check-ins none
     if (holdsStarts(paused)) row.terms.push(pauseTerm(paused));
     const info = infoOf(spec), caps = info?.caps || [], staleMs = spec.staleMs ?? STALE_MS;
+    row.caps = caps;
     row.account = onAccount(info);   // GAP-1 (holds.mjs): "every queued Claude run held" counts the rows the usage guard applies to
-    const usage = row.account ? usageRefusal(spec, state) : null;   // CHECKIN-V2 piece 0: the weekly guard + RATE_OK, like a dispatch (waits)
+    const usage = accountRefusal(spec, now);
     if (usage) row.terms.push(`usage: ${usage}`);
     const lim = limitRefusal(state, spec, { limits: (L ??= openLimits(state, { now })) });   // META-LIMIT-GATE: waits for the reset, holds no cap
     if (lim) row.terms.push(lim);

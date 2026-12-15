@@ -1,5 +1,5 @@
 // RM-44 stage A (SloppaChoppa audit section 2, D1-D7): the gate fails closed. Every check is stored (checks.jsonl, keyed on branch,
-// head and the rule-set hash); merge-brief, the merge queue and merge-land run the check when no stored one fits; every run end that
+// base, head and the rule-set hash); merge-brief, the merge queue and merge-land run the check when no stored one fits; every run end that
 // leaves commits is checked; K14 counts only generated files whose source the diff touches; the sweep survives unrelated histories;
 // a batch's merged result is checked against main. Synthetic temp git repos only; the fake executor for the run end.
 import test from 'node:test';
@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, slopCheck, rulesHash } from '../engine/lib/slop/check.mjs';
-import { hostWrite, slopHolds, slopChecks, slopDir } from '../engine/lib/slop/host.mjs';
-import { doorCheck, doorWhy, storedCheck } from '../engine/lib/slop/door.mjs';
+import { hostWrite, slopHolds, slopChecks, slopDir, storedCheck } from '../engine/lib/slop/host.mjs';
+import { doorCheck, doorWhy } from '../engine/lib/slop/door.mjs';
 import { projectSlop } from '../engine/lib/slop/runend.mjs';
 import { sweep } from '../engine/lib/slop/sweep.mjs';
 import { tickSlop, digestRow } from '../engine/lib/slop/daily.mjs';
@@ -24,7 +24,7 @@ import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
 import { noToolRules, NO_TOOL } from './helpers/slop.mjs';
-import { checksAnswer, HEAD } from './helpers/gh-checks.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const fwd = p => p.split(path.sep).join('/');
@@ -168,9 +168,9 @@ test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; 
   git(repo, 'worktree', 'add', '-q', '--detach', wt, 'main');
   for (const b of ['feat/bad', 'feat/ok']) git(wt, 'merge', '-q', '--no-ff', '-m', 'merge ' + b, 'origin/' + b);
   const ghGit = makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : git(cwd, ...args) + '\n'));
-  const created = [], merges = [];
+  const created = [], merges = [], head = git(repo, 'rev-parse', 'feat/ok');
   const gh = args => {
-    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
+    const k = checksAnswer(args, { head }); if (k) return k;   // land-waits-for-checks: no required check
     if (args[1] === 'list') return { code: 0, out: '[]', err: '' };
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
@@ -180,7 +180,7 @@ test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; 
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
   assert.deepEqual(created, ['feat/ok']);
-  assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', HEAD]], 'auto-merge asked for the opened PR only');
+  assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', head]], 'auto-merge asked for the opened PR only');
   assert.equal(rs[1].auto, 'on');
 });
 
@@ -331,7 +331,7 @@ test('F3: an empty range says "nothing to check" (exit 0), with --diff and on a 
   assert.match(r.stdout, /^slop check: nothing to check: /m, r.stdout + r.stderr);
 });
 
-test('F4 + F5 at the CLI: a broken tool is a BLOCK "could not run" (exit 1); a --diff check is never stored, the branch form is', () => {
+test('F4 + F5 at the CLI: a broken tool blocks; only a full local branch check is stored', () => {
   const repo = repoWith(), state = stateDir(), env = { META_ROOT: brokenRoot() };
   git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'b.mjs': 'export const b = 1;\n' }, 'js');
   let r = slopCli(repo, env, '--ci', '--diff', 'main..HEAD', '--state', state);
@@ -342,6 +342,9 @@ test('F4 + F5 at the CLI: a broken tool is a BLOCK "could not run" (exit 1); a -
   assert.doesNotMatch(r.stdout, /^BLOCK G1 /m, 'G1 is WARN: its could-not-run is a WARN, never a BLOCK');
   assert.deepEqual(slopChecks(state), [], 'a --diff check is not stored: it opens no door');
   r = slopCli(repo, env, '--ci', '--state', state);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(slopChecks(state), [], 'a reduced CI check cannot publish local evidence');
+  r = slopCli(repo, env, '--state', state);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.ok(slopChecks(state).at(-1).findings.some(f => f.rule === 'LJ' && /could not run/.test(f.msg)));
 });
@@ -385,7 +388,7 @@ test('F7: a run-end check that throws stores a "could not check" hold for the br
   assert.deepEqual(h.blocks.map(b => [b.rule, b.level]), [['check', 'BLOCK']]);
   assert.match(h.blocks[0].msg, /^could not check: .*JSON/);
   assert.match(digestRow(state).line, /HELD by slop: feat\/x/);
-  assert.equal(storedCheck(state, { branch: 'feat/x', head, hash: rulesHash(loadRules()) }), null, 'no door reads it as a check: the door runs its own');
+  assert.equal(storedCheck(state, { branch: 'feat/x', base: h.base, head, hash: rulesHash(loadRules()) }), null, 'no door reads it as a check: the door runs its own');
 });
 
 test('F8: three dots is a usage error, exit 2, no stack trace', () => {

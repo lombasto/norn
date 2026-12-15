@@ -174,7 +174,7 @@ const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged
 const supOf = d => !!d.superseded || d.record_state === 'superseded', onMainOf = d => supOf(d) || d.state === 'merged' || d.state === 'installed';
 
 /** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs), its landed stages (last run id -> landedRun) and its merges:
- * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808) + a done run's next merge of its lane (S6). S3a F2: one list, read by derive and norn stuck --replay */
+ * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808) + a done run's own delivery (S6). S3a F2: one list, read by derive and norn stuck --replay */
 export function reach(node, W) {
   const L = linksOf(node.links);
   // look-pr S5 (RM-b-99: B10 queued with --item as RUN-b-2801, filled into RUN-b-2806 - the filled id is dropped below, so the stage had no
@@ -201,18 +201,19 @@ export function reach(node, W) {
   }
   const branches = [...br.values()], landed = landedStages(runs, branches, W);
   // S6 (TRIAGE-P9 N2): `norn run --item` links the RUN, not its lane, so that lane's deliverable is in no list above and its merge never
-  // ended the episode. A done run not proven to have built nothing: the first merge after its end of a deliverable of its lane not reached
-  // already (a lane link brings them) is a merge of the item - a time only, no branch row; an earlier merge is an earlier stage's (landedRun's
-  // rule). S7 (RM-43): a record of before 1 Dec has no base, madeCommit null - it counts as a round (stuck.mjs rounds), so its merge counts too.
-  // merge-credit MC1: its own work on main with no deliverable merge (a hand merge, a fast-forward) is a merge just after its end.
-  // MC2: such a run with no credit whose commits the scan says are not on main is open (its pull request can still fail); no line,
-  // none or own 0 is unknown and stays closed (a guess must not move old items from shipped). Any merge of its lane after it closes it,
-  // a deliverable a lane link reached too (a squash leaves the run's own commits off main for ever)
-  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set(), open = new Set(), mt = d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : [];
+  // ended the episode. Credit a delivery of this run or its exact tip (including a squash), not a later merge of unrelated lane work.
+  // An earlier generation's merge stays on its branch timeline, never as proof for the row's current DONE.
+  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set(), open = new Set();
   for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, W.own(r.id)) !== false)) {
-    const end = runTs(r), lane = (W.dlvByLane[r.data?.lane] || []).filter(d => !d.dropped && d.record_state !== 'dropped'), g = W.scan(r.id);
-    const t = lane.filter(d => !seen.has(d.id)).flatMap(mt).concat(runOnMain(g, r) ? [end + 1] : []).filter(x => x > end).sort((a, b) => a - b)[0];
-    if (t) byRun.add(t); else if (g?.on_main === 'no' && g.own > 0 && !lane.flatMap(mt).some(x => x > end)) open.add(r.id);
+    const end = runTs(r), g = W.scan(r.id), own = runOnMain(g, r);
+    const lane = (W.dlvByLane[r.data?.lane] || []).filter(d => !d.dropped && d.record_state !== 'dropped');
+    const rows = lane.filter(d => d.done_tip && r.end.head ? d.done_tip === r.end.head : d.run === r.id);
+    const delivered = rows.filter(onMainOf);
+    const t = delivered.filter(d => !seen.has(d.id)).map(d => Date.parse(d.merged_at || d.merges.at(-1) || d.superseded?.at))
+      .concat(own ? [end + 1] : []).filter(x => x > end).sort((a, b) => a - b)[0];
+    if (t) byRun.add(t);
+    const pending = rows.length || (g?.on_main === 'no' && g.own > 0) || (r.end.head && lane.some(d => d.done_tip && d.branch === r.end.branch));
+    if (!delivered.length && (rows.some(d => d.reverted) || (!own && pending))) open.add(r.id);
   }
   return { L, runs, branches, landed, open, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
 }
@@ -239,7 +240,7 @@ export function derive(node, W) {
   // a declared row is carried by a ran stage of its first word - of its own lane when it names one (W.lane: b/x = this home's x)
   const carries = (d, s) => firstWord(s.key) === d.word && (!d.lane || (!!s.lane && W.lane(s.lane) === W.lane(d.lane)));
   const planned = (node.stages || []).map(declaredStage).filter(d => !ran.some(s => carries(d, s))).map(({ key, lane }) => ({ key, lane, runs: 0, state: 'planned' }));
-  const stages = [...ran, ...planned];
+  const stages = [...ran, ...planned], finished = !planned.length && !ran.some(s => s.on_main === false);
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open');
   const parked = L.lane.filter(l => W.items[W.lane(l)]?.state === 'parked');
@@ -254,8 +255,8 @@ export function derive(node, W) {
     why = [qOpen.length ? `open ${qOpen.join(', ')}` : null, ...parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`)].filter(Boolean).join('; ');
   }
   // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads building (row 10)
-  else if (!planned.length && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
-  else if (!planned.length && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
+  else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
+  else if (finished && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
   else if (queued.length && !started.length) { row = 6; status = 'queued'; why = `queued: ${ids(queued)}`; }
   else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
@@ -361,10 +362,10 @@ export const hasInstallTarget = project => deliverableConfig(project || {}).targ
  * home's: no git from here, only what its record says - LANE-TRUTH: landed by the one rule (dlvmerge.mjs landedOf: a merge that home
  * latched, or superseded) = merged and at its target; else done (the Inbox listed 133 of home a's merged DLVs as DONE, not merged).
  * RM-b-69: a dropped one = done, at its end (ended, not landed), with its why. road-hardening S1: a reverted one = done, with its revert. */
-export const dlvCopyRow = it => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null, rv = revertOf(it); return { id: it.id, home: it.home, readonly: true, record_state: it.state,
+export const dlvCopyRow = it => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null, rv = revertOf(it), done = lastEv(it, ['done', 'create']); return { id: it.id, home: it.home, readonly: true, record_state: it.state,
   state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l || !!dr, ...(dr ? { dropped: { why: dr.data.why, by: dr.by, at: dr.ts } } : {}), ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
-  ...(it.state === 'superseded' ? { superseded: true } : {}), ...(rv ? { reverted: rv } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: it.data.run ?? null,
-  delivers: deliversOf(it) ?? '', done_utc: it.data.done_utc ?? it.created, merges: mergeTimes(it) }; };
+  ...(it.state === 'superseded' ? { superseded: true } : {}), ...(rv ? { reverted: rv } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: done?.data?.run ?? null,
+  delivers: deliversOf(it) ?? '', done_utc: done?.data?.done_utc ?? done?.ts ?? it.created, merges: mergeTimes(it) }; };
 // road-hardening S3: a project's D4 idle thresholds (policy.roadmap, read as stuckPolicy reads policy.stuck) -> worldOf's idle part
 const idleOf = policy => { const r = { ...POLICY_DEFAULTS.roadmap, ...(policy?.roadmap || {}) }; return { days: r.idle_days, now: r.idle_now_days }; };
 /** worldOf() filled from the state dir, the deliverables view and git (the engine's scanRepo; branch / sha facts asked lazily) */

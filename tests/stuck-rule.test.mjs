@@ -120,7 +120,7 @@ test('S3a F2: reach gives an item\'s merges to derive and to the replay; a lande
 // S6 (TRIAGE-P9 N2): `norn run --item` links the RUN to the item, not its lane; the lane's deliverable is linked nowhere
 /** a run of lane `lane` (default sea) that ended o.outcome (default done) on a commit of its own (base b0, head h1) */
 const laneRun = (h, o = {}) => { const r = round(h, o.outcome || 'done', { stage: 'S1', base: 'b0', head: 'h1', ...o }); r.data.lane = o.lane || 'sea'; return r; };
-const seaDlv = at => ({ id: 'DLV-9', branch: 'norn/sea', lane: 'sea', state: 'merged', merges: [iso(at)] });
+const seaDlv = at => ({ id: 'DLV-9', branch: 'norn/sea', lane: 'sea', done_tip: 'h1', state: 'merged', merges: [iso(at)] });
 const byRun = (rs, links = []) => ({ id: 'RM-8', kind: 'item', title: 'sea', state: 'open', links: [...links, ...rs.map(r => `run:${r.id}`)], stages: [] });
 
 test('S6: a done run linked by run: alone whose lane\'s deliverable merged after it: reach(item, W).merges holds that merge and derive shows no runs_without_merge flag after it', () => {
@@ -164,7 +164,7 @@ test('S7: a done run with no base on its record, linked by run: alone, whose lan
 test('S7: RM-43\'s shape - three rounds on day 0 (a hand-off, two stops), two done runs with no base on day 6 whose lanes\' deliverables merged after them, now day 20: no flag, last_merge the later merge', () => {
   const shore = ['handoff', 'stopped', 'stopped'].map((outcome, i) => laneRun(2 * i, { outcome, lane: 'shore', base: null }));
   const sea = laneRun(6 * 24, { base: null }), bay = laneRun(6 * 24 + 3, { base: null, lane: 'bay' }), rs = [...shore, sea, bay], it = byRun(rs), now = T0 + 20 * D;
-  const bayDlv = at => ({ id: 'DLV-10', branch: 'norn/bay', lane: 'bay', state: 'merged', merges: [iso(at)] });
+  const bayDlv = at => ({ id: 'DLV-10', branch: 'norn/bay', lane: 'bay', done_tip: 'h1', state: 'merged', merges: [iso(at)] });
   assert.deepEqual(derive(it, worldAt(rs, now)).stuck.flag?.why, ['3 days without a merge'], 'the control: the flag of today');
   const s = derive(it, worldAt(rs, now, { dlv: [seaDlv(T0 + (6 * 24 + 2) * H), bayDlv(T0 + (6 * 24 + 5) * H)] })).stuck;
   assert.equal(s.flag, null); assert.equal(s.last_merge, iso(T0 + (6 * 24 + 5) * H));

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parseGoto } from '../engine/dash/goto.mjs';
-import { renderBar, renderMore } from '../engine/dash/shell.mjs';
+import { renderBar, renderMore, pageActions } from '../engine/dash/shell.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 test('each kind of name opens its page', () => {
@@ -106,11 +106,12 @@ test('every module index.html imports by an absolute path is served (a module of
 test('the prose acts (open a doc or a file, copy a path, more / less, open an alarm) are in pages/inbox-acts.mjs, joined into the one acts table, not also in index.html', async () => {
   const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
   const { acts } = await import('../engine/dash/pages/inbox-acts.mjs');
+  const registered = pageActions({ count() {} });
   for (const a of ['open-doc', 'open-file', 'copy-path', 'prose-more', 'open-alarm']) {
     assert.equal(typeof acts[a], 'function', a);
+    assert.equal(typeof registered[a], 'function', `${a} in the shell`);
     assert.ok(!html.includes(`d.act === '${a}'`), `${a} is not handled in index.html too`);
   }
-  assert.match(html, /const ACTS = \{[^}]*\.\.\.inboxActs/, 'joined into the one table');
   assert.ok(!/function proseFit/.test(html), 'the kept "more" state is the acts module\'s');
   assert.match(html, /proseLinks\(C\)/, 'every paint asks about its unresolved chips');
 });

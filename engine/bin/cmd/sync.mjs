@@ -15,7 +15,7 @@ import { fail } from '../../lib/clierr.mjs';
 import { where } from './shared.mjs';
 
 // ---------- RM-46 S2a / S2b: norn claim list | allow | release | take (the claims branch of the ledger remote) ----------
-export const CLAIM_USAGE = "norn claim list [--project P] | allow <home>/<lane> <home>/<lane> --project P [--why W] | release <lane> [--with-allow] --project P | take <home>/<lane> --project P  [--machine F]    (work claims on the ledger remote's claims branch: list every entry, let two homes' claims overlap (owner), CAS-delete this home's own claim (its allow files stay until the lane is done or archived; --with-allow deletes them too), take over another home's STALE claim (owner; stale = its n unchanged for lease_s + policy.sync.stale_grace_s on this home's clock); the home id is the project's home.json)";
+export const CLAIM_USAGE = "norn claim list [--project P] | allow <home>/<lane> <home>/<lane> --project P [--why W] | release <lane> [--with-allow] --project P | take <home>/<lane> --project P  [--machine F]    (work claims on the ledger remote's claims branch: list every entry, let two homes' claims overlap (owner), CAS-delete this home's own claim (its allow files stay until the lane is done or archived; --with-allow deletes them too), take over another home's STALE claim (owner; stale = its nonce and n unchanged for lease_s + policy.sync.stale_grace_s on this home's clock); the home id is the project's home.json)";
 
 export function claimCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {}, pos = [];
@@ -51,7 +51,7 @@ export function claimCmd(argv, env, out, err) {
       const m = /^([a-z][a-z0-9]{0,7})\/(.+)$/.exec(pos[0]);
       if (!m) return usage(`claim take ${pos[0]}: want <home>/<lane>`);
       if (m[1] === home) { err(`error: ${pos[0]} is this home's own claim - norn claim release ${m[2]} --project ${f.project}`); return 1; }
-      const now = Date.now(), seen = updateSync(state, 'seen', cur => observeClaims(listClaims(fe), cur, { home, now }));
+      const claims = listClaims(fe), now = Date.now(), seen = updateSync(state, 'seen', cur => observeClaims(claims, cur, { home, now }));
       const r = takeWork(fe, { project: f.project, home: m[1], lane: m[2], seen, now, pol: syncPolicy(), by: 'owner' });
       if (r.gone) { out(`no claim ${r.key}`); return 0; }
       if (r.notStale) { err('error: ' + r.why); return 3; }

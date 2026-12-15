@@ -56,7 +56,7 @@ test('a rebased-and-merged PR deliverable reads merged (PR #n) with its merge co
   deleteBranch(repo);
   assert.equal(row(state, repo).state, 'unknown', 'git and the content check cannot see it: cannot tell, not done');
   const calls = [];
-  const out = latchMerged(state, { project: project(repo, state), gh: fakeGh({ state: 'MERGED', mergedAt: at(-2).toISOString(), mergeCommit: { oid: landed } }, calls), now: () => at(0), nowMs: NOW });
+  const out = latchMerged(state, { project: project(repo, state), gh: fakeGh({ state: 'MERGED', headRefOid: tip, mergedAt: at(-2).toISOString(), mergeCommit: { oid: landed } }, calls), now: () => at(0), nowMs: NOW });
   assert.deepEqual(calls[0], ['pr', 'view', 'https://github.com/o/r/pull/34', '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus,statusCheckRollup']);
   assert.ok(out.some(c => c.dlv === id && c.ev === 'merged'));
   const r = row(state, repo);
@@ -75,7 +75,7 @@ test('a PR merged BEFORE the deliverable\'s last DONE is not its evidence; an op
   const state = tmp('state');
   const id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString() });
   record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: 'https://github.com/o/r/pull/5', number: 5 } }, { now: () => at(-9), views: false });
-  assert.deepEqual(latchMerged(state, { project: project(repo, state), gh: fakeGh({ state: 'MERGED', mergedAt: at(-20).toISOString(), mergeCommit: { oid: 'f'.repeat(40) } }), nowMs: NOW }), []);
+  assert.deepEqual(latchMerged(state, { project: project(repo, state), gh: fakeGh({ state: 'MERGED', headRefOid: tip, mergedAt: at(-20).toISOString(), mergeCommit: { oid: 'f'.repeat(40) } }), nowMs: NOW }), []);
   assert.equal(row(state, repo).state, 'done');
   const s2 = tmp('state');
   const id2 = mkDlv(s2, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString() });
@@ -247,7 +247,7 @@ function revertedRepo({ trailer = true } = {}) {
   const rv = g(repo, 'rev-parse', 'HEAD');
   return { repo, tip, mc, rv };
 }
-const ghMerged = (mc, h) => fakeGh({ state: 'MERGED', mergedAt: at(h).toISOString(), mergeCommit: { oid: mc } });
+const ghMerged = (mc, h, tip) => fakeGh({ state: 'MERGED', headRefOid: tip, mergedAt: at(h).toISOString(), mergeCommit: { oid: mc } });
 const rmNode = links => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links, stages: [], horizon: null, caveat: null, legacy: null, state: 'open', dropped: null, parent: 'RM-1', created: at(-20).toISOString() });
 const fwdP = p => p.split(path.sep).join('/');
 
@@ -256,7 +256,7 @@ test('a merged deliverable with a revert event reads done (reverted), its roadma
   const state = tmp('state');
   const id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
   record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: 'https://github.com/o/r/pull/40', number: 40 } }, { now: () => at(-9), views: false });
-  latchMerged(state, { project: project(repo, state), gh: ghMerged(mc, -2), now: () => at(-2), nowMs: NOW });
+  latchMerged(state, { project: project(repo, state), gh: ghMerged(mc, -2, tip), now: () => at(-2), nowMs: NOW });
   assert.equal(row(state, repo).state_word, 'merged (PR #40)');
   // the CLI: refused on a deliverable that does not read merged; on a merged one it writes the event (a person's ruling, the commit checked)
   const pf = path.join(tmp('pf'), 'project.json');
@@ -277,7 +277,7 @@ test('a merged deliverable with a revert event reads done (reverted), its roadma
   assert.equal(r.state_word, `merged, then reverted on main (${rv.slice(0, 9)})`);
   assert.equal(r.at_target, false); assert.equal(r.merge_latched, false);
   // the tick: GitHub still reports the PR MERGED, git still finds the tip on main - neither is newer than the revert
-  assert.deepEqual(latchMerged(state, { project: project(repo, state), gh: ghMerged(mc, -2), nowMs: NOW }), []);
+  assert.deepEqual(latchMerged(state, { project: project(repo, state), gh: ghMerged(mc, -2, tip), nowMs: NOW }), []);
   assert.equal(row(state, repo).state, 'done');
   // every reader of the record: none reads it landed
   const it2 = loadDeliverables(state)[id];
@@ -306,7 +306,7 @@ test('a DONE run or a merged PR after the revert reads merged again', () => {
   // a new PR, merged after the revert: the tick latches it
   const b = mk();
   record(b.state, { kind: 'deliverable', ev: 'pr', id: b.id, by: 'launcher', data: { url: 'https://github.com/o/r/pull/41', number: 41 } }, { now: () => at(-0.5), views: false });
-  const out = latchMerged(b.state, { project: project(repo, b.state), gh: ghMerged(mc, -0.2), now: () => at(-0.2), nowMs: NOW });
+  const out = latchMerged(b.state, { project: project(repo, b.state), gh: ghMerged(mc, -0.2, tip), now: () => at(-0.2), nowMs: NOW });
   assert.deepEqual(out.map(c => c.ev), ['merged']);
   assert.equal(row(b.state, repo).state_word, 'merged (PR #41)');
   assert.equal(landedOf(loadDeliverables(b.state)[b.id]).pr, 41);

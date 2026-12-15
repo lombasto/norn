@@ -8,7 +8,7 @@
 // chat? (any-controller S8a): the entry's chat block { new, resume, events, system, mcp } - how its CLI holds the controller chat for one message
 // (chatCommand, in the style caps.chat says: turns | cold); executors.mjs chatProblems checks it at load. S8b: its tools_off args stand at the
 // argument {tools_off} while caps.chat_tools is off (else the argument goes); chatEvents marks a tool call that is not a Norn tool own (chat.mjs watches it).
-import { EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed, plainText, PROMPT_ARG_MAX } from './common.mjs';
+import { briefInput, EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed, plainText, PROMPT_ARG_MAX } from './common.mjs';
 import { chatEvents as streamJsonEvents } from './claude.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,13 +27,14 @@ function command(o) {
   let mode;
   try { mode = cliMode(x, o.mode || (o.readonly ? 'read-only' : 'write'))[1]; } catch (e) { throw new Error(`${o.executor}: ${e.message}`); }
   const turns = o.turns ?? x.turns;
-  const vals = { cwd: o.worktree, brief: o.brief, model: o.model, effort: o.effort, turns: turns === undefined ? undefined : String(turns) };
+  const stdin = x.brief === 'stdin', { brief, fields } = briefInput(o, stdin);
+  const vals = { cwd: o.worktree, brief, model: o.model, effort: o.effort, turns: turns === undefined ? undefined : String(turns) };
   const sub = a => a.replace(/\{(cwd|brief|model|effort|turns)\}/g, (_, k) => {
     if (vals[k] === undefined || vals[k] === null) throw new Error(`${o.executor}: {${k}} has no value (set ${k} in the entry or the run)`);
     return vals[k];
   });
   const args = x.args.includes('{mode}') ? x.args.flatMap(a => (a === '{mode}' ? mode.args.map(sub) : [sub(a)])) : [...x.args.map(sub), ...mode.args.map(sub)];
-  const cmd = { exe: o.exe, stdin: x.brief === 'stdin' ? o.brief : null, stdout: 'final', parse: 'none', args };
+  const cmd = { exe: o.exe, stdin: stdin ? brief : null, ...fields, stdout: 'final', parse: 'none', args };
   // the exit watch needs the run's result file (the supervisor's; a probe has none) and wraps the same stdio: stdin / final / log reach the CLI unchanged
   if (x.exit_after_s !== undefined && o.result) return { ...cmd, exe: process.execPath, args: [WATCH, '--after', String(x.exit_after_s), '--result', o.result, '--', o.exe, ...args] };
   return cmd;

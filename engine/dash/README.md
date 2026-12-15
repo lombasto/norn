@@ -18,8 +18,10 @@ window's bar carries the one needs-you count. The strip's needs count and slow w
 line, never as a row under the bar. One run URL: `?tab=runs&run=RUN-n` opens that run's feed; every Feed link goes there.
 The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree) shows the page's
 running count (its cap, reserve and merge slot are the Workers box's, never repeated), usage vs the weekly guard and the hourly cap, the next check-in and the needs-you count; in the norn look as the three Norns.
-The bar paints from the static page list before any fetch. Each page declares the stream keys it reads (`PAGE_KEYS`): a `pulse`
-refreshes the strip only, a record refetches the open page only when the page reads that file.
+The bar paints from the static page list before any fetch. `ui.mjs` registers each page in `PAGES` with its loader, renderer,
+stream keys, project scope and any page query, selection and action handlers. `shell.mjs` derives `PAGE_KEYS` and builds the
+counted action table (`pageActions` rejects duplicate names). A `pulse` refreshes the strip only; a record refetches the open
+page only when the page reads that file.
 
 `/api/strip` also carries `headcount`, the one count of the agents at work (`engine/lib/headcount.mjs`, pure; the server reads what
 it counts over, `headcountOf`): `norn` = this home over every registered project, whatever the page shows (workers / merge / Codex

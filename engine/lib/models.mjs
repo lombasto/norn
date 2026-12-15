@@ -128,14 +128,17 @@ const fold = s => s.toLowerCase().replace(/[\s-]+/g, ' ');
 /**
  * What saved value `value` names: { id, alias, tier, family, harness, label, follows, offered, source, seen, newer }.
  * alias = the alias it was saved as (null for an id); tier = '1m' or null; newer = the label of a newer model of a pinned id's family
- * (null for an alias: it follows). A label in prose ("Fable 5.2", "opus-5.5") reads as its id. A name the catalogue does not know:
- * harness / family null, label = the name itself.
+ * (null for an alias: it follows). A label in prose ("Fable 5.2", "opus-5.5") reads as its id. An unlisted Claude version
+ * still identifies a calibrated family, without claiming the version is offered or changing its label.
  */
 export function modelInfo(cat, value) {
   const v = String(value ?? '').trim(), tm = v.match(/^(.*)\[1m\]$/i), base = tm ? tm[1] : v, tier = tm ? '1m' : null;
   const hit = Object.entries(cat.aliases || {}).find(([, a]) => Object.hasOwn(a, base)), alias = hit ? base : null, id = hit ? hit[1][base] : base;
   const m = cat.models.find(x => x.id === id) || (hit ? null : cat.models.find(x => fold(x.label) === fold(base)));
-  if (!m) return { id, alias, tier, family: null, harness: hit?.[0] ?? null, label: v, follows: !!alias, offered: null, source: null, seen: null, newer: null };
+  if (!m) {
+    const parsed = idParts('claude', id).family, family = cat.families?.includes(parsed) ? parsed : null;
+    return { id, alias, tier, family, harness: hit?.[0] ?? (family ? 'claude' : null), label: v, follows: !!alias, offered: null, source: null, seen: null, newer: null };
+  }
   const top = alias ? null : cat.models.filter(x => x.harness === m.harness && x.family === m.family && cmpVer(x.version, m.version) > 0).sort((a, b) => cmpVer(b.version, a.version))[0];
   return { id: m.id, alias, tier, family: m.family, harness: m.harness, label: m.label, follows: !!alias, offered: m.offered ?? null, source: m.source, seen: m.seen ?? null, newer: top?.label ?? null };
 }

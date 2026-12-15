@@ -254,7 +254,7 @@ test('S2: the PR merges after its question - the tick latches the merge and with
   const a = askPr(s);
   assert.equal(a.length, 1, '80 h open: stuck');
   assert.deepEqual(closeLandedQuestions(s.state, { project: s.p, nowMs: NOW }), []);
-  const gh = () => ({ code: 0, out: JSON.stringify({ state: 'MERGED', mergedAt: at(0.5).toISOString(), mergeCommit: { oid: 'f'.repeat(40) } }), err: '' });
+  const gh = () => ({ code: 0, out: JSON.stringify({ state: 'MERGED', headRefOid: s.tip, mergedAt: at(0.5).toISOString(), mergeCommit: { oid: 'f'.repeat(40) } }), err: '' });
   assert.ok(latchMerged(s.state, { project: s.p, gh, nowMs: NOW + 3600e3, now: () => at(1) }).some(x => x.ev === 'merged'));
   const w = closeLandedQuestions(s.state, { project: s.p, nowMs: NOW + 3600e3, now: () => at(1) });
   assert.deepEqual(w.map(x => x.q), [a[0].q]); assert.match(w[0].why, /landed as PR #7/);

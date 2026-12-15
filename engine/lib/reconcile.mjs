@@ -75,32 +75,48 @@ function applyCard(stateDir, q, by, o) {
   const w = e => record(stateDir, { by, ...e }, o.rec);
   const { kind, a, b } = q.data.reconcile, choice = q.answer?.choice ?? '', [verb, x, keep] = choice.split(':');
   const opt = (q.data.options || []).find(z => z.key === choice);
-  const st0 = loadShared(stateDir, 'question').items;
+  const records = loadShared(stateDir, 'question'), st0 = records.items;
+  const home = homeOf(stateDir);
+  // A remote transition already requested by this home is invisible in committed state
+  // until relay. Only reuse the exact request; a different pending verb payload must fail.
+  const requested = (st, id, ev, data) => st.pending?.[id]?.some(e => e.home === home?.id && e.ev === ev && JSON.stringify(e.data) === JSON.stringify(data));
+  if ((verb === 'merge' || verb === 'drop') && (!opt || ![a, b].includes(x) || (verb === 'merge' && keep !== (x === a ? b : a))))
+    throw new Error(`${q.id}: invalid reconciliation choice ${choice}`);
   const dec = Object.values(st0).find(i => i.kind === 'decision' && i.data.reconcile_q === q.id)?.id
     ?? w({ kind: 'decision', ev: 'create', data: { lane: RECONCILE.lane, question: q.data.title, choice: opt?.text ?? 'keep both', answers: q.id, reconcile_q: q.id, on_runs: [],
       why: `the owner's answer to ${q.id} (${a} / ${b}): ${q.answer?.text ?? ''}`.slice(0, 600) } }).id;
   if (verb === 'merge' || verb === 'drop') {
     const why = verb === 'merge' ? `merged into ${keep} (${q.id})` : `a likely duplicate of ${x === a ? b : a}, dropped (${q.id})`;
+    const R = loadRoadmap(stateDir), road = loadShared(stateDir, 'item'), moves = [];
+    const move = (id, ev, data) => { if (!requested(road, id, ev, data)) moves.push({ kind: 'item', by, id, ev, data }); };
+    const all = kind === 'item' ? R.items : st0;
+    if (!all[x] || (verb === 'merge' && !RECONCILE.kinds[kind].active(all[keep] ?? {}))) throw new Error(`${q.id}: missing source or inactive destination`);
     if (kind === 'item') {
-      const R = loadRoadmap(stateDir), X = R.items[x], K = R.items[keep], bare = homeOf(stateDir)?.bare_home;
+      const X = R.items[x], K = R.items[keep], bare = home?.bare_home;
       if (verb === 'merge' && K && X) {
         const hx = homeOfId(x, bare), hk = homeOfId(keep, bare);
         const moved = X.links.map(l => (l.startsWith('lane:') && !l.includes('/') && hx !== hk ? `lane:${hx}/${l.slice(5)}` : l)).filter(l => !K.links.includes(l));
-        if (moved.length) w({ kind: 'item', ev: 'link', id: keep, data: { links: moved } });
+        if (moved.length) move(keep, 'link', { links: moved });
       }
-      if (X?.state === 'open') w({ kind: 'item', ev: 'drop', id: x, data: { why, ref: dec } });
+      if (X.state === 'open') move(x, 'drop', { why, ref: dec });
     } else {
       const X = st0[x];
-      if (verb === 'merge') for (const n of Object.values(loadRoadmap(stateDir).items)) {
+      if (verb === 'merge') for (const n of Object.values(R.items)) {
         const from = `${LINK_OF[kind]}:${x}`, to = `${LINK_OF[kind]}:${keep}`;
         if (n.state !== 'open' || !n.links.includes(from)) continue;
-        if (!n.links.includes(to)) w({ kind: 'item', ev: 'link', id: n.id, data: { links: [to] } });
-        w({ kind: 'item', ev: 'unlink', id: n.id, data: { links: [from] } });
+        if (!n.links.includes(to)) move(n.id, 'link', { links: [to] });
+        move(n.id, 'unlink', { links: [from] });
       }
       // a directive: the answered Q (an owner record) supersedes it; a decision: the Q when the owner wrote it (rule iv), else the newer ruling DEC
       const sup = kind === 'directive' || OWNER.includes(authorOf(X)) ? q.id : dec;
-      if (X && RECONCILE.kinds[kind].active(X)) w({ kind, ev: 'supersede', id: x, data: { by: sup, why } });
+      const data = { by: sup, why };
+      if (RECONCILE.kinds[kind].active(X)) {
+        if (!requested(records, x, 'supersede', data)) w({ kind, ev: 'supersede', id: x, data });
+      } else if (X.supersede?.by !== sup) throw new Error(`${q.id}: ${x} already ${X.state}`);
     }
+    // The ruling passed its role and ordering checks. Validate all link changes
+    // together before the first append, including both halves of every move.
+    if (moves.length) record(stateDir, moves, o.rec);
   }
   w({ kind: 'question', ev: 'apply', id: q.id, data: { refs: [dec] } });
   return { q: q.id, choice: choice || 'keep', dec };
@@ -113,7 +129,12 @@ function applyCard(stateDir, q, by, o) {
 export function reconcile(stateDir, { by, claims = {}, dry = false, views } = {}) {
   const o = { rec: views === undefined ? {} : { views } };
   const answered = () => Object.values(loadShared(stateDir, 'question').items).filter(i => i.kind === 'question' && i.data.reconcile && i.state === 'answered');
-  const applied = dry ? [] : answered().map(q => applyCard(stateDir, q, by, o));
+  const applied = [], errors = [];
+  if (!dry) for (const q of answered()) {
+    try { applied.push(applyCard(stateDir, q, by, o)); }
+    catch (e) { errors.push(`${q.id}: ${e.message}`); }
+  }
+  if (errors.length) throw new Error(`reconcile: ${errors.join('; ')}`);
   const carded = cardedKeys(loadShared(stateDir, 'question').items).size, pairs = pairsOf(stateDir, { claims }), bare = homeOf(stateDir)?.bare_home;
   const written = dry ? [] : pairs.map(p => record(stateDir, { kind: 'question', ev: 'create', by, data: cardOf(p, bare) }, o.rec).id);
   return { pairs, carded, written, applied };

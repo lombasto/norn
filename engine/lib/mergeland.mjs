@@ -23,7 +23,7 @@ import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
 import { isWork } from './gate.mjs';
 import { isMergeRun } from './checkins.mjs';
-import { pathGate } from './lanepaths.mjs';
+import { pathGate, pathDrop } from './lanepaths.mjs';
 import { slopOn, autoMergeOn, checkWaitMin } from './policy.mjs';
 import { doorCheck, doorWhy, doorWarns } from './slop/door.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
@@ -121,9 +121,11 @@ function prGate(g, o) {
   if (j.absent) return absentWait(j.absent.join(', '), head, o);
   return MERGEABLE_NOW.includes(g.merge_state) ? null : wait(`waits until GitHub can merge it now (${g.merge_state || 'no merge state'}): no auto-merge armed`);
 }
-export function autoMerge(gh, url, { prev = null, waitMin = checkWaitMin(), now = Date.now() } = {}) {
+export function autoMerge(gh, url, { expectedHead, prev = null, waitMin = checkWaitMin(), now = Date.now() } = {}) {
   const g = gateReads(gh, url), head = g.head;
   if (g.why) return { on: false, why: g.why, ...(head ? { head } : {}) };
+  // The caller judged the fetched or cached head. A push since then needs a new review decision, even with green checks.
+  if (head !== expectedHead) return { on: false, head, why: null, wait: `waits for review of the new head ${s7(head)}` };
   const stop = prGate(g, { prev, waitMin, now });
   if (stop) return stop;
   const m = gh(['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', head]);
@@ -183,11 +185,15 @@ export function openPrs(o) {
   if (!slug) return all(`the ${remote} remote of ${fwd(repo)} is no GitHub repo: no PR can be opened`);
   const head = git(wt, ['rev-parse', 'HEAD']).trim();
   const dlvs = stateDir ? Object.values(loadDeliverables(stateDir)) : [], look = stateDir ? lookInputs(stateDir) : null;
+  // The fetched branch may differ from the worktree the run judged. Only an explicit hand landing can reopen dropped work.
+  const dropped = run && droppedIn(dlvs, { repo, main, remote }, git);
   return branches.map(branch => {
     const res = (status, why, x = {}) => ({ branch, status, why, ...x });
     git(wt, ['fetch', '--quiet', remote, `+refs/heads/${main}:refs/remotes/${remote}/${main}`, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { allowFail: true });
     const tip = git(wt, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`], { allowFail: true })?.trim();
     if (!tip) return res('refused', `${branch} is not on ${remote}: push the lane branch first`);
+    const drop = dropped && dropped({ branch, tip });
+    if (drop) return res('refused', drop, { held: 'dropped' });
     // judged by the lane's own commits (non-merge, past main), never by a merge base: once the merge queue merged main into the branch
     // (mergeq autoUpdate) during the MERGE run, the tested merge and the tip have two merge bases and git may name the one on main
     // (solve-shack RUN-128). A merge commit brings main (or another branch's commits, which count on their own): never lane work itself
@@ -230,7 +236,7 @@ export function openPrs(o) {
     const am = vh ? { auto: 'held', auto_why: pr.autoMergeRequest ? holdAutoMerge(stateDir, { dlv: dlv.id, url: pr.url, gh, why: vh.why, head: tip }).why : vh.why } : !auto ? { auto: 'off' } : pr.isDraft ? { auto: 'draft' } : pr.autoMergeRequest && !armed ? { auto: 'on' } : (() => {
       const back = armed ? takeBackArm(stateDir, gh, pr.url, tip) : null;
       if (back && !back.off) return { auto: 'refused', auto_why: back.why };
-      const a = autoMerge(gh, pr.url, { prev, waitMin });
+      const a = autoMerge(gh, pr.url, { expectedHead: tip, prev, waitMin });
       if (stateDir) noteAutoTry(stateDir, pr.url, tryOf(a, tip));
       return a.on ? { auto: 'on' } : a.wait ? { auto: 'wait', auto_why: a.wait } : { auto: 'refused', auto_why: a.why }; })();
     return res(status, `${branch} -> ${slug} ${main}${ahead ? `; the branch is past the tested merge by ${main} updates only (${ahead} commit(s))` : ''}`, { url: pr.url, number: pr.number, ahead, dlv: dlv?.id ?? null, ...am, ...(vh ? { held: vh.kind } : {}) });
@@ -282,7 +288,7 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = fal
     const armed = c.auto && ownArm(t) && Date.parse(c.at) >= Date.parse(t.at);
     if (armed) { const back = takeBackArm(stateDir, gh, url, c.head); out.push({ dlv: it.id, url, auto: back.off ? 'held' : 'refused', why: back.why }); if (!back.off) continue; }
     else if (c.auto || !askAgain(t, c, Date.now())) continue;
-    const a = autoMerge(gh, url, { prev: t, waitMin });
+    const a = autoMerge(gh, url, { expectedHead: c.head, prev: t, waitMin });
     noteAutoTry(stateDir, url, tryOf(a, c.head, { merge_state: c.merge_state ?? null }));
     if (!a.wait) out.push({ dlv: it.id, url, auto: a.on ? 'on' : 'refused', why: a.why });
   }
@@ -314,14 +320,14 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
     if (!gate?.tip) continue;
     const { run: r, branch, wt, tip, ruling } = gate, was = memo[branch], ruled = ruling ? { ruling } : {};
     if (was?.tip === tip && was.status !== 'refused') continue;
-    const d = dlvs.findLast(x => x.state === 'open' && x.data.branch === branch && sameRepo(x.data.repo, cfg.repo)), row = d && { ...verdictRow(d), branch, repo: d.data.repo, tip };
-    const vh = row && verdictHold(row, cfg.review), dw = row && !vh ? dropped(row) : null, hold = vh || (dw && { kind: 'dropped', why: dw });
+    const d = dlvs.findLast(x => x.state === 'open' && x.data.branch === branch && sameRepo(x.data.repo, cfg.repo));
+    const vh = d && verdictHold(verdictRow(d), cfg.review), dw = !vh && pathDrop(gate, dlvs, dropped), hold = vh || (dw && { kind: 'dropped', why: dw });
     if (hold) { if (!(was?.tip === tip && was.why === hold.why)) out.push({ branch, status: 'refused', why: hold.why, lane: name, run: r.id, ...ruled }); memo[branch] = { tip, status: 'refused', why: hold.why }; skips[branch] = { tip, kind: hold.kind, why: hold.why }; continue; }
     const [x] = openProjectPrs(p, { wt, branches: [branch], run: r.id, git, ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) });
     if (!(was?.tip === tip && was.why === x.why)) out.push({ ...x, lane: name, run: r.id, ...ruled });
     memo[branch] = { tip, status: x.status, why: x.why, ...(x.url ? { url: x.url } : {}) };
     const unpushed = /is not on .*push the lane branch/.test(x.why);
-    skips[branch] = x.status !== 'refused' ? (x.held === 'look' ? { tip, kind: 'look', why: x.auto_why } : null) : { tip, kind: unpushed ? 'unpushed' : /slop/i.test(x.why) ? 'slop' : 'failed', why: unpushed ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };
+    skips[branch] = x.status !== 'refused' ? (x.held === 'look' ? { tip, kind: 'look', why: x.auto_why } : null) : { tip, kind: x.held || (unpushed ? 'unpushed' : /slop/i.test(x.why) ? 'slop' : 'failed'), why: unpushed ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };
   }
   writeSync(state, 'prs', memo);
   noteMqWhy(state, skips, { by: 'pr' });

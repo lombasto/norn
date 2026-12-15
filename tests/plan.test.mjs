@@ -189,8 +189,7 @@ test('forecastOf: the owner\'s rate lift from the reading (lift { until, by }), 
 test('norn plan: the text and --json from a state dir (read-only), usage errors exit 2', async () => {
   const { spawnSync } = await import('node:child_process');
   const fs = await import('node:fs'), path = await import('node:path'), { mkTmp } = await import('./helpers/tmp.mjs');
-  const { record } = await import('../engine/lib/records.mjs');
-  const { queueSpecPath } = await import('../engine/lib/runs.mjs');
+  const { queueRun } = await import('../engine/lib/runs.mjs');
   const META = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
   const t = mkTmp('meta-plan-'), state = path.join(t, 'state', 'demo');
   fs.mkdirSync(state, { recursive: true });
@@ -200,9 +199,10 @@ test('norn plan: the text and --json from a state dir (read-only), usage errors 
   const empty = meta('plan', '--state', state);
   assert.equal(empty.status, 0, empty.stderr);
   assert.match(empty.stdout, /^Plan - demo   \(times in UTC\)\n\nUp next\n  nothing is waiting to start\n\nChains\n  no queued run waits for another\n\nLanding next\n  nothing is heading to main/);
-  record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'adopt', stage: 'A1', budget_min: 30, not_before: '2099-01-01T00:00:00Z' } });
-  fs.mkdirSync(path.dirname(queueSpecPath(state, 'RUN-1')), { recursive: true });
-  fs.writeFileSync(queueSpecPath(state, 'RUN-1'), JSON.stringify({ state, executor: 'fake', lane: 'adopt', stage: 'A1', worktree: t, budget_file: path.join(t, 'budget.json') }));
+  const brief = path.join(t, 'brief.md');
+  fs.writeFileSync(brief, 'mode: done\n');
+  queueRun({ state, locksDir: path.join(t, 'locks'), executor: 'fake', lane: 'adopt', stage: 'A1', worktree: t, brief,
+    budget_file: path.join(t, 'budget.json'), budgetMin: 30, notBefore: '2099-01-01T00:00:00Z' });
   const before = fs.readFileSync(path.join(state, 'runs.jsonl'), 'utf8');
   const txt = meta('plan', '--state', state);
   assert.equal(txt.status, 0, txt.stderr);

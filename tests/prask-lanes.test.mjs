@@ -40,9 +40,11 @@ function laneFix() {
     return { code: 0, out: `queued ${rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: args[args.indexOf('--lane') + 1], stage: 'MERGE', queued: true } }).id}` }; };
   const wt = branch => { const w = path.join(t, 'wt-' + branch.replace(/\W/g, '-')); g(repo, 'worktree', 'add', '-q', '-b', branch, w); return w; };
   const lane = name => rec({ kind: 'lane', ev: 'create', id: `L:${name}`, by: 'owner', data: { name } }, -40);
-  // one DONE run of lane `name` at hour h: a new commit, pushed; its deliverable recorded unless dlv is false
-  const done = (name, w, branch, h, { dlv = true } = {}) => {
-    const tip = commit(w, `${name}${h}.md`, `${h}\n`, `feat: ${name} ${h}`); g(w, 'push', '-q', 'origin', branch);
+  // Keep an unpublished attempt on its own ref when reusing the branch name for independent work.
+  const restart = (w, branch) => { g(w, 'branch', '-m', branch + '-dropped'); g(w, 'checkout', '-q', '-b', branch, 'main'); };
+  const done = (name, w, branch, h, { dlv = true, push = true } = {}) => {
+    const tip = commit(w, `${name}${h}.md`, `${h}\n`, `feat: ${name} ${h}`);
+    if (push) g(w, 'push', '-q', 'origin', branch);
     const run = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: name, worktree: fwd(w) } }, h - 1).id;
     rec({ kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', branch, head: tip } }, h);
     const id = dlv ? rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(repo), branch, tip, lane: name, run, delivers: `${name} ${h}`, done_utc: at(h).toISOString() } }, h).id : null;
@@ -57,7 +59,7 @@ function laneFix() {
   const stateOf = (name, ms = NOW) => { const s = lanesState(laneWorld(state, { now: ms })).find(x => x.lane === name); return [s.state, s.reason, s.who, s.acts]; };
   // branches.json in the scan's shape (branches.mjs scanRuns; tests/helpers/lane-fixture.mjs b.git), read at hour h: finished needs it after the run's end
   const scan = (h, runs, worktrees) => fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: at(h).toISOString(), runs, refs: [], worktrees: worktrees.map(w => ({ path: fwd(w), dirty: 0 })) }));
-  return { repo, state, project, calls, wt, lane, done, drop, paths, tick, track, stateOf, scan };
+  return { repo, state, project, calls, wt, lane, done, drop, restart, paths, tick, track, stateOf, scan };
 }
 
 test('S3 (a): a lane whose only deliverable is dropped ends - no push, no MERGE run, path and PR track dropped; Finished for your Archive, worktree and branch kept', () => {
@@ -87,7 +89,8 @@ test('S3 (a): a lane whose only deliverable is dropped ends - no push, no MERGE 
 test('S3 (b): a dropped deliverable beside newer open work (same branch, another branch) reads as if it were not there; the lane archives once the open one lands', () => {
   const f = laneFix();
   const ws = f.wt('lane/s'); f.lane('s');
-  const a = f.done('s', ws, 'lane/s', -30); f.drop(a.id, 'old try', -20); const b = f.done('s', ws, 'lane/s', -10);
+  const a = f.done('s', ws, 'lane/s', -30, { push: false }); f.drop(a.id, 'old try', -20);
+  f.restart(ws, 'lane/s'); const b = f.done('s', ws, 'lane/s', -10);
   const w1 = f.wt('lane/o1'), w2 = f.wt('lane/o2'); f.lane('o');
   const c = f.done('o', w1, 'lane/o1', -30); f.drop(c.id, 'wrong way', -20); const d = f.done('o', w2, 'lane/o2', -10);
   assert.deepEqual(f.tick(), []); assert.deepEqual(f.calls, []);
@@ -113,9 +116,14 @@ test('S3 (b): a dropped deliverable beside newer open work (same branch, another
   assert.ok(fs.existsSync(w1), 'the worktree of the dropped branch stays'); assert.equal(g(f.repo, 'rev-parse', 'refs/heads/lane/o1'), c.tip);
 });
 
-test('S3 (c): new commits on the branch after the drop are new work - the normal path again (MERGE staged)', () => {
+test('S3 (c): a descendant still carries the drop; independent work on the same branch stages MERGE', () => {
   const f = laneFix(), w = f.wt('lane/n'); f.lane('n');
-  const a = f.done('n', w, 'lane/n', -30); f.drop(a.id, 'not wanted', -20);
+  const a = f.done('n', w, 'lane/n', -30, { push: false }); f.drop(a.id, 'not wanted', -20);
+  f.done('n', w, 'lane/n', -15, { dlv: false, push: false });
+  assert.deepEqual(f.tick(), []);
+  assert.equal(f.paths().n.state, 'dropped');
+  assert.deepEqual(f.calls, []);
+  f.restart(w, 'lane/n');
   const n = f.done('n', w, 'lane/n', -10, { dlv: false });
   assert.deepEqual(f.tick().map(x => [x.id, x.act]), [['L:n', 'staged']]);
   assert.deepEqual([f.paths().n.state, f.paths().n.tip], ['staged', n.tip]);

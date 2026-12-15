@@ -118,13 +118,13 @@ test('trace + commands: per command (program + first args) and per file, with ca
 });
 
 // one project: 4 ended peers (worker / kestrel-implementer / opus / high, 6M cache reads, 60 turns), one other-agent run and one Fable run (not peers), and four live runs
-function fixture() {
+function fixture(peerReads = 6e6) {
   const st = mkTmp('meta-guard-'), pdir = path.join(path.dirname(st), 'projects-' + path.basename(st)), at = t => ({ now: () => new Date(t), run: null });
   const start = (sid, created, data = {}) => record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S1', agent: 'kestrel-implementer', model: 'claude-opus-5-5', effort: 'high', session_id: sid, ...data } }, at(created)).id;
   for (let i = 0; i < 4; i++) {
     const fin = w(path.join(st, 'finals', `p${i}.json`), L({ num_turns: 60 }));
     const id = start('p' + i, `2026-11-1${i}T08:00:00Z`, { final: fin });
-    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: 6e6, input_tokens: 10, output_tokens: 5000, cache_creation_input_tokens: 2e5 } } }, at(`2026-11-1${i}T09:00:00Z`));
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: peerReads, input_tokens: 10, output_tokens: 5000, cache_creation_input_tokens: 2e5 } } }, at(`2026-11-1${i}T09:00:00Z`));
   }
   const pl = start('pl', '2026-11-12T08:00:00Z', { agent: 'kestrel-planner' });
   record(st, { kind: 'run', ev: 'end', id: pl, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: 90e6 } } }, at('2026-11-12T09:00:00Z'));
@@ -138,6 +138,15 @@ function fixture() {
     over: start('over', '2026-11-13T09:59:00Z', { lane: 'map' }), spam: start('spam', '2026-11-13T09:59:00Z', { lane: 'tests' }) };
   return { st, pdir, ids, o: { projectsDir: pdir, now: Date.parse('2026-11-13T11:00:00Z') } };
 }
+
+test('a zero peer cache median still allows a turns alert and the next run is scanned', () => {
+  const { st, ids, o } = fixture(0), { runs } = guardScan(st, {}, o);
+  const flag = runs.find(r => r.id === ids.runaway).flags.find(f => f.cls === 'runaway');
+  assert.match(flag.why, /227 turns \(3\.8x the median 60/);
+  assert.equal(flag.detail.metric, 'turns');
+  assert.equal(flag.detail.ratio, null);
+  assert.ok(runs.find(r => r.id === ids.over).flags.some(f => f.cls === 'over-handoff'));
+});
 
 test('runaway watch: a RUN-576-shaped run passes k x its peers\' median (same kind + agent + model family + effort: an Opus and a Fable run at one effort are not peers); a run over the hand-off line; tool spam; a normal run is quiet', () => {
   const { st, ids, o } = fixture();

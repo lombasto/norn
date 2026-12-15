@@ -5,10 +5,6 @@
 // Pure (the clock and the send are given), so tests/usecount.test.mjs drives it in node.
 
 export const USE_POST_MS = 15 * 60000;
-// the page whose render function is not `<tab>` in `/pages/<tab>.mjs` (ui.mjs renderTab's table)
-const PAGE_FN = { lanes: ['/pages/lanes.mjs', 'lanesPage'], slop: ['/pages/slop.mjs', 'slopPage'], records: ['/pages/ledger.mjs', 'records'], ledger: ['/pages/ledger.mjs', 'ledger'], adopt: ['/adopt.mjs', 'renderAdopt'] };
-/** a page id -> [the served URL of its module, its render function's name] */
-export const pageFn = tab => PAGE_FN[tab] ?? [`/pages/${tab}.mjs`, tab];
 
 /** send(files) posts { <served URL>: { <name>: calls } }; now: the clock -> { count(url, name), take() -> files | null, hide() (pagehide) } */
 export function useCounter({ send, now = Date.now, every = USE_POST_MS }) {

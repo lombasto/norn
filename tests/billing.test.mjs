@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { usageRefusal } from '../engine/lib/usageguard.mjs';
 import { billingChanges, billingChoices, spendDay, billingLine, BILLING_NAMES } from '../engine/lib/billing.mjs';
-import { liveBudget } from '../engine/lib/runs.mjs';
+import { liveBudget, startRun, fillQueue, readiness } from '../engine/lib/runs.mjs';
 import { capsMissing } from '../engine/lib/policy.mjs';
 import { loadPlan } from '../engine/lib/plan.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
@@ -45,6 +45,24 @@ test('API billing: no weekly guard and no rate cap, even with weekly_stop_pct se
   assert.equal(usageRefusal(spec(40), r.state), null, '$32.50 in 24 h (the 30 h old run is out of the window) is under $40');
   assert.equal(usageRefusal(spec(30), r.state), 'api spend $32.50 in 24 h >= cap $30.00');
   assert.equal(waitWords('usage: api spend $32.50 in 24 h >= cap $30.00').text, 'held: API spend $32.50 in 24 h reached the $30.00 daily cap');
+});
+
+test('API spend at the cap blocks direct, immediate and refill admission with a spare worker slot', () => {
+  const { t, state } = root([[1, 10]]), budget = { billing: 'api', api_usd_per_day: 10, max_claude_workers: 2 };
+  const o = { state, budget, budget_file: path.join(t, 'budget.json'), projectsDir: path.join(t, 'none'), lane: 'demo', executor: 'fake',
+    locksDir: path.join(t, 'locks'), brief: path.join(t, 'brief.md'), worktree: t };
+  fs.writeFileSync(o.budget_file, JSON.stringify(budget)); fs.writeFileSync(o.brief, 'test');
+  // Invalid lock mode stops admitted runs before spawn.
+  const direct = extra => () => startRun({ ...o, lock: false, ...extra });
+  assert.throws(direct({}), { code: 4, message: /api spend/ });
+  for (const cap of [11, 0]) assert.throws(direct({ budget: { ...budget, api_usd_per_day: cap } }), /lock: false/);
+  assert.throws(direct({ executor: 'other', provider: { type: 'cli', runner: 'fake' } }), /lock: false/);
+  const q = startRun({ ...o, queue: true });
+  assert.equal(q.queued, true); assert.match(q.why, /api spend/);
+  assert.deepEqual(fillQueue(state), []);
+  assert.match(readiness(state)[0].terms.join(), /api spend/);
+  fs.writeFileSync(o.budget_file, JSON.stringify({ ...budget, api_usd_per_day: 11 }));
+  assert.equal(readiness(state)[0].ready, true);
 });
 
 test('spend counts Claude runs of every project under the root, never an own-account executor', () => {

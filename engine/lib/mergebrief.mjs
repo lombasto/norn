@@ -139,6 +139,7 @@ export function renderBatchBrief(p, b) {
   const mode = shotsMode(p), metaRoot = fwd(p.meta || path.join(ENGINE, '..')), mainCo = fwd(p.deliverables?.repo || p.root), batch = `batch-${b.n}`;
   const wt = mergeWt(p, {}, `mq-${batch}`), at = wt.wt;
   const gated = suiteMode(p) !== 'skip';   // skip: mergeq ran no gate (its members merge clean: no conflicted area to test)
+  if (gated && !b.gate_log) throw new Error(`batch brief: no gate log for ${b.tip}`);
   const shotsDir = fwd(path.join(path.dirname(b.notes), 'shots'));
   const shots = !b.ui ? 'Shots: no dash / UI change in the batch: no screenshots (the notice names the merge only).'
     : mode === 'after'
@@ -150,7 +151,7 @@ export function renderBatchBrief(p, b) {
     suite: gated ? `The gate \`${b.gate}\` ran GREEN${b.retried ? ' on its one retry (the first run was red: a flaky gate; recorded)' : ''} on`
       : 'No gate ran (project policy merge.suite = skip: every branch below merged clean, so no test file ran; "gated" below = built) on',
     suite_ran: gated ? 'gate' : 'gate skipped (policy merge.suite = skip)',
-    tip: b.tip, base: b.base, base_short: String(b.base).slice(0, 7), gate_log: fwd(b.gate_log || '-'), scratch: fwd(b.scratch), notes: fwd(b.notes), shots,
+    tip: b.tip, base: b.base, base_short: String(b.base).slice(0, 7), gate_log: gated ? fwd(b.gate_log) : 'none (skipped)', scratch: fwd(b.scratch), notes: fwd(b.notes), shots,
     members: b.members.map(m => `- ${m.id} ${m.branch} (lane ${m.lane ?? '-'}) at ${String(m.sha).slice(0, 7)}: merge commit ${m.merge}`).join('\n'),
     shot_flag: b.ui && mode === 'after' ? `; then send up to 3 key shots (the changed views, dark first) as attachments, one \`node "${metaRoot}/engine/bin/norn.mjs" notify --class merge --title "<view>" --file <shot>\` each` : '',
     ...wt.v(metaRoot, b.members.map(m => m.branch)),

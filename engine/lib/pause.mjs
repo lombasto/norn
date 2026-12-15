@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
-import { queueRun, fillAll, stopIntent } from './runs.mjs';
+import { queueRun, fillAll, stopIntent, runOrder } from './runs.mjs';
 import { sendMail } from './mail.mjs';
 import { isMergeStage, isLandingStage } from './usageguard.mjs';
 import { HANDOFF_CONTENT } from './result.mjs';
@@ -79,7 +79,7 @@ export const pauseState = r => r?.kind !== 'run' ? null : r.state === 'running' 
 /** the paused hand-offs not yet resumed, merges first, then oldest first */
 export function pausedHandoffs(state) {
   return Object.values(runsOf(state)).filter(r => pauseState(r) === 'handoff')
-    .sort((a, b) => (isMergeStage(b.data.stage) - isMergeStage(a.data.stage)) || Number(a.id.slice(4)) - Number(b.id.slice(4)));
+    .sort((a, b) => (isMergeStage(b.data.stage) - isMergeStage(a.data.stage)) || runOrder(a, b));
 }
 /** queue the resume of paused hand-off RUN-n at the front (P0, or the owner's priority) -> { run, next } */
 export function resumeRun(state, { run, by, priority = 'P0' }) {
@@ -114,7 +114,7 @@ export function lateNotice(state, { min = CLEAN_MIN, now = Date.now(), project =
 // ---------- (3) pause half ----------
 /** pick n running work runs to pause safely: newest first; never a MERGE, never one within nearEnd min of its end estimate -> { pick, skip, line } */
 export function pickHalf(state, { n, nearEnd = NEAR_END_MIN, now = Date.now() } = {}) {
-  const live = Object.values(runsOf(state)).filter(r => r.state === 'running' && isWork(r)).sort((a, b) => Number(b.id.slice(4)) - Number(a.id.slice(4)));
+  const live = Object.values(runsOf(state)).filter(r => r.state === 'running' && isWork(r)).sort((a, b) => runOrder(b, a));
   const want = Number.isInteger(n) && n >= 0 ? n : Math.ceil(live.length / 2), pick = [], skip = [];
   for (const r of live) {
     const end = r.data.budget_min ? Date.parse(r.created) + r.data.budget_min * 60000 : null;

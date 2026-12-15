@@ -24,12 +24,12 @@ export function schedJobs(machine, base, budget = {}) {
 }
 // `norn sched install | remove`: the task of THIS name -> the lines to print; an install of a job at 0 min removes its task
 export function schedApply(op, a, o, kind, io = realIo) {
-  const lines = [];
-  if (op === 'install' && !o.interval_min) lines.push(...(schedState(a, o, io).installed ? (a.remove(o, io), [`scheduler ${kind} '${o.name}' removed (every 0 min: off)`]) : [`scheduler ${kind} '${o.name}': off (every 0 min)`]));
-  else if (op === 'install') { a.install(o, io); lines.push(`scheduler ${kind} '${o.name}' installed (every ${o.interval_min} min)`); }
-  else if (schedState(a, o, io).installed) { a.remove(o, io); lines.push(`scheduler ${kind} '${o.name}' removed`); }
-  else lines.push(`scheduler ${kind} '${o.name}': not installed`);
-  return lines;
+  const task = `scheduler ${kind} '${o.name}'`;
+  if (op === 'install' && o.interval_min !== 0) { a.install(o, io); return [`${task} installed (every ${o.interval_min} min)`]; }
+  // Cron checks presence in the same verified table it edits, never a best-effort status probe.
+  const removed = a.remove(o, io, { ifInstalled: true });
+  if (op === 'install') return [removed ? `${task} removed (every 0 min: off)` : `${task}: off (every 0 min)`];
+  return [removed ? `${task} removed` : `${task}: not installed`];
 }
 // work-order W4, `norn doctor`: the beat beside an installed tick - its task there (ok), missing (warn: a merge waits for the next tick), or off
 // by beat_min 0 (note). No tick task installed: nothing (no scheduler is a setup choice). Asks the OS (io), never a recorded flag.

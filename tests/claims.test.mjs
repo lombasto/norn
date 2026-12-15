@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { claimWork, registerHome, registerProject, allowPair, releaseWork, takeWork, overlapOf, localClaims, readSync, writeSync, SYNC_FILES } from '../engine/lib/claims.mjs';
+import { claimWork, registerHome, registerProject, allowPair, releaseWork, takeWork, observeClaims, isStale, overlapOf, localClaims, readSync, writeSync, SYNC_FILES } from '../engine/lib/claims.mjs';
 import { ClaimsError } from '../engine/lib/claimsref.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -143,11 +143,46 @@ test('allow: an owner allow file skips the pair; release removes the claim and k
   assert.equal(claimWork(fa, me('a', 'x', { scope: ['src/**'] })).won, true, 'the lane\'s next claim still passes b\'s');
 });
 
+test('the observer misses a release: a new nonce at the same n gets a full lease and grace', () => {
+  const pol = { lease_s: 60, stale_grace_s: 5 };
+  for (const kind of ['work', 'leader']) {
+    const a = { kind, home: 'a', nonce: 'A', n: 1 }, b = { ...a, nonce: 'B' };
+    const see = (claim, seen, now) => observeClaims(claim ? { key: claim } : {}, seen, { home: 'b', now });
+    const first = see(a, {}, 0), next = see(b, first, 65000);
+    assert.equal(isStale(first.key, a, 65000, pol), true);
+    assert.equal(isStale(first.key, b, 65000, pol), false);
+    assert.deepEqual(next.key, { nonce: 'B', n: 1, first_seen_ms: 65000 });
+    assert.equal(isStale(next.key, b, 129999, pol), false);
+    assert.equal(isStale(see(b, next, 130000).key, b, 130000, pol), true);
+    assert.equal(see({ ...b, n: 2 }, next, 130000).key.first_seen_ms, 130000);
+    assert.deepEqual(see(null, next, 130000), {});
+    assert.equal(see(b, { key: { n: 1, first_seen_ms: 0 } }, 65000).key.first_seen_ms, 65000);
+  }
+});
+
+test('a release and reclaim between the takeover check and push preserves the fresh claim', () => {
+  const g = rig(), fa = g.ep('a'), fb = g.ep('b'), lane = me('a', 'x'), pol = { lease_s: 60, stale_grace_s: 0 };
+  const old = claimWork(fa, lane, { lease_s: 60, now: 0 });
+  const seen = observeClaims({ [old.key]: old.claim }, {}, { home: 'b', now: 0 });
+  let fresh;
+  const result = takeWork(fb, { ...lane, seen, now: 60000, pol }, { beforePush() {
+    assert.ok(!fresh, 'no retry against a different claim');
+    assert.equal(releaseWork(fa, lane).ok, true);
+    fresh = claimWork(fa, lane, { lease_s: 60, now: 60000 });
+  } });
+  assert.equal(fresh.n, old.n);
+  assert.notEqual(fresh.claim.nonce, old.claim.nonce);
+  assert.equal(result.notStale, true);
+  assert.match(result.why, /unchanged for 0 s/);
+  assert.deepEqual(g.at(old.key), fresh.claim);
+});
+
 test('allow: a take over of a stale claim deletes the claim file only; the allow file stays', () => {
   const g = rig(), fa = g.ep('a'), fb = g.ep('b'), pol = { lease_s: 60, stale_grace_s: 0 };
   const c = claimWork(fa, me('a', 'x'), { lease_s: 60 });
   assert.equal(allowPair(fb, { project: 'demo', a: 'a/x', b: 'b/y', now: 0 }).ok, true);
-  const tk = takeWork(fb, { project: 'demo', home: 'a', lane: 'x', seen: { [c.key]: { n: c.n, first_seen_ms: 0 } }, now: 60e3, pol });
+  const seen = observeClaims({ [c.key]: c.claim }, {}, { home: 'b', now: 0 });
+  const tk = takeWork(fb, { project: 'demo', home: 'a', lane: 'x', seen, now: 60e3, pol });
   assert.equal(tk.ok, true);
   assert.deepEqual(g.files().sort(), ['allow/demo/a~x+b~y.json']);
 });

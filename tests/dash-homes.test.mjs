@@ -29,9 +29,9 @@ function ledgerRepo(L, stateRoot) {
   git(L, ['update-ref', 'refs/sync/claims', git(L, ['commit-tree', claims, '-m', 'claims'])]);
   git(L, ['update-ref', 'refs/sync/home/' + 'b', git(L, ['commit-tree', tree({ 'x.json': { v: 1 } }), '-m', 'home/b: publish'])]);
   fs.writeFileSync(path.join(L, 'sync-fetch.json'), JSON.stringify({ fetched_at: iso(NOW - 30e3), fetch_error: null, failed_at: null, gone: [] }));
-  // the observer's clock: b's claim seen at n=4 for 3 h on a (lease 1 h + grace = stale)
+  // the observer's clock: this acquisition of b's claim seen at n=4 for 3 h on a (lease 1 h + grace = stale)
   fs.mkdirSync(path.join(stateRoot, 'kestrel', 'sync'), { recursive: true });
-  fs.writeFileSync(path.join(stateRoot, 'kestrel', 'sync', 'claims-seen.json'), JSON.stringify({ 'work/kestrel/b/slop.json': { n: 4, first_seen_ms: NOW - 3 * 3600e3 } }));
+  fs.writeFileSync(path.join(stateRoot, 'kestrel', 'sync', 'claims-seen.json'), JSON.stringify({ 'work/kestrel/b/slop.json': { nonce: work.nonce, n: work.n, first_seen_ms: NOW - 3 * 3600e3 } }));
   return L;
 }
 // the synced fixture + its ledger repo (the fixture's machine.json ledger points at <root>/ledger.git; the dash reads it per request)

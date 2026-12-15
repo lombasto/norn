@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readdirS, readdirA } from '../fsnap.mjs';
-import { modeOf, readText, readHeadA, detectExe, HEADLESS_CORE, HEADLESS_MAIL, feedFiles, logLine, oneLine, argSummary, located, jsonObject, plainText } from './common.mjs';
+import { briefInput, modeOf, readText, readHeadA, detectExe, HEADLESS_CORE, HEADLESS_MAIL, feedFiles, logLine, oneLine, argSummary, located, jsonObject, plainText } from './common.mjs';
 
 const caps = { modes: ['write', 'read-only'], resume: true, mcp: 'flag', output: 'log', usage: 'tokens', skills: 'agents',
   fork: true, hooks: 'settings', resume_style: 'subcommand', chat: 'none', noninteractive: 'exec' };   // codex exec fork | resume, features: hooks stable
@@ -29,7 +29,8 @@ function command(o) {
     '-c', 'sandbox_workspace_write.network_access=true'];
   // per-run MCP attach: -c overrides of [mcp_servers.<name>] (a JSON string / array is valid TOML for these values)
   const mcp = o.mcp ? ['-c', `mcp_servers.${o.mcp.name}.command=${JSON.stringify(o.mcp.command)}`, '-c', `mcp_servers.${o.mcp.name}.args=${JSON.stringify(o.mcp.args || [])}`] : [];
-  return { exe: o.exe, stdin: o.brief, stdout: 'log', parse: 'codex', args: [
+  const { brief, fields } = briefInput(o, true);
+  return { exe: o.exe, stdin: brief, ...fields, stdout: 'log', parse: 'codex', args: [
     'exec', '--skip-git-repo-check', '--disable', 'code_mode', '-m', o.model, '-c', `model_reasoning_effort="${o.effort}"`, ...providerArgs(o), ...sandbox, ...mcp, '-o', o.final, '-'] };
 }
 
@@ -130,8 +131,8 @@ async function feed(run, cursor, env = {}) {   // META-DASH-ASYNC R1: every look
 }
 
 /**
- * META-CONTROLLER C0: one `codex exec --json` line -> Norn's normalised chat events (the shapes recorded so far: a quota-refused
- * turn; C7 adds the rest): session { session_id } | notice { text } | turn { ok: false, error }.
+ * tests/chat-events.test.mjs replays the C0 `codex exec --json` quota refusal here. This covers session, notice and
+ * failed turn only. No chatCommand or chat seat (caps.chat is none); the worker feed reads rolloutEvents above.
  */
 export function chatEvents(line) {
   const j = jsonObject(line);

@@ -73,47 +73,36 @@
 </aside>
 <script>const TOKEN = __TOKEN__, REMOTE = __REMOTE__, BOOT = __BOOT__;</script>
 <script type="module">
-import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl } from '/ui.mjs';
+import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl, pageFn, pageState, pageQuery, selectPage, changeSubview, docShowQs } from '/ui.mjs';
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
 import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
-import { useCounter, pageFn } from '/usecount.mjs';
+import { useCounter } from '/usecount.mjs';
 // RM-a-95 S2: the page's own use (the page it rendered, the action it ran) leaves at most every 15 minutes and at pagehide. A keepalive
 // fetch, not sendBeacon: the post must carry the token header, and keepalive lets the last one outlive the page. Its own poster renews a stale token
 const useP = createPost({ fetch: (u, o) => fetch(u, { ...o, keepalive: true }), token: TOKEN }), useCount = useCounter({ send: files => useP.post('/api/code/use', { files }).catch(() => {}) });
 addEventListener('pagehide', useCount.hide);
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
-import { matchText, syncLines, setHead } from '/pages/settings.mjs';
-import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
-import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
-import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
-import { acts as runActs, runsClose, runLoad } from '/pages/runs-acts.mjs';
-import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
-import { acts as ledgerActs, mailGo } from '/pages/ledger-acts.mjs';
-import { acts as spendActs } from '/pages/spend-acts.mjs';
-import { acts as slopActs } from '/pages/slop-acts.mjs';
-import { acts as dwarfActs, dwarfOpen } from '/pages/dwarves-acts.mjs';
+import { matchText, syncLines, setHead, SETK, valueOf, changed, invalidateReview } from '/pages/settings.mjs';
+import { LANE_SHOW } from '/pages/lanes.mjs';
+import { laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
+import { runsClose, runLoad } from '/pages/runs-acts.mjs';
+import { answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
+import { mailGo } from '/pages/ledger-acts.mjs';
+import { dwarfOpen } from '/pages/dwarves-acts.mjs';
 import { createFeed } from '/pages/runs-feed.mjs';
 import { codeView, codeHead } from '/testparts.mjs';
 import { historyView, commitView, blameView } from '/srchistory.mjs';
 import { closeBtn } from '/norn/assets.mjs';
 import { diffLines, parsePatch, renderDiff } from '/diffview.mjs';
 import { parseGoto } from '/goto.mjs';
-import { lightFind, RULE_SHOW } from '/docparts.mjs';
-// doc-findings-view H3: Docs > Rules' filter chip lives in S.docShow and the URL (&show=unchecked), as Lanes keeps its chips
-const docShowQs = v => (RULE_SHOW.some(([k]) => k === v) ? v : 'all');
+import { lightFind } from '/docparts.mjs';
 import { mapMessage } from '/pages/code.mjs';
 import { confirmAct, doneLine, undoOf } from '/confirm.mjs';
-// RM-19 S1: the Lanes filter chips live in S.laneShow and the URL (&show=needs,running); a reload keeps them
-const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
-// MAIL-29: the type filter (one type or none = every type) in S.laneType and the URL (&type=design); the chips are the types the rows
-// carry (purpose.mjs LANE_TYPES on the server), so any word is kept and an unknown one just matches no row
-const laneTypeQs = v => v || null;
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
 import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects, MOODS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
-import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
+import { routeTab, pageActions, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
 import { createPicFail } from '/pics.mjs';   // pictures-view S4
@@ -128,10 +117,9 @@ step('imports');
 for (const x of document.querySelectorAll('i[data-close]')) x.outerHTML = closeBtn(x.dataset.close);
 const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs markdown: defence in depth over docs.mjs escaping
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
-const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
+const S = { ...pageState(routeTab(qs.get('tab')), qs), homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneOpen: new Set(), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, docPop: null, docHover: null, docSrc: false, pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
   quiet: false,
-  case: qs.get('case') || null, codeFile: qs.get('file') || null, dwarf: qs.get('dwarf') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
-  sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
+  testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null, parts: {}, partsBusy: {},
   wk: { open: false, active: 0, query: '', at: 0 },   // header-agents S5: the Workers box's list (open, its active option, the typed letters)
   wkPanel: null, wkFrom: null,   // header-agents S9: the open synced panel (a home id, 'all' or null) and what opened it (its selector, the project then)
   rm: parseRmHash(location.hash), rmJump: /^#(w+-)?rm-/.test(location.hash) };   // META-ROADMAP S2: the Roadmap filters; the scope / a deep link live in the hash
@@ -268,7 +256,7 @@ function popUp() {
 // a Guard row / chip: the tab that fixes it, opened at its file + line, its doc, or its element
 // META-UX-BUILD S3: a file (an Instructions file link, a doc) opens in the Docs reader at its line
 function goTo(g) {
-  if (S.moreOpen) moreShow(false, false); S.tab = routeTab(g.tab); S.sub = g.sub || null; S.finding = g.finding || null; S.findScroll = !!S.finding; S.slopKind = null; S.subLimit = null; S.batch = null; S.fixall = null;
+  if (S.moreOpen) moreShow(false, false); selectPage(S, routeTab(g.tab), g.sub || null); S.finding = g.finding || null; S.findScroll = !!S.finding;
   const file = g.ins ? g.ins : g.path ? `path:${g.path}` : g.doc !== undefined && g.doc !== '' ? `doc-${g.doc}` : null;
   if (file) { S.tab = 'docs'; S.doc = file; S.docLine = Number(g.line) || null; S.docScroll = !!S.docLine; S.docFind = g.finding || null; }   // doc-findings-view S3: a place link (Slop, the pinned bar) opens the file pinned
   if (g.jump) S.jump = g.jump;
@@ -287,12 +275,12 @@ async function partsFetch(tab, d) {
   } catch (e) { err(`${tab}: a part failed: ${e.message}`); } finally { if (S.partsBusy[tab] === key) S.partsBusy[tab] = null; }
 }
 // META-UX-BUILD S2: the chosen sub-view lives in the URL (&sub=): a tap pushes it, Back / a reload / a shared link land on it
-const tabUrl = () => `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'runs' && S.run ? '&run=' + encodeURIComponent(S.run) : ''}${S.sub ? '&sub=' + encodeURIComponent(S.sub) : ''}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') + (S.laneType ? '&type=' + encodeURIComponent(S.laneType) : '') : ''}${S.tab === 'runs' ? runsViewQs(S.runsView) : ''}${S.tab === 'slop' && S.finding ? '&finding=' + encodeURIComponent(S.finding) : ''}${S.tab === 'slop' && S.slopKind ? '&kind=ready' : ''}${S.tab === 'docs' && S.sub === 'rules' && S.docShow !== 'all' ? '&show=' + S.docShow : ''}${S.tab === 'docs' && S.doc ? `&doc=${encodeURIComponent(S.doc)}${S.docLine ? '&line=' + S.docLine : ''}${S.docFind ? '&find=' + encodeURIComponent(S.docFind) : ''}` : ''}${S.tab === 'tests' && S.case ? '&case=' + encodeURIComponent(S.case) : ''}${S.tab === 'code' && S.codeFile ? '&file=' + encodeURIComponent(S.codeFile) : ''}${S.tab === 'dwarves' && S.dwarf ? '&dwarf=' + encodeURIComponent(S.dwarf) : ''}${placeQs(S.tab, S.place)}`;
+const tabUrl = () => `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${pageQuery(S)}${placeQs(S.tab, S.place)}`;
 /** the page state from the URL (Back / Forward, Settings' Close) */
 function fromUrl() {
   const q = new URLSearchParams(location.search), t = routeTab(q.get('tab'));
   if (q.get('project') !== S.project) return;
-  S.tab = t; S.run = t === 'runs' ? q.get('run') : null; S.sub = q.get('sub'); S.finding = q.get('finding'); S.findScroll = !!S.finding; S.slopKind = q.get('kind') === 'ready' ? 'ready' : null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = q.get('doc') || null; S.docLine = Number(q.get('line')) || null; S.docFind = q.get('find') || null; S.docShow = docShowQs(q.get('show')); S.laneShow = laneShowQs(q.get('show')); S.laneType = laneTypeQs(q.get('type')); S.runsView = runsViewOf(q); S.case = q.get('case') || null; S.codeFile = q.get('file') || null; S.dwarf = q.get('dwarf') || null; placeSet(placeOf(t, q)); render();
+  Object.assign(S, pageState(t, q)); placeSet(placeOf(t, q)); render();
 }
 addEventListener('popstate', fromUrl);
 // doc-findings-view S3: hovering or tabbing into a finding (the side list, a marker's popover) lights its lines in the open file; leaving it
@@ -308,9 +296,10 @@ function settingsOpen(q) {
   S.tab = 'settings'; if (q) { S.setQ = q; S.jump = 'set-' + q; }
   history.pushState(null, '', `?project=${encodeURIComponent(S.project)}&tab=settings${q ? '&setq=' + encodeURIComponent(q) : ''}`); render();
 }
+function discardSettings() { invalidateReview(S, $); S.setDirty = 0; S.setProfile = null; S.setVersion = null; }
 function settingsClose() {
   if (S.setDirty && !confirmAct({ does: 'Close Settings and drop the changes you have not saved.' })) return;
-  S.setDirty = 0; S.setProfile = null; S.setVersion = null; $('#setview').hidden = true;
+  discardSettings(); $('#setview').hidden = true;
   history.pushState(null, '', S.setFrom || `?project=${encodeURIComponent(S.project)}&tab=lanes`); S.setFrom = null; fromUrl();
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setview').hidden && !e.defaultPrevented) settingsClose(); });
@@ -333,6 +322,8 @@ async function render(force = false, why = []) {
     const seq = S.renderSeq = (S.renderSeq || 0) + 1, memo = new Map(), g = u => { if (!memo.has(u)) memo.set(u, shared(u)); return memo.get(u); };
     const reads = new Map(), pg = u => g(u).then(d => { reads.set(u, d); return d; });   // S11d: the page's own reads (not the strip's), by object
     const tab = S.project ? S.tab : 'adopt';
+    if (S.setReview && tab !== 'settings') invalidateReview(S, $);
+    if (tab === 'settings' && S.setProject !== S.project) { discardSettings(); S.setProject = S.project; }
     const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
@@ -355,7 +346,7 @@ async function render(force = false, why = []) {
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
       if (d.version === S.setVersion) { err(''); return; }
-      if (S.setDirty) { err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
+      if (S.setDirty) { invalidateReview(S, $); err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; if (S.tab !== 'settings') { staleMark(false); S.mainKey = hk; } paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
     if (S.tab !== 'settings') { S.held.delete(hk); S.held.set(hk, d); if (S.held.size > 8) S.held.delete(S.held.keys().next().value); }   // S11e: the last 8 pages painted, the oldest out first
@@ -368,7 +359,7 @@ async function render(force = false, why = []) {
     const hit = S.place?.tab === S.tab && S.tab !== 'lanes' && document.getElementById(placeEl(S.place)); if (hit) { hit.classList.add('hit'); hit.setAttribute('aria-current', 'true'); hit.style.boxShadow = 'inset 3px 0 0 var(--accent)'; }
     if (S.find) { const box = document.querySelector('[data-filter]'); if (box) { box.value = S.find; draftNote(box); } S.find = null; }
     if (S.jump) { document.getElementById(S.jump)?.scrollIntoView({ block: 'center' }); S.jump = null; }
-    if (S.tab === 'settings') { S.setVersion = d.version; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
+    if (S.tab === 'settings' && !d.one) { S.setVersion = d.version; S.setProfile = null; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
     step('render:finish'); fxPaint(); proseFit(C); applyFilters(); ORC.place(); err(''); step('ready');
     document.body.dataset.ready = S.tab;   // the ready signal: this tab's data is fetched and painted (tests wait on it, not on a clock)
     // P.post, not post(): a paint row changes no state, so it marks nothing stale and asks for no newer read (that would be a render)
@@ -592,14 +583,7 @@ function dirSend(x, extra = {}) {
   return act(async () => { try { await post('/api/directive', { project: x.project, text: x.text, ...(x.card ? { card: x.card } : {}), ...extra }); S.dupAsk = null; dirOut.ok(k); }
     catch (e) { if (!e.body?.dup) { dirOut.fail(k, e.message, { stale: e.stale }); throw e; } dirOut.drop(k); S.dupAsk = { ...x, k, dup: e.body.dup }; } finally { paintDup(); dirPaint(); } });
 }
-// ---- Settings helpers: control value (same conversion the Review diff uses), search filter, unsaved-change marker ----
-function valueOf(el) {
-  const ty = el.dataset.type;
-  return ty === 'int' || ty === 'num' ? (el.value === '' ? null : Number(el.value)) : ty === 'bool' ? el.value === 'true'
-    : ty === 'list' || ty === 'classes' ? el.value.split(',').map(x => x.trim()).filter(Boolean).filter(x => x !== '(none)') : el.value;
-}
-// an untouched unset key (orig null, control '') is no change: Save would send '' and be refused
-const changed = el => { const v = valueOf(el), o = JSON.parse(el.dataset.orig); return v !== null && !(o === null && v === '') && JSON.stringify(v) !== JSON.stringify(o); };
+// ---- Settings helpers: search filter, unsaved-change marker ----
 function setFilter() {
   const q = S.setQ.trim(), on = q !== '', basic = S.setLevel === 'basic' && !on; let hits = 0;
   if (basic && !document.querySelector(`.navcat[data-setcat="${CSS.escape(S.setCat ?? '')}"][data-basic="1"]`)) S.setCat = document.querySelector('.navcat[data-basic="1"]')?.dataset.setcat ?? S.setCat;
@@ -618,9 +602,8 @@ function setFilter() {
   const ll = $('#set-level-line'); if (ll) ll.textContent = on ? 'Search: all settings' : basic ? ll.dataset.hides : 'All settings shown.';   // settings-models S1: the bar says what is shown
   const nm = $('#set-navmore'); if (nm) nm.hidden = !basic;
 }
-// a Settings input: [data-key] inside the Settings sheet only - the page and the window under it (the thread's rows, Inbox options) uses data-key too
-const SETK = '#setview-body [data-key]';
 function dirty() {
+  invalidateReview(S, $);
   let n = 0;
   for (const el of document.querySelectorAll(`${SETK}:not([disabled])`)) {
     const c = changed(el); el.classList.toggle('dirty', c); if (c) n++;
@@ -741,11 +724,7 @@ const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-clos
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'pic-open': b => picView.open(b), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
-// RM-a-95 S2: every action counts as a call of its acts module's handler (by its key): the module whose handler the table holds, the
-// page's own acts this file's ('/')
-const ACT_MODS = [['/pages/lanes-acts.mjs', laneActs], ['/pages/runs-acts.mjs', runActs], ['/pages/context-acts.mjs', contextActs], ['/pages/spend-acts.mjs', spendActs], ['/pages/slop-acts.mjs', slopActs], ['/pages/inbox-acts.mjs', inboxActs], ['/pages/ledger-acts.mjs', ledgerActs], ['/pages/dwarves-acts.mjs', dwarfActs]];
-for (const [k, f] of Object.entries(ACTS)) { const u = ACT_MODS.find(([, a]) => a[k] === f)?.[0] || '/'; ACTS[k] = (b, c, e) => { useCount.count(u, k); return f(b, c, e); }; }
+const ACTS = pageActions(useCount, { ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'pic-open': b => picView.open(b), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) });
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, cwDrop: id => cwin.drop(id), tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
@@ -939,7 +918,7 @@ document.addEventListener('click', e => {
   if (b.id === 'orc' || d.act === 'orc-call') { callUp(); return; }
   if (d.go) { goTo({ tab: d.go, sub: d.gosub, ins: d.goins, line: d.goline, doc: d.godoc, jump: d.gojump, finding: d.gofinding }); return; }
   if (d.act === 'docs-show') { S.docShow = docShowQs(d.show); history.replaceState(null, '', tabUrl()); render(); return; }   // doc-findings-view H3: a Rules filter chip
-  if (d.act === 'sub') { S.sub = d.sub; S.subLimit = null; S.batch = null; S.fixall = null; history.pushState(null, '', tabUrl()); render(); return; }   // META-UX-BUILD S2
+  if (d.act === 'sub') { changeSubview(S, d.sub); history.pushState(null, '', tabUrl()); render(); return; }   // META-UX-BUILD S2
   // META-UX-BUILD S6: the Fix all sheet - open / close, a picked way (one per batch; a second tap un-picks), Send the fixer (one POST)
   if (d.act === 'fixall-open') { S.fixall = { keys: null, picks: {} }; window.scrollTo(0, 0); render(); return; }
   if (d.act === 'fixall-close') { S.fixall = null; render(); return; }
@@ -957,7 +936,7 @@ document.addEventListener('click', e => {
   if (d.act === 'tests-impact-lane') { const v = $('#tests-impact-lane')?.value; S.batch = v ? 'lane:' + v : null; S.subLimit = null; render(); return; }
   if (d.act === 'sub-more') { S.subLimit = (S.subLimit || S.last?.limit || 40) + 40; render(); return; }
   if (d.tab && routeTab(d.tab) === 'settings') { if (S.tab === 'settings' && b.id === 'tab-settings') settingsClose(); else settingsOpen(); return; }   // the cog toggles
-  if (d.tab) { if (S.moreOpen) moreShow(false, false); S.run = null; S.sub = null; S.finding = null; S.slopKind = null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = null; S.docLine = null; S.docFind = null; S.case = null; S.codeFile = null; S.dwarf = null; S.adoptAdd = false; S.adoptScan = null; S.adoptAsk = null; S.tab = routeTab(d.tab); history.pushState(null, '', S.tab === 'roadmap' ? rmUrl() : `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); render(); return; }
+  if (d.tab) { if (S.moreOpen) moreShow(false, false); selectPage(S, routeTab(d.tab)); history.pushState(null, '', S.tab === 'roadmap' ? rmUrl() : `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); render(); return; }
   // META-UX-BUILD S3: Docs - a tap opens the file (pushed: Back returns to the list), Back on the reader, Rendered / Source
   if (d.docfile) { S.doc = d.docfile; S.docLine = null; S.docFind = null; history.pushState(null, '', tabUrl()); render(); return; }
   // doc-findings-view S3: a finding's name pins it (a second tap unpins), a pin is in the URL (&find=, pushed: Back removes it); a place
@@ -993,7 +972,7 @@ document.addEventListener('click', e => {
     const sel = $('[data-set-copy]'), c = JSON.parse(sel.dataset.copy)[sel.value]; let n = 0;
     for (const [k, v] of Object.entries(c.changes)) { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue; el.value = String(v ?? ''); n++; }
     dirty(); $('#set-copy-note').textContent = `Filled ${n} settings from ${sel.value}.${c.partial.length ? ` Not copied whole: ${c.partial.join('; ')}.` : ''} Nothing is saved yet: Review changes, then Save.`; return; }
-  if (d.act === 'set-project') { S.setDirty = 0; S.setVersion = null; choose(d.project); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
+  if (d.act === 'set-project') { choose(d.project); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
   if (d.act === 'set-reset') { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(d.for)}"]`), v = JSON.parse(d.default);
     if (el) { el.value = Array.isArray(v) ? v.join(', ') : String(v ?? ''); dirty(); el.focus(); } return; }
   // settings-models S5: Refresh now - the POST asks each harness CLI for its models; the page data is read again (act re-renders)
@@ -1003,7 +982,7 @@ document.addEventListener('click', e => {
   // NORN-UI-SYNC: Settings > Sync - each button posts /api/sync/* and shows the answer's lines (pages/settings.mjs syncLines) in its pane's <pre>
   if (d.act?.startsWith('sync-')) { syncAct(d); return; }
   if (d.act === 'remote-revoke' && confirmAct({ does: `Revoke ${d.name}: that device can no longer open Norn.`, undo: 'pair the device again with a new code' })) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
-  if (d.act === 'settings-discard') { S.setDirty = 0; S.setProfile = null; $('#settings-diff').innerHTML = ''; render(true); return; }
+  if (d.act === 'settings-discard') { discardSettings(); render(true); return; }
   if (d.act?.startsWith('adopt-')) { adoptAct(b, d); return; }
   if (d.act === 'handedit') act(() => post('/api/handedit', { project: d.project || p, file: d.file, choice: d.choice }));   // GAP-8
   if (d.act === 'hold-resume') act(() => post('/api/pause', { project: d.project || p, resume: 'all' }));   // GAP-1: the hold row of a PAUSED file
@@ -1041,17 +1020,6 @@ document.addEventListener('click', e => {
   if (d.act === 'dup-new' && S.dupAsk) { dirSend(S.dupAsk, { new: true }); return; }
   if (d.act === 'directive-retry') { const x = dirOut.get(Number(d.k)); if (x?.state !== 'failed') return; const t = prompt('New directive (binds the check-in):', x.text); if (t) dirSend({ ...x, text: t }); return; }   // S14: the words back in the box
   if (d.act === 'dup-open') { S.dupAsk = null; paintDup(); S.tab = 'records'; S.find = d.id; S.jump = 'rec-' + d.id; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=records`); render(); return; }
-  if (d.act === 'settings-review') {   // META-PROFILE-BUG R1: each change in plain words + a flag on a recorded ruling / a retired executor
-    const changes = {};
-    for (const el of document.querySelectorAll(`${SETK}:not([disabled])`)) if (changed(el)) changes[el.dataset.key] = valueOf(el);
-    const box = $('#settings-diff');
-    if (!Object.keys(changes).length) { box.innerHTML = '<p class="small mute">No changes.</p>'; return; }
-    post('/api/settings/review', { project: p, version: d.version, changes }).then(r => {   // no re-render: the form keeps its edits
-      const flagged = r.lines.filter(l => l.flags.length).length;
-      box.innerHTML = `<div class="card" id="settings-review" style="margin-top:10px">${S.setProfile ? `<p class="small">From the profile <b>${esc(S.setProfile.name)}</b> (${esc(S.setProfile.cost)}); Save records the pick.</p>` : ''}<ul class="small">${r.lines.map(l => `<li>${l.flags.length ? '<span class="chip warn">check</span> ' : ''}${esc(l.text)}${l.flags.map(x => `<div class="mute">${esc(x)}</div>`).join('')}</li>`).join('')}</ul>${r.not_offered ? `<p class="small" id="settings-not-offered"><span class="chip warn">check</span> ${esc(r.not_offered)}</p>` : ''}${flagged ? `<p class="small"><b>${flagged} change${flagged === 1 ? '' : 's'} to check</b> before you Save.</p>` : ''}</div><button class="primary" id="settings-save" style="margin-top:8px">Save</button>`;
-      $('#settings-save').onclick = () => act(async () => { await post('/api/settings', { project: p, version: d.version, changes, ...(S.setProfile ? { profile: S.setProfile } : {}) }); S.setDirty = 0; S.setVersion = null; S.setProfile = null; });
-    }, e => { box.innerHTML = `<p class="small lane-refused" id="settings-refused" role="alert">Not saved: ${esc(e.message)}</p>`; err(e.message); });   // fair-slots 8a: e.g. the reserves overflow the cap, named
-  }
   if (d.act === 'cap-undo') act(() => post('/api/settings/capacity-undo', { project: p, id: d.id }));   // fair-slots 8d: the before-values, through the save path
 });
 $('#pause').onclick = () => { S.pauseOpen = !S.pauseOpen; S.half = null; pausePaint(); };
@@ -1176,6 +1144,7 @@ function choose(id) {
   if (id === '+add') { adoptGo({ add: true }); render(); return; }
   if (id === '+cap') { S.setCat = 'workers'; S.jump = 'sub-workers-capacity'; settingsOpen(); return; }
   if (id === S.project) return;
+  if (S.tab === 'settings' && S.setDirty && !confirmAct({ does: 'Switch projects and drop the Settings changes you have not saved.' })) return;
   S.adoptAdd = false; S.adoptScan = null; S.adoptAsk = null;
   S.project = id; S.doc = null; S.docLine = null; S.docFind = null; if (S.project && S.project !== 'all') { try { localStorage.setItem('meta-project', S.project); } catch { /* private mode */ } } history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); openStream(); render(); }
 const wkOrder = () => S.projects.map(p => p.name);

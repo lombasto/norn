@@ -4,7 +4,7 @@
 // - api: pay per token, no weekly limit. The weekly guard and the rate cap are off (no calibration is asked for); the optional
 //   api_usd_per_day cap holds new Claude work once the last 24 h of Claude spend on this machine costs that much.
 // No billing key = a plan (the behaviour before billing modes existed).
-// Spend = each ended Claude run's cost_usd, the Claude CLI's own figure (harness/claude.mjs), + each RUNNING Claude run's live estimate
+// Spend = each ended Claude run's increment of the CLI session cost_usd (harness/claude.mjs), + each RUNNING Claude run's live estimate
 // (livecost.mjs: its transcript's tokens x list price) + the dashboard chats (their turns' cost), summed over every project under the
 // state root (gap #9). Own-account executors are not counted.
 import fs from 'node:fs';
@@ -56,7 +56,7 @@ function runLog(file) {
   let st; try { st = fs.statSync(file); } catch { return { rows: [], running: [] }; }
   const c = cache.get(file);
   if (c && c.size === st.size && c.mtime === st.mtimeMs) return c.val;
-  const starts = new Map(), rows = [], open = new Map(), born = new Map();
+  const starts = new Map(), rows = [], open = new Map(), born = new Map(), totals = new Map();
   let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return { rows: [], running: [] }; }
   for (const line of text.split('\n')) {
     if (!line.includes('"kind":"run"')) continue;
@@ -72,7 +72,11 @@ function runLog(file) {
       if (r.ev !== 'end' || typeof r.data?.cost_usd !== 'number') continue;
       const s = starts.get(r.id) || {};
       if (s.kind === 'provider') continue;   // an own-account executor: not billed to this Claude account
-      rows.push({ id: r.id, lane: s.lane ?? null, at: Date.parse(r.ts), usd: r.data.cost_usd });
+      // Claude --resume reports the session total (savings.mjs projectOf). Take the increment before any
+      // window cut; a lower total restarts the counter. Live estimates already start at this leg's launch.
+      const sid = !notClaude(s) && s.session_id, total = r.data.cost_usd, prev = sid ? totals.get(sid) : undefined;
+      if (sid) totals.set(sid, total);
+      rows.push({ id: r.id, lane: s.lane ?? null, at: Date.parse(r.ts), usd: prev != null && total >= prev ? total - prev : total });
     }
   }
   const val = { rows, running: [...open.values()] };

@@ -51,7 +51,7 @@ function sandbox() {
   const s = { t, state, root, dlv, q, merge, says: 'OPEN', calls: [], gh: 0, fills: 0 };
   const real = makeGit();
   s.git = (repo, args) => { s.calls.push(args[0]); return real(repo, args, { allowFail: true }); };
-  s.ghFn = () => { s.gh++; return { code: 0, out: JSON.stringify({ state: s.says, mergedAt: s.says === 'MERGED' ? new Date().toISOString() : null, mergeCommit: null }), err: '' }; };
+  s.ghFn = () => { s.gh++; return { code: 0, out: JSON.stringify({ state: s.says, headRefOid: tip, mergedAt: s.says === 'MERGED' ? new Date().toISOString() : null, mergeCommit: null }), err: '' }; };
   s.fill = st => { s.fills++; return fillAll(st); };
   s.project = { name: 'demo', root, state };
   s.beat = () => beat([s.project], { git: s.git, gh: s.ghFn, fill: s.fill });

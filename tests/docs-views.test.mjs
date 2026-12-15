@@ -10,9 +10,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderTab, loadTab } from '../engine/dash/ui.mjs';
+import { renderTab, loadTab, pageState, pageQuery } from '../engine/dash/ui.mjs';
 import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
-import { acts } from '../engine/dash/pages/context-acts.mjs';
+import { pageActions } from '../engine/dash/shell.mjs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -127,7 +127,8 @@ test('each filter chip: all, unchecked, broken lately (not measured), costly, co
   assert.match(page('all'), /data-show="broken" aria-pressed="false" title="not measured"/);
   assert.match(page('bogus'), /data-show="all" aria-pressed="true"/, 'an unknown filter is all');
   const idx = fs.readFileSync(path.join(ROOT, 'engine/dash/index.html'), 'utf8');
-  assert.match(idx, /S\.tab === 'docs' && S\.sub === 'rules' && S\.docShow !== 'all' \? '&show=' \+ S\.docShow/, 'the chip lives in the URL as Lanes keeps its own');
+  const state = pageState('docs', new URLSearchParams('sub=rules&show=unchecked'));
+  assert.equal(state.docShow, 'unchecked'); assert.equal(pageQuery(state), '&sub=rules&show=unchecked');
   assert.match(idx, /d\.act === 'docs-show'/);
 });
 
@@ -261,7 +262,7 @@ test('H6c: proposeStates - a kept card wins; else the newest run: in flight, end
 test('H6c: rule-propose lives in the page\'s one acts table (context-acts.mjs, merged into index.html ACTS): it POSTs { project, row } with no why, drops the Docs part; a refusal shown, the button pressable again', async () => {
   const PAGES = path.join(ROOT, 'engine', 'dash', 'pages'), owners = fs.readdirSync(PAGES).filter(f => f.endsWith('-acts.mjs') && fs.readFileSync(path.join(PAGES, f), 'utf8').includes("'rule-propose':"));
   assert.deepEqual(owners, ['context-acts.mjs'], 'the act in one acts module');
-  assert.match(fs.readFileSync(path.join(ROOT, 'engine', 'dash', 'index.html'), 'utf8'), /const ACTS = \{[^}]*\.\.\.contextActs\b/);
+  const acts = pageActions({ count() {} });
   const seen = [], errs = [], S = { project: 'kestrel', parts: { docs: { key: 'k', data: {} } } }; let renders = 0, answer = Promise.resolve({ ok: true, run: 'RUN-9' });
   const c = { S, post: (u, b) => { seen.push([u, b]); return answer; }, err: m => errs.push(m), render: () => { renders++; } }, b = { dataset: { id: 'D-free' }, disabled: false };
   await acts['rule-propose'](b, c);

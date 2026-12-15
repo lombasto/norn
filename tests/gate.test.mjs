@@ -178,6 +178,18 @@ test('gate: a check-in that defers work to the next tick / check-in is woken onc
   assert.equal(rateBand(1.31, 1.5), 3); assert.equal(rateBand(0.99, 1.5), 2); assert.equal(rateBand(2, 1.5), 4); assert.equal(rateBand(1, 0), null);
 });
 
+test('gate: past max quiet the question, follow-up or green batch still needs a full tick', () => {
+  const { state } = base();
+  record(state, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'a', title: 'blocked', body: 'which branch?', blocks: ['a'] } }, { now: at(60), run: null });
+  const question = gateAt(state, 61), follow = gateAt(base('dispatch next tick').state, 61);
+  const batch = gateAt(base().state, 61, { probes: [({ at }) => at > T0 ? ['mq:batch-7:green'] : []] });
+  assert.deepEqual([question.cls, follow.cls, batch.cls], ['major', 'major', 'major']);
+  assert.equal(question.forced, true);
+  assert.deepEqual(question.changes, ['+q:Q-1:open']);
+  assert.match(follow.why, /follow-up asked by RUN-1/);
+  assert.match(batch.why, /\+mq:batch-7:green/);
+});
+
 test('gate: forced after checkin_max_quiet_min (default 60); checkin_gate off = always check in', () => {
   const s = base();
   assert.equal(GATE_DEFAULTS.checkin_max_quiet_min, 60); assert.equal(GATE_DEFAULTS.checkin_gate, true);

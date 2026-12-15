@@ -9,7 +9,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { loadProject } from './config.mjs';
 import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
-import { isTyped, agentFiles } from './executors.mjs';
+import { isTyped, agentFiles, executorInfo, typedExe } from './executors.mjs';
+import { presetExe } from './presets.mjs';
+import { isLandingStage } from './usageguard.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
 import { frontOf } from './instrchecks.mjs';
 import { readJsonS as readJson } from './fsnap.mjs';
@@ -180,8 +182,8 @@ export const memoryOf = (policy, role) => (policy?.launch?.memory?.[role] ?? MEM
  *  subagent's work; 0 = wait as long as they run (the run's time limit and Norn's context guard still bound it). Every role's launch
  *  env passes here (launchParts: worker + merge; tick.mjs: the check-in); another executor ignores a CLAUDE_CODE_ key. */
 export const memoryEnv = (env, mem) => ({ ...(env || {}), CLAUDE_CODE_DISABLE_AUTO_MEMORY: mem === 'off' ? '1' : null, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0' });
-/** the role of a run spec / launch: checkin | merge | worker */
-export const roleOfSpec = o => (o.kind === 'checkin' ? 'checkin' : /merge|door/i.test(String(o.lane || '')) ? 'merge' : 'worker');
+/** A resolve is landing work like MERGE. The lane selects additions, never the role. */
+export const roleOfSpec = o => (o.kind === 'checkin' ? 'checkin' : isLandingStage(o.stage) ? 'merge' : 'worker');
 
 /** an agent file (frontmatter + body) -> the --agents definition { description, prompt, tools?, model? } (Claude Code), or null */
 export function agentDef(file) {
@@ -242,7 +244,7 @@ const EXPLICIT = { model: 'model', effort: 'effort', agent: 'agent', class: 'cls
  * model / effort: the flag, else the class's routing row (rowFor), else the executor's own, else the default. fromRow = { class, parts }
  * names what the row gave (undefined = nothing: the start record's from_row).
  */
-export function launchParts({ project, budget = {}, executor, lane, explicit = {}, claudeDir, worktree, brief }) {
+export function launchParts({ project, budget = {}, executor, lane, stage, kind, explicit = {}, claudeDir, worktree, brief }) {
   const xc = project?.executors?.[executor] || {};
   const pol = withDefaults(merged(budget, project?.policy)).policy;   // META-TEND P2: the class table the launcher stamps from (workclass.mjs)
   // a typed executor (claude-compatible / openai-compatible / cli): data only; its model / effort / exe come from the entry
@@ -250,7 +252,7 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
   // settings-models S2: a blank model resolves in models.mjs defaultModel (the Settings rows show the same); the effort defaults stay here
   const defEffort = { claude: budget.claude_effort || 'medium', 'codex-sol': budget.codex_sol_effort || 'medium', 'codex-astra': budget.codex_astra_effort || 'medium', agy: budget.agy_effort || 'high', fake: '-' }[executor]
     ?? (prov ? prov.effort || 'medium' : undefined);
-  const role = roleOfSpec({ lane }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
+  const role = roleOfSpec({ stage, kind }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
   const needs = briefNeeds(brief);
   let profile = profileOf(project?.policy, role, { lane, needs, claudeDir });
   const names = profile.mcp === 'all' ? [] : mcpServersOf(project?.policy, lane);   // proc-hygiene (4): the named servers ride strict
@@ -261,8 +263,18 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
     memory, env: memoryEnv(xc.env, memory),   // META-PRACTICE-P1: auto memory per role
     agent, model: explicit.model || row.model || xc.model || defaultModel(executor, { project, budget }).model, effort: explicit.effort || row.effort || xc.effort || defEffort, cls: explicit.class,
     fromRow: rowParts.length ? { class: explicit.class, parts: rowParts } : undefined,   // always a key: a fill overwrites the queue-time source
-    workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov, refusal: needsRefusal(needs, project?.policy, lane),
+    workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov,
+    refusal: xc.enabled === false ? `executor ${executor} is disabled in ${project.name}'s project.json` : needsRefusal(needs, project?.policy, lane)
+      || (executorInfo(executor, prov)?.harness === 'claude' ? agentRefusal(agent, { claudeDir, worktree, project }) : null),
   };
+}
+
+// A CLI entry owns its executable and arguments together. Account harnesses use the machine's executable.
+export function launchExe(executor, provider, machine, env) {
+  if (!provider?.preset) return provider ? typedExe(provider, machine) : machine?.[executorInfo(executor)?.harness]?.exe;
+  const exe = presetExe(provider, env);
+  if (!exe) throw new Error(`executor ${executor}: preset ${provider.preset}: exe ${provider.exe} is not detected (not on PATH) - install it or set executors.${executor}.exe`);
+  return exe;
 }
 
 /** what a queued spec keeps to resolve its parts again at fill: the files read + the explicit flags (undefined = none given) */
@@ -280,13 +292,16 @@ export function resolveAtFill(spec) {
   const r = spec.refill;
   if (!r) return { spec, at_fill: null };
   const project = loadProject(r.project_file, r.meta ? { meta: r.meta } : {});
-  const p = launchParts({ project, budget: spec.budget || {}, executor: spec.executor, lane: spec.lane, explicit: r.explicit || {}, claudeDir: r.claude_dir, worktree: spec.worktree, brief: spec.brief });
+  const p = launchParts({ project, budget: spec.budget || {}, executor: spec.executor, lane: spec.lane, stage: spec.stage, kind: spec.kind, explicit: r.explicit || {}, claudeDir: r.claude_dir, worktree: spec.worktree, brief: spec.brief });
   const { provider, refusal, ...parts } = p;
   if (refusal) throw new Error(refusal);
   if (spec.provider && !provider) throw new Error(`executor ${spec.executor} is no longer a typed executor in ${project.file}`);
+  if (executorInfo(spec.executor, spec.provider)?.harness !== executorInfo(spec.executor, provider)?.harness) throw new Error(`executor ${spec.executor} changed harness in ${project.file}`);
+  const exe = provider?.type === 'cli' ? launchExe(spec.executor, provider) : spec.exe;
   const bf = spec.budget_file;
+  const { floor: _floor, limitFallback: _fallback, ...base } = spec;   // the walk applies today's floor and fallback
   return {
-    spec: { ...spec, ...parts, ...(spec.provider ? { provider } : {}) },
+    spec: { ...base, ...parts, exe, provider },
     at_fill: { from: [project.file, ...(bf && fs.existsSync(bf) ? [bf.replace(/\\/g, '/')] : [])], parts: FILL_PARTS,
       explicit: Object.keys(EXPLICIT).filter(k => r.explicit?.[k] !== undefined) },
   };

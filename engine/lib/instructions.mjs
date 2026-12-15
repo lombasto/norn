@@ -295,7 +295,7 @@ export function sessionsOn(state, p, day = new Date().toISOString().slice(0, 10)
     let fam = harnessOf(ex, entry) ?? (entry?.preset || entry?.exe ? 'cli' : null);
     if (fam === 'fake' || !fam) continue;   // the test double loads nothing
     if (fam === 'cli') fam = cliFam[entry?.preset || ex]?.family ?? ex;
-    out.push({ run: it.id, kind: d.kind === 'checkin' ? 'checkin' : 'worker', family: fam, executor: ex, agent: d.agent ?? null, tick: d.tick_class || 'major', role: d.kind === 'checkin' ? 'checkin' : roleOfSpec({ lane: d.lane }), memory: d.memory !== 'off' });
+    out.push({ run: it.id, kind: d.kind === 'checkin' ? 'checkin' : 'worker', family: fam, executor: ex, agent: d.agent ?? null, tick: d.tick_class || 'major', role: roleOfSpec(d), memory: d.memory !== 'off' });
   }
   const segEx = new Map();   // RM-b-106 S1: a chat process is counted under its segment's executor (the segment line names it; a typed one's family by its entry)
   for (const l of (readText(threadFile(state)) || '').split('\n')) {

@@ -1,7 +1,7 @@
 // Deliverables (the Norn project's design/DELIVERABLES-SPEC.md): follow every lane's finished work to main and to an install.
 // Records: kind `deliverable` (DLV-n) in deliverables.jsonl (records.mjs). State DONE -> MERGED -> INSTALLED is derived here (dlvMerged:
 // the latched `merged` event, git, the content check) and from the newest install receipt (project.json `deliverables.receipts`).
-// DLV-MERGED-TRUTH: the tick (latchMerged) asks GitHub about each recorded PR and latches every MERGED answer as a `merged` event, so
+// DLV-MERGED-TRUTH: the tick (latchMerged) asks GitHub about each recorded PR and latches a MERGED answer covering the DONE tip, so
 // a rebased landing or a deleted branch never turns merged work back into DONE; what cannot be decided asks the owner for one ruling.
 // A deliverable comes from a run's end (onRunDone: the run ended DONE with commits off main) or, for a lane committed by hand that no
 // run delivered, from the merge step (handDeliverable, called by norn merge-land): work landed another way gets its record at the merge.
@@ -9,7 +9,7 @@
 // makes the deliverable land after that work (an automatic after in its done record, liveAfters / afterHold: the merge queue skips it).
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } from './records.mjs';
+import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum, withLock } from './records.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -122,6 +122,8 @@ function lastPr(it, prs, tries) {
   const e = lastEv(it, ['pr']), url = e?.data?.url;
   if (!url || prEnded(it, url, prs, Date.parse(doneUtcOf(it)))) return null;
   const c = prs[url];
+  // A merged PR that did not deliver this DONE belongs in history only. It must not stand in the way of the next PR.
+  if (c?.state === 'MERGED' && mergeLatch(it)?.merged?.data?.url !== url) return null;
   return { pr: { url, number: e.data.number ?? null, state: c ? prWord(c) : 'open', since: e.ts, ...autoOf(c, tries[url]) }, c };
 }
 /** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
@@ -165,9 +167,14 @@ export const verdictRow = it => ({ id: it.id, done_tip: doneTipOf(it), verdict: 
 export function droppedIn(dlvs, cfg, git = makeGit()) {
   const gone = dlvs.filter(d => d.state === 'dropped' && doneTipOf(d));
   if (!gone.length) return () => null;
-  const main = refTip(cfg.repo, cfg.main, { remote: cfg.remote, git }), anc = (a, b) => isAncestor(cfg.repo, a, b, git);
+  let main;
+  const anc = (a, b) => a === b || isAncestor(cfg.repo, a, b, git);
   return r => {
-    const tip = r.tip || r.done_tip, d = tip && gone.find(x => x.id !== r.id && x.data.branch === r.branch && sameRepo(x.data.repo, r.repo || cfg.repo) && anc(doneTipOf(x), tip) && !(main && anc(doneTipOf(x), main)));
+    const tip = r.tip || r.done_tip, d = tip && gone.find(x => {
+      if (x.id === r.id || x.data.branch !== r.branch || !sameRepo(x.data.repo, r.repo || cfg.repo) || !anc(doneTipOf(x), tip)) return false;
+      if (main === undefined) main = refTip(cfg.repo, cfg.main, { remote: cfg.remote, git });
+      return !main || !anc(doneTipOf(x), main);
+    });
     return d ? `holds ${d.id}'s dropped work at ${doneTipOf(d).slice(0, 7)} (${lastEv(d, ['drop'])?.data?.why ?? 'dropped'}): start the lane again from ${cfg.main}, or reopen ${d.id}` : null;
   };
 }
@@ -414,6 +421,8 @@ export function onRuledDone(stateDir, runId, { tip, ruling, now, git = makeGit()
   const items = loadState(stateDir).items, r = items[runId], info = wtBranch(r?.data?.worktree, git);
   return info?.tip === tip ? writeDone(stateDir, items, r, info, { ruling, now, git }) : null;
 }
+// Serialize the only automatic DONE writer with the evidence recheck and append. Never hold this lock across Git or GitHub.
+const withDoneLock = (state, fn) => withLock(path.join(state, 'deliverables-generation.lock'), fn);
 // the one writer of a run's `done` (onRunDone, onRuledDone): info, the branch its worktree holds; ruling, the decision that counts it done
 function writeDone(stateDir, items, r, info, { ruling = null, now, git }) {
   if (!info || isMainBranch(info.branch) || nothingOffMain(r.data.worktree, info.tip, git)) return null;
@@ -428,7 +437,7 @@ function writeDone(stateDir, items, r, info, { ruling = null, now, git }) {
   // (its brief's heading) and the landing PR is titled by the newest (deliversOf) - never by the stage that created the record
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
   const after = landAfter(stateDir, r.data.lane, r.data.worktree, info.tip, git);
-  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers, after, ...(ruling ? { ruling } : {}) } }, opts);
+  if (ex) return withDoneLock(stateDir, () => record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers, after, ...(ruling ? { ruling } : {}) } }, opts));
   return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run', after, ruling }) }, opts);
 }
 /** what a deliverable delivers now: the title its newest `done` carries (that stage's brief heading), else the one it was created with | null */
@@ -752,9 +761,9 @@ export function revertRows(stateDir, now = Date.now()) {
  * latchMerged(stateDir, { project, git, gh ((args) -> { code, out, err }) | null = no PR step, now (() => Date), nowMs, dry, fresh }) ->
  * [{ dlv, ev, why }] (written unless dry). The page polls never call this; they read what it wrote (deliverablesView).
  *  1. an open / parked deliverable with a recorded PR and no merge latched since its last DONE: `gh pr view <url> --json
- *     state,mergedAt,mergeCommit` (cached in deliverables-pr.json; fresh = an open PR is asked past the cache: the beat saw main move)
- *     - merged at or after its last DONE = a `merged` event
- *     { how: pr, pr, url, merge_commit, merged_at };
+ *     state,mergedAt,mergeCommit,headRefOid,...` (cached in deliverables-pr.json; fresh = an open PR is asked past the cache: the beat saw main move)
+ *     - merged at or after its last DONE, with that tip in the PR head = a `merged` event
+ *     { how: pr, tip, pr, url, merge_commit, merged_at };
  *  2. an answered ruling question: merged -> `merged` { how: ruling, q }, open -> `still_open` { q }; the question is applied;
  *  3. a row git or the content check finds merged, nothing latched yet = a `merged` event { how: git | equivalent, tip };
  *  4. a row that cannot tell, open, never asked since its last DONE: ONE ruling question (mark merged / still open); an open ruling
@@ -764,6 +773,13 @@ export function revertRows(stateDir, now = Date.now()) {
 export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null, now, nowMs, dry = false, fresh = false } = {}) {
   const out = [], t = nowMs ?? (now ? now().getTime() : Date.now()), at = now ? { now } : {};
   const dlv = (ev, id, data, why) => { if (!dry) record(stateDir, { kind: 'deliverable', ev, id, by: 'checkin', data }, { views: false, ...at }); out.push({ dlv: id, ev, why }); };
+  // Even two DONEs in the same second at the same tip are different generations. A changed record waits for the next pass.
+  const latch = (it, data, why) => {
+    if (dry) return dlv('merged', it.id, data, why);
+    withDoneLock(stateDir, () => {
+      if (loadDeliverables(stateDir)[it.id]?.history.at(-1).seq === it.history.at(-1).seq) dlv('merged', it.id, data, why);
+    });
+  };
   const q = (e, why) => { if (!dry) record(stateDir, { kind: 'question', by: 'checkin', ...e }, { views: project.views || {}, ...at }); out.push({ dlv: e.data.deliverable ?? e.dlv, ev: `question ${e.ev}`, why }); };
   const lastDoneAt = it => { const e = lastEv(it, ['done', 'create']); return Date.parse(e?.data?.done_utc || e?.ts); };
   // road-hardening S1: a PR GitHub still reports MERGED is no evidence once it is older than the newest revert (it is the merge that was reverted)
@@ -773,7 +789,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
     const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head; b86-gaps S1: merge state; pr-fix-first S1: its checks
       const c = cache[url];
-      if (c && !((c.state === 'OPEN' || (last && c.state === 'CLOSED')) && (fresh || t - Date.parse(c.at) > PR_TTL))) return c;
+      if (c && !((c.state === 'OPEN' || (last && (c.state === 'CLOSED' || (c.state === 'MERGED' && !c.head)))) && (fresh || t - Date.parse(c.at) > PR_TTL))) return c;
       const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus,statusCheckRollup']);
       let j = null; try { j = r.code === 0 ? JSON.parse(r.out) : null; } catch { j = null; }
       if (!j?.state) return null;   // gh absent / offline / not logged in: asked again next tick
@@ -786,8 +802,10 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
       for (const h of it.history) if (h.ev === 'pr' && h.data?.url && h.data.url !== p.url) ask(h.data.url);   // the earlier rounds' PRs
       const c = ask(p.url, true);
       if (!c) continue;
-      if (c.state === 'MERGED' && c.merged_at && Date.parse(c.merged_at) >= lastDoneAt(it) && Date.parse(c.merged_at) > lastRevertAt(it))
-        dlv('merged', it.id, { how: 'pr', pr: p.number ?? null, url: p.url, merged_at: c.merged_at, ...(c.merge_commit ? { merge_commit: c.merge_commit } : {}) }, `PR #${p.number ?? '?'} merged ${c.merged_at}`);
+      const tip = lastEv(it, ['done', 'create'])?.data?.tip;
+      if (c.state === 'MERGED' && c.merged_at && Date.parse(c.merged_at) >= lastDoneAt(it) && Date.parse(c.merged_at) > lastRevertAt(it)
+        && tip && c.head && (tip === c.head || isAncestor(it.data.repo, tip, c.head, git)))
+        latch(it, { how: 'pr', tip, pr: p.number ?? null, url: p.url, merged_at: c.merged_at, ...(c.merge_commit ? { merge_commit: c.merge_commit } : {}) }, `PR #${p.number ?? '?'} merged ${c.merged_at}`);
     }
     if (!dry && JSON.stringify(cache) !== before) { const tmp = prFile(stateDir) + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(cache)); fs.renameSync(tmp, prFile(stateDir)); }
   }
@@ -802,12 +820,12 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
     }
     q({ ev: 'apply', id: x.id, data: { refs: [x.data.deliverable] }, dlv: x.data.deliverable }, `${x.id} applied`);
   }
-  const view = deliverablesView({ stateDir, project, now: t, git }), rows = view.rows, items = loadDeliverables(stateDir), asked = qs();
+  const items = loadDeliverables(stateDir), view = deliverablesView({ stateDir, project, now: t, git }), rows = view.rows, asked = qs();
   for (const r of rows) {
     const it = items[r.id];
     if (!it || !['open', 'parked'].includes(it.state)) continue;
     if (r.merged_how && !r.merge_latched)
-      dlv('merged', r.id, { how: r.merged_how, ...(r.tip ? { tip: r.tip } : {}), ...(r.merge_commit ? { merge_commit: r.merge_commit } : {}) }, r.state_word);
+      latch(it, { how: r.merged_how, ...(r.tip ? { tip: r.tip } : {}), ...(r.merge_commit ? { merge_commit: r.merge_commit } : {}) }, r.state_word);
     const openQ = asked.find(x => x.data.deliverable === r.id && x.state === 'open');
     if (r.state !== 'unknown') { if (openQ) q({ ev: 'withdraw', id: openQ.id, data: { why: `${r.id} is ${r.state_word}: no ruling needed (closed by the tick)` }, dlv: r.id }, `${openQ.id} withdrawn`); continue; }
     if (it.state !== 'open' || openQ || asked.some(x => x.data.deliverable === r.id && Date.parse(x.created) >= lastDoneAt(it))) continue;

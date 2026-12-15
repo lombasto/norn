@@ -51,5 +51,8 @@ export function steps(list, io) {
 export const generic = (plan, installed) => ({
   plan, installed,
   install(o, io = realIo) { const p = plan(o); for (const f of p.files) io.write(f.path, f.content, f.encoding); steps(p.install, io); return p; },
-  remove(o, io = realIo) { const p = plan(o); steps(p.remove, io); return p; },
+  remove(o, io = realIo, { ifInstalled = false } = {}) {
+    if (ifInstalled && !installed(o, io)) return null;
+    const p = plan(o); steps(p.remove, io); return p;
+  },
 });

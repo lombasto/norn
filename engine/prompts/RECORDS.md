@@ -53,7 +53,7 @@ writer's RUN id from env `META_RUN_ID` (null for the owner). State = fold of eve
 | question | open, answered, applied, superseded, withdrawn | create: controller, checkin, launcher (a run's one path: its NOTES asks, one Q each at its end, runasks.mjs; an "Owner-only questions" section's are owner_only). answer: owner only (dashboard button, or the interactive controller relaying the owner's words verbatim with via=chat, or a controller / check-in copying the owner words a decision recorded: from DEC-m, relayed_by). apply (answered -> applied): controller, checkin, citing refs. supersede (open/answered -> superseded): controller, checkin, citing an OWNER record (DIR / answered Q / owner DEC) or a newer Q. withdraw: controller, checkin (asker no longer needs it). reopen: owner. say (open, no state change): owner. reply (open, no state change): controller, checkin. |
 | decision | in-force, overruled, superseded | create: controller, checkin, owner. overrule: owner (creates a rework note for the lane). supersede: controller / checkin only by a newer DEC; an owner DEC only by an owner record (rule iv). |
 | directive | active, done, superseded, revoked | create: owner (dashboard, talk reply `DIRECTIVE:` line, or chat via=chat). done (one-shot executed): controller, checkin with refs. supersede: controller / checkin ONLY citing a newer owner DIR/answer; owner any time. revoke: owner (dashboard delete). |
-| lane | active, parked, done, archived | create / park / unpark / done: controller, checkin. archive / unarchive: owner, controller. Parked is set by the Q that blocks it and cleared by its apply. claim {until, holder, why} / release (a hold, flag only): controller, owner - while held, a check-in write on the lane exits 5 (`norn lane claim / release`). |
+| lane | active, parked, done, archived | create / park / unpark / done: controller, checkin. archive / unarchive: owner, controller. Closing a blocking question transfers its park to the next blocker in `open` or `answered` state. Only the last closure releases the lane; manual parks remain. claim {until, holder, why} / release (a hold, flag only): controller, owner - while held, a check-in write on the lane exits 5 (`norn lane claim / release`). |
 | run | running, exited, lost, killed (+ flag reviewed) | start / end / lost: launcher (supervisor), status pass (lost only, when the heartbeat is > 120 s old). kill: owner (dashboard Stop) / controller. review: checkin, controller. Agents write NO records. |
 Not security (any local process can write the file - same as today); it is consistency + audit: every event names role + run.
 
@@ -89,7 +89,13 @@ Each tick's STATUS.md gets a `## Records` block from `norn rec list --open`. CHE
 ledger line or withdraw it. The owner sees each closure in the record history and can `reopen`. The dashboard never decides.
 
 ## 3.7 Concurrency + integrity
-Lock = exclusive create of `records.lock` (`wx`), retry 25 ms, stale after 10 s (holder pid + ts inside); append one line with
+For supersession, compare counters within one home. Across homes, use the order in which the merged fold committed
+the creations, not the homes' independent counters. The owner-only restrictions still apply.
+
+Lock = exclusive link of a complete `records.lock` (host, pid, start, timestamp and unique token), retry 25 ms.
+Only a confirmed dead local process permits takeover of an identified writer's lock. A live or foreign PID never
+expires by age. A timestamped anonymous marker expires after 10 s. Reapers serialize and recheck the exact record.
+While holding the lock, append one line with
 fsync; regenerate views atomically (temp + rename, the dashboard's `atomic()` today). A view whose hash differs from the last
 generated hash is NOT overwritten: the dashboard Inbox shows it as a needs-you item ("Let Norn take it back" = a .bak of the hand
 text, then regenerated; "Keep my version" = recorded in views/kept.json, never overwritten). Daily backup copy at the first tick after 00:00 UTC.

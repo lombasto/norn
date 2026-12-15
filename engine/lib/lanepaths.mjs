@@ -12,7 +12,7 @@ import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs } from './lifecycle.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
-import { landableRun, onRuledDone } from './deliverables.mjs';
+import { landableRun, onRuledDone, droppedIn, deliverableConfig } from './deliverables.mjs';
 
 // work-order W5r2: a lane's next stage QUEUED behind its PR (RUN-b-1834 under RUN-b-1835's fix on doc-findings-view, RUN-b-1838 under RUN-b-1837's
 // on work-order) has not touched the worktree: it neither holds the path nor is the lane's last run. Only a claimed / running run, which may
@@ -47,6 +47,16 @@ export function pathGate(l, work, decisions, at) {
   return w.tip === land.tip ? { run: land.run, ...w, ruling: land.ruling } : null;
 }
 
+// Both the push and the follower PR must respect a run's drop and a branch still carrying dropped work, even with no live row.
+export function pathDrop({ run, branch, tip }, dlvs, dropped) {
+  // At the run's own tip, use the same ruling as the lane page. A replacement tip still needs the ancestry check.
+  if (!run.end?.head || run.end.head === tip) {
+    const w = workByRecords(run, dlvs.filter(d => d.data.lane === run.data.lane));
+    if (w.where === 'dropped' && w.track?.step !== 'superseded') return w.what;
+  }
+  return dropped({ branch, tip });
+}
+
 /**
  * The tick's step, and the run's end's for its own lane (work-order W5: norn lane land, lanes.mjs landLane). o: { project (file, root,
  * briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, out } (the meta CLI; none = nothing can be
@@ -62,6 +72,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
   const was = readJsonS(lanePathsFile(state)), before = was?.paths || {};
   const readDlvs = () => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
   let dlvs = readDlvs();
+  const dropped = droppedIn(dlvs, deliverableConfig(p), git);
   const byLane = {}, holds = (() => { try { return loadShared(state, 'lane').items; } catch { return {}; } })();
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
   const paths = lane ? Object.fromEntries(Object.entries(before).filter(([k]) => k !== lane)) : {}, out = [], decisions = Object.values(st.items).filter(i => i.kind === 'decision');
@@ -94,11 +105,8 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // tick-limit M1: a tip with no commit past main had no row, so every tick counted it again (82 lanes, 55 s): on-main carries it at that
     // tip. Only on git's answer - a count that failed is no fact
     if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); else if (count != null) set({ state: 'on-main', sha: tip.slice(0, 7) }); continue; }
-    // RM-b-69 S3: work the owner dropped is never pushed, staged, stuck or at risk - by the one landing rule (lanestate.mjs workByRecords:
-    // a drop ruling on the run, or its deliverable dropped; superseded work is carried elsewhere, not dropped). A commit made after the
-    // run's end is new work: the tip is no longer its end commit, and the lane takes the normal path
-    const w = workByRecords(r, dlvs.filter(d => d.data.lane === name));
-    if (w.where === 'dropped' && w.track?.step !== 'superseded' && (!r.end?.head || r.end.head === tip)) { set({ state: 'dropped', why: w.what }); continue; }
+    const drop = pathDrop(gate, dlvs, dropped);
+    if (drop) { set({ state: 'dropped', why: drop }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));
     if (live) { set({ state: 'staged', merge: live.id }); continue; }
     // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it

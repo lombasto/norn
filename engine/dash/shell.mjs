@@ -7,8 +7,9 @@
 // 2026-11-20, header-agents S5): the Workers box (widgets.mjs workersBox), the check-ins group box (checkinStatus + Pause + Run tick now) and the cog
 // (renderCog), which opens Settings over the page - Settings is on neither the bar nor the More sheet; right of the cog, Norn's version (renderVersion).
 // LANES and RUNS build on: BAR / MORE ids, renderBar / renderMore / renderStatus markup ids (#tabs, #tab-<id>, #more-sheet,
-// #status-strip), PAGE_KEYS (add or narrow a page's keys here), routeTab.
-import { TABS } from './ui.mjs';
+// #status-strip), PAGE_KEYS (from the page descriptors in ui.mjs), routeTab.
+import { TABS, PAGES } from './ui.mjs';
+import { acts as inboxActs } from './pages/inbox-acts.mjs';
 import { esc, fin, int, pct, fmtTime, worstState, scopeWords } from './cells.mjs';
 import { reachPanel } from './pages/settings.mjs';
 import { svg, G } from './icons.mjs';
@@ -23,7 +24,22 @@ const HEALTH = MORE[0][1];
 const LABEL = Object.fromEntries(TABS);
 
 /** the page a ?tab= value opens: a page id itself (or the setup page), anything else Lanes */
-export const routeTab = id => (id === 'adopt' || TABS.some(t => t[0] === id) ? id : 'lanes');
+export const routeTab = id => (Object.hasOwn(PAGES, id) ? id : 'lanes');
+
+// A handler has one owner. Capture the owner at registration so the dispatched function and its count cannot drift.
+export function pageActions(useCount, local = {}) {
+  const table = Object.create(null);
+  function register(url, acts) {
+    for (const [key, run] of Object.entries(acts)) {
+      if (table[key]) throw new Error(`duplicate dashboard action: ${key}`);
+      table[key] = (b, c, e) => { useCount.count(url, key); return run(b, c, e); };
+    }
+  }
+  for (const [id, page] of Object.entries(PAGES)) if (page.acts) register(page.actsUrl ?? `/pages/${id}-acts.mjs`, page.acts);
+  register('/pages/inbox-acts.mjs', inboxActs);   // controller window, on every page
+  register('/', local);
+  return table;
+}
 
 const href = (project, id) => esc(`?project=${encodeURIComponent(project ?? '')}&tab=${id}`);
 const dot = (st, words) => (st === 'warn' || st === 'bad' ? `<span class="dot tone-${st}" role="img" aria-label="${esc(words)}"></span>` : '');
@@ -108,16 +124,7 @@ export function renderStatus(s, ctx = {}) {
 // (CI-47466891083). dash-speed S11a (RM-b-82, DEC-b-387): `derived` names its parts - a quiet Lanes page refetched 12 of 16 tabs at the
 // 15 s cap of one coarse event. A page key is a file or a part: roadmap is both (the tree's hash, roadmap.jsonl: the roadmap changed),
 // guard both (the Guard's logs, guard.jsonl's alarms: the pages listing every part show either); the strip tells them apart.
-/** the stream's `derived` parts (routes/stream.mjs sig + each module's sig hook, urgent's ins) */
-export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'roadmap', 'account', 'guard', 'ins'];
-// a tab whose reads are not traced part by part lists every part
-export const PAGE_KEYS = {
-  lanes: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'],   // /api/lanes (worldOf: deliverables from git, the plan, the branch scan, the tree), /api/plan, /api/branches
-  runs: ['runs', 'records', 'mail', ...PARTS],
-  spend: ['records', 'runs', ...PARTS], slop: PARTS, tests: ['runs', ...PARTS], code: PARTS, context: PARTS,
-  records: ['records'], ledger: ['ledger'], docs: ['docs', 'ins'],   // /api/docs: the project's docs and the instruction scan's rows
-  dwarves: ['runs', 'records', 'deliverables'], roadmap: ['records', 'runs', 'deliverables'], settings: ['state', ...PARTS], adopt: ['records', ...PARTS],
-};
+export const PAGE_KEYS = Object.fromEntries(Object.entries(PAGES).map(([id, page]) => [id, page.keys]));
 // what /api/strip reads (routes/shell.mjs statusStrip): the fold (records, runs), the lane counts (worldOf: deliverables, the deliverables
 // from git, the plan, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live usage,
 // the slop meter (the guard part) - never mail, collide, guard / waiver / instruction records, the ledger, the docs, the account usage

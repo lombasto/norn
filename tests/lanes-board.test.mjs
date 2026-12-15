@@ -11,6 +11,7 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
 import { LANE_SHOW, lanes, lanesPage, laneDetail } from '../engine/dash/pages/lanes.mjs';
+import { pageState } from '../engine/dash/ui.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const run = (s, lane, extra = {}) => record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, ...extra } }).id;
@@ -254,8 +255,7 @@ test('lanes-planned S3: the Planned chip hides and shows the group (on by defaul
   assert.equal((h.match(/<article class="lrow/g) || []).length, 3, 'one running lane and two planned items: three rows');
   const off = lanes({ lanes: [run], planned: two }, ctx({ laneShow: ALL.filter(k => k !== 'planned') }));
   assert.doesNotMatch(off, /g-planned|lplan/, 'the chip off: no Planned group'); assert.match(off, /data-show="planned" aria-pressed="false"/);
-  const html = fs.readFileSync(fileURLToPath(new URL('../engine/dash/index.html', import.meta.url)), 'utf8');
-  assert.match(html, /const laneShowQs = v => \{ const k = String\(v \?\? ''\)\.split\(','\)\.filter\(x => LANE_SHOW\.some/, '&show= keeps every LANE_SHOW id, planned among them');
+  assert.deepEqual([...pageState('lanes', new URLSearchParams(`show=${ALL.join(',')},bogus`)).laneShow], ALL, '&show= keeps every LANE_SHOW id, planned among them');
   assert.match(lanes({ lanes: [], planned: two }, { now: NOW, laneOpen: new Set() }), /g-planned/, 'on by default');
   // index.html applyFilters hides a [data-rows="lanes"] .lrow whose text lacks the filter: a planned row is one, with its title, id and lanes in its text
   const board = h.slice(h.indexOf('data-rows="lanes"')), r = text(board.slice(board.indexOf('id="plan-p.RM-10"'), board.indexOf('</article>', board.indexOf('id="plan-p.RM-10"'))));

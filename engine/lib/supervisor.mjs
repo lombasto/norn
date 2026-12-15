@@ -172,7 +172,7 @@ Object.assign(env, { META_RUN_ID: run, META_RUN_STATE: path.resolve(state), META
 
 let cmd;
 try { cmd = buildCommand({ ...spec, result: RESULT, resultDir: RESULT_DIR }); } catch (e) { finish(null, null, String(e.message)); }
-// a prompt too long for the command line (common.mjs PROMPT_ARG_MAX): the executor reads it from a file in the run's result dir (writeInput)
+// Long prompts and briefs with run-specific instructions go in the run's result dir, by file or on stdin.
 if (cmd?.input !== undefined) {
   try { writeInput(cmd, RESULT_DIR); }
   catch (e) { finish(null, null, `prompt file not written: ${e.message}`); cmd = null; }
