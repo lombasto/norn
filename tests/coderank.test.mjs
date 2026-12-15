@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { RANK, rank, readRank, rankCmd, rankHead } from '../engine/lib/coderank.mjs';
+import { LIMITS, reach } from '../engine/lib/codegraph.mjs';
+import { browserOf } from '../engine/lib/codemapgraph.mjs';
 import { tickRank } from '../engine/lib/codecli.mjs';
 
 after(cleanTmp);
@@ -186,6 +188,25 @@ test('the head line names both computers and the day the copy ends; with no copy
   assert.deepEqual(r.measured.use.homes, { b: { to: '2026-12-02' } });
   assert.match(rankHead(r), /; use since \S+ \(30 days; runs node 500; 2 computers \(here and home b to 2026-12-02\)\);/);
   assert.doesNotMatch(rankHead(r), /this computer/);
+});
+
+test('a shared module past the reach display limit is still browser code, not a delete candidate', () => {
+  const root = mkTmp('rank-reach-'), boot = 'boot.mjs', last = 'shared.mjs', server = 'server.mjs';
+  fs.writeFileSync(path.join(root, 'index.html'), '<script type="module" src="./boot.mjs"></script>');
+  const imports = Array.from({ length: 500 }, (_, i) => `part${i}.mjs`);
+  const graph = { root, ...graphOf([ENTRY, server, boot, ...imports, last], [
+    ...imports.map(f => [boot, f]), [imports[0], last, 'dynamic'], [ENTRY, last], [ENTRY, server],
+  ]) };
+  const shown = reach(graph, [boot], { reverse: false });
+  assert.equal(shown.rows.length, LIMITS.rows);
+  assert.equal(shown.truncated, 1);
+  assert.ok(!shown.rows.some(x => x.file === last));
+  const browser = browserOf(graph, ['index.html']), index = { sha: SHA, files: [row(last, 300), row(server, 300)] };
+  const r = rank(input({ graph, browser, index }));
+  assert.deepEqual(of(r, server).readings, ['delete']);
+  assert.deepEqual(of(r, last).readings, []);
+  assert.match(of(r, last).why, /^browser code;/);
+  assert.ok(browser.has(last));
 });
 
 // RM-a-95 S3: the page's own counts (the source browser) measure browser code; with no such source it stays "browser code"

@@ -11,7 +11,7 @@ import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
 import { liveRuns, sweepLost, STALE_MS } from './runs.mjs';
-import { spendSince, jsonSpendSince } from './usage.mjs';
+import { spendSince, jsonSpendSince, usageCatalogue } from './usage.mjs';
 import { liveNow, readingFile, readingStamp } from './liveusage.mjs';
 import { capKey, capDefault, capsOfRun, runHarness } from './executors.mjs';
 import { BUILT_IN } from './models.mjs';
@@ -62,12 +62,15 @@ export function ciMainLine({ repo, workflow, branch = 'main', subdir, name, cach
   return `${label} ${on ? 'green' : r.conclusion || r.status || 'unknown'} ${r.headSha.slice(0, 9)} ${age(now - Date.parse(r.createdAt))}${on ? ` (macOS not checked on ${r.headSha.slice(0, 7)}: ${gap.why})` : ''}`;
 }
 
+// Keep one catalogue across all sources and calibration windows of a reading, even if a refresh lands mid-count.
+const spendSnapshot = o => o.cat ? o : { ...o, cat: usageCatalogue(o) };
 /** usage-priced S1 (DEC-a-879): the account's list-price spend in [sinceMs, until), by source: transcripts, check-in and dashboard chat
  * result jsons (each message / modelUsage entry x its model's list price: livecost.usageUsd, the one pricer). -> { tr, ck, chat ($),
  * cr { tr, ck, chat } (cache reads), usdByFamily (list $ per catalogue family: the model readings, the by-model split) } */
 export function accountSpend(o, sinceMs, { transcripts = true, until = Infinity } = {}) {
-  const tr = transcripts ? spendSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until }) : { usd: 0, cr: 0, usdByFamily: {} };
-  const ck = jsonSpendSince(o.usageJson?.checkin, sinceMs, { until }), chat = jsonSpendSince(o.usageJson?.chat, sinceMs, { until }), usdByFamily = {};
+  const { cat } = spendSnapshot(o);
+  const tr = transcripts ? spendSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until, cat }) : { usd: 0, cr: 0, usdByFamily: {} };
+  const ck = jsonSpendSince(o.usageJson?.checkin, sinceMs, { until, cat }), chat = jsonSpendSince(o.usageJson?.chat, sinceMs, { until, cat }), usdByFamily = {};
   for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.usdByFamily)) usdByFamily[k] = (usdByFamily[k] || 0) + v;
   return { tr: tr.usd, ck: ck.usd, chat: chat.usd, cr: { tr: tr.cr, ck: ck.cr, chat: chat.cr }, usdByFamily };
 }
@@ -129,7 +132,8 @@ const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue f
  * to this one, still computed, and said. reading (the rated one) is null unless state is 'ok' or 'stale'; asCalibrated is the reading of the
  * two other states (DEC-a-821: no rate, so the calibrated per cent while its own week lasts, 0 % in a later week), else null. No calibrated
  * family = no transcript read. */
-export function modelReadings(o, now = new Date()) {
+export function modelReadings(sources, now = new Date()) {
+  const o = spendSnapshot(sources);
   const B = o.budget || {}, cal = B.model_calib || {}, resetIso = weekReset(B, liveNow(o, now.getTime())).iso, resetMs = Date.parse(resetIso ?? '');
   const weekStartMs = Number.isFinite(resetMs) ? weekStart(resetMs, now.getTime()) : null;
   const isCal = f => Number.isFinite(cal[f]?.pct) && Number.isFinite(Date.parse(cal[f]?.time_utc ?? ''));
@@ -268,7 +272,8 @@ export function trailingRate(o, B, now) {
 }
 // rate-override S1 (DEC-b-200): the owner's lift in force -> its one line: who, since, until, the rate and cap it lifted, the why
 const liftLine = l => `- rate hold lifted: by ${l.by} since ${utcMin(new Date(l.at))} until ${utcMin(new Date(l.until))} (rate then ${l.rate === null ? 'n/a' : N(l.rate, 2) + ' %/h'} vs cap ${cs(l.cap)}; ${l.why}); ends by itself; the weekly stop still holds`;
-function usageSection(o, B, now, items) {
+function usageSection(sources, B, now, items) {
+  const o = spendSnapshot(sources);
   const L = ['## Usage'];
   const per = Number(B.usd_per_pct), { winStart, winUsd, hours, rate, cap, measured, api, over } = trailingRate(o, B, now);
   const est = weeklyEstimate(o, now, { transcripts: measured }), { all } = est, cal = est.calib;

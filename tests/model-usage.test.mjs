@@ -53,6 +53,36 @@ test('a new Opus id inherits the family hold; refresh resolves an unknown alias 
   assert.equal(after.usdByFamily.opus, after.usd);
 });
 
+test('the guard resolves explicit and default models against the current home, including live-only aliases', () => {
+  const fx = fixture([[R, 1e6, OPUS]]), home = path.dirname(fx.state), alias = 'claude-preview', model = 'claude-opus-8-1';
+  const B = budget({ claude_model: alias, model_calib: { opus: { pct: 90, time_utc: iso(R) } } });
+  const hold = (spec, state = fx.state) => modelHold({ executor: 'claude', budget: B, ...spec }, state, { models: [{ family: 'opus', reading: 96 }] });
+  assert.equal(hold({ model: alias }), null);
+  fs.writeFileSync(catalogueFile(home), JSON.stringify({ sources: { claude: { models: [{ id: model }], aliases: { [alias]: model } } } }));
+  assert.equal(hold({ model: alias })?.model, 'opus');
+  assert.equal(hold({ stateRoot: home }, fx.t)?.model, 'opus');
+  assert.equal(hold({ model: 'opus' })?.model, 'opus', 'launch still accepts built-in aliases absent from the live list');
+  assert.equal(hold({ model: 'sonnet' }), null);
+});
+
+test('status refreshes the family of check-in, chat and transcript spend together across the calibration point', () => {
+  const T = R + D, alias = 'claude-preview', fx = fixture([[T + H, 50e6, alias]]), home = path.dirname(fx.state);
+  const result = (name, ms) => {
+    const file = path.join(fx.t, name + '.json'), at = new Date(ms);
+    fs.writeFileSync(file, JSON.stringify({ modelUsage: { [alias]: { cacheReadInputTokens: 100e6 } } }));
+    fs.utimesSync(file, at, at);
+    return [file];
+  };
+  const B = budget({ ...weekly(T), model_calib: { opus: { pct: 40, time_utc: iso(T) } } });
+  const o = { budget: B, projectsDir: fx.projectsDir, usageJson: { checkin: result('checkin', T - H), chat: result('chat', T + H) }, live: null };
+  const now = new Date(T + 2 * H), read = () => buildStatus({ ...o, state: fx.state, project: 'demo', now }).reading.models[0];
+  assert.equal(read().rated, false);
+  const model = 'claude-opus-8-1';
+  fs.writeFileSync(catalogueFile(home), JSON.stringify({ sources: { claude: { models: [{ id: model }], aliases: { [alias]: model } } } }));
+  assert.equal(read().reading, 100, '40 % on the check-in, then 40 % from chat and 20 % from the transcript');
+  assert.equal(modelReadings({ ...o, stateRoot: home }, now).models[0].reading, 100, 'calibration has a state root but no project cache');
+});
+
 test('(a) spendSince sums cache reads, and list $ by family; a v2 cache file (no $) is rebuilt, never read; result JSONs split by modelUsage', () => {
   const now = Date.now(), fx = fixture([[now - 3 * H, 400e6, FABLE], [now - 2 * H, 300e6, OPUS], [now - H, 7e6, '<synthetic>'], [now - H / 2, 5e6, undefined]]);
   const cacheFile = path.join(fx.t, 'usage-cache.json'), size = fs.statSync(fx.f).size, c2 = x => Math.round(x * 100) / 100;
