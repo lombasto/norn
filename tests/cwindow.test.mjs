@@ -502,7 +502,7 @@ test('X2a the window\'s filter `runs` hides the chat rows and is kept over a rel
   for (const bad of ['{"mode":"floating","filter":"x"}', 'not json']) { const s = memStore(); s.setItem(KEY, bad); const v = spyView(); mk({ store: s, view: v }); assert.equal(v.filters.at(-1), 'all', bad); }
 });
 
-test('X2a the "/" menu opens under the window\'s box', async () => {
+test('X2a the "/" menu opens under the window\'s box', async t => {
   const view = spyView(), h = mk({ view, home: async () => FEED, menu: (t, st) => (t === '/' ? `<ul class="slash"><li>/status ${Object.keys(st?.norn_commands ?? {}).join(' ')}</li></ul>` : '') });
   h.cw.set('floating'); await flush();
   const m = menuOf(h.cw); assert.ok(m, 'a menu in the window'); assert.equal(m.parentNode, h.cw.box.parentNode, 'under its box (the box\'s composer)'); assert.equal(m.hidden, true);
@@ -512,7 +512,12 @@ test('X2a the "/" menu opens under the window\'s box', async () => {
   h.cw.box.fire('focus'); assert.equal(m.hidden, false, 'the box focused again with "/" in it'); h.doc.activeElement = null; h.cw.box.fire('blur'); assert.equal(m.hidden, true, 'gone when the box loses the focus');
   h.cw.box.value = 'hello'; h.doc.activeElement = h.cw.box; h.cw.box.fire('input'); assert.equal(m.hidden, true, 'no "/": no menu');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
-  assert.match(html, /menu: slashMenu/, 'the page\'s one menu function'); assert.match(html, /d\.act === 'slash'\) \{ const t = chatBox\(\)/, 'a pick goes into the box shown');
+  assert.match(html, /menu: slashMenu/);
+  const old = globalThis.document, box = { focus() {} };
+  t.after(() => { if (old === undefined) delete globalThis.document; else globalThis.document = old; });
+  globalThis.document = { querySelectorAll: () => [m] };
+  pageActions({ count() {} }).slash({ dataset: { slash: '/status' } }, { chatBox: () => box, draftNote() {} });
+  assert.equal(box.value, '/status '); assert.equal(m.hidden, true);
 });
 
 // cw-looks B4 (controller note, CI PR #758): "/" typed before the first feed passed a null state to the menu, which threw - the menu draws
@@ -597,7 +602,9 @@ test('X2b Use from the next turn posts /api/chat/pick from the window', async ()
   assert.match(html, /const pickOf = k => \$\(`#pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s picker');
   assert.match(html, /const pickNow = \(\) => \{ const ex = pickOf\('executor'\)\?\.value, sw = !!ex && ex !== pickSt\(\)\?\.executor;\s*return post\('\/api\/chat\/pick', \{ project: cwin\.shows, \.\.\.\(sw \? \{ executor: ex \} : \{ model: pickOf\('model'\)\.value \}\), effort: pickOf\('effort'\)\.value \}\); \};/, 'and post the window\'s choice: its project, the executor when it changed (else the model), the effort');
   assert.match(html, /pickSt = \(\) => cwin\.fed/, 'the Make-default button is judged against the window\'s status');
-  assert.match(html, /if \(d\.act === 'chat-pick'\) \{ act\(async \(\) => \{ await pickNow\(\); cwin\.feedPoke\(\); \}\)/, 'the window reads its feed again after a pick (its chip shows the new model)');
+  const order = [];
+  await pageActions({ count() {} })['chat-pick']({}, { act: fn => fn(), pickNow: () => order.push('pick'), cwin: { feedPoke: () => order.push('feed') } });
+  assert.deepEqual(order, ['pick', 'feed']);
   assert.match(html, /\/\^pick-\(executor\|model\|effort\)\$\/\.test\(e\.target\.id\)/, 'a change in the picker (executor, model, effort) re-judges Make default');
   // a feed redraw while the picker is open keeps what he chose in the selects (the page's homeKeep rule)
   const sel = { id: 'pick-model', value: 'claude-opus-5-5' }, dt = { open: true };
@@ -671,7 +678,9 @@ test('X2d the act cw-panel opens the panel on Needs you, on a question or a card
   viewBtn(h.cw, 'Orders').fire('click'); await flush(); h.cw.question('inbox-speed'); await flush();
   assert.equal(viewBtn(h.cw, 'Needs you').getAttribute('aria-pressed'), 'true', 'back on Needs you'); assert.equal(panelOf(h.cw).dataset.q, 'inbox-speed', 'a card id is marked too');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
-  assert.match(html, /'cw-panel': b => cwin\.question\(b\.dataset\.id\)/, 'one act, in the one acts table');
+  const ids = [];
+  pageActions({ count() {} })['cw-panel']({ dataset: { id: 'Q-1' } }, { cwin: { question: id => ids.push(id) } });
+  assert.deepEqual(ids, ['Q-1']);
   assert.match(html, /<button class="ghost" id="needs-btn" data-act="cw-panel"/, 'the phone header\'s needs button opens the panel');
   assert.doesNotMatch(html, /tab=inbox/, 'no link to a page of questions: the panel is their one place');
 });
@@ -707,7 +716,9 @@ test('M1b picking another project in the window\'s head shows that project\'s co
   assert.match(on, /chatView\.open\(p\)[^\n]*cwStream\(p\)/, 'the window\'s chat mount re-pointed, its live lines with it'); assert.doesNotMatch(on, /S\.project =|render\(|goTo\(|history\./, 'the page stays where it is');
   assert.match(html, /post\('\/api\/chat\/send', \{ project: cwin\.shows, text \}\)/, 'his words go to the project the window shows');
   assert.match(html, /const pickNow = [^\n]*\n\s*return post\('\/api\/chat\/pick', \{ project: cwin\.shows,/, 'the picker\'s post names the window\'s project (cwin.shows)');
-  assert.match(html, /post\('\/api\/chat\/default', \{ project: cwin\.shows \}\)/);
+  const defaults = [];
+  await pageActions({ count() {} })['chat-default']({}, { act: fn => fn(), pickNow() {}, post: (...a) => defaults.push(a), cwin: { shows: 'k', feedPoke() {} } });
+  assert.deepEqual(defaults, [['/api/chat/default', { project: 'k' }]]);
   // its live lines: the page's stream is the header's one project, so another project's lines ride a stream of its own while the two differ
   const ws = html.slice(html.indexOf('function cwStream'), html.indexOf('\n}', html.indexOf('function cwStream')));
   assert.match(ws, /p === S\.project \|\| S\.project === 'all'/, 'none while the window shows the header\'s project'); assert.match(ws, /new EventSource\(`\/api\/stream\?project=\$\{encodeURIComponent\(p\)\}`\)/);
@@ -903,7 +914,7 @@ test('B14 the copy act with no clipboard (plain http) or a refused one says why 
 test('B14 index.html\'s one click listener hands the click to the act (its point picks the copy control)', () => {
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /const ab = e\.target\.closest\('\[data-act\]'\), af = ab && ACTS\[ab\.dataset\.act\]; if \(af\) \{ af\(ab, C, e\); return; \}/);
-  const event = { clientX: 12 }, table = pageActions({ count() {} }, { point: (b, c, e) => e });
+  const event = { clientX: 12 }, table = pageActions({ count() {} }, { example: { acts: { point: (b, c, e) => e } } });
   assert.equal(table.point({}, {}, event), event, 'the counting wrapper hands the click on too');
 });
 

@@ -8,6 +8,7 @@
 // dash-speed S14: the typed words leave the box for the thread at once (pending); refused, that row stays marked failed with the reason
 // and a Retry, and the words go back to the box. A reply the state stream brings lands in its question's thread at once (recLand).
 // readable-text S2: also the prose renderer's acts for every page's text (open a file, a doc, an alarm's run; copy a path; more / less).
+import { confirmAct } from '../confirm.mjs';
 import { sendingMsg, failNote, liveMsg } from './inbox.mjs';
 // inbox-live S3 (owner: "it should just be click to select the card itself (highlighting the card) and then the choose button is for
 // choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it. The
@@ -204,6 +205,19 @@ export function proseLinks(c) {
   }
 }
 export const acts = {
+  'cw-panel': (b, { cwin }) => cwin.question(b.dataset.id),
+  'slash': ({ dataset: d }, { chatBox, draftNote }) => { const t = chatBox(); t.value = d.slash + ' '; draftNote(t); t.focus(); for (const m of document.querySelectorAll('.slashmenu')) m.hidden = true; },
+  'chat-pick': (b, { act, pickNow, cwin }) => act(async () => { await pickNow(); cwin.feedPoke(); }),
+  'chat-default': (b, { act, pickNow, post, cwin }) => act(async () => { await pickNow(); await post('/api/chat/default', { project: cwin.shows }); cwin.feedPoke(); }),
+  'chat-send': (b, { chatSend }) => chatSend(),
+  'chat-retry': (b, { chatOut, chatSend }) => { const x = chatOut.get('chat'); if (x?.state === 'failed') chatSend(x.text); },
+  'approve': ({ dataset: d }, { act, post }) => act(() => post('/api/chat/approve', { project: d.project, id: d.id, verdict: d.verdict })),
+  'undo': ({ dataset: d }, { act, post }) => { if (confirmAct({ does: 'Undo this: Norn takes back what this card did.' })) return act(() => post('/api/chat/undo', { project: d.project, line: Number(d.line) })); },
+  'handedit': ({ dataset: d }, { act, post }) => act(() => post('/api/handedit', { project: d.project, file: d.file, choice: d.choice })),
+  'hold-resume': ({ dataset: d }, { act, post }) => act(() => post('/api/pause', { project: d.project, resume: 'all' })),
+  'audit-accept': ({ dataset: d }, { act, post }) => { if (confirmAct({ does: 'Accept this change: Norn records a decision and a directive that ask the next check-in to make it. Norn edits no file itself.', undo: 'Revoke the directive on the Records page' })) return act(() => post('/api/audit', { project: d.project, id: d.id, verdict: 'accept' })); },
+  'audit-decline': ({ dataset: d }, { act, post }) => act(() => post('/api/audit', { project: d.project, id: d.id, verdict: 'decline' })),
+  'adv-approve': ({ dataset: d }, { dirSend }) => { dirSend({ project: d.project, text: d.text, card: d.id }); },
   // a question's one Answer (B3; the thread's question draws the same card and Answer since cw-looks B5, home.mjs qOpts / answerBtn; the Tests page's buttons carry their choice). With a
   // card selected it answers with it - I1 (PLAN 3.6): words in the question's box go with it exactly as he typed them (no trim, no
   // rewrite: the dashboard records them itself); an empty box = the card's own "(b) text". With none, INBOX-REPLIES: the words are a

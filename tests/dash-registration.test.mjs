@@ -67,15 +67,14 @@ test('switching views drops incompatible selections, but a dossier keeps its dwa
   selectPage(s, 'records'); assert.equal(s.dwarf, null);
 });
 
-test('page and window handlers resolve once; a local action cannot silently replace one', () => {
-  const counts = [], counter = { count: (...args) => counts.push(args) }, click = {};
-  const table = pageActions(counter, { local: (b, c, event) => event });
-  const keys = Object.values(PAGES).flatMap(page => Object.keys(page.acts ?? {})).concat(Object.keys(inbox), 'local');
-  assert.deepEqual(Object.keys(table).sort(), keys.sort());
-  for (const key of keys) assert.equal(typeof table[key], 'function', key);
-  assert.throws(() => pageActions(counter, { 'home-names-save'() {} }), /duplicate dashboard action: home-names-save/);
-  assert.equal(table.local(null, null, click), click);
-  assert.deepEqual(counts, [['/', 'local']]);
+test('each page owns its handlers; a second page cannot replace a page or window action', () => {
+  const counter = { count() {} }, table = pageActions(counter);
+  for (const [id, page] of Object.entries(PAGES)) {
+    assert.ok(Object.keys(page.acts).length, id);
+    for (const key of Object.keys(page.acts)) assert.equal(typeof table[key], 'function', key);
+  }
+  for (const key of Object.keys(inbox)) assert.equal(typeof table[key], 'function', key);
+  for (const key of ['home-names-save', 'answer', 'sub']) assert.throws(() => pageActions(counter, { ...PAGES, extra: { acts: { [key]() {} } } }), /duplicate dashboard action/);
 });
 
 test('every emitted dashboard action has one counted handler, including change controls and generated buttons', () => {
@@ -83,14 +82,14 @@ test('every emitted dashboard action has one counted handler, including change c
   const files = ['index.html', ...SERVED.root, ...SERVED.norn.map(f => `norn/${f}`), ...pages];
   const emitted = new Set(['open-file', 'open-doc']);   // prose.mjs builds the action and its file or doc attribute together
   for (const f of files.filter(f => /\.(html|mjs)$/.test(f))) {
-    const source = fs.readFileSync(new URL(f, dash), 'utf8');
-    for (const [, key] of source.matchAll(/(?:\sdata-act=(?:"|&quot;)|\.dataset\.act = '|(?:retryBtn|btn)\('|[{,] act: ')([\w-]+)(?:"|&quot;|')/g)) {
-      if (f === 'pages/roadmap.mjs' || key === 'open') continue;   // drawer operations and the map's postMessage are not data-act
-      emitted.add(key);
-    }
+    const source = fs.readFileSync(new URL(f, dash), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    for (const [, key] of source.matchAll(/(?:(?<!\[)data-act=(?:"|&quot;)|\.dataset\.act = '|retryBtn\('|[{,] act: ')([\w-]+)(?:"|&quot;|')/g)) emitted.add(key);
+    if (f === 'pages/lanes.mjs') for (const [, key] of source.matchAll(/btn\('([\w-]+)'/g)) emitted.add(key);
   }
   const table = pageActions({ count() {} });
-  assert.deepEqual([...emitted].filter(k => typeof table[k] !== 'function'), []);
+  assert.deepEqual(Object.keys(table).sort(), [...emitted].sort());
+  const html = fs.readFileSync(new URL('index.html', dash), 'utf8');
+  assert.doesNotMatch(html, /\.act\s*===|\.act\?\.startsWith/, 'no second dispatcher after the table');
 });
 
 test('Set it on the setup card posts the found gate once, with the project and version on the card', async () => {
@@ -100,4 +99,31 @@ test('Set it on the setup card posts the found gate once, with the project and v
   await table[dataset.act]({ dataset }, { S: { project: 'all' }, act: fn => fn(), post: (...a) => calls.push(a) });
   assert.deepEqual(calls, [['/api/adopt/gate', { project: 'p', cmd: 'npm test', version: 'v1' }]]);
   assert.deepEqual(counts, [['/pages/adopt-acts.mjs', 'setup-gate']]);
+});
+
+test('opening a picker does not submit it; the change runs and counts just once', () => {
+  const calls = [], counts = [], table = pageActions({ count: (...a) => counts.push(a) });
+  const b = { dataset: { project: 'k', run: 'RUN-1' }, tagName: 'SELECT', value: 'P1' };
+  const c = { act: fn => fn(), post: (...a) => calls.push(a) };
+  table.prio(b, c, { type: 'click' }); assert.deepEqual(calls, []); assert.deepEqual(counts, []);
+  table.prio(b, c, { type: 'change' });
+  assert.deepEqual(calls, [['/api/requeue', { project: 'k', run: 'RUN-1', priority: 'P1' }]]);
+  assert.deepEqual(counts, [['/pages/lanes-acts.mjs', 'prio']]);
+});
+
+test('subview dispatch clears the open detail, records the new URL and counts only the shell action', t => {
+  const pushed = [], counts = [], table = pageActions({ count: (...a) => counts.push(a) });
+  const S = pageState('tests', new URLSearchParams('sub=suite&case=unit')), old = globalThis.history;
+  t.after(() => { if (old === undefined) delete globalThis.history; else globalThis.history = old; });
+  globalThis.history = { pushState: (a, b, url) => pushed.push(url) };
+  let paints = 0;
+  table.sub({ dataset: { sub: 'runtime' } }, { S, tabUrl: () => pageQuery(S), render: () => paints++ });
+  assert.equal(S.case, null); assert.deepEqual(pushed, ['&sub=runtime']); assert.equal(paints, 1);
+  assert.deepEqual(counts, [['/shell.mjs', 'sub']]);
+});
+
+test('the code drawer receives the chosen view and commit, not just the first two arguments', () => {
+  const calls = [], table = pageActions({ count() {} }), c = { S: { src: { file: 'a', line: 3 } }, openSrc: (...a) => calls.push(a) };
+  table['src-view']({ dataset: { view: 'blame' } }, c); table['src-commit']({ dataset: { hash: 'abcd' } }, c);
+  assert.deepEqual(calls, [['a', 3, 'blame'], ['a', 3, 'history', 'abcd']]);
 });

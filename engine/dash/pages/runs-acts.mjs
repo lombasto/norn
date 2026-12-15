@@ -23,6 +23,11 @@ export function runLoad(S, project, run, { get, runsRepaint }) {
   get(`/api/run?project=${encodeURIComponent(project)}&run=${encodeURIComponent(run)}`).then(put, e => put({ error: e.message }));
 }
 export const acts = {
+  'run-pause': ({ dataset: d }, { act, post }) => { if (confirmAct({ does: `Pause ${d.run}: it finishes the step in progress, saves its work, hands off and waits.`, undo: 'Resume on its row' })) return act(() => post('/api/pause', { project: d.project, runs: [d.run] })); },
+  'run-resume': ({ dataset: d }, { act, post }) => act(() => post('/api/pause', { project: d.project, resume: d.run })),
+  'stop': ({ dataset: d }, { act, post }) => { const t = prompt(`Stop ${d.run} now: it ends where it is. What is meant by it? withdrawn | paused-until RUN-n, Q-n, PR #n, a time or hand | blocked-on RUN-n, Q-n or lane NAME | superseded-by RUN-n | discarded-by DEC-n`);
+    if (t?.trim()) act(() => post('/api/stop', { project: d.project, run: d.run, confirm: true, intent: t.trim() })); },
+  'feed-doc': ({ dataset: d }, { S, F, openStream, go }) => { if (F.project && F.project !== S.project) { S.project = F.project; openStream(); } go({ tab: 'docs', path: d.path }); },
   'runs-show': P((d, { S, runsRepaint }) => { const s = S.runsView[d.group]; if (s.has(d.show)) s.delete(d.show); else s.add(d.show); runsRepaint(); }),
   'runs-window': P((d, { S, render, tabUrl }) => { S.runsView.window = d.window; history.replaceState(null, '', tabUrl()); render(); }),
   'runs-checkins': P((d, { S, runsRepaint }) => { S.runsView.ck = !S.runsView.ck; runsRepaint(); }),

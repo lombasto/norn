@@ -4,7 +4,7 @@
 // header buttons) head it.
 import { esc, chip, fmtTime, guardOn, guardChip, homeName } from '../cells.mjs';
 import { capStrip } from '../widgets.mjs';
-import { doneLine, undoOf } from '../confirm.mjs';
+import { doneLine, undoOf, confirmAct } from '../confirm.mjs';
 
 const showVal = v => Array.isArray(v) ? v.join(', ') || '(none)' : typeof v === 'boolean' ? (v ? 'on' : 'off') : v === '' ? '(default)' : v;
 const ctlVal = v => Array.isArray(v) ? v.join(', ') : v ?? '';
@@ -225,7 +225,69 @@ async function review(b, { S, $, post, act, err }) {
     });
   };
 }
+// The Sync panes keep each answer across a forced repaint, including the result of Apply.
+function syncPost({ S, $, post, render }, pane, status, url, body, again) {
+  const o = $(`#sync-${pane}-out`); o.textContent = status;
+  return post(url, body).then(r => { o.textContent = S.syncOut[pane] = syncLines(r).join('\n'); if (again?.(r)) render(true); }, e => { o.textContent = e.message; });
+}
+const field = ($, id) => $(id)?.value.trim() ?? '';
+function setup(c, apply) {
+  const v = id => field(c.$, id), box = id => !!c.$(id)?.checked;
+  const body = { project: c.S.project, home: v('#sync-home'), remote: v('#sync-setup-remote'), topic: v('#sync-setup-topic'), bare: box('#sync-bare'), checked: box('#sync-checked') };
+  if (apply && !confirmAct({ does: `Make this machine home ${body.home}: Norn pauses the project, hands it over to this machine, publishes it and resumes it.`, undo: 'make the old machine home again, the same way, from that machine' })) return;
+  return syncPost(c, 'setup', apply ? 'Applying: pause, cut, publish, fetch, resume ...' : 'Checking ...', apply ? '/api/sync/apply' : '/api/sync/plan', body, r => apply && r.ok);
+}
+// Presets fill editable rows only. Review changes and Save stay separate human steps.
+function fillRows(ch, profile = false) {
+  let n = 0;
+  for (const [k, v] of Object.entries(ch)) {
+    const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue;
+    el.value = profile && Array.isArray(v) ? v.join(', ') : String(v ?? ''); n++;
+  }
+  return n;
+}
 export const acts = {
+  'open-setting': (b, c) => c.settingsOpen(b.dataset.setting),
+  'settings-close': (b, c) => c.settingsClose(),
+  'settings-discard': (b, c) => { c.discardSettings(); c.render(true); },
+  look: (b, c) => c.toggleLook(),
+  theme: (b, c) => c.nextTheme(),
+  'set-category': ({ dataset: d }, { S, $, setFilter }) => { S.setCat = d.setcat; S.setQ = ''; $('#set-search').value = ''; setFilter();
+    const to = d.setsub && document.getElementById(d.setsub); if (to) to.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0); },
+  'set-level': (b, { S, setFilter }) => { S.setLevel = b.dataset.setLevel; try { localStorage.setItem('meta-setlevel', S.setLevel); } catch { /* Storage unavailable: keep the level for this page. */ }
+    for (const x of document.querySelectorAll('#set-levelbar [data-set-level]')) { const on = x.dataset.setLevel === S.setLevel; x.className = on ? 'strong' : 'ghost'; x.setAttribute('aria-pressed', on); }   // the bar's two; the nav's "more sections" line switches too
+    setFilter(); },
+  'set-billing': (b, { $, dirty }) => {
+    const sel = $('[data-set-billing]'), ch = JSON.parse(sel.dataset.billing)[sel.value], n = fillRows(ch);
+    dirty(); $('#set-billing-note').textContent = `Filled ${n} setting(s) for ${sel.selectedOptions[0].textContent}. Nothing is saved yet: Review changes, then Save.`; },
+  'set-profile': (b, { S, $, dirty }) => {
+    const sel = $('[data-set-profile]'), cost = $('[data-set-cost]').value, ch = JSON.parse(sel.dataset.profiles)[sel.value][cost], n = fillRows(ch, true);
+    S.setProfile = { name: sel.value, cost };   // META-PROFILE-BUG R1: Save records the pick (the caps profile decision)
+    dirty(); $('#set-profile-note').textContent = `Filled ${n} settings from ${sel.value} (${cost}). Nothing is saved yet: Review changes, then Save.`; },
+  'set-copy': (b, { $, dirty }) => {
+    const sel = $('[data-set-copy]'), c = JSON.parse(sel.dataset.copy)[sel.value], n = fillRows(c.changes);
+    dirty(); $('#set-copy-note').textContent = `Filled ${n} settings from ${sel.value}.${c.partial.length ? ` Not copied whole: ${c.partial.join('; ')}.` : ''} Nothing is saved yet: Review changes, then Save.`; },
+  'set-project': (b, c) => c.choose(b.dataset.project),
+  'set-reset': ({ dataset: d }, { dirty }) => { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(d.for)}"]`), v = JSON.parse(d.default);
+    if (el) { el.value = Array.isArray(v) ? v.join(', ') : String(v ?? ''); dirty(); el.focus(); } },
+  'models-refresh': ({ dataset: d }, { $, act, post }) => { $('#models-refresh-out').textContent = 'Asking the CLIs ...'; act(() => post('/api/models/refresh', { project: d.project })); },
+  'notify-test': ({ dataset: d }, { $, post }) => { const o = $('#notify-test-out'); o.textContent = 'Sending...';
+    return post('/api/notify-test', { project: d.project }).then(r => { o.textContent = r.sent ? `Sent via ${r.backend}: check your phone / desktop.` : 'Not sent.'; }, e => { o.textContent = e.message; }); },
+  'sync-ledger': (b, c) => { const { $, S } = c, d = b.dataset, v = id => field($, id);
+    const body = { project: S.project, version: d.version, remote: v('#sync-remote') || undefined }, t = v('#sync-topic'); if (t) body.topic = t;
+    if ($('#sync-remote')?.disabled) delete body.remote;
+    return syncPost(c, 'ledger', 'Saving ...', '/api/sync/ledger', body, r => r.changed); },
+  'sync-reconcile': (b, c) => { const dry = b.dataset.dry === '1'; if (!dry && !confirmAct({ does: 'Write one card into the Inbox for each pair of records that look like duplicates. Nothing else changes until you answer a card.' })) return;
+    return syncPost(c, 'reconcile', dry ? 'Looking ...' : 'Writing ...', '/api/sync/reconcile', { project: c.S.project, dry }); },
+  'sync-plan': (b, c) => setup(c, false),
+  'sync-apply': (b, c) => setup(c, true),
+  'reach-check': (b, c) => c.reachCheck(),
+  'reach-settings': (b, c, e) => { e.preventDefault(); c.reachShow(false); c.S.setCat = 'notify'; c.settingsOpen(); },
+  'remote-pair': (b, c) => c.remotePair(b),
+  'remote-on': (b, c) => c.remoteTurn(true, b.dataset),
+  'remote-off': (b, c) => c.remoteTurn(false),
+  'remote-revoke': ({ dataset: d }, { post, render, err }) => { if (confirmAct({ does: `Revoke ${d.name}: that device can no longer open Norn.`, undo: 'pair the device again with a new code' })) return post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); },
+  'cap-undo': ({ dataset: d }, { act, post }) => act(() => post('/api/settings/capacity-undo', { project: d.project, id: d.id })),
   'settings-review': review,
   // Save names: each changed name -> POST /api/sync/name. A failed post shows its error line.
   'home-names-save': async (b, { S, post, render }) => {
@@ -316,7 +378,7 @@ export function levelCounts(d) {
 }
 // the Basic / All bar heads the page (the owner could not tell which one he saw); index.html setFilter keeps its line current
 function levelBar(d, level) {
-  const n = levelCounts(d), lv = (v, t, k) => `<button class="${v === level ? 'strong' : 'ghost'}" data-set-level="${v}" aria-pressed="${v === level}">${t} · ${k} settings</button>`;
+  const n = levelCounts(d), lv = (v, t, k) => `<button class="${v === level ? 'strong' : 'ghost'}" data-act="set-level" data-set-level="${v}" aria-pressed="${v === level}">${t} · ${k} settings</button>`;
   const hides = `Basic hides ${n.hidden} settings in ${n.sections} sections.`;
   return `<div class="slevel" id="set-levelbar" role="group" aria-label="Settings shown"><b>Showing</b>${lv('basic', 'Basic', n.basic)}${lv('all', 'All', n.all)}<span class="small mute" id="set-level-line" data-hides="${esc(hides)}">${level === 'basic' ? esc(hides) : 'All settings shown.'}</span></div>`;
 }
@@ -346,8 +408,8 @@ export function settings(d, ctx) {
   const sections = d.sections || [], at = s => (s.section || []).join('/'), sel = sections.some(c => c.id === ctx.setCat) ? ctx.setCat : sections[0]?.id;
   const nav = sections.map(c => {
     const rows = d.settings.filter(s => s.section?.[0] === c.id), mods = rows.filter(s => s.modified).length, basicIn = x => !!c.basic || rows.some(s => s.basic && s.section[1] === x);
-    return `<button class="navcat${c.id === sel ? ' on' : ''}" id="nav-${esc(c.id)}" data-setcat="${esc(c.id)}" data-basic="${basicSection(c, d.settings) ? 1 : 0}" aria-pressed="${c.id === sel}">${esc(c.label)}${mods ? `<span class="mcount" title="${mods} modified from default">${mods}</span>` : ''}</button>`
-      + `<div class="navsubs">${c.subs.map(x => `<button class="navsub" data-setcat="${esc(c.id)}" data-basic="${basicIn(x.id) ? 1 : 0}" data-setsub="sub-${esc(c.id)}-${esc(x.id)}">${esc(x.label)}</button>`).join('')}</div>`;
+    return `<button data-act="set-category" class="navcat${c.id === sel ? ' on' : ''}" id="nav-${esc(c.id)}" data-setcat="${esc(c.id)}" data-basic="${basicSection(c, d.settings) ? 1 : 0}" aria-pressed="${c.id === sel}">${esc(c.label)}${mods ? `<span class="mcount" title="${mods} modified from default">${mods}</span>` : ''}</button>`
+      + `<div class="navsubs">${c.subs.map(x => `<button data-act="set-category" class="navsub" data-setcat="${esc(c.id)}" data-basic="${basicIn(x.id) ? 1 : 0}" data-setsub="sub-${esc(c.id)}-${esc(x.id)}">${esc(x.label)}</button>`).join('')}</div>`;
   }).join('');
   const panes = sections.map(c => {
     const subs = c.info ? (c.id === 'notify' ? notifyPane(d) + remotePane(d.remote) : filesPane(d)) : c.subs.map(x => {
@@ -360,7 +422,7 @@ export function settings(d, ctx) {
     return `<section class="scat" id="cat-${esc(c.id)}" data-cat="${esc(c.id)}"${c.id === sel ? '' : ' hidden'}><h2>${esc(c.label)}</h2><p class="small mute">${esc(c.help)}</p>${c.id === 'executors' ? listsLine(d) : ''}${subs}</section>`;
   }).join('');
   const level = ctx.setLevel ?? 'basic', more = levelCounts(d).sections;
-  const navMore = more ? `<button class="navmore" id="set-navmore" data-set-level="all"${level === 'basic' ? '' : ' hidden'}>${more} more sections in All</button>` : '';
+  const navMore = more ? `<button data-act="set-level" class="navmore" id="set-navmore" data-set-level="all"${level === 'basic' ? '' : ' hidden'}>${more} more sections in All</button>` : '';
   return `${levelBar(d, level)}${lookBar(ctx)}${checkinNotice(d.checkin_below)}${unjudgedNotice(d.checkin_unjudged)}${profileBar(d)}<div class="settings"><aside class="snav"><input type="search" id="set-search" data-set-search placeholder="Search settings  ·  @modified" aria-label="Search settings">${nav}${navMore}</aside>
    <div class="spane"><p class="small mute" id="set-nohit" hidden>No setting matches.</p>${panes}</div></div>
    <div class="savebar"><span class="small" id="dirty-count">No unsaved changes</span><button class="strong" data-act="settings-review" data-project="${esc(d.project)}" data-version="${esc(d.version)}">Review changes</button><button class="ghost" data-act="settings-discard">Discard</button>

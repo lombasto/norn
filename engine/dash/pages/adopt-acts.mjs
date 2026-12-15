@@ -27,6 +27,7 @@ function draft(b, { S, act, post, loadProjects, openStream, draftDrop }, read) {
   });
 }
 export const acts = {
+  'first-task': ({ dataset: d }, { $, act, post, draftDrop }) => { const t = $('#first-task-text').value.trim(); if (t) act(async () => { await post('/api/first-task', { project: d.project, text: t }); draftDrop(null, '#first-task-text'); }); },
   'adopt-open': ({ dataset: d }, { S, adoptGo, render }) => { if (d.project) S.project = d.project; adoptGo({ ask: d.ask || null }); render(); },
   'adopt-review': ({ dataset: d }, { S, adoptGo, openStream, render }) => { if (d.project && d.project !== S.project) { S.project = d.project; openStream(); } adoptGo(); render(); },
   'adopt-goto': ({ dataset: d }, { S, adoptGo, openStream, render }) => { S.project = d.project; adoptGo(); openStream(); render(); },
