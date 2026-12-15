@@ -125,10 +125,10 @@ test('preset launch: known and launch models are its own list plus the entry onc
 });
 
 test('preset launch: a typo gets the unknown-model exit 2 and names the dated preset list', async () => {
-  const { m, file, store } = presetLaunch(), err = [];
+  const { m, file, spec, store } = presetLaunch(), err = [];
   store();
-  // No worktree or brief: even a missed model check cannot start a run.
-  const code = await main(['run', '--project', file, '--executor', 'scout', '--lane', 'work', '--model', 'typo'], m.env, () => {}, s => err.push(s));
+  // where loads the project with the process's META_ROOT. Point the check at this fixture's state; no worktree or brief can start.
+  const code = await main(['run', '--project', file, '--state', spec.state, '--executor', 'scout', '--lane', 'work', '--model', 'typo'], m.env, () => {}, s => err.push(s));
   assert.equal(code, 2, err.join('\n'));
   assert.match(err.join('\n'), /--model typo: not a model of executor scout \(known: kimi-k3, claude-opus-5-5, local; .*or leave --model out for the policy's/);
   assert.match(err.join('\n'), /grok models, live list of 2026-12-15 10:00Z/);
