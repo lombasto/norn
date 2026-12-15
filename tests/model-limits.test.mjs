@@ -38,7 +38,8 @@ function sandbox({ fallback } = {}) {
   d.brief = (body, name = 'brief.md') => { const f = path.join(t, name); fs.writeFileSync(f, body); return f; };
   d.item = id => loadState(d.state).items[id];
   d.opts = (o = {}) => ({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(1), notes: d.notes, hbMs: 150, staleMs: 3000,
-    policy: { auto_resume_max: 0 }, budget: { max_claude_workers: 2 }, tick: null, brief: d.brief('mode: done\n'), refill: { project_file: d.project }, ...o });
+    policy: { auto_resume_max: 0 }, budget: { max_claude_workers: 2 }, tick: null, brief: d.brief('mode: done\n'),
+    refill: { project_file: d.project, explicit: { model: o.model } }, ...o });
   d.ended = id => waitFor(() => { const it = d.item(id); return settled(it) && it; });
   // an ended run of `executor` on `model` (the record the supervisor writes); a limit end names its limit_model when the text did
   d.end = (executor, model, outcome, { reset = RESET, limitModel, at } = {}) => {

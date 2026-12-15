@@ -331,7 +331,7 @@ test('F3: an empty range says "nothing to check" (exit 0), with --diff and on a 
   assert.match(r.stdout, /^slop check: nothing to check: /m, r.stdout + r.stderr);
 });
 
-test('F4 + F5 at the CLI: a broken tool is a BLOCK "could not run" (exit 1); a --diff check is never stored, the branch form is', () => {
+test('F4 + F5 at the CLI: a broken tool blocks; only a full local branch check is stored', () => {
   const repo = repoWith(), state = stateDir(), env = { META_ROOT: brokenRoot() };
   git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'b.mjs': 'export const b = 1;\n' }, 'js');
   let r = slopCli(repo, env, '--ci', '--diff', 'main..HEAD', '--state', state);
@@ -342,6 +342,9 @@ test('F4 + F5 at the CLI: a broken tool is a BLOCK "could not run" (exit 1); a -
   assert.doesNotMatch(r.stdout, /^BLOCK G1 /m, 'G1 is WARN: its could-not-run is a WARN, never a BLOCK');
   assert.deepEqual(slopChecks(state), [], 'a --diff check is not stored: it opens no door');
   r = slopCli(repo, env, '--ci', '--state', state);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(slopChecks(state), [], 'a reduced CI check cannot publish local evidence');
+  r = slopCli(repo, env, '--state', state);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.ok(slopChecks(state).at(-1).findings.some(f => f.rule === 'LJ' && /could not run/.test(f.msg)));
 });
