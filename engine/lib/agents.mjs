@@ -6,6 +6,7 @@ import { parseCodexLog, runOrder } from './runs.mjs';
 import { doerOf } from './crew.mjs';
 import { handoffOf } from './handoffs.mjs';
 import { findTranscript, findTranscriptA, usageCtx } from './harness/claude.mjs';
+import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { ctxView } from './ctxlimit.mjs';
 import { critiqueOfNode } from './critique.mjs';
 import { findRollout, findRolloutA } from './harness/codex.mjs';
@@ -82,25 +83,25 @@ function onTranscript(c, j) {
   const m = j.message, u = m?.usage;
   if (j.type === 'assistant') countActs(c, m);
   if (j.type !== 'assistant' || !u) return;
-  const key = (m.id || '') + ':' + (j.requestId || '');
-  if (c.seen.has(key)) return;
-  c.seen.add(key);
-  if (m.model) c.model = m.model;
-  if (j.effort) c.effort = j.effort;
-  c.ctx = usageCtx(u);
-  c.peak = Math.max(c.peak ?? 0, c.ctx);
-  c.entries.push([Date.parse(j.timestamp), u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0]);
+  // Replacing a Map value keeps the call's position. Keep its first timestamp too, for burn30.
+  const key = messageKey(j), prev = c.seen.get(key)?.row;
+  messageDelta(c.seen, key, u.output_tokens, usageUsd(u, m.model), { t: prev?.t ?? Date.parse(j.timestamp),
+    cr: u.cache_read_input_tokens || 0, cc: u.cache_creation_input_tokens || 0, ctx: usageCtx(u), model: m.model || prev?.model, effort: j.effort || prev?.effort });
 }
-const tInit = () => ({ seen: new Set(), entries: [], model: null, effort: null, ctx: null, peak: null, first: null, last: null, tools: 0, words: 0, commits: 0 });
+const tInit = () => ({ seen: new Map(), first: null, last: null, tools: 0, words: 0, commits: 0 });
 
 /** One transcript: { model, effort, first, last, ctx (last call in+cacheR+cacheC), peak (its largest call), cacheR (sum), burn30, acts { tools, words, commits }, bytesRead }. */
 export function transcriptInfo(file, cache = new Map(), { now = Date.now() } = {}) {
   const r = tail(file, cache, tInit, onTranscript);
   if (!r) return null;
   const { c } = r;
-  let cacheR = 0, burn30 = 0;
-  for (const [t, cr, cc] of c.entries) { cacheR += cr; if (t >= now - BURN_MS) burn30 += cr + cc; }
-  return { model: c.model, effort: c.effort, first: c.first, last: c.last, ctx: c.ctx, peak: c.peak, cacheR, burn30, acts: { tools: c.tools, words: c.words, commits: c.commits }, said: c.entries.length > 0, bytesRead: r.bytesRead };
+  let cacheR = 0, burn30 = 0, model = null, effort = null, ctx = null, peak = null;
+  for (const { row } of c.seen.values()) {
+    cacheR += row.cr; if (row.t >= now - BURN_MS) burn30 += row.cr + row.cc;
+    model = row.model ?? model; effort = row.effort ?? effort;
+    ctx = row.ctx; peak = Math.max(peak ?? 0, ctx);   // a replacement can lower the old peak
+  }
+  return { model, effort, first: c.first, last: c.last, ctx, peak, cacheR, burn30, acts: { tools: c.tools, words: c.words, commits: c.commits }, said: c.seen.size > 0, bytesRead: r.bytesRead };
 }
 
 const readJson = readJsonS;
