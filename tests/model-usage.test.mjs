@@ -64,7 +64,7 @@ test('(a) spendSince sums cache reads, and list $ by family; a v2 cache file (no
   assert.deepEqual([c2(r.usd), c2(r.usdByFamily.fable), c2(r.usdByFamily.opus)], [142.4, 80, 60]);
   assert.deepEqual(Object.keys(r.usdByFamily).sort(), ['fable', 'opus'], 'a synthetic or unrecorded model counts in usd only');
   assert.equal(r.bytesRead, size, 'the v2 cache was not read: the file was parsed from 0');
-  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).v, 4);
+  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).v, 5);
   assert.deepEqual(spendSince(fx.projectsDir, now - 4 * H, { cacheFile, until: now - 2 * H }).usdByFamily, { fable: 80 }, 'until is exclusive');
   const j = path.join(fx.t, 'ck');
   fs.mkdirSync(j);
