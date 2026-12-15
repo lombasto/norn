@@ -725,7 +725,8 @@ document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) t
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
 const ACTS = pageActions(useCount, { ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'pic-open': b => picView.open(b), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) });
-const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, cwDrop: id => cwin.drop(id), tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
+const adoptGo = (o = {}) => { S.tab = 'adopt'; S.adoptAsk = o.ask ?? null; S.adoptAdd = !!o.add; S.adoptScan = o.scan ?? null; history.replaceState(null, '', S.project ? `?project=${encodeURIComponent(S.project)}&tab=adopt` : '?tab=adopt'); };
+const C = { S, adoptGo, loadProjects, paintMain, draftDrop, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, cwDrop: id => cwin.drop(id), tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
 // append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written.
@@ -983,7 +984,6 @@ document.addEventListener('click', e => {
   if (d.act?.startsWith('sync-')) { syncAct(d); return; }
   if (d.act === 'remote-revoke' && confirmAct({ does: `Revoke ${d.name}: that device can no longer open Norn.`, undo: 'pair the device again with a new code' })) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
   if (d.act === 'settings-discard') { discardSettings(); render(true); return; }
-  if (d.act?.startsWith('adopt-')) { adoptAct(b, d); return; }
   if (d.act === 'handedit') act(() => post('/api/handedit', { project: d.project || p, file: d.file, choice: d.choice }));   // GAP-8
   if (d.act === 'hold-resume') act(() => post('/api/pause', { project: d.project || p, resume: 'all' }));   // GAP-1: the hold row of a PAUSED file
   // RM-37: the pause menu (a mode, Pause half: its pick line then Confirm, Resume all) and a row's Pause / Resume - each one POST /api/pause
@@ -1069,73 +1069,6 @@ async function loadProjects() {
   if (S.project || !S.adoptAdd) S.project = pickProject(projects, { url: S.project, saved: (() => { try { return localStorage.getItem('meta-project'); } catch { return null; } })() });   // META-HOME-POLISH R1
   paintWorkers();
   return projects;
-}
-const adoptGo = (o = {}) => { S.tab = 'adopt'; S.adoptAsk = o.ask ?? null; S.adoptAdd = !!o.add; S.adoptScan = o.scan ?? null; history.replaceState(null, '', S.project ? `?project=${encodeURIComponent(S.project)}&tab=adopt` : '?tab=adopt'); };
-const answers = () => Object.fromEntries([...document.querySelectorAll('#main [data-answer]')].map(x => [x.dataset.answer, x.value.trim()]).filter(([, v]) => v));
-async function adoptAct(b, d) {
-  const p = d.project || S.project;
-  if (d.act === 'adopt-open') { if (d.project) S.project = d.project; adoptGo({ ask: d.ask || null }); render(); return; }
-  if (d.act === 'adopt-review') { if (d.project && d.project !== S.project) { S.project = d.project; openStream(); } adoptGo(); render(); return; }
-  if (d.act === 'adopt-goto') { S.project = d.project; adoptGo(); openStream(); render(); return; }
-  if (d.act === 'adopt-again') { adoptGo({ ask: 'scan' }); render(); return; }
-  if (d.act === 'adopt-later') { S.tab = 'lanes'; history.replaceState(null, '', tabUrl()); await render(); err('Saved: every decision is recorded as you make it. "Review the draft setup" waits in Needs you.'); return; }
-  if (d.act === 'adopt-use') { const box = $('#main [data-adopt="root"]'); if (box) box.value = d.root; }
-  if (d.act === 'adopt-use' || d.act === 'adopt-scan') {
-    const root = $('#main [data-adopt="root"]')?.value.trim();
-    if (!root) { err('Type the folder of a git repository first.'); return; }
-    b.disabled = true; b.textContent = 'Looking ...';
-    try {
-      const r = await post('/api/adopt/scan', { root });
-      if (r.registered) { S.project = r.registered; adoptGo(); openStream(); }
-      else adoptGo({ scan: { project: null, root, facts: r.facts, interview: r.interview, consent: r.consent, proposal: null, read: null } });
-      draftDrop('adopt'); err(''); await render();
-    } catch (e) { err(e.message); b.disabled = false; b.textContent = 'Look at it'; }
-    return;
-  }
-  if (d.act === 'adopt-read' || d.act === 'adopt-facts') {
-    const read = d.act === 'adopt-read', a = answers();
-    b.disabled = true; b.textContent = read ? 'Starting the read ...' : 'Drafting ...';
-    await act(async () => {
-      let project = S.project;
-      if (S.adoptScan) {   // not a project yet: register it first (project.json beside the others, outside the repository)
-        const r = await post('/api/project/new', { root: S.adoptScan.root });
-        project = S.project = r.project; await loadProjects(); openStream();
-      }
-      await post('/api/adopt/draft', { project, read, answers: a });
-      S.adoptScan = null; S.adoptAsk = null; S.adoptAdd = false; draftDrop('adopt');
-      history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=adopt`);
-    });
-    return;
-  }
-  if (d.act === 'adopt-edit') {
-    const t = prompt('Edit this line (one line; the draft keeps the original):', d.text); if (t === null || !t.trim()) return;
-    (S.adoptEdits[d.part] ||= {})[d.line] = t.trim(); paintMain(S.last); return;
-  }
-  if (d.act === 'adopt-decide') {
-    const card = b.closest('section[data-part]'), part = card.dataset.part, body = { project: p, part, verdict: d.verdict, sha: card.dataset.sha };
-    const radio = card.querySelector('input[type=radio]:checked');
-    if (card.querySelector('input[type=radio]')) { if (d.verdict === 'approve') { if (!radio) { err('Pick one line first: it is never decided for you.'); return; } body.pick = radio.dataset.line; } }
-    else {
-      const boxes = [...card.querySelectorAll('input[type=checkbox][data-line]:not([disabled])')];
-      body.off = boxes.filter(x => !x.checked).map(x => x.dataset.line);
-      body.on = boxes.filter(x => x.checked && x.dataset.unverified).map(x => x.dataset.line);
-    }
-    if (S.adoptEdits[part] && Object.keys(S.adoptEdits[part]).length) body.edits = S.adoptEdits[part];
-    try { const r = await post('/api/adopt/decide', body); delete S.adoptEdits[part]; draftDrop('adopt'); err(''); S.last = { ...S.last, proposal: r.proposal }; paintMain(S.last); document.getElementById('part-' + part)?.scrollIntoView({ block: 'nearest' }); }
-    catch (e) { err(/changed since/.test(e.message) ? e.message + ' (the page reloads the draft)' : e.message); if (/changed since/.test(e.message)) render(); }
-    return;
-  }
-  if (d.act === 'adopt-apply') {
-    const n = (S.last?.proposal?.parts || []).filter(x => x.status === 'approved' && !x.applied).length;
-    if (!confirmAct({ does: `Apply ${n} approved part(s): Norn writes the records and the files beside project.json. Your repository is not touched.` })) return;
-    b.disabled = true; act(async () => { await post('/api/adopt/apply', { project: p }); S.adoptAsk = null; }); return;
-  }
-  if (d.act === 'adopt-notnow') { const why = prompt('Not now: why? (recorded; the draft is offered again only when you ask)', 'not now'); if (why === null) return; act(() => post('/api/adopt/close', { project: p, why: why.trim() || 'not now' })); return; }
-  if (d.act === 'adopt-rule') { const t = prompt('One rule every worker reads (written to rules/RULES.md beside project.json):'); if (t && t.trim()) act(() => post('/api/adopt/rule', { project: p, text: t.trim() })); return; }
-  if (d.act === 'adopt-caps-keep') { if (confirmAct({ does: 'Keep the starter caps: Norn records your choice, and the scheduler stays off.', undo: 'change the caps in Settings' })) act(() => post('/api/adopt/caps', { project: p })); return; }
-  if (d.act === 'setup-gate') { act(() => post('/api/adopt/gate', { project: p, cmd: d.cmd, version: d.version })); return; }
-  if (d.act === 'adopt-start') { act(async () => { await post('/api/checkin', { project: p }); err(''); }); return; }
-  if (d.act === 'adopt-rehearse') { act(async () => { await post('/api/adopt/rehearse', { project: p, lane: d.lane }); }); return; }
 }
 // ---- header-agents S5 (SPEC-header-agents section 10): the Workers box is the project picker. Total = every project ('all'), + Add a
 // project starts the add flow, Capacity settings opens Settings at Capacity. It paints in place: a new count keeps the row (and its

@@ -21,6 +21,7 @@ import { tests, testsLoad } from './pages/tests.mjs';
 import { code, codeLoad } from './pages/code.mjs';
 import { records, ledger, recordsLoad } from './pages/ledger.mjs';
 import { dwarves, dwarvesLoad } from './pages/dwarves.mjs';
+import { acts as adoptActs } from './pages/adopt-acts.mjs';
 import { acts as laneActs } from './pages/lanes-acts.mjs';
 import { acts as runActs } from './pages/runs-acts.mjs';
 import { acts as contextActs } from './pages/context-acts.mjs';
@@ -62,7 +63,7 @@ export const PAGES = {
   dwarves: { render: dwarves, load: byProject(dwarvesLoad), acts: dwarfActs, keys: ['runs', 'records', 'deliverables'], ...detail('dwarf', 'dwarf'), leave: ['dwarf'] },
   roadmap: { render: roadmap, load: loadRoadmap, keys: ['roadmap', 'records', 'runs', 'deliverables'] },
   settings: { render: settings, load: loadSettings, acts: settingsActs, actsUrl: '/pages/settings.mjs', keys: ['state', ...PARTS], one: true },
-  adopt: { render: renderAdopt, load: loadAdopt, url: '/adopt.mjs', keys: ['records', ...PARTS], setup: true },
+  adopt: { acts: adoptActs, render: renderAdopt, load: loadAdopt, url: '/adopt.mjs', keys: ['records', ...PARTS], setup: true },
 };
 const ids = Object.keys(PAGES);
 export const TABS = ids.filter(id => !PAGES[id].setup).map(id => [id, id[0].toUpperCase() + id.slice(1)]);
