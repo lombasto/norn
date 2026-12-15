@@ -104,7 +104,7 @@ test('norn models lists the merged catalogue with source and date; norn models r
   assert.match(r.out, /claude-opus-5-5 +Opus 5\.5 +offered \?/);
   r = run(['models', 'refresh', '--state', state]);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /no harness CLI on this machine/);
+  assert.match(r.out, /^grok models: refresh failed: grok not detected \(PATH, \{home\}\/\.grok\/bin\) \(no list yet\)$/m, 'grok-support G1: a preset with a model_list not found in this env (no PATH, no home)');
   assert.ok(fs.existsSync(catalogueFile(h.home)));
   refreshCatalogue(h.home, { machine: h.machine, now: T0, run: answers() });
   r = run(['models', '--state', state]);

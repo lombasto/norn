@@ -3,13 +3,14 @@
 // engine/presets/models/built-in.json; a Norn release updates it. A saved value is either an alias (follows the newest model of its
 // family: Claude Code resolves it, Norn swaps nothing) or an id (pinned); a `[1m]` suffix chooses the 1M context marks (ctxlimit.mjs).
 // S4: the live lists - each harness CLI asked for the models this login is offered (harness models / parseModels, no turn, no plan
-// usage), cached per state home in model-catalogue.json and merged over the built-in list. The two harness adapters are its only
-// imports outside Node (their own imports never reach this module).
+// usage), cached per state home in model-catalogue.json and merged over the built-in list. The harness adapters and paths.mjs are its only
+// imports outside Node (their own imports never reach this module). grok-support G1: a preset's CLI that declares a model_list (its args, the
+// pattern of an id line and of the default's) is asked too, as data: one source per preset in the file's `presets`, beside `sources`.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { resolveShim } from './paths.mjs';
+import { resolveShim, findExe } from './paths.mjs';
 import claude from './harness/claude.mjs';
 import codex from './harness/codex.mjs';
 import agy from './harness/agy.mjs';
@@ -18,7 +19,8 @@ export const BUILT_IN = JSON.parse(fs.readFileSync(new URL('../presets/models/bu
 export const LIVE_HARNESSES = { claude, codex, agy };
 const HOW = { claude: 'claude -p stream-json initialize', codex: 'codex debug models', agy: 'agy models' };
 export const REFRESH_MS = 24 * 3600e3;
-/** <state home>/model-catalogue.json, beside vendor-status.json: { refreshed, sources: { <harness>: { at, ok, cli, how, error, models, aliases } } } */
+/** <state home>/model-catalogue.json, beside vendor-status.json: { refreshed, sources: { <harness>: { at, ok, cli, how, error, models, aliases } },
+ *  presets: { <preset>: { at, ok, cli, how, error, models: [{ id }], default } } } */
 export const catalogueFile = stateHome => path.join(stateHome, 'model-catalogue.json');
 const readLive = text => { try { const j = JSON.parse(text); return j && typeof j === 'object' && j.sources && typeof j.sources === 'object' ? j : null; } catch { return null; } };
 /** the catalogue of state home `stateHome`: its cached live lists merged over the built-in list (no home, no file, a bad file = the built-in list). Sync: the CLI's form */
@@ -72,6 +74,13 @@ export function mergeCatalogue(builtIn, live) {
     models = [...models.filter(x => x.harness !== h), ...fresh, ...gone];
     if (h === 'claude' && s.aliases && Object.keys(s.aliases).length) aliases.claude = { ...s.aliases };
   }
+  // a preset's list goes after every harness's: an id two lists share (claude-opus-5-5 on grok) stays its harness's (modelInfo takes the first)
+  for (const [n, s] of Object.entries(live?.presets || {})) {
+    if (!s || typeof s !== 'object') continue;
+    sources[n] = { at: s.at ?? null, ok: !!s.ok, cli: s.cli ?? null, how: s.how ?? null, error: s.error ?? null, preset: n, default: s.default ?? null };
+    models = [...models, ...(Array.isArray(s.models) ? s.models : []).map(m => ({ id: m.id, harness: n, family: null, version: [0, 0], label: m.id === s.default ? `${m.id} (default)` : m.id,
+      tiers: [], efforts: [], coordinator: false, source: 'live', seen: s.at ?? null, offered: true }))];
+  }
   return { ...builtIn, sources, aliases, models };
 }
 /** the default `run` of a refresh: the command spec spawned (an npm shim resolved), stdin written, 20 s at most -> { status, stdout, stderr, error } */
@@ -81,11 +90,20 @@ export function runModels(spec) {
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? r.error.code || r.error.message : null };
 }
 const firstLine = s => String(s ?? '').trim().split(/\r?\n/)[0].slice(0, 200);
+/** a preset CLI's answer read by its model_list (line: the id in group 1; default: the default's line) -> { models: [{ id }], default }, or null (no id line) */
+export function readModelList(text, list) {
+  const line = new RegExp(list.line), dflt = new RegExp(list.default), models = [];
+  let def = null;
+  for (const l of String(text ?? '').split(/\r?\n/)) { const m = line.exec(l); if (!m) continue; models.push({ id: m[1] }); if (!def && dflt.test(l)) def = m[1]; }
+  return models.length ? { models, default: def } : null;
+}
 /**
  * Ask each harness CLI the machine has (machine.<harness>.exe present) and write <state home>/model-catalogue.json atomically. A
  * source that fails (no answer, a shape parseModels does not know) keeps its last good list and its `at`, with the error. -> the file's object.
+ * G1: with `env` (where a CLI is found: PATH, the home of install_dirs), each of `presets` ({ name: preset }) with a model_list is asked too;
+ * not detected, a failure or nothing readable = an error row for it alone. No env (norn doctor): no preset is asked, its source stays.
  */
-export function refreshCatalogue(stateHome, { machine, run = runModels, now = Date.now() } = {}) {
+export function refreshCatalogue(stateHome, { machine, env = null, presets = {}, run = runModels, now = Date.now() } = {}) {
   const file = catalogueFile(stateHome), at = new Date(now).toISOString();
   let old = null; try { old = readLive(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
   const sources = { ...(old?.sources || {}) };
@@ -102,7 +120,21 @@ export function refreshCatalogue(stateHome, { machine, run = runModels, now = Da
     sources[h] = got ? { at, ok: true, cli: exe, how: HOW[h], error: null, models: got.models, aliases: got.aliases }
       : { at: was.at ?? null, ok: false, cli: exe, how: HOW[h], error, models: was.models ?? [], aliases: was.aliases ?? {} };
   }
-  const out = { refreshed: at, sources };
+  const kept = { ...(old?.presets || {}) };
+  for (const [n, p] of Object.entries(env ? presets : {})) {
+    if (!p?.model_list) continue;
+    const exe = findExe(p.exe, p.install_dirs, { env }), how = [p.exe, ...p.model_list.args].join(' ');
+    let got = null, error = exe ? null : `${p.exe} not detected (${['PATH', ...(p.install_dirs || [])].join(', ')})`;
+    if (exe) try {
+      const r = run({ exe, args: p.model_list.args, timeout_ms: 20000 });
+      got = r.status === 0 ? readModelList(r.stdout, p.model_list) : null;
+      if (!got) error = r.error ? `no answer (${r.error})` : r.status ? `exit ${r.status}: ${firstLine(r.stderr) || 'no list'}` : 'no id line in its answer';
+    } catch (e) { error = e.message; }   // the spawn failed: an error row for this preset, the other sources go on
+    const was = kept[n] || {};
+    kept[n] = got ? { at, ok: true, cli: exe, how, error: null, models: got.models, default: got.default }
+      : { at: was.at ?? null, ok: false, cli: exe, how, error, models: was.models ?? [], default: was.default ?? null };
+  }
+  const out = { refreshed: at, sources, ...(Object.keys(kept).length ? { presets: kept } : {}) };
   fs.mkdirSync(stateHome, { recursive: true });
   const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(out, null, 1) + '\n');
@@ -116,10 +148,10 @@ export function refreshDue(stateHome, now = Date.now()) {
   return !(now - t < REFRESH_MS);
 }
 const NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' }, when = s => (s ? s.slice(0, 16).replace('T', ' ') + 'Z' : 'never');
-/** one line per asked harness: "Claude models: 14 offered (list of 2026-11-30 17:19Z)" or its error, the kept list named */
+/** one line per asked harness, then per asked preset: "Claude models: 14 offered (list of 2026-11-30 17:19Z)" (a preset: ", default <id>") or its error, the kept list named */
 export function sourceLines(live) {
-  return Object.entries(live?.sources || {}).map(([h, s]) => { const n = (s.models || []).filter(m => !m.hidden).length, name = `${NAMES[h] || h} models`;
-    return s.ok ? `${name}: ${n} offered (list of ${when(s.at)})` : `${name}: refresh failed: ${s.error}${s.at ? ` (list of ${when(s.at)} kept, ${n} offered)` : ' (the built-in list stands)'}`; });
+  return [...Object.entries(live?.sources || {}), ...Object.entries(live?.presets || {})].map(([h, s]) => { const n = (s.models || []).filter(m => !m.hidden).length, name = `${NAMES[h] || h} models`;
+    return s.ok ? `${name}: ${n} offered (list of ${when(s.at)})${s.default ? `, default ${s.default}` : ''}` : `${name}: refresh failed: ${s.error}${s.at ? ` (list of ${when(s.at)} kept, ${n} offered)` : Object.hasOwn(live.sources || {}, h) ? ' (the built-in list stands)' : ' (no list yet)'}`; });
 }
 
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -179,9 +211,11 @@ export function runKey(r, { cat = BUILT_IN, ran = null } = {}) {
 }
 /** the differs rule: the most used model is not the one the row names or resolves to (`rowModel`); false when either is not known */
 export const ranDiffers = (cat, groups, rowModel) => !!(groups[0]?.model && rowModel) && modelInfo(cat, groups[0].model).id !== modelInfo(cat, rowModel).id;
-/** the values a work-class routing row offers: blank, every Claude alias and id, every listed Codex id, every offered Antigravity id */
-export const routingModels = cat => ['', ...Object.keys(cat.aliases?.claude || {}),
-  ...cat.models.filter(m => m.harness === 'claude' || (m.harness === 'codex' && m.visibility === 'list') || (m.harness === 'agy' && m.offered !== false)).map(m => m.id)];
+/** the values a work-class routing row offers: blank, every Claude alias and id, every listed Codex id, every offered Antigravity id, every id of a preset's list (G1), each once */
+export const routingModels = cat => [...new Set(['', ...Object.keys(cat.aliases?.claude || {}),
+  ...cat.models.filter(m => m.harness === 'claude' || (m.harness === 'codex' && m.visibility === 'list') || (m.harness === 'agy' && m.offered !== false) || cat.sources?.[m.harness]?.preset).map(m => m.id)])];
+/** the lists the Settings page names: the harnesses', then each asked preset's (G1) */
+export const listNames = cat => [...Object.keys(LIVE_HARNESSES), ...Object.keys(cat.sources || {}).filter(h => cat.sources[h].preset)];
 /**
  * The model a launch of `executor` takes when none is given -> { model, from } (from = the words the page shows). The ONE resolver of a
  * blank: launchpolicy.mjs launchParts and the Settings rows both call it. A role agent runs as a Claude worker; `auto` is the check-in's

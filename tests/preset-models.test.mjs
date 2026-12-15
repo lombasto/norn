@@ -34,7 +34,7 @@ const installDir = m => path.join(m.home, '.grok', 'bin');
 // the answer of `grok models`: the recorded sample, its argv written beside it (what was asked)
 const answers = `require('fs').writeFileSync(require('path').join(__dirname, 'argv.json'), JSON.stringify(process.argv.slice(2))); process.stdout.write(${JSON.stringify(SAMPLE)});`;
 const HARNESS = { claude: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/claude.exe', how: 'claude -p stream-json initialize', error: null, models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], aliases: {} },
-  codex: { at: '2026-12-14T08:00:00.000Z', ok: false, cli: 'C:/c/codex.exe', how: 'codex debug models', error: 'exit 1: x', models: [], aliases: {} },
+  codex: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/codex.exe', how: 'codex debug models', error: null, models: [{ id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' }], aliases: {} },
   agy: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/agy.exe', how: 'agy models', error: null, models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon' }], aliases: {} } };
 const seed = m => { fs.mkdirSync(m.state, { recursive: true }); fs.writeFileSync(catalogueFile(m.state), JSON.stringify({ refreshed: '2026-12-14T08:00:00.000Z', sources: HARNESS })); };
 
@@ -115,6 +115,8 @@ test('(g) the fake CLI exits 1: an error row for that source, its last list kept
   fs.rmSync(path.join(m.bin, W ? 'grok.cmd' : 'grok'));
   const r = refreshCatalogue(m.state, { machine: {}, env: m.env, presets: { grok: presetFor('grok') }, now: T0 + 1 });
   assert.match(r.presets.grok.error, /^grok not detected \(PATH, \{home\}\/\.grok\/bin\)$/);
+  assert.ok(sourceLines(r).includes('grok models: refresh failed: grok not detected (PATH, {home}/.grok/bin) (list of 2026-12-15 10:00Z kept, 56 offered)'), sourceLines(r).join('\n'));
+  assert.deepEqual(sourceLines({ presets: { grok: { ok: false, at: null, error: 'x', models: [] } } }), ['grok models: refresh failed: x (no list yet)']);
   assert.deepEqual(r.sources, HARNESS);
 });
 
