@@ -48,6 +48,13 @@ export function which(name, { platform = process.platform, env = process.env, fs
   const dirs = (env.PATH ?? env.Path ?? '').split(win(platform) ? ';' : ':').filter(Boolean);
   return first(dirs.flatMap(d => exts(platform, env).map(e => P(platform).join(d, name + e))), vfs);
 }
+// grok-support G1: a CLI whose installer puts it in a folder of its own is found by a process started before the install (its PATH is
+// older): PATH first, then `dirs` ({home} = the env's home; a dir that names it is skipped when the env has none), which's extension rule
+const homeOf = (env, platform) => (win(platform) ? env.USERPROFILE : env.HOME) || null;
+export function findExe(name, dirs = [], { platform = process.platform, env = process.env, fs: vfs = realFs } = {}) {
+  const home = homeOf(env, platform), own = dirs.filter(d => home || !d.includes('{home}')).map(d => d.split('{home}').join(home ?? ''));
+  return which(name, { platform, env, fs: vfs }) || (own.length ? which(name, { platform, env: { PATHEXT: env.PATHEXT, PATH: own.join(win(platform) ? ';' : ':') }, fs: vfs }) : null);
+}
 
 const SCHED = { win32: 'windows-task', darwin: 'launchd', linux: 'systemd' };
 

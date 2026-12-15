@@ -3,11 +3,12 @@
 // (the --help or the official docs page its command line was checked against: tests/fixtures/help/<fixture>). A preset is INERT:
 // it runs only when a project lists it (executors.<name> = { "preset": "<preset>", "model": ..., ... }) AND its exe is detected.
 // No keys or tokens live in a preset or are read by it. A preset may hold a `chat` block (any-controller S8a, harness/cli.mjs chatCommand): an
-// entry's own block replaces it whole, and the entry's caps.chat says whether it is used.
+// entry's own block replaces it whole, and the entry's caps.chat says whether it is used. grok-support G1: install_dirs = the folders its
+// installer uses ({home}), looked in after PATH (presetExe); model_list = how its CLI lists this login's models (models.mjs refreshCatalogue).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { which } from './paths.mjs';
+import { findExe } from './paths.mjs';
 import { cliProblems, capsProblems, CLI_TYPE } from './executors.mjs';
 
 export const PRESETS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets');
@@ -41,10 +42,20 @@ export function presetProblems(name, p) {
   if (Object.hasOwn(p, 'model')) errs.push('model is the listing project choice, not a preset field');
   const keys = KEY_FIELDS.filter(k => Object.hasOwn(p, k));
   if (keys.length) errs.push(`no keys or env in a preset (${keys.join(', ')})`);
+  if (p.install_dirs !== undefined && !(Array.isArray(p.install_dirs) && p.install_dirs.every(d => typeof d === 'string' && d))) errs.push('install_dirs must be a list of folders');
+  if (p.model_list !== undefined) errs.push(...modelListProblems(p.model_list));
   const at = 'x', strip = s => s.replace(/^x./, '');
   errs.push(...cliProblems(at, { ...p, model: '-' }).filter(e => !e.startsWith('x.caps') && !/caps.modes lacks/.test(e)).map(strip));
   errs.push(...capsProblems(at, p, { required: true }).map(strip));
   return errs;
+}
+
+// model_list { args, line, default }: line = a pattern whose first group is the id of an id line; default = a pattern of the default's line
+const pattern = (s, groups) => { try { return typeof s === 'string' && new RegExp(`${s}|`).exec('').length - 1 >= groups; } catch { return false; } };   // not a pattern: false, so the preset is refused at load
+function modelListProblems(l) {
+  if (!l || typeof l !== 'object' || Array.isArray(l)) return ['model_list must be { args, line, default }'];
+  return [...(Array.isArray(l.args) && l.args.length && l.args.every(a => typeof a === 'string') ? [] : ['model_list.args must be a non-empty list of strings']),
+    ...(pattern(l.line, 1) ? [] : ['model_list.line must be a pattern with a group (the id)']), ...(pattern(l.default, 0) ? [] : ['model_list.default must be a pattern (the default\'s line)'])];
 }
 
 /** The preset `name`, or null. */
@@ -71,12 +82,13 @@ export function expandPresets(obj, dir = PRESETS_DIR) {
 
 /**
  * The runnable exe of a cli entry. A preset-based entry (entry.preset) is INERT until its exe is detected: an absolute path that
- * exists, else the first hit on PATH (env) - null = not detected. A hand-written entry keeps its exe as written.
+ * exists, else the first hit on PATH (env), else in the preset's install_dirs (paths.mjs findExe) - null = not detected. A hand-written
+ * entry keeps its exe as written.
  */
 export function presetExe(entry, env = process.env) {
   if (!entry?.preset) return entry?.exe;
   const exe = entry.exe;
   if (!exe) return null;
   if (path.isAbsolute(exe) || /[\/]/.test(exe)) return fs.existsSync(exe) ? exe : null;
-  return which(exe, { env });
+  return findExe(exe, entry.install_dirs, { env });
 }
