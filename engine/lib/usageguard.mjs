@@ -7,7 +7,8 @@
 // the HANDOFF auto-resume applies the guard (supervisor.mjs, its rule since S1). An unknown value refuses (fail closed).
 import path from 'node:path';
 import { isApi, apiRefusal } from './billing.mjs';
-import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
+import { defaultModel } from './models.mjs';
+import { familyOf, usageCatalogue } from './usage.mjs';
 import { liveNow, usageReading } from './liveusage.mjs';
 
 export const isMergeStage = stage => String(stage ?? '').toUpperCase() === 'MERGE';
@@ -63,8 +64,7 @@ function guardRefusal(spec, state, r, now) {
 }
 // the words keep STATUS's RATE_OK form: waitwords.mjs and lanestate.mjs read them
 const rateRefusal = r => (typeof r?.rateOK !== 'boolean' ? 'RATE_OK unknown' : r.rateOK ? null : 'RATE_OK=0');
-/** the catalogue family of a model value ('fable', 'claude-opus-5-5' -> 'opus'); null = none given */
-export const familyOf = model => (model ? modelInfo(loadCatalogue(), model).family : null);
+export { familyOf };
 /**
  * The model family run spec `spec` launches on: spec.model, else (when the spec says what it is launched for: a project, a budget, a
  * lane or a class) the launch default of its executor (models.mjs defaultModel, the one resolver). The check-in's bare { executor }
@@ -72,10 +72,11 @@ export const familyOf = model => (model ? modelInfo(loadCatalogue(), model).fami
  * model entries (limitgate.mjs) and the model hold below. It lives here, not in limitgate.mjs: limitgate -> records -> checkinguards ->
  * usageguard, so the guard importing limitgate would close a cycle.
  */
-export function specModel(spec) {
-  if (spec.model) return familyOf(spec.model);
-  if (!(spec.project || spec.budget || spec.lane || spec.cls || spec.class)) return null;
-  return familyOf(defaultModel(spec.executor, { project: typeof spec.project === 'object' ? spec.project : undefined, budget: spec.budget || {} }).model);
+export function specModel(spec, state = spec.state) {
+  if (!(spec.model || spec.project || spec.budget || spec.lane || spec.cls || spec.class)) return null;
+  const cat = usageCatalogue({ stateRoot: spec.stateRoot, state });
+  const model = spec.model || defaultModel(spec.executor, { project: typeof spec.project === 'object' ? spec.project : undefined, budget: spec.budget || {}, cat }).model;
+  return familyOf(model, cat);
 }
 // family `fam` has a calibration the reading counts (pct + time_utc: status.modelReadings' rule)
 const calibrated = (B, fam) => { const c = fam ? B.model_calib?.[fam] : null; return Number.isFinite(c?.pct) && Number.isFinite(Date.parse(c?.time_utc ?? '')); };
@@ -89,7 +90,7 @@ const utcMin = iso => (Number.isFinite(Date.parse(iso ?? '')) ? new Date(iso).to
  * { model, label, unknown: true } only when the reading has no entry for it (fail closed, as 'weekly unknown'). API billing: none (no weekly).
  */
 export function modelHold(spec, state, r = readingOf(spec, state)) {
-  const B = spec?.budget || {}, fam = typeof B.weekly_stop_pct === 'number' && !isApi(B) ? specModel(spec) : null;
+  const B = spec?.budget || {}, fam = B.model_calib && typeof B.weekly_stop_pct === 'number' && !isApi(B) ? specModel(spec, state) : null;
   if (!calibrated(B, fam)) return null;
   const x = r?.models?.find(m => m.family === fam), label = x?.label ?? fam.charAt(0).toUpperCase() + fam.slice(1);
   if (!Number.isFinite(x?.reading)) return { model: fam, label, unknown: true };   // no reading, or one counted under another budget: not measured
