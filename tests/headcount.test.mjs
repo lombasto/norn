@@ -49,6 +49,13 @@ const budget = { max_claude_workers: 4, merge_workers: 2, max_codex: 1, max_sol:
 const sample = { claude: { norn: 3, other: 2 }, codex: { norn: 1, other: 0 } };
 const base = { now: NOW, staleMs: STALE_MS, budget, projects: [], homes: [] };
 
+test('kindOf: stored provider harnesses leave the run on its own account', () => {
+  const provider = { kind: 'provider', executor: 'acme' };
+  assert.deepEqual([{ ...provider, harness: 'codex' }, { ...provider, harness: 'claude' }, { ...provider, executor: 'codex', harness: 'codex' },
+    { kind: 'codex', executor: 'codex-sol', harness: 'codex' }, { kind: 'worker', executor: 'claude', harness: 'claude' }].map(kindOf),
+  ['own', 'own', 'own', 'codex', 'workers']);
+});
+
 test('kindOf: the engine\'s own split - chat, check-in, Codex, merge (a landing stage), workers, own (any other executor), nothing', () => {
   assert.deepEqual([{ kind: 'interactive' }, { kind: 'checkin', executor: 'claude' }, { kind: 'codex', executor: 'codex-sol' }, { kind: 'worker', executor: 'claude', stage: 'MERGE' },
     { kind: 'worker', executor: 'claude' }, { kind: 'fake', executor: 'fake' }, { kind: 'worker', executor: 'grok' }, { kind: 'worker' }, null].map(kindOf),
