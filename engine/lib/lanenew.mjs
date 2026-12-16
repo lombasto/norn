@@ -56,7 +56,7 @@ export const newLane = (p, o) => runSteps(laneSteps(p, o), SYNC_IO);
 export const newLaneAsync = (p, o) => runStepsAsync(laneSteps(p, o), ASYNC_IO);
 /** the lane steps and their two io (adopt apply yields them inside its own steps) */
 export const LANE_IO = { sync: SYNC_IO, async: ASYNC_IO };
-export function* laneSteps(p, { name, task, by = 'owner', now } = {}) {
+export function* laneSteps(p, { name, task, by = 'owner', now, reuseTask = false } = {}) {
   const at = lanePaths(p, name);
   const taskText = typeof task === 'string' ? task.trim() : '';
   if (task !== undefined && !taskText) throw new LaneError('--task is empty: say what the lane should do');
@@ -85,7 +85,9 @@ export function* laneSteps(p, { name, task, by = 'owner', now } = {}) {
   let directive = null, brief_created = false;
   if (taskText) {
     const owner = by === 'dashboard' ? 'dashboard' : 'owner';
-    directive = (yield ['record', p.state, { kind: 'directive', ev: 'create', by: owner, data: { text: taskText, scope: [name], via: by === 'dashboard' ? 'dashboard' : 'cli' } }, opts]).id;
+    // Only adoption supplies a revision in the task. A repeated manual lane task is still a new directive.
+    const prior = reuseTask && Object.values(st.items).find(i => i.kind === 'directive' && i.data.text === taskText && i.data.scope?.length === 1 && i.data.scope[0] === name);
+    directive = prior ? prior.id : (yield ['record', p.state, { kind: 'directive', ev: 'create', by: owner, data: { text: taskText, scope: [name], via: by === 'dashboard' ? 'dashboard' : 'cli' } }, opts]).id;
     if (!(yield ['exists', at.brief])) {
       yield ['mkdir', path.dirname(at.brief)];
       yield ['create', at.brief, `# ${name}\n\n${taskText}\n\nWork in your worktree on branch ${at.branch}. ${at.notes ? `Write your notes to ${fwd(at.notes)}. ` : ''}\n\n${BRIEF_TESTS}\n\nEnd with \`norn done\` (or \`norn done --outcome stopped --why "<why>"\` / \`--outcome handoff --handoff-file F\`).\n`];
