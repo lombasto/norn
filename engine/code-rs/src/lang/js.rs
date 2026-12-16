@@ -55,8 +55,8 @@ fn literal(s: &str) -> Option<String> {
 }
 
 impl Lang for Js {
-    fn name(&self) -> &'static str {
-        "js"
+    fn dialect(&self) -> super::Dialect {
+        super::Dialect::Js
     }
     fn exts(&self) -> &'static [&'static str] {
         &["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"]
