@@ -33,7 +33,7 @@ function sandbox(policy, executors = {}) {
   d.started = () => {
     const filled = fillQueue(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) });
     // CI-49808808130 (3rd CI red of this assert, none seen here): a fill that starts nothing says why - the walk's terms and fill.log
-    if (filled.length !== 1) { let log = ''; try { log = fs.readFileSync(path.join(d.state, 'fill.log'), 'utf8'); } catch { /* none */ }
+    if (filled.length !== 1) { let log = ''; try { log = fs.readFileSync(path.join(d.state, 'fill.log'), 'utf8'); } catch { /* no fill.log: no start was refused, the terms say the rest */ }
       assert.fail(`the fill starts the queued run: ${filled.length} started; terms ${JSON.stringify(readiness(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) }).map(r => [r.id, r.terms]))}; fill.log ${JSON.stringify(log.slice(-600))}`); }
     const id = filled[0].next;
     return { id, rec: loadState(d.state).items[id].data, spec: JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')) };
