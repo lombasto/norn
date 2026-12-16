@@ -83,10 +83,10 @@ const chatFiles = entry => { const c = entry?.chat; return c ? [...new Set(fileN
 // the line readers by a block's events (common.mjs CHAT_EVENTS). claude-stream-json: Claude Code's lines, without its rate events (the Claude
 // account's weekly reading: a cli entry is not on that account). plain: none - its stdout is not read by lines (chat.mjs keeps it whole)
 const READERS = { 'claude-stream-json': line => streamJsonEvents(line).filter(e => e.kind !== 'rate'), 'grok-stream-json': grokEvents, plain: () => [] };
-// S11: the entry's chat.events picks the reader (the hub hands the entry; executors.mjs chatProblems requires the key). A call with no entry is a
-// test of the family's first reader, Claude Code's lines. mem goes to the reader. S8b: a tool call (or its live start) whose name is not a Norn MCP tool is own - a tool
+// S11: the entry's chat.events picks the reader (the hub hands the entry; executors.mjs chatProblems requires the key). No entry, no block or a key
+// with no reader: no event - a reader picked without the key would read the lines the wrong way without a word. mem goes to the reader. S8b: a tool call (or its live start) whose name is not a Norn MCP tool is own - a tool
 // of the CLI's own (chatact.mjs promptTier's rule)
-const chatEvents = (line, entry, mem) => READERS[entry?.chat?.events ?? 'claude-stream-json'](line, mem).map(e => ((e.kind === 'tool' || e.kind === 'tool_start') && !/^mcp__norn__/.test(e.name) ? { ...e, own: true } : e));
+const chatEvents = (line, entry, mem) => (Object.hasOwn(READERS, entry?.chat?.events ?? '') ? READERS[entry.chat.events](line, mem) : []).map(e => ((e.kind === 'tool' || e.kind === 'tool_start') && !/^mcp__norn__/.test(e.name) ? { ...e, own: true } : e));
 
 /** `norn harness install --family <cli name>`: the entry's mcp_add template -> [exe, ...args]; null = the entry has none. */
 export function mcpAddCommand(entry, { name, scope, command: cmd, args = [] }) {
