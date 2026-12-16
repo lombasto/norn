@@ -149,7 +149,7 @@ for (const site of ['critique', 'fix', 'propose', 'draft']) test(`preset access:
   const rule = 'Never edit generated files.', source = 'CLAUDE.md', id = 'D-generated';
   const repo = emptyRepo(path.join(m.root, 'repo'));
   fs.writeFileSync(path.join(repo, source), `${rule}\n\nAlways test the change.\n`);
-  execFileSync('git', ['add', source], { cwd: repo, stdio: 'ignore' });
+  if (site === 'draft') execFileSync('git', ['add', source], { cwd: repo, stdio: 'ignore', windowsHide: true });
   const row = { executor: 'scout', model, effort: 'low' }, policy = { dod: { critique: 'on' }, executors: { docs: row, review: row } };
   fs.writeFileSync(file, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: fwd(repo), policy, executors: { scout: { preset: 'grok', model, exe: fakeGrok(m.bin) } } }));
   fs.writeFileSync(budget, JSON.stringify({ max_scout: 0 }));
