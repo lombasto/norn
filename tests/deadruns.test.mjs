@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { sweepLost, relaunchLost, lostNotice } from '../engine/lib/runs.mjs';
+import { relaunchLost, lostNotice } from '../engine/lib/runs.mjs';
+import { sweepLost } from '../engine/lib/lost.mjs';
 import { hbPath, pidGone, hbLate } from '../engine/lib/heartbeat.mjs';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -125,7 +126,7 @@ test('tick: dead runs are swept and handled by code before any model, with ONE n
 // norn RUN-33: start 15:16, lost 15:30 (a stale beat: maybe a stall), reviewed 15:36, no end - it listed as live for hours. Once its
 // supervisor and executor are gone the sweep ends it (outcome crash, the lost why); never while a pid lives, never twice.
 test('end the lost: start + lost + no live pid -> the sweep writes ONE end (crash, the why) and drops the heartbeat; a live pid is left alone', async () => {
-  const { endLost } = await import('../engine/lib/runs.mjs');
+  const { endLost } = await import('../engine/lib/lost.mjs');
   const d = sandbox(), a = d.start(), alive = d.start(), fresh = d.start();
   const dead = deadPid();
   d.hb(a, { supervisor_pid: dead, pid: null }); stale(d, a);
@@ -149,7 +150,7 @@ test('end the lost: start + lost + no live pid -> the sweep writes ONE end (cras
 // MAIL-22 (norn RUN-80): lost at a 210 s beat while 11 workers held the CPU at 97-100 %; its heartbeat came back 8 min later. A late
 // beat is not a death: the sweep revokes `lost` when the beat returns, the end-of-lost never ends it, and a busy CPU stretches the cut.
 test('lost, then the heartbeat returns -> alive again (one alive record, running), never ended; lost with a live pid -> not ended', async () => {
-  const { endLost } = await import('../engine/lib/runs.mjs');
+  const { endLost } = await import('../engine/lib/lost.mjs');
   const d = sandbox(), a = d.start(), b = d.start();
   d.hb(a, { supervisor_pid: process.pid }); stale(d, a);
   assert.deepEqual(sweepLost(d.state, { load: () => 10 }), [a]);
@@ -244,7 +245,7 @@ test('sweep: a supervisor that is gone (cause gone) but left its end data is end
 });
 
 test('endLost: a lost run whose supervisor left its end data is ended with that data, not as a crash', async () => {
-  const { endLost } = await import('../engine/lib/runs.mjs');
+  const { endLost } = await import('../engine/lib/lost.mjs');
   const { resultDir } = await import('../engine/lib/result.mjs');
   const d = sandbox(), a = d.start();
   d.spec(a, { log: path.join(d.t, 'a.log') });
@@ -262,7 +263,7 @@ test('endLost: a lost run whose supervisor left its end data is ended with that 
 
 // the supervisor's end lands on a run that reads lost (a stall it lived through); a killed run stays refused
 test('recordEnd: a run that reads lost takes its end directly; a killed run stays refused', async () => {
-  const { recordEnd } = await import('../engine/lib/runs.mjs');
+  const { recordEnd } = await import('../engine/lib/lost.mjs');
   const d = sandbox(), a = d.start(), k = d.start();
   record(d.state, { kind: 'run', ev: 'lost', id: a, by: 'status', data: { why: 'heartbeat 300 s old', cause: 'stale' } });
   recordEnd(d.state, a, { exit: 0, outcome: 'done' });

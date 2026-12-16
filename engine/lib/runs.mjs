@@ -1,14 +1,13 @@
 // Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree selection,
-// executor command lines via harness adapters, lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
+// executor command lines via harness adapters, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { normWt, lockPath, acquireLock, releaseLock, releaseLockAsync } from './wtlock.mjs';
-import { HB_MS, STALE_MS, hbPath, bootMs, pidGone, hbLate } from './heartbeat.mjs';
+import { HB_MS, STALE_MS, hbPath, pidGone, hbLate } from './heartbeat.mjs';
 import { idNum } from './nid.mjs';
 import { RunRefused, RunError, reason } from './runerrors.mjs';
 import { stopIntent, intentWords } from './stopintent.mjs';
@@ -24,8 +23,10 @@ import { writeViewSet, renderQueue, VIEW_FILES, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readJson, readRunSpec, bootPath, runLog, bootEvidence, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
-import { noteCpu, loadPath, sweptCpu } from './cpu.mjs';
+import { projectStates, readJson, readRunSpec, bootPath, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { sampleResources, sweptCpu } from './cpu.mjs';
+import { sweepLost, hbAge, relaunchable } from './lost.mjs';
+import { runsOf, tryRecord, raced, drop } from './runrecords.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
@@ -196,86 +197,12 @@ function prepareMergeWt(o) {
   catch (e) { throw new RunError(`merge worktree ${fwd(o.merge_wt)}: ${String(e.stderr || e.message).trim().split(/\r?\n/)[0]}`, 1); }
 }
 
-// ---------- lost sweep ----------
-const runsOf = state => Object.values(fold(readEvents(recordsFile(state, 'run'))).items);
-// a state race (RecordError code 2: the run moved on meanwhile) is the sweep's / fill's to skip; a log that does not read or a busy
-// lock (code 1) throws - skipping it would leave the run to be handled again on the next pass
-const raced = e => e instanceof RecordError && e.code === 2;
-const tryRecord = (state, ev) => { try { record(state, ev); return true; } catch (e) { if (!raced(e)) throw e; return false; } };
-const hbAge = (state, it, now) => {
-  const f = hbPath(state, it.id);
-  const t = fs.existsSync(f) ? fs.statSync(f).mtimeMs : Date.parse(it.created);
-  return { age: now - t, has: fs.existsSync(f) };
-};
-const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: a run within a minute of the boot is judged by its heartbeat
-// the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
-export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
-// a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
-function dropEmptyBoot(state, it) {
-  const log = runLog(state, it);
-  if (!log) return;
-  try { if (fs.statSync(bootPath(log)).size === 0) fs.unlinkSync(bootPath(log)); } catch { /* none, or still held */ }
-}
 /** start a run's supervisor (script: a test's own) detached, its stdout + stderr in the boot file (dashlive.mjs's pattern; this
  * process's handle closes after the spawn) -> pid */
 export function startSupervisor(specFile, { cwd, boot, script = SUPERVISOR }) {
   const fd = fs.openSync(boot, 'a');
   try { const sup = spawn(process.execPath, [script, specFile], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true, cwd }); sup.unref(); return sup.pid; }
   finally { fs.closeSync(fd); }
-}
-// the run's heartbeat was written after its lost record (whose ts is whole seconds: a beat in a later second)
-const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) + 1000;
-// the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
-function endFromEvidence(state, it, ev) {
-  if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
-  try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
-  dropEmptyBoot(state, it);
-  return true;
-}
-// the supervisor's end record: end is taken from running and lost (a stall swept lost still ends); a killed / ended run refuses it
-export const recordEnd = (state, run, data) => { const ev = record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data }); dropEmptyBoot(state, { id: run }); return ev; };
-export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () => new Date(), boot = bootMs, gone = pidGone, load = () => sampleResources({ ms: 250, src: 'sweep' }).cpu_pct } = {}) {
-  const lost = [];
-  const t = now().getTime(), bt = boot();
-  let cpu;   // sampled once per sweep, only when a live supervisor's beat is stale and its output says nothing (hbLate)
-  const sample = () => {
-    if (cpu === undefined) { cpu = Math.round(load()); try { fs.mkdirSync(path.dirname(loadPath(state)), { recursive: true }); fs.writeFileSync(loadPath(state), JSON.stringify({ cpu_pct: cpu, ts: new Date(t).toISOString() })); } catch { /* the pages go without it */ } }
-    return cpu;
-  };
-  for (const it of runsOf(state)) {
-    // a stall swept lost (cause stale) whose beat is fresh again and whose supervisor lives is running after all: the board shows it running and the sweep watches its beat again
-    if (it.state === 'lost' && it.lost?.cause === 'stale' && it.data.kind !== 'interactive') {
-      const { age, has } = hbAge(state, it, t), hb = has ? readJson(hbPath(state, it.id)) : null;
-      const lostAt = Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts);
-      if (has && age <= staleMs && t - age > lostAt && hb && !gone(hb.supervisor_pid)) {
-        tryRecord(state, { kind: 'run', ev: 'alive', id: it.id, by, data: { why: `heartbeat ${Math.round(age / 1000)} s old again (lost for a stale heartbeat at ${new Date(lostAt).toISOString().slice(11, 19)}Z); supervisor pid ${hb.supervisor_pid} alive` } });
-      }
-      continue;
-    }
-    if (it.state !== 'running' || it.data.kind === 'interactive') continue;
-    const { age, has } = hbAge(state, it, t);
-    const hb = has ? readJson(hbPath(state, it.id)) : null;
-    let cause, why;
-    if (Date.parse(it.created) < bt - BOOT_SLACK_MS) { cause = 'boot'; why = `machine rebooted at ${new Date(bt).toISOString().slice(0, 19)}Z after the run started`; }
-    else if (hb && gone(hb.supervisor_pid)) { cause = 'gone'; why = `supervisor pid ${hb.supervisor_pid} gone without an end record`; }
-    else if (age <= staleMs || (has && hbLate(state, it, { now: t, staleMs, gone, age, cpu: sample }))) continue;   // late, not lost (hbLate: output advanced, or a busy CPU)
-    // a stall (not a death) also goes stale - the supervisor may live on; the record names the cause
-    else if (has) { cause = 'stale'; why = `heartbeat ${Math.round(age / 1000)} s old`; }
-    else { cause = 'no-start'; why = `no heartbeat for ${Math.round(age / 1000)} s: the run never started`; }
-    // a finished run is ended, never lost. RM-a-121 (RUN-b-1471): a stale beat whose run's result.json (or end data) holds its outcome is
-    // ended from it too - a supervisor frozen in its end steps is no death; its own end is refused then and its post-end steps still run
-    const ev = endEvidence(state, it.id, { exitLine: DEAD_CAUSES.includes(cause) });
-    if (ev && endFromEvidence(state, it, ev)) continue;
-    const said = DEAD_CAUSES.includes(cause) ? bootEvidence(state, it) : null;
-    why += said?.text ?? '';   // supervisor-trace S1: what node said on the way down
-    // RM-a-90: a supervisor gone with no word from node was killed from outside (a tree kill of a reused parent pid): external, as an exit 143
-    const external = cause === 'gone' && !said?.output;
-    const ln = it.data.launcher, lg = Number.isInteger(ln?.pid) ? gone(ln.pid) : undefined;   // outside-kills S1: gone by this sweep (a live pid may be a reuse)
-    if (lg) why += `; its launcher pid ${ln.pid} (${ln.verb ?? '?'}) gone too`;
-    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started,
-      launcher: ln ? { ...ln, gone: lg } : undefined, died_with_launcher: external && lg ? true : undefined }) })) lost.push(it.id);
-  }
-  return lost;
 }
 /** the HANDOFF auto-resume policy (cadence auto_resume_handoff / auto_resume_max, the weekly guard) for a run's spec -> { refused | null, count, max }.
  * RM-37: a pause never refuses it - startRun queues the resume while a pause holds starts (pausemode.mjs), and the fill starts it on release */
@@ -285,12 +212,8 @@ export function autoResumeRefusal(spec, state) {
     : usageRefusal(spec, state, { rate: false });   // the weekly guard (one home with the queue fill: usageguard.mjs)
   return { refused: refused || null, count, max };
 }
-export const LOST_RESUME_MAX_AGE_MS = 24 * 3600e3;   // an older dead run is the check-in's (its worktree has moved on)
 // a work run lost for a certain death (DEAD_CAUSES) is relaunched once from its spec under the auto-resume policy, or its resume record
 // says why not (the check-in rules it) -> [{ id, cause, boot?, next?, refused? }]
-// a lost run relaunchLost still has to judge (a check-in is the tick's own; a helper belongs to its parent)
-const relaunchable = (it, now) => it.state === 'lost' && !it.review && DEAD_CAUSES.includes(it.lost?.cause) && !it.history.some(h => h.ev === 'resume')
-  && it.data.kind !== 'checkin' && it.data.role !== 'helper' && now - Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) <= LOST_RESUME_MAX_AGE_MS;
 export function relaunchLost(state, { now = Date.now(), start = startRun } = {}) {
   const out = [];
   for (const it of runsOf(state)) {
@@ -311,29 +234,6 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
     if (tryRecord(state, { kind: 'run', ev: 'resume', id: it.id, by: 'launcher', data: next ? { next, count: count + 1, max, why } : { refused, count, max, why } }) && next)
       tryRecord(state, { kind: 'run', ev: 'review', id: it.id, by: 'launcher', data: { refs: [next], routine: 'lost_resume', why: `lost (${why}) -> auto-resumed ${next}` } });
     out.push(drop({ id: it.id, cause: it.lost.cause, boot: it.lost.boot, next, refused }));
-  }
-  return out;
-}
-// lost only says the beat stopped: once its supervisor and executor pids are gone and relaunchLost had its say, the sweep writes the
-// one end (crash, the lost why; Norn's own stop: stopped) and drops its heartbeat -> [ids ended]
-export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
-  const out = [];
-  for (const it of runsOf(state)) {
-    if (it.state !== 'lost' || it.data.kind === 'interactive' || relaunchable(it, now)) continue;
-    if (beatSinceLost(state, it)) continue;   // it beat after the lost record - never ended (a live stall is revived above)
-    const hb = readJson(hbPath(state, it.id)), pids = [hb?.supervisor_pid, hb?.pid, it.lost?.supervisor_pid].filter(p => Number.isInteger(p) && p > 0);
-    if (!pids.every(gone)) continue;
-    // RM-a-121 (RUN-b-1438, DEC-b-233): a `lost` the launcher wrote with no cause is Norn's own stop (tick.mjs stopForClaim, stopOrphans:
-    // the record, then the kill) - it ends stopped with that why, and the kill's exit line is no crash. The sweep's own lost has a cause
-    const ln = it.history.findLast(h => h.ev === 'lost'), nornStop = ln?.by === 'launcher' && !ln.data?.cause;
-    const ev = endEvidence(state, it.id);   // the end its supervisor could not record, else a crash
-    if (ev && !(nornStop && ev.data.outcome === 'crash')) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
-    const why = nornStop ? `stopped by Norn: ${it.lost.why}` : `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
-    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: nornStop ? 'stopped' : 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
-      launcher: it.lost?.launcher, died_with_launcher: it.lost?.died_with_launcher }) } })) continue;
-    try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
-    dropEmptyBoot(state, it);
-    out.push(it.id);
   }
   return out;
 }
@@ -562,7 +462,6 @@ function shareCheck(o, staleMs) {
   if (sv) throw RunRefused.from(sv, 4);
 }
 
-const drop = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
 
 // lock: false (no worktree lock) is for a check-in, a helper whose parent holds the lock of the same worktree (metadelegate sec. 3) -
@@ -1332,22 +1231,6 @@ function noteSkip(state, id, why, now) {
 // merge_reserve (MERGE-FIRST): while a landing run is queued and could start (no unmet after:, no future not_before), the other
 // runs leave this many slots of each cap free for it
 export const FILL_DEFAULTS = { min_free_gb: 4, max_cpu_pct: 90, merge_reserve: POLICY_DEFAULTS.fill.merge_reserve };
-/** { free_gb, cpu_pct } now: os.freemem() and the os.cpus() deltas over ms; env META_FILL_SAMPLE (that JSON) pins it (tests, a drill) */
-export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: who sampled, for cpu.jsonl
-  const pin = process.env.META_FILL_SAMPLE;
-  if (pin) {
-    let v = null;
-    try { v = JSON.parse(pin); } catch { /* below */ }
-    if (!(typeof v?.free_gb === 'number' && typeof v?.cpu_pct === 'number')) throw new RunError(`META_FILL_SAMPLE ${JSON.stringify(pin)}: want {"free_gb": n, "cpu_pct": n}`);
-    return { free_gb: v.free_gb, cpu_pct: v.cpu_pct };
-  }
-  const tot = () => os.cpus().reduce((s, c) => { const t = c.times; s.idle += t.idle; s.all += t.user + t.nice + t.sys + t.idle + t.irq; return s; }, { idle: 0, all: 0 });
-  const a = tot();
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  const b = tot(), all = b.all - a.all, cpu = all > 0 ? 100 * (1 - (b.idle - a.idle) / all) : 0;
-  noteCpu(cpu, src);
-  return { free_gb: os.freemem() / 2 ** 30, cpu_pct: cpu };
-}
 /** null = room; else the reason (the words norn ready prints after "resources: "). cpu false: the CPU gate is skipped (a merge in the merge slot) */
 export function resourceRefusal(res, fill = {}, { cpu = true } = {}) {
   const f = { ...FILL_DEFAULTS, ...(fill || {}) };

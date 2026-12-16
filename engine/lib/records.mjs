@@ -93,7 +93,7 @@ export const KINDS = {
   } },
   run: { prefix: 'RUN-', file: 'runs', events: {
     start: { from: null, to: 'running', roles: ['launcher'] },
-    // from lost too: a stalled supervisor that ends after the sweep called it lost, and the sweep's own end of a dead lost run (runs.mjs endLost)
+    // from lost too: a stalled supervisor that ends after the sweep called it lost, and the sweep's own end of a dead lost run (lost.mjs endLost)
     end: { from: ['running', 'lost'], to: 'exited', roles: ['launcher'] },
     lost: { from: ['running'], to: 'lost', roles: ['launcher', 'status'] },
     // a run lost for a STALE heartbeat (a stall, never a certain death) whose heartbeat came back with its supervisor alive: running

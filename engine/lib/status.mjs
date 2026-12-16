@@ -10,7 +10,8 @@ import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
-import { liveRuns, sweepLost } from './runs.mjs';
+import { liveRuns } from './runs.mjs';
+import { sweepLost } from './lost.mjs';
 import { STALE_MS } from './heartbeat.mjs';
 import { spendSince, jsonSpendSince, usageCatalogue } from './usage.mjs';
 import { liveNow, readingFile, readingStamp } from './liveusage.mjs';
@@ -197,7 +198,7 @@ function runLine(r, lastCk, rel) {
  *      roadmap? (the derived roadmap items, roadItems: [] none; null / absent = lanestate.mjs laneWorld's own read, not read when the
  *      roadmap has items - a lane line never says finished then),
  *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line),
- *      sweep? (runs.mjs sweepLost's machine readers: boot, gone, load; absent = this machine's - a fixture at a fixed clock hands its own, or a
+ *      sweep? (lost.mjs sweepLost's machine readers: boot, gone, load; absent = this machine's - a fixture at a fixed clock hands its own, or a
  *      CI runner booted minutes ago records every running run of the fixture lost to a reboot) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
