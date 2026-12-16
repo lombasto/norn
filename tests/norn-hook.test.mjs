@@ -2,23 +2,25 @@
 // fast path. The binary is built by ensurePart('hook') (cargo --locked) when missing or stale; every case drives the real binary as Claude Code does
 // (the hook entry of the run's --settings: exec form, META_RUN_ID in the env, the payload on stdin). A --node that does not exist
 // proves a call never started Node: norn-hook would exit 1 naming it.
+// reads: engine/hook-rs/src/main.rs, engine/bin/cmd/run.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { sendMail, ackMail, flagFile, loadMail } from '../engine/lib/mail.mjs';
+import { sendMail, ackMail, flagFile, loadMail, injectJson } from '../engine/lib/mail.mjs';
 import { writeScopeFile, scopeFile, scopeCheck, denyJson } from '../engine/lib/scope.mjs';
 import { ensurePart, partProblem, hookEntry, binOf, srcOf, sourceHash } from '../engine/lib/rustbin.mjs';
 import { writeWarnTable, warnsOf } from '../engine/lib/codewarn.mjs';
 
 const built = ensurePart('hook', { err: s => process.stderr.write(s + '\n') });
 const NO_NODE = path.join(mkTmp('meta-nohook-'), 'no-node.exe');
-const hook = (sub, state, { input = '', node = process.execPath, run = 'RUN-1' } = {}) => {
+const hook = (sub, state, { input = '', node = process.execPath, run = 'RUN-1', env = {} } = {}) => {
   const e = hookEntry(sub, state);
-  return spawnSync(e.command, e.args.map((x, i) => (e.args[i - 1] === '--node' ? node : x)), { input, encoding: 'utf8', env: { ...process.env, META_RUN_ID: run } });
+  return spawnSync(e.command, e.args.map((x, i) => (e.args[i - 1] === '--node' ? node : x)), { input, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env, META_RUN_ID: run } });
 };
 // what `norn scope check` prints for a payload (in-process: its one function, no Node start per case)
 const nodeSays = (state, input) => { const r = scopeCheck({ state, run: 'RUN-1', payload: JSON.parse(input) }); return r.deny ? denyJson(r.deny) + '\n' : ''; };
@@ -188,6 +190,21 @@ test('warn: switch on, the first edit of a file in the table shows its line once
   assert.ok(both.startsWith(`${w.line}\n\n`), both); assert.match(both, /MAIL-1 .*hello/);
   silent(h(w.edit('lib/Core.mjs'), 'RUN-2'), 'shown once, the flag down');
   assert.equal(warnsOf(w.state, 'RUN-2').shown, 1);
+});
+
+test('warn: marker append failure preserves delivered mail exactly once and retries the warning', () => {
+  const { state, edit, line } = warnWorld('on'), input = edit('lib/Core.mjs'), preload = path.join(state, 'remove-marker.mjs');
+  // Node starts after Rust has read the marker. Remove it then so append (without create) fails even as root.
+  fs.writeFileSync(preload, `import fs from 'node:fs'; fs.rmSync(new URL('./code/warn/RUN-1.txt', import.meta.url), { force: true });`);
+  sendMail(state, { by: 'controller', to: 'RUN-1', subject: 'hello', body: 'keep this' });
+  const r = hook('mail', state, { input, env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --import ${pathToFileURL(preload).href}` } });
+  assert.equal(r.status, 0, r.stderr);
+  const mail = loadMail(state)['MAIL-1'];
+  assert.equal(mail.state, 'delivered');
+  assert.equal(warnsOf(state, 'RUN-1'), null);
+  assert.equal(r.stdout, injectJson([mail], '', 'RUN-1') + '\n');
+  assert.equal(said(hook('mail', state, { input, node: NO_NODE })), line, 'next edit: warning only');
+  silent(hook('mail', state, { input, node: NO_NODE }), 'both delivered once');
 });
 
 test('warn: the switch off (the default), no table, and the control group of ab say nothing and start no Node', () => {
