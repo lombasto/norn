@@ -1346,7 +1346,7 @@ function fillPass(state, now, resources, authProbe) {
     if (why ? held && cur.why === why : !held) return;
     tryRecord(state, { kind: 'run', ev: 'hold', id, by: 'launcher', data: why ? { why } : { cleared: true } });
   };
-  walkQueue(state, { now, resources, authProbe, act: {
+  walkQueue(state, { now, resources, authProbe, io, act: {
     withdraw,
     hold,
     start: (q, spec) => {
@@ -1511,7 +1511,7 @@ function ringCheck(state, queue, ev, { write = false } = {}) {
   }
   return out;
 }
-function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true } = {}) {
+function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true, io = fs } = {}) {
   const rows = [], blocked = new Map(), pending = [];   // blocked: cap -> the older row that found it full; pending: dry-run starts
   let E = null, R, L, CL, CC, W = null, mine = Infinity, last = null;
   const res = () => (R ??= resources());   // lazy: sampled only when a gated run would otherwise start, once per walk
@@ -1541,8 +1541,9 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
       for (const c of a.conds) if (!c.met) row.terms.push(`after ${c.cond} unmet`);
     }
     if (q.not_before && Date.parse(q.not_before) > now) row.terms.push(`not_before ${q.not_before}`);
-    let spec = readJson(queueSpecPath(state, q.id));
-    if (!spec) { gone('queue spec missing'); continue; }
+    // Q-b-216 (a): only a missing spec withdraws; one that will not read now (a Windows sharing lock, a half-written file) waits for a later fill
+    let spec;
+    try { spec = JSON.parse(io.readFileSync(queueSpecPath(state, q.id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') gone('queue spec missing'); else row.terms.push(`queue spec unreadable: ${e.code || e.message}`); continue; }
     try {
       spec = withFloor(atFill({ ...spec, budget: liveBudget(spec) }));
       spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });
