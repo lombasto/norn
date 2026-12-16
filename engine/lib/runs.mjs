@@ -13,20 +13,19 @@ import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf
 import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
-import { findTranscript } from './harness/claude.mjs';
 import { makeEval, evalAll, checkRefs, AfterError, readyWords, follow } from './after.mjs';
 export { readyWords };
 import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readRunSpec, runActivityMs, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
 import { fixFacts } from './prcache.mjs';
-import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
-import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
+import { authRefusal, probeAuth } from './authguard.mjs';
+import { limitRefusal, openLimits, limitFallback } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
 import { slotKey, ensureMergeWorktree, sweepMergeWorktrees, mergeWorktrees } from './mergewt.mjs';
 import { mailHook, raiseFlag } from './mail.mjs';
@@ -40,7 +39,6 @@ import { headOf } from './gitfacts.mjs';
 import { withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
-import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
@@ -292,22 +290,6 @@ const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: 
 export const pidGone = pid => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
 // the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
 export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
-// supervisor-trace S1 (RUN-b-1046 / RUN-b-1101 died in their first second and said nothing: stdio was 'ignore'): a supervisor's stdout +
-// stderr go to <base>.boot.log beside its run log - what node prints before the run log is open (an import that throws, an OOM abort)
-export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
-const runLog = (state, it) => it.data?.log ?? readJson(path.join(state, 'runs', it.id + '.spec.json'))?.log;
-const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
-/** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
- * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
-export function bootWords(state, it) {
-  const log = runLog(state, it);
-  if (!log) return '';
-  let text;
-  try { const fd = fs.openSync(bootPath(log), 'r'); try { const n = fs.fstatSync(fd).size, len = Math.min(n, BOOT_TAIL), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, n - len); text = b.toString('utf8'); } finally { fs.closeSync(fd); } }
-  catch { return ''; }
-  const t = text.replace(/\s+/g, ' ').trim();
-  return t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty';
-}
 // a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
 function dropEmptyBoot(state, it) {
   const log = runLog(state, it);
@@ -331,22 +313,6 @@ export const loadPath = state => path.join(state, 'hb', 'load.json');
 export const sweptCpu = (state, { now = Date.now(), maxMs = 5 * 60e3, read = readJson } = {}) => { const l = read(loadPath(state)); return l && now - Date.parse(l.ts) <= maxMs ? l.cpu_pct : null; };
 // the run's heartbeat was written after its lost record (whose ts is whole seconds: a beat in a later second)
 const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) + 1000;
-// MAIL-28 (2): a supervisor deletes its heartbeat as it exits; when its end record did not land (refused: RUN-80, RUN-89) the run still
-// read running, and the sweep saw no heartbeat and recorded it lost, cause no-start - a certain death, so relaunchLost relaunched a run
-// that had finished. What a finished run leaves: its supervisor's end data (END_FILE, written before the record), its result.json, its
-// log's exit line (exitLine false: the end data and the result only - RM-a-121: a live supervisor's exit line is no end). -> { data, from } | null
-export const END_FILE = 'end.json';
-export const endFilePath = (state, run) => path.join(resultDir(state, run), END_FILE);
-function endEvidence(state, it, { exitLine = true } = {}) {
-  const e = readJson(endFilePath(state, it.id));
-  if (e?.run === it.id && e.data && typeof e.data === 'object') return { data: e.data, from: `its supervisor's end data (${END_FILE})` };
-  const log = readJson(path.join(state, 'runs', it.id + '.spec.json'))?.log;
-  let text = ''; try { text = log ? fs.readFileSync(log, 'utf8') : ''; } catch { /* no log */ }
-  const m = [...text.matchAll(/^\S+ exit=(\S+)/gm)].at(-1), code = m && /^-?\d+$/.test(m[1]) ? Number(m[1]) : null;
-  const r = readResult(resultDir(state, it.id), { run: it.id });
-  if (r && !r.error && (!m || code === 0)) return { data: { exit: code, outcome: r.outcome, outcome_source: 'result', result: fwd(resultDir(state, it.id)), ...drop({ why: r.why, summary: r.summary, handoff: r.handoff && fwd(r.handoff), checklist: r.checklist }) }, from: 'its result.json' };
-  return m && exitLine ? { data: { exit: code, outcome: code === 0 ? NO_RESULT : 'crash', outcome_source: 'exit' }, from: `its log's exit line (exit=${m[1]})` } : null;
-}
 // the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
 function endFromEvidence(state, it, ev) {
   if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
@@ -356,17 +322,6 @@ function endFromEvidence(state, it, ev) {
 }
 // the supervisor's end record: end is taken from running and lost (a stall swept lost still ends); a killed / ended run refuses it
 export const recordEnd = (state, run, data) => { const ev = record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data }); dropEmptyBoot(state, { id: run }); return ev; };
-// The second signal (owner report 2026-11-19): a stale .hb alone is never a death. The run's own output (its log, its transcript, the
-// newest mtime) -> ms, or null when there is none. Spec fields fill in what the start record lacks (projectsDir is the spec's only).
-export function runActivityMs(state, it) {
-  const spec = readJson(path.join(state, 'runs', it.id + '.spec.json')) || {}, d = it.data || {};
-  let t = null;
-  for (const f of [d.log ?? spec.log, d.transcript ?? findTranscript(spec.projectsDir, d.session_id ?? spec.session_id)]) {
-    if (!f) continue;
-    try { const m = fs.statSync(f).mtimeMs; if (t === null || m > t) t = m; } catch { /* not written yet */ }
-  }
-  return t;
-}
 /** The one late rule (owner report 2026-11-19 + MAIL-22): a running run whose .hb is stale is late, not lost, while the supervisor pid
  * its .hb names lives and EITHER its own output advanced within staleMs OR the CPU is busy (>= LATE_CPU_PCT) and the beat is at most
  * LATE_FACTOR x staleMs old. The sweep records lost only past both; the pages name the evidence.
@@ -411,7 +366,7 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     else { cause = 'no-start'; why = `no heartbeat for ${Math.round(age / 1000)} s: the run never started`; }
     // a finished run is ended, never lost. RM-a-121 (RUN-b-1471): a stale beat whose run's result.json (or end data) holds its outcome is
     // ended from it too - a supervisor frozen in its end steps is no death; its own end is refused then and its post-end steps still run
-    const ev = endEvidence(state, it, { exitLine: DEAD_CAUSES.includes(cause) });
+    const ev = endEvidence(state, it.id, { exitLine: DEAD_CAUSES.includes(cause) });
     if (ev && endFromEvidence(state, it, ev)) continue;
     const said = DEAD_CAUSES.includes(cause) ? bootWords(state, it) : '';
     why += said;   // supervisor-trace S1: what node said on the way down
@@ -442,7 +397,7 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
   const out = [];
   for (const it of runsOf(state)) {
     if (!relaunchable(it, now)) continue;
-    const spec = readJson(path.join(state, 'runs', it.id + '.spec.json'));
+    const spec = readRunSpec(state, it.id);
     let next = null, refused = 'no spec file', count = spec?.resumes || 0, max = spec?.policy?.auto_resume_max ?? 2;
     if (spec) {
       try {
@@ -473,7 +428,7 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     // RM-a-121 (RUN-b-1438, DEC-b-233): a `lost` the launcher wrote with no cause is Norn's own stop (tick.mjs stopForClaim, stopOrphans:
     // the record, then the kill) - it ends stopped with that why, and the kill's exit line is no crash. The sweep's own lost has a cause
     const ln = it.history.findLast(h => h.ev === 'lost'), nornStop = ln?.by === 'launcher' && !ln.data?.cause;
-    const ev = endEvidence(state, it);   // the end its supervisor could not record, else a crash
+    const ev = endEvidence(state, it.id);   // the end its supervisor could not record, else a crash
     if (ev && !(nornStop && ev.data.outcome === 'crash')) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
     const why = nornStop ? `stopped by Norn: ${it.lost.why}` : `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
     if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: nornStop ? 'stopped' : 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
@@ -1304,7 +1259,7 @@ export function fillQueue(state, { now, resources = sampleResources, onPass, aut
         at = now ?? Date.now();
         let R;
         res = () => (R ??= resources());   // one sample per pass: the pass and the view after it read the same numbers
-        started.push(...fillPass(state, at, res, authProbe));
+        started.push(...fillPass(state, at, res, authProbe, io));
         onPass?.();
       } while (flagged());
       try { const ready = readiness(state, { now: at, resources: res }); writeQueueView(state, {}, { ready, role: 'fill' }); noteFillWhy(state, ready, isLandingStage, { now: at }); } catch { /* a view never fails a fill (NORN-WATCH S4) */ }
@@ -1335,7 +1290,7 @@ function atFill(spec) {
   try { r = resolveAtFill(spec); } catch (e) { throw new RunRefused(`policy at fill: ${e.message}`, 3); }
   return r.at_fill ? { ...r.spec, atFill: r.at_fill } : r.spec;
 }
-function fillPass(state, now, resources, authProbe) {
+function fillPass(state, now, resources, authProbe, io) {
   const started = [];
   // S4b: the fill withdraws only an entry that can never start (its spec gone, its merge leader gone, a start error): for good
   const withdraw = (id, why) => tryRecord(state, { kind: 'run', ev: 'withdraw', id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why } });
@@ -1346,7 +1301,7 @@ function fillPass(state, now, resources, authProbe) {
     if (why ? held && cur.why === why : !held) return;
     tryRecord(state, { kind: 'run', ev: 'hold', id, by: 'launcher', data: why ? { why } : { cleared: true } });
   };
-  walkQueue(state, { now, resources, authProbe, act: {
+  walkQueue(state, { now, resources, authProbe, io, act: {
     withdraw,
     hold,
     start: (q, spec) => {
@@ -1511,7 +1466,7 @@ function ringCheck(state, queue, ev, { write = false } = {}) {
   }
   return out;
 }
-function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true } = {}) {
+function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true, io = fs } = {}) {
   const rows = [], blocked = new Map(), pending = [];   // blocked: cap -> the older row that found it full; pending: dry-run starts
   let E = null, R, L, CL, CC, W = null, mine = Infinity, last = null;
   const res = () => (R ??= resources());   // lazy: sampled only when a gated run would otherwise start, once per walk
@@ -1541,8 +1496,9 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
       for (const c of a.conds) if (!c.met) row.terms.push(`after ${c.cond} unmet`);
     }
     if (q.not_before && Date.parse(q.not_before) > now) row.terms.push(`not_before ${q.not_before}`);
-    let spec = readJson(queueSpecPath(state, q.id));
-    if (!spec) { gone('queue spec missing'); continue; }
+    // Q-b-216 (a): only a missing spec withdraws; one that will not read now (a Windows sharing lock, a half-written file) waits for a later fill
+    let spec;
+    try { spec = JSON.parse(io.readFileSync(queueSpecPath(state, q.id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') gone('queue spec missing'); else row.terms.push(`queue spec unreadable: ${e.code || e.message}`); continue; }
     try {
       spec = withFloor(atFill({ ...spec, budget: liveBudget(spec) }));
       spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });
@@ -1595,34 +1551,6 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
   // work-order W2: holds written in this pass that close a ring are broken by the next pass at once (the filler's refill), not the next event
   if (act && ringCheck(state, queue, () => (E ??= makeEval(state))).release.length) act.again?.();
   return rows;
-}
-
-// ---------- usage-limit exits (META-GT12): the patterns are executor data (executors.LIMIT_PATTERNS / project.json limit) ----------
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-/** { reset: ISO | null, line } when `text` (a log tail) carries a usage-limit signature of `pats`, else null. */
-export function classifyLimit(text, pats, now = new Date()) {
-  if (!text || !pats?.match?.length) return null;
-  text = String(text);
-  const hit = pats.match.map(p => text.match(new RegExp(p, 'i'))).find(Boolean);
-  if (!hit) return null;
-  let reset = null;
-  for (const p of pats.reset || []) {
-    const g = text.match(new RegExp(p, 'i'))?.groups;
-    if (g?.epoch) { reset = new Date(Number(g.epoch) * 1000).toISOString(); break; }
-    const c = g?.clock?.match(/(\d{1,2})(?::(\d\d))?\s*([ap])m/i);
-    if (c) {   // a clock time is the machine's local time: the next one from now
-      const t = new Date(now);
-      const mon = g.mon && MONTHS.indexOf(g.mon.slice(0, 3).toLowerCase());
-      // META-LIMIT-GATE: a date when given (RUN-562 "Nov 15th, 2026 5:01 PM" is not tonight); no year = the next such date
-      if (mon >= 0 && g.day) t.setFullYear(g.year ? Number(g.year) : t.getFullYear(), mon, Number(g.day));
-      t.setHours((Number(c[1]) % 12) + (c[3].toLowerCase() === 'p' ? 12 : 0), Number(c[2] || 0), 0, 0);
-      if (t <= now && !(mon >= 0 && g.day)) t.setDate(t.getDate() + 1);
-      else if (t <= now && !g.year && now - t > 86400000) t.setFullYear(t.getFullYear() + 1);
-      reset = t.toISOString(); break;
-    }
-  }
-  const line = matchExcerpt(text, hit);   // META-AUTH-VENDOR: the matched text, not the line start
-  return { reset, line, model: limitModelOf(line) };   // model-limits S1: "your Fable limit" closes Fable only (limitgate.mjs)
 }
 
 // ---------- stop ----------
@@ -1692,7 +1620,7 @@ function* stopSteps({ state, locksDir, run, by, intent, why }) {
   yield ['unlink', hbPath(state, run)];
   const it = runsOf(state).find(x => x.id === run);
   // META-MERGELOCK: every lock the run took (its spec's lockFiles: a MERGE holds a merge slot too), else its worktree's
-  const files = readJson(path.join(state, 'runs', run + '.spec.json'))?.lockFiles;
+  const files = readRunSpec(state, run)?.lockFiles;
   if (files?.length) for (const lf of files) yield ['release', lf, run];
   else if (it?.data.worktree && locksDir) yield ['release', lockPath(locksDir, it.data.worktree), run];
   yield* orphanSteps(state);

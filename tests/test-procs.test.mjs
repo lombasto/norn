@@ -159,5 +159,9 @@ test('orphanHolds: a jobguard hold whose held pid is gone or reused is an orphan
     { pid: 40, ppid: 1, name: 'git.exe', created: at + 5000, cmd: 'git status' },
     { pid: 8903, ppid: 1, name: 'meta-jobguard-c45ee2b19bda.exe', created: at, cmd: `${exe} reap meta-run-9 9 r.jsonl k why` },
   ];
-  assert.deepEqual(orphanHolds(procs).map(p => p.pid), [8900, 8902]);
+  assert.deepEqual(orphanHolds(procs, 1).map(p => p.pid), [8900, 8902]);
+  // CI-49707325325: the runner's test process was pid 8900 and the helper skipped "itself" - the self pid is an input, not the host's
+  const mine = procs.map(p => p.pid === 8900 ? { ...p, pid: process.pid } : p);
+  assert.deepEqual(orphanHolds(mine, 1).map(p => p.pid), [process.pid, 8902], 'a row with the host\'s own pid is judged as any other');
+  assert.deepEqual(orphanHolds(procs, 8900).map(p => p.pid), [8902], 'the self pid given is never an orphan');
 });

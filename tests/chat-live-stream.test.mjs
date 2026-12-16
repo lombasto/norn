@@ -7,14 +7,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { readThread } from '../engine/lib/chat.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { homeEvents, threadRow } from '../engine/dash/home.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
+// CI-49681700621: "mid-answer" was a race - on a loaded host a page's join (its greeting waits for the hub's poll) took longer than the
+// ~600 ms the fake's pieces leave, so the late page joined after the turn line. hold() -> go: the next spawn's output stops after its
+// first text piece until go() (the answer stays open while the page joins), then the rest in order
+let gate = null;
+const hold = () => { let go; gate = new Promise(r => { go = r; }); return () => go(); };
+const gated = (src, g) => { const out = new PassThrough(); let q = Promise.resolve(), buf = '', shut = false;
+  src.on('data', b => { buf += b; const ls = buf.split('\n'); buf = ls.pop();
+    for (const l of ls) { q = q.then(() => { out.write(l + '\n'); }); if (!shut && l.includes('"text_delta"')) { shut = true; q = q.then(() => g); } } });
+  src.on('end', () => q.then(() => out.end(buf))); return out; };
 // the claude chat command -> the fake CLI with its session and the partial-messages flag (the pieces)
 const toFake = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume');
-  return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2), ...args.filter(a => a === '--include-partial-messages')], { ...opts, windowsHide: true }); };
+  const c = spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2), ...args.filter(a => a === '--include-partial-messages')], { ...opts, windowsHide: true });
+  if (gate) { c.stdout = gated(c.stdout, gate); gate = null; } return c; };
 const dash = () => fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 60000 } });
 // one page's state stream: every event (name, data) as it lands; until(pred) resolves once one matches (it may have come already)
 function page(url) {
@@ -43,13 +54,14 @@ const pieces = cs => cs.filter(c => c.live?.kind === 'piece').map(c => c.live.te
 
 test('L2: a text piece reaches a stream client as a chat event; a page that joins mid-answer gets the join snapshot first, then the pieces', async () => {
   const f = await dash(), S = f.url + '/api/stream?project=kestrel';
-  const a = page(S);
+  const a = page(S); let go = () => {};
   try {
     await a.until(e => e.ev === 'hello');   // no chat exists yet: the stream waits for it, it makes none (the chat takes a lease)
-    assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: '!slowtool 150' })).status, 200);
+    go = hold(); assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: '!slowtool 150' })).status, 200);
     await a.until(isLive('piece'));
     const b = page(S);   // mid-answer: its first chat event is the snapshot of what is open
     try {
+      await b.until(isLive('join')); go();   // CI-49681700621: the answer is held open until the late page has joined
       await b.until(isLine('turn'));
       const bc = b.chat(), first = bc[0];
       assert.equal(first.live?.kind, 'join', 'the snapshot comes first');
@@ -65,7 +77,7 @@ test('L2: a text piece reaches a stream client as a chat event; a page that join
       assert.ok(a.chat().every(c => c.project === 'kestrel'));
       assert.ok(a.evs.filter(e => e.ev === 'chat').every(e => e.id === null), 'a chat event moves no record cursor (no id)');
     } finally { await b.close(); }
-  } finally { await a.close(); await f.done(); }
+  } finally { go(); await a.close(); await f.done(); }
 });
 
 test('L2: two pages get each line once', async () => {

@@ -1,0 +1,100 @@
+{
+  "sessionId": "d4f55128-294d-4c02-98af-25bfdfccda64",
+  "updatedAt": "2026-12-16T03:45:26.253870800+00:00",
+  "session": {
+    "inputTokens": 141817,
+    "outputTokens": 305,
+    "cachedReadTokens": 123238,
+    "cacheCreationTokens": 18555,
+    "reasoningTokens": 0,
+    "totalTokens": 142122,
+    "modelCalls": 8,
+    "turnCount": 3,
+    "primaryModelId": "gpt-6.3-astra",
+    "modelUsage": {
+      "gpt-6.3-astra": {
+        "inputTokens": 141817,
+        "outputTokens": 305,
+        "cachedReadTokens": 123238,
+        "cacheCreationTokens": 18555,
+        "reasoningTokens": 0,
+        "totalTokens": 142122,
+        "modelCalls": 8
+      }
+    }
+  },
+  "turns": [
+    {
+      "turnNumber": 1,
+      "endedAt": "2026-12-16T03:44:43.165141500+00:00",
+      "inputTokens": 68431,
+      "outputTokens": 206,
+      "cachedReadTokens": 50615,
+      "cacheCreationTokens": 17804,
+      "reasoningTokens": 0,
+      "totalTokens": 68637,
+      "modelCalls": 4,
+      "turnCount": 1,
+      "primaryModelId": "gpt-6.3-astra",
+      "modelUsage": {
+        "gpt-6.3-astra": {
+          "inputTokens": 68431,
+          "outputTokens": 206,
+          "cachedReadTokens": 50615,
+          "cacheCreationTokens": 17804,
+          "reasoningTokens": 0,
+          "totalTokens": 68637,
+          "modelCalls": 4
+        }
+      }
+    },
+    {
+      "turnNumber": 2,
+      "endedAt": "2026-12-16T03:45:03.352116300+00:00",
+      "inputTokens": 54828,
+      "outputTokens": 94,
+      "cachedReadTokens": 54120,
+      "cacheCreationTokens": 699,
+      "reasoningTokens": 0,
+      "totalTokens": 54922,
+      "modelCalls": 3,
+      "turnCount": 1,
+      "primaryModelId": "gpt-6.3-astra",
+      "modelUsage": {
+        "gpt-6.3-astra": {
+          "inputTokens": 54828,
+          "outputTokens": 94,
+          "cachedReadTokens": 54120,
+          "cacheCreationTokens": 699,
+          "reasoningTokens": 0,
+          "totalTokens": 54922,
+          "modelCalls": 3
+        }
+      }
+    },
+    {
+      "turnNumber": 3,
+      "endedAt": "2026-12-16T03:45:26.253870800+00:00",
+      "inputTokens": 18558,
+      "outputTokens": 5,
+      "cachedReadTokens": 18503,
+      "cacheCreationTokens": 52,
+      "reasoningTokens": 0,
+      "totalTokens": 18563,
+      "modelCalls": 1,
+      "turnCount": 1,
+      "primaryModelId": "gpt-6.3-astra",
+      "modelUsage": {
+        "gpt-6.3-astra": {
+          "inputTokens": 18558,
+          "outputTokens": 5,
+          "cachedReadTokens": 18503,
+          "cacheCreationTokens": 52,
+          "reasoningTokens": 0,
+          "totalTokens": 18563,
+          "modelCalls": 1
+        }
+      }
+    }
+  ]
+}

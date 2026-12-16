@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fillQueue, readiness } from '../engine/lib/runs.mjs';
+import { fillQueue, readiness, fillOrder } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { runEnded } from './helpers/wait.mjs';
@@ -95,4 +95,49 @@ test('a queued run obeys the machine budget in force at fill: the worker cap, th
   assert.deepEqual(rec.floor, { model: ['claude-sonnet-5-5', 'claude-opus-5-5'], effort: ['low', 'high'] });
   assert.deepEqual(spec.budget, { max_claude_workers: 2, worker_min_model: 'claude-opus-5-5', worker_min_effort: 'high' }, 'the run spec carries the budget it started under');
   await runEnded(d.state, id);
+});
+
+// Q-b-216 (a): only a MISSING queue spec withdraws a queued run. A spec that is there but will not read (a Windows sharing lock, a
+// half-written file) keeps the run queued with a term naming the error, and a later fill starts it once the file reads.
+function queuedAtFill() {
+  const d = sandbox({}), q = d.cli(['--lane', 'work', '--after', `run:${d.gate}:done`]);
+  assert.equal(q.code, 0, q.out);
+  const qid = q.out.match(/QUEUED (RUN-\d+)/)[1], file = path.join(d.state, 'runs', qid + '.queue.json'), resources = () => ({ free_gb: 64, cpu_pct: 0 });
+  d.open();
+  return { d, qid, file,
+    // the fill's file seam: this one fails the queue spec's read with code (never a real lock), every other read is the disk's
+    io: code => ({ ...fs, readFileSync: (f, ...a) => { if (path.resolve(String(f)) === path.resolve(file)) throw Object.assign(new Error(`${code}: injected`), { code }); return fs.readFileSync(f, ...a); } }),
+    fill: o => fillQueue(d.state, { resources, ...o }),
+    row: o => readiness(d.state, { resources, ...o }).find(r => r.id === qid) };
+}
+
+for (const code of ['EBUSY', 'EPERM', 'EACCES']) test(`a queue spec read that fails ${code}: the run stays queued with the error named, a later fill starts it`, async () => {
+  const { d, qid, io, fill, row } = queuedAtFill();
+  assert.deepEqual(fill({ io: io(code) }), [], 'nothing starts on an unreadable spec');
+  assert.ok(fillOrder(d.state).includes(qid), 'still queued, not withdrawn');
+  const r = row({ io: io(code) });
+  assert.equal(r.withdraw, undefined); assert.ok(r.terms.includes(`queue spec unreadable: ${code}`), r.terms.join('; '));
+  const { id } = d.started();
+  assert.equal(loadState(d.state).items[qid].fill?.next, id, 'the later fill started the same run');
+  await runEnded(d.state, id);
+});
+
+test('a half-written queue spec (it does not parse): the run stays queued with the error named, a later fill starts it', async () => {
+  const { d, qid, file, fill, row } = queuedAtFill(), text = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, text.slice(0, Math.floor(text.length / 2)));
+  assert.deepEqual(fill(), [], 'nothing starts on a half-written spec');
+  assert.ok(fillOrder(d.state).includes(qid), 'still queued, not withdrawn');
+  const r = row();
+  assert.equal(r.withdraw, undefined); assert.match(r.terms.join('; '), /queue spec unreadable: .*JSON/);
+  fs.writeFileSync(file, text);
+  const { id } = d.started();
+  await runEnded(d.state, id);
+});
+
+test('a missing queue spec (ENOENT): the fill withdraws the run, as before', () => {
+  const { d, qid, file, fill, row } = queuedAtFill();
+  fs.rmSync(file);
+  assert.equal(row().withdraw, 'queue spec missing');
+  assert.deepEqual(fill(), []);
+  assert.ok(!fillOrder(d.state).includes(qid), 'withdrawn: no longer queued');
 });

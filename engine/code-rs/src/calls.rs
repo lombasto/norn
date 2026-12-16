@@ -1,11 +1,14 @@
 // Call edges (SPEC code-graph 4.2 "Call edges", stage S3). Extraction runs per blob, beside the definitions: each call site
-// `[line, col, name, form, recv, in, parse_error]` (the callee's name node; form plain `f()` | member `x.f()` | path `a::f()`; recv the
+// `[line, col, name, form, recv, in, parse_error, bound?]` (the callee's name node; form plain `f()` | member `x.f()` | path `a::f()`; recv the
 // receiver or path text when it is a plain name chain; `in` the index of the innermost enclosing def), the import bindings
 // (`binds`: local name -> what it names), the bases of each class and the JS default export. Resolution runs at query time over the
 // whole tree (every first-party blob's facts plus the snapshot's rows and import edges) and gives each site one `how` of the call
 // table: local | import | qualified | self | method-unique | ambiguous | external, or unresolved with its why. Several candidates
 // are never narrowed to one: they are `ambiguous`, all of them kept.
-use crate::lang::{pos, text};
+use crate::lang::{
+    pos, text, Dialect,
+    Dialect::{Js, Py, Rs},
+};
 use crate::symbols::Found;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -332,13 +335,62 @@ fn strip_generics(s: &str) -> String {
     out.replace("::::", "::").trim_end_matches("::").to_string()
 }
 
+#[derive(Clone, Copy, Default)]
+enum Form {
+    #[default]
+    Plain = 0,
+    Member = 1,
+    Path = 2,
+}
+
+#[derive(Clone, Copy)]
+struct Bound<'a> {
+    kind: &'a str,
+    value: &'a str,
+}
+
+/// Borrow the stored site for resolution; a synthetic receiver call needs no JSON row.
+#[derive(Default)]
+struct Call<'a> {
+    line: usize,
+    col: usize,
+    name: &'a str,
+    form: Form,
+    recv: Option<&'a str>,
+    inn: Option<usize>,
+    err: bool,
+    bound: Option<Bound<'a>>,
+}
+
+impl<'a> Call<'a> {
+    fn read(row: &'a Value) -> Self {
+        Self {
+            line: row[0].as_u64().unwrap_or_default() as usize,
+            col: row[1].as_u64().unwrap_or_default() as usize,
+            name: row[2].as_str().unwrap_or_default(),
+            form: match row[3].as_u64() {
+                Some(1) => Form::Member,
+                Some(2) => Form::Path,
+                _ => Form::Plain,
+            },
+            recv: row[4].as_str(),
+            inn: row[5].as_u64().map(|i| i as usize),
+            err: row[6].as_bool().unwrap_or_default(),
+            bound: row.get(7).map(|b| Bound {
+                kind: b[0].as_str().unwrap_or_default(),
+                value: b[1].as_str().unwrap_or_default(),
+            }),
+        }
+    }
+}
+
 /// the callee of a call node -> (name node, form, receiver / path text)
-fn callee<'t>(lang: &str, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, u8, Option<String>)> {
+fn callee<'t>(lang: Dialect, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, Form, Option<String>)> {
     let f = match (lang, n.kind()) {
-        ("js", "call_expression") | ("py", "call") | ("rs", "call_expression") => {
+        (Js, "call_expression") | (Py, "call") | (Rs, "call_expression") => {
             n.child_by_field_name("function")?
         }
-        ("js", "new_expression") => n.child_by_field_name("constructor")?,
+        (Js, "new_expression") => n.child_by_field_name("constructor")?,
         _ => return None,
     };
     let f = if f.kind() == "generic_function" {
@@ -347,7 +399,7 @@ fn callee<'t>(lang: &str, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, u8, Opti
         f
     };
     match f.kind() {
-        "identifier" => Some((f, 0, None)),
+        "identifier" => Some((f, Form::Plain, None)),
         "member_expression" | "attribute" | "field_expression" => {
             let (o, p) = match f.kind() {
                 "member_expression" => ("object", "property"),
@@ -358,14 +410,18 @@ fn callee<'t>(lang: &str, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, u8, Opti
             if !p.kind().ends_with("identifier") {
                 return None;
             }
-            Some((p, 1, f.child_by_field_name(o).and_then(|o| chain(o, src))))
+            Some((
+                p,
+                Form::Member,
+                f.child_by_field_name(o).and_then(|o| chain(o, src)),
+            ))
         }
         "scoped_identifier" => {
             let name = f.child_by_field_name("name")?;
             let path = f
                 .child_by_field_name("path")
                 .map(|p| strip_generics(text(p, src)));
-            Some((name, 2, path))
+            Some((name, Form::Path, path))
         }
         _ => None,
     }
@@ -832,22 +888,25 @@ fn js_bound(n: Node, recv: &str, src: &[u8]) -> Option<Value> {
     None
 }
 
-pub fn extract(lang: &str, tree: &Tree, src: &[u8], defs: &[Found]) -> Extracted {
-    let at: HashMap<usize, usize> = defs
-        .iter()
-        .enumerate()
-        .map(|(i, d)| (d.node.id(), i))
-        .collect();
-    let (mut calls, mut binds, mut bases, mut default) = (vec![], vec![], HashMap::new(), None);
-    let mut stack = vec![tree.root_node()];
-    while let Some(n) = stack.pop() {
-        let mut c = n.walk();
-        let kids: Vec<Node> = n.children(&mut c).collect();
-        stack.extend(kids.into_iter().rev());
-        match lang {
-            "js" => js_binds(n, src, &mut binds),
-            "py" => py_binds(n, src, &mut binds),
-            _ => {
+impl Dialect {
+    fn builtin(self, name: &str) -> bool {
+        match self {
+            Js => JS_GLOBALS,
+            Py => PY_BUILTINS,
+            Rs => RS_PRELUDE,
+        }
+        .contains(&name)
+    }
+
+    fn class_receiver(self, recv: &str) -> bool {
+        matches!((self, recv), (Js, "this") | (Py, "self" | "cls"))
+    }
+
+    fn bindings(self, n: Node, src: &[u8], binds: &mut Vec<Value>, default: &mut Option<String>) {
+        match self {
+            Js => js_binds(n, src, binds),
+            Py => py_binds(n, src, binds),
+            Rs => {
                 if n.kind() == "use_declaration" {
                     if let Some(a) = n.child_by_field_name("argument") {
                         // `mod`: the inline modules around the `use` (`tests::inner`), where its `self` / `super` start
@@ -871,9 +930,7 @@ pub fn extract(lang: &str, tree: &Tree, src: &[u8], defs: &[Found]) -> Extracted
                 }
             }
         }
-        if lang == "js"
-            && n.kind() == "export_statement"
-            && n.child_by_field_name("source").is_none()
+        if self == Js && n.kind() == "export_statement" && n.child_by_field_name("source").is_none()
         {
             let mut c = n.walk();
             if n.children(&mut c).any(|k| k.kind() == "default") {
@@ -883,26 +940,43 @@ pub fn extract(lang: &str, tree: &Tree, src: &[u8], defs: &[Found]) -> Extracted
                 let v = n
                     .child_by_field_name("value")
                     .filter(|v| v.kind() == "identifier");
-                default = d.or(v).map(|x| text(x, src).to_string());
+                *default = d.or(v).map(|x| text(x, src).to_string());
             }
         }
+    }
+
+    fn heritage(self, n: Node) -> Option<Node> {
+        match self {
+            Py => n.child_by_field_name("superclasses"),
+            Js => {
+                let mut c = n.walk();
+                let h = n.children(&mut c).find(|k| k.kind() == "class_heritage")?;
+                let mut c2 = h.walk();
+                let e = h
+                    .named_children(&mut c2)
+                    .find(|k| k.kind() == "extends_clause");
+                Some(e.unwrap_or(h))
+            }
+            Rs => None,
+        }
+    }
+}
+
+pub fn extract(lang: Dialect, tree: &Tree, src: &[u8], defs: &[Found]) -> Extracted {
+    let at: HashMap<usize, usize> = defs
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.node.id(), i))
+        .collect();
+    let (mut calls, mut binds, mut bases, mut default) = (vec![], vec![], HashMap::new(), None);
+    let mut stack = vec![tree.root_node()];
+    while let Some(n) = stack.pop() {
+        let mut c = n.walk();
+        let kids: Vec<Node> = n.children(&mut c).collect();
+        stack.extend(kids.into_iter().rev());
+        lang.bindings(n, src, &mut binds, &mut default);
         if let Some(&i) = at.get(&n.id()) {
-            let heritage = match lang {
-                "py" => n.child_by_field_name("superclasses"),
-                "js" => {
-                    let mut c = n.walk();
-                    let h = n.children(&mut c).find(|k| k.kind() == "class_heritage");
-                    h.map(|h| {
-                        let mut c2 = h.walk();
-                        let e = h
-                            .named_children(&mut c2)
-                            .find(|k| k.kind() == "extends_clause");
-                        e.unwrap_or(h)
-                    })
-                }
-                _ => None,
-            };
-            if let Some(h) = heritage {
+            if let Some(h) = lang.heritage(n) {
                 let mut c = h.walk();
                 let b: Vec<String> = h
                     .named_children(&mut c)
@@ -929,14 +1003,14 @@ pub fn extract(lang: &str, tree: &Tree, src: &[u8], defs: &[Found]) -> Extracted
             json!(line),
             json!(col),
             json!(text(name, src)),
-            json!(form),
+            json!(form as u8),
             json!(recv),
             json!(inn),
             json!(err),
         ];
         let bound = match (lang, form, recv.as_deref()) {
-            ("rs", 0, _) => rs_var(n, text(name, src), src).then(|| json!(["var"])),
-            ("js", 1, Some(r)) if !r.contains('.') && !matches!(r, "this" | "super") => {
+            (Rs, Form::Plain, _) => rs_var(n, text(name, src), src).then(|| json!(["var"])),
+            (Js, Form::Member, Some(r)) if !r.contains('.') && !matches!(r, "this" | "super") => {
                 js_bound(n, r, src)
             }
             _ => None,
@@ -968,8 +1042,8 @@ pub enum Res {
     Demoted(Vec<D>, String),
 }
 
-fn sep(lang: &str) -> &'static str {
-    if lang == "rs" {
+fn sep(lang: Dialect) -> &'static str {
+    if lang == Rs {
         "::"
     } else {
         "."
@@ -984,7 +1058,7 @@ fn bind_mod(b: &Value) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
-fn parent_of(path: &str, lang: &str) -> String {
+fn parent_of(path: &str, lang: Dialect) -> String {
     path.rsplit_once(sep(lang))
         .map_or(String::new(), |(a, _)| a.to_string())
 }
@@ -994,7 +1068,7 @@ fn s<'v>(v: &'v Value, k: &str) -> &'v str {
 
 /// one file of the graph: its language, row, facts and qualified defs
 pub struct File {
-    pub lang: String,
+    pub lang: Dialect,
     pub row: Value,
     pub facts: Value,
     pub defs: Vec<Value>,
@@ -1018,12 +1092,12 @@ pub struct Graph {
     rs_crates: HashMap<String, String>,
     js_to: HashMap<(String, String), Vec<String>>,
     js_ext: HashSet<(String, String)>,
-    methods: HashMap<(String, String), Vec<D>>,
+    methods: HashMap<(Dialect, String), Vec<D>>,
 }
 
 impl Graph {
     /// `facts`: path -> (stored blob facts, defs as defs_of gives them) of every first-party source file
-    pub fn new(snap: &Value, facts: HashMap<String, (Value, Vec<Value>)>) -> Graph {
+    pub fn new(snap: &Value, facts: HashMap<String, (Value, Vec<Value>)>) -> Result<Graph, String> {
         let mut g = Graph {
             files: HashMap::new(),
             py_mod: HashMap::new(),
@@ -1047,7 +1121,8 @@ impl Graph {
         }
         let mut targets: HashMap<String, HashSet<String>> = HashMap::new();
         for (p, (f, defs)) in facts {
-            let lang = s(&f, "lang").to_string();
+            let lang = Dialect::from_key(s(&f, "lang"))
+                .ok_or_else(|| format!("{p}: unknown language in call facts"))?;
             let row = snap["files"][&p].clone();
             let (mut by_name, mut by_path): (
                 HashMap<String, Vec<usize>>,
@@ -1058,18 +1133,18 @@ impl Graph {
                 by_path.entry(s(d, "path").into()).or_default().push(i);
                 if s(d, "kind") == "method" {
                     g.methods
-                        .entry((lang.clone(), s(d, "name").into()))
+                        .entry((lang, s(d, "name").into()))
                         .or_default()
                         .push((p.clone(), i));
                 }
             }
-            match lang.as_str() {
-                "py" => g
+            match lang {
+                Py => g
                     .py_mod
                     .entry(s(&row, "module").into())
                     .or_default()
                     .push(p.clone()),
-                "rs" if row["target"].is_string() => {
+                Rs if row["target"].is_string() => {
                     let t = s(&row, "target").to_string();
                     g.rs_mod
                         .insert((t.clone(), s(&row, "module").into()), p.clone());
@@ -1116,7 +1191,7 @@ impl Graph {
                 g.rs_crates.insert(c.replace('-', "_"), t);
             }
         }
-        g
+        Ok(g)
     }
 
     fn def(&self, d: &D) -> &Value {
@@ -1152,14 +1227,14 @@ impl Graph {
             {
                 out.push(p.clone());
             }
-            if kinds.contains(&"module") && f.lang == "rs" && !first {
+            if kinds.contains(&"module") && f.lang == Rs && !first {
                 return out;
             }
             first = false;
             if p.is_empty() {
                 return out;
             }
-            p = parent_of(&p, &f.lang);
+            p = parent_of(&p, f.lang);
         }
     }
 
@@ -1175,7 +1250,7 @@ impl Graph {
                 .filter(|&&j| {
                     let d = &f.facts["defs"][j];
                     !matches!(s(d, "kind"), "method" | "impl")
-                        && parent_of(s(d, "path"), &f.lang) == sc
+                        && parent_of(s(d, "path"), f.lang) == sc
                 })
                 .map(|&j| (file.to_string(), j))
                 .collect();
@@ -1236,8 +1311,8 @@ impl Graph {
             return Res::Unresolved(format!("re-export chain past {FOLLOW_MAX} hops"));
         }
         let name = s(b, "name");
-        match self.files[file].lang.as_str() {
-            "js" => {
+        match self.files[file].lang {
+            Js => {
                 let key = (file.to_string(), s(b, "spec").to_string());
                 let Some(tos) = self.js_to.get(&key) else {
                     return if self.js_ext.contains(&key) && !s(b, "spec").starts_with('.') {
@@ -1263,7 +1338,7 @@ impl Graph {
                     self.top(t, n, depth + 1)
                 }))
             }
-            "py" => {
+            Py => {
                 let module = s(b, "module");
                 let level = b["level"].as_u64().unwrap_or(0) as usize;
                 let abs = if level == 0 {
@@ -1315,7 +1390,7 @@ impl Graph {
                     None => missing(),
                 }
             }
-            _ => {
+            Rs => {
                 let segs: Vec<String> = s(b, "path").split("::").map(str::to_string).collect();
                 if name == "*" {
                     return match self.rs_abs(file, &bind_mod(b), &segs, depth + 1) {
@@ -1359,7 +1434,7 @@ impl Graph {
     /// method `name` of class def `c`, then of its bases by name (Python / JS)
     fn method_in(&self, c: &D, name: &str, depth: usize) -> Vec<D> {
         let f = &self.files[&c.0];
-        let want = format!("{}{}{name}", s(self.fact_def(c), "path"), sep(&f.lang));
+        let want = format!("{}{}{name}", s(self.fact_def(c), "path"), sep(f.lang));
         let own: Vec<D> = f.at(&want).map(|j| (c.0.clone(), j)).collect();
         if !own.is_empty() {
             return own;
@@ -1449,10 +1524,8 @@ impl Graph {
         if !l.is_empty() {
             return Some(Res::Hit("qualified", l));
         }
-        let lang = self.files[file].lang.as_str();
-        if (lang == "js" && JS_GLOBALS.contains(&recv))
-            || (lang == "py" && PY_BUILTINS.contains(&recv))
-        {
+        let lang = self.files[file].lang;
+        if lang != Rs && lang.builtin(recv) {
             return Some(Res::External(format!("builtin {recv}")));
         }
         None
@@ -1525,7 +1598,7 @@ impl Graph {
         if let Some(lib) = self.rs_crates.get(head) {
             return Ok((lib.clone(), join(&["crate".to_string()], rest)));
         }
-        if RS_PRELUDE.contains(&head) {
+        if Rs.builtin(head) {
             return Err(Res::External(format!("prelude {head}")));
         }
         if head.starts_with(|c: char| c.is_lowercase()) {
@@ -1540,7 +1613,7 @@ impl Graph {
         let tr = format!("<{ty} as ");
         let mut v: Vec<D> = self
             .methods
-            .get(&("rs".to_string(), name.to_string()))
+            .get(&(Rs, name.to_string()))
             .into_iter()
             .flatten()
             .filter(|d| {
@@ -1624,7 +1697,7 @@ impl Graph {
             if p.is_empty() {
                 return None;
             }
-            p = parent_of(&p, "rs");
+            p = parent_of(&p, Rs);
         }
     }
 
@@ -1642,13 +1715,13 @@ impl Graph {
             if p.is_empty() {
                 return None;
             }
-            p = parent_of(&p, &f.lang);
+            p = parent_of(&p, f.lang);
         }
     }
 
     /// `method-unique` / `ambiguous` / `external`: `x.f()` on a receiver of unknown type, by the repo's methods named f
-    fn by_method_name(&self, lang: &str, name: &str) -> Res {
-        match self.methods.get(&(lang.to_string(), name.to_string())) {
+    fn by_method_name(&self, lang: Dialect, name: &str) -> Res {
+        match self.methods.get(&(lang, name.to_string())) {
             Some(v) if v.len() == 1 => Res::Hit("method-unique", v.clone()),
             Some(v) => Res::Hit("ambiguous", v.clone()),
             None => Res::External(format!("no repo method named {name}")),
@@ -1665,14 +1738,13 @@ impl Graph {
         inn: Option<usize>,
         r: &str,
         name: &str,
-        b: &Value,
+        Bound { kind: k, value: x }: Bound,
         v: Vec<D>,
     ) -> Res {
         let d = &v[0];
         let f = &self.files[&d.0];
-        let op = parent_of(s(self.fact_def(d), "path"), &f.lang);
+        let op = parent_of(s(self.fact_def(d), "path"), f.lang);
         let owner: Vec<D> = f.at(&op).map(|j| (d.0.clone(), j)).collect();
-        let (k, x) = (b[0].as_str().unwrap_or(""), b[1].as_str().unwrap_or(""));
         // the receiver names the owner itself (`const o = { f() {} }; o.f()`): the binding agrees
         let named = self.local(file, inn, r).iter().any(|l| owner.contains(l));
         let why = match k {
@@ -1690,11 +1762,18 @@ impl Graph {
                 })
             }
             "call" => {
-                let (recv, last, form) = match x.rsplit_once('.') {
-                    Some((a, l)) => (json!(a), l, 1),
-                    None => (Value::Null, x, 0),
+                let (recv, name, form) = match x.rsplit_once('.') {
+                    Some((a, l)) => (Some(a), l, Form::Member),
+                    None => (None, x, Form::Plain),
                 };
-                match self.resolve(file, &json!([0, 0, last, form, recv, inn, false])) {
+                let call = Call {
+                    name,
+                    form,
+                    recv,
+                    inn,
+                    ..Call::default()
+                };
+                match self.resolve(file, &call) {
                     Res::Hit(_, h) if h.iter().any(|t| owner.contains(t)) => None,
                     _ => Some(format!("receiver {r} is the result of {x}, not of {op}")),
                 }
@@ -1712,18 +1791,21 @@ impl Graph {
     }
 
     /// one call site of `file` -> its class and candidates
-    pub fn resolve(&self, file: &str, c: &Value) -> Res {
-        let name = c[2].as_str().unwrap_or("");
-        let form = c[3].as_u64().unwrap_or(0);
-        let recv = c[4].as_str();
-        let inn = c[5].as_u64().map(|i| i as usize);
-        if c[6] == json!(true) {
+    fn resolve(&self, file: &str, c: &Call) -> Res {
+        let Call {
+            name,
+            form,
+            recv,
+            inn,
+            bound,
+            ..
+        } = *c;
+        if c.err {
             return Res::Unresolved("parse-error".into());
         }
-        let lang = self.files[file].lang.clone();
-        let lang = lang.as_str();
+        let lang = self.files[file].lang;
         let plain = || -> Res {
-            if lang == "rs" && c[7] == json!(["var"]) {
+            if lang == Rs && bound.is_some_and(|b| b.kind == "var") {
                 return Res::Unresolved(format!(
                     "{name} is a local variable (a closure or fn pointer), not a definition"
                 ));
@@ -1739,16 +1821,11 @@ impl Graph {
                     x => x,
                 };
             }
-            let builtin = match lang {
-                "py" => PY_BUILTINS.contains(&name),
-                "js" => JS_GLOBALS.contains(&name),
-                _ => RS_PRELUDE.contains(&name),
-            };
-            if builtin {
+            if lang.builtin(name) {
                 return Res::External(format!("builtin {name}"));
             }
             for b in self.binds(file, "*") {
-                let hit = if lang == "rs" {
+                let hit = if lang == Rs {
                     let mut bs: Vec<String> =
                         s(b, "path").split("::").map(str::to_string).collect();
                     bs.push(name.to_string());
@@ -1767,8 +1844,8 @@ impl Graph {
             Res::Unresolved(format!("{name} is not bound in the file"))
         };
         match (lang, form) {
-            (_, 0) => plain(),
-            ("rs", 2) => {
+            (_, Form::Plain) => plain(),
+            (Rs, Form::Path) => {
                 let mut segs: Vec<String> = recv
                     .unwrap_or("")
                     .split("::")
@@ -1790,7 +1867,7 @@ impl Graph {
                 segs.push(name.to_string());
                 self.rs_path(file, &self.rs_inl(file, inn), &segs, 0)
             }
-            ("rs", _) => {
+            (Rs, _) => {
                 if recv == Some("self") {
                     let (Some(ty), Some((t, _))) = (self.impl_type(file, inn), self.rs_at(file))
                     else {
@@ -1810,7 +1887,7 @@ impl Graph {
                     return self.by_method_name(lang, name);
                 };
                 // the receiver words per language: a JS `self` / `cls` or a Python `this` is an ordinary name
-                if matches!((lang, r), ("js", "this") | ("py", "self" | "cls")) {
+                if lang.class_receiver(r) {
                     let Some(c) = self.class_of(file, inn) else {
                         return Res::Unresolved(format!("{r} outside a class"));
                     };
@@ -1844,7 +1921,7 @@ impl Graph {
                         }
                     }
                     Some(Res::External(w)) => Res::External(w),
-                    _ => match (self.by_method_name(lang, name), c.get(7)) {
+                    _ => match (self.by_method_name(lang, name), bound) {
                         (Res::Hit("method-unique", v), Some(b)) => {
                             self.vet(file, inn, r, name, b, v)
                         }
@@ -1862,8 +1939,9 @@ impl Graph {
             .as_array()
             .into_iter()
             .flatten()
+            .map(Call::read)
             .map(|c| {
-                let (how, targets, why) = match self.resolve(file, c) {
+                let (how, targets, why) = match self.resolve(file, &c) {
                     Res::Hit(how, mut h) => {
                         h.sort();
                         h.dedup();
@@ -1875,8 +1953,8 @@ impl Graph {
                     Res::Demoted(h, w) => ("ambiguous", h, Some(w)),
                 };
                 let ids: Vec<&Value> = targets.iter().take(CANDIDATES_MAX).map(|d| &self.def(d)["id"]).collect();
-                let caller = c[5].as_u64().map_or(Value::Null, |i| f.defs[i as usize]["id"].clone());
-                let mut row = json!({ "file": file, "line": c[0], "col": c[1], "name": c[2], "how": how, "candidates": targets.len(), "targets": ids, "caller": caller });
+                let caller = c.inn.map_or(Value::Null, |i| f.defs[i]["id"].clone());
+                let mut row = json!({ "file": file, "line": c.line, "col": c.col, "name": c.name, "how": how, "candidates": targets.len(), "targets": ids, "caller": caller });
                 if targets.len() > CANDIDATES_MAX {
                     row["more"] = json!(targets.len() - CANDIDATES_MAX);
                 }

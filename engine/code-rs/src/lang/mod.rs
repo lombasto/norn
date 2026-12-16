@@ -12,8 +12,41 @@ pub mod js;
 pub mod py;
 pub mod rs;
 
+/// Language rules shared by extraction, stored facts, call resolution and grading.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub enum Dialect {
+    Js,
+    Py,
+    Rs,
+}
+
+impl Dialect {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Js => "js",
+            Self::Py => "py",
+            Self::Rs => "rs",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        LANGS.iter().map(|l| l.dialect()).find(|d| d.key() == key)
+    }
+
+    pub fn grader(self, path: &str) -> &'static str {
+        match self {
+            Self::Js if matches!(crate::paths::ext(path), "ts" | "tsx" | "mts" | "cts") => {
+                "typescript"
+            }
+            Self::Js => "javascript",
+            Self::Py => "python",
+            Self::Rs => "rust",
+        }
+    }
+}
+
 pub trait Lang: Sync {
-    fn name(&self) -> &'static str;
+    fn dialect(&self) -> Dialect;
     fn exts(&self) -> &'static [&'static str];
     /// (grammar key, grammar) for a file extension: one language may hold several grammars (JS, TS, TSX)
     fn grammar(&self, ext: &str) -> (&'static str, Language);
@@ -75,7 +108,7 @@ pub fn parse(l: &dyn Lang, path: &str, src: &[u8]) -> Value {
     let mut facts = with_tree(l, path, src, |q, tq, tree| {
         let mut f = l.extract(q, tree, src);
         f.insert("parse_error".into(), json!(tree.root_node().has_error()));
-        let (defs, names, ex) = crate::symbols::facts(l.name(), tq, tree, src);
+        let (defs, names, ex) = crate::symbols::facts(l.dialect(), tq, tree, src);
         f.insert("defs".into(), defs);
         f.insert("names".into(), names);
         f.insert("calls".into(), ex.calls);
@@ -95,7 +128,7 @@ pub fn parse(l: &dyn Lang, path: &str, src: &[u8]) -> Value {
             ("parse_failed".to_string(), json!(true)),
         ])
     });
-    facts.insert("lang".into(), json!(l.name()));
+    facts.insert("lang".into(), json!(l.dialect().key()));
     facts.insert("generated".into(), json!(crate::exclude::generated(src)));
     Value::Object(facts)
 }

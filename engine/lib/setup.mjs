@@ -77,20 +77,6 @@ function rendered(src, p, home) {
   return Buffer.from(renderText(b.toString('utf8'), p, home));
 }
 
-/** Claude-style frontmatter: `key: value` lines (the first colon splits), `[a, b]` = list. { meta, body }. */
-export function frontmatter(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  if (!m) return { meta: {}, body: text };
-  const meta = {};
-  for (const l of m[1].split(/\r?\n/)) {
-    const i = l.indexOf(':');
-    if (i <= 0 || /^\s/.test(l)) continue;
-    const k = l.slice(0, i).trim(), v = l.slice(i + 1).trim();
-    meta[k] = /^\[.*\]$/.test(v) ? v.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean) : v;
-  }
-  return { meta, body: text.slice(m[0].length) };
-}
-
 // One pack per installed family with at least one open executor (both the shared and the model cap must allow it).
 // A project CLI gets its own named pack; API providers use the account CLI's instructions.
 function packTargets(p, machine, caps = capsInForce(p.meta)) {
@@ -746,7 +732,7 @@ function doctorProject(pr, m, meta, env, out, bad) {
   return p.state || null;
 }
 
-function doctorRuntime(m, meta, states, out, bad) {
+function doctorRuntime(m, meta, states, env, out, bad) {
   const procs = listProcs(), facts = states.length ? runFacts(states) : { live: new Set(), ended: [] };
   if (states.length) for (const s of strays(procs, facts)) out('warn ' + strayLine(s));
   const loops = orphanLoops(procs, facts), looping = new Set(loops.map(l => l.pid));
@@ -757,7 +743,7 @@ function doctorRuntime(m, meta, states, out, bad) {
   for (const s of [...new Map(states.map(x => [path.dirname(path.resolve(x)), x])).values()])
     for (const l of authDoctorLines(s)) (l.level === 'bad' ? bad : x => out(`note ${x}`))(l.text);
   for (const h of [...new Set(states.map(x => path.dirname(path.resolve(x))))]) {
-    try { for (const l of sourceLines(refreshCatalogue(h, { machine: m }))) out(`${/refresh failed/.test(l) ? 'note' : 'ok'} ${l}`); } catch (e) { out(`note models refresh: ${e.message}`); }
+    try { for (const l of sourceLines(refreshCatalogue(h, { machine: m, env }))) out(`${/refresh failed/.test(l) ? 'note' : 'ok'} ${l}`); } catch (e) { out(`note models refresh: ${e.message}`); }
   }
   for (const s of states) for (const l of limitLines(s)) out(`note ${path.basename(path.resolve(s))}: ${l}`);
   for (const r of dashRows({ rec: readDash(meta), port: m.dash?.port ?? 8737, procs })) out(r);
@@ -781,7 +767,7 @@ export async function doctor({ env = process.env, out }) {
   try { m = loadMachine(machineFile(meta), { meta }); } catch (e) { bad(e.message); out(`doctor: ${problems.length} problem(s)`); return 1; }
   await doctorTools(m, meta, env, out, bad);
   const states = m.projects.map(pr => doctorProject(pr, m, meta, env, out, bad)).filter(Boolean);
-  doctorRuntime(m, meta, states, out, bad);
+  doctorRuntime(m, meta, states, env, out, bad);
   doctorManifest(meta, bad);
   out(problems.length ? `doctor: ${problems.length} problem(s)` : 'doctor: ok');
   return problems.length ? 1 : 0;

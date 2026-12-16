@@ -93,3 +93,14 @@ export function presetExe(entry, env = process.env) {
   if (!entry?.preset) return entry?.exe;
   return entry.exe ? findExe(entry.exe, entry.install_dirs, { env }) : null;
 }
+
+/** What findExe checked for this entry. A project can override both the program and its install folders. */
+export function presetSearch({ exe, install_dirs }, env = process.env) {
+  if (path.isAbsolute(exe) || exe.includes('/')) return 'explicit path';
+  const home = process.platform === 'win32' ? env.USERPROFILE : env.HOME;
+  const dirs = Array.isArray(install_dirs) ? install_dirs.filter(d => typeof d === 'string' && d && (home || !d.includes('{home}'))) : [];
+  return ['PATH', ...dirs].join(', ');
+}
+
+export const missingPresetExe = (name, entry, env) =>
+  `executor ${name}: preset ${entry.preset}: exe ${entry.exe} is not detected (checked ${presetSearch(entry, env)}) - install it or set executors.${name}.exe`;

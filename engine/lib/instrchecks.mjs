@@ -57,7 +57,9 @@ export function memoryDir(root, claudeConfig) {
 
 // ---------- frontmatter of a rule / topic / agent file (a small YAML subset: key: value, list items, [a, b]) ----------
 /** the one frontmatter parser (setup's role / skill files and agentDef read it too): text -> { has, ok, meta { key: string | [strings] },
- *  end (the line after the closing ---), body (the text from that line on, its line ends kept) } */
+ *  end (the line after the closing ---), body (the text from that line on, its line ends kept) }.
+ *  Without both markers the whole file is body, with no metadata (no opener is valid, no closer sets ok=false).
+ *  Inside a closed header, bad lines set ok=false but skill installation and inventory still use the fields that parsed. */
 export function frontOf(text) {
   const raw = String(text ?? ''), lines = raw.split(/\r?\n/);
   if (lines[0]?.trim() !== '---') return { has: false, ok: true, meta: {}, end: 0, body: raw };

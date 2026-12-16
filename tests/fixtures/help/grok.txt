@@ -136,3 +136,7 @@ Commands:
   worker         Run this machine as a Cursor private worker
   worktree       Manage git worktrees
   wrap           Run any command with local clipboard support
+
+# recorded grok mcp list-tools norn (grok 2.0.21) on 2026-12-16, run in a chat folder with a .mcp.json the CLI does not trust yet: the CLI's own two lines that name --trust (any-controller S11)
+Failed to list tools: MCP server 'norn' is not started: folder untrusted (repo-local (project-scoped) server not started for an untrusted folder)
+Hint: run `grok --trust mcp list-tools norn` to trust this folder and allow its repo-local servers

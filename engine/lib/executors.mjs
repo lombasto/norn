@@ -304,7 +304,7 @@ export const keySet = (entry, env = process.env) => !!env[entry.api_key_env];
 /** The executable of a typed run: a cli entry names its own; an API type runs the machine's claude / codex CLI; runner fake: none. */
 export const typedExe = (entry, machine) => (entry.runner === 'fake' ? undefined : isCli(entry) ? entry.exe : machine?.[TYPED[entry.type]?.harness]?.exe);
 
-// ---------- usage-limit signatures (META-GT12): DATA per executor; the supervisor's classifier (runs.classifyLimit) is the code ----------
+// ---------- usage-limit signatures (META-GT12): DATA per executor; the shared classifier (harness/limit.mjs) is the code ----------
 // { match: [regex source, case-insensitive], reset: [regex source with a named group `epoch` (unix s) or `clock` (h[:mm] am/pm, local; + mon / day / year)] }.
 // A project.json executors.<name>.limit of the same shape replaces the row. Lookup: entry.limit > row of the name > row of the harness.
 //

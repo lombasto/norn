@@ -25,7 +25,6 @@ import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchp
 import { setupOf, keepUsed, setupLines, setupDecision } from '../../lib/ctxsetup.mjs';
 import { insViewFile } from '../../lib/ctxitems.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../../lib/models.mjs';
-import { loadPresets } from '../../lib/presets.mjs';
 import { atomicWrite, withDefaults } from '../../lib/policy.mjs';
 import { cvPart, renderWindow, CV_BY } from '../../lib/cv.mjs';
 import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../../lib/tokens.mjs';
@@ -669,7 +668,7 @@ export function modelsCmd(argv, env, out, err) {
     const home = path.dirname(path.resolve(where(flags, env).state));
     if (pos[0] === 'refresh') {
       if (flags.json) throw new RunError('--json goes with the list (norn models --json)');
-      const r = refreshCatalogue(home, { machine: machineOf(flags, env).machine, env, presets: loadPresets() });   // grok-support G1: a preset CLI is found in this env
+      const r = refreshCatalogue(home, { machine: machineOf(flags, env).machine, env });
       const lines = sourceLines(r);
       for (const l of lines.length ? lines : ['no harness CLI on this machine (machine.json): the built-in list stands']) out(l);
       out(`written ${fwd(catalogueFile(home))}`);

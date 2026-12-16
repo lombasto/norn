@@ -394,12 +394,12 @@ fn idents<'t>(tree: &'t Tree, f: &mut impl FnMut(Node<'t>)) {
 
 /// a blob's stored symbol facts: ({ defs: [...] with a class's `bases`, names: [distinct identifiers, sorted] }, its call facts)
 pub fn facts(
-    lang: &str,
+    lang: crate::lang::Dialect,
     q: &Query,
     tree: &Tree,
     src: &[u8],
 ) -> (Value, Value, crate::calls::Extracted) {
-    let found = find(lang, q, tree, src);
+    let found = find(lang.key(), q, tree, src);
     let ex = crate::calls::extract(lang, tree, src, &found);
     let defs: Vec<Value> = found
         .iter()

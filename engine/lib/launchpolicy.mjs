@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { loadProject } from './config.mjs';
 import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
 import { isTyped, isCli, agentFiles, executorInfo, typedExe, MACHINE_FAMILIES } from './executors.mjs';
-import { presetExe } from './presets.mjs';
+import { presetExe, missingPresetExe } from './presets.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
 import { catalogueOf, presetIds } from './launchargs.mjs';
@@ -285,7 +285,7 @@ export function launchParts({ project, budget = {}, executor, lane, stage, kind,
 export function launchExe(executor, provider, machine, env) {
   if (!provider?.preset) return provider ? typedExe(provider, machine) : machine?.[executorInfo(executor)?.harness]?.exe;
   const exe = presetExe(provider, env);
-  if (!exe) throw new Error(`executor ${executor}: preset ${provider.preset}: exe ${provider.exe} is not detected (not on PATH) - install it or set executors.${executor}.exe`);
+  if (!exe) throw new Error(missingPresetExe(executor, provider, env));
   return exe;
 }
 

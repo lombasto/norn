@@ -122,9 +122,9 @@
       {"line":23,"col":9,"name":"of","how":"qualified","candidates":1,"targets":["src/shapes.mjs#src/shapes.mjs#Shape.of#0"]},
       {"line":24,"col":5,"name":"walk","how":"method-unique","candidates":1,"targets":["src/calls.mjs#src/calls.mjs#Walker.walk#0"]},
       {"line":25,"col":5,"name":"area","how":"ambiguous","candidates":2,"targets":["src/shapes.mjs#src/shapes.mjs#Shape.area#0","src/shapes.mjs#src/shapes.mjs#Square.area#0"]},
-      {"line":26,"col":6,"name":"readFileSync","how":"external","candidates":0,"targets":[]},
-      {"line":27,"col":8,"name":"stringify","how":"external","candidates":0,"targets":[]},
-      {"line":28,"col":3,"name":"ghost","how":"unresolved","candidates":0,"targets":[]},
+      {"line":26,"col":6,"name":"readFileSync","how":"external","candidates":0,"targets":[],"why":"package node:fs"},
+      {"line":27,"col":8,"name":"stringify","how":"external","candidates":0,"targets":[],"why":"builtin JSON"},
+      {"line":28,"col":3,"name":"ghost","how":"unresolved","candidates":0,"targets":[],"why":"ghost is not bound in the file"},
       {"line":30,"col":7,"name":"walk","how":"method-unique","candidates":1,"targets":["src/calls.mjs#src/calls.mjs#Walker.walk#0"]},
       {"line":31,"col":14,"name":"Walker","how":"local","candidates":1,"targets":["src/calls.mjs#src/calls.mjs#Walker#0"]}
     ]

@@ -61,8 +61,8 @@ fn module_of(file: &str, roots: &[String]) -> String {
 }
 
 impl Lang for Py {
-    fn name(&self) -> &'static str {
-        "py"
+    fn dialect(&self) -> super::Dialect {
+        super::Dialect::Py
     }
     fn exts(&self) -> &'static [&'static str] {
         &SOURCES

@@ -119,8 +119,8 @@ pub fn expand(s: &str) -> Vec<String> {
 }
 
 impl Lang for Rs {
-    fn name(&self) -> &'static str {
-        "rs"
+    fn dialect(&self) -> super::Dialect {
+        super::Dialect::Rs
     }
     fn exts(&self) -> &'static [&'static str] {
         &["rs"]

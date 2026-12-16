@@ -118,9 +118,9 @@
       {"line":35,"col":13,"name":"new","how":"qualified","candidates":1,"targets":["crates/util/src/shapes.rs#crate::shapes::Square::new#0"]},
       {"line":36,"col":7,"name":"walk","how":"method-unique","candidates":1,"targets":["crates/util/src/calls.rs#crate::calls::Walker::walk#0"]},
       {"line":37,"col":8,"name":"area","how":"ambiguous","candidates":3,"targets":["crates/util/src/calls.rs#crate::calls::<Walker as Area>::area#0","crates/util/src/shapes.rs#crate::shapes::Area::area#0","crates/util/src/shapes.rs#crate::shapes::<Square as Area>::area#0"]},
-      {"line":38,"col":24,"name":"new","how":"external","candidates":0,"targets":[]},
-      {"line":39,"col":5,"name":"Some","how":"external","candidates":0,"targets":[]},
-      {"line":40,"col":5,"name":"ghost","how":"unresolved","candidates":0,"targets":[]},
+      {"line":38,"col":24,"name":"new","how":"external","candidates":0,"targets":[],"why":"crate std"},
+      {"line":39,"col":5,"name":"Some","how":"external","candidates":0,"targets":[],"why":"builtin Some"},
+      {"line":40,"col":5,"name":"ghost","how":"unresolved","candidates":0,"targets":[],"why":"ghost is not bound in the file"},
       {"line":41,"col":5,"name":"near","how":"local","candidates":1,"targets":["crates/util/src/calls.rs#crate::calls::near#0"]}
     ]
   }

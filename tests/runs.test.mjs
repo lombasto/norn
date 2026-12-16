@@ -42,7 +42,7 @@ function sandbox() {
 // ---------- pure parts ----------
 test('launcher exports leave adapter details and the executor registry to their owners', async () => {
   const launcher = await import('../engine/lib/runs.mjs');
-  assert.deepEqual(['claudeCmd', 'CLAUDE_RO_NOPE', 'parseCodexLog', 'EXECUTORS'].filter(k => k in launcher), []);
+  assert.deepEqual(['claudeCmd', 'CLAUDE_RO_NOPE', 'parseCodexLog', 'classifyLimit', 'EXECUTORS'].filter(k => k in launcher), []);
 });
 
 test('codex exit banner: model, effort, session id and tokens used parse from the fixture', () => {

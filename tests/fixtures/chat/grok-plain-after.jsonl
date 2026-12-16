@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"C:/norn-chat","session_id":"d4f55128-294d-4c02-98af-25bfdfccda64","model":"gpt-6.3-astra","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Answer with the one word: ok"}]},"session_id":"d4f55128-294d-4c02-98af-25bfdfccda64"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"d4f55128-294d-4c02-98af-25bfdfccda64","timestamp_ms":1797392726156}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"d4f55128-294d-4c02-98af-25bfdfccda64"}
+{"type":"result","subtype":"success","duration_ms":4190,"duration_api_ms":4190,"is_error":false,"result":"ok","session_id":"d4f55128-294d-4c02-98af-25bfdfccda64","request_id":"d860e315-4628-4cee-8e70-5b804a7bac87","usage":{"inputTokens":3,"outputTokens":5,"cacheReadTokens":18503,"cacheWriteTokens":52}}
