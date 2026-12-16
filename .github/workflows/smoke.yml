@@ -1,5 +1,5 @@
-# norn smoke + node tests on the three desktop OSes (META-GENERAL-DESIGN section 8).
-# Hosted-runner minutes on a private repo are spending (owner-only): this runs ONLY on demand or on a push to main (after the merge,
+# norn smoke + node tests on Windows and ubuntu, plus macOS nightly and on demand (META-GENERAL-DESIGN section 8).
+# Hosted-runner minutes on a private repo are spending (owner-only): this runs ONLY nightly, on demand or on a push to main (after the merge,
 # with ci.yml's full suite) - never on a lane branch push. A pull request runs the fast check instead (pr.yml, META-PR-FAST RM-29).
 name: smoke
 
@@ -7,6 +7,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 6 * * *'
 
 permissions:
   contents: read
@@ -20,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

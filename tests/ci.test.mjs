@@ -1,5 +1,5 @@
-// S8 + META-GTP-CI 3 CI workflow lint (no actionlint on this machine; Node built-ins only): the workflow runs `norn smoke` on the three desktop
-// OSes, and ONLY on demand or on a push to main - a lane branch push must start no hosted run (spending is owner-only).
+// S8 + META-GTP-CI 3 CI workflow lint (no actionlint on this machine; Node built-ins only): `norn smoke` runs on Windows and ubuntu on
+// a push to main, also on macOS nightly and on demand. A lane branch push must start no hosted run (spending is owner-only).
 // META-PR-FAST (RM-29): a pull request runs only pr.yml's fast check; the full suite runs on a push to main and nightly (ci.yml).
 // reads: .github/workflows/*.yml
 import test from 'node:test';
@@ -19,17 +19,24 @@ function block(text, key) {
   return out;
 }
 
-test('smoke workflow: triggers are workflow_dispatch + push to main only; matrix = windows / ubuntu / macos; runs norn smoke', () => {
+const OS_CHOICE = `github.event_name == 'push' && '["windows-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest","macos-latest"]'`;
+const OS_MATRIX = `os: \${{ fromJSON(${OS_CHOICE}) }}`;
+function matrixChoice(t, job) {
+  const jobs = block(t, 'jobs'), i = jobs.indexOf(`  ${job}:`), m = jobs.indexOf('      matrix:', i);
+  assert.ok(i >= 0 && m > i && !jobs.slice(i + 1, m).some(l => /^  \S/.test(l)), `${job} matrix`);
+  assert.equal(jobs[m + 1], `        ${OS_MATRIX}`);
+  return jobs[m + 1].match(/fromJSON\((.+)\)/)[1];
+}
+const lists = choice => [...choice.matchAll(/'(\[.*?\])'/g)].map(m => JSON.parse(m[1]));
+
+test('smoke workflow: push to main runs norn smoke on Windows and ubuntu; schedule and workflow_dispatch add macOS', () => {
   const t = fs.readFileSync(F, 'utf8');
   assert.ok(!t.includes('\t'), 'tabs in YAML');
   const on = block(t, 'on');
-  const triggers = on.filter(l => /^ {2}\S/.test(l)).map(l => l.trim().replace(/:.*$/, ''));
-  assert.deepEqual(triggers, ['workflow_dispatch', 'push']);
-  assert.deepEqual(on.filter(l => /^ {4}\S/.test(l)).map(l => l.trim()), ['branches: [main]']);
-  assert.doesNotMatch(t, /^\s*(pull_request|schedule|workflow_run|pull_request_target):/m);
+  assert.deepEqual(on, ['  workflow_dispatch:', '  push:', '    branches: [main]', '  schedule:', "    - cron: '17 6 * * *'"]);
+  assert.doesNotMatch(t, /^\s*(pull_request|workflow_run|pull_request_target):/m);
   const jobs = block(t, 'jobs');
-  const os = jobs.find(l => l.trim().startsWith('os:'));
-  assert.equal(os?.trim(), 'os: [windows-latest, ubuntu-latest, macos-latest]');
+  matrixChoice(t, 'smoke');
   assert.ok(jobs.some(l => l.trim() === 'runs-on: ${{ matrix.os }}'));
   assert.ok(jobs.some(l => l.trim() === 'run: node engine/bin/norn.mjs smoke'));
   assert.ok(jobs.some(l => /node-version: (2[2-9]|[3-9]\d)\b/.test(l)), 'node >= 22 (setup requires it)');
@@ -61,7 +68,7 @@ test('ci.yml: push to main + nightly + dispatch, never a pull request; the full 
   assert.ok(on.some(l => l.trim() === 'branches: [main]') && on.some(l => l.trim() === "- cron: '0 6 * * *'"));
   assert.doesNotMatch(t, /^\s*(pull_request|pull_request_target):/m);
   const jobs = common(t, 'ci', ["group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}", 'cancel-in-progress: false'],
-    'os: [windows-latest, ubuntu-latest, macos-latest]');
+    OS_MATRIX);
   assert.deepEqual(block(t, 'jobs').filter(l => /^ {2}\S/.test(l)).map(l => l.trim()), ['rust:', 'shard:', 'suite:']);
   const at = jobs.indexOf('run: node engine/bin/ci-suite.mjs --shard "${{ matrix.shard }}/${{ matrix.of }}" --json "$RUNNER_TEMP/shard.json" $CENSUS');
   assert.ok(at > 0 && jobs[at - 1] === "CENSUS: ${{ github.event_name == 'workflow_dispatch' && inputs.census && '--census' || '' }}", 'the census only on a dispatch asking for it');
@@ -78,6 +85,19 @@ test('ci.yml: push to main + nightly + dispatch, never a pull request; the full 
   }
   const inp = on.map(l => l.trim()), ci = inp.indexOf('census:');
   assert.deepEqual(inp.slice(ci + 1, ci + 4).filter(l => !l.startsWith('description:')), ['type: boolean', 'default: false']);
+});
+
+test('ci.yml: rust runs on Windows and ubuntu on push; schedule and workflow_dispatch add macOS', () => {
+  const [push, other] = lists(matrixChoice(WF('ci.yml'), 'rust'));
+  assert.deepEqual(push, ['windows-latest', 'ubuntu-latest'], 'push');
+  assert.deepEqual(other, ['windows-latest', 'ubuntu-latest', 'macos-latest'], 'schedule and workflow_dispatch');
+});
+
+test('ci.yml: the Rust gate expects the same legs as the matrix for every event', () => {
+  const t = WF('ci.yml'), suite = t.slice(t.indexOf('\n  suite:'));
+  const choice = suite.match(/^          RUST_OS: \$\{\{ (.+) \}\}$/m)?.[1];
+  assert.equal(choice, matrixChoice(t, 'rust'));
+  assert.ok(suite.includes('legVerdicts(jobs, "rust (*)", JSON.parse(process.env.RUST_OS))'));
 });
 
 // RM-26 S2 (DEC-a-651): one Rust build per job and one way to build. The parts are built through rustbin ensurePart (cached by their
@@ -112,11 +132,10 @@ test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warn
   const t = WF('ci.yml'), lines = t.split(/\r?\n/);
   const sj = lines.indexOf('  suite:'), perm = lines.indexOf('    permissions:', sj);
   assert.deepEqual(lines.slice(perm + 1, perm + 4).map(l => l.trim()), ['contents: read', 'actions: read', 'checks: read'], 'suite reads the job list and annotations with the run token');
-  const echo = lines.findIndex(l => l.trim() === 'echo "rust gate (windows, ubuntu, macos): ${{ needs.rust.result }}"');
+  const echo = lines.findIndex(l => l.trim() === 'echo "rust gate ($RUST_OS): ${{ needs.rust.result }}"');
   assert.ok(echo > sj && lines[echo + 1].trim() === '[ "${{ needs.rust.result }}" = success ] || node --input-type=module -e \'', 'the gate line stays; the job list is read only when the Rust result is not success');
   const end = lines.findIndex((l, k) => k > echo && l.trim() === "process.exit(red);' || ok=1"), js = lines.slice(echo + 2, end).join('\n') + '\nprocess.exit(red);';
-  const os = block(t, 'jobs').map(l => l.trim()).find(l => l.startsWith('os: [')).slice(5, -1).split(', ');
-  assert.ok(js.includes(`legVerdicts(jobs, "rust (*)", [${os.map(o => `"${o}"`).join(', ')}])`), 'the gate names every leg of the rust matrix');
+  const [push, other] = lists(lines.slice(sj, echo).find(l => l.trim().startsWith('RUST_OS:')));
   assert.ok(lines.slice(sj, echo).some(l => l.trim() === 'GH_TOKEN: ${{ github.token }}'), 'the run token');
   const [mac] = JSON.parse(fs.readFileSync(path.join(path.dirname(F), '..', '..', 'tests', 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
   const ran = (o, conclusion = 'success') => ({ id: o.length, name: `rust (${o})`, status: 'completed', conclusion, steps: [{ name: 'Set up job', conclusion: 'success' }], runner_name: 'GitHub Actions 1' });
@@ -128,12 +147,16 @@ test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warn
     r.writeHead(body ? 200 : 500, { 'content-type': 'application/json' }).end(JSON.stringify(body || { message: 'down' }));
   });
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
-  const gate = () => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', js], { cwd: path.join(path.dirname(F), '..', '..'), windowsHide: true,
-    env: { ...process.env, GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '2', GH_TOKEN: 'x' } });
+  const gate = (os = other) => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', js], { cwd: path.join(path.dirname(F), '..', '..'), windowsHide: true,
+    env: { ...process.env, RUST_OS: JSON.stringify(os), GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '2', GH_TOKEN: 'x' } });
     let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', code => ok({ code, out })); });
   try {
+    jobs = [ran('windows-latest'), ran('ubuntu-latest')];
+    let g = await gate(push);
+    assert.deepEqual([g.code, g.out], [0, ''], 'a push expects no macOS job');
+    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (macos-latest): no job record'], 'otherwise macOS is required');
     jobs = [ran('windows-latest'), ran('ubuntu-latest'), mac, { id: 9, name: 'suite', status: 'in_progress', conclusion: null, steps: [], runner_name: '' }];
-    let g = await gate();
+    g = await gate();
     assert.equal(g.code, 0, g.out);
     assert.equal(g.out.trim(), '::warning::rust (macos-latest): not run - GitHub gave no runner (The job was not acquired by Runner of type hosted even after multiple attempts)');
     jobs = [ran('windows-latest'), ran('ubuntu-latest'), ran('macos-latest', 'failure')];

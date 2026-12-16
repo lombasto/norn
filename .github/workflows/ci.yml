@@ -3,7 +3,7 @@
 # engine/bin/ci-suite.mjs fails only on a red NOT listed in tests/KNOWN-REDS.txt. The suite runs in time-balanced shards (ci-shards S1:
 # Windows 4, ubuntu 2) and one join job, `suite`, is the run's verdict. norn-hook, norn-code and norn-jobguard are built through rustbin
 # ensurePart (cached by their sources) and norn-code (engine/code-rs, the code graph: docs/code-graph.md) is gated once per OS in `rust`:
-# test, fmt and clippy with --locked in that build's target dir; macOS runs that gate only, for norn-code (DEC-a-574).
+# test, fmt and clippy with --locked in that build's target dir; macOS runs only the norn-code gate (DEC-a-574), nightly and on dispatch.
 name: ci
 
 # A docs-only push (markdown / docs / images / html) runs no suite; the nightly runs regardless.
@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -172,18 +172,20 @@ jobs:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
       # both joins run whatever the first says, so one log lists every red of the run; the Rust gate's result counts as well.
-      # RM-5: a macOS leg GitHub never gave a runner (cancelled after 15 min, no step, no runner; needs.rust.result reads `abandoned`)
+      # RM-5: RUST_OS matches the rust matrix: Windows and ubuntu on push, plus macOS nightly and on dispatch (DEC-b-923).
+      # A macOS leg GitHub never gave a runner (cancelled after 15 min, no step, no runner; needs.rust.result reads `abandoned`)
       # is not run, not red: when the gate is not success it reads this attempt's jobs (ciwatch legVerdicts) and passes such a leg with
       # a warning naming the gap. A red leg, a not-run Windows or ubuntu leg, or a job list it cannot read stays red.
       - name: join the shards (Windows 4, ubuntu 2) and the Rust gate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RUST_OS: ${{ github.event_name == 'push' && '["windows-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest","macos-latest"]' }}
         run: |
           ok=0
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-windows-latest-*/shard.json" --shards 4 --json "$RUNNER_TEMP/times/windows-latest/ci-times.json" || ok=1
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-ubuntu-latest-*/shard.json" --shards 2 --json "$RUNNER_TEMP/times/ubuntu-latest/ci-times.json" || ok=1
-          echo "rust gate (windows, ubuntu, macos): ${{ needs.rust.result }}"
+          echo "rust gate ($RUST_OS): ${{ needs.rust.result }}"
           [ "${{ needs.rust.result }}" = success ] || node --input-type=module -e '
             import { legVerdicts } from "./engine/lib/ciwatch.mjs";
             const { GITHUB_API_URL: api, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: at, GH_TOKEN: tok } = process.env;
@@ -191,7 +193,7 @@ jobs:
             let jobs;
             try { ({ jobs } = await get(`actions/runs/${run}/attempts/${at}/jobs?per_page=100`)); } catch (e) { console.log(`rust gate: the job list cannot be read (${e.message})`); process.exit(1); }
             let red = 0;
-            for (const l of legVerdicts(jobs, "rust (*)", ["windows-latest", "ubuntu-latest", "macos-latest"])) {
+            for (const l of legVerdicts(jobs, "rust (*)", JSON.parse(process.env.RUST_OS))) {
               if (l.verdict === "not-run" && l.value === "macos-latest") {
                 const why = await get(`check-runs/${l.id}/annotations`).then(a => a.find(x => x.annotation_level === "failure")?.message || "no annotation", e => `annotations: ${e.message}`);
                 console.log(`::warning::${l.leg}: not run - GitHub gave no runner (${why})`);
