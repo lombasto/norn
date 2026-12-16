@@ -248,9 +248,9 @@ test('R1 the browser: the window\'s filter survives a reload; the empty "you + c
     assert.match(await pg.until('document.querySelector("#cwin #thread .thread-empty")?.textContent'), /separate from any Claude Code session/, 'the empty chat view says what it is');
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.equal(await pg.until('document.querySelector("#cwin [data-cwf][aria-pressed=true]")?.dataset.cwf'), 'talk', 'a reload keeps the filter (kept per device with the mode)');
-    // the "/" menu under the window's box
+    // the "/" menu under the window's box. CI-49730195903: a "/" typed before the reloaded page's first feed shows only the "listed once the chat has started" line (cwindow.mjs slash() redraws it when the feed comes), so the read waits for the feed's /help row, not for any text
     await pg.ev('(() => { const t = document.querySelector("#cw-text"); t.focus(); t.value = "/"; t.dispatchEvent(new Event("input", { bubbles: true })); })()');
-    const menu = await pg.until('!document.querySelector("#cw-slash").hidden && document.querySelector("#cw-slash").textContent');
+    const menu = await pg.until('!document.querySelector("#cw-slash").hidden && !!document.querySelector("#cw-slash [data-slash=\'/help\']") && document.querySelector("#cw-slash").textContent');
     assert.match(menu, /\/model[\s\S]*\/effort[\s\S]*\/clear[\s\S]*\/help/);
     await pg.ev('document.querySelector("#cw-slash [data-slash=\'/effort\']").click()');
     assert.equal(await pg.ev('document.querySelector("#cw-text").value'), '/effort ');
