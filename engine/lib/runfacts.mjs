@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fwd } from './config.mjs';
 import { loadState, idNum } from './records.mjs';
 import { norm } from './strays.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
@@ -73,7 +74,6 @@ export function bootWords(state, it) {
 // read running, and the sweep saw no heartbeat and recorded it lost, cause no-start - a certain death, so relaunchLost relaunched a run
 // that had finished. What a finished run leaves: its supervisor's end data (END_FILE, written before the record), its result.json, its
 // log's exit line (exitLine false: the end data and the result only - RM-a-121: a live supervisor's exit line is no end). -> { data, from } | null
-const fwd = p => String(p).replace(/\\/g, '/');
 const END_FILE = 'end.json';
 export const endFilePath = (state, run) => path.join(resultDir(state, run), END_FILE);
 export function endEvidence(state, run, { exitLine = true } = {}) {
