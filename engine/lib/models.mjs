@@ -13,7 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolveShim, findExe } from './paths.mjs';
-import { loadPresets } from './presets.mjs';
+import { loadPresets, presetSearch } from './presets.mjs';
 import { BUILT_IN, BUILTIN, MACHINE_FAMILIES, isTyped } from './executors.mjs';
 import { adapterFor } from './harness/index.mjs';
 
@@ -107,14 +107,14 @@ function askPresets(old, { env, presets, run, at }) {
   const kept = { ...(old?.presets || {}) };
   for (const [n, p] of modelPresets(presets)) {
     const exe = findExe(p.exe, p.install_dirs, { env });
-    if (exe || kept[n]) kept[n] = askPreset(p, kept[n] || {}, { exe, run, at });
+    if (exe || kept[n]) kept[n] = askPreset(p, kept[n] || {}, { exe, env, run, at });
   }
   return Object.keys(kept).length ? { presets: kept } : {};
 }
 /** A failed ask or a missing program keeps the last list and time, with the error. */
-function askPreset(p, was, { exe, run, at }) {
+function askPreset(p, was, { exe, env, run, at }) {
   const how = [p.exe, ...p.model_list.args].join(' ');
-  let got = null, error = exe ? null : `${p.exe} not detected (${['PATH', ...(p.install_dirs || [])].join(', ')})`;
+  let got = null, error = exe ? null : `${p.exe} not detected (${presetSearch(p, env)})`;
   if (exe) try {
     const r = run({ exe, args: p.model_list.args, timeout_ms: 20000 });
     got = !r.error && r.status === 0 ? readModelList(r.stdout, p.model_list) : null;
