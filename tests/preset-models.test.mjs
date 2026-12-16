@@ -3,7 +3,7 @@
 // and offered by the Settings routing rows. A fake CLI script stands in for grok (never the real one); the sample is
 // tests/fixtures/models/grok-models.txt (grok 2.0.21's `grok models`, its login line made neutral).
 // reads: tests/fixtures/models/grok-models.txt, engine/presets/*.json, engine/presets/models/built-in.json
-// reads: engine/lib/supervisor.mjs, engine/bin/exit-watch.mjs
+// reads: engine/lib/supervisor.mjs, engine/bin/exit-watch.mjs, engine/prompts/CRITIQUE.md
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,7 +15,14 @@ import { BUILT_IN, mergeCatalogue, readModelList, refreshCatalogue, refreshDue, 
 import { doctor } from '../engine/lib/setup.mjs';
 import { tickModels } from '../engine/lib/tick.mjs';
 import { delegateStart, startRanked } from '../engine/lib/delegate.mjs';
-import { startRun } from '../engine/lib/runs.mjs';
+import { buildCommand, queueSpecPath, startRun } from '../engine/lib/runs.mjs';
+import { askStart } from '../engine/lib/ask.mjs';
+import { readStart } from '../engine/lib/adopt.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { findingsFile } from '../engine/lib/fixer.mjs';
+import { registerFile } from '../engine/lib/slop/register.mjs';
+import { emptyRepo } from './helpers/git-fast.mjs';
+import { execFileSync } from 'node:child_process';
 import { runProbe } from '../engine/lib/probe.mjs';
 import { askVoice } from '../engine/lib/slop/voice.mjs';
 import { runEnded } from './helpers/wait.mjs';
@@ -68,7 +75,11 @@ function switchedCli(t, preset, env = {}) {
     console.log('  * local (default)\\n## DONE');`);
   const project = expandPresets({ name: 'demo', executors: { scout: { preset, model, exe: process.execPath, env, brief: 'file',
     args: [path.join(m.bin, 'grok.js'), '{mode}'], modes: GROK().modes } } });
-  const entry = project.executors.scout, check = () => assert.deepEqual(JSON.parse(fs.readFileSync(got, 'utf8')).env, preset === 'grok' ? { ...off, ...env } : {});
+  const entry = project.executors.scout, check = access => {
+    const child = JSON.parse(fs.readFileSync(got, 'utf8'));
+    assert.deepEqual(child.env, preset === 'grok' ? { ...off, ...env } : {});
+    if (preset === 'grok' && access) checkTools(child.args, access);
+  };
   return { m, project, entry, exe, check, executor, model };
 }
 
@@ -80,7 +91,7 @@ for (const preset of ['grok', 'qwen-code']) {
     const r = mode === 'run' ? startRun({ ...opts, ...launchParts({ project, executor }), exe: entry.exe, brief, lane: 'demo', tick: null })
       : delegateStart({ ...opts, project, q: 'example', mode });
     await runEnded(m.state, r.run);
-    check();
+    check({ ro: 'read-only', 'no-tools': 'no-tools' }[mode]);
   });
   for (const site of ['models', 'probe', 'voice', 'caps', 'detect']) test(`preset switches: ${preset} ${site} child`, t => {
     const { m, project, entry, exe, executor, model, check } = switchedCli(t, preset);
@@ -89,13 +100,80 @@ for (const preset of ['grok', 'qwen-code']) {
     if (site === 'voice') askVoice({ entry, executor, model, family: 'cli', mode: 'no-tools', exe: entry.exe }, 'example');
     if (site === 'caps') capsMatrix({ project, detect: x => x === entry ? exe : null });
     if (site === 'detect') adapterFor('cli').detect({ ...entry, exe });
-    check();
+    check({ probe: 'read-only', voice: 'no-tools' }[site]);
   });
 }
 test('preset switches: a project entry wins for just one name', t => {
   const { entry, executor, check } = switchedCli(t, 'grok', { [flags[0]]: '1' });
   assert.equal(runProbe({ name: executor, entry, out: () => {} }), 0);
   check();
+});
+
+// The MCP bridge survives --tools. An empty allow argument also leaves tools, so subtract the sole allowed reader.
+function checkTools(args, access) {
+  const none = access === 'no-tools', values = flag => args.flatMap((a, i) => a === flag ? [args[i + 1]] : []);
+  assert.deepEqual(values('--tools'), [none ? 'read_file' : 'read_file,grep,list_dir']);
+  assert.deepEqual(values('--disallowed-tools'), [(none ? 'read_file,' : '') + 'CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources']);
+  assert.deepEqual(values('--permission-mode'), ['dontAsk']);
+  for (const flag of ['--no-subagents', '--disable-web-search']) assert.ok(args.includes(flag), flag);
+}
+for (const mode of ['read-only', 'no-tools']) test(`preset access: grok ${mode} on both routes`, () => {
+  for (const model of ['gpt-6.3-astra', 'grok-4.7']) {
+    const o = { provider: GROK(), executor: 'scout', exe: 'unused', model, effort: 'low', worktree: '/w', brief: '/b' };
+    checkTools(buildCommand({ ...o, mode }).args, mode);
+    assert.ok(!buildCommand(o).args.includes('--tools'));
+  }
+});
+
+function endedPlan(m) {
+  const notes = path.join(m.root, 'plan.md'), brief = path.join(m.root, 'brief.md');
+  for (const f of [notes, brief]) fs.writeFileSync(f, 'example');
+  const { id } = record(m.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', session_id: 'example',
+    class: 'planning', lane: 'demo', worktree: m.home, notes, brief } });
+  record(m.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+  return id;
+}
+for (const via of ['ask', 'adopt']) test(`preset access: grok ${via} child`, async t => {
+  const { m, project, executor, entry, check } = switchedCli(t, 'grok');
+  const opts = { state: m.state, locksDir: path.join(m.root, 'locks'), executor, budget: {} };
+  if (via === 'adopt') project.root = emptyRepo(path.join(m.root, 'repo'));
+  const r = via === 'ask' ? askStart({ ...opts, project, run: endedPlan(m), q: 'example' })
+    : readStart(m.state, { project, by: 'owner', launch: { ...opts, ...launchParts({ project, executor }), exe: entry.exe } });
+  await runEnded(m.state, r.run);
+  check('read-only');
+});
+
+// Hold the actual review and audit launches queued, then build the command from the spec the fill will use.
+for (const site of ['critique', 'fix', 'propose', 'draft']) test(`preset access: grok ${site} queue`, () => {
+  const m = machine(), file = path.join(m.root, 'project.json'), budget = path.join(m.root, 'budget.json'), model = 'gpt-6.3-astra';
+  const rule = 'Never edit generated files.', source = 'CLAUDE.md', id = 'D-generated';
+  const repo = emptyRepo(path.join(m.root, 'repo'));
+  fs.writeFileSync(path.join(repo, source), `${rule}\n\nAlways test the change.\n`);
+  execFileSync('git', ['add', source], { cwd: repo, stdio: 'ignore' });
+  const row = { executor: 'scout', model, effort: 'low' }, policy = { dod: { critique: 'on' }, executors: { docs: row, review: row } };
+  fs.writeFileSync(file, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: fwd(repo), policy, executors: { scout: { preset: 'grok', model, exe: fakeGrok(m.bin) } } }));
+  fs.writeFileSync(budget, JSON.stringify({ max_scout: 0 }));
+  let args;
+  if (site === 'critique') args = ['critique', '--run', endedPlan(m), '--no-tick'];
+  else if (site === 'fix') {
+    const findings = ['I-1'], create = (kind, data) => record(m.state, { kind, ev: 'create', by: 'dashboard', data: { ...data, findings } }).id;
+    const fixall = create('decision', { lane: 'fixall', question: 'Fix all', choice: 'send', why: 'tap' });
+    const dir = create('directive', { text: 'Fix all', via: 'dashboard', fixall });
+    fs.mkdirSync(path.join(m.state, 'fixer'), { recursive: true });
+    fs.writeFileSync(findingsFile(m.state, dir), JSON.stringify({ rows: [{ id: findings[0], key: 'k', places: [{ file: source, line: 1 }], why: 'w', action: 'a' }] }));
+    args = ['fix', 'start', dir, '--queue'];
+  } else {
+    const reg = registerFile(m.root);
+    fs.mkdirSync(path.dirname(reg), { recursive: true });
+    fs.writeFileSync(reg, JSON.stringify({ sources: { repo: [source] }, rows: [{ id, source, text: rule, class: 'mechanical' }] }));
+    args = ['register', site, ...(site === 'propose' ? [id] : []), '--queue'];
+  }
+  const log = [], say = s => log.push(s);
+  assert.equal(main([...args, '--project', file, '--state', m.state, '--budget', budget], { META_ROOT: m.root, META_ROLE: 'owner', META_NO_TICK: '1' }, say, say), 0, log.join('\n'));
+  const run = /QUEUED (RUN-\d+)/.exec(log.join('\n'))?.[1];
+  assert.ok(run, log.join('\n'));
+  const spec = JSON.parse(fs.readFileSync(queueSpecPath(m.state, run), 'utf8'));
+  checkTools(buildCommand(resolveAtFill(spec).spec).args, 'read-only');
 });
 
 // the answer of `grok models`: the recorded sample, its argv written beside it (what was asked)
