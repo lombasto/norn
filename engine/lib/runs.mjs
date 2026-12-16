@@ -19,7 +19,7 @@ import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readRunSpec, runActivityMs, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readRunSpec, runActivityMs, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
@@ -290,22 +290,6 @@ const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: 
 export const pidGone = pid => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
 // the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
 export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
-// supervisor-trace S1 (RUN-b-1046 / RUN-b-1101 died in their first second and said nothing: stdio was 'ignore'): a supervisor's stdout +
-// stderr go to <base>.boot.log beside its run log - what node prints before the run log is open (an import that throws, an OOM abort)
-export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
-const runLog = (state, it) => it.data?.log ?? readRunSpec(state, it.id)?.log;
-const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
-/** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
- * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
-export function bootWords(state, it) {
-  const log = runLog(state, it);
-  if (!log) return '';
-  let text;
-  try { const fd = fs.openSync(bootPath(log), 'r'); try { const n = fs.fstatSync(fd).size, len = Math.min(n, BOOT_TAIL), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, n - len); text = b.toString('utf8'); } finally { fs.closeSync(fd); } }
-  catch { return ''; }
-  const t = text.replace(/\s+/g, ' ').trim();
-  return t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty';
-}
 // a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
 function dropEmptyBoot(state, it) {
   const log = runLog(state, it);

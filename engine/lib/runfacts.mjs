@@ -52,6 +52,23 @@ export function runActivityMs(state, it) {
   return t;
 }
 
+// supervisor-trace S1 (RUN-b-1046 / RUN-b-1101 died in their first second and said nothing: stdio was 'ignore'): a supervisor's stdout +
+// stderr go to <base>.boot.log beside its run log - what node prints before the run log is open (an import that throws, an OOM abort)
+export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
+export const runLog = (state, it) => it.data?.log ?? readRunSpec(state, it.id)?.log;
+const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
+/** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
+ * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
+export function bootWords(state, it) {
+  const log = runLog(state, it);
+  if (!log) return '';
+  let text;
+  try { const fd = fs.openSync(bootPath(log), 'r'); try { const n = fs.fstatSync(fd).size, len = Math.min(n, BOOT_TAIL), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, n - len); text = b.toString('utf8'); } finally { fs.closeSync(fd); } }
+  catch { return ''; /* no readable boot log: leave the reason unchanged */ }
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty';
+}
+
 // MAIL-28 (2): a supervisor deletes its heartbeat as it exits; when its end record did not land (refused: RUN-80, RUN-89) the run still
 // read running, and the sweep saw no heartbeat and recorded it lost, cause no-start - a certain death, so relaunchLost relaunched a run
 // that had finished. What a finished run leaves: its supervisor's end data (END_FILE, written before the record), its result.json, its
