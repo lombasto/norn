@@ -172,6 +172,7 @@ test('a conflict on a non-leader home queues the resolve run, not a MERGE', asyn
   const cli = args => { calls.push(args); return args[0] === 'run' ? { code: 3, out: 'refused: MERGE: merge leader is a - this home only opens PRs' } : { code: 0, out: 'RUN-91 queued' }; };
   const r = await pass(f, { cli, ...fakeGh() });
   assert.deepEqual(r.land.fallback, [{ id: 'DLV-1', kind: 'conflict', queued: 'RUN-91', stage: 'resolve' }], r.why);
+  assert.equal(loadLand(f.state, 'DLV-1').queued, 'RUN-91');
   assert.deepEqual(calls.map(c => c.slice(0, 3)), [['run', '--queue', '--project'], ['deliverables', 'resolve', 'DLV-1']]);
   assert.match(loadMqWhy(f.state)['feat/r'].why, /; its resolve RUN-91 is queued$/);
 });
