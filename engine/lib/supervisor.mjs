@@ -414,20 +414,31 @@ function postEndEffects(outcome) {
   if (spec.git_ledger) { const n = syncStep(spec.git_ledger, `run end ${run}`); if (n) logLine(n); }
 }
 
-function postEndFollowup(outcome, limit, auth, data, slopOpen) {
-  if (limit && spec.kind !== 'checkin' && spec.role !== 'helper') requeue(limit);
-  if (auth) authExit(auth, data);
-  if (spec.kind === 'checkin' && spec.seats_left?.length && (outcome !== 'done' || !(read(spec.final) || '').trim())) fallback(outcome === 'done' ? 'no final' : outcome);
-  let resumed = false;
-  if (outcome === 'handoff') resumed = data.paused ? pausedEnd() : autoResume(data.handoff);
-  else if (outcome === 'crash' && data.external_term && spec.kind !== 'checkin' && spec.role !== 'helper') resumed = externalResume();
-  else if (outcome === 'nudged') resumed = nudgeResume();
-  else if (outcome === 'done' || data.dod?.ok === false) resumed = fixEnd(slopOpen, data.dod);
-  if (outcome === 'done' && !resumed) critiqueEnd();
-  if (outcome === 'done' && !resumed) landEnd();
-  if (!resumed) dropMergeWt(outcome);
+// Choose from the checked outcome. Only a resume that actually starts or queues takes over the worktree and the final tick.
+function followupPlan({ kind, role, tick, policy }, data, { limit, auth }, slopOpen, retrySeat) {
+  const { outcome } = data, done = outcome === 'done', worker = kind !== 'checkin' && role !== 'helper';
+  let resume = null;
+  if (outcome === 'handoff') resume = data.paused ? pausedEnd : () => autoResume(data.handoff);
+  else if (outcome === 'crash' && data.external_term && worker) resume = externalResume;
+  else if (outcome === 'nudged') resume = nudgeResume;
+  else if (done || data.dod?.ok === false) resume = () => fixEnd(slopOpen, data.dod);
+  return { limit: worker ? limit : null, auth, fallback: retrySeat ? (done ? 'no final' : outcome) : null,
+    resume, done, tick: policy?.trigger_on_exit !== false && tick };
+}
+
+function postEndFollowup(data, cls, slopOpen) {
+  const retrySeat = spec.kind === 'checkin' && spec.seats_left?.length && (data.outcome !== 'done' || !(read(spec.final) || '').trim());
+  const plan = followupPlan(spec, data, cls, slopOpen, retrySeat);
+  if (plan.limit) requeue(plan.limit);
+  if (plan.auth) authExit(plan.auth, data);
+  if (plan.fallback) fallback(plan.fallback);
+  const resumed = plan.resume?.();
+  if (!resumed) {
+    if (plan.done) { critiqueEnd(); landEnd(); }
+    dropMergeWt(data.outcome);
+  }
   fillAfterExit();
-  if (!resumed && spec.tick && spec.policy?.trigger_on_exit !== false) detach('tick', spec.tick);
+  if (!resumed && plan.tick) detach('tick', plan.tick);
 }
 
 // controller-window H1b (D6, W5 GAP 2): a step whose words belong in the run log (a missed landing is read there). A detached step has no stdio
@@ -471,7 +482,7 @@ async function finish(code, signal, error) {
   if (recorded) {
     releaseRun();
     try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
-    postEndFollowup(outcome, cls.limit, cls.auth, data, checked.slopOpen);
+    postEndFollowup(data, cls, checked.slopOpen);
   } else {
     // A stop owns cleanup after a kill, but a supervisor that outlived the kill still fills the freed slot.
     if (!killedByMeta()) { releaseRun(); dropMergeWt(outcome); }
