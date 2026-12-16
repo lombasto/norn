@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { runSteps, runStepsAsync } from './steps.mjs';
 import { makeEval, evalAll, readyWords } from './after.mjs';
 import { loadState } from './records.mjs';
 import { idNum as num } from './nid.mjs';
@@ -133,7 +134,7 @@ export const writerOf = role => ({ at: new Date().toISOString(), pid: process.pi
 /** the record files of one guarded file: <views>/last/<name>.<8 hex of its key>.txt (the last text Norn wrote) + .json (its writes) */
 export const lastFiles = (hashFile, file) => { const k = hashKey(file), b = path.join(path.dirname(hashFile), 'last', `${path.basename(k)}.${sha(k).slice(0, 8)}`); return { text: b + '.txt', log: b + '.json' }; };
 
-// The steps, written once as a generator of io ops; runSync / runAsync carry them out (the CLI's fs vs the dash server's fs.promises).
+// The CLI and dashboard drive the same guard with fs and fs.promises respectively.
 // items: [{ file, text: string | () => string }] - a function renders under the lock, so the text that lands last is the newest state.
 function* guardSteps(hashFile, items, role) {
   const token = yield ['lock', hashFile];
@@ -217,24 +218,8 @@ const ASYNC = {
   },
   unlock: async (hf, token) => { try { if (JSON.parse(await fp.readFile(hf + '.lock', 'utf8')).token === token) await fp.unlink(hf + '.lock'); } catch { /* a successor's */ } },
 };
-function runSync(g, io = SYNC) {   // io: the ops table (fs vs fs.promises)
-  let step = g.next();
-  for (;;) {
-    if (step.done) return step.value;
-    let v, err = null;
-    try { v = io[step.value[0]](...step.value.slice(1)); } catch (e) { err = e; }
-    step = err ? g.throw(err) : g.next(v);
-  }
-}
-async function runAsync(g, io = ASYNC) {
-  let step = g.next();
-  for (;;) {
-    if (step.done) return step.value;
-    let v, err = null;
-    try { v = await io[step.value[0]](...step.value.slice(1)); } catch (e) { err = e; }
-    step = err ? g.throw(err) : g.next(v);
-  }
-}
+const guarded = (hashFile, items, role) => runSteps(guardSteps(hashFile, items, role), SYNC);
+const guardedAsync = (hashFile, items, role) => runStepsAsync(guardSteps(hashFile, items, role), ASYNC);
 
 const viewItems = (stateDir, st, paths, only, ready) => {
   const queue = only?.length === 1 && only[0] === 'queue', vdir = path.join(stateDir, 'views'), evalAfter = makeEval(stateDir);   // lazy: reads records only when a queued run has after: conditions
@@ -247,19 +232,19 @@ const viewItems = (stateDir, st, paths, only, ready) => {
  * NORN-WATCH S4: the queue view is written only by writeQueueView (fillQueue and `norn rec views`), with its own hash file. */
 export function writeViews(stateDir, st, paths = {}, { only = null, ready = null, role = null } = {}) {
   const v = viewItems(stateDir, st, paths, only, ready);
-  return runSync(guardSteps(v.hashFile, v.items, role));
+  return guarded(v.hashFile, v.items, role);
 }
 /** META-DASH-ASYNC R1 (option a): writeViews on fs.promises - the dash server's write path (a sync write blocks the event loop the
  * page and its streams run on). The same views, hashes and hand-edit guard as writeViews; the CLI keeps the sync form. */
 export async function writeViewsAsync(stateDir, st, paths = {}, { only = null, ready = null, role = null } = {}) {
   const v = viewItems(stateDir, st, paths, only, ready);
-  return runAsync(guardSteps(v.hashFile, v.items, role));
+  return guardedAsync(v.hashFile, v.items, role);
 }
 /** META-ROADMAP S1: (re)write ONE generated file under the same hand-edit guard, its hashes in their own file -> written | unchanged | refused */
 const one = r => (r.refused.length ? 'refused' : r.written.length ? 'written' : 'unchanged');
-export const writeGuarded = (hashFile, file, text, { role = null } = {}) => one(runSync(guardSteps(hashFile, [{ file, text }], role)));
+export const writeGuarded = (hashFile, file, text, { role = null } = {}) => one(guarded(hashFile, [{ file, text }], role));
 /** META-DASH-ASYNC R1 (option a): writeGuarded on fs.promises for the dash server (the same guard and hashes); the CLI keeps the sync form */
-export const writeGuardedAsync = async (hashFile, file, text, { role = null } = {}) => one(await runAsync(guardSteps(hashFile, [{ file, text }], role)));
+export const writeGuardedAsync = async (hashFile, file, text, { role = null } = {}) => one(await guardedAsync(hashFile, [{ file, text }], role));
 
 /** NORN-WATCH S4: (re)write <stateDir>/META-QUEUE.md (or paths.queue) from the records; refuses a hand edit like every view. */
 export const writeQueueView = (stateDir, paths = {}, { ready = null, role = null } = {}) => writeViews(stateDir, null, paths, { only: ['queue'], ready, role });
