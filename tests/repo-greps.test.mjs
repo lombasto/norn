@@ -67,7 +67,7 @@ test('queue, claims and landing decisions never match display words', () => {
   const member = new RegExp(String.raw`\bterms\??\.\w+\(\s*\(?(\w+)\)?\s*=>[^;]*(?:\b\1\s*${match}|${match}\s*\1\b)`);
   const child = new RegExp(String.raw`(?:String\(\s*)?\b\w+\??\.(?:out|stdout)\s*\)?\s*${match}`);
   const hits = [];
-  for (const file of ['runs.mjs', 'lost.mjs', 'runrecords.mjs', 'relaunch.mjs', 'stop.mjs', 'runio.mjs', 'requeue.mjs', 'queueorder.mjs', 'fill.mjs', 'capacity.mjs', 'claims.mjs', 'landing.mjs', 'mergeland.mjs']) {
+  for (const file of ['runs.mjs', 'lost.mjs', 'runrecords.mjs', 'relaunch.mjs', 'stop.mjs', 'runio.mjs', 'requeue.mjs', 'queueorder.mjs', 'fill.mjs', 'capacity.mjs', 'startupcrash.mjs', 'claims.mjs', 'landing.mjs', 'mergeland.mjs']) {
     const lines = fs.readFileSync(path.join(ENGINE, 'lib', file), 'utf8').split('\n');
     lines.forEach((line, i) => { if (old.test(line) || words.test(line) || member.test(line) || (file === 'landing.mjs' && child.test(line))) hits.push(`${file}:${i + 1}: ${line.trim()}`); });
   }
