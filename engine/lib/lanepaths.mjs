@@ -4,11 +4,11 @@
 // (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
 import fs from 'node:fs';
 import { loadState, loadShared, readEvents, recordsFile, fold, laneName, holdOf, holdWho, hhmm } from './records.mjs';
-import { NID, idNum as runNum } from './nid.mjs';
+import { idNum as runNum } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
-import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
+import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs } from './lifecycle.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
@@ -59,7 +59,7 @@ export function pathDrop({ run, branch, tip }, dlvs, dropped) {
 
 /**
  * The tick's step, and the run's end's for its own lane (work-order W5: norn lane land, lanes.mjs landLane). o: { project (file, root,
- * briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, out } (the meta CLI; none = nothing can be
+ * briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, stdout, out } (the meta CLI; none = nothing can be
  * queued), dry, lane (one lane name: only its row is judged and rewritten, the others kept as they were), stop ((lanes reached, lanes in
  * the walk) -> true: past the tick's limit, tick.mjs phaseClock past) }. Writes lane-paths.json (a lane of dropped work: state dropped,
  * silent; a tip with no commit past main: on-main, carried while the tip stays). tick-limit S2: the walk goes by lane name from the one
@@ -141,10 +141,10 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     if (dry || !cli || !p.file || !wt) { stuck(!wt ? `its worktree ${r.data.worktree ?? '(none)'} is gone` : 'nothing could queue one here (no meta CLI / project file)'); continue; }
     const a = stageArgs(p, r, { branch, sha: tip }, cp), b = cli(a.brief);
     if (b.code !== 0) { stuck(`merge-brief exit ${b.code}: ${b.out.split('\n')[0].slice(0, 160)}`); continue; }
-    const q = cli([...a.run, '--priority', 'P1']), m = q.out.match(new RegExp(`\\b${NID('RUN')}\\b`));
-    if (q.code !== 0 || !m) { stuck(`norn run --queue exit ${q.code}: ${q.out.split('\n')[0].slice(0, 160)}`); continue; }
-    set({ state: 'staged', merge: m[0], risk });
-    out.push({ id: l.id, act: 'staged', note: `${ahead} commit(s) of ${r.id} on ${branch} not on main -> MERGE ${m[0]} (P1)` });
+    const q = dispatchRun(cli, [...a.run, '--priority', 'P1']);
+    if (!q.run) { stuck(`norn run --queue exit ${q.code}: ${q.out.split('\n')[0].slice(0, 160)}`); continue; }
+    set({ state: 'staged', merge: q.run, risk });
+    out.push({ id: l.id, act: 'staged', note: `${ahead} commit(s) of ${r.id} on ${branch} not on main -> MERGE ${q.run} (P1)` });
   }
   const cursor = lane || !reached ? was?.cursor ?? null : walk[reached - 1][0];   // one lane's land (lane) leaves the tick's walk where it was
   if (!dry) try { fs.writeFileSync(lanePathsFile(state), JSON.stringify({ at: new Date(now).toISOString(), paths, cursor }) + '\n'); } catch { /* the next tick writes it */ }

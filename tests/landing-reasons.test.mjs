@@ -14,6 +14,8 @@ import { hostWrite } from '../engine/lib/slop/host.mjs';
 import { projectSlop } from '../engine/lib/slop/runend.mjs';
 import { rulesHash } from '../engine/lib/slop/check.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { queuedRun, refusedRun } from './helpers/run-result.mjs';
+import { reason } from '../engine/lib/runerrors.mjs';
 
 test.after(cleanTmp);
 function fixture(mode, branch = 'feat/x') {
@@ -49,7 +51,7 @@ function fixture(mode, branch = 'feat/x') {
     const [pr] = followerPrs(project, state, { git, gh });
     return { pr, skip: loadMqWhy(state)[branch] };
   };
-  const land = async (cli = () => ({ code: 0, out: 'QUEUED RUN-90' })) => {
+  const land = async (cli = () => queuedRun('RUN-90')) => {
     const row = { id, branch, lane, tip, run, gate: 'stage', word: 'clean' };
     const pass = await landPass({ stateDir: state, project, locksDir: path.join(root, 'locks'), rows: [row], cfg: { repo: root, main: 'main', remote: 'origin' }, git, gh, cli });
     return { pass, saved: loadLand(state, id) };
@@ -80,8 +82,13 @@ test('slop in a branch name is not a BLOCK', () => checkRefusal(fixture('empty',
 test('slop in GitHub text is not a BLOCK', () => checkRefusal(fixture('create'), /^gh pr create failed: cannot create slop rules$/, false));
 
 test('a claim refusal also exits 3 but queues no resolve', async () => {
-  const calls = [], { saved, pass } = await fixture('empty').land(args => { calls.push(args[0]); return { code: 3, out: 'REFUSED: claim: work held' }; });
+  const calls = [], { saved, pass } = await fixture('empty').land(args => { calls.push(args[0]); return refusedRun(reason('claim', 'claim: work held')); });
   assert.deepEqual([calls, pass.fallback[0].stage, saved.queued], [['run'], 'MERGE', null]);
+});
+
+test('invalid stdout cannot queue a run or redirect by its diagnostics', async () => {
+  const { saved, pass } = await fixture('empty').land(() => ({ code: 0, stdout: 'not JSON', out: 'QUEUED RUN-99' }));
+  assert.deepEqual([pass.fallback[0].stage, saved.queued], ['MERGE', null]);
 });
 
 test('the queued MERGE comes from stdout, not a warning about another run', async () => {
@@ -103,11 +110,14 @@ for (const retry of [false, true]) test(`leader refusal retry=${retry}: only per
 test('run --queue --json writes one result on stdout for queue and duplicate; resolve uses the same refusal', () => {
   const root = mkTmp('run-result-'), brief = path.join(root, 'brief.md'), project = path.join(root, 'project.json'), state = path.join(root, 'state', 'p');
   fs.writeFileSync(brief, 'mode: done\n');
+  // --queue can start immediately when a slot is free. Keep the first run queued for the duplicate check.
+  const budget = path.join(root, 'budget.json');
+  fs.writeFileSync(budget, JSON.stringify({ max_claude_workers: 0 }));
   fs.writeFileSync(project, JSON.stringify({ schema: 1, name: 'p', title: 'P', root: root.replace(/\\/g, '/') }));
   const env = { ...process.env, META_ROOT: root, META_ROLE: '', META_PROJECT: '', META_RUN_ID: '', META_STATE: '', META_NO_TICK: '1' };
   const cli = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('../engine/bin/norn.mjs', import.meta.url)), ...args, '--json', '--state', state],
     { env, encoding: 'utf8', windowsHide: true });
-  const queue = () => cli('run', '--queue', '--executor', 'fake', '--lane', 'x', '--stage', 'S1', '--worktree', root, '--brief', brief, '--no-tick');
+  const queue = () => cli('run', '--queue', '--budget', budget, '--executor', 'fake', '--lane', 'x', '--stage', 'S1', '--worktree', root, '--brief', brief, '--no-tick');
   const q = queue();
   assert.equal(q.status, 0, q.stderr);
   assert.deepEqual(JSON.parse(q.stdout), { status: 'queued', run: 'RUN-1' });

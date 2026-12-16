@@ -11,6 +11,7 @@ import { proposalsOf, summaryOf, briefTitle, openStage, queueArgv, tickProposals
 import { record, loadState } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { queuedRun } from './helpers/run-result.mjs';
 
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const READY = '\nScope: engine/lib/**\nTests: tests/x.test.mjs\nDone: it works.\n';
@@ -120,7 +121,7 @@ test('norn proposal rule refuses: later with no roadmap item, a launch the launc
 test('tickProposals: the queued run of a home (QUEUED RUN-b-2) reads as queued, not refused (L-02)', () => {
   const { state } = fixture();
   if (!loadState(state).items['L:sizing']) record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } });
-  const [x] = tickProposals(state, loadState(state).items, loadRoadmap(state), { cli: () => ({ code: 0, out: 'QUEUED RUN-b-2 lane sizing' }) });
+  const [x] = tickProposals(state, loadState(state).items, loadRoadmap(state), { cli: () => (queuedRun('RUN-b-2')) });
   assert.equal(x.act, 'queued'); assert.match(x.note, /^RUN-b-2 launches brief-S1\.md/);
 });
 
@@ -129,12 +130,12 @@ test('tickProposals: an active idle lane gets its first open stage queued (no ca
   if (!loadState(state).items['L:sizing']) record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } });
   const calls = [], cli = args => { calls.push(args); const n = 2 + calls.length - 1;
     record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'sizing', stage: args[args.indexOf('--stage') + 1], worktree: wt, brief: args[args.indexOf('--brief') + 1] } });
-    return { code: 0, out: `QUEUED RUN-${n} lane sizing` }; };
+    return queuedRun(`RUN-${n}`); };
   const tick = o => tickProposals(state, loadState(state).items, loadRoadmap(state), { cli, ...o });
   assert.deepEqual(tick({ dry: true }).map(x => [x.stage, x.act]), [['S1', 'queued']]); assert.equal(calls.length, 0, 'a dry tick calls nothing');
   const [x] = tick();
   assert.deepEqual([x.lane, x.run, x.stage, x.act], ['sizing', 'RUN-1', 'S1', 'queued']); assert.match(x.note, /RUN-2 launches brief-S1\.md/);
-  assert.deepEqual(calls[0].slice(0, 8), ['run', '--queue', '--executor', 'fake', '--lane', 'sizing', '--stage', 'S1']); assert.deepEqual(calls[0].slice(-2), ['--state', state]);
+  assert.deepEqual(calls[0].slice(0, 8), ['run', '--queue', '--executor', 'fake', '--lane', 'sizing', '--stage', 'S1']); assert.deepEqual(calls[0].slice(-3), ['--state', state, '--json']);
   assert.equal(path.resolve(calls[0][calls[0].indexOf('--brief') + 1]), path.resolve(notesDir, 'brief-S1.md'));
   assert.deepEqual(tick(), [], 'RUN-2 is live on the lane: S2 waits');
   record(state, { kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } });
@@ -150,7 +151,7 @@ test('tickProposals: an active idle lane gets its first open stage queued (no ca
 });
 
 test('tickProposals: a held lane (norn lane claim) queues nothing, not even a dry row; once released its first open stage is queued (b86 gap 4)', () => {
-  const { state } = fixture(), calls = [], cli = args => { calls.push(args); return { code: 0, out: 'QUEUED RUN-2 lane sizing' }; };
+  const { state } = fixture(), calls = [], cli = args => { calls.push(args); return queuedRun('RUN-2'); };
   record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } });
   record(state, { kind: 'lane', ev: 'claim', id: 'L:sizing', by: 'controller', data: { until: new Date(Date.now() + 3600e3).toISOString(), why: 'x' } });
   const tick = o => tickProposals(state, loadState(state).items, loadRoadmap(state), { cli, ...o });
@@ -167,7 +168,7 @@ test('a run of a copied stage brief in another lane with plan_stage RUN-1:S1 lau
   record(state, { kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } });
   const [p] = props(state);
   assert.deepEqual(p.stages.map(s => [s.state, s.ref ?? null]), [['launched', 'RUN-2'], ['open', null], ['open', null]]);
-  const tick = tickProposals(state, loadState(state).items, loadRoadmap(state), { cli: args => { calls.push(args); return { code: 0, out: 'QUEUED RUN-3 lane sizing' }; } });
+  const tick = tickProposals(state, loadState(state).items, loadRoadmap(state), { cli: args => { calls.push(args); return queuedRun('RUN-3'); } });
   assert.deepEqual(tick.map(x => x.stage), ['S2']);
   const a = queueArgv(p, p.stages[1]); assert.equal(a[a.indexOf('--plan-stage') + 1], 'RUN-1:S2'); assert.deepEqual(calls[0].slice(calls[0].indexOf('--plan-stage'), calls[0].indexOf('--plan-stage') + 2), ['--plan-stage', 'RUN-1:S2']);
   const w = fixture(); record(w.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'other', stage: 'S1', worktree: w.wt, brief: copy, plan_stage: 'RUN-1:S1' } });

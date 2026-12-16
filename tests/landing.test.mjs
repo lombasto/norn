@@ -18,6 +18,8 @@ import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { briefMarker } from '../engine/lib/mergebrief.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { queuedRun, refusedRun } from './helpers/run-result.mjs';
+import { reason } from '../engine/lib/runerrors.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
 
 test.after(cleanTmp);
@@ -41,7 +43,7 @@ function fakeGh() {
   return { gh, prs };
 }
 // a fake norn CLI: `run --queue` answers a queued run id; every call is kept
-function fakeCli() { const calls = []; return { calls, cli: args => { calls.push(args); return args[0] === 'run' ? { code: 0, out: 'RUN-90 queued' } : { code: 0, out: '' }; } }; }
+function fakeCli() { const calls = []; return { calls, cli: args => { calls.push(args); return args[0] === 'run' ? queuedRun('RUN-90') : { code: 0, out: '', stdout: '' }; } }; }
 
 // origin + checkout; lane branches pushed (one worktree each), one deliverable each; main may move after (a conflict)
 function fixture(branches, { mainEdit = null } = {}) {
@@ -169,7 +171,7 @@ test('landOutcome: a conflict, then the fixed tip lands clean - the deliverable 
 // merge-slot: on a home that is not the merge leader the MERGE queue is refused (exit 3): the conflicting branch gets its resolve run
 test('a conflict on a non-leader home queues the resolve run, not a MERGE', async () => {
   const f = fixture([['feat/r', { 'README.md': 'lane\n' }]], { mainEdit: ['README.md', 'main\n'] }), calls = [];
-  const cli = args => { calls.push(args); return args[0] === 'run' ? { code: 3, out: 'refused: MERGE: merge leader is a - this home only opens PRs' } : { code: 0, out: 'RUN-91 queued' }; };
+  const cli = args => { calls.push(args); return args[0] === 'run' ? refusedRun(reason('leader', 'MERGE: merge leader is a - this home only opens PRs', { home: 'a' }, false)) : queuedRun('RUN-91'); };
   const r = await pass(f, { cli, ...fakeGh() });
   assert.deepEqual(r.land.fallback, [{ id: 'DLV-1', kind: 'conflict', queued: 'RUN-91', stage: 'resolve' }], r.why);
   assert.equal(loadLand(f.state, 'DLV-1').queued, 'RUN-91');
