@@ -134,6 +134,44 @@ const settle = async state => {   // the fake check-in a full pass started
 };
 const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq paths plans lanes collide fold savings prune';
 
+// F45: a lap happens even when its job did not run. Trace the actual calls as well, including which side of the lock they ran on.
+const FULL_PASS = 'pause fill remind lock lost orphans derelicts guard claims mergeq prs fix slop models tests speed code bench branches routine overlap latch deploy questions prq automerge asks paths plans lanes collide fold refill stuck status controller rest savings prune notices';
+const UPKEEP = 'derelicts mergeq slop models tests speed branches controller prune:unlocked';
+for (const [mode, calls] of [['normal', UPKEEP], ['paused', ''], ['dry', 'mergeq speed controller'], ['skipped', 'mergeq controller'], ['failure', UPKEEP]]) {
+  test(`maintenance trace: ${mode} pass`, t => {
+    // Make even the shortest lap visible; the skipped pass crosses the limit before the first optional job.
+    let ms = 0;
+    t.mock.method(performance, 'now', () => ++ms);
+    const { state, base } = limitBase('meta-ticktrace-', { tick: { limit_min: mode === 'skipped' ? 1 / 60000 : 0 } });
+    const seen = [], has = name => fs.existsSync(path.join(state, name)), paused = mode === 'paused', dry = mode === 'dry';
+    const trace = name => seen.push(has('tick.lock') ? name : `${name}:unlocked`);
+    const spawn = (exe, args) => {
+      trace(args[1]);
+      if (mode === 'failure' && args[1] === 'models') throw new Error('no refresh');
+      return { pid: 7 };
+    };
+    const pause = mode => fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode }));
+    if (paused) pause('all');
+    const project = { ...base.project, file: path.join(base.project.root, 'project.json'), build_dirs: ['target'] };
+    const r = tick({ ...base, project, reason: 'schedule', dry, code: false, gh: () => null,
+      spawnMergeq: spawn, spawnSpeed: spawn, spawnModels: spawn, models: !dry,
+      ...(!dry && { listProcs: () => { trace('derelicts'); return []; }, spawnFix: spawn, spawnSlop: spawn, spawnTests: spawn,
+        spawnBench: spawn, spawnBranches: spawn, spawnDeploy: spawn,
+        prune: { load: () => { trace('prune'); return { items: {} }; } } }),
+      boot: () => { trace('controller'); pause('checkins'); return { text: 'controller' }; } });   // stop only the final check-in launch
+    assert.equal(r.code, 0, r.msg);
+    assert.equal(seen.join(' '), calls);
+    const log = logOf(state), line = log.find(l => l.includes(' phases total='));
+    assert.equal([...line.matchAll(/ (\w+)=\d+/g)].slice(1).map(m => m[1]).join(' '), paused ? 'rest savings prune notices' : FULL_PASS);
+    assert.equal(has('STATUS.md'), !paused);
+    assert.equal(has('tick.lock'), false);
+    assert.equal(has('savings.json'), calls === UPKEEP);
+    if (calls === UPKEEP) assert.ok(log.some(l => l.includes('tick demo: savings: stored')));
+    if (mode === 'skipped') assert.ok(log.some(l => l.endsWith(`after orphans: skipped ${CAN_WAIT_ORDER}`)));
+    if (mode === 'failure') assert.equal(log.filter(l => l.endsWith('tick demo (schedule): models refresh: no refresh')).length, 1);
+  });
+}
+
 test("takeLock's held line names the holder's pid, reason and since when", () => {
   const { state, base } = limitBase('meta-ticklockwho-'), ts = new Date(Date.now() - 3 * 60000 - 5000).toISOString();
   fs.writeFileSync(path.join(state, 'tick.lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), ts, start: 0, reason: 'schedule' }));

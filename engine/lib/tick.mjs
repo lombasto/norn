@@ -271,6 +271,36 @@ export function waitedMergeCli(state, cli) {
     return cli(waits ? [...args.slice(0, i + 1), 'P0', ...args.slice(i + 2)] : args);
   };
 }
+
+// Run each optional job in place. Its phase name is also its off switch; only an explicit stand-in or opt-in lets it run dry.
+// Check the limit even for disabled jobs (the over line lists every phase deferred), but not on a pass that never took the lock.
+function maintenance(o, ph, tag, active = true) {
+  const log = line => tickLog(o.project.state, `${tag}: ${line}`);
+  return (name, { label = name, onDry, run }) => {
+    try {
+      if (!active || ph.skip(name) || o[name] === false || (o.dry && !onDry)) return;
+      const result = run();   // a log line, several lines, or nothing when not due
+      if (Array.isArray(result)) result.forEach(log);
+      else if (result) log(result);
+    } catch (e) { log(`${label}: ${e.message}`); }   // one failed job leaves the rest of the pass to run
+    finally { ph.lap(name); }
+  };
+}
+
+// Start these children in order before the running-check-in exit. Each owns its own due mark.
+function startMaintenance(o, job) {
+  const p = o.project, state = p.state;
+  job('fix', { onDry: o.spawnFix, run: () => tickFix(p, state, { metaCmd: META_CMD, items: loadState(state).items,
+    spawnFn: o.spawnFix ?? ((exe, args) => spawnDetached(exe, args, p.root)) }) });
+  job('slop', { label: 'slop daily', onDry: o.spawnSlop, run: () => tickSlop(p, state, { metaCmd: META_CMD, spawnFn: o.spawnSlop }) });
+  job('models', { label: 'models refresh', onDry: o.spawnModels, run: () => tickModels(p, state, { spawnFn: o.spawnModels }) });
+  job('tests', { label: 'tests history', onDry: o.spawnTests, run: () => tickTests(p, state, { metaCmd: META_CMD, spawnFn: o.spawnTests }) });
+  job('speed', { label: 'speed reading', onDry: o.spawnSpeed, run: () => tickSpeed(state, { metaCmd: META_CMD, spawnFn: o.spawnSpeed }) });
+  job('code', { label: 'code history', onDry: o.spawnCode, run: () => tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }) });
+  job('bench', { label: 'dash bench', onDry: o.spawnBench, run: () => tickBench(p, state, { spawnFn: o.spawnBench }) });
+  job('branches', { onDry: o.spawnBranches, run: () => tickBranches(p, state, { spawnFn: o.spawnBranches }) });
+}
+
 /**
  * One tick for one project. o: { project (loaded project.json), machine, budget, budgetFile, reason, dry (FAKE claude),
  * hbMs?, staleMs?, fakeMs?, derelicts (false = no derelict sweep), listProcs / killProc (the sweep's listing + kill, for tests), boot (mcp.mjs bootText:
@@ -283,16 +313,11 @@ export function tick(o) {
     const g = { ph };
     r = tickPass(o, g);
     ph.lap('rest');   // the pass after its last lap: the gate and the check-in start
-    // savings S2 (RM-b-23): the Spend page's savings reading (savings.mjs tickSavings, at most once an hour) - a replay of the week's
-    // transcripts (seconds), so after the pass let the lock go: the next tick's fill never waits for it (a dry tick only with o.savings)
-    if (g.upkeep && !ph.skip('savings') && o.savings !== false && (!o.dry || o.savings)) try { const s = tickSavings(o.project, o.project.state, { now: o.now ? o.now().getTime() : Date.now(), projectsDir: o.machine?.claude?.projects_dir, resetAt: o.budget?.reset }); if (s) tickLog(o.project.state, `tick ${o.project.name}: ${s}`); }
-    catch (e) { tickLog(o.project.state, `tick ${o.project.name}: savings: ${e.message}`); }
-    ph.lap('savings');
-    // buildprune BP2 (RM-b-119): the build folders of lanes idle past policy.build_prune.idle_hours (buildprune.mjs tickPrune, at most once an
-    // hour, 2 min cap) - a removal of 20 GB takes minutes, so after the lock as the savings; a dry tick removes nothing (only with o.prune: a test's options)
-    if (g.upkeep && !ph.skip('prune') && o.prune !== false && (!o.dry || o.prune)) try { const s = tickPrune(o.project, o.project.state, { ...(o.now ? { now: () => o.now().getTime() } : {}), ...o.prune }); if (s) tickLog(o.project.state, `tick ${o.project.name}: ${s}`); }
-    catch (e) { tickLog(o.project.state, `tick ${o.project.name}: prune: ${e.message}`); }   // the pass failed (a read, a removal): one line, the tick goes on; the mark holds the next pass an hour
-    ph.lap('prune');
+    // The hourly transcript replay and BP2 build removal can take minutes. Neither holds the lock.
+    const job = maintenance(o, ph, `tick ${o.project.name}`, !!g.upkeep);
+    job('savings', { onDry: o.savings, run: () => tickSavings(o.project, o.project.state, {
+      now: o.now ? o.now().getTime() : Date.now(), projectsDir: o.machine?.claude?.projects_dir, resetAt: o.budget?.reset }) });
+    job('prune', { onDry: o.prune, run: () => tickPrune(o.project, o.project.state, { ...(o.now ? { now: () => o.now().getTime() } : {}), ...o.prune }) });
     if (g.raised?.length) r = { ...r, guard: g.raised, guard_push: g.push };
     if (g.lost) r = { ...r, lost_notice: g.lost };
     if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one notice per new stuck flag (the caller sends them, class alert)   // META-CATCH S1: one notice per sweep that handled dead runs (the caller sends it, class alert)   // META-GUARD R1: the caller sends them (class usage)
@@ -679,10 +704,10 @@ function tickPass(o, g = {}) {
     ph.lap('lost');
     stopOrphans(state);   // helpers of a lost / ended parent (metadelegate sec. 2)
     ph.lap('orphans');
-    // fair-slots 5c: derelict test processes (derelict.mjs; once per window machine-wide) - a dry tick only with o.listProcs; orphan-loops S1:
-    // with policy.wake.stop_loops the same pass stops orphaned norn-calling shell loops (at most 5)
-    if (!ph.skip('derelicts') && o.derelicts !== false && (!o.dry || o.listProcs)) { try { for (const l of tickDerelicts(state, { list: o.listProcs, loops: withDefaults({ policy: p.policy || {} }).policy.wake.stop_loops, ...(o.killProc ? { kill: o.killProc } : {}), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: ${l}`); } catch (e) { tickLog(state, `${tag}: derelict sweep: ${e.message}`); } }
-    ph.lap('derelicts');
+    const job = maintenance(o, ph, tag);
+    job('derelicts', { label: 'derelict sweep', onDry: o.listProcs, run: () => tickDerelicts(state, {
+      list: o.listProcs, loops: withDefaults({ policy: p.policy || {} }).policy.wake.stop_loops,
+      ...(o.killProc ? { kill: o.killProc } : {}), ...(o.now ? { now: o.now().getTime() } : {}) }) });
     // META-GUARD R1: the usage watch before the status - a new GRD alarm is in this tick's digest and wakes the check-in (gate probe); never fails the tick
     try { const w = guardWatch(state, p, { projectsDir: o.machine?.claude?.projects_dir }); g.raised = w.raised; g.push = guardPolicy(p.policy).push; } catch (e) { tickLog(state, `${tag}: guard: ${e.message}`); }
     ph.lap('guard');
@@ -700,29 +725,7 @@ function tickPass(o, g = {}) {
     ph.lap('mergeq');
     if (!ph.skip('prs') && leader && !leader.leader && !o.dry && mergeqOn(p)) try { for (const x of followerPrs(p, state, { gh: o.gh })) tickLog(state, `${tag}: ${x.lane}: ${x.status === 'refused' ? `NOT OPENED ${x.branch}: ${x.why}` : `PR ${x.url} (${x.status})`}`); } catch (e) { tickLog(state, `${tag}: PRs: ${e.message}`); }
     ph.lap('prs');
-    // META-UX-BUILD S7: the fixer of an active Fix all directive starts by code - a detached `norn fix start DIR-n --queue` (a dry tick only with o.spawnFix)
-    if (!ph.skip('fix') && o.fix !== false && (!o.dry || o.spawnFix)) { try { for (const m of tickFix(p, state, { metaCmd: META_CMD, items: loadState(state).items, spawnFn: o.spawnFix ?? ((exe, args) => spawnDetached(exe, args, p.root)) })) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: fix: ${e.message}`); } }
-    ph.lap('fix');
-    // META-SLOP-A: the daily slop report on the same schedule - a detached `norn slop daily` once a day (a dry tick only with o.spawnSlop)
-    if (!ph.skip('slop') && o.slop !== false && (!o.dry || o.spawnSlop)) { try { const s = tickSlop(p, state, { metaCmd: META_CMD, spawnFn: o.spawnSlop }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: slop daily: ${e.message}`); } }
-    ph.lap('slop');
-    // settings-models S4: the live model lists - a detached `norn models refresh` once a day per state home (a dry tick only with o.spawnModels)
-    if (!ph.skip('models') && o.models !== false && (!o.dry || o.spawnModels)) { try { const s = tickModels(p, state, { spawnFn: o.spawnModels }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: models refresh: ${e.message}`); } }
-    ph.lap('models');
-    // the Tests tab's charts: a detached `norn tests history` (git only) once a day (a dry tick only with o.spawnTests)
-    if (!ph.skip('tests') && o.tests !== false && (!o.dry || o.spawnTests)) { try { const t = tickTests(p, state, { metaCmd: META_CMD, spawnFn: o.spawnTests }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: tests history: ${e.message}`); } }
-    ph.lap('tests');
-    // tool-wait S2: the worker speed reading STATUS shows - a detached `norn speed --hours 168` once a day per state root (a dry tick only with o.spawnSpeed)
-    if (!ph.skip('speed') && o.speed !== false && (!o.dry || o.spawnSpeed)) { try { const s = tickSpeed(state, { metaCmd: META_CMD, spawnFn: o.spawnSpeed }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: speed reading: ${e.message}`); } }
-    ph.lap('speed');
-    if (!ph.skip('code') && o.code !== false && (!o.dry || o.spawnCode)) { try { const t = tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: code history: ${e.message}`); } }
-    ph.lap('code');
-    // perf-decay D3: the dashboard's daily bench - a detached low-priority `dash-bench.mjs --copy` once a local day after 02:00 (a dry tick only with o.spawnBench)
-    if (!ph.skip('bench') && o.bench !== false && (!o.dry || o.spawnBench)) { try { const b = tickBench(p, state, { spawnFn: o.spawnBench }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: dash bench: ${e.message}`); } }
-    ph.lap('bench');
-    // the Branches view: a detached `norn branches --refresh` (git for-each-ref + cherry, cached) at most every 10 min (a dry tick only with o.spawnBranches)
-    if (!ph.skip('branches') && o.branches !== false && (!o.dry || o.spawnBranches)) { try { const b = tickBranches(p, state, { spawnFn: o.spawnBranches }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: branches: ${e.message}`); } }
-    ph.lap('branches');
+    startMaintenance(o, job);
     const running = liveRuns(state, { staleMs }).find(r => r.state_dir === path.resolve(state) && r.data.kind === 'checkin');
     if (running) return { code: 0, msg: `${tag}: check-in ${running.id} running - exit` };
     const B = projectBudget(p, o.budget || {}), machine = o.machine || {}, cp = checkinPolicy(p.policy), nowMs = o.now ? o.now().getTime() : Date.now();
@@ -731,16 +734,14 @@ function tickPass(o, g = {}) {
     catch (e) { tickLog(state, `${tag}: routine ends failed: ${e.message}`); }
     ph.lap('routine');
     // GAP-12: the overlap check of the running lanes (fetch origin / gh at most every 10 min; overlap.mjs) before the digest reads it
-    if (!ph.skip('overlap') && o.overlap !== false && !o.dry) projectOverlap(p);
-    ph.lap('overlap');
+    job('overlap', { run: () => { projectOverlap(p); } });
     // DLV-MERGED-TRUTH: each recorded PR asked on GitHub, every merge latched, the 'cannot tell' rulings asked / applied - before the
     // stale questions and the digest read the deliverables (never fails the tick; the first tick after a deploy re-judges them all)
     if (!o.dry) try { for (const c of latchMerged(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${c.dlv} ${c.ev} - ${c.why}`); } catch (e) { tickLog(state, `${tag}: merge latch: ${e.message}`); }
     ph.lap('latch');
     // controller-window H2: a landing on a project with deploy.when = landing starts its deploy step - main's tip as last fetched, once per
     // commit, a detached `norn deploy --exec` (deploy.mjs; a dry tick only with o.spawnDeploy; never fails the tick)
-    if (!ph.skip('deploy') && o.deploy !== false && (!o.dry || o.spawnDeploy)) try { const m = tickDeploy(p, state, { metaCmd: META_CMD, spawnFn: o.spawnDeploy }); if (m) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: deploy: ${e.message}`); }
-    ph.lap('deploy');
+    job('deploy', { onDry: o.spawnDeploy, run: () => tickDeploy(p, state, { metaCmd: META_CMD, spawnFn: o.spawnDeploy }) });
     // a merge / batch / park question whose deliverable landed meanwhile is stale: withdrawn before the digest (never fails the tick)
     if (!o.dry) try { for (const c of closeLandedQuestions(state, { project: p })) tickLog(state, `${tag}: question ${c.q} withdrawn - ${c.why}`); } catch (e) { tickLog(state, `${tag}: stale questions: ${e.message}`); }
     ph.lap('questions');
