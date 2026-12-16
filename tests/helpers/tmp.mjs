@@ -33,11 +33,12 @@ const made = [], ever = [];
 // A jobguard hold names no test dir, only its exe and its supervisor's pid: a supervisor killed while its hold was starting leaves the
 // hold alive, and one whose held pid is gone or reused (a process born after the hold) is reaped; a live run's hold never is.
 const HOLD = /meta-jobguard-[0-9a-f]+\.exe"?\s+hold\s+(\d+)\s/i;
-/** the jobguard hold processes of procs whose held process is gone -> [{ pid, ppid, name, created, cmd }] */
-export function orphanHolds(procs = listProcs()) {
+/** the jobguard hold processes of procs (but self) whose held process is gone -> [{ pid, ppid, name, created, cmd }] */
+// CI-49707325325: self is an input - a test's fake rows met the runner's own pid (8900) and the hold was skipped as "this process"
+export function orphanHolds(procs = listProcs(), self = process.pid) {
   const byPid = new Map(procs.map(p => [p.pid, p]));
   return procs.filter(p => {
-    const m = HOLD.exec(p.cmd || ''); if (!m || p.pid === process.pid) return false;
+    const m = HOLD.exec(p.cmd || ''); if (!m || p.pid === self) return false;
     const h = byPid.get(Number(m[1]));
     return !h || (Number.isFinite(h.created) && Number.isFinite(p.created) && h.created > p.created);
   }).map(({ pid, ppid, name, created, cmd }) => ({ pid, ppid, name, created, cmd }));
