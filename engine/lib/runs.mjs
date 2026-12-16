@@ -1304,7 +1304,7 @@ export function fillQueue(state, { now, resources = sampleResources, onPass, aut
         at = now ?? Date.now();
         let R;
         res = () => (R ??= resources());   // one sample per pass: the pass and the view after it read the same numbers
-        started.push(...fillPass(state, at, res, authProbe));
+        started.push(...fillPass(state, at, res, authProbe, io));
         onPass?.();
       } while (flagged());
       try { const ready = readiness(state, { now: at, resources: res }); writeQueueView(state, {}, { ready, role: 'fill' }); noteFillWhy(state, ready, isLandingStage, { now: at }); } catch { /* a view never fails a fill (NORN-WATCH S4) */ }
@@ -1335,7 +1335,7 @@ function atFill(spec) {
   try { r = resolveAtFill(spec); } catch (e) { throw new RunRefused(`policy at fill: ${e.message}`, 3); }
   return r.at_fill ? { ...r.spec, atFill: r.at_fill } : r.spec;
 }
-function fillPass(state, now, resources, authProbe) {
+function fillPass(state, now, resources, authProbe, io) {
   const started = [];
   // S4b: the fill withdraws only an entry that can never start (its spec gone, its merge leader gone, a start error): for good
   const withdraw = (id, why) => tryRecord(state, { kind: 'run', ev: 'withdraw', id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why } });
