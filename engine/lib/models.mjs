@@ -13,6 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolveShim, findExe } from './paths.mjs';
+import { loadPresets } from './presets.mjs';
 import { BUILT_IN, BUILTIN, MACHINE_FAMILIES, isTyped } from './executors.mjs';
 import { adapterFor } from './harness/index.mjs';
 
@@ -100,15 +101,19 @@ export function readModelList(text, list) {
   for (const l of String(text ?? '').split(/\r?\n/)) { const id = line.exec(l)?.[1]; if (!hasId(id)) continue; models.push({ id }); if (!def && dflt.test(l)) def = id; }
   return models.length ? { models, default: def } : null;
 }
-/** the file's `presets` after asking each of `presets` with a model_list (none without env: the old ones stay) -> { presets } | {} (none ever asked) */
+const modelPresets = presets => Object.entries(presets).filter(([, p]) => p?.model_list);
+/** Ask each installed preset with a model_list. Leave no row for a program never found: its first install makes the next tick due. */
 function askPresets(old, { env, presets, run, at }) {
   const kept = { ...(old?.presets || {}) };
-  for (const [n, p] of Object.entries(env ? presets || {} : {})) if (p?.model_list) kept[n] = askPreset(p, kept[n] || {}, { env, run, at });
+  for (const [n, p] of modelPresets(presets)) {
+    const exe = findExe(p.exe, p.install_dirs, { env });
+    if (exe || kept[n]) kept[n] = askPreset(p, kept[n] || {}, { exe, run, at });
+  }
   return Object.keys(kept).length ? { presets: kept } : {};
 }
-/** preset p's source after asking its CLI (found in env) by its model_list; a failure keeps `was`'s list and time, with the error */
-function askPreset(p, was, { env, run, at }) {
-  const exe = findExe(p.exe, p.install_dirs, { env }), how = [p.exe, ...p.model_list.args].join(' ');
+/** A failed ask or a missing program keeps the last list and time, with the error. */
+function askPreset(p, was, { exe, run, at }) {
+  const how = [p.exe, ...p.model_list.args].join(' ');
   let got = null, error = exe ? null : `${p.exe} not detected (${['PATH', ...(p.install_dirs || [])].join(', ')})`;
   if (exe) try {
     const r = run({ exe, args: p.model_list.args, timeout_ms: 20000 });
@@ -121,10 +126,9 @@ function askPreset(p, was, { env, run, at }) {
 /**
  * Ask each harness CLI the machine has (machine.<harness>.exe present) and write <state home>/model-catalogue.json atomically. A
  * source that fails (no answer, a shape parseModels does not know) keeps its last good list and its `at`, with the error. -> the file's object.
- * G1: with `env` (where a CLI is found: PATH, the home of install_dirs), each of `presets` ({ name: preset }) with a model_list is asked too;
- * not detected, a failure or nothing readable = an error row for it alone. No env (norn doctor): no preset is asked, its source stays.
+ * Doctor and `norn models refresh` also ask every preset with a model_list found on PATH or in its install_dirs.
  */
-export function refreshCatalogue(stateHome, { machine, env, presets, run = runModels, now = Date.now() } = {}) {
+export function refreshCatalogue(stateHome, { machine, env = process.env, presets = loadPresets(), run = runModels, now = Date.now() } = {}) {
   const file = catalogueFile(stateHome), at = new Date(now).toISOString();
   let old = null; try { old = readLive(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
   const sources = { ...(old?.sources || {}) };

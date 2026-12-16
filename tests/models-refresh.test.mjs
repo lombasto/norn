@@ -23,7 +23,7 @@ const answers = (o = {}) => spec => ({ status: 0, stdout: spec.args.includes('de
 
 test('a refresh asks each CLI the machine has, writes <state home>/model-catalogue.json atomically, and the merge marks offered / not offered / not known', async () => {
   const h = home(), asked = [];
-  const r = refreshCatalogue(h.home, { machine: h.machine, now: T0, run: s => { asked.push(s); return answers()(s); } });
+  const r = refreshCatalogue(h.home, { machine: h.machine, env: {}, now: T0, run: s => { asked.push(s); return answers()(s); } });
   assert.deepEqual(asked.map(s => s.exe), [h.machine.claude.exe, h.machine.codex.exe]);
   assert.deepEqual(fs.readdirSync(h.home), ['model-catalogue.json'], 'no temp file left beside it');
   assert.equal(r.refreshed, '2026-11-30T17:19:00.000Z');
@@ -68,9 +68,9 @@ test('mergeCatalogue: absent or empty presets leave the built-in array and harne
 
 test('a failed source (no answer, an unknown shape, a throw) keeps its last good list and its time, with the error - never an empty offered list', () => {
   const h = home();
-  refreshCatalogue(h.home, { machine: h.machine, now: T0, run: answers() });
+  refreshCatalogue(h.home, { machine: h.machine, env: {}, now: T0, run: answers() });
   const later = T0 + 26 * 3600e3;
-  const r = refreshCatalogue(h.home, { machine: h.machine, now: later, run: s => (s.args.includes('debug') ? { status: 0, stdout: '{"data":[]}', stderr: '', error: null } : { status: null, stdout: '', stderr: '', error: 'ETIMEDOUT' }) });
+  const r = refreshCatalogue(h.home, { machine: h.machine, env: {}, now: later, run: s => (s.args.includes('debug') ? { status: 0, stdout: '{"data":[]}', stderr: '', error: null } : { status: null, stdout: '', stderr: '', error: 'ETIMEDOUT' }) });
   assert.equal(r.refreshed, new Date(later).toISOString());
   assert.deepEqual([r.sources.claude.ok, r.sources.claude.at, r.sources.claude.error], [false, '2026-11-30T17:19:00.000Z', 'no answer (ETIMEDOUT)']);
   assert.deepEqual([r.sources.codex.ok, r.sources.codex.error], [false, 'an answer of an unknown shape']);
@@ -80,7 +80,7 @@ test('a failed source (no answer, an unknown shape, a throw) keeps its last good
   assert.match(sourceLines(r)[0], /^Claude models: refresh failed: no answer \(ETIMEDOUT\) \(list of 2026-11-30 17:19Z kept, 5 offered\)$/);
   // a first refresh that fails: nothing known, the built-in list stands
   const g = home();
-  const f = refreshCatalogue(g.home, { machine: { claude: g.machine.claude }, now: T0, run: () => { throw new Error('spawn EPERM'); } });
+  const f = refreshCatalogue(g.home, { machine: { claude: g.machine.claude }, env: {}, now: T0, run: () => { throw new Error('spawn EPERM'); } });
   assert.deepEqual(Object.keys(f.sources), ['claude'], 'a CLI the machine lacks is not asked');
   assert.equal(sourceLines(f)[0], 'Claude models: refresh failed: spawn EPERM (the built-in list stands)');
   assert.ok(loadCatalogue(g.home).models.every(x => x.offered === null));
@@ -88,8 +88,11 @@ test('a failed source (no answer, an unknown shape, a throw) keeps its last good
   assert.equal(loadCatalogue(g.home), BUILT_IN, 'a broken cache file reads as the built-in list');
 });
 
-test('the tick: a detached norn models refresh at most once a day per state home', () => {
+test('the tick: a detached norn models refresh once a day per state home with no new installs', t => {
   const h = home(), state = path.join(h.home, 'kestrel'), spawned = [];
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { META_ROOT: h.root, PATH: '' };
   fs.mkdirSync(state, { recursive: true });
   const spawnFn = (exe, args) => { spawned.push(args.slice(1)); return { pid: 7 }; };
   assert.equal(tickModels({ root: h.root }, state, { spawnFn, now: T0 }), 'models refresh: started pid 7');
@@ -113,9 +116,9 @@ test('norn models lists the merged catalogue with source and date; norn models r
   assert.match(r.out, /claude-opus-5-5 +Opus 5\.5 +offered \?/);
   r = run(['models', 'refresh', '--state', state]);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^grok models: refresh failed: grok not detected \(PATH, \{home\}\/\.grok\/bin\) \(no list yet\)$/m, 'grok-support G1: a preset with a model_list not found in this env (no PATH, no home)');
+  assert.match(r.out, /^no harness CLI on this machine/m);
   assert.ok(fs.existsSync(catalogueFile(h.home)));
-  refreshCatalogue(h.home, { machine: h.machine, now: T0, run: answers() });
+  refreshCatalogue(h.home, { machine: h.machine, env, now: T0, run: answers() });
   r = run(['models', '--state', state]);
   assert.match(r.out, /^claude: live list of 2026-11-30 17:19Z \(claude -p stream-json initialize\)$/m);
   assert.match(r.out, /claude-sonnet-4-6 +Sonnet 4\.6 +offered no/);
@@ -131,7 +134,7 @@ test('the Settings API serves the merged catalogue of the project\'s state home 
   try {
     const stateHome = path.dirname(path.resolve(f.pa.state)), codex = JSON.parse(CODEX_OUT);
     codex.models.push({ ...codex.models[0], slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol' });
-    refreshCatalogue(stateHome, { machine: { codex: { exe: f.budgetFile } }, now: T0, run: answers({ codex: JSON.stringify(codex) }) });
+    refreshCatalogue(stateHome, { machine: { codex: { exe: f.budgetFile } }, env: {}, now: T0, run: answers({ codex: JSON.stringify(codex) }) });
     const rows = (await f.get('/api/settings?project=kestrel')).data.settings, row = rows.find(s => /^policy\.executors\.[a-z_]+\.model$/.test(s.key));
     assert.ok(row.options.includes('gpt-6.2-sol'), row.key);
     assert.ok(!row.options.includes('gpt-reserve'));
