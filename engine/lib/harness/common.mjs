@@ -62,8 +62,10 @@ export const HOOKS = ['settings', 'none'];
 export const RESUME_STYLES = ['flag', 'subcommand', 'none'];
 // chat (META-CONTROLLER SPEC sec. 1): how the family hosts the owner's controller chat - 'stream' (one long-lived process, stream-json
 // in and out, resumed by session id) | 'turns' (one process per message, resumed) | 'cold' (a fresh run per message carrying the
-// last turns) | 'none'. A family with a chat style other than none has chatCommand(o) + chatEvents(line, entry) (entry: the executor's project
-// entry, if any - a cli entry's chat.events picks the reader; the other families read one way and ignore it). chatCommand(o) gets o.style;
+// last turns) | 'none'. A family with a chat style other than none has chatCommand(o) + chatEvents(line, entry, mem) (entry: the executor's project
+// entry, if any - a cli entry's chat.events picks the reader; the other families read one way and ignore it. mem: an object the hub keeps for one
+// chat process, empty at its start, where a reader keeps what it must carry from line to line - S11 r2 grokchat.mjs's count of a turn's model calls;
+// claude, codex and fake ignore it). chatCommand(o) gets o.style;
 // in turns o.message is the turn's whole text and o.resume says the session exists, and the command says where the message goes:
 // stdin 'message' (the hub writes it to stdin and closes it), or as an argument when it is no longer than PROMPT_ARG_MAX (stdin null).
 // An adapter whose CLI prints no result line emits no turn event: the hub writes the turn line when the process exits (ok on code 0).

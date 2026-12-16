@@ -43,3 +43,7 @@ detail replaced; nothing else changed. Each run: `grok -p ... --output-format st
   `completed`), the CLI's own `search_tool` then its `use_tool` naming `norn__norn_status`; a `call_id` holds a line break.
 - `grok-mcp-refused.jsonl` - the same without the allow rule: the `use_tool` call completes with an `error`, then no
   `assistant` and no `result` line (exit 0). `grok-mcp-refused.stderr.txt` - its stderr.
+- `grok-two-calls-one-step.jsonl`, `grok-two-calls-serial.jsonl`, `grok-plain-after.jsonl` (S11 r2, the preset's own flags with
+  `--include-partial-messages`) - one session, turns 1, 2 and 3: two Norn tools in one step (after three `search_tool` calls),
+  the same two one after the other, then a turn with no tool. `grok-usage-after.json` - `grok usage <session>` after them: the
+  CLI's own count of model calls per turn (4, 3, 1), the check of the reading by model calls in grokchat.mjs.

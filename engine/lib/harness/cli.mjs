@@ -8,7 +8,8 @@
 // chat? (any-controller S8a): the entry's chat block { new, resume, events, system, mcp } - how its CLI holds the controller chat for one message
 // (chatCommand, in the style caps.chat says: turns | cold); executors.mjs chatProblems checks it at load. S8b: its tools_off args stand at the
 // argument {tools_off} while caps.chat_tools is off (else the argument goes); chatEvents marks a tool call that is not a Norn tool own (chat.mjs watches it).
-// S11: chatEvents(line, entry) reads by the entry's chat.events (claude-stream-json: claude.mjs; grok-stream-json: grokchat.mjs).
+// S11: chatEvents(line, entry, mem) reads by the entry's chat.events (claude-stream-json: claude.mjs; grok-stream-json: grokchat.mjs, which keeps its
+// count of the turn's model calls in mem, the hub's memory of the chat process).
 import { briefInput, EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed, plainText, PROMPT_ARG_MAX } from './common.mjs';
 import { chatEvents as streamJsonEvents } from './claude.mjs';
 import { grokEvents } from './grokchat.mjs';
@@ -83,9 +84,9 @@ const chatFiles = entry => { const c = entry?.chat; return c ? [...new Set(fileN
 // account's weekly reading: a cli entry is not on that account). plain: none - its stdout is not read by lines (chat.mjs keeps it whole)
 const READERS = { 'claude-stream-json': line => streamJsonEvents(line).filter(e => e.kind !== 'rate'), 'grok-stream-json': grokEvents, plain: () => [] };
 // S11: the entry's chat.events picks the reader (the hub hands the entry; executors.mjs chatProblems requires the key). A call with no entry is a
-// test of the family's first reader, Claude Code's lines. S8b: a tool call (or its live start) whose name is not a Norn MCP tool is own - a tool
+// test of the family's first reader, Claude Code's lines. mem goes to the reader. S8b: a tool call (or its live start) whose name is not a Norn MCP tool is own - a tool
 // of the CLI's own (chatact.mjs promptTier's rule)
-const chatEvents = (line, entry) => READERS[entry?.chat?.events ?? 'claude-stream-json'](line).map(e => ((e.kind === 'tool' || e.kind === 'tool_start') && !/^mcp__norn__/.test(e.name) ? { ...e, own: true } : e));
+const chatEvents = (line, entry, mem) => READERS[entry?.chat?.events ?? 'claude-stream-json'](line, mem).map(e => ((e.kind === 'tool' || e.kind === 'tool_start') && !/^mcp__norn__/.test(e.name) ? { ...e, own: true } : e));
 
 /** `norn harness install --family <cli name>`: the entry's mcp_add template -> [exe, ...args]; null = the entry has none. */
 export function mcpAddCommand(entry, { name, scope, command: cmd, args = [] }) {

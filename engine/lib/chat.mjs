@@ -508,7 +508,7 @@ function chatTransport(o, { began, took, line, finish, liveEvent, tick }) {
   const sessionless = ex => STYLES[capsOf(ex, p.executors?.[ex])?.chat]?.session === false;
   function open(resume, cfg, session_id) {
     const { adapter, style } = chatCapable(cfg);
-    const me = { child: null, session_id, adapter, style, cfg, resume: !!resume && style.session, used: false, chars: 0, read: false, feed: Promise.resolve(), pending: 0, waiting: [], raws: 0, taken: 0, inited: false, why: null, idle: null, kill: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
+    const me = { child: null, session_id, adapter, style, cfg, resume: !!resume && style.session, used: false, chars: 0, read: false, feed: Promise.resolve(), pending: 0, waiting: [], raws: 0, taken: 0, mem: {}, inited: false, why: null, idle: null, kill: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
     me.gone = new Promise(r => { me.ended = r; });
     const cmd = cmdOf(me, style.lasts ? undefined : '');   // turns: checked now (before the owner line), run with its message
     if (style.lasts) spawnIn(me, cmd);
@@ -927,7 +927,7 @@ export async function createChat(o) {
   }
   function line(me, row) {
     if (me.why === 'breach') return;   // S8b: the rest of a breached turn's output is not read - its process is being ended
-    for (const ev of me.adapter.chatEvents(row, p.executors?.[me.cfg.executor])) {   // S11: a cli entry's chat.events picks its reader
+    for (const ev of me.adapter.chatEvents(row, p.executors?.[me.cfg.executor], me.mem)) {   // S11: a cli entry's chat.events picks its reader; me.mem: this process's memory for it
       if (watch(me, ev)) return;   // before the live events go out
       if (ev.kind === 'session') {
         if (me.handoff) continue;   // a departing process cannot rename the segment its hand-off belongs to
