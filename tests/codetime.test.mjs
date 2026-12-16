@@ -264,6 +264,35 @@ test('compactProfile: self by the top frame, total once per sample, lines by pos
   assert.deepEqual([compactProfile(profileOf([[[idle], 5000], [take, 30000], [[a], 10]]), ROOT, src)].map(x => [x.other_us, x.own_us]), [[30000, 10]]);
 });
 
+// Node 26 on Linux: 386158 us, one stray (program) sample, and only the take on the stack when the next profile starts.
+const repoUrl = new URL('../', import.meta.url).href;
+function idleTake(v8Name, ...extra) {
+  const take = ['tick', 'taken', 'take', 'begin'].map(name => frame(name, repoUrl + 'engine/lib/codetime.mjs'));
+  take.push(frame('startCpuProfile', 'node:v8'));
+  return compactProfile(profileOf([[take, 12], [[idle], 180000], [[frame(v8Name)], 10088], [[idle], 196058], ...extra]), repoUrl, src);
+}
+
+for (const name of ['(program)', '(garbage collector)']) {
+  test(`compactProfile: idle, one ${name} sample and the take write no line`, () => {
+    assert.equal(idleTake(name), null);
+  });
+}
+
+test('compactProfile: one project sample keeps the whole interval, including (program) and the take', () => {
+  const m = idleTake('(program)', [[frame('serve', repoUrl + 'engine/x.mjs')], 10]);
+  assert.deepEqual([m.wall_us, m.idle_us, m.program_us, m.other_us, m.own_us], [386168, 376058, 10088, 12, 10]);
+  assert.deepEqual(m.files['engine/x.mjs'].f, [['serve', 1, 10, 10]]);
+});
+
+test('compactProfile: a native frame alone is no line; a JavaScript caller outside the root counts', () => {
+  const native = { ...frame('RegExp: a'), scriptId: 0, lineNumber: -1 };
+  assert.equal(compactProfile(profileOf([[[native], 1000]]), ROOT), null);
+  for (const caller of [frame('read', 'node:fs'), frame('eval')]) {
+    const m = compactProfile(profileOf([[[caller, native], 1000], [[frame('(garbage collector)')], 70]]), ROOT);
+    assert.deepEqual([m.wall_us, m.other_us, m.gc_us, m.files], [1070, 1000, 70, {}]);
+  }
+});
+
 test('a profile over max_fns functions writes rest_us and a line under 64 KB; lines over max_lines and long names are cut the same way', () => {
   const bytes = m => JSON.stringify({ ...HEAD, at: Date.now(), ...m }).length, sum = (m, k, i) => Object.values(m.files).flatMap(x => x[k]).reduce((s, r) => s + r[i], 0);
   // 1,500 functions, one sample each, self 1000 + i: the 400 with the most self stay
