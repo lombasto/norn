@@ -1,5 +1,7 @@
-// CPU sample logs for the fill gate, lost sweep, dashboard and norn speed. The callers decide when to sample.
+// CPU and free-memory sampling and CPU logs for the fill gate, lost sweep, dashboard and norn speed. The callers decide when to sample.
 import fs from 'node:fs';
+import os from 'node:os';
+import { RunError } from './runerrors.mjs';
 import path from 'node:path';
 import { metaRoot } from './config.mjs';
 import { readJson } from './runfacts.mjs';
@@ -38,3 +40,20 @@ export function readCpu({ file = cpuLogFile(), from = -Infinity, to = Infinity }
 export const loadPath = state => path.join(state, 'hb', 'load.json');
 /** the CPU % the last sweep sampled, when it is at most maxMs old, else null (the pages' "heartbeat late (N s, CPU x %)"); read: the dash's snapshot reader */
 export const sweptCpu = (state, { now = Date.now(), maxMs = 5 * 60e3, read = readJson } = {}) => { const l = read(loadPath(state)); return l && now - Date.parse(l.ts) <= maxMs ? l.cpu_pct : null; };
+
+/** { free_gb, cpu_pct } now: os.freemem() and the os.cpus() deltas over ms; env META_FILL_SAMPLE (that JSON) pins it (tests, a drill) */
+export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: who sampled, for cpu.jsonl
+  const pin = process.env.META_FILL_SAMPLE;
+  if (pin) {
+    let v = null;
+    try { v = JSON.parse(pin); } catch { /* below */ /* Leave v null so the same check rejects malformed JSON and bad fields. */ }
+    if (!(typeof v?.free_gb === 'number' && typeof v?.cpu_pct === 'number')) throw new RunError(`META_FILL_SAMPLE ${JSON.stringify(pin)}: want {"free_gb": n, "cpu_pct": n}`);
+    return { free_gb: v.free_gb, cpu_pct: v.cpu_pct };
+  }
+  const tot = () => os.cpus().reduce((s, c) => { const t = c.times; s.idle += t.idle; s.all += t.user + t.nice + t.sys + t.idle + t.irq; return s; }, { idle: 0, all: 0 });
+  const a = tot();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const b = tot(), all = b.all - a.all, cpu = all > 0 ? 100 * (1 - (b.idle - a.idle) / all) : 0;
+  noteCpu(cpu, src);
+  return { free_gb: os.freemem() / 2 ** 30, cpu_pct: cpu };
+}

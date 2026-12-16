@@ -11,7 +11,7 @@ import { mergeBacklog, closeLandedQuestions } from '../engine/lib/deliverables.m
 import { dlvWhyNot, renderDeliverable } from '../engine/dash/ui.mjs';
 import { runCounts, countsLine, withdrawClass } from '../engine/lib/runcount.mjs';
 import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
-import { stopRun } from '../engine/lib/runs.mjs';
+import { stopRun } from '../engine/lib/stop.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);

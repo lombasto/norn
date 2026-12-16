@@ -16,7 +16,8 @@ import { crewState, actPlan, stagePlan, undoPlan, withCrew } from '../engine/lib
 import { lessonAdd, memoryBlock, withMemory, landedLessons, sinceLesson, FAULT_KINDS, MEMORY_CAP, LESSON_MAX } from '../engine/lib/lessons.mjs';
 import { memoryOf, memoryEnv } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
-import { startRun, stopRun } from '../engine/lib/runs.mjs';
+import { startRun } from '../engine/lib/runs.mjs';
+import { stopRun } from '../engine/lib/stop.mjs';
 import { loadState, record, crewFile } from '../engine/lib/records.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 

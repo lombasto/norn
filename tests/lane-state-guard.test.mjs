@@ -131,7 +131,7 @@ test('lane-state guard: every engine write of a run\'s kill, withdraw, pause or 
   const STOP = /ev: '(?:kill|pause|lost)'|kind: 'run', ev: 'withdraw'/, writes = FILES.flatMap(x => x.src.split('\n').map((l, i) => ({ file: x.file, at: `${x.file}:${i + 1}`, l })).filter(w => STOP.test(w.l)));
   const bare = writes.filter(w => !/\bintent\b/.test(w.l)), sweep = bare.filter(w => /\bcause\b/.test(w.l));
   assert.deepEqual(bare.filter(w => !sweep.includes(w)).map(w => w.at), [], 'a stop says what is meant by it: give the write one of stopintent.mjs STOP_INTENTS (stopIntent checks it)');
-  assert.deepEqual(sweep.map(w => w.file), ['engine/lib/runs.mjs'], 'one write has no intent: the lost of a death the sweep found (runs.mjs sweepLost)');
-  for (const m of ['engine/lib/runs.mjs', 'engine/lib/pause.mjs', 'engine/lib/tick.mjs', 'engine/lib/landing.mjs', 'engine/lib/lifecycle.mjs']) assert.ok(writes.some(w => w.file === m && /\bintent\b/.test(w.l)), `the pattern still finds the write in ${m}`);
+  assert.deepEqual(sweep.map(w => w.file), ['engine/lib/lost.mjs'], 'one write has no intent: the lost of a death the sweep found (lost.mjs sweepLost)');
+  for (const m of ['engine/lib/runs.mjs', 'engine/lib/stop.mjs', 'engine/lib/pause.mjs', 'engine/lib/tick.mjs', 'engine/lib/landing.mjs', 'engine/lib/lifecycle.mjs']) assert.ok(writes.some(w => w.file === m && /\bintent\b/.test(w.l)), `the pattern still finds the write in ${m}`);
   assert.deepEqual(FILES.filter(x => /no reason given:/.test(x.src)).map(x => x.file), [], 'the stop with no intent is refused, never filled in');
 });

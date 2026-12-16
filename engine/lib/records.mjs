@@ -93,7 +93,7 @@ export const KINDS = {
   } },
   run: { prefix: 'RUN-', file: 'runs', events: {
     start: { from: null, to: 'running', roles: ['launcher'] },
-    // from lost too: a stalled supervisor that ends after the sweep called it lost, and the sweep's own end of a dead lost run (runs.mjs endLost)
+    // from lost too: a stalled supervisor that ends after the sweep called it lost, and the sweep's own end of a dead lost run (lost.mjs endLost)
     end: { from: ['running', 'lost'], to: 'exited', roles: ['launcher'] },
     lost: { from: ['running'], to: 'lost', roles: ['launcher', 'status'] },
     // a run lost for a STALE heartbeat (a stall, never a certain death) whose heartbeat came back with its supervisor alive: running
@@ -101,7 +101,7 @@ export const KINDS = {
     alive: { from: ['lost'], to: 'running', roles: ['launcher', 'status'] },
     kill: { from: ['running'], to: 'killed', roles: [...OWNER, 'controller'] },
     // the supervisor's auto-resume verdict after a HANDOFF exit: { next: RUN-n } or { refused: why } (design 5); META-CATCH S1: the
-    // same verdict on a run lost for a certain death (runs.mjs relaunchLost)
+    // same verdict on a run lost for a certain death (relaunch.mjs relaunchLost)
     resume: { from: ['exited', 'lost'], to: null, roles: ['launcher'] },
     // META-CHECKIN-DIET R1: the launcher reviews a ROUTINE end itself ({ refs, routine, why[, queued, brief] }: checkins.mjs)
     review: { from: ['exited', 'lost', 'killed'], to: null, roles: ['checkin', 'controller', 'launcher'] },

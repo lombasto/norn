@@ -8,7 +8,8 @@ import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSe
 import { ActError, showDirs, outboxDir, secretOf } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE, hhmm } from '../../lib/records.mjs';
-import { stopRunAsync, requeueRunAsync } from '../../lib/runs.mjs';
+import { requeueRunAsync } from '../../lib/requeue.mjs';
+import { stopRunAsync } from '../../lib/stop.mjs';
 import { realPath } from '../../lib/config.mjs';
 import { dwarfOf, doerOf } from '../../lib/crew.mjs';
 import { limitLines, openLimits, limitKey } from '../../lib/limitgate.mjs';
