@@ -70,7 +70,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
 import { providerEnv, authPatterns, limitPatterns } from './executors.mjs';
-import { classifyLimit } from './runs.mjs';
+import { classifyLimit } from './harness/limit.mjs';
 import { classifyAuth } from './authguard.mjs';
 import { LIVE } from './harness/common.mjs';
 import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile, chatReadSettings, chatTools, CHAT_MAIL_ACK } from './chatact.mjs';
