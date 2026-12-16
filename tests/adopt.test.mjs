@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { record, loadState, readEvents, recordsFile, RecordError } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
-import { scan, importPlan, catalogueOf, AdoptError, draftFacts, proposalOf, adoptStart, adoptDecide, adoptApply, renderProposal, laneNameOf } from '../engine/lib/adopt.mjs';
+import { scan, importPlan, catalogueOf, AdoptError, draftFacts, proposalOf, adoptStart, adoptDecide, adoptApply, adoptApplyAsync, renderProposal, laneNameOf } from '../engine/lib/adopt.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -176,6 +176,53 @@ test('adopt show: a pick part marks no line [x] until one is picked, then only t
 });
 
 // ---------- apply ----------
+// Lose the reply after the write itself: even a checkpoint immediately following the write cannot have landed.
+for (const after of ['decision', 'directive', 'brief', 'link']) test(`interrupted adoption after ${after}: retry finishes each effect once`, async t => {
+  // A legacy line still matches after the link changes, so count link events, not just the folded links.
+  const legacy = after === 'link', files = legacy ? { 'ROADMAP.md': '# Roadmap\n\n## Now\n- [ ] Parse one file\n' } : { 'README.md': '# Demo\n' };
+  const b = base(), state = path.join(b, 'state', 'demo'), root = repo(path.join(b, 'repo'), files);
+  const file = path.join(b, 'project.json'), project = { name: 'demo', root, file, state, lane_defaults: { worktree: path.join(state, 'wt', '${lane}') } };
+  fs.writeFileSync(file, '{}');
+  const by = 'owner', first = 'Parse one file', brief = path.join(state, 'briefs', 'parse-one-file.md');
+  const { parts } = adoptStart(state, { project, by, answers: legacy ? {} : { first } });
+  for (const { id: part } of parts) {
+    const verdict = ['profile', 'roadmap', 'first'].includes(part) ? 'approve' : 'skip';
+    const pick = part === 'profile' ? 'try-it' : part === 'first' ? 'f1' : undefined;
+    const edits = part === 'roadmap' && after === 'brief' ? { r1: 'Parse a single file' } : {};
+    adoptDecide(state, { part, verdict, pick, edits, by });
+  }
+  const fail = () => { throw new Error(`lost reply after ${after}`); };
+  const write = fs.writeSync, create = fs.writeFileSync;
+  t.mock.method(fs, 'writeSync', (fd, text, ...args) => {
+    const n = write(fd, text, ...args);
+    if (typeof text === 'string' && text.includes(after === 'link' ? '"ev":"link"' : `"kind":"${after}"`)) fail();
+    return n;
+  });
+  t.mock.method(fs, 'writeFileSync', (f, ...args) => {
+    create(f, ...args);
+    if (after === 'brief' && f === brief) fail();
+  });
+  await assert.rejects(adoptApply(state, { project, by }), new RegExp(`lost reply after ${after}`));
+  t.mock.restoreAll();
+  const open = proposalOf(state);
+  assert.equal(open.state, 'open');
+  assert.ok(!open.parts.find(p => p.id === 'first').applied);
+  if (after === 'brief' || after === 'link') fs.appendFileSync(brief, 'Owner note\n');
+  const retry = after === 'decision' ? await adoptApply(state, { project, by }) : await adoptApplyAsync(state, { project, by: 'dashboard' });
+  const creates = readEvents(recordsFile(state, 'decision')).filter(e => e.ev === 'create');
+  const road = readEvents(recordsFile(state, 'item'));
+  assert.deepEqual(creates.map(e => e.kind), ['decision', 'lane', 'directive']);
+  assert.equal(road.filter(e => e.ev === 'create' && e.data.kind === 'item').length, 1);
+  assert.deepEqual(road.filter(e => e.ev === 'link').map(e => e.data.links), [['lane:parse-one-file']]);
+  assert.match(fs.readFileSync(brief, 'utf8'), /Parse one file/);
+  if (after === 'brief' || after === 'link') assert.match(fs.readFileSync(brief, 'utf8'), /Owner note/);
+  if (after !== 'decision') assert.ok(open.parts.find(p => p.id === 'profile').applied, 'profile checkpoint precedes the lane');
+  assert.ok(retry.complete);
+  const p = proposalOf(state);
+  assert.equal(p.state, 'applied');
+  assert.ok(p.parts.every(x => x.status === 'skipped' || x.applied?.sha === x.sha));
+});
+
 test('apply: roadmap -> RM records (migration, legacy_by), RULES.md + rules_read_whole, merge.gate, profile DEC, first-task lane; the repo is untouched; a second adoption adds 0', async () => {
   const s = sample(), head = git(s.root, 'rev-parse', 'HEAD');
   adoptStart(s.state, { project: s.load(), by: 'owner' });

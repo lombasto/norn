@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, readEvents, recordsFile, fold, loadState, withLock, withLockAsync, idPrefix } from './records.mjs';
+import { plainRead } from './livestate.mjs';
 import { NID } from './nid.mjs';
 import { loadRoadmap, world, goneLinks, planEvents, checkLinks, buildTree, writeRoadmapView, writeRoadmapViewAsync, roadmapViewPath } from './roadmap.mjs';
 import { laneSteps, LANE_IO } from './lanenew.mjs';
@@ -395,10 +396,10 @@ const itemMatch = (items, l) => items.find(i => i.kind === 'item' && ((i.legacy 
 export const laneNameOf = text => { const s = slugOf(text), k = s.slice(0, 41).lastIndexOf('-'); return (s.length <= 40 ? s : k > 0 ? s.slice(0, k) : s.slice(0, 40)) || 'first-task'; };
 
 /** what is already on record for this project: { items (roadmap), rules (RULES.md text | null), gate, lanes } */
-export function existingOf(stateDir, project) {
+export function existingOf(stateDir, project, st) {
   let rules = null;
   try { rules = project ? fs.readFileSync(rulesPath(project), 'utf8') : null; } catch { /* none yet */ }
-  const st = fs.existsSync(stateDir) ? loadState(stateDir) : { items: {} };
+  st ??= fs.existsSync(stateDir) ? loadState(stateDir) : { items: {} };
   return { items: Object.values(loadRoadmap(stateDir).items).filter(i => i.state === 'open'), rules, gate: project?.merge?.gate?.cmd || null,
     lanes: Object.values(st.items).filter(i => i.kind === 'lane').map(i => i.data.name) };
 }
@@ -590,17 +591,22 @@ export async function adoptApply(stateDir, { project, by, dryRun = false, metaRo
 /** adoptApply for the dash server: the same steps under the same lock file, the writes on fs.promises, the lane's git as an async child,
  *  the link check and the roadmap tree through work(op, o) (the dashboard's syncWork: a worker thread) */
 export async function adoptApplyAsync(stateDir, { project, by, dryRun = false, metaRoot, extra = {}, work } = {}) {
-  const io = { ...ASYNC_IO, links: o => work('links', o), tree: o => work('tree', o) };
+  const io = { ...ASYNC_IO, state: s => plainRead(() => loadState(s)), links: o => work('links', o), tree: o => work('tree', o) };
   return withLockAsync(path.join(stateDir, 'adopt-apply.lock'), () => runStepsAsync(applySteps(stateDir, { project, by, dryRun, metaRoot, extra }), io));
 }
 
 function* applySteps(stateDir, { project, by, dryRun, metaRoot, extra = {} }) {
-  const p = openOf(stateDir), lines = [], done = [], wrote = {};
+  // A retry may come from the dashboard before its store has polled the CLI's last append.
+  const p = plainRead(() => openOf(stateDir)), lines = [], done = [], wrote = {};
   const todo = p.parts.filter(x => x.status === 'approved' && !x.applied);
   const P = id => todo.find(x => x.id === id);
-  const sel = x => (x ? onLines(x, x.decision.off, x.decision.on).map(l => (x.decision.edits?.[l.id] ? { ...l, text: x.decision.edits[l.id], edited: true } : l)) : []);
+  const edited = (x, l) => (x.decision?.edits?.[l.id] ? { ...l, text: x.decision.edits[l.id], edited: true } : l);
+  const sel = x => (x ? onLines(x, x.decision.off, x.decision.on).map(l => edited(x, l)) : []);
   const say = (part, l) => { lines.push(`${part}: ${l}`); (wrote[part] ||= []).push(l); };
-  const ex = existingOf(stateDir, project);
+  const checkpoint = complete => ['record', stateDir, { kind: 'proposal', ev: 'apply', id: p.id, by, data: { ...extra,
+    parts: done.splice(0).map(id => ({ part: id, sha: P(id).sha, wrote: wrote[id] || [] })), complete } }];
+  const st = yield ['state', stateDir];
+  const ex = plainRead(() => existingOf(stateDir, project, st));
   // roadmap: one batch (one lock), the importer's claims kept as legacy
   const rm = {};
   const road = sel(P('roadmap')).filter(l => !itemMatch(ex.items, l));
@@ -646,15 +652,23 @@ function* applySteps(stateDir, { project, by, dryRun, metaRoot, extra = {} }) {
   if (pj && !dryRun) yield ['write', project.file, JSON.stringify(raw, null, 1) + '\n'];
   if (P('instructions')) { for (const l of sel(P('instructions'))) say('instructions', `${l.text} (nothing written)`); done.push('instructions'); }
   // profile: the pick is a decision record; its caps are applied as norn setup applies a profile (one function: the Codex caps kept)
+  // The append itself can succeed and then throw (e.g. writing views). Keep the part revision in the
+  // existing provenance text so the owner record itself is proof, even before the next checkpoint.
+  const source = id => `${p.id} ${id} ${P(id).sha}`;
   const prof = sel(P('profile'))[0];
   if (prof) {
-    say('profile', `decision: caps profile ${prof.id}`);
-    if (metaRoot) {
-      const bf = path.join(metaRoot, 'local', 'budget.json'), { cur, next } = profileCaps(metaRoot, getProfile(prof.id));
-      say('profile', `caps of ${prof.id} -> ${fwd(bf)} (the scheduler is never installed by apply)`);
-      if (!dryRun) { yield ['mkdir', path.dirname(bf)]; yield ['budget', bf, cur, next]; }
-    } else say('profile', 'caps not written: no meta root (the pick is recorded; the caps in force stay)');
-    if (!dryRun) yield ['record', stateDir, { kind: 'decision', ev: 'create', by, data: { lane: 'adopt', question: `${p.id} caps profile`, choice: prof.id, why: `picked in ${p.id} (norn adopt)` } }, project.views ? { views: project.views } : {}];
+    const data = { lane: 'adopt', question: `${p.id} caps profile`, choice: prof.id, why: `picked in ${source('profile')} (norn adopt)` };
+    const prior = Object.values(st.items).find(i => i.kind === 'decision' && i.data.lane === data.lane && i.data.question === data.question && i.data.why === data.why && i.data.choice === prof.id);
+    if (prior) say('profile', `caps profile ${prof.id} already recorded in ${prior.id}`);
+    else {
+      say('profile', `decision: caps profile ${prof.id}`);
+      if (metaRoot) {
+        const bf = path.join(metaRoot, 'local', 'budget.json'), { cur, next } = profileCaps(metaRoot, getProfile(prof.id));
+        say('profile', `caps of ${prof.id} -> ${fwd(bf)} (the scheduler is never installed by apply)`);
+        if (!dryRun) { yield ['mkdir', path.dirname(bf)]; yield ['budget', bf, cur, next]; }
+      } else say('profile', 'caps not written: no meta root (the pick is recorded; the caps in force stay)');
+      if (!dryRun) yield ['record', stateDir, { kind: 'decision', ev: 'create', by, data }, project.views ? { views: project.views } : {}];
+    }
   }
   if (P('profile')) done.push('profile');
   // the first task: a lane (worktree, the owner's directive, its first brief), linked from its roadmap item
@@ -663,16 +677,20 @@ function* applySteps(stateDir, { project, by, dryRun, metaRoot, extra = {} }) {
     const name = laneNameOf(first.text);
     say('first', `lane ${name}: "${first.text}" (worktree + branch + directive + brief)`);
     if (!dryRun) {
-      yield* laneSteps(project, { name, task: `${first.text}\n\nSource: ${first.source} (drafted in ${p.id}).`, by });
-      const line = p.parts.find(x => x.id === 'roadmap')?.lines.find(l => l.id === first.item);
-      const rmId = line && (rm[line.id] || itemMatch(Object.values(loadRoadmap(stateDir).items), line)?.id);
-      if (rmId) yield ['record', stateDir, { kind: 'item', ev: 'link', id: rmId, by, data: { links: ['lane:' + name] } }, { views: false }];
+      // The lane link changes the item's links, so a retry must not import the original roadmap again.
+      if (done.length) yield checkpoint(false);
+      yield* laneSteps(project, { name, task: `${first.text}\n\nSource: ${first.source} (drafted in ${source('first')}, ${first.id}).`, by, reuseTask: true });
+      const roadmap = p.parts.find(x => x.id === 'roadmap'), line = roadmap?.lines.find(l => l.id === first.item);
+      if (line) {
+        const link = 'lane:' + name, item = rm[line.id] ? null : itemMatch(ex.items, edited(roadmap, line));
+        const rmId = rm[line.id] || item?.id;
+        if (rmId && !item?.links.includes(link)) yield ['record', stateDir, { kind: 'item', ev: 'link', id: rmId, by, data: { links: [link] } }, { views: false }];
+      }
     }
   }
   if (P('first')) done.push('first');
   const complete = p.parts.every(x => x.status !== 'to review');
-  if (!dryRun && (done.length || complete))
-    yield ['record', stateDir, { kind: 'proposal', ev: 'apply', id: p.id, by, data: { ...extra, parts: done.map(id => ({ part: id, sha: P(id).sha, wrote: wrote[id] || [] })), complete } }];
+  if (!dryRun && (done.length || complete)) yield checkpoint(complete);
   if (!lines.length) lines.push('nothing new to write');
   return { id: p.id, lines, complete, dryRun };
 }
