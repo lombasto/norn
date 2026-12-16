@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"C:/norn-chat","session_id":"0c176ce9-5412-4aa0-9175-ea2a1881ca2c","model":"gpt-6.3-astra","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Say hello in three words."}]},"session_id":"0c176ce9-5412-4aa0-9175-ea2a1881ca2c"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello there PINEAPPLE"}]},"session_id":"0c176ce9-5412-4aa0-9175-ea2a1881ca2c"}
+{"type":"result","subtype":"success","duration_ms":3675,"duration_api_ms":3675,"is_error":false,"result":"Hello there PINEAPPLE","session_id":"0c176ce9-5412-4aa0-9175-ea2a1881ca2c","request_id":"19a2b731-63af-4296-b3a1-5b9a057f8122","usage":{"inputTokens":3,"outputTokens":9,"cacheReadTokens":0,"cacheWriteTokens":13563}}

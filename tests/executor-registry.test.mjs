@@ -7,7 +7,7 @@ import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
 import { cycles } from '../engine/lib/codegraph.mjs';
 import { BUILTIN, capsOfRun, executorInfo, runHarness } from '../engine/lib/executors.mjs';
-import { adapterFor, capsMatrix, chatExecutors, checkinBar, checkinExecutors } from '../engine/lib/harness/index.mjs';
+import { adapterFor, capsMatrix, capsOf, chatExecutors, checkinBar, checkinExecutors } from '../engine/lib/harness/index.mjs';
 import { knownExecutors, knownModels } from '../engine/lib/launchargs.mjs';
 import { launchExe, launchParts, rowFor } from '../engine/lib/launchpolicy.mjs';
 import { defaultModel } from '../engine/lib/models.mjs';
@@ -74,10 +74,11 @@ test('listed preset: detection, template, modes, exit watch and cap override sur
   assert.equal(parts.provider.exit_after_s, 600);
   assert.deepEqual(adapter.profileArgs(parts.profile), []);
   assert.ok(adapter.profileGap);
-  assert.deepEqual([row.kind, row.detected, row.version, row.fork, row.chat], ['project', true, '1', false, 'none']);
+  assert.deepEqual([row.kind, row.detected, row.version, row.fork, row.chat], ['project', true, '1', false, 'turns']);
   assert.ok(matrix().some(r => r.name === 'grok' && r.kind === 'preset' && r.listed && r.fork));
   assert.ok(checkinBar('scout', parts.provider));
-  assert.ok(!chatExecutors(project).some(x => x.name === 'scout'));
+  // S11: the preset grok has a chat block (caps.chat turns), so it is listed; at chat_tools none the seat holds it unless Settings > Chat raw shell is on
+  assert.deepEqual(chatExecutors(project).filter(x => x.name === 'scout').map(x => [x.style, capsOf('scout', project.executors.scout).chat_tools]), [['turns', 'none']]);
 });
 
 test('one new built-in definition inherits its family, model line, routing, setup pack and controller limits', t => {

@@ -1,0 +1,2 @@
+warning: --disallowed-tools "get_command_or_subagent_output", "scheduler_create", "scheduler_delete", "scheduler_list", "monitor", "workflow" have no equivalent on this route, so they remove nothing
+Hooks loaded with 1 error. See /hooks or grok inspect.

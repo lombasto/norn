@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ADAPTERS, capsOf, capsMatrix, chatExecutors } from '../engine/lib/harness/index.mjs';
+import { ADAPTERS, capsOf, capsMatrix, formatCapsMatrix, chatExecutors } from '../engine/lib/harness/index.mjs';
+import { toolsWhy } from '../engine/lib/chat.mjs';
 import { CAP_KEYS, HOOKS, RESUME_STYLES } from '../engine/lib/harness/common.mjs';
 import os from 'node:os';
 import { loadPresets, expandPresets, presetExe } from '../engine/lib/presets.mjs';
@@ -144,10 +145,10 @@ test('norn executors --caps [--json]: the matrix, detected yes / no per preset, 
   assert.match(txt.join('\n'), /amp\s+preset\s+no/);
 });
 
-test('S8a (k) no shipped preset has a chat block or a chat seat; the kill criterion reads a block: --no-such-flag is named', () => {
+test('S8a (k) S11: exactly the shipped preset grok has a chat block and a chat seat (turns); the kill criterion reads a block: --no-such-flag is named', () => {
   const ps = loadPresets();
-  assert.deepEqual(Object.entries(ps).filter(([, p]) => Object.hasOwn(p, 'chat')).map(([n]) => n), []);
-  assert.deepEqual(chatExecutors(expandPresets({ executors: Object.fromEntries(Object.keys(ps).map(n => [n, { preset: n, model: 'm' }])) })).filter(c => c.typed), []);
+  assert.deepEqual(Object.entries(ps).filter(([, p]) => Object.hasOwn(p, 'chat')).map(([n]) => n), ['grok']);
+  assert.deepEqual(chatExecutors(expandPresets({ executors: Object.fromEntries(Object.keys(ps).map(n => [n, { preset: n, model: 'm' }])) })).filter(c => c.typed).map(c => [c.name, c.style]), [['grok', 'turns']]);
   const q = okPreset();
   q.chat = { new: ['-p', '--no-such-flag', '--approval-mode'], events: 'plain', system: { file: 'QWEN.md' }, mcp: { file: '.qwen/settings.json' } };
   const d = presetDir(q), p = loadPresets(d).bad;
@@ -192,4 +193,17 @@ test('RM-b-106 S2: an entry on the fake runner takes its own caps over the fake 
   assert.equal(capsOf('other', x).chat, 'turns');
   assert.equal(capsOf('other', { ...x, caps: undefined }).chat, 'stream', 'no caps of its own: the fake adapter\'s');
   assert.throws(() => checkProject({ schema: 1, name: 'p', title: 'P', root: 'C:/r', executors: { other: { ...x, caps: { chat: 'sometimes' } } } }), /executors\.other\.caps\.chat must be stream \| turns \| cold \| none/);
+});
+
+// any-controller S11: Grok Build holds the chat through its shipped preset - turns, its own tools none (Norn can neither turn them off nor check
+// them: the CLI loads other tools' settings by itself), so a project entry on it is a seat only while Settings › Chat raw shell is on (S7's rule)
+test('S11 (j) the caps table shows turns for the preset grok and for a project entry on it; that entry is a chat seat only while raw shell is on', () => {
+  const project = expandPresets({ executors: { 'grok-astra': { preset: 'grok', model: 'gpt-6.3-astra' } } }), x = project.executors['grok-astra'];
+  const rows = capsMatrix({ project, detect: () => null });
+  assert.deepEqual(rows.filter(r => r.name === 'grok' || r.name === 'grok-astra').map(r => [r.name, r.kind, r.chat]), [['grok', 'preset', 'turns'], ['grok-astra', 'project', 'turns']]);
+  const lines = formatCapsMatrix(rows); assert.match(lines.find(l => l.startsWith('grok-astra ')), /\bturns\b/);
+  assert.deepEqual(capsOf('grok-astra', x).chat_tools, 'none');
+  assert.deepEqual(chatExecutors(project).filter(c => c.typed), [{ name: 'grok-astra', family: 'cli', style: 'turns', typed: true }]);
+  const seat = rawShell => !toolsWhy(capsOf('grok-astra', x).chat_tools, rawShell);
+  assert.deepEqual(['off', 'ask', 'on'].map(seat), [false, false, true], 'a seat only while Settings › Chat raw shell is on');
 });
