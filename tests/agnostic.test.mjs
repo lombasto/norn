@@ -79,7 +79,7 @@ test('cli: a mode by name or by access (first in entry order); {turns} from the 
   assert.equal(cliMode(GROK, 'write')[0], 'run'); assert.equal(cliMode(GROK, 'read-only')[0], 'ro'); assert.equal(cliMode(GROK, 'web')[0], 'web');
   assert.throws(() => cliMode(GROK, 'sideways'), /no mode/);
   const o = { executor: 'grok', provider: GROK, exe: '/x/g', worktree: '/w', brief: '/b.md', model: 'm', effort: 'high', final: '/f.json' };
-  assert.equal(at(buildCommand(o).args, '--max-turns'), '80');
+  assert.equal(at(buildCommand(o).args, '--max-turns'), '250');
   assert.equal(at(buildCommand({ ...o, turns: 3 }).args, '--max-turns'), '3');
   assert.throws(() => buildCommand({ ...o, mode: 'sideways' }), /grok: no mode/);
   const { turns, ...noTurns } = GROK;

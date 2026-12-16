@@ -14,10 +14,14 @@ Norn has no tag and no release step, and nothing bumps the version automatically
 
 `norn executors --caps` describes the CLI's switches. A `resume_style` of `flag` does not mean Norn automatically reopens a worker's conversation.
 
-A preset (`engine/presets/<name>.json`) is the data of a CLI executor. It stays inert until a project lists it and its program is found. Two fields help Norn find the program and its models:
+A preset (`engine/presets/<name>.json`) is the data of a CLI executor. Norn can discover its models before a project lists it, but starts work with it only when the project lists it and Norn finds its program. Two fields help Norn find the program and its models:
 
 - `install_dirs`: the folders its installer uses (`{home}` is the home folder). Norn looks there after PATH, so a process started before the install still finds the program.
 - `model_list`: how the CLI lists the models this login is offered. It holds the `args`, a `line` pattern whose group is a model id, and a `default` pattern for the default's line. `norn models refresh` asks each found preset CLI that has one, and `norn models` prints its list beside the harness lists.
+
+For a preset, the work-class row must name the project executor, not `auto`. Its model must be blank, the entry's own model or an id on that preset's stored list. Otherwise Norn ignores the whole row, including effort. Each explicit flag wins over its cell. A blank cell uses the entry's value or the default.
+
+Once Norn has stored ids for a preset with `model_list`, `--model` must name one of them or the entry's own model. An old list still counts, even if the latest refresh failed. Without a list Norn leaves the check to the CLI.
 
 For Antigravity, `agy --resume` takes a conversation ID (`--conversation` in the [recorded help](../tests/fixtures/help/agy.txt)). A fresh `agy` run starts without a Norn-assigned session ID. Norn records the CLI's `conversation_id`, when present, as `agy_session` on the run's end record. This is telemetry: the supervisor does not use it to resume a session. A hand-off passes the brief and hand-off file to a fresh worker. A Done or Slop correction passes the findings, without promising the previous conversation.
 
