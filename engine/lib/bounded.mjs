@@ -97,6 +97,17 @@ function resolveExe(file, env = process.env) {
   for (const d of p.split(';').filter(Boolean)) for (const n of names) { const f = path.join(d.replace(/"/g, ''), n); if (fs.existsSync(f)) return f; }
   return file;
 }
+// The child can itself exit 124 or 127. Only translate a helper diagnostic, and never blame a missing executable for a failed wait.
+function runResult(r, op, file) {
+  if (r.status !== 124 && r.status !== 127) return r;
+  const s = String(r.stderr || '');
+  if (r.status === 124 && /^jobguard-timeout/m.test(s)) return { ...r, status: null, signal: 'SIGTERM', error: Object.assign(new Error(`${op} ${file} ETIMEDOUT`), { code: 'ETIMEDOUT' }) };
+  if (r.status === 127 && /^jobguard-err /m.test(s)) {
+    const code = /^jobguard-err CreateProcess:/m.test(s) ? 'ENOENT' : 'EIO';
+    return { ...r, status: null, error: Object.assign(new Error(`${op} ${file} ${code} (${s.trim()})`), { code }) };
+  }
+  return r;
+}
 /** spawnSync's shape ({ status, signal, stdout, stderr, error }) with a timeout that kills the child's whole tree (Windows: jobguard
  * run; POSIX or no helper: spawnSync's own timeout, direct child only). opts: timeout (ms, required), cwd, env, input, encoding, maxBuffer */
 export function boundedSync(file, args, { timeout, cwd, env, input, encoding = 'utf8', maxBuffer = 64 << 20, exe } = {}) {
@@ -105,10 +116,7 @@ export function boundedSync(file, args, { timeout, cwd, env, input, encoding = '
   if (exe === undefined) exe = runExe();
   if (!exe) return spawnSync(file, args, { ...base, timeout });
   const r = spawnSync(exe, ['run', String(timeout), cwd || '-', [resolveExe(file, env), ...args].map(winQuote).join(' ')], { ...base, timeout: timeout + 10000 });
-  const e = String(r.stderr || '');
-  if (r.status === 124 && /^jobguard-timeout/m.test(e)) return { ...r, status: null, signal: 'SIGTERM', error: Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: 'ETIMEDOUT' }) };
-  if (r.status === 127 && /^jobguard-err/m.test(e)) return { ...r, status: null, error: Object.assign(new Error(`spawnSync ${file} ENOENT (${e.trim()})`), { code: 'ENOENT' }) };
-  return r;
+  return runResult(r, 'spawnSync', file);
 }
 
 /** boundedSync off the event loop (the async git of branches.mjs and the sync loop): resolves the same shape, never rejects. Never
@@ -119,10 +127,8 @@ export function boundedAsync(file, args, { timeout, cwd, env, encoding = 'utf8',
   const base = { cwd, env, encoding, maxBuffer, windowsHide: true };
   return new Promise(ok => {
     const done = (e, out, err) => {
-      const r = { status: e ? (Number.isInteger(e.code) ? e.code : null) : 0, signal: e?.signal ?? null, stdout: out ?? '', stderr: err ?? '', ...(e && !Number.isInteger(e.code) ? { error: e } : {}) }, s = String(r.stderr);
-      if (exe && r.status === 124 && /^jobguard-timeout/m.test(s)) return ok({ ...r, status: null, signal: 'SIGTERM', error: Object.assign(new Error(`execFile ${file} ETIMEDOUT`), { code: 'ETIMEDOUT' }) });
-      if (exe && r.status === 127 && /^jobguard-err/m.test(s)) return ok({ ...r, status: null, error: Object.assign(new Error(`execFile ${file} ENOENT (${s.trim()})`), { code: 'ENOENT' }) });
-      ok(r);
+      const r = { status: e ? (Number.isInteger(e.code) ? e.code : null) : 0, signal: e?.signal ?? null, stdout: out ?? '', stderr: err ?? '', ...(e && !Number.isInteger(e.code) ? { error: e } : {}) };
+      ok(exe ? runResult(r, 'execFile', file) : r);
     };
     let c;
     try { c = exe ? execFile(exe, ['run', String(timeout), cwd || '-', [resolveExe(file, env), ...args].map(winQuote).join(' ')], { ...base, timeout: timeout + 10000 }, done) : execFile(file, args, { ...base, timeout }, done); }

@@ -30,7 +30,7 @@
 //   run <ms> <cwd> <cmdline> run <cmdline> in a new KILL_ON_JOB_CLOSE job of its own (this helper enters it first, so the child and
 //                            all it starts are in it from birth, suspended or not); exit with the child's code and kill the whole job
 //                            at the child's exit, at <ms> (exit 124, "jobguard-timeout" on stderr) or when this helper is killed (its
-//                            handle closes). A CreateProcess failure: "jobguard-err <message>" on stderr, exit 127. stdio passes through.
+//                            handle closes). A helper failure: "jobguard-err <message>" on stderr, exit 127. stdio passes through.
 // proc-hygiene (2026-11-19, 84 orphaned tail.exe / grep.exe watchers): with BREAKAWAY_OK set, Git Bash (MSYS2 / Cygwin) starts every
 // child with CREATE_BREAKAWAY_FROM_JOB, so a worker's 'tail -f | grep' left the run's job at birth and outlived the reap. The job
 // never allows breakaway while the run lives, except inside 'spawn'.
@@ -222,24 +222,34 @@ static class JobGuard {
     } finally { if (job != IntPtr.Zero) CloseHandle(job); }
   }
 
+  static int RunError(string call, Win32Exception error = null) {
+    var e = error ?? new Win32Exception();
+    Console.Error.WriteLine("jobguard-err " + call + ": " + e.Message); Console.Error.Flush(); return 127;
+  }
+
   static int Run(uint ms, string cwd, string cmdline) {
+    const uint WAIT_OBJECT_0 = 0, WAIT_TIMEOUT = 258;
     IntPtr job = CreateJobObject(IntPtr.Zero, null);
-    if (job == IntPtr.Zero) throw new Win32Exception();
-    Limits(job, KILL_ON_CLOSE);
-    if (!AssignProcessToJobObject(job, GetCurrentProcess())) throw new Win32Exception();
+    if (job == IntPtr.Zero) return RunError("CreateJobObject");
+    try { Limits(job, KILL_ON_CLOSE); }
+    catch (Win32Exception e) { return RunError("SetInformationJobObject", e); } // no kill-on-close: fail before starting a child
+    if (!AssignProcessToJobObject(job, GetCurrentProcess())) return RunError("AssignProcessToJobObject");
     var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.flags = 0x100;   // STARTF_USESTDHANDLES
     si.i = GetStdHandle(-10); si.o = GetStdHandle(-11); si.e = GetStdHandle(-12);
     PI pi;
     if (!CreateProcess(null, new StringBuilder(cmdline), IntPtr.Zero, IntPtr.Zero, true, 0, IntPtr.Zero, cwd == "-" ? null : cwd, ref si, out pi)) {
-      Console.Error.WriteLine("jobguard-err " + new Win32Exception(Marshal.GetLastWin32Error()).Message); Console.Error.Flush(); return 127;
+      return RunError("CreateProcess");
     }
     CloseHandle(pi.hThread);
-    if (WaitForSingleObject(pi.hProcess, ms) != 0) {
+    uint wait = WaitForSingleObject(pi.hProcess, ms);
+    if (wait == WAIT_TIMEOUT) {
       Console.Error.WriteLine("jobguard-timeout " + ms + " ms"); Console.Error.Flush();
       TerminateJobObject(job, 124);   // the child, everything it started (suspended or not), and this helper
       return 124;
     }
-    uint code; GetExitCodeProcess(pi.hProcess, out code);
+    if (wait != WAIT_OBJECT_0) return RunError("WaitForSingleObject");
+    uint code;
+    if (!GetExitCodeProcess(pi.hProcess, out code)) return RunError("GetExitCodeProcess");
     return (int)code;   // the job handle closes with this process: KILL_ON_JOB_CLOSE ends whatever the child left behind
   }
 
