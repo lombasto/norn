@@ -63,7 +63,9 @@ export const supervisorAlive = (state, item) => () => {
 /** d.ended: the run has ended and its supervisor is gone (settled), while that supervisor makes progress */
 export const runEnded = (state, id) => {
   const item = () => disk(state).items[id];
-  return waitFor(() => { const it = item(); return settled(it) && it; }, { producer: supervisorAlive(state, item), what: `${id} settled` });
+  // CI-49694746127: the item is read again once settled - the read before the liveness probe (a PowerShell call on Windows, ~0.3-1 s) can
+  // predate the supervisor's last records (its auto-resume verdict after `end`), written and exited during the probe: it.resume undefined
+  return waitFor(() => settled(item()) && item(), { producer: supervisorAlive(state, item), what: `${id} settled` });
 };
 
 /** a fill's producers: a run of the state that is still running or whose supervisor still runs its tail (a fill under queue.lock,
