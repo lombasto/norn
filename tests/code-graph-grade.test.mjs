@@ -98,7 +98,8 @@ for (const [fx, langs] of Object.entries(LANGS)) {
     assert.deepEqual(g.below_bar, []);
     for (const l of langs) {
       const L = g.langs[l];
-      assert.ok(L && L.na === null, `${l} graded`);
+      // CI-49922049292: the red said only "rust graded" after 120 s; an n/a language is not below the bar, so its why is the one clue
+      assert.ok(L && L.na === null, `${l} graded: ${L ? L.na : 'no such language'}`);
       const precision = Object.entries(L.calls.classes).filter(([, c]) => c.precision).map(([how, c]) => [how, c.precision.p]);
       assert.deepEqual(Object.fromEntries(precision), callPrecision[l], l);
       for (const [kind, c] of Object.entries(L.defs.classes)) assert.equal(c.wrong, 0, `${l}/def/${kind}: ${JSON.stringify(L.defs.disagreements)}`);
