@@ -78,8 +78,10 @@
           "args": [
             "--permission-mode",
             "dontAsk",
+            "--tools",
+            "read_file,grep,list_dir",
             "--disallowed-tools",
-            "run_terminal_command,kill_command_or_subagent,get_command_or_subagent_output,spawn_subagent,scheduler_create,scheduler_delete,scheduler_list,monitor,workflow,image_gen,image_edit,image_to_video,reference_to_video,ask_user_question,send_feedback,search_replace,write",
+            "CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources",
             "--no-subagents",
             "--disable-web-search"
           ]
@@ -89,8 +91,10 @@
           "args": [
             "--permission-mode",
             "dontAsk",
+            "--tools",
+            "read_file",
             "--disallowed-tools",
-            "run_terminal_command,kill_command_or_subagent,get_command_or_subagent_output,spawn_subagent,scheduler_create,scheduler_delete,scheduler_list,monitor,workflow,image_gen,image_edit,image_to_video,reference_to_video,ask_user_question,send_feedback,search_replace,write,read_file,list_dir,grep",
+            "read_file,CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources",
             "--no-subagents",
             "--disable-web-search"
           ]

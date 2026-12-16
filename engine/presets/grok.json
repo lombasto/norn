@@ -1,5 +1,5 @@
 {
-  "source": { "fixture": "grok.txt", "checked": "grok --help (grok 2.0.21, 2026-12-15); the chat block: grok -p --output-format stream-json, .mcp.json, AGENTS.md and the --trust hint (grok 2.0.21, 2026-12-16); switches: grok inspect --json confirmed 13 externalCompat cells off via env; stream-json and plain turns reported one fewer MCP server but still saw plugin and shared skills (grok 2.0.21, 2026-12-16)" },
+  "source": { "fixture": "grok.txt", "checked": "grok --help (grok 2.0.21, 2026-12-15); the chat block: grok -p --output-format stream-json, .mcp.json, AGENTS.md and the --trust hint (grok 2.0.21, 2026-12-16); switches: grok inspect --json confirmed 13 externalCompat cells off via env; stream-json and plain turns reported one fewer MCP server but still saw plugin and shared skills (grok 2.0.21, 2026-12-16); gpt-6.3-astra (grok 2.0.21, 2026-12-16): --tools mapped read_file,grep,list_dir to ReadFile,rg,Glob; MCP bridges needed explicit removal; ro refused edit and shell, no-tools denied its sole allowed reader and could not read the seed" },
   "type": "cli",
   "exe": "grok",
   "install_dirs": ["{home}/.grok/bin"],
@@ -26,8 +26,8 @@
   "args": ["--cwd", "{cwd}", "--prompt-file", "{brief}", "--output-format", "plain", "{mode}", "--max-turns", "{turns}", "--reasoning-effort", "{effort}", "-m", "{model}"],
   "modes": {
     "run": { "access": "write", "args": ["--permission-mode", "bypassPermissions", "--disallowed-tools", "spawn_subagent,scheduler_create,scheduler_delete,scheduler_list,monitor,workflow,image_gen,image_edit,image_to_video,reference_to_video,ask_user_question,send_feedback", "--no-subagents", "--disable-web-search"] },
-    "ro": { "access": "read-only", "args": ["--permission-mode", "dontAsk", "--disallowed-tools", "run_terminal_command,kill_command_or_subagent,get_command_or_subagent_output,spawn_subagent,scheduler_create,scheduler_delete,scheduler_list,monitor,workflow,image_gen,image_edit,image_to_video,reference_to_video,ask_user_question,send_feedback,search_replace,write", "--no-subagents", "--disable-web-search"] },
-    "no-tools": { "access": "no-tools", "args": ["--permission-mode", "dontAsk", "--disallowed-tools", "run_terminal_command,kill_command_or_subagent,get_command_or_subagent_output,spawn_subagent,scheduler_create,scheduler_delete,scheduler_list,monitor,workflow,image_gen,image_edit,image_to_video,reference_to_video,ask_user_question,send_feedback,search_replace,write,read_file,list_dir,grep", "--no-subagents", "--disable-web-search"] }
+    "ro": { "access": "read-only", "args": ["--permission-mode", "dontAsk", "--tools", "read_file,grep,list_dir", "--disallowed-tools", "CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources", "--no-subagents", "--disable-web-search"] },
+    "no-tools": { "access": "no-tools", "args": ["--permission-mode", "dontAsk", "--tools", "read_file", "--disallowed-tools", "read_file,CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources", "--no-subagents", "--disable-web-search"] }
   },
   "caps": { "modes": ["write", "read-only", "no-tools"], "fork": true, "hooks": "none", "resume_style": "flag", "noninteractive": "--prompt-file", "chat": "turns", "chat_tools": "none" },
   "chat": {
