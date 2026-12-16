@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseReady } from '../engine/lib/ready.mjs';
 import { briefFacts } from '../engine/lib/intents.mjs';
-import { queueOf } from '../engine/lib/runs.mjs';
+import { queueOf } from '../engine/lib/queueorder.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const I = (lane, o = {}) => ({ lane, run: null, stage: 'S1', state: 'running', since: 0, role: 'work', items: [], part_of: null, scope: null, exclusive: [],

@@ -24,7 +24,7 @@ export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.
  *   build    waits for build RUN-n on the same lane (a build run of the lane is live: the DONE is not its last word yet)
  *   outside  not a Norn lane: branch made outside Norn - land it by hand, or adopt it (no LANE record, no run of Norn's made it)
  *   none     no merge queued (warn)
- * o: { items (loadState items), queue (runs.mjs queueOf rows: position), readNotes (file) -> text | null, mq (mqwhy.mjs loadMqWhy) }
+ * o: { items (loadState items), queue (queueorder.mjs queueOf rows: position), readNotes (file) -> text | null, mq (mqwhy.mjs loadMqWhy) }
  */
 // pr-ask S4 (DEC-a-706): an open PR by its GitHub auto-merge - on: GitHub merges it when its checks pass; refused: the owner merges it (warn).
 // look-pr S2: a look item's PR waits for the controller's look verdict, not the owner - its look skip (m) wins over refused (the tick took

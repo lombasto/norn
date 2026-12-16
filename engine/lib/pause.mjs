@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
-import { queueRun, fillAll, runOrder } from './runs.mjs';
+import { queueRun, fillAll } from './runs.mjs';
+import { runOrder } from './queueorder.mjs';
 import { stopIntent } from './stopintent.mjs';
 import { sendMail } from './mail.mjs';
 import { isMergeStage, isLandingStage } from './usageguard.mjs';

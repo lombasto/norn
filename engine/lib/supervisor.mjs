@@ -532,7 +532,7 @@ function dropMergeWt(outcome) {
 function killedByMeta() {
   try { return !!loadState(state).items[run]?.history.some(h => h.ev === 'kill'); } catch { return false; }
 }
-// the end the sweep recorded from this run's evidence (runs.mjs endFromEvidence: data.swept) -> its data | null
+// the end the sweep recorded from this run's evidence (lost.mjs endFromEvidence: data.swept) -> its data | null
 function sweptEnd() {
   try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; /* a state that does not read: not known as swept - this exit cleans up and exits as before */ }
 }

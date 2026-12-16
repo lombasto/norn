@@ -11,7 +11,7 @@ import { createFeeds, decodeCursor } from '../feed.mjs';
 import { briefItems, namedDone } from '../activity.mjs';
 import { RecordError, homeOf as homeIdOf, copyItemsAsync, RUN_ID_RE } from '../../lib/records.mjs';
 import { ADAPTERS, harnessOf } from '../../lib/harness/index.mjs';
-import { queueOf } from '../../lib/runs.mjs';
+import { queueOf } from '../../lib/queueorder.mjs';
 import { requeueRunAsync } from '../../lib/requeue.mjs';
 import { stopRunAsync } from '../../lib/stop.mjs';
 import { STALE_MS, hbPath } from '../../lib/heartbeat.mjs';

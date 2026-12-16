@@ -2,7 +2,7 @@
 // who moves it next is lanestate.mjs's one answer (RM-a-87); this module builds the Lanes rows around it (laneRows: the lane's
 // identity, its run chain, priority and place in the fill order, `st` and what the row says of its facts) and keeps the run chain
 // helpers (stripsOf, sortLanes). Pure over the caller's world.
-import { queueOf, DEFAULT_PRIORITY } from './runs.mjs';
+import { queueOf, DEFAULT_PRIORITY } from './queueorder.mjs';
 import { doerOf } from './crew.mjs';
 import { LIVE } from './lifecycle.mjs';
 import { laneNameIn } from './records.mjs';

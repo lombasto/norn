@@ -6,7 +6,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { startRun, liveRuns, fillAll, fillWords, readiness, touchedOf, fillOrder } from './runs.mjs';
+import { startRun, liveRuns, fillAll, fillWords, readiness, touchedOf } from './runs.mjs';
+import { fillOrder } from './queueorder.mjs';
 import { stopOrphans } from './stop.mjs';
 import { readCollideHolds } from './runio.mjs';
 import { relaunchLost, lostNotice } from './relaunch.mjs';
@@ -700,7 +701,7 @@ function tickPass(o, g = {}) {
   g.upkeep = true;   // a pass that held the lock (not paused, not locked out): tick() runs its upkeep after the lock is let go
   try {
     // META-CATCH S1: dead runs by code, no model - recorded lost at once (machine boot after the start / supervisor gone / never
-    // started), then the HANDOFF auto-resume policy relaunches them (runs.mjs relaunchLost); before the orphan stop, so their helpers go too
+    // started), then the HANDOFF auto-resume policy relaunches them (relaunch.mjs relaunchLost); before the orphan stop, so their helpers go too
     try {
       sweepLost(state, { staleMs, by: 'status' });
       const rl = relaunchLost(state, o.now ? { now: o.now().getTime() } : {});

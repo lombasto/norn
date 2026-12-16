@@ -3,7 +3,7 @@ process.env.TZ = 'UTC';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPlan, loadPlan, formatPlan, dayClock, labelOf, estimator, forecastOf } from '../engine/lib/plan.mjs';
-import { queueOf } from '../engine/lib/runs.mjs';
+import { queueOf } from '../engine/lib/queueorder.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
 
 const NOW = Date.parse('2026-11-12T22:00:00Z');
