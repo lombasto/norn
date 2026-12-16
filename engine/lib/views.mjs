@@ -5,8 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
-import { makeEval, evalAll, readyWords } from './after.mjs';
-import { loadState } from './records.mjs';
+import { condText, evalAll, readyWords } from './queuewords.mjs';
 import { idNum as num } from './nid.mjs';
 import { threadLines } from './qthread.mjs';
 import { qShown, asksOwner } from './qshown.mjs';
@@ -94,7 +93,7 @@ export function renderQueue(st, { evalAfter = null, ready = null } = {}) {
     const after = r.data.after || [];
     if (!after.length) return '';
     const word = c => (c.met ? 'met' : c.gone ? `GONE (${c.gone})` : 'unmet');
-    const a = evalAfter ? evalAll(after, evalAfter).conds : after.map(c => ({ cond: `${c.kind}:${c.id}:${c.state}`, met: null }));
+    const a = evalAfter ? evalAll(after, evalAfter).conds : after.map(c => ({ cond: condText(c), met: null }));
     return '; after ' + a.map(c => `${c.cond} ${c.met === null ? '?' : word(c)}`).join(', ');
   };
   const endWord = r => r.state === 'exited' ? `ended ${r.end?.outcome ?? '?'}` : r.state === 'withdrawn' ? `withdrawn${r.withdraw?.why ? ': ' + r.withdraw.why : ''}` : r.state;
@@ -105,7 +104,7 @@ export function renderQueue(st, { evalAfter = null, ready = null } = {}) {
     '', `## Recent ends (${ends.length})`, '', ...ends.map(r => `- ${tag(r)} ${endWord(r)} ${r.updated}`)].join('\n') + '\n';
 }
 
-const RENDER = { questions: renderQuestions, decisions: renderDecisions, directives: renderDirectives, queue: renderQueue };
+const RENDER = { questions: renderQuestions, decisions: renderDecisions, directives: renderDirectives };
 export const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 /** the key of a file in a hash file (the drive letter upper-cased): one launcher passes `c:\...` where another passes `C:\...` - two keys
  * for one file made each writer refuse the other's text as a "hand edit" (views frozen, a false Inbox notice) */
@@ -143,6 +142,9 @@ function* guardSteps(hashFile, items, role) {
     let dirty = false;
     for (const it of items) {
       const p = path.resolve(it.file), k = hashKey(p), text = typeof it.text === 'function' ? it.text() : it.text, cur = yield ['read', p];
+      // A queue walk can outlast the stale interval. Its hash map predates any successor, even one that wrote identical bytes.
+      if (typeof it.text === 'function' && JSON.parse(yield ['read', hashFile + '.lock'])?.token !== token)
+        throw Object.assign(new Error(`${hashFile}.lock: lost while rendering ${p}`), { code: 'EVIEWLOCK' });
       if (cur !== null && cur !== text && hashes[k] !== sha(cur)) { res.refused.push(p); continue; }
       if (cur !== text) {
         yield ['write', p, text];
@@ -218,36 +220,20 @@ const ASYNC = {
   },
   unlock: async (hf, token) => { try { if (JSON.parse(await fp.readFile(hf + '.lock', 'utf8')).token === token) await fp.unlink(hf + '.lock'); } catch { /* a successor's */ } },
 };
-const guarded = (hashFile, items, role) => runSteps(guardSteps(hashFile, items, role), SYNC);
-const guardedAsync = (hashFile, items, role) => runStepsAsync(guardSteps(hashFile, items, role), ASYNC);
+export const writeViewSet = ({ hashFile, items }, role) => runSteps(guardSteps(hashFile, items, role), SYNC);
+export const writeViewSetAsync = ({ hashFile, items }, role) => runStepsAsync(guardSteps(hashFile, items, role), ASYNC);
 
-const viewItems = (stateDir, st, paths, only, ready) => {
-  const queue = only?.length === 1 && only[0] === 'queue', vdir = path.join(stateDir, 'views'), evalAfter = makeEval(stateDir);   // lazy: reads records only when a queued run has after: conditions
-  const items = Object.entries(RENDER).filter(([name]) => (only ? only.includes(name) : name !== 'queue'))
-    .map(([name, render]) => ({ file: path.resolve(paths[name] || path.join(queue ? stateDir : vdir, VIEW_FILES[name])),   // the queue view sits beside DIGEST.md
-      text: () => render(queue ? loadState(stateDir) : st, { evalAfter, ready }) }));
-  return { hashFile: path.join(vdir, queue ? 'queue-hashes.json' : 'hashes.json'), items };
-};
-/** Write the views; paths default to <stateDir>/views/<VIEW_FILES>. Returns { written, unchanged, refused } (absolute paths).
- * NORN-WATCH S4: the queue view is written only by writeQueueView (fillQueue and `norn rec views`), with its own hash file. */
-export function writeViews(stateDir, st, paths = {}, { only = null, ready = null, role = null } = {}) {
-  const v = viewItems(stateDir, st, paths, only, ready);
-  return guarded(v.hashFile, v.items, role);
-}
-/** META-DASH-ASYNC R1 (option a): writeViews on fs.promises - the dash server's write path (a sync write blocks the event loop the
- * page and its streams run on). The same views, hashes and hand-edit guard as writeViews; the CLI keeps the sync form. */
-export async function writeViewsAsync(stateDir, st, paths = {}, { only = null, ready = null, role = null } = {}) {
-  const v = viewItems(stateDir, st, paths, only, ready);
-  return guardedAsync(v.hashFile, v.items, role);
+/** The records writer supplies its locked fold. Queue publication has its own lock and snapshot. */
+export function recordViewSet(stateDir, st, paths = {}) {
+  const dir = path.join(stateDir, 'views');
+  const items = Object.entries(RENDER).map(([name, render]) => ({ file: paths[name] || path.join(dir, VIEW_FILES[name]), text: () => render(st) }));
+  return { hashFile: path.join(dir, 'hashes.json'), items };
 }
 /** META-ROADMAP S1: (re)write ONE generated file under the same hand-edit guard, its hashes in their own file -> written | unchanged | refused */
 const one = r => (r.refused.length ? 'refused' : r.written.length ? 'written' : 'unchanged');
-export const writeGuarded = (hashFile, file, text, { role = null } = {}) => one(guarded(hashFile, [{ file, text }], role));
+export const writeGuarded = (hashFile, file, text, { role = null } = {}) => one(writeViewSet({ hashFile, items: [{ file, text }] }, role));
 /** META-DASH-ASYNC R1 (option a): writeGuarded on fs.promises for the dash server (the same guard and hashes); the CLI keeps the sync form */
-export const writeGuardedAsync = async (hashFile, file, text, { role = null } = {}) => one(await guardedAsync(hashFile, [{ file, text }], role));
-
-/** NORN-WATCH S4: (re)write <stateDir>/META-QUEUE.md (or paths.queue) from the records; refuses a hand edit like every view. */
-export const writeQueueView = (stateDir, paths = {}, { ready = null, role = null } = {}) => writeViews(stateDir, null, paths, { only: ['queue'], ready, role });
+export const writeGuardedAsync = async (hashFile, file, text, { role = null } = {}) => one(await writeViewSetAsync({ hashFile, items: [{ file, text }] }, role));
 
 // NORN-WATCH S1: the resume digest (digest.mjs) as markdown - `norn digest`, STATUS.md's `## Digest` block, <state>/DIGEST.md.
 // level = `##` (DIGEST.md) or `###` (inside STATUS.md); rows carry their ids so a resumed session can act on each.

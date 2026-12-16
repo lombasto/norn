@@ -9,13 +9,15 @@ import { fileURLToPath } from 'node:url';
 import { threadId } from 'node:worker_threads';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { NID, idNum } from './nid.mjs';
-import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES } from './records.mjs';
+import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, loadState, PRIORITIES } from './records.mjs';
+import { newSnap, snap } from './fsnap.mjs';
+import { plainRead } from './livestate.mjs';
 import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
-import { makeEval, evalAll, checkRefs, AfterError, readyWords, follow } from './after.mjs';
-export { readyWords };
-import { writeQueueView, sleepMs } from './views.mjs';
+import { makeEval, checkRefs, AfterError, follow } from './after.mjs';
+import { evalAll } from './queuewords.mjs';
+import { writeViewSet, renderQueue, VIEW_FILES, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
@@ -1262,7 +1264,7 @@ export function fillQueue(state, { now, resources = sampleResources, onPass, aut
         started.push(...fillPass(state, at, res, authProbe, io));
         onPass?.();
       } while (flagged());
-      try { const ready = readiness(state, { now: at, resources: res }); writeQueueView(state, {}, { ready, role: 'fill' }); noteFillWhy(state, ready, isLandingStage, { now: at }); } catch { /* a view never fails a fill (NORN-WATCH S4) */ }
+      try { const { ready } = writeQueueView(state, {}, { now: at, resources: res, role: 'fill' }); noteFillWhy(state, ready, isLandingStage, { now: at }); } catch { /* a view never fails a fill (NORN-WATCH S4) */ }
     } finally { release(); }
     if (!flagged()) return started;
   }
@@ -1405,6 +1407,18 @@ const resourceGate = (spec, sample, slot = false) => { if (!spec.policy?.fill) r
 /** readiness(state, { now }) -> the dry walk's rows in fill order: { id, lane, stage, executor, priority, position, ready, terms, withdraw? } */
 export const readiness = (state, o = {}) => walkQueue(state, { ...o, act: null });
 
+// Take the snapshot under the queue view lock. The dry walk, trigger labels and rendered rows all see the same runs and records.
+export function writeQueueView(state, paths = {}, { role, now, resources } = {}) {
+  const file = paths.queue || path.join(state, VIEW_FILES.queue), hashFile = path.join(state, 'views', 'queue-hashes.json');
+  let ready;
+  const text = () => snap.run(newSnap(), () => plainRead(() => {
+    const st = loadState(state), evalAfter = makeEval(state, { items: st.items });
+    ready = walkQueue(state, { now, resources }, { items: st.items, evalAfter });
+    return renderQueue(st, { evalAfter, ready });
+  }));
+  return { ...writeViewSet({ hashFile, items: [{ file, text }] }, role), ready };
+}
+
 // fair-slots items 1 + 8: the Claude pool is machine-wide, so a slot one project frees is offered to every project (fillAll), and before
 // a queued run takes one the walk asks share.mjs slotVerdict: the project's ceiling, the reserves of the projects that wait, then the
 // project that has waited longest. The other projects' waiting runs come from their own dry walks (fair: false, no recursion): a row
@@ -1448,10 +1462,10 @@ function waitingLanding(state, queue, now, ev = () => makeEval(state)) {
  * for the lanes of the ring (norn collide undo puts the wait back; the walk never releases that wait again). -> { release, ruling: Map
  * RUN-n -> why, rings: { RUN-n: { lane: COL-n } } (the releases found, for a dry walk that records nothing) }
  */
-function ringCheck(state, queue, ev, { write = false } = {}) {
+function ringCheck(state, queue, ev, { write = false, items } = {}) {
   const H = readCollideHolds(state), edges = [], out = { release: [], ruling: new Map(), rings: {} };
   if (!queue.some(q => H[q.id]?.holders?.length || q.after.length)) return out;
-  const recs = Object.fromEntries(['run', 'deliverable'].flatMap(k => Object.entries(fold(readEvents(recordsFile(state, k))).items)));
+  const recs = { ...(items ?? fold(readEvents(recordsFile(state, 'run'))).items), ...fold(readEvents(recordsFile(state, 'deliverable'))).items };
   for (const q of queue) {
     for (const holder of H[q.id]?.holders || []) edges.push({ run: q.id, lane: q.lane, holder });
     if (q.after.length) evalAll(q.after, ev()).conds.forEach((c, i) => { const holder = !c.met && ['run', 'dlv'].includes(q.after[i].kind) ? recs[q.after[i].id]?.data?.lane : null; if (holder) edges.push({ run: q.id, lane: q.lane, holder, hand: true }); });
@@ -1466,20 +1480,21 @@ function ringCheck(state, queue, ev, { write = false } = {}) {
   }
   return out;
 }
-function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true, io = fs } = {}) {
+function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true, io = fs } = {}, { items, evalAfter } = {}) {
   const rows = [], blocked = new Map(), pending = [];   // blocked: cap -> the older row that found it full; pending: dry-run starts
-  let E = null, R, L, CL, CC, W = null, mine = Infinity, last = null;
+  let E = evalAfter, R, L, CL, CC, W = null, mine = Infinity, last = null;
+  const runs = items && Object.values(items).filter(r => r.kind === 'run');
   const res = () => (R ??= resources());   // lazy: sampled only when a gated run would otherwise start, once per walk
   const me = path.basename(path.resolve(state));
   const shareGate = (spec, q, staleMs) => {   // null = this row may take a Claude slot
-    mine = Math.min(mine, Math.max(Date.parse(q.queued) || 0, (last ??= lastStart(runsOf(state)))));
+    mine = Math.min(mine, Math.max(Date.parse(q.queued) || 0, (last ??= lastStart(runs ?? runsOf(state)))));
     return slotVerdict({ budget: spec.budget, project: me, live: claudeLive(state, staleMs, pending, me, spec.budget), waiting: fair ? (W ??= slotWaiters(state, { now, resources: res, authProbe })) : {}, mine });
   };
-  const prs = fixFacts(state), queue = queueOf(runsOf(state), {}, prs);   // pr-fix-first and work-order W6: the red PRs and main, read once per walk
+  const prs = fixFacts(state), queue = queueOf(runs ?? runsOf(state), {}, prs);   // pr-fix-first and work-order W6: the red PRs and main, read once per walk
   // MERGE-FIRST: the landing runs that hold the merge reserve - queued, and not waiting on a condition or a clock (those may wait for hours);
   // merge-slot: the other projects' waiting ones count too (the cap is machine-wide), read once per walk when a lane row needs them
   const landing = new Set(waitingLanding(state, queue, now, () => (E ??= makeEval(state))).map(q => q.id)), landRows = new Set(queue.filter(q => isLandingStage(q.stage)).map(q => q.id));
-  const ring = ringCheck(state, queue, () => (E ??= makeEval(state)), { write: !!act });   // work-order W2: a ring is broken before the rows are judged
+  const ring = ringCheck(state, queue, () => (E ??= makeEval(state)), { write: !!act, items });   // work-order W2: a ring is broken before the rows are judged
   let OW = null;
   const othersLanding = () => (OW ??= projectStates(state).filter(s => s !== path.resolve(state)).reduce((n, s) => { try { return n + waitingLanding(s, queueOf(runsOf(s)), now).length; } catch { return n; } }, 0));
   for (const q of queue) {

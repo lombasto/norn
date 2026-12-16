@@ -1,4 +1,4 @@
-// GAP-8: a hand-edited generated file no longer goes quiet. Every generated view (views.mjs writeViews / writeGuarded, cv.mjs) refuses
+// GAP-8: a hand-edited generated file no longer goes quiet. Every generated view (views.mjs writeViewSet / writeGuarded, cv.mjs) refuses
 // to overwrite a file whose bytes differ from the hash Norn last wrote - and said so only on a CLI's stderr, so the file silently froze.
 // handEdits lists those files from the hash files themselves (level-triggered: a file leaves the list once it matches its hash again,
 // or once the owner chose). Two choices, both from the dashboard Inbox:

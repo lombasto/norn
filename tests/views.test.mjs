@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { record, recordAsync, loadState } from '../engine/lib/records.mjs';
-import { HEADER, VIEW_FILES, renderQuestions, renderDecisions, renderDirectives, writeViews, writeViewsAsync, writeQueueView } from '../engine/lib/views.mjs';
-import { newSnap, snap } from '../engine/lib/fsnap.mjs';
+import { record, recordAsync, loadState, refreshViews, refreshViewsAsync } from '../engine/lib/records.mjs';
+import { HEADER, VIEW_FILES, renderQuestions, renderDecisions, renderDirectives } from '../engine/lib/views.mjs';
+import { writeQueueView } from '../engine/lib/runs.mjs';
+import { newSnap, snap, prime } from '../engine/lib/fsnap.mjs';
 import { importsOf } from '../engine/lib/cisuite.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -48,29 +49,36 @@ test('view publication: sync and async commits agree on bytes, hand edits, error
   assert.deepEqual(await exercise(recordAsync), await exercise(record));
 });
 
-for (const [mode, refresh] of [['sync', writeViews], ['async', writeViewsAsync]]) {
+for (const [mode, refresh] of [['sync', refreshViews], ['async', refreshViewsAsync]]) {
   test(`view publication: a delayed ${mode} refresh cannot undo a newer commit`, async () => {
     const d = tmp(), request = newSnap(), file = path.join(d, 'views', VIEW_FILES.directives);
     record(d, directive('first'));
     request.folds.set(d, loadState(d));
+    await snap.run(request, () => prime({ files: [path.join(d, 'records.jsonl')] }));
     await recordAsync(d, directive('second'));
     const latest = fs.readFileSync(file, 'utf8');
     assert.match(latest, /second/);
-    const r = await snap.run(request, () => refresh(d, loadState(d)));
+    const r = await snap.run(request, () => refresh(d));
     assert.equal(fs.readFileSync(file, 'utf8'), latest);
     assert.deepEqual(r.written, []);
   });
 }
 
-test('view publication: queue rows and triggers use the latest fold even inside an older request', () => {
+test('view publication: queue rows and triggers use the latest fold even inside an older request', t => {
   const d = tmp(), request = newSnap(), file = path.join(d, VIEW_FILES.queue);
   const { id } = record(d, directive('wait'));
   request.folds.set(d, loadState(d));
   record(d, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'one', stage: 'S1', after: [{ kind: 'dir', id, state: 'done' }] } });
   record(d, { kind: 'directive', ev: 'done', id, by: 'controller', data: { refs: ['RUN-1'] } });
   writeQueueView(d);
+  const reads = [], read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (f, ...a) => {
+    if ([path.join(d, 'records.jsonl'), path.join(d, 'runs.jsonl')].includes(f)) reads.push(path.basename(f));
+    return read(f, ...a);
+  });
   snap.run(request, () => writeQueueView(d));
   assert.match(fs.readFileSync(file, 'utf8'), /RUN-1 .*after dir:DIR-1:done met/);
+  assert.deepEqual(reads.sort(), ['records.jsonl', 'runs.jsonl']);
 });
 
 // A fixed history touching every view state; fixed clock -> byte-stable output.
@@ -148,7 +156,7 @@ test('record() regenerates the views; a hand-edited view is refused, not overwri
   assert.doesNotMatch(fs.readFileSync(qv, 'utf8'), /After edit/);
   assert.match(fs.readFileSync(path.join(d, 'views', VIEW_FILES.decisions), 'utf8'), /DEC-1/, 'the other views still regenerate');
   fs.writeFileSync(qv, generated); // revert
-  const r = writeViews(d, loadState(d));
+  const r = refreshViews(d);
   assert.deepEqual(r.refused, []);
   assert.match(fs.readFileSync(qv, 'utf8'), /After edit/);
 });
@@ -157,7 +165,7 @@ test('a pre-existing view that meta never generated is refused (no silent overwr
   const d = tmp();
   const p = path.join(d, 'OWNER-QUESTIONS.md');
   fs.writeFileSync(p, '# my hand-written questions\n');
-  const r = writeViews(d, loadState(d), { questions: p });
+  const r = refreshViews(d, { questions: p });
   assert.deepEqual(r.refused, [p]);
   assert.equal(fs.readFileSync(p, 'utf8'), '# my hand-written questions\n');
 });

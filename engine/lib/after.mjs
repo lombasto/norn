@@ -2,6 +2,7 @@
 // queue time and evaluated by fillPass (runs.mjs) on every fill, by the digest (sec. 2) and the META-QUEUE view. Conditions name
 // records of the SAME state dir (ids are per state). Level-triggered: a condition is evaluated from the records every time.
 import { loadState, fold, readEvents, recordsFile } from './records.mjs';
+import { condText } from './queuewords.mjs';
 import { NID, idNum } from './nid.mjs';
 import { CONTINUES } from './runchain.mjs';
 import fs from 'node:fs';
@@ -56,9 +57,6 @@ export function parseInputs(s) {
   for (const id of ids) if (!new RegExp(`^${NID('DLV')}$`).test(id)) throw new AfterError(`--inputs ${JSON.stringify(id)}: want DLV-n ids`);
   return ids;
 }
-export const condText = c => `${c.kind}:${c.id}:${c.state}`;
-/** META-GTP-DAG piece 3: the words `norn ready`, META-QUEUE.md and digest sec. 2 print for a row of the fill walk (runs.mjs readiness) */
-export const readyWords = r => (r.ready ? 'ready' : `blocked: ${r.terms.join('; ')}`);
 
 /** Every named record must exist in the state dir now (a typo would otherwise wait forever), and a run condition other than ended must not
  *  name a run withdrawn with nothing that continues it (after-chain S1: it could never be met - the dependant would only be held); throws
@@ -114,13 +112,13 @@ export function follow(runs, r, seen) { return chain(runs, r, seen).at(-1) ?? r;
 export const linkTip = (runs, id) => (runs?.[id] ? follow(runs, runs[id]).id : id);
 
 /**
- * makeEval(stateDir, { git }) -> cond => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /
+ * makeEval(stateDir, { git, items }) -> cond => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /
  * superseded, run killed / lost / withdrawn / ended not DONE, DLV dropped, DIR revoked / superseded). Records are read once per evaluator.
  * The real git's landing answers are memoized (landKey); an injected one (a test's) is asked every time.
  */
-export function makeEval(stateDir, { git = makeGit() } = {}) {
+export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
   const ask = git.real ? landed(git) : (repo, main, extra, fn) => fn();
-  let items = null, dlv = null;
+  let dlv = null;
   const recs = () => (items ??= loadState(stateDir).items);
   const dlvs = () => (dlv ??= fold(readEvents(recordsFile(stateDir, 'deliverable'))).items);
   // META-GTP-DAG piece 1 + META-AUTONOMY R1: a DONE run is merged once its WORK is on the project's main (workOnMain: ancestry, else
@@ -192,10 +190,4 @@ export function successorOf(runs, r, seen = new Set()) {
   if (!lane || !stage) return null;
   return Object.values(runs).filter(x => x.kind === 'run' && !seen.has(x.id) && idNum(x.id) > idNum(r.id) && x.data.lane === lane && x.data.stage === stage
     && x.data.kind !== 'checkin' && x.data.role !== 'helper' && !(x.state === 'withdrawn' && !x.withdraw?.next)).sort((a, b) => idNum(b.id) - idNum(a.id))[0] ?? null;
-}
-
-/** { met: all met, gone: [why] , conds: [{cond, met, gone}] } for one queued run's after list */
-export function evalAll(after = [], ev) {
-  const conds = after.map(c => ({ cond: condText(c), ...ev(c) }));
-  return { met: conds.every(c => c.met), gone: conds.filter(c => c.gone).map(c => `${c.cond}: ${c.gone}`), conds };
 }
