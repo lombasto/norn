@@ -120,7 +120,6 @@ const UNDECIDED = new Map([
   ['tests/speed.test.mjs', 'reached by stem / graph: speed, dash (speed.mjs stem)'],
   ['tests/status.test.mjs', 'reached by stem / graph: status, tick (status.mjs stem)'],
   ['tests/stuck.test.mjs', 'reached by stem / graph: run, done (stuck.mjs stem)'],
-  ['tests/supervisor.test.mjs', 'reached by stem / graph: hook, the supervisors run end (runs.mjs hub; jobguard.mjs, gate.mjs imported)'],
   ['tests/sync.test.mjs', 'reached by stem / graph: sync publish/fetch/status (sync.mjs stem)'],
   ['tests/syncloop.test.mjs', 'reached by stem / graph: sync watch/ring (sync.mjs imported)'],
   ['tests/testindex.test.mjs', 'reached by stem / graph: tests index (testindex.mjs stem, testscli.mjs imported)'],

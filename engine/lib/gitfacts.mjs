@@ -11,9 +11,28 @@
 // (and its async twin) give the status lines less those, for the readers that only judge whether a worktree is dirty.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
 import { pathKey } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
+
+// the run's own git in its worktree, 5 s: args -> stdout | null (a non-zero exit, a timeout, no git); gitEvidence's and runDiff's
+export const gitOf = (wt, git = 'git') => args => { const r = spawnSync(git, args, { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true }); return r.status !== 0 || r.error ? null : r.stdout; };
+// one `git status --porcelain=v2 --branch` (5 s): { dirty: {files, untracked}, branch, head }; any failure = no fields. stat-dirty S1: a
+// size-only `1 .M` file (line ends turned back after the commit) is not counted - one `git diff` more only when such a line is there
+export function gitEvidence(wt, git) {
+  try {
+    const g = gitOf(wt, git), st = g(['status', '--porcelain=v2', '--branch', '--untracked-files=normal']);
+    if (st == null) return {};
+    const lines = st.split(/\r?\n/).filter(Boolean), hdr = k => lines.find(l => l.startsWith(`# branch.${k} `))?.slice(`# branch.${k} `.length);
+    const files = lines.filter(l => /^[12u] /.test(l));
+    const out = { dirty: { files: files.length - sizeOnly(files, g, { v2: true }).size, untracked: lines.filter(l => l.startsWith('? ')).length } };
+    const b = hdr('head'), h = hdr('oid');
+    if (b && b !== '(detached)') out.branch = b;
+    if (h && /^[0-9a-f]{7,}$/.test(h)) out.head = h;
+    return out;
+  } catch { return {}; }
+}
 
 export const GIT_MS = 60000;
 const MEMO_MAX = 4000;   // entries per repo memo file; the oldest go first

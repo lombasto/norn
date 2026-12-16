@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { startRun, queueRun } from '../engine/lib/runs.mjs';
+import { startRun, queueRun, fillQueue } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { settled, alive } from './helpers/settled.mjs';
@@ -44,6 +44,35 @@ function sandbox() {
   d.ended = id => waitFor(() => { const it = d.item(id); return settled(it) && it; });
   return d;
 }
+
+test('startup retry: branch, HEAD, worktree and later stage work are rechecked before start; withdraw without cleanup', async () => {
+  for (const change of ['branch', 'head', 'dirty', 'newer', 'unlocked']) {
+    const d = sandbox(), o = d.opts({ lane: 'demo', stage: 'G1', lock: change !== 'unlocked' });
+    const git = (...args) => {
+      const r = spawnSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.org', ...args], { cwd: o.worktree, encoding: 'utf8', windowsHide: true });
+      assert.equal(r.status, 0, r.stderr); return r.stdout.trim();
+    };
+    git('init', '-q', '-b', 'topic'); git('commit', '--allow-empty', '-qm', 'base');
+    const base = git('rev-parse', 'HEAD'), data = { kind: 'fake', lane: o.lane, stage: o.stage, worktree: o.worktree, brief: o.brief, base };
+    const event = (ev, id, data) => record(d.state, { kind: 'run', by: 'launcher', ev, id, data });
+    const crash = () => {
+      const { id } = event('start', undefined, data);
+      event('end', id, { outcome: 'crash', exit: 1, head: base, branch: 'topic', startup_crash: { elapsed_ms: 10, verdict: 'eligible' } });
+      return id;
+    };
+    const q = queueRun({ ...o, requeueOf: crash(), notBefore: '2026-12-01T00:00:00Z' }).run;
+    if (change === 'branch') git('branch', '-m', 'other');
+    if (change === 'head') git('commit', '--allow-empty', '-qm', 'moved');
+    if (change === 'dirty') fs.writeFileSync(path.join(o.worktree, 'mine'), 'keep me');
+    if (change === 'newer') crash();
+    const snapshot = () => git('status', '--porcelain=v2', '--branch'), before = snapshot();
+    const started = fillQueue(d.state, { now: Date.parse('2026-12-01T00:00:00Z') });
+    for (const row of started) await d.ended(row.next);
+    assert.deepEqual(started, [], change);
+    assert.match(d.item(q).withdraw.why, /retry/i); assert.equal(snapshot(), before);
+    if (change === 'dirty') assert.equal(fs.readFileSync(path.join(o.worktree, 'mine'), 'utf8'), 'keep me');
+  }
+});
 
 test('norn stop of a running run: the queued run behind its slot starts with no tick (fill requested)', async () => {
   const d = sandbox();
