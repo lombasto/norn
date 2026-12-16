@@ -11,14 +11,14 @@ import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs } from './lifecycle.mjs';
+import { BOOKKEEPING } from './runcount.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
 import { landableRun, onRuledDone, droppedIn, deliverableConfig } from './deliverables.mjs';
 
-// work-order W5r2: a lane's next stage QUEUED behind its PR (RUN-b-1834 under RUN-b-1835's fix on doc-findings-view, RUN-b-1838 under RUN-b-1837's
-// on work-order) has not touched the worktree: it neither holds the path nor is the lane's last run. Only a claimed / running run, which may
-// still commit, holds it - LIVE here held the end's push, and the tick's, until the queued run started. The one rule of tickPaths and followerPrs.
+// Queued, withdrawn and filled entries never touch the worktree (a filled entry's run has its own record). Withdrawing or re-queuing
+// the next stage before a DONE run's push must not hide that run from tickPaths or followerPrs. Only claimed / running runs hold the path.
 /** pathRun(runs: the lane's work runs, oldest first) -> the run whose end the path to main judges, or null while one is claimed / running */
-const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued'); return on.some(x => LIVE.includes(x.state)) ? null : on.at(-1) ?? null; };
+const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued' && !BOOKKEEPING.includes(x.state)); return on.some(x => LIVE.includes(x.state)) ? null : on.at(-1) ?? null; };
 
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
 // work newer than the lane's last archive takes the path to main (push, path row, PR); an archive after the run's end is the lane's closing
