@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { relaunchLost, lostNotice } from '../engine/lib/runs.mjs';
+import { relaunchLost, lostNotice } from '../engine/lib/relaunch.mjs';
 import { sweepLost } from '../engine/lib/lost.mjs';
 import { hbPath, pidGone, hbLate } from '../engine/lib/heartbeat.mjs';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';

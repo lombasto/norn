@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as runs from '../engine/lib/runs.mjs';
+import { queueStartupRetry } from '../engine/lib/relaunch.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { resultDir } from '../engine/lib/result.mjs';
 import { presetFor } from '../engine/lib/presets.mjs';
@@ -165,7 +166,7 @@ for (const preset of [true, false]) test(preset ? 'preset: second invocation suc
     assert.equal(next.end.startup_crash.verdict, 'exhausted'); assert.equal(next.review, undefined);
     assert.match(text(next.data.log), /exhausted/);
   }
-  runs.queueStartupRetry(s, T + 60000, () => {});
+  queueStartupRetry(s, T + 60000, () => {});
   assert.deepEqual(fill(s, due + 600000), []); assert.equal(calls(s).length, 2);
   assert.doesNotMatch(JSON.stringify(calls(s)[1]), /resume/i);
   assert.equal(text(s.ledger).trim().split('\n').length, 1); assert.match(text(s.ledger), new RegExp(`${s.run}.*retry 1/1`));
@@ -178,7 +179,7 @@ function ended(s, extra = {}) {
   record(s.state, { kind: 'run', ev: 'end', id: s.run, by: 'launcher', data });
 }
 test('reservation is atomic even without a review, after withdrawal, and on a failed ledger append', () => {
-  const s = fixture(), log = [], retry = () => runs.queueStartupRetry(s, T + 60000, m => log.push(m), () => { throw Error('review unavailable'); });
+  const s = fixture(), log = [], retry = () => queueStartupRetry(s, T + 60000, m => log.push(m), () => { throw Error('review unavailable'); });
   ended(s); retry();
   const [q] = queues(s); assert.ok(log.some(m => m.includes('review unavailable')));
   const data = q.data;
@@ -188,7 +189,7 @@ test('reservation is atomic even without a review, after withdrawal, and on a fa
   retry(); assert.throws(race, /reserv|retry/i); assert.equal(queues(s).length, 1);
   assert.equal(text(s.ledger).trim().split('\n').length, 1);
   const b = fixture(); ended(b); fs.mkdirSync(b.ledger);
-  for (let i = 0; i < 2; i++) runs.queueStartupRetry(b, T + 60000, m => log.push(m));
+  for (let i = 0; i < 2; i++) queueStartupRetry(b, T + 60000, m => log.push(m));
   assert.ok(log.some(m => /ledger.*failed/i.test(m))); assert.equal(queues(b).length, 1);
 });
 
@@ -198,7 +199,7 @@ test('failed enqueue, swept, reviewed or superseded end never receives a success
     if (mode === 'missing') fs.unlinkSync(s.brief);
     if (mode === 'reviewed') record(s.state, { kind: 'run', ev: 'review', id: s.run, by: 'launcher', data: { refs: [] } });
     if (mode === 'newer') record(s.state, { kind: 'run', ev: 'start', by: 'launcher', data: job });
-    const log = []; runs.queueStartupRetry(s, T + 60000, m => log.push(m));
+    const log = []; queueStartupRetry(s, T + 60000, m => log.push(m));
     assert.equal(queues(s).length, 0); assert.equal(fs.existsSync(s.ledger), false);
     if (mode !== 'reviewed') assert.equal(item(s, s.run).review, undefined);
     if (mode === 'missing') assert.match(log.join(' '), /brief/);
