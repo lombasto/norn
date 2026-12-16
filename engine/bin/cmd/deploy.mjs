@@ -3,7 +3,7 @@
 // itself, Norn's own (the tick's and --run's child), refused from the chat.
 import fs from 'node:fs';
 import { loadProject, ConfigError } from '../../lib/config.mjs';
-import { RunError } from '../../lib/runs.mjs';
+import { RunError } from '../../lib/runerrors.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { mainRef } from '../../lib/intents.mjs';
 import { deliverableConfig } from '../../lib/deliverables.mjs';

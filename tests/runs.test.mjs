@@ -6,7 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildCommand, acquireLock, lockPath, sweepLost, startRun, queueRun, stopRun, RunRefused, RunError, hbPath, fillQueue, parseIntent, stopIntent, intentWords, STOP_INTENTS, INTENT_USAGE } from '../engine/lib/runs.mjs';
+import { buildCommand, sweepLost, startRun, queueRun, stopRun, fillQueue } from '../engine/lib/runs.mjs';
+import { acquireLock, lockPath } from '../engine/lib/wtlock.mjs';
+import { hbPath } from '../engine/lib/heartbeat.mjs';
+import { parseIntent, stopIntent, intentWords, untilWords, STOP_INTENTS, INTENT_USAGE } from '../engine/lib/stopintent.mjs';
+import { RunRefused, RunError } from '../engine/lib/runerrors.mjs';
 import { parseCodexLog } from '../engine/lib/harness/codex.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { resolveShim } from '../engine/lib/paths.mjs';
@@ -289,6 +293,10 @@ test('norn hook session: SessionStart -> RUN interactive with session id + trans
 test('stopRun refuses a run that is not running and an unknown id', () => {
   const d = sandbox();
   assert.throws(() => stopRun({ state: d.state, locksDir: d.locks, run: 'RUN-9', by: 'controller', intent: { kind: 'withdrawn' } }), /does not exist/);
+});
+
+test('untilWords tags the question without repeating the pause', () => {
+  assert.equal(untilWords({ kind: 'paused', q: 'Q-3' }, ' (layout)'), 'Q-3 (layout) is answered');
 });
 
 // lane-state S4b (RM-a-134): what is meant by a stop, as typed (norn stop --intent, the dashboard's Stop, norn_stop) and as the object a

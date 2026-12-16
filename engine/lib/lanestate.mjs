@@ -13,7 +13,7 @@
 // red: off main or lost, amber: not checked or uncommitted, muted: dropped), the delivery fact carries the PR track's step.
 //   stateLine(state)           -> the reason and who moves it next, one line: what the Lanes row and STATUS.md print
 // S4b (RM-a-134): a run stopped from outside says how it ended, then what its stopper meant by it (the intent on its kill, pause or
-// Norn's lost: runs.mjs stopIntent), then the free why. paused and blocked wait for what clears them; superseded, withdrawn and
+// Norn's lost: stopintent.mjs stopIntent), then the free why. paused and blocked wait for what clears them; superseded, withdrawn and
 // discarded are no failure; no intent recorded is said, never guessed. Norn says the condition and does not act on it.
 // S2a: lane-words' rules (PR #407) live here - the fill walk's hold, the rulings, the questions, the words - and lanes.mjs laneRows
 // carries the answer to the Lanes row; no other module says what state a lane is in (tests/lane-state-guard.test.mjs).
@@ -21,7 +21,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMergeStage } from './usageguard.mjs';
 import { firstReason } from './waitwords.mjs';
-import { STALE_MS, hbPath, intentWords, untilWords } from './runs.mjs';
+import { STALE_MS, hbPath } from './heartbeat.mjs';
+import { intentWords, untilWords } from './stopintent.mjs';
 import { says as plural } from './collide.mjs';
 import { handoffOf } from './handoffs.mjs';
 import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
@@ -272,7 +273,7 @@ const pausedOf = r => (r.pause && (r.state === 'lost' || (r.end?.outcome === 'ha
 export const pauseSays = r => { const p = pausedOf(r); return p ? `paused by ${byWho(p.by)}: ${whyOf(p.data?.why)}` : null; };
 // a run's outcome as a word: a hand-off is said "handed off" (lane-words)
 const outcomeWord = r => (r.end?.outcome === 'handoff' ? 'handed off' : r.end?.outcome ?? r.state);
-// S4b: the event that stopped a run from outside, with who, why and the intent it carries (runs.mjs stopIntent): its kill, or Norn's
+// S4b: the event that stopped a run from outside, with who, why and the intent it carries (stopintent.mjs stopIntent): its kill, or Norn's
 // own `lost` - the one with no cause. null = it ended by itself, or died (a `lost` with a cause is nobody's stop). Exported for the
 // Runs row (S5: dash/server.mjs stopSaid), which says the intent of the same event: one rule for "was this run stopped from outside"
 export const stopOf = r => (r.state === 'killed' ? lastEv(r, ['kill']) : r.state === 'lost' || r.end?.outcome_source === 'sweep' ? [lastEv(r, ['lost'])].find(l => l?.data?.why && !l.data.cause) ?? null : null);

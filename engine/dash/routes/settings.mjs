@@ -12,7 +12,7 @@ import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, WORK_CLASSES } from '../../lib/policy.mjs';
 import { classOfRun } from '../../lib/workclass.mjs';
 import { homeOf as homeIdOf } from '../../lib/records.mjs';
-import { hbPath, STALE_MS } from '../../lib/runs.mjs';
+import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
 import { SHARE_KEY, RESERVE, shareOf } from '../../lib/share.mjs';
 import { executorExtra, capsOfRun } from '../../lib/executors.mjs';
 import { loadCatalogue, loadCatalogueA, listNames, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../../lib/models.mjs';

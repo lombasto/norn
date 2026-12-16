@@ -1,4 +1,4 @@
-// Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree lock, heartbeats,
+// Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree selection,
 // executor command lines via harness adapters, lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,9 +6,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { threadId } from 'node:worker_threads';
 import { runSteps, runStepsAsync } from './steps.mjs';
-import { NID, idNum } from './nid.mjs';
+import { normWt, lockPath, acquireLock, releaseLock, releaseLockAsync } from './wtlock.mjs';
+import { HB_MS, STALE_MS, hbPath, bootMs, pidGone, hbLate } from './heartbeat.mjs';
+import { idNum } from './nid.mjs';
+import { RunRefused, RunError } from './runerrors.mjs';
+import { stopIntent, intentWords } from './stopintent.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, loadState, PRIORITIES } from './records.mjs';
 import { newSnap, snap } from './fsnap.mjs';
 import { plainRead } from './livestate.mjs';
@@ -21,7 +24,8 @@ import { writeViewSet, renderQueue, VIEW_FILES, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readRunSpec, runActivityMs, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readJson, readRunSpec, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { noteCpu, loadPath, sweptCpu } from './cpu.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
@@ -36,7 +40,7 @@ import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
 import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
-import { pathKey, metaRoot, loadProject } from './config.mjs';
+import { metaRoot, loadProject } from './config.mjs';
 import { headOf } from './gitfacts.mjs';
 import { withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
@@ -54,11 +58,6 @@ const fwd = p => String(p).replace(/\\/g, '/');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SUPERVISOR = path.join(HERE, 'supervisor.mjs');
 export { FAKE } from './harness/fake.mjs';
-export const HB_MS = 30000;      // heartbeat period (D7)
-export const STALE_MS = 120000;  // liveness threshold (D7)
-
-export class RunRefused extends Error { constructor(msg, code) { super(msg); this.code = code; } }
-export class RunError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 
 // built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
 const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
@@ -94,10 +93,6 @@ export function buildCommand(o) {
   return adapterFor(family).command({ ...o, landing: isLandingStage(o.stage), remote: o.executor === 'claude' });
 }
 
-// ---------- worktree lock: state/locks/<sha1(worktree)>.json {run, pid, ts} ----------
-export const normWt = pathKey;   // a worktree's identity in any spelling (8.3 short name, link, case): lock files key on it
-export const lockPath = (locksDir, wt) => path.join(locksDir, crypto.createHash('sha1').update(normWt(wt)).digest('hex') + '.json');
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 // Windows sharing / delete-pending errors on a lock or flag file are transient (graceful-fs's EPERM practice, as renameRetry): retried
 // on the monotonic clock up to STALE_MS, then thrown - a caller logs it; never a silent lost wakeup (META-OOTB-FIX FLOW-STALL)
 const TRANSIENT = ['EPERM', 'EACCES', 'EBUSY'];
@@ -114,49 +109,6 @@ function retryTransient(fn, what) {
 const writeAtomic = (f, obj) => { const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(obj)); renameRetry(t, f); };
 // the dash server's writeAtomic (dash-speed S7): the same tmp + rename, its Windows rename retries on a timer
 async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; await fs.promises.writeFile(t, JSON.stringify(obj)); await renameRetryAsync(t, f); }
-
-// refresh only while the lock still names this run (a stop / stale break must not be undone). CI-47921379100: a beat refreshes the
-// locks after its .hb, on the beat's thread; writeAtomic's rename retry (40 x 25 ms) onto a lock file held open held each next .hb back
-// ~1.3 s, past the stale limit on a loaded runner. CI-48214747934: its 4 x 25 ms retry still did - 390-690 ms on a loaded box (every
-// wait oversleeps): the lock is a beatWrite (one rename try, then in place). A torn read meanwhile is safe: acquireLock refuses a lock
-// that does not parse, refreshLock skips that one refresh
-export function refreshLock(file, run, extra = {}) {
-  if (!file) return false;
-  const cur = readJson(file);
-  if (!cur || cur.run !== run) return false;
-  beatWrite(file, JSON.stringify({ ...cur, run, ...extra, ts: new Date().toISOString() }));
-  return true;
-}
-export function releaseLock(file, run) {
-  if (!file) return;
-  const cur = readJson(file);
-  if (cur && cur.run === run) { try { fs.unlinkSync(file); } catch { /* gone */ } }
-}
-/** releaseLock on fs.promises (the dash server's stop) */
-export async function releaseLockAsync(file, run) {
-  if (!file) return;
-  let cur = null; try { cur = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch { /* none */ }
-  if (cur && cur.run === run) { try { await fs.promises.unlink(file); } catch { /* gone */ } }
-}
-
-export function acquireLock(locksDir, wt, { run, pid = process.pid, staleMs = STALE_MS } = {}) {
-  fs.mkdirSync(locksDir, { recursive: true });
-  const file = lockPath(locksDir, wt);
-  for (let i = 0; i < 3; i++) {
-    try {
-      fs.writeFileSync(file, JSON.stringify({ run, pid, ts: new Date().toISOString(), worktree: normWt(wt) }), { flag: 'wx' });
-      const h = { run, file, release: () => releaseLock(file, h.run), refresh: extra => { const ok = refreshLock(file, h.run, extra); if (extra?.run) h.run = extra.run; return ok; } };
-      return h;
-    } catch (e) {
-      if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
-      const cur = readJson(file);
-      const ts = cur ? Date.parse(cur.ts) : NaN;
-      if (!cur || !(Date.now() - ts > staleMs)) throw new RunRefused(`worktree ${wt} is held by ${cur?.run ?? '(being written)'} pid ${cur?.pid ?? '?'}`, 3);
-      try { fs.unlinkSync(file); } catch { /* another breaker */ }
-    }
-  }
-  throw new RunRefused(`worktree ${wt}: lock contended`, 3);
-}
 
 // META-MERGELOCK (DEC-103 / DEC-104): the ONE home of "which checkouts does run spec o write". Its own worktree; a MERGE stage
 // works in its own merge worktree (GAP-6: mergeSpec made it the run's; never the owner's checkout) and a rebase brief also writes
@@ -243,37 +195,7 @@ function prepareMergeWt(o) {
   catch (e) { throw new RunError(`merge worktree ${fwd(o.merge_wt)}: ${String(e.stderr || e.message).trim().split(/\r?\n/)[0]}`, 1); }
 }
 
-// ---------- heartbeats + lost sweep ----------
-export const hbPath = (state, run) => path.join(state, 'hb', run + '.hb');
-// Owner report 2026-11-19 (RUN-257 read lost while alive): on Windows the rename onto the .hb failed for about 3 min while another
-// process held it open without FILE_SHARE_DELETE (antivirus, an indexer, a PowerShell reader), and the beat swallowed the error. A beat
-// tries one rename, then writes the .hb in place, then (a holder that refuses writes too) touches its mtime: the age every reader goes
-// by. The first failure of a streak and the recovery are logged. No reader can be made harmless: MoveFileEx's replace fails on ANY open
-// handle of the target, FILE_SHARE_DELETE included (Node's own readers open with it; tests/heartbeat.test.mjs), so the writer must get
-// past a holder - and without a wait: CI-48230357949, a sweep's read of the .hb failed the rename and its 4 x 25 ms retry (Atomics.wait,
-// oversleeping on a loaded box) held the beat's thread up to 408 ms, the .hb 712 ms old against a 1 s limit. beatWrite: one such write
-// (the .hb, a run's lock refresh) -> { how: 'rename' | 'in place' | 'mtime' | null (not written), code }; the tmp names the thread: a
-// supervisor's end-beat thread hands over while its main thread still beats. hbWriter(file) -> beat(obj) -> how, with the streak logged.
-function beatWrite(file, body, { rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t) } = {}) {
-  const tmp = `${file}.${process.pid}-${threadId}.tmp`;
-  let how = null, code = null;
-  try {
-    write(tmp, body);
-    rename(tmp, file); how = 'rename';
-  } catch (e) { code = e.code ?? e.message; try { fs.unlinkSync(tmp); } catch { /* not written */ } }
-  if (!how) { try { write(file, body); how = 'in place'; } catch { try { touch(file, new Date()); how = 'mtime'; } catch { /* not written */ } } }
-  return { how, code };
-}
-export function hbWriter(file, { log = () => {}, ...io } = {}) {
-  let streak = null;   // the current failure streak: { since, code, n }
-  return obj => {
-    const { how, code } = beatWrite(file, JSON.stringify(obj), io);
-    if (how === 'rename') { if (streak) log(`heartbeat: rename works again after ${streak.n} failed beat${streak.n === 1 ? '' : 's'} (since ${streak.since})`); streak = null; }
-    else if (streak) streak.n++;
-    else { streak = { since: new Date().toISOString(), code, n: 1 }; log(`heartbeat: rename onto ${path.basename(file)} failed (${code}); ${how ? `wrote ${how === 'mtime' ? 'its mtime only' : 'it in place'}` : 'not written'}`); }
-    return how;
-  };
-}
+// ---------- lost sweep ----------
 const runsOf = state => Object.values(fold(readEvents(recordsFile(state, 'run'))).items);
 // a state race (RecordError code 2: the run moved on meanwhile) is the sweep's / fill's to skip; a log that does not read or a busy
 // lock (code 1) throws - skipping it would leave the run to be handled again on the next pass
@@ -284,12 +206,7 @@ const hbAge = (state, it, now) => {
   const t = fs.existsSync(f) ? fs.statSync(f).mtimeMs : Date.parse(it.created);
   return { age: now - t, has: fs.existsSync(f) };
 };
-// META-CATCH S1 (a reboot left a run `running` for 3 h): the machine's boot time from the real clock (an injected `now` is a test's
-// clock, never the OS's); a run started before it cannot have survived it, whatever pid the heartbeat names (pids restart at boot)
-export const bootMs = () => Date.now() - os.uptime() * 1000;
 const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: a run within a minute of the boot is judged by its heartbeat
-// a pid that names no process: certain death (ESRCH). A live pid may be a reused one: the heartbeat age still decides then
-export const pidGone = pid => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
 // the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
 export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
 // a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
@@ -305,14 +222,6 @@ export function startSupervisor(specFile, { cwd, boot, script = SUPERVISOR }) {
   try { const sup = spawn(process.execPath, [script, specFile], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true, cwd }); sup.unref(); return sup.pid; }
   finally { fs.closeSync(fd); }
 }
-// MAIL-22 (norn RUN-80: lost at a 210 s beat while 11 workers held the CPU at 97-100 %, beating again 8 min later): a late beat under
-// a busy CPU is a stall, not a death. While the CPU is at LATE_CPU_PCT or more, a stale beat whose supervisor pid lives waits up to
-// LATE_FACTOR x the threshold before the sweep calls it lost. The sweep keeps its sample in hb/load.json: the pages name it.
-export const LATE_CPU_PCT = 90, LATE_FACTOR = 3;
-/** the sweep's last CPU sample (hb/load.json); the dash primes it */
-export const loadPath = state => path.join(state, 'hb', 'load.json');
-/** the CPU % the last sweep sampled, when it is at most maxMs old, else null (the pages' "heartbeat late (N s, CPU x %)"); read: the dash's snapshot reader */
-export const sweptCpu = (state, { now = Date.now(), maxMs = 5 * 60e3, read = readJson } = {}) => { const l = read(loadPath(state)); return l && now - Date.parse(l.ts) <= maxMs ? l.cpu_pct : null; };
 // the run's heartbeat was written after its lost record (whose ts is whole seconds: a beat in a later second)
 const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) + 1000;
 // the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
@@ -324,20 +233,6 @@ function endFromEvidence(state, it, ev) {
 }
 // the supervisor's end record: end is taken from running and lost (a stall swept lost still ends); a killed / ended run refuses it
 export const recordEnd = (state, run, data) => { const ev = record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data }); dropEmptyBoot(state, { id: run }); return ev; };
-/** The one late rule (owner report 2026-11-19 + MAIL-22): a running run whose .hb is stale is late, not lost, while the supervisor pid
- * its .hb names lives and EITHER its own output advanced within staleMs OR the CPU is busy (>= LATE_CPU_PCT) and the beat is at most
- * LATE_FACTOR x staleMs old. The sweep records lost only past both; the pages name the evidence.
- * age: the beat's age (else the .hb mtime); cpu: the CPU % - a number, a sampler (called only when the output says nothing), or null
- * (unknown: the output alone decides) -> { supervisor_pid, output_age } | { supervisor_pid, cpu } | null */
-export function hbLate(state, it, { now = Date.now(), staleMs = STALE_MS, gone = pidGone, age = null, cpu = null } = {}) {
-  const pid = readJson(hbPath(state, it.id))?.supervisor_pid;
-  if (!Number.isInteger(pid) || pid <= 0 || gone(pid)) return null;
-  const at = runActivityMs(state, it);
-  if (at !== null && now - at <= staleMs) return { supervisor_pid: pid, output_age: Math.max(0, now - at) };
-  if (cpu === null || (age ?? now - (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0)) > staleMs * LATE_FACTOR) return null;
-  const c = typeof cpu === 'function' ? cpu() : cpu;
-  return Number.isFinite(c) && c >= LATE_CPU_PCT ? { supervisor_pid: pid, cpu: c } : null;
-}
 export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () => new Date(), boot = bootMs, gone = pidGone, load = () => sampleResources({ ms: 250, src: 'sweep' }).cpu_pct } = {}) {
   const lost = [];
   const t = now().getTime(), bt = boot();
@@ -1364,35 +1259,6 @@ export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: wh
   noteCpu(cpu, src);
   return { free_gb: os.freemem() / 2 ** 30, cpu_pct: cpu };
 }
-// worker-speed: every real CPU sample Norn takes (this gate's, the lost sweep's, the dash's 15 s one) is kept in <norn>/local/cpu.jsonl, so `norn speed`
-// can say how busy the machine was while a run ran - no sampler of its own. One machine, one file; past CPU_LOG_MAX bytes it keeps its
-// newer half. A failed write never fails the caller.
-const CPU_LOG_MAX = 1 << 20;
-export const cpuLogFile = (meta = metaRoot()) => path.join(meta, 'local', 'cpu.jsonl');
-const cpuLine = (pct, src, now) => JSON.stringify({ ts: new Date(now).toISOString(), cpu: Math.round(pct * 10) / 10, src }) + '\n';
-const cpuHalf = t => t.slice(t.indexOf('\n', t.length >> 1) + 1);   // the newer half, from a line start
-export function noteCpu(pct, src, { file = cpuLogFile(), now = Date.now() } = {}) {
-  if (!Number.isFinite(pct)) return;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, cpuLine(pct, src, now));
-    if (fs.statSync(file).size > CPU_LOG_MAX) fs.writeFileSync(file, cpuHalf(fs.readFileSync(file, 'utf8')));
-  } catch { /* a sample log never fails a fill */ }
-}
-/** noteCpu on fs.promises: the dashboard's sampler (dash-speed S6: its sync append and trim blocked every request queued behind them) */
-export async function noteCpuA(pct, src, { file = cpuLogFile(), now = Date.now() } = {}) {
-  if (!Number.isFinite(pct)) return;
-  try {
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    await fs.promises.appendFile(file, cpuLine(pct, src, now));
-    if ((await fs.promises.stat(file)).size > CPU_LOG_MAX) await fs.promises.writeFile(file, cpuHalf(await fs.promises.readFile(file, 'utf8')));
-  } catch { /* a sample log never fails a page */ }
-}
-/** the samples in [from, to] (ms): [{ t, cpu, src }] */
-export function readCpu({ file = cpuLogFile(), from = -Infinity, to = Infinity } = {}) {
-  let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
-  return text.split('\n').flatMap(l => { try { const j = JSON.parse(l), t = Date.parse(j.ts); return t >= from && t <= to && Number.isFinite(j.cpu) ? [{ t, cpu: j.cpu, src: j.src }] : []; } catch { return []; } });
-}
 /** null = room; else the reason (the words norn ready prints after "resources: "). cpu false: the CPU gate is skipped (a merge in the merge slot) */
 export function resourceRefusal(res, fill = {}, { cpu = true } = {}) {
   const f = { ...FILL_DEFAULTS, ...(fill || {}) };
@@ -1574,46 +1440,6 @@ const SYNC_IO = { record: (s, ev, o) => record(s, ev, o), kill: killTree, unlink
   write: (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }, holds: writeHolds };
 const ASYNC_IO = { record: (s, ev, o) => recordAsync(s, ev, o), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync,
   write: async (f, text) => { await fs.promises.mkdir(path.dirname(f), { recursive: true }); await fs.promises.writeFile(f, text); }, holds: writeHoldsAsync };
-
-// lane-state S4b (RM-a-134, the owner reading the runs list: "stopped ... doesnt tell us what the intent is with the lane - a permanent
-// stop or a temporary pause waiting on something?"): whoever stops a run says what is meant by it, on the event that stops it - a
-// kill, a withdraw, a pause, Norn's own `lost` - as data.intent, beside the free why. One of five kinds, each with its one object:
-//   superseded { run }                    other work replaces it
-//   paused { run | q | pr | at | hand }   until that run ends, that question is answered, that PR merges, that time, or resumed by hand
-//   blocked { run | q | lane }            on that run, that question, that lane
-//   withdrawn                             for good
-//   discarded { ruling }                  by that decision or directive
-// Norn records the intent and says it (lanestate.mjs); it does not act on the condition: nothing resumes by itself when it clears.
-// A death the sweep finds (a `lost` with a cause) is nobody's stop and has none; nor has a record older than this stage.
-export const STOP_INTENTS = { superseded: ['run'], paused: ['run', 'q', 'pr', 'at', 'hand'], blocked: ['run', 'q', 'lane'], withdrawn: [], discarded: ['ruling'] };
-export const INTENT_USAGE = 'superseded-by RUN-n | paused-until <RUN-n | Q-n | PR #n | an ISO time | hand> | blocked-on <RUN-n | Q-n | lane NAME> | withdrawn | discarded-by <DEC-n | DIR-n>';
-const isId = (p, v) => typeof v === 'string' && new RegExp(`^${NID(p)}$`).test(v), ISO_TIME = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?$/;
-const INTENT_OBJECT = { run: v => isId('RUN', v), q: v => isId('Q', v), ruling: v => isId('(?:DEC|DIR)', v), pr: v => Number.isInteger(v) && v > 0,
-  at: v => typeof v === 'string' && ISO_TIME.test(v) && !Number.isNaN(Date.parse(v)), hand: v => v === true, lane: v => typeof v === 'string' && /^[\w./-]+$/.test(v) };
-const NO_INTENT = `a stop says what is meant by it - one of: ${INTENT_USAGE}`;
-/** an intent as a writer hands it in -> the same, checked: one of the five kinds with exactly the one object its kind takes */
-export function stopIntent(i) {
-  const takes = STOP_INTENTS[i?.kind], keys = Object.keys(i ?? {}).filter(k => k !== 'kind');
-  if (!takes) throw new RunError(NO_INTENT);
-  if (keys.length !== Math.min(takes.length, 1) || !keys.every(k => takes.includes(k) && INTENT_OBJECT[k](i[k]))) throw new RunError(`${i.kind} ${takes.length ? `names one of ${takes.join(' | ')}` : 'names nothing'}, not ${JSON.stringify(i)} - ${NO_INTENT}`);
-  return i;
-}
-/** the intent as typed (norn stop --intent, the dashboard's Stop, norn_stop: INTENT_USAGE) -> { kind, <its object> }, checked */
-export function parseIntent(text) {
-  const m = /^(superseded-by|paused-until|blocked-on|withdrawn|discarded-by)(?:\s+(\S.*))?$/.exec(String(text ?? '').trim()), v = m?.[2]?.trim(), kind = m?.[1].split('-')[0];
-  if (!m) throw new RunError(NO_INTENT);
-  const pr = /^(?:PR\s*)?#(\d+)$/i.exec(v ?? ''), lane = /^lane\s+(\S+)$/.exec(v ?? '');
-  // an object no rule knows is kept under `what`, so that the check names it in its refusal
-  const obj = v === undefined ? {} : kind === 'discarded' ? { ruling: v } : pr ? { pr: Number(pr[1]) } : lane ? { lane: lane[1] } : v === 'hand' ? { hand: true } : isId('RUN', v) ? { run: v } : isId('Q', v) ? { q: v }
-    : INTENT_OBJECT.at(v) ? { at: new Date(Date.parse(v)).toISOString() } : { what: v };
-  return stopIntent({ kind, ...obj });
-}
-const dayTime = t => `${new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${new Date(t).toISOString().slice(11, 16)}Z`;
-/** what a paused intent waits for, as what follows "until"; tag: what the reader knows of its object (" (audit)", ' "which layout?"') */
-export const untilWords = (i, tag = '') => (i.hand ? 'resumed by hand' : i.at ? dayTime(i.at) : i.pr != null ? `PR #${i.pr} merges` : i.q ? `${i.q}${tag} is answered` : `${i.run}${tag} ends`);
-/** an intent in words: "paused until RUN-7 (audit) ends", "blocked on lane y", "superseded by RUN-9", "withdrawn for good", "discarded by DEC-12" */
-export const intentWords = (i, tag = '') => (i.kind === 'paused' ? `paused until ${untilWords(i, tag)}` : i.kind === 'blocked' ? `blocked on ${i.lane ? `lane ${i.lane}` : `${i.run ?? i.q}${tag}`}`
-  : i.kind === 'superseded' ? `superseded by ${i.run}${tag}` : i.kind === 'discarded' ? `discarded by ${i.ruling}` : 'withdrawn for good');
 
 // Record the kill first (a supervisor still alive then fails its `end` and stops), then kill the tree, then free lock + heartbeat.
 export const stopRun = a => runSteps(stopSteps(a), SYNC_IO);

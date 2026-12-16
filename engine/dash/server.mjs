@@ -16,7 +16,7 @@ import { gated, gatedRead, writeProject, projectArg } from './projgate.mjs';
 import { run, endKid } from './kid.mjs';
 import { recordAsync, refreshViewsAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
-import { hbPath, STALE_MS } from '../lib/runs.mjs';
+import { hbPath, STALE_MS } from '../lib/heartbeat.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
 import { primeAgents, runTalked } from '../lib/agents.mjs';

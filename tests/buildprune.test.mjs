@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { applySettings } from '../engine/lib/policy.mjs';
-import { hbPath } from '../engine/lib/runs.mjs';
+import { hbPath } from '../engine/lib/heartbeat.mjs';
 import { lanesState } from '../engine/lib/lanestate.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';

@@ -34,7 +34,7 @@ import { PAUSE_MODES, MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs'
 import { laneWorld, lanesState } from './lanestate.mjs';
 import { lanePolicy } from './lifecycle.mjs';
 import { cards, cardGroup, markCard } from './codecard.mjs';
-import { INTENT_USAGE } from './runs.mjs';
+import { INTENT_USAGE } from './stopintent.mjs';
 import { readSymbols, symbolLines } from './codesymbol.mjs';
 import { proposeLesson, runDwarf, CrewError } from './crew.mjs';
 

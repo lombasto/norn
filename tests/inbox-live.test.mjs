@@ -156,7 +156,7 @@ import path from 'node:path';
 // every record this file writes runs while the fixture's dashboard runs in THIS process, on this event loop: recordAsync, never the CLI's
 // sync record, whose rename retry sleeps the loop that the dashboard's open view read needs to close (CI 46700787490: EPERM on Windows)
 import { recordAsync } from '../engine/lib/records.mjs';
-import { hbPath } from '../engine/lib/runs.mjs';
+import { hbPath } from '../engine/lib/heartbeat.mjs';
 test('a record written while the in-process dashboard holds a view open gets through once the dashboard closes it (CI 46700787490: EPERM on DIRECTIVES.md)', { timeout: 60000 }, async () => {
   const f = await fixture();
   try {

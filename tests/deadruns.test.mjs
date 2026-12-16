@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { sweepLost, relaunchLost, lostNotice, hbPath, pidGone } from '../engine/lib/runs.mjs';
+import { sweepLost, relaunchLost, lostNotice } from '../engine/lib/runs.mjs';
+import { hbPath, pidGone, hbLate } from '../engine/lib/heartbeat.mjs';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -194,7 +195,6 @@ test('a busy CPU stretches the cut: a live supervisor\'s beat 210 s old at CPU 9
 test('the lane row: a live supervisor\'s late beat under a busy CPU reads "heartbeat late (N s, CPU x %)"; with no evidence (CPU unknown or quiet, output still) lost', async () => {
   const { laneRows } = await import('../engine/lib/lanes.mjs');
   const { laneWorld } = await import('../engine/lib/lanestate.mjs');
-  const { hbLate } = await import('../engine/lib/runs.mjs');
   const d = sandbox();
   record(d.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'demo', worktree: '/wt/demo' } });
   const id = d.start(); d.hb(id, { supervisor_pid: process.pid });

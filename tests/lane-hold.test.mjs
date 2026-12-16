@@ -16,7 +16,8 @@ import { createChat, readThread, rolePack } from '../engine/lib/chat.mjs';
 import { sendMail, loadMail } from '../engine/lib/mail.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { tickContext, scoreTick } from '../engine/lib/eval/checkin.mjs';
-import { heldRefusal, RunRefused } from '../engine/lib/runs.mjs';
+import { heldRefusal } from '../engine/lib/runs.mjs';
+import { RunRefused } from '../engine/lib/runerrors.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const T0 = Date.parse('2026-11-13T12:00:00Z'), at = ms => () => new Date(ms), MIN = 60000;

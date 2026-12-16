@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { renderMergeBrief, briefMarker } from '../engine/lib/mergebrief.mjs';
 import { mergeWtPath } from '../engine/lib/mergewt.mjs';
-import { startRun, lockPath, readiness } from '../engine/lib/runs.mjs';
+import { lockPath } from '../engine/lib/wtlock.mjs';
 import { deliverablesView, askDeliverable, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mergeqRun, loadBatch, loadMq, setBatching, mqProbe, pickBatch, queueSkips } from '../engine/lib/mergeq.mjs';

@@ -20,7 +20,8 @@ import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, h
 import { idNum as runNum } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { lastEv } from './dlvmerge.mjs';
-import { queueRun, queueSpecPath, duplicateOf, RunRefused } from './runs.mjs';
+import { queueRun, queueSpecPath, duplicateOf } from './runs.mjs';
+import { RunRefused } from './runerrors.mjs';
 import { casesOf, rulingsOf, caseAction, pendingFolds, mainRef } from './intents.mjs';
 import { foldedText, foldedSources } from './collide.mjs';
 import { notesDirOf } from './laneout.mjs';

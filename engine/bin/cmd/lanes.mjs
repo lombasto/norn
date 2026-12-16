@@ -6,7 +6,8 @@ import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, h
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
 import { usageReading } from '../../lib/liveusage.mjs';
-import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
+import { readiness, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
+import { RunRefused, RunError } from '../../lib/runerrors.mjs';
 import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, configWords, actPlan, planDecision, proposeLesson } from '../../lib/crew.mjs';
 import { loadCatalogue } from '../../lib/models.mjs';
 import { LESSON_VERBS, parseRef, lessonRef } from '../../lib/lessons.mjs';
