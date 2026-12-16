@@ -15,6 +15,7 @@ import { chatEvents as streamJsonEvents } from './claude.mjs';
 import { grokEvents } from './grokchat.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { presetEnv } from '../presets.mjs';
 import { cliMode } from '../executors.mjs';
 
 export const WATCH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'exit-watch.mjs');
@@ -108,6 +109,6 @@ export default {
   parse: () => EMPTY(),          // plain output: no usage
   finalText: plainText,
   endData: () => ({}),
-  detect: entry => detectExe(entry?.exe),
+  detect: entry => detectExe(entry?.exe, presetEnv(entry)),
   headless: HEADLESS_CORE + ' Use only the tools you are given.' + HEADLESS_MAIL,
 };

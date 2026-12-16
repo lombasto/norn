@@ -117,12 +117,12 @@ export const EMPTY = () => ({ session_id: null, model: null, is_error: null, usa
 export const plainText = raw => String(raw ?? '');
 
 /** { exe, version } | null - the version is the first line of `<exe> --version` (null when it does not answer in 15 s). */
-export function detectExe(exe) {
+export function detectExe(exe, env) {
   if (!exe) return null;
   let version = null;
   try {
     const sp = resolveShim(exe, ['--version']);
-    const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 15000, windowsHide: true, input: '' });
+    const r = spawnSync(sp.exe, sp.args, { env, encoding: 'utf8', timeout: 15000, windowsHide: true, input: '' });
     version = String(r.stdout || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || null;
   } catch { /* not runnable */ }
   return { exe, version };

@@ -6,7 +6,6 @@ import cli from './cli.mjs';
 import fake from './fake.mjs';
 import { executorInfo, BUILTIN, machineExecutors, providersOf, isCli } from '../executors.mjs';
 import { presetFor, presetExe, loadPresets } from '../presets.mjs';
-import { detectExe } from './common.mjs';
 
 export const ADAPTERS = Object.fromEntries([claude, codex, agy, cli, fake].map(a => [a.family, a]));
 
@@ -72,7 +71,7 @@ const CAP_COLS = ['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
  * the selected project or another registered project lists it), modes, fork, hooks, resume_style, noninteractive, chat }.
  * detect(entry) -> exe | null (default presetExe).
  */
-export function capsMatrix({ project = null, others = [], env = process.env, detect, version = detectExe } = {}) {
+export function capsMatrix({ project = null, others = [], env = process.env, detect, version = (exe, entry) => cli.detect({ ...entry, exe }) } = {}) {
   const listed = new Set();
   for (const p of [project, ...others]) for (const [n, e] of Object.entries(p?.executors || {})) {
     if (e?.preset) listed.add(e.preset);
@@ -81,7 +80,7 @@ export function capsMatrix({ project = null, others = [], env = process.env, det
   const found = detect || (x => presetExe({ preset: 'x', ...x }, env));
   return configured(project, loadPresets()).map(([name, kind, x]) => {
     const family = harnessOf(name, x), caps = capsOf(name, x), exe = isCli(x) ? found(x) : null;
-    return { name, kind, family, detected: isCli(x) ? !!exe : null, version: exe ? version(exe)?.version ?? null : null,
+    return { name, kind, family, detected: isCli(x) ? !!exe : null, version: exe ? version(exe, x)?.version ?? null : null,
       listed: kind === 'preset' ? listed.has(name) : null,
       modes: caps.modes, ...Object.fromEntries(CAP_COLS.map(k => [k, caps[k]])) };
   });

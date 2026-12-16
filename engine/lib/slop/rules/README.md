@@ -170,9 +170,10 @@ worktree, never imported. No pin for the OS, no network, a wrong checksum or a s
 
 ## The second voice (`model`)
 
-All `model` rules of a check share ONE model call at the run end: the prompt on stdin and nothing else, launched lean (the
-adapter's launch-profile flags: no MCP servers, no user setup with its memory, hooks and plugins, no skills, no dynamic
-system-prompt sections) in the voice's own empty temp folder, on the route `voiceRoute` picks, in the mode the route carries.
+All `model` rules of a check share ONE model call at the run end, in the voice's own empty temp folder, on the route and in
+the mode `voiceRoute` picks. Where the adapter supports it, the launch profile turns off MCP servers, user setup, skills and
+dynamic system-prompt sections. CLI presets use their own flags and switches. The Grok preset disables external compatibility
+but user plugins and shared skills can still reach the reader.
 Who reads is chosen, never derived from whatever executor the project has:
 
 - **The default** (`policy.slop.voice_reader` = `default`): the author's own harness family with no tools, at the first model of

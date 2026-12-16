@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { slopOn } from './policy.mjs';
 import { record, RecordError, loadState } from './records.mjs';
+import { presetEnv } from './presets.mjs';
 import { providerEnv, limitPatterns, authPatterns, executorInfo } from './executors.mjs';
 import { classifyAuth, markAuthDown, AUTH_REQUEUE_MAX, AUTH_RESUME_PROMPT } from './authguard.mjs';
 import { ADAPTERS, capsOf } from './harness/index.mjs';
@@ -168,7 +169,7 @@ function endBeat() {
   });
 }
 
-const env = { ...process.env };
+const env = presetEnv(spec.provider);
 // executor env from the project: null deletes; "${env:NAME}" expands from this process (e.g. PATH prepends); Windows keys
 // are case-insensitive, so a set replaces any same-name key ("Path") instead of adding a duplicate
 for (const [k, v] of Object.entries(spec.env || {})) {

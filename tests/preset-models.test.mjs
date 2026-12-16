@@ -3,22 +3,27 @@
 // and offered by the Settings routing rows. A fake CLI script stands in for grok (never the real one); the sample is
 // tests/fixtures/models/grok-models.txt (grok 2.0.21's `grok models`, its login line made neutral).
 // reads: tests/fixtures/models/grok-models.txt, engine/presets/*.json, engine/presets/models/built-in.json
+// reads: engine/lib/supervisor.mjs, engine/bin/exit-watch.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findExe } from '../engine/lib/paths.mjs';
-import { presetFor, presetExe, presetProblems } from '../engine/lib/presets.mjs';
+import { presetFor, presetExe, presetProblems, expandPresets, loadPresets } from '../engine/lib/presets.mjs';
 import { BUILT_IN, mergeCatalogue, readModelList, refreshCatalogue, refreshDue, catalogueFile, loadCatalogue, sourceLines, routingModels, labelOf, modelInfo, listOf, listWords } from '../engine/lib/models.mjs';
 import { doctor } from '../engine/lib/setup.mjs';
 import { tickModels } from '../engine/lib/tick.mjs';
-import { startRanked } from '../engine/lib/delegate.mjs';
+import { delegateStart, startRanked } from '../engine/lib/delegate.mjs';
+import { startRun } from '../engine/lib/runs.mjs';
+import { runProbe } from '../engine/lib/probe.mjs';
+import { askVoice } from '../engine/lib/slop/voice.mjs';
+import { runEnded } from './helpers/wait.mjs';
 import { familyOf } from '../engine/lib/usage.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { launchExe, launchParts, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
 import { catalogueOf, knownEfforts, knownModels, launchArgsRefusal, launchModels } from '../engine/lib/launchargs.mjs';
-import { adapterFor } from '../engine/lib/harness/index.mjs';
+import { adapterFor, capsMatrix } from '../engine/lib/harness/index.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -41,6 +46,58 @@ function machine() {
   return { root, bin, home, state: path.join(root, 'state'), env: { PATH: bin, PATHEXT: '.CMD;.EXE', USERPROFILE: home, HOME: home, META_ROOT: root } };
 }
 const installDir = m => path.join(m.home, '.grok', 'bin');
+// The 13 externalCompat cells, independently of what the shipped preset contains. Never dump the child's full env.
+const flags = ['CLAUDE', 'CURSOR'].flatMap(v => ['MCPS', 'HOOKS', 'AGENTS', 'SKILLS', 'RULES', 'SESSIONS'].map(s => `GROK_${v}_${s}_ENABLED`)).concat('GROK_CODEX_SESSIONS_ENABLED');
+const off = Object.fromEntries(flags.map(k => [k, '0']));
+for (const [field, value] of [['switches', { PATH: '0' }], ['switches', { [flags[0]]: '${env:OTHER}' }], ['switches', { [flags[0]]: 0 }], ['env', off]]) {
+  test(`preset switches: load refuses ${field} ${JSON.stringify(value).slice(0, 44)}`, () => {
+    const dir = mkTmp();
+    fs.writeFileSync(path.join(dir, 'bad.json'), JSON.stringify({ ...presetFor('grok'), [field]: value }));
+    assert.throws(() => loadPresets(dir), new RegExp(`preset bad: .*${field}`));
+  });
+}
+
+function switchedCli(t, preset, env = {}) {
+  const m = machine(), got = path.join(m.bin, 'got.json'), executor = 'scout', model = 'local';
+  // A test launched by a worker may already have the switches.
+  for (const k of flags) if (Object.hasOwn(process.env, k)) {
+    const v = process.env[k]; delete process.env[k]; t.after(() => { process.env[k] = v; });
+  }
+  const exe = fakeGrok(m.bin, `const env = Object.fromEntries(${JSON.stringify(flags)}.map(k => [k, process.env[k]]));
+    require('fs').writeFileSync(${JSON.stringify(got)}, JSON.stringify({ env, args: process.argv.slice(2) }));
+    console.log('  * local (default)\\n## DONE');`);
+  const project = expandPresets({ name: 'demo', executors: { scout: { preset, model, exe: process.execPath, env, brief: 'file',
+    args: [path.join(m.bin, 'grok.js'), '{mode}'], modes: GROK().modes } } });
+  const entry = project.executors.scout, check = () => assert.deepEqual(JSON.parse(fs.readFileSync(got, 'utf8')).env, preset === 'grok' ? { ...off, ...env } : {});
+  return { m, project, entry, exe, check, executor, model };
+}
+
+for (const preset of ['grok', 'qwen-code']) {
+  for (const mode of ['run', 'ro', 'no-tools']) test(`preset switches: ${preset} ${mode} child`, async t => {
+    const { m, project, entry, executor, check } = switchedCli(t, preset);
+    const opts = { state: m.state, worktree: m.home, locksDir: path.join(m.root, 'locks'), executor, budget: {} };
+    const brief = path.join(m.root, 'brief.md'); fs.writeFileSync(brief, 'example');
+    const r = mode === 'run' ? startRun({ ...opts, ...launchParts({ project, executor }), exe: entry.exe, brief, lane: 'demo', tick: null })
+      : delegateStart({ ...opts, project, q: 'example', mode });
+    await runEnded(m.state, r.run);
+    check();
+  });
+  for (const site of ['models', 'probe', 'voice', 'caps', 'detect']) test(`preset switches: ${preset} ${site} child`, t => {
+    const { m, project, entry, exe, executor, model, check } = switchedCli(t, preset);
+    if (site === 'models') refreshCatalogue(m.state, { machine: {}, env: m.env, presets: { [preset]: { ...presetFor(preset), exe, model_list: GROK().model_list } } });
+    if (site === 'probe') assert.equal(runProbe({ name: executor, entry, out: () => {} }), 0);
+    if (site === 'voice') askVoice({ entry, executor, model, family: 'cli', mode: 'no-tools', exe: entry.exe }, 'example');
+    if (site === 'caps') capsMatrix({ project, detect: x => x === entry ? exe : null });
+    if (site === 'detect') adapterFor('cli').detect({ ...entry, exe });
+    check();
+  });
+}
+test('preset switches: a project entry wins for just one name', t => {
+  const { entry, executor, check } = switchedCli(t, 'grok', { [flags[0]]: '1' });
+  assert.equal(runProbe({ name: executor, entry, out: () => {} }), 0);
+  check();
+});
+
 // the answer of `grok models`: the recorded sample, its argv written beside it (what was asked)
 const answers = `require('fs').writeFileSync(require('path').join(__dirname, 'argv.json'), JSON.stringify(process.argv.slice(2))); process.stdout.write(${JSON.stringify(SAMPLE)});`;
 const HARNESS = { claude: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/claude.exe', how: 'claude -p stream-json initialize', error: null, models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], aliases: {} },
