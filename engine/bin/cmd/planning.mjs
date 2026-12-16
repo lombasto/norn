@@ -6,7 +6,8 @@ import { record, loadState, RecordError, homeOf, laneIdIn } from '../../lib/reco
 import { NID, idNum } from '../../lib/nid.mjs';
 import { sha } from '../../lib/views.mjs';
 import { ConfigError, fwd } from '../../lib/config.mjs';
-import { hbPath, STALE_MS, RunRefused, RunError, fillOrder } from '../../lib/runs.mjs';
+import { hbPath, STALE_MS, fillOrder } from '../../lib/runs.mjs';
+import { RunRefused, RunError } from '../../lib/runerrors.mjs';
 import { loadRoadmap, hereLinks, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, declaredStage } from '../../lib/roadmap.mjs';
 import { readStuck, reviewBrief, replayLines } from '../../lib/stuck.mjs';
 import { COL_ID_RE, collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../../lib/collide.mjs';

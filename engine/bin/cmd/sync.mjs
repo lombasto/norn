@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { homeOf, HOME_RE } from '../../lib/records.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
-import { RunError } from '../../lib/runs.mjs';
+import { RunError } from '../../lib/runerrors.mjs';
 import { syncPolicy } from '../../lib/policy.mjs';
 import { ledgerConfig, ledgerStatus, ledgerLog, ledgerRestore } from '../../lib/ledger.mjs';
 import { publishHome, syncPass, syncStatus, homeIdOf, ringHome, loopOf, LOOP, doorbellOf, syncedDirs, syncJoin } from '../../lib/sync.mjs';

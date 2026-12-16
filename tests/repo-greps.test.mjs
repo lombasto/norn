@@ -14,6 +14,15 @@ import { execFileSync } from 'node:child_process';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), ENGINE = path.join(REPO, 'engine');
 
+test('readers of stop syntax, run errors, CPU, beats and locks do not import the launcher', () => {
+  const readers = ['engine/lib/mcp.mjs', 'engine/lib/lanestate.mjs', 'engine/dash/routes/inbox.mjs', 'engine/dash/routes/settings.mjs',
+    'engine/dash/server.mjs', 'engine/dash/routes/lanes.mjs', 'engine/bin/cmd/deploy.mjs', 'engine/bin/cmd/setup.mjs', 'engine/bin/cmd/sync.mjs',
+    'tests/helpers/lane-fixture.mjs', 'tests/helpers/wait.mjs', 'tests/buildprune.test.mjs', 'tests/headcount.test.mjs', 'tests/inbox-live.test.mjs',
+    'tests/status.test.mjs', 'tests/speed.test.mjs', 'tests/landing-lock.test.mjs'];
+  const launcher = /\b(?:import\s*\(?|from)\s*['"][^'"]*\/runs\.mjs['"]/;
+  assert.deepEqual(readers.filter(f => launcher.test(fs.readFileSync(path.join(REPO, f), 'utf8'))), []);
+});
+
 // from tests/dash-shell-1123.test.mjs (X2c): no file of the engine, the docs or the top-level docs names the retired page or links to it
 test('X2c grep: engine/, docs/ and *.md name no tab=controller, Controller page, Controller tab, data-tab="controller"', () => {
   const ROOT = path.dirname(ENGINE), bad = /tab=controller|Controller page|Controller tab|data-tab="controller"/, hits = [];

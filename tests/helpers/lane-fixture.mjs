@@ -62,7 +62,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
       return id;
     },
     /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off, the checklist count), a pause order, a
-     *  lost, a kill, a queue entry's fill. S4b: an event that stops a run carries its intent as the real writers give it (runs.mjs stopIntent:
+     *  lost, a kill, a queue entry's fill. S4b: an event that stops a run carries its intent as the real writers give it (stopintent.mjs stopIntent:
      *  a pause until resumed by hand, Norn's claim stop blocked on the lane, a withdraw for good); intent null = a record older than S4b */
     end: (id, outcome, h, data = {}) => run('end', id, { exit: 0, outcome, ...data }, h),
     pauseRun: (id, why, h, by = 'controller', until = { hand: true }) => run('pause', id, { mail: 'MAIL-1', intent: { kind: 'paused', ...until }, why }, h, by),

@@ -7,7 +7,7 @@ import { mainTip } from '../../lib/slop/runend.mjs';
 import { followRegister } from '../../lib/slop/daily.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, MOVED_SLOTS, fwd, registeredProjects, pickProject, noProjectHint } from '../../lib/config.mjs';
-import { RunRefused, RunError } from '../../lib/runs.mjs';
+import { RunRefused, RunError } from '../../lib/runerrors.mjs';
 import { RoadmapError } from '../../lib/roadmap.mjs';
 import { scan, adoptStart, adoptDecide, adoptApply, adoptClose, proposalOf, renderProposal, AdoptError, interviewOf, laneNameOf, readExecutor, readStart, readWait, consentLine, ANSWER_KEYS } from '../../lib/adopt.mjs';
 import { capsMatrix, formatCapsMatrix } from '../../lib/harness/index.mjs';

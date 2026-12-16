@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { memo } from '../../lib/livestate.mjs';
 import { homeOf as homeIdOf, laneId, copyItems, copyItemsAsync } from '../../lib/records.mjs';
-import { hbPath, hbLate, intentWords, sweptCpu, STALE_MS } from '../../lib/runs.mjs';
+import { hbPath, hbLate, sweptCpu, STALE_MS } from '../../lib/runs.mjs';
+import { intentWords } from '../../lib/stopintent.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
@@ -56,7 +57,7 @@ const pauseSaid = r => { const says = r?.history && r.state === 'lost' ? pauseSa
   return says ? { ev: pe.ev, by: pe.by ?? null, why: pe.data?.why ?? null, says } : null; };
 /** lane-state S5 (CHECK-C2 section 3 item 8; the owner read the Runs list): a run stopped from outside - its kill, or Norn's own stop
  *  (lanestate.mjs stopOf: the event the lane line reads) - says what is meant by its stop, in the words of that event's intent
- *  (runs.mjs intentWords), then the free why: "stopped: paused until RUN-7 ends - the audit goes first". Never a bare "killed", which
+ *  (stopintent.mjs intentWords), then the free why: "stopped: paused until RUN-7 ends - the audit goes first". Never a bare "killed", which
  *  read as work discarded. A record older than S4b holds no intent and says so, never a guessed one. A paused run the sweep recorded
  *  lost says its pause in its lane's words (S7, Q-b-127 a: lanestate.mjs pauseSays), never "lost: heartbeat n s old". -> the run
  *  node's stop { ev, by, why, says } | null (it ended by itself, or died: agents.mjs stopOf has its end) */

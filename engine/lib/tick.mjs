@@ -6,7 +6,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds, fillOrder, stopIntent } from './runs.mjs';
+import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds, fillOrder } from './runs.mjs';
+import { stopIntent } from './stopintent.mjs';
 import { killTree } from './killtree.mjs';
 import { trackHold, holdNoticeDue, noticeMin } from './holds.mjs';
 import { writeStatus } from './status.mjs';
@@ -376,7 +377,7 @@ export function tick(o) {
 // S6a (SPEC 4.8): the merge leader rides the same pass - renewed in the same commit, fenced the same way (its live MERGE runs stop),
 // lost when the renew finds it taken over; a home whose project runs the merge queue claims it when free or stale (taken over at once).
 const EVENT_MS = 72 * 3600e3;
-// lane-state S4b: Norn's stop says what is meant by it, as every stop does (runs.mjs stopIntent) - a run stopped for its lane's claim is
+// lane-state S4b: Norn's stop says what is meant by it, as every stop does (stopintent.mjs stopIntent) - a run stopped for its lane's claim is
 // blocked on that lane (another home holds it, or the claim cannot be confirmed); a MERGE stopped with the merge leader is withdrawn
 // for good: the home that leads lands the lane
 function stopForClaim(state, run, why, kill, intent = { kind: 'blocked', lane: run.data.lane }) {
