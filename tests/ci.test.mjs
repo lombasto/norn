@@ -35,12 +35,23 @@ test('smoke workflow: push to main runs norn smoke on Windows and ubuntu; schedu
   const on = block(t, 'on');
   assert.deepEqual(on, ['  workflow_dispatch:', '  push:', '    branches: [main]', '  schedule:', "    - cron: '17 6 * * *'"]);
   assert.doesNotMatch(t, /^\s*(pull_request|workflow_run|pull_request_target):/m);
+  assert.deepEqual(block(t, 'concurrency'), [
+    "  group: smoke-${{ github.event_name == 'push' && github.ref || github.run_id }}",
+    '  cancel-in-progress: true'
+  ]);
   const jobs = block(t, 'jobs');
   matrixChoice(t, 'smoke');
   assert.ok(jobs.some(l => l.trim() === 'runs-on: ${{ matrix.os }}'));
   assert.ok(jobs.some(l => l.trim() === 'run: node engine/bin/norn.mjs smoke'));
   assert.ok(jobs.some(l => /node-version: (2[2-9]|[3-9]\d)\b/.test(l)), 'node >= 22 (setup requires it)');
   assert.deepEqual(block(t, 'permissions').map(l => l.trim()), ['contents: read']);
+});
+
+test('smoke.yml: pushes share a group per ref; each schedule and workflow_dispatch run has its own group', () => {
+  const [group] = block(fs.readFileSync(F, 'utf8'), 'concurrency');
+  const choice = group.match(/github\.event_name == 'push' && (\S+) \|\| (\S+)/);
+  assert.equal(choice?.[1], 'github.ref', 'push');
+  assert.equal(choice?.[2], 'github.run_id', 'schedule and workflow_dispatch');
 });
 
 // ---------- ci.yml + nightly.yml on GitHub-hosted runners ----------
