@@ -104,7 +104,7 @@ test('S8a (b) the command, a pure function: new or resume, the placeholders, the
   const mf = cc(scr({ new: [SCRIPT], mcp: { file: '.cli/settings.json' } }));
   assert.deepEqual(mf.files, [{ name: 'PACK.md', text: O.system }, { name: '.cli/settings.json', text: MCP_JSON }]); noHole(mf);
   assert.throws(() => cc({ ...BASE, model: 'm' }), /no chat block/);
-  const ev = adapterFor('cli').chatEvents;
+  const ev = line => adapterFor('cli').chatEvents(line, { ...BASE, chat: { events: 'claude-stream-json' } });   // the reader by its key: with none, none (S11 (p))
   assert.deepEqual(ev(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } })), []);
   assert.deepEqual(ev(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi there' }] } })), [{ kind: 'text', text: 'hi there' }]);
 });
@@ -495,5 +495,14 @@ test('S11 (i) the files of a cli block leave the chat folder when another execut
     const last = gotGrok(p).find(g => g.input.endsWith('three'));
     assert.equal(last.agents, rolePack(p), 'back on the block: the pack is there again before its CLI reads stdin');
     assert.deepEqual(JSON.parse(last.mcp), { mcpServers: { norn: { command: chatMcp(p).command, args: chatMcp(p).args } } });
+  } finally { await chat.close(); }
+});
+
+// any-controller S11 r2: the hub keeps one memory per chat process and hands it to the reader with each line - the Grok reader counts the turn's model calls in it
+test('S11 (o) the hub passes the memory: a block on grok-stream-json whose CLI prints grok-mcp-allowed - the turn\'s usage line reads 23,258 (3 model calls), not the sum', async () => {
+  const p = gkProj('grok-mcp-allowed.jsonl'), chat = await mkGk(p, guarded([]));
+  try {
+    await sayIdle(chat, 'call norn_status');
+    assert.deepEqual(kinds(p, 'usage').filter(l => !l.est).map(l => l.ctx), [23258]);
   } finally { await chat.close(); }
 });

@@ -84,7 +84,8 @@ test('chatEvents L1: thinking on at its block start and off at its whole block; 
 // whose chat block says events grok-stream-json - the shipped preset grok, listed as a project entry. The key picks the reader, never a line's shape
 const GROK = expandPresets({ executors: { 'grok-astra': { preset: 'grok', model: 'gpt-6.3-astra' } } }).executors['grok-astra'];
 const AS_CLAUDE = { ...GROK, chat: { ...GROK.chat, events: 'claude-stream-json' } };
-const grok = (name, entry = GROK) => fx(name).split('\n').flatMap(l => adapterFor('cli').chatEvents(l, entry));
+// one memory for the lines of one recorded process (the hub keeps one per chat process: chat.mjs line)
+const grok = (name, entry = GROK, mem = {}) => fx(name).split('\n').flatMap(l => adapterFor('cli').chatEvents(l, entry, mem));
 const sumOf = (name) => { const u = JSON.parse(fx(name).trim().split('\n').at(-1)).usage; return u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens; };
 
 test('S11 (a) grok-new-plain: the session (its id, its model), one text, a turn ok, the context reading from the camelCase usage', () => {
@@ -151,4 +152,70 @@ test('S11 (f) the key picks the reader: the grok lines read as claude-stream-jso
     const via = fx(n).split('\n').flatMap(l => adapterFor('cli').chatEvents(l, cliEntry)), own = replay('claude', n).filter(e => e.kind !== 'rate');
     assert.deepEqual(via.map(({ own: _, ...e }) => e), own, `${n}: the same events, without the rate ones`);
   }
+});
+
+// any-controller S11 r2: the context reading of a turn that calls tools. A result line sums its turn's model calls, and each call reads the whole context
+// from the cache again: the reading is round(cache read / calls) + cache write + input, calls = the steps that asked for tools + 1, counted from the
+// stream (grokchat.mjs). grok-two-calls-one-step, grok-two-calls-serial, grok-plain-after: one session, turns 1-3; grok-usage-after.json: `grok usage` of it
+const USAGE = JSON.parse(fx('grok-usage-after.json')), TURNS = ['grok-two-calls-one-step.jsonl', 'grok-two-calls-serial.jsonl', 'grok-plain-after.jsonl'];
+const usageOf = name => JSON.parse(fx(name).trim().split('\n').at(-1)).usage;
+const ctxs = (name, mem) => kinds(grok(name, GROK, mem), 'usage').map(u => u.ctx);
+
+test('S11 (k) grok-two-calls-one-step through one memory: the events in order, the reading 30,470', () => {
+  const evs = grok('grok-two-calls-one-step.jsonl'), named = evs.map(e => (e.kind === 'tool' || e.kind === 'tool_start' ? `${e.kind}:${e.name}` : e.kind));
+  const search = ['tool_start:search_tool', 'tool:search_tool', 'result'];
+  assert.deepEqual(named, ['session', ...search, ...search, ...search, 'tool_start:mcp__norn__norn_status', 'tool:mcp__norn__norn_status', 'tool_start:mcp__norn__norn_inbox', 'tool:mcp__norn__norn_inbox', 'result', 'result', 'piece', 'text', 'usage', 'turn']);
+  const [st, inb] = kinds(evs, 'tool').slice(3), [r1, r2] = kinds(evs, 'result').slice(3);
+  assert.deepEqual([r1.id, r2.id], [st.id, inb.id], 'each Norn tool its own result');
+  assert.equal(kinds(evs, 'text')[0].text, 'done'); assert.equal(kinds(evs, 'turn')[0].ok, true);
+  assert.deepEqual(kinds(evs, 'usage'), [{ kind: 'usage', ctx: 30470 }], 'no est mark, no other field');
+});
+
+test('S11 (l) the reading against the CLI\'s own count of model calls: each of the three turns; grok-mcp-allowed 23,258; (a) and (b) keep theirs', () => {
+  assert.deepEqual(USAGE.turns.map(t => t.modelCalls), [4, 3, 1]);
+  TURNS.forEach((n, i) => {
+    const u = usageOf(n), calls = USAGE.turns[i].modelCalls;
+    assert.equal(u.cacheReadTokens, USAGE.turns[i].cachedReadTokens, `${n}: the fixture is that turn`);
+    assert.deepEqual(ctxs(n), [Math.round(u.cacheReadTokens / calls) + u.cacheWriteTokens + u.inputTokens], n);
+  });
+  assert.deepEqual(TURNS.map(n => ctxs(n)[0]), [30470, 18748, 18558]);
+  assert.deepEqual(ctxs('grok-mcp-allowed.jsonl'), [23258], '3 calls: 9,033 + 14,216 + 9');
+  assert.deepEqual(ctxs('grok-new-plain.jsonl'), [13255]); assert.deepEqual(ctxs('grok-resume-partial.jsonl'), [14291], 'one call: the sum, exact');
+});
+
+// lines the row writes: a call's started / completed (its times strings of digits, as the CLI prints them), and a result whose cache read is 1,200
+const INIT = JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1', model: 'm' });
+const tc = (sub, id, start, done) => JSON.stringify({ type: 'tool_call', subtype: sub, call_id: id, timestamp_ms: 5, tool_call: { ...(start === undefined ? {} : { startedAtMs: String(start) }), ...(done === undefined ? {} : { completedAtMs: String(done) }),
+  function: { name: 'search_tool', arguments: '{"query":"x"}', ...(sub === 'completed' ? { result: { success: { content: 'ok' } } } : {}) } } });
+const RES = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: 's1', usage: { inputTokens: 1, outputTokens: 2, cacheReadTokens: 1200, cacheWriteTokens: 10 } });
+const ctxAfter = rows => { const mem = {}; return [INIT, ...rows, RES].flatMap(l => adapterFor('cli').chatEvents(l, GROK, mem)).filter(e => e.kind === 'usage').map(e => e.ctx); };
+const ONE_STEP = 1200 / 2 + 10 + 1, TWO_STEPS = 1200 / 3 + 10 + 1;
+
+test('S11 (m) steps by time: 2 ms after the last completed is the same step; 600 ms after a new one; overlapping calls one step; a start with no time while none is open a new one', () => {
+  assert.deepEqual(ctxAfter([]), [1200 + 10 + 1], 'no tool: one call');
+  assert.deepEqual(ctxAfter([tc('started', 'a', 1000), tc('completed', 'a', 1000, 1050), tc('started', 'b', 1052), tc('completed', 'b', 1052, 1080)]), [ONE_STEP], '2 ms');
+  assert.deepEqual(ctxAfter([tc('started', 'a', 1000), tc('completed', 'a', 1000, 1050), tc('started', 'b', 1650), tc('completed', 'b', 1650, 1680)]), [TWO_STEPS], '600 ms');
+  assert.deepEqual(ctxAfter([tc('started', 'a', 1000), tc('started', 'b', 1010), tc('completed', 'a', 1000, 1050), tc('completed', 'b', 1010, 1060)]), [ONE_STEP], 'overlap');
+  assert.deepEqual(ctxAfter([tc('started', 'a', 1000), tc('completed', 'a', 1000, 1050), tc('started', 'b'), tc('completed', 'b')]), [TWO_STEPS], 'no startedAtMs, none open');
+});
+
+test('S11 (n) the count resets at a process\'s init and at a result: a refused turn (no result line) leaks into no next process, a turn into no next turn', () => {
+  const mem = {};
+  assert.deepEqual(ctxs('grok-mcp-refused.jsonl', mem), [], 'two steps, no result line');
+  assert.deepEqual(ctxs('grok-plain-after.jsonl', mem), [18558]);
+  const m2 = {}; ctxs('grok-mcp-refused.jsonl', m2);
+  assert.deepEqual(ctxs('grok-two-calls-serial.jsonl', m2), [18748], 'its own two steps, not four');
+  const m3 = {};
+  assert.deepEqual([...ctxs('grok-two-calls-one-step.jsonl', m3), ...ctxs('grok-two-calls-serial.jsonl', m3)], [30470, 18748]);
+  const tail = fx('grok-two-calls-serial.jsonl').trim().split('\n').filter(l => JSON.parse(l).type !== 'system'), m4 = {};
+  ctxs('grok-two-calls-one-step.jsonl', m4);
+  assert.deepEqual(tail.flatMap(l => adapterFor('cli').chatEvents(l, GROK, m4)).filter(e => e.kind === 'usage').map(e => e.ctx), [18748], 'the result line resets it, with no init between');
+});
+
+test('S11 (p) no entry, no reader: no event and no throw for a Claude Code result line and a Grok one, with no entry, an entry with no chat block, a key with no reader', () => {
+  const lastOf = n => fx(n).trim().split('\n').filter(l => JSON.parse(l).type === 'result').at(-1), ev = adapterFor('cli').chatEvents;
+  for (const l of [lastOf('claude-stream.jsonl'), lastOf('grok-new-plain.jsonl')]) {
+    assert.deepEqual(ev(l), [], 'no entry'); assert.deepEqual(ev(l, { type: 'cli' }), [], 'no chat block'); assert.deepEqual(ev(l, { type: 'cli', chat: { events: 'no-such-reader' } }), [], 'no reader');
+  }
+  assert.ok(ev(lastOf('claude-stream.jsonl'), { type: 'cli', chat: { events: 'claude-stream-json' } }).length > 0, 'the same line with its key reads');
 });
