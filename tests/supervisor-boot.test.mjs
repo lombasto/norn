@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { startSupervisor, bootPath, sweepLost, recordEnd, hbPath, pidGone } from '../engine/lib/runs.mjs';
+import { startSupervisor, sweepLost, recordEnd, hbPath, pidGone } from '../engine/lib/runs.mjs';
+import { bootPath } from '../engine/lib/runfacts.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
