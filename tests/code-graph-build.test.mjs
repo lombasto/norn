@@ -164,7 +164,7 @@ for (const lang of ['js', 'py', 'rs']) {
     const r = repoOf(lang), want = JSON.parse(fs.readFileSync(path.join(FIX, lang, 'expected.json'), 'utf8')).calls;
     for (const [file, calls] of Object.entries(want)) {
       const got = code('query', 'calls', '--file', file, '--repo', r.repo, '--state', r.state);
-      assert.deepEqual(got.calls.map(({ line, col, name, how, candidates, targets }) => ({ line, col, name, how, candidates, targets })), calls, file);
+      assert.deepEqual(got.calls.map(({ file, caller, ...site }) => site), calls, file);
       assert.ok(got.calls.every(c => (c.how === 'external' || c.how === 'unresolved') === (c.candidates === 0) && typeof c.why === (c.candidates ? 'undefined' : 'string')), file);
       const amb = calls.filter(c => c.how === 'ambiguous');
       assert.ok(amb.length && amb.every(c => c.candidates > 1 && c.targets.length === c.candidates), `${file}: an ambiguous site keeps its whole list`);

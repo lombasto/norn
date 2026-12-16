@@ -4,6 +4,7 @@
 // with one wrong edge and one missed import shows both, below the bar; the draw is stratified by how and the seed is recorded.
 // S4b: `norn-code grade calls` grades definition bounds and call edges (scip-typescript, jedi, rust-analyzer's SCIP): on each fixture
 // no definition is wrong, no chosen call edge is wrong and an ambiguous site lists the grader's target among its candidates.
+// reads: engine/code-rs/**, tests/fixtures/code-graph/**
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -83,6 +84,12 @@ test('the draw: stratified by how (equal shares, a small stratum whole), the see
   assert.deepEqual(strip(a), strip(b));
 });
 
+// Only classes that choose a target have precision. A null p means the grader could not measure that class.
+const callPrecision = {
+  javascript: { import: 1, local: 1, 'method-unique': null, qualified: 1, self: 1 }, typescript: {},
+  python: { import: 1, local: 1, 'method-unique': null, qualified: 1, self: 1 },
+  rust: { import: 1, local: 1, 'method-unique': 1, qualified: 1, self: 1 },
+};
 for (const [fx, langs] of Object.entries(LANGS)) {
   test(`grade calls on fixture ${fx}: no definition wrong, no chosen call edge wrong, an ambiguous site contains the target, the grade file written`, t => {
     if (fx === 'py' && !uv) { t.skip('uv is not on PATH: jedi reads n/a'); return; }
@@ -92,6 +99,8 @@ for (const [fx, langs] of Object.entries(LANGS)) {
     for (const l of langs) {
       const L = g.langs[l];
       assert.ok(L && L.na === null, `${l} graded`);
+      const precision = Object.entries(L.calls.classes).filter(([, c]) => c.precision).map(([how, c]) => [how, c.precision.p]);
+      assert.deepEqual(Object.fromEntries(precision), callPrecision[l], l);
       for (const [kind, c] of Object.entries(L.defs.classes)) assert.equal(c.wrong, 0, `${l}/def/${kind}: ${JSON.stringify(L.defs.disagreements)}`);
       assert.ok(Object.values(L.defs.classes).some(c => c.graded > 0), `${l} defs graded`);
       assert.equal(L.defs.recall.p, 1, `${l} def recall: ${JSON.stringify(L.defs.missed)}`);

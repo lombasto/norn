@@ -67,14 +67,13 @@ enum Truth {
 }
 
 pub(crate) fn lang_of_row(files: &Map<String, Value>, from: &str) -> Option<&'static str> {
-    match files.get(from).and_then(|r| r["lang"].as_str()) {
-        Some("js") if matches!(crate::paths::ext(from), "ts" | "tsx" | "mts" | "cts") => {
-            Some("typescript")
-        }
-        Some("js") => Some("javascript"),
-        Some("py") => Some("python"),
-        Some("rs") => Some("rust"),
-        _ => match basename(from) {
+    match files
+        .get(from)
+        .and_then(|r| r["lang"].as_str())
+        .and_then(lang::Dialect::from_key)
+    {
+        Some(lang) => Some(lang.grader(from)),
+        None => match basename(from) {
             "Cargo.toml" => Some("rust"),
             "pyproject.toml" => Some("python"),
             "package.json" | "tsconfig.json" | "jsconfig.json" => Some("javascript"),

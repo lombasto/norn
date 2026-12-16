@@ -264,7 +264,7 @@ fn index(a: &Args) -> Result<Built, String> {
         let mut e = out.info.remove(p).unwrap_or_default();
         e.insert(
             "lang".into(),
-            json!(lang_of(p).map_or("manifest", |l| l.name())),
+            json!(lang_of(p).map_or("manifest", |l| l.dialect().key())),
         );
         if lang_of(p).is_none() && !MANIFESTS.contains(&paths::basename(p)) {
             e.insert("lang".into(), Value::Null);
@@ -563,7 +563,7 @@ fn query(verb: &str, a: &Args, target: &str) -> Result<Value, String> {
             let l = lang_of(f).expect("a holder is a source file");
             let src = &bytes[&files[f]];
             lang::with_tree(l, f, src, |_, tq, tree| {
-                symbols::occurrences(l.name(), tq, tree, src, target)
+                symbols::occurrences(l.dialect().key(), tq, tree, src, target)
             })
             .unwrap_or_default()
             .into_iter()
@@ -596,7 +596,7 @@ fn graph_of(a: &Args) -> Result<(Value, calls::Graph), String> {
             Ok(((*p).clone(), (f, d)))
         })
         .collect::<Result<_, String>>()?;
-    Ok((o.res, calls::Graph::new(&o.b.snap, facts)))
+    Ok((o.res, calls::Graph::new(&o.b.snap, facts)?))
 }
 
 /// `query calls --file F` (each call site of F, resolved) | `query calls --all` (the count of call sites per language and how)
@@ -618,7 +618,7 @@ fn query_calls(a: &Args, target: &str) -> Result<Value, String> {
         .par_iter()
         .map(|(p, f)| {
             (
-                f.lang.clone(),
+                f.lang.key().to_string(),
                 g.sites(p)
                     .into_iter()
                     .map(|x| x.0["how"].as_str().unwrap_or("").to_string())
