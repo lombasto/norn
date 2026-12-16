@@ -51,10 +51,12 @@ function census() {
   syncBuiltinESMExports();   // the engine's named imports see the patched forms
   return { seen, undo: () => { for (const [[mod, k], fn] of orig) mod[k] = fn; syncBuiltinESMExports(); } };
 }
-/** the scan children (`norn adopt scan`) the dashboard starts from now: their count and how many ended */
+/** the scan children (`norn adopt scan`) the dashboard starts from now: their count and how many landed */
+// CI-49808808130: landed = the child's callback chain settled (metaCli polls every store after the exit, then resolves, and the route
+// keeps the facts), counted a macrotask later - a wait on the child's end plus 300 ms let a slow poll put the scan's tail in the timed GET
 function scanChildren() {
-  const fn = cp.execFile, n = { started: 0, ended: 0 };
-  cp.execFile = function (exe, args, opt, cb) { if (Array.isArray(args) && args.includes('adopt') && args.includes('scan')) { n.started++; const done = cb; cb = (...a) => { n.ended++; return done(...a); }; } return fn.call(this, exe, args, opt, cb); };
+  const fn = cp.execFile, n = { started: 0, landed: 0 };
+  cp.execFile = function (exe, args, opt, cb) { if (Array.isArray(args) && args.includes('adopt') && args.includes('scan')) { n.started++; const done = cb; cb = (...a) => { const p = done(...a); Promise.resolve(p).finally(() => setImmediate(() => { n.landed++; })); return p; }; } return fn.call(this, exe, args, opt, cb); };
   syncBuiltinESMExports();
   return { n, undo: () => { cp.execFile = fn; syncBuiltinESMExports(); } };
 }
@@ -68,9 +70,8 @@ test('the first /api/adopt after a restart answers the boot scan: under FIRST_MS
     realRepo(f.pa.root);
     kids = scanChildren();
     await f.restart();   // a new dashboard: no scan kept
-    // the boot scan is the refresher's child; its answer lands a moment after the child ends (the stores' poll, then the cache)
-    const landed = await until(() => kids.n.ended > 0, 60000);
-    await new Promise(r => setTimeout(r, 300));
+    // the boot scan is the refresher's child; its answer lands after the child ends (the stores' poll, then the cache): wait for that
+    const landed = await until(() => kids.n.landed > 0, 60000);   // CI-49808808130: on the landed answer, not the end + 300 ms
     const c = census(); let a;
     try { a = await timedGet(f, '/api/adopt?project=kestrel'); } finally { c.undo(); }
     assert.equal(a.status, 200, JSON.stringify(a.data).slice(0, 300));
