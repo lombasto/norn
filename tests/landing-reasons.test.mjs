@@ -1,5 +1,5 @@
 // The same refused PR through the follower and the mechanical landing. Only the slop door needs real git.
-// reads: engine/bin/norn.mjs, engine/bin/cmd/run.mjs, engine/bin/cmd/lanes.mjs
+// reads: engine/bin/cmd/run.mjs, engine/bin/cmd/lanes.mjs, engine/lib/landing.mjs, engine/lib/mergeland.mjs, engine/lib/checkins.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
