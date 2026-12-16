@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathKey } from './config.mjs';
 import { STALE_MS, beatWrite } from './heartbeat.mjs';
-import { RunRefused } from './runerrors.mjs';
+import { RunRefused, reason } from './runerrors.mjs';
 import { readJson } from './runfacts.mjs';
 
 // ---------- worktree lock: state/locks/<sha1(worktree)>.json {run, pid, ts} ----------
@@ -47,9 +47,9 @@ export function acquireLock(locksDir, wt, { run, pid = process.pid, staleMs = ST
       if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
       const cur = readJson(file);
       const ts = cur ? Date.parse(cur.ts) : NaN;
-      if (!cur || !(Date.now() - ts > staleMs)) throw new RunRefused(`worktree ${wt} is held by ${cur?.run ?? '(being written)'} pid ${cur?.pid ?? '?'}`, 3);
+      if (!cur || !(Date.now() - ts > staleMs)) throw RunRefused.from(reason('tree', `worktree ${wt} is held by ${cur?.run ?? '(being written)'} pid ${cur?.pid ?? '?'}`, { tree: wt, ...(cur?.run ? { run: cur.run } : {}) }), 3);
       try { fs.unlinkSync(file); } catch { /* another breaker: retry acquisition */ }
     }
   }
-  throw new RunRefused(`worktree ${wt}: lock contended`, 3);
+  throw RunRefused.from(reason('tree', `worktree ${wt}: lock contended`, { tree: wt }), 3);
 }

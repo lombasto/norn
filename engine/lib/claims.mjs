@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { reason } from './runerrors.mjs';
 import { ClaimsError, fetchRefs, readClaims, casClaims, under } from './claimsref.mjs';
 import { overlapOf, wholeRepo, verdict } from './collide.mjs';
 import { syncPolicy } from './policy.mjs';
@@ -44,7 +45,7 @@ const owned = c => c?.kind === 'work' || c?.kind === 'leader';
 const who = c => (c.kind === 'leader' ? `${c.home}/${c.role} leader` : `${c.home}/${c.lane}`);
 const sameSet = (a = [], b = []) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 const unchanged = (c, me) => c?.kind === 'work' && c.home === me.home && c.branch === me.branch && sameSet(c.items, me.items) && sameSet(c.scope, me.scope) && !!c.none === !!me.none && (c.scope_why ?? null) === (me.scope_why ?? null) && sameSet(c.touched, me.touched);
-const netErr = e => e instanceof ClaimsError && /^git (fetch|push)\b/.test(e.message);
+const netErr = e => e instanceof ClaimsError && ['fetch', 'push'].includes(e.operation);
 const UNREACHABLE = 'claim: ledger unreachable', BUSY = 'claims branch busy (3 rejected rounds); the next fill pass tries again';
 
 // up to ROUNDS CAS rounds under the caller's lock. step(claims) -> a result (done, no push) | { edits, msg, ok, landed(claims) }.
@@ -249,9 +250,9 @@ export function claimLeader(f, { project, home, seen = {}, now = Date.now(), pol
 export function leaderWhy(state, f, { project, now = Date.now(), pol = syncPolicy() }) {
   const l = readSync(state, 'leader'), key = leaderKey(project);
   if (l.key === key && now - l.confirmed_ms <= pol.fence_s * 1000) return null;
-  if (l.key === key) return `merge leader claim not confirmed for ${Math.floor((now - l.confirmed_ms) / 1000)} s (fenced)`;
+  if (l.key === key) return reason('leader', `merge leader claim not confirmed for ${Math.floor((now - l.confirmed_ms) / 1000)} s (fenced)`, l.home ? { home: l.home } : undefined);
   const c = localClaims(f)[key];
-  return c?.kind === 'leader' ? `merge leader is ${c.home}` : 'no merge leader confirmed yet (the tick claims it)';
+  return c?.kind === 'leader' ? reason('leader', `merge leader is ${c.home}`, { home: c.home }, false) : reason('leader', 'no merge leader confirmed yet (the tick claims it)');
 }
 /** the claims as last fetched (no network; {} with no ledger endpoint f, before its repo exists or before a first fetch). A git failure
  *  throws: read as {} it restarted every foreign claim's stale timer */

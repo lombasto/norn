@@ -11,7 +11,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { claimsPass } from '../engine/lib/tick.mjs';
 import { tickMergeq } from '../engine/lib/mergeq.mjs';
 import { followerPrs } from '../engine/lib/mergeland.mjs';
-import { claimDoor, queueRun, readiness, fillQueue } from '../engine/lib/runs.mjs';
+import { claimDoor, queueRun, readiness, fillQueue, startRun } from '../engine/lib/runs.mjs';
 import { hbPath } from '../engine/lib/heartbeat.mjs';
 import { RunRefused } from '../engine/lib/runerrors.mjs';
 import { readSync, leaderKey, workKey } from '../engine/lib/claims.mjs';
@@ -224,6 +224,7 @@ test('a non-leader home refuses to queue a MERGE; a MERGE queued there before is
   fs.writeFileSync(brief, 'mode: done\n'); fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(budget_file, JSON.stringify({ max_claude_workers: 0 }));
   const o = { state: g.b.state, locksDir: path.join(g.t, 'locks'), executor: 'fake', lane: 'm', stage: 'MERGE', brief, worktree: wt, notes: path.join(g.t, 'N.md'),
     policy: { auto_resume_max: 0, sync: POL }, tick: null, budget_file, now: T0 + S };
+  assert.throws(() => startRun({ ...o, git_ledger: g.b.ledger }), { code: 3, message: 'MERGE: merge leader is a - this home only opens PRs' });
   assert.throws(() => queueRun({ ...o, git_ledger: g.b.ledger }), e => e instanceof RunRefused && e.code === 3 && /^MERGE: merge leader is a - this home only opens PRs$/.test(e.message));
   // queued before the door (no ledger in its spec then); the ledger is in the spec now: the walk withdraws it with the leader's words
   const id = queueRun(o).run, specFile = path.join(g.b.state, 'runs', `${id}.queue.json`);
@@ -233,6 +234,30 @@ test('a non-leader home refuses to queue a MERGE; a MERGE queued there before is
   assert.ok(!row.terms.some(t => /^(cap|resources)/.test(t)), row.terms.join('; '));
   fillQueue(g.b.state, { now: T0 + S, resources: () => ({ free_gb: 64, cpu_pct: 99 }) });
   assert.equal(g.b.item(id).state, 'withdrawn');
+  const reason = { kind: 'leader', retry: false, resource: { home: 'a' }, text: row.withdraw };
+  assert.deepEqual(row.reasons, [{ ...reason, text: `withdraw: ${row.withdraw}` }]);
+  assert.deepEqual(row.terms, row.reasons.map(r => r.text));
+  assert.throws(() => startRun({ ...o, git_ledger: g.b.ledger }), { code: 3, reason });
+});
+
+test('a MERGE waits for first confirmation and for its own fenced leader claim, without withdrawal', () => {
+  const { a, t } = rig(), brief = path.join(t, 'brief.md'), worktree = path.join(t, 'wt'), budget_file = path.join(t, 'budget.json');
+  fs.writeFileSync(brief, 'mode: done\n'); fs.mkdirSync(worktree); fs.writeFileSync(budget_file, '{}');
+  const id = queueRun({ state: a.state, locksDir: path.join(t, 'locks'), executor: 'fake', lane: 'm', stage: 'MERGE', brief, worktree,
+    notes: path.join(t, 'N.md'), policy: { auto_resume_max: 0, sync: POL }, tick: null, git_ledger: a.ledger, budget_file, now: T0 }).run;
+  const waits = (now, why) => {
+    const [row] = readiness(a.state, { now });
+    assert.deepEqual([row.id, row.ready, row.withdraw, row.terms], [id, false, undefined, [`MERGE: ${why} - this home only opens PRs`]]);
+    assert.deepEqual(fillQueue(a.state, { now }), []);
+    assert.equal(a.item(id).state, 'queued');
+    return row;
+  };
+  const none = waits(T0, 'no merge leader confirmed yet (the tick claims it)');
+  a.pass(T0);
+  const fenced = waits(T0 + 3001 * S, 'merge leader claim not confirmed for 3001 s (fenced)');
+  assert.deepEqual([none.reasons, fenced.reasons], [[{ kind: 'leader', retry: true, text: none.terms[0] }],
+    [{ kind: 'leader', retry: true, resource: { home: 'a' }, text: fenced.terms[0] }]]);
+  for (const row of [none, fenced]) assert.deepEqual(row.terms, row.reasons.map(r => r.text));
 });
 
 // slop C16: the stage is case-insensitive everywhere (usageguard isMergeStage) - `--stage merge` is a MERGE for the leader gate and

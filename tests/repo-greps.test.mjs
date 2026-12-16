@@ -23,6 +23,20 @@ test('readers of stop syntax, run errors, CPU, beats and locks do not import the
   assert.deepEqual(readers.filter(f => launcher.test(fs.readFileSync(path.join(REPO, f), 'utf8'))), []);
 });
 
+test('queue and claims decisions never match display words', () => {
+  const old = /leaderGone|\/\^MERGE: merge leader is |CAPACITY_TERM|\.includes\(\s*['"]fill\.merge_reserve['"]/;
+  const value = String.raw`\b(?:(?:text|why|message)\b|terms\s*(?:\??\.\s*)?(?:\[[^\]]+\]|\w+\([^)]*\)))`;
+  const match = String.raw`\??\.\s*(?:test|includes|startsWith|match)\s*\(`;
+  const words = new RegExp(String.raw`${value}\s*${match}|${match}\s*(?:\w+\??\.)*${value}`);
+  const member = new RegExp(String.raw`\bterms\??\.\w+\(\s*\(?(\w+)\)?\s*=>[^;]*(?:\b\1\s*${match}|${match}\s*\1\b)`);
+  const hits = [];
+  for (const file of ['runs.mjs', 'claims.mjs']) {
+    const lines = fs.readFileSync(path.join(ENGINE, 'lib', file), 'utf8').split('\n');
+    lines.forEach((line, i) => { if (old.test(line) || words.test(line) || member.test(line)) hits.push(`${file}:${i + 1}: ${line.trim()}`); });
+  }
+  assert.deepEqual(hits, []);
+});
+
 // from tests/dash-shell-1123.test.mjs (X2c): no file of the engine, the docs or the top-level docs names the retired page or links to it
 test('X2c grep: engine/, docs/ and *.md name no tab=controller, Controller page, Controller tab, data-tab="controller"', () => {
   const ROOT = path.dirname(ENGINE), bad = /tab=controller|Controller page|Controller tab|data-tab="controller"/, hits = [];

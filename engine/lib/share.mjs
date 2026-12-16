@@ -4,6 +4,8 @@
 // Machine budget (local/budget.json) key project_workers: { "<project>": { reserve_claude_workers, max_claude_workers_project } }.
 // reserve = slots kept free for the project while it has queued work (lent to the others while it has none); ceiling = the most it
 // may hold at once. Defaults: reserve 0, ceiling = the machine cap - with no keys set the fill is the plain fair fill.
+import { reason } from './runerrors.mjs';
+
 export const SHARE_KEY = 'project_workers';
 export const RESERVE = 'reserve_claude_workers', CEILING = 'max_claude_workers_project';
 const capOf = budget => (Number.isInteger(budget?.max_claude_workers) ? budget.max_claude_workers : null);
@@ -28,7 +30,7 @@ export function sharesProblem(budget) {
   return `the reserves add up to ${sum} (${list}), ${sum - cap} more than max_claude_workers ${cap}: lower a reserve or raise the cap`;
 }
 /**
- * May `project` take one free Claude slot now? null = yes, else the words (a fill term). The caller has checked that the machine cap
+ * May `project` take one free Claude slot now? null = yes, else a share reason. The caller has checked that the machine cap
  * has room. live: { project: running Claude workers } (every project, the caller's pending starts included); waiting: { project:
  * { n: queued runs that wait only for capacity, since: ms the project has waited (its oldest such run, or its last start if later) } }
  * for the OTHER projects; mine: the same `since` for this project. Order: the project's ceiling, then its own reserve (a slot of its
@@ -39,16 +41,16 @@ export function slotVerdict({ budget, project, live, waiting, mine }) {
   const cap = capOf(budget);
   if (cap === null) return null;
   const n = p => live[p] ?? 0, me = shareOf(budget, project);
-  if (me.ceiling !== null && n(project) >= me.ceiling) return `ceiling: ${project} runs ${n(project)} Claude worker(s), ${CEILING} ${me.ceiling}`;
+  if (me.ceiling !== null && n(project) >= me.ceiling) return reason('share', `ceiling: ${project} runs ${n(project)} Claude worker(s), ${CEILING} ${me.ceiling}`, { projects: [project] });
   if (n(project) < me.reserve) return null;
   const free = cap - Object.values(live).reduce((a, b) => a + b, 0);
   if (free <= 0) return null;   // the cap check says full (not this rule's words)
   const others = Object.entries(waiting).filter(([p, w]) => p !== project && w.n > 0 && (shareOf(budget, p).ceiling ?? Infinity) > n(p));
   const held = others.map(([p, w]) => [p, Math.max(0, Math.min(shareOf(budget, p).reserve - n(p), w.n))]).filter(([, h]) => h > 0);
   const kept = held.reduce((a, [, h]) => a + h, 0);
-  if (free <= kept) return `reserved: the free Claude slot is kept for ${held.map(([p, h]) => `${p} (${RESERVE}, ${h} owed)`).join(', ')}`;
+  if (free <= kept) return reason('share', `reserved: the free Claude slot is kept for ${held.map(([p, h]) => `${p} (${RESERVE}, ${h} owed)`).join(', ')}`, { projects: held.map(([p]) => p) });
   const owed = new Map(held);
   const ahead = others.filter(([p, w]) => w.n > (owed.get(p) ?? 0) && (w.since < mine || (w.since === mine && p < project))).sort(([a, x], [b, y]) => x.since - y.since || (a < b ? -1 : 1));
-  if (free - kept <= ahead.length) return `share: the next Claude slot goes to ${ahead[0][0]} (waiting since ${new Date(ahead[0][1].since).toISOString().slice(0, 16)}Z)`;
+  if (free - kept <= ahead.length) return reason('share', `share: the next Claude slot goes to ${ahead[0][0]} (waiting since ${new Date(ahead[0][1].since).toISOString().slice(0, 16)}Z)`, { projects: [ahead[0][0]] });
   return null;
 }
