@@ -97,6 +97,10 @@ test('a merge reserve yields to younger work and claims no share, but stays ahea
   const next = a.queue({ policy: { fill: { merge_reserve: 0 } } });
   a.backdate(60e3);
   assert.equal(a.row(next).ready, true);
+  const row = a.row(first);
+  assert.deepEqual(row.reasons, [{ kind: 'cap', retry: true, resource: { key: 'max_claude_workers', reserve: true }, text: row.terms[0] }]);
+  assert.deepEqual(row.terms, row.reasons.map(r => r.text));
+  assert.deepEqual(a.row(next).reasons, []);
 });
 
 test('an exhausted cap holds younger rows in order and both wait for a share', () => {
@@ -106,6 +110,25 @@ test('an exhausted cap holds younger rows in order and both wait for a share', (
   assert.deepEqual(a.row(first).terms, ['cap: 1 claude workers running, budget max_claude_workers=1']);
   assert.deepEqual(a.row(next).terms, [`cap max_claude_workers: kept for ${first} (fill order per cap)`]);
   assert.equal(slotWaiters(b.state, { resources: () => COOL }).a.n, 2);
+  const full = a.row(first), behind = a.row(next);
+  assert.deepEqual(full.reasons, [{ kind: 'cap', retry: true, resource: { key: 'max_claude_workers', reserve: false }, text: full.terms[0] }]);
+  assert.deepEqual(behind.reasons, [{ kind: 'cap-order', retry: true, resource: { keys: ['max_claude_workers'], runs: [first] }, text: behind.terms[0] }]);
+  for (const row of [full, behind]) assert.deepEqual(row.terms, row.reasons.map(r => r.text));
+});
+
+test('withdrawal, FIFO, direct precedence and fair shares ignore even misleading display words', async () => {
+  const { permanent, blocksCap, onlyCapacity } = await import('../engine/lib/runs.mjs');
+  const decisions = r => [permanent(r), blocksCap(r), onlyCapacity([r]), onlyCapacity([r], { share: true })];
+  for (const [kind, retry, reserve, expected] of [
+    ['leader', false, false, [true, false, false, false]], ['leader', true, false, [false, false, false, false]],
+    ['cap', true, true, [false, false, true, false]], ['cap', true, false, [false, true, true, true]],
+    ['cap-order', true, false, [false, false, true, true]], ['resources', true, false, [false, false, true, true]],
+    ['share', true, false, [false, true, false, false]],
+  ]) {
+    for (const text of ['MERGE: merge leader is a', 'cap: full', 'resources: fill.merge_reserve', 'other words'])
+      assert.deepEqual(decisions({ kind, retry, resource: { reserve }, text }), expected, `${kind}: ${text}`);
+  }
+  assert.equal(onlyCapacity([{ kind: 'cap-order' }, { kind: 'pause', text: 'cap: full' }]), false);
 });
 
 test('reserve across projects: a merge waiting in project B is reserved against project A\'s lane once the merge slots are taken', () => {

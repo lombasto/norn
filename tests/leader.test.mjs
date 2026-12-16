@@ -234,6 +234,10 @@ test('a non-leader home refuses to queue a MERGE; a MERGE queued there before is
   assert.ok(!row.terms.some(t => /^(cap|resources)/.test(t)), row.terms.join('; '));
   fillQueue(g.b.state, { now: T0 + S, resources: () => ({ free_gb: 64, cpu_pct: 99 }) });
   assert.equal(g.b.item(id).state, 'withdrawn');
+  const reason = { kind: 'leader', retry: false, resource: { home: 'a' }, text: row.withdraw };
+  assert.deepEqual(row.reasons, [{ ...reason, text: `withdraw: ${row.withdraw}` }]);
+  assert.deepEqual(row.terms, row.reasons.map(r => r.text));
+  assert.throws(() => startRun({ ...o, git_ledger: g.b.ledger }), { code: 3, reason });
 });
 
 test('a MERGE waits for first confirmation and for its own fenced leader claim, without withdrawal', () => {
@@ -246,10 +250,14 @@ test('a MERGE waits for first confirmation and for its own fenced leader claim, 
     assert.deepEqual([row.id, row.ready, row.withdraw, row.terms], [id, false, undefined, [`MERGE: ${why} - this home only opens PRs`]]);
     assert.deepEqual(fillQueue(a.state, { now }), []);
     assert.equal(a.item(id).state, 'queued');
+    return row;
   };
-  waits(T0, 'no merge leader confirmed yet (the tick claims it)');
+  const none = waits(T0, 'no merge leader confirmed yet (the tick claims it)');
   a.pass(T0);
-  waits(T0 + 3001 * S, 'merge leader claim not confirmed for 3001 s (fenced)');
+  const fenced = waits(T0 + 3001 * S, 'merge leader claim not confirmed for 3001 s (fenced)');
+  assert.deepEqual([none.reasons, fenced.reasons], [[{ kind: 'leader', retry: true, text: none.terms[0] }],
+    [{ kind: 'leader', retry: true, resource: { home: 'a' }, text: fenced.terms[0] }]]);
+  for (const row of [none, fenced]) assert.deepEqual(row.terms, row.reasons.map(r => r.text));
 });
 
 // slop C16: the stage is case-insensitive everywhere (usageguard isMergeStage) - `--stage merge` is a MERGE for the leader gate and
