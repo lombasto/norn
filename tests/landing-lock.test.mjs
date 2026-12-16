@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { landPass } from '../engine/lib/landing.mjs';
-import { acquireLock, lockPath, normWt, releaseLock, releaseLockAsync } from '../engine/lib/runs.mjs';
+import { acquireLock, lockPath, normWt, releaseLock, releaseLockAsync } from '../engine/lib/wtlock.mjs';
 import { mergeWtPath, slotKey } from '../engine/lib/mergewt.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
