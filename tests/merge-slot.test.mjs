@@ -30,7 +30,7 @@ function machine(budget) {
         policy: { auto_resume_max: 0, fill: { min_free_gb: 4, max_cpu_pct: 90, merge_reserve: 1 } }, tick: null, budget, budget_file, ...o }; };
     p.queue = (o = {}) => queueRun(p.opts(o)).run;
     // a live Claude worker with no process (stage MERGE = a live merge): a start record + a fresh heartbeat file
-    p.live = (stage = 'BUILD') => { const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: `${name}-live-${++n}`, stage, worktree: 'w', brief } }).id;
+    p.live = (stage = 'BUILD', kind = 'worker') => { const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind, executor: 'fake', lane: `${name}-live-${++n}`, stage, worktree: 'w', brief } }).id;
       fs.mkdirSync(path.join(state, 'hb'), { recursive: true }); fs.writeFileSync(hbPath(state, id), JSON.stringify({ run: id })); return id; };
     p.row = (id, res = COOL) => readiness(state, { resources: () => res }).find(r => r.id === id);
     // the records' second-resolution ts decide who waited longest (the fair share): backdate them, never lean on the wall clock
@@ -39,6 +39,21 @@ function machine(budget) {
   };
   return { t, project };
 }
+
+test('a check-in never counts against the worker cap and a full cap never refuses it', () => {
+  const a = machine({ max_claude_workers: 1 }).project('a');
+  a.live('BUILD', 'checkin');
+  const lane = a.queue(), checkin = a.queue({ kind: 'checkin' });
+  assert.equal(a.row(lane).ready, true);
+  assert.equal(a.row(checkin).ready, true, 'the dry walk has given the only worker slot to the lane');
+});
+
+test('a landing run takes the merge slot first even when a normal slot is free', () => {
+  const a = machine({ max_claude_workers: 1, merge_workers: 1 }).project('a');
+  const merge = a.queue({ stage: 'MERGE' }), lane = a.queue();
+  assert.equal(a.row(merge).merge_slot, true);
+  assert.equal(a.row(lane).ready, true);
+});
 
 test('cap 3 + merge_workers 1, 3 lanes running and CPU over the gate: a queued MERGE starts in one fill, a queued lane waits', async () => {
   const m = machine({ max_claude_workers: 3, merge_workers: 1 });
