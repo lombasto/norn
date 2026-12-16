@@ -6,8 +6,7 @@
 // account. Node built-ins only; the transcript tail is the Runs page's (agents.mjs), the file finders the harness adapters'.
 import { tail, codexInfo, codexInfoA, agyInfo, subFiles } from './agents.mjs';
 import { runTranscript } from './standing.mjs';
-import { findRollout, findRolloutA } from './harness/codex.mjs';
-import { parseCodexLog } from './runs.mjs';
+import { findRollout, findRolloutA, parseCodexLog } from './harness/codex.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';

@@ -2,14 +2,14 @@
 // are tailed incrementally (byte offset cache; only complete appended lines are parsed). Unknown records are ignored (design 13).
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseCodexLog, runOrder } from './runs.mjs';
+import { runOrder } from './runs.mjs';
 import { doerOf } from './crew.mjs';
 import { handoffOf } from './handoffs.mjs';
 import { findTranscript, findTranscriptA, usageCtx } from './harness/claude.mjs';
 import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { ctxView } from './ctxlimit.mjs';
 import { critiqueOfNode } from './critique.mjs';
-import { findRollout, findRolloutA } from './harness/codex.mjs';
+import { findRollout, findRolloutA, parseCodexLog } from './harness/codex.mjs';
 import { usageCtx as agyUsageCtx } from './harness/agy.mjs';
 import { claudeTranscript, runHarness } from './executors.mjs';
 import { statS, statA, readdirS, readdirA, readJsonS, readText, readTextA } from './fsnap.mjs';
