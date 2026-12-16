@@ -13,7 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolveShim, findExe } from './paths.mjs';
-import { loadPresets, presetSearch } from './presets.mjs';
+import { loadPresets, presetEnv, presetSearch } from './presets.mjs';
 import { BUILT_IN, BUILTIN, MACHINE_FAMILIES, isTyped } from './executors.mjs';
 import { adapterFor } from './harness/index.mjs';
 
@@ -90,7 +90,7 @@ function presetPart(live) {
 /** the default `run` of a refresh: the command spec spawned (an npm shim resolved), stdin written, 20 s at most -> { status, stdout, stderr, error } */
 export function runModels(spec) {
   const sp = resolveShim(spec.exe, spec.args);
-  const r = spawnSync(sp.exe, sp.args, { input: spec.stdin ?? '', encoding: 'utf8', timeout: spec.timeout_ms ?? 20000, windowsHide: true, maxBuffer: 64 << 20, cwd: os.tmpdir() });
+  const r = spawnSync(sp.exe, sp.args, { env: presetEnv(spec), input: spec.stdin ?? '', encoding: 'utf8', timeout: spec.timeout_ms ?? 20000, windowsHide: true, maxBuffer: 64 << 20, cwd: os.tmpdir() });
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? r.error.code || r.error.message : null };
 }
 const firstLine = s => String(s ?? '').trim().split(/\r?\n/)[0].slice(0, 200);
@@ -116,7 +116,7 @@ function askPreset(p, was, { exe, env, run, at }) {
   const how = [p.exe, ...p.model_list.args].join(' ');
   let got = null, error = exe ? null : `${p.exe} not detected (${presetSearch(p, env)})`;
   if (exe) try {
-    const r = run({ exe, args: p.model_list.args, timeout_ms: 20000 });
+    const r = run({ exe, args: p.model_list.args, switches: p.switches, timeout_ms: 20000 });
     got = !r.error && r.status === 0 ? readModelList(r.stdout, p.model_list) : null;
     if (!got) error = r.error ? `no answer (${r.error})` : r.status ? `exit ${r.status}: ${firstLine(r.stderr) || 'no list'}` : 'no id line in its answer';
   } catch (e) { error = e.message; }   // the spawn failed: an error row for this preset, the other sources go on

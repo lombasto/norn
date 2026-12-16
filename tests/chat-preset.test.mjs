@@ -4,6 +4,7 @@
 // S8b: an entry may say its own tools are off (caps.chat_tools off, chat.tools_off); the hub watches the tool calls it prints and marks a breach.
 // (chatProblems in executors.mjs, chatCommand in harness/cli.mjs; the header below is a list of files and nothing else: reads-headers.test.mjs)
 // reads: engine/lib/executors.mjs, engine/lib/harness/cli.mjs, engine/lib/chat.mjs, engine/dash/routes/controller.mjs
+// reads: engine/presets/*.json, tests/fixtures/chat/grok-*.jsonl
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -428,7 +429,8 @@ const [fx, ...args] = process.argv.slice(2), sid = args[args.findIndex(a => a ==
 const has = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 let input = ''; process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => { input += d; }).on('end', () => {
-  fs.appendFileSync('got-grok.jsonl', JSON.stringify({ args, input, agents: has('AGENTS.md'), mcp: has('.mcp.json') }) + '\\n');
+  const switches = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^GROK_(CLAUDE|CURSOR|CODEX)_\\w+_ENABLED$/.test(k)));
+  fs.appendFileSync('got-grok.jsonl', JSON.stringify({ args, input, switches, agents: has('AGENTS.md'), mcp: has('.mcp.json') }) + '\\n');
   const rows = fs.readFileSync(fx, 'utf8').trim().split('\\n'), old = JSON.parse(rows[0]).session_id;
   process.stdout.write(rows.map(r => r.split(old).join(sid)).join('\\n') + '\\n');
 });
@@ -438,9 +440,22 @@ const grokish = fixture => ({ ...BASE, model: 'gk-model', caps: { chat: 'turns',
 const OTHER = { type: 'claude-compatible', runner: 'fake', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'other-model' };
 const GK_ROWS = [{ name: 'gk', label: 'gk', ok: true, style: 'turns', models: ['gk-model'], model: 'gk-model', exe: process.execPath }, { name: 'other', label: 'other', ok: true, style: 'stream', models: ['other-model'], model: 'other-model', exe: process.execPath }];
 const gkProj = fixture => ({ ...proj(), executors: { gk: grokish(fixture), other: OTHER } });
-const mkGk = (p, spawnFn) => createChat({ project: p, spawnFn, env: { ...process.env, NORN_TEST_KEY: KEY },
+const mkGk = (p, spawnFn, env = process.env) => createChat({ project: p, spawnFn, env: { ...env, NORN_TEST_KEY: KEY },
   config: () => ({ ...config('gk', 'on')(), model: 'gk-model', choices: { models: ['gk-model', 'other-model'], efforts: ['high'], alias: {}, executors: GK_ROWS } }) });
 const gotGrok = p => fs.readFileSync(path.join(p.state, 'chat', 'got-grok.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+for (const preset of ['grok', 'qwen-code']) test(`preset switches: ${preset} chat new and resume`, async () => {
+  const p = gkProj('grok-new-plain.jsonl');
+  p.executors.gk = expandPresets({ executors: { gk: { preset, ...p.executors.gk } } }).executors.gk;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GROK_.*_ENABLED$/i.test(k)));
+  const chat = await mkGk(p, guarded([]), env);
+  try {
+    await sayIdle(chat, 'one'); await sayIdle(chat, 'two');
+    const rows = gotGrok(p), expected = preset === 'grok' ? GROK_ENTRY.switches : {};
+    assert.deepEqual(rows.map(r => r.args[0]), ['-s', '-r']);
+    assert.deepEqual(rows.map(r => r.switches), [expected, expected]);
+  } finally { await chat.close(); }
+});
 
 test('S11 (g) a refused MCP call and no result line: the failed tool result in the thread, the turn line at the exit, the next message resumes with -r on the same session', async () => {
   const p = gkProj('grok-mcp-refused.jsonl'), starts = [], chat = await mkGk(p, guarded(starts));

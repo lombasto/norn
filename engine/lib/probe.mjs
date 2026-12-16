@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { BUILTIN, isApi, isCli, isOpenAI, isTyped, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
+import { presetEnv } from './presets.mjs';
 import { resolveShim } from './paths.mjs';
 
 export class ProbeRefused extends Error { constructor(msg, code = 1) { super(msg); this.code = code; } }
@@ -46,7 +47,7 @@ export function runProbe({ name, entry = {}, machine, env = process.env, out, ti
   try {
     let c;
     try { c = probeCommand({ name, entry, machine, env, dir }); } catch (e) { if (e instanceof ProbeRefused) return fail(e.message, e.code); throw e; }
-    const childEnv = { ...env };
+    const childEnv = presetEnv(entry, env);
     for (const [k, v] of Object.entries(c.env)) { if (v === null) delete childEnv[k]; else childEnv[k] = String(v); }
     let sp;
     try { sp = resolveShim(c.exe, c.args); } catch (e) { return fail(e.message); }

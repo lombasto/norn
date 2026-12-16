@@ -69,6 +69,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
+import { presetEnv } from './presets.mjs';
 import { providerEnv, authPatterns, limitPatterns } from './executors.mjs';
 import { classifyLimit } from './harness/limit.mjs';
 import { classifyAuth } from './authguard.mjs';
@@ -527,7 +528,7 @@ function chatTransport(o, { began, took, line, finish, liveEvent, tick }) {
     // L4: outside any request snapshot - a warm start can come from a GET whose snapshot holds the Settings files primed; the process's
     // events and the outbox timer would keep that old text, and a Settings roll would warm again with the old settings
     // S1: a claude-compatible entry's ANTHROPIC_* (providerEnv: its key read here, at spawn, never written to a line; a null value deletes)
-    const env = { ...chatEnv(base), ...(cmd.env || {}) };
+    const env = presetEnv(entry, { ...chatEnv(base), ...cmd.env });
     for (const [k, v] of Object.entries(entry ? providerEnv(entry, base).vars : {})) if (v === null) delete env[k]; else env[k] = v;
     const child = me.child = snap.exit(() => spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
     if (cmd.out === 'plain') me.plain = { dec: new StringDecoder('utf8'), text: '', cut: 0 };   // S8a: a chunk can end inside a character

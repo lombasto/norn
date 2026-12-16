@@ -12,7 +12,7 @@ import { classExecutor } from '../critique.mjs';
 import { resolveShim } from '../paths.mjs';
 import { harnessOf, adapterFor } from '../harness/index.mjs';
 import { providersOf, typedExe, providerEnv, isOpenAI, cliMode } from '../executors.mjs';
-import { presetExe } from '../presets.mjs';
+import { presetEnv, presetExe } from '../presets.mjs';
 import { withDefaults, allowedClasses, WORK_CLASSES } from '../policy.mjs';
 
 // the sec. 5 budget: about 3.3 bytes a token for this dense code (an estimate); the diff, the rest of the input (questions, rule hits,
@@ -243,7 +243,7 @@ export function askVoice(route, prompt, { env = process.env } = {}) {
   try {
     const { cmd, cwd, brief, final } = voiceCall(route, dir);
     fs.writeFileSync(brief, prompt);
-    const e = { ...env };
+    const e = presetEnv(route.entry, env);
     if (route.entry && !isOpenAI(route.entry)) for (const [k, v] of Object.entries(providerEnv(route.entry, env).vars)) { if (v === null) delete e[k]; else e[k] = v; }
     const sp = resolveShim(cmd.exe, cmd.args);   // a Windows npm .cmd shim: node + its entry (spawnSync of a .cmd throws EINVAL), as the runs launch
     const r = spawnSync(sp.exe, sp.args, { cwd, env: e, input: prompt, encoding: 'utf8', windowsHide: true, timeout: VOICE.timeout_ms, maxBuffer: 1 << 26 });
