@@ -34,7 +34,7 @@ No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; 
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests, but for ONE browser test file your branch changed, once: `norn tests run --page <file>` | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
 | **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite). The PR check runs Node 24; a picked file whose rows run only on Node 26 (engine/lib/ciShards.mjs `NODE26_TESTS`: codetime's `TIMED` rows) also runs on its `node26` leg, on Node 26 (DEC-b-553) | GitHub runner | each PR |
-| **B: batch / main** | The full suite in shards (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main and nightly |
+| **B: batch / main** | The full suite in shards, Rust checks and smoke (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main, nightly and on dispatch |
 | **H: heavy** | Timing and speed checks (tests/heavy/*.test.mjs, outside the main suite's `tests/*.test.mjs`: dash-loop-delay, the S7 event-loop ceiling), 390 px browser walks, load tests (.github/workflows/nightly.yml); its `node26` job runs the whole suite on Node 26 with the read recorder's `--import` in NODE_OPTIONS, as `norn tests run` does on a machine, so a Node-version red shows in CI first (RM-a-91) | alone on the runner | nightly |
 
 The owner makes the PR check's `slop` job a required status (Settings > Rules > Rulesets: "Require status checks to pass", check
@@ -69,6 +69,7 @@ ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (R
 with the store's bin/ cached by the parts' sources, and runs norn-code's cargo test, fmt and clippy in that build's target dir. Each
 shard restores the same cache, so its ensurePart and the suite's `test.before(rustReady)` find the binaries and build nothing (on a
 cache miss they build them).
+The `smoke` job in ci.yml runs `norn smoke` and `tests/guide.test.mjs`. A failed leg fails `suite`, so the CI watch sees it (Q-b-218).
 On a push, `rust` and `smoke` run on Windows and ubuntu. Both add macOS only nightly and on dispatch because GitHub can leave several runs in a row without a macOS runner.
 A macOS `rust` leg that GitHub never gave a runner (cancelled after 15 min with no step; `needs.rust.result` reads `abandoned`) is not
 run, not red: `suite` passes it with a `::warning::` that names the gap (ciwatch `legVerdicts`). GitHub's run page still calls that
