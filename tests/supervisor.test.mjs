@@ -1,5 +1,6 @@
 // NORN-WATCH S5 (DIR-83, DEC-683): runs that end badly leave evidence, and a run's whole process tree ends with it. FAKE executor,
 // temp dirs and temp git repos only.
+// reads: engine/lib/supervisor.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -62,7 +63,7 @@ test('S5 end evidence: exit 143 with no kill event = external_term; a dirty git 
   const head = git(d.wt, 'rev-parse', 'HEAD');
   const e = (await d.end(d.run('mode: term\n'))).data;
   assert.equal(e.exit, 143); assert.equal(e.outcome, 'crash');
-  assert.equal(e.external_term, true);
+  assert.equal(e.external_term, true); assert.equal(e.startup_crash, undefined);
   assert.deepEqual(e.dirty, { files: 1, untracked: 2 });
   assert.equal(e.branch, 'feat/x'); assert.equal(e.head, head);
   const ok = (await d.end(d.run('mode: done\n'))).data;
@@ -95,6 +96,20 @@ test('a no-result run whose log has the CLI\'s "Background tasks still running .
   assert.equal(e.outcome, 'no-result'); assert.match(e.why ?? '', /stopped waiting on a background subagent/); assert.deepEqual(e.cutoff, ['Measure']);
   const plain = (await d.end(d.run('mode: no-result\n'))).data;
   assert.equal(plain.outcome, 'no-result'); assert.equal(plain.why, undefined, 'no line, no why');
+});
+
+test('startup evidence: staged, tracked, untracked, detached, failed status and a clean new commit veto', async () => {
+  const { gitEvidence } = await import('../engine/lib/gitfacts.mjs');
+  const d = sandbox(); repo(d.wt);
+  const before = gitEvidence(d.wt);
+  assert.equal(before.branch, 'feat/x');
+  fs.appendFileSync(path.join(d.wt, 'a.txt'), 'b\n');
+  assert.equal(gitEvidence(d.wt).dirty.files, 1);
+  git(d.wt, 'add', 'a.txt'); assert.equal(gitEvidence(d.wt).dirty.files, 1);
+  git(d.wt, 'commit', '-qm', 'changed'); assert.notEqual(gitEvidence(d.wt).head, before.head);
+  fs.writeFileSync(path.join(d.wt, 'new'), 'x'); assert.equal(gitEvidence(d.wt).dirty.untracked, 1);
+  git(d.wt, 'switch', '--detach'); assert.equal(gitEvidence(d.wt).branch, undefined);
+  assert.deepEqual(gitEvidence(d.wt, path.join(d.t, 'no-git')), {});
 });
 
 test('S5 end evidence: a worktree git cannot read = no dirty / branch / head fields, the end is still recorded', async () => {
