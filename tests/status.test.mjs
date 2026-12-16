@@ -12,6 +12,7 @@ import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { STALE_MS } from '../engine/lib/runs.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -79,6 +80,29 @@ function project(t, extra = {}) {
   return { name: 'demo', root, state, file: path.join(t, 'project.json'), ledger: path.join(t, 'progress.md'), briefs_dir: t,
     rules_read_whole: [rules], checkin_extra: extraF, checkin: { cwd: root, add_dirs: [t] }, views: {}, ...extra };
 }
+
+function startPools(state) {
+  for (const [kind, executor, harness] of [['codex', 'codex-sol', 'codex'], ['agy', 'agy', 'agy'], ['provider', 'acme', 'codex'], ['provider', 'beta', 'agy']])
+    record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind, executor, harness, lane: executor } });
+}
+
+test('status: stored provider harnesses do not add to Codex or agy counts', () => {
+  const t = tmp('status-pools-'), { state } = project(t);
+  startPools(state);
+  const { text } = buildStatus({ state, project: 'demo', budget: { ...readBudget(), max_agy: 3 }, providers: { acme: {}, beta: {} },
+    projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') });
+  assert.deepEqual(text.match(/^- (?:codex exec|agy) runs: .*$/gm), ['- codex exec runs: 1 / cap 2', '- agy runs: 1 / cap 3']);
+  assert.match(text, /own-account executors .*acme=1 .*beta=1 /);
+});
+
+test('status strip: stored provider harnesses do not add to Codex or agy counts', async () => {
+  const f = await fixture();
+  try {
+    startPools(f.pb.state);
+    const { running } = (await f.get(`/api/strip?project=${f.pb.name}`)).data;
+    assert.deepEqual([running.codex.n, running.agy.n], [1, 1]);
+  } finally { await f.done(); }
+});
 
 test('status: runs of all projects vs caps, NEW since the last tick, Records block, lost sweep', async () => {
   const t = tmp('meta-st2-');

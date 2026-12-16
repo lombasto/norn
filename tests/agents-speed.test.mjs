@@ -81,7 +81,8 @@ async function started(t, L) {
 // (ENDED) - its Facts keys, speed and the rest are GET /api/run's; a running row stays whole; runs-size S2c: + lane_cards (each lane's card
 // once), no node carries lane_card
 const TOP = 'at,counts,dwarves,lane_cards,queue,tree,window';
-const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,model,outcome,priority,progress,project,ran_min,speed,stage,started,state,stop,tokens,tokens_src';
+// Audit finding 27: report the run's resolved harness, or 'unknown' when its records cannot identify it.
+const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,harness,id,kind,kind_word,lane,model,outcome,priority,progress,project,ran_min,speed,stage,started,state,stop,tokens,tokens_src';
 const ENDED = 'acts,agent,children,closure,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,model,outcome,priority,progress,project,stage,started,state,stop', LIVE = [...NODE.split(','), 'pause'].sort().join(',');
 const keys = x => Object.keys(x).sort().join(',');
 

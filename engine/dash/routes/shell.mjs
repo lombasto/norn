@@ -20,7 +20,7 @@ import { homeOf as homeIdOf, copyItems, copyFile, HOME_RE } from '../../lib/reco
 import { memo, heldEntry } from '../../lib/livestate.mjs';
 import { SHARE_KEY, CEILING, shareOf } from '../../lib/share.mjs';
 import { parsePause } from '../../lib/pausemode.mjs';
-import { runHarness } from '../../lib/executors.mjs';
+import { runPool } from '../../lib/executors.mjs';
 import { prime, statA, readdirA } from '../../lib/fsnap.mjs';
 import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
@@ -104,7 +104,7 @@ export default cx => {
   const homeNamesOf = async () => { const cfg = ledgerOf(); if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; /* a torn or bad cache (sync rewrites it): no names, each home shows its id until the next fetch */ } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
-    const codexR = r => runHarness(r.data) === 'codex', agyR = r => runHarness(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
+    const codexR = r => runPool(r.data) === 'codex', agyR = r => runPool(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
     let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });

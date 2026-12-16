@@ -689,7 +689,7 @@ const launcherOf = () => {
 // agent_role (DWARVES S2b, R2): the resolved agent role (ctxRole) on every start, so a reader reads one field and never re-derives it;
 // `role` stays the helper mark only (claims, collide, caps and the pages read role === 'helper')
 const startFields = (o, info) => ({
-  kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
+  kind: o.kind || info.kind, executor: o.executor, harness: info.harness, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
   agent: o.agent, agent_role: ctxRole({ ...o, kind: o.kind || info.kind }), model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
 const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, fallback_of: o.fallbackOf, fallback: o.limitFallback,
   model_from: o.modelFrom,   // RM-b-87 S10: the earlier run of the stage the model / effort / agent came from (stageChoice)
