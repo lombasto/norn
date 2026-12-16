@@ -267,6 +267,19 @@ function attachClaude(node, d, end, o, cache, now) {
   }
 }
 
+function attachHarness(node, r, o, cache, now) {
+  const d = r.data || {}, end = r.end || {}, fam = runHarness(d, end);
+  node.harness = fam ?? 'unknown';
+  if (d.kind === 'provider') node.billing = d.executor || '';
+  if (fam === 'codex') attachCodex(node, d, end, o, cache);
+  else if (fam === 'agy') attachAgy(node, r, d, end, cache);
+  else if (fam === 'cli') node.tokens = '-';
+  else if (claudeTranscript(fam)) attachClaude(node, d, end, o, cache, now);
+  if (d.kind !== 'interactive' && fam && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
+  if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
+  if (node.tokens === null && end.usage && claudeTranscript(fam)) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
+}
+
 function nestHelpers(roots) {
   const byId = new Map(roots.map(n => [n.id, n]));
   for (const n of [...roots]) {
@@ -289,17 +302,8 @@ export function agentsTree(runs, o = {}) {
   const ho = { now, wrote: o.wrote, talked: id => runTalked(items[id], { ...o, cache }) };
   for (const r of [...runs].filter(x => x.kind === 'run').sort(runOrder)) {
     if (!shown(r, now, o.window) || !inPart(r, o.part, items)) continue;
-    const d = r.data || {}, end = r.end || {}, fam = runHarness(d, end);
     const node = baseNode(r, runs, items, ho, now);
-    node.harness = fam ?? 'unknown';
-    if (d.kind === 'provider') node.billing = d.executor || '';
-    if (fam === 'codex') attachCodex(node, d, end, o, cache);
-    else if (fam === 'agy') attachAgy(node, r, d, end, cache);
-    else if (fam === 'cli') node.tokens = '-';
-    else if (claudeTranscript(fam)) attachClaude(node, d, end, o, cache, now);
-    if (d.kind !== 'interactive' && fam && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
-    if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
-    if (node.tokens === null && end.usage && claudeTranscript(fam)) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
+    attachHarness(node, r, o, cache, now);
     roots.push(node);
   }
   nestHelpers(roots);
