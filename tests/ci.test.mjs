@@ -23,7 +23,7 @@ const OS_CHOICE = `github.event_name == 'push' && '["windows-latest","ubuntu-lat
 const OS_MATRIX = `os: \${{ fromJSON(${OS_CHOICE}) }}`;
 function matrixChoice(t, job) {
   const jobs = block(t, 'jobs'), i = jobs.indexOf(`  ${job}:`), m = jobs.indexOf('      matrix:', i);
-  assert.ok(i >= 0 && m > i && !jobs.slice(i + 1, m).some(l => /^  \S/.test(l)), `${job} matrix`);
+  assert.ok(i >= 0 && m > i && !jobs.slice(i + 1, m).some(l => /^ {2}\S/.test(l)), `${job} matrix`);
   assert.equal(jobs[m + 1], `        ${OS_MATRIX}`);
   return jobs[m + 1].match(/fromJSON\((.+)\)/)[1];
 }
@@ -95,7 +95,7 @@ test('ci.yml: rust runs on Windows and ubuntu on push; schedule and workflow_dis
 
 test('ci.yml: the Rust gate expects the same legs as the matrix for every event', () => {
   const t = WF('ci.yml'), suite = t.slice(t.indexOf('\n  suite:'));
-  const choice = suite.match(/^          RUST_OS: \$\{\{ (.+) \}\}$/m)?.[1];
+  const choice = suite.match(/^ {10}RUST_OS: \$\{\{ (.+) \}\}$/m)?.[1];
   assert.equal(choice, matrixChoice(t, 'rust'));
   assert.ok(suite.includes('legVerdicts(jobs, "rust (*)", JSON.parse(process.env.RUST_OS))'));
 });
