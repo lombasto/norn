@@ -23,16 +23,17 @@ test('readers of stop syntax, run errors, CPU, beats and locks do not import the
   assert.deepEqual(readers.filter(f => launcher.test(fs.readFileSync(path.join(REPO, f), 'utf8'))), []);
 });
 
-test('queue and claims decisions never match display words', () => {
+test('queue, claims and landing decisions never match display words', () => {
   const old = /leaderGone|\/\^MERGE: merge leader is |CAPACITY_TERM|\.includes\(\s*['"]fill\.merge_reserve['"]/;
   const value = String.raw`\b(?:(?:text|why|message)\b|terms\s*(?:\??\.\s*)?(?:\[[^\]]+\]|\w+\([^)]*\)))`;
   const match = String.raw`\??\.\s*(?:test|includes|startsWith|match)\s*\(`;
   const words = new RegExp(String.raw`${value}\s*${match}|${match}\s*(?:\w+\??\.)*${value}`);
   const member = new RegExp(String.raw`\bterms\??\.\w+\(\s*\(?(\w+)\)?\s*=>[^;]*(?:\b\1\s*${match}|${match}\s*\1\b)`);
+  const child = new RegExp(String.raw`(?:String\(\s*)?\b\w+\??\.(?:out|stdout)\s*\)?\s*${match}`);
   const hits = [];
-  for (const file of ['runs.mjs', 'claims.mjs']) {
+  for (const file of ['runs.mjs', 'claims.mjs', 'landing.mjs', 'mergeland.mjs']) {
     const lines = fs.readFileSync(path.join(ENGINE, 'lib', file), 'utf8').split('\n');
-    lines.forEach((line, i) => { if (old.test(line) || words.test(line) || member.test(line)) hits.push(`${file}:${i + 1}: ${line.trim()}`); });
+    lines.forEach((line, i) => { if (old.test(line) || words.test(line) || member.test(line) || (file === 'landing.mjs' && child.test(line))) hits.push(`${file}:${i + 1}: ${line.trim()}`); });
   }
   assert.deepEqual(hits, []);
 });

@@ -1,9 +1,11 @@
 // The same refused PR through the follower and the mechanical landing. Only the slop door needs real git.
+// reads: engine/bin/norn.mjs, engine/bin/cmd/run.mjs, engine/bin/cmd/lanes.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { record } from '../engine/lib/records.mjs';
 import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { landPass, loadLand } from '../engine/lib/landing.mjs';
@@ -37,7 +39,12 @@ function fixture(mode, branch = 'feat/x') {
     if (a[0] === 'rev-parse') return a.at(-1) === 'MERGE_HEAD' || (mode === 'unpushed' && a.at(-1).endsWith(branch)) ? null : tip;
     return a[0] === 'rev-list' && mode !== 'empty' && a.at(-1) !== tip ? tip : '';
   };
-  const gh = () => assert.fail('no GitHub request expected');
+  const gh = a => {
+    assert.equal(mode, 'create');
+    if (a[1] === 'list') return { code: 0, out: '[]' };
+    assert.equal(a[1], 'create');
+    return { code: 1, err: 'cannot create slop rules' };
+  };
   const follower = () => {
     const [pr] = followerPrs(project, state, { git, gh });
     return { pr, skip: loadMqWhy(state)[branch] };
@@ -69,8 +76,45 @@ async function checkRefusal(f, words, slop) {
 test('an open BLOCK stops both doors', () => checkRefusal(fixture('block'), /^1 open slop BLOCK finding/, true));
 test('a door that throws stops both paths', () => checkRefusal(fixture('throw'), /^slop check could not run:/, true));
 test('no commits past main is a PR refusal', () => checkRefusal(fixture('empty'), /^feat\/x has no commits past main: nothing to land$/, false));
+test('slop in a branch name is not a BLOCK', () => checkRefusal(fixture('empty', 'norn/x/slop-rules'), /^norn\/x\/slop-rules has no commits past main: nothing to land$/, false));
+test('slop in GitHub text is not a BLOCK', () => checkRefusal(fixture('create'), /^gh pr create failed: cannot create slop rules$/, false));
 
 test('a claim refusal also exits 3 but queues no resolve', async () => {
   const calls = [], { saved, pass } = await fixture('empty').land(args => { calls.push(args[0]); return { code: 3, out: 'REFUSED: claim: work held' }; });
   assert.deepEqual([calls, pass.fallback[0].stage, saved.queued], [['run'], 'MERGE', null]);
+});
+
+test('the queued MERGE comes from stdout, not a warning about another run', async () => {
+  const { saved } = await fixture('empty').land(() => ({ code: 0, out: 'warning: RUN-99 changed', stdout: JSON.stringify({ status: 'queued', run: 'RUN-23' }) }));
+  assert.equal(saved.queued, 'RUN-23');
+});
+
+for (const retry of [false, true]) test(`leader refusal retry=${retry}: only permanent loss redirects, only stdout names the run`, async () => {
+  const calls = [], { saved, pass } = await fixture('empty').land(args => {
+    calls.push(args);
+    const result = args[0] === 'run' ? { status: 'refused', code: 3, reason: { kind: 'leader', retry, text: retry ? 'this home only opens PRs' : 'elsewhere' } }
+      : { status: 'queued', run: 'RUN-b-27' };
+    return { code: result.code ?? 0, stdout: JSON.stringify(result), out: retry ? 'this home only opens PRs' : 'warning about RUN-99\nchanged words' };
+  });
+  assert.deepEqual([pass.fallback[0].stage, saved.queued], retry ? ['MERGE', null] : ['resolve', 'RUN-b-27']);
+  assert.ok(calls.every(a => a.includes('--json')));
+});
+
+test('run --queue --json writes one result on stdout for queue and duplicate; resolve uses the same refusal', () => {
+  const root = mkTmp('run-result-'), brief = path.join(root, 'brief.md'), project = path.join(root, 'project.json'), state = path.join(root, 'state', 'p');
+  fs.writeFileSync(brief, 'mode: done\n');
+  fs.writeFileSync(project, JSON.stringify({ schema: 1, name: 'p', title: 'P', root: root.replace(/\\/g, '/') }));
+  const env = { ...process.env, META_ROOT: root, META_ROLE: '', META_PROJECT: '', META_RUN_ID: '', META_STATE: '', META_NO_TICK: '1' };
+  const cli = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('../engine/bin/norn.mjs', import.meta.url)), ...args, '--json', '--state', state],
+    { env, encoding: 'utf8', windowsHide: true });
+  const queue = () => cli('run', '--queue', '--executor', 'fake', '--lane', 'x', '--stage', 'S1', '--worktree', root, '--brief', brief, '--no-tick');
+  const q = queue();
+  assert.equal(q.status, 0, q.stderr);
+  assert.deepEqual(JSON.parse(q.stdout), { status: 'queued', run: 'RUN-1' });
+  for (const r of [queue(), cli('deliverables', 'resolve', 'DLV-1', '--project', project)]) {
+    assert.equal(r.status, 3, r.stderr);
+    const x = JSON.parse(r.stdout);
+    assert.deepEqual(x, { status: 'refused', code: 3, reason: { kind: 'refused', retry: true, text: x.reason.text } });
+    assert.match(x.reason.text, /already queued as RUN-1|DLV-1 does not exist/);
+  }
 });
