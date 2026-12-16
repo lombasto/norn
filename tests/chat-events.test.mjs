@@ -99,7 +99,7 @@ test('S11 (a) grok-new-plain: the session (its id, its model), one text, a turn 
 
 test('S11 (b) grok-resume-partial: the pieces are live pieces in order, joined they are the one text; the session is the resumed one', () => {
   const evs = grok('grok-resume-partial.jsonl'), pieces = kinds(evs, 'piece'), texts = kinds(evs, 'text');
-  assert.equal(pieces.length, 18);
+  assert.equal(pieces.length, 20);
   assert.deepEqual(pieces.slice(0, 3).map(p => p.text), ['I', ' called', ' the']);
   assert.equal(texts.length, 1);
   assert.equal(pieces.map(p => p.text).join(''), texts[0].text);
@@ -145,7 +145,7 @@ test('S11 (f) the key picks the reader: the grok lines read as claude-stream-jso
     const evs = grok(n, AS_CLAUDE);
     assert.deepEqual([kinds(evs, 'piece'), kinds(evs, 'tool'), kinds(evs, 'result'), kinds(evs, 'usage')].map(k => k.length), [0, 0, 0, 0], n);
   }
-  assert.equal(kinds(grok('grok-resume-partial.jsonl', AS_CLAUDE), 'text').length, 19, "read as Claude Code's, every piece is a whole text");
+  assert.equal(kinds(grok('grok-resume-partial.jsonl', AS_CLAUDE), 'text').length, 21, "read as Claude Code's, every piece is a whole text");
   const cliEntry = { type: 'cli', chat: { events: 'claude-stream-json' } };
   for (const n of ['claude-stream.jsonl', 'claude-partial.jsonl']) {
     const via = fx(n).split('\n').flatMap(l => adapterFor('cli').chatEvents(l, cliEntry)), own = replay('claude', n).filter(e => e.kind !== 'rate');

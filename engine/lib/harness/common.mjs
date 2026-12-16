@@ -62,7 +62,8 @@ export const HOOKS = ['settings', 'none'];
 export const RESUME_STYLES = ['flag', 'subcommand', 'none'];
 // chat (META-CONTROLLER SPEC sec. 1): how the family hosts the owner's controller chat - 'stream' (one long-lived process, stream-json
 // in and out, resumed by session id) | 'turns' (one process per message, resumed) | 'cold' (a fresh run per message carrying the
-// last turns) | 'none'. A family with a chat style other than none has chatCommand(o) + chatEvents(line). chatCommand(o) gets o.style;
+// last turns) | 'none'. A family with a chat style other than none has chatCommand(o) + chatEvents(line, entry) (entry: the executor's project
+// entry, if any - a cli entry's chat.events picks the reader; the other families read one way and ignore it). chatCommand(o) gets o.style;
 // in turns o.message is the turn's whole text and o.resume says the session exists, and the command says where the message goes:
 // stdin 'message' (the hub writes it to stdin and closes it), or as an argument when it is no longer than PROMPT_ARG_MAX (stdin null).
 // An adapter whose CLI prints no result line emits no turn event: the hub writes the turn line when the process exits (ok on code 0).
@@ -72,8 +73,10 @@ export const RESUME_STYLES = ['flag', 'subcommand', 'none'];
 //   out: 'plain' - stdout is text, not lines of events: the whole of it is one text line at the process's end, each chunk a live piece
 export const CHATS = ['stream', 'turns', 'cold', 'none'];
 // any-controller S8a: how a cli entry's chat stdout is read (its chat block's events) - 'claude-stream-json' (Claude Code's stream-json lines,
-// claude.chatEvents; its result line ends the turn) | 'plain' (the whole stdout is one text, the exit ends the turn: cold only)
-export const CHAT_EVENTS = ['claude-stream-json', 'plain'];
+// claude.chatEvents; its result line ends the turn) | 'plain' (the whole stdout is one text, the exit ends the turn: cold only) | S11
+// 'grok-stream-json' (Grok Build's --output-format stream-json lines, harness/grokchat.mjs: init, text and its pieces, tool_call started /
+// completed, result; its result line ends the turn, and a turn whose tool call was refused prints none: the exit ends it)
+export const CHAT_EVENTS = ['claude-stream-json', 'plain', 'grok-stream-json'];
 // controller-window L1: the LIVE chat events - what streams while a block is still being written; never a thread line (chat.mjs sends
 // them on its in-memory live channel, the whole block still comes as one text / tool event). Norn's names, no CLI's:
 //   piece { text }          a piece of the text block being written (the pieces joined = the block's text event)

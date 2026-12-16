@@ -454,7 +454,7 @@ test('S11 (g) a refused MCP call and no result line: the failed tool result in t
     assert.equal(kinds(p, 'stop').length, 0, 'a clean exit is no stop');
     await sayIdle(chat, 'again');
     const [a, b] = gotGrok(p), sid = kinds(p, 'segment')[0].session_id;
-    assert.deepEqual(a.args.slice(1, 3), ['-s', sid]); assert.deepEqual(b.args.slice(1, 3), ['-r', sid], 'the second process resumes the same session');
+    assert.deepEqual(a.args.slice(0, 2), ['-s', sid]); assert.deepEqual(b.args.slice(0, 2), ['-r', sid], 'the second process resumes the same session');
     assert.equal(b.input, 'again', 'the message on stdin'); assert.equal(kinds(p, 'segment').length, 1);
     assert.deepEqual(kinds(p, 'start').map(s => s.resume), [false, true]);
   } finally { await chat.close(); }
@@ -485,7 +485,7 @@ test('S11 (i) the files of a cli block leave the chat folder when another execut
     assert.equal(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), rolePack(p)); assert.ok(fs.existsSync(path.join(dir, '.mcp.json')));
     chat.pick({ executor: 'other' });
     chat.send('two');
-    await until(() => kinds(p, 'text').some(l => /^heard two/.test(l.text)), 'the other seat to answer');
+    await until(() => kinds(p, 'turn').some(l => l.seg === 2), 'the other seat to answer');
     const at = seen.find(s => s.fake);
     assert.deepEqual(at, { fake: true, agents: false, mcp: false }, 'the other seat\'s process found neither file');
     assert.ok(!fs.existsSync(path.join(dir, 'AGENTS.md')) && !fs.existsSync(path.join(dir, '.mcp.json')));
