@@ -46,7 +46,7 @@ export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: wh
   const pin = process.env.META_FILL_SAMPLE;
   if (pin) {
     let v = null;
-    try { v = JSON.parse(pin); } catch { /* below */ }
+    try { v = JSON.parse(pin); } catch { /* below */ /* Leave v null so the same check rejects malformed JSON and bad fields. */ }
     if (!(typeof v?.free_gb === 'number' && typeof v?.cpu_pct === 'number')) throw new RunError(`META_FILL_SAMPLE ${JSON.stringify(pin)}: want {"free_gb": n, "cpu_pct": n}`);
     return { free_gb: v.free_gb, cpu_pct: v.cpu_pct };
   }

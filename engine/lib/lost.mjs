@@ -27,7 +27,7 @@ const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwI
 // the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
 function endFromEvidence(state, it, ev) {
   if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
-  try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
+  try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ /* The end is recorded; a missing or held beat cannot undo it. */ }
   dropEmptyBoot(state, it);
   return true;
 }
@@ -97,7 +97,7 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     const why = nornStop ? `stopped by Norn: ${it.lost.why}` : `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
     if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: nornStop ? 'stopped' : 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
       launcher: it.lost?.launcher, died_with_launcher: it.lost?.died_with_launcher }) } })) continue;
-    try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
+    try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ /* The end is recorded; a missing or held beat cannot undo it. */ }
     dropEmptyBoot(state, it);
     out.push(it.id);
   }
