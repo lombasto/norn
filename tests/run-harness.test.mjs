@@ -84,3 +84,39 @@ test('saved harness: old providers need adapter evidence; a reused name cannot c
   assert.deepEqual(rows.map(x => [x.family, x.harness, x.tokens]), [['provider', 'codex', 12], ['provider', 'claude', 5], ['provider', 'unknown', 0]]);
   assert.equal(totals.unmeasured, 1);
 });
+
+const unstamped = end => ({ kind: 'run', id: 'RUN-1', state: 'exited', created: new Date().toISOString(), data: { kind: 'provider', executor: 'acme' }, end });
+
+test('unstamped provider: usage without cache fields supplies Claude end tokens', () => {
+  const run = unstamped({ usage: { input_tokens: 100, output_tokens: 20 } });
+  const [node] = agentsTree([run]);
+  assert.deepEqual([runHarness(run.data, run.end), node.tokens, node.tokens_src], ['claude', 120, 'end']);
+});
+
+test('unstamped provider: usage without cache fields counts once on the provider account', () => {
+  const run = unstamped({ usage: { input_tokens: 100, output_tokens: 20 } });
+  const { rows: [row], totals } = costRollup([run]);
+  assert.deepEqual([row.input, row.output, totals.provider.tokens, totals.claude.tokens, totals.unmeasured], [100, 20, 120, 0, 0]);
+});
+
+test('unstamped provider: a single Claude counter is evidence even at zero', () => {
+  for (const key of ['input_tokens', 'output_tokens', 'cache_creation_input_tokens']) {
+    const run = unstamped({ usage: { [key]: 0 } });
+    assert.equal(runHarness(run.data, run.end), 'claude', key);
+    assert.equal(usageOfRun(run).total, 0, key);
+  }
+});
+
+test('unstamped provider: Codex evidence wins over Claude counters', () => {
+  const usage = { input_tokens: 100, output_tokens: 20 };
+  for (const end of [{ usage: { ...usage, tokens: 42 } }, { usage, codex_session: 'sid', tokens: 42 }]) {
+    const run = unstamped(end), [node] = agentsTree([run]), { rows: [row], totals } = costRollup([run]);
+    assert.deepEqual([runHarness(run.data, end), node.tokens, row.input, totals.provider.tokens], ['codex', 42, null, 42]);
+  }
+});
+
+test('unstamped provider: no usage or transcript leaves the adapter unknown and tokens unmeasured', () => {
+  const run = unstamped({}), [node] = agentsTree([run]), u = usageOfRun(run);
+  assert.equal(runHarness(run.data, run.end), null);
+  assert.deepEqual([node.harness, node.tokens, node.tokens_src, u.harness, u.tokens, u.total], ['unknown', null, null, 'unknown', null, null]);
+});
