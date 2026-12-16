@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { buildCommand, fillQueue, queueRun, readiness } from '../engine/lib/runs.mjs';
+import { buildCommand, queueRun, readiness } from '../engine/lib/runs.mjs';
+import { fillQueue } from '../engine/lib/fill.mjs';
 import { resolveAtFill } from '../engine/lib/launchpolicy.mjs';
 
 function fixture() {

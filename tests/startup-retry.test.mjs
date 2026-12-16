@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as runs from '../engine/lib/runs.mjs';
+import { fillQueue } from '../engine/lib/fill.mjs';
 import { requeueRun } from '../engine/lib/requeue.mjs';
 import { queueStartupRetry } from '../engine/lib/relaunch.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
@@ -90,7 +91,7 @@ const git = (cwd, ...args) => {
 };
 const item = (s, id) => loadState(s.state).items[id];
 const queues = s => Object.values(loadState(s.state).items).filter(r => r.history[0].ev === 'queue');
-const fill = (s, now) => runs.fillQueue(s.state, { now, resources: () => ({ free_gb: 64, cpu_pct: 0 }) });
+const fill = (s, now) => fillQueue(s.state, { now, resources: () => ({ free_gb: 64, cpu_pct: 0 }) });
 const calls = s => fs.readFileSync(s.counter, 'utf8').trim().split('\n').filter(Boolean).map(x => JSON.parse(x));
 const text = file => fs.readFileSync(file, 'utf8');
 function fixture(preset = false) {
@@ -152,7 +153,7 @@ for (const preset of [true, false]) test(preset ? 'preset: second invocation suc
   fs.writeFileSync(s.budget_file, '{'); assert.deepEqual(fill(s, due), []); fs.writeFileSync(s.budget_file, '{}');
   const lock = acquireLock(s.locksDir, s.worktree, { run: 'other', staleMs: 60000 });
   try { assert.deepEqual(fill(s, due), []); } finally { lock.release(); }
-  assert.deepEqual(runs.fillQueue(s.state, { now: due, resources: () => ({ free_gb: 0, cpu_pct: 99 }) }), []);
+  assert.deepEqual(fillQueue(s.state, { now: due, resources: () => ({ free_gb: 0, cpu_pct: 99 }) }), []);
   assert.equal(calls(s).length, 1);
   const [row] = fill(s, due);
   assert.ok(row, JSON.stringify(item(s, q)));

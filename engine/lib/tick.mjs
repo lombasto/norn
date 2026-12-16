@@ -6,7 +6,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { startRun, liveRuns, fillAll, fillWords, readiness, touchedOf } from './runs.mjs';
+import { startRun, liveRuns, readiness, touchedOf } from './runs.mjs';
+import { fillAll, fillWords } from './fill.mjs';
 import { fillOrder } from './queueorder.mjs';
 import { stopOrphans } from './stop.mjs';
 import { readCollideHolds } from './runio.mjs';
@@ -670,7 +671,7 @@ export function outcomePass(state, p, { now = Date.now(), usage = {}, lanes = nu
 
 // GAP-1 (holds.mjs): the hold episode of ALL queued work, from the dry fill walk after the fill (the PAUSED exit too); never fails the tick
 function holdStep(state, tag) { try { trackHold(state, readiness(state)); } catch (e) { tickLog(state, `${tag}: hold: ${e.message}`); } }
-// tick-speed S1: the fill does not wait behind the upkeep. It runs under each project's own queue lock (runs.mjs fillQueue: a busy filler
+// tick-speed S1: the fill does not wait behind the upkeep. It runs under each project's own queue lock (fill.mjs fillQueue: a busy filler
 // gets a flag and walks again, so no wakeup is lost), never under the tick lock: a tick fills first, then takes the tick lock for the
 // upkeep - an exit tick that meets a long tick's lock has already started the run into the slot its run freed. The walk keeps every
 // rule (caps, claims, holds, priority, collisions): it is the same walk the supervisor's end-of-run fill and `norn fill` run unlocked.

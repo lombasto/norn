@@ -1,5 +1,5 @@
 // NORN-WATCH S4: triggers as records. A queued run's `after: [{kind, id, state}]` conditions and `inputs: [DLV ids]`, parsed at
-// queue time and evaluated by fillPass (runs.mjs) on every fill, by the digest (sec. 2) and the META-QUEUE view. Conditions name
+// queue time and evaluated by fillPass (fill.mjs) on every fill, by the digest (sec. 2) and the META-QUEUE view. Conditions name
 // records of the SAME state dir (ids are per state). Level-triggered: a condition is evaluated from the records every time.
 import { loadState, fold, readEvents, recordsFile } from './records.mjs';
 import { condText } from './queuewords.mjs';

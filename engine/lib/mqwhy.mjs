@@ -28,7 +28,7 @@ export function noteMqWhy(state, edits, { by = 'mergeq', now = Date.now() } = {}
 export const mqWhyOf = (map, row) => { const e = row?.branch ? map?.[row.branch] : null; return e && (!e.tip || !row.tip || e.tip === row.tip) ? e : null; };
 
 // merge-slot (owner 11-21: "things getting done but not merged"): why a QUEUED landing run (MERGE / resolve) has not started, in the
-// fill's own words - <state>/mq/fill.json { RUN-n: { why, at } }, rewritten whole by every fill pass (runs.mjs fillQueue) from its dry walk
+// fill's own words - <state>/mq/fill.json { RUN-n: { why, at } }, rewritten whole by every fill pass (fill.mjs fillQueue) from its dry walk
 // (a run that started or left the queue drops out). whyNotMerged adds it to "merge queued as RUN-n", so the Lanes "to land" row says why.
 const fillWhyFile = state => path.join(state, 'mq', 'fill.json');
 export const loadFillWhy = state => { try { return JSON.parse(fs.readFileSync(fillWhyFile(state), 'utf8')); } catch { return {}; } };
