@@ -8,23 +8,24 @@ import { fileURLToPath } from 'node:url';
 import { runSteps } from './steps.mjs';
 import { SYNC_IO, readCollideHolds, writeHolds, writeAtomic } from './runio.mjs';
 import { normWt, lockPath, acquireLock } from './wtlock.mjs';
-import { HB_MS, STALE_MS, hbPath, pidGone, hbLate } from './heartbeat.mjs';
+import { HB_MS, STALE_MS, hbPath } from './heartbeat.mjs';
 import { idNum } from './nid.mjs';
 import { RunRefused, RunError, reason } from './runerrors.mjs';
 import { record, readEvents, fold, recordsFile, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, loadState, PRIORITIES } from './records.mjs';
 import { newSnap, snap } from './fsnap.mjs';
 import { plainRead } from './livestate.mjs';
 import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
-import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
+import { BUILTIN, isApi, infoOf, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
 import { makeEval, checkRefs, AfterError, follow } from './after.mjs';
 import { evalAll } from './queuewords.mjs';
 import { writeViewSet, renderQueue, VIEW_FILES } from './views.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { projectStates, readJson, bootPath, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
-import { sampleResources, sweptCpu } from './cpu.mjs';
-import { sweepLost, hbAge } from './lost.mjs';
+import { sampleResources } from './cpu.mjs';
+import { sweepLost } from './lost.mjs';
 import { runsOf, drop } from './runrecords.mjs';
+import { liveRuns, onClaudeCap, mergeWorkers, inMergeSlot, capFull } from './capacity.mjs';
 import { DEFAULT_PRIORITY, fillOrder, queueOf, runOrder } from './queueorder.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
@@ -42,10 +43,10 @@ import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { metaRoot, loadProject } from './config.mjs';
 import { headOf, gitEvidence } from './gitfacts.mjs';
-import { HANDOFF_FILE, resultDir, resultPath } from './result.mjs';
-import { withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
+import { cleanTree } from './startupcrash.mjs';
+import { takesDwarf, withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
-import { shareOf, slotVerdict } from './share.mjs';
+import { slotVerdict } from './share.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
@@ -53,16 +54,13 @@ import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ring
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
-import { syncPolicy, reservedHelpOn, crewMemoryOn, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
+import { syncPolicy, reservedHelpOn, crewMemoryOn, POLICY_DEFAULTS } from './policy.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SUPERVISOR = path.join(HERE, 'supervisor.mjs');
 export { FAKE } from './harness/fake.mjs';
 
-// built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
-const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
-const infoOf = o => executorInfo(o.executor, o.provider);
 const unknownExecutor = ex => new RunError(`unknown executor ${JSON.stringify(ex)} (${Object.keys(BUILTIN).join(' | ')} | a configured typed executor name)`);
 
 // ---------- executor command lines: the harness adapters (engine/lib/harness/<family>.mjs, H2) ----------
@@ -186,69 +184,6 @@ export function startSupervisor(specFile, { cwd, boot, script = SUPERVISOR }) {
   try { const sup = spawn(process.execPath, [script, specFile], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true, cwd }); sup.unref(); return sup.pid; }
   finally { fs.closeSync(fd); }
 }
-// running, non-interactive runs with a fresh (or late: hbLate) heartbeat in every sibling state dir with runs.jsonl (account-wide, D11)
-export function liveRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
-  const live = [];
-  for (const s of projectStates(state)) for (const it of runsOf(s)) if (it.state === 'running' && it.data.kind !== 'interactive' && (hbAge(s, it, now).age <= staleMs || hbLate(s, it, { now, staleMs, cpu: sweptCpu(s, { now }) }))) live.push({ ...it, state_dir: s });
-  return live;
-}
-// the worker caps' count: liveRuns plus every running or stale-swept lost worker whose beat went quiet while a pid of it still lives
-// (endLost's rule) - its claude may still run, and under-dispatch beats over-dispatch (MAIL-b-34)
-function capRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
-  const live = liveRuns(state, { staleMs, now }), seen = new Set(live.map(r => `${r.state_dir}|${r.id}`));   // run ids repeat across projects
-  for (const s of projectStates(state)) for (const it of runsOf(s)) {
-    if (seen.has(`${s}|${it.id}`) || ['interactive', 'checkin'].includes(it.data.kind) || !(it.state === 'running' || (it.state === 'lost' && it.lost?.cause === 'stale'))) continue;
-    const hb = readJson(hbPath(s, it.id));
-    if ([hb?.supervisor_pid, hb?.pid, it.lost?.supervisor_pid].some(p => Number.isInteger(p) && p > 0 && !pidGone(p))) live.push({ ...it, state_dir: s });
-  }
-  return live;
-}
-// ---------- the crew (DWARVES.md 1.3): a lane's worker run takes a dwarf; Norn's own steps and helpers take none ----------
-export const takesDwarf = o => !['checkin', 'audit', 'interactive'].includes(o.kind) && o.role !== 'helper' && !isMergeStage(o.stage);
-
-// RM-b-131: absence is evidence only when we could check. A CLI's separate stderr can explain
-// a readiness failure; in a mixed stream even one diagnostic could instead be the first turn.
-function startupFile(file) {
-  try { return fs.lstatSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
-}
-const observed = d => d.session_id != null || d.usage != null || d.tokens != null || d.cost_usd != null || d.turns != null || d.tool != null;
-export function startupIdle(spec, cmd, started, before, after) {
-  try {
-    const { state, run, log, final, notes } = spec;
-    if (startupFile(resultPath(state, run)) || startupFile(path.join(resultDir(state, run), HANDOFF_FILE))) return false;
-    const note = notes && startupFile(notes);
-    if (note && (!note.isFile() || Math.max(note.mtimeMs, note.ctimeMs, note.birthtimeMs) >= started)) return false;
-    const mixed = cmd.stdout === 'log', answer = startupFile(final);
-    if ((!mixed && cmd.stdout !== 'final') || (mixed && (!Number.isInteger(before) || before !== after))) return false;
-    if (!answer ? !mixed : !answer.isFile() || answer.size !== 0) return false;
-    const output = fs.readFileSync(mixed ? log : final, 'utf8');
-    const family = cmd.parse === 'none' ? harnessOf(spec.executor, spec.provider) : cmd.parse;
-    return (mixed || !output.length) && !observed(adapterFor(family).parse(output));
-  } catch { return false; }
-}
-
-// Missing is the default. A malformed value is distinct from an intentional zero for the log.
-export function startupRetryMax(policy) {
-  const n = policy?.startup_retry_max;
-  return n === undefined ? 1 : n === 0 || n === 1 ? n : null;
-}
-const cleanTree = d => !!d.branch && !!d.head && d.dirty?.files === 0 && d.dirty.untracked === 0;
-export function startupCrash({ spec: s, start, end: e, exitMs, idle, classifierFailed, paused, prior }) {
-  if (e.outcome !== 'crash' || !Number.isInteger(e.pid) || e.pid <= 0 || !Number.isInteger(e.exit) || !e.exit || e.exit === 143
-      || e.signal || e.error || e.external_term || e.capped || e.cutoff || e.ctx_forced || e.paused || paused || e.swept || e.reap_error
-      || classifierFailed || !idle || start?.state !== 'running' || !start.data || start.history?.some(h => h.ev === 'kill' || h.ev === 'lost')) return null;
-  if (!s.lane || !s.stage || !s.brief || !s.worktree || s.lock === false || !takesDwarf(s) || isLandingStage(s.stage)
-      || s.kind === 'talk' || s.critique || s.adopt || s.parent || s.resumeSid || s.resumeOf || s.resumes || s.nudge
-      || s.slopOf || s.dodOf || s.fallbackOf || s.limitFallback || s.auth_requeues || !takesDwarf(start.data)
-      || start.data.kind === 'talk' || start.data.parent || start.data.resume_of || start.data.resumes || start.data.fallback_of) return null;
-  const elapsed_ms = exitMs - Date.parse(start.created);
-  if (!Number.isFinite(exitMs) || !(elapsed_ms >= 0 && elapsed_ms <= 120000) || s.session_id || start.data.session_id
-      || observed(e) || e.transcript || e.result || e.handoff || e.autofix || !cleanTree(e) || start.data.base !== e.head
-      || (e.own_diff && Object.values(e.own_diff).some(Boolean))) return null;
-  const source = start.data.requeue_of;
-  if (source !== s.requeueOf || (source && (prior?.id !== source || prior.end?.startup_crash?.verdict !== 'eligible' || prior.end.swept))) return null;
-  return { elapsed_ms, verdict: source ? 'exhausted' : startupRetryMax(s.policy) ? 'eligible' : 'off' };
-}
 
 // busy: the dwarf of every live run on this machine (sibling state dirs); past: every run a dwarf took (rule 2's preferences, norn crew)
 export function crewLoad(state, staleMs = STALE_MS) {
@@ -306,20 +241,6 @@ function modelFixed(o) {
   const x = o.refill?.explicit ?? {}, prev = o.modelFrom ? runsOf(o.state).find(r => r.id === o.modelFrom)?.data : null;
   return ['model', 'effort'].some(k => x[k] !== undefined && x[k] !== prev?.[k]);
 }
-const onClaudeCap = data => data.kind !== 'checkin' && capsOfRun(data).includes('max_claude_workers');
-/**
- * fair-slots item 8c: the Claude worker pool per project, machine-wide -> { cap, rows: [{ project, reserved, using, queued, ceiling }] }
- * (every project with a state dir; ceiling null = no ceiling). budget: the machine budget in force.
- */
-export function capacityView(state, budget, { staleMs = STALE_MS, now = Date.now() } = {}) {
-  const live = liveRuns(state, { staleMs, now });
-  const rows = projectStates(state).map(s => {
-    const project = path.basename(s), sh = shareOf(budget, project);
-    return { project, reserved: sh.reserve, using: live.filter(r => r.state_dir === s && onClaudeCap(r.data)).length,
-      queued: runsOf(s).filter(r => r.state === 'queued' && onClaudeCap(r.data)).length, ceiling: sh.ceiling };
-  });
-  return { cap: Number.isInteger(budget?.max_claude_workers) ? budget.max_claude_workers : null, rows };
-}
 
 // META-GTP-MERGEQ piece 0 (norn DEC-5; live 11-09: VISUAL-B S2 READY while S3 wrote in its worktree): a MERGE stage whose brief
 // rebases + pushes in the lane worktree waits / is refused (exit 3) while that worktree holds a live writer lock or the lane has a
@@ -347,49 +268,6 @@ export function laneWriter({ state, locksDir, lane, worktree, staleMs = STALE_MS
   return live ? `lane ${lane} has live run ${live.id} in ${live.data.worktree ?? '?'}` : null;
 }
 
-// merge-slot (owner 11-21: "a dedicated merge worker"): budget.merge_workers Claude slots (default 1) on top of max_claude_workers,
-// machine-wide, that only a landing run (MERGE / resolve) may take - so finished work never waits behind lanes that started first.
-// A landing run fills the merge slots first and may take a normal slot too; lane work counts only the landing runs past the merge slots.
-export const MERGE_WORKERS_DEFAULT = MACHINE_DEFAULTS.merge_workers;   // the Settings row's default (policy.mjs)
-export const mergeWorkers = budget => (Number.isInteger(budget?.merge_workers) && budget.merge_workers >= 0 ? budget.merge_workers : MERGE_WORKERS_DEFAULT);
-const MERGE_POOL = 'max_claude_workers';
-// the Claude pool split: lane = live non-landing runs, land = live landing runs (machine-wide, plus extra: the dry walk's pending starts)
-function claudePool(state, staleMs, extra = []) {
-  const live = [...capRuns(state, { staleMs }), ...extra.map(data => ({ data }))].filter(it => it.data.kind !== 'checkin' && capsOfRun(it.data).includes(MERGE_POOL));
-  const land = live.filter(it => isLandingStage(it.data.stage)).length;
-  return { lane: live.length - land, land };
-}
-/** may landing run spec o start in a free merge slot now (no normal slot taken)? - the slot the CPU gate and the shares never hold */
-export function inMergeSlot(o, staleMs = STALE_MS, extra = []) {
-  if (o.kind === 'checkin' || !isLandingStage(o.stage) || !(infoOf(o)?.caps || []).includes(MERGE_POOL) || !Number.isInteger(o.budget?.[MERGE_POOL])) return false;
-  return claudePool(o.state, staleMs, extra).land < mergeWorkers(o.budget);
-}
-// a check-in is not a worker: it never counts against (or is refused by) the worker caps
-// the first full cap of run spec o as a reason, or null (room in every cap)
-// reserve (MERGE-FIRST, policy.fill.merge_reserve): the normal slots of each cap a non-landing run must leave free while more landing runs
-// wait (waiting, every project on this machine) than the free merge slots take
-function capFull(o, staleMs, extra = [], { reserve = 0, waiting = 0 } = {}) {   // extra: run data that would start first (the dry walk, META-GTP-DAG)
-  if (o.kind === 'checkin') return null;
-  const typed = !BUILTIN[o.executor];
-  const capOf = k => (Number.isInteger(o.budget?.[k]) ? o.budget[k] : typed ? capDefault(o.provider) : null);  // a typed executor always has a cap
-  const caps = (infoOf(o).caps || []).filter(k => capOf(k) !== null);
-  if (!caps.length) return null;
-  const live = [...capRuns(o.state, { staleMs }), ...extra.map(data => ({ data }))].filter(it => it.data.kind !== 'checkin');
-  const landing = isLandingStage(o.stage), mw = mergeWorkers(o.budget);
-  for (const k of caps) {
-    if (k === MERGE_POOL) {
-      const p = claudePool(o.state, staleMs, extra), used = p.lane + Math.max(0, p.land - mw), cap = capOf(k);
-      if (landing && p.land < mw) continue;   // a free merge slot
-      if (used >= cap) return reason('cap', `${p.lane + p.land} claude workers running, budget ${k}=${cap}${!mw ? '' : landing ? ` + merge_workers=${mw} (${p.land} merging)` : p.land ? ` (+ ${p.land} merging, merge_workers=${mw})` : ''}`, { key: k, reserve: false });
-      if (!landing && reserve > 0 && waiting > Math.max(0, mw - p.land) && used + reserve >= cap) return reason('cap', `${p.lane + p.land} claude workers running, budget ${k}=${cap}: ${reserve} slot(s) kept for the queued merges (fill.merge_reserve)`, { key: k, reserve: true });
-      continue;
-    }
-    const n = live.filter(it => capsOfRun(it.data).includes(k)).length;
-    if (n >= capOf(k)) return reason('cap', `${n} ${CAP_LABEL[k] ?? k.slice(4)} workers running, budget ${k}=${capOf(k)}`, { key: k, reserve: false });
-    if (!landing && reserve > 0 && waiting > 0 && n + reserve >= capOf(k)) return reason('cap', `${n} ${CAP_LABEL[k] ?? k.slice(4)} workers running, budget ${k}=${capOf(k)}: ${reserve} slot(s) kept for the queued merges (fill.merge_reserve)`, { key: k, reserve: true });
-  }
-  return null;
-}
 function capCheck(o, staleMs) { const full = capFull(o, staleMs); if (full) throw RunRefused.from(full, 4); }
 // fair-slots item 8: a direct start obeys its project's ceiling and the reserves of the projects with queued work (exit 4); the
 // waited-longest order is the fill's (a direct start already queues behind same-or-higher priority runs: queuedAhead)

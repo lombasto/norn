@@ -20,6 +20,8 @@ const fill = 'engine/lib/fill.mjs';
 
 test('readers of stop syntax, run errors, CPU, beats and locks do not import the launcher', () => {
   const readers = ['engine/lib/mcp.mjs', 'engine/lib/lanestate.mjs', 'engine/dash/routes/inbox.mjs', 'engine/dash/routes/settings.mjs',
+    'engine/lib/branches.mjs', 'engine/lib/status.mjs', 'engine/lib/headcount.mjs', 'engine/lib/homecaps.mjs',
+    'engine/lib/runstats.mjs', 'engine/dash/routes/shell.mjs', 'tests/heartbeat.test.mjs',
     'engine/lib/agents.mjs', 'engine/lib/deliverables.mjs', 'engine/lib/lanes.mjs', 'engine/lib/beat.mjs', 'engine/dash/routes/runs.mjs',
     'engine/bin/cmd/planning.mjs', 'engine/bin/cmd/shared.mjs', 'engine/bin/cmd/ops.mjs', 'tests/collide.test.mjs',
     'engine/lib/kills.mjs', 'engine/dash/routes/controller.mjs', 'tests/deadruns.test.mjs', 'tests/tree-kill.test.mjs',
@@ -39,7 +41,8 @@ function cannotReach(roots, target) {
 }
 
 test('the lost sweep, stop and launcher dependencies cannot reach the launcher', () => {
-  cannotReach(['engine/lib/lost.mjs', 'engine/lib/stop.mjs', 'engine/lib/queueorder.mjs', ...imports(launcher)], launcher);
+  cannotReach(['engine/lib/lost.mjs', 'engine/lib/stop.mjs', 'engine/lib/queueorder.mjs',
+    'engine/lib/capacity.mjs', 'engine/lib/startupcrash.mjs', ...imports(launcher)], launcher);
 });
 
 test('the fill imports the launcher but the launcher cannot reach the fill', () => {
@@ -64,7 +67,7 @@ test('queue, claims and landing decisions never match display words', () => {
   const member = new RegExp(String.raw`\bterms\??\.\w+\(\s*\(?(\w+)\)?\s*=>[^;]*(?:\b\1\s*${match}|${match}\s*\1\b)`);
   const child = new RegExp(String.raw`(?:String\(\s*)?\b\w+\??\.(?:out|stdout)\s*\)?\s*${match}`);
   const hits = [];
-  for (const file of ['runs.mjs', 'lost.mjs', 'runrecords.mjs', 'relaunch.mjs', 'stop.mjs', 'runio.mjs', 'requeue.mjs', 'queueorder.mjs', 'fill.mjs', 'claims.mjs', 'landing.mjs', 'mergeland.mjs']) {
+  for (const file of ['runs.mjs', 'lost.mjs', 'runrecords.mjs', 'relaunch.mjs', 'stop.mjs', 'runio.mjs', 'requeue.mjs', 'queueorder.mjs', 'fill.mjs', 'capacity.mjs', 'startupcrash.mjs', 'claims.mjs', 'landing.mjs', 'mergeland.mjs']) {
     const lines = fs.readFileSync(path.join(ENGINE, 'lib', file), 'utf8').split('\n');
     lines.forEach((line, i) => { if (old.test(line) || words.test(line) || member.test(line) || (file === 'landing.mjs' && child.test(line))) hits.push(`${file}:${i + 1}: ${line.trim()}`); });
   }

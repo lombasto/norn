@@ -17,7 +17,7 @@ import { makeGit, workOnMain } from './dlvgit.mjs';
 import { ownRevs, dirtyLinesAsync } from './gitfacts.mjs';
 import { loadState, record, laneNameIn, homeOf } from './records.mjs';
 import { idNum } from './nid.mjs';
-import { liveRuns } from './runs.mjs';
+import { liveRuns } from './capacity.mjs';
 import { deliverableConfig, loadDeliverables, deliverablesView } from './deliverables.mjs';
 import { githubRepo } from './overlap.mjs';
 import { pathKey, pathKeyA } from './config.mjs';

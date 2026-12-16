@@ -28,7 +28,7 @@ export function hoChip(h, self = null, { short = false } = {}) {
 }
 
 /**
- * fair-slots item 8c: the machine's Claude worker pool per project (runs.mjs capacityView: { cap, rows: [{ project, reserved, using,
+ * fair-slots item 8c: the machine's Claude worker pool per project (capacity.mjs capacityView: { cap, rows: [{ project, reserved, using,
  * queued, ceiling }] }) -> one line per project: a slot strip (one cell per slot of the cap: filled = in use, ringed = reserved and
  * free, faded = past the project's ceiling) and its numbers as text. Each line wraps under its name, so it fits a phone. mine = the
  * project the page shows (its name in bold).

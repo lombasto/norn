@@ -10,7 +10,7 @@ import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
-import { liveRuns } from './runs.mjs';
+import { liveRuns } from './capacity.mjs';
 import { sweepLost } from './lost.mjs';
 import { STALE_MS } from './heartbeat.mjs';
 import { spendSince, jsonSpendSince, usageCatalogue } from './usage.mjs';

@@ -9,7 +9,7 @@
 //   The role is the start's agent_role (S2b: the resolved agent role, implementer / planner / runner; data.role names only a helper); a start
 //   from before S2b has none: its role is derived the same way (ctxRole) and the run counts as "not recorded" for agent_role.
 //   Reds and redo links are S2-era facts: a run whose start has no brief_stats predates them and reads "not recorded" for both.
-import { takesDwarf } from './runs.mjs';
+import { takesDwarf } from './crew.mjs';
 import { ctxRole } from './ctxlimit.mjs';
 
 export const RS = { a: 5, min: 8, runs: 10, lines: 2000, z: 1.96 };

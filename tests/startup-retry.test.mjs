@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import * as runs from '../engine/lib/runs.mjs';
+import { FILL_DEFAULTS } from '../engine/lib/runs.mjs';
+import { startupCrash, startupIdle } from '../engine/lib/startupcrash.mjs';
 import { fillQueue } from '../engine/lib/fill.mjs';
 import { requeueRun } from '../engine/lib/requeue.mjs';
 import { queueStartupRetry } from '../engine/lib/relaunch.mjs';
@@ -22,7 +23,7 @@ const T = Date.parse('2026-12-15T10:00:00Z'), iso = ms => new Date(ms).toISOStri
 const job = { lane: 'demo', stage: 'G1', round: 2, brief: 'brief', worktree: 'wt', kind: 'cli', executor: 'plain' };
 const clean = { outcome: 'crash', exit: 1, pid: 123, head: 'a'.repeat(40), branch: 'topic', dirty: { files: 0, untracked: 0 } };
 const start = { state: 'running', created: iso(T), data: { ...job, base: clean.head } };
-const decide = (spec = {}, end = {}, facts = {}) => runs.startupCrash({ spec: { ...job, ...spec }, start, end: { ...clean, ...end }, exitMs: T + 60000, idle: true, ...facts });
+const decide = (spec = {}, end = {}, facts = {}) => startupCrash({ spec: { ...job, ...spec }, start, end: { ...clean, ...end }, exitMs: T + 60000, idle: true, ...facts });
 
 test('start to exit, not queue age or end checks; the two inclusive boundaries and independent budgets', () => {
   for (const elapsed_ms of [-1, 0, 60000, 120000, 120001, NaN]) {
@@ -60,7 +61,7 @@ test('separate stderr is allowed; require an empty final, or a silent mixed stre
   const state = mkTmp('norn-idle-'), run = 'RUN-1', dir = resultDir(state, run);
   fs.mkdirSync(dir, { recursive: true });
   const spec = { state, run, executor: 'plain', provider: { type: 'cli' }, final: path.join(state, 'final'), log: path.join(state, 'log'), notes: path.join(state, 'notes') };
-  const idle = (stdout = 'final', before = 0, after = 0) => runs.startupIdle(spec, { stdout, parse: stdout === 'final' ? 'none' : 'codex' }, T, before, after);
+  const idle = (stdout = 'final', before = 0, after = 0) => startupIdle(spec, { stdout, parse: stdout === 'final' ? 'none' : 'codex' }, T, before, after);
   fs.writeFileSync(spec.log, 'ready failed');
   assert.equal(idle(), false);
   fs.writeFileSync(spec.final, '');
@@ -117,7 +118,7 @@ if (again && ${preset}) {
   return { ...job, state, worktree, locksDir, brief, counter, provider, exe, executor: preset ? 'grok' : 'mine', project: 'demo',
     env: { USERPROFILE: home, HOME: home, META_ROOT: home }, priority: 'P1', budget_file: f('budget.json'), paused: [f('PAUSED')],
     notes: f('notes.md'), ledger: f('ledger'), model: 'mock', effort: 'high', hbMs: 150, staleMs: 60000,
-    policy: { trigger_on_exit: false, auto_resume_max: 0, fill: runs.FILL_DEFAULTS, slop: { enabled: false } }, log: f('first.log'), final: f('first.final') };
+    policy: { trigger_on_exit: false, auto_resume_max: 0, fill: FILL_DEFAULTS, slop: { enabled: false } }, log: f('first.log'), final: f('first.final') };
 }
 function begin(s) {
   const data = { ...job, worktree: s.worktree, brief: s.brief, executor: s.executor, base: git(s.worktree, 'rev-parse', 'HEAD') };

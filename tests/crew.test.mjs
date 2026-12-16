@@ -7,9 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { crewState, pickDwarf, dwarfOverride, dwarfDisplay, dwarfOf, withCrew, lanePins, kindWord, drawName, nameOf, nameKey, slugOf, seenNames, homeSeed, DENY,
+import { takesDwarf, crewState, pickDwarf, dwarfOverride, dwarfDisplay, dwarfOf, withCrew, lanePins, kindWord, drawName, nameOf, nameKey, slugOf, seenNames, homeSeed, DENY,
   GIVEN_HEAD, GIVEN_TAIL, CLAN_HEAD, CLAN_TAIL } from '../engine/lib/crew.mjs';
-import { startRun, readiness, takesDwarf } from '../engine/lib/runs.mjs';
+import { startRun, readiness } from '../engine/lib/runs.mjs';
 import { queueOf } from '../engine/lib/queueorder.mjs';
 import { stopRun } from '../engine/lib/stop.mjs';
 import { RunRefused } from '../engine/lib/runerrors.mjs';

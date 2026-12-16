@@ -30,7 +30,7 @@ export default cx => {
   const cats = new Map(), catHome = p => path.dirname(path.resolve(p.state));
   const catalogueOf = async p => { const h = catHome(p), c = await loadCatalogueA(h); cats.set(h, c); return c; };
   const exExtra = p => ({ ...executorExtra(p), project: p, projects: cx.projects.map(x => x.name).sort(), catalogue: cats.get(catHome(p)) ?? loadCatalogue() });   // project: a typed executor's own model (a blank row's words)
-  // fair-slots item 8c: the Claude pool per registered project, counted as runs.mjs capacityView counts it (using = a running,
+  // fair-slots item 8c: the Claude pool per registered project, counted as capacity.mjs capacityView counts it (using = a running,
   // non-interactive run on the Claude cap with a fresh heartbeat; queued = a queued one on it) but on fs.promises: capacityView's
   // existsSync / statSync would be sync reads in a GET (DEC-338, tests/dash-async-census)
   const onClaudeCap = d => d.kind !== 'checkin' && capsOfRun(d).includes('max_claude_workers');

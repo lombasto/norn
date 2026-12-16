@@ -3,10 +3,10 @@
 // count, agentsSample, nothing for the other homes). Pure: the caller reads the run records, the heartbeat times, the budget, the pauses,
 // the other homes' copies and receipts and the process sample, and hands them in; this only counts - no fs, no process, no dashboard
 // import. Its answer is /api/strip's `headcount` as it stands (SPEC-header-agents section 9): S3's table and S5's header line read it.
-// This is the display count: the dispatch cap (runs.mjs capRuns, with hbLate and its pid rule) stays the authority for what may start.
+// This is the display count: the dispatch cap (capacity.mjs capRuns, with hbLate and its pid rule) stays the authority for what may start.
 import { capsOfRun, capKey, runPool } from './executors.mjs';
 import { isLandingStage } from './usageguard.mjs';
-import { mergeWorkers } from './runs.mjs';
+import { mergeWorkers } from './capacity.mjs';
 import { MODE_NAMES, holdsStarts } from './pausemode.mjs';
 
 /** a cap as a number, or null (unset or not an integer = no cap); homecaps.mjs publishes with it */
@@ -19,7 +19,7 @@ const onClaude = d => capsOfRun(d).includes('max_claude_workers');
 const POOL_KEYS = new Set(['max_claude_workers', 'max_codex', 'max_sol', 'max_astra']);
 /**
  * the kind a run's data counts as: 'chat' (the Controller session), 'checkin', 'codex', 'merge' (a landing stage sits in a merge slot,
- * runs.mjs inMergeSlot), 'workers' (the Claude worker cap), 'own' (any other executor: its own account, its own cap max_<name>), or
+ * capacity.mjs inMergeSlot), 'workers' (the Claude worker cap), 'own' (any other executor: its own account, its own cap max_<name>), or
  * null (no executor: on no cap). A helper counts as its kind (it holds that slot); rows tell it apart by data.role.
  */
 export function kindOf(d) {

@@ -12,6 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fold, readEvents, readEventsAsync, parseEvents, withLock, withLockAsync, isoSec, homeOf, copyFile, crewFile, loadState } from './records.mjs';
 import { wrote } from './livestate.mjs';
+import { isMergeStage } from './usageguard.mjs';
 import { EFFORT_ORDER } from './floor.mjs';
 import { BUILT_IN, modelInfo, loadCatalogueA } from './models.mjs';
 import { dwarfMemory, lessonRefusal, lessonPlan, resetPlan, restorePlan, forkCopies, memoryReverse, lessonAdd, lessonRef, whereOf, WHERE_SCOPES } from './lessons.mjs';
@@ -19,6 +20,9 @@ import { dwarfMemory, lessonRefusal, lessonPlan, resetPlan, restorePlan, forkCop
 export class CrewError extends Error {
   constructor(message, code = 2) { super(message); this.code = code; }
 }
+
+// ---------- the crew (DWARVES.md 1.3): a lane's worker run takes a dwarf; Norn's own steps and helpers take none ----------
+export const takesDwarf = o => !['checkin', 'audit', 'interactive'].includes(o.kind) && o.role !== 'helper' && !isMergeStage(o.stage);
 
 // ---------- the names (1.6): original, dwarvish in feel (Norse / Scots / Old English parts), never a character of a book or a game ----------
 // a given name is a head + a tail ("Brak" + "dun"); a surname is mostly a clan compound (stone, iron, forge ... + -beard, -fist, -delve ...),

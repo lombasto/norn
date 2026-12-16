@@ -458,7 +458,7 @@ export const REQUIRED_CAPS=['max_claude_workers','max_codex','weekly_stop_pct','
 // API billing (billing.mjs) has no weekly limit: its weekly guard and rate cap are not needed
 export const API_FREE_CAPS=['weekly_stop_pct','usage_rate_cap_pct_per_h'];
 export const capsMissing=b=>REQUIRED_CAPS.filter(k=>!Number.isFinite(b?.[k])&&!(isApi(b)&&API_FREE_CAPS.includes(k)));
-// a cap as text: an unset cap is no limit (runs.mjs capFull) and says so - never an empty string
+// a cap as text: an unset cap is no limit (capacity.mjs capFull) and says so - never an empty string
 export const capText=v=>(v===undefined||v===null||v===''?'unset (no limit)':String(v));
 // META-OOTB-POLISH F-6: the Settings keys a newcomer decides first (the Settings "basic" view): caps, weekly stop, check-in model /
 // effort, check-in interval
