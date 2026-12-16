@@ -13,7 +13,7 @@ import { claimsPass } from '../engine/lib/tick.mjs';
 import { claimWork, releaseWork, renewWork, takeWork, listClaims, readSync, writeSync } from '../engine/lib/claims.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
-import { fedOf } from '../engine/lib/claimsref.mjs';
+import { fedOf, SYNC_CLAIMS } from '../engine/lib/claimsref.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { settled } from './helpers/settled.mjs';
 import { runEnded } from './helpers/wait.mjs';
@@ -202,9 +202,15 @@ test('a row the fill walk called ready but whose start was refused leaves one fi
   assert.equal(claimWork(g.a.f, me('a', 'x', { scope: ['src/**'] })).won, true);
   assert.deepEqual(fillQueue(g.b.state), []);
   assert.equal(g.b.item(qb.run).state, 'queued');
+  const hold = readSync(g.b.state, 'holds')[qb.run];
+  assert.equal(hold.home, 'a');
+  assert.match(hold.why, /^claim: scope overlaps a\/x/);
   const lines = () => fs.readFileSync(path.join(g.b.state, 'fill.log'), 'utf8').trim().split('\n');
   assert.equal(lines().length, 1);
   assert.match(lines()[0], new RegExp(`${qb.run} not started: refused: claim: scope overlaps a/x`));
-  fillQueue(g.b.state);
+  // Restore b's empty view so the second pass reaches the same start refusal, not the walk's earlier hold.
+  assert.equal(spawnSync('git', ['--git-dir', g.b.f.dir, 'update-ref', '-d', SYNC_CLAIMS], { windowsHide: true }).status, 0);
+  assert.equal(readiness(g.b.state)[0].ready, true);
+  assert.deepEqual(fillQueue(g.b.state), []);
   assert.equal(lines().length, 1, 'the same why is logged once');
 });

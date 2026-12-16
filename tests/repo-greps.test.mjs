@@ -16,9 +16,12 @@ import { importsOf } from '../engine/lib/cisuite.mjs';
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), ENGINE = path.join(REPO, 'engine');
 const imports = f => importsOf(f, fs.readFileSync(path.join(REPO, f), 'utf8'));
 const launcher = 'engine/lib/runs.mjs';
+const fill = 'engine/lib/fill.mjs';
 
 test('readers of stop syntax, run errors, CPU, beats and locks do not import the launcher', () => {
   const readers = ['engine/lib/mcp.mjs', 'engine/lib/lanestate.mjs', 'engine/dash/routes/inbox.mjs', 'engine/dash/routes/settings.mjs',
+    'engine/lib/agents.mjs', 'engine/lib/deliverables.mjs', 'engine/lib/lanes.mjs', 'engine/lib/beat.mjs', 'engine/dash/routes/runs.mjs',
+    'engine/bin/cmd/planning.mjs', 'engine/bin/cmd/shared.mjs', 'engine/bin/cmd/ops.mjs', 'tests/collide.test.mjs',
     'engine/lib/kills.mjs', 'engine/dash/routes/controller.mjs', 'tests/deadruns.test.mjs', 'tests/tree-kill.test.mjs',
     'tests/kill-receipts.test.mjs', 'tests/overview-truth.test.mjs',
     'engine/dash/server.mjs', 'engine/dash/routes/lanes.mjs', 'engine/bin/cmd/deploy.mjs', 'engine/bin/cmd/setup.mjs', 'engine/bin/cmd/sync.mjs',
@@ -27,11 +30,29 @@ test('readers of stop syntax, run errors, CPU, beats and locks do not import the
   assert.deepEqual(readers.filter(f => imports(f).includes(launcher)), []);
 });
 
-test('the lost sweep, stop and launcher dependencies cannot reach the launcher', () => {
-  const seen = new Set(['engine/lib/lost.mjs', 'engine/lib/stop.mjs', ...imports(launcher)]);
+function cannotReach(roots, target) {
+  const seen = new Set(roots);
   for (const file of seen) for (const dep of imports(file)) {
-    assert.notEqual(dep, launcher, `${file} imports the launcher`);
+    assert.notEqual(dep, target, `${file} imports ${target}`);
     seen.add(dep);
+  }
+}
+
+test('the lost sweep, stop and launcher dependencies cannot reach the launcher', () => {
+  cannotReach(['engine/lib/lost.mjs', 'engine/lib/stop.mjs', 'engine/lib/queueorder.mjs', ...imports(launcher)], launcher);
+});
+
+test('the fill imports the launcher but the launcher cannot reach the fill', () => {
+  assert.ok(imports(fill).includes(launcher));
+  cannotReach([launcher], fill);
+});
+
+test('only the fill imports startResolved and walkQueue from the launcher', () => {
+  const files = fs.readdirSync(ENGINE, { recursive: true }).filter(f => f.endsWith('.mjs')).map(f => `engine/${f.split(path.sep).join('/')}`);
+  const readers = files.filter(f => imports(f).includes(launcher));
+  for (const name of ['startResolved', 'walkQueue']) {
+    const named = new RegExp(String.raw`import\s*\{[^}]*\b${name}\b[^}]*\}\s*from\s*['"][^'"]*runs\.mjs['"]`);
+    assert.deepEqual(readers.filter(f => named.test(fs.readFileSync(path.join(REPO, f), 'utf8'))), [fill], name);
   }
 });
 
