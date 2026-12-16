@@ -1,7 +1,7 @@
 # Code time: the contract
 
 Where the CPU time of Norn's own JavaScript goes on this computer: per function and per line, over the last 7 days. A timed Norn
-process samples its own call stacks with V8's sampling profiler and hands over one line per profile (`engine/lib/codetime.mjs`, lane
+process samples its own call stacks with V8's sampling profiler and hands over at most one line per profile (`engine/lib/codetime.mjs`, lane
 code-heat S1); the fold turns the lines into one file per day and the readers give the numbers (`engine/lib/codetimestore.mjs`, S2).
 `norn code time`, the Code page and a lane read them through the functions below, nothing else. Its sister is code use
 (docs/code-use.md): how often code runs. This is how long it runs.
@@ -27,8 +27,13 @@ code-heat S1); the fold turns the lines into one file per day and the readers gi
 
 Which processes are timed: the rule of code use (`useHome`, engine/lib/codeuse.mjs): never a test, a fixture, a temporary state or a
 lane worktree's engine; `policy.code.use: false` turns timing off too. Today: `norn dash`, every run, one sample every 10 ms asked,
-one profile every 15 minutes and one at the exit (a profile with no busy time writes no line).
+one profile every 15 minutes and one at the exit.
 The hook's counting and timing share one gate budget (DEC-a-927): a hook run is counted one in 8 or timed one in 4, never both.
+
+A profile writes a line only if at least one sampled stack contains a JavaScript frame and no frame of the profiler's own take.
+JavaScript outside the project counts too, even below a native top frame. V8 can report `(program)` or `(garbage collector)`
+while the server is idle. Neither alone warrants a line. A retained profile includes all samples, including both of those and
+the take itself, so busy time is still wall minus idle.
 
 ## The hand-over line (v 1)
 
@@ -232,7 +237,8 @@ a Norn process it starts is measured as always.
   DevTools (Performance, load profile) and VS Code open it as a flame chart. Beside it `<same name>.top.json`:
   `{ v, at, cmd, seconds, samples, interval_us (real: wall over samples), busy_us, fns: the top 20 [[file, name, line, self_us,
   total_us]], lines: the top 20 [[file, line, self_us]] }`, paths under the repo root relative, others whole; Node's own code in
-  neither list. The command prints the top 15 functions and lines, then the file's path; it exits with the child's code (2 usage,
+  neither list. If no sample qualifies for a line, the raw profile stays but both lists are empty and `busy_us` is zero.
+  The command prints the top 15 functions and lines, then the file's path; it exits with the child's code (2 usage,
   3 no profile written).
 - `--seconds N` ends a command that does not end by itself: the child calls `process.exit(0)` after N seconds, so its exit writes
   the file (no signal). `dash` needs it and runs as a **second** dashboard on `--port 0 --no-open`: it never attaches to the live

@@ -1,9 +1,9 @@
 // code-heat S1 (PLAN-code-heat 1): where the time goes. `norn dash` samples its own call stacks with V8's sampling profiler
 // (Node's v8.startCpuProfile at a set interval: Node 26), started right after the call counters' (codeuse.mjs countServer) and under
 // the same rule (useHome: never a test, a fixture, a temporary state or a lane worktree's engine; policy.code.use false turns both
-// off). Every 15 minutes and once at the exit: the next profile starts, the current one stops and is compacted to one line, one
-// append to <home state>/code/time/spool/<YYYYMMDD>-<HHMM>.jsonl (the use spool's naming). An interval with no busy time writes no
-// line. codetimestore.mjs folds the spool into day files and reads those (`norn code time`; the contract: docs/code-time.md).
+// off). Every 15 minutes and once at the exit: the current profile stops. Only a profile with a JavaScript sample outside the
+// take's own stack (under the root or elsewhere) writes a line to <home state>/code/time/spool/<YYYYMMDD>-<HHMM>.jsonl.
+// codetimestore.mjs folds the spool into day files and reads those (`norn code time`; the contract: docs/code-time.md).
 // Why not a node:inspector session with Profiler.stop + Profiler.start per take (the plan's first design): when a profiler's last
 // profile stops, V8 drops its code map, and the next start walks the whole heap. Measured (NOTES-S1): Profiler.start 16 ms at a 5 MB
 // heap, 135 ms at 142 MB, 315 ms at 390 MB, 145 to 190 ms on the fixture dashboard - a stall of the server every 15 minutes, over
@@ -37,7 +37,7 @@
 // counters slow a tight loop (PLAN 0). The profiler starts before the dashboard serves: one started after a function ran hot credits
 // an inlined function's time to its caller (PLAN 0, "start order").
 // code-heat S4: the other processes (timeProcess). The supervisor (supervisor.mjs, exit-watch.mjs) and the short-lived kinds (cli,
-// hook, tick: norn.mjs) hold one profile for the whole process from the entry, right after countProcess, and write one line at the
+// hook, tick: norn.mjs) hold one profile for the whole process from the entry, right after countProcess, and write at most one line at the
 // exit with load_ms (the module load before the session, which no profile holds). In cli, hook and tick the counters run at function
 // level, so a run is counted OR timed, never both (PLAN 0, "counted and timed": function-level counting made a tight loop 12 to 15
 // times slower and the profile gave its function 43 % of its time). The supervisor counts with blocks: both, the line counted: true.
@@ -99,8 +99,9 @@ export function sourceOf(url, born = performance.timeOrigin, cache = srcCache(nu
 }
 
 /** one V8 CPU profile (Profiler.stop's `profile`) -> the line's measured part { wall_us, idle_us, gc_us, program_us, other_us, own_us,
- *  rest_us, files: { <path under rootUrl>: { len, sha, f: [[name, line, self_us, total_us]], l: [[line, self_us]] } } }, or null when it
- *  holds no busy time: every sample is (idle) or the take's own stack (V8 samples the caller of each start). Beside a busy sample the take's own time is kept: it is real time of the process.
+ *  rest_us, files: { <path under rootUrl>: { len, sha, f: [[name, line, self_us, total_us]], l: [[line, self_us]] } } }, or null when
+ *  no sampled stack holds JavaScript outside the take. V8 can sample (program) even while the server is idle, and samples the
+ *  caller of each start. Once a stack qualifies, keep all time, including (program), (garbage collector) and the take itself.
  *  Bounded: the max_fns functions with the most self (then total) and the max_lines lines with the most time, then under 64 KB (lines
  *  halve first, then functions). rest_us = the own time the line places on no source line: the self of the functions cut and the time
  *  of the lines cut. A sample without positionTicks counts on its function's first line. src(scriptId, url) -> { len, sha } of the
@@ -108,10 +109,11 @@ export function sourceOf(url, born = performance.timeOrigin, cache = srcCache(nu
 export function compactProfile(profile, rootUrl, src = () => ({})) {
   const root = fold(rootUrl.endsWith('/') ? rootUrl : rootUrl + '/'), byId = new Map(), parent = new Map(), fns = new Map(), seenNode = new Map();
   for (const n of profile.nodes) { byId.set(n.id, n); for (const c of n.children || []) parent.set(c, n.id); }
-  // a node -> { fn: its function when under the root | null, mine: a frame of this module (the take itself) }
+  // A script can have an id but no URL (eval). V8's synthetic frames and native leaves are not scripts.
   const of = id => {
     if (seenNode.has(id)) return seenNode.get(id);
-    const c = byId.get(id).callFrame, u = fold(c.url || ''), x = { fn: null, mine: u === ME };
+    const c = byId.get(id).callFrame, u = fold(c.url || ''), v8 = u ? null : V8_OWN[c.functionName];
+    const x = { fn: null, mine: u === ME, v8, js: !!u || (!v8 && c.functionName !== '(root)' && Number(c.scriptId) > 0) };
     if (u.startsWith(root)) {
       const file = decodeURIComponent(c.url.slice(root.length)), name = c.functionName || (c.lineNumber === 0 && c.columnNumber === 0 ? '(module)' : '(anonymous)'), k = `${file}\n${name}\n${c.lineNumber}`;
       x.fn = fns.get(k) || fns.set(k, { file, name, line: c.lineNumber + 1, id: c.scriptId, url: c.url, self: 0, total: 0, lines: new Map() }).get(k);
@@ -121,20 +123,20 @@ export function compactProfile(profile, rootUrl, src = () => ({})) {
   };
   const worth = new Map(), d = profile.timeDeltas || [], m = { wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0 };
   for (let i = 0; i < profile.samples.length; i++) { const id = profile.samples[i]; worth.set(id, (worth.get(id) || 0) + Math.max(0, d[i] || 0)); }
-  let busy = 0;   // the time outside (idle) and outside the take's own stacks
+  let sampledJS = false;
   for (const [id, us] of worth) {
-    const n = byId.get(id), top = of(id), v8 = n.callFrame.url ? null : V8_OWN[n.callFrame.functionName], on = new Set();
-    let mine = false;
-    m.wall_us += us; m[v8 || (top.fn ? 'own_us' : 'other_us')] += us;
-    for (let x = id; x !== undefined; x = parent.get(x)) { const o = of(x); mine ||= o.mine; if (o.fn && !on.has(o.fn)) { on.add(o.fn); o.fn.total += us; } }
-    if (v8 !== 'idle_us' && !mine) busy += us;
+    const n = byId.get(id), top = of(id), on = new Set();
+    let mine = false, js = false;
+    m.wall_us += us; m[top.v8 || (top.fn ? 'own_us' : 'other_us')] += us;
+    for (let x = id; x !== undefined; x = parent.get(x)) { const o = of(x); mine ||= o.mine; js ||= o.js; if (o.fn && !on.has(o.fn)) { on.add(o.fn); o.fn.total += us; } }
+    if (js && !mine) sampledJS = true;
     if (!top.fn) continue;
     const ticks = n.positionTicks || [], hits = ticks.reduce((s, t) => s + t.ticks, 0), L = top.fn.lines;
     top.fn.self += us;
     if (!hits) L.set(top.fn.line, (L.get(top.fn.line) || 0) + us);
     for (const t of ticks) L.set(t.line, (L.get(t.line) || 0) + us * t.ticks / hits);
   }
-  if (!busy) return null;
+  if (!sampledJS) return null;
   const all = [...fns.values()].filter(f => f.total > 0).sort((a, b) => b.self - a.self || b.total - a.total);
   const cut = (nf, nl) => {
     const kept = all.slice(0, nf), lines = kept.flatMap(f => [...f.lines].map(([line, us]) => ({ file: f.file, line, us }))).sort((a, b) => b.us - a.us), files = {};
@@ -186,7 +188,7 @@ function sampler({ root, state, interval_us }) {
 }
 
 /** norn dash, right after countServer: when the rule gives a home, the profiler runs from now on; every dash_interval_ms (unref'd)
- *  and once at the exit (or stop) the profile since the last take is written as one line when it holds busy time. counted = the call
+ *  and once at the exit (or stop) the profile since the last take is written if compactProfile returns a line. counted = the call
  *  counters are on in this process (countServer's answer) -> { timing, why, stop() }
  *  The timer's take has two turns, so the server stalls for neither longer than its part: (1) the next profile starts, this one
  *  stops and is parsed; then its new sources are read, one per round of the event loop (the first take read 61 files in its one
@@ -238,7 +240,7 @@ function admitted(kind, counted, env, argv, rand) {
 }
 
 /** at an entry, right after countProcess (counted: its answer's counting): one profile for the whole process when the kind has a row,
- *  the run is not counted where counting is at function level, the draw falls and the rule passes; one line at the exit (prepended
+ *  the run is not counted where counting is at function level, the draw falls and the rule passes; at most one line at the exit (prepended
  *  to the exit listeners, so the use line's own take is not in it; never throws, never changes the exit code) -> { timing, why }.
  *  load_ms = the milliseconds from the process start to the session's start (the module load: no profile holds it). */
 export function timeProcess({ kind, cmd, counted = false, env = process.env, argv = process.argv.slice(2), rand = Math.random }) {

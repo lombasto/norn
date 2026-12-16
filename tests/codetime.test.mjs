@@ -287,8 +287,10 @@ test('compactProfile: one project sample keeps the whole interval, including (pr
 test('compactProfile: a native frame alone is no line; a JavaScript caller outside the root counts', () => {
   const native = { ...frame('RegExp: a'), scriptId: 0, lineNumber: -1 };
   assert.equal(compactProfile(profileOf([[[native], 1000]]), ROOT), null);
-  const m = compactProfile(profileOf([[[frame('read', 'node:fs'), native], 1000], [[frame('(garbage collector)')], 70]]), ROOT);
-  assert.deepEqual([m.wall_us, m.other_us, m.gc_us, m.files], [1070, 1000, 70, {}]);
+  for (const caller of [frame('read', 'node:fs'), frame('eval')]) {
+    const m = compactProfile(profileOf([[[caller, native], 1000], [[frame('(garbage collector)')], 70]]), ROOT);
+    assert.deepEqual([m.wall_us, m.other_us, m.gc_us, m.files], [1070, 1000, 70, {}]);
+  }
 });
 
 test('a profile over max_fns functions writes rest_us and a line under 64 KB; lines over max_lines and long names are cut the same way', () => {
