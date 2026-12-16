@@ -15,7 +15,8 @@ import { classifyAuth, markAuthDown, AUTH_REQUEUE_MAX, AUTH_RESUME_PROMPT } from
 import { ADAPTERS, capsOf } from './harness/index.mjs';
 import { writeInput } from './harness/common.mjs';
 import { nudgeDue, nudgePrompt, NUDGE_AFTER_MIN, mailWaiting, raiseFlag, clearFlag } from './mail.mjs';
-import { buildCommand, startRun, stopOrphans, queueRun, fillAll, fillWords, resumeSpec, takesDwarf, startupCrash, startupIdle, startupRetryMax } from './runs.mjs';
+import { buildCommand, startRun, queueRun, fillAll, fillWords, resumeSpec, takesDwarf, startupCrash, startupIdle, startupRetryMax } from './runs.mjs';
+import { stopOrphans } from './stop.mjs';
 import { autoResumeRefusal, queueStartupRetry } from './relaunch.mjs';
 import { sweepLost, recordEnd } from './lost.mjs';
 import { refreshLock, releaseLock } from './wtlock.mjs';

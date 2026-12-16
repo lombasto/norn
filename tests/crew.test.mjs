@@ -9,7 +9,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { crewState, pickDwarf, dwarfOverride, dwarfDisplay, dwarfOf, withCrew, lanePins, kindWord, drawName, nameOf, nameKey, slugOf, seenNames, homeSeed, DENY,
   GIVEN_HEAD, GIVEN_TAIL, CLAN_HEAD, CLAN_TAIL } from '../engine/lib/crew.mjs';
-import { startRun, stopRun, queueOf, readiness, takesDwarf } from '../engine/lib/runs.mjs';
+import { startRun, queueOf, readiness, takesDwarf } from '../engine/lib/runs.mjs';
+import { stopRun } from '../engine/lib/stop.mjs';
 import { RunRefused } from '../engine/lib/runerrors.mjs';
 import { loadState, loadStateAsync, record, crewFile, copyItems } from '../engine/lib/records.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';

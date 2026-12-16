@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { stopOrphans } from '../engine/lib/runs.mjs';
+import { stopOrphans } from '../engine/lib/stop.mjs';
 import { hbPath } from '../engine/lib/heartbeat.mjs';
 import { killTree } from '../engine/lib/killtree.mjs';
 import { record } from '../engine/lib/records.mjs';

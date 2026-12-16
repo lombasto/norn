@@ -1,17 +1,17 @@
 // Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree selection,
-// executor command lines via harness adapters, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
+// executor command lines via harness adapters, admission and queue fill. The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
-import { normWt, lockPath, acquireLock, releaseLock, releaseLockAsync } from './wtlock.mjs';
+import { SYNC_IO, ASYNC_IO, readCollideHolds, writeHolds, writeAtomic } from './runio.mjs';
+import { normWt, lockPath, acquireLock } from './wtlock.mjs';
 import { HB_MS, STALE_MS, hbPath, pidGone, hbLate } from './heartbeat.mjs';
 import { idNum } from './nid.mjs';
 import { RunRefused, RunError, reason } from './runerrors.mjs';
-import { stopIntent, intentWords } from './stopintent.mjs';
-import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, loadState, PRIORITIES } from './records.mjs';
+import { record, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, loadState, PRIORITIES } from './records.mjs';
 import { newSnap, snap } from './fsnap.mjs';
 import { plainRead } from './livestate.mjs';
 import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
@@ -22,11 +22,10 @@ import { evalAll } from './queuewords.mjs';
 import { writeViewSet, renderQueue, VIEW_FILES, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
-import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readJson, readRunSpec, bootPath, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readJson, bootPath, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { sampleResources, sweptCpu } from './cpu.mjs';
 import { sweepLost, hbAge } from './lost.mjs';
-import { runsOf, tryRecord, raced, drop } from './runrecords.mjs';
+import { runsOf, tryRecord, drop } from './runrecords.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
@@ -54,7 +53,7 @@ import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ring
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
-import { syncPolicy, reservedHelpOn, crewMemoryOn, POLICY_DEFAULTS, MACHINE_DEFAULTS, renameRetry, renameRetryAsync } from './policy.mjs';
+import { syncPolicy, reservedHelpOn, crewMemoryOn, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -108,9 +107,6 @@ function retryTransient(fn, what) {
     }
   }
 }
-const writeAtomic = (f, obj) => { const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(obj)); renameRetry(t, f); };
-// the dash server's writeAtomic (dash-speed S7): the same tmp + rename, its Windows rename retries on a timer
-async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; await fs.promises.writeFile(t, JSON.stringify(obj)); await renameRetryAsync(t, f); }
 
 // META-MERGELOCK (DEC-103 / DEC-104): the ONE home of "which checkouts does run spec o write". Its own worktree; a MERGE stage
 // works in its own merge worktree (GAP-6: mergeSpec made it the run's; never the owner's checkout) and a rebase brief also writes
@@ -658,11 +654,6 @@ function claimTerm(o, cache) {
 // (its project.json) is judged; exempt: check-ins, audits, talks, helpers, resumes (the run they continue was judged at its start).
 export class CollideHeld extends RunRefused { constructor(msg, lanes) { super(msg, 3, reason('collide', msg, { lanes })); } }
 const collideExempt = o => !o.lane || !o.state || !!o.resumeOf || ['checkin', 'audit', 'talk', 'interactive'].includes(o.kind) || o.role === 'helper';
-/** <state>/collide-holds.json: { RUN-n (the queued run held): { cols, holders: [lanes], since, why } } - mergeq.mjs's waiters, tick.mjs's P0 */
-export const collideHoldsFile = state => path.join(state, 'collide-holds.json');
-export const readCollideHolds = state => readJson(collideHoldsFile(state)) || {};
-const writeHolds = (state, fn) => writeAtomic(collideHoldsFile(state), fn(readCollideHolds(state)));
-const writeHoldsAsync = (state, fn) => writeAtomicAsync(collideHoldsFile(state), fn(readCollideHolds(state)));
 /** judge launch spec o now -> null (exempt, no project, policy.collide off) | { me, hits, held, warns, g, cases }. queued: the id of
  *  the queued run the fill judges; tracked: false = no `git ls-files` (the walk: the scopes grade only warns); cache: one gather per walk;
  *  ttlMs: a lane's touched files per unchanged tip (SPEC 4.2 cost: cached per tip; fresh, 8 live lanes cost the start about 700 ms).
@@ -1371,40 +1362,6 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
   return rows;
 }
 
-// ---------- stop ----------
-// write: a queue spec (its dir made); holds: collide-holds.json through fn (dash-speed S7: the re-queue's effects)
-const SYNC_IO = { record: (s, ev, o) => record(s, ev, o), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock,
-  write: (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }, holds: writeHolds };
-const ASYNC_IO = { record: (s, ev, o) => recordAsync(s, ev, o), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync,
-  write: async (f, text) => { await fs.promises.mkdir(path.dirname(f), { recursive: true }); await fs.promises.writeFile(f, text); }, holds: writeHoldsAsync };
-
-// Record the kill first (a supervisor still alive then fails its `end` and stops), then kill the tree, then free lock + heartbeat.
-export const stopRun = a => runSteps(stopSteps(a), SYNC_IO);
-/** stopRun for the dash server: the same steps, each write / kill awaited (META-DASH-ASYNC R1) */
-export const stopRunAsync = a => runStepsAsync(stopSteps(a), ASYNC_IO);
-function* stopSteps({ state, locksDir, run, by, intent, why }) {
-  stopIntent(intent);
-  const cur = runsOf(state).find(x => x.id === run);
-  // META-AUTONOMY R1: the check-in withdraws a QUEUED run (with its ruling as --why); a kill stays owner / controller
-  if (by === 'checkin' && cur && cur.state !== 'queued') throw new RunRefused(`${run} is ${cur.state}: a check-in withdraws only a QUEUED run - a kill stays owner / controller`, 3);
-  if (by === 'checkin' && !why) throw new RunError('a check-in withdraw needs --why (its ruling, e.g. DEC-n)');
-  // OVERVIEW-TRUTH (6a): a withdraw always carries a why - with no free text beside the intent, the intent in words is the reason
-  if (cur?.state === 'queued') return yield ['record', state, { kind: 'run', ev: 'withdraw', id: run, by, data: { intent, why: why || intentWords(intent) } }];
-  const hb = readJson(hbPath(state, run)) || {};
-  const ev = yield ['record', state, { kind: 'run', ev: 'kill', id: run, by, data: drop({ intent, why, pid: hb.pid, supervisor_pid: hb.supervisor_pid }) }];
-  const rc = { state, killer: `norn stop by ${by} (pid ${process.pid})`, reason: `stop ${run}${why ? `: ${why}` : ''}` };
-  yield ['kill', hb.supervisor_pid, rc];
-  yield ['kill', hb.pid, rc];
-  yield ['unlink', hbPath(state, run)];
-  const it = runsOf(state).find(x => x.id === run);
-  // META-MERGELOCK: every lock the run took (its spec's lockFiles: a MERGE holds a merge slot too), else its worktree's
-  const files = readRunSpec(state, run)?.lockFiles;
-  if (files?.length) for (const lf of files) yield ['release', lf, run];
-  else if (it?.data.worktree && locksDir) yield ['release', lockPath(locksDir, it.data.worktree), run];
-  yield* orphanSteps(state);
-  return ev;
-}
-
 // META-AUTONOMY R1 (DEC-106 / 107 / 111: stop + hand re-queue of a whole chain): `norn requeue RUN-n --after ... --why W` - a QUEUED run
 // re-queued with new conditions, one verb. The new run keeps the old one's launch spec (lane, stage, round, brief, executor, model,
 // priority, not_before ...) and names it (replaces); the old one is withdrawn naming the new one (withdraw.next: conditions on it follow
@@ -1454,25 +1411,4 @@ function* requeueSteps({ state, run, after, by, why, notBefore, priority }) {
   // work-order W1: a re-queued run keeps its holds - its collide-holds entry (its since too) moves to the new id
   if (readCollideHolds(state)[run]) yield ['holds', state, H => { const { [run]: h, ...rest } = H; return h ? { ...rest, [next]: h } : H; }];
   return { run, next, rewired, priority: runsOf(state).find(r => r.id === next)?.data.priority ?? null };
-}
-
-// a running helper whose parent no longer runs is recorded lost and killed: only the pids its own heartbeat registered, each receipted
-export const stopOrphans = (state, o) => runSteps(orphanSteps(state, o), SYNC_IO);
-function* orphanSteps(state, { by = 'launcher' } = {}) {
-  const runs = runsOf(state), byId = Object.fromEntries(runs.map(r => [r.id, r])), stopped = [];
-  for (const it of runs) {
-    if (it.state !== 'running' || it.data.role !== 'helper' || !it.data.parent) continue;
-    if (it.data.via === 'ask') continue;   // norn ask: a helper of an ENDED run by design
-    const p = byId[it.data.parent];
-    if (p?.state === 'running') continue;
-    const hb = readJson(hbPath(state, it.id)) || {}, why = `parent ${it.data.parent} ${p?.state ?? 'missing'}`;
-    try { yield ['record', state, { kind: 'run', ev: 'lost', id: it.id, by, data: { intent: { kind: 'withdrawn' }, why } }]; }   // S4b: a helper ends with its parent, for good
-    catch (e) { if (!raced(e)) throw e; continue; }
-    const rc = { state, killer: `stopOrphans by ${by} (pid ${process.pid}${process.env.META_RUN_ID ? `, ${process.env.META_RUN_ID}` : ''})`, reason: `orphaned helper ${it.id}: ${why}` };
-    yield ['kill', hb.supervisor_pid, rc];
-    yield ['kill', hb.pid, rc];
-    yield ['unlink', hbPath(state, it.id)];
-    stopped.push(it.id);
-  }
-  return stopped;
 }
