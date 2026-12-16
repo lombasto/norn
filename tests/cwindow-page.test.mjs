@@ -617,7 +617,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) test(`S4i the browser at ${w}: a
     assert.ok(await pg.until(`[...${th}.querySelectorAll('img')].every(i => (i.scrollIntoView({ block: 'nearest' }), i.complete && i.naturalWidth > 0))`, 20000), 'no broken image left: every img loaded');
     if (w < 600) assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
     const near = `${th}.querySelector('.picopen[data-pic$="near.png"]')`, pv = `document.getElementById('picview')`;
-    const r = JSON.parse(await pg.ev(`JSON.stringify((e => { e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })(${near}))`));
+    // CI-49694746127: the point is read after two frames - the sheet just opened (390) still lays out late (its lazy pictures load, the far one's
+    // figure turns to its line, the thread follows its end on a resize), and a point read before that tapped beside the picture on a loaded runner
+    const r = JSON.parse(await pg.ev(`(async e => { e.scrollIntoView({ block: 'center' }); await ${frames}; const b = e.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2, h = document.elementFromPoint(x, y);
+      return JSON.stringify({ x, y, on: !!h?.closest('.picopen[data-pic$="near.png"]'), at: h?.outerHTML.slice(0, 160) ?? 'nothing' }); })(${near})`));
+    assert.ok(r.on, `the tap point is on near.png, not on ${r.at}`);
     for (const type of ['mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
     assert.ok(await pg.until(`${pv}?.open && ${pv}.querySelector('.pvname').textContent === 'near.png' && !${pv}.querySelector('.pvcount')`, 10000), 'the viewer on near.png, one picture: no count');
   } finally { await pg.close(); await f.done(); }
