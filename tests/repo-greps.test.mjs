@@ -11,16 +11,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { importsOf } from '../engine/lib/cisuite.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), ENGINE = path.join(REPO, 'engine');
+const imports = f => importsOf(f, fs.readFileSync(path.join(REPO, f), 'utf8'));
+const launcher = 'engine/lib/runs.mjs';
 
 test('readers of stop syntax, run errors, CPU, beats and locks do not import the launcher', () => {
   const readers = ['engine/lib/mcp.mjs', 'engine/lib/lanestate.mjs', 'engine/dash/routes/inbox.mjs', 'engine/dash/routes/settings.mjs',
+    'engine/lib/kills.mjs', 'engine/dash/routes/controller.mjs', 'tests/deadruns.test.mjs', 'tests/tree-kill.test.mjs',
+    'tests/kill-receipts.test.mjs', 'tests/overview-truth.test.mjs',
     'engine/dash/server.mjs', 'engine/dash/routes/lanes.mjs', 'engine/bin/cmd/deploy.mjs', 'engine/bin/cmd/setup.mjs', 'engine/bin/cmd/sync.mjs',
     'tests/helpers/lane-fixture.mjs', 'tests/helpers/wait.mjs', 'tests/buildprune.test.mjs', 'tests/headcount.test.mjs', 'tests/inbox-live.test.mjs',
     'tests/status.test.mjs', 'tests/speed.test.mjs', 'tests/landing-lock.test.mjs', 'tests/tmpdir-guard.test.mjs', 'tests/mergeq-batch.test.mjs'];
-  const launcher = /\b(?:import\s*\(?|from)\s*['"][^'"]*\/runs\.mjs['"]/;
-  assert.deepEqual(readers.filter(f => launcher.test(fs.readFileSync(path.join(REPO, f), 'utf8'))), []);
+  assert.deepEqual(readers.filter(f => imports(f).includes(launcher)), []);
+});
+
+test('the lost sweep, stop and launcher dependencies cannot reach the launcher', () => {
+  const seen = new Set(['engine/lib/lost.mjs', 'engine/lib/stop.mjs', ...imports(launcher)]);
+  for (const file of seen) for (const dep of imports(file)) {
+    assert.notEqual(dep, launcher, `${file} imports the launcher`);
+    seen.add(dep);
+  }
 });
 
 test('queue, claims and landing decisions never match display words', () => {

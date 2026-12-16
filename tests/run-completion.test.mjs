@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { resultDir, writeResult } from '../engine/lib/result.mjs';
-import { recordEnd, startRun, stopRun, sweepLost } from '../engine/lib/runs.mjs';
+import { recordEnd, startRun, stopRun, sweepLost, relaunchLost, queueRun, requeueRun } from '../engine/lib/runs.mjs';
 import { acquireLock, lockPath } from '../engine/lib/wtlock.mjs';
 import { hbLate, hbPath } from '../engine/lib/heartbeat.mjs';
 import { classifyLimit } from '../engine/lib/harness/limit.mjs';
@@ -34,11 +34,59 @@ test('stop: a refused stop leaves the beat and lock alone; a kill releases only 
   fs.writeFileSync(hb, '{}');
   fs.writeFileSync(path.join(state, 'runs', run + '.spec.json'), JSON.stringify({ lockFiles: [own.file, other.file] }));
   const stop = by => stopRun({ state, locksDir, run, by, intent: { kind: 'withdrawn' } });
-  assert.throws(() => stop('checkin'), /only a QUEUED run/);
+  assert.throws(() => stop('checkin'), { code: 3, message: /only a QUEUED run/ });
   assert.ok(fs.existsSync(hb) && fs.existsSync(own.file));
   assert.equal(stop('owner').ev, 'kill');
   assert.deepEqual(item(run).history.map(h => h.ev), ['start', 'kill']);
   assert.deepEqual([hb, own.file, other.file].map(f => fs.existsSync(f)), [false, false, true]);
+});
+
+test('stop: withdraw sends no signal; kill precedes both signals, heartbeat, spec locks and orphan cleanup', t => {
+  const { state, locksDir, worktree, start, item } = sandbox(), seen = [], data = { kind: 'worker', executor: 'fake', worktree };
+  const queued = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data }).id, run = start();
+  const helper = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { ...data, role: 'helper', parent: run } }).id;
+  const locks = [state, worktree].map(w => acquireLock(locksDir, w, { run }).file), beats = [run, helper].map(id => hbPath(state, id));
+  fs.writeFileSync(path.join(state, 'runs', run + '.spec.json'), JSON.stringify({ lockFiles: locks }));
+  for (const [i, id] of [run, helper, queued].entries()) fs.writeFileSync(hbPath(state, id), JSON.stringify({ supervisor_pid: 90000001 + i, pid: 90000011 + i }));
+  t.mock.method(process, 'kill', (pid, sig) => { if (sig === 'SIGKILL') seen.push(Math.abs(pid)); });
+  const unlink = fs.unlinkSync;
+  t.mock.method(fs, 'unlinkSync', f => {
+    unlink(f);
+    if (f === path.join(state, 'runs.lock')) seen.push([helper, run, queued].map(id => item(id).history.at(-1).ev).find(ev => ev !== 'start'));
+    if (beats.includes(f) || locks.includes(f)) seen.push(f);
+  });
+  const stop = id => stopRun({ state, run: id, by: 'owner', intent: { kind: 'withdrawn' } });
+  assert.equal(stop(queued).ev, 'withdraw');
+  assert.deepEqual(seen, ['withdraw']);
+  seen.length = 0;
+  stop(run);
+  assert.deepEqual(seen, ['kill', 90000001, 90000011, beats[0], ...locks, 'lost', 90000002, 90000012, beats[1]]);
+});
+
+test('relaunch: the dead supervisor releases every spec lock before start', () => {
+  const { state, locksDir, worktree, start } = sandbox(), run = start();
+  const lockFiles = [state, worktree].map(w => acquireLock(locksDir, w, { run }).file);
+  fs.writeFileSync(path.join(state, 'runs', run + '.spec.json'), JSON.stringify({ state, run, executor: 'fake', lockFiles }));
+  record(state, { kind: 'run', ev: 'lost', id: run, by: 'status', data: { cause: 'gone', why: 'gone' } });
+  let atStart;
+  relaunchLost(state, { start: () => { atStart = lockFiles.map(f => fs.existsSync(f)); return { run: start() }; } });
+  assert.deepEqual(atStart, [false, false]);
+});
+
+test('re-queue: a fill between queue and withdraw leaves the original filled and withdraws the replacement', t => {
+  const { root, state, locksDir, worktree, item } = sandbox(), brief = path.join(root, 'brief.md'), unlink = fs.unlinkSync;
+  fs.writeFileSync(brief, 'work');
+  const { run } = queueRun({ state, locksDir, worktree, brief, executor: 'fake', lane: 'demo' });
+  let next;
+  t.mock.method(fs, 'unlinkSync', f => {
+    unlink(f);
+    if (next || f !== path.join(state, 'runs.lock')) return;
+    next = Object.values(loadState(state).items).find(r => r.id !== run && r.state === 'queued').id;
+    record(state, { kind: 'run', ev: 'fill', id: run, by: 'launcher', data: { next: 'RUN-99' } });
+  });
+  assert.throws(() => requeueRun({ state, run, by: 'controller', why: 'new conditions' }), { code: 3 });
+  assert.equal(item(run).state, 'filled'); assert.equal(item(next).state, 'withdrawn');
+  assert.match(item(next).history.at(-1).data.why, /lost a race/);
 });
 
 test('recovery: fresh output protects a live supervisor; its saved end outranks both result and exit after death', () => {
