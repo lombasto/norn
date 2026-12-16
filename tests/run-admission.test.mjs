@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
-import { runEnded } from './helpers/wait.mjs';
+import { runEnded, waitForSync } from './helpers/wait.mjs';
+import { running } from '../engine/lib/procs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { startRun, readiness, stageChoice } from '../engine/lib/runs.mjs';
 import { fillQueue } from '../engine/lib/fill.mjs';
@@ -64,22 +66,54 @@ test('lost filled and direct workers wait in order, spend one retry on release a
   assert.deepEqual(readiness(state), []);
 });
 
-test('a queued --wait succeeds only on DONE, with or without --queue', () => {
+// Write the end before the first poll, as when the supervisor finishes during delegateWait.
+async function queuedWait(outcome, { pid, alive, waitMs = outcome === 'timeout' ? 0 : 1000 } = {}) {
+  const { state, t, brief, write } = held(), lines = [];
+  const args = ['run', '--executor', 'fake', '--state', state, '--lane', 'work', '--worktree', t, '--brief', brief, '--no-tick', '--wait'];
+  if (['timeout', 'done'].includes(outcome)) args.push('--queue');
+  const code = await runCmd(args, { META_ROOT: t }, line => {
+    lines.push(line);
+    const q = /^QUEUED (\S+)/.exec(line)?.[1];
+    if (!q || outcome === 'timeout') return;
+    if (outcome === 'withdraw') { write('withdraw', { why: 'cancelled', intent: { kind: 'withdrawn' } }, q); return; }
+    const next = write('start', { lane: 'work', kind: 'fake', executor: 'fake', from_queue: q });
+    write('fill', { next }, q); write('end', { exit: 0, outcome, supervisor_pid: pid }, next);
+  }, assert.fail, { alive, waitMs });
+  return { code, lines };
+}
+
+test('a queued --wait succeeds only on DONE, with or without --queue', async () => {
   for (const outcome of ['timeout', 'withdraw', 'done', 'stopped']) {
-    const { state, t, brief, write } = held(), lines = [];
-    const args = ['run', '--executor', 'fake', '--state', state, '--lane', 'work', '--worktree', t, '--brief', brief, '--no-tick', '--wait'];
-    if (['timeout', 'done'].includes(outcome)) args.push('--queue');
-    const code = runCmd(args, { META_ROOT: t }, line => {
-      lines.push(line);
-      const q = /^QUEUED (\S+)/.exec(line)?.[1];
-      if (!q || outcome === 'timeout') return;
-      if (outcome === 'withdraw') { write('withdraw', { why: 'cancelled', intent: { kind: 'withdrawn' } }, q); return; }
-      const next = write('start', { lane: 'work', kind: 'fake', executor: 'fake', from_queue: q });
-      write('fill', { next }, q); write('end', { exit: 0, outcome }, next);
-    }, assert.fail, { waitMs: outcome === 'timeout' ? 0 : 1000 });
+    const { code, lines } = await queuedWait(outcome);
     assert.equal(code, outcome === 'done' ? 0 : 1, lines.join('\n'));
     assert.match(lines.at(-1), { timeout: /timed out/, withdraw: /withdrawn/, done: /RUN-2 exited: DONE/, stopped: /RUN-2 exited: STOPPED/ }[outcome]);
   }
+});
+
+test('--wait lets the loop reap the supervisor between probes; a live supervisor still times out', async () => {
+  let live = true, probes = 0;
+  setImmediate(() => { live = false; });
+  const alive = pid => { assert.equal(pid, process.pid); probes++; return live; };
+  const ended = await queuedWait('done', { pid: process.pid, alive, waitMs: 2000 });
+  assert.equal(ended.code, 0, ended.lines.join('\n'));
+  assert.ok(probes >= 2);
+  assert.equal(ended.lines.at(-1), 'RUN-2 exited: DONE');
+  const stuck = await queuedWait('done', { pid: process.pid, waitMs: 0 });
+  assert.equal(stuck.code, 1);
+  assert.equal(stuck.lines.at(-1), 'RUN-2 --wait: timed out waiting for supervisor exit');
+});
+
+test('--wait sees an unreaped child exit without /proc', { skip: process.platform === 'win32' && 'Windows has no zombie processes' }, async () => {
+  const child = spawn(process.execPath, ['-e', ''], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+  // Block this parent until the kernel reports Z. A turn here would let libuv reap our evidence.
+  waitForSync(() => execFileSync('ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8', windowsHide: true }).trim().startsWith('Z'),
+    { what: 'unreaped child', capMs: 10000 });
+  const alive = pid => running(pid, { proc: null });
+  assert.equal(alive(child.pid), true, 'kill(pid, 0) still answers');
+  const { code, lines } = await queuedWait('done', { pid: child.pid, alive, waitMs: 5000 });
+  assert.equal(code, 0, lines.join('\n'));
+  assert.equal(alive(child.pid), false, 'the waiter let libuv reap its child');
 });
 
 test('dispatch, refill, instructions and standing context agree on roles regardless of lane', () => {

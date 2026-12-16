@@ -13,10 +13,9 @@ const probeable = pid => {
   try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
   return true;
 };
-/** the pid runs: kill(pid, 0) answers AND (Linux) it is no zombie. An exited child whose parent has not reaped it yet - the parent
- * blocked in Atomics.wait, so libuv never handled SIGCHLD - still answers kill(pid, 0): `norn run --wait` waited its whole 120 s net
- * for every run on Linux (CI ubuntu: four OOTB tests at 121 s each, 2.5 s on Windows). /proc/<pid>/stat state Z = gone. Only Linux
- * has /proc: elsewhere the read was a sync open of a missing path on every 25 ms retry of the dashboard's async lock wait (CI-47546298095). */
+/** The pid answers kill(pid, 0) and (Linux) /proc/<pid>/stat does not say Z. An unreaped child still answers: a parent waiting
+ * for its child must let libuv reap it between probes (`norn run --wait`). Read /proc only on Linux: elsewhere that was a sync
+ * open of a missing path on every 25 ms retry of the dashboard's async lock wait (CI-47546298095). */
 export function running(pid, { proc = process.platform === 'linux' ? '/proc' : null } = {}) {
   if (!probeable(pid)) return false;
   if (!proc) return true;

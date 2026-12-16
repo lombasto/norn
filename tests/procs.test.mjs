@@ -21,8 +21,8 @@ test('procStart on Linux: /proc starttime ticks + btime, sub-second (two process
   assert.equal(procStart(999999999, 'linux', { proc, hz }), null, 'no such pid');
 });
 
-// CI ubuntu (green main run 44138764892): `norn run --wait` blocks its loop (Atomics.wait) while it waits for the supervisor it
-// spawned; that exited child stays a zombie (never reaped) and kill(pid, 0) still answers - four OOTB tests waited the whole 120 s
+// CI ubuntu (green main run 44138764892): `norn run --wait` blocked its loop (Atomics.wait) waiting for the supervisor it
+// spawned; that exited child stayed a zombie and kill(pid, 0) still answered - four OOTB tests waited the whole 120 s
 // net (121 s on ubuntu, 2.5 s on Windows). running() reads /proc/<pid>/stat: state Z = gone.
 test('running(pid): a live pid runs; one whose /proc stat says Z (an unreaped zombie) does not; a gone pid does not', () => {
   const proc = mkTmp('meta-proc-'), me = String(process.pid);
