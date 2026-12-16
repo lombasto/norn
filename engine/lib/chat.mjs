@@ -49,6 +49,7 @@
 // hand-off of its own - a takeover from it is forced, /compact says there is nothing to hand off.
 // any-controller S8a: a cli entry's command may carry input (stdin in place of the bare message), files (written into the chat folder before its process
 // starts: place) and out plain (its stdout is text: the whole of it is ONE text line at the process's end, each chunk a live piece).
+// any-controller S11: those files leave the chat folder when another executor takes the seat (tidy, at the move): its CLI runs in the same folder.
 // any-controller S8b: the watch - a cli entry at caps.chat_tools off (with no mark) that prints a call of a tool of its own (the adapter's own event) gets
 // a mark in <state>/chat/breach.json (breachOf), one norn line, and its turn's process tree ended: turn { ok: false, subtype: breach }, no stop line. A
 // marked entry is held as none (toolsWhy) until its entry in project.json changes.
@@ -577,6 +578,16 @@ function chatTransport(o, { began, took, line, finish, liveEvent, tick }) {
   function input(me, fn) {
     feed(me, me.style.lasts ? fn : async () => { if (await place(me)) return fn(); });
   }
+  // any-controller S11: a move off a cli entry takes its block's files out of the chat folder (harness/cli.mjs chatFiles): the next seat's CLI runs
+  // there too and may read an AGENTS.md or a .mcp.json by itself. Sync: the next seat's process can start in the same tick (prepare, then start)
+  function tidy(executor) {
+    const entry = p.executors?.[executor], fam = harnessOf(executor, entry);
+    for (const name of (fam && adapterFor(fam).chatFiles?.(entry)) || []) {
+      const at = path.join(chatDir(p.state), name);
+      wrote.delete(at);   // back on that entry, place writes it again
+      try { fs.rmSync(at, { force: true }); } catch (e) { process.emitWarning(`chat: could not remove ${at} (${e.message}): the next seat's CLI may read it`); }
+    }
+  }
   function end(me, why) {
     if (!me || me.done || me.ending) return false;
     me.ending = true; me.why = why;
@@ -584,7 +595,7 @@ function chatTransport(o, { began, took, line, finish, liveEvent, tick }) {
     feed(me, () => me.style.end(me));   // after the words still on their way
     return true;
   }
-  return { chatCapable, sessionless, open, retire, input, plainText, end,
+  return { chatCapable, sessionless, open, retire, input, plainText, end, tidy,
     cut(me) { feed(me, () => me.style.cut(me)); },
     tell(me, text) { if (!me.done) { me.chars += text.length; me.style.say(me, text); } } };
 }
@@ -887,6 +898,7 @@ export async function createChat(o) {
     }
   }
   function moved(tk, cfg) {
+    if (tk.from.executor !== cfg.executor) transport.tidy(tk.from.executor);   // S11: before the new seat's process starts
     if (tk.by === 'norn') awayAt(tk.from.executor, cfg.executor, tk.cause);
     // S10a: a move by Norn leaves the pick's executor and model behind (kept, the next send would read a seat that cannot run, or move the chat
     // back the moment it opens); the effort stays
@@ -915,7 +927,7 @@ export async function createChat(o) {
   }
   function line(me, row) {
     if (me.why === 'breach') return;   // S8b: the rest of a breached turn's output is not read - its process is being ended
-    for (const ev of me.adapter.chatEvents(row)) {
+    for (const ev of me.adapter.chatEvents(row, p.executors?.[me.cfg.executor])) {   // S11: a cli entry's chat.events picks its reader
       if (watch(me, ev)) return;   // before the live events go out
       if (ev.kind === 'session') {
         if (me.handoff) continue;   // a departing process cannot rename the segment its hand-off belongs to
