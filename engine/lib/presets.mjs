@@ -33,6 +33,23 @@ export function loadPresets(dir = PRESETS_DIR) {
 }
 
 const KEY_FIELDS = ['api_key', 'api_key_env', 'auth_token', 'key', 'token', 'env'];
+// Only the measured externalCompat cells, and only literal off. No free-form names, values or substitutions.
+const SWITCH = /^GROK_(?:(?:CLAUDE|CURSOR)_(?:MCPS|HOOKS|AGENTS|SKILLS|RULES|SESSIONS)|CODEX_SESSIONS)_ENABLED$/;
+const validSwitches = s => s && typeof s === 'object' && !Array.isArray(s) && Object.entries(s).every(([k, v]) => SWITCH.test(k) && v === '0');
+
+/** Child copy only. The entry may override a switch through env; don't forward its other variables to e.g. the chat. */
+export function presetEnv(entry, base = process.env) {
+  const env = { ...base }, switches = entry?.switches;
+  if (!validSwitches(switches)) return env;
+  // A differently cased inherited key can win the Windows spawn's deduplication.
+  if (process.platform === 'win32') for (const k of Object.keys(env)) if (Object.hasOwn(switches, k.toUpperCase())) delete env[k];
+  for (const [k, value] of Object.entries(switches)) {
+    const v = Object.hasOwn(entry.env || {}, k) ? entry.env[k] : value;
+    if (v === null) delete env[k]; else env[k] = String(v);
+  }
+  return env;
+}
+
 /** Problems with a preset file (refused at load): the cli entry rules (no model: the listing project picks it), full caps, no keys. */
 export function presetProblems(name, p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return ['must be a JSON object'];
@@ -42,6 +59,7 @@ export function presetProblems(name, p) {
   if (Object.hasOwn(p, 'model')) errs.push('model is the listing project choice, not a preset field');
   const keys = KEY_FIELDS.filter(k => Object.hasOwn(p, k));
   if (keys.length) errs.push(`no keys or env in a preset (${keys.join(', ')})`);
+  if (p.switches !== undefined && !validSwitches(p.switches)) errs.push(`switches must map names matching ${SWITCH.source} to the string "0"`);
   if (p.install_dirs !== undefined && !(Array.isArray(p.install_dirs) && p.install_dirs.every(d => typeof d === 'string' && d))) errs.push('install_dirs must be a list of folders');
   if (p.model_list !== undefined) {
     if (Object.hasOwn(MACHINE_FAMILIES, name)) errs.push('model_list shares a source name with a harness');
@@ -80,6 +98,7 @@ export function expandPresets(obj, dir = PRESETS_DIR) {
     if (!p) throw new Error(`executors.${name}: unknown preset ${JSON.stringify(x.preset)} (${Object.keys(loadPresets(dir)).join(' | ')})`);
     const { source, ...data } = p;
     out[name] = { ...data, ...x, ...(data.caps || x.caps ? { caps: { ...(data.caps || {}), ...(x.caps || {}) } } : {}) };
+    if (data.switches) out[name].switches = data.switches;   // only env overrides a preset switch
   }
   return { ...obj, executors: out };
 }
