@@ -23,7 +23,7 @@ function fixture(mode, branch = 'feat/x') {
   const project = { name: 't', root, state, file: path.join(root, 'project.json'), policy: { merge: { suite: 'skip' }, slop: { enabled: ['block', 'throw'].includes(mode) } } };
   let tip = 'a'.repeat(40);
   if (mode === 'block') {
-    const g = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+    const g = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
     g('init', '-q', '-b', 'main');
     g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--no-gpg-sign', '--allow-empty', '-qm', 'base');
     tip = g('rev-parse', 'HEAD');
