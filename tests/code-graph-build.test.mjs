@@ -5,6 +5,7 @@
 // S2: `query symbols` per file equals expected.json defs (bounds, qual, exported); the body hash matches a renamed copy. S3: `query calls`
 // per call fixture equals expected.json calls (how, candidates, targets), and the fixtures cover every how class. graph-lock S3: a
 // stale tree lock (a killed indexer's) is taken over, a fresh one waited on.
+// reads: engine/code-rs/**, tests/fixtures/code-graph/**
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -183,6 +184,34 @@ function repoFiles(files) {
   return { repo, state: path.join(d, 'graph-state') };
 }
 const sitesOf = (r, file) => code('query', 'calls', '--file', file, '--repo', r.repo, '--state', r.state).calls;
+
+const kindsOf = (r, file, at = 'HEAD') => code('query', 'symbols', '--file', file, '--at', at, '--repo', r.repo, '--state', r.state).defs.map(d => [d.name, d.kind]);
+const iface = 'export interface Shape {}\n';
+test('grammar facts: identical JS and TS bytes keep distinct cold, warm and queried results', () => {
+  const r = repoFiles({ 'a.js': iface, 'b.ts': iface }), cold = index(r), s = snapshot(r.state, cold.tree);
+  assert.equal(s.files['a.js'].parse_error, true);
+  assert.ok(!s.files['b.ts'].parse_error);
+  assert.equal(s.counts.defs, 1);
+  // Resolve again from stored facts, bypassing the cached tree.
+  const warm = index(r, '--worktree');
+  assert.equal(warm.reused, 2);
+  assert.deepEqual(warm.snapshot.files, s.files);
+  assert.deepEqual(warm.snapshot.names, s.names);
+  assert.deepEqual(kindsOf(r, 'a.js'), []);
+  assert.deepEqual(kindsOf(r, 'b.ts'), [['Shape', 'trait']]);
+});
+
+test('grammar facts: a byte-preserving rename parses a new grammar and reuses the same grammar', () => {
+  const r = repoFiles({ 'shape.js': iface }), first = index(r);
+  const rename = (from, to) => { git(r.repo, 'mv', from, to); git(r.repo, 'commit', '-qm', to); return index(r); };
+  const ts = rename('shape.js', 'shape.ts'), mts = rename('shape.ts', 'shape.mts');
+  assert.deepEqual([ts.parsed, mts.parsed, mts.reused], [1, 0, 1]);
+  for (const [out, file] of [[ts, 'shape.ts'], [mts, 'shape.mts']]) {
+    assert.ok(!snapshot(r.state, out.tree).files[file].parse_error);
+    assert.deepEqual(kindsOf(r, file, out.commit), [['Shape', 'trait']]);
+  }
+  assert.deepEqual(kindsOf(r, 'shape.js', first.commit), []);
+});
 
 // S6 (S4b grade: JS method-unique below bar): `x.f()` matched by name to the one repo method f stays method-unique only when x's local
 // binding does not say it is another value; else it is ambiguous with that one candidate and the why

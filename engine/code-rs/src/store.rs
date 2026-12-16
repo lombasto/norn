@@ -1,6 +1,6 @@
-// The content-addressed store under <state>/code/graph/ (SPEC code-graph section 6): blobs/v<S>/<aa>/<sha>.json (per-blob facts,
-// a pure function of blob + schema), trees/v<S>/<tree>.json (one resolved snapshot per root tree), commits.json (the newest
-// COMMITS_KEPT), HEAD. Every file is written tmp-then-rename, so a reader never sees half a file and two writers of one blob
+// The content-addressed store under <state>/code/graph/ (SPEC code-graph section 6): blobs/v<S>/<grammar>/<aa>/<sha>.json
+// (parser facts), trees/v<S>/<tree>.json (one resolved snapshot per root tree), commits.json (the newest
+// COMMITS_KEPT), HEAD. Every file is written tmp-then-rename, so a reader never sees half a file and two writers of one key
 // write the same bytes; a tree has an O_EXCL lock so two indexers of one tree resolve it once (a stale one, of a killed indexer, is taken over).
 use crate::limits::{COMMITS_KEPT, LOCK_STALE_S, LOCK_WAIT_MS, STORE_SCHEMA};
 use serde_json::{json, Value};
@@ -103,10 +103,13 @@ impl Store {
             root: state.join("code").join("graph"),
         }
     }
-    pub fn blob_path(&self, sha: &str) -> PathBuf {
+    pub fn facts_path(&self, source: &str, sha: &str) -> PathBuf {
+        let lang = crate::lang::lang_of(source).expect("a source file has a language");
+        let (grammar, _) = lang.grammar(crate::paths::ext(source));
         self.root
             .join("blobs")
             .join(format!("v{STORE_SCHEMA}"))
+            .join(grammar)
             .join(&sha[..2])
             .join(format!("{sha}.json"))
     }

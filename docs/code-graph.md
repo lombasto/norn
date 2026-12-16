@@ -403,16 +403,17 @@ with no wrong definition and no wrong chosen call edge (tests/code-graph-grade.t
 
 ```
 <state>/code/graph/
-  blobs/v5/<aa>/<blob sha>.json   per-blob facts (a pure function of the blob and the store schema): imports, defs (with bases), names, calls, binds; shared by every commit and worktree
-  trees/v5/<tree sha>.json        one resolved snapshot per root tree: files, edges, unresolved, the name index
-  commits.json                    the newest 200 indexed commits: { commit, tree, indexed_at (unix s), ms, parsed, reused, counts }
-  HEAD                            the newest indexed commit
+  blobs/v6/<grammar>/<aa>/<blob sha>.json   parser facts: imports, defs (with bases), names, calls, binds
+  trees/v6/<tree sha>.json                  one resolved snapshot per root tree: files, edges, unresolved, the name index
+  commits.json                              the newest 200 indexed commits: { commit, tree, indexed_at (unix s), ms, parsed, reused, counts }
+  HEAD                                      the newest indexed commit
 ```
 
-- A snapshot is keyed by the root tree's sha: two commits with the same content share it, and an unchanged blob is never parsed
-  again. Lane worktrees share the repo's objects, so a branch at main + 3 commits parses only the blobs those commits changed.
-- `v5` is the store schema (`norn-code version` prints it, beside the hash of its sources; rustbin.mjs `CODE_STORE_SCHEMA`); a
-  snapshot of another schema is never read.
+- Two commits with the same root tree share a snapshot. Commits and worktrees share parser facts by schema, grammar and blob SHA.
+  The indexer reads each missing source blob's bytes once, even when several grammars need them. The extension selects the grammar
+  (`js`, `ts`, `tsx`, `py` or `rs`): a rename from `.js` to `.ts` needs TypeScript facts, while `.ts` to `.mts` reuses them.
+- `v6` is the store schema (`norn-code version` prints it, beside the hash of its sources; rustbin.mjs `CODE_STORE_SCHEMA`).
+  Facts and snapshots from older schemas stay on disk but are never read. The indexer rebuilds them on demand.
 - Writes are atomic (tmp then rename); a tree has a lock, and a second writer waits for it, then reads the snapshot. A lock older than `LOCK_STALE_S` belongs to an indexer that was killed: the next writer takes it over.
 - `--worktree` answers are resolved in memory and never stored as a tree.
 - Freshness: an answer is always for the commit asked (indexed on demand) unless `noIndex` is given, and then `stamp.exact` says
@@ -521,7 +522,7 @@ norn-code's, in engine/code-rs/src/limits.rs:
 
 | name | value | meaning |
 |---|---|---|
-| `STORE_SCHEMA` | 5 | the store's extractor schema |
+| `STORE_SCHEMA` | 6 | the store's extractor schema |
 | `SPEC_MAX` | 120 | an edge's `spec` keeps at most this many characters |
 | `GENERATED_LINES` | 5 | the header lines exclusion rule (c) reads |
 | `LOCK_WAIT_MS` | 30000 | a second writer of a tree waits this long for the first one's lock |
