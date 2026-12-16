@@ -24,15 +24,17 @@ test('the fixture: requests after the loop stalled past the server keep-alive ti
 // feed hub's close, awaited without a bound in restart and done(), waited on a tick or join that never settled. Each fails in its bound
 // naming what was open, and done() still closes the server (its listener held the file).
 test('the fixture: a feed hub close that never settles fails restart and done within the bound, naming what was open, the server closed', async () => {
-  const f = await fixture({ closeMs: 500 }), feeds = f.app.feeds, real = feeds.close;
+  const f = await fixture({ closeMs: 500 }), feeds = f.app.feeds, real = feeds.close, app = f.app, close = app.close; let release, closed;
   feeds.close = () => new Promise(() => { /* a tick or join that never settles */ });
+  // CI-49851104273: the dashboard's own close outlasts the bound too (a boot refresher's road show child on a slow runner): held here, so done() names both, the feed hub first
+  const held = new Promise(r => { release = r; }); app.close = () => (closed = held.then(close));
   try {
     const r = await timed(f.restart().then(() => 'restarted', e => e.message), 10000, 'HUNG');
     assert.equal(r, 'restart: the feed hub did not close within 0.5 s: a tick or join still mid-read (0 tailer(s) polling, 0 feed client(s) when the close began)');
     const d = await timed(f.done().then(() => 'done', e => e.message), 10000, 'HUNG');
-    assert.match(d, /^done: the feed hub did not close within 0\.5 s: a tick or join still mid-read/, d);
+    assert.match(d, /^done: the feed hub did not close within 0\.5 s: a tick or join still mid-read.*; done: the dashboard did not close within 0\.5 s/, d);
     assert.equal(f.app.server.listening, false, 'done() closed the server all the same');
-  } finally { feeds.close = real; await real(); if (f.app.server.listening) await f.app.close(); fs.rmSync(f.root, { recursive: true, force: true }); }
+  } finally { feeds.close = real; app.close = close; release(); await real(); await closed; if (f.app.server.listening) await f.app.close(); fs.rmSync(f.root, { recursive: true, force: true }); }
 });
 
 // dash-close-kids S1 (RM-b-107): done() awaited app.close() with no bound (restart bounded it): a close held by a child that never sent
