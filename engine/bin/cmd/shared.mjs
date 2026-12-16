@@ -6,7 +6,7 @@ import { spawnOutside } from '../../lib/jobguard.mjs';
 import { spawn } from 'node:child_process';
 import { record, RecordError, loadState, homeOf } from '../../lib/records.mjs';
 import { loadProject, loadMachine, metaRoot, fwd, pickProject, noProjectHint, registeredProjects } from '../../lib/config.mjs';
-import { fillLogFile } from '../../lib/runs.mjs';
+import { fillLogFile } from '../../lib/fill.mjs';
 import { normWt } from '../../lib/wtlock.mjs';
 import { RunRefused, RunError } from '../../lib/runerrors.mjs';
 import { projectStates } from '../../lib/runfacts.mjs';

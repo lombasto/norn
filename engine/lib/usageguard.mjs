@@ -21,7 +21,7 @@ export const isLandingStage = stage => isMergeStage(stage) || String(stage ?? ''
 export const isPrFix = (d, facts) => d?.kind !== 'checkin' && !isLandingStage(d?.stage) && !!facts?.red?.[d?.lane];
 // work-order W6 (PLAN 5.3; evidence 4: on 5 Dec the fix of a red main waited 42 min behind a P1 merge, a land-first hold and an after: on
 // another lane's PR): a run fixes main by a fact, not by a stage name - main's CI is red (<state>/ci-main.json, prcache.mjs mainRed) and the
-// run is on THE fix lane (one lane for every red, lifecycle.mjs ciFixPlan). It sorts first (runs.mjs MAIN_FIX_KEY), takes a kept merge slot,
+// run is on THE fix lane (one lane for every red, lifecycle.mjs ciFixPlan). It sorts first (queueorder.mjs MAIN_FIX_KEY), takes a kept merge slot,
 // is never held for shared files, holds the work that shares its files (collide.mjs), and takes no after: on another lane's work (checkinguards.mjs).
 // Main green again: an ordinary run. d: run data or an intent { lane, kind, role }; facts: { main: the red run | null } (prcache.mjs fixFacts)
 export const CI_FIX_LANE = 'ci-fix';

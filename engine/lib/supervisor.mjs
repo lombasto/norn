@@ -15,7 +15,8 @@ import { classifyAuth, markAuthDown, AUTH_REQUEUE_MAX, AUTH_RESUME_PROMPT } from
 import { ADAPTERS, capsOf } from './harness/index.mjs';
 import { writeInput } from './harness/common.mjs';
 import { nudgeDue, nudgePrompt, NUDGE_AFTER_MIN, mailWaiting, raiseFlag, clearFlag } from './mail.mjs';
-import { buildCommand, startRun, queueRun, fillAll, fillWords, resumeSpec, takesDwarf, startupCrash, startupIdle, startupRetryMax } from './runs.mjs';
+import { buildCommand, startRun, queueRun, resumeSpec, takesDwarf, startupCrash, startupIdle, startupRetryMax } from './runs.mjs';
+import { fillAll, fillWords } from './fill.mjs';
 import { stopOrphans } from './stop.mjs';
 import { autoResumeRefusal, queueStartupRetry } from './relaunch.mjs';
 import { sweepLost, recordEnd } from './lost.mjs';
@@ -532,7 +533,7 @@ function dropMergeWt(outcome) {
 function killedByMeta() {
   try { return !!loadState(state).items[run]?.history.some(h => h.ev === 'kill'); } catch { return false; }
 }
-// the end the sweep recorded from this run's evidence (runs.mjs endFromEvidence: data.swept) -> its data | null
+// the end the sweep recorded from this run's evidence (lost.mjs endFromEvidence: data.swept) -> its data | null
 function sweptEnd() {
   try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; /* a state that does not read: not known as swept - this exit cleans up and exits as before */ }
 }

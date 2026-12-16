@@ -1,6 +1,6 @@
 // META-QUEUE-SPEC R1 (RUN-819 / RUN-814: a queued run kept the launch spec of its queue time - a policy change made while it waited never
 // reached its launch): the policy-derived parts of a launch spec, resolved in ONE place - by `norn run` at dispatch and again by the
-// queue fill at start (runs.mjs fillPass) from the CURRENT project.json + budget.json. What the dispatcher gave explicitly (--model,
+// queue fill at start (fill.mjs fillPass) from the CURRENT project.json + budget.json. What the dispatcher gave explicitly (--model,
 // --effort, --agent, --class) stays as given. settings-models S8 (Q-a-113): a launch with a work class and no --model / --effort takes
 // the class's routing row (policy.executors.<class>: rowFor), at dispatch and again at fill.
 import fs from 'node:fs';

@@ -2,7 +2,7 @@
 // are tailed incrementally (byte offset cache; only complete appended lines are parsed). Unknown records are ignored (design 13).
 import fs from 'node:fs';
 import path from 'node:path';
-import { runOrder } from './runs.mjs';
+import { runOrder } from './queueorder.mjs';
 import { doerOf } from './crew.mjs';
 import { handoffOf } from './handoffs.mjs';
 import { findTranscript, findTranscriptA, usageCtx } from './harness/claude.mjs';

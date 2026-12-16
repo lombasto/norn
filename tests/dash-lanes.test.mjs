@@ -227,7 +227,7 @@ test('laneRows: the run priority on every lane with a run (P2 default marked, li
   assert.deepEqual(by('prd').priority, { p: 'P1', dflt: false, live: false }, 'an ended run keeps its priority (not changeable)');
   assert.deepEqual([by('live').agent, by('live').model, by('live').effort], ['kestrel-implementer', 'claude-opus-5-5', 'medium'], 'who runs it');
   assert.deepEqual([by('fast').agent, by('fast').model, by('fast').effort], [null, null, null]);
-  // MERGE-FIRST (runs.mjs fillKey): a landing run outranks the runs of one priority level above, so the two P2 MERGEs go before the P1 build
+  // MERGE-FIRST (queueorder.mjs fillKey): a landing run outranks the runs of one priority level above, so the two P2 MERGEs go before the P1 build
   assert.deepEqual([by('mrg').position, by('red').position, by('fast').position], [1, 2, 3], 'the fill order: landing first (FIFO), then the P1 build');
   assert.equal(by('live').position, null, 'a running run has no queue position');
 });

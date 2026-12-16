@@ -28,7 +28,7 @@ export function redPrLanes(stateDir) {
 }
 /** main's red CI run as the last read of ci-main.json saw it ({ run, sha, at }) | null (green, or never read: no CI configured) */
 export const mainRed = stateDir => { const r = redRun(readJsonS(ciCacheFile(stateDir))?.runs || []); return r ? { run: r.databaseId ?? null, sha: r.headSha ?? null, at: r.createdAt ?? null } : null; };
-/** the facts the fill order reads (runs.mjs queueOf): { red: redPrLanes, main: mainRed } - every reader of the order passes the same */
+/** the facts the fill order reads (queueorder.mjs queueOf): { red: redPrLanes, main: mainRed } - every reader of the order passes the same */
 export const fixFacts = stateDir => ({ ...redPrLanes(stateDir), main: mainRed(stateDir) });
 // the files fixFacts reads: a dash GET primes them (server.mjs primeFor), so its Lanes / Runs / Home rows read both from memory, not sync
 export const fixFiles = stateDir => [prFile(stateDir), ciCacheFile(stateDir)];

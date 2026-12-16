@@ -173,7 +173,7 @@ export function firstReason(row, ctx = {}) {
   if (!ws.length) return READY();
   return { ...ws.reduce((a, b) => (rank(b.code) < rank(a.code) ? b : a)), more: ws.length - 1 };
 }
-// pr-fix-first S1: why a queued run of a lane whose open PR is red goes before new work (runs.mjs queueOf pr_fix: { number, url })
+// pr-fix-first S1: why a queued run of a lane whose open PR is red goes before new work (queueorder.mjs queueOf pr_fix: { number, url })
 export const prFixWords = pr => `fixes PR #${pr?.number ?? '?'} (red): goes before new work`;
-// work-order W6: the mark of a queued run that fixes a red main (runs.mjs queueOf main_fix): it goes before every other run
+// work-order W6: the mark of a queued run that fixes a red main (queueorder.mjs queueOf main_fix): it goes before every other run
 export const MAIN_FIX_WORDS = 'fixes main';

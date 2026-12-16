@@ -170,7 +170,7 @@ export const queuedSince = (runs, r) => (r ? tsOf(runs[familyOf(runs, r)[0]] ?? 
  * gatherIntents({ state, repo, main, remote, now, recent_days, home, ttlMs, tracked, order }) -> { intents, runs, dlvs, ref, tracked, itemEvents, itemLanes, bare_home, places, red }
  * - the open work of one home (work-order W1): one intent per queued run and per running run, and a lane's DONE work not merged (its open
  * deliverable, with its changed files) beside them - unless a running run of the lane works on that branch (its worktree shows them).
- * A queued run's since is its family's first queue time; its place is its index in `order` (the fill order the caller passes: runs.mjs
+ * A queued run's since is its family's first queue time; its place is its index in `order` (the fill order the caller passes: queueorder.mjs
  * fillOrder). Read-only: git reads and record reads, nothing written. ttlMs: a worktree's changed files may be that old for an unchanged
  * HEAD (the fill walk's); tracked: false = no `git ls-files` (only the scopes grade reads it, and it never holds)
  */

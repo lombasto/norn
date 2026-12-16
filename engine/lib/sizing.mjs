@@ -146,7 +146,7 @@ function chainTurns(runs) {
  * Peers: the lane's ended runs of the stage's kind, a hand-off chain summed (basis 'stage'); else the last 20 ended runs of the same agent and
  * class in any lane (basis 'agent'; neither given = none). Turns = S3's per-session requests on the end record (end.ctx): no transcript is read on
  * the launch path. o: { before (ISO: only the runs ended before it - a replay at queue time), items (loadState's, when the caller has it; else the
- * run log alone is folded, as runs.mjs runsOf: no question or dwarf fold on a launch) }
+ * run log alone is folded, as runrecords.mjs runsOf: no question or dwarf fold on a launch) }
  */
 export function predictTurns(state, { lane, stage, agent = null, cls = null } = {}, o = {}) {
   const ended = Object.values(o.items || fold(readEvents(recordsFile(state, 'run'))).items).filter(r => r.kind === 'run' && Number.isFinite(r.end?.ctx?.requests) && (!o.before || String(endedAt(r) ?? '') < o.before))
