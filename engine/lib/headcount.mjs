@@ -4,7 +4,7 @@
 // the other homes' copies and receipts and the process sample, and hands them in; this only counts - no fs, no process, no dashboard
 // import. Its answer is /api/strip's `headcount` as it stands (SPEC-header-agents section 9): S3's table and S5's header line read it.
 // This is the display count: the dispatch cap (runs.mjs capRuns, with hbLate and its pid rule) stays the authority for what may start.
-import { capsOfRun, capKey, runHarness } from './executors.mjs';
+import { capsOfRun, capKey, runPool } from './executors.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { mergeWorkers } from './runs.mjs';
 import { MODE_NAMES, holdsStarts } from './pausemode.mjs';
@@ -14,7 +14,6 @@ export const cap = v => (Number.isInteger(v) ? v : null);
 const AGENT = ['workers', 'merge', 'codex', 'own'];   // the kinds that are an agent doing work: a project's "running" is their sum
 const zero = () => Object.fromEntries(AGENT.map(k => [k, 0]));
 const time = at => (typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : null);
-const isCodex = d => runHarness(d) === 'codex' || capsOfRun(d).includes('max_codex');
 const onClaude = d => capsOfRun(d).includes('max_claude_workers');
 // the budget's cap keys that are no executor of their own: the two pools and the built-in executors' sub-caps (max_sol, max_astra)
 const POOL_KEYS = new Set(['max_claude_workers', 'max_codex', 'max_sol', 'max_astra']);
@@ -27,7 +26,7 @@ export function kindOf(d) {
   if (!d) return null;
   if (d.kind === 'interactive') return 'chat';
   if (d.kind === 'checkin') return 'checkin';
-  if (isCodex(d)) return 'codex';
+  if (runPool(d) === 'codex') return 'codex';
   if (onClaude(d)) return isLandingStage(d.stage) ? 'merge' : 'workers';
   return d.executor ? 'own' : null;
 }

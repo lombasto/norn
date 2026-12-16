@@ -13,7 +13,7 @@ import { qShown } from './qshown.mjs';
 import { liveRuns, sweepLost, STALE_MS } from './runs.mjs';
 import { spendSince, jsonSpendSince, usageCatalogue } from './usage.mjs';
 import { liveNow, readingFile, readingStamp } from './liveusage.mjs';
-import { capKey, capDefault, capsOfRun, runHarness } from './executors.mjs';
+import { capKey, capDefault, capsOfRun, runPool } from './executors.mjs';
 import { BUILT_IN } from './models.mjs';
 import { capText } from './policy.mjs';
 import { weekStart, nextReset, parseReset, homeSessions } from './cost.mjs';
@@ -219,9 +219,9 @@ function runCountsSection(o, B, items, now, lastCk, staleMs) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   const live = liveRuns(o.state, { staleMs }).filter(r => r.data.kind !== 'checkin');
   const alive = live.filter(r => r.data.executor === 'claude' || r.data.executor === 'fake').length;
-  const cx = live.filter(r => runHarness(r.data) === 'codex');
+  const cx = live.filter(r => runPool(r.data) === 'codex');
   const sol = cx.filter(r => r.data.executor === 'codex-sol').length, astra = cx.filter(r => r.data.executor === 'codex-astra').length;
-  const agy = live.filter(r => runHarness(r.data) === 'agy').length;
+  const agy = live.filter(r => runPool(r.data) === 'agy').length;
   // DEC-a-679 (oh-checkin-diet S7): only running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
   const L = [`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`,
     ...runLines(items, o.state, now, lastCk),

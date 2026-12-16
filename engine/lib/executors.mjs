@@ -46,6 +46,12 @@ export function runHarness(d, end) {
   if (Object.hasOwn(BUILTIN, d.executor)) return BUILTIN[d.executor].harness;
   return Object.values(BUILTIN).find(b => b.kind === d.kind && b.kind === b.harness)?.harness ?? null;
 }
+// A provider shares the adapter, never the built-in account's live Codex or agy pool.
+export function runPool(d) {
+  if (d?.kind === PROVIDER_KIND) return null;
+  const fam = runHarness(d);
+  return fam === 'codex' || fam === 'agy' ? fam : null;
+}
 // The fake writes Claude-shaped usage. An unknown adapter must not fall through to this reader.
 export const claudeTranscript = fam => fam === 'claude' || fam === 'fake';
 export const PROVIDER_TYPE = 'claude-compatible';
