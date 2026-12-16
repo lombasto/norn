@@ -15,6 +15,7 @@ import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState, lanePathsFile } from '../engine/lib/lanestate.mjs';
 import { latchMerged } from '../engine/lib/deliverables.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { queuedRun } from './helpers/run-result.mjs';
 
 const tmp = p => mkTmp('meta-prask-' + p + '-');
 test.after(cleanTmp);
@@ -36,8 +37,9 @@ function laneFix() {
   commit(repo, 'a', 'a\n', 'init'); g(repo, 'push', '-q', 'origin', 'main');
   const calls = [], project = { name: 'p', file: path.join(t, 'project.json'), root: repo, briefs_dir: path.join(t, 'briefs') };
   const rec = (e, h) => record(state, e, { views: false, ...(h === undefined ? {} : { now: () => at(h) }) });
-  const cli = args => { calls.push(args); if (args[0] === 'merge-brief') return { code: 0, out: 'merge-brief -> x' };
-    return { code: 0, out: `queued ${rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: args[args.indexOf('--lane') + 1], stage: 'MERGE', queued: true } }).id}` }; };
+  const cli = args => { calls.push(args); if (args[0] === 'merge-brief') return { code: 0, out: 'merge-brief -> x', stdout: 'merge-brief -> x' };
+    assert.ok(args.includes('--json'));
+    return queuedRun(rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: args[args.indexOf('--lane') + 1], stage: 'MERGE', queued: true } }).id); };
   const wt = branch => { const w = path.join(t, 'wt-' + branch.replace(/\W/g, '-')); g(repo, 'worktree', 'add', '-q', '-b', branch, w); return w; };
   const lane = name => rec({ kind: 'lane', ev: 'create', id: `L:${name}`, by: 'owner', data: { name } }, -40);
   // Keep an unpublished attempt on its own ref when reusing the branch name for independent work.

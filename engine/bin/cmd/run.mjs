@@ -47,7 +47,7 @@ import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNo
 
 // ---------- S4: norn run / norn stop / norn hook session ----------
 export const RUN_USAGE = {
-  run: 'norn run --executor claude|codex-sol|codex-astra|agy|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (wait up to 24 h including queue time; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--resume-of RUN-n (a hand-written resume: this run continues that run of the same lane, counted as its next resume)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker or usage cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0 unless --wait; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
+  run: 'norn run --executor claude|codex-sol|codex-astra|agy|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--json (one dispatch result on stdout)] [--wait (wait up to 24 h including queue time; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--resume-of RUN-n (a hand-written resume: this run continues that run of the same lane, counted as its next resume)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker or usage cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0 unless --wait; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
   stop: `norn stop RUN-n --intent "<${INTENT_USAGE}>" --as owner|dashboard|controller|checkin [--why W (free text beside the intent; required for checkin)] [--project project.json | --state D] [--locks D]    (--intent: what is meant by the stop - Norn records and says it, it does not act on the condition; a queued run is withdrawn; a check-in withdraws only a QUEUED run - a kill stays owner / controller)`,
   requeue: 'norn requeue RUN-n [--after "<conditions as norn run --after> | none"] [--priority P0-P4] [--not-before ISO|none] --why W --as owner|dashboard|controller|checkin [--project project.json | --state D]    (a QUEUED run re-queued with new conditions or priority: same launch args, a flag left out keeps the old value (a MERGE / resolve stays at P1 or above); the old one withdrawn naming the new one; every queued run waiting on it rewired onto it; exit 3 = not queued)',
   hook: 'norn hook session --state D | --project project.json    (Claude Code SessionStart / SessionEnd hook; payload on stdin; always exits 0)',
@@ -56,7 +56,7 @@ export const RUN_USAGE = {
 // SHIP-READY minor: a misused `norn run` says the short form, never the full option list with its record-id syntax
 const RUN_SHORT = 'norn run --executor E --lane L --brief F [options]    (every option: norn run --help)';
 
-const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of', 'plan-stage', 'resume-of', 'intent'];
+const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'json!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of', 'plan-stage', 'resume-of', 'intent'];
 
 const LIST_FLAGS = ['after', 'inputs'];   // comma lists: a repeated flag adds to the list
 
@@ -66,7 +66,7 @@ function runFlags(cmd, argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
     const s = RUN_FLAGS.find(f => f.replace(/!$/, '') === a.slice(2));
-    if (!s) throw new RunError(`unknown flag ${a}`);
+    if (!s || (s === 'json!' && cmd !== 'run')) throw new RunError(`unknown flag ${a}`);
     if (s.endsWith('!')) { flags[a.slice(2)] = true; continue; }
     if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
     const k = a.slice(2), v = argv[++i];
@@ -208,11 +208,19 @@ function waitRun(state, id, project, out, waitMs) {
   return it.state === 'exited' && it.end?.outcome === 'done' ? 0 : 1;
 }
 
+// A resolve refused before dispatch has the same wire result as a refusal at the run door.
+export function runRefusal(e, json, out) {
+  out(json ? JSON.stringify({ status: 'refused', code: e.code, reason: e.reason }) : 'REFUSED: ' + e.message);
+  return e.code;
+}
+
 export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3 } = {}) {
   const [cmd, ...rest] = argv;
+  let json = false;
   try {
     if (cmd === 'hook') return hookCmd(rest, env, err);
     const { flags, pos } = runFlags(cmd, rest);
+    json = flags.json;
     if (flags['not-before'] !== undefined && cmd !== 'requeue') throw new RunError('--not-before is a norn requeue flag');
     if (flags.intent !== undefined && cmd !== 'stop') throw new RunError('--intent is a norn stop flag');
     const { project, state, locks } = where(flags, env);
@@ -272,24 +280,26 @@ export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3 } = {}) {
     if (holds.length) o.after = [...(o.after || []), ...holds];
     const r = startRun(flags.queue ? { ...o, queue: true } : o);
     if (flags.item) { if (fit) err(`warning: ${fit.warn}`); linkItem(state, flags.item, 'run:' + r.run, 'launcher', err, { why: fit?.why, project }); }
-    if (r.queued) {
+    if (json) out(JSON.stringify({ status: r.queued ? 'queued' : 'started', run: r.run }));
+    else if (r.queued) {
       out(`QUEUED ${r.run} lane ${o.lane} ${ex} ${o.model} ${o.effort} position ${r.position} (${r.why})`);
       const ml = modelWords(flags, o, prev, project); if (ml) out(ml);   // RM-b-87 S10: a check-in / controller sees where the model came from
       const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);   // code-tokens S5: the reading list's price, never a gate
       const sp = splitOf(state, o, project); if (sp) out(sp);
       for (const l of r.collide || []) out(l);   // lane-collide S1b: the hold's evidence and SloppaChoppa's pick (SPEC 5.2)
       for (const c of holds) out(`WAITS ${r.run} for the plan review ${c.id} (after run:${c.id}:reviewed: a clean review releases it, findings wait for the check-in's review)`);
-      if (o.after?.length) fillOutside(state, 'run', out);   // S4: met now = starts now
-      return flags.wait ? waitRun(state, r.run, project, out, waitMs) : 0;
+    } else {
+      out(`STARTED ${r.run} lane ${o.lane} ${ex}${o.model === ex ? '' : ' ' + o.model} ${o.effort} supervisor pid ${r.pid} log ${r.log}`);
+      const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);
+      const sp = splitOf(state, o, project); if (sp) out(sp);
+      for (const w of r.warnings || []) out(`WARNING ${r.run}: ${w}`);   // NORN-WATCH S5 durable lane output
+      for (const l of r.collide || []) out(l);   // lane-collide S1b: one collide: line per warn hit (SPEC 5.3)
     }
-    out(`STARTED ${r.run} lane ${o.lane} ${ex}${o.model === ex ? '' : ' ' + o.model} ${o.effort} supervisor pid ${r.pid} log ${r.log}`);
-    const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);
-    const sp = splitOf(state, o, project); if (sp) out(sp);
-    for (const w of r.warnings || []) out(`WARNING ${r.run}: ${w}`);   // NORN-WATCH S5 durable lane output
-    for (const l of r.collide || []) out(l);   // lane-collide S1b: one collide: line per warn hit (SPEC 5.3)
-    return flags.wait ? waitRun(state, r.run, project, out, waitMs) : 0;
+    const log = json ? err : out;
+    if (r.queued && o.after?.length) fillOutside(state, 'run', log);   // S4: met now = starts now
+    return flags.wait ? waitRun(state, r.run, project, log, waitMs) : 0;
   } catch (e) {
-    if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
+    if (e instanceof RunRefused) return runRefusal(e, json, out);
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd === 'run' ? RUN_SHORT : RUN_USAGE[cmd] || RUN_USAGE.run));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;

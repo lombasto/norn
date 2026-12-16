@@ -697,13 +697,12 @@ const claimExempt = o => !o.lane || ['checkin', 'audit', 'talk', 'interactive'].
 /** a queued run a claim holds: <state>/sync/claim-holds.json (the digest's "held by <home>"); why null = it no longer waits on a claim */
 export const noteClaimHold = (state, run, e) => updateSync(state, 'holds', h => { const { [run]: _x, ...rest } = h; return e ? { ...rest, [run]: { why: e.message, home: e.home ?? null } } : rest; });
 /** a MERGE stage of a synced project starts only on its merge leader (local: no network) - else the why, null = it may */
-export const LEADER_ONLY_PRS = 'this home only opens PRs';
 export function leaderRefusal(o) {
   if (!isMergeStage(o.stage)) return null;
   const f = homeOf(o.state) ? fedOf(o.git_ledger) : null;
   if (!f) return null;
   const why = leaderWhy(o.state, f, { project: path.basename(path.resolve(o.state)), now: o.now ?? Date.now(), pol: syncPolicy(specPolicy({ ctx_from: policySource(o) })) });
-  return why ? { ...why, text: `MERGE: ${why.text} - ${LEADER_ONLY_PRS}` } : null;
+  return why ? { ...why, text: `MERGE: ${why.text} - this home only opens PRs` } : null;
 }
 // Only a permanent reason withdraws a row. A fenced or unconfirmed own lead may come back.
 export const permanent = why => why?.retry === false;

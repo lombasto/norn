@@ -1,4 +1,4 @@
-// Launch decisions and shared errors for the launcher, stop parser and worktree locks. Only text goes to records and the CLI.
+// Launch decisions and shared errors for the launcher, stop parser and worktree locks. Only text goes to records; run --json carries the reason.
 const KINDS = Object.freeze({
   after: 'A prerequisite is unmet or needs a ruling.',
   clock: 'The earliest start time has not arrived.',

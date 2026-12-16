@@ -15,6 +15,7 @@ import { laneWorld, lanesState, lanePathsFile, laneRulesFile } from '../engine/l
 import { refreshBranches } from '../engine/lib/branches.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { queuedRun } from './helpers/run-result.mjs';
 
 const T0 = Date.parse('2026-11-17T10:00:00Z'), H = 3600e3, D = 24 * H;
 const at = ms => () => new Date(ms);
@@ -282,9 +283,10 @@ function doneLane(state, f, name, w, ms) {
 // the meta CLI as the tick calls it: merge-brief writes nothing, run --queue records a queued MERGE run on the lane
 const fakeCli = (state, calls) => args => {
   calls.push(args);
-  if (args[0] === 'merge-brief') return { code: 0, out: 'merge-brief -> x' };
+  if (args[0] === 'merge-brief') return { code: 0, out: 'merge-brief -> x', stdout: 'merge-brief -> x' };
   const ln = args[args.indexOf('--lane') + 1];
-  return { code: 0, out: `queued ${rec(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: ln, stage: 'MERGE', queued: true } }).id}` };
+  assert.ok(args.includes('--json'));
+  return queuedRun(rec(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: ln, stage: 'MERGE', queued: true } }).id);
 };
 const flag = (a, k) => a[a.indexOf(k) + 1];
 

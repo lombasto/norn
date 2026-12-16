@@ -13,7 +13,7 @@
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
 import { laneId, laneIdIn, heldLanes } from './records.mjs';
-import { NID } from './nid.mjs';
+import { dispatchRun } from './checkins.mjs';
 import { linkTip } from './after.mjs';
 
 export const PICKS = ['queue', 'later', 'drop'];
@@ -112,7 +112,7 @@ export const queueArgv = (p, s) => ['run', '--queue', '--executor', p.executor |
  * claim` until the hold ends or is released: the holder works the lane by hand) with nothing live on it, its first
  * open stage is queued (queueArgv: `norn run --queue`); the run's brief marks the stage launched, so the next stage goes when the lane
  * is idle again - one stage at a time, in number order. A stage whose run was withdrawn holds the plan: someone stopped it on purpose,
- * so the rest waits for a ruling (norn proposal rule). o: { cli (args) -> { code, out } (none = nothing is queued), loc (the CLI's
+ * so the rest waits for a ruling (norn proposal rule). o: { cli (args) -> { code, stdout, out } (none = nothing is queued), loc (the CLI's
  * --project / --state args; default --state <state>), dry, read, list }.
  * -> [{ lane, run, stage, act: queued | refused, note }]
  */
@@ -123,8 +123,8 @@ export function tickProposals(state, items, R, { cli = null, loc = ['--state', s
     const s = p.stages.find(x => x.state === 'open');
     if (!s || !p.lane || items[laneId(p.lane, state)]?.state !== 'active' || held.has(laneId(p.lane, state)) || busy(p.lane) || xs.some(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, s.brief))) continue;
     if (dry || !cli) { out.push({ lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `would queue ${s.key} (dry)` }); continue; }
-    const r = cli([...queueArgv(p, s), ...loc]), m = r.out.match(new RegExp(`\\b(?:QUEUED|STARTED) (${NID('RUN')})`));
-    out.push(r.code === 0 && m ? { lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `${m[1]} launches ${path.basename(s.brief)} (plan of ${p.run})` }
+    const r = dispatchRun(cli, [...queueArgv(p, s), ...loc]);
+    out.push(r.run ? { lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `${r.run} launches ${path.basename(s.brief)} (plan of ${p.run})` }
       : { lane: p.lane, run: p.run, stage: s.key, act: 'refused', note: `norn run --queue exit ${r.code}: ${r.out.split('\n')[0].slice(0, 160)}` });
   }
   return out;
