@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueRun, readiness, fillQueue, resourceRefusal, mergeWorkers } from '../engine/lib/runs.mjs';
+import { queueRun, readiness, fillQueue, resourceRefusal, mergeWorkers, slotWaiters, queuedAhead } from '../engine/lib/runs.mjs';
 import { hbPath } from '../engine/lib/heartbeat.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { loadFillWhy } from '../engine/lib/mqwhy.mjs';
@@ -85,6 +85,27 @@ test('the memory gate still holds a merge in the merge slot; the fill notes why 
   const w = loadFillWhy(a.state);
   assert.deepEqual(Object.keys(w), [merge], 'only the landing runs');
   assert.equal(w[merge].why, 'resources: free RAM 1.0 GB < fill.min_free_gb 4');
+});
+
+test('a merge reserve yields to younger work and claims no share, but stays ahead of a direct start', () => {
+  const m = machine({ max_claude_workers: 1, merge_workers: 0 }), a = m.project('a'), b = m.project('b');
+  b.queue({ stage: 'MERGE' });
+  const first = a.queue(), resources = () => COOL;
+  assert.match(a.row(first).terms.join(), /kept for the queued merges/);
+  assert.deepEqual(slotWaiters(b.state, { resources }), {});
+  assert.ok(queuedAhead(b.opts({ resources })).some(r => r.project === 'a' && r.id === first));
+  const next = a.queue({ policy: { fill: { merge_reserve: 0 } } });
+  a.backdate(60e3);
+  assert.equal(a.row(next).ready, true);
+});
+
+test('an exhausted cap holds younger rows in order and both wait for a share', () => {
+  const m = machine({ max_claude_workers: 1, merge_workers: 0 }), a = m.project('a'), b = m.project('b');
+  a.live();
+  const first = a.queue(), next = a.queue();
+  assert.deepEqual(a.row(first).terms, ['cap: 1 claude workers running, budget max_claude_workers=1']);
+  assert.deepEqual(a.row(next).terms, [`cap max_claude_workers: kept for ${first} (fill order per cap)`]);
+  assert.equal(slotWaiters(b.state, { resources: () => COOL }).a.n, 2);
 });
 
 test('reserve across projects: a merge waiting in project B is reserved against project A\'s lane once the merge slots are taken', () => {
