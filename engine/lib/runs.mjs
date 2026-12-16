@@ -19,7 +19,7 @@ import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readRunSpec, runActivityMs, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readRunSpec, runActivityMs, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
@@ -39,7 +39,6 @@ import { headOf } from './gitfacts.mjs';
 import { withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
-import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
@@ -330,22 +329,6 @@ export const loadPath = state => path.join(state, 'hb', 'load.json');
 export const sweptCpu = (state, { now = Date.now(), maxMs = 5 * 60e3, read = readJson } = {}) => { const l = read(loadPath(state)); return l && now - Date.parse(l.ts) <= maxMs ? l.cpu_pct : null; };
 // the run's heartbeat was written after its lost record (whose ts is whole seconds: a beat in a later second)
 const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) + 1000;
-// MAIL-28 (2): a supervisor deletes its heartbeat as it exits; when its end record did not land (refused: RUN-80, RUN-89) the run still
-// read running, and the sweep saw no heartbeat and recorded it lost, cause no-start - a certain death, so relaunchLost relaunched a run
-// that had finished. What a finished run leaves: its supervisor's end data (END_FILE, written before the record), its result.json, its
-// log's exit line (exitLine false: the end data and the result only - RM-a-121: a live supervisor's exit line is no end). -> { data, from } | null
-export const END_FILE = 'end.json';
-export const endFilePath = (state, run) => path.join(resultDir(state, run), END_FILE);
-function endEvidence(state, it, { exitLine = true } = {}) {
-  const e = readJson(endFilePath(state, it.id));
-  if (e?.run === it.id && e.data && typeof e.data === 'object') return { data: e.data, from: `its supervisor's end data (${END_FILE})` };
-  const log = readRunSpec(state, it.id)?.log;
-  let text = ''; try { text = log ? fs.readFileSync(log, 'utf8') : ''; } catch { /* no log */ }
-  const m = [...text.matchAll(/^\S+ exit=(\S+)/gm)].at(-1), code = m && /^-?\d+$/.test(m[1]) ? Number(m[1]) : null;
-  const r = readResult(resultDir(state, it.id), { run: it.id });
-  if (r && !r.error && (!m || code === 0)) return { data: { exit: code, outcome: r.outcome, outcome_source: 'result', result: fwd(resultDir(state, it.id)), ...drop({ why: r.why, summary: r.summary, handoff: r.handoff && fwd(r.handoff), checklist: r.checklist }) }, from: 'its result.json' };
-  return m && exitLine ? { data: { exit: code, outcome: code === 0 ? NO_RESULT : 'crash', outcome_source: 'exit' }, from: `its log's exit line (exit=${m[1]})` } : null;
-}
 // the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
 function endFromEvidence(state, it, ev) {
   if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
@@ -399,7 +382,7 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     else { cause = 'no-start'; why = `no heartbeat for ${Math.round(age / 1000)} s: the run never started`; }
     // a finished run is ended, never lost. RM-a-121 (RUN-b-1471): a stale beat whose run's result.json (or end data) holds its outcome is
     // ended from it too - a supervisor frozen in its end steps is no death; its own end is refused then and its post-end steps still run
-    const ev = endEvidence(state, it, { exitLine: DEAD_CAUSES.includes(cause) });
+    const ev = endEvidence(state, it.id, { exitLine: DEAD_CAUSES.includes(cause) });
     if (ev && endFromEvidence(state, it, ev)) continue;
     const said = DEAD_CAUSES.includes(cause) ? bootWords(state, it) : '';
     why += said;   // supervisor-trace S1: what node said on the way down
@@ -461,7 +444,7 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     // RM-a-121 (RUN-b-1438, DEC-b-233): a `lost` the launcher wrote with no cause is Norn's own stop (tick.mjs stopForClaim, stopOrphans:
     // the record, then the kill) - it ends stopped with that why, and the kill's exit line is no crash. The sweep's own lost has a cause
     const ln = it.history.findLast(h => h.ev === 'lost'), nornStop = ln?.by === 'launcher' && !ln.data?.cause;
-    const ev = endEvidence(state, it);   // the end its supervisor could not record, else a crash
+    const ev = endEvidence(state, it.id);   // the end its supervisor could not record, else a crash
     if (ev && !(nornStop && ev.data.outcome === 'crash')) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
     const why = nornStop ? `stopped by Norn: ${it.lost.why}` : `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
     if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: nornStop ? 'stopped' : 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,

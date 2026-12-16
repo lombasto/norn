@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { loadState, idNum } from './records.mjs';
 import { norm } from './strays.mjs';
+import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { findTranscript } from './harness/claude.mjs';
 import { parseReady, inScope } from './ready.mjs';
 
@@ -49,6 +50,31 @@ export function runActivityMs(state, it) {
     try { const m = fs.statSync(f).mtimeMs; if (t === null || m > t) t = m; } catch { /* no mtime yet: try the other output */ }
   }
   return t;
+}
+
+// MAIL-28 (2): a supervisor deletes its heartbeat as it exits; when its end record did not land (refused: RUN-80, RUN-89) the run still
+// read running, and the sweep saw no heartbeat and recorded it lost, cause no-start - a certain death, so relaunchLost relaunched a run
+// that had finished. What a finished run leaves: its supervisor's end data (END_FILE, written before the record), its result.json, its
+// log's exit line (exitLine false: the end data and the result only - RM-a-121: a live supervisor's exit line is no end). -> { data, from } | null
+const fwd = p => String(p).replace(/\\/g, '/');
+const END_FILE = 'end.json';
+export const endFilePath = (state, run) => path.join(resultDir(state, run), END_FILE);
+export function endEvidence(state, run, { exitLine = true } = {}) {
+  const e = readJson(endFilePath(state, run));
+  if (e?.run === run && e.data && typeof e.data === 'object') return { data: e.data, from: `its supervisor's end data (${END_FILE})` };
+  const log = readRunSpec(state, run)?.log;
+  let text = ''; try { text = log ? fs.readFileSync(log, 'utf8') : ''; } catch { /* unreadable log: only the result can settle it */ }
+  const m = [...text.matchAll(/^\S+ exit=(\S+)/gm)].at(-1), code = m && /^-?\d+$/.test(m[1]) ? Number(m[1]) : null;
+  const dir = resultDir(state, run), r = readResult(dir, { run });
+  if (r && !r.error && (!m || code === 0)) {
+    const data = { exit: code, outcome: r.outcome, outcome_source: 'result', result: fwd(dir) };
+    if (r.why != null) data.why = r.why;
+    if (r.summary != null) data.summary = r.summary;
+    if (r.handoff) data.handoff = fwd(r.handoff);
+    if (r.checklist != null) data.checklist = r.checklist;
+    return { data, from: 'its result.json' };
+  }
+  return m && exitLine ? { data: { exit: code, outcome: code === 0 ? NO_RESULT : 'crash', outcome_source: 'exit' }, from: `its log's exit line (exit=${m[1]})` } : null;
 }
 
 // ---------- DWARVES S2: box-score facts (pure) ----------
