@@ -10,7 +10,7 @@ import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillW
 import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, configWords, actPlan, planDecision, proposeLesson } from '../../lib/crew.mjs';
 import { loadCatalogue } from '../../lib/models.mjs';
 import { LESSON_VERBS, parseRef, lessonRef } from '../../lib/lessons.mjs';
-import { readyWords } from '../../lib/after.mjs';
+import { readyWords } from '../../lib/queuewords.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
 import { prunePlan, pruneLines, PruneError } from '../../lib/buildprune.mjs';
 import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';

@@ -16,7 +16,8 @@ import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneNam
 import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { makeGit } from './dlvgit.mjs';
-import { makeEval, condText } from './after.mjs';
+import { makeEval } from './after.mjs';
+import { condText } from './queuewords.mjs';
 import { readiness } from './runs.mjs';
 import { projectCi } from './ciwatch.mjs';
 import { unplacedNow, loadRoadmap } from './roadmap.mjs';

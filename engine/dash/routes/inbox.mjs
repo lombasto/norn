@@ -9,7 +9,8 @@
 // another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold, idNum } from '../../lib/records.mjs';
+import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold } from '../../lib/records.mjs';
+import { idNum } from '../../lib/nid.mjs';
 import { listMail } from '../../lib/mail.mjs';
 import { heldEntry } from '../../lib/livestate.mjs';
 import { possibleAnswers } from '../../lib/qreconcile.mjs';

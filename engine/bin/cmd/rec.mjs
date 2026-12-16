@@ -3,11 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { qShown } from '../../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, pickRefusal, laneId, SEEN_MIN, isoSec } from '../../lib/records.mjs';
+import { record, refreshViews, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, pickRefusal, laneId, SEEN_MIN, isoSec } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { unanswered } from '../../lib/qthread.mjs';
-import { writeViews, writeQueueView } from '../../lib/views.mjs';
-import { readiness, RunError } from '../../lib/runs.mjs';
+import { writeQueueView, RunError } from '../../lib/runs.mjs';
 import { order, OWNER_WROTE, title } from '../../lib/mcp.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { renderCv, writeCvView } from '../../lib/cv.mjs';
@@ -232,7 +231,7 @@ export function recCmd(argv, env, out, err) {
       return 0;
     }
     if (cmd === 'views') {
-      const v = writeViews(state, loadState(state), vpaths, { role: 'norn rec views' }), qv = writeQueueView(state, vpaths, { ready: readiness(state), role: 'norn rec views' });
+      const role = 'norn rec views', v = refreshViews(state, vpaths, role), qv = writeQueueView(state, vpaths, { role });
       for (const k of ['written', 'unchanged', 'refused']) v[k].push(...qv[k]);
       // META-GTP-CV piece 2: CV.md with the other views (the CV of this state; a hand edit refused like every view): views.cv, else beside
       // the project.json views (one copy, S9), else <state>/views

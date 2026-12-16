@@ -11,7 +11,8 @@ import { queueRun, readiness, requeueRun, RunError, RunRefused } from '../engine
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { parseAfter, makeEval, evalAll } from '../engine/lib/after.mjs';
+import { parseAfter, makeEval } from '../engine/lib/after.mjs';
+import { evalAll } from '../engine/lib/queuewords.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fileURLToPath } from 'node:url';

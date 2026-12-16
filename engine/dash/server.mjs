@@ -14,9 +14,8 @@ import { createStore, digestOf } from '../lib/livestate.mjs';
 import { withDefaults, merged } from '../lib/policy.mjs';
 import { gated, gatedRead, writeProject, projectArg } from './projgate.mjs';
 import { run, endKid } from './kid.mjs';
-import { recordAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
+import { recordAsync, refreshViewsAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
-import { writeViewsAsync } from '../lib/views.mjs';
 import { hbPath, STALE_MS } from '../lib/runs.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
@@ -177,7 +176,7 @@ export function createDashboard(o) {
   const one = url => pick(url)[0];
   // st(p): the request snapshot's fold (primed on fs.promises by primeFor) - the sync loadState only outside a snapshot
   const st = p => snap.getStore()?.folds.get(p.state) ?? loadState(p.state);
-  const viewsA = async p => writeViewsAsync(p.state, await stAsync(p), p.views || {}, { role: 'dashboard' });
+  const viewsA = p => refreshViewsAsync(p.state, p.views || {}, 'dashboard');
   const hbAge = p => id => { const x = statS(hbPath(p.state, id)); return x ? Date.now() - x.mtimeMs : Infinity; };
   // the live hand-off state (handoffs.mjs handoffOf, one home): wrote = the run's own result.json says HANDOFF, written since its start
   // (result.mjs readResult's rule); talked = its session's first model event (agents.mjs runTalked, the tree's tail cache)
@@ -341,8 +340,8 @@ export function createDashboard(o) {
     if (!plain(data)) throw fail(400, 'Request body must be an object'); return data;
   }
   const projectOf = data => { if (!projects.length) throw noProject(); const p = projects.find(x => x.name === (data.project ?? firstP().name)); if (!p) throw fail(404, `Unknown project ${data.project}`); return p; };
-  // META-DASH-ASYNC R1 (option a): a POST's record write + its views on fs.promises (recordAsync / writeViewsAsync)
-  const rec = async (p, ev) => { try { const r = await recordAsync(p.state, ev); await viewsA(p); return { ok: true, id: r.id, seq: r.seq }; } catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; } };
+  // META-DASH-ASYNC R1 (option a): a POST's record write + its views on fs.promises (recordAsync also writes the default paths)
+  const rec = async (p, ev) => { try { const r = await recordAsync(p.state, ev); if (p.views) await viewsA(p); return { ok: true, id: r.id, seq: r.seq }; } catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; } };
   const fwdP = r => String(r).replace(/\\/g, '/');
   // dash-speed S5: a child CLI's appends are not this process's writes (no dirty mark): the stores poll once it exits, so the route
   // reads them at once (an adopt draft, then a close that reads the new proposal)
