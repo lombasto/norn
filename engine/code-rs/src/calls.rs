@@ -1,5 +1,5 @@
 // Call edges (SPEC code-graph 4.2 "Call edges", stage S3). Extraction runs per blob, beside the definitions: each call site
-// `[line, col, name, form, recv, in, parse_error]` (the callee's name node; form plain `f()` | member `x.f()` | path `a::f()`; recv the
+// `[line, col, name, form, recv, in, parse_error, bound?]` (the callee's name node; form plain `f()` | member `x.f()` | path `a::f()`; recv the
 // receiver or path text when it is a plain name chain; `in` the index of the innermost enclosing def), the import bindings
 // (`binds`: local name -> what it names), the bases of each class and the JS default export. Resolution runs at query time over the
 // whole tree (every first-party blob's facts plus the snapshot's rows and import edges) and gives each site one `how` of the call
@@ -335,8 +335,57 @@ fn strip_generics(s: &str) -> String {
     out.replace("::::", "::").trim_end_matches("::").to_string()
 }
 
+#[derive(Clone, Copy, Default)]
+enum Form {
+    #[default]
+    Plain = 0,
+    Member = 1,
+    Path = 2,
+}
+
+#[derive(Clone, Copy)]
+struct Bound<'a> {
+    kind: &'a str,
+    value: &'a str,
+}
+
+/// Borrow the stored site for resolution; a synthetic receiver call needs no JSON row.
+#[derive(Default)]
+struct Call<'a> {
+    line: usize,
+    col: usize,
+    name: &'a str,
+    form: Form,
+    recv: Option<&'a str>,
+    inn: Option<usize>,
+    err: bool,
+    bound: Option<Bound<'a>>,
+}
+
+impl<'a> Call<'a> {
+    fn read(row: &'a Value) -> Self {
+        Self {
+            line: row[0].as_u64().unwrap_or_default() as usize,
+            col: row[1].as_u64().unwrap_or_default() as usize,
+            name: row[2].as_str().unwrap_or_default(),
+            form: match row[3].as_u64() {
+                Some(1) => Form::Member,
+                Some(2) => Form::Path,
+                _ => Form::Plain,
+            },
+            recv: row[4].as_str(),
+            inn: row[5].as_u64().map(|i| i as usize),
+            err: row[6].as_bool().unwrap_or_default(),
+            bound: row.get(7).map(|b| Bound {
+                kind: b[0].as_str().unwrap_or_default(),
+                value: b[1].as_str().unwrap_or_default(),
+            }),
+        }
+    }
+}
+
 /// the callee of a call node -> (name node, form, receiver / path text)
-fn callee<'t>(lang: Dialect, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, u8, Option<String>)> {
+fn callee<'t>(lang: Dialect, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, Form, Option<String>)> {
     let f = match (lang, n.kind()) {
         (Js, "call_expression") | (Py, "call") | (Rs, "call_expression") => {
             n.child_by_field_name("function")?
@@ -350,7 +399,7 @@ fn callee<'t>(lang: Dialect, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, u8, O
         f
     };
     match f.kind() {
-        "identifier" => Some((f, 0, None)),
+        "identifier" => Some((f, Form::Plain, None)),
         "member_expression" | "attribute" | "field_expression" => {
             let (o, p) = match f.kind() {
                 "member_expression" => ("object", "property"),
@@ -361,14 +410,18 @@ fn callee<'t>(lang: Dialect, n: Node<'t>, src: &[u8]) -> Option<(Node<'t>, u8, O
             if !p.kind().ends_with("identifier") {
                 return None;
             }
-            Some((p, 1, f.child_by_field_name(o).and_then(|o| chain(o, src))))
+            Some((
+                p,
+                Form::Member,
+                f.child_by_field_name(o).and_then(|o| chain(o, src)),
+            ))
         }
         "scoped_identifier" => {
             let name = f.child_by_field_name("name")?;
             let path = f
                 .child_by_field_name("path")
                 .map(|p| strip_generics(text(p, src)));
-            Some((name, 2, path))
+            Some((name, Form::Path, path))
         }
         _ => None,
     }
@@ -950,14 +1003,14 @@ pub fn extract(lang: Dialect, tree: &Tree, src: &[u8], defs: &[Found]) -> Extrac
             json!(line),
             json!(col),
             json!(text(name, src)),
-            json!(form),
+            json!(form as u8),
             json!(recv),
             json!(inn),
             json!(err),
         ];
         let bound = match (lang, form, recv.as_deref()) {
-            (Rs, 0, _) => rs_var(n, text(name, src), src).then(|| json!(["var"])),
-            (Js, 1, Some(r)) if !r.contains('.') && !matches!(r, "this" | "super") => {
+            (Rs, Form::Plain, _) => rs_var(n, text(name, src), src).then(|| json!(["var"])),
+            (Js, Form::Member, Some(r)) if !r.contains('.') && !matches!(r, "this" | "super") => {
                 js_bound(n, r, src)
             }
             _ => None,
@@ -1685,14 +1738,13 @@ impl Graph {
         inn: Option<usize>,
         r: &str,
         name: &str,
-        b: &Value,
+        Bound { kind: k, value: x }: Bound,
         v: Vec<D>,
     ) -> Res {
         let d = &v[0];
         let f = &self.files[&d.0];
         let op = parent_of(s(self.fact_def(d), "path"), f.lang);
         let owner: Vec<D> = f.at(&op).map(|j| (d.0.clone(), j)).collect();
-        let (k, x) = (b[0].as_str().unwrap_or(""), b[1].as_str().unwrap_or(""));
         // the receiver names the owner itself (`const o = { f() {} }; o.f()`): the binding agrees
         let named = self.local(file, inn, r).iter().any(|l| owner.contains(l));
         let why = match k {
@@ -1710,11 +1762,18 @@ impl Graph {
                 })
             }
             "call" => {
-                let (recv, last, form) = match x.rsplit_once('.') {
-                    Some((a, l)) => (json!(a), l, 1),
-                    None => (Value::Null, x, 0),
+                let (recv, name, form) = match x.rsplit_once('.') {
+                    Some((a, l)) => (Some(a), l, Form::Member),
+                    None => (None, x, Form::Plain),
                 };
-                match self.resolve(file, &json!([0, 0, last, form, recv, inn, false])) {
+                let call = Call {
+                    name,
+                    form,
+                    recv,
+                    inn,
+                    ..Call::default()
+                };
+                match self.resolve(file, &call) {
                     Res::Hit(_, h) if h.iter().any(|t| owner.contains(t)) => None,
                     _ => Some(format!("receiver {r} is the result of {x}, not of {op}")),
                 }
@@ -1732,17 +1791,21 @@ impl Graph {
     }
 
     /// one call site of `file` -> its class and candidates
-    pub fn resolve(&self, file: &str, c: &Value) -> Res {
-        let name = c[2].as_str().unwrap_or("");
-        let form = c[3].as_u64().unwrap_or(0);
-        let recv = c[4].as_str();
-        let inn = c[5].as_u64().map(|i| i as usize);
-        if c[6] == json!(true) {
+    fn resolve(&self, file: &str, c: &Call) -> Res {
+        let Call {
+            name,
+            form,
+            recv,
+            inn,
+            bound,
+            ..
+        } = *c;
+        if c.err {
             return Res::Unresolved("parse-error".into());
         }
         let lang = self.files[file].lang;
         let plain = || -> Res {
-            if lang == Rs && c[7] == json!(["var"]) {
+            if lang == Rs && bound.is_some_and(|b| b.kind == "var") {
                 return Res::Unresolved(format!(
                     "{name} is a local variable (a closure or fn pointer), not a definition"
                 ));
@@ -1781,8 +1844,8 @@ impl Graph {
             Res::Unresolved(format!("{name} is not bound in the file"))
         };
         match (lang, form) {
-            (_, 0) => plain(),
-            (Rs, 2) => {
+            (_, Form::Plain) => plain(),
+            (Rs, Form::Path) => {
                 let mut segs: Vec<String> = recv
                     .unwrap_or("")
                     .split("::")
@@ -1858,7 +1921,7 @@ impl Graph {
                         }
                     }
                     Some(Res::External(w)) => Res::External(w),
-                    _ => match (self.by_method_name(lang, name), c.get(7)) {
+                    _ => match (self.by_method_name(lang, name), bound) {
                         (Res::Hit("method-unique", v), Some(b)) => {
                             self.vet(file, inn, r, name, b, v)
                         }
@@ -1876,8 +1939,9 @@ impl Graph {
             .as_array()
             .into_iter()
             .flatten()
+            .map(Call::read)
             .map(|c| {
-                let (how, targets, why) = match self.resolve(file, c) {
+                let (how, targets, why) = match self.resolve(file, &c) {
                     Res::Hit(how, mut h) => {
                         h.sort();
                         h.dedup();
@@ -1889,8 +1953,8 @@ impl Graph {
                     Res::Demoted(h, w) => ("ambiguous", h, Some(w)),
                 };
                 let ids: Vec<&Value> = targets.iter().take(CANDIDATES_MAX).map(|d| &self.def(d)["id"]).collect();
-                let caller = c[5].as_u64().map_or(Value::Null, |i| f.defs[i as usize]["id"].clone());
-                let mut row = json!({ "file": file, "line": c[0], "col": c[1], "name": c[2], "how": how, "candidates": targets.len(), "targets": ids, "caller": caller });
+                let caller = c.inn.map_or(Value::Null, |i| f.defs[i]["id"].clone());
+                let mut row = json!({ "file": file, "line": c.line, "col": c.col, "name": c.name, "how": how, "candidates": targets.len(), "targets": ids, "caller": caller });
                 if targets.len() > CANDIDATES_MAX {
                     row["more"] = json!(targets.len() - CANDIDATES_MAX);
                 }
