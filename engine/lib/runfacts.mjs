@@ -40,7 +40,7 @@ export function runFacts(stateDirs) {
 }
 
 // ---------- Evidence the sweep reads before it changes a run ----------
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; /* missing or torn evidence: try the next source */ } };
+export const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; /* missing or torn evidence: try the next source */ } };
 export const readRunSpec = (state, run) => readJson(path.join(state, 'runs', run + '.spec.json'));
 // The second signal (owner report 2026-11-19): a stale .hb alone is never a death. The run's own output (its log, its transcript, the
 // newest mtime) -> ms, or null when there is none. Spec fields fill in what the start record lacks (projectsDir is the spec's only).

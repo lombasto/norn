@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { speedInit, onSpeed, speedOf, runSpeed, workersDuring, workerSpans, cpuDuring, speedReport, formatSpeed, speedWords, isWorker, tickSpeed, READING_H } from '../engine/lib/speed.mjs';
-import { noteCpu, readCpu, cpuLogFile, noteCpuA, loadPath, sweptCpu } from '../engine/lib/runs.mjs';
+import { noteCpu, readCpu, cpuLogFile, noteCpuA, loadPath, sweptCpu } from '../engine/lib/cpu.mjs';
 import { speedLine } from '../engine/dash/cells.mjs';
 import { record } from '../engine/lib/records.mjs';
 

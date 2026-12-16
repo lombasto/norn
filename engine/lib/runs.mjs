@@ -23,7 +23,8 @@ import { writeViewSet, renderQueue, VIEW_FILES, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readRunSpec, runActivityMs, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readJson, readRunSpec, runActivityMs, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { noteCpu, loadPath, sweptCpu } from './cpu.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
@@ -96,7 +97,6 @@ export function buildCommand(o) {
 // ---------- worktree lock: state/locks/<sha1(worktree)>.json {run, pid, ts} ----------
 export const normWt = pathKey;   // a worktree's identity in any spelling (8.3 short name, link, case): lock files key on it
 export const lockPath = (locksDir, wt) => path.join(locksDir, crypto.createHash('sha1').update(normWt(wt)).digest('hex') + '.json');
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 // Windows sharing / delete-pending errors on a lock or flag file are transient (graceful-fs's EPERM practice, as renameRetry): retried
 // on the monotonic clock up to STALE_MS, then thrown - a caller logs it; never a silent lost wakeup (META-OOTB-FIX FLOW-STALL)
 const TRANSIENT = ['EPERM', 'EACCES', 'EBUSY'];
@@ -308,10 +308,6 @@ export function startSupervisor(specFile, { cwd, boot, script = SUPERVISOR }) {
 // a busy CPU is a stall, not a death. While the CPU is at LATE_CPU_PCT or more, a stale beat whose supervisor pid lives waits up to
 // LATE_FACTOR x the threshold before the sweep calls it lost. The sweep keeps its sample in hb/load.json: the pages name it.
 export const LATE_CPU_PCT = 90, LATE_FACTOR = 3;
-/** the sweep's last CPU sample (hb/load.json); the dash primes it */
-export const loadPath = state => path.join(state, 'hb', 'load.json');
-/** the CPU % the last sweep sampled, when it is at most maxMs old, else null (the pages' "heartbeat late (N s, CPU x %)"); read: the dash's snapshot reader */
-export const sweptCpu = (state, { now = Date.now(), maxMs = 5 * 60e3, read = readJson } = {}) => { const l = read(loadPath(state)); return l && now - Date.parse(l.ts) <= maxMs ? l.cpu_pct : null; };
 // the run's heartbeat was written after its lost record (whose ts is whole seconds: a beat in a later second)
 const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) + 1000;
 // the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
@@ -1362,35 +1358,6 @@ export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: wh
   const b = tot(), all = b.all - a.all, cpu = all > 0 ? 100 * (1 - (b.idle - a.idle) / all) : 0;
   noteCpu(cpu, src);
   return { free_gb: os.freemem() / 2 ** 30, cpu_pct: cpu };
-}
-// worker-speed: every real CPU sample Norn takes (this gate's, the lost sweep's, the dash's 15 s one) is kept in <norn>/local/cpu.jsonl, so `norn speed`
-// can say how busy the machine was while a run ran - no sampler of its own. One machine, one file; past CPU_LOG_MAX bytes it keeps its
-// newer half. A failed write never fails the caller.
-const CPU_LOG_MAX = 1 << 20;
-export const cpuLogFile = (meta = metaRoot()) => path.join(meta, 'local', 'cpu.jsonl');
-const cpuLine = (pct, src, now) => JSON.stringify({ ts: new Date(now).toISOString(), cpu: Math.round(pct * 10) / 10, src }) + '\n';
-const cpuHalf = t => t.slice(t.indexOf('\n', t.length >> 1) + 1);   // the newer half, from a line start
-export function noteCpu(pct, src, { file = cpuLogFile(), now = Date.now() } = {}) {
-  if (!Number.isFinite(pct)) return;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, cpuLine(pct, src, now));
-    if (fs.statSync(file).size > CPU_LOG_MAX) fs.writeFileSync(file, cpuHalf(fs.readFileSync(file, 'utf8')));
-  } catch { /* a sample log never fails a fill */ }
-}
-/** noteCpu on fs.promises: the dashboard's sampler (dash-speed S6: its sync append and trim blocked every request queued behind them) */
-export async function noteCpuA(pct, src, { file = cpuLogFile(), now = Date.now() } = {}) {
-  if (!Number.isFinite(pct)) return;
-  try {
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    await fs.promises.appendFile(file, cpuLine(pct, src, now));
-    if ((await fs.promises.stat(file)).size > CPU_LOG_MAX) await fs.promises.writeFile(file, cpuHalf(await fs.promises.readFile(file, 'utf8')));
-  } catch { /* a sample log never fails a page */ }
-}
-/** the samples in [from, to] (ms): [{ t, cpu, src }] */
-export function readCpu({ file = cpuLogFile(), from = -Infinity, to = Infinity } = {}) {
-  let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
-  return text.split('\n').flatMap(l => { try { const j = JSON.parse(l), t = Date.parse(j.ts); return t >= from && t <= to && Number.isFinite(j.cpu) ? [{ t, cpu: j.cpu, src: j.src }] : []; } catch { return []; } });
 }
 /** null = room; else the reason (the words norn ready prints after "resources: "). cpu false: the CPU gate is skipped (a merge in the merge slot) */
 export function resourceRefusal(res, fill = {}, { cpu = true } = {}) {
