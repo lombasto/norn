@@ -31,6 +31,9 @@ const definitions = {
 export const BUILTIN = Object.fromEntries(Object.entries(definitions).map(([name, b]) => [name, Object.hasOwn(MACHINE_FAMILIES, b.harness)
   ? { model: BUILT_IN.defaults[name], effort: 'medium', effortKey: `${name.replaceAll('-', '_')}_effort`, ...b } : b]));
 export const machineExecutors = () => Object.entries(BUILTIN).filter(([, b]) => Object.hasOwn(MACHINE_FAMILIES, b.harness));
+// Claude-compatible providers can omit cache counters. A reported zero is still a measurement.
+export const hasClaudeUsage = u => Number.isFinite(u?.input_tokens) || Number.isFinite(u?.output_tokens)
+  || Number.isFinite(u?.cache_read_input_tokens) || Number.isFinite(u?.cache_creation_input_tokens);
 /** The saved adapter, not the account. For unstamped providers only the run's own adapter-specific evidence can tell. */
 export function runHarness(d, end) {
   if (!d) return null;
@@ -40,7 +43,7 @@ export function runHarness(d, end) {
   if (d.kind === CLI_KIND) return TYPED[CLI_TYPE].harness;
   if (d.kind === PROVIDER_KIND) {
     if (end?.codex_session || Number.isFinite(end?.usage?.tokens)) return 'codex';
-    if (d.transcript || end?.transcript || Number.isFinite(end?.usage?.cache_read_input_tokens)) return 'claude';
+    if (d.transcript || end?.transcript || hasClaudeUsage(end?.usage)) return 'claude';
     return null;
   }
   if (Object.hasOwn(BUILTIN, d.executor)) return BUILTIN[d.executor].harness;

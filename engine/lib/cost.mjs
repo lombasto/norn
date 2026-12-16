@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
-import { claudeTranscript, runHarness } from './executors.mjs';
+import { claudeTranscript, hasClaudeUsage, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
@@ -127,7 +127,7 @@ function measureAgy(d, end, cache, live) {
 // a running Claude run (its transcript's tail), or a provider run: its own account, so its end usage at the model it resolved to is its bill
 function measureClaude(r, d, end, o, cache, live) {
   const family = 'claude', st = o.stats || {};
-  if (!live && d.kind === 'provider' && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
+  if (!live && d.kind === 'provider' && hasClaudeUsage(end.usage)) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
   const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache) : null;
   if (!tu) return NONE(family);
   st.bytesRead = (st.bytesRead || 0) + tu.bytesRead;
