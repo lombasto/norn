@@ -62,8 +62,10 @@ function build(rust) {
   fs.writeFileSync(path.join(cwd, file), instrument(read(rust ? 'jobguard-rs/src/main.rs' : 'lib/jobguard.cs'), rust));
   const csc = ['Framework64', 'Framework'].map(f => path.join(process.env.SystemRoot, 'Microsoft.NET', f, 'v4.0.30319', 'csc.exe')).find(f => fs.existsSync(f));
   const env = { ...process.env, CARGO_PKG_VERSION: '0.0.0', NORN_SOURCE: 'fixture' };
+  // CI-49742473015: no time cap - a cold rustc on a loaded CI shard (its Rust bins come from cache, so this is its first rustc) passed 60 s;
+  // the build waits for the compiler's exit, a hung one is the suite's per-file wall cap (ci-suite FILE_CAP_S)
   const r = spawnSync(rust ? 'rustc' : csc, rust ? ['--edition=2021', file, '-o', exe] : ['-nologo', `-out:${exe}`, file],
-    { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+    { cwd, env, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, `${r.error || ''}${r.stdout}${r.stderr}`);
   return exe;
 }
@@ -72,11 +74,13 @@ function gone(pid) {
   try { process.kill(pid, 0); return false; } catch (e) { if (e.code === 'ESRCH') return true; throw e; } // only a missing pid proves exit
 }
 
+// CI-49742473015: the builds are setup, not a row under test - built once before the rows, never inside the first row's run
+const exes = {};
+test.before(() => { if (process.platform === 'win32') for (const name of ['Rust', 'C#']) exes[name] = build(name === 'Rust'); });
 for (const name of ['Rust', 'C#']) {
-  let exe;
   for (const fault of ['normal', 'setup', 'interrupt', 'resume', 'wait', 'exit', 'timeout', 'missing']) {
     test(`jobguard run ${name}: ${fault}`, { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
-      exe ??= build(name === 'Rust');
+      const exe = exes[name];
       for (const run of [boundedSync, boundedAsync]) {
         const cwd = mkTmp('meta-jg-run-'), pidFile = path.join(cwd, 'pid'), env = { ...process.env, JG_FAULT: fault };
         const file = fault === 'missing' ? path.join(cwd, 'absent.exe') : process.execPath;
