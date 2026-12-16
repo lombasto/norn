@@ -377,26 +377,28 @@ async function runEndChecks(data, outcome) {
   return { outcome, slopOpen };
 }
 
-async function persistEnd(data, stopBeat, outcome) {
+// A sweep that already recorded our evidence still needs our post-end steps. Any other refusal keeps the evidence for recovery.
+function persistEnd(data) {
   const endFile = endFilePath(state, run);
   try { fs.mkdirSync(path.dirname(endFile), { recursive: true }); fs.writeFileSync(endFile, JSON.stringify({ run, data })); } catch (e) { logLine(`end data not kept: ${e.message}`); }
-  try { recordEnd(state, run, data); try { fs.unlinkSync(endFile); } catch { /* not written */ } return true; }
+  try { recordEnd(state, run, data); }
   catch (e) {
     logLine(`end not recorded: ${e.message}`);
     const swept = sweptEnd();
-    if (swept) { logLine(`the end is the sweep's (${swept.outcome}, ${swept.swept}): the post-end steps run`); try { fs.unlinkSync(endFile); } catch { /* not written */ } return true; }
-    stopBeat();
-    if (!killedByMeta()) {
-      try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
-      for (const lf of lockFiles) releaseLock(lf, run);
-      dropMergeWt(outcome);
-    }
-    // work-order W3: killed by Norn, the stop frees the lock and the heartbeat, but the slot is free now too: a supervisor that outlived
-    // the kill fills (the dashboard's stop, a tree kill that missed it), as every other end does
-    try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e2) { logLine(`queue fill failed: ${e2.message}`); }
-    await holdGone(job); process.exit(0);
-    return false;
+    if (!swept) return false;
+    logLine(`the end is the sweep's (${swept.outcome}, ${swept.swept}): the post-end steps run`);
   }
+  try { fs.unlinkSync(endFile); } catch { /* no evidence file to remove: the end is already recorded */ }
+  return true;
+}
+
+function releaseRun() {
+  try { fs.unlinkSync(hbPath(state, run)); } catch { /* heartbeat already gone: release the locks anyway */ }
+  for (const lf of lockFiles) releaseLock(lf, run);
+}
+
+function fillAfterExit() {
+  try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e) { logLine(`queue fill failed: ${e.message}`); }
 }
 
 function postEndEffects(outcome) {
@@ -424,7 +426,7 @@ function postEndFollowup(outcome, limit, auth, data, slopOpen) {
   if (outcome === 'done' && !resumed) critiqueEnd();
   if (outcome === 'done' && !resumed) landEnd();
   if (!resumed) dropMergeWt(outcome);
-  try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e) { logLine(`queue fill failed: ${e.message}`); }
+  fillAfterExit();
   if (!resumed && spec.tick && spec.policy?.trigger_on_exit !== false) detach('tick', spec.tick);
 }
 
@@ -463,13 +465,18 @@ async function finish(code, signal, error) {
   const data = buildEndData(code, signal, error, cls);
   const checked = await runEndChecks(data, cls.outcome);
   const outcome = checked.outcome;
-  if (!await persistEnd(data, stopBeat, outcome)) return;
-  postEndEffects(outcome);
+  const recorded = persistEnd(data);
+  if (recorded) postEndEffects(outcome);
   stopBeat();
-  try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
-  for (const lf of lockFiles) releaseLock(lf, run);
-  try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
-  postEndFollowup(outcome, cls.limit, cls.auth, data, checked.slopOpen);
+  if (recorded) {
+    releaseRun();
+    try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
+    postEndFollowup(outcome, cls.limit, cls.auth, data, checked.slopOpen);
+  } else {
+    // A stop owns cleanup after a kill, but a supervisor that outlived the kill still fills the freed slot.
+    if (!killedByMeta()) { releaseRun(); dropMergeWt(outcome); }
+    fillAfterExit();
+  }
   await holdGone(job);   // its hold ends before it: a settled run leaves no process (LEAK RED)
   process.exit(0);
 }
