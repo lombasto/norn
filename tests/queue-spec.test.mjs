@@ -31,7 +31,7 @@ function sandbox(policy, executors = {}) {
     // CI-49808808130: --after asks for a detached fill even with --no-tick. Wait with the gate shut or it can start the run before our fill.
     const out = r.stdout.trim() + r.stderr.trim();
     fills.keep(out);
-    try { waitForSync(() => !fills.left().length, { what: 'the requested fills done', capMs: 30000 }); }
+    try { waitForSync(() => !fills.left().length, { what: 'the requested fills done' }); }
     catch (e) { e.message += `; filler pids still alive: ${fills.left().join(', ')}`; throw e; }
     return { code: r.status, out };
   };
