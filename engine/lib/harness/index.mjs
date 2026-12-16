@@ -69,24 +69,32 @@ const CAP_COLS = ['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
 /**
  * `norn executors --caps`: one row per built-in (not fake), shipped preset and (with a project) typed project executor:
  * { name, kind: builtin | preset | project, family, detected (preset / cli: the exe found; else null), version, listed (preset:
- * the project lists it), modes, fork, hooks, resume_style, noninteractive, chat }. detect(entry) -> exe | null (default presetExe).
+ * the selected project or another registered project lists it), modes, fork, hooks, resume_style, noninteractive, chat }.
+ * detect(entry) -> exe | null (default presetExe).
  */
-export function capsMatrix({ project = null, env = process.env, detect, version = detectExe } = {}) {
-  const pex = project?.executors || {};
+export function capsMatrix({ project = null, others = [], env = process.env, detect, version = detectExe } = {}) {
+  const listed = new Set();
+  for (const p of [project, ...others]) for (const [n, e] of Object.entries(p?.executors || {})) {
+    if (e?.preset) listed.add(e.preset);
+    else if (isCli(e)) listed.add(n);
+  }
   const found = detect || (x => presetExe({ preset: 'x', ...x }, env));
   return configured(project, loadPresets()).map(([name, kind, x]) => {
     const family = harnessOf(name, x), caps = capsOf(name, x), exe = isCli(x) ? found(x) : null;
     return { name, kind, family, detected: isCli(x) ? !!exe : null, version: exe ? version(exe)?.version ?? null : null,
-      listed: kind === 'preset' ? Object.entries(pex).some(([n, e]) => e?.preset === name || (n === name && isCli(e))) : null,
+      listed: kind === 'preset' ? listed.has(name) : null,
       modes: caps.modes, ...Object.fromEntries(CAP_COLS.map(k => [k, caps[k]])) };
   });
 }
 
-/** The matrix as text: one padded line per row. */
+/** The matrix as text, then a setup hint for each unused installation. */
 export function formatCapsMatrix(rows) {
   const yn = v => (v === null ? '-' : v ? 'yes' : 'no');
   const cells = [['name', 'kind', 'detected', 'listed', 'family', 'modes', ...CAP_COLS, 'version'],
     ...rows.map(r => [r.name, r.kind, yn(r.detected), yn(r.listed), r.family, r.modes.join(','), String(r.fork), r.hooks, r.resume_style, r.noninteractive ?? '-', r.chat ?? 'none', r.version ?? '-'])];
   const w = cells[0].map((_, i) => Math.max(...cells.map(c => c[i].length)));
-  return cells.map(c => c.map((s, i) => s.padEnd(w[i])).join('  ').trimEnd());
+  const lines = cells.map(c => c.map((s, i) => s.padEnd(w[i])).join('  ').trimEnd());
+  for (const r of rows) if (r.kind === 'preset' && r.detected && !r.listed)
+    lines.push(`note ${r.name} is installed but no project lists it: add executors.<name> = { "preset": "${r.name}", "model": "<id>" } to a project's project.json`);
+  return lines;
 }

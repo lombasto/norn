@@ -166,7 +166,7 @@ test('agy models: parseModels groups Gemini effort slugs, keeps non-Gemini verba
 
   const root = mkTmp('meta-agy-models-'), exe = path.join(root, 'agy.exe');
   fs.writeFileSync(exe, '');
-  const r = refreshCatalogue(path.join(root, 'state'), { machine: { agy: { exe } }, now: Date.parse('2026-12-04T12:00:00Z'), run: () => ({ status: 0, stdout: AGY_MODELS, stderr: '', error: null }) });
+  const r = refreshCatalogue(path.join(root, 'state'), { machine: { agy: { exe } }, env: {}, now: Date.parse('2026-12-04T12:00:00Z'), run: () => ({ status: 0, stdout: AGY_MODELS, stderr: '', error: null }) });
   assert.equal(r.sources.agy.ok, true);
   assert.match(sourceLines(r)[0], /^Antigravity models: \d+ offered/);
   const cat = loadCatalogue(path.join(root, 'state'));

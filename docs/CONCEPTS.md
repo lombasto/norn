@@ -17,7 +17,9 @@ Norn has no tag and no release step, and nothing bumps the version automatically
 A preset (`engine/presets/<name>.json`) is the data of a CLI executor. Norn can discover its models before a project lists it, but starts work with it only when the project lists it and Norn finds its program. Two fields help Norn find the program and its models:
 
 - `install_dirs`: the folders its installer uses (`{home}` is the home folder). Norn looks there after PATH, so a process started before the install still finds the program.
-- `model_list`: how the CLI lists the models this login is offered. It holds the `args`, a `line` pattern whose group is a model id, and a `default` pattern for the default's line. `norn models refresh` asks each found preset CLI that has one, and `norn models` prints its list beside the harness lists.
+- `model_list`: how the CLI lists the models this login is offered. It holds the `args`, a `line` pattern whose group is a model id, and a `default` pattern for the default's line. `norn doctor` and `norn models refresh` ask each installed preset CLI that has one. `norn models` prints its list beside the harness lists.
+
+The tick refreshes the lists daily, or sooner if it finds an installed preset with `model_list` and no source row. A failed request counts as a row and keeps the last good list. The tick waits at least 30 minutes between starts.
 
 For a preset, the work-class row must name the project executor, not `auto`. Its model must be blank, the entry's own model or an id on that preset's stored list. Otherwise Norn ignores the whole row, including effort. Each explicit flag wins over its cell. A blank cell uses the entry's value or the default.
 

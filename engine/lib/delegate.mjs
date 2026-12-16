@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import { readEvents, fold, recordsFile } from './records.mjs';
 import { startRun, sweepLost, lockPath, RunRefused, RunError, STALE_MS } from './runs.mjs';
 import { isApi, isCli, isProvider, keySet, providersOf, cliMode, typedExe } from './executors.mjs';
-import { presetExe } from './presets.mjs';
+import { presetExe, missingPresetExe } from './presets.mjs';
 import { sleepMs } from './views.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { executorsFor, withDefaults } from './policy.mjs';
@@ -92,7 +92,7 @@ export function startRanked({ candidates, providers, env, machine, pinned, none,
   let last = null;
   for (const ex of candidates) {
     const prov = providers[ex], exe = prov?.preset ? presetExe(prov, env) : prov ? typedExe(prov, machine) : undefined;
-    if (prov?.preset && !exe) throw new RunError(`executor ${ex}: preset ${prov.preset}: exe ${prov.exe} is not detected (not on PATH)`);
+    if (prov?.preset && !exe) throw new RunError(missingPresetExe(ex, prov, env));
     try { const r = start(ex, exe); if (r) return r; } catch (e) {
       if (!(e instanceof RunRefused && e.code === 4) || pinned) throw e;
       last = e;

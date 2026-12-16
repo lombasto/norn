@@ -262,13 +262,23 @@ export function harnessCmd(argv, env, out, err) {
 // ---------- META-GTP-HARNESS: norn executors --caps [--json] [--project P] - the capability matrix (detected yes / no per preset) ----------
 export const EXECUTORS_USAGE = 'norn executors --caps [--json] [--project project.json]';
 
+// Only the selected project contributes executor rows, but any registered project can list a preset.
+function otherProjects(project, env) {
+  const projects = [];
+  for (const { config } of registeredProjects(env)) {
+    if (fwd(path.resolve(config)) === project?.file) continue;
+    try { projects.push(loadProject(config, { meta: metaRoot(env) })); } catch { /* doctor reports a broken registration; keep the other projects' rows */ }
+  }
+  return projects;
+}
+
 export function executorsCmd(argv, env, out, err) {
   try {
     const f = h1Flags(argv, ['caps!', 'json!', 'project']);
     if (!f.caps) throw new Usage('executors needs --caps', null);
     const pf = f.project || env.META_PROJECT;
-    const project = pf ? loadProject(pf) : null;
-    const rows = capsMatrix({ project, env });
+    const project = pf ? loadProject(pf, { meta: metaRoot(env) }) : null;
+    const rows = capsMatrix({ project, env, others: otherProjects(project, env) });
     // META-LIMIT-GATE: an executor out of quota (the project's run records) shows its reset; norn run refuses it until that reset
     const now = Date.now(), lim = project?.state && fs.existsSync(project.state) ? openLimits(project.state, { now }) : {};
     for (const r of rows) { const l = lim[limitKey(r.name)]; if (l) r.out_of_quota_until = l.reset; }
