@@ -25,3 +25,21 @@ hook texts) clipped with a `<clipped N chars>` marker. Driver, stub and scrub sc
 
 The system/init lines list the recording machine's local agents, skills, slash commands and plugins: replaced with a generic
 list (agents general-purpose / Explore / Plan, skill example-skill, no plugins) for the public copy (DIR-17 follow-up, 11-13).
+
+## Grok Build (any-controller S11, 2026-12-16, grok 2.0.21, model gpt-6.3-astra)
+
+Recorded by the controller from a scratch chat folder (`C:/norn-chat`) with a scratch Norn state; replayed by
+tests/chat-events.test.mjs through the cli family's `chatEvents` with the block's `events: grok-stream-json`. Every machine
+detail replaced; nothing else changed. Each run: `grok -p ... --output-format stream-json`, the other flags as each row says.
+
+- `grok-new-plain.jsonl` - a new session (`-s <uuid>`), no tool: init, the echo of the message, one whole `assistant` line,
+  the `result` line (camelCase `usage`, no cost). `grok-new-plain.stderr.txt` - its stderr (a `--disallowed-tools` list the CLI
+  says removes nothing).
+- `grok-resume-partial.jsonl` - `-r <the uuid of grok-mcp-allowed>` with `--include-partial-messages`: each piece of the text its
+  own `assistant` line with `timestamp_ms`, then the whole text in one `assistant` line without it, then the result.
+- `grok-stdin-rules-file.jsonl` - the message on stdin (`-p` with no value) and an `AGENTS.md` in the folder (it asked for a
+  last word: the answer ends with it).
+- `grok-mcp-allowed.jsonl` - the Norn MCP server from `.mcp.json`, `--allow "mcp__norn__*"`: two `tool_call` pairs (`started` /
+  `completed`), the CLI's own `search_tool` then its `use_tool` naming `norn__norn_status`; a `call_id` holds a line break.
+- `grok-mcp-refused.jsonl` - the same without the allow rule: the `use_tool` call completes with an `error`, then no
+  `assistant` and no `result` line (exit 0). `grok-mcp-refused.stderr.txt` - its stderr.

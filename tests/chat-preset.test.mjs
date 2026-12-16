@@ -11,7 +11,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { adapterFor, capsOf, chatExecutors } from '../engine/lib/harness/index.mjs';
 import { checkProject } from '../engine/lib/config.mjs';
-import { loadPresets } from '../engine/lib/presets.mjs';
+import { loadPresets, expandPresets } from '../engine/lib/presets.mjs';
 import { createChat, readThread, rolePack, chatMcp, chatCost, toolsWhy, breachOf } from '../engine/lib/chat.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -416,4 +416,84 @@ test('S10b (h) a breach ends the turn and marks no seat (Norn cut it: its turn i
   const p = offProj(), chat = await mkOff(p);
   try { await breach(p, chat); } finally { await chat.close(); }
   assert.ok(!fs.existsSync(path.join(p.state, 'chat', 'seat.json')));
+});
+
+// ---------- any-controller S11: Grok Build through the shipped preset grok (its chat block; the lines its CLI prints: tests/fixtures/chat/grok-*) ----------
+const FX = name => path.join(import.meta.dirname, 'fixtures', 'chat', name);
+// the stand-in for grok: stdin to its end, then one got-grok.jsonl line (its args, stdin, the block's two files as it found them), then the recorded lines of
+// the fixture it is given, their session id replaced by the one of -s / -r (as the CLI prints the id it was given), exit 0
+const GSCRIPT = path.join(SCRIPT_DIR, 'grok.mjs');
+fs.writeFileSync(GSCRIPT, `import fs from 'node:fs';
+const [fx, ...args] = process.argv.slice(2), sid = args[args.findIndex(a => a === '-s' || a === '-r') + 1];
+const has = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+let input = ''; process.stdin.setEncoding('utf8');
+process.stdin.on('data', d => { input += d; }).on('end', () => {
+  fs.appendFileSync('got-grok.jsonl', JSON.stringify({ args, input, agents: has('AGENTS.md'), mcp: has('.mcp.json') }) + '\\n');
+  const rows = fs.readFileSync(fx, 'utf8').trim().split('\\n'), old = JSON.parse(rows[0]).session_id;
+  process.stdout.write(rows.map(r => r.split(old).join(sid)).join('\\n') + '\\n');
+});
+`);
+const GROK_ENTRY = expandPresets({ executors: { 'grok-astra': { preset: 'grok', model: 'gpt-6.3-astra' } } }).executors['grok-astra'];
+const grokish = fixture => ({ ...BASE, model: 'gk-model', caps: { chat: 'turns', chat_tools: 'none' }, chat: { ...GROK_ENTRY.chat, new: [GSCRIPT, FX(fixture), '-s', '{session}', '-m', '{model}'], resume: [GSCRIPT, FX(fixture), '-r', '{session}', '-m', '{model}'] } });
+const OTHER = { type: 'claude-compatible', runner: 'fake', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'other-model' };
+const GK_ROWS = [{ name: 'gk', label: 'gk', ok: true, style: 'turns', models: ['gk-model'], model: 'gk-model', exe: process.execPath }, { name: 'other', label: 'other', ok: true, style: 'stream', models: ['other-model'], model: 'other-model', exe: process.execPath }];
+const gkProj = fixture => ({ ...proj(), executors: { gk: grokish(fixture), other: OTHER } });
+const mkGk = (p, spawnFn) => createChat({ project: p, spawnFn, env: { ...process.env, NORN_TEST_KEY: KEY },
+  config: () => ({ ...config('gk', 'on')(), model: 'gk-model', choices: { models: ['gk-model', 'other-model'], efforts: ['high'], alias: {}, executors: GK_ROWS } }) });
+const gotGrok = p => fs.readFileSync(path.join(p.state, 'chat', 'got-grok.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+test('S11 (g) a refused MCP call and no result line: the failed tool result in the thread, the turn line at the exit, the next message resumes with -r on the same session', async () => {
+  const p = gkProj('grok-mcp-refused.jsonl'), starts = [], chat = await mkGk(p, guarded(starts));
+  try {
+    const t = await sayIdle(chat, 'call norn_status');
+    const tool = kinds(p, 'tool').find(l => l.name === 'mcp__norn__norn_status'), res = kinds(p, 'result').find(l => l.id === tool?.id);
+    assert.ok(tool, 'the Norn tool call is in the thread'); assert.deepEqual(tool.input, {});
+    assert.equal(res.is_error, true); assert.match(res.text, /^User rejected MCP: norn-norn_status - No one can approve this action/);
+    assert.deepEqual([t.ok, t.subtype], [true, null], "the hub's turn line: the CLI printed none and exited 0");
+    const ls = lines(p); assert.ok(ls.findIndex(l => l.kind === 'result' && l.id === res.id) < ls.findIndex(l => l.kind === 'turn'), 'the failed result, then the turn');
+    assert.equal(kinds(p, 'stop').length, 0, 'a clean exit is no stop');
+    await sayIdle(chat, 'again');
+    const [a, b] = gotGrok(p), sid = kinds(p, 'segment')[0].session_id;
+    assert.deepEqual(a.args.slice(1, 3), ['-s', sid]); assert.deepEqual(b.args.slice(1, 3), ['-r', sid], 'the second process resumes the same session');
+    assert.equal(b.input, 'again', 'the message on stdin'); assert.equal(kinds(p, 'segment').length, 1);
+    assert.deepEqual(kinds(p, 'start').map(s => s.resume), [false, true]);
+  } finally { await chat.close(); }
+});
+
+test('S11 (h) the preset\'s block through chatCommand: new and resume with every placeholder filled, the message on stdin, the pack and the MCP JSON as files', () => {
+  const o = { model: 'gpt-6.3-astra', effort: 'high' }, a = cc(GROK_ENTRY, o), b = cc(GROK_ENTRY, { ...o, resume: true });
+  const tail = ['--output-format', 'stream-json', '--include-partial-messages', '-m', 'gpt-6.3-astra', '--reasoning-effort', 'high', '--permission-mode', 'dontAsk', '--allow', 'mcp__norn__*', '--no-subagents', '--disable-web-search', '--no-memory'];
+  assert.deepEqual(a.args, ['--trust', '-p', '-s', 'sid-1', ...tail]); assert.deepEqual(b.args, ['--trust', '-p', '-r', 'sid-1', ...tail]);
+  for (const c of [a, b]) {
+    noHole(c); assert.equal(c.stdin, 'message'); assert.equal(c.input, undefined, 'the message alone on stdin: the pack is a file'); assert.equal(c.out, undefined);
+    assert.deepEqual(c.files, [{ name: 'AGENTS.md', text: O.system }, { name: '.mcp.json', text: MCP_JSON }]);
+  }
+  assert.deepEqual(GROK_ENTRY.caps.chat_tools, 'none'); assert.equal(GROK_ENTRY.chat.tools_off, undefined);
+  assert.ok(loads({ 'grok-astra': { preset: 'grok', model: 'gpt-6.3-astra' } }), 'a project entry on the preset passes the checks at load');
+});
+
+test('S11 (i) the files of a cli block leave the chat folder when another executor takes the seat, before its process starts; back on the block they are written again', async () => {
+  // the Claude seat's chat runs in the same folder: it reads MCP servers only from --mcp-config (--strict-mcp-config), but whether Claude Code
+  // reads an AGENTS.md there is not something Norn can show (ctxsetup.mjs: it loads one beside an excluded CLAUDE.md), so the hub removes them
+  const cl = adapterFor('claude').chatCommand({ style: 'stream', exe: 'claude', model: 'm', effort: 'high', session_id: 's', cwd: 'C:/st/chat', mcp: O.mcp, system: 'P', readGuard: { hooks: { PreToolUse: [] } }, tools: [] });
+  assert.ok(cl.args.includes('--strict-mcp-config'), "Claude Code's chat: MCP servers from --mcp-config alone");
+  const p = gkProj('grok-new-plain.jsonl'), seen = [], dir = path.join(p.state, 'chat');
+  const spawnFn = (exe, args, opts) => { seen.push({ fake: args.includes(FAKE_CHAT), agents: fs.existsSync(path.join(dir, 'AGENTS.md')), mcp: fs.existsSync(path.join(dir, '.mcp.json')) }); return guarded([])(exe, args, opts); };
+  const chat = await mkGk(p, spawnFn);
+  try {
+    await sayIdle(chat, 'one');
+    assert.equal(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), rolePack(p)); assert.ok(fs.existsSync(path.join(dir, '.mcp.json')));
+    chat.pick({ executor: 'other' });
+    chat.send('two');
+    await until(() => kinds(p, 'text').some(l => /^heard two/.test(l.text)), 'the other seat to answer');
+    const at = seen.find(s => s.fake);
+    assert.deepEqual(at, { fake: true, agents: false, mcp: false }, 'the other seat\'s process found neither file');
+    assert.ok(!fs.existsSync(path.join(dir, 'AGENTS.md')) && !fs.existsSync(path.join(dir, '.mcp.json')));
+    chat.pick({ executor: 'gk' });
+    chat.send('three');
+    await until(() => gotGrok(p).some(g => g.input.endsWith('three')), 'the block\'s CLI to take the message');
+    const last = gotGrok(p).find(g => g.input.endsWith('three'));
+    assert.equal(last.agents, rolePack(p), 'back on the block: the pack is there again before its CLI reads stdin');
+    assert.deepEqual(JSON.parse(last.mcp), { mcpServers: { norn: { command: chatMcp(p).command, args: chatMcp(p).args } } });
+  } finally { await chat.close(); }
 });

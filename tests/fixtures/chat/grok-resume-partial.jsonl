@@ -1,0 +1,24 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"C:/norn-chat","session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","model":"gpt-6.3-astra","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Which tool did you call in your last turn? Answer in one full sentence of about fifteen words."}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464906}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" called"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" the"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" `"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"n"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"orn"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"_status"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" tool"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464913}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" on"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464914}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" the"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464914}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" N"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464914}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"orn"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464914}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" MCP"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464914}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" server"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464918}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" without"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464918}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" passing"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390464918}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" any"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390465008}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" arguments"}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390465008}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"."}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","timestamp_ms":1797390465008}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I called the `norn_status` tool on the Norn MCP server without passing any arguments."}]},"session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6"}
+{"type":"result","subtype":"success","duration_ms":3737,"duration_api_ms":3737,"is_error":false,"result":"I called the `norn_status` tool on the Norn MCP server without passing any arguments.","session_id":"cfc8f0ce-dfbb-4097-8571-8038b2fafaa6","request_id":"ddc26dd0-e258-4cf1-996c-837130904af3","usage":{"inputTokens":3,"outputTokens":24,"cacheReadTokens":14216,"cacheWriteTokens":72}}
