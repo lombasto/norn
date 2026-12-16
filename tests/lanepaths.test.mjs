@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record } from '../engine/lib/records.mjs';
-import { tickPaths } from '../engine/lib/lanepaths.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
+import { pathGate, tickPaths } from '../engine/lib/lanepaths.mjs';
 import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { lanePathsFile } from '../engine/lib/lanestate.mjs';
@@ -127,6 +127,42 @@ test('a DONE run\'s end on a lane with an open PR pushes its new commit to that 
   const lines = landLane(r.project, r.state, { lane: 'a', now: T0 + 4 * H, spawnMergeq: mq });
   assert.equal(r.onOrigin(a.branch), f.head, 'the fix commit is on the PR\'s branch');
   assert.equal(lines[0], `path to main L:a: pushed - pushed lane/a ${f.head.slice(0, 7)} (2 commit(s) of ${f.run})`);
+});
+
+for (const requeue of [false, true]) test(`the tick pushes the DONE commit after the next stage is ${requeue ? 're-queued' : 'withdrawn'}`, () => {
+  const r = rig(), a = r.lane('a'), id = queue(r, a, T0 + 2 * H);
+  const data = requeue ? { why: 're-queue', next: queue(r, a, T0 + 3 * H) } : { why: 'not needed' };
+  rec(r.state, { kind: 'run', ev: 'withdraw', id, by: 'controller', data }, T0 + 3 * H);
+  const rows = tickPaths(r.state, { project: r.project, now: T0 + 4 * H });
+  assert.deepEqual(rows.map(x => [x.id, x.act]), [['L:a', 'pushed']]);
+  assert.equal(r.onOrigin(a.branch), a.head);
+  const row = pathsOf(r).paths.a;
+  assert.deepEqual([row.state, row.run, row.tip], ['pr', a.run, a.head]);
+});
+
+function gateForA(r, ...ids) {
+  const { items } = loadState(r.state);
+  return pathGate(items['L:a'], ids.map(id => items[id]), [], x => ({ tip: x.end.head }));
+}
+
+test('pathGate returns the DONE run past a filled queue entry', () => {
+  const r = rig(), a = r.lane('a'), id = queue(r, a, T0 + 2 * H);
+  rec(r.state, { kind: 'run', ev: 'fill', id, by: 'launcher', data: { next: 'RUN-3' } }, T0 + 3 * H);
+  assert.equal(gateForA(r, a.run, id)?.run.id, a.run);
+});
+
+// Green before PATH1 too: a live run holds the path even before a DONE run; lost and killed runs still count as work.
+test('pathGate never skips a running, lost or killed run to push earlier DONE work', () => {
+  const r = rig(), a = r.lane('a');
+  const id = rec(r.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', stage: 'S2', worktree: a.wt, base: a.head } }, T0 + 2 * H).id;
+  assert.equal(gateForA(r, a.run, id), null, 'running');
+  const fix = later(r, a, 0, T0 + 2 * H);
+  assert.equal(gateForA(r, a.run, id, fix.run), null, 'live even if not last');
+  rec(r.state, { kind: 'run', ev: 'lost', id, by: 'status', data: { why: 'stale heartbeat' } }, T0 + 3 * H);
+  assert.equal(gateForA(r, a.run, id), null, 'lost');
+  rec(r.state, { kind: 'run', ev: 'alive', id, by: 'status', data: {} }, T0 + 4 * H);
+  rec(r.state, { kind: 'run', ev: 'kill', id, by: 'owner', data: { why: 'stop work' } }, T0 + 5 * H);
+  assert.equal(gateForA(r, a.run, id), null, 'killed');
 });
 
 test('a HEAD behind or diverged from origin is never force-pushed', () => {
