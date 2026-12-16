@@ -5,12 +5,73 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { record, loadState } from '../engine/lib/records.mjs';
-import { HEADER, VIEW_FILES, renderQuestions, renderDecisions, renderDirectives, writeViews } from '../engine/lib/views.mjs';
+import { record, recordAsync, loadState } from '../engine/lib/records.mjs';
+import { HEADER, VIEW_FILES, renderQuestions, renderDecisions, renderDirectives, writeViews, writeViewsAsync, writeQueueView } from '../engine/lib/views.mjs';
+import { newSnap, snap } from '../engine/lib/fsnap.mjs';
+import { importsOf } from '../engine/lib/cisuite.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const GOLD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'golden');
 const tmp = () => mkTmp('meta-views-');
+
+test('view publication: no path from views back to records, including through trigger evaluation', () => {
+  const files = new Set(['engine/lib/views.mjs']);
+  for (const file of files) {
+    const src = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    for (const dep of importsOf(file, src)) {
+      assert.notEqual(dep, 'engine/lib/records.mjs', `${file} imports records`);
+      files.add(dep);
+    }
+  }
+});
+
+const directive = text => ({ kind: 'directive', ev: 'create', by: 'owner', data: { text, via: 'chat' } });
+test('view publication: sync and async commits agree on bytes, hand edits, errors and lock release', async () => {
+  const exercise = async write => {
+    const d = tmp(), dir = path.join(d, 'views'), file = path.join(dir, VIEW_FILES.directives), hashes = path.join(dir, 'hashes.json');
+    let result;
+    const opts = { now: () => new Date(0), run: null, onViews: v => { result = v; } };
+    const first = await write(d, directive('first'), opts);
+    assert.equal(result.written.length, 3);
+    const bytes = result.written.map(f => fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(file, 'kept');
+    await write(d, directive('second'), opts);
+    assert.deepEqual(result.refused, [file]);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'kept');
+    fs.writeFileSync(hashes, '{');
+    let error;
+    await assert.rejects(async () => write(d, directive('third'), opts), e => { error = e.message; return e instanceof SyntaxError; });
+    assert.equal(loadState(d).seq, 3, 'the append precedes the failed view');
+    for (const f of [hashes + '.lock', path.join(d, 'records.lock')]) assert.equal(fs.existsSync(f), false);
+    return { first, bytes, error };
+  };
+  assert.deepEqual(await exercise(recordAsync), await exercise(record));
+});
+
+for (const [mode, refresh] of [['sync', writeViews], ['async', writeViewsAsync]]) {
+  test(`view publication: a delayed ${mode} refresh cannot undo a newer commit`, async () => {
+    const d = tmp(), request = newSnap(), file = path.join(d, 'views', VIEW_FILES.directives);
+    record(d, directive('first'));
+    request.folds.set(d, loadState(d));
+    await recordAsync(d, directive('second'));
+    const latest = fs.readFileSync(file, 'utf8');
+    assert.match(latest, /second/);
+    const r = await snap.run(request, () => refresh(d, loadState(d)));
+    assert.equal(fs.readFileSync(file, 'utf8'), latest);
+    assert.deepEqual(r.written, []);
+  });
+}
+
+test('view publication: queue rows and triggers use the latest fold even inside an older request', () => {
+  const d = tmp(), request = newSnap(), file = path.join(d, VIEW_FILES.queue);
+  const { id } = record(d, directive('wait'));
+  request.folds.set(d, loadState(d));
+  record(d, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'one', stage: 'S1', after: [{ kind: 'dir', id, state: 'done' }] } });
+  record(d, { kind: 'directive', ev: 'done', id, by: 'controller', data: { refs: ['RUN-1'] } });
+  writeQueueView(d);
+  snap.run(request, () => writeQueueView(d));
+  assert.match(fs.readFileSync(file, 'utf8'), /RUN-1 .*after dir:DIR-1:done met/);
+});
 
 // A fixed history touching every view state; fixed clock -> byte-stable output.
 function history(dir, opts = {}) {
