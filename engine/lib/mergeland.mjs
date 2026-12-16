@@ -182,12 +182,12 @@ export const ghSlug = url => (String(url || '').trim().match(/github\.com[:/]+([
  * waitMin (policy.pr.check_wait_min: autoMerge's wait for a required check that never reports), review (hand-landing H1b: policy.merge.review -
  * the controller's verdict holds auto-merge), briefsDir (the project's briefs_dir: a hand deliverable's delivers line) }. look-pr S1: a look item's
  * deliverable without its pass verdict newer than its work commit (look.mjs rowLookHold) is held like a verdict: its PR opens, its auto-merge does not.
- * Returns [{ branch, status: opened | open | refused, url?, number?, ahead?, why, dlv?, auto?: on | wait | refused | draft | off | held (the verdict, the look), auto_why?, held? (the hold's kind) }].
+ * Returns [{ branch, status: opened | open | refused, url?, number?, ahead?, why, dlv?, auto?: on | wait | refused | draft | off | held (the verdict, the look), auto_why?, kind? (the refusal or auto-merge hold's kind) }].
  */
 export function openPrs(o) {
   const { repo, wt, branches, main = 'main', remote = 'origin', stateDir = null, run = null, git = makeGit(), gh = makeGh(), door = null, riskDir = wt, auto = true, waitMin = checkWaitMin(), review = 'none', briefsDir } = o;
-  const all = why => branches.map(branch => ({ branch, status: 'refused', why }));
-  if (!branches?.length) return [{ branch: '', status: 'refused', why: 'no lane branch named (--branch)' }];
+  const all = why => branches.map(branch => ({ branch, status: 'refused', kind: 'failed', why }));
+  if (!branches?.length) return [{ branch: '', status: 'refused', kind: 'failed', why: 'no lane branch named (--branch)' }];
   // stat-dirty S3: a size-only line (its stored size stale, its content the index's) has nothing to commit; the status is split untrimmed (its first ` M`)
   const st = git(wt, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true });
   if (st == null || dirtyLines(st.split(/\r?\n/).filter(s => s.trim()), args => git(wt, args, { allowFail: true })).length) return all(`the merge worktree ${fwd(wt)} has uncommitted changes (or is no git worktree): commit the merge first`);
@@ -202,24 +202,24 @@ export function openPrs(o) {
     const res = (status, why, x = {}) => ({ branch, status, why, ...x });
     git(wt, ['fetch', '--quiet', remote, `+refs/heads/${main}:refs/remotes/${remote}/${main}`, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { allowFail: true });
     const tip = git(wt, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`], { allowFail: true })?.trim();
-    if (!tip) return res('refused', `${branch} is not on ${remote}: push the lane branch first`);
+    if (!tip) return res('refused', `${branch} is not on ${remote}: push the lane branch first`, { kind: 'unpushed' });
     const drop = dropped && dropped({ branch, tip });
-    if (drop) return res('refused', drop, { held: 'dropped' });
+    if (drop) return res('refused', drop, { kind: 'dropped' });
     // judged by the lane's own commits (non-merge, past main), never by a merge base: once the merge queue merged main into the branch
     // (mergeq autoUpdate) during the MERGE run, the tested merge and the tip have two merge bases and git may name the one on main
     // (solve-shack RUN-128). A merge commit brings main (or another branch's commits, which count on their own): never lane work itself
     const revs = (...not) => (git(wt, ['rev-list', ...ownRevs(tip, `refs/remotes/${remote}/${main}`, ...not)], { allowFail: true }) || '').split(/\r?\n/).filter(Boolean);
     const own = revs(), untested = revs(head);   // gitfacts ownRevs: the one definition of a lane's own commits
-    if (!own.length) return res('refused', `${branch} has no commits past ${main}: nothing to land`);
-    if (untested.length === own.length) return res('refused', `the tested merge ${s7(head)} holds none of ${branch}'s commits past ${main}`);
-    if (untested.length) return res('refused', `${branch} has ${untested.length} commit(s) the tested merge ${s7(head)} does not hold (${untested.slice(0, 3).map(s7).join(', ')}${untested.length > 3 ? ', ...' : ''}): test them in a new MERGE run`);
+    if (!own.length) return res('refused', `${branch} has no commits past ${main}: nothing to land`, { kind: 'failed' });
+    if (untested.length === own.length) return res('refused', `the tested merge ${s7(head)} holds none of ${branch}'s commits past ${main}`, { kind: 'failed' });
+    if (untested.length) return res('refused', `${branch} has ${untested.length} commit(s) the tested merge ${s7(head)} does not hold (${untested.slice(0, 3).map(s7).join(', ')}${untested.length > 3 ? ', ...' : ''}): test them in a new MERGE run`, { kind: 'failed' });
     let slop = null;   // the PR body's SloppaChoppa line(s): the size line, the risk rank (with the project's state: its signals), the stored check's WARN list
     const risk = () => { if (!stateDir) return ''; try { return `Risk rank: ${codeRisk({ dir: riskDir, state: stateDir, base: `refs/remotes/${remote}/${main}`, head: tip }).line}.`; } catch (e) { return `Risk rank: n/a (${String(e.stderr || e.message).trim().split(/\r?\n/)[0]}).`; } };
-    if (door) { let why; try { const d = door(branch, tip); why = doorWhy(d); slop = [sizeLine(sizeOfNumstat(git(wt, ['diff', '--numstat', '-z', '-M', `refs/remotes/${remote}/${main}...${tip}`]))), risk(), doorWarns(d)].filter(Boolean).join('\n\n'); } catch (e) { why = `slop check could not run: ${e.message.split(/\r?\n/)[0]}`; } if (why) return res('refused', why); }
+    if (door) { let why; try { const d = door(branch, tip); why = doorWhy(d); slop = [sizeLine(sizeOfNumstat(git(wt, ['diff', '--numstat', '-z', '-M', `refs/remotes/${remote}/${main}...${tip}`]))), risk(), doorWarns(d)].filter(Boolean).join('\n\n'); } catch (e) { why = `slop check could not run: ${e.message.split(/\r?\n/)[0]}`; } if (why) return res('refused', why, { kind: 'slop' }); }
     const ahead = Number(git(wt, ['rev-list', '--count', `${head}..${tip}`], { allowFail: true }) || 0);   // merges of main only (the checks above)
     let dlv = findDlv(dlvs, repo, branch, { live: true });   // RM-b-69, pr-title S1: a dropped or superseded one ended: its branch's PR is the live one's (else new work's)
     const list = gh(['pr', 'list', '--repo', slug, '--head', branch, '--base', main, '--state', 'open', '--json', 'url,number,isDraft,autoMergeRequest,title']);
-    if (list.code !== 0) return res('refused', `gh pr list failed: ${list.err.trim() || 'exit ' + list.code}`);
+    if (list.code !== 0) return res('refused', `gh pr list failed: ${list.err.trim() || 'exit ' + list.code}`, { kind: 'failed' });
     let pr = (() => { try { return JSON.parse(list.out || '[]')[0] || null; } catch { return null; } })(), status = 'open';
     // hand-landed S1 (DIR-b-35): a lane committed by hand had no run's end to create its deliverable: it gets it here, before its PR is recorded
     if (!dlv && stateDir) dlv = handDeliverable(stateDir, { repo, branch, tip, title: pr?.title || null, ...(briefsDir ? { briefsDir } : {}) });
@@ -231,9 +231,9 @@ export function openPrs(o) {
       fs.writeFileSync(bf, body + '\n');
       const c = gh(['pr', 'create', '--repo', slug, '--base', main, '--head', branch, '--title', title, '--body-file', bf]);
       fs.rmSync(path.dirname(bf), { recursive: true, force: true });
-      if (c.code !== 0) return res('refused', `gh pr create failed: ${c.err.trim() || 'exit ' + c.code}`);
+      if (c.code !== 0) return res('refused', `gh pr create failed: ${c.err.trim() || 'exit ' + c.code}`, { kind: 'failed' });
       const url = (c.out.match(/https:\/\/\S+\/pull\/\d+/) || [])[0];
-      if (!url) return res('refused', `gh pr create printed no PR URL: ${c.out.trim()}`);
+      if (!url) return res('refused', `gh pr create printed no PR URL: ${c.out.trim()}`, { kind: 'failed' });
       pr = { url, number: Number(url.split('/').pop()) };
       status = 'opened';
     }
@@ -250,7 +250,7 @@ export function openPrs(o) {
       const a = autoMerge(gh, pr.url, { expectedHead: tip, prev, waitMin });
       if (stateDir) noteAutoTry(stateDir, pr.url, tryOf(a, tip));
       return a.on ? { auto: 'on' } : a.wait ? { auto: 'wait', auto_why: a.wait } : { auto: 'refused', auto_why: a.why }; })();
-    return res(status, `${branch} -> ${slug} ${main}${ahead ? `; the branch is past the tested merge by ${main} updates only (${ahead} commit(s))` : ''}`, { url: pr.url, number: pr.number, ahead, dlv: dlv?.id ?? null, ...am, ...(vh ? { held: vh.kind } : {}) });
+    return res(status, `${branch} -> ${slug} ${main}${ahead ? `; the branch is past the tested merge by ${main} updates only (${ahead} commit(s))` : ''}`, { url: pr.url, number: pr.number, ahead, dlv: dlv?.id ?? null, ...am, ...(vh ? { kind: vh.kind } : {}) });
   });
 }
 
@@ -337,8 +337,8 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
     const [x] = openProjectPrs(p, { wt, branches: [branch], run: r.id, git, ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) });
     if (!(was?.tip === tip && was.why === x.why)) out.push({ ...x, lane: name, run: r.id, ...ruled });
     memo[branch] = { tip, status: x.status, why: x.why, ...(x.url ? { url: x.url } : {}) };
-    const unpushed = /is not on .*push the lane branch/.test(x.why);
-    skips[branch] = x.status !== 'refused' ? (x.held === 'look' ? { tip, kind: 'look', why: x.auto_why } : null) : { tip, kind: x.held || (unpushed ? 'unpushed' : /slop/i.test(x.why) ? 'slop' : 'failed'), why: unpushed ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };
+    if (x.status === 'refused') skips[branch] = { tip, kind: x.kind, why: x.kind === 'unpushed' ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };
+    else skips[branch] = x.kind === 'look' ? { tip, kind: 'look', why: x.auto_why } : null;
   }
   writeSync(state, 'prs', memo);
   noteMqWhy(state, skips, { by: 'pr' });
