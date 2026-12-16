@@ -247,6 +247,14 @@ const longChat = f => { const d = path.join(f.pa.state, 'chat'), t0 = Date.now()
 const endOf = `(() => { const s = document.getElementById('thread'), li = [...s.querySelectorAll('ol.thread > li')].filter(e => e.getClientRects().length).at(-1), b = s.getBoundingClientRect(), pb = parseFloat(getComputedStyle(s).paddingBottom) || 0;
   return JSON.stringify({ rows: s.querySelectorAll('ol.thread > li[data-key]').length, top: Math.round(s.scrollTop), screens: Math.round(s.scrollHeight / s.clientHeight * 10) / 10, last: li ? Math.round(li.getBoundingClientRect().bottom) : null, box: Math.round(b.bottom - pb), boxTop: Math.round(b.top) }); })()`;
 const frames = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
+// CI-49705545253: a wheel's glide is read at its end - the thread's first scrollend after the wheel event - not when two reads 150 ms apart
+// agree (a glide that paused on a loaded runner was read 265 px into its 600). The trace (top, clientHeight, scrollHeight per scroll) says
+// in a red whether the glide was cut (a resize that followed the end: its clientHeight or scrollHeight moved) or was short
+const wheelUp = async (pg, x, y) => { await pg.ev(`(s => { const t = []; window.__wheel = { t, end: new Promise(r => s.addEventListener('wheel', () => s.addEventListener('scrollend', () => r(true), { once: true }), { once: true })) };
+  s.addEventListener('scroll', () => t.push([Math.round(s.scrollTop), s.clientHeight, s.scrollHeight])); return true; })(document.getElementById('thread'))`);
+  await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -600 });
+  assert.equal(await pg.ev(`Promise.race([window.__wheel.end, new Promise(r => setTimeout(() => r(false), 5000))])`), true, `the wheel's scroll ended (scrollend): ${await pg.ev('JSON.stringify(window.__wheel.t)')}`);
+  return { up: JSON.parse(await pg.ev(endOf)).top, trace: await pg.ev('JSON.stringify(window.__wheel.t)') }; };
 async function followRow([w, h], phone) {
   const f = await fixture(), pg = await openPage([w, h]); longChat(f);
   try {
@@ -263,9 +271,8 @@ async function followRow([w, h], phone) {
     const b = await say();
     assert.ok(b.last <= b.box + 1 && b.last >= b.box - 4, `at the end, a new line keeps the end in view: ${JSON.stringify(b)}`);
     const x = Math.round(w > 700 ? w - 230 : w / 2), y = b.boxTop + 120;
-    await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -600 });
-    let up = null; for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 150)); const t = JSON.parse(await pg.ev(endOf)).top; if (up !== null && t === up) break; up = t; }
-    assert.ok(up <= b.top - 500, `the wheel scrolled up about 600 px: ${b.top} -> ${up}`);
+    const { up, trace } = await wheelUp(pg, x, y);
+    assert.ok(up <= b.top - 500, `the wheel scrolled up about 600 px: ${b.top} -> ${up}, scrolls ${trace}`);
     const c = await say();
     assert.ok(Math.abs(c.top - up) <= 1, `scrolled up, a new line does not move the place: ${up} -> ${JSON.stringify(c)}`);
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
@@ -293,9 +300,8 @@ async function newestRow([w, h], phone) {
     await pg.ev(frames);
     assert.equal(JSON.parse(await pg.ev(newest)).btn, null, 'at the end: no button');
     const a = JSON.parse(await pg.ev(endOf)), x = Math.round(w > 700 ? w - 230 : w / 2);
-    await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: a.boxTop + 120, deltaX: 0, deltaY: -600 });
-    let up = null; for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 150)); const t = JSON.parse(await pg.ev(endOf)).top; if (up !== null && t === up) break; up = t; }
-    assert.ok(up <= a.top - 500, `the wheel scrolled up about 600 px: ${a.top} -> ${up}`);
+    const { up, trace } = await wheelUp(pg, x, a.boxTop + 120);
+    assert.ok(up <= a.top - 500, `the wheel scrolled up about 600 px: ${a.top} -> ${up}, scrolls ${trace}`);
     await pg.ev(frames);
     const n = JSON.parse(await pg.ev(newest));
     assert.ok(n.btn, `scrolled up: the button shows: ${JSON.stringify(n)}`); assert.equal(n.text, 'newest', JSON.stringify(n));
