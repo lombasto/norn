@@ -152,11 +152,11 @@ export function refreshCatalogue(stateHome, { machine, env = process.env, preset
   fs.renameSync(tmp, file);
   return out;
 }
-/** whether the tick should refresh: no refresh yet on this home, or the last one is older than 24 h */
-export function refreshDue(stateHome, now = Date.now()) {
+/** Refresh daily, or on finding a preset never asked. An error row counts as an ask; checking a new install starts no CLI. */
+export function refreshDue(stateHome, now = Date.now(), { env = process.env, presets = loadPresets() } = {}) {
   let j = null; try { j = readLive(fs.readFileSync(catalogueFile(stateHome), 'utf8')); } catch { /* none yet */ }
   const t = Date.parse(j?.refreshed);
-  return !(now - t < REFRESH_MS);
+  return !(now - t < REFRESH_MS) || modelPresets(presets).some(([n, p]) => !Object.hasOwn(j.presets || {}, n) && findExe(p.exe, p.install_dirs, { env }));
 }
 const modelSource = h => `${MACHINE_FAMILIES[h]?.label || h} models`;
 const when = s => (s ? s.slice(0, 16).replace('T', ' ') + 'Z' : 'never');
