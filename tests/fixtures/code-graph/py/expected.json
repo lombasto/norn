@@ -89,9 +89,9 @@
       {"line":29,"col":12,"name":"walk","how":"qualified","candidates":1,"targets":["src/fx/calls.py#fx.calls.Walker.walk#0"]},
       {"line":30,"col":7,"name":"walk","how":"method-unique","candidates":1,"targets":["src/fx/calls.py#fx.calls.Walker.walk#0"]},
       {"line":31,"col":7,"name":"step","how":"ambiguous","candidates":2,"targets":["src/fx/calls.py#fx.calls.Walker.step#0","src/fx/calls.py#fx.calls.Runner.step#0"]},
-      {"line":32,"col":8,"name":"getcwd","how":"external","candidates":0,"targets":[]},
-      {"line":33,"col":5,"name":"len","how":"external","candidates":0,"targets":[]},
-      {"line":34,"col":5,"name":"ghost","how":"unresolved","candidates":0,"targets":[]},
+      {"line":32,"col":8,"name":"getcwd","how":"external","candidates":0,"targets":[],"why":"module os"},
+      {"line":33,"col":5,"name":"len","how":"external","candidates":0,"targets":[],"why":"builtin len"},
+      {"line":34,"col":5,"name":"ghost","how":"unresolved","candidates":0,"targets":[],"why":"ghost is not bound in the file"},
       {"line":35,"col":12,"name":"Walker","how":"local","candidates":1,"targets":["src/fx/calls.py#fx.calls.Walker#0"]}
     ]
   }
