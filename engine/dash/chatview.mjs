@@ -20,7 +20,7 @@
 // (rolled: the window reads its feed, the truth, the executor and the model too). At such a line a held status asks at once; one that lands
 // later (late) asks when it lands. A read out answers the lines that come before it is back; a status with no end line since asks nothing.
 // any-controller S8b / S10b r2: a line after which the seat or its rows may differ asks one read whatever the status holds - a takeover's segment
-// line (a move by Norn begins by itself), a failed turn the owner did not stop (the hub may have marked the seat; a breach is one) and a stream
+// line (a move by Norn begins by itself), a turn that may have marked the seat (a breach can; a tool failure or interrupt cannot) and a stream
 // seat's failed end (stop at exit or spawn: no turn line): else the chip and the picker keep the seat left; with a read out it is asked as that one lands.
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
 import { esc } from './cells.mjs';
@@ -83,7 +83,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null, asked = false, late = false, seats = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers; seats: a seat line (seatLine) came while a read was out
   const holds = s => !!(s.rolling || s.handing_off || s.queued);   // a status that says something waits: a line may have ended it
-  const seatLine = l => (l.kind === 'segment' && l.why === 'takeover') || (l.kind === 'turn' && !l.ok && l.subtype !== 'interrupted') || (l.kind === 'stop' && ['exit', 'spawn'].includes(l.why));
+  const seatLine = l => (l.kind === 'segment' && l.why === 'takeover') || (l.kind === 'turn' && !l.ok && !['interrupted', 'tool_failed'].includes(l.subtype)) || (l.kind === 'stop' && ['exit', 'spawn'].includes(l.why));
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
   const cx = () => ({ ...ctx(), project, filter, now: now() });

@@ -470,6 +470,20 @@ test('S10b (u) a status that holds nothing waiting, then a takeover\'s segment l
   r.line({ kind: 'segment', n: 2, why: 'takeover' }); assert.deepEqual(r.reads, ['p']);
   r.land(); assert.equal(r.reads.length, 1);
 });
+test('S13 a failed tool ends the turn with one escaped reason line, live and on reload, without a seat refresh', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p');
+  const text = 'No one can approve <this>', error = `The turn ended without an answer because Read failed. Your next message continues in the same session. Tool error: ${text}`;
+  const lines = [{ kind: 'tool', id: 'x', name: 'Read' }, { kind: 'result', id: 'x', is_error: true, text }, { kind: 'turn', ok: false, subtype: 'tool_failed', error }];
+  lines.forEach(r.line);
+  const saved = mk(lines); await saved.view.open('p');
+  for (const h of [r.h, saved]) {
+    const end = rows(h.ol).filter(li => li.classList.contains('ev-stop'));
+    assert.equal(end.length, 1); assert.ok(end[0].classList.contains('ev-line'));
+    assert.match(end[0].innerHTML, /without an answer because Read failed\. Your next message continues in the same session\. Tool error: No one can approve &lt;this&gt;/);
+    assert.equal(h.ol.innerHTML.split('No one can approve').length, 2);
+  }
+  assert.equal(r.live(), ''); assert.deepEqual(r.reads, []);
+});
 test('S10b (v) a failed turn line (not interrupted) and a stop at exit read once; an interrupted turn, an ok turn and an idle stop none', async () => {
   for (const [l, n] of [[{ kind: 'turn', ok: false }, 1], [{ kind: 'turn', ok: false, subtype: 'interrupted' }, 0], [{ kind: 'turn', ok: true }, 0], [{ kind: 'stop', why: 'exit', code: 1 }, 1], [{ kind: 'stop', why: 'idle', code: 0 }, 0]]) {
     const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });

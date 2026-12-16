@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { adapterFor, capsOf, chatExecutors } from '../engine/lib/harness/index.mjs';
 import { checkProject } from '../engine/lib/config.mjs';
 import { loadPresets, expandPresets } from '../engine/lib/presets.mjs';
-import { createChat, readThread, rolePack, chatMcp, chatCost, toolsWhy, breachOf } from '../engine/lib/chat.mjs';
+import { createChat, readThread, rolePack, chatMcp, chatCost, toolsWhy, breachOf, seatMark, turnRunning } from '../engine/lib/chat.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -247,6 +247,20 @@ let input = ''; process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => { input += d; }).on('end', () => {
   const msg = input.trim().split('\\n').at(-1), tool = /^tool (\\S+)$/.exec(msg)?.[1];
   out({ type: 'system', subtype: 'init', model: 'm-off', mcp_servers: [] });
+  if (msg === 'empty') return;
+  if (msg.startsWith('end ')) {
+    const text = text => out({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+    const result = (id, is_error) => out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error, content: is_error ? 'Invalid API key' : 'ok' }] } });
+    text('Checking.');
+    out({ type: 'assistant', message: { content: ['Read', 'List'].map(name => ({ type: 'tool_use', id: name + '1', name, input: {} })) } });
+    result('Read1', true);
+    if (msg === 'end answer') text('Here is the answer.');
+    if (msg === 'end success') result('List1', false);
+    if (msg === 'end reported') out({ type: 'result', subtype: 'success', is_error: false });
+    if (msg === 'end crash') { process.stderr.write('it broke'); process.exitCode = 3; }
+    if (msg === 'end wait') setTimeout(() => {}, 30000);
+    return;
+  }
   if (tool) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_1', name: tool, input: {} }] } });
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'done' }] } });
@@ -464,7 +478,8 @@ test('S11 (g) a refused MCP call and no result line: the failed tool result in t
     const tool = kinds(p, 'tool').find(l => l.name === 'mcp__norn__norn_status'), res = kinds(p, 'result').find(l => l.id === tool?.id);
     assert.ok(tool, 'the Norn tool call is in the thread'); assert.deepEqual(tool.input, {});
     assert.equal(res.is_error, true); assert.match(res.text, /^User rejected MCP: norn-norn_status - No one can approve this action/);
-    assert.deepEqual([t.ok, t.subtype], [true, null], "the hub's turn line: the CLI printed none and exited 0");
+    assert.deepEqual([t.ok, t.subtype], [false, 'tool_failed']);
+    assert.equal(t.error, `The turn ended without an answer because norn_status failed. Your next message continues in the same session. Tool error: ${res.text}`);
     const ls = lines(p); assert.ok(ls.findIndex(l => l.kind === 'result' && l.id === res.id) < ls.findIndex(l => l.kind === 'turn'), 'the failed result, then the turn');
     assert.equal(kinds(p, 'stop').length, 0, 'a clean exit is no stop');
     await sayIdle(chat, 'again');
@@ -472,6 +487,46 @@ test('S11 (g) a refused MCP call and no result line: the failed tool result in t
     assert.deepEqual(a.args.slice(0, 2), ['-s', sid]); assert.deepEqual(b.args.slice(0, 2), ['-r', sid], 'the second process resumes the same session');
     assert.equal(b.input, 'again', 'the message on stdin'); assert.equal(kinds(p, 'segment').length, 1);
     assert.deepEqual(kinds(p, 'start').map(s => s.resume), [false, true]);
+  } finally { await chat.close(); }
+});
+
+test('S13 turns: an answer or a later success clears the error; a reported turn, empty exit, crash and interrupt keep their endings', async () => {
+  const p = offProj(NONE_AT), chat = await mkOff(p, { rawShell: 'on' });
+  try {
+    for (const [msg, ok, subtype, error] of [['end answer', true, null], ['end success', true, null], ['end reported', true, 'success'],
+      ['empty', true, null], ['end crash', false, null, 'it broke']]) {
+      const t = await sayIdle(chat, msg);
+      assert.deepEqual([t.ok, t.subtype, t.error], [ok, subtype, error], msg);
+    }
+    const result = next(chat, l => l.kind === 'result'), turn = say(chat, 'end wait');
+    await result; assert.equal(chat.interrupt(), true); assert.equal((await turn).subtype, 'interrupted');
+  } finally { await chat.close(); }
+});
+
+test('S13 a failed tool marks no seat and moves nothing; a later failed start still finds the unanswered message', async () => {
+  const p = gkProj('grok-mcp-refused.jsonl'), starts = [];
+  const chat = await createChat({ project: p, env: { ...process.env, NORN_TEST_KEY: KEY },
+    spawnFn(exe, args, opts) { if (starts.length && args.includes(GSCRIPT)) throw new Error('could not start'); return guarded(starts)(exe, args, opts); },
+    config() {
+      const mark = seatMark(p, 'gk'), [a, b] = GK_ROWS, seat = mark ? b : a;
+      return { ...config(seat.name, 'on')(), list: ['gk', 'other'], model: seat.model,
+        choices: { models: seat.models, efforts: ['high'], alias: {}, executors: [mark ? { ...a, gated: true, mark: true, cause: mark.cause, why: 'marked' } : a, b] } };
+    } });
+  try {
+    await sayIdle(chat, 'first question');
+    assert.equal(seatMark(p, 'gk'), null); assert.equal(chat.status().executor, 'gk'); assert.equal(kinds(p, 'takeover').length, 0);
+    assert.equal(turnRunning(lines(p)), false, 'unanswered, not still running');
+    const reply = next(chat, l => l.kind === 'text' && l.seg === 2);
+    chat.send('second question');
+    assert.match((await reply).text, /first question \(turn 1;/, 'only the later start failure moves the chat; the first question still comes first');
+  } finally { await chat.close(); }
+});
+
+test('S13 turns on another reader: a failed result names its own call, even with another tool open and text before the error', async () => {
+  const p = offProj(NONE_AT), chat = await mkOff(p, { rawShell: 'on' });
+  try {
+    const t = await sayIdle(chat, 'end error');
+    assert.equal(t.subtype, 'tool_failed'); assert.match(t.error, /Read failed\..*Invalid API key/); assert.equal(seatMark(p, 'offcli'), null);
   } finally { await chat.close(); }
 });
 
