@@ -3,7 +3,7 @@
 // home b, and the Lanes rows took ~8 of them per lane (223 lanes = 4 s a request). The caller that reads many lanes builds the index
 // once and hands it on; a reader called alone builds its own. Plain data of the call: no cache here (a caller that edits its items
 // builds a new index; the dash keeps one beside its fold, which is replaced, never edited).
-import { idNum as num } from './records.mjs';
+import { idNum as num } from './nid.mjs';
 
 /** laneIndex(items) -> { all: the items array, runs(lane): its runs, every role, newest first; questions(lane), records(lane): the
  *  lane's questions / every record with that lane, in the items' order }. Treat the arrays as read-only: they are shared. */

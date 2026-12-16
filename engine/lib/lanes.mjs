@@ -5,7 +5,8 @@
 import { queueOf, DEFAULT_PRIORITY } from './runs.mjs';
 import { doerOf } from './crew.mjs';
 import { LIVE } from './lifecycle.mjs';
-import { idNum as runNum, laneNameIn } from './records.mjs';
+import { laneNameIn } from './records.mjs';
+import { idNum as runNum } from './nid.mjs';
 import { runWord } from './map.mjs';
 import { lanesState, stateLine, factWords } from './lanestate.mjs';
 

@@ -13,7 +13,7 @@ import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './q
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow, checkinJudged, replayScoresOf, claudeRank } from './floor.mjs';
 import { running } from './procs.mjs';
-import { NID } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
+import { NID, idNum, idHome } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
 import { before, LIVE } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it) and of the live states (the mail guard)
 import { unanswered, seenFresh, closingOf } from './qthread.mjs';   // unanswered: + held-reply S1, the owner's words that wait on a held lane
 
@@ -277,8 +277,6 @@ export const kindOfId = id => {
   for (const [k, d] of Object.entries(KINDS)) if (k !== 'lane' && new RegExp(`^${NID(d.prefix.slice(0, -1))}$`).test(id)) return k;
   return null;
 };
-export const idNum = id => Number(String(id).match(/-(\d+)$/)?.[1]);   // F8: the trailing number (a home id may hold digits: Q-b2-12)
-const idHome = id => String(id).match(/^[A-Z]+-([a-z][a-z0-9]{0,15})-\d+$/)?.[1] ?? null;
 
 export const recordsFile = (stateDir, kind = 'question') => path.join(stateDir, (KINDS[kind]?.file || 'records') + '.jsonl');
 /** the machine's crew store (crew.mjs): <state_root>/crew/crew.jsonl, beside the state dirs */

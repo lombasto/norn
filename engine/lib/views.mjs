@@ -5,7 +5,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { makeEval, evalAll, readyWords } from './after.mjs';
-import { loadState, idNum as num } from './records.mjs';
+import { loadState } from './records.mjs';
+import { idNum as num } from './nid.mjs';
 import { threadLines } from './qthread.mjs';
 import { qShown, asksOwner } from './qshown.mjs';
 

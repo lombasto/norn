@@ -8,8 +8,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { threadId } from 'node:worker_threads';
 import { runSteps, runStepsAsync } from './steps.mjs';
-import { NID } from './nid.mjs';
-import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES, idNum } from './records.mjs';
+import { NID, idNum } from './nid.mjs';
+import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES } from './records.mjs';
 import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
@@ -1173,7 +1173,7 @@ function* queueSteps(o) {
 // goes before a P0 build, a P0 MERGE before everything), so finished work reaches main before new work takes the slot.
 // pr-fix-first: a run of a lane whose open PR is red (usageguard.mjs isPrFix) ranks the same - it fixes work already on its way to main.
 // work-order W6: a run that fixes a red main (usageguard.mjs fixesMain) has the rank MAIN_FIX_KEY, the one place it is set.
-// An id tie-break reads the number after the last '-' (records.mjs idNum: RUN-a-20 is younger than RUN-a-3).
+// An id tie-break reads the number after the last '-' (nid.mjs idNum: RUN-a-20 is younger than RUN-a-3).
 export const DEFAULT_PRIORITY = 'P2';
 const rank = r => PRIORITIES.indexOf(PRIORITIES.includes(r.data.priority) ? r.data.priority : DEFAULT_PRIORITY);
 // Owner question Q-b-132 ("How far ahead does the fix go?") is not answered: this is its recommended option 1, ahead of everything - a P0

@@ -16,7 +16,8 @@
 //            the fold is pending and foldPass (the tick) applies it when that run ends. No branch, worktree, source file or run is touched.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, record, readEvents, recordsFile, fold, idNum as runNum, homeOf, laneNameIn, homeOfId, RecordError, laneId } from './records.mjs';
+import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, homeOfId, RecordError, laneId } from './records.mjs';
+import { idNum as runNum } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { lastEv } from './dlvmerge.mjs';
 import { queueRun, queueSpecPath, duplicateOf, RunRefused } from './runs.mjs';
