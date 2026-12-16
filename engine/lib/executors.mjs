@@ -144,6 +144,8 @@ export function executorInfo(name, entry) {
   return { kind, harness: entry.runner === 'fake' ? 'fake' : harness, caps: [capKey(name)] };
 }
 
+export const infoOf = o => executorInfo(o.executor, o.provider);
+
 /** The named mode of a cli entry: `want` = a mode name, else an access level (first mode with that access, in entry order). */
 export function cliMode(entry, want) {
   const modes = entry?.modes || {};

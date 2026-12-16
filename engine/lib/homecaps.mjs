@@ -5,7 +5,7 @@
 // copies it to <state>/homes/<h>/caps.json; homeCaps reads that copy (null when the other home published none: an older engine).
 import fs from 'node:fs';
 import path from 'node:path';
-import { mergeWorkers } from './runs.mjs';
+import { mergeWorkers } from './capacity.mjs';
 import { shareOf } from './share.mjs';
 import { HOME_RE } from './records.mjs';
 import { cap } from './headcount.mjs';

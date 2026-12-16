@@ -62,8 +62,8 @@ test('readiness: the machine-busy gate (CPU and RAM), with the numbers in the re
 });
 
 // the builders the fill cannot reach cheaply here (a usage STATUS, a lock held by a live run, a merge slot, a login episode, another
-// home's claim, a collision, the shares ...): samples in the exact form of the code that writes them (runs.mjs walkQueue / capFull /
-// leaderRefusal / mergeStageRefusal / claimTerm, share.mjs slotVerdict, collide.mjs holdTerm, crew.mjs, limitgate.mjs, authguard.mjs,
+// home's claim, a collision, the shares ...): samples in the exact form of the code that writes them (runs.mjs walkQueue / capacity.mjs capFull /
+// runs.mjs leaderRefusal / mergeStageRefusal / claimTerm, share.mjs slotVerdict, collide.mjs holdTerm, crew.mjs, limitgate.mjs, authguard.mjs,
 // usageguard.mjs, billing.mjs, pausemode.mjs)
 const LITERAL = {
   'withdraw: queue spec missing': ['withdrawn', /^withdrawn: queue spec missing$/],

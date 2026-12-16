@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { liveRuns } from '../engine/lib/runs.mjs';
+import { liveRuns } from '../engine/lib/capacity.mjs';
 import { sweepLost } from '../engine/lib/lost.mjs';
 import { hbWriter, hbPath, hbLate } from '../engine/lib/heartbeat.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';

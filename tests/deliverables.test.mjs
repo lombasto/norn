@@ -13,7 +13,7 @@ import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (recor
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 
-// every temp dir is <mkdtemp>/state/<x> (helpers/tmp.mjs): runs.liveRuns() scans the siblings of a state dir for runs.jsonl
+// every temp dir is <mkdtemp>/state/<x> (helpers/tmp.mjs): capacity.liveRuns() scans the siblings of a state dir for runs.jsonl
 const tmp = p => mkTmp('meta-dlv-' + p + '-');
 test.after(cleanTmp);
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
