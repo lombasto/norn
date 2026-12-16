@@ -20,7 +20,7 @@ const built = ensurePart('hook', { err: s => process.stderr.write(s + '\n') });
 const NO_NODE = path.join(mkTmp('meta-nohook-'), 'no-node.exe');
 const hook = (sub, state, { input = '', node = process.execPath, run = 'RUN-1', env = {} } = {}) => {
   const e = hookEntry(sub, state);
-  return spawnSync(e.command, e.args.map((x, i) => (e.args[i - 1] === '--node' ? node : x)), { input, encoding: 'utf8', env: { ...process.env, ...env, META_RUN_ID: run } });
+  return spawnSync(e.command, e.args.map((x, i) => (e.args[i - 1] === '--node' ? node : x)), { input, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env, META_RUN_ID: run } });
 };
 // what `norn scope check` prints for a payload (in-process: its one function, no Node start per case)
 const nodeSays = (state, input) => { const r = scopeCheck({ state, run: 'RUN-1', payload: JSON.parse(input) }); return r.deny ? denyJson(r.deny) + '\n' : ''; };
