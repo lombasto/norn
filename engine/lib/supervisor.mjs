@@ -16,6 +16,7 @@ import { ADAPTERS, capsOf } from './harness/index.mjs';
 import { writeInput } from './harness/common.mjs';
 import { nudgeDue, nudgePrompt, NUDGE_AFTER_MIN, mailWaiting, raiseFlag, clearFlag } from './mail.mjs';
 import { buildCommand, startRun, stopOrphans, queueRun, fillAll, fillWords, autoResumeRefusal, resumeSpec, sweepLost, recordEnd, takesDwarf } from './runs.mjs';
+import { startupCrash, startupIdle, startupRetryMax, queueStartupRetry } from './runs.mjs';
 import { refreshLock, releaseLock } from './wtlock.mjs';
 import { hbPath, hbWriter } from './heartbeat.mjs';
 import { RunRefused } from './runerrors.mjs';
@@ -35,7 +36,7 @@ import { syncStep } from './sync.mjs';
 import { endCheck, couldNotCheck, slopPrompt, slopList, projectSlop } from './slop/runend.mjs';
 import { autofixCommit } from './slop/fix.mjs';
 import { gitRun } from './slop/check.mjs';
-import { sizeOnly, ownDiff, shaOf } from './gitfacts.mjs';
+import { gitEvidence, gitOf, ownDiff, shaOf } from './gitfacts.mjs';
 import { makeTool } from './slop/tools.mjs';
 import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
@@ -174,7 +175,9 @@ if (spec.provider) for (const [k, v] of Object.entries(providerEnv(spec.provider
 // OOTB-R2 N-16: META_RUN_STATE = the state dir of this run: META_RUN_ID / META_ROLE speak only for records of THAT state
 Object.assign(env, { META_RUN_ID: run, META_RUN_STATE: path.resolve(state), META_RESUMES: String(spec.resumes || 0), META_RESULT_DIR: RESULT_DIR, META_RESULT: RESULT, ...(spec.notes ? { META_NOTES: spec.notes } : {}), ...(spec.session_id ? { META_SESSION_ID: spec.session_id } : {}) });
 
-let cmd;
+let cmd, logBefore, guardFailed = false;
+function logBytes() { try { return fs.statSync(spec.log).size; } catch { return null; } }
+if (startupRetryMax(spec.policy) === null) logLine('invalid startup_retry_max: expected integer 0 or 1; startup retry disabled');
 try { cmd = buildCommand({ ...spec, result: RESULT, resultDir: RESULT_DIR }); } catch (e) { finish(null, null, String(e.message)); }
 // Long prompts and briefs with run-specific instructions go in the run's result dir, by file or on stdin.
 if (cmd?.input !== undefined) {
@@ -190,7 +193,7 @@ delete env.META_JOB;
 if (guard && process.platform === 'win32') {
   const j = await holdJob(process.pid);
   // K3 round 2: process.env too - the runs THIS process starts (auto-resume, nudge, queue fill, fallback) break away from its job
-  if (j.error) logLine(`reap: unguarded (${j.error})`); else { job = j; env.META_JOB = j.name; process.env.META_JOB = j.name; }
+  if (j.error) { guardFailed = true; logLine(`reap: unguarded (${j.error})`); } else { job = j; env.META_JOB = j.name; process.env.META_JOB = j.name; }
 }
 // NORN-DOD-NOCOMMIT (#161): the HEAD the run starts on - the Done check measures its changed set from there (dod.mjs since). A resume
 // (the Done / slop fix, a hand-off) keeps its first run's through continuation(spec), so a run never sheds its own commits by resuming
@@ -219,6 +222,7 @@ if (cmd) {
     const outFd = cmd.stdout === 'final' ? open(spec.final, 'w') : logFd;
     const inFd = cmd.stdin ? open(cmd.stdin, 'r') : 'ignore';
     const sp = resolveShim(cmd.exe, cmd.args);  // npm .cmd shim -> node + JS entry, no shell (S10)
+    if (cmd.stdout === 'log') logBefore = logBytes();
     child = spawn(sp.exe, sp.args, { cwd: spec.worktree, env, stdio: [inFd, outFd, logFd], windowsHide: true, ...(guard && process.platform !== 'win32' ? { detached: true } : {}) });
     childPid = child.pid ?? null;
     beat();
@@ -290,20 +294,25 @@ function classifyOutcome(code) {
   const byResult = res && !res.error ? res : null;
   const byExit = code !== 0 || spec.kind === 'checkin' || spec.kind === 'audit' || spec.role === 'helper' || !!spec.critique;
   let outcome = code !== 0 ? 'crash' : byExit ? 'done' : byResult ? byResult.outcome : NO_RESULT;
-  let auth = null, limit = null;
+  let auth = null, limit = null, classifierFailed = false;
+  const output = file => {
+    try { return fs.readFileSync(file, 'utf8').slice(-TAIL); }
+    catch (e) { if (file !== spec.final || cmd.stdout !== 'log' || e.code !== 'ENOENT') classifierFailed = true; return ''; }
+  };
+  const text = cmd && ['crash', NO_RESULT].includes(outcome) ? `${output(spec.log)}\n${output(spec.final)}` : '';
   try {
-    if (outcome === 'crash' && cmd) auth = classifyAuth(`${tail(spec.log)}\n${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? { auth: spec.auth } : undefined)));
-  } catch (e) { logLine(`auth patterns failed: ${e.message}`); }
+    if (outcome === 'crash' && cmd) auth = classifyAuth(text, authPatterns(spec.executor, spec.provider || (spec.auth ? { auth: spec.auth } : undefined)));
+  } catch (e) { classifierFailed = true; logLine(`auth patterns failed: ${e.message}`); }
   if (auth) outcome = 'auth';
   try {
-    if (!auth && ['crash', NO_RESULT].includes(outcome) && cmd) limit = classifyLimit(`${tail(spec.log)}\n${tail(spec.final)}`, limitPatterns(spec.executor, spec.provider || (spec.limit ? { limit: spec.limit } : undefined)));
-  } catch (e) { logLine(`limit patterns failed: ${e.message}`); }
+    if (!auth && ['crash', NO_RESULT].includes(outcome) && cmd) limit = classifyLimit(text, limitPatterns(spec.executor, spec.provider || (spec.limit ? { limit: spec.limit } : undefined)));
+  } catch (e) { classifierFailed = true; logLine(`limit patterns failed: ${e.message}`); }
   if (limit) outcome = 'limit';
   if (nudging) { outcome = 'nudged'; limit = null; auth = null; }
   if (ctxForced) { outcome = ctxForced.outcome; limit = null; auth = null; }
   if (rustBlock) outcome = 'stopped';
   const fromResult = !!byResult && (!byExit || !!ctxForced);
-  return { outcome, auth, limit, byResult, fromResult, outcomeSource: fromResult ? 'result' : byExit ? 'exit' : 'none' };
+  return { outcome, auth, limit, byResult, fromResult, classifierFailed, outcomeSource: fromResult ? 'result' : byExit ? 'exit' : 'none' };
 }
 
 function findSessionTranscript() {
@@ -337,7 +346,7 @@ function buildEndData(code, signal, error, cls) {
   // MAIL-a-680: a run that ended its turn to wait on its own background subagent and was cut off there wrote no result: say why
   if (cutoff && outcome === NO_RESULT) data.why = 'stopped waiting on a background subagent (the headless 10 min ceiling)';
   if ((code === 143 || signal === 'SIGTERM') && !killedByMeta()) data.external_term = true;
-  if (spec.worktree && spec.role !== 'helper') Object.assign(data, gitEvidence(spec.worktree));
+  if (spec.worktree && spec.role !== 'helper') Object.assign(data, gitEvidence(spec.worktree, spec.git));
   if (spec.worktree && takesDwarf(spec)) data.own_diff = runDiff(spec.worktree);
   const reapRc = { state, killer: `${run} supervisor ${process.pid}`, reason: `reap: ${run} ended` };
   const reap = job ? reapJob(job, process.pid, reapRc) : guard && process.platform !== 'win32' && childPid ? reapGroup(childPid, reapRc) : null;
@@ -429,13 +438,14 @@ function followupPlan({ kind, role, tick, policy }, data, { limit, auth }, slopO
     resume, done, tick: policy?.trigger_on_exit !== false && tick };
 }
 
-function postEndFollowup(data, cls, slopOpen) {
+function postEndFollowup(data, cls, slopOpen, exitMs) {
   const retrySeat = spec.kind === 'checkin' && spec.seats_left?.length && (data.outcome !== 'done' || !(read(spec.final) || '').trim());
   const plan = followupPlan(spec, data, cls, slopOpen, retrySeat);
   if (plan.limit) requeue(plan.limit);
   if (plan.auth) authExit(plan.auth, data);
   if (plan.fallback) fallback(plan.fallback);
   const resumed = plan.resume?.();
+  if (data.startup_crash?.verdict === 'eligible') queueStartupRetry(spec, exitMs, logLine);
   if (!resumed) {
     if (plan.done) { critiqueEnd(); landEnd(); }
     dropMergeWt(data.outcome);
@@ -466,8 +476,21 @@ function landEnd() {
   detach(`lane ${spec.lane} land`, [process.execPath, NORN_BIN, 'lane', 'land', spec.lane, '--project', pf, '--state', state], { log: true });
 }
 
+function noteStartupCrash(end, cls, exitMs, logExit) {
+  if (end.outcome !== 'crash' || !cmd || guardFailed) return;
+  try {
+    const { items } = loadState(state), start = items[run];
+    const idle = !!start && !cls.byResult && startupIdle(spec, cmd, Date.parse(start.created), logBefore, logExit);
+    const verdict = startupCrash({ spec, start, end, exitMs, idle, classifierFailed: cls.classifierFailed,
+      paused: pauseOf(state, run, spec), prior: items[spec.requeueOf] });
+    if (verdict) end.startup_crash = verdict;
+    if (verdict?.verdict === 'exhausted') logLine(`startup retry of ${spec.requeueOf} exhausted: another idle crash; investigate before dispatching again`);
+  } catch (e) { logLine(`startup retry evidence unavailable: ${e.message}`); }
+}
+
 async function finish(code, signal, error) {
   if (finished) return;
+  const exitMs = Date.now(), logExit = cmd?.stdout === 'log' ? logBytes() : null;
   finished = true;
   await supStartedP;   // the end names the start time: the beat timer runs on until it is known
   stopTimersAndFds();
@@ -478,6 +501,7 @@ async function finish(code, signal, error) {
   const cls = classifyOutcome(code);
   const data = buildEndData(code, signal, error, cls);
   const checked = await runEndChecks(data, cls.outcome);
+  noteStartupCrash(data, cls, exitMs, logExit);
   const outcome = checked.outcome;
   const recorded = persistEnd(data);
   if (recorded) postEndEffects(outcome);
@@ -485,7 +509,7 @@ async function finish(code, signal, error) {
   if (recorded) {
     releaseRun();
     try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
-    postEndFollowup(data, cls, checked.slopOpen);
+    postEndFollowup(data, cls, checked.slopOpen, exitMs);
   } else {
     // A stop owns cleanup after a kill, but a supervisor that outlived the kill still fills the freed slot.
     if (!killedByMeta()) { releaseRun(); dropMergeWt(outcome); }
@@ -511,24 +535,6 @@ function sweptEnd() {
   try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; /* a state that does not read: not known as swept - this exit cleans up and exits as before */ }
 }
 
-// the run's own git in its worktree, 5 s: args -> stdout | null (a non-zero exit, a timeout, no git); gitEvidence's and runDiff's
-const gitOf = wt => args => { const r = spawnSync(spec.git || 'git', args, { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true }); return r.status !== 0 || r.error ? null : r.stdout; };
-// one `git status --porcelain=v2 --branch` (5 s): { dirty: {files, untracked}, branch, head }; any failure = no fields. stat-dirty S1: a
-// size-only `1 .M` file (line ends turned back after the commit) is not counted - one `git diff` more only when such a line is there
-function gitEvidence(wt) {
-  try {
-    const g = gitOf(wt), st = g(['status', '--porcelain=v2', '--branch']);
-    if (st == null) return {};
-    const lines = st.split(/\r?\n/).filter(Boolean), hdr = k => lines.find(l => l.startsWith(`# branch.${k} `))?.slice(`# branch.${k} `.length);
-    const files = lines.filter(l => /^[12u] /.test(l));
-    const out = { dirty: { files: files.length - sizeOnly(files, g, { v2: true }).size, untracked: lines.filter(l => l.startsWith('? ')).length } };
-    const b = hdr('head'), h = hdr('oid');
-    if (b && b !== '(detached)') out.branch = b;
-    if (h && /^[0-9a-f]{7,}$/.test(h)) out.head = h;
-    return out;
-  } catch { return {}; }
-}
-
 // DWARVES S2: this run's start record (its base, its start time); a record that does not read = none
 const startRec = () => { try { return loadState(state).items[run] ?? null; } catch { return null; /* runs.jsonl unread: the end goes on without diff / slop */ } };
 // R4 / run-own-commits S3: the lines the run's own commits changed (gitfacts ownDiff: HEAD past its start's base and origin's main ref, a
@@ -536,7 +542,7 @@ const startRec = () => { try { return loadState(state).items[run] ?? null; } cat
 // base, or git failed = null. Origin's ref only: it moves by a fetch, never by the run (branches.mjs scanRuns)
 function runDiff(wt) {
   const base = startRec()?.data.base;
-  return base ? ownDiff(gitOf(wt), 'HEAD', base, shaOf(wt, 'refs/remotes/origin/main')) : null;
+  return base ? ownDiff(gitOf(wt, spec.git), 'HEAD', base, shaOf(wt, 'refs/remotes/origin/main')) : null;
 }
 // R5: the slop the run itself added - the end check's findings less those of the branch's last check written before this run started
 function runSlop(c) {

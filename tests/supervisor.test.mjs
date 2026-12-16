@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
+import { gitEvidence } from '../engine/lib/gitfacts.mjs';
 import { startRun, sweepLost } from '../engine/lib/runs.mjs';
 import { hbPath } from '../engine/lib/heartbeat.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
@@ -99,7 +100,6 @@ test('a no-result run whose log has the CLI\'s "Background tasks still running .
 });
 
 test('startup evidence: staged, tracked, untracked, detached, failed status and a clean new commit veto', async () => {
-  const { gitEvidence } = await import('../engine/lib/gitfacts.mjs');
   const d = sandbox(); repo(d.wt);
   const before = gitEvidence(d.wt);
   assert.equal(before.branch, 'feat/x');

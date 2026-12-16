@@ -41,7 +41,8 @@ import { workClass, isFable } from './workclass.mjs';
 import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { metaRoot, loadProject } from './config.mjs';
-import { headOf } from './gitfacts.mjs';
+import { headOf, gitEvidence } from './gitfacts.mjs';
+import { HANDOFF_FILE, resultDir, resultPath } from './result.mjs';
 import { withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
@@ -364,6 +365,51 @@ function capRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
 }
 // ---------- the crew (DWARVES.md 1.3): a lane's worker run takes a dwarf; Norn's own steps and helpers take none ----------
 export const takesDwarf = o => !['checkin', 'audit', 'interactive'].includes(o.kind) && o.role !== 'helper' && !isMergeStage(o.stage);
+
+// RM-b-131: absence is evidence only when we could check. A CLI's separate stderr can explain
+// a readiness failure; in a mixed stream even one diagnostic could instead be the first turn.
+function startupFile(file) {
+  try { return fs.lstatSync(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+const observed = d => d.session_id != null || d.usage != null || d.tokens != null || d.cost_usd != null || d.turns != null || d.tool != null;
+export function startupIdle(spec, cmd, started, before, after) {
+  try {
+    const { state, run, log, final, notes } = spec;
+    if (startupFile(resultPath(state, run)) || startupFile(path.join(resultDir(state, run), HANDOFF_FILE))) return false;
+    const note = notes && startupFile(notes);
+    if (note && (!note.isFile() || Math.max(note.mtimeMs, note.ctimeMs, note.birthtimeMs) >= started)) return false;
+    const mixed = cmd.stdout === 'log', answer = startupFile(final);
+    if ((!mixed && cmd.stdout !== 'final') || (mixed && (!Number.isInteger(before) || before !== after))) return false;
+    if (!answer ? !mixed : !answer.isFile() || answer.size !== 0) return false;
+    const output = fs.readFileSync(mixed ? log : final, 'utf8');
+    const family = cmd.parse === 'none' ? harnessOf(spec.executor, spec.provider) : cmd.parse;
+    return (mixed || !output.length) && !observed(adapterFor(family).parse(output));
+  } catch { return false; }
+}
+
+// Missing is the default. A malformed value is distinct from an intentional zero for the log.
+export function startupRetryMax(policy) {
+  const n = policy?.startup_retry_max;
+  return n === undefined ? 1 : n === 0 || n === 1 ? n : null;
+}
+const cleanTree = d => !!d.branch && !!d.head && d.dirty?.files === 0 && d.dirty.untracked === 0;
+export function startupCrash({ spec: s, start, end: e, exitMs, idle, classifierFailed, paused, prior }) {
+  if (e.outcome !== 'crash' || !Number.isInteger(e.pid) || e.pid <= 0 || !Number.isInteger(e.exit) || !e.exit || e.exit === 143
+      || e.signal || e.error || e.external_term || e.capped || e.cutoff || e.ctx_forced || e.paused || paused || e.swept || e.reap_error
+      || classifierFailed || !idle || start?.state !== 'running' || !start.data || start.history?.some(h => h.ev === 'kill' || h.ev === 'lost')) return null;
+  if (!s.lane || !s.stage || !s.brief || !s.worktree || s.lock === false || !takesDwarf(s) || isLandingStage(s.stage)
+      || s.kind === 'talk' || s.critique || s.adopt || s.parent || s.resumeSid || s.resumeOf || s.resumes || s.nudge
+      || s.slopOf || s.dodOf || s.fallbackOf || s.limitFallback || s.auth_requeues || !takesDwarf(start.data)
+      || start.data.kind === 'talk' || start.data.parent || start.data.resume_of || start.data.resumes || start.data.fallback_of) return null;
+  const elapsed_ms = exitMs - Date.parse(start.created);
+  if (!Number.isFinite(exitMs) || !(elapsed_ms >= 0 && elapsed_ms <= 120000) || s.session_id || start.data.session_id
+      || observed(e) || e.transcript || e.result || e.handoff || e.autofix || !cleanTree(e) || start.data.base !== e.head
+      || (e.own_diff && Object.values(e.own_diff).some(Boolean))) return null;
+  const source = start.data.requeue_of;
+  if (source !== s.requeueOf || (source && (prior?.id !== source || prior.end?.startup_crash?.verdict !== 'eligible' || prior.end.swept))) return null;
+  return { elapsed_ms, verdict: source ? 'exhausted' : startupRetryMax(s.policy) ? 'eligible' : 'off' };
+}
+
 // busy: the dwarf of every live run on this machine (sibling state dirs); past: every run a dwarf took (rule 2's preferences, norn crew)
 export function crewLoad(state, staleMs = STALE_MS) {
   const busy = {}, past = [];
@@ -901,6 +947,18 @@ function applyCollideAndClaim(o) {
   }
 }
 
+// The first status sample predates cleanup, the end checks and the wait. The writer lock
+// now covers this second sample through the start record (which checks the run stream too).
+function checkRetryTree(o, lock) {
+  if (!o.fromQueue || !o.requeueOf || o.resumeOf || o.resumes) return;
+  const r = runsOf(o.state).find(x => x.id === o.requeueOf);
+  if (!r) throw new RunError(`startup retry: cannot verify ${o.requeueOf}`);
+  if (!r.end?.startup_crash) return;   // auth and limit requeues
+  const current = lock.file && o.worktree === r.data.worktree && gitEvidence(o.worktree, o.git);
+  if (!current || !cleanTree(current) || current.head !== r.end.head || current.branch !== r.end.branch)
+    throw new RunError(`startup retry of ${r.id}: worktree changed or cannot be verified under lock`);
+}
+
 function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
   let lock = o.lock === false ? { file: null, files: [], refresh() {}, release() {} } : acquireTrees(o.locksDir, writeTrees(o), { run: 'pending', staleMs });
   try {
@@ -920,6 +978,7 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];
     const ctxMarks = x => (ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(x) }), ctxRole(x)), src: 'role' } : undefined);   // of the spec that runs: a dwarf's model can change the tier
     const facts = boxFacts(o, info);
+    checkRetryTree(o, lock);
     const mem = {}, ev = withDwarf(o, info, staleMs, (dw, s) => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(s, info), base: startBase(s), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(s), ctx_marks: ctxMarks(s), warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
     const run = ev.id;
     o = withMemory(mem.o, mem.block, !!ad.appendsSystem, () => mem.o.promptText ?? runPrompt(mem.o));   // the dwarf's memory and prompt additions: the headless line, else the prompt's head
@@ -1046,6 +1105,28 @@ export function resumeSpec(spec, extra = {}, { env = process.env } = {}) {
   if (spec.nudge) delete rest.promptText;   // a nudged run's mail prompt is its own, never its resume's
   const budget_file = path.resolve(spec.budget_file ?? machineBudgetFile(env));
   return { ...rest, budget_file, budget: liveBudget({ budget_file }), ...extra };
+}
+
+// Only the winner of the queue write may report the retry. Review and ledger are independent:
+// losing either after the reservation must never buy a second launch.
+export function queueStartupRetry(spec, exitMs, log, review = record) {
+  const { state, run, lane, stage, ledger } = spec;
+  let next, why;
+  try {
+    const r = runsOf(state).find(x => x.id === run);
+    if (r?.state !== 'exited' || r.end?.outcome !== 'crash' || r.end.swept || r.review || r.end.startup_crash?.verdict !== 'eligible') return;
+    const notBefore = new Date(exitMs + 60000).toISOString();
+    const { replaces: _r, promptText: _p, collide_prompt: _c, input: _i, dod_since: _d, ...fresh } = resumeSpec(spec);
+    next = queueRun({ ...fresh, requeueOf: run, notBefore }).run;
+    why = `no turn observed; retry 1/1 queued as ${next}, not before ${notBefore}; another crash stops here`;
+  } catch (e) { log(`startup retry not queued: ${e.message}`); return; }
+  log(why);
+  try { review(state, { kind: 'run', ev: 'review', by: 'launcher', id: run, data: { routine: 'startup_retry', refs: [next], why } }); }
+  catch (e) { log(`startup retry review failed: ${e.message}`); }
+  if (ledger) {
+    try { fs.appendFileSync(ledger, `- lane ${lane} ${stage} ${run}: ${why}.\n`); }
+    catch (e) { log(`startup retry ledger append failed: ${e.message}`); }
+  }
 }
 /**
  * Record a queued run (RUN event `queue`: the start fields + not_before, requeue_of) and keep its launch spec beside the run specs.
@@ -1366,7 +1447,7 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     mine = Math.min(mine, Math.max(Date.parse(q.queued) || 0, (last ??= lastStart(runs ?? runsOf(state)))));
     return slotVerdict({ budget: spec.budget, project: me, live: claudeLive(state, staleMs, pending, me, spec.budget), waiting: fair ? (W ??= slotWaiters(state, { now, resources: res, authProbe })) : {}, mine });
   };
-  const prs = fixFacts(state), queue = queueOf(runs ?? runsOf(state), {}, prs);   // pr-fix-first and work-order W6: the red PRs and main, read once per walk
+  const prs = fixFacts(state), history = runs ?? runsOf(state), queue = queueOf(history, {}, prs);   // pr-fix-first and work-order W6: the red PRs and main, read once per walk
   // MERGE-FIRST: the landing runs that hold the merge reserve - queued, and not waiting on a condition or a clock (those may wait for hours);
   // merge-slot: the other projects' waiting ones count too (the cap is machine-wide), read once per walk when a lane row needs them
   const landing = new Set(waitingLanding(state, queue, now, () => (E ??= makeEval(state))).map(q => q.id)), landRows = new Set(queue.filter(q => isLandingStage(q.stage)).map(q => q.id));
@@ -1397,6 +1478,11 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     try { spec = JSON.parse(io.readFileSync(queueSpecPath(state, q.id), 'utf8')); } catch (e) {
       const missing = e.code === 'ENOENT';
       add(reason('spec', missing ? 'queue spec missing' : `queue spec unreadable: ${e.code || e.message}`, { run: q.id }, !missing));
+      continue;
+    }
+    if (q.requeue_of && !spec.resumeOf && !spec.resumes && history.find(r => r.id === q.requeue_of)?.end?.startup_crash
+        && (spec.requeueOf !== q.requeue_of || spec.lock === false || !spec.locksDir || !fs.existsSync(spec.worktree))) {
+      add(reason('launch', `startup retry of ${q.requeue_of}: no lockable worktree or missing lineage`, undefined, false));
       continue;
     }
     try {
@@ -1529,7 +1615,8 @@ function* requeueSteps({ state, run, after, by, why, notBefore, priority }) {
   after ??= cur.data.after ?? [];
   if (after.some(c => c.kind === 'run' && c.id === run)) throw new RunError(`--after names ${run} itself`);
   const { replaces: _r, ...keep } = spec;
-  const nb = notBefore === undefined ? cur.data.not_before : notBefore === null ? undefined : new Date(Date.parse(notBefore)).toISOString();
+  const retry = cur.data.requeue_of && runsOf(state).find(r => r.id === cur.data.requeue_of)?.end?.startup_crash;
+  const nb = retry || notBefore === undefined ? cur.data.not_before : notBefore === null ? undefined : new Date(Date.parse(notBefore)).toISOString();
   const next = (yield* queueSteps({ ...keep, state, after, replaces: run, notBefore: nb, priority: priority ?? cur.data.priority ?? keep.priority })).run;
   try { yield ['record', state, { kind: 'run', ev: 'withdraw', id: run, by, data: { intent: { kind: 'superseded', run: next }, why: String(why), next } }]; } catch (e) {
     if (!(e instanceof RecordError)) throw e;   // the fill started it meanwhile: undo the re-queue

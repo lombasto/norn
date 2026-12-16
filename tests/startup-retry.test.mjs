@@ -1,5 +1,5 @@
 // RM-b-131: a short, idle crash gets one fresh start, not a hand-off. No model, tick or real delay.
-// reads: engine/lib/supervisor.mjs, engine/bin/cmd/run.mjs
+// reads: engine/lib/supervisor.mjs, engine/bin/cmd/run.mjs, engine/bin/exit-watch.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,6 +10,7 @@ import * as runs from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { resultDir } from '../engine/lib/result.mjs';
 import { presetFor } from '../engine/lib/presets.mjs';
+import { acquireLock } from '../engine/lib/wtlock.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { settled } from './helpers/settled.mjs';
 import { waitFor, supervisorAlive } from './helpers/wait.mjs';
@@ -55,7 +56,7 @@ test('no turn, session, contradictory Git evidence, classification failure or in
 test('separate stderr is allowed; require an empty final, or a silent mixed stream; files veto even when invalid', () => {
   const state = mkTmp('norn-idle-'), run = 'RUN-1', dir = resultDir(state, run);
   fs.mkdirSync(dir, { recursive: true });
-  const spec = { state, run, final: path.join(state, 'final'), log: path.join(state, 'log'), notes: path.join(state, 'notes') };
+  const spec = { state, run, executor: 'plain', provider: { type: 'cli' }, final: path.join(state, 'final'), log: path.join(state, 'log'), notes: path.join(state, 'notes') };
   const idle = (stdout = 'final', before = 0, after = 0) => runs.startupIdle(spec, { stdout, parse: stdout === 'final' ? 'none' : 'codex' }, T, before, after);
   fs.writeFileSync(spec.log, 'ready failed');
   assert.equal(idle(), false);
@@ -73,8 +74,12 @@ test('separate stderr is allowed; require an empty final, or a silent mixed stre
   assert.equal(idle('log'), true);
   assert.equal(idle('log', 1, 0), false);
   fs.writeFileSync(spec.log, 'x'); assert.equal(idle('log', 0, 1), false);
-  const sid = 'session id: 11111111-2222-3333-4444-555555555555\n';
+  const sid = '--------\nsession id: 11111111-2222-3333-4444-555555555555\n--------\n';
   fs.writeFileSync(spec.log, sid); assert.equal(idle('log', sid.length, sid.length), false, 'output-only id');
+  const transcript = path.join(state, 'session.jsonl');
+  for (const bytes of ['', 'growth']) {
+    fs.appendFileSync(transcript, bytes); assert.equal(decide({}, { transcript }), null);
+  }
 });
 
 const git = (cwd, ...args) => {
@@ -107,9 +112,9 @@ if (again && ${preset}) {
   const p = presetFor('grok'), exe = preset ? process.execPath : shim;
   const provider = preset ? { preset: 'grok', ...p, exe, args: [f('fake.js'), ...p.args] } : { type: 'cli', exe, brief: 'file', args: ['{brief}'], modes: { run: { access: 'write', args: [] } } };
   return { ...job, state, worktree, locksDir, brief, counter, provider, exe, executor: preset ? 'grok' : 'mine', project: 'demo',
-    env: { USERPROFILE: home, HOME: home, META_ROOT: home }, priority: 'P1', budget_file: f('budget.json'), paused: f('PAUSED'),
+    env: { USERPROFILE: home, HOME: home, META_ROOT: home }, priority: 'P1', budget_file: f('budget.json'), paused: [f('PAUSED')],
     notes: f('notes.md'), ledger: f('ledger'), model: 'mock', effort: 'high', hbMs: 150, staleMs: 60000,
-    policy: { trigger_on_exit: false, auto_resume_max: 0, slop: { enabled: false } }, log: f('first.log'), final: f('first.final') };
+    policy: { trigger_on_exit: false, auto_resume_max: 0, fill: runs.FILL_DEFAULTS, slop: { enabled: false } }, log: f('first.log'), final: f('first.final') };
 }
 function begin(s) {
   const data = { ...job, worktree: s.worktree, brief: s.brief, executor: s.executor, base: git(s.worktree, 'rev-parse', 'HEAD') };
@@ -141,7 +146,11 @@ for (const preset of [true, false]) test(preset ? 'preset: second invocation suc
     assert.equal(item(s, q).data.not_before, iso(due));
   }
   assert.deepEqual(fill(s, due - 1), []);
-  fs.writeFileSync(s.paused, ''); assert.deepEqual(fill(s, due), []); fs.unlinkSync(s.paused);
+  fs.writeFileSync(s.paused[0], ''); assert.deepEqual(fill(s, due), []); fs.unlinkSync(s.paused[0]);
+  fs.writeFileSync(s.budget_file, '{'); assert.deepEqual(fill(s, due), []); fs.writeFileSync(s.budget_file, '{}');
+  const lock = acquireLock(s.locksDir, s.worktree, { run: 'other', staleMs: 60000 });
+  try { assert.deepEqual(fill(s, due), []); } finally { lock.release(); }
+  assert.deepEqual(runs.fillQueue(s.state, { now: due, resources: () => ({ free_gb: 0, cpu_pct: 99 }) }), []);
   assert.equal(calls(s).length, 1);
   const [row] = fill(s, due);
   assert.ok(row, JSON.stringify(item(s, q)));
