@@ -187,6 +187,12 @@ renew and stale rules as a work claim. Every other home only opens pull requests
 their test. If the leader's machine goes quiet, its claim goes stale and another home whose policy enables the merge queue takes it
 over automatically.
 
+Use `norn run --queue --json` or `norn deliverables resolve DLV-n --json` to read a dispatch result. Parse stdout as one JSON object;
+stderr can contain warnings. A successful dispatch returns `{"status":"queued","run":"RUN-b-27"}` or, for an immediate start
+(`norn run --json`), status `started`. A refusal returns `status: "refused"`, the exit `code` and a `reason` with `kind`, `retry`,
+optional `resource` and display `text`. Only `kind: "leader"` with `retry: false` sends a failed landing to resolve on this home.
+A temporary loss of leadership does not. Exit 3 alone can also mean a duplicate run.
+
 ## Security
 
 - Keep the ledger repo private. The join refuses a public one.

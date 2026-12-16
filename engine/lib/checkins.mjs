@@ -10,7 +10,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
-import { readEvents, recordsFile, fold, record, homeOf, roleAddrIn } from './records.mjs';
+import { readEvents, recordsFile, fold, record, homeOf, roleAddrIn, RUN_ID_RE } from './records.mjs';
 import { endOf, isWork } from './gate.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { POLICY_DEFAULTS, laneMatch } from './policy.mjs';
@@ -60,7 +60,21 @@ export function stageArgs(p, r, rt, cp) {
     ...(cp.merge_agent ? ['--agent', cp.merge_agent] : []), '--model', cp.merge_model, '--effort', cp.merge_effort, '--as', 'launcher'];
   return { brief, run, out };
 }
-export const metaCli = metaCmd => args => { const r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout: 60000, windowsHide: true }); return { code: r.status ?? 1, out: `${r.stdout || ''}${r.stderr || ''}`.trim() }; };
+// With --json the result is the whole stdout. Only out (for display) joins stdout and stderr: warnings may name other runs.
+export const metaCli = (metaCmd, env = process.env) => args => {
+  const r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout: 60000, windowsHide: true, env });
+  return { code: r.status ?? 1, stdout: r.stdout || '', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+};
+
+// norn run or deliverables resolve. A missing or malformed result proves neither a dispatch nor a refusal.
+export function dispatchRun(cli, args) {
+  const { code, stdout, out } = cli([...args, '--json']);
+  let x;
+  try { x = JSON.parse(stdout); } catch { /* no JSON result: keep the child's diagnostics below */ }
+  if (code === 0 && (x?.status === 'queued' || x?.status === 'started') && typeof x.run === 'string' && RUN_ID_RE.test(x.run)) return { code, run: x.run };
+  if (code !== 0 && x?.status === 'refused' && x.code === code && x.reason) return { code, reason: x.reason, out: `REFUSED: ${x.reason.text}` };
+  return { code, out };
+}
 
 /**
  * The tick's code pass over unreviewed ends: every routine one is handled and recorded (run review by: launcher, data { refs, routine,

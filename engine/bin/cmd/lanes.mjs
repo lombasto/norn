@@ -1,7 +1,7 @@
 // `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|dwarf|delegate|ask` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, homeOf } from '../../lib/records.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
@@ -37,7 +37,7 @@ import { fail } from '../../lib/clierr.mjs';
 import { findingLine } from '../../lib/slop/host.mjs';
 import { doorCheck, doorWhy } from '../../lib/slop/door.mjs';
 import { NORN_BIN, Usage, shapeUsage, readJsonFile, namedProject, where, h1Flags } from './shared.mjs';
-import { runCmd } from './run.mjs';
+import { runCmd, runRefusal } from './run.mjs';
 
 // ---------- NORN-WATCH S2: norn merge-brief (the MERGE stage brief; the shots mode from the project policy merge.shots) ----------
 export const MERGE_USAGE = 'usage: norn merge-brief --project project.json --lane L --branch B --worktree W --notes F --out F [--ui] [--sha <READY sha>] [--locks D]    (--ui = the branch changes the dash / UI: screenshots; --sha = the staged merge of THAT commit in its merge worktree, the lane worktree untouched - required while the lane worktree holds a live run, exit 3)';
@@ -189,7 +189,7 @@ export function askCmd(argv, env, out, err) {
 }
 
 // ---------- norn deliverables (DELIVERABLES-SPEC 6): done work followed to main / the install, any harness ----------
-export const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
+export const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] [--json] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
 
 const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
 
@@ -326,9 +326,10 @@ export function deliverablesCmd(argv, env, out, err) {
     if (sub === 'resolve') {   // META-DLV-R2: a ready resolve brief, dispatched through the normal `norn run` path (--queue)
       if (!id) throw new RunError('resolve needs a DLV-n');
       const r = resolveDeliverable(state, id, { project, executor: flags.executor || 'claude' });
-      if (r.refused) { out('REFUSED: ' + r.refused); return 3; }
-      const argv = [...r.run, '--project', pf, '--state', state];
-      out(`${id}: ${r.why}; brief ${r.brief}`);
+      if (r.refused) return runRefusal(new RunRefused(r.refused, 3), flags.json, out);
+      const argv = [...r.run, '--project', pf, '--state', state, ...(flags.json ? ['--json'] : [])];
+      if (!flags.json) out(`${id}: ${r.why}; brief ${r.brief}`);
+      if (flags.dry && flags.json) { out(JSON.stringify({ status: 'dry', argv, brief: r.brief })); return 0; }
       if (flags.dry) { out(`DRY RUN - nothing dispatched${r.create_worktree ? ` (the worktree ${r.worktree} is made at dispatch)` : ''}: norn ${argv.join(' ')}`); return 0; }
       if (r.create_worktree) createResolveWorktree(r.worktree, r.create_worktree);
       return runCmd(argv, env, out, err);
@@ -479,7 +480,7 @@ export function mergeqCmd(argv, env, out, err) {
     }
     if (flags.run) {   // piece 3: one merge-queue pass (async: the gate runs)
       // MERGE-FIRST (3): a landing's fallback MERGE (norn run --queue) and its notice go through this CLI, in a child (as the tick's routine stage)
-      const cli = args => { const c = spawnSync(process.execPath, [NORN_BIN, ...args], { encoding: 'utf8', timeout: 60000, windowsHide: true, env: { ...process.env, ...env } }); return { code: c.status ?? 1, out: `${c.stdout || ''}${c.stderr || ''}`.trim() }; };
+      const cli = metaCli(NORN_BIN, { ...process.env, ...env });
       return mergeqRun({ stateDir: state, project, locksDir: flags.locks, cli }).then(r => {
         if (flags.json) { out(JSON.stringify(r, null, 1)); return 0; }
         for (const u of r.updates) if (u.action !== 'skip') out(`${u.id} ${u.branch} update ${u.action}: ${u.why}`);
