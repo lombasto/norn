@@ -19,7 +19,7 @@ const launcher = 'engine/lib/runs.mjs';
 
 test('readers of stop syntax, run errors, CPU, beats and locks do not import the launcher', () => {
   const readers = ['engine/lib/mcp.mjs', 'engine/lib/lanestate.mjs', 'engine/dash/routes/inbox.mjs', 'engine/dash/routes/settings.mjs',
-    'engine/lib/kills.mjs', 'tests/deadruns.test.mjs', 'tests/tree-kill.test.mjs',
+    'engine/lib/kills.mjs', 'engine/dash/routes/controller.mjs', 'tests/deadruns.test.mjs', 'tests/tree-kill.test.mjs',
     'tests/kill-receipts.test.mjs', 'tests/overview-truth.test.mjs',
     'engine/dash/server.mjs', 'engine/dash/routes/lanes.mjs', 'engine/bin/cmd/deploy.mjs', 'engine/bin/cmd/setup.mjs', 'engine/bin/cmd/sync.mjs',
     'tests/helpers/lane-fixture.mjs', 'tests/helpers/wait.mjs', 'tests/buildprune.test.mjs', 'tests/headcount.test.mjs', 'tests/inbox-live.test.mjs',
@@ -43,7 +43,7 @@ test('queue, claims and landing decisions never match display words', () => {
   const member = new RegExp(String.raw`\bterms\??\.\w+\(\s*\(?(\w+)\)?\s*=>[^;]*(?:\b\1\s*${match}|${match}\s*\1\b)`);
   const child = new RegExp(String.raw`(?:String\(\s*)?\b\w+\??\.(?:out|stdout)\s*\)?\s*${match}`);
   const hits = [];
-  for (const file of ['runs.mjs', 'lost.mjs', 'runrecords.mjs', 'relaunch.mjs', 'stop.mjs', 'runio.mjs', 'claims.mjs', 'landing.mjs', 'mergeland.mjs']) {
+  for (const file of ['runs.mjs', 'lost.mjs', 'runrecords.mjs', 'relaunch.mjs', 'stop.mjs', 'runio.mjs', 'requeue.mjs', 'claims.mjs', 'landing.mjs', 'mergeland.mjs']) {
     const lines = fs.readFileSync(path.join(ENGINE, 'lib', file), 'utf8').split('\n');
     lines.forEach((line, i) => { if (old.test(line) || words.test(line) || member.test(line) || (file === 'landing.mjs' && child.test(line))) hits.push(`${file}:${i + 1}: ${line.trim()}`); });
   }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as runs from '../engine/lib/runs.mjs';
+import { requeueRun } from '../engine/lib/requeue.mjs';
 import { queueStartupRetry } from '../engine/lib/relaunch.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { resultDir } from '../engine/lib/result.mjs';
@@ -143,7 +144,7 @@ for (const preset of [true, false]) test(preset ? 'preset: second invocation suc
   const s = fixture(preset), due = T + 120000;
   let q = first(s);
   if (!preset) {
-    q = runs.requeueRun({ state: s.state, run: q, by: 'controller', why: 'same retry', notBefore: null }).next;
+    q = requeueRun({ state: s.state, run: q, by: 'controller', why: 'same retry', notBefore: null }).next;
     assert.equal(item(s, q).data.not_before, iso(due));
   }
   assert.deepEqual(fill(s, due - 1), []);
