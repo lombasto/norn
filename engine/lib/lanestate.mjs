@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMergeStage } from './usageguard.mjs';
 import { firstReason } from './waitwords.mjs';
-import { STALE_MS, hbPath } from './runs.mjs';
+import { STALE_MS, hbPath } from './heartbeat.mjs';
 import { intentWords, untilWords } from './stopintent.mjs';
 import { says as plural } from './collide.mjs';
 import { handoffOf } from './handoffs.mjs';

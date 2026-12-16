@@ -690,7 +690,7 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 // walk as the digest's queued rows, the roadmap's items as status.mjs roadItems derives them - and never the table's world. What no
 // file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's. The Inbox's needs
 // set only the group, which STATUS.md does not print
-const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (runs.mjs hbLate)',
+const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (heartbeat.mjs hbLate)',
   '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)' };
 const ACT_STATES = ['stopped', 'failed', 'off-main'], noGit = () => null, crlf = /\r?\n/;
 for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {

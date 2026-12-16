@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { memo } from '../../lib/livestate.mjs';
 import { homeOf as homeIdOf, laneId, copyItems, copyItemsAsync } from '../../lib/records.mjs';
-import { hbPath, hbLate, STALE_MS } from '../../lib/runs.mjs';
+import { hbPath, hbLate, STALE_MS } from '../../lib/heartbeat.mjs';
 import { sweptCpu } from '../../lib/cpu.mjs';
 import { intentWords } from '../../lib/stopintent.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';

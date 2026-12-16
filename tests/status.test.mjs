@@ -11,7 +11,7 @@ import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekR
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { STALE_MS } from '../engine/lib/runs.mjs';
+import { STALE_MS } from '../engine/lib/heartbeat.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';

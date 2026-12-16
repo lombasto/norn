@@ -15,7 +15,7 @@ import { listMail } from '../../lib/mail.mjs';
 import { heldEntry } from '../../lib/livestate.mjs';
 import { possibleAnswers } from '../../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../../lib/qthread.mjs';
-import { hbPath, STALE_MS } from '../../lib/runs.mjs';
+import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
 import { githubRepo } from '../../lib/overlap.mjs';
 import { tailA } from '../../lib/agents.mjs';
 import { workInit, onWork } from '../../lib/progress.mjs';

@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { startRun, sweepLost, STALE_MS } from './runs.mjs';
+import { startRun, sweepLost } from './runs.mjs';
+import { STALE_MS } from './heartbeat.mjs';
 import { RunRefused, RunError } from './runerrors.mjs';
 import { providersOf, isProvider, typedExe } from './executors.mjs';
 import { harnessOf, capsOf } from './harness/index.mjs';

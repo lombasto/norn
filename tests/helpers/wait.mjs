@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { alive, settled } from './settled.mjs';
 import { loadState } from '../../engine/lib/records.mjs';
 import { plainRead } from '../../engine/lib/livestate.mjs';
-import { hbPath } from '../../engine/lib/runs.mjs';
+import { hbPath } from '../../engine/lib/heartbeat.mjs';
 
 export const HANG_CAP_MS = 10 * 60000;
 // CI-47312402564: a wait reads the DISK. With a dashboard in the test's process loadState is that dashboard's store: its fold as of its

@@ -15,7 +15,8 @@ import { classifyAuth, markAuthDown, AUTH_REQUEUE_MAX, AUTH_RESUME_PROMPT } from
 import { ADAPTERS, capsOf } from './harness/index.mjs';
 import { writeInput } from './harness/common.mjs';
 import { nudgeDue, nudgePrompt, NUDGE_AFTER_MIN, mailWaiting, raiseFlag, clearFlag } from './mail.mjs';
-import { buildCommand, hbPath, hbWriter, refreshLock, releaseLock, startRun, stopOrphans, queueRun, fillAll, fillWords, autoResumeRefusal, resumeSpec, sweepLost, recordEnd, takesDwarf } from './runs.mjs';
+import { buildCommand, refreshLock, releaseLock, startRun, stopOrphans, queueRun, fillAll, fillWords, autoResumeRefusal, resumeSpec, sweepLost, recordEnd, takesDwarf } from './runs.mjs';
+import { hbPath, hbWriter } from './heartbeat.mjs';
 import { RunRefused } from './runerrors.mjs';
 import { classifyLimit } from './harness/limit.mjs';
 import { killTree } from './killtree.mjs';
@@ -135,7 +136,7 @@ const timer = setInterval(beat, spec.hbMs);
 // CI-47733307589: the thread's start (an isolate, runs.mjs's import graph) took past the stale limit on a loaded runner while this
 // thread's beat had already stopped, and the sweep ended the run from its result.json: the hand-over waits for the thread's first beat
 const END_BEAT = `const { workerData: w, parentPort } = require('node:worker_threads');
-import(w.runs).then(({ hbWriter, refreshLock }) => {
+Promise.all([import(new URL('./heartbeat.mjs', w.runs)), import(w.runs)]).then(([{ hbWriter }, { refreshLock }]) => {
   const write = hbWriter(w.hb);
   const beat = () => {
     if (Atomics.compareExchange(w.flag, 0, 0, 2) !== 0) return clearInterval(t);

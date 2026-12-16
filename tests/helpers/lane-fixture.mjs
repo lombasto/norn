@@ -14,7 +14,7 @@ import { record, loadState } from '../../engine/lib/records.mjs';
 import { loadDeliverables, prRows } from '../../engine/lib/deliverables.mjs';
 import { lanePolicy } from '../../engine/lib/lifecycle.mjs';
 import { prFile } from '../../engine/lib/prcache.mjs';
-import { hbPath } from '../../engine/lib/runs.mjs';
+import { hbPath } from '../../engine/lib/heartbeat.mjs';
 import { parsePause } from '../../engine/lib/pausemode.mjs';
 import { mkTmp } from './tmp.mjs';
 

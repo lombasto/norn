@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { headcount, kindOf } from '../engine/lib/headcount.mjs';
-import { STALE_MS } from '../engine/lib/runs.mjs';
+import { STALE_MS } from '../engine/lib/heartbeat.mjs';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z'), ago = ms => new Date(NOW - ms).toISOString(), MIN = 60e3;
 const run = (id, state, data, created = ago(5 * MIN)) => ({ id, kind: 'run', state, created, data: { kind: 'worker', executor: 'claude', ...data } });

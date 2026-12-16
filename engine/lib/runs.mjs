@@ -1,4 +1,4 @@
-// Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree lock, heartbeats,
+// Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree lock,
 // executor command lines via harness adapters, lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,8 +6,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { threadId } from 'node:worker_threads';
 import { runSteps, runStepsAsync } from './steps.mjs';
+import { HB_MS, STALE_MS, hbPath, beatWrite, bootMs, pidGone, hbLate } from './heartbeat.mjs';
 import { idNum } from './nid.mjs';
 import { RunRefused, RunError } from './runerrors.mjs';
 import { stopIntent, intentWords } from './stopintent.mjs';
@@ -23,7 +23,7 @@ import { writeViewSet, renderQueue, VIEW_FILES, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readJson, readRunSpec, runActivityMs, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readJson, readRunSpec, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { noteCpu, loadPath, sweptCpu } from './cpu.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
@@ -57,8 +57,6 @@ const fwd = p => String(p).replace(/\\/g, '/');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SUPERVISOR = path.join(HERE, 'supervisor.mjs');
 export { FAKE } from './harness/fake.mjs';
-export const HB_MS = 30000;      // heartbeat period (D7)
-export const STALE_MS = 120000;  // liveness threshold (D7)
 
 // built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
 const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
@@ -242,37 +240,7 @@ function prepareMergeWt(o) {
   catch (e) { throw new RunError(`merge worktree ${fwd(o.merge_wt)}: ${String(e.stderr || e.message).trim().split(/\r?\n/)[0]}`, 1); }
 }
 
-// ---------- heartbeats + lost sweep ----------
-export const hbPath = (state, run) => path.join(state, 'hb', run + '.hb');
-// Owner report 2026-11-19 (RUN-257 read lost while alive): on Windows the rename onto the .hb failed for about 3 min while another
-// process held it open without FILE_SHARE_DELETE (antivirus, an indexer, a PowerShell reader), and the beat swallowed the error. A beat
-// tries one rename, then writes the .hb in place, then (a holder that refuses writes too) touches its mtime: the age every reader goes
-// by. The first failure of a streak and the recovery are logged. No reader can be made harmless: MoveFileEx's replace fails on ANY open
-// handle of the target, FILE_SHARE_DELETE included (Node's own readers open with it; tests/heartbeat.test.mjs), so the writer must get
-// past a holder - and without a wait: CI-48230357949, a sweep's read of the .hb failed the rename and its 4 x 25 ms retry (Atomics.wait,
-// oversleeping on a loaded box) held the beat's thread up to 408 ms, the .hb 712 ms old against a 1 s limit. beatWrite: one such write
-// (the .hb, a run's lock refresh) -> { how: 'rename' | 'in place' | 'mtime' | null (not written), code }; the tmp names the thread: a
-// supervisor's end-beat thread hands over while its main thread still beats. hbWriter(file) -> beat(obj) -> how, with the streak logged.
-function beatWrite(file, body, { rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t) } = {}) {
-  const tmp = `${file}.${process.pid}-${threadId}.tmp`;
-  let how = null, code = null;
-  try {
-    write(tmp, body);
-    rename(tmp, file); how = 'rename';
-  } catch (e) { code = e.code ?? e.message; try { fs.unlinkSync(tmp); } catch { /* not written */ } }
-  if (!how) { try { write(file, body); how = 'in place'; } catch { try { touch(file, new Date()); how = 'mtime'; } catch { /* not written */ } } }
-  return { how, code };
-}
-export function hbWriter(file, { log = () => {}, ...io } = {}) {
-  let streak = null;   // the current failure streak: { since, code, n }
-  return obj => {
-    const { how, code } = beatWrite(file, JSON.stringify(obj), io);
-    if (how === 'rename') { if (streak) log(`heartbeat: rename works again after ${streak.n} failed beat${streak.n === 1 ? '' : 's'} (since ${streak.since})`); streak = null; }
-    else if (streak) streak.n++;
-    else { streak = { since: new Date().toISOString(), code, n: 1 }; log(`heartbeat: rename onto ${path.basename(file)} failed (${code}); ${how ? `wrote ${how === 'mtime' ? 'its mtime only' : 'it in place'}` : 'not written'}`); }
-    return how;
-  };
-}
+// ---------- lost sweep ----------
 const runsOf = state => Object.values(fold(readEvents(recordsFile(state, 'run'))).items);
 // a state race (RecordError code 2: the run moved on meanwhile) is the sweep's / fill's to skip; a log that does not read or a busy
 // lock (code 1) throws - skipping it would leave the run to be handled again on the next pass
@@ -283,12 +251,7 @@ const hbAge = (state, it, now) => {
   const t = fs.existsSync(f) ? fs.statSync(f).mtimeMs : Date.parse(it.created);
   return { age: now - t, has: fs.existsSync(f) };
 };
-// META-CATCH S1 (a reboot left a run `running` for 3 h): the machine's boot time from the real clock (an injected `now` is a test's
-// clock, never the OS's); a run started before it cannot have survived it, whatever pid the heartbeat names (pids restart at boot)
-export const bootMs = () => Date.now() - os.uptime() * 1000;
 const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: a run within a minute of the boot is judged by its heartbeat
-// a pid that names no process: certain death (ESRCH). A live pid may be a reused one: the heartbeat age still decides then
-export const pidGone = pid => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
 // the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
 export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
 // a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
@@ -304,10 +267,6 @@ export function startSupervisor(specFile, { cwd, boot, script = SUPERVISOR }) {
   try { const sup = spawn(process.execPath, [script, specFile], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true, cwd }); sup.unref(); return sup.pid; }
   finally { fs.closeSync(fd); }
 }
-// MAIL-22 (norn RUN-80: lost at a 210 s beat while 11 workers held the CPU at 97-100 %, beating again 8 min later): a late beat under
-// a busy CPU is a stall, not a death. While the CPU is at LATE_CPU_PCT or more, a stale beat whose supervisor pid lives waits up to
-// LATE_FACTOR x the threshold before the sweep calls it lost. The sweep keeps its sample in hb/load.json: the pages name it.
-export const LATE_CPU_PCT = 90, LATE_FACTOR = 3;
 // the run's heartbeat was written after its lost record (whose ts is whole seconds: a beat in a later second)
 const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) + 1000;
 // the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
@@ -319,20 +278,6 @@ function endFromEvidence(state, it, ev) {
 }
 // the supervisor's end record: end is taken from running and lost (a stall swept lost still ends); a killed / ended run refuses it
 export const recordEnd = (state, run, data) => { const ev = record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data }); dropEmptyBoot(state, { id: run }); return ev; };
-/** The one late rule (owner report 2026-11-19 + MAIL-22): a running run whose .hb is stale is late, not lost, while the supervisor pid
- * its .hb names lives and EITHER its own output advanced within staleMs OR the CPU is busy (>= LATE_CPU_PCT) and the beat is at most
- * LATE_FACTOR x staleMs old. The sweep records lost only past both; the pages name the evidence.
- * age: the beat's age (else the .hb mtime); cpu: the CPU % - a number, a sampler (called only when the output says nothing), or null
- * (unknown: the output alone decides) -> { supervisor_pid, output_age } | { supervisor_pid, cpu } | null */
-export function hbLate(state, it, { now = Date.now(), staleMs = STALE_MS, gone = pidGone, age = null, cpu = null } = {}) {
-  const pid = readJson(hbPath(state, it.id))?.supervisor_pid;
-  if (!Number.isInteger(pid) || pid <= 0 || gone(pid)) return null;
-  const at = runActivityMs(state, it);
-  if (at !== null && now - at <= staleMs) return { supervisor_pid: pid, output_age: Math.max(0, now - at) };
-  if (cpu === null || (age ?? now - (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0)) > staleMs * LATE_FACTOR) return null;
-  const c = typeof cpu === 'function' ? cpu() : cpu;
-  return Number.isFinite(c) && c >= LATE_CPU_PCT ? { supervisor_pid: pid, cpu: c } : null;
-}
 export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () => new Date(), boot = bootMs, gone = pidGone, load = () => sampleResources({ ms: 250, src: 'sweep' }).cpu_pct } = {}) {
   const lost = [];
   const t = now().getTime(), bt = boot();
