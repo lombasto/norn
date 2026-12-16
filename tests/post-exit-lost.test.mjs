@@ -5,13 +5,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { startRun, sweepLost, endLost, hbPath, hbWriter, refreshLock } from '../engine/lib/runs.mjs';
+import { startRun, sweepLost, endLost, hbPath, hbWriter, refreshLock, HB_MS, STALE_MS, bootMs, LATE_CPU_PCT, LATE_FACTOR } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { resultDir, writeResult } from '../engine/lib/result.mjs';
 import { settled, alive } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+
+test('heartbeat defaults and boot time from uptime in seconds', t => {
+  assert.deepEqual([HB_MS, STALE_MS, LATE_CPU_PCT, LATE_FACTOR], [30000, 120000, 90, 3]);
+  t.mock.method(Date, 'now', () => 100000);
+  t.mock.method(os, 'uptime', () => 12.5);
+  assert.equal(bootMs(), 87500);
+});
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function waitFor(fn, ms = 40000) {

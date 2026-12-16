@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { landPass } from '../engine/lib/landing.mjs';
-import { acquireLock, lockPath } from '../engine/lib/runs.mjs';
+import { acquireLock, lockPath, normWt, releaseLock, releaseLockAsync } from '../engine/lib/runs.mjs';
 import { mergeWtPath, slotKey } from '../engine/lib/mergewt.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -22,6 +22,19 @@ function fixture() {
   const pass = gateRunner => landPass({ stateDir, project: { root: repo }, locksDir, rows: [row], cfg: { repo, remote: 'origin', main: 'main' }, git, gateRunner });
   return { wt, locksDir, removals, pass, slot: lockPath(locksDir, slotKey(repo, 0)) };
 }
+
+test('both releases respect a lock handed to another run on the same normalized tree', async () => {
+  const { wt, locksDir } = fixture();
+  assert.equal(normWt(wt + path.sep), normWt(wt));
+  for (const release of [releaseLock, releaseLockAsync]) {
+    const h = acquireLock(locksDir, wt, { run: 'first' });
+    assert.equal(h.refresh({ run: 'second' }), true);
+    await release(h.file, 'first');
+    assert.equal(JSON.parse(fs.readFileSync(h.file)).run, 'second');
+    await release(h.file, 'second');
+    assert.equal(fs.existsSync(h.file), false);
+  }
+});
 
 test('busy landing releases only its slot, leaving the owner and its files alone', async () => {
   const { wt, locksDir, removals, pass, slot } = fixture();

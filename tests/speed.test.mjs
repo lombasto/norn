@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { speedInit, onSpeed, speedOf, runSpeed, workersDuring, workerSpans, cpuDuring, speedReport, formatSpeed, speedWords, isWorker, tickSpeed, READING_H } from '../engine/lib/speed.mjs';
-import { noteCpu, readCpu } from '../engine/lib/runs.mjs';
+import { noteCpu, readCpu, cpuLogFile, noteCpuA, loadPath, sweptCpu } from '../engine/lib/runs.mjs';
 import { speedLine } from '../engine/dash/cells.mjs';
 import { record } from '../engine/lib/records.mjs';
 
@@ -84,6 +84,17 @@ test('workersDuring: the worker runs running at once over a window, this one inc
   const runs = [r('RUN-1', 'exited'), r('RUN-2', 'running'), r('RUN-3', 'queued'), r('RUN-4', 'exited', { role: 'helper' }), r('RUN-5', 'exited', { kind: 'checkin' })];
   assert.deepEqual(runs.filter(isWorker).map(x => x.id), ['RUN-1', 'RUN-2']);
   assert.deepEqual(workerSpans(runs, T0 + 120000), [{ from: T0, to: T0 + 60000 }, { from: T0, to: T0 + 120000 }]);
+});
+
+test('dashboard samples share the machine log; the sweep sample expires after five minutes', async () => {
+  const root = mkTmp('norn-speed-cpu-'), file = cpuLogFile(root);
+  assert.equal(file, path.join(root, 'local', 'cpu.jsonl'));
+  await noteCpuA(42.36, 'dash', { file, now: T0 });
+  assert.deepEqual(readCpu({ file }), [{ t: T0, cpu: 42.4, src: 'dash' }]);
+  assert.equal(loadPath(root), path.join(root, 'hb', 'load.json'));
+  const read = f => f === loadPath(root) ? { ts: at(0), cpu_pct: 92 } : null;
+  assert.equal(sweptCpu(root, { now: T0 + 300000, read }), 92);
+  assert.equal(sweptCpu(root, { now: T0 + 300001, read }), null);
 });
 
 test('cpu samples: noteCpu appends, readCpu reads a window, cpuDuring averages; the log keeps its newer half past 1 MB', () => {
