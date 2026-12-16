@@ -59,6 +59,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   started with `--resume-of <the ended run>`).
   The supervisor auto-resumes a clean HANDOFF itself up to the project's auto_resume_max; a HANDOFF listed here was refused or
   reached the max (its run history has the `resume` verdict).
+- crash with `end.startup_crash`: never automatically requeue it. Only the supervisor queues the one delayed retry.
+  `exhausted` means the retry also crashed. Investigate before deliberately dispatching a new run.
 - crash / no-result / lost with end `dirty` files or `external_term` (NORN-WATCH S5): never start the stage over. Resume brief =
   the same brief + "resume from the worktree's uncommitted state", started with `--resume-of <the ended run>` (the worker reads
   `git status` / `git diff` first and keeps what is there). A run that left `reap_error` or a `norn doctor` stray line: name it in the ledger.

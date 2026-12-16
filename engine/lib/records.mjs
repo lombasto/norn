@@ -722,6 +722,30 @@ function newer(st, candidate, target, home) {
   return ids.indexOf(candidate.id) > ids.indexOf(target.id);
 }
 
+// RM-b-131: the crash id is the whole budget. Check in stream order under the record
+// lock: two supervisors can both have seen an unreviewed end and an empty live queue.
+function checkStartupReservation(items, ev, d) {
+  if (d.resume_of || d.resumes) return;
+  const q = items[ev === 'start' ? d.from_queue : d.replaces];
+  const id = q?.data.requeue_of ?? d.requeue_of, r = items[id];
+  if (!r?.end?.startup_crash) return;
+  const refuse = why => fail(`startup retry of ${id}: ${why}`);
+  if (r.state !== 'exited' || r.end.outcome !== 'crash' || r.end.swept || r.end.startup_crash.verdict !== 'eligible'
+      || d.requeue_of !== id || d.lane !== r.data.lane || d.stage !== r.data.stage || (d.round ?? null) !== (r.data.round ?? null)
+      || d.worktree !== r.data.worktree || d.brief !== r.data.brief) refuse('not the eligible crash of this stage');
+  const runs = Object.values(items), later = runs.slice(runs.indexOf(r) + 1);
+  if (later.some(x => x.history[0].ev === 'start' && x.data.lane === d.lane && x.data.stage === d.stage)) refuse('a newer start superseded it');
+  const last = later.findLast(x => x.history[0].ev === 'queue' && x.data.requeue_of === id);
+  if (ev === 'queue' && !d.replaces) {
+    if (last || r.review) refuse('already reserved or reviewed');
+    if (!Number.isFinite(Date.parse(d.not_before))) refuse('missing wait');
+  } else {
+    if (!q || q !== last || q.state !== 'queued') refuse('not the current reservation');
+    if (ev === 'queue' && d.not_before !== q.data.not_before) refuse('replacement changed the wait');
+    if (ev === 'start' && d.base !== r.end.head) refuse('HEAD changed');
+  }
+}
+
 function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'waiver') {
     if (ev === 'create') {
@@ -917,6 +941,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'item') validateItem(ev, d, target, st, by);
   if (kind === 'proposal') validateProposal(ev, d, target, st);
   if (kind === 'run') {
+    if ((ev === 'queue' || ev === 'start') && (d.requeue_of || d.replaces || d.from_queue)) checkStartupReservation(st.items, ev, d);
     if (ev === 'start' || ev === 'queue') oneOf(d.priority, 'priority', PRIORITIES, false);
     if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'agy', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
     if ((ev === 'start' || ev === 'queue') && d.after !== undefined && !(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string'))))
