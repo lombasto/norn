@@ -1259,7 +1259,7 @@ export function fillQueue(state, { now, resources = sampleResources, onPass, aut
         at = now ?? Date.now();
         let R;
         res = () => (R ??= resources());   // one sample per pass: the pass and the view after it read the same numbers
-        started.push(...fillPass(state, at, res, authProbe));
+        started.push(...fillPass(state, at, res, authProbe, io));
         onPass?.();
       } while (flagged());
       try { const ready = readiness(state, { now: at, resources: res }); writeQueueView(state, {}, { ready, role: 'fill' }); noteFillWhy(state, ready, isLandingStage, { now: at }); } catch { /* a view never fails a fill (NORN-WATCH S4) */ }
@@ -1290,7 +1290,7 @@ function atFill(spec) {
   try { r = resolveAtFill(spec); } catch (e) { throw new RunRefused(`policy at fill: ${e.message}`, 3); }
   return r.at_fill ? { ...r.spec, atFill: r.at_fill } : r.spec;
 }
-function fillPass(state, now, resources, authProbe) {
+function fillPass(state, now, resources, authProbe, io) {
   const started = [];
   // S4b: the fill withdraws only an entry that can never start (its spec gone, its merge leader gone, a start error): for good
   const withdraw = (id, why) => tryRecord(state, { kind: 'run', ev: 'withdraw', id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why } });
@@ -1301,7 +1301,7 @@ function fillPass(state, now, resources, authProbe) {
     if (why ? held && cur.why === why : !held) return;
     tryRecord(state, { kind: 'run', ev: 'hold', id, by: 'launcher', data: why ? { why } : { cleared: true } });
   };
-  walkQueue(state, { now, resources, authProbe, act: {
+  walkQueue(state, { now, resources, authProbe, io, act: {
     withdraw,
     hold,
     start: (q, spec) => {
@@ -1466,7 +1466,7 @@ function ringCheck(state, queue, ev, { write = false } = {}) {
   }
   return out;
 }
-function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true } = {}) {
+function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true, io = fs } = {}) {
   const rows = [], blocked = new Map(), pending = [];   // blocked: cap -> the older row that found it full; pending: dry-run starts
   let E = null, R, L, CL, CC, W = null, mine = Infinity, last = null;
   const res = () => (R ??= resources());   // lazy: sampled only when a gated run would otherwise start, once per walk
@@ -1496,8 +1496,9 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
       for (const c of a.conds) if (!c.met) row.terms.push(`after ${c.cond} unmet`);
     }
     if (q.not_before && Date.parse(q.not_before) > now) row.terms.push(`not_before ${q.not_before}`);
-    let spec = readJson(queueSpecPath(state, q.id));
-    if (!spec) { gone('queue spec missing'); continue; }
+    // Q-b-216 (a): only a missing spec withdraws; one that will not read now (a Windows sharing lock, a half-written file) waits for a later fill
+    let spec;
+    try { spec = JSON.parse(io.readFileSync(queueSpecPath(state, q.id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') gone('queue spec missing'); else row.terms.push(`queue spec unreadable: ${e.code || e.message}`); continue; }
     try {
       spec = withFloor(atFill({ ...spec, budget: liveBudget(spec) }));
       spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });
