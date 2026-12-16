@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { loadState, idNum } from './records.mjs';
 import { norm } from './strays.mjs';
+import { findTranscript } from './harness/claude.mjs';
 import { parseReady, inScope } from './ready.mjs';
 
 /** the state dir and every sibling state dir with runs.jsonl: the projects that share this machine's worker caps (D11) */
@@ -33,6 +34,21 @@ export function runFacts(stateDirs) {
     for (const r of runs) if (r.data.worktree && !['running', 'queued'].includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
   }
   return { live, ended };
+}
+
+// ---------- Evidence the sweep reads before it changes a run ----------
+const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; /* missing or torn evidence: try the next source */ } };
+export const readRunSpec = (state, run) => readJson(path.join(state, 'runs', run + '.spec.json'));
+// The second signal (owner report 2026-11-19): a stale .hb alone is never a death. The run's own output (its log, its transcript, the
+// newest mtime) -> ms, or null when there is none. Spec fields fill in what the start record lacks (projectsDir is the spec's only).
+export function runActivityMs(state, it) {
+  const spec = readRunSpec(state, it.id) || {}, d = it.data || {};
+  let t = null;
+  for (const f of [d.log ?? spec.log, d.transcript ?? findTranscript(spec.projectsDir, d.session_id ?? spec.session_id)]) {
+    if (!f) continue;
+    try { const m = fs.statSync(f).mtimeMs; if (t === null || m > t) t = m; } catch { /* no mtime yet: try the other output */ }
+  }
+  return t;
 }
 
 // ---------- DWARVES S2: box-score facts (pure) ----------

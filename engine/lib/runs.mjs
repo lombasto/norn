@@ -13,14 +13,13 @@ import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf
 import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
-import { findTranscript } from './harness/claude.mjs';
 import { makeEval, evalAll, checkRefs, AfterError, readyWords, follow } from './after.mjs';
 export { readyWords };
 import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readRunSpec, runActivityMs, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { isApi as apiBilling } from './billing.mjs';
@@ -295,7 +294,7 @@ export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
 // supervisor-trace S1 (RUN-b-1046 / RUN-b-1101 died in their first second and said nothing: stdio was 'ignore'): a supervisor's stdout +
 // stderr go to <base>.boot.log beside its run log - what node prints before the run log is open (an import that throws, an OOM abort)
 export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
-const runLog = (state, it) => it.data?.log ?? readJson(path.join(state, 'runs', it.id + '.spec.json'))?.log;
+const runLog = (state, it) => it.data?.log ?? readRunSpec(state, it.id)?.log;
 const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
 /** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
  * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
@@ -340,7 +339,7 @@ export const endFilePath = (state, run) => path.join(resultDir(state, run), END_
 function endEvidence(state, it, { exitLine = true } = {}) {
   const e = readJson(endFilePath(state, it.id));
   if (e?.run === it.id && e.data && typeof e.data === 'object') return { data: e.data, from: `its supervisor's end data (${END_FILE})` };
-  const log = readJson(path.join(state, 'runs', it.id + '.spec.json'))?.log;
+  const log = readRunSpec(state, it.id)?.log;
   let text = ''; try { text = log ? fs.readFileSync(log, 'utf8') : ''; } catch { /* no log */ }
   const m = [...text.matchAll(/^\S+ exit=(\S+)/gm)].at(-1), code = m && /^-?\d+$/.test(m[1]) ? Number(m[1]) : null;
   const r = readResult(resultDir(state, it.id), { run: it.id });
@@ -356,17 +355,6 @@ function endFromEvidence(state, it, ev) {
 }
 // the supervisor's end record: end is taken from running and lost (a stall swept lost still ends); a killed / ended run refuses it
 export const recordEnd = (state, run, data) => { const ev = record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data }); dropEmptyBoot(state, { id: run }); return ev; };
-// The second signal (owner report 2026-11-19): a stale .hb alone is never a death. The run's own output (its log, its transcript, the
-// newest mtime) -> ms, or null when there is none. Spec fields fill in what the start record lacks (projectsDir is the spec's only).
-export function runActivityMs(state, it) {
-  const spec = readJson(path.join(state, 'runs', it.id + '.spec.json')) || {}, d = it.data || {};
-  let t = null;
-  for (const f of [d.log ?? spec.log, d.transcript ?? findTranscript(spec.projectsDir, d.session_id ?? spec.session_id)]) {
-    if (!f) continue;
-    try { const m = fs.statSync(f).mtimeMs; if (t === null || m > t) t = m; } catch { /* not written yet */ }
-  }
-  return t;
-}
 /** The one late rule (owner report 2026-11-19 + MAIL-22): a running run whose .hb is stale is late, not lost, while the supervisor pid
  * its .hb names lives and EITHER its own output advanced within staleMs OR the CPU is busy (>= LATE_CPU_PCT) and the beat is at most
  * LATE_FACTOR x staleMs old. The sweep records lost only past both; the pages name the evidence.
@@ -442,7 +430,7 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
   const out = [];
   for (const it of runsOf(state)) {
     if (!relaunchable(it, now)) continue;
-    const spec = readJson(path.join(state, 'runs', it.id + '.spec.json'));
+    const spec = readRunSpec(state, it.id);
     let next = null, refused = 'no spec file', count = spec?.resumes || 0, max = spec?.policy?.auto_resume_max ?? 2;
     if (spec) {
       try {
@@ -1692,7 +1680,7 @@ function* stopSteps({ state, locksDir, run, by, intent, why }) {
   yield ['unlink', hbPath(state, run)];
   const it = runsOf(state).find(x => x.id === run);
   // META-MERGELOCK: every lock the run took (its spec's lockFiles: a MERGE holds a merge slot too), else its worktree's
-  const files = readJson(path.join(state, 'runs', run + '.spec.json'))?.lockFiles;
+  const files = readRunSpec(state, run)?.lockFiles;
   if (files?.length) for (const lf of files) yield ['release', lf, run];
   else if (it?.data.worktree && locksDir) yield ['release', lockPath(locksDir, it.data.worktree), run];
   yield* orphanSteps(state);
