@@ -2,7 +2,7 @@
 // model_list: args + how a line is read) asked by `norn models refresh`, stored per preset beside the harness sources, shown by `norn models`
 // and offered by the Settings routing rows. A fake CLI script stands in for grok (never the real one); the sample is
 // tests/fixtures/models/grok-models.txt (grok 2.0.21's `grok models`, its login line made neutral).
-// reads: tests/fixtures/models/grok-models.txt, engine/presets/*.json
+// reads: tests/fixtures/models/grok-models.txt, engine/presets/*.json, engine/presets/models/built-in.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +12,10 @@ import { findExe } from '../engine/lib/paths.mjs';
 import { presetFor, presetExe, presetProblems } from '../engine/lib/presets.mjs';
 import { BUILT_IN, mergeCatalogue, readModelList, refreshCatalogue, catalogueFile, loadCatalogue, sourceLines, routingModels, labelOf, modelInfo, listOf, listWords } from '../engine/lib/models.mjs';
 import { familyOf } from '../engine/lib/usage.mjs';
+import { loadProject } from '../engine/lib/config.mjs';
+import { launchParts, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
+import { catalogueOf, knownEfforts, knownModels, launchArgsRefusal, launchModels } from '../engine/lib/launchargs.mjs';
+import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -40,6 +44,119 @@ const HARNESS = { claude: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c
   codex: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/codex.exe', how: 'codex debug models', error: null, models: [{ id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' }], aliases: {} },
   agy: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/agy.exe', how: 'agy models', error: null, models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon' }], aliases: {} } };
 const seed = m => { fs.mkdirSync(m.state, { recursive: true }); fs.writeFileSync(catalogueFile(m.state), JSON.stringify({ refreshed: '2026-12-14T08:00:00.000Z', sources: HARNESS })); };
+
+// The project calls its executor scout, not the name of its preset. Only the state home's file supplies the second model.
+function presetLaunch() {
+  const m = machine(), file = path.join(m.root, 'project.json'), exe = fakeGrok(m.bin);
+  const executors = { scout: { preset: 'grok', model: 'local', effort: 'low', exe }, other: { preset: 'amp', model: 'own' } };
+  const row = { executor: 'scout', model: 'kimi-k3', effort: 'high' };
+  fs.writeFileSync(file, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: fwd(m.root), executors, policy: { executors: { review: row } } }));
+  const project = loadProject(file, { meta: m.root }), { state } = project, spec = { project, executor: 'scout', lane: 'work', state };
+  fs.mkdirSync(state, { recursive: true });
+  const store = (source = {}) => fs.writeFileSync(catalogueFile(m.state), JSON.stringify({ sources: HARNESS, presets: {
+    grok: { at: new Date(T0).toISOString(), ok: true, models: [{ id: 'kimi-k3' }, { id: 'claude-opus-5-5' }], ...source },
+    amp: { at: new Date(T0).toISOString(), ok: true, models: [{ id: 'foreign' }] },
+  } }));
+  const parts = (cells = {}, flags = {}, executor = 'scout') => {
+    project.policy.executors.review = { ...row, ...cells };
+    return launchParts({ project, executor, lane: 'work', explicit: { class: 'review', ...flags } });
+  };
+  const known = (executor = 'scout') => knownModels(executor, { project, cat: catalogueOf(state) });
+  const refuse = (model, caller = 'owner') => launchArgsRefusal({ ...spec, model, caller });
+  return { m, file, project, spec, store, parts, known, refuse };
+}
+
+test('preset launch: a stored id reaches the command at dispatch and the current list is read again at fill', () => {
+  const { m, file, spec, store, parts } = presetLaunch();
+  store();
+  const p = parts(), cmd = adapterFor('cli').command({ ...p, exe: p.provider.exe, worktree: m.root, brief: 'brief.md' });
+  assert.deepEqual(cmd.args.slice(-4), ['--reasoning-effort', 'high', '-m', 'kimi-k3']);
+  const queued = { ...spec, provider: p.provider, refill: { project_file: file, meta: m.root, explicit: { class: 'review' } } };
+  assert.equal(resolveAtFill(queued).spec.model, 'kimi-k3');
+  store({ models: [{ id: 'different' }] });
+  assert.equal(resolveAtFill(queued).spec.model, 'local');
+});
+
+test('preset launch: blank and own model take the effort even before refresh', () => {
+  const { parts } = presetLaunch(), blank = parts({ model: '' }), own = parts({ model: 'local' });
+  assert.deepEqual([blank.model, blank.effort, blank.fromRow], ['local', 'high', { class: 'review', parts: ['effort'] }]);
+  assert.deepEqual([own.model, own.effort, own.fromRow], ['local', 'high', { class: 'review', parts: ['model', 'effort'] }]);
+});
+
+test('preset launch: each flag beats its cell, then the entry and default supply blank cells', () => {
+  const { project, store, parts } = presetLaunch();
+  store();
+  const model = parts({}, { model: 'local' }), effort = parts({}, { effort: 'custom' });
+  assert.deepEqual([model.model, model.effort, model.fromRow.parts], ['local', 'high', ['effort']]);
+  assert.deepEqual([effort.model, effort.effort, effort.fromRow.parts], ['kimi-k3', 'custom', ['model']]);
+  assert.equal(parts({ effort: '' }).effort, 'low');
+  delete project.executors.scout.effort;
+  assert.equal(parts({ effort: '' }).effort, 'medium');
+});
+
+test('preset launch: only the named executor takes a shared id, never another row, auto or an outside id', () => {
+  const { store, parts } = presetLaunch();
+  store();
+  const pick = cells => { const p = parts(cells); return [p.model, p.effort]; };
+  const own = ['local', 'low'];
+  assert.deepEqual([{ executor: 'other' }, { executor: 'auto' }, { model: 'foreign' }, { model: 'gpt-6.1-sol' }, { model: 'claude-opus-5-5' }].map(pick),
+    [own, own, own, own, ['claude-opus-5-5', 'high']]);
+});
+
+test('preset launch: a listed CLI takes its row, a hand-written CLI and fake do not, built-in family routing stays', () => {
+  const { project, store, parts } = presetLaunch();
+  store();
+  project.executors.plain = { type: 'cli', model: 'kimi-k3' };
+  const fromRow = executor => parts({ executor }, {}, executor).fromRow?.parts;
+  assert.deepEqual([fromRow('plain'), fromRow('fake'), fromRow('scout')], [undefined, undefined, ['model', 'effort']]);
+  assert.equal(parts({ executor: 'auto', model: 'opus' }, {}, 'claude').model, 'opus');
+});
+
+test('preset launch: known and launch models are its own list plus the entry once, efforts stay free', () => {
+  const { store, spec, known, refuse } = presetLaunch();
+  store();
+  const ids = ['kimi-k3', 'claude-opus-5-5', 'local'];
+  assert.deepEqual(known(), ids);
+  assert.deepEqual(launchModels('scout', { project: spec.project, cat: catalogueOf(spec.state) }), ids);
+  assert.equal(knownEfforts('scout'), null);
+  for (const id of ids) assert.equal(refuse(id, 'checkin'), null);
+  store({ models: [{ id: 'local' }] });
+  assert.deepEqual(known(), ['local']);
+});
+
+test('preset launch: a typo gets the unknown-model exit 2 and names the dated preset list', async () => {
+  const { m, file, spec, store } = presetLaunch(), err = [];
+  store();
+  // where loads the project with the process's META_ROOT. Point the check at this fixture's state; no worktree or brief can start.
+  const code = await main(['run', '--project', file, '--state', spec.state, '--executor', 'scout', '--lane', 'work', '--model', 'typo'], m.env, () => {}, s => err.push(s));
+  assert.equal(code, 2, err.join('\n'));
+  assert.match(err.join('\n'), /--model typo: not a model of executor scout \(known: kimi-k3, claude-opus-5-5, local; .*or leave --model out for the policy's/);
+  assert.match(err.join('\n'), /grok models, live list of 2026-12-15 10:00Z/);
+});
+
+test('preset launch: unchecked until an id is stored, and never checked without model_list', () => {
+  const { store, known, refuse, parts } = presetLaunch();
+  assert.equal(known(), null);
+  assert.equal(parts().fromRow, undefined);
+  store({ ok: false, at: null, models: [], error: 'not detected' });
+  assert.equal(known(), null);
+  assert.equal(refuse('free'), null);
+  store();
+  assert.equal(known('other'), null);
+  assert.match(refuse('foreign'), /not a model of executor scout/);
+});
+
+test('preset launch: stale and retained lists still check exact ids, including the entry model', () => {
+  const { project, store, refuse } = presetLaunch();
+  project.executors.scout.model = 'local[custom]';
+  for (const ok of [true, false]) {
+    store({ at: '2001-01-01T00:00:00Z', ok });
+    assert.equal(refuse('local[custom]'), null);
+    assert.equal(refuse('kimi-k3'), null);
+    assert.match(refuse('kimi-k3[typo]', 'checkin'), /not a model of executor scout/);
+    assert.match(refuse('typo'), /grok models, live list of 2001-01-01 00:00Z/);
+  }
+});
 
 test('(a) presetExe: a PATH hit wins over the preset\'s install folder', () => {
   const m = machine(), onPath = fakeGrok(m.bin), inHome = fakeGrok(installDir(m));

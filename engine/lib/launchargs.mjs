@@ -5,7 +5,8 @@
 //   --executor  a built-in or an enabled typed executor of the project (executors.mjs)
 //   --model     claude: the catalogue's Claude ids and aliases (models.mjs workerModels) + any Claude model the budget / policy /
 //               executor entry names; codex-*: the catalogue's listed ids of its own model line (models.mjs codexModels: the caps
-//               max_sol / max_astra count by executor) + the entry's. fake / a typed executor: not checked (the entry's provider decides)
+//               max_sol / max_astra count by executor) + the entry's. A listed preset: its stored ids + the entry's model.
+//               No preset list, other typed executors and fake: not checked.
 //   --effort    claude / codex-*: floor.mjs EFFORT_ORDER; fake / typed: not checked
 //   --stage     a stage name (STAGE_RE): stages are the lane plan's own names (A1, S3, MERGE ...), so only the shape is checked
 //   --lane      an existing lane record, or a new name matching the lane naming rule (lanenew.mjs LANE_RE)
@@ -41,7 +42,7 @@ export function knownExecutors(project, { fake = true } = {}) {
     ...Object.entries(ex).filter(([n, x]) => isTyped(x) && !BUILTIN[n] && x.enabled !== false).map(([n]) => n)];
 }
 const builtinHarness = executor => (BUILTIN[executor] && executor !== 'fake' ? harnessOf(executor) : null);
-/** the models of executor `executor` in catalogue `cat` (default: the built-in list) -> [ids], or null = not checked (fake, a typed executor) */
+/** the models of executor `executor` in catalogue `cat` (default: the built-in list) -> [ids], or null = not checked */
 export function knownModels(executor, { project, budget = {}, cat = loadCatalogue() } = {}) {
   const xc = project?.executors?.[executor] || {}, h = builtinHarness(executor);
   if (h === 'claude') {
@@ -52,12 +53,22 @@ export function knownModels(executor, { project, budget = {}, cat = loadCatalogu
   }
   if (h === 'codex') return uniq([...codexModels(cat, executor), xc.model]);
   if (h === 'agy') return uniq([...agyModels(cat), budget.agy_model, xc.model]);
+  if (xc.preset && xc.model_list && !Object.hasOwn(BUILTIN, executor)) {
+    const ids = presetIds(cat, xc.preset);
+    if (ids.length) return uniq([...ids, xc.model]);
+  }
   return null;
 }
 /** the catalogue of the state home of project state dir `state` (its live lists; no state = the built-in list) */
 export const catalogueOf = state => loadCatalogue(state ? path.dirname(path.resolve(state)) : null);
+/** Read the preset's own rows: modelInfo gives a shared id to its built-in harness first. */
+export const presetIds = (cat, preset) => cat.sources?.[preset]?.preset === preset ? cat.models.filter(m => m.harness === preset).map(m => m.id) : [];
 /** the models of a launch line or a refusal: the built-in list's and the live list's (a not-offered id is known: S5 checks it apart) */
-export const launchModels = (executor, { project, budget, cat }) => { const a = knownModels(executor, { project, budget }), b = knownModels(executor, { project, budget, cat }); return a && uniq([...a, ...(b || [])]); };
+export function launchModels(executor, { project, budget, cat }) {
+  const live = knownModels(executor, { project, budget, cat });
+  const base = knownModels(executor, { project, budget });
+  return base ? uniq([...base, ...(live || [])]) : live;   // a preset has no built-in list
+}
 /** the models the good list of executor's harness offers (workerModels / codexModels / agyModels) */
 const offeredOf = (cat, ex) => ({ claude: () => workerModels(cat), agy: () => agyModels(cat) }[builtinHarness(ex)]?.() ?? codexModels(cat, ex));
 /** the fallback of not-offered model `a` (notOfferedNow) -> { key, value } | null (only a Fable has one: policy.fallbacks.fable_unavailable) */
@@ -106,19 +117,29 @@ const inside = (roots, f, { self = false } = {}) => {
   return roots.some(r => { const rel = path.relative(key(r), key(path.resolve(f))); return (self && rel === '') || (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)); });
 };
 
+// A preset passes the literal id to its CLI. Only built-in harnesses interpret a context suffix.
+function unknownModel({ executor, model, project, budget }, cat) {
+  const ms = launchModels(executor, { project, budget, cat });
+  if (!ms) return null;
+  const preset = project?.executors?.[executor]?.preset;
+  if (ms.includes(preset ? model : String(model).replace(/\[[^\]]*\]$/, ''))) return null;
+  const source = preset ? `${preset} models, live list of ${listTime(cat.sources[preset].at)}; ` : '';
+  return `--model ${model}: not a model of executor ${executor} (known: ${words(ms)}; ${source}or leave --model out for the policy's)`;
+}
+
 /**
  * null = every value exists; else the refusal text naming the valid choices. o: { executor, model?, effort? (the flags as given, not the
  * policy's), stage?, lane, round?, budgetMin?, brief?, worktree?, notes?, project (loaded) | null, budget, state, caller }
  */
 export function launchArgsRefusal(o) {
-  const { executor: ex, project, budget = {} } = o;
+  const { executor: ex, project } = o;
   const exs = knownExecutors(project);
   const x = project?.executors?.[ex], disabled = x?.enabled === false && (BUILTIN[ex] || isTyped(x));   // a disabled one: its own message (norn.mjs)
   if (!exs.includes(ex) && !disabled) return `unknown executor ${JSON.stringify(ex)} (known here: ${words(exs)})`;
   const cat = catalogueOf(o.state);
   if (o.model) {   // blank = the policy's
-    const ms = launchModels(ex, { project, budget, cat });
-    if (ms && !ms.includes(String(o.model).replace(/\[[^\]]*\]$/, ''))) return `--model ${o.model}: not a model of executor ${ex} (known: ${words(ms)}; or leave --model out for the policy's)`;
+    const bad = unknownModel(o, cat);
+    if (bad) return bad;
     const no = o.caller === 'checkin' ? notOfferedModel({ ...o, cat }) : null;
     if (no) return `--model ${o.model}: not offered to this account (${no.harness} list of ${listTime(no.list.at)}; offered: ${words(no.offered_now)}); ${fbWords(no)}, or leave --model out for the policy's`;
   }

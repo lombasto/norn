@@ -331,8 +331,8 @@ fn mail(a: &Args) -> ! {
         None
     };
     if !flag {
-        if let Some(d) = due {
-            d.show(&d.line);
+        if let Some(d) = due.filter(Due::mark_shown) {
+            print_context(&d.line);
         }
         exit(0);
     }
@@ -362,9 +362,10 @@ fn mail(a: &Args) -> ! {
                 .map(String::from)
         })
     };
+    // Node already recorded delivery. A failed marker append defers only the warning.
     match (due, ctx) {
-        (Some(d), Some(m)) if code == 0 => d.show(&if m.is_empty() {
-            d.line.clone()
+        (Some(d), Some(m)) if code == 0 && d.mark_shown() => print_context(&if m.is_empty() {
+            d.line
         } else {
             format!("{}\n\n{m}", d.line)
         }),
@@ -384,16 +385,19 @@ struct Due {
     mark: std::path::PathBuf,
 }
 impl Due {
-    fn show(&self, ctx: &str) {
-        let ok = fs::OpenOptions::new()
+    fn mark_shown(&self) -> bool {
+        fs::OpenOptions::new()
             .append(true)
             .open(&self.mark)
             .and_then(|mut f| f.write_all(format!("shown {}\n", self.file).as_bytes()))
-            .is_ok();
-        if ok {
-            println!("{{\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":{}}}}}", jstr(ctx));
-        }
+            .is_ok()
     }
+}
+fn print_context(ctx: &str) {
+    println!(
+        "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":{}}}}}",
+        jstr(ctx)
+    );
 }
 fn jstr(s: &str) -> String {
     let mut o = String::from("\"");

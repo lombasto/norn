@@ -70,7 +70,7 @@ test('kill criterion: every preset command line (each mode) uses only flags and 
         provider: { ...p, model: 'some-model' }, mode: m });
       for (const a of c.args) {
         if (!a.startsWith('-') && /\s|,|C:\/wt|some-model/.test(a)) continue;   // the prompt text, a tool list, a filled placeholder
-        if (/^(high|80)$/.test(a)) continue;                                     // the {effort} / {turns} values
+        if (a === 'high' || a === String(p.turns)) continue;                 // the {effort} / {turns} values
         const tok = a.startsWith('-') ? a.split('=')[0] : a;
         assert.ok(inHelp(h, tok), `${n} mode ${m}: ${tok} is not in its recorded --help`);
       }

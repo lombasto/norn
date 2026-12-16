@@ -41,7 +41,7 @@
       "exe": "${home}/.grok/bin/grok.exe",
       "model": "grok-4.7",
       "effort": "high",
-      "turns": 80,
+      "turns": 250,
       "cap": 4,
       "exit_after_s": 600,
       "brief": "file",
