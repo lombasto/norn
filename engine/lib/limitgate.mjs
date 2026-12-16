@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState } from './records.mjs';
 import { BUILTIN } from './executors.mjs';
-import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
+import { defaultModel } from './models.mjs';
 import { withDefaults, merged } from './policy.mjs';
 import { loadProject, loadMachine, metaRoot } from './config.mjs';
 import { modelHold, specModel, familyOf } from './usageguard.mjs';
@@ -39,11 +39,6 @@ const FALLBACK_KEY = { fable: 'fable_unavailable' };
 // (records.loadState), so the order between them is their timestamp; in the same second the limit stands (record the decision again).
 export const LIMIT_LANE = /^limit-(.+)$/;
 
-/** the catalogue family a limit line names ("your Fable limit" -> 'fable'); null = account-wide ("usage", "weekly", none). The catalogue is the list. */
-export function limitModelOf(line) {
-  const w = /\byour\s+(.+?)\s+limit\b/i.exec(String(line ?? ''))?.[1];
-  return (w && modelInfo(loadCatalogue(), w.toLowerCase()).family) || null;
-}
 // the model of an ended run (its start record): the recorded model, else its executor's launch default
 const runModel = d => familyOf(d.model ?? defaultModel(d.executor).model);
 
