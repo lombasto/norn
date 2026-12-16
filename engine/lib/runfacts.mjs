@@ -59,16 +59,15 @@ export function runActivityMs(state, it) {
 export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
 export const runLog = (state, it) => it.data?.log ?? readRunSpec(state, it.id)?.log;
 const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
-/** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
- * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
-export function bootWords(state, it) {
+/** A readable boot log distinguishes a silent death from a supervisor diagnostic. No file (e.g. jobguard): null. */
+export function bootEvidence(state, it) {
   const log = runLog(state, it);
-  if (!log) return '';
+  if (!log) return null;
   let text;
   try { const fd = fs.openSync(bootPath(log), 'r'); try { const n = fs.fstatSync(fd).size, len = Math.min(n, BOOT_TAIL), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, n - len); text = b.toString('utf8'); } finally { fs.closeSync(fd); } }
-  catch { return ''; /* no readable boot log: leave the reason unchanged */ }
+  catch { return null; /* no readable boot log: leave the reason unchanged */ }
   const t = text.replace(/\s+/g, ' ').trim();
-  return t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty';
+  return { output: !!t, text: t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty' };
 }
 
 // MAIL-28 (2): a supervisor deletes its heartbeat as it exits; when its end record did not land (refused: RUN-80, RUN-89) the run still

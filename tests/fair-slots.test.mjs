@@ -51,13 +51,13 @@ test('slotVerdict: ceiling, own reserve, the others\' reserves (lent while idle)
   const budget = { max_claude_workers: 3, project_workers: { a: { reserve_claude_workers: 1 }, b: { reserve_claude_workers: 1, max_claude_workers_project: 2 } } };
   const v = o => slotVerdict({ budget, waiting: {}, mine: 100, ...o });
   assert.equal(v({ project: 'a', live: { a: 2 } }), null, 'b has no queued work: its reserved slot is lent to a');
-  assert.match(v({ project: 'a', live: { a: 2 }, waiting: { b: { n: 1, since: 50 } } }), /^reserved: .*b \(reserve_claude_workers, 1 owed\)/, 'b waits: its reserve is kept for it');
+  assert.match(v({ project: 'a', live: { a: 2 }, waiting: { b: { n: 1, since: 50 } } }).text, /^reserved: .*b \(reserve_claude_workers, 1 owed\)/, 'b waits: its reserve is kept for it');
   assert.equal(v({ project: 'b', live: { a: 2 } }), null, 'b under its reserve: the slot is its own');
-  assert.match(v({ project: 'b', live: { b: 2 } }), /^ceiling: b runs 2/, 'b at its ceiling');
+  assert.match(v({ project: 'b', live: { b: 2 } }).text, /^ceiling: b runs 2/, 'b at its ceiling');
   assert.equal(v({ project: 'a', live: { a: 1 }, waiting: { b: { n: 1, since: 50 } } }), null, '2 free, 1 owed to b: a may take the other');
   // no reserves: the fair share
   const plain = { max_claude_workers: 1 };
-  assert.match(slotVerdict({ budget: plain, project: 'norn', live: {}, waiting: { shack: { n: 8, since: 50 } }, mine: 100 }), /^share: the next Claude slot goes to shack/);
+  assert.match(slotVerdict({ budget: plain, project: 'norn', live: {}, waiting: { shack: { n: 8, since: 50 } }, mine: 100 }).text, /^share: the next Claude slot goes to shack/);
   assert.equal(slotVerdict({ budget: plain, project: 'norn', live: {}, waiting: { shack: { n: 8, since: 150 } }, mine: 100 }), null, 'norn waited longer');
   assert.equal(slotVerdict({ budget: { max_claude_workers: 2 }, project: 'norn', live: {}, waiting: { shack: { n: 1, since: 50 } }, mine: 100 }), null, 'two free: one each');
   assert.equal(slotVerdict({ budget: {}, project: 'norn', live: {}, waiting: { shack: { n: 1, since: 50 } }, mine: 100 }), null, 'no cap: no share rule');

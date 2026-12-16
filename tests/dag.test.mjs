@@ -175,6 +175,7 @@ test('readiness: one walk names every unmet term; the fill starts exactly the ro
   assert.equal(readyWords(by[c]), 'ready');
   const j = meta(['ready', '--json', '--state', d.state, '--locks', d.locks]);
   assert.equal(j.code, 0, j.err);
+  assert.ok(JSON.parse(j.out).every(r => !Object.hasOwn(r, 'reasons')), 'walk reasons stay inside the launcher');
   assert.deepEqual(JSON.parse(j.out).map(r => [r.id, r.ready, r.terms]), rows.map(r => [r.id, r.ready, r.terms]), 'norn ready --json = the walk');
   const txt = meta(['ready', '--state', d.state]).out.split('\n');
   assert.match(txt.find(l => l.startsWith(a)), new RegExp(`lane a .*blocked: after q:${q}:answered unmet`));
@@ -186,6 +187,7 @@ test('readiness: one walk names every unmet term; the fill starts exactly the ro
   const dg = digest(d.state, {}, { dlv: [] });
   const qa = dg.sections.queued.find(x => x.id === a);
   assert.equal(qa.ready, false);
+  assert.equal(Object.hasOwn(qa, 'reasons'), false);
   assert.deepEqual(qa.terms, by[a].terms);
   assert.match(renderDigest(dg), new RegExp(`- ${a} a .*; blocked: after q:${q}:answered unmet`), 'digest sec. 2 shows the same words');
   // c's end-of-run fill starts e (the slot is free again): every run this test caused settles here, not after the file

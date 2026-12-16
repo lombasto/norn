@@ -10,7 +10,7 @@ import { runSteps, runStepsAsync } from './steps.mjs';
 import { normWt, lockPath, acquireLock, releaseLock, releaseLockAsync } from './wtlock.mjs';
 import { HB_MS, STALE_MS, hbPath, bootMs, pidGone, hbLate } from './heartbeat.mjs';
 import { idNum } from './nid.mjs';
-import { RunRefused, RunError } from './runerrors.mjs';
+import { RunRefused, RunError, reason } from './runerrors.mjs';
 import { stopIntent, intentWords } from './stopintent.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, loadState, PRIORITIES } from './records.mjs';
 import { newSnap, snap } from './fsnap.mjs';
@@ -24,7 +24,7 @@ import { writeViewSet, renderQueue, VIEW_FILES, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates, readJson, readRunSpec, bootPath, runLog, bootWords, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { projectStates, readJson, readRunSpec, bootPath, runLog, bootEvidence, endEvidence, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { noteCpu, loadPath, sweptCpu } from './cpu.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
@@ -133,9 +133,9 @@ const handleOf = hs => ({ file: hs[0]?.file ?? null, files: hs.map(h => h.file),
 export function heldTrees(o, staleMs = STALE_MS) {
   if (!o.locksDir) return [];
   return writeTrees(o).map((tree, i) => ({ tree, own: i === 0, cur: readJson(lockPath(o.locksDir, tree)) }))
-    .filter(({ cur }) => cur && !(Date.now() - Date.parse(cur.ts) > staleMs)).map(({ tree, own, cur }) => ({ tree, own, run: cur.run ?? 'a writer' }));
+    .filter(({ cur }) => cur && !(Date.now() - Date.parse(cur.ts) > staleMs)).map(({ tree, own, cur }) => ({ tree, own, run: cur.run }));
 }
-const heldWords = h => (h.own ? `worktree held by ${h.run}` : `lane worktree ${fwd(h.tree)} held by ${h.run}`);
+const heldWords = ({ own, tree, run }) => `${own ? 'worktree' : `lane worktree ${fwd(tree)}`} held by ${run ?? 'a writer'}`;
 
 // ---------- GAP-6: merges in their own merge worktrees - the merge slots (policy.merge.parallel) ----------
 // a MERGE run whose brief names a merge worktree (marker merge_wt) works there, whatever --worktree said: the spec's worktree is
@@ -153,17 +153,17 @@ export function mergeSpec(o) {
 }
 const isMergeWtSpec = o => !!o.merge_wt && !!o.merge_repo && normWt(o.worktree) === normWt(o.merge_wt);
 const slotFresh = (o, i, staleMs) => { const cur = readJson(lockPath(o.locksDir, slotKey(o.merge_repo, i))); return cur && !(Date.now() - Date.parse(cur.ts) > staleMs) ? cur : null; };
-/** a MERGE run with every slot of its repo taken: the words (a fill term / queue why), else null */
+/** a MERGE run with every slot of its repo taken: the blocking reason, else null */
 export function slotsFull(o, staleMs = STALE_MS) {
   if (!isMergeWtSpec(o) || !o.locksDir) return null;
   const held = [];
-  for (let i = 0; i < o.merge_slots; i++) { const c = slotFresh(o, i, staleMs); if (!c) return null; held.push(c.run ?? 'a merge'); }
-  return `merge slots full: ${held.length} merge(s) running in ${fwd(o.merge_repo)} (${held.join(', ')}; policy.merge.parallel ${o.merge_slots})`;
+  for (let i = 0; i < o.merge_slots; i++) { const c = slotFresh(o, i, staleMs); if (!c) return null; held.push(c.run); }
+  return reason('merge-slot', `merge slots full: ${held.length} merge(s) running in ${fwd(o.merge_repo)} (${held.map(r => r ?? 'a merge').join(', ')}; policy.merge.parallel ${o.merge_slots})`, { repo: o.merge_repo, runs: held.filter(Boolean) });
 }
 // take the first free slot lock of the repo (refused exit 3 when all are held)
 function acquireSlot(o, opts) {
   for (let i = 0; i < o.merge_slots; i++) { try { return acquireLock(o.locksDir, slotKey(o.merge_repo, i), opts); } catch (e) { if (!(e instanceof RunRefused)) throw e; } }
-  throw new RunRefused(slotsFull(o, opts.staleMs) || `merge slots full in ${fwd(o.merge_repo)}`, 3);
+  throw RunRefused.from(slotsFull(o, opts.staleMs) || reason('merge-slot', `merge slots full in ${fwd(o.merge_repo)}`, { repo: o.merge_repo }), 3);
 }
 // the merge worktrees a run may still need: those of queued / running runs, and of a run that ended HANDOFF in the last
 // day (its resume goes on there). Every other one in <state>/mq is a leftover.
@@ -265,10 +265,10 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     // ended from it too - a supervisor frozen in its end steps is no death; its own end is refused then and its post-end steps still run
     const ev = endEvidence(state, it.id, { exitLine: DEAD_CAUSES.includes(cause) });
     if (ev && endFromEvidence(state, it, ev)) continue;
-    const said = DEAD_CAUSES.includes(cause) ? bootWords(state, it) : '';
-    why += said;   // supervisor-trace S1: what node said on the way down
+    const said = DEAD_CAUSES.includes(cause) ? bootEvidence(state, it) : null;
+    why += said?.text ?? '';   // supervisor-trace S1: what node said on the way down
     // RM-a-90: a supervisor gone with no word from node was killed from outside (a tree kill of a reused parent pid): external, as an exit 143
-    const external = cause === 'gone' && !said.startsWith('; boot:');
+    const external = cause === 'gone' && !said?.output;
     const ln = it.data.launcher, lg = Number.isInteger(ln?.pid) ? gone(ln.pid) : undefined;   // outside-kills S1: gone by this sweep (a live pid may be a reuse)
     if (lg) why += `; its launcher pid ${ln.pid} (${ln.verb ?? '?'}) gone too`;
     if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started,
@@ -375,10 +375,12 @@ export function crewLoad(state, staleMs = STALE_MS) {
 export function dwarfWait(o, staleMs = STALE_MS) {
   if (!takesDwarf({ ...o, kind: o.kind || infoOf(o)?.kind })) return null;
   let st;
-  try { st = crewState(readCrew(o.state)); } catch (e) { if (e instanceof CrewError) return e.message; throw e; }
+  try { st = crewState(readCrew(o.state)); } catch (e) { if (e instanceof CrewError) return reason('dwarf', e.message); throw e; }
   const key = `${projectOf(o.state)}/${o.lane}`;
-  if (!Object.values(st.dwarves).some(d => d.state === 'active' && d.pins.includes(key))) return null;
-  return pickDwarf(st, { project: projectOf(o.state), lane: o.lane }, crewLoad(o.state, staleMs).busy).wait ?? null;
+  const pinned = Object.values(st.dwarves).find(d => d.state === 'active' && d.pins.includes(key));
+  if (!pinned) return null;
+  const { busy } = crewLoad(o.state, staleMs), { wait } = pickDwarf(st, { project: projectOf(o.state), lane: o.lane }, busy);
+  return wait ? reason('dwarf', wait, { lane: o.lane, dwarf: pinned.id, run: busy[pinned.id] }) : null;
 }
 // the dwarf is picked (or hired) under the crew lock and the start event written inside it, so two launches never take one dwarf; the
 // event carries its id and its name then (dwarf_name: what the other homes show, records.mjs copyItems); a busy pinned dwarf refuses
@@ -399,7 +401,7 @@ function withDwarf(o, info, staleMs, write, mem = {}) {
       const { busy, past } = crewLoad(o.state, staleMs), pol = specPolicy({ ctx_from: policySource(o) });
       const run = { project: projectOf(o.state), lane: o.lane, role: ctxRole(o).replace(/_1m$/, ''), harness: info.harness === 'fake' ? 'claude' : info.harness, fixed: modelFixed(o) };   // the fake stands in for claude
       const p = pickDwarf(c.state, run, busy, past, { help: reservedHelpOn(pol) });
-      if (p.wait) throw new RunRefused(p.wait, 3);
+      if (p.wait) throw RunRefused.from(reason('dwarf', p.wait, { lane: o.lane }), 3);
       const id = p.dwarf ?? c.hire();
       for (const n of landedLessons(c.state.dwarves[id], o.worktree)) c.act('lesson', id, 'launcher', { act: 'land', n, prev: 'promoted' });
       const on = crewMemoryOn(pol), d = c.state.dwarves[id], block = on ? memoryBlock(d, run) : '', over = dwarfOverride(d, run), add = d.config.prompt;
@@ -408,7 +410,7 @@ function withDwarf(o, info, staleMs, write, mem = {}) {
       return write({ dwarf: id, dwarf_name: d.name, dwarf_memory: on ? { on, lessons: memoryLessons(d, run).length, chars: block.length } : { on },
         dwarf_config: over || add ? { ...over, ...(add ? { prompt: add.length } : {}) } : undefined }, mem.o);
     });
-  } catch (e) { if (e instanceof CrewError) throw new RunRefused(e.message, 3); throw e; }
+  } catch (e) { if (e instanceof CrewError) throw RunRefused.from(reason('dwarf', e.message), 3); throw e; }
 }
 // 1.3: the brief or a flag fixed the run's model / effort: norn run's --model / --effort (refill.explicit; the controller passes a brief's
 // model there), or a usage-limit fallback's model. A part norn run took from the stage's earlier run (modelFrom) is no flag - a dwarf's
@@ -445,7 +447,7 @@ export function mergeStageRefusal(o, staleMs = STALE_MS) {
   if (m?.mode === 'staged') return null;
   const own = m?.worktree && o.worktree && normWt(m.worktree) === normWt(o.worktree);   // run in the lane worktree itself: its own lock decides
   const w = laneWriter({ state: o.state, locksDir: o.locksDir, lane: m?.lane || o.lane, worktree: own ? null : m?.worktree, staleMs });
-  return w ? `MERGE ${o.lane}: ${w} - the brief would rebase under it; write a staged brief: norn merge-brief --sha <READY sha> (DEC-5)` : null;
+  return w ? reason('merge-stage', `MERGE ${o.lane}: ${w} - the brief would rebase under it; write a staged brief: norn merge-brief --sha <READY sha> (DEC-5)`, { lane: m?.lane || o.lane }) : null;
 }
 /** a live writer of a lane: its worktree's fresh lock, else a live non-MERGE run of the lane in this state dir -> the words, or null */
 export function laneWriter({ state, locksDir, lane, worktree, staleMs = STALE_MS }) {
@@ -477,7 +479,7 @@ export function inMergeSlot(o, staleMs = STALE_MS, extra = []) {
   return claudePool(o.state, staleMs, extra).land < mergeWorkers(o.budget);
 }
 // a check-in is not a worker: it never counts against (or is refused by) the worker caps
-// the first full cap of run spec o as a refusal message, or null (room in every cap)
+// the first full cap of run spec o as a reason, or null (room in every cap)
 // reserve (MERGE-FIRST, policy.fill.merge_reserve): the normal slots of each cap a non-landing run must leave free while more landing runs
 // wait (waiting, every project on this machine) than the free merge slots take
 function capFull(o, staleMs, extra = [], { reserve = 0, waiting = 0 } = {}) {   // extra: run data that would start first (the dry walk, META-GTP-DAG)
@@ -492,17 +494,17 @@ function capFull(o, staleMs, extra = [], { reserve = 0, waiting = 0 } = {}) {   
     if (k === MERGE_POOL) {
       const p = claudePool(o.state, staleMs, extra), used = p.lane + Math.max(0, p.land - mw), cap = capOf(k);
       if (landing && p.land < mw) continue;   // a free merge slot
-      if (used >= cap) return `${p.lane + p.land} claude workers running, budget ${k}=${cap}${!mw ? '' : landing ? ` + merge_workers=${mw} (${p.land} merging)` : p.land ? ` (+ ${p.land} merging, merge_workers=${mw})` : ''}`;
-      if (!landing && reserve > 0 && waiting > Math.max(0, mw - p.land) && used + reserve >= cap) return `${p.lane + p.land} claude workers running, budget ${k}=${cap}: ${reserve} slot(s) kept for the queued merges (fill.merge_reserve)`;
+      if (used >= cap) return reason('cap', `${p.lane + p.land} claude workers running, budget ${k}=${cap}${!mw ? '' : landing ? ` + merge_workers=${mw} (${p.land} merging)` : p.land ? ` (+ ${p.land} merging, merge_workers=${mw})` : ''}`, { key: k, reserve: false });
+      if (!landing && reserve > 0 && waiting > Math.max(0, mw - p.land) && used + reserve >= cap) return reason('cap', `${p.lane + p.land} claude workers running, budget ${k}=${cap}: ${reserve} slot(s) kept for the queued merges (fill.merge_reserve)`, { key: k, reserve: true });
       continue;
     }
     const n = live.filter(it => capsOfRun(it.data).includes(k)).length;
-    if (n >= capOf(k)) return `${n} ${CAP_LABEL[k] ?? k.slice(4)} workers running, budget ${k}=${capOf(k)}`;
-    if (!landing && reserve > 0 && waiting > 0 && n + reserve >= capOf(k)) return `${n} ${CAP_LABEL[k] ?? k.slice(4)} workers running, budget ${k}=${capOf(k)}: ${reserve} slot(s) kept for the queued merges (fill.merge_reserve)`;
+    if (n >= capOf(k)) return reason('cap', `${n} ${CAP_LABEL[k] ?? k.slice(4)} workers running, budget ${k}=${capOf(k)}`, { key: k, reserve: false });
+    if (!landing && reserve > 0 && waiting > 0 && n + reserve >= capOf(k)) return reason('cap', `${n} ${CAP_LABEL[k] ?? k.slice(4)} workers running, budget ${k}=${capOf(k)}: ${reserve} slot(s) kept for the queued merges (fill.merge_reserve)`, { key: k, reserve: true });
   }
   return null;
 }
-function capCheck(o, staleMs) { const full = capFull(o, staleMs); if (full) throw new RunRefused(full, 4); }
+function capCheck(o, staleMs) { const full = capFull(o, staleMs); if (full) throw RunRefused.from(full, 4); }
 // fair-slots item 8: a direct start obeys its project's ceiling and the reserves of the projects with queued work (exit 4); the
 // waited-longest order is the fill's (a direct start already queues behind same-or-higher priority runs: queuedAhead)
 function shareCheck(o, staleMs) {
@@ -511,7 +513,7 @@ function shareCheck(o, staleMs) {
   if (inMergeSlot(o, staleMs)) return;   // merge-slot: the merge slot is no project's share
   const me = path.basename(path.resolve(o.state));
   const sv = slotVerdict({ budget: o.budget, project: me, live: claudeLive(o.state, staleMs, [], me, o.budget), waiting: slotWaiters(o.state, { now: o.now ?? Date.now(), resources: o.resources || sampleResources }), mine: -Infinity });
-  if (sv) throw new RunRefused(sv, 4);
+  if (sv) throw RunRefused.from(sv, 4);
 }
 
 const drop = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
@@ -678,7 +680,7 @@ export function queuedAhead(o) {
     for (const r of rows) {
       if (PRIORITIES.indexOf(r.priority ?? DEFAULT_PRIORITY) > mine && !r.main_fix) continue;   // work-order W6: no start passes a main fix
       if (!r.caps?.some(k => caps.includes(k))) continue;
-      if (r.ready || (r.terms.length && r.terms.every(x => CAPACITY_TERM.test(x)))) out.push({ id: r.id, project: path.basename(s), priority: r.priority ?? DEFAULT_PRIORITY, position: r.position });
+      if (r.ready || onlyCapacity(r.reasons)) out.push({ id: r.id, project: path.basename(s), priority: r.priority ?? DEFAULT_PRIORITY, position: r.position });
     }
   }
   return out;
@@ -690,7 +692,7 @@ const noCaller = ({ caller: _c, ...o }) => o;
 // ---------- the work claim at dispatch ----------
 // claimDoor (every dispatch path passes startRun): a synced project's writing lane run claims its work - an overlap refuses (exit 3)
 // or holds it queued (ClaimHeld); a MERGE stage is the merge leader's (leaderDoor), never claimed
-export class ClaimHeld extends RunRefused { constructor(msg, home) { super(msg, 3); this.home = home; } }
+export class ClaimHeld extends RunRefused { constructor(msg, home) { super(msg, 3, reason('claim', msg, home ? { home } : undefined)); this.home = home; } }
 const claimExempt = o => !o.lane || ['checkin', 'audit', 'talk', 'interactive'].includes(o.kind) || o.role === 'helper' || !!o.critique || isMergeStage(o.stage) || !writeTrees(o).length;
 /** a queued run a claim holds: <state>/sync/claim-holds.json (the digest's "held by <home>"); why null = it no longer waits on a claim */
 export const noteClaimHold = (state, run, e) => updateSync(state, 'holds', h => { const { [run]: _x, ...rest } = h; return e ? { ...rest, [run]: { why: e.message, home: e.home ?? null } } : rest; });
@@ -701,11 +703,11 @@ export function leaderRefusal(o) {
   const f = homeOf(o.state) ? fedOf(o.git_ledger) : null;
   if (!f) return null;
   const why = leaderWhy(o.state, f, { project: path.basename(path.resolve(o.state)), now: o.now ?? Date.now(), pol: syncPolicy(specPolicy({ ctx_from: policySource(o) })) });
-  return why ? `MERGE: ${why} - ${LEADER_ONLY_PRS}` : null;
+  return why ? { ...why, text: `MERGE: ${why.text} - ${LEADER_ONLY_PRS}` } : null;
 }
-// merge-slot: another home leads the merges - the MERGE can never start here (a fenced or unconfirmed own lead may come back)
-const leaderGone = why => /^MERGE: merge leader is /.test(why || '');
-function leaderDoor(o) { const why = leaderRefusal(o); if (why) throw new RunRefused(why, 3); }
+// Only a permanent reason withdraws a row. A fenced or unconfirmed own lead may come back.
+export const permanent = why => why?.retry === false;
+function leaderDoor(o) { const why = leaderRefusal(o); if (why) throw RunRefused.from(why, 3); }
 /** the claim of launch o: null (exempt / not synced) | { key, n } (won) - throws RunRefused 3 (item / branch) or ClaimHeld (wait queued) */
 export function claimDoor(o) {
   leaderDoor(o);
@@ -724,8 +726,8 @@ export function claimDoor(o) {
       const rn = renewWork(f, { [key]: { nonce: r.claim.nonce } }, { now });
       r = !rn.ok ? { queued: true, why: rn.why } : rn.renewed[key] ? { won: true, key, n: rn.renewed[key], claim: { ...r.claim, n: rn.renewed[key] } } : claimWork(f, me, { ...opts, precheck: false });
     }
-  } catch (e) { if (e instanceof ClaimsError) throw new RunRefused(`claim: ${e.message}`, 3); throw e; }
-  if (r.refused) throw new RunRefused(`claim: ${r.why}`, 3);
+  } catch (e) { if (e instanceof ClaimsError) throw RunRefused.from(reason('claim', `claim: ${e.message}`), 3); throw e; }
+  if (r.refused) throw RunRefused.from(reason('claim', `claim: ${r.why}`, r.hit?.home ? { home: r.hit.home } : undefined), 3);
   if (!r.won) throw new ClaimHeld(`claim: ${r.why}`, r.hit?.home ?? null);
   updateSync(o.state, 'own', m => ({ ...m, [key]: { project, home, lane: me.lane, nonce: r.claim.nonce, n: r.n, confirmed_ms: r.again ? m[key]?.confirmed_ms ?? now : now } }));
   if (o.fromQueue) noteClaimHold(o.state, o.fromQueue, null);
@@ -752,7 +754,7 @@ function claimTerm(o, cache) {
 // triggered: nothing stored decides). Every other hit warns: one `collide:` line each, the hits on the start record, the worker's prompt
 // line (5.4). Each hit that holds or warns opens its case (COL-n), so a prevented collision is counted. Only a lane run of a project
 // (its project.json) is judged; exempt: check-ins, audits, talks, helpers, resumes (the run they continue was judged at its start).
-export class CollideHeld extends RunRefused { constructor(msg) { super(msg, 3); } }
+export class CollideHeld extends RunRefused { constructor(msg, lanes) { super(msg, 3, reason('collide', msg, { lanes })); } }
 const collideExempt = o => !o.lane || !o.state || !!o.resumeOf || ['checkin', 'audit', 'talk', 'interactive'].includes(o.kind) || o.role === 'helper';
 /** <state>/collide-holds.json: { RUN-n (the queued run held): { cols, holders: [lanes], since, why } } - mergeq.mjs's waiters, tick.mjs's P0 */
 export const collideHoldsFile = state => path.join(state, 'collide-holds.json');
@@ -816,7 +818,7 @@ export function collideDoor(o) {
   if (j.held.length) {
     if (!o.fromQueue) return { held: j.held, j, lines: [] };
     const n = noteCollideHeld(o.state, o.fromQueue, j, { door: 'fill' });
-    throw new CollideHeld(n.why);
+    throw new CollideHeld(n.why, n.holders);
   }
   if (o.fromQueue) noteCollideFree(o.state, o.fromQueue);
   const { shown, line } = launchWarnings(j);
@@ -832,29 +834,36 @@ function collideTerm(spec, q, cache, now, order, rings) {
 }
 
 // Plan pacing is a queue rule. The API dollar ceiling binds every start billed to this account.
-const accountRefusal = (o, now = o.now) => onAccount(infoOf(o)) ? usageRefusal(o, o.state, { now }) : null;
+function accountRefusal(o, now = o.now) {
+  const text = onAccount(infoOf(o)) && usageRefusal(o, o.state, { now });
+  return text ? reason('usage', text, { executor: o.executor }) : null;
+}
+function limitGate(state, o, options) {
+  const text = limitRefusal(state, o, options);
+  return text ? reason('limit', text, { executor: o.executor }) : null;
+}
 function queueImmediate(o) {
   const { queue: _q, ...rest } = o, staleMs = rest.staleMs ?? STALE_MS;
   const mh = heldTrees(rest, staleMs).find(h => !h.own);
   if (mh) return { ...queueRun(rest), queued: true, why: heldWords(mh) };
   const sf = slotsFull(rest, staleMs);
-  if (sf) return { ...queueRun(rest), queued: true, why: sf };
+  if (sf) return { ...queueRun(rest), queued: true, why: sf.text };
   const dw = dwarfWait(rest, staleMs);
-  if (dw) return { ...queueRun(rest), queued: true, why: dw };
+  if (dw) return { ...queueRun(rest), queued: true, why: dw.text };
   const ahead = queuedAhead(rest);
   if (ahead.length) return { ...queueRun(rest), queued: true, why: aheadWords(ahead) };
   // gateDirectStart takes the canary once, after these checks.
-  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
-  if (refused) return { ...queueRun(rest), queued: true, why: refused };
+  const refused = limitGate(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
+  if (refused) return { ...queueRun(rest), queued: true, why: refused.text };
   try { return startRun(rest); } catch (e) { if (!(e instanceof RunRefused) || e.code !== 4) throw e; return { ...queueRun(rest), queued: true, why: e.message }; }
 }
 
 function gateDirectStart(o) {
   if (o.fromQueue) return null;
-  const lr = limitRefusal(o.state, o, { now: o.now }) || (apiBilling(o.budget) && accountRefusal(o));
-  if (lr) throw new RunRefused(lr, 4);
+  const lr = limitGate(o.state, o, { now: o.now }) || (apiBilling(o.budget) && accountRefusal(o));
+  if (lr) throw RunRefused.from(lr, 4);
   const ahead = queuedAhead(o);
-  if (ahead.length) throw new RunRefused(`${aheadWords(ahead)} (norn run --queue joins the queue)`, 4);
+  if (ahead.length) throw RunRefused.from(reason('cap-order', `${aheadWords(ahead)} (norn run --queue joins the queue)`, { runs: ahead.map(r => r.id) }), 4);
   if (o.kind !== 'checkin' && o.role !== 'helper') {
     const a = authGate(o);
     if (a) return { ...queueRun(o), queued: true, why: a };
@@ -899,8 +908,8 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
     if (isMergeWtSpec(o) && o.lock !== false) lock = handleOf([...lock.hs, acquireSlot(o, { run: 'pending', staleMs })]);
     if (o.fromQueue) {
       const pause = readPause(o.paused);
-      const held = holdsStarts(pause) ? pauseTerm(pause) : limitRefusal(o.state, o, { now }) || accountRefusal(o, now);
-      if (held) throw new RunRefused(held, 3);   // changed during acquisition: keep the row without blocking its cap
+      const held = holdsStarts(pause) ? reason('pause', pauseTerm(pause), { file: pause.file }) : limitGate(o.state, o, { now }) || accountRefusal(o, now);
+      if (held) throw RunRefused.from(held, 3);   // changed during acquisition: keep the row without blocking its cap
     }
     capCheck(o, staleMs);
     if (!o.fromQueue) shareCheck(o, staleMs);
@@ -963,7 +972,7 @@ function startResolved(o, caller, now) {
   const info = launchable(o), staleMs = o.staleMs ?? STALE_MS, hbMs = o.hbMs ?? HB_MS;
   sweepLost(o.state, { staleMs, by: 'launcher' });
   const mr = mergeStageRefusal(o, staleMs);
-  if (mr) throw new RunRefused(mr, 3);
+  if (mr) throw RunRefused.from(mr, 3);
   const cc = applyCollideAndClaim(o);
   if (cc.queued) return cc.queued;
   o = cc.o;
@@ -1047,7 +1056,7 @@ export function queueRun(o) { return runSteps(queueSteps(o), SYNC_IO); }
 // dash-speed S7: its two writes are effects (steps.mjs), so the dashboard's re-queue runs the same checks with the writes off the event loop
 function* queueSteps(o) {
   if (!o.fromQueue) heldRefusal(o.state, o.lane, o.caller);
-  if (!o.fromQueue) { const lw = leaderRefusal(o); if (leaderGone(lw)) throw new RunRefused(lw, 3); }   // merge-slot: a MERGE that can never start here is refused, not queued behind the caps
+  if (!o.fromQueue) { const lw = leaderRefusal(o); if (permanent(lw)) throw RunRefused.from(lw, 3); }   // merge-slot: a MERGE that can never start here is refused, not queued behind the caps
   const caller = o.caller;
   o = { ...o, budget_file: path.resolve(o.budget_file ?? machineBudgetFile()) };   // GAP-2: the fill reads this file, never a copy
   o = mergeSpec(withFloor(landingPriority(checkPriority(noCaller({ ...o, budget: o.budget ?? liveBudget(o) })))));   // a re-queue of a spec (no budget kept): the file's; GAP-6: a MERGE's own merge worktree
@@ -1184,7 +1193,7 @@ export const fillWords = (f, own) => (f.error ? `queue ${f.project}: fill failed
 // A project.json that no longer loads keeps the run queued (refused, exit 3), never a launch on the old spec.
 function atFill(spec) {
   let r;
-  try { r = resolveAtFill(spec); } catch (e) { throw new RunRefused(`policy at fill: ${e.message}`, 3); }
+  try { r = resolveAtFill(spec); } catch (e) { throw RunRefused.from(reason('launch', `policy at fill: ${e.message}`), 3); }
   return r.at_fill ? { ...r.spec, atFill: r.at_fill } : r.spec;
 }
 function fillPass(state, now, resources, authProbe, io) {
@@ -1262,15 +1271,15 @@ export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: wh
 /** null = room; else the reason (the words norn ready prints after "resources: "). cpu false: the CPU gate is skipped (a merge in the merge slot) */
 export function resourceRefusal(res, fill = {}, { cpu = true } = {}) {
   const f = { ...FILL_DEFAULTS, ...(fill || {}) };
-  if (res.free_gb < f.min_free_gb) return `free RAM ${res.free_gb.toFixed(1)} GB < fill.min_free_gb ${f.min_free_gb}`;
-  if (cpu && res.cpu_pct > f.max_cpu_pct) return `CPU busy ${Math.round(res.cpu_pct)} % > fill.max_cpu_pct ${f.max_cpu_pct}`;
+  if (res.free_gb < f.min_free_gb) return reason('resources', `free RAM ${res.free_gb.toFixed(1)} GB < fill.min_free_gb ${f.min_free_gb}`, { key: 'free_gb' });
+  if (cpu && res.cpu_pct > f.max_cpu_pct) return reason('resources', `CPU busy ${Math.round(res.cpu_pct)} % > fill.max_cpu_pct ${f.max_cpu_pct}`, { key: 'cpu_pct' });
   return null;
 }
 // META-AUTH: the login gate of the run's harness (authguard.mjs); a spec without a state dir is never held
 const authGate = (spec, o = {}) => (spec.state ? authRefusal(spec.state, infoOf(spec)?.harness, { spec, ...o }) : null);
 // merge-slot: a merge in the merge slot is short and unblocks other work - the CPU gate never holds it (the memory gate does)
-const resourceGate = (spec, sample, slot = false) => { if (!spec.policy?.fill) return null; const r = resourceRefusal(sample(), spec.policy.fill, { cpu: !slot }); return r ? `resources: ${r}` : null; };
-/** readiness(state, { now }) -> the dry walk's rows in fill order: { id, lane, stage, executor, priority, position, ready, terms, withdraw? } */
+const resourceGate = (spec, sample, slot = false) => { if (!spec.policy?.fill) return null; const r = resourceRefusal(sample(), spec.policy.fill, { cpu: !slot }); return r ? { ...r, text: `resources: ${r.text}` } : null; };
+/** readiness(state, { now }) -> the dry walk's rows in fill order: { id, lane, stage, executor, priority, position, ready, terms, reasons, withdraw? } */
 export const readiness = (state, o = {}) => walkQueue(state, { ...o, act: null });
 
 // Take the snapshot under the queue view lock. The dry walk, trigger labels and rendered rows all see the same runs and records.
@@ -1289,11 +1298,13 @@ export function writeQueueView(state, paths = {}, { role, now, resources } = {})
 // a queued run takes one the walk asks share.mjs slotVerdict: the project's ceiling, the reserves of the projects that wait, then the
 // project that has waited longest. The other projects' waiting runs come from their own dry walks (fair: false, no recursion): a row
 // that is ready or waits only for capacity (cap, resources) is waiting for a slot.
-const CAPACITY_TERM = /^(cap[: ]|resources: )/;
+export const onlyCapacity = (reasons, { share = false } = {}) => reasons.length > 0 && reasons.every(r =>
+  r.kind === 'resources' || r.kind === 'cap-order' || (r.kind === 'cap' && (!share || !r.resource.reserve)));
+export const blocksCap = r => r.kind === 'share' || (r.kind === 'cap' && !r.resource.reserve);
 const lastStart = runs => Math.max(0, ...runs.filter(r => r.kind === 'run' && r.history?.[0]?.ev === 'start' && onClaudeCap(r.data)).map(r => Date.parse(r.created) || 0));
 // a row the merge reserve holds yields to the merges: it waits for no share (else a lane and a merge of two projects hold each other);
 // a merge ready in the merge slot waits for no normal slot (claudeLive: the merge slot is no project's share)
-const slotWaiting = r => r.account && !r.merge_slot && (r.ready || (r.terms.length > 0 && r.terms.every(x => CAPACITY_TERM.test(x) && !x.includes('fill.merge_reserve'))));
+const slotWaiting = r => r.account && !r.merge_slot && (r.ready || onlyCapacity(r.reasons, { share: true }));
 /** { project: { n, since } } of the projects beside `state` that have queued Claude runs waiting only for a slot */
 export function slotWaiters(state, o = {}) {
   const out = {}, here = path.resolve(state);
@@ -1320,7 +1331,7 @@ const claudeLive = (state, staleMs, pending, me, budget) => {
 function waitingLanding(state, queue, now, ev = () => makeEval(state)) {
   let E = null;
   return queue.filter(q => isLandingStage(q.stage) && !(q.not_before && Date.parse(q.not_before) > now) && !(q.after.length && !evalAll(q.after, (E ??= ev())).conds.every(c => c.met))
-    && !(isMergeStage(q.stage) && leaderRefusal({ ...(readJson(queueSpecPath(state, q.id)) || {}), now })));
+    && (!isMergeStage(q.stage) || leaderRefusal({ ...(readJson(queueSpecPath(state, q.id)) || {}), now }) === null));
 }
 /**
  * work-order W2: the rings of the queue - the holds the walk wrote (collide-holds.json) and the unmet after: conditions that name another
@@ -1364,73 +1375,94 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
   let OW = null;
   const othersLanding = () => (OW ??= projectStates(state).filter(s => s !== path.resolve(state)).reduce((n, s) => { try { return n + waitingLanding(s, queueOf(runsOf(s)), now).length; } catch { return n; } }, 0));
   for (const q of queue) {
-    const row = { id: q.id, lane: q.lane, stage: q.stage, executor: q.executor, priority: q.priority, position: q.position, ready: false, terms: [], ...(q.main_fix ? { main_fix: q.main_fix } : {}) };
+    const row = { id: q.id, lane: q.lane, stage: q.stage, executor: q.executor, priority: q.priority, position: q.position, ready: false, terms: null, reasons: [], ...(q.main_fix ? { main_fix: q.main_fix } : {}) };
     rows.push(row);
-    const gone = why => { row.withdraw = why; row.terms.push(`withdraw: ${why}`); act?.withdraw(q.id, why); };
+    const add = r => {
+      if (!permanent(r)) { row.reasons.push(r); return; }
+      row.withdraw = r.text;
+      row.reasons.push({ ...r, text: `withdraw: ${r.text}` });
+      act?.withdraw(q.id, r.text);
+    };
     if (q.after.length) {   // NORN-WATCH S4: an unmet trigger waits without blocking FIFO (like not_before)
       const a = evalAll(q.after, (E ??= makeEval(state)));
       // META-AUTONOMY R1 cause 4: never a silent withdraw - a condition that can no longer be met (after the run family's fills /
       // resumes / re-queues / same lane + stage successors, after.mjs) HOLDS the run as "needs a ruling" for the check-in to repair
       const rw = ring.ruling.get(q.id);   // work-order W2: a ring of hand-written conditions waits for a person, like a condition that cannot be met
-      if (a.gone.length || rw) { const why = a.gone.length ? `after: ${a.gone.join('; ')}` : rw; row.hold = why; row.terms.push(`needs a ruling: ${why}`); act?.hold?.(q.id, why); continue; }
+      if (a.gone.length || rw) { const why = a.gone.length ? `after: ${a.gone.join('; ')}` : rw; row.hold = why; add(reason('after', `needs a ruling: ${why}`, { after: q.after })); act?.hold?.(q.id, why); continue; }
       act?.hold?.(q.id, null);
-      for (const c of a.conds) if (!c.met) row.terms.push(`after ${c.cond} unmet`);
+      for (const c of a.conds) if (!c.met) add(reason('after', `after ${c.cond} unmet`, { condition: c.cond }));
     }
-    if (q.not_before && Date.parse(q.not_before) > now) row.terms.push(`not_before ${q.not_before}`);
+    if (q.not_before && Date.parse(q.not_before) > now) add(reason('clock', `not_before ${q.not_before}`, { not_before: q.not_before }));
     // Q-b-216 (a): only a missing spec withdraws; one that will not read now (a Windows sharing lock, a half-written file) waits for a later fill
     let spec;
-    try { spec = JSON.parse(io.readFileSync(queueSpecPath(state, q.id), 'utf8')); } catch (e) { if (e.code === 'ENOENT') gone('queue spec missing'); else row.terms.push(`queue spec unreadable: ${e.code || e.message}`); continue; }
+    try { spec = JSON.parse(io.readFileSync(queueSpecPath(state, q.id), 'utf8')); } catch (e) {
+      const missing = e.code === 'ENOENT';
+      add(reason('spec', missing ? 'queue spec missing' : `queue spec unreadable: ${e.code || e.message}`, { run: q.id }, !missing));
+      continue;
+    }
     try {
       spec = withFloor(atFill({ ...spec, budget: liveBudget(spec) }));
       spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });
       launchable(spec);
       if (infoOf(spec).harness === 'cli') buildCommand(spec);   // a mode or a required argument may have disappeared
-    } catch (e) { row.terms.push(e.message); continue; }
+    } catch (e) { add(e instanceof RunRefused ? e.reason : reason('launch', e.message)); continue; }   // check the spec again next pass
     row.executor = spec.executor; row.model = spec.model; row.effort = spec.effort;
-    { const lw = leaderRefusal({ ...spec, now }); if (lw) { if (leaderGone(lw)) { gone(lw); continue; } row.terms.push(lw); } }   // merge-slot: never shown as held by a cap / the CPU
+    const lw = leaderRefusal({ ...spec, now });
+    if (lw) { add(lw); if (permanent(lw)) continue; }
     const paused = readPause(spec.paused);   // RM-37: Hold the queue / Pause everything hold every queued run; Pause check-ins none
-    if (holdsStarts(paused)) row.terms.push(pauseTerm(paused));
+    if (holdsStarts(paused)) add(reason('pause', pauseTerm(paused), { file: paused.file }));
     const info = infoOf(spec), caps = info?.caps || [], staleMs = spec.staleMs ?? STALE_MS;
     row.caps = caps;
     row.account = onAccount(info);   // GAP-1 (holds.mjs): "every queued Claude run held" counts the rows the usage guard applies to
     const usage = accountRefusal(spec, now);
-    if (usage) row.terms.push(`usage: ${usage}`);
-    const lim = limitRefusal(state, spec, { limits: (L ??= openLimits(state, { now })) });   // META-LIMIT-GATE: waits for the reset, holds no cap
-    if (lim) row.terms.push(lim);
+    if (usage) add({ ...usage, text: `usage: ${usage.text}` });
+    const lim = limitGate(state, spec, { limits: (L ??= openLimits(state, { now })) });   // META-LIMIT-GATE: waits for the reset, holds no cap
+    if (lim) add(lim);
     const land = isLandingStage(q.stage), bc = caps.filter(k => blocked.has(k) && (!land || landRows.has(blocked.get(k))));   // merge-slot: lane rows never block a merge
-    if (bc.length) row.terms.push(`cap ${bc.join(', ')}: kept for ${[...new Set(bc.map(k => blocked.get(k)))].join(', ')} (fill order per cap)`);
-    for (const h of heldTrees(spec, staleMs)) row.terms.push(heldWords(h));   // META-MERGELOCK: a rebase MERGE waits for its lane worktree too
-    { const sf = slotsFull(spec, staleMs); if (sf) row.terms.push(sf); }   // GAP-6: a MERGE waits for a merge slot
+    if (bc.length) {
+      const older = [...new Set(bc.map(k => blocked.get(k)))];
+      add(reason('cap-order', `cap ${bc.join(', ')}: kept for ${older.join(', ')} (fill order per cap)`, { keys: bc, runs: older }));
+    }
+    for (const h of heldTrees(spec, staleMs)) add(reason('tree', heldWords(h), drop({ tree: h.tree, run: h.run })));   // a rebase MERGE waits for its lane worktree too
+    { const sf = slotsFull(spec, staleMs); if (sf) add(sf); }
     const mr = mergeStageRefusal(spec, staleMs);   // META-GTP-MERGEQ piece 0: a rebase MERGE waits for its lane worktree
-    if (mr) row.terms.push(mr);
-    { const dw = dwarfWait(spec, staleMs); if (dw) row.terms.push(dw); }   // DWARVES 1.3: a busy pinned dwarf; holds no cap
-    { const ct = claimTerm(spec, (CL ??= new Map())); if (ct) { row.terms.push(ct.term); act?.claimHeld?.(q.id, ct); } }   // queue-stall: the claim door's no-network pre-check; holds no cap
+    if (mr) add(mr);
+    { const dw = dwarfWait(spec, staleMs); if (dw) add(dw); }
+    { const ct = claimTerm(spec, (CL ??= new Map())); if (ct) { add(reason('claim', ct.term, ct.home ? { home: ct.home } : undefined)); act?.claimHeld?.(q.id, ct); } }
     // lane-collide S1b: the collision door's judgement, re-done every pass (level-triggered); a held row names its holder or after (auto)
-    { const ct = collideTerm(spec, q, (CC ??= {}), now, queue.map(x => x.id), act ? {} : ring.rings); if (ct?.held) { row.terms.push(...ct.held.map(holdTerm)); act?.collideHeld?.(q.id, ct.j); } else if (ct) act?.collideHeld?.(q.id, null); }
-    if (row.terms.length) continue;   // the terms above wait without holding a cap for younger runs
+    const col = collideTerm(spec, q, (CC ??= {}), now, queue.map(x => x.id), act ? {} : ring.rings);
+    if (col?.held) { for (const h of col.held) add(reason('collide', holdTerm(h), { lanes: [h.other] })); act?.collideHeld?.(q.id, col.j); }
+    else if (col) act?.collideHeld?.(q.id, null);
+    if (row.reasons.length) continue;   // the reasons above wait without holding a cap for younger runs
+    const capacity = r => { add(r); if (blocksCap(r)) for (const k of caps) blocked.set(k, q.id); };
     const reserve = land || isPrFix(q, prs) || q.main_fix ? 0 : Math.max(0, Number({ ...FILL_DEFAULTS, ...(spec.policy?.fill || {}) }.merge_reserve) || 0);   // pr-fix-first, W6: a red PR's or main's fix may take a kept slot
     const full = capFull(spec, staleMs, pending, { reserve, waiting: reserve ? landing.size + othersLanding() : 0 });
-    if (full) { row.terms.push(`cap: ${full}`); if (!full.includes('fill.merge_reserve')) for (const k of caps) blocked.set(k, q.id); continue; }   // a reserve refusal holds no cap
+    if (full) { capacity({ ...full, text: `cap: ${full.text}` }); continue; }
     const slot = inMergeSlot(spec, staleMs, pending);   // merge-slot: a merge in the merge slot passes the shares and the CPU gate
-    { const sv = !slot && caps.includes('max_claude_workers') && spec.kind !== 'checkin' ? shareGate(spec, q, staleMs) : null; if (sv) { row.terms.push(sv); for (const k of caps) blocked.set(k, q.id); continue; } }
+    { const sv = !slot && caps.includes('max_claude_workers') && spec.kind !== 'checkin' ? shareGate(spec, q, staleMs) : null; if (sv) { capacity(sv); continue; } }
     const rr = resourceGate(spec, res, slot);   // piece 5: machine pressure is global, so it holds no cap for later rows
-    if (rr) { row.terms.push(rr); continue; }
+    if (rr) { add(rr); continue; }
     // META-AUTH: last - only a launch that would go now probes / takes the canary (a held row must not spend the one launch)
-    { const a = authGate(spec, { now, probe: authProbe, dry: !act }); if (a) { row.terms.push(a); continue; } }
+    { const a = authGate(spec, { now, probe: authProbe, dry: !act }); if (a) { add(reason('auth', a, { harness: info.harness })); continue; } }
     row.ready = true; if (slot) row.merge_slot = true;
     if (!act) { pending.push(startFields(spec, info)); landing.delete(q.id); continue; }
     let next;
     try { next = act.start(q, spec); }
     catch (e) {
       row.ready = false;
-      if (e instanceof RunRefused) { row.terms.push(`refused: ${e.message}`); act.skipped?.(q.id, `refused: ${e.message}`); if (e.code === 4) for (const k of caps) blocked.set(k, q.id); continue; }
-      gone(`error: ${e.message}`); continue;
+      if (e instanceof RunRefused) {
+        if (permanent(e.reason)) { add(e.reason); continue; }
+        const text = `refused: ${e.reason.text}`;
+        capacity({ ...e.reason, text }); act.skipped?.(q.id, text);
+      } else add(reason('launch', `error: ${e.message}`, undefined, false));
+      continue;
     }
     act.started(q, next);
     landing.delete(q.id);
   }
   // work-order W2: holds written in this pass that close a ring are broken by the next pass at once (the filler's refill), not the next event
   if (act && ringCheck(state, queue, () => (E ??= makeEval(state))).release.length) act.again?.();
+  for (const row of rows) row.terms = row.reasons.map(r => r.text);
   return rows;
 }
 

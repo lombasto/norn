@@ -403,7 +403,7 @@ function laneLandCmd(pos, f, env, out, err) {
     // the merge leader as claimsPass reads it, local only (runs.mjs leaderRefusal): a synced home that does not lead only opens PRs
     const fed = homeOf(state) ? fedOf(ledgerConfig(fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null, { metaRoot: root, machineFile: mf })) : null;
     const why = fed ? leaderWhy(state, fed, { project: path.basename(path.resolve(state)), pol: syncPolicy(p.policy) }) : null;
-    const lines = landLane({ ...p, state }, state, { lane: pos[0], leader: fed ? { leader: !why, why } : null, cli: waitedMergeCli(state, metaCli(NORN_BIN)) });   // the tick's cli
+    const lines = landLane({ ...p, state }, state, { lane: pos[0], leader: fed ? { leader: !why, why: why?.text ?? null } : null, cli: waitedMergeCli(state, metaCli(NORN_BIN)) });   // the tick's cli
     for (const l of lines) out(l);
     if (!lines.length) out(`lane ${pos[0]}: nothing on its path to main`);
     return 0;
@@ -530,7 +530,7 @@ export function readyCmd(argv, env, out, err) {
     }
     const { state } = where(flags, env);
     const rows = readiness(state);
-    if (flags.json) { out(JSON.stringify(rows, null, 1)); return 0; }
+    if (flags.json) { out(JSON.stringify(rows.map(({ reasons, ...row }) => row), null, 1)); return 0; }
     for (const r of rows) out(`${r.id}  lane ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''}  ${r.priority ?? '-'}  ${readyWords(r)}`);
     if (!rows.length) out('no queued run');
     return 0;

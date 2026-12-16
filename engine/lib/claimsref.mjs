@@ -12,7 +12,7 @@ import { refSha } from './gitfacts.mjs';
 import { withLock } from './records.mjs';
 import { writeBlob } from './ledger.mjs';
 
-export class ClaimsError extends Error {}
+export class ClaimsError extends Error { constructor(msg, operation) { super(msg); this.operation = operation; } }
 
 export const CLAIMS = 'refs/heads/claims';
 export const SYNC_CLAIMS = 'refs/sync/claims';
@@ -26,8 +26,8 @@ export function rgit(f, args, { input, ok = [0], index } = {}) {
   for (const k of ['GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE']) delete env[k];
   if (index) env.GIT_INDEX_FILE = index;
   const r = boundedSync('git', args, { env, input, timeout: 120000, maxBuffer: 64 * 1024 * 1024 });
-  if (r.error) throw new ClaimsError(`git ${args[0]}: ${r.error.message}`);
-  if (!ok.includes(r.status)) throw new ClaimsError(`git ${args[0]} failed (${r.status}): ${(r.stderr || '').trim().split('\n').pop()}`);
+  if (r.error) throw new ClaimsError(`git ${args[0]}: ${r.error.message}`, args[0]);
+  if (!ok.includes(r.status)) throw new ClaimsError(`git ${args[0]} failed (${r.status}): ${(r.stderr || '').trim().split('\n').pop()}`, args[0]);
   return { out: r.stdout, status: r.status, err: r.stderr };
 }
 /** the machine's own repo exists (a bare repo; the ledger's when the ledger is on) */
