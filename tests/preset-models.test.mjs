@@ -10,10 +10,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findExe } from '../engine/lib/paths.mjs';
 import { presetFor, presetExe, presetProblems } from '../engine/lib/presets.mjs';
-import { BUILT_IN, mergeCatalogue, readModelList, refreshCatalogue, catalogueFile, loadCatalogue, sourceLines, routingModels, labelOf, modelInfo, listOf, listWords } from '../engine/lib/models.mjs';
+import { BUILT_IN, mergeCatalogue, readModelList, refreshCatalogue, refreshDue, catalogueFile, loadCatalogue, sourceLines, routingModels, labelOf, modelInfo, listOf, listWords } from '../engine/lib/models.mjs';
+import { doctor } from '../engine/lib/setup.mjs';
+import { tickModels } from '../engine/lib/tick.mjs';
+import { startRanked } from '../engine/lib/delegate.mjs';
 import { familyOf } from '../engine/lib/usage.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
-import { launchParts, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
+import { launchExe, launchParts, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
 import { catalogueOf, knownEfforts, knownModels, launchArgsRefusal, launchModels } from '../engine/lib/launchargs.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -44,6 +47,94 @@ const HARNESS = { claude: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c
   codex: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/codex.exe', how: 'codex debug models', error: null, models: [{ id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' }], aliases: {} },
   agy: { at: '2026-12-14T08:00:00.000Z', ok: true, cli: 'C:/c/agy.exe', how: 'agy models', error: null, models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon' }], aliases: {} } };
 const seed = m => { fs.mkdirSync(m.state, { recursive: true }); fs.writeFileSync(catalogueFile(m.state), JSON.stringify({ refreshed: '2026-12-14T08:00:00.000Z', sources: HARNESS })); };
+
+function register(m, entries) {
+  const projects = Object.entries(entries).map(([name, executors]) => {
+    const config = path.join(m.root, name + '.json');
+    fs.writeFileSync(config, JSON.stringify({ schema: 1, name, title: name, root: fwd(m.root), executors }));
+    fs.mkdirSync(path.join(m.state, name), { recursive: true });
+    return { name, config };
+  });
+  fs.mkdirSync(path.join(m.root, 'local'));
+  fs.writeFileSync(path.join(m.root, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwd(m.home), node: process.execPath, projects,
+    scheduler: { kind: 'cron', name: '', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' } }));
+  return projects[0].config;
+}
+
+test('preset discovery: doctor asks the install_dirs CLI and prints the stored list without a project listing', async () => {
+  const m = machine(), out = [], exe = fakeGrok(installDir(m), answers);
+  register(m, { demo: {} });
+  await doctor({ env: m.env, out: l => out.push(l) });   // no controller on this machine; only the model check matters
+  const s = JSON.parse(fs.readFileSync(catalogueFile(m.state), 'utf8')).presets?.grok;
+  assert.equal(s?.cli, exe);
+  assert.deepEqual(s.models, readModelList(SAMPLE, GROK().model_list).models);
+  assert.match(out.join('\n'), /^ok grok models: 56 offered .*default grok-4\.7$/m);
+});
+
+test('preset discovery: refresh defaults to the shipped lists and isolates a timeout from a successful preset', () => {
+  const m = machine(), exe = fakeGrok(installDir(m)), asked = [];
+  const run = s => { asked.push(s); return s.exe === exe ? { status: 0, stdout: SAMPLE } : { error: 'ETIMEDOUT' }; };
+  const r = refreshCatalogue(m.state, { machine: { codex: { exe: fakeGrok(m.bin) } }, env: { ...m.env, PATH: '' }, run });
+  assert.equal(r.sources.codex.ok, false);
+  assert.equal(r.presets?.grok.ok, true);
+  assert.deepEqual(asked.map(s => s.timeout_ms), [20000, 20000]);
+});
+
+test('preset discovery: a new install is due after a fresh refresh without it; success and failure both wait a day', () => {
+  const m = machine(), due = now => refreshDue(m.state, now, { env: m.env });
+  const refresh = run => refreshCatalogue(m.state, { machine: {}, env: m.env, now: T0, run });
+  refresh();
+  assert.equal(due(T0), false);
+  fakeGrok(installDir(m), answers);
+  assert.equal(due(T0), true);
+  assert.equal(fs.existsSync(path.join(installDir(m), 'argv.json')), false, 'checking due never starts the CLI');
+  for (const result of [{ status: 1 }, { status: 0, stdout: SAMPLE }]) {
+    const s = refresh(() => result).presets.grok;
+    assert.equal(s.ok, result.status === 0);
+    assert.equal(due(T0 + 1), false);
+    assert.equal(due(T0 + 24 * 3600e3), true);
+  }
+});
+
+test('preset discovery: tick sees a missing row through the process env but respects its 30 minute start mark', () => {
+  const m = machine(), state = path.join(m.state, 'demo'), env = process.env;
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(catalogueFile(m.state), JSON.stringify({ refreshed: new Date(T0).toISOString(), sources: HARNESS, presets: { other: { ok: true } } }));
+  fakeGrok(installDir(m));
+  const tick = now => tickModels(m, state, { now, spawnFn: () => ({ pid: 7 }) });
+  try {
+    process.env = m.env;
+    assert.equal(tick(T0), 'models refresh: started pid 7');
+    assert.equal(tick(T0 + 29 * 60e3), null);
+    assert.equal(tick(T0 + 30 * 60e3), 'models refresh: started pid 7');
+  } finally { process.env = env; }
+});
+
+test('preset discovery: caps names an unlisted install only until another registered project lists it', () => {
+  const m = machine(), selected = register(m, { demo: {}, second: {} });
+  fakeGrok(installDir(m), 'console.log("1.0.0");');
+  const caps = (...args) => {
+    const out = [];
+    assert.equal(main(['executors', '--caps', '--project', selected, ...args], m.env, l => out.push(l), assert.fail), 0);
+    return out.join('\n');
+  };
+  const note = /^note grok is installed but no project lists it: .*executors\.<name>.*"preset": "grok"/m;
+  assert.match(caps(), note);
+  fs.writeFileSync(path.join(m.root, 'second.json'), JSON.stringify({ schema: 1, name: 'second', title: 'Second', root: fwd(m.root), executors: { scout: { preset: 'grok', model: 'local' } } }));
+  assert.doesNotMatch(caps(), note);
+  const rows = JSON.parse(caps('--json'));
+  assert.equal(rows.find(r => r.name === 'grok').listed, true);
+  assert.ok(!rows.some(r => r.name === 'scout'), 'only the selected project contributes executor rows');
+});
+
+test('preset discovery: launch and delegate name the same locations checked for a missing program', () => {
+  const m = machine(), env = m.env;
+  for (const [p, where] of [[GROK(), 'PATH, {home}/.grok/bin'], [{ ...GROK(), exe: fwd(path.join(m.bin, 'absent')) }, 'explicit path'], [{ ...GROK(), install_dirs: [] }, 'PATH']]) {
+    const message = `executor scout: preset grok: exe ${p.exe} is not detected (checked ${where}) - install it or set executors.scout.exe`;
+    assert.throws(() => launchExe('scout', p, {}, env), { message });
+    assert.throws(() => startRanked({ candidates: ['scout'], providers: { scout: p }, env }, assert.fail), { message });
+  }
+});
 
 // The project calls its executor scout, not the name of its preset. Only the state home's file supplies the second model.
 function presetLaunch() {
@@ -288,9 +379,6 @@ test('(f) refresh with a fake preset CLI: its source is written with ids and def
   const opts = routingModels(cat);
   assert.ok(opts.includes('grok-4.7') && opts.includes('kimi-k3'), 'a routing row offers the preset\'s ids');
   assert.equal(opts.length, new Set(opts).size, 'each id once');
-  // a preset not asked (no env: norn doctor) keeps its source
-  refreshCatalogue(m.state, { machine: {}, presets: { grok: presetFor('grok') }, now: T0 + 1 });
-  assert.equal(JSON.parse(fs.readFileSync(catalogueFile(m.state), 'utf8')).presets.grok.at, '2026-12-15T10:00:00.000Z');
 });
 
 test('(g) the fake CLI exits 1: an error row for that source, its last list kept, the others untouched; norn models refresh still exits 0', () => {
