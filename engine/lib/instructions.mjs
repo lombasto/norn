@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
-import { genStates, frontmatter } from './setup.mjs';
+import { genStates } from './setup.mjs';
 import { loadState } from './records.mjs';
 import { NID } from './nid.mjs';
 import { threadFile } from './chatact.mjs';
@@ -246,7 +246,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
   const out = [], when = changedOf([...rows.values()].filter(r => isFile(r.path)).map(r => r.path), git);
   for (const r of rows.values()) {
     const disk = readText(r.path), exists = disk != null, text = disk ?? r.planned ?? null;   // a missing gen target: the size it will have
-    const fm = text != null && /SKILL\.md$/i.test(r.path) ? frontmatter(text).meta : null;
+    const fm = text != null && /SKILL\.md$/i.test(r.path) ? frontOf(text).meta : null;
     const tokens = tokensOf(text ?? ''), desc = fm ? tokensOf(`${fm.name || ''}: ${fm.description || ''}`) : tokens;
     const load = LOADS.find(c => r.loads.some(s => s.class === c)) || 'on-demand';
     const full = r.loads.some(s => ['session', 'checkin', 'chat', 'role'].includes(s.class) && s.part !== 'description');

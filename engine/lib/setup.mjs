@@ -77,20 +77,6 @@ function rendered(src, p, home) {
   return Buffer.from(renderText(b.toString('utf8'), p, home));
 }
 
-/** Claude-style frontmatter: `key: value` lines (the first colon splits), `[a, b]` = list. { meta, body }. */
-export function frontmatter(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  if (!m) return { meta: {}, body: text };
-  const meta = {};
-  for (const l of m[1].split(/\r?\n/)) {
-    const i = l.indexOf(':');
-    if (i <= 0 || /^\s/.test(l)) continue;
-    const k = l.slice(0, i).trim(), v = l.slice(i + 1).trim();
-    meta[k] = /^\[.*\]$/.test(v) ? v.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean) : v;
-  }
-  return { meta, body: text.slice(m[0].length) };
-}
-
 // One pack per installed family with at least one open executor (both the shared and the model cap must allow it).
 // A project CLI gets its own named pack; API providers use the account CLI's instructions.
 function packTargets(p, machine, caps = capsInForce(p.meta)) {

@@ -6,8 +6,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fwd } from './config.mjs';
 import { loadState, idNum } from './records.mjs';
 import { norm } from './strays.mjs';
+import { resultDir, readResult, NO_RESULT } from './result.mjs';
+import { findTranscript } from './harness/claude.mjs';
 import { parseReady, inScope } from './ready.mjs';
 
 /** the state dir and every sibling state dir with runs.jsonl: the projects that share this machine's worker caps (D11) */
@@ -33,6 +36,62 @@ export function runFacts(stateDirs) {
     for (const r of runs) if (r.data.worktree && !['running', 'queued'].includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
   }
   return { live, ended };
+}
+
+// ---------- Evidence the sweep reads before it changes a run ----------
+const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; /* missing or torn evidence: try the next source */ } };
+export const readRunSpec = (state, run) => readJson(path.join(state, 'runs', run + '.spec.json'));
+// The second signal (owner report 2026-11-19): a stale .hb alone is never a death. The run's own output (its log, its transcript, the
+// newest mtime) -> ms, or null when there is none. Spec fields fill in what the start record lacks (projectsDir is the spec's only).
+export function runActivityMs(state, it) {
+  const spec = readRunSpec(state, it.id) || {}, d = it.data || {};
+  let t = null;
+  for (const f of [d.log ?? spec.log, d.transcript ?? findTranscript(spec.projectsDir, d.session_id ?? spec.session_id)]) {
+    if (!f) continue;
+    try { const m = fs.statSync(f).mtimeMs; if (t === null || m > t) t = m; } catch { /* no mtime yet: try the other output */ }
+  }
+  return t;
+}
+
+// supervisor-trace S1 (RUN-b-1046 / RUN-b-1101 died in their first second and said nothing: stdio was 'ignore'): a supervisor's stdout +
+// stderr go to <base>.boot.log beside its run log - what node prints before the run log is open (an import that throws, an OOM abort)
+export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
+export const runLog = (state, it) => it.data?.log ?? readRunSpec(state, it.id)?.log;
+const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
+/** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
+ * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
+export function bootWords(state, it) {
+  const log = runLog(state, it);
+  if (!log) return '';
+  let text;
+  try { const fd = fs.openSync(bootPath(log), 'r'); try { const n = fs.fstatSync(fd).size, len = Math.min(n, BOOT_TAIL), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, n - len); text = b.toString('utf8'); } finally { fs.closeSync(fd); } }
+  catch { return ''; /* no readable boot log: leave the reason unchanged */ }
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty';
+}
+
+// MAIL-28 (2): a supervisor deletes its heartbeat as it exits; when its end record did not land (refused: RUN-80, RUN-89) the run still
+// read running, and the sweep saw no heartbeat and recorded it lost, cause no-start - a certain death, so relaunchLost relaunched a run
+// that had finished. What a finished run leaves: its supervisor's end data (END_FILE, written before the record), its result.json, its
+// log's exit line (exitLine false: the end data and the result only - RM-a-121: a live supervisor's exit line is no end). -> { data, from } | null
+const END_FILE = 'end.json';
+export const endFilePath = (state, run) => path.join(resultDir(state, run), END_FILE);
+export function endEvidence(state, run, { exitLine = true } = {}) {
+  const e = readJson(endFilePath(state, run));
+  if (e?.run === run && e.data && typeof e.data === 'object') return { data: e.data, from: `its supervisor's end data (${END_FILE})` };
+  const log = readRunSpec(state, run)?.log;
+  let text = ''; try { text = log ? fs.readFileSync(log, 'utf8') : ''; } catch { /* unreadable log: only the result can settle it */ }
+  const m = [...text.matchAll(/^\S+ exit=(\S+)/gm)].at(-1), code = m && /^-?\d+$/.test(m[1]) ? Number(m[1]) : null;
+  const dir = resultDir(state, run), r = readResult(dir, { run });
+  if (r && !r.error && (!m || code === 0)) {
+    const data = { exit: code, outcome: r.outcome, outcome_source: 'result', result: fwd(dir) };
+    if (r.why != null) data.why = r.why;
+    if (r.summary != null) data.summary = r.summary;
+    if (r.handoff) data.handoff = fwd(r.handoff);
+    if (r.checklist != null) data.checklist = r.checklist;
+    return { data, from: 'its result.json' };
+  }
+  return m && exitLine ? { data: { exit: code, outcome: code === 0 ? NO_RESULT : 'crash', outcome_source: 'exit' }, from: `its log's exit line (exit=${m[1]})` } : null;
 }
 
 // ---------- DWARVES S2: box-score facts (pure) ----------
