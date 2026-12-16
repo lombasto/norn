@@ -1,6 +1,7 @@
 // `norn run|stop|requeue|hook|done|pause|resume|scope|mail|wait` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { record, loadState, RecordError, roleAddr, homeOf, RUN_ID_RE, fold, readEvents, recordsFile } from '../../lib/records.mjs';
 import { sleepMs } from '../../lib/views.mjs';
 import { NID } from '../../lib/nid.mjs';
@@ -178,7 +179,7 @@ export function waitEndWords(state, it, ex, entry) {
 }
 
 // One monotonic deadline covers the queue, its fill and the worker. A withdrawal is terminal, even if someone requeues it.
-function waitRun(state, id, project, out, waitMs) {
+async function waitRun(state, id, project, out, waitMs, alive) {
   const deadline = performance.now() + waitMs, left = () => Math.max(0, deadline - performance.now());
   const read = () => fold(readEvents(recordsFile(state, 'run'))).items[id];
   const failed = why => { out(`${id} --wait: ${why}`); return 1; };
@@ -200,11 +201,12 @@ function waitRun(state, id, project, out, waitMs) {
   }
   if (!it || ['queued', 'filled'].includes(it.state)) return failed('cannot identify the worker');
   // The supervisor writes end before it finishes auth and queue work (CIRED-ba33455).
+  // It can be our own child. Yield between probes so libuv can reap it: without /proc even a zombie answers kill(pid, 0).
   const sup = it.end?.supervisor_pid, until = Math.min(deadline, performance.now() + 120000);
-  while (sup && running(sup)) {
+  while (sup && alive(sup)) {
     const ms = until - performance.now();
     if (ms <= 0) return failed('timed out waiting for supervisor exit');
-    sleepMs(Math.min(ms, 100));
+    await sleep(Math.min(ms, 100));
   }
   const ex = it.data.executor;
   out(`${id} ${waitEndWords(state, it, ex, project?.executors?.[ex])}`);
@@ -217,7 +219,7 @@ export function runRefusal(e, json, out) {
   return e.code;
 }
 
-export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3 } = {}) {
+export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3, alive = running } = {}) {
   const [cmd, ...rest] = argv;
   let json = false;
   try {
@@ -300,8 +302,9 @@ export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3 } = {}) {
     }
     const log = json ? err : out;
     if (r.queued && o.after?.length) fillOutside(state, 'run', log);   // S4: met now = starts now
-    return flags.wait ? waitRun(state, r.run, project, log, waitMs) : 0;
-  } catch (e) {
+    return flags.wait ? waitRun(state, r.run, project, log, waitMs, alive).catch(onError) : 0;
+  } catch (e) { return onError(e); }
+  function onError(e) {
     if (e instanceof RunRefused) return runRefusal(e, json, out);
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd === 'run' ? RUN_SHORT : RUN_USAGE[cmd] || RUN_USAGE.run));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
