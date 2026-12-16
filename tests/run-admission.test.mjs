@@ -104,10 +104,10 @@ test('--wait lets the loop reap the supervisor between probes; a live supervisor
 });
 
 test('--wait sees an unreaped child exit without /proc', { skip: process.platform === 'win32' && 'Windows has no zombie processes' }, async () => {
-  const child = spawn(process.execPath, ['-e', ''], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', ''], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   // Block this parent until the kernel reports Z. A turn here would let libuv reap our evidence.
-  waitForSync(() => execFileSync('ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8' }).trim().startsWith('Z'),
+  waitForSync(() => execFileSync('ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8', windowsHide: true }).trim().startsWith('Z'),
     { what: 'unreaped child', capMs: 10000 });
   const alive = pid => running(pid, { proc: null });
   assert.equal(alive(child.pid), true, 'kill(pid, 0) still answers');
