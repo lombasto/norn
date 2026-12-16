@@ -44,6 +44,8 @@
 // STYLES: no warm start, no idle stop, no Settings roll (a pick applies to the next message's command line), and a message sent while a
 // turn runs waits in Norn for a turn of its own - the live taken goes out when its process starts. Stop ends the turn's process
 // tree; the hand-off and a wake are turns of their own; the thread has a start line per turn and no stop line for a clean one.
+// S13: a clean exit with no turn line after a failed tool result and no further text ends the turn { ok: false, subtype: tool_failed,
+// error }. The message stays unanswered (S10b), but the tool's error is not a failure of the seat.
 // RM-b-106 S4: the style cold is turns with no session (STYLES session false): every process a fresh one (resume false, its own session id,
 // no segment per vendor id), each message after a segment's first carries the cold carry (the segment's last turns); no context, so no
 // hand-off of its own - a takeover from it is forced, /compact says there is nothing to hand off.
@@ -276,9 +278,9 @@ export function seatMark(p, name, now = Date.now()) { const m = marksOf(p.state)
 export const seatAway = p => seats.of(p.state).away ?? null;
 // S10b: m = the mark of name, or null = none (a turn of it ended ok); a file is written only when it changes
 function markSeat(state, name, m) { const all = marksOf(state); if (!m && !all[name]) return; if (m) all[name] = m; else delete all[name]; seats.save(state, `the seat mark of ${name}`); }
-/** b86-gaps S6: a turn is in flight - an owner line (E1: or a wake) not answered yet: by a turn, a stop or a Norn answer (a slash command's).
- *  S2: in a segment of style turns (S4: or cold) each owner line has a turn of its own (a turn or a Norn answer answers one; a hand-off turn none; only a
- *  shutdown's stop drops the ones still waiting); in a stream one a turn answers every line it took. */
+/** b86-gaps S6: is a turn still in flight? Even tool_failed ends the wait here; pendingMessages tracks unanswered words separately.
+ *  S2: in turns or cold each turn or Norn answer closes one owner line or wake (a hand-off turn none; only shutdown drops the queue).
+ *  In stream a turn closes every line it took. */
 export function turnRunning(lines) {
   let owed = 0, one = false, ho = false;
   for (const l of lines) {
@@ -948,7 +950,8 @@ export async function createChat(o) {
       if (kind === 'turn') {   // L1: busy clears BEFORE the result line goes out - a subscriber of that line reads busy false
         messages.result(me); me.turned = true;
       }
-      append(kind, data);
+      const written = append(kind, data);
+      if (me.style.name === 'turns') trackTool(me, written);
       if (kind === 'tool') me.doing = `running ${String(data.name).replace(/^mcp__norn__/, '')}`;
       else if (kind === 'text') me.doing = 'writing';
       if (kind === 'turn') turnOut(me, data);
@@ -1062,11 +1065,26 @@ export async function createChat(o) {
     if (session.rolling === 'settings' || session.rolling === 'clear') session.restart(me);
     else if (!me.style.lasts && !closing) between(me);
   }
+  // S13: fold this process's thread lines as they go out. Calls can overlap; only the last result matters, not the last tool started.
+  function trackTool(me, l) {
+    if (l.kind === 'tool') (me.tools ??= new Map()).set(l.id, l.name);
+    else if (l.kind === 'result') {
+      me.toolError = l.is_error ? { name: me.tools?.get(l.id), text: l.text } : null;
+      me.tools?.delete(l.id);
+    } else if (l.kind === 'text' && l.text.trim()) me.toolError = null;
+  }
   // turns: the hub's turn line (cut: Norn or the owner ended it); S10b: an ok one clears the seat's mark
   function hubTurn(me, why, code, err, cut) {
-    append('turn', cut ? { ok: false, subtype: cut } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) });
+    if (cut) append('turn', { ok: false, subtype: cut });
+    else if (code !== 0) append('turn', { ok: false, subtype: null, error: err || `${why} ${code ?? ''}`.trim() });
+    else if (me.toolError) {
+      const { name, text } = me.toolError, tool = name ? toolName(name.replace(/^mcp__norn__/, '')) : 'a tool call';
+      const next = me.handoff ? '' : ' Your next message continues in the same session.';
+      append('turn', { ok: false, subtype: 'tool_failed', error: `The turn ended without an answer because ${tool} failed.${next}${text ? ` Tool error: ${text}` : ''}` });
+    } else append('turn', { ok: true, subtype: null });
     estimate(me);
     if (cut) messages.answered(me);
+    else if (code === 0 && me.toolError) crashes = 0;   // clean process, no answer: leave the owner's words in told for a later seat failure
     else if (code === 0) turnOk(me);
   }
   const failedEnd = (me, why, code) => (why === 'spawn' || (why === 'exit' && !!code)) && (me.style.lasts || !me.turned);
