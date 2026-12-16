@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fwd } from './config.mjs';
-import { idNum as num } from './records.mjs';
+import { idNum as num } from './nid.mjs';
 import { laneIndex } from './laneindex.mjs';
 import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
 

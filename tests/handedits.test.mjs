@@ -5,8 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { record, loadState } from '../engine/lib/records.mjs';
-import { writeViews, VIEW_FILES } from '../engine/lib/views.mjs';
+import { record, refreshViews } from '../engine/lib/records.mjs';
+import { VIEW_FILES } from '../engine/lib/views.mjs';
 import { handEdits, takeBack, keepEdit, handEditDiff } from '../engine/lib/handedits.mjs';
 import crypto from 'node:crypto';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
@@ -17,23 +17,23 @@ test('handEdits / keepEdit / takeBack: listed, kept per text, taken back with a 
   const state = path.join(mkTmp('meta-handedit-'), 'state', 'demo');
   fs.mkdirSync(state, { recursive: true });
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'first', via: 'chat' } });
-  writeViews(state, loadState(state));
+  refreshViews(state);
   const f = path.resolve(state, 'views', VIEW_FILES.directives);
   assert.deepEqual(await handEdits(state), [], 'a file Norn wrote is no hand edit');
   fs.appendFileSync(f, '\nmy own note\n');
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'second', via: 'chat' } });
-  assert.deepEqual(writeViews(state, loadState(state)).refused, [f], 'the guard refuses it (the quiet part this gap fixes)');
+  assert.deepEqual(refreshViews(state).refused, [f], 'the guard refuses it (the quiet part this gap fixes)');
   let e = await handEdits(state);
   assert.equal(e.length, 1); assert.equal(e[0].file, f); assert.equal(e[0].kept, false); assert.match(e[0].hashFile, /hashes\.json$/);
   await keepEdit(state, f);
   assert.equal((await handEdits(state))[0].kept, true, 'kept: the notice leaves');
-  assert.deepEqual(writeViews(state, loadState(state)).refused, [f], 'a kept file is still never overwritten');
+  assert.deepEqual(refreshViews(state).refused, [f], 'a kept file is still never overwritten');
   fs.appendFileSync(f, 'and more\n');
   assert.equal((await handEdits(state))[0].kept, false, 'a NEW hand edit brings the notice back');
   await assert.rejects(takeBack(state, path.join(state, 'nope.md')), /not a hand-edited generated file/);
   const hand = fs.readFileSync(f, 'utf8'), r = await takeBack(state, f);
   assert.equal(r.bak, f + '.bak'); assert.equal(fs.readFileSync(r.bak, 'utf8'), hand);
-  assert.deepEqual(writeViews(state, loadState(state)).written, [f], 'taken back: the next write regenerates it');
+  assert.deepEqual(refreshViews(state).written, [f], 'taken back: the next write regenerates it');
   assert.match(fs.readFileSync(f, 'utf8'), /second/); assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /my own note/);
   assert.deepEqual(await handEdits(state), []);
   fs.appendFileSync(f, 'again\n');
@@ -43,7 +43,7 @@ test('handEdits / keepEdit / takeBack: listed, kept per text, taken back with a 
 test('dashboard: the hand edit is a needs-you item; POST /api/handedit keeps it or takes it back (token-gated)', async () => {
   const f = await fixture();
   try {
-    writeViews(f.pa.state, loadState(f.pa.state), f.pa.views || {});
+    refreshViews(f.pa.state, f.pa.views || {});
     const file = path.resolve(f.pa.state, 'views', VIEW_FILES.directives);
     fs.appendFileSync(file, '\nhand line\n');
     const items = async () => (await f.get('/api/inbox?project=kestrel')).data.items.filter(i => i.type === 'handedit');
@@ -78,13 +78,13 @@ test('one file named c:\\... by one writer and C:\\... by another is one key: ne
   fs.mkdirSync(state, { recursive: true });
   const lower = s => s[0].toLowerCase() + s.slice(1), upper = s => s[0].toUpperCase() + s.slice(1);
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'first', via: 'chat' } });
-  writeViews(lower(state), loadState(state));
+  refreshViews(lower(state));
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'second', via: 'chat' } });
-  const r = writeViews(upper(state), loadState(state));
+  const r = refreshViews(upper(state));
   assert.deepEqual(r.refused, [], "the other writer's text is Norn's own");
   assert.match(fs.readFileSync(path.join(state, 'views', VIEW_FILES.directives), 'utf8'), /second/, 'and the view is current');
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'third', via: 'chat' } });
-  assert.deepEqual(writeViews(lower(state), loadState(state)).refused, [], 'and back again');
+  assert.deepEqual(refreshViews(lower(state)).refused, [], 'and back again');
   assert.deepEqual(await handEdits(lower(state)), [], 'no notice');
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(state, 'views', 'hashes.json'), 'utf8'))).length, 3, 'one key per view');
 });
@@ -95,10 +95,10 @@ const setup = () => {
   const state = path.join(mkTmp('meta-handedit-who-'), 'state', 'demo');
   fs.mkdirSync(state, { recursive: true });
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'first', via: 'chat' } });
-  writeViews(state, loadState(state));   // record() writes the views itself: these two calls find them unchanged
+  refreshViews(state);   // record() writes the views itself: these two calls find them unchanged
   const f = path.resolve(state, 'views', VIEW_FILES.directives), v1 = fs.readFileSync(f, 'utf8');
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'second', via: 'chat' } });
-  writeViews(state, loadState(state));
+  refreshViews(state);
   return { state, f, v1, v2: fs.readFileSync(f, 'utf8') };
 };
 const notice = e => inboxPanel('needs', { items: [{ type: 'handedit', id: 'edit-x', project: 'demo', file: e.file.split(path.sep).join('/'), created: e.edited, generated: e.generated, verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff, title: 'x changed outside Norn' }] }, { project: 'demo', now: Date.now() });

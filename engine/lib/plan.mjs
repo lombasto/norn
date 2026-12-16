@@ -6,8 +6,8 @@
 // R2: one line per real chain (a step = one lane + stage, newest run wins), a run's time = its whole family, ETAs count the merge,
 // one day-aware clock ("today 21:41", "Fri 02:13") with the zone named once, plain names (lane title, else the lane humanized).
 import path from 'node:path';
-import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, idNum, PRIORITIES } from './records.mjs';
-import { NID } from './nid.mjs';
+import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, PRIORITIES } from './records.mjs';
+import { NID, idNum } from './nid.mjs';
 import { namedBy } from './runchain.mjs';
 import { queueOf, readiness } from './runs.mjs';
 import { follow, linkTip } from './after.mjs';

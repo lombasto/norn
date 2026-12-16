@@ -35,7 +35,8 @@ import { loadRoadmap } from './roadmap.mjs';
 import { nextStage } from './planned.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
-import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { idNum } from './nid.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;

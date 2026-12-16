@@ -11,7 +11,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { readText, readdirS, statS, readJsonS, prime } from '../fsnap.mjs';
 import { atomicWriteAsync } from '../policy.mjs';
-import { homeOf, homeOfId, idNum } from '../records.mjs';
+import { homeOf, homeOfId } from '../records.mjs';
+import { idNum } from '../nid.mjs';
 import { loadRules, overridePlan, ruleTable } from './check.mjs';
 
 export const writtenFile = state => path.join(state, 'slop', 'rules-written.json');

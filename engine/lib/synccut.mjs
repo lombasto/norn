@@ -10,8 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { KINDS, readEvents, recordsFile, fold, loadState, homeOf, HOME_RE } from './records.mjs';
-import { writeViews } from './views.mjs';
+import { KINDS, readEvents, recordsFile, fold, refreshViews, homeOf, HOME_RE } from './records.mjs';
 import { buildTree, writeRoadmapView, roadmapViewPath } from './roadmap.mjs';
 import { commitLedger } from './ledger.mjs';
 import { fedOf } from './claimsref.mjs';
@@ -272,7 +271,7 @@ export function syncCut(o) {
   writeAtomic(path.join(state, 'home.json'), JSON.stringify({ id: home, bare_home: plan.bare_home, cut_at: new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z') }) + '\n');
   writeAtomic(path.join(state, 'ID-MAP.md'), idMap(project.name, home, plan, now));
   const views = [];
-  try { writeViews(state, loadState(state)); views.push('records'); } catch (e) { views.push('records views failed: ' + e.message); }
+  try { refreshViews(state); views.push('records'); } catch (e) { views.push('records views failed: ' + e.message); }
   try { writeRoadmapView(state, buildTree({ stateDir: state, project }), roadmapViewPath(state, project)); views.push('roadmap'); } catch (e) { views.push('roadmap view failed: ' + e.message); }
   const after = commitLedger(cfg, `sync cut ${project.name}: home ${home}`, ledgerOpts);
   return done({ applied: true, backup: fwd(snapshot.dir), views, ledger: after.sha || (after.noop ? 'noop' : after.error || 'refused') });

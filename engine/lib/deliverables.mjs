@@ -9,7 +9,8 @@
 // makes the deliverable land after that work (an automatic after in its done record, liveAfters / afterHold: the merge queue skips it).
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, loadState, loadShared, record, RecordError, HELD_EXIT, idNum, withLock } from './records.mjs';
+import { fold, readEvents, recordsFile, loadState, loadShared, record, RecordError, HELD_EXIT, withLock } from './records.mjs';
+import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { atomicWrite, POLICY_DEFAULTS } from './policy.mjs';

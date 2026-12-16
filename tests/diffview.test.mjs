@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { diffLines, diffWords, collapse, parsePatch, renderDiff, diffBlock, diffStats } from '../engine/dash/diffview.mjs';
-import { record, loadState } from '../engine/lib/records.mjs';
-import { writeViews, VIEW_FILES } from '../engine/lib/views.mjs';
+import { record, refreshViews } from '../engine/lib/records.mjs';
+import { VIEW_FILES } from '../engine/lib/views.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -66,7 +66,7 @@ test('the diff viewer: the notice\'s View diff opens it over the page; side by s
   const f = await fixture();
   try {
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a directive with a long line that must wrap inside the viewer on a narrow phone screen and never push it sideways', via: 'chat' } });
-    writeViews(f.pa.state, loadState(f.pa.state), f.pa.views || {});
+    refreshViews(f.pa.state, f.pa.views || {});
     const file = path.resolve(f.pa.state, 'views', VIEW_FILES.directives);
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^<!--.*-->\n/, '').replace('long line', 'long hand-edited line') + 'a person\'s note\n');
     const e = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'handedit');

@@ -21,6 +21,19 @@ const run = (...args) => new Promise((res, rej) => {
   c.on('error', rej); c.on('exit', code => code === 0 ? res(JSON.parse(out)) : rej(new Error(`writer exit ${code}: ${err}`)));
 });
 
+test('a slow render that lost the view lock cannot undo a newer publication', () => {
+  const state = mkTmp('meta-guard-stale-'), hf = path.join(state, 'views', 'queue-hashes.json'), f = path.join(state, 'META-QUEUE.md');
+  writeGuarded(hf, f, 'current');
+  const slow = () => {
+    // Simulate expiry during the dry walk. The newer queue returns to the same text, so the old hash alone cannot detect it.
+    fs.writeFileSync(hf + '.lock', JSON.stringify({ ts: new Date(0).toISOString() }));
+    assert.equal(writeGuarded(hf, f, 'current'), 'unchanged');
+    return 'older';
+  };
+  assert.throws(() => writeGuarded(hf, f, slow), { code: 'EVIEWLOCK' });
+  assert.equal(fs.readFileSync(f, 'utf8'), 'current');
+});
+
 test('writers in four processes on one file and one hash file: none refuses another\'s text, and the hash ends equal to the file', async () => {
   const state = mkTmp('meta-guard-race-'), hf = path.join(state, 'views', 'queue-hashes.json'), f = path.join(state, 'META-QUEUE.md');
   const rs = await Promise.all(['a', 'b', 'c', 'd'].map(t => run(hf, f, t, '15')));

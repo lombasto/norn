@@ -8,12 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA, readJsonS, snap, newSnap, prime, forget } from './fsnap.mjs';
 import { heldEntry, memo, wrote, plainRead } from './livestate.mjs';
-import { writeViews, writeViewsAsync } from './views.mjs';
+import { recordViewSet, writeViewSet, writeViewSetAsync } from './views.mjs';
 import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './qreconcile.mjs';
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow, checkinJudged, replayScoresOf, claudeRank } from './floor.mjs';
 import { running } from './procs.mjs';
-import { NID } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
+import { NID, idNum, idHome } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
 import { before, LIVE } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it) and of the live states (the mail guard)
 import { unanswered, seenFresh, closingOf } from './qthread.mjs';   // unanswered: + held-reply S1, the owner's words that wait on a held lane
 
@@ -277,8 +277,6 @@ export const kindOfId = id => {
   for (const [k, d] of Object.entries(KINDS)) if (k !== 'lane' && new RegExp(`^${NID(d.prefix.slice(0, -1))}$`).test(id)) return k;
   return null;
 };
-export const idNum = id => Number(String(id).match(/-(\d+)$/)?.[1]);   // F8: the trailing number (a home id may hold digits: Q-b2-12)
-const idHome = id => String(id).match(/^[A-Z]+-([a-z][a-z0-9]{0,15})-\d+$/)?.[1] ?? null;
 
 export const recordsFile = (stateDir, kind = 'question') => path.join(stateDir, (KINDS[kind]?.file || 'records') + '.jsonl');
 /** the machine's crew store (crew.mjs): <state_root>/crew/crew.jsonl, beside the state dirs */
@@ -528,13 +526,16 @@ const joinFolds = (a, b) => ({ seq: a.seq, runs_seq: b.seq, next: { ...a.next, .
 // META-DASH-ASYNC R1: inside a primed dash request the snapshot's fold (lib/fsnap.mjs) - a lib that folds again (limitgate, ...) reads nothing
 // dash-speed S4: under a state store the fold is memoised by the versions of the logs it read (an append folds a NEW object)
 export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? memo(`state ${path.resolve(stateDir)}`, () => joinFolds(loadShared(stateDir, 'question'), withDwarves(fold(readEvents(recordsFile(stateDir, 'run'))), ownDwarves(stateDir))));
+async function homeFiles(stateDir) {
+  const hs = (await readdirA(path.join(stateDir, 'homes'))).filter(d => d.isDirectory()).map(d => path.join(stateDir, 'homes', d.name));
+  return [path.join(stateDir, 'relay.jsonl'), path.join(stateDir, 'sync', 'copy-integrity.json'),
+    ...hs.flatMap(d => [path.join(d, 'records.jsonl'), path.join(d, 'relay.jsonl')])];
+}
 /** META-DASH-ASYNC R1: loadState on fs.promises (the two records files read concurrently on the threadpool; the same fold) */
 // dash-speed S5: under a state store (the dashboard) its logs are memory: only what no store holds is primed, the fold is loadState's memo
 export async function loadStateAsync(stateDir) {
   if (await readTextA(path.join(stateDir, 'home.json')) !== null && homeOf(stateDir)) {   // a synced dir: the copies primed, then the merged fold
-    const hs = (await readdirA(path.join(stateDir, 'homes'))).filter(d => d.isDirectory()).map(d => path.join(stateDir, 'homes', d.name));
-    await prime({ files: [recordsFile(stateDir, 'question'), recordsFile(stateDir, 'run'), crewFile(stateDir), path.join(stateDir, 'relay.jsonl'), path.join(stateDir, 'sync', 'copy-integrity.json'),
-      ...hs.flatMap(d => [path.join(d, 'records.jsonl'), path.join(d, 'relay.jsonl')])].filter(f => !heldEntry(f)) });
+    await prime({ files: [recordsFile(stateDir), recordsFile(stateDir, 'run'), crewFile(stateDir), ...await homeFiles(stateDir)].filter(f => !heldEntry(f)) });
     return loadState(stateDir);
   }
   // the store's fold, with what it does not hold clean primed first: a log this process just appended to (wrote(): dirty until the
@@ -638,6 +639,25 @@ export function withLockAsync(file, work, opts = {}) {
   return runStepsAsync(lockSteps(file, opts), {
     work, read: fp.readFile, write: fp.writeFile, link: fp.link, unlink: fp.unlink, wait: ms => new Promise(r => setTimeout(r, ms)),
   });
+}
+
+// Refresh takes the same locks as an append, in the same order (records, then hashes). Read only after acquiring records.lock:
+// neither a request's cached fold nor a store awaiting its next poll can undo a later commit. Runs are not part of these views.
+const freshViews = (stateDir, paths) => recordViewSet(stateDir, plainRead(() => loadShared(stateDir, 'question')), paths);
+export function refreshViews(stateDir, paths = {}, role) {
+  fs.mkdirSync(stateDir, { recursive: true });
+  return withLock(lockOf(recordsFile(stateDir)), () => snap.run(newSnap(), () => writeViewSet(freshViews(stateDir, paths), role)));
+}
+async function primeRecords(stateDir, file = recordsFile(stateDir)) {
+  await prime({ files: [...new Set([file, recordsFile(stateDir), path.join(stateDir, 'home.json')])] });
+  if (file === recordsFile(stateDir) && homeOf(stateDir)) await prime({ files: await homeFiles(stateDir) });
+}
+export async function refreshViewsAsync(stateDir, paths = {}, role) {
+  await fs.promises.mkdir(stateDir, { recursive: true });
+  return withLockAsync(lockOf(recordsFile(stateDir)), () => snap.run(newSnap(), async () => {
+    await primeRecords(stateDir);
+    return writeViewSetAsync(freshViews(stateDir, paths), role);
+  }));
 }
 
 // ---------- validation ----------
@@ -1260,14 +1280,13 @@ function noteReopenFailure(stateDir, out, error) {
 export function record(stateDir, evIn, { beside, ...opts } = {}) {
   const c = recordCtx(stateDir, evIn, opts);
   fs.mkdirSync(stateDir, { recursive: true });
-  c.setIds(stateDir);
   try {
     const out = withLock(c.lock, () => {
-      const r = c.plan();
+      const r = snap.run(newSnap(), () => { c.setIds(stateDir); return c.plan(); });
       if (beside && r.out) { const f = beside.path(r.out.id); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, beside.text); }
       const fd = fs.openSync(c.file, 'a');
       try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); wrote(c.file); }
-      if (r.views) { const v = writeViews(stateDir, r.st, opts.views || {}); if (opts.onViews) opts.onViews(v); }
+      if (r.views) { const v = writeViewSet(recordViewSet(stateDir, r.st, opts.views || {})); if (opts.onViews) opts.onViews(v); }
       return r.out;
     });
     try { for (const e of runLaneReopens(stateDir, out)) record(stateDir, e, { ...opts, run: e.data.run }); }
@@ -1283,13 +1302,13 @@ export async function recordAsync(stateDir, evIn, { beside, ...opts } = {}) {
   await fp.mkdir(stateDir, { recursive: true });
   try {
     const out = await withLockAsync(c.lock, () => snap.run(newSnap(), async () => {
-      await prime({ files: [c.file, recordsFile(stateDir, 'lane'), path.join(stateDir, 'home.json')] });
+      await primeRecords(stateDir, c.file);
       c.setIds(stateDir);
       const r = c.plan();
       if (beside && r.out) { const f = beside.path(r.out.id); await fp.mkdir(path.dirname(f), { recursive: true }); await fp.writeFile(f, beside.text); }
       const fh = await fp.open(c.file, 'a');
       try { await fh.write(r.text); await fh.sync(); } finally { await fh.close(); wrote(c.file); }
-      if (r.views) { const v = await writeViewsAsync(stateDir, r.st, opts.views || {}, { role: 'dashboard' }); if (opts.onViews) opts.onViews(v); }
+      if (r.views) { const v = await writeViewSetAsync(recordViewSet(stateDir, r.st, opts.views || {}), 'dashboard'); if (opts.onViews) opts.onViews(v); }
       return r.out;
     }));
     try { for (const e of runLaneReopens(stateDir, out)) await recordAsync(stateDir, e, { ...opts, run: e.data.run }); }

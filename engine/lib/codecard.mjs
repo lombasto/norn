@@ -11,7 +11,7 @@ import { graphAt, dependents, fans } from './codegraph.mjs';
 import { readSignals } from './codesignals.mjs';
 import { testsFor, IMPACT_FILE } from './testtimes.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { idNum } from './records.mjs';
+import { idNum } from './nid.mjs';
 import { usageOfRun, homeSessions } from './cost.mjs';
 import { runTranscript } from './standing.mjs';
 import { transcriptReads } from './readev.mjs';
