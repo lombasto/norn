@@ -13,6 +13,8 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { record, recordsFile } from '../engine/lib/records.mjs';
 import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
+import { plan } from '../engine/lib/setup.mjs';
+import { frontOf } from '../engine/lib/instrchecks.mjs';
 import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS, LOAD_LABEL } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
@@ -101,6 +103,29 @@ test('discovery per harness on a fixture repo: repo + nested + user + rules + ch
   assert.equal(sk.load, 'session'); assert.ok(sk.standing_tokens < sk.tokens && sk.standing_tokens > 0, JSON.stringify(sk) + 'a skill costs its description per session');
   for (const r of rows) assert.ok(r.id && r.path && Number.isInteger(r.tokens) && Number.isInteger(r.lines), JSON.stringify(r));
   assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'ids are unique');
+});
+
+for (const [label, text, name, description, family, ok] of [
+  ['plain', '---\nname: foo\ndescription: Run tests\n---\nBody', 'foo', 'Run tests', 'claude', true],
+  ['quoted description', '---\nname: foo\ndescription: "Run: tests"\n---\nBody', 'foo', 'Run: tests', 'claude', true],
+  ['block list', "---\nname: foo\ndescription: 'Run tests'\nharnesses:\n  - 'codex'\n---\nBody", 'foo', 'Run tests', 'codex', true],
+  ['inline list', '---\nname: foo\ndescription: Run tests\nharnesses: ["codex"]\n---\nBody', 'foo', 'Run tests', 'codex', true],
+  ['CRLF', '---\r\nname: "foo"\r\ndescription: Run tests\r\n---\r\nBody', 'foo', 'Run tests', 'claude', true],
+  ['missing opener', 'name: foo\ndescription: Run tests\n---\nBody', '', '', 'claude', true],
+  ['missing closer', '---\nname: foo\ndescription: Run tests\nBody', '', '', 'claude', false],
+  ['malformed list keeps valid fields', '---\nname: foo\ndescription: [unfinished\n---\nBody', 'foo', '', 'claude', false],
+]) test(`skill frontmatter: installation and inventory agree on ${label}`, () => {
+  const { p, machine, pd } = fx();
+  machine.codex = { exe: 'codex' };
+  w(path.join(pd, 'skills', 'foo', 'SKILL.md'), text);
+  assert.equal(frontOf(text).ok, ok);
+  const { items } = plan(p, machine), pack = items.find(i => i.target.endsWith('.gem.md'));
+  const targets = items.filter(i => i.kind === 'skill').map(i => i.target);
+  assert.deepEqual(targets, [`${machine.home}/.${family}/skills/foo/SKILL.md`]);
+  assert.ok(pack.body.toString().includes(`/foo/SKILL.md when ${description}\n`));
+  const rows = discover(p, { machine, git: false }).filter(r => r.kind === 'skill');
+  assert.deepEqual(rows.map(r => r.path), targets);
+  assert.equal(rows[0].standing_tokens, tokensOf(`${name}: ${description}`));
 });
 
 test('daily cost from synthetic runs: tokens x the sessions that loaded it today; standing context per role', () => {
