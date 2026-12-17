@@ -790,7 +790,11 @@ function cliTool(a, ctx) {
     for (const w of plan.said.words) guard(ctx, w, `norn ${plan.sub} --model`);
   }
   const argv = ['run --queue', 'lane claim', 'lane release'].includes(plan.sub) ? [...plan.argv, '--via', ctx.via] : plan.argv;
-  const r = ctx.cliRun(argv, { META_ROLE: 'controller' }, plan.machine ? [] : undefined);
+  // A carry waits for the first turn. Its exit code, not the promise itself, decides the card.
+  if (plan.sub === 'chat carry') return ctx.cliRunAsync(argv, { META_ROLE: 'controller' }).then(r => cliResult(plan, r));
+  return cliResult(plan, ctx.cliRun(argv, { META_ROLE: 'controller' }, plan.machine ? [] : undefined));
+}
+function cliResult(plan, r) {
   if (r.code) throw new ToolError(r.err || r.out || `norn ${plan.sub} exited ${r.code}`, r.code);
   const said = plan.sub.startsWith('rec ') && r.err ? `\n${r.err}` : '';   // pictures-view S5: a record verb's notes after its write (a picture not drawn) reach the model
   return { text: (r.out || `norn ${plan.sub}: done (no output)`) + said, data: { sub: plan.sub, out: r.out } };
@@ -819,6 +823,8 @@ function cardOf(t, a, ctx) {
       text: `Lands the tip you reviewed, ${tip}, on main: the merge queue merges main in, runs the gate and opens the pull request; GitHub merges it. If a newer DONE moved the tip since, this is refused: review that tip.` }; }
   if (t.name === 'norn_cli' && a.args[0] === 'calib') return { title: 'Reset the burn read (norn calib)', command: 'norn calib',
     text: "Claude Code's own live reading (the seven-day %, under 30 min old) becomes the week's anchor: calib_time_utc and calib_pct; at 10 % or more usd_per_pct is re-derived from the week start. The weekly estimate counts on from it." };
+  if (t.name === 'norn_cli' && a.args[0] === 'chat') return { title: `norn chat carry: ${who}`, command: 'norn ' + a.args.join(' '),
+    text: 'Start a fresh chat segment and send the hand-off file to its controller. Refused while a chat turn is running.' };
   if (t.name === 'norn_cli') return { title: `norn ${cliPlan(a.args, actOf(ctx)).sub}`, command: 'norn ' + a.args.join(' '),
     text: a.args[0] === 'collide' ? 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.' : a.args.includes('--batching') ? 'The merge-queue kill switch.' : 'Builds and gates a merge batch; its MERGE run moves main.' };
   return { title: t.name, text: clip(JSON.stringify(a), 600) };
