@@ -26,8 +26,8 @@ import { fedOf } from '../../lib/claimsref.mjs';
 import { slopOn, syncPolicy } from '../../lib/policy.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../../lib/delegate.mjs';
 import { askStart, askWait } from '../../lib/ask.mjs';
-import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold } from '../../lib/deliverables.mjs';
-import { doneTipOf, verdictOf } from '../../lib/dlvmerge.mjs';
+import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold, verdictRow } from '../../lib/deliverables.mjs';
+import { doneTipOf } from '../../lib/dlvmerge.mjs';
 import { readPrs } from '../../lib/prcache.mjs';
 import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
 import { laneWorld, lanesState, lanePathsFile } from '../../lib/lanestate.mjs';
@@ -242,9 +242,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (sub === 'park') refill();
       return 0;
     }
-    // hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the tip its last DONE left - refuse keeps that tip off
-    // main (the queue holds it; an armed GitHub auto-merge is taken back), accept lands it on a held lane and is what policy.merge.review =
-    // controller waits for. Critique P2: accept names the tip it reviewed (--tip); a newer DONE meanwhile refuses it (exit 3: review again)
+    // A refusal holds until acceptance at a newer DONE tip. Accept names the tip reviewed (--tip); a newer DONE meanwhile refuses it (exit 3).
     if (sub === 'accept' || sub === 'refuse') {
       if (!id) throw new RunError(`${sub} needs a DLV-n`);
       if (sub === 'accept' && !flags.tip) throw new RunError('accept needs --tip <sha>: the tip you reviewed');
@@ -258,11 +256,12 @@ export function deliverablesCmd(argv, env, out, err) {
       if (flags.tip && !(/^[0-9a-f]{7,40}$/.test(flags.tip) && tip.startsWith(flags.tip))) { out(`REFUSED: ${id}'s DONE tip is ${tip.slice(0, 9)}, not ${flags.tip}: a newer DONE needs a new review`); return 3; }
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: { tip, ...(flags.why ? { why: flags.why } : {}) } }, { views: false });
       out(`${e.id} ${sub === 'accept' ? 'accepted' : 'refused'} at ${tip.slice(0, 9)}`);
-      const url = sub === 'refuse' ? lastPrUrl(it) : null, pst = url ? readPrs(state)[url]?.state : null;
+      const current = loadDeliverables(state)[id], hold = verdictHold(verdictRow(current));
+      const url = sub === 'refuse' && hold ? lastPrUrl(current) : null, pst = url ? readPrs(state)[url]?.state : null;
       if (url && pst !== 'MERGED' && pst !== 'CLOSED') {   // critique P1: GitHub could merge it before the next tick: its auto-merge is taken back now
-        const h = holdAutoMerge(state, { dlv: id, url, gh: makeGh(), why: verdictHold({ id, done_tip: tip, verdict: verdictOf(loadDeliverables(state)[id]) }).why });
+        const h = holdAutoMerge(state, { dlv: id, url, gh: makeGh(), why: hold.why });
         out(`${url}: auto-merge off - ${h.why}`);
-      }
+      } else if (hold) out(`${id} held: ${hold.why}`);
       if (sub === 'refuse') refill();
       return 0;
     }

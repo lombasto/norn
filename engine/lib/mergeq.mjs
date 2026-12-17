@@ -65,7 +65,7 @@ function waitersOf(stateDir, runs) {
  * The queue: every DONE-not-merged deliverable that is open (not parked, superseded or dropped) and whose branch exists, in score order.
  * A row whose PR is open stays a row (landPass skips it: the owner merges it on GitHub); RM-b-69 S2: one whose PR was closed without a
  * merge is the owner's call (reopen, park or drop: the tick asks) - in held, never picked, updated or batched again. hand-landing H1b: so is
- * a row the controller refused at its done tip, and (policy.merge.review = controller) one it has not accepted there (deliverables.mjs verdictHold).
+ * a row with an outstanding refusal, and (policy.merge.review = controller) one not accepted at its DONE tip (deliverables.mjs verdictHold).
  * controller-window H1 (D8): so is a row whose tip still holds a dropped deliverable's done tip on its branch (droppedIn).
  * Returns { rows: [{ ...view row, score, dlv_hours, retries, gate, word (rehearsal) }], cfg,
  *   held: [{ id, branch, why, kind?, tip?, row? }] (META-CATCH S2: a look item's row without its picture proof or a newer pass verdict stays out;
@@ -84,8 +84,7 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
   for (const r of v.rows) {
     if (r.state !== 'done' || r.record_state !== 'open' || r.superseded || r.dropped || r.branch_exists === false) continue;
     if (r.pr?.state === 'closed') { held.push({ id: r.id, branch: r.branch, why: `PR #${r.pr.number ?? '?'} closed without a merge: the owner is asked${r.asked ? ` (asked ${r.asked})` : ''}` }); continue; }
-    // hand-landing H1b: the controller's verdict at the done tip - a refused tip stays out with or without a lane hold (after a release, after
-    // the hold ran out); with policy.merge.review = controller a tip with no accept waits. Its next DONE (a new tip) is judged again
+    // Neither a lane release nor a new DONE lifts a refusal. allowedPrefix checks the same hold again after the gate.
     const vh = verdictHold(r, cfg.review) ?? afterHold(r);   // work-order W7: a row that lands after DONE work it conflicts with waits for it
     if (vh) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: vh.kind, why: vh.why }); continue; }
     const dw = dropped(r);

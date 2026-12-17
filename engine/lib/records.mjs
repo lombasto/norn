@@ -155,8 +155,8 @@ export const KINDS = {
     // again (git ancestry still says merged: a revert removes no history). A later `done` or `merged` decides again, by order alone.
     revert: { from: ['open', 'parked'], to: null, roles: ['launcher', ...CK, ...OWNER] },
     // hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict on the tip it reviewed { tip (the row's done_tip), why }
-    // (why required for refuse). It counts while its tip is the tip of the last DONE (deliverables.mjs verdictOf): a refused tip never
-    // lands, an accepted one lands on a held lane (and is what merge.review = controller waits for); a new DONE ends it. Never a check-in's
+    // (why required for refuse). dlvmerge.mjs verdictOf: accept counts at the reviewed DONE tip, even on a held lane. Refuse holds
+    // until acceptance at a newer DONE tip, whatever merge.review says. Never a check-in's.
     accept: { from: ['open', 'parked'], to: null, roles: ['controller', ...OWNER] },
     refuse: { from: ['open', 'parked'], to: null, roles: ['controller', ...OWNER] },
   } },

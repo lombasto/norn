@@ -162,8 +162,8 @@ export const partBy = (rulings, a, b) => { const p = rulings?.[pairKey(a, b)]?.p
 
 /** SPEC 4A.1 the land-first wait: a starting or queued run whose territory warn (covers, same-files) meets a DONE deliverable not merged
  *  waits up to auto.land_wait_min from its queue time while the merge queue lands it -> { until (ms), dlv } | null. RM-a-136: not for a
- *  deliverable that will not land at its current tip (o.wont_land: refused there, parked or dropped): nothing lands it, so a wait for it
- *  only costs the run the whole land_wait_min (COL-1219: 45 min each); a refusal at an older tip is none (the branch moved, it may land) */
+ *  deliverable that will not land at its current tip (o.wont_land: refused, parked or dropped): nothing lands it, so a wait for it
+ *  only costs the run the whole land_wait_min (COL-1219: 45 min each); a refusal lasts until acceptance at a newer DONE tip */
 const landWait = (h, me, o, P, now, others) => {
   const min = Number(P.auto.land_wait_min) || 0;
   return min > 0 && !me.fixes_main && h.verdict === 'warn' && (me.role === 'landing' ? h.grade === 'conflict' : LAND_GRADES.includes(h.grade)) && o.state === 'unlanded' && o.dlv && !o.wont_land

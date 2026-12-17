@@ -141,7 +141,7 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
  * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, repo, branch, lane, run, delivers, tip,
- * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: the controller's accept / refuse at done_tip) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
+ * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: current accept or outstanding refusal) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
  * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
  * pr (the last PR not ended before the last DONE: url, number, state open | approved | closed, since, stuck) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
@@ -155,8 +155,12 @@ export const mergeTimes = it => it.history.filter(h => h.ev === 'merged').map(h 
 export function verdictHold(row, review = 'none') {
   if (!row) return null;
   const v = row.verdict, s7 = s => String(s || '-').slice(0, 7);
-  if (v?.ev === 'refuse') return { kind: 'refused', tip: v.tip, why: `refused by the ${v.by === 'controller' ? 'controller' : 'owner'} at ${s7(v.tip)}: ${v.why}` };
-  if (review === 'controller' && v?.ev !== 'accept') return { kind: 'review', tip: row.done_tip ?? null, why: `waits for the controller's verdict at ${s7(row.done_tip)} (merge.review = controller): norn deliverables accept ${row.id} --tip <sha> or refuse ${row.id} --why W` };
+  const accept = `norn deliverables accept ${row.id} --tip ${row.done_tip || '<sha>'}`;
+  if (v?.ev === 'refuse') {
+    const next = row.done_tip && row.done_tip !== v.tip ? accept : `needs a newer DONE, then norn deliverables accept ${row.id} --tip <new DONE tip>`;
+    return { kind: 'refused', tip: v.tip, why: `refused by the ${v.by === 'controller' ? 'controller' : 'owner'} at ${s7(v.tip)}: ${v.why}; ${next}` };
+  }
+  if (review === 'controller' && v?.ev !== 'accept') return { kind: 'review', tip: row.done_tip ?? null, why: `waits for the controller's verdict at ${s7(row.done_tip)} (merge.review = controller): ${accept} or refuse ${row.id} --why W` };
   return null;
 }
 export const verdictRow = it => ({ id: it.id, done_tip: doneTipOf(it), verdict: verdictOf(it) });
@@ -192,7 +196,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   const later = items.map(it => {
     const d = it.data, lastDone = lastEv(it, ['done']);
     const doneUtc = doneUtcOf(it);
-    const tipAtDone = doneTipOf(it), verdict = verdictOf(it);
+    const { done_tip: tipAtDone, verdict } = verdictRow(it);
     const target = d.target || (sameRepo(d.repo, cfg.repo) ? cfg.target : 'main');
     const sc = scanner.get(d.repo);
     const j = judge(it, sc, { cfg, git, refresh }), g = j.g, m = j.merge;   // DLV-MERGED-TRUTH: the one rule
@@ -455,7 +459,7 @@ const trackRef = (main = DEFAULTS.main, remote = DEFAULTS.remote) => `refs/remot
 /** the automatic after a deliverable's last DONE recorded: [{ dlv, lane, files }] (what it lands after while that work is not merged) */
 export const afterOf = it => lastEv(it, ['done', 'create'])?.data?.after ?? [];
 /** the DONE work of other lanes not merged that a DONE of `lane` now lands after -> [{ dlv, lane, tip }]: open (a parked, dropped or
- *  superseded one lands nothing soon), no merge latched since its last DONE, its tip not on main, not refused at its tip, and not itself
+ *  superseded one lands nothing soon), no merge latched since its last DONE, its tip not on main, no outstanding refusal, and not itself
  *  after this lane (one order: a later round of the earlier lane never waits for the lane that waits for it) */
 export function aheadOf(stateDir, lane, { items = loadDeliverables(stateDir), cwd = null, git = makeGit(), ref = trackRef() } = {}) {
   return Object.values(items).filter(it => it.state === 'open' && it.data?.lane && it.data.lane !== lane && lastEv(it, ['merged', 'done'])?.ev !== 'merged'
