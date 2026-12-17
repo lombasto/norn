@@ -44,8 +44,8 @@ test('ci.yml: smoke runs on the Rust matrix; a failed leg fails suite (Q-b-218)'
   assert.ok(smoke.includes('fail-fast: false') && smoke.includes('runs-on: ${{ matrix.os }}'));
   assert.ok(smoke.includes('timeout-minutes: 15') && smoke.includes('node-version: 22'));
   assert.deepEqual(smoke.filter(l => l.startsWith('run: ')), ['run: node engine/bin/norn.mjs smoke', 'run: node --test tests/guide.test.mjs']);
-  const gate = suite.indexOf('[ "${{ needs.smoke.result }}" = success ] || ok=1');
-  assert.ok(suite.includes('ok=0') && gate > suite.indexOf('ok=0') && gate < suite.indexOf('exit $ok'), 'the join counts smoke even with if: always()');
+  const gate = suite.slice(suite.indexOf('ok=0'), suite.indexOf('exit $ok'));
+  assert.ok(gate.includes('if ("${{ needs.smoke.result }}" !== "success") gates.push("smoke");') && gate.includes("process.exit(red);' || ok=1"), 'the join counts smoke even with if: always()');
 });
 
 // ---------- ci.yml + nightly.yml on GitHub-hosted runners ----------
@@ -97,11 +97,11 @@ test('ci.yml: rust runs on Windows and ubuntu on push; schedule and workflow_dis
   assert.deepEqual(other, ['windows-latest', 'ubuntu-latest', 'macos-latest'], 'schedule and workflow_dispatch');
 });
 
-test('ci.yml: the Rust gate expects the same legs as the matrix for every event', () => {
+for (const job of ['rust', 'smoke']) test(`ci.yml: the ${job === 'rust' ? 'Rust' : job} gate expects the same legs as the matrix for every event`, () => {
   const t = WF('ci.yml'), suite = t.slice(t.indexOf('\n  suite:'));
   const choice = suite.match(/^ {10}RUST_OS: \$\{\{ (.+) \}\}$/m)?.[1];
-  assert.equal(choice, matrixChoice(t, 'rust'));
-  assert.ok(suite.includes('legVerdicts(jobs, "rust (*)", JSON.parse(process.env.RUST_OS))'));
+  assert.equal(choice, matrixChoice(t, job));
+  assert.ok(suite.includes('JSON.parse(process.env.RUST_OS)'));
 });
 
 // RM-26 S2 (DEC-a-651): one Rust build per job and one way to build. The parts are built through rustbin ensurePart (cached by their
@@ -127,49 +127,56 @@ test('ci.yml: each Rust part is built once per job through ensurePart, and norn-
   assert.ok(!s.some(l => /cargo build/.test(l)), 'no second way to build');
 });
 
-// RM-5 macos-not-run: a macOS leg GitHub never gave a runner made `suite` red with no test red (8 Dec, 8 ci runs). The gate keeps its
-// line and, when the Rust result is not success, reads this attempt's jobs (ciwatch legVerdicts): a not-run macOS leg passes with a
-// ::warning:: naming the gap; a red leg, a not-run Windows/ubuntu leg or an unreadable list stays red. The script runs here against a
-// local stand-in for the API, fed the 8 Dec job record (tests/fixtures/ci/macos-not-acquired.json).
-test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warning; every other bad end stays red', async () => {
+// RM-5 + SMOKE2: run the join after two green shard joins, including the shell's exit, against a local jobs and annotations API.
+test('ci.yml: Rust and smoke warn only for a macOS leg GitHub gave no runner; every other bad end stays red', async ctx => {
   const t = WF('ci.yml'), lines = t.split(/\r?\n/);
   const sj = lines.indexOf('  suite:'), perm = lines.indexOf('    permissions:', sj);
   assert.deepEqual(lines.slice(perm + 1, perm + 4).map(l => l.trim()), ['contents: read', 'actions: read', 'checks: read'], 'suite reads the job list and annotations with the run token');
-  const echo = lines.findIndex(l => l.trim() === 'echo "rust gate ($RUST_OS): ${{ needs.rust.result }}"');
-  assert.ok(echo > sj && lines[echo + 1].trim() === '[ "${{ needs.rust.result }}" = success ] || node --input-type=module -e \'', 'the gate line stays; the job list is read only when the Rust result is not success');
-  const end = lines.findIndex((l, k) => k > echo && l.trim() === "process.exit(red);' || ok=1"), js = lines.slice(echo + 2, end).join('\n') + '\nprocess.exit(red);';
+  const echo = lines.findIndex(l => l.trim() === 'echo "smoke: ${{ needs.smoke.result }}"'), end = lines.indexOf('          exit $ok', echo);
+  assert.ok(echo > sj && end > echo && lines.slice(sj, echo).includes('          ok=0'));
+  const script = ['ok=0', ...lines.slice(echo, end + 1)].join('\n');
   const [push, other] = lists(lines.slice(sj, echo).find(l => l.trim().startsWith('RUST_OS:')));
   assert.ok(lines.slice(sj, echo).some(l => l.trim() === 'GH_TOKEN: ${{ github.token }}'), 'the run token');
-  const [mac] = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
-  const ran = (o, conclusion = 'success') => ({ id: o.length, name: `rust (${o})`, status: 'completed', conclusion, steps: [{ name: 'Set up job', conclusion: 'success' }], runner_name: 'GitHub Actions 1' });
+  const macs = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
+  const ran = (name, conclusion = 'success') => ({ id: name.length, name, status: 'completed', conclusion, steps: [{ name: 'Set up job', conclusion: 'success' }], runner_name: 'GitHub Actions 1' });
   const { default: http } = await import('node:http'), { spawn } = await import('node:child_process');
-  let jobs = null;
+  let jobs, reads;
   const srv = http.createServer((q, r) => {
-    const body = q.url.startsWith('/repos/o/r/actions/runs/7/attempts/2/jobs') && jobs ? { total_count: jobs.length, jobs }
-      : q.url === `/repos/o/r/check-runs/${mac.id}/annotations` ? [{ annotation_level: 'notice', message: 'capacity' }, { annotation_level: 'failure', message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }] : null;
+    const list = q.url === '/repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100';
+    if (list) reads++;
+    const body = list && jobs ? { total_count: jobs.length, jobs }
+      : macs.some(m => q.url === `/repos/o/r/check-runs/${m.id}/annotations`) ? [{ annotation_level: 'notice', message: 'capacity' }, { annotation_level: 'failure', message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }] : null;
     r.writeHead(body ? 200 : 500, { 'content-type': 'application/json' }).end(JSON.stringify(body || { message: 'down' }));
   });
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
-  const gate = (os = other) => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', js], { cwd: REPO, windowsHide: true,
-    env: { ...process.env, RUST_OS: JSON.stringify(os), GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '2', GH_TOKEN: 'x' } });
-    let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', code => ok({ code, out })); });
+  const gitBash = path.join(process.env.ProgramFiles || '', 'Git', 'bin', 'bash.exe');
+  const bash = process.platform === 'win32' && fs.existsSync(gitBash) ? gitBash : 'bash';
+  const gate = (title, records, { rust = 'success', smoke = 'success', os = other }, code, ...messages) => ctx.test(title, async () => {
+    jobs = records; reads = 0;
+    const sh = script.replaceAll('${{ needs.rust.result }}', rust).replaceAll('${{ needs.smoke.result }}', smoke);
+    const p = spawn(bash, ['-ec', sh], { cwd: REPO, windowsHide: true,
+      env: { ...process.env, RUST_OS: JSON.stringify(os), GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '2', GH_TOKEN: 'x' } });
+    let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
+    const exit = await new Promise((ok, fail) => { p.on('error', fail); p.on('close', ok); });
+    assert.deepEqual([exit, ...out.trim().split(/\r?\n/)], [code, `smoke: ${smoke}`, `rust gate (${JSON.stringify(os)}): ${rust}`, ...messages]);
+    assert.equal(reads, rust === 'success' && smoke === 'success' ? 0 : 1);
+  });
   try {
-    jobs = [ran('windows-latest'), ran('ubuntu-latest')];
-    let g = await gate(push);
-    assert.deepEqual([g.code, g.out], [0, ''], 'a push expects no macOS job');
-    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (macos-latest): no job record'], 'otherwise macOS is required');
-    jobs = [ran('windows-latest'), ran('ubuntu-latest'), mac, { id: 9, name: 'suite', status: 'in_progress', conclusion: null, steps: [], runner_name: '' }];
-    g = await gate();
-    assert.equal(g.code, 0, g.out);
-    assert.equal(g.out.trim(), '::warning::rust (macos-latest): not run - GitHub gave no runner (The job was not acquired by Runner of type hosted even after multiple attempts)');
-    jobs = [ran('windows-latest'), ran('ubuntu-latest'), ran('macos-latest', 'failure')];
-    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (macos-latest): failure'], 'a macOS leg that ran and failed is red');
-    jobs = [ran('windows-latest'), { ...mac, name: 'rust (ubuntu-latest)' }, ran('macos-latest')];
-    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (ubuntu-latest): cancelled - no runner, and only macOS may go unchecked']);
-    jobs = [ran('windows-latest'), mac];
-    g = await gate(); assert.deepEqual([g.code, g.out.split('\n')[0]], [1, 'rust (ubuntu-latest): no job record']);
-    jobs = null;
-    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust gate: the job list cannot be read (actions/runs/7/attempts/2/jobs?per_page=100: HTTP 500)']);
+    const pair = job => push.map(os => ran(`${job} (${os})`));
+    const warning = m => `::warning::${m.name}: not run - GitHub gave no runner (The job was not acquired by Runner of type hosted even after multiple attempts)`;
+    await gate('both green: no jobs read', null, {}, 0);
+    await gate('17 Dec: both macOS jobs not run', [...pair('rust'), ...pair('smoke'), ...macs], { rust: 'abandoned', smoke: 'abandoned' }, 0, ...macs.map(warning));
+    for (const [job, mac] of [['rust', macs[0]], ['smoke', macs[1]]]) {
+      const legs = pair(job), bad = { [job]: 'failure' }, gap = { [job]: 'abandoned' };
+      await gate(`${job}: push expects no macOS`, legs, { ...bad, os: push }, 0);
+      await gate(`${job}: otherwise macOS is required`, legs, bad, 1, `${mac.name}: no job record`);
+      await gate(`${job}: no runner on macOS`, [...legs, mac], gap, 0, warning(mac));
+      await gate(`${job}: macOS ran and failed`, [...legs, ran(mac.name, 'failure')], bad, 1, `${mac.name}: failure`);
+      for (const leg of legs) await gate(`${leg.name}: no runner`, [...legs.map(l => l === leg ? { ...mac, name: l.name } : l), ran(mac.name)], gap, 1,
+        `${leg.name}: cancelled - no runner, and only macOS may go unchecked`);
+      await gate(`${job}: missing ubuntu beside a gap`, [legs[0], mac], gap, 1, `${legs[1].name}: no job record`, warning(mac));
+      await gate(`${job}: unreadable jobs`, null, bad, 1, `${job} gate: the job list cannot be read (actions/runs/7/attempts/2/jobs?per_page=100: HTTP 500)`);
+    }
   } finally { srv.close(); }
 });
 
