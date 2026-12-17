@@ -12,6 +12,8 @@ Norn has no tag and no release step, and nothing bumps the version automatically
 
 ## Harness capabilities
 
+To move a hand-run controller into the dashboard chat, see [Carry a hand-off into chat](CARRY.md).
+
 `norn executors --caps` describes the CLI's switches. A `resume_style` of `flag` does not mean Norn automatically reopens a worker's conversation.
 
 A preset (`engine/presets/<name>.json`) is the data of a CLI executor. Norn can discover its models before a project lists it, but starts work with it only when the project lists it and Norn finds its program. Two fields help Norn find the program and its models:

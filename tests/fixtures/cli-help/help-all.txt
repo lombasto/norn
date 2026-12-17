@@ -7,6 +7,7 @@ Start here:
   norn doctor                      check the install and every registered project
   norn smoke                       end-to-end self-test in a temp clone (nothing real starts)
   norn dash                        the local dashboard (127.0.0.1)
+  norn chat carry                  start a fresh chat segment from a hand-off (docs/CARRY.md)
   norn shot <url> --out <png>      a screenshot / dashboard walk in a private, signed-out headless browser
 
 Every day:

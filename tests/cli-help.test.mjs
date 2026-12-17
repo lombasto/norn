@@ -32,6 +32,11 @@ test('norn <command> --help is byte-equal to the output before W9B for every com
   }
 });
 
+test('chat help points at the carry runbook', () => {
+  assert.match(cap(['help']).out, /norn chat carry /);
+  assert.match(cap(['chat', '--help']).out, /norn chat carry --project P --file F.*docs\/CARRY\.md/);
+});
+
 test('an unknown command: the same one line and exit 2 (also for a name off the table that an object has, e.g. constructor)', () => {
   for (const n of ['frobnicate', 'constructor']) {
     const r = cap([n]);

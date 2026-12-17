@@ -129,6 +129,24 @@ test('NEWS gives a working norn_cli ack for one delivered controller message onl
   assert.deepEqual([box[other].state, box[queued].state], ['delivered', 'queued']);
 });
 
+test('chat carry card names the hand-off and waits for the CLI refusal after the tap', async () => {
+  const s = mkTmp('meta-carry-card-', 'p'), calls = [];
+  const ctx = ctxOf(s, { project: { name: 'p', state: s, file: 'p.json' }, cli: async (argv, env, out, err) => {
+    calls.push(argv); await Promise.resolve(); err('a chat turn is running'); return 2;
+  } });
+  const chat = await createChat({ project: ctx.project, executor: 'fake' });
+  try {
+    const args = ['chat', 'carry', '--file', 'hand.md'], pending = call(ctx, 'norn_cli', { args });
+    const card = await until(async () => { await chat.drain(); return readThread(s).items.find(l => l.kind === 'approval'); });
+    assert.deepEqual(calls, []);
+    await chat.decide(card.id, 'approve');
+    const r = await pending;
+    assert.match(card.text, /hand-off/);
+    assert.deepEqual(calls, [[...args, '--project', 'p.json']]);
+    assert.ok(r.isError); assert.match(txt(r), /turn is running/);
+  } finally { await chat.close(); }
+});
+
 test('C3 approval card round trip on a fixture thread: tier 2 waits for the tap; Approve once runs it, Deny refuses it; the thread shows card + verdict', async () => {
   const s = mkTmp('meta-c3-', 'p'), ctx = ctxOf(s), chat = await createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e' });
   own(s, 'pause the project please');

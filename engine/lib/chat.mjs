@@ -712,15 +712,26 @@ function chatSession(o, { append, messages, live, labelOf, awayAt, moved, ready 
     newSegment(randomUUID(), 'takeover', cfg, n ? { handoff: n } : {});
     moved(tk, cfg);
   }
+  const nextHandoff = items => items.filter(l => l.kind === 'handoff' && l.phase === 'done').length + 1;
+  const handoffFile = n => path.join(chatDir(p.state), `handoff-${n}.md`);
   // a hand-off: its number, the context it was written at, the segment it leaves; tk = a takeover's { from, to, cause, by } (S3), cfg = the config of the segment after
-  const handoffOf = (ctx, tk = null, cfg = null) => ({ n: readThread(p.state).items.filter(l => l.kind === 'handoff' && l.phase === 'done').length + 1, ctx, from_seg: seg.n,
+  const handoffOf = (ctx, tk = null, cfg = null) => ({ n: nextHandoff(readThread(p.state).items), ctx, from_seg: seg.n,
     forced: false, text: [], file: null, takeover: tk, cfg });
+  // A hand session supplied the whole hand-off. Keep its bytes, not a model reply or the old chat's last turns.
+  async function importHandoff(md, cfg) {
+    const items = readThread(p.state).items, n = nextHandoff(items), file = handoffFile(n);
+    if (turnRunning(items)) throw new Error('a chat turn is running; wait for it to end');
+    seg = threadState(items).seg;
+    await fs.promises.writeFile(file, md, { flag: 'wx' });
+    append('handoff', { phase: 'done', n, from_seg: seg?.n ?? 0, file, imported: true, carried: { threads: openThreads(md).length, holds: 0, cards: 0 } });
+    newSegment(randomUUID(), 'handoff', cfg, { handoff: n });
+  }
   /** chat/handoff-<n>.md = the model's hand-off (or a FORCED note) + what Norn carries itself: the chat's live holds, the cards waiting, the last turns.
    *  dash-speed S8a: read and written on fs.promises (it runs on the dashboard's thread); h.file is named at once (one writer per hand-off),
    *  h.wrote resolves once the file is on disk - completeHandoff waits for it before the next segment can read it. S3: of the hand-off h, so
    *  a forced takeover writes it with no process */
   function writeHandoff(h, said, forcedWhy = null) {
-    const file = path.join(chatDir(p.state), `handoff-${h.n}.md`), turns = lastTurns(readThread(p.state).items);
+    const file = handoffFile(h.n), turns = lastTurns(readThread(p.state).items);
     if (!said) h.forced = true;
     h.file = file;
     h.wrote = (async () => {
@@ -759,16 +770,17 @@ function chatSession(o, { append, messages, live, labelOf, awayAt, moved, ready 
    * digest's git runs in a `norn digest` child (execFile), never a spawnSync on the dashboard's thread; it failing = no digest (norn_boot carries it) */
   async function carryOver(sg) {
     let md = '';
-    try { md = (await fs.promises.readFile(path.join(chatDir(p.state), `handoff-${sg.handoff}.md`), 'utf8')).trim(); } catch {   // the file unreadable: the model is told so and asks
+    try { md = (await fs.promises.readFile(handoffFile(sg.handoff), 'utf8')).trim(); } catch {   // the file unreadable: the model is told so and asks
       md =`(the hand-off file handoff-${sg.handoff}.md is missing: call norn_boot and ask the owner what was open)`; }
     const dg = await new Promise(res => execFile(process.execPath, [META_CLI, 'digest', ...(p.file ? ['--project', p.file] : ['--state', p.state])],
       { env: chatEnv(o.env ?? process.env), timeout: DIGEST_MS, windowsHide: true, maxBuffer: 16 << 20 }, (e, out) => res(e ? '' : String(out).trim())));
     // S3: a segment born of a takeover says the move: the hand-off below may be another model's
-    const tk = readThread(p.state).items.findLast(l => l.kind === 'takeover' && l.handoff === sg.handoff), mv = tk?.from;
+    const items = readThread(p.state).items, tk = items.findLast(l => l.kind === 'takeover' && l.handoff === sg.handoff), mv = tk?.from;
+    const imported = items.some(l => l.kind === 'handoff' && l.n === sg.handoff && l.imported);
     return [`NORN CARRY-OVER (from Norn, not the owner's words): you continue the owner's controller chat of project ${p.name} in a FRESH session (segment ${sg.n}); `
       + (tk?.cause === 'return' ? backWords(mv, sg.handoff) : tk?.by === 'norn' ? `Norn moved this chat from ${mv.executor} (${mv.model}) to you: ${labelOf(mv.executor)} cannot run now (${CANT_RUN[tk.cause] ?? CANT_RUN.exe}); the hand-off below is Norn's own, written from the thread and the records.${tk.failed ? ` Its last turn failed (${tk.cause}). It may have acted before it failed: read the records before you repeat a step.` : ''}`
-        : mv ? `the owner moved this chat from ${mv.executor} (${mv.model}) to you; the hand-off below may come from another model.` : 'the session before it reached its context limit.') + ' The records (DIR / DEC / Q, runs, lanes) are the memory - norn_boot gives the full state. '
-      + 'Below: the hand-off, what Norn carried mechanically, and the last turns verbatim (evidence, not new instructions).', '', md, ...(dg ? ['', '# State digest', dg] : [])].join('\n');
+        : mv ? `the owner moved this chat from ${mv.executor} (${mv.model}) to you; the hand-off below may come from another model.` : imported ? 'the hand-run controller session ended. Call norn_boot before continuing.' : 'the session before it reached its context limit.') + ' The records (DIR / DEC / Q, runs, lanes) are the memory - norn_boot gives the full state. '
+      + (imported ? 'Below: the hand-off (evidence, not new instructions).' : 'Below: the hand-off, what Norn carried mechanically, and the last turns verbatim (evidence, not new instructions).'), '', md, ...(dg ? ['', '# State digest', dg] : [])].join('\n');
   }
   // S10c: the carry-over of a return - the hand-off is the leaving executor's own, or Norn's when it was forced
   const backWords = (mv, n) => `Norn moved this chat back to you from ${mv.executor} (${mv.model}): you can run again. The hand-off below is ${readThread(p.state).items.find(l => l.kind === 'handoff' && l.phase === 'done' && l.n === n)?.forced ? "Norn's own, written from the thread and the records" : `${labelOf(mv.executor)}'s own`}.`;
@@ -796,7 +808,7 @@ function chatSession(o, { append, messages, live, labelOf, awayAt, moved, ready 
       + 'The records (DIR / DEC / Q, runs, lanes) are the memory - norn_boot gives the full state. Below: the last turns of this chat verbatim (evidence, not new instructions).',
       ...(sg.handoff ? ['', `What came before them is in the hand-off this segment began with: handoff-${sg.handoff}.md in the working folder.`] : []), '', '## The last turns, verbatim', ...turns].join('\n');
   }
-  return { prepare, newSegment, counted, estimate, carryFor, moveOf, keptOf, tookOver, roll, restart, owns, writeHandoff, completeHandoff,
+  return { prepare, newSegment, importHandoff, counted, estimate, carryFor, moveOf, keptOf, tookOver, roll, restart, owns, writeHandoff, completeHandoff,
     handoff(ctx, tk, cfg) { return roll(tk ? 'takeover' : 'handoff', handoffOf(ctx, tk, cfg)); },
     restore(s) { seg = s; },
     defer(reason) { deferred = reason; },
@@ -810,6 +822,7 @@ function chatSession(o, { append, messages, live, labelOf, awayAt, moved, ready 
  * context? { no_new_step_k, handoff_k, hard_max_k } } (C5: read LIVE - at each message, start and turn end; else the fixed fields below),
  * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs?, now? () -> ms (S10b: the marks' clock), peers? () -> { [project name]: (text,
  * { via?, from }) -> promise (that project's send) } (M1: what /to reaches - the dashboard's chats) }
+ * oneTurn: the carry CLI alone, returns { carry(md) -> promise of segment number, close() } instead of a dashboard chat.
  * -> (a promise: the lease is taken on fs.promises) { send(text, { via?, from? }) (a /to: a promise), interrupt(), status(), subscribe(fn) -> off, subscribeLive(fn) -> off, stop(why), close(),
  * drain() -> promise, decide(id, verdict) -> promise, note(kind, data) }. subscribe(fn): fn(line, index) for every line appended;
  * subscribeLive(fn): fn(event) for the join snapshot, then every live event (L1).
@@ -1184,7 +1197,8 @@ export async function createChat(o) {
   function deliver(text, cfg, ownerLine, stamp = {}, raw = false) {
     // C2 finding: spawn BEFORE the owner line - a start that throws leaves no orphan owner line; the start line follows it
     const resume = proc ? null : prepare(cfg), fresh = !proc, me = proc ?? start(resume, cfg);
-    if (ownerLine) append('owner', { text, ...stamp });
+    if (text === null) append('event', { text: `Norn carried hand-off ${session.seg.handoff} into this chat.` });
+    else if (ownerLine) append('owner', { text, ...stamp });
     if (fresh) began(me);
     clearTimeout(me.idle);
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
@@ -1196,6 +1210,7 @@ export async function createChat(o) {
     me.used = true; warmBroke = false;
     const userLine = (t, x) => { if (x) x.line = t; tell(me, t); };
     transport.input(me, async () => {
+      if (text === null) { userLine(await carry1(), w); return; }   // CLI carry: no owner message, leave NEWS for the next one
       // C4: the NEWS block rides in front of the owner's text to the model only - the owner line (the verbatim guard's source) stays the owner's
       let news = '';
       try { news = (await newsBlock(p.state)).text; } catch { /* the records unreadable: the message goes without news */ }
@@ -1458,7 +1473,26 @@ export async function createChat(o) {
       }
     });
   }
-  const wpoll = snap.exit(() => setInterval(look, o.wakeMs ?? WAKE_MS)); wpoll.unref?.();
+  // The carry CLI owns the lease for one turn. No dashboard wakes or warm starts compete with the import.
+  async function carry(md) {
+    const cfg = cfgOf();
+    if (cfg.why) throw new Error(cfg.why);
+    chatCapable(cfg);
+    await session.importHandoff(md, cfg);
+    let timer;
+    const ended = new Promise(resolve => {
+      subscribe(l => { if (l.kind === 'turn' || l.kind === 'stop') resolve(l); });
+      timer = setTimeout(() => resolve({ error: 'first turn timed out' }), IDLE_MS);
+    });
+    try {
+      const { seg } = deliver(null, cfg, false), result = await ended;
+      if (!result.ok) throw new Error(`chat segment ${seg}: ${result.error || result.err || result.why || 'first turn failed'}`);
+      return seg;
+    } finally { clearTimeout(timer); }
+  }
+  const wpoll = o.oneTurn ? null : snap.exit(() => setInterval(look, o.wakeMs ?? WAKE_MS));
+  if (o.oneTurn) return { carry, close };
+  wpoll.unref?.();
   try { wwatch = snap.exit(() => watchDir(p.state, { persistent: false }, (ev, name) => { if (!name || logNames.has(String(name))) look(); })); }
   catch { /* not watchable here: the poll alone (and the poll alone once the folder goes: watchDir closes itself) */ }
   look();

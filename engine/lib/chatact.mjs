@@ -158,7 +158,7 @@ const DLV_ACT = ['park', 'unpark', 'supersede', 'ask', 'resolve', 'refuse'];   /
 export const HOLD_MIN = 30;   // the default; Settings chat_hold_min (C5) is read by the MCP server on every act
 export const CHAT_MAIL_ACK = 'mail ack';
 const MAIL_ACT = ['mail send', CHAT_MAIL_ACK];
-export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'calib', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deploy', 'deliverables', ...MAIL_ACT, 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
+export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'calib', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deploy', 'deliverables', 'chat carry', ...MAIL_ACT, 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
 /**
  * args: the `meta` argument list (no shell) -> { sub, tier, argv (as run: + the injected role where the verb takes no env role),
  * verbatim? (owner words this call records) }; a subcommand not on the list, or an injected flag, throws ActError.
@@ -168,6 +168,7 @@ export function cliPlan(args, o = {}) {
   if (!Array.isArray(args) || !args.length || args.some(a => typeof a !== 'string')) throw new ActError('norn_cli needs args: the norn subcommand as an argument list of strings');
   for (const a of args) if (INJECTED.some(f => a === f || a.startsWith(f + '='))) throw new ActError(`norn_cli: ${a.split('=')[0]} is set by Norn (role controller, this project, via chat), never by the caller`);
   const [c, s, ...rest] = args, refuse = sub => new ActError(`norn_cli: \`norn ${sub}\` is not on the chat's list (${CLI_ALLOWED.join(', ')})`);
+  if (c === 'chat' && s === 'carry') return { sub: 'chat carry', tier: 2, argv: args };
   if (c === 'lane') {
     if (s === 'claim' || s === 'release') return { sub: `lane ${s}`, tier: 1, argv: [...args, '--as', 'controller'] };   // C4: the chat's own hold
     if (s !== 'new') throw refuse(`lane ${s ?? ''}`.trim());

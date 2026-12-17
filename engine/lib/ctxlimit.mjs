@@ -83,6 +83,8 @@ Reply with the hand-off ONLY - no tool calls, no other text - in markdown with e
 ## Next step
 - the one next thing to do
 The records are the memory: name their ids, do not restate them.`;
+// The CLI accepts the headings the hand-off turn asks for, including the markdown level.
+export const HANDOFF_HEADINGS = ORDER.match(/^## .+$/gm);
 /** the chat's hand-off turn ({ctx} / {limit} filled in by chat.mjs). Its reply goes to chat/handoff-<n>.md, not into the thread. */
 export const HANDOFF_PROMPT = `${head('{ctx}', '{limit}')} ${ORDER}`;
 /** S3: the same turn when the chat moves to another executor ({to} filled in by chat.mjs): the same four headings, the same file */
