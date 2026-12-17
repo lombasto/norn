@@ -155,7 +155,7 @@ export async function fixture(extra = {}) {
   // CI-44593815866: one connection per request (agent: false), never a pooled one - this server shares the test's event loop, so a
   // step that stalls it past the server's keep-alive timeout (5 s) left fetch's idle socket due for the server's close: the next request was reset
   const req = (r, o = {}) => new Promise((res, rej) => { const q = http.request(url + r, { agent: false, method: o.method ?? 'GET', headers: o.headers }, x => {
-    let t = ''; x.setEncoding('utf8'); x.on('data', c => { t += c; }); x.on('end', () => { try { res({ status: x.statusCode, data: JSON.parse(t) }); } catch (e) { rej(e); } }); x.on('error', rej); });
+    let t = ''; x.setEncoding('utf8'); x.on('data', c => { t += c; }); x.on('end', () => { try { res({ status: x.statusCode, headers: x.headers, data: JSON.parse(t) }); } catch (e) { rej(e); } }); x.on('error', rej); });
     q.on('error', rej); q.end(o.body); });
   const get = r => req(r);
   const post = (r, b, headers = {}) => req(r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...headers }, body: JSON.stringify(b) });
