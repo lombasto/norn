@@ -215,7 +215,7 @@ test('a stage-gated row on a held lane is not landed: its skip is kind held (mqw
 });
 
 // hand-landing H1b (DIAG G1 option A): the 12-01 case - the controller refused DLV-8's tip, released the lane, and the queue landed it
-test('a tip the controller refused is not landed when its lane\'s hold is released: its skip is kind refused; the next DONE tip lands', async () => {
+test('a refusal outlasts lane release and a new DONE until the controller accepts the fix', async () => {
   const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
   const id = laneId('h', f.state), tip = f.tips['feat/h'];
   record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'h' } }, { views: false });
@@ -230,6 +230,9 @@ test('a tip the controller refused is not landed when its lane\'s hold is releas
   const mend = commit(path.join(f.t, 'wt-h'), 'engine/h.mjs', 'export const h = 2;\n', 'mend');   // the mend's DONE: a new tip, a new row
   g(path.join(f.t, 'wt-h'), 'push', '-q', 'origin', 'feat/h');
   record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { tip: mend, done_utc: new Date().toISOString() } }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, []);
+  assert.ok(loadMqWhy(f.state)['feat/h'].why.includes(`norn deliverables accept DLV-1 --tip ${mend}`));
+  record(f.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip: mend } }, { views: false });
   assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
 });
 

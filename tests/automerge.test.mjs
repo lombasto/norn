@@ -283,9 +283,52 @@ test('a stuck PR with auto-merge on: its question says the checks have not passe
   assert.match(q.data.body, /auto-merge is on; its checks have not passed/);
 });
 
-// hand-landing H1b (critique P1): the controller's verdict holds the PR at GitHub too - a refused tip's armed auto-merge is taken back
-// (`gh pr merge <url> --disable-auto`), the tick never turns it on again while the refusal stands (with the policy off too), an accept asks again
-test('a refused tip: the tick takes its armed auto-merge back once per GitHub answer, never re-arms it while refused; an accept at the tip asks again', () => {
+function reviewBox() {
+  const b = box(), fg = fakeGh({ head: b.f.tip });
+  const event = (ev, tip) => record(b.state, { kind: 'deliverable', ev, id: b.dlv, by: ev === 'done' ? 'launcher' : 'controller', data: { tip, why: 'needs a fix' } }, { views: false });
+  const tick = (head, auto = false) => {
+    fg.o.head = head;
+    fs.writeFileSync(path.join(b.state, 'deliverables-pr.json'), JSON.stringify({ [URL41]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto, head } }));
+    return autoMergeOpen(b.state, { project: b.P, gh: fg.gh });
+  };
+  return { ...b, fg, event, tick, arms: () => fg.merges().filter(c => c.includes('--auto')).map(c => c.at(-1)) };
+}
+
+test('PR #977: refuse after accept and PR, new DONE unpushed then pushed: only acceptance of the fix re-arms', () => {
+  const b = reviewBox(), { repo, tip } = b.f;
+  b.event('accept', tip);
+  assert.equal(land(b, b.fg.gh).auto, 'on');
+  b.event('refuse', tip);
+  assert.equal(b.tick(tip, true)[0].auto, 'held');
+  g(repo, 'checkout', '-q', 'feat/a');
+  const next = commit(repo, 'a.txt', 'fixed\n', 'fix');
+  b.event('done', next);
+  b.tick(tip);
+  assert.deepEqual(b.arms(), [tip], 'the refused head is not re-armed');
+  g(repo, 'push', '-q', 'origin', 'feat/a');
+  b.tick(next);
+  assert.deepEqual(b.arms(), [tip], 'pushing the fix is not acceptance');
+  assert.ok(tries(b.state)[URL41].why.includes(`norn deliverables accept ${b.dlv} --tip ${next}`));
+  b.event('accept', next);
+  b.tick(next);
+  assert.deepEqual(b.arms(), [tip, next]);
+});
+
+test('without a refusal, merge-land and tick hold a stale head; tick holds unreadable commits but allows a descendant', () => {
+  const b = reviewBox(), { repo, tip } = b.f;
+  g(repo, 'checkout', '-q', 'feat/a');
+  const next = commit(repo, 'a.txt', 'fixed\n', 'fix');
+  b.event('done', next);
+  const r = land(b, b.fg.gh);
+  assert.equal(r.auto, 'held'); assert.match(r.auto_why, /PR head .* does not contain .*DONE tip/);
+  b.tick(tip); assert.match(tries(b.state)[URL41].why, /does not contain/);
+  b.tick('f'.repeat(40)); assert.match(tries(b.state)[URL41].why, /cannot verify/);
+  assert.deepEqual(b.arms(), []);
+  const later = commit(repo, 'more.txt', 'more\n', 'more');
+  b.tick(later); assert.deepEqual(b.arms(), [later]);
+});
+
+test('a refused tip: the tick takes its armed auto-merge back once per GitHub answer; an accept at the same tip cannot release it', () => {
   const state = mkTmp('meta-am-verdict-'), url = 'https://github.com/o/r/pull/8', tip = 'a'.repeat(40);
   const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/x', lane: 'x', delivers: 'x', tip } }, { views: false }).id;
   record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number: 8, repo: 'o/r', head: 'norn/x', base: 'main', merge: 'abc' } }, { views: false });
@@ -295,7 +338,7 @@ test('a refused tip: the tick takes its armed auto-merge back once per GitHub an
   record(state, { kind: 'deliverable', ev: 'refuse', id, by: 'controller', data: { tip, why: 'the gate skips the new test' } }, { views: false });
   const t = autoMergeOpen(state, { project: {}, gh: fg.gh });
   assert.deepEqual(t.map(x => [x.dlv, x.url, x.auto]), [[id, url, 'held']]);
-  assert.match(t[0].why, /^refused by the controller at aaaaaaa: the gate skips the new test$/);
+  assert.match(t[0].why, /^refused by the controller at aaaaaaa: the gate skips the new test.*newer DONE/);
   assert.deepEqual(disarms(), [['pr', 'merge', url, '--disable-auto']], 'exactly `gh pr merge <url> --disable-auto`');
   assert.equal(tries(state)[url].held, true);
   assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'the same GitHub answer: not taken back twice'); assert.equal(disarms().length, 1);
@@ -304,11 +347,10 @@ test('a refused tip: the tick takes its armed auto-merge back once per GitHub an
   cache({}, new Date(Date.now() + 60e3).toISOString());   // someone armed it again on GitHub: a newer answer
   assert.deepEqual(autoMergeOpen(state, { project: { policy: { pr: { auto_merge: false } } }, gh: fg.gh }).map(x => x.auto), ['held'], 'taken back with the policy off too');
   assert.equal(disarms().length, 2); assert.equal(arms().length, 0);
-  // the controller accepts the same tip: the refusal ends; GitHub says off; the tick asks again
   record(state, { kind: 'deliverable', ev: 'accept', id, by: 'controller', data: { tip } }, { views: false });
   cache({ auto: false });
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }).map(x => [x.dlv, x.auto]), [[id, 'on']]);
-  assert.deepEqual(arms(), [['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', tip]]);
+  autoMergeOpen(state, { project: {}, gh: fg.gh });
+  assert.deepEqual(arms(), []);
 });
 
 test('merge-land never arms auto-merge on a refused tip and takes an armed one back; policy.merge.review = controller holds it until an accept', () => {
@@ -316,7 +358,7 @@ test('merge-land never arms auto-merge on a refused tip and takes an armed one b
   record(b.state, { kind: 'deliverable', ev: 'refuse', id: b.dlv, by: 'controller', data: { tip: b.f.tip, why: 'not this' } }, { views: false });
   const r = land(b, fg.gh);
   assert.equal(r.status, 'opened', r.why); assert.equal(r.auto, 'held'); assert.equal(arms().length, 0);
-  assert.match(prLine(r), /; auto-merge off: refused by the controller at [0-9a-f]{7}: not this$/);
+  assert.match(prLine(r), /; auto-merge off: refused by the controller at [0-9a-f]{7}: not this.*newer DONE/);
   fg.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: { enabledAt: '2026-11-30T10:00:00Z' } });
   assert.equal(land(b, fg.gh).auto, 'held');
   assert.deepEqual(fg.calls.filter(c => c[1] === 'merge'), [['pr', 'merge', URL41, '--disable-auto']], 'the armed one is taken back');
