@@ -5,7 +5,7 @@
 # ensurePart (cached by their sources) and norn-code (engine/code-rs, the code graph: docs/code-graph.md) is gated once per OS in `rust`:
 # test, fmt and clippy with --locked in that build's target dir; on macOS `rust` checks only norn-code (DEC-a-574).
 # Q-b-218: the CI watch reads only `ci`, so the smoke legs run here and count in `suite`. Both `rust` and `smoke` add macOS
-# only nightly and on dispatch.
+# only nightly and on dispatch. For either job, `suite` warns if GitHub gave macOS no runner; every other bad leg fails the join.
 name: ci
 
 # A docs-only push (markdown / docs / images / html) runs no suite; the nightly runs regardless.
@@ -194,7 +194,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # the Rust gate reads this run attempt's job list (actions) and a not-run leg's annotation (checks) with the run's own token
+    # Rust and smoke share this run attempt's job list (actions) and read a not-run leg's annotation (checks) with the run's own token
     permissions:
       contents: read
       actions: read
@@ -210,10 +210,9 @@ jobs:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
       # Both joins run whatever the first says, so one log lists every red of the run.
-      # RM-5: RUST_OS matches the rust matrix: Windows and ubuntu on push, plus macOS nightly and on dispatch (DEC-b-923).
-      # A macOS leg GitHub never gave a runner (cancelled after 15 min, no step, no runner; needs.rust.result reads `abandoned`)
-      # is not run, not red: when the gate is not success it reads this attempt's jobs (ciwatch legVerdicts) and passes such a leg with
-      # a warning naming the gap. A red leg, a not-run Windows or ubuntu leg, or a job list it cannot read stays red.
+      # RM-5: RUST_OS matches both matrices: Windows and ubuntu on push, plus macOS nightly and on dispatch (DEC-b-923).
+      # If either result is not success, read this attempt's jobs once. A cancelled macOS leg with no step and no runner
+      # gets a warning naming the gap. A failed leg, unchecked Windows or ubuntu, a missing job or an unreadable list fails suite.
       - name: join the shards (Windows 4, ubuntu 2), smoke and the Rust gate
         shell: bash
         env:
@@ -224,16 +223,20 @@ jobs:
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-windows-latest-*/shard.json" --shards 4 --json "$RUNNER_TEMP/times/windows-latest/ci-times.json" || ok=1
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-ubuntu-latest-*/shard.json" --shards 2 --json "$RUNNER_TEMP/times/ubuntu-latest/ci-times.json" || ok=1
           echo "smoke: ${{ needs.smoke.result }}"
-          [ "${{ needs.smoke.result }}" = success ] || ok=1
           echo "rust gate ($RUST_OS): ${{ needs.rust.result }}"
-          [ "${{ needs.rust.result }}" = success ] || node --input-type=module -e '
+          node --input-type=module -e '
             import { legVerdicts } from "./engine/lib/ciwatch.mjs";
+            const gates = [];
+            if ("${{ needs.rust.result }}" !== "success") gates.push("rust");
+            if ("${{ needs.smoke.result }}" !== "success") gates.push("smoke");
+            if (!gates.length) process.exit(0);
             const { GITHUB_API_URL: api, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: at, GH_TOKEN: tok } = process.env;
             const get = p => fetch(`${api}/repos/${repo}/${p}`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json" } }).then(r => r.ok ? r.json() : Promise.reject(new Error(`${p}: HTTP ${r.status}`)));
             let jobs;
-            try { ({ jobs } = await get(`actions/runs/${run}/attempts/${at}/jobs?per_page=100`)); } catch (e) { console.log(`rust gate: the job list cannot be read (${e.message})`); process.exit(1); }
+            try { ({ jobs } = await get(`actions/runs/${run}/attempts/${at}/jobs?per_page=100`)); } catch (e) { console.log(`${gates.join(" and ")} gate: the job list cannot be read (${e.message})`); process.exit(1); }
+            const os = JSON.parse(process.env.RUST_OS);
             let red = 0;
-            for (const l of legVerdicts(jobs, "rust (*)", JSON.parse(process.env.RUST_OS))) {
+            for (const l of gates.flatMap(name => legVerdicts(jobs, `${name} (*)`, os))) {
               if (l.verdict === "not-run" && l.value === "macos-latest") {
                 const why = await get(`check-runs/${l.id}/annotations`).then(a => a.find(x => x.annotation_level === "failure")?.message || "no annotation", e => `annotations: ${e.message}`);
                 console.log(`::warning::${l.leg}: not run - GitHub gave no runner (${why})`);

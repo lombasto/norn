@@ -44,7 +44,8 @@ test('ci.yml: smoke runs on the Rust matrix; a failed leg fails suite (Q-b-218)'
   assert.ok(smoke.includes('fail-fast: false') && smoke.includes('runs-on: ${{ matrix.os }}'));
   assert.ok(smoke.includes('timeout-minutes: 15') && smoke.includes('node-version: 22'));
   assert.deepEqual(smoke.filter(l => l.startsWith('run: ')), ['run: node engine/bin/norn.mjs smoke', 'run: node --test tests/guide.test.mjs']);
-  assert.deepEqual(suite.slice(0, 2), ['needs: [rust, shard, smoke]', 'if: always()'], 'the join counts smoke even with if: always()');
+  const gate = suite.slice(suite.indexOf('ok=0'), suite.indexOf('exit $ok'));
+  assert.ok(gate.includes('if ("${{ needs.smoke.result }}" !== "success") gates.push("smoke");') && gate.includes("process.exit(red);' || ok=1"), 'the join counts smoke even with if: always()');
 });
 
 // ---------- ci.yml + nightly.yml on GitHub-hosted runners ----------
