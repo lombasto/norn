@@ -59,6 +59,8 @@ const stopShard = (mode, ...args) => {
   const listing = () => mode === 'failed' ? [] : [
     { pid: process.pid, created: Date.now() }, { pid: -1, created: 1 },
     { pid: -2, ppid: process.pid, name: 'ps', cmd: 'ps -eo pid=,ppid=,etimes=,comm=,args=', created: Date.now() },
+    { pid: -20, ppid: process.pid, name: 'meta-jobguard-fx.exe', cmd: 'jobguard procs', created: Date.now() },
+    { pid: -21, name: 'node', cmd: '[node] <defunct>', created: Date.now() },
     ...Array.from({ length: mode === 'left' ? 6 : 0 }, (_, i) => ({ pid: -3-i, name: 'fx'+i, created: Date.now(),
       cmd: 'node '+os.homedir()+' '+os.userInfo().username+' 100% '+'x'.repeat(200)+'TAIL' }))];
   const preload = `import { registerHooks } from 'node:module';
@@ -95,8 +97,8 @@ test('STOP1 stopped: SIGTERM keeps stderr and exit 130 and names the running fil
 });
 
 test('STOP1 --shard-late: the shard passes and its pulse warns at the requested mark', () => {
-  const r = stopShard('quiet', '--pulse', '0.05', '--shard-late', '0.001');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^::warning title=ci-suite pulse::.*shard past 0\.001 min/m);
+  const r = stopShard('quiet', '--pulse', '0.01', '--shard-late', '0.0001');
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^::warning title=ci-suite pulse::.*shard past 0\.0001 min/m);
 });
 
 // DEC-78: smoke.test.mjs runs alone (concurrency 1) after the parallel set, so its < 60 s budget measures smoke, not contention.

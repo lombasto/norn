@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Run the node suite and fail only on a red NOT listed in tests/KNOWN-REDS.txt.
-// usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--pulse S] [--gate-wait MIN]
+// usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--pulse S] [--shard-late MIN] [--gate-wait MIN]
 //   [--changed BASE [--max N|all] [--plan]] [--windows | --node26] [--shard K/N [--times F]] [--json F [--census]] [glob ...]
-//   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20, tests/ci-times/<platform>.json).
+//   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, 18, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20, tests/ci-times/<platform>.json).
 //        node engine/bin/ci-suite.mjs --join GLOB --shards N [--known F] [--json F]
 //   --pulse S prints a pulse line every S seconds while files run (lib/cisuite.mjs pulseLine: the running files, memory, the processes)
 //   and, on Windows, a `ci-suite: tcp` line (lib/tcpcount.mjs tcpLine: the machine's TCP sockets by state, the pid and the TIME_WAIT port with the most).
@@ -29,7 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseAlarm, machineProcs, deathProcs, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseProgress, pulseAlarm, suiteWarning, machineProcs, deathProcs, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
@@ -48,6 +48,8 @@ const argv = process.argv.slice(2), globs = [];
 const FILE_CAP_S = 600;
 // CI 47077236880: a runner lost mid-suite keeps no log but what streamed live: a pulse a minute names what ran when it went
 const PULSE_S = 60;
+// CI 49834181214 / 49926132863: shard 2/4 hit the 25 min job limit without a pulse warning. The slowest good shard took 15.5 min.
+let shardLate = 18;
 let known = 'tests/KNOWN-REDS.txt', conc = '3', capS = FILE_CAP_S, pulseS = PULSE_S, gateWait = GATE_WAIT_MIN, changed = null, max = null, json = null, census = false;
 let shardArg = null, times = `tests/ci-times/${process.platform}.json`, plan = false, joinGlob = null, shardsN = null, windows = false, node26 = false;
 for (let i = 0; i < argv.length; i++) {
@@ -67,12 +69,14 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--shards') shardsN = Number(argv[++i]);
   else if (argv[i] === '--file-cap') capS = Number(argv[++i]);
   else if (argv[i] === '--pulse') pulseS = Number(argv[++i]);
+  else if (argv[i] === '--shard-late') shardLate = Number(argv[++i]);
   else if (argv[i].startsWith('--')) { console.error(`ci-suite: unknown flag ${argv[i]}`); process.exit(2); }
   else globs.push(argv[i]);
 }
 if (!globs.length) globs.push('tests/*.test.mjs');
 if (!(capS > 0)) { console.error('ci-suite: --file-cap needs a number of seconds > 0'); process.exit(2); }
 if (!(pulseS > 0)) { console.error('ci-suite: --pulse needs a number of seconds > 0'); process.exit(2); }
+if (!(shardLate > 0)) { console.error('ci-suite: --shard-late needs a number of minutes > 0'); process.exit(2); }
 if (!(gateWait >= 0)) { console.error('ci-suite: --gate-wait needs a number of minutes >= 0'); process.exit(2); }
 if (max != null && !changed) { console.error('ci-suite: --max needs --changed BASE'); process.exit(2); }
 if (max != null && !(max >= 0)) { console.error('ci-suite: --max needs a number of files >= 0 or all'); process.exit(2); }
@@ -210,16 +214,21 @@ if (preload) fs.writeFileSync(preload, CENSUS_PRELOAD);
 // KILL_ON_JOB_CLOSE) before the first file, so every process born below it - detached supervisors, headless Edge, orphans whose parent
 // already exited - dies when the suite ends however it ends (exit, crash, a hard kill of this process: its hold sees the exit). Any
 // platform: an exit before the files are done (a throw, SIGINT / SIGTERM / SIGHUP) kills every process naming the suite's temp dir.
-let filesDone = false;
+const running = new Map(), started = performance.timeOrigin;
+let filesDone = false, doneN = 0;
+// process.exit need not flush a queued write. A closed runner pipe must not change the exit code.
+const warnAtExit = (title, text) => { try { fs.writeSync(1, suiteWarning(title, text) + '\n'); } catch { /* no reader left */ } };
 process.on('exit', () => { if (!filesDone) for (const p of procsNaming([tmp])) killTree(p.pid); });
-for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { console.error(`ci-suite: ${s}: stopping, the test processes are killed`); process.exit(130); });
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => {
+  console.error(`ci-suite: ${s}: stopping, the test processes are killed`);
+  warnAtExit('stopped', `${s}: ${pulseProgress({ t0: started, now: Date.now(), running, done: doneN, total: files.length })}`);
+  process.exit(130);
+});
 if (process.platform === 'win32') { const j = await holdJob(process.pid, { name: `meta-ci-suite-${process.pid}-${Date.now()}` }); if (j.error) console.log(`ci-suite: no job object (${j.error}): a hard kill of the suite leaves its test processes`); }
 // META-TEST-PROCS (DEC-219, SPEC 9.6 PR-14; Jest's --detectOpenHandles, made a hard check): each test file runs as its own
 // `node --test` with its own temp dir (TEMP / TMP / TMPDIR), so every temp state it makes - and every process it starts there -
 // names that dir. When the file is done, a process whose command line still names it is that file's leak: the file fails, naming
 // the pids (never a listed red: KNOWN-REDS cannot hold it), and the suite kills them. 11-13: 22 supervisor + fake-executor pairs.
-const running = new Map();
-let doneN = 0;
 // inbox-hang S1 (CI 48181076613: inbox-live sat to the cap after its rows with nothing named) is why this listing was built; that hang was
 // not this case but a folder watcher on the fixture's deleted state folder (engine/lib/watchdir.mjs). Under the runner's default isolation
 // a grandchild that inherits the file subprocess's stdout holds the runner's pipe after that subprocess ended, and names no temp dir
@@ -349,7 +358,7 @@ let procsN = null, procs = [], machine = null, listing = false, counting = false
 const pulse = setInterval(() => {
   const tick = { t0, now: Date.now(), running: [...running], done: doneN, total: files.length, freeMem: os.freemem(), totalMem: os.totalmem(), procs: procsN, machine };
   console.log(pulseLine(tick));
-  const alarm = pulseAlarm({ ...tick, last: lastPulse, pulseMs: pulseS * 1000, slowMs: capS * 500 }); lastPulse = tick.now;
+  const alarm = pulseAlarm({ ...tick, last: lastPulse, pulseMs: pulseS * 1000, slowMs: capS * 500, shardStart: started, shardLateMs: shard ? shardLate * 60000 : Infinity }); lastPulse = tick.now;
   if (alarm && alarm.key !== alarmKey && alarms < 10) { console.log(alarm.line); alarms++; }
   alarmKey = alarm?.key ?? null;
   if (!listing) { listing = true; listProcsAsync().then(ps => { procs = ps; procsN = ps.length ? procsNaming([tmp], ps).length : null; machine = machineProcs(ps, Date.now()); listing = false; }); }
@@ -388,4 +397,18 @@ for (const f of hangs) console.log(`HANG RED: ${f.file} :: ${f.name}`);
 if (nobrowser) console.log(`BROWSER RED: ${noBrowserLine(nobrowser)}`);
 console.log(`ci-suite: ${j.listed.length} listed red(s), ${j.fresh.length} new, ${leaks.length} leak(s), ${hangs.length} hang(s)`);
 for (const f of quiet) console.error(`ci-suite: ${f} exited non-zero with no red reported`);
+// A step can outlive the suite. A breakaway need not name tmp or have a live parent. Omit our own listing, pulse and Windows
+// hold helpers (the hold waits for this exit), not processes of the same name elsewhere on the machine.
+if (shard) {
+  let ps;
+  try { ps = procList(); } catch { ps = []; }
+  if (!ps.length) warnAtExit('end', 'the process listing failed');
+  else {
+    const helpers = ps.filter(p => p.ppid === process.pid && /^(ps|powershell\.exe|netstat\.exe|(?:meta|norn)-jobguard.*\.exe)$/i.test(p.name));
+    const omit = new Set(helpers.flatMap(p => treeOf(p.pid, ps).map(c => c.pid)));
+    const left = ps.filter(p => p.created > started && p.pid !== process.pid && !omit.has(p.pid) && !/^\[.*\] <defunct>$/.test(p.cmd)), now = Date.now();
+    const one = p => `${scrub(p.name || '?')} ${Math.round((now - p.created) / 1000)} s old "${cmdHead(scrub(p.cmd || ''))}"`;
+    if (left.length) warnAtExit('end', `${left.length} process(es) born during the suite still alive: ${left.slice(0, 5).map(one).join('; ')}`);
+  }
+}
 process.exit(exit);

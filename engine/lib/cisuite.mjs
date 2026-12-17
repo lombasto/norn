@@ -179,11 +179,17 @@ export function machineProcs(ps, at) {
   const by = {}; for (const p of ps) by[p.name] = (by[p.name] ?? 0) + 1;
   return { n: ps.length, top: Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, k]) => `${n} ${k}`).join(', '), at };
 }
+// A workflow command's message ends at a line end and reads % as an escape (actions/toolkit escapeData).
+export const suiteWarning = (title, text) => `::warning title=ci-suite ${title}::${text.split('%').join('%25').split('\r').join('%0D').split('\n').join('%0A')}`;
+// The signal handler can still say this much even before the first pulse, without a process listing.
+export function pulseProgress({ t0, now, running, done, total }) {
+  const min = ms => (ms / 60000).toFixed(1), rs = [...running].sort((a, b) => a[1] - b[1]);
+  return `${min(now - t0)} min: ${rs.length} running${rs.length ? ` (${rs.map(([f, s]) => `${f} ${min(now - s)} min`).join(', ')})` : ''}, ${done} of ${total} done`;
+}
 /** { t0, now, running: [[file, startMs]], done, total, freeMem, totalMem (bytes), procs (count | null: the listing failed), machine (machineProcs) } -> one line */
-export function pulseLine({ t0, now, running, done, total, freeMem, totalMem, procs, machine }) {
-  const min = ms => (ms / 60000).toFixed(1), gb = b => (b / 2 ** 30).toFixed(1), rs = [...running].sort((a, b) => a[1] - b[1]);
-  return `ci-suite: pulse ${min(now - t0)} min: ${rs.length} running${rs.length ? ` (${rs.map(([f, s]) => `${f} ${min(now - s)} min`).join(', ')})` : ''}, `
-    + `${done} of ${total} done, memory free ${gb(freeMem)} of ${gb(totalMem)} GB, ${procs == null ? 'processes not listed' : `${procs} process(es) under the suite${machine ? `, ${machine.n} on the machine (most: ${machine.top})` : ''}`}`;
+export function pulseLine(o) {
+  const { freeMem, totalMem, procs, machine } = o, gb = b => (b / 2 ** 30).toFixed(1);
+  return `ci-suite: pulse ${pulseProgress(o)}, memory free ${gb(freeMem)} of ${gb(totalMem)} GB, ${procs == null ? 'processes not listed' : `${procs} process(es) under the suite${machine ? `, ${machine.n} on the machine (most: ${machine.top})` : ''}`}`;
 }
 // the death line's own listing cannot start when no process can (CI-48960970015: `the process listing failed too`), so it falls to the
 // last pulse listing, its age named: a minute-old count still tells a pile of one image from a machine at its normal count
@@ -198,18 +204,17 @@ export function deathProcs({ ps, under, last, now }) {
 // A lost job keeps its check run's annotations (the server's own "lost communication" one is there): the runner sends a workflow
 // command's annotation as it reads it. So a pulse that sees trouble also prints a `::warning`, the pulse line in it: a file past the
 // slow mark (half the file cap; the slowest green Windows file runs 2.7 min), the pulse itself late (3 periods: the suite's loop was
-// starved) or free memory under 15%. key: the trouble without its numbers, so the caller prints a warning when it changes, not each tick.
-/** pulseLine's fields + { last (the previous pulse, ms), pulseMs, slowMs } -> null (calm) | { key, line } */
+// starved), free memory under 15% or a late shard even with no slow file. key: the trouble without its numbers, not a warning each tick.
+/** pulseLine's fields + { last (the previous pulse, ms), pulseMs, slowMs, shardLateMs } -> null (calm) | { key, line } */
 export function pulseAlarm(o) {
   const { now, last, pulseMs, slowMs, running, freeMem, totalMem } = o, min = ms => (ms / 60000).toFixed(1), gb = b => (b / 2 ** 30).toFixed(1);
   const slow = [...running].sort((a, b) => a[1] - b[1]).filter(([, s]) => now - s > slowMs), late = now - last > 3 * pulseMs, low = freeMem < 0.15 * totalMem;
-  if (!slow.length && !late && !low) return null;
+  const shardLate = now - (o.shardStart ?? o.t0) > o.shardLateMs;
+  if (!slow.length && !late && !low && !shardLate) return null;
   const why = [...slow.map(([f, s]) => `${f} running ${min(now - s)} min`), ...late ? [`the pulse came ${Math.round((now - last) / 1000)} s after the last (every ${Math.round(pulseMs / 1000)} s: the suite was starved)`] : [],
-    ...low ? [`memory free ${gb(freeMem)} of ${gb(totalMem)} GB`] : []];
-  const key = [...slow.length ? [`slow ${slow.map(([f]) => f).join(', ')}`] : [], ...late ? ['late'] : [], ...low ? ['memory'] : []].join('; ');
-  // a workflow command's message ends at a line end and reads % as an escape (actions/toolkit escapeData)
-  const esc = s => s.split('%').join('%25').split('\r').join('%0D').split('\n').join('%0A');
-  return { key, line: `::warning title=ci-suite pulse::${esc(`${why.join('; ')} - ${pulseLine(o)}`)}` };
+    ...low ? [`memory free ${gb(freeMem)} of ${gb(totalMem)} GB`] : [], ...shardLate ? [`shard past ${o.shardLateMs / 60000} min`] : []];
+  const key = [...slow.length ? [`slow ${slow.map(([f]) => f).join(', ')}`] : [], ...late ? ['late'] : [], ...low ? ['memory'] : [], ...shardLate ? ['shard late'] : []].join('; ');
+  return { key, line: suiteWarning('pulse', `${why.join('; ')} - ${pulseLine(o)}`) };
 }
 // `ci-suite --census`: a `--require` preload (census-preload.cjs, written into the suite's temp dir) appends one line per node process
 // (main thread) to the file NORN_CENSUS_NODE names; git writes one trace2 event file per process into the GIT_TRACE2_EVENT directory
