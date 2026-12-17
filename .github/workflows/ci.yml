@@ -3,7 +3,9 @@
 # engine/bin/ci-suite.mjs fails only on a red NOT listed in tests/KNOWN-REDS.txt. The suite runs in time-balanced shards (ci-shards S1:
 # Windows 4, ubuntu 2) and one join job, `suite`, is the run's verdict. norn-hook, norn-code and norn-jobguard are built through rustbin
 # ensurePart (cached by their sources) and norn-code (engine/code-rs, the code graph: docs/code-graph.md) is gated once per OS in `rust`:
-# test, fmt and clippy with --locked in that build's target dir; macOS runs only the norn-code gate (DEC-a-574), nightly and on dispatch.
+# test, fmt and clippy with --locked in that build's target dir; on macOS `rust` checks only norn-code (DEC-a-574).
+# Q-b-218: the CI watch reads only `ci`, so the smoke legs run here and count in `suite`. Both `rust` and `smoke` add macOS
+# only nightly and on dispatch.
 name: ci
 
 # A docs-only push (markdown / docs / images / html) runs no suite; the nightly runs regardless.
@@ -148,11 +150,27 @@ jobs:
         with:
           name: shard-${{ matrix.os }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard.json
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest","macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: norn smoke
+        run: node engine/bin/norn.mjs smoke
+      - name: SETUP.md walked (guide.test)
+        run: node --test tests/guide.test.mjs
   # ci-shards S1: the run's one verdict (the check to require). Per OS the join fails when a shard is missing (no report) or a test file
-  # ran in no shard or in two, lists every shard's listed / NEW / LEAK / HANG reds in one place and names the slowest shard; the Rust gate
-  # counts too. It uploads ci-times-<os>, every shard's time rows in one file: tests/ci-times/<platform>.json is a copy of it.
+  # ran in no shard or in two, lists every shard's listed / NEW / LEAK / HANG reds in one place and names the slowest shard.
+  # It uploads ci-times-<os>, every shard's time rows in one file: tests/ci-times/<platform>.json is a copy of it.
   suite:
-    needs: [rust, shard]
+    needs: [rust, shard, smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -171,12 +189,12 @@ jobs:
         with:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
-      # both joins run whatever the first says, so one log lists every red of the run; the Rust gate's result counts as well.
+      # Both joins run whatever the first says, so one log lists every red of the run.
       # RM-5: RUST_OS matches the rust matrix: Windows and ubuntu on push, plus macOS nightly and on dispatch (DEC-b-923).
       # A macOS leg GitHub never gave a runner (cancelled after 15 min, no step, no runner; needs.rust.result reads `abandoned`)
       # is not run, not red: when the gate is not success it reads this attempt's jobs (ciwatch legVerdicts) and passes such a leg with
       # a warning naming the gap. A red leg, a not-run Windows or ubuntu leg, or a job list it cannot read stays red.
-      - name: join the shards (Windows 4, ubuntu 2) and the Rust gate
+      - name: join the shards (Windows 4, ubuntu 2), smoke and the Rust gate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,6 +203,8 @@ jobs:
           ok=0
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-windows-latest-*/shard.json" --shards 4 --json "$RUNNER_TEMP/times/windows-latest/ci-times.json" || ok=1
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-ubuntu-latest-*/shard.json" --shards 2 --json "$RUNNER_TEMP/times/ubuntu-latest/ci-times.json" || ok=1
+          echo "smoke: ${{ needs.smoke.result }}"
+          [ "${{ needs.smoke.result }}" = success ] || ok=1
           echo "rust gate ($RUST_OS): ${{ needs.rust.result }}"
           [ "${{ needs.rust.result }}" = success ] || node --input-type=module -e '
             import { legVerdicts } from "./engine/lib/ciwatch.mjs";

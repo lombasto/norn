@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const F = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows', 'smoke.yml');
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const workflows = path.join(REPO, '.github', 'workflows');
+const WF = n => fs.readFileSync(path.join(workflows, n), 'utf8');
 
 // top-level block of a 2-space YAML file: the lines under `key:` until the next unindented key
 function block(text, key) {
@@ -29,33 +31,24 @@ function matrixChoice(t, job) {
 }
 const lists = choice => [...choice.matchAll(/'(\[.*?\])'/g)].map(m => JSON.parse(m[1]));
 
-test('smoke workflow: push to main runs norn smoke on Windows and ubuntu; schedule and workflow_dispatch add macOS', () => {
-  const t = fs.readFileSync(F, 'utf8');
-  assert.ok(!t.includes('\t'), 'tabs in YAML');
-  const on = block(t, 'on');
-  assert.deepEqual(on, ['  workflow_dispatch:', '  push:', '    branches: [main]', '  schedule:', "    - cron: '17 6 * * *'"]);
-  assert.doesNotMatch(t, /^\s*(pull_request|workflow_run|pull_request_target):/m);
-  assert.deepEqual(block(t, 'concurrency'), [
-    "  group: smoke-${{ github.event_name == 'push' && github.ref || github.run_id }}",
-    '  cancel-in-progress: true'
-  ]);
-  const jobs = block(t, 'jobs');
-  matrixChoice(t, 'smoke');
-  assert.ok(jobs.some(l => l.trim() === 'runs-on: ${{ matrix.os }}'));
-  assert.ok(jobs.some(l => l.trim() === 'run: node engine/bin/norn.mjs smoke'));
-  assert.ok(jobs.some(l => /node-version: (2[2-9]|[3-9]\d)\b/.test(l)), 'node >= 22 (setup requires it)');
-  assert.deepEqual(block(t, 'permissions').map(l => l.trim()), ['contents: read']);
-});
+function jobLines(t, name) {
+  const jobs = block(t, 'jobs'), i = jobs.indexOf(`  ${name}:`);
+  assert.ok(i >= 0, `no job ${name}`);
+  const end = jobs.findIndex((l, k) => k > i && /^ {2}\S/.test(l));
+  return jobs.slice(i + 1, end < 0 ? undefined : end).map(l => l.trim());
+}
 
-test('smoke.yml: pushes share a group per ref; each schedule and workflow_dispatch run has its own group', () => {
-  const [group] = block(fs.readFileSync(F, 'utf8'), 'concurrency');
-  const choice = group.match(/github\.event_name == 'push' && (\S+) \|\| (\S+)/);
-  assert.equal(choice?.[1], 'github.ref', 'push');
-  assert.equal(choice?.[2], 'github.run_id', 'schedule and workflow_dispatch');
+test('ci.yml: smoke runs on the Rust matrix; a failed leg fails suite (Q-b-218)', () => {
+  const t = WF('ci.yml'), smoke = jobLines(t, 'smoke'), suite = jobLines(t, 'suite');
+  assert.equal(matrixChoice(t, 'smoke'), matrixChoice(t, 'rust'));
+  assert.ok(smoke.includes('fail-fast: false') && smoke.includes('runs-on: ${{ matrix.os }}'));
+  assert.ok(smoke.includes('timeout-minutes: 15') && smoke.includes('node-version: 22'));
+  assert.deepEqual(smoke.filter(l => l.startsWith('run: ')), ['run: node engine/bin/norn.mjs smoke', 'run: node --test tests/guide.test.mjs']);
+  const gate = suite.indexOf('[ "${{ needs.smoke.result }}" = success ] || ok=1');
+  assert.ok(suite.includes('ok=0') && gate > suite.indexOf('ok=0') && gate < suite.indexOf('exit $ok'), 'the join counts smoke even with if: always()');
 });
 
 // ---------- ci.yml + nightly.yml on GitHub-hosted runners ----------
-const WF = n => fs.readFileSync(path.join(path.dirname(F), n), 'utf8');
 function common(t, name, conc = [`group: ${name}-\${{ github.ref }}`, 'cancel-in-progress: true'], os = 'os: [windows-latest, ubuntu-latest]') {
   assert.ok(!t.includes('\t'), `${name}: tabs in YAML`);
   assert.deepEqual(block(t, 'permissions').map(l => l.trim()), ['contents: read'], name);
@@ -80,7 +73,7 @@ test('ci.yml: push to main + nightly + dispatch, never a pull request; the full 
   assert.doesNotMatch(t, /^\s*(pull_request|pull_request_target):/m);
   const jobs = common(t, 'ci', ["group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}", 'cancel-in-progress: false'],
     OS_MATRIX);
-  assert.deepEqual(block(t, 'jobs').filter(l => /^ {2}\S/.test(l)).map(l => l.trim()), ['rust:', 'shard:', 'suite:']);
+  assert.deepEqual(block(t, 'jobs').filter(l => /^ {2}\S/.test(l)).map(l => l.trim()), ['rust:', 'shard:', 'smoke:', 'suite:']);
   const at = jobs.indexOf('run: node engine/bin/ci-suite.mjs --shard "${{ matrix.shard }}/${{ matrix.of }}" --json "$RUNNER_TEMP/shard.json" $CENSUS');
   assert.ok(at > 0 && jobs[at - 1] === "CENSUS: ${{ github.event_name == 'workflow_dispatch' && inputs.census && '--census' || '' }}", 'the census only on a dispatch asking for it');
   const up = jobs.indexOf("- name: upload the shard's report");
@@ -89,7 +82,7 @@ test('ci.yml: push to main + nightly + dispatch, never a pull request; the full 
   assert.ok(up > at);
   const j = jobs.indexOf('suite:');
   assert.equal(jobs.slice(jobs.indexOf('shard:'), j).find(l => l.startsWith('timeout-minutes:')), 'timeout-minutes: 25', 'Q-b-208: a stuck shard ends while its runner answers, with its log');
-  assert.deepEqual(jobs.slice(j + 1, j + 3), ['needs: [rust, shard]', 'if: always()'], 'the join waits for every shard and the Rust gate, and runs when one failed');
+  assert.deepEqual(jobs.slice(j + 1, j + 3), ['needs: [rust, shard, smoke]', 'if: always()'], 'the join waits for every shard, Rust and smoke, and runs when one failed');
   for (const os of ['windows-latest', 'ubuntu-latest']) {
     const u = jobs.indexOf(`name: ci-times-${os}`);
     assert.ok(u > j && jobs[u + 1] === `path: \${{ runner.temp }}/times/${os}/ci-times.json` && jobs[u - 3] === 'if: always()', `${os}: the times JSON uploaded, red or green`);
@@ -116,12 +109,11 @@ test('ci.yml: the Rust gate expects the same legs as the matrix for every event'
 // other cargo build; macOS builds norn-code only. ci-shards S1: the cargo checks run once per OS (`rust`); a shard restores the same bin
 // cache and its ensurePart builds only on a miss, before its suite.
 test('ci.yml: each Rust part is built once per job through ensurePart, and norn-code\'s cargo checks reuse its target dir', () => {
-  const s = WF('ci.yml').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.trim());
-  const job = n => { const i = s.indexOf(`${n}:`), j = s.findIndex((l, k) => k > i && /^(rust|shard|suite):$/.test(l)); return s.slice(i + 1, j < 0 ? undefined : j); };
+  const t = WF('ci.yml'), s = block(t, 'jobs');
   const key = "key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}";
   for (const [n, parts, check] of [['rust', "PARTS: ${{ matrix.os == 'macos-latest' && 'code' || 'hook code jobguard' }}", null],
     ['shard', 'PARTS: hook code jobguard', '- name: suite shard (fails only on a red not in tests/KNOWN-REDS.txt)']]) {
-    const j = job(n), c = j.indexOf('path: .git/norn/rust/bin'), b = j.findIndex(l => l.startsWith("- name: Norn's Rust parts")), at = check ? j.indexOf(check) : Infinity;
+    const j = jobLines(t, n), c = j.indexOf('path: .git/norn/rust/bin'), b = j.findIndex(l => l.startsWith("- name: Norn's Rust parts")), at = check ? j.indexOf(check) : Infinity;
     assert.ok(c > 0 && j[c - 2] === '- uses: actions/cache@v4' && j[c + 1] === key, `${n}: the store's bin/ cached by the parts' sources`);
     assert.ok(j.indexOf('- uses: actions/setup-node@v4') < b && j[j.indexOf('- uses: actions/setup-node@v4') + 1] === 'with:', `${n}: node (ensurePart is Node), before the build`);
     assert.ok(b > c && b < at, `${n}: the build step runs after the cache restore, before the suite`);
@@ -148,7 +140,7 @@ test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warn
   const end = lines.findIndex((l, k) => k > echo && l.trim() === "process.exit(red);' || ok=1"), js = lines.slice(echo + 2, end).join('\n') + '\nprocess.exit(red);';
   const [push, other] = lists(lines.slice(sj, echo).find(l => l.trim().startsWith('RUST_OS:')));
   assert.ok(lines.slice(sj, echo).some(l => l.trim() === 'GH_TOKEN: ${{ github.token }}'), 'the run token');
-  const [mac] = JSON.parse(fs.readFileSync(path.join(path.dirname(F), '..', '..', 'tests', 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
+  const [mac] = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
   const ran = (o, conclusion = 'success') => ({ id: o.length, name: `rust (${o})`, status: 'completed', conclusion, steps: [{ name: 'Set up job', conclusion: 'success' }], runner_name: 'GitHub Actions 1' });
   const { default: http } = await import('node:http'), { spawn } = await import('node:child_process');
   let jobs = null;
@@ -158,7 +150,7 @@ test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warn
     r.writeHead(body ? 200 : 500, { 'content-type': 'application/json' }).end(JSON.stringify(body || { message: 'down' }));
   });
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
-  const gate = (os = other) => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', js], { cwd: path.join(path.dirname(F), '..', '..'), windowsHide: true,
+  const gate = (os = other) => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', js], { cwd: REPO, windowsHide: true,
     env: { ...process.env, RUST_OS: JSON.stringify(os), GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '2', GH_TOKEN: 'x' } });
     let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', code => ok({ code, out })); });
   try {
@@ -246,7 +238,7 @@ test('pr.yml: slop, smoke and the test shards build their Rust parts through ens
 // naming runner, job, steps or env there makes GitHub reject the whole file and start nothing (pr.yml from 11-20 to META-PR-YML-ENV).
 test('every workflow: no workflow- or job-level env names a context GitHub does not offer there (runner, job, steps, env)', () => {
   const bad = [];
-  for (const n of fs.readdirSync(path.dirname(F)).filter(n => /\.ya?ml$/.test(n))) {
+  for (const n of fs.readdirSync(workflows).filter(n => /\.ya?ml$/.test(n))) {
     const lines = WF(n).split(/\r?\n/);
     lines.forEach((l, i) => {
       const m = /^( {0}| {4})env:\s*$/.exec(l); if (!m) return;
@@ -265,7 +257,7 @@ test('every workflow: no workflow- or job-level env names a context GitHub does 
 });
 
 test('only pr.yml runs on a pull request (DIR-2: no second job runs the full suite on a PR)', () => {
-  const on = fs.readdirSync(path.dirname(F)).filter(n => /\.ya?ml$/.test(n) && block(WF(n), 'on').some(l => /^ {2}pull_request(_target)?:/.test(l)));
+  const on = fs.readdirSync(workflows).filter(n => /\.ya?ml$/.test(n) && block(WF(n), 'on').some(l => /^ {2}pull_request(_target)?:/.test(l)));
   assert.deepEqual(on, ['pr.yml']);
 });
 
