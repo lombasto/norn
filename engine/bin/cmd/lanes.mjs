@@ -254,6 +254,9 @@ export function deliverablesCmd(argv, env, out, err) {
       const tip = doneTipOf(it);
       if (!tip) { out(`REFUSED: ${id} has no tip recorded at its DONE: nothing to ${sub}`); return 3; }
       if (flags.tip && !(/^[0-9a-f]{7,40}$/.test(flags.tip) && tip.startsWith(flags.tip))) { out(`REFUSED: ${id}'s DONE tip is ${tip.slice(0, 9)}, not ${flags.tip}: a newer DONE needs a new review`); return 3; }
+      // an accept of the refused tip would be recorded and never count (verdictOf): say so instead, with nothing recorded
+      const was = sub === 'accept' ? verdictRow(it).verdict : null;
+      if (was?.ev === 'refuse' && was.tip === tip) { out(`REFUSED: ${id} was refused at ${tip.slice(0, 9)} (${was.why}): it needs a newer DONE, then an accept of that tip`); return 3; }
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: { tip, ...(flags.why ? { why: flags.why } : {}) } }, { views: false });
       out(`${e.id} ${sub === 'accept' ? 'accepted' : 'refused'} at ${tip.slice(0, 9)}`);
       const current = loadDeliverables(state)[id], hold = verdictHold(verdictRow(current));
