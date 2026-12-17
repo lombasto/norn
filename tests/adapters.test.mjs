@@ -1,6 +1,7 @@
 // H2 adapter contract (HARNESS-DESIGN sec. 3): engine/lib/harness/{claude,codex,cli,fake}.mjs. The refactor proof is the golden
 // matrix (today's command lines, byte-same); the rest is the new surface: harness on executors, normalized usage, headless
 // snippets, read-only + no-tools modes, MCP attach.
+// reads: tests/golden/commands/matrix.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -40,9 +41,10 @@ test('modes: read-only and no-tools per family; a mode a family lacks is refused
   assert.equal(at(cx.command({ ...O, mode: 'read-only', sandbox: 'off' }).args, '-s'), 'read-only');   // read-only stays read-only
   assert.throws(() => cx.command({ ...O, mode: 'no-tools' }), /codex.*no-tools/);
   const g = adapterFor('cli');
-  const gro = at(g.command({ ...G, mode: 'read-only' }).args, '--disallowed-tools').split(',');
-  const gnt = at(g.command({ ...G, mode: 'no-tools' }).args, '--disallowed-tools').split(',');
-  assert.ok(!gro.includes('read_file') && gnt.includes('read_file') && gnt.includes('grep') && gnt.includes('write'));
+  for (const mode of ['read-only', 'no-tools']) {
+    const args = g.command({ ...G, mode }).args, denied = at(args, '--disallowed-tools').split(',');
+    assert.deepEqual(at(args, '--tools').split(',').filter(t => !denied.includes(t)), mode === 'no-tools' ? [] : ['read_file', 'grep', 'list_dir']);
+  }
   assert.throws(() => c.command({ ...O, mode: 'sideways' }), /mode/);
 });
 
