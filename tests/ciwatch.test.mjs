@@ -30,7 +30,7 @@ const LOG = [
 ].join('\n');
 
 // a run's job list as the jobs API answers it: a real red (a failed shard, suite failure) unless a test says otherwise
-const MAC = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs[0];
+const [MAC, SMOKE_MAC] = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
 const job = (name, conclusion, o = {}) => ({ name, status: 'completed', conclusion, steps: [{ name: 'Set up job', status: 'completed', conclusion: 'success', number: 1 }], runner_name: 'GitHub Actions 1000012636', ...o });
 const legs = (mac = MAC) => [job('rust (windows-latest)', 'success'), job('rust (ubuntu-latest)', 'success'), mac];
 const shards = (bad = '') => ['1/4 (windows-latest)', '2/4 (windows-latest)', '1/2 (ubuntu-latest)'].map(s => job(`shard ${s}`, s === bad ? 'failure' : 'success'));
@@ -347,6 +347,15 @@ test('ciMain: a run whose only bad jobs are a not-run macOS leg and suite passed
   gb.runs = [run(9, 'failure', at(9)), ...gb.runs];
   ciMain({ ...ob, now: min(10) }); c = ciMain({ ...ob, now: min(11) });
   assert.equal(c.red.databaseId, 9); assert.equal(c.gap, null); assert.deepEqual(gb.calls.slice(2), ['run list', 'api 9']);
+});
+
+test('ciMain: suite passed but GitHub reports failure for two not-run macOS jobs: green with both gaps named', () => {
+  const gh = fakeGh([run(7, 'failure', at(7))], { jobs: () => [...GAP_JOBS, SMOKE_MAC] });
+  const o = { repo: 'o/r', workflow: 'ci.yml', cacheFile: path.join(tmp('meta-ciw-'), 'ci.json'), gh };
+  ciMain({ ...o, now: min(0) });
+  const c = ciMain({ ...o, now: min(1) });
+  assert.equal(c.red, null);
+  assert.deepEqual(c.gap, { run: 7, sha: '7abcdef0123456789', legs: ['rust (macos-latest)', 'smoke (macos-latest)'], why: 'GitHub gave no runner' });
 });
 
 test('ciMain: suite red, a failed shard, a not-run Windows or ubuntu leg beside the not-run macOS leg - red as today, then its failed log', () => {
