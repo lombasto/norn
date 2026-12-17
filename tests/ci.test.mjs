@@ -94,9 +94,9 @@ test('ci.yml: push to main + nightly + dispatch, never a pull request; the full 
 });
 
 // DEF1: keep the PowerShell body intact, stopping at the next step or YAML comment.
-const shardJob = /^  shard:\r?\n(?:    .*\r?\n)*/m;
+const shardJob = /^ {2}shard:\r?\n(?: {4}.*\r?\n)*/m;
 const first = 'name: Hold Defender versions', last = 'name: Check Defender versions';
-const shardSteps = () => WF('ci.yml').match(shardJob)[0].replaceAll('\r', '').split(/^      - /m).slice(1);
+const shardSteps = () => WF('ci.yml').match(shardJob)[0].replaceAll('\r', '').split(/^ {6}- /m).slice(1);
 function defenderScript(name) {
   const step = shardSteps().find(s => s.startsWith(name + '\n'));
   assert.ok(step, `missing shard step: ${name}`);
