@@ -512,7 +512,7 @@ test('a refused row is in held, never updated; an accepted row on a held lane is
   const q = mergeQueue({ stateDir: state, project, now: NOW });
   assert.deepEqual(q.rows.map(r => r.id), ['DLV-2']);
   assert.deepEqual([q.held[0].id, q.held[0].kind], ['DLV-1', 'refused']);
-  assert.match(q.held[0].why, new RegExp(`^refused by the controller at ${f.tips['feat/a'].slice(0, 7)}: not this$`));
+  assert.match(q.held[0].why, new RegExp(`^refused by the controller at ${f.tips['feat/a'].slice(0, 7)}: not this.*newer DONE`));
   const res = Object.fromEntries(updatePass({ stateDir: state, project, locksDir: locks }).map(u => [u.branch, u]));
   assert.equal(res['feat/a'], undefined, 'not updated');
   assert.equal(g(f.origin, 'rev-parse', 'feat/a'), f.tips['feat/a'], 'refused: no push');

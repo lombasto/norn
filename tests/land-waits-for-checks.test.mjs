@@ -24,10 +24,10 @@ function fakeGh(o) {
 // an open deliverable with its PR recorded and GitHub's cached answer: open, ready, no auto-merge, at head H
 function rig(policy = {}) {
   const state = mkTmp('meta-lwc-');
-  const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/x', lane: 'x', delivers: 'x' } }, { views: false }).id;
+  const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/x', lane: 'x', delivers: 'x', tip: H } }, { views: false }).id;
   record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: URL, number: 88, repo: 'o/r', head: 'norn/x', base: 'main', merge: 'abc' } }, { views: false });
   fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [URL]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: H, merge_state: 'BLOCKED' } }));
-  const tick = gh => autoMergeOpen(state, { project: { policy }, gh });
+  const tick = gh => autoMergeOpen(state, { project: { policy }, gh, git: () => ({ code: 0 }) });   // both synthetic heads contain H
   const tries = () => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), 'utf8'))[URL];
   const row = () => deliverablesView({ stateDir: state, project: { policy } }).rows.find(x => x.id === id);
   return { state, id, tick, tries, row };
@@ -124,7 +124,7 @@ const arms = fg => fg.merges().filter(c => !c.includes('--disable-auto'));
 
 test('opening and ticking both wait when GitHub reports a green head different from the one judged', () => {
   const r = rig(), fg = fakeGh({ head: B, required: [WIN], rollup: [run(WIN, 'SUCCESS')] });
-  const git = (_, a) => a[0] === 'remote' ? 'https://github.com/o/r.git' : a[0] === 'rev-parse' && a.at(-1) !== 'MERGE_HEAD' ? H
+  const git = (_, a) => a[0] === 'merge-base' ? { code: 0 } : a[0] === 'remote' ? 'https://github.com/o/r.git' : a[0] === 'rev-parse' && a.at(-1) !== 'MERGE_HEAD' ? H
     : a[0] === 'rev-list' && a[1] === '--no-merges' && a.at(-1) !== H ? H : '';
   const gh = a => a[1] === 'list' ? { code: 0, out: '[]' } : a[1] === 'create' ? { code: 0, out: URL } : fg.gh(a);
   const [opened] = openPrs({ repo: 'C:/r', wt: 'wt', stateDir: r.state, branches: ['norn/x'], git, gh });
@@ -132,7 +132,7 @@ test('opening and ticking both wait when GitHub reports a green head different f
   r.tick(gh);
   assert.deepEqual(arms(fg), []);
   assert.equal(opened.auto, 'wait');
-  cacheOf(r, { head: null }); r.tick(gh); assert.deepEqual(arms(fg), []);
+  cacheOf(r, { head: null }); r.tick(gh); assert.deepEqual(arms(fg), []); assert.match(r.tries().why, /no PR head/);
   cacheOf(r, { head: B }); r.tick(gh);
   assert.deepEqual(arms(fg), [['pr', 'merge', URL, '--auto', '--merge', '--match-head-commit', B]]);
 });

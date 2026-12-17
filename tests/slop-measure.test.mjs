@@ -15,6 +15,7 @@ import { NO_TOOL } from './helpers/slop.mjs';
 import { openPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
 
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -286,7 +287,9 @@ test('merge-land: the PR body carries the size line of the branch (its merge bas
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
     body =fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
   const door = (branch, tip) => ({ check: { head: tip, findings: [] }, open: [] });
-  const [r] = openPrs({ repo: dir, wt, branches: ['feat/ok'], git: ghGit, gh, door });
+  const stateDir = mkTmp('meta-slop-measure-dlv-');
+  record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: dir, branch: 'feat/ok', tip: head, delivers: 'work' } }, { views: false });
+  const [r] = openPrs({ repo: dir, wt, stateDir, branches: ['feat/ok'], git: ghGit, gh, door });
   assert.equal(r.status, 'opened', r.why);
   assert.match(body, /^size: code \+3 net \(engine \+3\)$/m);
   assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', head]], 'auto-merge asked for the opened PR');

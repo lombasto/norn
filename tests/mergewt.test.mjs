@@ -89,7 +89,7 @@ function fakeGh({ fail = false, tips = {} } = {}) {
   return { gh, prs, calls, creates: () => calls.filter(c => c[1] === 'create') };
 }
 const stateOf = f => { const s = path.join(path.dirname(f.repo), 'st'); fs.mkdirSync(s, { recursive: true }); return s; };
-const mkDlv = (state, f, branch, delivers) => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(f.repo), branch, lane: branch.slice(5), delivers } }, { views: false }).id;
+const mkDlv = (state, f, branch, delivers) => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(f.repo), branch, lane: branch.slice(5), tip: f.tips[branch], delivers } }, { views: false }).id;
 
 test('merge-land opens one PR per lane branch of the tested merge, records it on the deliverable, and never touches main; a second land reuses the open PR', () => {
   const f = fixture(), wt = path.join(path.dirname(f.repo), 'mq', 'merge-ab'), state = stateOf(f);
@@ -99,6 +99,7 @@ test('merge-land opens one PR per lane branch of the tested merge, records it on
   const fg = fakeGh({ tips: f.tips });
   const rs = openPrs({ repo: f.repo, wt, branches: ['feat/a', 'feat/b'], stateDir: state, run: 'RUN-7', git: ghGit(), gh: fg.gh });
   assert.deepEqual(rs.map(r => [r.branch, r.status, r.number]), [['feat/a', 'opened', 41], ['feat/b', 'opened', 42]], JSON.stringify(rs));
+  assert.equal(rs[1].auto, 'held'); assert.match(rs[1].auto_why, /no current DONE tip/);
   const [ca, cb] = fg.creates();
   for (const [k, v] of [['--repo', 'o/r'], ['--base', 'main'], ['--head', 'feat/a'], ['--title', 'feat(a): the a file']]) assert.equal(ca[ca.indexOf(k) + 1], v, k);
   assert.equal(cb[cb.indexOf('--title') + 1], 'feat/b', 'no deliverable: the branch is the title');

@@ -102,14 +102,16 @@ const KIT = { lane: 'ui-kit', state: 'queued', run: 'RUN-9', since: T0, role: 'w
 const dlvRec = (state, ...evs) => ({ id: 'DLV-7', kind: 'deliverable', state, data: { tip: 'aaa1111' }, history: [{ ev: 'create', ts: '2026-12-04T10:00:00Z', data: { tip: 'aaa1111' } }, ...evs] });
 const verdictOn = rec => collisions(KIT, [{ ...BOARD, tip: doneTipOf(rec), wont_land: wontLand(rec) }], { now: T0 + 10 * 6e4 })[0].verdict;
 
-test('a deliverable refused at its current tip holds no run land-first; refused at an older tip it still does', () => {
+test('a refused deliverable holds no run land-first until acceptance at a newer DONE tip', () => {
   const refuse = tip => ({ ev: 'refuse', by: 'controller', ts: '2026-12-04T11:00:00Z', data: { tip, why: 'breaks the board' } });
   assert.equal(verdictOn(dlvRec('open')), 'hold', 'DONE and not merged: it may land, the run waits');
   assert.deepEqual(wontLand(dlvRec('open', refuse('aaa1111'))), { kind: 'refused', tip: 'aaa1111', why: 'breaks the board' });
   assert.equal(verdictOn(dlvRec('open', refuse('aaa1111'))), 'warn', 'refused at its tip: it will not land, so it is not waited for');
   const moved = dlvRec('open', refuse('aaa1111'), { ev: 'done', ts: '2026-12-04T11:30:00Z', data: { tip: 'bbb2222' } });
+  assert.equal(verdictOn(moved), 'warn', 'a new DONE alone does not release the refusal');
+  moved.history.push({ ev: 'accept', data: { tip: 'bbb2222' } });
   assert.equal(wontLand(moved), null);
-  assert.equal(verdictOn(moved), 'hold', 'refused at an older tip: the branch moved, it may land now');
+  assert.equal(verdictOn(moved), 'hold', 'accepted: it may land now');
 });
 
 test('a run held land-first is released when that deliverable is parked', () => {

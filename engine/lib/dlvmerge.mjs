@@ -10,16 +10,22 @@ export const fwd = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
 export const sameRepo = (a, b) => pathKey(a) === pathKey(b);   // the same repo in any spelling (8.3 short name, link, case)
 export const lastEv = (it, evs) => [...it.history].reverse().find(h => evs.includes(h.ev)) || null;
 /** the tip a deliverable's last DONE left: what the controller reviews (the queue's own update merge moves the branch, never this) */
-export const doneTipOf = it => lastEv(it, ['done'])?.data?.tip || it.data.tip || null;
-/** hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the deliverable's done tip { ev: accept | refuse, tip, why,
- *  by, at } | null - the last accept / refuse recorded at that tip; one at an older tip ended with the DONE that moved it */
+export const doneTipOf = it => (lastEv(it, ['done']) ?? it).data?.tip || null;
+/** Q-b-223: an accept belongs to the reviewed DONE tip. A refusal holds the deliverable until a later DONE at a different tip
+ *  is accepted. Replay in record order: a later DONE expires that acceptance without reviving the refusal. */
 export function verdictOf(it) {
-  const tip = doneTipOf(it), v = tip ? it.history.findLast(h => (h.ev === 'accept' || h.ev === 'refuse') && h.data?.tip === tip) : null;
-  return v ? { ev: v.ev, tip, why: v.data.why ?? null, by: v.by, at: v.ts } : null;
+  let tip = it.data.tip, v = null;
+  for (const h of it.history) {
+    if (h.ev === 'done') {
+      tip = h.data?.tip;
+      if (v?.ev === 'accept' && v.data.tip !== tip) v = null;
+    } else if (h.ev === 'refuse') v = h;
+    else if (h.ev === 'accept' && tip && h.data?.tip === tip && !(v?.ev === 'refuse' && v.data.tip === tip)) v = h;
+  }
+  return v ? { ev: v.ev, tip: v.data.tip, why: v.data.why ?? null, by: v.by, at: v.ts } : null;
 }
 /** RM-a-136: why a deliverable will not land at its current tip -> { kind: dropped | parked | refused, why[, tip] } | null. Dropped is
- *  terminal, parked set aside by the owner, refused by a verdict at the tip its last DONE left (verdictOf: a refusal at an older tip
- *  ended with the DONE that moved the branch, so it may land now). collide.mjs's land-first wait waits for none of them */
+ *  terminal, parked set aside by the owner, refused until a newer tip is accepted. collide.mjs's land-first wait waits for none of them */
 export function wontLand(it) {
   if (it.state === 'dropped' || it.state === 'parked') return { kind: it.state, why: lastEv(it, [it.state === 'dropped' ? 'drop' : 'park'])?.data?.why ?? null };
   const v = verdictOf(it);
