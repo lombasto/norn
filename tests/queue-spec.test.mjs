@@ -12,7 +12,8 @@ import { fillQueue } from '../engine/lib/fill.mjs';
 import { fillOrder } from '../engine/lib/queueorder.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { runEnded } from './helpers/wait.mjs';
+import { fillers } from './helpers/fillers.mjs';
+import { runEnded, waitForSync } from './helpers/wait.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 
@@ -23,10 +24,16 @@ function sandbox(policy, executors = {}) {
   fs.writeFileSync(d.brief, 'mode: done\n');
   d.policy = (pol, ex = executors) => fs.writeFileSync(d.project, JSON.stringify({ schema: 1, name: 'p', title: 'P', root: t.replace(/\\/g, '/'), executors: ex, policy: pol }));
   d.policy(policy);
+  const fills = fillers();
   d.cli = args => {
     const r = spawnSync(process.execPath, [META, 'run', '--executor', 'fake', '--project', d.project, '--state', d.state, '--brief', d.brief, '--worktree', d.wt, '--no-tick', ...args],
       { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
-    return { code: r.status, out: r.stdout.trim() + r.stderr.trim() };
+    // CI-49808808130: --after asks for a detached fill even with --no-tick. Wait with the gate shut or it can start the run before our fill.
+    const out = r.stdout.trim() + r.stderr.trim();
+    fills.keep(out);
+    try { waitForSync(() => !fills.left().length, { what: 'the requested fills done' }); }
+    catch (e) { e.message += `; filler pids still alive: ${fills.left().join(', ')}`; throw e; }
+    return { code: r.status, out };
   };
   // CI-RED-A0994AB: the started run's supervisor outlived the file on Linux (LEAK RED): each test awaits it settled (runEnded)
   // a synthetic RUN the queued run waits on (after run:RUN-1:done); its end lets the fill start it
