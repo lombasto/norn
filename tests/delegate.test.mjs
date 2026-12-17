@@ -50,11 +50,12 @@ function sandbox() {
 }
 
 // ---------- read-only command lines ----------
-test('read-only flags: grok ro drops the terminal + edit tools (dontAsk); a claude-compatible helper gets no --agent, no shell / edit tools, no MCP', () => {
+test('read-only flags: grok ro allows only readers (dontAsk); a claude-compatible helper gets no --agent, no shell / edit tools, no MCP', () => {
   const base = { brief: '/s/delegate/x/brief.md', worktree: '/w', notes: '/s/delegate/x/out.md', lane: 'helper', final: '/s/f.json', resumes: 0, readonly: true };
   const g = buildCommand({ ...base, executor: 'grok', provider: GROK, exe: '/x/grok', model: 'grok-4.7', effort: 'high' });
   const gat = f => g.args[g.args.indexOf(f) + 1];
-  for (const t of ['run_terminal_command', 'search_replace', 'write', 'spawn_subagent']) assert.ok(gat('--disallowed-tools').split(',').includes(t), t);
+  assert.equal(gat('--tools'), 'read_file,grep,list_dir');
+  assert.equal(gat('--disallowed-tools'), 'CallMcpTool,GetMcpTools,FetchMcpResource,ListMcpResources');
   assert.equal(gat('--permission-mode'), 'dontAsk'); assert.ok(g.args.includes('--no-subagents')); assert.ok(g.args.includes('--disable-web-search'));
   // a lane grok run (not read-only) keeps its terminal
   const lane = buildCommand({ ...base, readonly: false, executor: 'grok', provider: GROK, exe: '/x/grok', model: 'grok-4.7', effort: 'high' });

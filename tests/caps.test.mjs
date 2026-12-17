@@ -1,6 +1,7 @@
 // META-GTP-HARNESS (GT-PARITY-PLAN sec. 2.5; Gas Town internal/config/agents.go:20-110 ResumeFlag / ResumeStyle, SupportsHooks,
 // SupportsForkSession, NonInteractive): the capability flags fork / hooks / resume_style / noninteractive per family, each checked
 // against the CLI's own --help recorded in tests/fixtures/help.
+// reads: engine/presets/*.json, tests/fixtures/help/*.txt
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,7 +70,12 @@ test('kill criterion: every preset command line (each mode) uses only flags and 
     for (const m of Object.keys(p.modes)) {
       const c = ADAPTERS.cli.command({ executor: n, exe: p.exe, worktree: 'C:/wt', brief: 'C:/wt/brief.md', model: 'some-model', effort: 'high',
         provider: { ...p, model: 'some-model' }, mode: m });
-      for (const a of c.args) {
+      for (const [i, a] of c.args.entries()) {
+        // --help gives the list syntax, not the tool names. Check even a one-item allow list against the recorded probe.
+        if (c.args[i - 1] === '--tools' && h.includes('--tools <TOOLS>')) {
+          for (const name of a.split(',')) assert.ok(name && inHelp(p.source.checked, name), `${n} mode ${m}: unverified tool ${name}`);
+          continue;
+        }
         if (!a.startsWith('-') && /\s|,|C:\/wt|some-model/.test(a)) continue;   // the prompt text, a tool list, a filled placeholder
         if (a === 'high' || a === String(p.turns)) continue;                 // the {effort} / {turns} values
         const tok = a.startsWith('-') ? a.split('=')[0] : a;

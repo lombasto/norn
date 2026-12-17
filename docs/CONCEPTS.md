@@ -21,6 +21,8 @@ A preset (`engine/presets/<name>.json`) is the data of a CLI executor. Norn can 
 
 The Grok preset's `switches` turn off the 13 external compatibility settings for each process. Only the listed Grok switch names and the literal string `"0"` are allowed in a preset. To turn one back on for an executor, set e.g. `"env": { "GROK_CLAUDE_RULES_ENABLED": "1" }` on its project entry. This does not isolate the session: user plugins can still supply MCP servers, hooks and skills, and shared user skills can still appear.
 
+Grok `ro` allows only file reads, text search and directory listings. On Windows there is no file isolation: a read-only session can read any file the user can read. `no-tools` allows one reader and then removes it because an empty `--tools` argument did not disable tools in Grok Build 2.0.21. Both modes explicitly remove the MCP tools that survive `--tools`. This limits what the model can call, not what a plugin or hook can do independently.
+
 The tick refreshes the lists daily, or sooner if it finds an installed preset with `model_list` and no source row. A failed request counts as a row and keeps the last good list. The tick waits at least 30 minutes between starts.
 
 For a preset, the work-class row must name the project executor, not `auto`. Its model must be blank, the entry's own model or an id on that preset's stored list. Otherwise Norn ignores the whole row, including effort. Each explicit flag wins over its cell. A blank cell uses the entry's value or the default.
