@@ -141,7 +141,7 @@ test('inlineAlts: a plain question reads as yes / no, "X: Y (default) or Z?" as 
   // real lines that must not gain options
   assert.equal(inlineAlts('3. Inbox: keep the waiting card in the open list (no buttons) or move it to the resolved list? Default: keep it in the open list, not counted.'), null, 'answer-pending/PLAN.md:188');
   assert.equal(inlineAlts('4. Owner offline: skip or fail? Default: fail, with one retry inside the owner\'s own `download` wrapper (no engine change).'), null, 'no-net-install/PLAN.md:194');
-  assert.equal(inlineAlts('Q5 (owner): smoke.yml: three OS legs or macOS only?'), null, 'slop-pass/PLAN.md:1174: an " or " with no mark');
+  assert.equal(inlineAlts('Q5 (owner): ci.yml smoke job: three OS legs or macOS only?'), null, 'slop-pass/PLAN.md:1174: an " or " with no mark');
   assert.equal(inlineAlts('Q5. One item or two?'), null, 'ui-replan/PLAN.md:235');
 });
 

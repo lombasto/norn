@@ -117,6 +117,8 @@ export function chatFold() {
     if (l.kind === 'result') { const e = tools.get(l.id); if (!e) return none; tools.delete(l.id); open.delete(e);
       const t = at(l.ts); Object.assign(e, { done: true, error: !!l.is_error, ms: e.ms ?? (t !== null && e.since !== null ? t - e.since : null) }); return upd(e); }
     if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt') { const shut = [...open]; tools.clear(); open.clear(); for (const e of shut) e.done = true;   // cut off: ended, no duration
+      // The tool row shows a cross, not the result text. A turn that ended there has no stop line of its own.
+      if (l.kind === 'turn' && l.subtype === 'tool_failed') return { add: { key, ts: l.ts, cat: 'chat', kind: 'stop', error: l.error }, update: shut };
       const own = l.kind === 'interrupt' ? { key, ts: l.ts, cat: 'chat', kind: 'interrupt' } : l.kind === 'stop' && l.why !== 'handoff' ? { key, ts: l.ts, cat: 'chat', kind: 'stop', why: l.why ?? null, code: l.code ?? null } : null;   // L2: the owner's Stop
       return { add: own, update: shut }; }
     // RM-b-106 S3: a takeover is ONE divider - its hand-off's done line lends it the file, its segment line is not drawn
@@ -328,6 +330,7 @@ function card(e, ctx) {
     if (e.kind === 'takeover') return `<span class="line">${esc(exLabel(e.to))} ${e.cause === 'return' ? `can run again: it took the chat back from ${esc(exLabel(e.from))}` : `took over from ${esc(exLabel(e.from))}${e.by === 'owner' ? ' · you picked it' : cant}`} · ${e.n ? `carried over ${carried}${link}` : 'nothing to carry'} · ${at}</span>`;
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${link} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
+  if (e.kind === 'stop' && e.error) return `<span class="line bad">${esc(e.error)} · ${at}</span>`;
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
   if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
     + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx, g)}</div></details>`;

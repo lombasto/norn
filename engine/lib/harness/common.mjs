@@ -68,7 +68,8 @@ export const RESUME_STYLES = ['flag', 'subcommand', 'none'];
 // claude, codex and fake ignore it). chatCommand(o) gets o.style;
 // in turns o.message is the turn's whole text and o.resume says the session exists, and the command says where the message goes:
 // stdin 'message' (the hub writes it to stdin and closes it), or as an argument when it is no longer than PROMPT_ARG_MAX (stdin null).
-// An adapter whose CLI prints no result line emits no turn event: the hub writes the turn line when the process exits (ok on code 0).
+// An adapter whose CLI prints no result line emits no turn event: the hub writes the turn line at exit. In turns, even exit 0 can
+// mean tool_failed: the last tool result was an error and no answer followed it.
 // any-controller S8a, three optional fields of a turns / cold command (the cli family's, from an entry's chat block):
 //   input: what goes to stdin in place of the bare message (the role pack in front of a session's first message)
 //   files: [{ name, text }] written into the chat folder (names relative to it) before the process starts, again only when the text changed
