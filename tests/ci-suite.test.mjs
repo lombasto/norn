@@ -1,5 +1,6 @@
 // META-GTP-CI 1: the CI suite runner fails only on a red NOT in tests/KNOWN-REDS.txt (GT-PARITY-PLAN 2.11). The fixture file has
 // a listed red, a listed subtest red (its parent's "subtests failed" is not a red of its own) and an opt-in new red.
+// reads: engine/bin/ci-suite.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -51,8 +52,54 @@ test('tests/KNOWN-REDS.txt is empty (GOLDEN + DEC-362 fixed at the cause, 5ea9e2
   for (const k of known) assert.ok(fs.readFileSync(path.join(REPO, k.file), 'utf8').includes(`test('${k.name}`), `${k.file} has no test '${k.name}...'`);
 });
 
-// DEC-78: smoke.test.mjs runs alone (concurrency 1) after the parallel set, so its < 60 s budget measures smoke, not contention.
 test.after(cleanTmp);
+// STOP1: give the shard a fixed last listing (never print the shared machine's commands). Windows cannot send SIGTERM with
+// process.kill: emit it at the file's start, after the suite recorded it but before it spawns a child.
+const stopShard = (mode, ...args) => {
+  const listing = () => mode === 'failed' ? [] : [
+    { pid: process.pid, created: Date.now() }, { pid: -1, created: 1 },
+    { pid: -2, ppid: process.pid, name: 'ps', cmd: 'ps -eo pid=,ppid=,etimes=,comm=,args=', created: Date.now() },
+    ...Array.from({ length: mode === 'left' ? 6 : 0 }, (_, i) => ({ pid: -3-i, name: 'fx'+i, created: Date.now(),
+      cmd: 'node '+os.homedir()+' '+os.userInfo().username+' 100% '+'x'.repeat(200)+'TAIL' }))];
+  const preload = `import { registerHooks } from 'node:module';
+    const log = console.log;
+    if (${mode === 'signal'}) console.log = s => { log(s); if (s.startsWith('ci-suite: start ')) process.emit('SIGTERM'); };
+    registerHooks({ load(url, ctx, next) {
+      if (!url.endsWith('/jobguard.mjs')) return next(url, ctx);
+      return { shortCircuit: true, format: 'module', source: \`export * from '\${url}?real';
+        import os from 'node:os'; const mode = '${mode}'; export const procList = ${listing};\` };
+    } });`;
+  return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, CI, '--shard', '1/1', ...args, 'tests/fixtures/ci-suite-hang/ok.test.mjs'],
+    { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
+};
+
+test('STOP1 end: quiet with only the suite, ps and an older process; one scrubbed warning for the first five survivors', () => {
+  const ok = stopShard('quiet'), left = stopShard('left');
+  assert.equal(ok.status, 0, ok.stderr); assert.doesNotMatch(ok.stdout, /^::warning/m);
+  assert.equal(left.status, 0, left.stderr);
+  const lines = left.stdout.match(/^::warning title=ci-suite end::.*$/gm) ?? [];
+  assert.equal(lines.length, 1, ok.stdout + left.stdout);
+  assert.match(lines[0], /::6 process\(es\).*fx0 \d+ s old "node ~ <user> 100%25 x+\.\.\."/);
+  assert.match(lines[0], /fx4 /); assert.doesNotMatch(lines[0], /fx5 |TAIL|x{121}/);
+});
+
+test('STOP1 end: a failed listing warns without changing the exit', () => {
+  const r = stopShard('failed');
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^::warning title=ci-suite end::the process listing failed$/m);
+});
+
+test('STOP1 stopped: SIGTERM keeps stderr and exit 130 and names the running file', () => {
+  const r = stopShard('signal');
+  assert.equal(r.status, 130, r.stderr); assert.match(r.stderr, /ci-suite: SIGTERM: stopping/);
+  assert.match(r.stdout, /^::warning title=ci-suite stopped::SIGTERM: \d+\.\d min: 1 running \(tests\/fixtures\/ci-suite-hang\/ok.test.mjs \d+\.\d min\), 0 of 1 done$/m);
+});
+
+test('STOP1 --shard-late: the shard passes and its pulse warns at the requested mark', () => {
+  const r = stopShard('quiet', '--pulse', '0.05', '--shard-late', '0.001');
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^::warning title=ci-suite pulse::.*shard past 0\.001 min/m);
+});
+
+// DEC-78: smoke.test.mjs runs alone (concurrency 1) after the parallel set, so its < 60 s budget measures smoke, not contention.
 const SER = 'tests/fixtures/ci-suite-serial';
 const serial = (red = '', globs = [`${SER}/*.test.mjs`]) => {
   const log = path.join(mkTmp('meta-ci-serial-'), 'log');
