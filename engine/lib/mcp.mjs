@@ -880,8 +880,11 @@ function autoHold(t, a, ctx) {
   const h = holdOf(l), holder = ctx.profile === 'chat' ? 'chat' : 'controller';
   if (h?.holder === 'owner') return;   // your hold stays yours
   const min = chatSettings(ctx).holdMin;   // C5: Settings chat_hold_min (default 30)
-  if (h && h.holder === holder && h.via === ctx.via && Date.parse(h.until) - Date.now() > Math.max(1, min - 5) * 60000) return;   // fresh: not re-recorded on every act
-  try { write(ctx, { kind: 'lane', ev: 'claim', id: l.id, data: { until: isoMin(min), holder, why: `${t.name} on lane ${lane}` } }); }
+  const until = isoMin(min);
+  if (h && h.holder === holder && h.via === ctx.via) {
+    if (Date.parse(h.until) - Date.now() > Math.max(1, min - 5) * 60000) return;   // fresh: not re-recorded on every act
+  } else if (h && Date.parse(h.until) > Date.parse(until)) return;   // the last claim wins: never shorten another holder's hold
+  try { write(ctx, { kind: 'lane', ev: 'claim', id: l.id, data: { until, holder, why: `${t.name} on lane ${lane}` } }); }
   catch (e) { if (!(e instanceof RecordError)) throw e; }   // the act stands; a hold that cannot be written is no reason to fail it
 }
 

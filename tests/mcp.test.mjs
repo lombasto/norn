@@ -189,6 +189,9 @@ test('inbox-thread S2: norn_decision_add carries the reply into the thread of th
   const s = tmp();
   const m = server(['--state', s, '--profile', 'controller', '--client', 'codex']); await m.init();
   await m.tool('norn_question_add', { lane: 'gen', title: 'Carve or fill?', options: [{ key: 'a', text: 'carve' }, { key: 'b', text: 'fill' }], recommend: { key: 'a', why: 'relief' } });
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gen' } });
+  const until = new Date(Date.now() + 90 * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  record(s, { kind: 'lane', ev: 'claim', id: 'L:gen', by: 'controller', data: { until, holder: 'controller', via: 'chat:claude-code' } });
   const dec = await m.tool('norn_decision_add', { lane: 'gen', question: 'Carve or fill?', choice: 'a', why: 'owner words', answers: 'Q-1', owner_words: 'carve it', reply: 'Recorded as DEC-1: carve.' });
   assert.ok(!dec.isError, text(dec));
   const bare = await m.tool('norn_decision_add', { lane: 'gen', question: 'Seed?', choice: 'fixed', why: 'repeatable', reply: 'no thread' });
@@ -197,6 +200,8 @@ test('inbox-thread S2: norn_decision_add carries the reply into the thread of th
   const st = loadState(s), q = st.items['Q-1'];
   assert.equal(q.state, 'applied');
   assert.deepEqual(q.history.map(e => [e.ev, e.data.text]), [['create', undefined], ['reply', 'Recorded as DEC-1: carve.'], ['answer', 'carve it'], ['apply', undefined]]);
+  assert.deepEqual(st.items['L:gen'].history.filter(e => e.ev === 'claim').map(e => [e.data.via, e.data.until]),
+    [['chat:claude-code', until]], 'GAP2 same holder but another via: the reply adds no shorter claim');
   assert.equal(st.items['DEC-1'].data.reply, undefined, 'the reply is the thread event, not DEC data');
 });
 

@@ -136,6 +136,31 @@ const call = async (ctx, name, a = {}) => (await handle({ jsonrpc: '2.0', id: ++
 const txt = r => r.content.map(c => c.text).join('\n');
 const claims = (s, lane = 'water') => loadState(s).items['L:' + lane].history.filter(h => h.ev === 'claim');
 
+test('GAP2 a chat reply leaves the controller’s longer hold and its expiry untouched', async () => {
+  const s = laneState(), lane = 'water', question = 'Carve?';
+  const q = rec(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane, title: question, options: [{ key: 'a', text: 'carve' }] } });
+  claim(s, { now: Date.now(), min: 90, via: 'chat:claude-code' });
+  const before = holdOf(loadState(s).items['L:water']);
+  const r = await call(ctxOf(s), 'norn_decision_add', { lane, question, choice: 'a', why: 'owner', answers: q.id, owner_words: 'carve it', reply: 'Carving.' });
+  assert.ok(!r.isError, txt(r));
+  const { items } = loadState(s);
+  assert.equal(items[q.id].history.find(e => e.ev === 'reply')?.data.text, 'Carving.');
+  assert.deepEqual(holdOf(items['L:water']), before);
+  assert.equal(claims(s).length, 1);
+});
+
+test('GAP2 chat takes a shorter foreign hold and renews its own stale hold', async () => {
+  const s = laneState(), ctx = ctxOf(s);
+  for (const [lane, via, min] of [['water', 'chat:claude-code', 28], ['relief', 'chat:chat', 20]]) {
+    claim(s, { now: Date.now(), lane, via, min });
+    const r = await call(ctx, 'norn_decision_add', { lane, question: 'q', choice: 'c', why: 'w' });
+    assert.ok(!r.isError, txt(r));
+    const [old, next] = claims(s, lane);
+    assert.equal(next.data.holder, 'chat');
+    assert.ok(Date.parse(next.data.until) > Date.parse(old.data.until));
+  }
+});
+
 test('C4 the chat acting on a lane sets the hold itself (30 min, holder chat, via chat:chat) and extends it; a read takes none', async () => {
   assert.equal(HOLD_MIN, 30);
   const s = laneState(), ctx = ctxOf(s);
