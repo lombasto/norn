@@ -157,6 +157,9 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   (engine/lib/watchdir.mjs); a ref'd handle is named as what it is; "the process said nothing" means the file does not load
   tests/helpers/hangprobe.mjs. Read the line before a rerun: a rerun that passes keeps no trace of it.
 - If the job loses its log, check its annotations: `ci-suite pulse` warns when trouble changes (a slow file, a late pulse, low memory or a shard past `--shard-late MIN`, default 18), `ci-suite stopped` names the signal and progress, and `ci-suite end` lists processes born during the shard that still run and name the checkout or the suite's temp directory (excluding the suite, its ancestors and its helper trees) or says the listing failed.
+- Before checkout, each Windows shard in ci.yml records Defender's product, engine and signature versions and limits updates to
+  file shares (the runner has none). After the suite it compares versions. A `Defender changed during the job` warning means
+  the machine may already have started an update when the job began, or the setting no longer holds.
 - A red naming `ERR_NO_BUFFER_SPACE`, `ENOBUFS` or `EADDRINUSE` on a connect is a Windows machine out of ports (16,384) or socket
   buffers: read that shard's `ci-suite: tcp` lines before the test. The process after `most:` and the listener of the `TIME_WAIT`
   port are the suspects. A lost machine keeps no log, so the lines are read on jobs that ended.
