@@ -621,9 +621,8 @@ export function askPrQuestions(stateDir, { project = {}, now, nowMs, git, dry = 
 /**
  * OVERVIEW-TRUTH (1): once a deliverable LANDS (merged, installed or superseded - not only at its install target) or is DROPPED
  * (RM-b-69: ended, not landed), every open question it makes moot is withdrawn with the reason (`landed as PR #n`, `DLV-n is dropped`):
- * its "merge, batch or park?" or "reopen, park or drop?" (RM-b-69 S2: kept while it is unmerged and not dropped), its 'cannot tell' ruling, and any other open question that names it or its branch (a check-in's own
- * question about landing it). The tick runs this right after latchMerged, so the owner's Inbox never asks about work already on main
- * or work the owner dropped. Returns [{ q, dlv, why }] (written unless dry).
+ * its "merge, batch or park?", "reopen, park or drop?" or 'cannot tell' ruling, and ordinary lane questions naming it or its branch.
+ * A mention alone never settles an owner-only question. The tick runs this right after latchMerged. Returns [{ q, dlv, why }] (written unless dry).
  */
 export const landedWhy = r => r.superseded ? `superseded by ${r.superseded.by}` : (r.merge_pr ?? r.pr?.number) != null ? `landed as PR #${r.merge_pr ?? r.pr.number}`
   : `landed on main (${r.merged_how === 'equivalent' ? 'its change found on main' : r.merged_how === 'ruling' ? 'the owner ruled it merged' : 'git'}${r.merge_commit ? ` ${String(r.merge_commit).slice(0, 9)}` : ''})`;
@@ -650,6 +649,7 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
   if (!rows.some(r => ended(r) || r.pr)) return [];
   const byId = new Map(rows.map(r => [r.id, r])), out = [];
   for (const q of open) {
+    if (q.data?.owner_only && !q.data.deliverable) continue;
     // Q-b-75: a question naming an open deliverable beside a landed one still asks about the open one - it goes when all it names landed
     const named = q.data?.deliverable ? [byId.get(q.data.deliverable)].filter(Boolean) : rows.filter(x => names(q, x) && ofLane(q, x));
     const back = q.data?.deliverable ? byId.get(q.data.deliverable) : null, r = reopened(q, back) ? back : named.length && named.every(ended) ? named[0] : null;
