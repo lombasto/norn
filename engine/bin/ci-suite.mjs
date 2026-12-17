@@ -401,7 +401,7 @@ for (const f of quiet) console.error(`ci-suite: ${f} exited non-zero with no red
 // hold helpers (the hold waits for this exit), not processes of the same name elsewhere on the machine.
 if (shard) {
   let ps;
-  try { ps = procList(); } catch { ps = []; }
+  try { ps = procList(); } catch { ps = []; /* a thrown listing gets the same warning as an empty one; keep the verdict */ }
   if (!ps.length) warnAtExit('end', 'the process listing failed');
   else {
     const helpers = ps.filter(p => p.ppid === process.pid && /^(ps|powershell\.exe|netstat\.exe|(?:meta|norn)-jobguard.*\.exe)$/i.test(p.name));
