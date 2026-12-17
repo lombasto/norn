@@ -17,6 +17,7 @@ import { openPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { NO_TOOL, noToolRules } from './helpers/slop.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..'), NORN = path.join(ROOT, 'engine', 'bin', 'norn.mjs');
@@ -105,7 +106,8 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
     return { code: 0, out: `https://github.com/o/r/pull/${Object.keys(bodies).length}\n`, err: '' };
   };
   const door = (branch, tip) => doorCheck({ state, repo, branch, head: tip, rules: [K15, WARN], tool: NO_TOOL });
-  const rs = openPrs({ repo, wt, branches: ['feat/bad', 'feat/warn', 'feat/ok'], git: ghGit, gh, door });
+  for (const [i, branch] of ['feat/warn', 'feat/ok'].entries()) record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo, branch, tip: heads[i], delivers: 'work' } }, { views: false });
+  const rs = openPrs({ repo, wt, stateDir: state, branches: ['feat/bad', 'feat/warn', 'feat/ok'], git: ghGit, gh, door });
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/warn', 'opened'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
   assert.deepEqual(Object.keys(bodies), ['feat/warn', 'feat/ok'], 'no PR for the held branch');

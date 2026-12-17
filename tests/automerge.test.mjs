@@ -98,11 +98,12 @@ test('a green PR stays UNKNOWN: four reads, then the same wait and no merge', ()
   assert.deepEqual(fg.reads, [41, 41, 41, 41]); assert.deepEqual(fg.pauses, [2000, 2000, 2000]); assert.deepEqual(fg.merges(), []);
 });
 
+const containsDone = () => ({ code: 0 });   // synthetic heads h1, h2, h41 and h42 contain their recorded tips
 function twoOpenPrs() {
   const state = mkTmp('meta-am-two-'), cache = {};
   for (const number of [41, 42]) {
     const url = `https://github.com/o/r/pull/${number}`, branch = `norn/x${number}`;
-    const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane: `x${number}`, delivers: branch } }, { views: false }).id;
+    const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane: `x${number}`, delivers: branch, tip: `h${number}` } }, { views: false }).id;
     record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number, repo: 'o/r', head: branch, base: 'main', merge: 'abc' } }, { views: false });
     cache[url] = { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: `h${number}` };
   }
@@ -112,7 +113,7 @@ function twoOpenPrs() {
 
 test('the tick asks both green PRs in one pass when the first merge leaves the second UNKNOWN then CLEAN', () => {
   const fg = greenGh((n, i, merges) => ({ mergeState: n === 42 && merges.length && i === 2 ? 'UNKNOWN' : 'CLEAN' }));
-  const t = autoMergeOpen(twoOpenPrs(), { gh: fg.gh, pause: fg.pause });
+  const t = autoMergeOpen(twoOpenPrs(), { git: containsDone, gh: fg.gh, pause: fg.pause });
   assert.deepEqual(t.map(x => x.auto), ['on', 'on']);
   assert.deepEqual(fg.reads, [41, 42, 42]); assert.deepEqual(fg.pauses, [2000]);
   assert.deepEqual(fg.merges().map(c => c[2]), [URL41, 'https://github.com/o/r/pull/42']);
@@ -141,7 +142,7 @@ test('a read that throws while GitHub recomputes one PR cannot stop the next PR'
     if (n === 41 && i === 2) throw new Error('read failed');
     return { mergeState: n === 41 ? 'UNKNOWN' : 'CLEAN' };
   });
-  const t = autoMergeOpen(twoOpenPrs(), { gh: fg.gh, pause: fg.pause });
+  const t = autoMergeOpen(twoOpenPrs(), { git: containsDone, gh: fg.gh, pause: fg.pause });
   assert.deepEqual(t.map(x => x.auto), ['refused', 'on']); assert.match(t[0].why, /read failed/);
   assert.deepEqual(fg.reads, [41, 41, 42]); assert.deepEqual(fg.merges().map(c => c.at(-1)), ['h42']);
 });
@@ -205,10 +206,10 @@ test('a refusal never fails merge-land; it is kept with its words, shown on the 
   cache(b.f.tip);
   assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), []); assert.equal(fg.merges().length, 1);
   // a new head (the lane pushed a fix): asked again; refused again = kept for that head
-  cache('f'.repeat(40)); fg.o.head = 'f'.repeat(40);
+  fg.o.head = g(b.wt, 'rev-parse', 'HEAD'); cache(fg.o.head);
   const t = autoMergeOpen(b.state, { project: b.P, gh: fg.gh });
   assert.deepEqual(t.map(x => [x.dlv, x.url, x.auto]), [[b.dlv, URL41, 'refused']]); assert.equal(fg.merges().length, 2);
-  assert.equal(tries(b.state)[URL41].head, 'f'.repeat(40));
+  assert.equal(tries(b.state)[URL41].head, fg.o.head);
   assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), []);
   // merge-land asks again when the PR matches the fetched branch
   fg.o.head = b.f.tip;
@@ -238,29 +239,29 @@ test('b86-gaps S1: the tick asks a refused PR again on the same head once GitHub
 
 test('the tick turns auto-merge on for a ready PR without it (a draft marked ready later); not a draft, not twice, not in a dry tick, not with the policy off', () => {
   const state = mkTmp('meta-am-tick-'), url = 'https://github.com/o/r/pull/7';
-  const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/x', lane: 'x', delivers: 'x' } }, { views: false }).id;
+  const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/x', lane: 'x', delivers: 'x', tip: 'h1' } }, { views: false }).id;
   record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number: 7, repo: 'o/r', head: 'norn/x', base: 'main', merge: 'abc' } }, { views: false });
   const cache = o => fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: 'h1', ...o } }));
-  const fg = fakeGh({ head: 'h1' });
+  const fg = fakeGh({ head: 'h1' }), tick = options => autoMergeOpen(state, { git: containsDone, gh: fg.gh, ...options });
   cache({ draft: true });
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'a draft is the author\'s "not yet"');
+  assert.deepEqual(tick(), [], 'a draft is the author\'s "not yet"');
   cache({});   // marked ready on GitHub
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh, dry: true }), []); assert.equal(fg.merges().length, 0, 'a dry tick asks nothing');
-  assert.deepEqual(autoMergeOpen(state, { project: { policy: { pr: { auto_merge: false } } }, gh: fg.gh }), []); assert.equal(fg.merges().length, 0);
-  const t = autoMergeOpen(state, { project: {}, gh: fg.gh });
+  assert.deepEqual(tick({ dry: true }), []); assert.equal(fg.merges().length, 0, 'a dry tick asks nothing');
+  assert.deepEqual(tick({ project: { policy: { pr: { auto_merge: false } } } }), []); assert.equal(fg.merges().length, 0);
+  const t = tick();
   assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[id, 'on']]); assert.deepEqual(fg.merges(), [['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', 'h1']]);
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'not again for the same head');
+  assert.deepEqual(tick(), [], 'not again for the same head');
   // land-waits round 2: GitHub answers auto-merge on after that ask (it armed instead of merging) and h2 is pushed: taken back, h2 judged
   cache({ auto: true, head: 'h2' }); fg.o.head = 'h2';
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }).map(x => [x.dlv, x.auto]), [[id, 'held'], [id, 'on']]);
+  assert.deepEqual(tick().map(x => [x.dlv, x.auto]), [[id, 'held'], [id, 'on']]);
   assert.deepEqual(fg.merges().slice(1), [['pr', 'merge', url, '--disable-auto'], ['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', 'h2']]);
   fs.rmSync(path.join(state, AUTO_FILE)); cache({ auto: true, head: 'h2' });
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'auto-merge a person turned on: left alone'); assert.equal(fg.merges().length, 3);
+  assert.deepEqual(tick(), [], 'auto-merge a person turned on: left alone'); assert.equal(fg.merges().length, 3);
   cache({ state: 'MERGED', head: 'h3' });
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []);
+  assert.deepEqual(tick(), []);
   // an answer from before this stage (no draft field) is not acted on: it is asked again first
   fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN' } }));
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []); assert.equal(fg.merges().length, 3);
+  assert.deepEqual(tick(), []); assert.equal(fg.merges().length, 3);
 });
 
 // the lane's words for its open PR (merges when its checks pass, or waits for your approval) are tests/lane-state.test.mjs's rows
@@ -336,20 +337,20 @@ test('a refused tip: the tick takes its armed auto-merge back once per GitHub an
   const fg = fakeGh({ head: tip }), disarms = () => fg.calls.filter(c => c[1] === 'merge' && c.includes('--disable-auto')), arms = () => fg.calls.filter(c => c[1] === 'merge' && c.includes('--auto'));
   cache({});
   record(state, { kind: 'deliverable', ev: 'refuse', id, by: 'controller', data: { tip, why: 'the gate skips the new test' } }, { views: false });
-  const t = autoMergeOpen(state, { project: {}, gh: fg.gh });
+  const t = autoMergeOpen(state, { git: containsDone, gh: fg.gh });
   assert.deepEqual(t.map(x => [x.dlv, x.url, x.auto]), [[id, url, 'held']]);
   assert.match(t[0].why, /^refused by the controller at aaaaaaa: the gate skips the new test.*newer DONE/);
   assert.deepEqual(disarms(), [['pr', 'merge', url, '--disable-auto']], 'exactly `gh pr merge <url> --disable-auto`');
   assert.equal(tries(state)[url].held, true);
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'the same GitHub answer: not taken back twice'); assert.equal(disarms().length, 1);
+  assert.deepEqual(autoMergeOpen(state, { git: containsDone, gh: fg.gh }), [], 'the same GitHub answer: not taken back twice'); assert.equal(disarms().length, 1);
   cache({ auto: false });
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'off at GitHub: the tick does not turn it on while refused'); assert.equal(arms().length, 0);
+  assert.deepEqual(autoMergeOpen(state, { git: containsDone, gh: fg.gh }), [], 'off at GitHub: the tick does not turn it on while refused'); assert.equal(arms().length, 0);
   cache({}, new Date(Date.now() + 60e3).toISOString());   // someone armed it again on GitHub: a newer answer
   assert.deepEqual(autoMergeOpen(state, { project: { policy: { pr: { auto_merge: false } } }, gh: fg.gh }).map(x => x.auto), ['held'], 'taken back with the policy off too');
   assert.equal(disarms().length, 2); assert.equal(arms().length, 0);
   record(state, { kind: 'deliverable', ev: 'accept', id, by: 'controller', data: { tip } }, { views: false });
   cache({ auto: false });
-  autoMergeOpen(state, { project: {}, gh: fg.gh });
+  autoMergeOpen(state, { git: containsDone, gh: fg.gh });
   assert.deepEqual(arms(), []);
 });
 
