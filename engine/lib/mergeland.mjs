@@ -149,10 +149,12 @@ export function disarmAuto(gh, url) {
   const r = gh(['pr', 'merge', url, '--disable-auto']);
   return r.code === 0 ? { off: true, why: null } : { off: false, why: (String(r.err || r.out).trim().split(/\r?\n/)[0] || `exit ${r.code}`).slice(0, 300) };
 }
-/** Keep the reason even when the PR is already off. Take back an arm unless GitHub told us there is none. */
+/** Keep the reason even when the PR is already off. Take back an arm unless GitHub told us there is none. The note says `back` only when
+ *  GitHub was asked: the tick asks once per GitHub answer, and a note of a hold on an unarmed PR is no such ask (it may carry the very
+ *  millisecond of the next answer, which then says armed). */
 export function holdAutoMerge(stateDir, { dlv, url, gh = makeGh(), why, head = null, armed = true }) {
   const d = armed && disarmAuto(gh, url), w = !d || d.off ? why : `${why}; auto-merge not taken back: ${d.why}`;
-  if (stateDir) noteAutoTry(stateDir, url, { head, on: false, held: true, why: w, at: new Date().toISOString() });
+  if (stateDir) noteAutoTry(stateDir, url, { head, on: false, held: true, ...(d ? { back: true } : {}), why: w, at: new Date().toISOString() });
   return { dlv, url, auto: 'held', why: w };
 }
 /** land-waits round 2 (solve-shack PR #114): GitHub's auto-merge on a PR whose last try is Norn's own ask (on; armed: a take-back that
@@ -301,7 +303,7 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), git = mak
     const vh = prHold(it, c.head, { review, look, git, main: `refs/remotes/${remote}/${main}` });
     if (vh) {
       const armed = !!c.auto;
-      if (armed ? !(t?.held && Date.parse(t.at) >= Date.parse(c.at)) : !t?.held || t.why !== vh.why || t.head !== c.head) {
+      if (armed ? !(t?.back && Date.parse(t.at) >= Date.parse(c.at)) : !t?.held || t.why !== vh.why || t.head !== c.head) {
         const h = holdAutoMerge(stateDir, { dlv: it.id, url, gh, why: vh.why, head: c.head, armed });
         if (armed) out.push(h);
       }

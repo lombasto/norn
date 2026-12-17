@@ -400,7 +400,10 @@ test('the tick\'s auto-merge step leaves a look-held PR unarmed', () => {
   const L = lookBox();
   L.cache({});
   assert.deepEqual(L.tick(), []); assert.deepEqual(L.fg.merges(), [], 'no verdict: nothing asked');
-  L.cache({ auto: true });   // armed on GitHub: taken back while the look hold stands
+  // armed on GitHub: taken back while the look hold stands - also when that answer carries the millisecond of the first tick's note
+  // (a fast runner, PR #981): a note of a hold on an unarmed PR is no take-back
+  assert.equal(tries(L.state)[L.url].back, undefined);
+  L.cache({ auto: true }, tries(L.state)[L.url].at);
   const t = L.tick();
   assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'held']]); assert.match(t[0].why, new RegExp(`^${L.look} look: no look verdict`));
   assert.equal(L.arms().length, 0);
