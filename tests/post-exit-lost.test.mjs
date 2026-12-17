@@ -96,11 +96,14 @@ test('an end-beat thread slow to start: the main beat runs on until its first be
 test('a lock held open by a reader: every beat still comes on time - the run ends by its supervisor, never swept', async () => {
   const d = sandbox(), swept = [];
   // the reader holds the run's lock from the start, before the first beat: the row measures the beats on time with the lock held
-  let fd, it; try {
+  let fd, it, oldest = 0; try {
     const id = await bootedRun(d, STALE * 1.3, id => { const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles; fd = fs.openSync(lf, 'r'); });
-    it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { if (fd !== undefined) fs.closeSync(fd); }
+    // CI-49922049292: a stale beat with result.json written is ended from it (lost.mjs endFromEvidence), never in sweepLost's list: the
+    // red names the oldest beat each sweep saw, so a scheduler gap (just past STALE) reads apart from a beat held back (many limits)
+    it = await waitFor(() => { const hb = fs.statSync(hbPath(d.state, id), { throwIfNoEntry: false }); if (hb) oldest = Math.max(oldest, Date.now() - hb.mtimeMs); swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
+  } finally { if (fd !== undefined) fs.closeSync(fd); }
   assert.deepEqual(swept, [], sweptWhy(d, swept));
-  assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
+  assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, `its own end - the oldest beat a sweep saw: ${Math.round(oldest)} ms (limit ${STALE})`);
 });
 
 // CI-48214747934: the row above went red again. The lock refresh still retried its rename 4 x 25 ms (Atomics.wait) before the in-place

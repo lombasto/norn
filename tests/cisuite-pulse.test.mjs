@@ -1,6 +1,7 @@
 // CI 47077236880: the Windows suite job lost its runner after 53 min in the suite step and GitHub kept no log, so nothing named what ran.
 // The pulse: every --pulse S seconds ci-suite prints one line - the files running and for how long, how many are done, the machine's free
 // memory and the processes still under the suite - so a lost runner's live log names the file, the memory or the process pile it died on.
+// reads: engine/bin/ci-suite.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -80,6 +81,23 @@ test('CI-49064143137 (a) pulseAlarm: a slow file and a late pulse in one tick ar
   const pure = '::warning title=ci-suite pulse::tests/fixtures/ci-suite-hang/hang.test.mjs running 0.1 min - ci-suite: pulse 0.1 min: ...';
   assert.ok(pulseWarnsOk(ci), 'CI: the joined line alone'); assert.ok(pulseWarnsOk(`${ci}\n${pure}`), 'calm: joined, then the file alone');
   assert.ok(!pulseWarnsOk(`${pure}\n${pure.replace('0.1', '0.2')}`), 'the same trouble twice in a row');
+});
+
+test('STOP1 pulseAlarm: a late shard alone warns past the mark; only a change of troubles changes its key', () => {
+  const tick = (minutes, free = 12) => pulseAlarm({ t0: 0, now: minutes * 60000, last: (minutes - 1) * 60000, pulseMs: 60000, slowMs: 300000,
+    shardLateMs: 18 * 60000, running: [], done: 40, total: 124, freeMem: free * GB, totalMem: 16 * GB, procs: 3 });
+  assert.equal(tick(18), null);
+  assert.equal(tick(19).key, 'shard late');
+  assert.equal(tick(19).line, '::warning title=ci-suite pulse::shard past 18 min - ci-suite: pulse 19.0 min: 0 running, 40 of 124 done, memory free 12.0 of 16.0 GB, 3 process(es) under the suite');
+  assert.equal(tick(20).key, tick(19).key);
+  assert.equal(tick(20, 1).key, 'memory; shard late');
+});
+
+test('STOP1 --shard-late needs positive minutes', () => {
+  for (const args of [['0'], ['x'], []]) {
+    const r = spawnSync(process.execPath, [CI, 'tests/fixtures/ci-suite-hang/ok.test.mjs', '--shard-late', ...args], { cwd: REPO, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 2); assert.match(r.stderr, /--shard-late needs a number of minutes > 0/);
+  }
 });
 
 test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on Windows a tcp line; --pulse 0 or no number is a usage error', { timeout: 120000 }, () => {
