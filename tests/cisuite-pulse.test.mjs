@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pulseLine, pulseAlarm, suiteEnv, machineProcs, deathProcs } from '../engine/lib/cisuite.mjs';
+import * as suite from '../engine/lib/cisuite.mjs';
 import './helpers/tmp.mjs';   // the test owner: the ci-suite this file starts takes no machine gate lock and no calling run's identity
 
+const { pulseLine, pulseAlarm, suiteEnv, machineProcs, deathProcs, endSurvivors } = suite;
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CI = path.join(REPO, 'engine', 'bin', 'ci-suite.mjs');
 const GB = 2 ** 30;
@@ -38,6 +39,41 @@ test('machineProcs + pulseLine: a pulse with a listing names the machine-wide co
   assert.equal(machineProcs([], now), null, 'an empty listing is a failed one');
   assert.equal(pulseLine({ t0: now - 120_000, now, running: [], done: 3, total: 9, freeMem: 13 * GB, totalMem: 16 * GB, procs: 4, machine: m }),
     'ci-suite: pulse 2.0 min: 0 running, 3 of 9 done, memory free 13.0 of 16.0 GB, 4 process(es) under the suite, 18 on the machine (most: conhost.exe 7, msedge.exe 4, node.exe 3, a.exe 2, b.exe 1)');
+});
+
+const checkout = '/home/runner/work/repo/repo', tmp = '/tmp/ci-suite-abc';
+const proc = (pid, ppid, cmd, created = 101) => ({ pid, ppid, cmd, created });
+const linuxEnd = ps => endSurvivors(ps, 10, 100, [checkout, tmp], 'linux', new Set());
+const winEnd = ps => endSurvivors(ps, 10, 100, ['D:\\a\\repo\\repo', 'D:\\tmp\\ci-suite-abc'], 'win32', new Set());
+
+test('STOP1b end: Windows system hosts with a live parent (49948279240) stay quiet', () => {
+  const hosts = [proc(3, 2, 'wbem/wmiprvse.exe -secured -Embedding'), proc(4, 2, 'x64/VCTIP.EXE')];
+  for (const n of [1, 2]) assert.deepEqual(winEnd([proc(10, 9, 'node'), proc(2, 1, 'services.exe', 1), ...hosts.slice(0, n)]), []);
+});
+
+test('STOP1b end: Ubuntu step shell, kernel threads and device workers (49948279240) stay quiet', () => {
+  const shell = proc(9, 1, 'bin/bash --noprofile --norc -e -o pipefail ~_temp/<id>.sh');
+  for (const workers of [['(udev-worker)', '[kworker/R-tls-strp]', '(udev-worker)', '(udev-worker)'], [7, 8, 9, 10], [7, 8], [9, 10]])
+    assert.deepEqual(linuxEnd([proc(10, 9, 'node'), shell, ...workers.map((w, i) => proc(20+i, 2, typeof w === 'number' ? `[kworker/u16:${w}-iou_exit]` : w))]), []);
+});
+
+test('STOP1b end: Windows checkout with different slashes and case survives', () => {
+  const child = proc(11, 10, 'node d:/A/Repo/REPO/run.mjs');
+  assert.deepEqual(winEnd([child]), [child]);
+});
+
+test('STOP1b end: temp child survives a missing parent, not a sibling directory', () => {
+  const child = proc(11, 99, `node ${tmp}/parallel-1/run.mjs`);
+  assert.deepEqual(linuxEnd([child, proc(12, 99, `node ${tmp}.old/run.mjs`)]), [child]);
+});
+
+test('STOP1b end: exclude suite and ancestors even with rounded births and a parent cycle', () => {
+  assert.deepEqual(linuxEnd([proc(10, 9, checkout), proc(9, 8, 'bash'), proc(8, 9, `bash ${checkout}/step.sh`)]), []);
+});
+
+test('STOP1b end: only a new process naming the exact POSIX checkout survives', () => {
+  const child = proc(11, 10, `node ${checkout}/run.mjs`);
+  assert.deepEqual(linuxEnd([child, proc(12, 10, checkout, 99), proc(13, 10, checkout, 100), proc(14, 10, checkout.toUpperCase())]), [child]);
 });
 
 // the death line's own listing cannot start when no process can (CI-48960970015: `the process listing failed too`): it then names the
