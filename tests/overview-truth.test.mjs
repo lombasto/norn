@@ -113,6 +113,17 @@ test('every run withdraw records its why: a bare withdraw is refused; a stop wit
 });
 
 // ---------- (1) a landed deliverable withdraws only the questions it makes moot ----------
+test('closeLandedQuestions: an owner-only question stays open when its lane’s deliverable lands', () => {
+  const state = mkTmp('ot-owner-'), opts = { views: false }, lane = 'q', branch = 'feat/q';
+  const { id } = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', delivers: branch } }, opts);
+  const ask = owner_only => record(state, { kind: 'question', ev: 'create', by: 'launcher', data: { lane, title: `Follow up on ${id}?`, body: branch, options: [], owner_only } }, opts).id;
+  const owner = ask(true), plain = ask(false);
+  record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr: 42, url: 'https://github.com/o/r/pull/42' } }, opts);
+  const closed = closeLandedQuestions(state);
+  assert.equal(loadState(state).items[owner].state, 'open');
+  assert.deepEqual(closed.map(c => c.q), [plain]);
+});
+
 // Q-b-75 (home b, 2026-11-28): a question about the OPEN DLV-b-7 (branch norn/b/capacity-ux) named the newer DLV-b-108 (norn/b/capacity-ux-s1b)
 // as what could supersede it; when DLV-b-108 landed the tick withdrew it. A question goes only when every deliverable it names landed.
 test('closeLandedQuestions: a question naming an open and a landed deliverable stays; all landed: withdrawn once; a branch is a whole name', () => {
