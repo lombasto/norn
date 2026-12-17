@@ -179,6 +179,17 @@ export function machineProcs(ps, at) {
   const by = {}; for (const p of ps) by[p.name] = (by[p.name] ?? 0) + 1;
   return { n: ps.length, top: Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, k]) => `${n} ${k}`).join(', '), at };
 }
+// ps rounds ages to seconds: even the step shell can look younger than the suite. Visit each listed parent at most once.
+export function endSurvivors(ps, suitePid, started, roots, platform, omit = new Set()) {
+  const parents = new Map(ps.map(p => [p.pid, p.ppid])), ancestors = new Set();
+  for (let pid = suitePid; pid != null && !ancestors.has(pid); pid = parents.get(pid)) ancestors.add(pid);
+  // Keep procsNaming's path segment boundary, but POSIX paths are case-sensitive and only the supplied PIDs count here.
+  const dirs = roots.map(d => fwd(d).replace(/\/+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).filter(Boolean);
+  if (!dirs.length) return [];
+  const namesRoot = new RegExp(String.raw`(?:${dirs.join('|')})(?![\w.~-])`, platform === 'win32' ? 'i' : '');
+  return ps.filter(p => p.created > started && !ancestors.has(p.pid) && !omit.has(p.pid) && !/^\[.*\] <defunct>$/.test(p.cmd)
+    && namesRoot.test(fwd(p.cmd || '')));
+}
 // A workflow command's message ends at a line end and reads % as an escape (actions/toolkit escapeData).
 export const suiteWarning = (title, text) => `::warning title=ci-suite ${title}::${text.split('%').join('%25').split('\r').join('%0D').split('\n').join('%0A')}`;
 // The signal handler can still say this much even before the first pulse, without a process listing.

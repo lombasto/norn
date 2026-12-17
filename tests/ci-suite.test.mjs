@@ -57,12 +57,14 @@ test.after(cleanTmp);
 // process.kill: emit it at the file's start, after the suite recorded it but before it spawns a child.
 const stopShard = (mode, ...args) => {
   const listing = () => mode === 'failed' ? [] : [
-    { pid: process.pid, created: Date.now() }, { pid: -1, created: 1 },
+    { pid: process.pid, cmd: process.cwd(), created: Date.now() }, { pid: -1, cmd: process.cwd(), created: 1 },
+    { pid: -22, ppid: -1, name: 'WmiPrvSE.exe', cmd: 'wbem/wmiprvse.exe -secured -Embedding', created: Date.now() },
     { pid: -2, ppid: process.pid, name: 'ps', cmd: 'ps -eo pid=,ppid=,etimes=,comm=,args=', created: Date.now() },
     { pid: -20, ppid: process.pid, name: 'meta-jobguard-fx.exe', cmd: 'jobguard procs', created: Date.now() },
+    { pid: -23, ppid: -20, name: 'node', cmd: process.cwd(), created: Date.now() },
     { pid: -21, name: 'node', cmd: '[node] <defunct>', created: Date.now() },
     ...Array.from({ length: mode === 'left' ? 6 : 0 }, (_, i) => ({ pid: -3-i, name: 'fx'+i, created: Date.now(),
-      cmd: 'node '+os.homedir()+' '+os.userInfo().username+' 100% '+'x'.repeat(200)+'TAIL' }))];
+      cmd: 'node '+os.homedir()+' '+os.userInfo().username+' 100% '+'x'.repeat(200)+'TAIL '+process.cwd() }))];
   const preload = `import { registerHooks } from 'node:module';
     const log = console.log;
     if (${mode === 'signal'}) console.log = s => { log(s); if (s.startsWith('ci-suite: start ')) process.emit('SIGTERM'); };
@@ -75,14 +77,14 @@ const stopShard = (mode, ...args) => {
     { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
 };
 
-test('STOP1 end: quiet with only the suite, ps and an older process; one scrubbed warning for the first five survivors', () => {
+test('STOP1 end: quiet with system hosts and helpers; one scrubbed warning for the first five survivors', () => {
   const ok = stopShard('quiet'), left = stopShard('left');
   assert.equal(ok.status, 0, ok.stderr); assert.doesNotMatch(ok.stdout, /^::warning/m);
   assert.equal(left.status, 0, left.stderr);
   const lines = left.stdout.match(/^::warning title=ci-suite end::.*$/gm) ?? [];
   assert.equal(lines.length, 1, ok.stdout + left.stdout);
-  assert.match(lines[0], /::6 process\(es\).*fx0 \d+ s old "node ~ <user> 100%25 x+\.\.\."/);
-  assert.match(lines[0], /fx4 /); assert.doesNotMatch(lines[0], /fx5 |TAIL|x{121}/);
+  assert.match(lines[0], /::6 process\(es\) of this checkout or the suite's temp dir born during the suite still alive: fx0 \d+ s old "node ~ <user> 100%25 x+\.\.\."/);
+  assert.match(lines[0], /fx4 /); assert.doesNotMatch(lines[0], /WmiPrvSE|fx5 |TAIL|x{121}/);
 });
 
 test('STOP1 end: a failed listing warns without changing the exit', () => {

@@ -29,7 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseProgress, pulseAlarm, suiteWarning, machineProcs, deathProcs, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseProgress, pulseAlarm, suiteWarning, machineProcs, endSurvivors, deathProcs, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
@@ -397,8 +397,8 @@ for (const f of hangs) console.log(`HANG RED: ${f.file} :: ${f.name}`);
 if (nobrowser) console.log(`BROWSER RED: ${noBrowserLine(nobrowser)}`);
 console.log(`ci-suite: ${j.listed.length} listed red(s), ${j.fresh.length} new, ${leaks.length} leak(s), ${hangs.length} hang(s)`);
 for (const f of quiet) console.error(`ci-suite: ${f} exited non-zero with no red reported`);
-// A step can outlive the suite. A breakaway need not name tmp or have a live parent. Omit our own listing, pulse and Windows
-// hold helpers (the hold waits for this exit), not processes of the same name elsewhere on the machine.
+// In run 49948279240 all six healthy jobs warned about system workers or the step shell. Require a checkout or temp path
+// outside our ancestors and helper trees: a breakaway can lose its parent and still name the checkout.
 if (shard) {
   let ps;
   try { ps = procList(); } catch { ps = []; /* a thrown listing gets the same warning as an empty one; keep the verdict */ }
@@ -406,9 +406,9 @@ if (shard) {
   else {
     const helpers = ps.filter(p => p.ppid === process.pid && /^(ps|powershell\.exe|netstat\.exe|(?:meta|norn)-jobguard.*\.exe)$/i.test(p.name));
     const omit = new Set(helpers.flatMap(p => treeOf(p.pid, ps).map(c => c.pid)));
-    const left = ps.filter(p => p.created > started && p.pid !== process.pid && !omit.has(p.pid) && !/^\[.*\] <defunct>$/.test(p.cmd)), now = Date.now();
+    const left = endSurvivors(ps, process.pid, started, [process.cwd(), tmp], process.platform, omit), now = Date.now();
     const one = p => `${scrub(p.name || '?')} ${Math.round((now - p.created) / 1000)} s old "${cmdHead(scrub(p.cmd || ''))}"`;
-    if (left.length) warnAtExit('end', `${left.length} process(es) born during the suite still alive: ${left.slice(0, 5).map(one).join('; ')}`);
+    if (left.length) warnAtExit('end', `${left.length} process(es) of this checkout or the suite's temp dir born during the suite still alive: ${left.slice(0, 5).map(one).join('; ')}`);
   }
 }
 process.exit(exit);
