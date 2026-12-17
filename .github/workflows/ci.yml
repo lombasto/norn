@@ -100,6 +100,31 @@ jobs:
     # Q-b-208: the slowest good shard took 15.5 min in 12 runs; a lost runner at 50-55 min left no log, so a stuck one ends at 25 with it.
     timeout-minutes: 25
     steps:
+      # Q-b-226 (a): 10 min after service start Defender runs a missed update job. Its engine and signatures
+      # can change mid-suite; we don't know if that explains the lost logs. A runner can be 10 min old at checkout.
+      # FileShares alone (no shares configured) prevented the update on 4 of 4 runners; 8 of 8 updated without it.
+      # Stopping Windows Update services and disabling Defender's tasks each failed to stop it in trials.
+      - name: Hold Defender versions
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version 2.0
+          try {
+            $s = Get-MpComputerStatus
+            $versions = "product $($s.AMProductVersion) engine $($s.AMEngineVersion) signatures $($s.AntivirusSignatureVersion)"
+            Write-Host $versions
+            Set-Content -LiteralPath "$env:RUNNER_TEMP/defender.txt" -Value $versions -Encoding Ascii
+          } catch {
+            Write-Host "::warning::Cannot record Defender versions: $($_.Exception.Message -replace '[\r\n]+', ' ')"
+          }
+          try {
+            Set-MpPreference -SignatureFallbackOrder FileShares
+          } catch {
+            Write-Host "::warning::Defender update source: $($_.Exception.Message -replace '[\r\n]+', ' ')"
+          }
+          exit 0
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -162,6 +187,31 @@ jobs:
         env:
           CENSUS: ${{ github.event_name == 'workflow_dispatch' && inputs.census && '--census' || '' }}
         run: node engine/bin/ci-suite.mjs --shard "${{ matrix.shard }}/${{ matrix.of }}" --json "$RUNNER_TEMP/shard.json" $CENSUS
+      - name: Check Defender versions
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version 2.0
+          try {
+            $s = Get-MpComputerStatus
+            $now = "product $($s.AMProductVersion) engine $($s.AMEngineVersion) signatures $($s.AntivirusSignatureVersion)"
+            $file = "$env:RUNNER_TEMP/defender.txt"
+            if (!(Test-Path -LiteralPath $file)) {
+              Write-Host "::warning::The first step left no Defender versions"
+              exit 0
+            }
+            $before = Get-Content -LiteralPath $file
+            if ($before -eq $now) {
+              Write-Host "Defender did not change during the job: $now"
+            } else {
+              Write-Host "::warning::Defender changed during the job: $before -> $now"
+            }
+          } catch {
+            Write-Host "::warning::Cannot compare Defender versions: $($_.Exception.Message -replace '[\r\n]+', ' ')"
+          }
+          exit 0
       # the shard's report for the join: one time row per test file (wall_ms, cases_ms, outside_ms, cases; with the census git_procs,
       # node_procs), the files picked, its reds and its exit. A shard that stopped before its end has none: the join names it missing.
       - name: upload the shard's report
