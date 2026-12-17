@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { createChat, readThread, attach, chatWalk, chatSeat, seatMark } from '../engine/lib/chat.mjs';
 import { threadFile, requestApproval } from '../engine/lib/chatact.mjs';
 import { record } from '../engine/lib/records.mjs';
+import { context, handle } from '../engine/lib/mcp.mjs';
 import { homeEvents, renderThread, chatState, chatParts, sentState, chatHead } from '../engine/dash/home.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { settingsFor } from '../engine/lib/policy.mjs';
@@ -70,8 +71,13 @@ test('S3 (a) a pick after two turns: the hand-off turn on the leaving session, t
 test('S3 (b) the new process\'s first message: NORN CARRY-OVER naming the move, the hand-off, a live hold, a waiting card, the last turns; answered "heard"', async () => {
   const p = proj(), spawned = [];
   record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'water' } }, { views: false });
-  const until = new Date(Date.now() + 30 * MIN).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const until = new Date(Date.now() + 90 * MIN).toISOString().replace(/\.\d{3}Z$/, 'Z');
   record(p.state, { kind: 'lane', ev: 'claim', id: 'L:water', by: 'controller', data: { until, holder: 'chat', why: 'the chat works on it', via: 'chat:chat' } }, { views: false });
+  // GAP2: even with the same via, the controller must leave the chat's longer hold for the next executor.
+  const ctx = context({ state: p.state, profile: 'controller', client: 'chat', env: {} });
+  const params = { name: 'norn_decision_add', arguments: { lane: 'water', question: 'Carve?', choice: 'yes', why: 'relief' } };
+  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }, ctx);
+  assert.ok(!result.isError, result.content[0].text);
   const waiting = requestApproval(p.state, { title: 'Pause p', ms: 60000, pollMs: 20 });
   const chat = await mk(p, spawned);
   try {
