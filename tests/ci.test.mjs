@@ -1,12 +1,14 @@
 // S8 + META-GTP-CI 3 CI workflow lint (no actionlint on this machine; Node built-ins only): `norn smoke` runs on Windows and ubuntu on
 // a push to main, also on macOS nightly and on demand. A lane branch push must start no hosted run (spending is owner-only).
 // META-PR-FAST (RM-29): a pull request runs only pr.yml's fast check; the full suite runs on a push to main and nightly (ci.yml).
-// reads: .github/workflows/*.yml
+// reads: .github/workflows/*
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { mkTmp } from './helpers/tmp.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflows = path.join(REPO, '.github', 'workflows');
@@ -90,6 +92,69 @@ test('ci.yml: push to main + nightly + dispatch, never a pull request; the full 
   const inp = on.map(l => l.trim()), ci = inp.indexOf('census:');
   assert.deepEqual(inp.slice(ci + 1, ci + 4).filter(l => !l.startsWith('description:')), ['type: boolean', 'default: false']);
 });
+
+// DEF1: keep the PowerShell body intact, stopping at the next step or YAML comment.
+const shardJob = /^  shard:\r?\n(?:    .*\r?\n)*/m;
+const first = 'name: Hold Defender versions', last = 'name: Check Defender versions';
+const shardSteps = () => WF('ci.yml').match(shardJob)[0].replaceAll('\r', '').split(/^      - /m).slice(1);
+function defenderScript(name) {
+  const step = shardSteps().find(s => s.startsWith(name + '\n'));
+  assert.ok(step, `missing shard step: ${name}`);
+  const [head, body] = step.split('        run: |\n');
+  assert.deepEqual(head.trim().split('\n').map(l => l.trim()), [name,
+    `if: ${name === last ? 'always() && ' : ''}runner.os == 'Windows'`, 'continue-on-error: true', 'shell: powershell']);
+  return body.split(/\n {6}\S/)[0].replace(/^ {10}/gm, '');
+}
+
+test('ci.yml: hold Defender versions first, before checkout, and check after the suite on Windows', () => {
+  const steps = shardSteps(), suite = steps.findIndex(s => s.includes('run: node engine/bin/ci-suite.mjs --shard '));
+  assert.equal(steps[0].split('\n')[0], first);
+  assert.ok(steps.findIndex(s => s.startsWith('uses: actions/checkout@v4\n')) > 0);
+  assert.match(defenderScript(first), /Set-MpPreference -SignatureFallbackOrder FileShares\b/);
+  assert.ok(suite > 0 && steps.findIndex(s => s.startsWith(last + '\n')) > suite);
+  assert.match(defenderScript(last), /Get-MpComputerStatus/);
+});
+
+test('workflows: only ci.yml shard touches Defender; no service or scheduled task changes', () => {
+  for (const n of fs.readdirSync(workflows).filter(n => /\.ya?ml$/.test(n))) {
+    const t = WF(n);
+    assert.doesNotMatch(t, /\b(Stop-Service|Set-Service|Disable-ScheduledTask)\b/i, n);
+    assert.doesNotMatch(n === 'ci.yml' ? t.replace(shardJob, '') : t, /\b(Set-MpPreference|Get-MpComputerStatus)\b/i, n);
+  }
+});
+
+const windows = { skip: process.platform !== 'win32' && 'needs Windows PowerShell 5.1' };
+const versions = engine => `product 4.18.1 engine ${engine} signatures 1.2.3`;
+const before = versions('1.1.0'), after = versions('1.1.1');
+function runDefender(name, { engine = '1.1.0', fail = false, missing = false }, ...expected) {
+  const dir = mkTmp('ci-defender-'), file = path.join(dir, 'defender.txt');
+  if (name === last && !missing) fs.writeFileSync(file, before + '\r\n');
+  // Both functions shadow the cmdlets in the same script, even on the missing-file path.
+  const ps = `
+    function Get-MpComputerStatus {
+      [pscustomobject]@{ AMProductVersion='4.18.1'; AMEngineVersion='${engine}'; AntivirusSignatureVersion='1.2.3' }
+    }
+    function Set-MpPreference {
+      [IO.File]::AppendAllText("$env:RUNNER_TEMP/call.txt", ($args -join ' '))
+      ${fail ? "throw 'setting refused'" : ''}
+    }
+    ${defenderScript(name)}`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps],
+    { windowsHide: true, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: dir } });
+  assert.deepEqual([r.status, r.stderr, ...r.stdout.replace(/\r?\n$/, '').split(/\r?\n/)], [0, '', ...expected]);
+  if (name === first) {
+    assert.equal(fs.readFileSync(path.join(dir, 'call.txt'), 'utf8'), '-SignatureFallbackOrder FileShares');
+    assert.equal(fs.readFileSync(file, 'utf8'), before + '\r\n');
+  }
+}
+test('Defender: record versions and select only file shares', windows, () => runDefender(first, {}, before));
+test('Defender: keep versions and warn if the preference fails', windows, () =>
+  runDefender(first, { fail: true }, before, '::warning::Defender update source: setting refused'));
+test('Defender: unchanged', windows, () => runDefender(last, {}, `Defender did not change during the job: ${before}`));
+test('Defender: warn with both versions on an engine change', windows, () =>
+  runDefender(last, { engine: '1.1.1' }, `::warning::Defender changed during the job: ${before} -> ${after}`));
+test('Defender: warn without a baseline', windows, () =>
+  runDefender(last, { missing: true }, '::warning::The first step left no Defender versions'));
 
 test('ci.yml: rust runs on Windows and ubuntu on push; schedule and workflow_dispatch add macOS', () => {
   const [push, other] = lists(matrixChoice(WF('ci.yml'), 'rust'));
