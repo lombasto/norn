@@ -121,6 +121,26 @@ jobs:
               if (!r.ok) { console.error(r.why); process.exit(1); }
               console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
             }'
+      # Q-b-220 (a): the grade tool set (typescript by toolHome('grade'), rust-analyzer by tools/grade/scip-rust.mjs) is installed here,
+      # not by tests/code-graph-grade's rows from GitHub's CDN (CI-49922049292: a stalled download read rust n/a). The suite passes no
+      # META_ROOT, so a test's tool cache is the checkout's state/tools (config.mjs metaRoot); this step installs into that same folder
+      # (no META_ROOT either) and actions/cache carries it, keyed by the set's locks, as pr.yml does for tools/lint.
+      - uses: actions/cache@v4
+        with:
+          path: state/tools/grade
+          key: grade-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/grade/*.lock*', 'tools/grade/package-lock.json') }}
+      - name: the grade tool set (typescript, rust-analyzer) - installed only on a cache miss
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs"; import path from "node:path"; import { spawnSync } from "node:child_process";
+            import { toolHome } from "./engine/lib/slop/tools.mjs";
+            console.log("typescript: " + toolHome("grade"));
+            const d = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "grade-")), i = path.join(d, "in.json"), o = path.join(d, "out.json");
+            fs.writeFileSync(i, JSON.stringify({ workspaces: [], target: d, out: d }));
+            const r = spawnSync(process.execPath, ["tools/grade/scip-rust.mjs", i, o], { stdio: "inherit" }), j = r.status === 0 ? JSON.parse(fs.readFileSync(o, "utf8")) : { na: "exit " + r.status };
+            if (j.na) { console.error("rust-analyzer: " + j.na); process.exit(1); }
+            console.log("rust-analyzer: " + j.version);'
       # Chromium's Linux SUID sandbox: the helper beside each browser (Edge's msedge-sandbox, Chrome's chrome-sandbox) must be
       # owned by root with mode 4755, else the browser aborts rather than run unsandboxed (setuid_sandbox_host.cc; "Linux SUID
       # Sandbox", https://chromium.googlesource.com/chromium/src/+/main/docs/linux/suid_sandbox_development.md). The sandbox stays on.
