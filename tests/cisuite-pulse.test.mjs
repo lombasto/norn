@@ -7,10 +7,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import * as suite from '../engine/lib/cisuite.mjs';
+import { pulseLine, pulseAlarm, suiteEnv, machineProcs, deathProcs, endSurvivors } from '../engine/lib/cisuite.mjs';
 import './helpers/tmp.mjs';   // the test owner: the ci-suite this file starts takes no machine gate lock and no calling run's identity
 
-const { pulseLine, pulseAlarm, suiteEnv, machineProcs, deathProcs, endSurvivors } = suite;
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CI = path.join(REPO, 'engine', 'bin', 'ci-suite.mjs');
 const GB = 2 ** 30;
@@ -43,8 +42,8 @@ test('machineProcs + pulseLine: a pulse with a listing names the machine-wide co
 
 const checkout = '/home/runner/work/repo/repo', tmp = '/tmp/ci-suite-abc';
 const proc = (pid, ppid, cmd, created = 101) => ({ pid, ppid, cmd, created });
-const linuxEnd = ps => endSurvivors(ps, 10, 100, [checkout, tmp], 'linux', new Set());
-const winEnd = ps => endSurvivors(ps, 10, 100, ['D:\\a\\repo\\repo', 'D:\\tmp\\ci-suite-abc'], 'win32', new Set());
+const linuxEnd = ps => endSurvivors(ps, 10, 100, [checkout, tmp], 'linux');
+const winEnd = ps => endSurvivors(ps, 10, 100, ['D:\\a\\repo\\repo', 'D:\\tmp\\ci-suite-abc'], 'win32');
 
 test('STOP1b end: Windows system hosts with a live parent (49948279240) stay quiet', () => {
   const hosts = [proc(3, 2, 'wbem/wmiprvse.exe -secured -Embedding'), proc(4, 2, 'x64/VCTIP.EXE')];
