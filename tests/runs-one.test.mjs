@@ -45,6 +45,8 @@ test('GET /api/run answers one ended run whole, of any age; no such run: 404; no
   const f = await fixture();
   try {
     const { r3, r4, r5 } = scene(f);
+    // CI 50195370185: both reads need the first roadmap. Until it lands, ready is idle and has no archive act.
+    await f.get('/api/roadmap?project=kestrel');
     const x = await f.get(`/api/run?project=kestrel&run=${r3}`), d = x.data;
     assert.equal(x.status, 200, JSON.stringify(d));
     assert.deepEqual(Object.keys(d).sort(), ['dwarves', 'project', 'run']); assert.equal(d.project, 'kestrel');
@@ -58,7 +60,9 @@ test('GET /api/run answers one ended run whole, of any age; no such run: 404; no
     assert.deepEqual(n.children.map(k => k.id), [r4], 'its helper, whole, under it');
     // every key of its row in GET /api/agents (no part; the ended row is cut, runs-size S2b) is in the answer, and no other node is
     const a = (await f.get('/api/agents?project=kestrel')).data, row = a.tree.find(m => m.id === r3);
+    assert.deepEqual(row.lane_acts, ['archive']);
     assert.deepEqual(Object.keys(row).filter(k => !(k in n)), [], 'the keys of its row');
+    assert.deepEqual(n.lane_acts, row.lane_acts);
     assert.deepEqual(Object.keys(row.children[0]).filter(k => !(k in n.children[0])), [], 'its helper\'s keys');
     for (const id of ['RUN-1', 'RUN-2', r5]) assert.ok(!JSON.stringify(d).includes(`"id":"${id}"`), `${id} is not in the answer`);
     t.diagnostic(`one /api/run answer on the fixture: ${Buffer.byteLength(JSON.stringify(d))} B`);
