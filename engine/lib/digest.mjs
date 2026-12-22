@@ -80,9 +80,11 @@ function finished(runs, dlvRows, { now, git, facts, cited }) {
     const branch = e.data?.branch || (out ? out.trim() : null);
     if (branch && isMain(branch)) continue;                                  // committed on main itself
     if (branch && dlvRows.some(d => d.branch === branch && d.state !== 'done')) continue;
-    // merge-credit MC1: the scan's one answer (branches.mjs runOnMain), whoever landed it; no commit of its own leaves nothing off main
+    // merge-credit MC1: the scan's one answer (branches.mjs runOnMain), whoever landed it; no commit of its own leaves nothing off main. The
+    // scan judges the run's own commits, not a branch's name: a MERGE run has none and no branch once its merge worktree is gone (29 landed
+    // merges of one project stood here as "not on main", 22 December)
     const g = facts?.runs?.[r.id];
-    if (branch && (runOnMain(g, r) || g?.on_main === 'none')) continue;
+    if (runOnMain(g, r) || g?.on_main === 'none') continue;
     rows.push({ id: r.id, kind: 'run', lane: r.data.lane ?? null, stage: r.data.stage ?? null, branch, worktree: fwd(wt) || null,
       review: rk, ended: e.ts, hours: age(now, e.ts), why: branch ? 'DONE, branch not on main' : 'DONE, worktree gone or unreadable: branch unknown' });
   }
