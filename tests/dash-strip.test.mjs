@@ -27,7 +27,7 @@ test('the strip counts landed, running, parked, questions, queued and times the 
     assert.equal(s.landed_today, 1, 'the MERGE run that ended done landed today');
     assert.equal(s.last_landed.run, m.id); assert.equal(s.last_landed.lane, 'gen'); assert.equal(s.last_landed.project, 'kestrel');
     const ln = (await f.get('/api/lanes?project=kestrel')).data.lanes;
-    assert.equal(s.running, ln.filter(l => l.run_state === 'running' && l.text.startsWith('running')).length, 'Verdandi counts the running lanes Lanes lists');
+    assert.deepEqual([s0.running, s.running, ln.filter(l => l.st.state === 'running').map(l => l.name)], [1, 1, ['render']], 'Verdandi counts the running lanes Lanes lists: a run queued on render behind its running one hides nothing');
     assert.equal(s.parked, s0.parked + 1); assert.equal(s.questions, s0.questions); assert.equal(s.queued, s0.queued + 1);
     const every = s.checkin.every_min;
     assert.ok(Number.isFinite(every), 'the cadence comes from the policy');
