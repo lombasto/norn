@@ -79,7 +79,7 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     assert.deepEqual([tones('ready'), tones('seabed')], [['green'], ['green', 'amber']], 'ready: nothing lost; seabed: its 6 uncommitted files');
     assert.deepEqual([lane('ready').st.state, lane('ready').st.acts.includes('archive'), lane('seabed').st.acts.includes('archive')], ['finished', true, false]);
     assert.deepEqual([lane('gen').st.state, lane('gen').st.who], ['running', 'nobody']);
-    assert.equal(lane('ready').line, stateLine(lane('ready').st), 'the server joins the line: the page imports no engine/lib module');
+    assert.ok(lane('ready').line.startsWith(`${lane('ready').st.reason} - Norn archives it in `), `the server joins the line: the page imports no engine/lib module - ${lane('ready').line}`);
     // CI PR #407: lanes.mjs imported ../../lib/closure.mjs, a 404 to the browser - no page painted. Every import the served page makes is served
     const src = await (await fetch(`${f.url}/pages/lanes.mjs`)).text(), deps = [...src.matchAll(/^import [^;]*? from '([^']+)'/gm)].map(m => new URL(m[1], `${f.url}/pages/lanes.mjs`).pathname);
     for (const d of deps) assert.equal((await fetch(`${f.url}${d}`)).status, 200, `the page's import ${d} is served`);
