@@ -16,6 +16,8 @@ export const GIT_TIMEOUT_MS = 120000;
 // on one cannot tell it from a real no (after.mjs keeps such a landing answer out of the memo)
 export function makeGit(exec = null) {
   const run = exec || ((repo, args, env, input) => {
+    // a folder that is gone (a worktree removed since) gets git's own answer without its process: 29 such calls took 14 s of every tick of one project
+    if (!fs.existsSync(repo)) throw Object.assign(new Error(`git ${args[0]}: no folder ${repo}`), { status: 128, stdout: '', stderr: '' });
     const r = boundedSync('git', ['-C', repo, ...args], { timeout: GIT_TIMEOUT_MS, input, maxBuffer: 64 << 20, ...(env ? { env: { ...process.env, ...env } } : {}) });
     if (r.error || r.status !== 0) throw Object.assign(r.error || new Error(`git ${args[0]} exited ${r.status}: ${String(r.stderr || '').trim().slice(0, 200)}`), { status: r.status, stdout: r.stdout, stderr: r.stderr });
     return r.stdout;

@@ -16,7 +16,7 @@ import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneNam
 import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { makeGit } from './dlvgit.mjs';
-import { makeEval } from './after.mjs';
+import { makeEval, follow } from './after.mjs';
 import { condText } from './queuewords.mjs';
 import { readiness } from './runs.mjs';
 import { projectCi } from './ciwatch.mjs';
@@ -36,7 +36,7 @@ import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mj
 import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
-import { laneWorld, lanesState } from './lanestate.mjs';
+import { laneWorld, lanesState, stopOf } from './lanestate.mjs';
 import { readSync } from './claims.mjs';
 import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
@@ -74,30 +74,37 @@ function finished(runs, dlvRows, { now, git, facts, cited }) {
     if (!e || e.ev !== 'end' || e.data?.outcome !== 'done' || now - Date.parse(e.ts) > WINDOW_H * H) continue;
     const rk = reviewKind(r, cited);
     if (rk === 'acted' || covered.has(r.id)) continue;
-    const wt = r.data.worktree;
-    // S5: the branch + head recorded at the end win; the worktree's CURRENT branch (wrong once it is reused) is the fallback
-    const out = e.data?.branch ? null : wt ? git(wt, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true }) : null;
-    const branch = e.data?.branch || (out ? out.trim() : null);
-    if (branch && isMain(branch)) continue;                                  // committed on main itself
-    if (branch && dlvRows.some(d => d.branch === branch && d.state !== 'done')) continue;
     // merge-credit MC1: the scan's one answer (branches.mjs runOnMain), whoever landed it; no commit of its own leaves nothing off main. The
     // scan judges the run's own commits, not a branch's name: a MERGE run has none and no branch once its merge worktree is gone (29 landed
     // merges of one project stood here as "not on main", 22 December)
     const g = facts?.runs?.[r.id];
     if (runOnMain(g, r) || g?.on_main === 'none') continue;
+    const wt = r.data.worktree;
+    // S5: the branch + head recorded at the end win; the worktree's CURRENT branch (wrong once it is reused) is the fallback
+    const out = e.data?.branch || !wt ? null : git(wt, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
+    const branch = e.data?.branch || (out ? out.trim() : null);
+    if (branch && isMain(branch)) continue;                                  // committed on main itself
+    if (branch && dlvRows.some(d => d.branch === branch && d.state !== 'done')) continue;
     rows.push({ id: r.id, kind: 'run', lane: r.data.lane ?? null, stage: r.data.stage ?? null, branch, worktree: fwd(wt) || null,
       review: rk, ended: e.ts, hours: age(now, e.ts), why: branch ? 'DONE, branch not on main' : 'DONE, worktree gone or unreadable: branch unknown' });
   }
   return rows;
 }
 
-function ended(runs, { now, facts }) {
+// a bad end already dealt with: acted on (its review, a ruling that names it: closure.mjs reviewKind, as finished reads it), dropped or ruled landed, gone on
+// under another id (after.mjs follow), or stopped for good or for other work by its stopper's own word. 29 of 52 bad ends of norn stood here up to 72 h
+// after that, and each check-in explained them once more
+function handled(r, { items, cited }) {
+  const it = stopOf(r)?.data?.intent;
+  return reviewKind(r, cited) === 'acted' || !!r.drop || !!r.landed || ['superseded', 'withdrawn', 'discarded'].includes(it?.kind) || follow(items, r, new Set()).id !== r.id;
+}
+function ended(runs, { now, facts, items, cited }) {
   const rows = [];
   for (const r of runs) {
     const e = endEv(r);
     if (!e || now - Date.parse(e.ts) > WINDOW_H * H) continue;
     const bad = r.state === 'lost' || r.state === 'killed' || (r.state === 'exited' && BAD_END.includes(e.data?.outcome));
-    if (!bad || runOnMain(facts?.runs?.[r.id], r)) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
+    if (!bad || runOnMain(facts?.runs?.[r.id], r) || handled(r, { items, cited })) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
     const stage = r.data.stage ?? null;
     const next = runs.find(x => x.id !== r.id && x.data.lane === r.data.lane && (x.data.stage ?? null) === stage && Date.parse(x.created) >= Date.parse(e.ts));
     if (next) continue;
@@ -159,12 +166,12 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const runs = items.filter(i => i.kind === 'run' && isWork(i.data));
   let dlvRows = dlv;
   if (!dlvRows) dlvRows = deliverablesView({ stateDir, project, now, git }).rows;   // a git failure is an unknown row there, never a throw
-  const main = deliverableConfig(project).main, facts = readBranches(stateDir);
+  const main = deliverableConfig(project).main, facts = readBranches(stateDir), cited = actedOn(items);
   const sections = {
-    finished: [...finished(runs, dlvRows, { now, git, facts, cited: actedOn(items) })],
+    finished: [...finished(runs, dlvRows, { now, git, facts, cited })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),
     questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home }),
-    ended: ended(runs, { now, facts }),
+    ended: ended(runs, { now, facts, items: st.items, cited }),
     directives: directives(items, { now }),
     ci: ciRed({ ...project, state: stateDir }, { now, st }),
   };

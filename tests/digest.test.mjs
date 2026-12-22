@@ -100,6 +100,21 @@ test('digest sec 4: a crash (exit 143) with no successor is listed with its evid
   assert.deepEqual(ids(dg(state).sections.ended), []);
 });
 
+// 22 December: 29 of norn's 52 bad ends stood here for up to 72 h after somebody had dealt with them, and each check-in explained them once more
+test('digest sec 4: a bad end somebody dealt with is not listed (a review that acted, a drop, gone on under another id, stopped for good or for other work); one nobody touched, or that waits, is', () => {
+  const state = path.join(tmp('meta-dg3b-'), 'state', 'demo'), bad = stage => start(state, 0, { lane: `l-${stage}`, stage }).id;
+  const rec = (ev, id, min, data, by = 'controller') => record(state, { kind: 'run', ev, id, by, data }, { now: at(min), run: null }), crash = id => end(state, id, 30, { outcome: 'crash', exit: 1 });
+  const ck = start(state, 40, { kind: 'checkin', lane: 'checkin' }).id;
+  const acted = bad('acted'), read = bad('read'), dropped = bad('dropped'), went = bad('went'), superseded = bad('superseded'), withdrawn = bad('withdrawn'), waits = bad('waits'), alone = bad('alone');
+  for (const id of [acted, read, dropped, went, alone]) crash(id);
+  review(state, acted, 41, ck, ['DEC-1']); review(state, read, 41, ck, [ck]);
+  rec('drop', dropped, 41, { why: 'not wanted', refs: [] });
+  const next = start(state, 45, { lane: 'l-elsewhere', stage: 'other', resume_of: went }).id;   // no run of the same lane and stage: only its own word says it went on
+  const kill = (id, intent) => rec('kill', id, 31, { why: 'ruled', intent });
+  kill(superseded, { kind: 'superseded', run: next }); kill(withdrawn, { kind: 'withdrawn' }); kill(waits, { kind: 'paused', hand: true });
+  assert.deepEqual(ids(dg(state).sections.ended).sort(), [read, waits, alone].sort());
+});
+
 test('digest sec 3 + 5: owner_only open questions first (oldest first), then open, then answered; a young directive no DEC / RUN cites', () => {
   const state = path.join(tmp('meta-dg4-'), 'state', 'demo');
   const q = (min, title, data = {}) => record(state, { kind: 'question', ev: 'create', by: 'controller', data: { title, lane: 'x', ...data } }, { now: at(min), run: null });

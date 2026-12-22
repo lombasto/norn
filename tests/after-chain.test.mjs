@@ -100,6 +100,20 @@ test('Sappers RUN-1202 / RUN-1211 as home a found it: Y DONE, its DLV with no me
   assert.deepEqual(afterTerms(d.row(dep)), []);
 });
 
+// 22 December: git started once per run whose worktree is gone, to say so (14 s of every tick of one project). No git on the PATH here: a call that
+// started one would count as failed
+test('makeGit answers for a folder that is gone without starting git', () => {
+  const keep = process.env.PATH, git = makeGit(), gone = path.join(mkTmp('meta-gonewt-'), 'wt');
+  process.env.PATH = '';
+  try {
+    assert.equal(git(gone, ['rev-parse', 'HEAD'], { allowFail: true }), null);
+    assert.deepEqual(git(gone, ['merge-tree'], { status: true }), { code: 128, out: '' });
+    assert.throws(() => git(gone, ['rev-parse', 'HEAD']), /git rev-parse: no folder/);
+    assert.equal(git.failed, 0, 'an answer, not a git that never started');
+    git(path.dirname(gone), ['rev-parse', 'HEAD'], { allowFail: true }); assert.equal(git.failed, 1, 'the folder that is there is asked');
+  } finally { process.env.PATH = keep; }
+});
+
 // after-memo S1: one slow git on a loaded machine (a timeout: no exit code) once read as "not merged" and was memoized until main moved
 test('a landing check whose git call fails is not memoized: the next evaluation asks again and sees merged', () => {
   const d = sandbox(), g = repo(d);
