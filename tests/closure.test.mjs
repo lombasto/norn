@@ -125,6 +125,43 @@ test('the other fields: why, followed (resume first), branch, worktree, checked_
   assert.equal(close(lone, { items: items(lone), facts: facts({}) }).followed.words, 'ruled in DEC-7 (review by RUN-90)');
 });
 
+// 22 December: the lane row asked the deliverables, the Runs page the scan alone: 446 of 2,180 ended runs read "landed" on one page and "not checked
+// against git yet" or "lost" on the other. dlvmerge.mjs answerOf is the one rule for both
+const dl = (id, state, of, evs = [], stage = 'S1') => ({ id, kind: 'deliverable', state, stage, data: { lane: 'x', branch: 'norn/x' }, history: [{ ev: 'create', ts: AT, data: { run: of } }, ...evs] });
+const later = (min, ev, data) => ({ ev, ts: new Date(NOW + min * 60000).toISOString(), data }), merged = later(1, 'merged', { how: 'pr', pr: 9 });
+test('its deliverable answers for a run whose commits the scan finds on no branch, or has not read: landed, reverted, dropped, superseded; no answer stays lost', () => {
+  const r = run('RUN-60', { outcome: 'done' }), gone = facts({ 'RUN-60': { own: 2, on_main: 'gone', how: null, took: null, reachable: false } });
+  const of = (f, ...dlvs) => { const c = close(r, { items: items(r), facts: f, dlvs }); return [c.state, c.words]; };
+  assert.deepEqual(of(gone, dl('DLV-1', 'merged', 'RUN-60', [merged])), ['closed', 'landed as PR #9 (its branch was rewritten before the merge)']);
+  assert.deepEqual(of(facts({}), dl('DLV-1', 'merged', 'RUN-60', [merged])), ['closed', 'landed as PR #9']);
+  assert.deepEqual(of(gone, dl('DLV-1', 'open', 'RUN-60', [merged, later(2, 'revert', { how: 'git', commit: 'abc1234def' })])), ['off-main', 'PR #9 merged, then reverted on main (abc1234)']);
+  assert.deepEqual(of(gone, dl('DLV-1', 'dropped', 'RUN-60', [later(1, 'drop', { why: 'not wanted' })])), ['dropped', 'DLV-1 dropped: not wanted']);
+  assert.deepEqual(of(gone, dl('DLV-1', 'superseded', 'RUN-60', [later(1, 'supersede', { by: 'DLV-2', why: 'one PR for both' })])), ['dropped', 'DLV-1 superseded by DLV-2: one PR for both']);
+  assert.deepEqual(of(gone), ['lost', '2 commits on no branch (reset or deleted)']);
+  assert.deepEqual(of(gone, dl('DLV-3', 'merged', 'RUN-61', [merged])), ['lost', '2 commits on no branch (reset or deleted)'], 'another stage\'s merge does not carry commits somebody threw away');
+  const again = run('RUN-61', { outcome: 'done' }), c = close(r, { items: items(r, again), facts: gone, dlvs: [dl('DLV-3', 'merged', 'RUN-61', [merged])] });
+  assert.deepEqual([c.state, c.words], ['closed', 'landed as PR #9 (its branch was rewritten before the merge)'], 'a later run of its own stage took them there');
+});
+
+test('what followed names the run that went on, never the queue entry it was, and else the stop\'s own words', () => {
+  const entry = (id, to, ev = 'fill') => ({ ...run(id, { state: ev === 'fill' ? 'filled' : 'withdrawn' }), [ev]: { next: to } }), went = run('RUN-79', { outcome: 'done', lane: 'y' });
+  const killed = (id, intent) => { const r = run(id, { state: 'killed' }); r.end = undefined; r.history = [r.history[0], { ev: 'kill', by: 'controller', ts: AT, data: { why: 'ruled', intent } }]; return r; };
+  const said = (r, ...more) => { const { kind, id, words } = close(r, { items: items(r, went, ...more), facts: facts({}) }).followed; return [kind, id, words]; };
+  assert.deepEqual(said(run('RUN-70', { extra: { resume: { next: 'RUN-71' } } }), entry('RUN-71', 'RUN-72', 'withdraw'), entry('RUN-72', 'RUN-79')), ['resumed', 'RUN-79', 'resumed by RUN-79 (done)']);
+  assert.deepEqual(said(run('RUN-70'), entry('RUN-71', 'RUN-79')), ['later', 'RUN-79', 'followed by RUN-79 (done)'], 'a later entry of its stage');
+  assert.deepEqual(said(run('RUN-70'), entry('RUN-71', undefined, 'withdraw')), ['nothing', null, 'nothing followed'], 'withdrawn for good: no run came of it');
+  assert.deepEqual(said(killed('RUN-70', { kind: 'superseded', run: 'RUN-71' }), { ...entry('RUN-71', 'RUN-79'), data: { lane: 'y', stage: 'S4' } }), ['replaced', 'RUN-79', 'replaced by RUN-79 (done)']);
+  assert.deepEqual(said(killed('RUN-70', { kind: 'paused', hand: true })), ['meant', null, 'paused until resumed by hand']);
+  assert.deepEqual(said(killed('RUN-70', { kind: 'discarded', ruling: 'DEC-4' })), ['meant', 'DEC-4', 'discarded by DEC-4']);
+});
+
+test('a killed run has no end commit: the one the scan took for it closes it, and with none the words say that no scan will answer', () => {
+  const r = run('RUN-80', { state: 'killed', head: null, review: acted }), of = f => { const c = close(r, { items: items(r), facts: facts({ 'RUN-80': f }) }); return [c.state, c.words]; };
+  assert.deepEqual(of({ own: null, on_main: 'unknown' }), ['unknown', 'end commit not recorded']);
+  assert.deepEqual(of({ own: 2, on_main: 'yes', how: 'on main', took: null, left: H }), ['closed', '2 commits on main (on main)']);
+  assert.deepEqual(of({ own: 0, on_main: 'none', left: B }), ['closed', 'made no commit']);
+});
+
 test('reviewKind / actedOn live in closure.mjs (the digest imports this copy)', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../engine/lib/digest.mjs', import.meta.url), 'utf8');
   assert.match(src, /import \{ actedOn, reviewKind[ ,\w]*\} from '\.\/closure\.mjs'/); assert.doesNotMatch(src, /const reviewKind =|const actedOn =/);

@@ -38,6 +38,7 @@ import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { idNum } from './nid.mjs';
+import { answerOf } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, endEv, endMs } from './runchain.mjs';
 
@@ -203,30 +204,21 @@ function whereOf(r, s) {
   const from = (key, src) => (where, what, at, o = {}) => ({ where, what, key, src, at, since: at, ...o }), rec = from('work', 'records'), dlv = from('delivery', 'records');
   if (r.drop) return rec('dropped', `dropped - ${whyOf(r.drop.why)}${branch ? ` (kept on branch ${branch})` : ''}`, lastEv(r, ['drop']).ts, { tone: 'muted' });
   if (r.landed) return rec('landed', 'landed on main', lastEv(r, ['landed']).ts, { tone: 'green', tail: `; ruled: ${whyOf(r.landed.why)}` });
-  // the deliverable that answers for r is the one whose create / done names r, else the one that names the nearest later run (r's
-  // commits went out under that done) - never a newer deliverable over the one that names r (C1 F5, capacity-ux: RUN-b-633 is DLV-b-7's,
-  // superseded, and read "landed as PR #284" from DLV-b-108). It answers from that event on (claim-orphan's guard, here once) and only up
-  // to the next stage's done after a merge: a PR opened before r's done, or merged for a later stage, is another stage's
-  let d = null, di = -1;
-  for (const x of s.dlvs) {
-    const i = x.history.findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));
-    if (i >= 0 && (!d || idNum(x.history[i].data.run) <= idNum(d.history[di].data.run))) { d = x; di = i; }
-  }
-  if (d) {
-    const rest = d.history.slice(di + 1), mi = rest.findIndex(h => h.ev === 'merged'), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut);
-    const m = after.findLast(h => h.ev === 'merged'), rv = after.findLast(h => h.ev === 'revert'), pr = after.findLast(h => h.ev === 'pr'), n = m?.data?.pr ?? pr?.data?.number ?? null;
-    const sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7), sup = d.state === 'superseded' ? lastEv(d, ['supersede']) : null;
+  // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
+  const a = answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
+  if (a) {
+    const { d, merged: m, reverted: rv, pr: { n, url } } = a, sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7);
     // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
     // says whether the project installs and the install has this work (the deliverables child's receipts): the track's fourth pip
-    const row = s.dlv_rows?.rows[d.id] ?? null, url = m?.data?.url ?? pr?.data?.url ?? null;
+    const row = s.dlv_rows?.rows[d.id] ?? null;
     const track = step => ({ track: { step, pr: n, url: /^https:\/\//.test(url ?? '') ? url : null, install: !!row?.install } });
-    if (m && rv && ts(rv.ts) > ts(m.ts)) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
+    if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
     if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
-    if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(lastEv(d, ['drop'])?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, lastEv(d, ['drop']).ts, { tone: 'muted', ...track('dropped') });
+    if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(a.dropped?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('dropped') });
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it
-    if (sup) return dlv('dropped', `superseded by ${sup.data?.by ?? 'other work'}: ${whyOf(sup.data?.why)}`, sup.ts, { tone: 'muted', ...track('superseded') });
+    if (d.state === 'superseded') return dlv('dropped', `superseded by ${a.dropped?.data?.by ?? 'other work'}: ${whyOf(a.dropped?.data?.why)}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('superseded') });
     // parked: the owner parked this deliverable with a reason (DELIVERABLES-SPEC 5) - still not on main, and no hold on the lane's archive
     const parked = d.state === 'parked';
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
@@ -272,6 +264,9 @@ function whereOf(r, s) {
   if (g.on_main === 'gone') return git('gone', `${plural(own, 'commit')} on no branch (reset or deleted)`, { tone: 'red' });
   if (g.on_main === 'no' && r.end?.outcome === 'handoff') return git('off', `${plural(own, 'commit')} on its branch, not on main yet: its next session goes on from them`, { tone: 'amber', next: true });
   if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
+  // no scan will ever answer for a run whose start or end commit no record holds: the controller rules on it, nobody waits for a scan
+  const lacks = !r.data?.base ? 'start' : !r.end?.head && !g.left ? 'end' : null;
+  if (lacks) return git('unchecked', `its ${lacks} commit is not on record, so git cannot tell: norn runs drop or landed rules it`, { tone: 'amber', never: true });
   return git('unchecked', 'not checked against git yet (git could not tell)', { tone: 'amber' });
 }
 // S4b: "dirty" names the files and the scan that saw them - the scan keeps the first names per worktree (branches.mjs DIRTY_NAMES),
@@ -598,7 +593,7 @@ function ended(c) {
   if (w.where === 'off') c.acts.push('open-pr');
   if (['off', 'gone'].includes(w.where)) return c.out('off-main', `${head}; ${w.what}`, 'the controller', at, done ? 'land' : 'stopped');
   // not read by a scan yet: "not checked", never "nothing lost" (2.5 rule 8) - also of a run stopped for good
-  if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done ? did(wr, 'done') : head}; ${w.what}`), 'Norn (the next scan)', at);
+  if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done ? did(wr, 'done') : head}; ${w.what}`), w.never ? 'the controller' : 'Norn (the next scan)', at);
   // S4b: stopped for good before it did anything - no commit and a clean worktree, both read after its end: nothing is off main
   if (closes && w.nothing) return settled(c, w, at, wr);
   return c.out('stopped', `${head}; ${w.what}`, 'the controller', at);

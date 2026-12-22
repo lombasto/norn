@@ -3,17 +3,20 @@
 // run id: { own, on_main: none | yes | no | gone | unknown, how, took, reachable }. The run's own commits are the ones it made (gitfacts
 // ownRevs, counted by scanRuns): past data.base and past main as it was when the run ended, merges left out - main fast-forwarded or
 // merged in during the run is not its work. A run with no recorded base (data.base) reads unknown, never green, and nothing infers one.
+// The records speak before the scan, as on the lane row (lanestate.mjs whereOf): a ruling on the run (drop, landed), then the deliverable that
+// answers for it (dlvmerge.mjs answerOf). The scan knows commits only: a branch squashed or rewritten before its merge is "on no branch" to it.
 // The state, first match wins:
 //   dirty             its worktree has uncommitted files, no live run uses it, it is the worktree's newest ended run   square, amber
+//   dropped           a drop ruling (the run event `drop`), or its deliverable dropped or superseded                    ring, muted
+//   closed            ruled landed, its deliverable merged (not reverted since), or closed by the scan (below)           check in a ring, green
 //   lost              own commits exist and are on no branch (a reset, a deleted branch)                                 triangle, red
 //   off-main          own commits not on main, no PR / run / pushed deliverable has them, no drop ruling                        triangle, red
 //   carried           own commits not on main, something carries them (a live run on the lane / worktree, an open PR,   arrow in a ring, blue
 //                     a deliverable awaiting merge whose branch origin has, a later run whose start chains from this run's end commit)
 //   waits-for-review  ended without DONE, no acted review, its work not on main (branches.mjs runOnMain)                 words only
-//   dropped           a drop ruling (the run event `drop`)                                                               ring, muted
 //   closed            made no commit (of its own), or all own commits on main; reviewed, DONE or landed; no dirt         check in a ring, green
 //   unknown           no start commit recorded (or no git facts for it yet): what closed would be, never green          words only
-// Green needs `own` (the run's recorded range), never the branch's ahead count: a run stopped before it did anything reads
+// Green by the scan needs `own` (the run's recorded range), never the branch's ahead count: a run stopped before it did anything reads
 // "made no commit", work removed by a reset reads lost.
 // reviewKind / actedOn: the one copy (the digest and lanestate.mjs import them). The lane's one line (state, why, who moves it next)
 // is lanestate.mjs laneState, not a closure.
@@ -22,6 +25,10 @@
 import { normRepo } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
+import { endEv } from './runchain.mjs';
+import { answerOf, lastEv } from './dlvmerge.mjs';
+import { BOOKKEEPING } from './runcount.mjs';
+import { intentWords } from './stopintent.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
 const LIVE = ['running', 'queued', 'claimed'];
@@ -55,15 +62,14 @@ export const reviewKind = (r, cited = new Set()) => {
   return (r.review.refs || []).every(x => own.has(x)) ? 'empty' : 'acted';
 };
 
-const lastEv = (r, evs) => [...(r.history || [])].reverse().find(h => evs.includes(h.ev)) || null;
 const isLive = (r, live) => !!r && (LIVE.includes(r.state) || !!live?.has(r.id));
 // the end reason as the Runs row says it today (agents.mjs stopOf): the last end / lost / kill event
-const whyOf = r => { const h = lastEv(r, ['end', 'lost', 'kill']); return h ? { ev: h.ev, by: h.by ?? null, outcome: h.data?.outcome ?? null, why: h.data?.why ?? null } : null; };
+const whyOf = r => { const h = endEv(r); return h ? { ev: h.ev, by: h.by ?? null, outcome: h.data?.outcome ?? null, why: h.data?.why ?? null } : null; };
 
 // dash-speed S1a: the records indexed once per items object, so a closure per lane and per run is a few Map lookups, not a scan of every
 // record (O(lanes x items) made /api/lanes take seconds). Keyed by the object itself: the records fold makes a new one on every change.
 // Each list keeps the order its old filter + stable sort gave: the original order inside one id number.
-const INDEX = new WeakMap(), FACTS = new WeakMap(), ROWS = new WeakMap();
+const INDEX = new WeakMap(), FACTS = new WeakMap(), ROWS = new WeakMap(), DLVS = new WeakMap();
 const push = (m, k, r) => (m.get(k) || m.set(k, []).get(k)).push(r);
 const firstBy = (xs, f) => { const m = new Map(); xs.forEach((x, i) => { const k = f(x); if (k !== undefined && !m.has(k)) m.set(k, [i, x]); }); return m; };
 function indexOf(items) {
@@ -89,21 +95,35 @@ const wkOf = (ix, r) => (ix.wk.has(r) ? ix.wk.get(r) : key(r.data?.worktree));
 const citedOf = (ix, ctx) => ctx.cited || (ix.cited ??= actedOn(ix.all));
 /** facts.worktrees by path key: the first of each, as a find gives */
 const wtsOf = facts => { const ws = facts?.worktrees || []; if (!FACTS.has(ws)) FACTS.set(ws, firstBy(ws, w => key(w.path))); return FACTS.get(ws); };
+/** the deliverables of a lane, oldest first (answerOf's order) */
+const dlvsOf = (dlvs, lane) => { const ds = dlvs || []; if (!DLVS.has(ds)) { const m = new Map(); for (const d of ds) if (d.data?.lane) push(m, d.data.lane, d); m.forEach(xs => xs.sort((a, b) => idNum(a.id) - idNum(b.id))); DLVS.set(ds, m); } return DLVS.get(ds).get(lane) ?? []; };
 /** the branch rows by name and by lane name: [index, row] of the first of each */
 const rowsOf = rows => {
   const rs = rows || []; if (!ROWS.has(rs)) ROWS.set(rs, { name: firstBy(rs, x => (x.kind === 'branch' ? x.name : undefined)), lane: firstBy(rs, x => (x.kind === 'branch' ? x.lane?.name : undefined)) });
   return ROWS.get(rs);
 };
 
+// the run a queue entry became (filled by one, or withdrawn for one), itself when it is no entry; null: withdrawn for good, no run came of it.
+// "resumed by RUN-2058 (filled)" named the entry of 149 runs, never the run that went on (22 December)
+function became(x, ix) {
+  for (const seen = new Set(); x && BOOKKEEPING.includes(x.state); x = ix.byId.get((x.fill ?? x.withdraw)?.next)) { if (seen.has(x.id)) return null; seen.add(x.id); }
+  return x ?? null;
+}
+const isWorker = r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin';
 function followedOf(r, ix) {
-  const nx = r.resume?.next && ix.byId.get(r.resume.next);
-  if (nx) return { kind: 'resumed', id: nx.id, outcome: nx.end?.outcome ?? nx.state, words: `resumed by ${nx.id} (${nx.end?.outcome ?? nx.state})` };
-  const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).find(x => ix.num.get(x) > n) : null;
-  if (later) return { kind: 'later', id: later.id, outcome: later.end?.outcome ?? later.state, words: `followed by ${later.id} (${later.end?.outcome ?? later.state})` };
+  const goesOn = (kind, how, x) => ({ kind, id: x.id, outcome: x.end?.outcome ?? x.state, words: `${how} by ${x.id} (${x.end?.outcome ?? x.state})` });
+  const nx = r.resume?.next && became(ix.byId.get(r.resume.next), ix);
+  if (nx) return goesOn('resumed', 'resumed', nx);
+  // whoever stopped it named what replaces it (stopintent.mjs), often a run of another lane or stage
+  const by = endEv(r)?.data?.intent, rep = by?.kind === 'superseded' ? became(ix.byId.get(by.run), ix) : null;
+  if (rep) return goesOn('replaced', 'replaced', rep);
+  const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWorker(x)).map(x => became(x, ix)).find(Boolean) : null;
+  if (later) return goesOn('later', 'followed', later);
   const h = lastEv(r, ['review']), ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
   if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}${h?.run ? ` (review by ${h.run})` : ''}` };
   if (r.landed) return { kind: 'landed', id: null, outcome: null, words: `ruled landed: ${r.landed.why ?? ''}`.trim() };
   if (r.drop) return { kind: 'drop', id: null, outcome: null, words: `dropped: ${r.drop.why ?? ''}`.trim() };
+  if (by) return { kind: 'meant', id: by.ruling ?? null, outcome: null, words: intentWords(by) };   // it waits, or it is over: its stopper said which
   return { kind: 'nothing', id: null, outcome: null, words: 'nothing followed' };
 }
 
@@ -155,17 +175,24 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const done = run.end?.outcome === 'done', drop = run.drop || null;
   const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followedOf(run, ix), own, branch, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
+  if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
+  if (run.landed) return out('closed', `ruled landed: ${run.landed.why ?? 'no reason given'}`);
+  // its deliverable's answer, unless the scan's own is final (its commits on main by name, or none made and nothing to review)
+  const a = own.on_main === 'yes' || (own.on_main === 'none' && (done || rk === 'acted')) ? null
+    : answerOf(run, dlvsOf(dlvs, run.data?.lane), { gone: own.on_main === 'gone', runs: ix.byLaneStage.get(run.data?.lane)?.get(run.data?.stage) ?? [] });
+  if (a?.reverted) return out('off-main', `${a.pr.n != null ? `PR #${a.pr.n} merged` : 'merged on main'}, then reverted on main (${String(a.reverted.data?.commit ?? '?').slice(0, 7)})`);
+  if (a?.merged) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
+  if (a?.dropped) return out('dropped', a.d.state === 'superseded' ? `${a.d.id} superseded by ${a.dropped.data?.by ?? 'other work'}: ${a.dropped.data?.why ?? 'no reason given'}` : `${a.d.id} dropped: ${a.dropped.data?.why ?? 'no reason given'}`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
   // owner 2026-12-02 (MAIL-a-558): plain words - what is missing and the act, never "nothing carries them"
-  const local = offMain && !carried_by && !drop ? dlvOf(run, dlvs) : null;
-  if (offMain && !carried_by && !drop) return out('off-main', `${plural(own.n, 'commit')} not on main: ${local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : NO_CARRIER}`);
+  const local = offMain && !carried_by ? dlvOf(run, dlvs) : null;
+  if (offMain && !carried_by) return out('off-main', `${plural(own.n, 'commit')} not on main: ${local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : NO_CARRIER}`);
   if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main: ${carried_by.words}`);
-  // S3: a drop ruling is the act on it. merge-credit MC1-r2: work on main (branches.mjs runOnMain, the one answer) landed: nothing to review
-  if (!done && rk !== 'acted' && !drop) { const on = runOnMain(facts?.runs?.[run.id], run); return on ? out('closed', on) : out('waits-for-review', 'waits for review'); }
-  if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
-  if (own.on_main === 'none') return out('closed', run.data.base === run.end?.head ? 'made no commit' : 'made no commit of its own');   // its only commits merged main in
+  // merge-credit MC1-r2: work on main (branches.mjs runOnMain, the one answer) landed: nothing to review
+  if (!done && rk !== 'acted') { const on = runOnMain(facts?.runs?.[run.id], run); return on ? out('closed', on) : out('waits-for-review', 'waits for review'); }
+  if (own.on_main === 'none') return out('closed', run.data.base === (run.end?.head ?? facts?.runs?.[run.id]?.left) ? 'made no commit' : 'made no commit of its own');   // its only commits merged main in
   if (own.on_main === 'yes') return out('closed', `${plural(own.n ?? 0, 'commit')} on main${own.took?.pr ? `, taken by PR #${own.took.pr}` : own.took?.sha ? `, taken by ${own.took.sha.slice(0, 8)}` : own.how ? ` (${own.how})` : ''}`);
-  return out('unknown', own.on_main === 'unknown' && !run.data?.base ? 'start commit not recorded' : 'not checked against git yet');
+  return out('unknown', !run.data?.base ? 'start commit not recorded' : facts?.runs?.[run.id] && !run.end?.head && !facts.runs[run.id].left ? 'end commit not recorded' : 'not checked against git yet');
 }
 
 // ---------- S3: the standing check (SPEC 2.4) ----------

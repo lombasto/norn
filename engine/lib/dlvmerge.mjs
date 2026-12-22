@@ -5,6 +5,7 @@
 // imports git helpers and path spelling only, never the records.
 import { scanRepo, makeGit, pruneCache, workOnMain, contentOnMain, goneTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
+import { idNum } from './nid.mjs';
 
 export const fwd = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
 export const sameRepo = (a, b) => pathKey(a) === pathKey(b);   // the same repo in any spelling (8.3 short name, link, case)
@@ -107,6 +108,31 @@ export function landedOf(it) {
   if (it.state === 'superseded') { const s = lastEv(it, ['supersede'])?.data || {}; return { how: 'superseded', pr: null, words: `landed (superseded by ${s.by ?? '?'})` }; }
   const m = mergeLatch(it)?.merged?.data;
   return !m ? null : { how: m.how ?? 'git', pr: m.pr ?? null, words: m.pr ? `PR #${m.pr}` : m.how === 'ruling' ? 'ruled merged' : 'on main' };
+}
+
+/** The deliverable that answers for run r, from the records alone: the one whose create / done names r, else the one that names the nearest later run
+ * of its lane (r's commits went out under that done) - never a newer deliverable over the one that names r (C1 F5, capacity-ux: RUN-b-633 is
+ * DLV-b-7's, superseded, and read "landed as PR #284" from DLV-b-108). It answers from that event on (claim-orphan's guard, here once) and only
+ * up to the next stage's done after a merge: a PR opened before r's done, or merged for a later stage, is another stage's.
+ * gone: git has r's commits on no branch (reset, or rewritten before the merge). A later run's deliverable then answers only when a later run of
+ * r's own stage ended done (runs: the lane's) - another stage's merge does not carry commits somebody threw away; a ruling on it (dropped,
+ * superseded) stands for them all.
+ * The lane rows (lanestate.mjs whereOf) and the Runs page (closure.mjs runClosure) both ask here: each had its own reading, and 446 of 2,180 runs
+ * read "landed" on one page and "not checked against git yet" on the other (22 December).
+ * -> { d, own: it names r itself, merged, reverted (events | null; reverted: after that merge), pr: { n, url } (nulls: none), dropped: 'drop' | 'supersede' event | null } | null */
+export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
+  let d = null, di = -1;
+  for (const x of dlvs) {
+    const i = (x.history ?? []).findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));
+    if (i >= 0 && (!d || idNum(x.history[i].data.run) <= idNum(d.history[di].data.run))) { d = x; di = i; }
+  }
+  if (!d) return null;
+  const own = d.history[di].data.run === r.id, dropped = { dropped: lastEv(d, ['drop']), superseded: lastEv(d, ['supersede']) }[d.state] ?? null;
+  if (gone && !own && !dropped && !runs.some(x => idNum(x.id) > idNum(r.id) && x.data?.stage === r.data?.stage && x.end?.outcome === 'done')) return null;
+  const rest = d.history.slice(di + 1), mi = rest.findIndex(h => h.ev === 'merged'), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut);
+  const last = ev => after.findLast(h => h.ev === ev) ?? null, merged = last('merged'), rv = last('revert'), pr = last('pr');
+  return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, pr: { n: merged?.data?.pr ?? pr?.data?.number ?? null, url: merged?.data?.url ?? pr?.data?.url ?? null },
+    dropped };
 }
 
 const noScan = tip =>({ tip, exists: null, merged: false, installed: false, behind: null, ahead: null, native: null, native_files: [], ref_date: null, subject: null });
