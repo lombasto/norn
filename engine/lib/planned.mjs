@@ -6,7 +6,7 @@ import { laneNameIn } from './records.mjs';
 
 // the horizon's rank: now, next, none (or a word the roadmap does not know), later
 const HZ = { now: 0, next: 1, later: 3 }, rank = h => HZ[h] ?? 2;
-const OPEN = s => !['shipped', 'dropped'].includes(s);
+const OPEN = s => !['shipped', 'dropped'].includes(s), firstWord = k => String(k).trim().split(/\s+/)[0];
 // why a startable item has not started, from its lanes: a lane with a live record says its state (idle, parked, ...) first, then an
 // archived one, then a link no record answers; no lane at all is the common case (the first run makes one)
 const laneWhy = ls => { const live = ls.find(l => l.state && l.group !== 'archived'), arch = ls.find(l => l.group === 'archived');
@@ -16,23 +16,41 @@ const laneWhy = ls => { const live = ls.find(l => l.state && l.group !== 'archiv
  *  matches a run to a stage (not the declared line), and how many planned stages are left; key null when none is declared left */
 export function nextStage(item) {
   const planned = (item?.stages || []).filter(x => x.state === 'planned'), k = planned[0]?.key;
-  return { key: k ? String(k).trim().split(/\s+/)[0] : null, left: planned.length };
+  return { key: k ? firstWord(k) : null, left: planned.length };
+}
+/** the lanes an item's lane: links name, as this home (here) names them */
+export const linkedLanes = (item, here = null) => (item.links || []).filter(x => String(x).startsWith('lane:')).map(x => laneNameIn(`L:${String(x).slice(5)}`, here));
+/** whose the planned stages of a derived item are -> Map(lane -> the stage it queues next | null: the item declares none). A planned stage that
+ *  names its lane (<lane>/<stage>) is that lane's, linked or not: `norn run --item` links the run and never the lane, so a lane read Finished
+ *  between two declared stages of its own, and the tick archived it in mid-task (22 December: 284 lane hours in 8 days). Only when none names
+ *  one is the next stage (nextStage) left for a linked lane none of the item's stages ran on, and for the one lane that ran them; an item
+ *  whose stages ran on several lanes leaves it to none of those (RM-b-87: the newest run's lane - stage-model, before it merge-only-branch -
+ *  is no owner of S1). An item that names no stage leaves itself (null) to a linked lane with no run */
+export function stageLanes(item, here = null) {
+  const out = new Map(), stages = item.stages || [], name = x => laneNameIn(`L:${x}`, here);
+  if (!OPEN(item.status)) return out;
+  for (const x of stages) if (x.state === 'planned' && x.lane && !out.has(name(x.lane))) out.set(name(x.lane), firstWord(x.key));
+  if (out.size) return out;
+  const { key } = nextStage(item), ran = new Set(stages.filter(x => x.lane && x.run).map(x => name(x.lane)));
+  for (const l of linkedLanes(item, here)) if (!ran.has(l)) out.set(l, key);
+  if (key !== null && ran.size === 1) out.set([...ran][0], key);
+  return out;
 }
 
 /** the derived items -> the planned rows, ordered horizon now, next, none, later and then the input (the roadmap's) order:
  *  [{ item, title, parent, horizon, rev, status, stage, left, lanes: [{ lane, group }], reason, startable, place, next }].
  *  Work left = a planned stage of an open item, or an open item with no stage that is planned or an idea (an item needs no lane: the
- *  first run makes one). A queued or running item is its lane's row, so it gives none. lanes = each lane link with the group its
- *  lane sits in ('archived' included; 'no record' for a link no LANE record answers). reason = why it has not started, in the records'
+ *  first run makes one). A queued or running item is its lane's row, so it gives none. lanes = the lanes its next stages are for (stageLanes),
+ *  then its other lane links, each with the group its lane sits in ('archived' included; 'no record' for one no LANE record answers). reason = why it has not started, in the records'
  *  words; an item that waits (an open question, a parked lane: derive's row 3) is not startable. next marks the first startable row.
  *  o: { lanes (lane states: { lane, state, group }), here (this home's id: a lane link names L:<here>/x as x) } */
 export function plannedRows(items, { lanes = [], here = null } = {}) {
-  const byLane = new Map((lanes || []).map(s => [s.lane, s])), name = x => laneNameIn(`L:${x}`, here), rows = [];
+  const byLane = new Map((lanes || []).map(s => [s.lane, s])), rows = [];
   (items || []).forEach((i, at) => {
     if (!OPEN(i.status) || (i.live || []).length || (i.queued || []).length) return;
     const { key, left } = nextStage(i);
     if (!left && !['planned', 'idea'].includes(i.status)) return;
-    const ls = (i.links || []).filter(x => String(x).startsWith('lane:')).map(x => { const l = name(String(x).slice(5)), s = byLane.get(l); return { lane: l, group: s ? s.group : 'no record', state: s?.state ?? null }; });
+    const ls = [...new Set([...stageLanes(i, here).keys(), ...linkedLanes(i, here)])].map(l => { const s = byLane.get(l); return { lane: l, group: s ? s.group : 'no record', state: s?.state ?? null }; });
     const waits = i.status === 'waiting';
     rows.push({ at, item: i.id, title: i.title ?? '', parent: i.parent ?? null, horizon: i.horizon ?? null, rev: i.rev ?? null, status: i.status, stage: key, left,
       lanes: ls.map(({ lane, group }) => ({ lane, group })), reason: waits ? `waits: ${i.why}` : laneWhy(ls), startable: !waits });

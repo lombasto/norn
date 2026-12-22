@@ -35,6 +35,13 @@ test('every branch on main, a declared stage never ran: building, the why names 
   assert.deepEqual(d.progress, { done: 3, total: 4 }, 'the stages and the branch at its target, as for any item');
 });
 
+// a run started without --item is on no link; the declared row names its lane and stage, and that is the same run
+test('a declared <lane>/<stage> finds the run of exactly that lane and stage with no link: not another lane\'s, nor one from before the item', () => {
+  const at = (id, lane, stage, o) => run(id, lane, { stage, ...o }), st = (...items) => derive(node([], ['notes/D1 the notes moved']), W({ items })).stages.map(s => [s.key, s.state, s.run ?? null]);
+  assert.deepEqual(st(at('RUN-1', 'notes', 'd1')), [['d1', 'done', 'RUN-1']]);
+  assert.deepEqual(st(at('RUN-1', 'other', 'D1'), at('RUN-2', 'notes', 'D2'), at('RUN-3', 'notes', 'D1', { start: 20, end: 19 })), [['D1 the notes moved', 'planned', null]]);
+});
+
 test('the newest run ended badly: row 10 keeps its words for that case', () => {
   const bad = run('RUN-3', 'a', { stage: 'S2', outcome: 'stopped', start: 1, end: 0.5 });
   const d = derive(node(['lane:a', 'branch:feat/a'], ['S1 plan', 'S2 build', 'S3 measure']), W({ items: [S1, bad] }));

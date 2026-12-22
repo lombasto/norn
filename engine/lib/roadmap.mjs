@@ -145,6 +145,7 @@ const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
 // while that stage was never built. -> { lane (null: any lane carries it), key (the row without its lane), word (the stage word, upper) }
 export const declaredStage = row => { const t = String(row).trim(), w = t.split(/\s+/)[0], i = w.lastIndexOf('/');
   return i > 0 && i < w.length - 1 ? { lane: w.slice(0, i), key: t.slice(i + 1), word: w.slice(i + 1).toUpperCase() } : { lane: null, key: t, word: w.toUpperCase() }; };
+const stageId = (lane, key) => `${lane}/${firstWord(key)}`;   // a lane's stage as W.byStage keys it: L:<lane>/<WORD>
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`;
 
 /**
@@ -162,7 +163,8 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
   // OOTB-R2 N-4: a fake-executor run is a rehearsal - never evidence for the derived status (as deliverables' NOT_DELIVERING)
   const runs = Object.values(items).filter(i => i.kind === 'run' && i.data?.kind !== 'checkin' && i.data?.executor !== 'fake');
   const group = key => { const m = {}; for (const d of dlv) if (d[key]) (m[d[key]] ||= []).push(d); return m; };
-  return { now, home, lane: n => laneIdIn(n, home), items, runs, dlv, dlvById: Object.fromEntries(dlv.map(d => [d.id, d])), dlvByBranch: group('branch'), dlvByLane: group('lane'),
+  const byStage = new Map(); for (const r of runs) if (r.data?.lane) { const k = stageId(laneIdIn(r.data.lane, home), stageOf(r)); (byStage.get(k) ?? byStage.set(k, []).get(k)).push(r); }
+  return { now, home, lane: n => laneIdIn(n, home), items, runs, byStage, dlv, dlvById: Object.fromEntries(dlv.map(d => [d.id, d])), dlvByBranch: group('branch'), dlvByLane: group('lane'),
     branch: fnOf(branches, null), sha: fnOf(shas, null), own: fnOf(own, null), scan: fnOf(scan, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy),   // META-CATCH S1: policy.stuck
     reviews: reviewsOf(items) };   // S3b: every item's approach reviews, one pass over the decisions
 }
@@ -178,8 +180,11 @@ export function reach(node, W) {
   const L = linksOf(node.links);
   // look-pr S5 (RM-b-99: B10 queued with --item as RUN-b-2801, filled into RUN-b-2806 - the filled id is dropped below, so the stage had no
   // row): a run: link reaches every run of its chain (linkedRuns); their stage rows, their lane's merges after a done end count
-  const runIds = linkedRuns(L.run, W.items);
-  const runs = W.runs.filter(r => (L.lane.includes(r.data?.lane) || runIds.has(r.id)) && !['withdrawn', 'filled'].includes(r.state));
+  // a declared <lane>/<stage> is that lane's run of the stage, linked or not (RM-98 read "planned, no run yet" for 6 days with change-notes/D1 on main); a
+  // run from before the item was written is another item's: a lane counts its stages anew for each (ci-fix/S1)
+  const runIds = linkedRuns(L.run, W.items), from = Date.parse(node.created), named = new Set((node.stages || []).map(declaredStage).filter(d => d.lane)
+    .flatMap(d => W.byStage.get(stageId(W.lane(d.lane), d.word)) ?? []).filter(r => !(Date.parse(r.created) < from)));
+  const runs = W.runs.filter(r => (L.lane.includes(r.data?.lane) || runIds.has(r.id) || named.has(r)) && !['withdrawn', 'filled'].includes(r.state));
   const dlvs = new Set(L.dlv.map(id => W.dlvById[id]).filter(Boolean));
   for (const b of L.branch) for (const d of W.dlvByBranch[b] || []) dlvs.add(d);
   for (const l of L.lane) for (const d of W.dlvByLane[l] || []) dlvs.add(d);

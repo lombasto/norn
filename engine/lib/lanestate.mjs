@@ -33,7 +33,7 @@ import { readBranches, runOnMain } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
-import { nextStage } from './planned.mjs';
+import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
@@ -721,22 +721,15 @@ export function lanesState(world, { all = false } = {}) {
  *  the plan's Up next - each a list in fill order, which is the position; a row with no terms was not walked and says nothing */
 export const queueOfWalk = (at, rows) => ({ at: new Date(at).toISOString(), rows: Object.fromEntries(rows.map((r, i) => [r.id, r.terms && { ready: r.ready, terms: r.terms, position: i + 1 }]).filter(([, r]) => r)) });
 /** the derived roadmap items (roadmap.mjs itemsOf(buildTree): [{ id, links, status, stages }]) -> world.roadmap, { lane: [{ item, stage }] }:
- *  what is left to queue on each linked lane ([] = nothing). Only a stage of state `planned` (declared, no run yet) is work left: a stage
- *  that ran and did not land is its own lane's state (C1 round 2 R4: stuck-rule was handed a/meta-catch's stopped S1, speed-inbox
- *  dash-speed's S13 in hand-off). An open item's next stage (planned.mjs nextStage, the one rule the Planned rows read too: its first
- *  planned stage by its first word, as roadmap.mjs matches a run to it, not the declared line) is left for a linked lane none of its stages ran on, and for the one lane that ran them when no other lane ran
- *  one; an item whose stages ran on several lanes leaves it to none of those (RM-b-87: the newest run's lane - stage-model, before it
- *  merge-only-branch - is no owner of S1; the records name none, a lane named on a declared stage would). Its known cost: such a lane
- *  reads Finished between stages (dash-speed, RM-b-82). An item that names no stage leaves itself (stage null) to a lane with no run.
- *  For a caller that built the tree - it asks git, so laneWorld does not */
+ *  what is left to queue on each lane ([] = nothing, for a linked lane too). Only a stage of state `planned` (declared, no run yet) is work left: a
+ *  stage that ran and did not land is its own lane's state (C1 round 2 R4: stuck-rule was handed a/meta-catch's stopped S1, speed-inbox
+ *  dash-speed's S13 in hand-off). Whose a stage is: planned.mjs stageLanes, the one rule the Planned rows read too. For a caller that built
+ *  the tree - it asks git, so laneWorld does not */
 export function roadmapLeft(items, here = null) {
-  const out = {}, name = x => laneNameIn(`L:${x}`, here);
+  const out = {};
   for (const i of items || []) {
-    const ran = new Set((i.stages || []).filter(x => x.lane && x.run).map(x => name(x.lane))), stage = nextStage(i).key, open = !['shipped', 'dropped'].includes(i.status);
-    for (const x of i.links || []) if (String(x).startsWith('lane:')) {
-      const l = name(String(x).slice(5)), a = out[l] ??= [];
-      if (open && (ran.has(l) ? stage !== null && ran.size === 1 : true)) a.push({ item: i.id, stage });
-    }
+    for (const l of linkedLanes(i, here)) out[l] ??= [];
+    for (const [l, stage] of stageLanes(i, here)) (out[l] ??= []).push({ item: i.id, stage });
   }
   return out;
 }
