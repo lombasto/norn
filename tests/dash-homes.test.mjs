@@ -84,6 +84,22 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
   } finally { await f.done(); }
 });
 // 22 December: home a was paused for ten days, its waiting stages had run here, and the Runs page still listed them as its queued runs - with a start time
+// the branch rows were built without the home id: on home b every lane L:b/x read "has runs but no LANE record" (22 December, this home)
+test('GET /api/branches on home b: a branch belongs to its own lane L:b/x, which runs', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, R = e => record(S, e, { views: false });
+    fs.writeFileSync(path.join(S, 'home.json'), JSON.stringify({ id: 'b' }));
+    R({ kind: 'lane', ev: 'create', id: 'L:b/x', by: 'controller', data: { name: 'x', branch: 'norn/b/x' } });
+    const id = R({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'x' } }).id;
+    fs.mkdirSync(path.join(S, 'hb'), { recursive: true }); fs.writeFileSync(path.join(S, 'hb', id + '.hb'), '{}');
+    const tip = { sha: 'd'.repeat(40), last: NOW, author: 't', subject: 'feat: x' };
+    fs.writeFileSync(path.join(S, 'branches.json'), JSON.stringify({ at: iso(NOW), main: 'main', refs: [{ name: 'norn/b/x', local: tip, remote: null, merged: false, how: null, ahead: 1, behind: 0 }], worktrees: [], prs: [], memo: {} }));
+    const r = (await f.get('/api/branches?project=kestrel')).data.rows.find(x => x.name === 'norn/b/x');
+    assert.deepEqual([r?.state, r?.lane?.name, r?.lane?.state], ['in progress', 'x', 'active'], r?.why);
+  } finally { await f.done(); }
+});
+
 test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row', { timeout: 120000 }, async () => {
   const f = await fx();
   try {

@@ -166,7 +166,7 @@ export default cx => {
     if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, now: Date.now() };
     let facts = null; try { facts = JSON.parse(text); } catch { facts = null; }
     // dash-process P5: its paths' canonical keys read on fs.promises first - keyed sync inside the build they were 2.2 s of 248 s of loop
-    const view = branchesView({ facts, items, live, dlvs, project: p.name, exists: existsS, keys: facts ? await viewKeysA(facts, items) : undefined });
+    const view = branchesView({ facts, items, live, dlvs, project: p.name, home: homeIdOf(p.state)?.id ?? null, exists: existsS, keys: facts ? await viewKeysA(facts, items) : undefined });
     const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
