@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
-import { laneWorld, lanesState, roadmapLeft, stateLine } from './lanestate.mjs';
+import { laneWorld, lanesState, queueOfWalk, roadmapLeft, stateLine } from './lanestate.mjs';
 import { lanePolicy } from './lifecycle.mjs';
 import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
@@ -340,7 +340,7 @@ function writeReading(stateRoot, reading) {
 // guessed from the logs that did parse
 function laneLines(o, pause) {
   const dg = o.digest && !o.digest.error ? o.digest : null, home = homeOf(o.state)?.id ?? null;
-  const queue = dg ? { at: dg.at, rows: Object.fromEntries((dg.sections?.queued || []).filter(r => r.terms).map(r => [r.id, { ready: r.ready, terms: r.terms }])) } : null;
+  const queue = dg ? queueOfWalk(dg.at, dg.sections?.queued || []) : null;
   let rows;
   try { rows = lanesState(laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, policy: lanePolicy(o.policy), ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) })).filter(st => st.state !== 'away'); }
   catch (e) { return [`- could not be built: ${e.message}`]; }

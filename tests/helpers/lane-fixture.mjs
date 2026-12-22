@@ -104,8 +104,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
       fs.utimesSync(f, new Date(NOW + h * H), new Date(NOW + h * H)); w.notes[f] = { text, mtime: iso(h) }; return f; },
     brief: (name, items) => { const f = path.join(state, 'briefs', `${name}.md`), text = `# ${name}\n\n## Checklist\n${items.map((x, i) => `${i + 1}. ${x}`).join('\n')}\n`;
       fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); w.briefs[f] = text; return f; },
-    /** the fill walk's row for a queued run: ready, or the terms that hold it (waitwords.mjs grammar) */
-    walk: (r, ready, terms = []) => { w.queue.rows[r] = { ready, terms }; },
+    /** the fill walk's row for a queued run: ready, or the terms that hold it (waitwords.mjs grammar); position = its place in the fill order */
+    walk: (r, ready, terms = [], position = null) => { w.queue.rows[r] = { ready, terms, ...(position == null ? {} : { position }) }; },
     /** a PAUSED file that holds every start (pausemode.mjs: mode queue), read back as the tick reads it */
     pause: (by, why = null) => { const f = path.join(state, 'PAUSED'); fs.writeFileSync(f, JSON.stringify({ mode: 'queue', by, why, at: iso(-1) })); w.pause = parsePause(fs.readFileSync(f, 'utf8'), f); },
     /** the roadmap's stages left for a lane ([] = none left), in roadmapLeft's shape; null for the whole map = not read */

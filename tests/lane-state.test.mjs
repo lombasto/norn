@@ -229,6 +229,12 @@ export const SCENARIOS = [
   // CHECK-C1 6.9 (dash-speed): the lane's other live run is said, as its own
   ['30 a second live run on the lane: S13 running, S5 queued since noon', b => { b.lane('x'); b.queue('x', { stage: 'S5', h: -6 }); const r2 = b.run('x', null, { stage: 'S13', h: -0.5 }); b.live(r2, { hb_age_ms: 5000 }); },
     row('running', 'RUN-2 running stage S13 (claude opus high)', 'nobody', 'RUN-2', 'S13', 'running', [['queued', 'RUN-1', 'since 12:00Z']])],
+  // jobctl-now, 21 December: RUN-2027 ran 14:44-15:16Z while the lane read "Queued: RUN-2030 (stage B2)" - the newest live run by id was the
+  // subject. The run that runs is; a stage queued behind it is a fact beside it, and so is a second run running on the lane (its merge)
+  ['30b a running stage with the next one queued behind it', b => { b.lane('x'); const r1 = b.run('x', null, { stage: 'B1', h: -0.5 }); b.queue('x', { stage: 'B2', h: -0.4, data: { after: [{ kind: 'run', id: r1, state: 'merged' }] } }); b.live(r1, { hb_age_ms: 5000 }); },
+    row('running', 'RUN-1 running stage B1 (claude opus high)', 'nobody', 'RUN-1', 'B1', 'running', [['queued', 'RUN-2', 'since 17:36Z']])],
+  ['30c two runs running on the lane: the newest is the subject, the other is said', b => { b.lane('x'); const r1 = b.run('x', null, { stage: 'MERGE', h: -0.3 }), r2 = b.run('x', null, { stage: 'S2', h: -0.1 }); for (const r of [r1, r2]) b.live(r, { hb_age_ms: 5000 }); },
+    row('running', 'RUN-2 running stage S2 (claude opus high)', 'nobody', 'RUN-2', 'S2', 'running', [['running', 'RUN-1', 'since 17:42Z']])],
   // F2 (ci-fix): the tick latched the merge from git - a merge commit, no PR number
   ['32 landed by git, no PR', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6aa6434d4110f24655bf376e79074fd107'); b.stages('x', []); b.git(-5, {}); },
     row('finished', 'Finished: S1 landed on main (RUN-1; merge 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (merge 8e221c6)'], IN7], ['archive'])],
@@ -296,9 +302,14 @@ export const SCENARIOS = [
     b.git(-1, { [r3]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); },
   row('finished', 'Finished: dropped - DEC-a-840: S2 dropped, PR #363 closed (kept on branch norn/b/x)', 'you', 'RUN-3', 'MERGE', 'old',
     [['delivery', 'RUN-2', 'dropped - DEC-a-840: S2 dropped, PR #363 closed (kept on branch norn/b/x)'], ['before', 'RUN-1', 'done, landed as PR #352']], ['archive'])],
-  // R6 row 2: the newest queued run is the subject (2.2); the walk's row of the lane's other queued run is the lane's hold, said as that run's
-  ['46a two queued runs, the fill walk has a row for the older one', b => { b.lane('x', { h: -3 }); const r1 = b.queue('x', { h: -2 }); b.walk(r1, false, [CAP]); b.queue('x', { stage: 'S2', h: -1 }); },
-    row('held', 'Queued: RUN-2 (stage S2), behind RUN-1: waits for a free slot', 'Norn', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'behind RUN-1: waits for a free slot'], ['queued', 'RUN-1', 'since 16:00Z']])],
+  // the queued run that starts next is the subject (2.2), whatever its id: the one the walk puts first, and never one that waits for another run
+  // of the lane; the later stages are facts beside it. The newest id named S3 as next while S2 was (11 lanes, 319 min in five days of logs)
+  ['46a two queued runs: the one that starts next is the subject, the other is said', b => { b.lane('x', { h: -3 }); const r1 = b.queue('x', { h: -2 }); b.walk(r1, false, [CAP]); b.queue('x', { stage: 'S2', h: -1 }); },
+    row('held', 'Queued: RUN-1 (stage S1), waits for a free slot', 'Norn', 'RUN-1', 'S1', 'waiting', [['hold', 'RUN-1', 'waits for a free slot'], ['queued', 'RUN-2', 'since 17:00Z']])],
+  ['46a2 a chain queued out of order: the run whose gate names the lane\'s other queued run is not next', b => { b.lane('x', { h: -3 }); b.queue('x', { stage: 'S3', h: -2, data: { after: [{ kind: 'run', id: 'RUN-2', state: 'done' }] } }); const r2 = b.queue('x', { stage: 'S2', h: -1 }); b.walk(r2, true); b.walk('RUN-1', false, ['after run:RUN-2:done unmet']); },
+    row('starting', 'Queued: RUN-2 (stage S2), starts at the next fill', 'Norn', 'RUN-2', 'S2', 'waiting', [['queued', 'RUN-1', 'since 16:00Z']])],
+  ['46a3 two queued runs, the walk puts the newer one first', b => { b.lane('x', { h: -3 }); const r1 = b.queue('x', { stage: 'S9', h: -2 }), r2 = b.queue('x', { stage: 'S2', h: -1, data: { priority: 'P1' } }); b.walk(r2, true, [], 1); b.walk(r1, false, ['cap max_claude_workers: kept for RUN-2 (fill order per cap)'], 2); },
+    row('starting', 'Queued: RUN-2 (stage S2), starts at the next fill', 'Norn', 'RUN-2', 'S2', 'waiting', [['queued', 'RUN-1', 'since 16:00Z']])],
   // R6 row 4: the machine's CPU / memory gate (waitwords code busy) is a slot wait
   ['46b a queued run behind the CPU gate', b => { b.lane('x', { h: -1 }); const r1 = b.queue('x'); b.walk(r1, false, ['resources: CPU busy 97 % > fill.max_cpu_pct 90']); },
     row('held', 'Queued: RUN-1 (stage S1), waits for a free slot', 'Norn', 'RUN-1', 'S1', 'waiting', [['hold', 'RUN-1', 'waits for a free slot']])],
@@ -455,7 +466,7 @@ function checkRow(st, want, name) {
     assert.ok(f.src && 'at' in f && 'stage' in f, `${f.key}: a fact carries its source and its time`);
     if (f.run === null) assert.match(f.words, /the lane/, `${f.key}: a fact with no run is the lane's and says so`);
     else if (f.run === st.run) assert.equal(factWords(f, st), f.words, `${f.key}: the subject's own fact needs no name`);
-    else { assert.ok(['before', 'withdrawn', 'queued'].includes(f.key) || isMergeStage(st.stage), `${f.key} of ${f.run}: another run's fact is a before / withdrawn / queued fact`);
+    else { assert.ok(['before', 'withdrawn', 'running', 'queued'].includes(f.key) || isMergeStage(st.stage), `${f.key} of ${f.run}: another run's fact is a before / withdrawn / running / queued fact`);
       assert.ok(factWords(f, st).includes(f.run), `${f.key}: another run's fact is printed with its run`); }
   }
   for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of [st.reason, ...st.facts.map(f => factWords(f, st)), ...st.acts]) assert.doesNotMatch(l, re, 'the plan\'s never column');
