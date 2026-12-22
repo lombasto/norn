@@ -230,8 +230,12 @@ export const SCENARIOS = [
     row('held', 'Queued: RUN-2 (stage S2), waits for your answer to Q-1', 'you', 'RUN-2', 'S2', 'needs',
       [['hold', 'RUN-2', 'waits for your answer to Q-1'], ['before', 'RUN-1', `done, ${NO_GIT}`], ['ask', null, 'the lane asks you Q-1 "which of the two layouts?"']], ['answer'])],
   ['15b the same, a question a check-in may rule', b => { done1(b); const q = b.question('x', 'which of the two layouts?'); const r2 = b.queue('x', { stage: 'S2' }); b.walk(r2, false, [`after q:${q}:answered unmet`]); },
-    row('held', 'Queued: RUN-2 (stage S2), waits for the answer to Q-1', 'you or the controller', 'RUN-2', 'S2', 'waiting',
+    row('held', 'Queued: RUN-2 (stage S2), waits for the answer to Q-1', 'you or the controller', 'RUN-2', 'S2', 'needs',
       [['hold', 'RUN-2', 'waits for the answer to Q-1'], ['before', 'RUN-1', `done, ${NO_GIT}`], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
+  // a lane under Needs you says what is asked, whatever its run waits for: the question stood only in a fact beside the line (4,110 of the sampled minutes, 17 to 22 December)
+  ['15e a queued run that waits for a slot, a question open on its lane', b => { done1(b); b.question('x', 'which of the two layouts?'); const r2 = b.queue('x', { stage: 'S2' }); b.walk(r2, false, [CAP]); },
+    row('held', 'Queued: RUN-2 (stage S2), waits for a free slot; Q-1 "which of the two layouts?" is open', 'Norn', 'RUN-2', 'S2', 'needs',
+      [['hold', 'RUN-2', 'waits for a free slot'], ['before', 'RUN-1', `done, ${NO_GIT}`], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['15c answered, the run waits until it is applied', b => { done1(b); const q = b.question('x', 'which of the two layouts?', -2, { owner_only: true }); const r2 = b.queue('x', { stage: 'S2' }); b.walk(r2, false, [`after q:${q}:applied unmet`]); b.answer(q, 'b', -0.1); },
     row('held', 'Queued: RUN-2 (stage S2), waits for the check-in to apply your answer to Q-1', 'the check-in', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'waits for the check-in to apply your answer to Q-1'], ['before', 'RUN-1', `done, ${NO_GIT}`]])],
   ['15d answered since the walk', b => { done1(b); const q = b.question('x', 'which of the two layouts?', -2, { owner_only: true }); const r2 = b.queue('x', { stage: 'S2' }); b.walk(r2, false, [`after q:${q}:answered unmet`]); b.answer(q, 'b', -0.1); },
@@ -427,27 +431,27 @@ export const SCENARIOS = [
     row('finished', 'Finished: S1 landed as PR #8 (RUN-1)', 'you', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'landed as PR #8']], ['archive'])],
   // R6 row 14: only a question marked owner_only waits for you; a check-in rules any other (DIR-47), so it waits for the controller
   ['48a a stopped run, an open question a check-in may rule', b => { b.lane('x'); b.run('x', 'stopped', { why: 'tests red' }); b.question('x', 'which of the two layouts?'); },
-    row('stopped', `RUN-1 stopped: tests red; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
+    row('stopped', `RUN-1 stopped: tests red; ${NO_GIT}; Q-1 "which of the two layouts?" is open`, 'the controller', 'RUN-1', 'S1', 'needs', [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['48b the same question marked owner_only', b => { b.lane('x'); b.run('x', 'stopped', { why: 'tests red' }); b.question('x', 'which of the two layouts?', -2, { owner_only: true }); },
     row('waits-you', 'Waits for you: Q-1 "which of the two layouts?"', 'you', 'RUN-1', 'S1', 'needs', [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you Q-1 "which of the two layouts?"']], ['answer'])],
   // R6 row 15: a brief the run wrote and nobody queued (an open question of ask kind not-queued) is a next stage: never finished
   ['48c landed, an open not-queued ask', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {});
     b.question('x', 'S2 is written, not queued', -2, { ask: { kind: 'not-queued', briefs: ['task-x-S2-brief.md'] } }); },
-  row('idle', 'Awaiting queue assignment by the controller: task-x-S2-brief.md (Q-1: written, not queued); S1 landed as PR #418 (RUN-1)', 'the controller', 'RUN-1', 'S1', 'waiting',
+  row('idle', 'Awaiting queue assignment by the controller: task-x-S2-brief.md (Q-1: written, not queued); S1 landed as PR #418 (RUN-1)', 'the controller', 'RUN-1', 'S1', 'needs',
     [['delivery', 'RUN-1', 'landed as PR #418'], ['ask', null, 'the lane asks you or the controller Q-1 "S2 is written, not queued"']], ['answer'])],
   // the owner, 22 December: a lane whose question is open is not finished (files-view: "Finished ... Norn archives it by itself" for 34.6 h under three open questions)
   ['48c2 landed, an open owner_only question', b => { landed418(b); b.question('x', 'which of the two layouts?', -2, { owner_only: true }); },
     row('waits-you', 'Waits for you: Q-1 "which of the two layouts?"; S1 landed as PR #418 (RUN-1)', 'you', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'landed as PR #418'], ['ask', null, 'the lane asks you Q-1 "which of the two layouts?"']], ['answer'])],
   ['48c3 landed, two open questions a check-in may rule', b => { landed418(b); b.question('x', 'which of the two layouts?'); b.question('x', 'one file or two?', -1); },
-    row('idle', 'Idle: S1 landed as PR #418 (RUN-1); Q-2 "one file or two?" (+ 1 more) is open', 'you or the controller', 'RUN-1', 'S1', 'waiting',
+    row('idle', 'Idle: S1 landed as PR #418 (RUN-1); Q-2 "one file or two?" (+ 1 more) is open', 'you or the controller', 'RUN-1', 'S1', 'needs',
       [['delivery', 'RUN-1', 'landed as PR #418'], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"'], ['ask', null, 'the lane asks you or the controller Q-2 "one file or two?"']], ['answer'])],
   ['48c4 the same with S2 planned', b => { landed418(b); b.question('x', 'which of the two layouts?'); b.stages('x', ['S2'], 'RM-1'); },
-    row('idle', 'Awaiting queue assignment by the controller: stage S2 of RM-1; S1 landed as PR #418 (RUN-1); Q-1 "which of the two layouts?" is open', 'the controller', 'RUN-1', 'S1', 'waiting',
+    row('idle', 'Awaiting queue assignment by the controller: stage S2 of RM-1; S1 landed as PR #418 (RUN-1); Q-1 "which of the two layouts?" is open', 'the controller', 'RUN-1', 'S1', 'needs',
       [['delivery', 'RUN-1', 'landed as PR #418'], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['48c5 landed, the question answered', b => { landed418(b); const q = b.question('x', 'which of the two layouts?', -2, { owner_only: true }); b.answer(q, 'b'); },
     row('finished', 'Finished: S1 landed as PR #418 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #418'], IN7], ['archive'])],
   ['48d parked on an open question a check-in may rule', b => { done1(b); const q = b.question('x', 'which of the two layouts?'); b.park('x', 'waits for Q-1', { q, h: -1.5 }); },
-    row('parked', 'Parked by the controller until Q-1 is ruled: "which of the two layouts?"; then the next check-in applies it', 'the controller', 'RUN-1', 'S1', 'parked',
+    row('parked', 'Parked by the controller until Q-1 is ruled: "which of the two layouts?"; then the next check-in applies it', 'the controller', 'RUN-1', 'S1', 'needs',
       [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['48e parked on an open owner_only question', b => { done1(b); const q = b.question('x', 'which of the two layouts?', -2, { owner_only: true }); b.park('x', 'waits for Q-1', { q, h: -1.5 }); },
     row('waits-you', 'Waits for you: Q-1 "which of the two layouts?"; parked by the controller until you answer, then the next check-in applies it', 'you', 'RUN-1', 'S1', 'needs',
@@ -474,7 +478,7 @@ export const SCENARIOS = [
   ['51b the same once the audit ended', b => { kill1(b, () => ({ kind: 'paused', run: other(b, 'audit') }), { why: 'the audit goes first' }); b.end('RUN-2', 'done', -0.2); },
     row('stopped', `RUN-1 stopped by the controller: paused until RUN-2 (audit) ends - the audit goes first; RUN-2 ended 17:48Z (done); ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
   ['52a blocked on a question of its lane that a check-in may rule', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.kill(r1, { kind: 'blocked', q: b.question('x', 'which of the two layouts?', -0.6) }); },
-    row('blocked', `RUN-1 stopped by the controller: blocked on Q-1 "which of the two layouts?"; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'waiting',
+    row('blocked', `RUN-1 stopped by the controller: blocked on Q-1 "which of the two layouts?"; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'needs',
       [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['52b the same once the question is answered', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }), q = b.question('x', 'which of the two layouts?', -0.6); b.kill(r1, { kind: 'blocked', q }); b.answer(q, 'b', -0.2); },
     row('stopped', `RUN-1 stopped by the controller: blocked on Q-1 "which of the two layouts?"; Q-1 is answered; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
@@ -571,7 +575,7 @@ export const SCENARIOS = [
     b.park('x', `waits on the owner's ${q1} and ${q2}`, { h: -28, by: 'checkin' }); rule(b, q1, 'a', -5); rule(b, q2, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
     row('parked', 'Parked by the check-in, indefinitely: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the controller', null, null, 'parked')],
   ['63b the same, its why naming one open question', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29); b.park('x', `waits for ${q}`, { h: -28, by: 'checkin' }); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1', 'the check-in', null, null, 'parked', [['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
+    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1', 'the controller', null, null, 'needs', [['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['63c the same, one question answered on the dashboard and an id the lane has no question of', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29);
     b.park('x', `waits for ${q} and Q-99`, { h: -28, by: 'checkin' }); b.answer(q, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
     row('parked', 'Parked by the check-in, indefinitely: waits for Q-1 and Q-99; Q-1 is ruled', 'the controller', null, null, 'parked')],
@@ -847,8 +851,7 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 // exactly when the controller moves a stopped, failed, off-main or idle-by-rule lane next. S6: both read the fixture's files at its
 // clock as the tick hands them over - GitHub's PR answers (deliverables-pr.json), the heartbeats, the project's lane rules, the fill
 // walk as the digest's queued rows, the roadmap's items as status.mjs roadItems derives them - and never the table's world. What no
-// file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's. The Inbox's needs
-// set only the group, which STATUS.md does not print
+// file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's
 const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (heartbeat.mjs hbLate)',
   '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)', '14b2': 'the same of a resume that runs under an id of its own' };
 const ACT_STATES = ['stopped', 'failed', 'off-main', 'handoff'], noGit = () => null, crlf = /\r?\n/;

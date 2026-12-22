@@ -435,7 +435,10 @@ export function laneState(s) {
     // before its MERGE run's end, and the lane read Finished, "you", with no Archive)
     if (state === 'finished' && c.probed.every(t => ts(t) >= ts(endOf(r)))) c.acts.push('archive');
     if (s.questions.some(q => q.state === 'open')) c.acts.push('answer');
-    return { lane: s.lane, home: s.home, state, reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: s.needs.length && state !== 'archived' ? 'needs' : group,
+    // under Needs you the line says what is asked, whatever else it says: "Finished: ... - Norn archives it" and "waits for a free slot" stood there with no word of the lane's question,
+    // which only a fact beside it named (4,110 of the sampled minutes, one project, 17 to 22 December). A running lane's line is its run's
+    const needs = s.needs.length > 0 && state !== 'archived', ask = needs && !['running', 'away'].includes(state) && !s.needs.some(id => reason.includes(id)) ? s.questions.findLast(q => q.state === 'open' && s.needs.includes(q.id)) : null;
+    return { lane: s.lane, home: s.home, state, reason: ask ? `${reason}; ${ask.id} "${ask.data?.title ?? ''}" is open` : reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: needs ? 'needs' : group,
       since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? new Date(Math.min(...due)).toISOString() : null };
   };
   if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', `Archived ${a.ts.slice(0, 10)} by ${a.by}: ${whyOf(a.data?.why)}`, 'nobody', a.ts); }

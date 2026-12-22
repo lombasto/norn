@@ -4,7 +4,7 @@
 // with a checklist, the fill walk's row, a PAUSED file, roadmap stages, the Inbox needs, another home's copies - on an mkTmp state dir. Hand-built input per reader is what let five
 // fixes each pass their own test while the row stayed wrong; here every reader (the new one and today's) reads the same lane.
 // laneFixture(build) -> { state, ids, world, policy, roadItems }: build(b) calls the b.* writers below; world is the laneWorld shape of
-// PLAN 2.1, with what no file holds (the fill walk, the Inbox needs, live evidence: CPU or output, a session's talk) as the test set it;
+// PLAN 2.1, with what no file holds (the fill walk, an Inbox need that is no open question, live evidence: CPU or output, a session's talk) as the test set it;
 // lanestate.mjs laneWorld(state) reads the same files back (the records, the deliverables, GitHub's PR answers as the tick stores them
 // in deliverables-pr.json, branches.json, the heartbeat files, PAUSED). policy = the project's policy the lane rules come from;
 // roadItems = the derived roadmap items a STATUS.md caller hands in (status.mjs roadItems), null when not read.
@@ -13,6 +13,7 @@ import path from 'node:path';
 import { record, loadState } from '../../engine/lib/records.mjs';
 import { loadDeliverables, prRows } from '../../engine/lib/deliverables.mjs';
 import { lanePolicy } from '../../engine/lib/lifecycle.mjs';
+import { laneNeedsOf } from '../../engine/lib/lanestate.mjs';
 import { prFile } from '../../engine/lib/prcache.mjs';
 import { hbPath } from '../../engine/lib/heartbeat.mjs';
 import { parsePause } from '../../engine/lib/pausemode.mjs';
@@ -126,6 +127,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     stages: (lane, left, item = null) => { if (w.roadmap) w.roadmap[lane] = left.map(stage => ({ item, stage })); },
     /** a roadmap whose items are derived through git and were not: the state dir holds a roadmap item (laneWorld cannot derive what is left), and no caller hands its items in */
     noRoadmap: () => { w.roadmap = null; rec({ kind: 'item', ev: 'create', by: 'controller', data: { title: 'a theme', kind: 'theme' } }, -48); },
+    /** the Inbox rows of a lane: its open questions are read from the records (laneNeedsOf); this names others, a deliverable to approve */
     needs: (lane, ids2) => { w.needs[lane] = ids2; },
     /** a running run's heartbeat: its .hb file, touched hb_age_ms before NOW as the run's beat writes it, and the sweep's evidence (late) and
      *  a resume's talk, which no file holds */
@@ -142,5 +144,5 @@ export function laneFixture(build, { home = 'b' } = {}) {
   // the roadmap's lanes as items a STATUS.md caller derives (roadItems): one item per stage left, linked to its lane (roadmapLeft reads them back)
   const roadItems = w.roadmap && Object.entries(w.roadmap).flatMap(([l, left]) => left.map((x, i) => ({ id: x.item ?? `RM-${l}-${i}`, links: [`lane:${l}`], status: 'building', stages: [{ key: x.stage, state: 'planned' }] })));
   const dlvs = loadDeliverables(state);
-  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, ...w, policy: lanePolicy(policy), paths: null, probe: null, holds: {}, conflicts: {} } };
+  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), paths: null, probe: null, holds: {}, conflicts: {} } };
 }
