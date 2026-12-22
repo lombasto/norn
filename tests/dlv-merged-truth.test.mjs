@@ -166,6 +166,22 @@ test('a PR merged BEFORE the deliverable\'s last DONE is not its evidence; an op
   assert.equal(calls.length, 2, 'asked again after 10 min');
 });
 
+// one project, 22 December: six deliverables read "PR #133 open: merges when its checks pass" for more than two weeks after GitHub merged them
+test('a merge git latched first does not leave its PR open in the kept answers: GitHub is asked again until it says merged, then no more', () => {
+  const { repo, tip } = repoWithBranch(), state = tmp('state'), url = 'https://github.com/o/r/pull/6';
+  const id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString() });
+  record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number: 6 } }, { now: () => at(-9), views: false });
+  const calls = [], latch = (min, answer) => latchMerged(state, { project: project(repo, state), gh: fakeGh(answer, calls), nowMs: NOW + min * 60e3 }), open = { state: 'OPEN', mergedAt: null, mergeCommit: null, headRefOid: tip };
+  latch(0, open);
+  g(repo, 'merge', '-q', '--ff-only', 'feat/x');   // the merge reaches this PC while the kept answer is young
+  assert.deepEqual(latch(1, open).map(c => c.ev), ['merged'], 'git finds it');
+  assert.deepEqual([row(state, repo).merged_how, readPrs(state)[url].state, calls.length], ['git', 'OPEN', 1]);
+  latch(12, { ...open, state: 'MERGED', mergedAt: at(0).toISOString(), mergeCommit: { oid: tip } });
+  assert.deepEqual([readPrs(state)[url].state, calls.length], ['MERGED', 2]);
+  latch(60, open);
+  assert.equal(calls.length, 2, 'a merged answer is final');
+});
+
 test('a deleted-branch merged deliverable stays merged: the tick latched what git saw while the branch was there', () => {
   const { repo, tip } = repoWithBranch();
   const state = tmp('state'), bare = tmp('state');
