@@ -94,7 +94,7 @@ test('a run that waits at home b is a row with the time it was queued; once this
     assert.deepEqual([q?.home, q?.state, Number.isFinite(Date.parse(q?.queued)), q?.started], ['b', 'queued', true, undefined]);
     record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data });
     assert.equal(await row(), undefined, 'its stage ran here since');
-  } finally { await f.close(); }
+  } finally { await f.done(); }
 });
 
 test('away-lanes S2: b\'s lane whose work is on main reads landed there under Old (row and drawer); one not on main stays At another home', { timeout: 120000 }, async () => {
