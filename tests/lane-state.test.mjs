@@ -177,7 +177,7 @@ export const SCENARIOS = [
   ['13a running, heartbeat late with CPU evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 95e3, late: { cpu: 40 } }); },
     row('running', 'RUN-1 running stage S1 (claude opus high) - heartbeat late (95 s, CPU 40 %)', 'nobody', 'RUN-1', 'S1', 'running')],
   ['13b running, heartbeat stale with no evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 420e3, late: null }); },
-    row('failed', 'RUN-1 lost: no heartbeat for 7 min', 'the controller', 'RUN-1', 'S1', 'stopped')],
+    row('running', 'RUN-1 running stage S1 (claude opus high) - no heartbeat for 7 min; Norn\'s sweep judges it at the next tick', 'nobody', 'RUN-1', 'S1', 'running')],
   ['14a a hand-off, its resume queued', b => { b.lane('x'); const r1 = b.run('x', 'handoff', { h: -3 }); const r2 = b.queue('x', { data: { resume_of: r1, resumes: 1 }, h: -2 }); b.resume(r1, r2, -2); b.walk(r2, true); },
     row('starting', 'Hand-off in progress - session 2 queued', 'Norn', 'RUN-2', 'S1', 'waiting')],
   ['14b the resume running, its session silent', b => { b.lane('x'); const r1 = b.run('x', 'handoff', { h: -3 }); const r2 = b.run('x', null, { data: { resume_of: r1, resumes: 1 }, h: -0.1 }); b.resume(r1, r2, -2); b.live(r2, { hb_age_ms: 3000, talked: false }); },
@@ -802,12 +802,12 @@ async function served(dirs) {
   return { get, close: async () => { await app.feeds.close(); await app.close(); } };
 }
 test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell (all and live) and /api/strip say one state and one reason of a lane (check 5)', async () => {
-  // the lane record says parked and a run runs on it (scenario 10): with a heartbeat now, and silent for an hour (13b); a parked lane with no run (45)
+  // the lane record says parked and a run runs on it (scenario 10): with a heartbeat now, and silent for an hour (13b: it runs until the sweep judges it); a parked lane with no run (45)
   const mk = (min, beat) => { const b = liveLane(); b.lane('x'); b.park('x', 'wait for the design'); const r = b.run('x', min, 'S2'); if (beat) b.beat(r); return b.S; };
   const quiet = liveLane(); quiet.lane('x'); quiet.park('x', 'wait for the design');
   const d = await served({ runs: mk(5, true), silent: mk(60, false), parked: quiet.S });
   try {
-    const WANT = { runs: ['running', { running: 1, parked: 0 }], silent: ['failed', { running: 0, parked: 0 }], parked: ['parked', { running: 0, parked: 1 }] }, flat = s => s.replace(/\d+ min/, 'n min');
+    const WANT = { runs: ['running', { running: 1, parked: 0 }], silent: ['running', { running: 1, parked: 0 }], parked: ['parked', { running: 0, parked: 1 }] }, flat = s => s.replace(/\d+ min/, 'n min');
     for (const [p, [state, counts]] of Object.entries(WANT)) {
       const q = `project=${p}`, [lanes, lane, agents, live, strip] = await Promise.all([`/api/lanes?${q}`, `/api/lane?${q}&lane=x`, `/api/agents?${q}&window=24h`, `/api/agents?${q}&part=live`, `/api/strip?${q}`].map(d.get));
       const row = lanes.lanes.find(l => l.name === 'x'), one = [row.st.state, flat(row.st.reason), flat(row.line)];

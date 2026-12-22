@@ -239,8 +239,8 @@ function upLine(up, now) {
   return words.length ? `<div class="lane-up small mute">${words.map(esc).join(' · ')}</div>` : '';
 }
 function row(l, ctx, up = null) {
-  const k = laneKey(l.project, l.name), open = ctx.laneOpen?.has(k), why = ctx.laneRefused?.[k], tok = tileToken(l), late = /heartbeat late/.test(l.st.reason);
-  const word = `${groupWord(l.st.group)}${late ? ', heartbeat late' : ''}`;
+  const k = laneKey(l.project, l.name), open = ctx.laneOpen?.has(k), why = ctx.laneRefused?.[k], tok = tileToken(l), late = /heartbeat late|no heartbeat/.exec(l.st.reason)?.[0];
+  const word = `${groupWord(l.st.group)}${late ? `, ${late}` : ''}`;
   return `<article class="lrow b-${esc(l.st.group)}" id="lane-${esc(l.name)}" data-type="${esc(l.lane_type?.type ?? '')}">
     <span class="ltile t-${tok}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${shape(tok)}</span>
     <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${rmHead(l)}${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${collideChips(l.collide)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>

@@ -98,7 +98,7 @@ test('second signal: a stale .hb with a live supervisor and an advancing log or 
   const lane = id => laneRows({ now: Date.now(), items: { 'L:demo': { kind: 'lane', id: 'L:demo', state: 'active', data: {}, history: [], created: st.items[id].created, updated: st.items[id].created }, [id]: st.items[id] },
     live: { [id]: { hb_age_ms: 300e3, late: hbLate(d.state, st.items[id]), talked: true } } })[0].st;
   assert.equal(lane(a).state, 'running'); assert.match(lane(a).reason, /^RUN-\d+ running .* - heartbeat late \(300 s, output \d+ s ago\)$/);
-  assert.equal(lane(b).state, 'failed'); assert.match(lane(b).reason, /lost: no heartbeat for 5 min/);
+  assert.equal(lane(b).state, 'running'); assert.match(lane(b).reason, / - no heartbeat for 5 min; Norn's sweep judges it at the next tick$/, 'no record says it ended: the row names what is missing, the sweep below judges');
   assert.deepEqual(liveRuns(d.state).map(r => r.id).sort(), [a, e].sort(), 'a late run still counts as live (caps, the lane writer gate)');
   assert.deepEqual(sweepLost(d.state, { load: () => 0 }).sort(), [b, c].sort(), "the fixture's CPU is idle: never the machine's (a busy runner makes b late)");
   assert.equal(d.item(a).state, 'running'); assert.equal(d.item(e).state, 'running');

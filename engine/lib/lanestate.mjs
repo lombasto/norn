@@ -469,15 +469,17 @@ function nextKnown(s) {
 // since = its start event, never a queue entry's or an earlier round's
 function running(c) {
   const { s, r, now, byId } = c, lv = s.live[r.id] ?? {}, age = lv.hb_age_ms ?? 0, since = lastEv(r, ['start'])?.ts ?? r.created, pz = r.pause ? lastEv(r, ['pause']) : null;
-  // the sweep's evidence (runs.hbLate: CPU, or output moving) is what tells a late beat from a dead run; the lost line counts minutes
-  if (!pz && age > STALE_MS && !lv.late) { c.until.push(now + MIN); return c.out('failed', `${r.id} lost: no heartbeat for ${Math.round(age / MIN)} min`, 'the controller', r.updated); }
-  if (!pz) c.until.push(lv.late ? now + 1 : now - age + STALE_MS);   // a late line counts seconds; a fresh beat is stale at this moment if none follows
+  // the sweep's evidence (runs.hbLate: CPU, or output moving) is what tells a late beat from a silent one. A silent run is no lost one before the sweep has judged it
+  // at the tick: "lost: no heartbeat for 2 min - the controller moves it next" stood over runs of which 15 of 19 beat again (one project, December), while the Runs page
+  // and the header said running. Its line counts the minutes
+  const silent = !pz && age > STALE_MS && !lv.late;
+  if (!pz) c.until.push(silent ? now + MIN : lv.late ? now + 1 : now - age + STALE_MS);   // a late line counts seconds; a fresh beat is stale at this moment if none follows
   progressOf(c, r);
   // a run asked to pause (pause.mjs: it hands off at a clean point, and that hand-off is never auto-resumed) says who, how long, why and
   // what follows (DEC-b-224 (3), C1 F9) - also once its beat goes quiet over the hand-off: the sweep's `lost` is the record's word, not ours
   if (pz) { const who = byWho(pz.by);
     return c.out('running', LANE_WORDS.set('Paused', who, pauseUntil(pz, r, who, s), whyOf(pz.data?.why), `${r.id} hands off, then resumes at the front`), 'nobody', since); }
-  const late = lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
+  const late = silent ? ` - no heartbeat for ${Math.round(age / MIN)} min; Norn's sweep judges it at the next tick` : lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
   const ho = handoffOf(r, byId, { talked: () => lv.talked ?? true, now });
   return c.out('running', ho?.step === 'starting' ? `Hand-off in progress - session ${ho.session} starting${late}` : `${r.id} running${r.data?.stage ? ` stage ${r.data.stage}` : ''} (${whoRan(r)})${late}`, 'nobody', since);
 }

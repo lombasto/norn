@@ -173,6 +173,8 @@ test('the page: the now line prints row.line, the run before under it only when 
   assert.match(a, /<div class="lnow small" title="Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-1 \(S1\): done, landed as PR #8<\/div>/);
   assert.match(words(a), /Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it/);
   assert.match(a, /aria-label="Running, heartbeat late"/);
+  const quiet = ROW('q', { group: 'running', state: 'running', run: 'RUN-4', reason: 'RUN-4 running stage S1 (claude opus high) - no heartbeat for 7 min; Norn\'s sweep judges it at the next tick' });
+  assert.match(rowHtml(lanes({ lanes: [quiet] }, ctx()), 'q'), /aria-label="Running, no heartbeat"/);
   assert.match(words(b), /Queued: RUN-3 \(stage S2\), waits for a free slot - Norn resumes it by itself/);
   assert.doesNotMatch(b, /class="lfact/, 'no run before: no second line'); assert.doesNotMatch(b, /heartbeat late/);
 });
