@@ -134,6 +134,16 @@ test('RUN-1091 shape: X filled as Y, Y ended HANDOFF, continued as Z (resume.nex
   assert.deepEqual(afterTerms(d.row(dep)), []);
 });
 
+test('RUN-1091 shape, before the next session is started: a hand-off its supervisor still decides on is waited for, one it refused is gone', () => {
+  const d = sandbox(); repo(d);
+  const { q: x, id: y } = d.filled({ lane: 'x', stage: 'S1' }, { outcome: 'handoff' });
+  const dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), priority: 'P0', after: parseAfter(`run:${x}:merged`) });
+  assert.deepEqual(d.ev(x), { met: false, gone: null });
+  assert.deepEqual(afterTerms(d.row(dep)), [`after run:${x}:merged unmet`], 'never "needs a ruling" between two sessions');
+  d.rec('resume', { refused: 'cap 2/2', count: 2, max: 2 }, y);
+  assert.deepEqual(d.ev(x), { met: false, gone: `${x} (via ${y}) ended handoff` });
+});
+
 test('RUN-1091 shape, continued by hand: the hand-off\'s auto-resume refused, the continuation named it (--parent / resume_of) with no stage - met through the back link', () => {
   for (const link of ['parent', 'resume_of']) {
     const d = sandbox(), g = repo(d);

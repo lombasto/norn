@@ -9,21 +9,24 @@
 //   pending, step 'closing'  the tip is running and its own result (written since its start) says HANDOFF: the session handed off and
 //                            its executor is exiting; session n+1 comes next
 //   pending, step 'ending'   the tip exited HANDOFF and the supervisor has no resume verdict yet (at most waitMs after the end: a
-//                            supervisor that died there never decides, and the lane then reads plain "exited: HANDOFF")
+//                            supervisor that died there never decides, and the lane then reads "handed off, no next session started")
 //   pending, step 'queued'   the tip is the hand-off resume and waits in the queue (queued / claimed)
 //   pending, step 'starting' the tip is the hand-off resume, running, and its session has said nothing yet (talked(id) false)
 //   resumed                  the tip is the hand-off resume, running, and its session has talked: the run goes on
-//   null                     anything else: no hand-off, the resume was refused (the lane says "waiting: auto-resume refused"),
-//                            or the chain ended (its tip's own state says how)
+//   null                     anything else: no hand-off, a person paused it (it waits for norn resume), the resume was refused (the lane
+//                            says why and that the controller starts the next session), or the chain ended (its tip's own state says how)
 // talked(id) = the run's session produced its first model event (agents.mjs runTalked); wrote(id) = its result.json says handoff,
 // written since its start. A 'closing' run whose resume is later refused (cap, pause, weekly guard) drops to null at its end.
-const HANDOFF_WAIT_MS = 2 * 60000;
-const sessionOf = r => (Number(r?.data?.resumes) || 0) + 1;
+// the start itself takes a loaded machine minutes (norn, November to December: 13 of 149 verdicts came later than 2 min after the end, the last at 231 s)
+export const HANDOFF_WAIT_MS = 10 * 60000;
+export const sessionOf = r => (Number(r?.data?.resumes) || 0) + 1;
+/** r exited HANDOFF and its supervisor still decides on the next session (step 'ending'): no stop, and no gate on it can be called lost (after.mjs makeEval) */
+export const deciding = (r, now = Date.now(), waitMs = HANDOFF_WAIT_MS) => r?.state === 'exited' && r.end?.outcome === 'handoff' && !r.end.paused && !r.resume && now - Date.parse(r.updated) <= waitMs;
 const handoffResume = (r, items) => { const p = items[r?.data?.resume_of], d = r?.data || {};
   return !!p && p.end?.outcome === 'handoff' && (p.resume?.next ?? r.id) === r.id && !d.slop_of && !d.dod_of && !d.nudge; };
 // text = the full words; short = the same for a map node / label (no room for the full line)
 export const handoffWords = (h, short = false) => (!h ? null : h.phase === 'resumed' ? (short ? `resumed (session ${h.session})` : `resumed after hand-off (session ${h.session})`)
-  : `${short ? 'hand-off:' : 'hand-off in progress -'} session ${h.session} ${h.step === 'closing' ? (short ? 'next' : 'next (the last session is closing)') : h.step === 'queued' ? 'queued' : 'starting'}`);
+  : `${short ? 'hand-off:' : 'hand-off in progress -'} session ${h.session} ${h.step === 'closing' && !short ? 'next (the last session is closing)' : ['closing', 'ending'].includes(h.step) ? 'next' : h.step === 'queued' ? 'queued' : 'starting'}`);
 /** r (a fold run) -> { phase: pending | resumed, step, session, run (the tip), from (the run that handed off), text, short } | null; see above */
 export function handoffOf(r, items, { talked = () => true, wrote = () => false, now = Date.now(), waitMs = HANDOFF_WAIT_MS } = {}) {
   if (!r || r.kind !== 'run') return null;
@@ -31,7 +34,7 @@ export function handoffOf(r, items, { talked = () => true, wrote = () => false, 
   for (const seen = new Set([r.id]); tip.end?.outcome === 'handoff' && items[tip.resume?.next] && !seen.has(tip.resume.next);) { tip = items[tip.resume.next]; seen.add(tip.id); }
   const out = (phase, step, session, from) => { const h = { phase, step, session, run: tip.id, from }; return { ...h, text: handoffWords(h), short: handoffWords(h, true) }; };
   if (tip.state === 'running' && wrote(tip.id)) return out('pending', 'closing', sessionOf(tip) + 1, tip.id);
-  if (tip.state === 'exited' && tip.end?.outcome === 'handoff' && !tip.resume && now - Date.parse(tip.updated) <= waitMs) return out('pending', 'ending', sessionOf(tip) + 1, tip.id);
+  if (deciding(tip, now, waitMs)) return out('pending', 'ending', sessionOf(tip) + 1, tip.id);
   if (!handoffResume(tip, items)) return null;
   const from = tip.data.resume_of;
   if (['queued', 'claimed'].includes(tip.state)) return out('pending', 'queued', sessionOf(tip), from);

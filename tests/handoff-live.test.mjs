@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { handoffOf, handoffWords } from '../engine/lib/handoffs.mjs';
+import { handoffOf, handoffWords, HANDOFF_WAIT_MS } from '../engine/lib/handoffs.mjs';
 import { renderTab, loadTab, loadParts } from '../engine/dash/ui.mjs';
 import { renderFeedHead } from '../engine/dash/cells.mjs';
 import { hoChip } from '../engine/dash/widgets.mjs';
@@ -37,7 +37,9 @@ test('handoffOf: pending while the session closes, the supervisor decides, the n
   // it exited HANDOFF, no resume verdict yet: pending for at most waitMs
   end(S, a); I = items(S);
   assert.equal(handoffOf(I[a], I).step, 'ending');
-  assert.equal(handoffOf(I[a], I, { now: Date.parse(I[a].updated) + 3 * 60000 }), null, 'a supervisor that never decided: plain HANDOFF after 2 min');
+  assert.equal(handoffOf(I[a], I).text, 'hand-off in progress - session 2 next');
+  assert.equal(handoffOf(I[a], I, { now: Date.parse(I[a].updated) + HANDOFF_WAIT_MS }).step, 'ending', 'a slow supervisor still decides');
+  assert.equal(handoffOf(I[a], I, { now: Date.parse(I[a].updated) + HANDOFF_WAIT_MS + 1 }), null, 'a supervisor that never decided: the hand-off is no longer in progress');
   // the resume is queued (a cap slot), then starts
   const q = record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'relay', resume_of: a, resumes: 1 } }).id;
   resume(S, a, { next: q, count: 1, max: 2 }); I = items(S);

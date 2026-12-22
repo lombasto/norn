@@ -45,9 +45,10 @@ export const lanePolicy = (policy = {}) => ({ idleH: Number.isFinite(policy?.idl
   archiveDays: Number.isFinite(policy?.done_lanes?.archive_days) ? policy.done_lanes.archive_days : ARCHIVE_DAYS, autoMerge: autoMergeOn(policy) });
 
 const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');   // a broken log throws: the tick must not act on a guess
-// the states the controller moves next with nothing queued or running: its run stopped, failed or left work off main, or the lane sat
-// with no run past its hours (lanestate.mjs noRun: state new in the Old group). An idle lane that waits for its next stage is not one
-const ACT_ON = ['stopped', 'failed', 'off-main'];
+// the states the controller moves next with nothing queued or running: its run stopped, failed, left work off main or handed off with no
+// next session (refused, or never decided), or the lane sat with no run past its hours (lanestate.mjs noRun: state new in the Old group).
+// An idle lane that waits for its next stage is not one
+const ACT_ON = ['stopped', 'failed', 'off-main', 'handoff'];
 /** the lanes of this home the check-in must act on this pass, from lanesState rows: [{ id, lane, rule (the state), run, why (the state's line) }] */
 export const lanesToActOn = (rows, items, home = null) => rows.filter(s => s.home === home && s.who === 'the controller' && (ACT_ON.includes(s.state) || (s.state === 'new' && s.group === 'old')))
   .flatMap(s => { const l = Object.values(items).find(i => i.kind === 'lane' && laneNameIn(i.id, home) === s.lane); return l ? [{ id: l.id, lane: s.lane, rule: s.state, run: s.run, why: stateLine(s) }] : []; });

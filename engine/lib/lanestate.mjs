@@ -24,7 +24,7 @@ import { firstReason } from './waitwords.mjs';
 import { STALE_MS, hbPath } from './heartbeat.mjs';
 import { intentWords, untilWords } from './stopintent.mjs';
 import { says as plural } from './collide.mjs';
-import { handoffOf } from './handoffs.mjs';
+import { handoffOf, deciding, sessionOf, HANDOFF_WAIT_MS } from './handoffs.mjs';
 import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
@@ -39,6 +39,7 @@ import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { follow as tipOf } from './after.mjs';
+import { CONTINUES } from './runchain.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
@@ -74,7 +75,7 @@ export const LANE_WORDS = {
   unqueued: (next, what) => `Awaiting queue assignment by the controller: ${next}; ${what}`,
   idle: what => `Idle: ${what}`,
   finished: what => `Finished: ${what}`,
-  group: { archived: 'archived', away: 'away', running: 'running', failed: 'stopped', paused: 'waiting', landing: 'land', held: 'waiting', starting: 'waiting',
+  group: { archived: 'archived', away: 'away', running: 'running', failed: 'stopped', paused: 'waiting', landing: 'land', held: 'waiting', starting: 'waiting', handoff: 'waiting',
     'waits-you': 'needs', applying: 'parked', parked: 'parked', blocked: 'waiting', stopped: 'stopped', 'off-main': 'stopped', idle: 'waiting', finished: 'today', new: 'waiting' },
 };
 // a run is named with its stage when it has one; one with none by its id alone - no bracket, no "stage" word (C1 F3: "(stage no stage)")
@@ -106,18 +107,26 @@ function queueHold(f) {
 // one pass over the records: each lane's record, its runs and deliverables (oldest first), its questions, the worktrees by path.
 // lanesState asks it once per world: a filter of every record per lane was lanes x records
 function indexOf(world) {
-  const here = world.home?.id ?? null, ix = { here, lanes: new Map(), runs: new Map(), qs: new Map(), dlvs: new Map(), wts: new Map(), away: new Map(), refs: new Map((world.git?.branches || []).map(b => [b.name, b])) };
-  const put = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }, rulings = [];
+  const here = world.home?.id ?? null, ix = { here, lanes: new Map(), runs: new Map(), qs: new Map(), dlvs: new Map(), wts: new Map(), away: new Map(), next: new Map(), refs: new Map((world.git?.branches || []).map(b => [b.name, b])) };
+  const put = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }, rulings = [], live = [];
   for (const i of Object.values(world.items || {})) {
     laneStateCounts.scans++;
     if (i.kind === 'lane') ix.lanes.set(laneNameIn(i.id, here), i);
-    else if (i.kind === 'run' && i.data?.lane) put(ix.runs, i.data.lane, i);
+    else if (i.kind === 'run' && i.data?.lane) { put(ix.runs, i.data.lane, i); if (LIVE.includes(i.state) && i.data.role !== 'helper' && i.data.kind !== 'checkin') live.push(i); }
     else if (i.kind === 'question' && i.data?.lane) put(ix.qs, i.data.lane, i);
     else if (i.kind === 'decision' || i.kind === 'directive') rulings.push(i);
   }
   ix.cited = actedOn(rulings);   // the runs a decision or a directive names: acted on, whatever their review says (closure.mjs)
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
   for (const m of [ix.runs, ix.dlvs]) for (const a of m.values()) a.sort((x, y) => idNum(x.id) - idNum(y.id));
+  // a stage that goes on in another lane: each live run by the runs it continues (carries: the work itself) or waits for (its gates and
+  // inputs, a deliverable by the run that made it) - each as the run it is now (after.mjs follow)
+  const run = id => (id && world.items[id]?.kind === 'run' ? tipOf(world.items, world.items[id]).id : null), made = id => world.dlvs?.[id]?.history.findLast(h => ['create', 'done'].includes(h.ev) && h.data?.run)?.data.run;
+  for (const x of live) {
+    const from = new Set(CONTINUES.map(k => world.items[x.data[k]]).filter(p => p?.kind === 'run' && p.data?.lane !== x.data.lane).map(p => p.id)), after = x.data.after ?? [];
+    const gates = new Set([...after.filter(g => g.kind === 'run').map(g => run(g.id)), ...[...after.filter(g => g.kind === 'dlv').map(g => g.id), ...(x.data.inputs ?? [])].map(d => run(made(d)))].filter(id => id && !from.has(id) && world.items[id].data?.lane !== x.data.lane));
+    for (const [ids, carries] of [[from, true], [gates, false]]) for (const id of ids) put(ix.next, id, { run: x, carries });
+  }
   for (const w of world.git?.worktrees || []) ix.wts.set(key(w.path), w);
   // the other homes' copies by lane (records.mjs copyItems has put each one's lane in this home's form: a/x)
   for (const a of Object.values(world.away || {})) for (const k of ['runs', 'dlvs']) for (const x of a[k] || []) {
@@ -152,7 +161,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     for (const id of [i?.run, i?.q]) if (id && world.items?.[id]) refs[id] = world.items[id];
     if (i?.pr != null) refs[`PR #${i.pr}`] = prOf(world, i.pr);
   }
-  return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs,
+  return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs, next: Object.fromEntries(ids.filter(id => ix.next.has(id)).map(id => [id, ix.next.get(id)])),
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [],
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
@@ -162,7 +171,8 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
 }
 
 // 2.2: the work runs - no helper, no check-in, no queue bookkeeping; the subject = what the lane does now: the run that runs (the newest of
-// two), else the one the fill claimed, else the queued one that starts next, else the newest run, followed to the tip of its hand-off chain.
+// two), else the one that just handed off (its supervisor starts the next session: handoffs.mjs deciding), else the one the fill claimed,
+// else the queued one that starts next, else the newest run, followed to the tip of its hand-off chain.
 // The newest live run by id was the subject: a stage queued behind the running one hid it (jobctl-now, 21 December: "Queued: RUN-2030" for
 // the 31 min RUN-2027 ran). The chain stops at bookkeeping: a resume withdrawn before it started, or a filled queue entry, is never the
 // subject (C1 F11)
@@ -173,9 +183,9 @@ function startsNext(queued, live, byId, rows) {
   const behind = x => (x.data?.after ?? []).some(c => c.kind === 'run' && live.some(y => y !== x && y.id === tipOf(byId, byId[c.id])?.id)), free = queued.filter(x => !behind(x)), at = x => rows[x.id]?.position ?? Infinity;
   return (free.length ? free : queued).sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)))[0] ?? null;   // a stable sort: the oldest first where the walk says nothing
 }
-function subjectOf(work, byId, rows = {}) {
+function subjectOf(work, byId, rows = {}, now = Date.now()) {
   const live = work.filter(r => LIVE.includes(r.state)), of = state => live.filter(r => r.state === state);
-  const s = of('running').at(-1) ?? of('claimed').at(-1) ?? startsNext(of('queued'), live, byId, rows) ?? work.at(-1) ?? null;
+  const s = of('running').at(-1) ?? work.findLast(r => deciding(r, now)) ?? of('claimed').at(-1) ?? startsNext(of('queued'), live, byId, rows) ?? work.at(-1) ?? null;
   let tip = s;
   for (const seen = new Set(); tip?.end?.outcome === 'handoff' && byId[tip.resume?.next] && !BOOKKEEPING.includes(byId[tip.resume.next].state) && !seen.has(tip.id); seen.add(tip.id)) tip = byId[tip.resume.next];
   return tip;
@@ -260,6 +270,7 @@ function whereOf(r, s) {
   const dis = ['no', 'gone'].includes(g.on_main) ? stopOf(r) : null;
   if (dis?.data?.intent?.kind === 'discarded') return rec('dropped', `dropped - ${intentWords(dis.data.intent)} (${plural(own, 'commit')} off main${g.on_main === 'no' && branch ? `, kept on branch ${branch}` : ''})`, dis.ts, { tone: 'muted' });
   if (g.on_main === 'gone') return git('gone', `${plural(own, 'commit')} on no branch (reset or deleted)`, { tone: 'red' });
+  if (g.on_main === 'no' && r.end?.outcome === 'handoff') return git('off', `${plural(own, 'commit')} on its branch, not on main yet: its next session goes on from them`, { tone: 'amber', next: true });
   if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
   return git('unchecked', 'not checked against git yet (git could not tell)', { tone: 'amber' });
 }
@@ -347,6 +358,7 @@ function beside(c) {
   for (const x of work) if (r && x.id !== r.id && LIVE.includes(x.state)) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F(on ? 'running' : 'queued', x, at, 'records', `since ${hhmm(at)}`, 'muted'); }
   const bf = r ? work.findLast(x => x.id !== r.id && x.id !== build?.id && !LIVE.includes(x.state) && x.data?.stage !== r.data?.stage) : null;
   if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
+  for (const { run: x } of c.next) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F('next', x, at, 'records', `in lane ${x.data.lane}, ${x.state} since ${hhmm(at)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why))}`, 'muted');
   // only a question marked owner_only is yours alone: a check-in rules any other (DIR-47), so it asks the controller (and an unshaped one, AS4)
   for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${q.data?.owner_only && !shapeWaits(q, s.now) ? 'you' : 'the controller'} ${q.id} "${q.data?.title ?? ''}"`);
@@ -355,7 +367,7 @@ function beside(c) {
 /** a fact's words as a page prints them: a fact of another run than the subject's leads with its run, and its stage when it has one
  *  (2.3 rule 2), so no cell of an older run reads as the row's own; no page prints fact.words of another run without it */
 const runOf = f => `${f.run}${f.stage ? ` (${f.stage})` : ''}`;
-export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : ['running', 'queued'].includes(f.key) ? `also ${f.key}: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
+export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : ['running', 'queued'].includes(f.key) ? `also ${f.key}: ${runOf(f)} ${f.words}` : f.key === 'next' ? `next: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
 /** PLAN 2.5 rule 9, the tick's reading of a lane's answer: it archives the lane now only when `acts` holds archive (finished on probes
  *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
  *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
@@ -378,9 +390,10 @@ export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason
  *  the next moment a time rule can change the answer | null */
 export function laneState(s) {
   laneStateCounts.calls++;
-  const { now, record: l } = s, byId = Object.fromEntries(s.runs.map(r => [r.id, r])), work = workOf(s.runs), r = subjectOf(work, byId, s.queue?.rows);
+  const { now, record: l } = s, byId = Object.fromEntries(s.runs.map(r => [r.id, r])), work = workOf(s.runs), r = subjectOf(work, byId, s.queue?.rows, now);
   const c = { s, now, l, r, work, byId, facts: [], rest: [], probed: [], until: [], acts: [], parkSaid: false,
     build: r && isMergeStage(r.data?.stage) ? work.findLast(x => !isMergeStage(x.data?.stage)) ?? null : null, park: l?.state === 'parked' ? lastEv(l, ['park']) : null };
+  c.next = r && !LIVE.includes(r.state) ? [...new Map([r, c.build].flatMap(x => s.next[x?.id] ?? []).map(n => [n.run.id, n])).values()] : [];
   c.F = (key, run, at, src, words, tone = null, more = null) => { c.facts.push({ key, run: run?.id ?? null, stage: run?.data?.stage ?? null, at: at ?? null, src, words, tone, ...more }); };
   // a source the state rests on, with its time: a probe (git, GitHub) is as old as its read; a record is read whole at every world build
   c.read = (at, src) => { c.rest.push(at); if (src === 'git' || src === 'github') c.probed.push(at); };
@@ -533,6 +546,9 @@ function ended(c) {
   progressOf(c, wr);
   c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
   c.read(w.at, w.src);
+  // the next session is on its way, whatever the lane's record or a question says: the hand-off is said, never the stop it looks like
+  const ho = handoffOf(r, c.byId, { now });
+  if (ho?.step === 'ending') { c.until.push(ts(r.updated) + HANDOFF_WAIT_MS + 1); return c.out('starting', `Hand-off in progress - session ${ho.session} next`, 'Norn', at, 'running'); }
   if (['open', 'answered'].includes(pq?.state)) return byPark(c);
   // a park set after the work reached main stands (C1 round 2 F16, rate-override: reviewed, then parked to wait for lane-words); a
   // landing after the park still finishes the lane (scenarios 7 and 8)
@@ -548,6 +564,15 @@ function ended(c) {
     c.acts.push('resume');
     return c.out('paused', LANE_WORDS.set(`${r.id} paused`, by, lost ? null : pauseUntil(pz, r, by, s), whyOf(pz.data?.why),
       lost ? `its hand-off was not recorded (its heartbeat stopped at ${hhmm(lost.ts)}); ${follow(r)}` : `nothing queued: it resumes${file ? ` from ${file}` : ''} at the front`), lost ? 'the controller' : mover(by), at);
+  }
+  // its work goes on in another lane: that run moves it, whatever word this one ended on
+  const on = done ? null : c.next.find(n => n.carries)?.run;
+  if (on) return c.out('idle', LANE_WORDS.idle(`${head}; its work goes on in lane ${on.data.lane} (${on.id})`), on.id, at);
+  // a hand-off with no next session: Norn refused to start one (its limit, the policy, the usage guard), or no supervisor decided. The
+  // stage waits for the controller to queue it - no failure, and nothing to open a pull request for or to drop
+  if (o === 'handoff' && !r.resume?.next) {
+    if (!r.resume) c.acts.push('resume');
+    return c.out('handoff', LANE_WORDS.unqueued(`session ${sessionOf(r) + 1}${r.data?.stage ? ` of ${r.data.stage}` : ''}`, r.resume ? `${r.id} handed off, not resumed by itself (${short(r.resume.refused)})` : `${r.id} handed off at ${hhmm(endOf(r))} and nothing started it (norn resume ${r.id})`), 'the controller', at);
   }
   // stopped from outside: the record's own reason and what follows (C1 F15) - never "crash" for a run Norn stopped. S4b: the state
   // follows the intent. paused and blocked wait for what clears them (waiting). superseded, withdrawn and discarded are no failure and
@@ -576,7 +601,6 @@ function ended(c) {
   if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done ? did(wr, 'done') : head}; ${w.what}`), 'Norn (the next scan)', at);
   // S4b: stopped for good before it did anything - no commit and a clean worktree, both read after its end: nothing is off main
   if (closes && w.nothing) return settled(c, w, at, wr);
-  if (o === 'handoff' && !r.resume) c.acts.push('resume');
   return c.out('stopped', `${head}; ${w.what}`, 'the controller', at);
 }
 
@@ -608,7 +632,8 @@ function settled(c, w, at, wr) {
   // Else a next stage known - a brief written and not queued, or the roadmap's - keeps the lane idle, and so does a roadmap not read
   const next = w.where === 'dropped' ? null : nextKnown(s);
   if (next) return idle(LANE_WORDS.unqueued(next, full));
-  if (w.where !== 'dropped' && s.roadmap === null) return idle(LANE_WORDS.idle(`${full}; next stage unknown (the roadmap is not read yet)`));
+  const on = c.next[0]?.run;
+  if (w.where !== 'dropped' && s.roadmap === null) return on ? idle(LANE_WORDS.idle(`${full}; the next stage is in lane ${on.data.lane} (${on.id})`), on.id) : idle(LANE_WORDS.idle(`${full}; next stage unknown (the roadmap is not read yet)`));
   if (!scanned) return idle(LANE_WORDS.idle(`${full}; its worktree is not checked yet (${gitAge(s, end)})`), 'Norn (the next scan)');
   c.read(s.git.at, 'git');
   const live = s.runs.find(x => LIVE.includes(x.state));
