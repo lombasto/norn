@@ -17,15 +17,19 @@ test('the strip counts landed, running, parked, questions, queued and times the 
   const f = await fixture();
   try {
     const S = f.pa.state, s0 = (await f.get('/api/strip?project=kestrel')).data.strip;   // the fixture's own parked lane + question
-    assert.equal(s0.landed_today, 0); assert.equal(s0.last_landed, null); assert.equal(s0.checkin.next, null, 'no check-in yet: no next time');
-    const m = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'gen', stage: 'MERGE' } });
-    record(S, { kind: 'run', ev: 'end', id: m.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    assert.equal(s0.landed_today, 0); assert.equal(s0.checkin.next, null, 'no check-in yet: no next time');
+    // what landed: a merge the queue or GitHub made (no run of Norn's), and a run ruled landed that no deliverable answers for. A MERGE run whose
+    // deliverable merged is that one merge, and yesterday's merge is not today's
+    const run = (lane, stage, more = {}) => { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage, ...more } }).id; record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); return id; };
+    const dlv = (lane, when) => { const id = record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${lane}`, lane, tip: 'abc1234', run: run(lane, 'S1'), delivers: lane } }).id;
+      run(lane, 'MERGE'); record(S, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: when } }); };
+    dlv('gen', new Date().toISOString()); dlv('old', new Date(Date.now() - 48 * 3600e3).toISOString());
+    record(S, { kind: 'run', ev: 'landed', id: run('hand', 'S1'), by: 'controller', data: { why: 'its commit is on main' } });
     record(S, { kind: 'lane', ev: 'park', id: 'L:seabed', by: 'controller', data: { why: 'waits on the owner' } });
     record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'render', not_before: '2099-01-01T00:00:00Z' } });
     const ck = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'fake', lane: 'checkin' } });
     const ov = (await f.get('/api/strip?project=kestrel')).data, s = ov.strip;
-    assert.equal(s.landed_today, 1, 'the MERGE run that ended done landed today');
-    assert.equal(s.last_landed.run, m.id); assert.equal(s.last_landed.lane, 'gen'); assert.equal(s.last_landed.project, 'kestrel');
+    assert.equal(s.landed_today, 2, 'the merged deliverable and the run ruled landed');
     const ln = (await f.get('/api/lanes?project=kestrel')).data.lanes;
     assert.deepEqual([s0.running, s.running, ln.filter(l => l.st.state === 'running').map(l => l.name)], [1, 1, ['render']], 'Verdandi counts the running lanes Lanes lists: a run queued on render behind its running one hides nothing');
     assert.equal(s.parked, s0.parked + 1); assert.equal(s.questions, s0.questions); assert.equal(s.queued, s0.queued + 1);
@@ -47,12 +51,12 @@ test('the strip counts landed, running, parked, questions, queued and times the 
 const SLOW = { state: 'slow', worst: { budget: '/api/lanes p95_ms', route: '/api/lanes', value: 2300, limit: 200, unit: 'ms', since: '2026-12-01T14:05:00Z' } };
 test('the strip says slow: the worst open speed breach, its value and its budget', () => {
   for (const look of ['norn', 'classic']) {
-    const h = renderStatus({ running: {}, speed: SLOW }, { look, project: 'kestrel' });
+    const h = renderStatus({ running: 0, speed: SLOW }, { look, project: 'kestrel' });
     assert.match(h, /<button type="button" class="lnk" data-act="cw-panel" data-id="inbox-speed" id="strip-slow"[^>]*>slow: <b>lanes<\/b> 2\.3 s \(budget 0\.2 s\)<\/button>/, look);
     assert.ok(!h.includes('tab=inbox'), `${look}: no link to a page of questions`);
   }
-  const loop = renderStatus({ running: {}, speed: { state: 'slow', worst: { budget: 'loop_max_ms', route: null, value: 331.4, limit: 250, unit: 'ms' } } }, { project: 'kestrel' });
-  assert.ok(!renderStatus({ running: {}, speed: { state: 'ok', worst: null } }, { project: 'kestrel' }).includes('strip-slow'), 'ok: no slow word');
+  const loop = renderStatus({ running: 0, speed: { state: 'slow', worst: { budget: 'loop_max_ms', route: null, value: 331.4, limit: 250, unit: 'ms' } } }, { project: 'kestrel' });
+  assert.ok(!renderStatus({ running: 0, speed: { state: 'ok', worst: null } }, { project: 'kestrel' }).includes('strip-slow'), 'ok: no slow word');
   assert.match(loop, /slow: <b>loop max ms<\/b> 331 ms \(budget 250 ms\)/, 'under 1 s: ms, never "0.3 s (budget 0.3 s)"');
 });
 
@@ -174,7 +178,7 @@ test('headcount: every project whatever the page shows; the other home from its 
     assert.deepEqual(h.me, { home: 'a', name: null }, 'header-agents S8: this home, the name on the Workers box row of its own');
     assert.deepEqual(ov.projects, ['kestrel'], 'the page shows one project');
     assert.deepEqual([h.norn.workers, h.norn.merge, h.norn.codex], [{ n: 0, cap: 2 }, { n: 1, cap: 1 }, { n: 2, cap: 5 }], "other's merge and Codex run are counted on kestrel's page");
-    assert.deepEqual([ov.running.merge.n, ov.running.codex.n], [0, 1], "`running` stays the page's projects'");
+    assert.equal(ov.running, 1, "`running` stays the page's projects': every run of theirs but a check-in and a helper");
     assert.deepEqual([h.norn.queued, h.norn.held], [1, 0]);
     assert.deepEqual(h.norn.own, [], 'max_sol / max_astra are Codex sub-caps, no executor of their own');
     assert.deepEqual(h.norn.projects, [

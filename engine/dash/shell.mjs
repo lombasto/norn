@@ -114,7 +114,7 @@ const WAIT = '<span class="mute">…</span>';
 const besideWeekly = (ms = []) => ms.map(x => ` · ${esc(x.label)} <b>${pct(x.pct)}</b>`).join('');   // model-limits S2e: each model reading after the weekly
 function fields(s, ctx) {
   if (!s) return { running: WAIT, usage: WAIT, checkin: WAIT, needs: WAIT };
-  const r = s.running || {}, n = (r.claude?.n ?? 0) + (r.codex?.n ?? 0) + (r.agy?.n ?? 0), u = s.usage || {}, ck = s.checkin || {};
+  const u = s.usage || {}, ck = s.checkin || {};
   const who = s.projects?.length === 1 && ctx.project && ctx.project !== 'all' ? `${esc(ctx.project)}: ` : '';
   // rate-override S3 (DEC-b-200): a lift in force keeps the measured rate and says until when the hold is lifted (who: the Pause menu)
   const usage = u.billing?.type === 'api' ? esc(u.billing.label ?? 'API billing')
@@ -122,7 +122,7 @@ function fields(s, ctx) {
   const checkin = s.pause?.checkins ? 'check-ins paused' : ck.next ? `next check-in <b>${esc(fmtTime(ck.next, ctx.now))}</b>` : fin(ck.every_min) ? `check-in every ${int(ck.every_min)} min` : 'next check-in -';
   // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)
   const m = s.slop, turn = fin(m?.delta) && Math.round(m.delta) ? ` ${m.delta > 0 ? '↑' : '↓'}${int(Math.abs(Math.round(m.delta)))}` : '';
-  return { running: `${who}<b>${int(n)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
+  return { running: `${who}<b>${int(s.running)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
     slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '', slow: slowWord(s.speed) };
 }
 // dash-speed S2: the speed breach over now furthest over its budget (speedwatch.mjs strip), "slow: lanes 2.3 s (budget 0.2 s)"; both in seconds from

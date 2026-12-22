@@ -56,7 +56,6 @@ test('GET /api/strip on the live shape: inside the byte budget, no process start
     assert.equal(first.status, 200, text.slice(0, 300));
     const d = JSON.parse(text);
     assert.equal(d.headcount.homes.find(h => h.home === 'b')?.running.workers, 1, 'home b\'s one running run is counted (RUN-b-1)');
-    assert.ok(d.strip.landed_today >= 0 && d.strip.last_landed, 'the MERGE runs that ended done have landed');
     await (await fetch(f.url + U)).arrayBuffer();
     const c = census(); let st; try { st = (await fetch(f.url + U)).status; } finally { c.undo(); }
     assert.equal(st, 200);
@@ -88,11 +87,13 @@ test('no strip answer goes stale after a write: a question, a queued run, a land
     const m = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'MERGE' } }).id;
     const live = await get();
     assert.equal(live.headcount.norn.merge.n, a.headcount.norn.merge.n + 1, 'the running merge (a fresh run: its created time is its beat)');
+    assert.equal(live.running, a.running + 1, 'n running counts it too');
     record(S, { kind: 'run', ev: 'end', id: m, by: 'launcher', data: { exit: 0, outcome: 'done' } });
     const l = await get();
-    assert.equal(l.strip.landed_today, a.strip.landed_today + 1, 'the merge that ended done landed today');
-    assert.equal(l.strip.last_landed.run, m);
     assert.equal(l.headcount.norn.merge.n, a.headcount.norn.merge.n, 'it no longer runs');
+    const d = record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/gen', lane: 'gen', tip: 'abc1234', run: m, delivers: 'gen' } }).id;
+    record(S, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: new Date().toISOString() } });
+    assert.equal((await get()).strip.landed_today, a.strip.landed_today + 1, 'its merge landed today');
     copyEv(f, { id: 'RUN-b-9001', kind: 'run', ev: 'start', to: 'running', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'slop', stage: 'S1' } });
     const b = await get(), hb = h => h.headcount.homes.find(x => x.home === 'b');
     assert.equal(hb(b).running.workers, hb(a).running.workers + 1, 'the run home b\'s fetched copy added');

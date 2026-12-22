@@ -334,7 +334,7 @@ test('screen 4 Review: a rail of parts, one card per part with Approve / Skip, a
 
 // ---------- the empty states (SPEC sec. 5): each names what is missing in one line and offers the next action ----------
 test('empty states: the first-task box offers the look; an empty Roadmap offers the draft; the Lanes setup card names rules, caps and the merge gate', () => {
-  const ov = { now: new Date().toISOString(), projects: ['tide'], needs_you: 0, needs: [], running: { claude: { n: 0, cap: 1 }, codex: { n: 0, cap: 0 }, lanes: [] },
+  const ov = { now: new Date().toISOString(), projects: ['tide'], needs_you: 0, needs: [], running: 0,
     burn: { usage: {}, top: [], executors: [] }, paused: false, checkin_locked: false,
     first_run: { project: 'tide', lane: 'first', caps: {} }, setup: { project: 'tide', rules: false, rules_from: [], caps_chosen: false, gate: null, found_gate: 'npm test', roadmap: 0, agent_files: [], version: 'v1', caps: { max_claude_workers: 1 } } };
   const h = stripCards('lanes', ov);

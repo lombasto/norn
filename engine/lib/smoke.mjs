@@ -176,8 +176,8 @@ export async function smoke({ out = s => process.stdout.write(s + '\n'), err = s
     const get = async p => { const r = await fetch(url + p); if (r.status !== 200) throw new SmokeError(`GET ${p} -> ${r.status}`); return r.json(); };
     const sp = await get('api/strip?project=example'), ag = await get('api/agents?project=example');
     if (!JSON.stringify(ag).includes(`"${holder}"`)) throw new SmokeError(`/api/agents lacks ${holder}: ${JSON.stringify(ag).slice(0, 300)}`);
-    if (!(sp.running?.claude?.n >= 1)) throw new SmokeError(`/api/strip running.claude.n = ${sp.running?.claude?.n}, want >= 1`);
-    ok('dashboard', `${url} /api/strip (running ${sp.running.claude.n}) + /api/agents contain ${holder}`);
+    if (!(sp.running >= 1)) throw new SmokeError(`/api/strip running = ${sp.running}, want >= 1`);
+    ok('dashboard', `${url} /api/strip (running ${sp.running}) + /api/agents contain ${holder}`);
     must(['stop', holder, '--as', 'owner', '--intent', 'withdrawn', '--project', PJ]);
     holder = null;
 

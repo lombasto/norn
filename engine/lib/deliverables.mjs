@@ -151,6 +151,10 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
  */
 /** land-reuse (DEC-b-56): the times of a deliverable's latched `merged` events, every round's (a newer DONE ends the latch, not the merge) */
 export const mergeTimes = it => it.history.filter(h => h.ev === 'merged').map(h => h.data?.merged_at || h.ts);
+/** how many pieces of work reached main since t (ms), as the records have it: every latched merge of a deliverable, and a run ruled landed (norn runs
+ *  landed) that no deliverable answers for. A merge the queue or GitHub made is no run of Norn's: counting MERGE runs said "0 landed today" on days of 33 */
+export const landedSince = (dlvs, runs, t) => dlvs.reduce((n, it) => n + mergeTimes(it).filter(x => Date.parse(x) >= t).length, 0)
+  + runs.filter(r => r.landed && Date.parse(lastEv(r, ['landed'])?.ts) >= t && !answerOf(r, dlvs)).length;
 /** what a verdict keeps off main -> { kind: refused | review, tip, why } | null. row: { id, done_tip, verdict } (a view row, or verdictRow of a
  *  record); review: policy.merge.review (mergeConfig's cfg.review) - controller = no landing without an accept at the done tip */
 export function verdictHold(row, review = 'none') {
