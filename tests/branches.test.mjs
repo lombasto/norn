@@ -33,6 +33,10 @@ test('branchState: one fixture per state, in plain words', () => {
   assert.equal(s({ merged: true, lane, last: NOW - 30 * DAY }), 'stale', 'merged and old');
   assert.equal(s({ lane, last: NOW - 30 * DAY }), 'stale', 'no commit in 14 days, nothing running');
   assert.equal(s({ lane: { name: 'x', state: 'archived' } }), 'stale', 'archived lane, work not on main');
+  assert.equal(s({ lane: { name: 'x', state: 'archived' }, done: true, dlv: true }), 'stale', 'an archived lane waits for no merge, though its last run was DONE');
+  const landed = { words: 'PR #7' };
+  assert.equal(s({ landed, lane, done: true, dlv: true }), 'merged', 'its record has this tip merged: a commit git still counts off main was ruled dropped');
+  assert.equal(s({ landed, lane: { name: 'x', state: 'archived' }, dlv: true }), 'stale', 'landed, lane archived: prunable');
   assert.equal(s({ lost: 'lane x has runs but no LANE record' }), 'lost');
   assert.equal(s({ lost: 'last run lost', done: true }), 'lost', 'lost wins over DONE');
   assert.equal(s({}), 'unknown', 'no lane, no deliverable: a hand branch');
@@ -125,6 +129,44 @@ test('scan + view: ancestor and rebased branches read merged, a deliverable on a
   fs.writeFileSync(path.join(f.open, 'd.txt'), 'changed\n'); for (const n of ['w1.txt', 'w2.txt', 'w3.txt']) fs.writeFileSync(path.join(f.open, n), 'x');
   const dirty = (await scanBranches(f.repo, { gh: null, memo: readBranches(f.state).memo })).worktrees.filter(w => w.dirty);
   assert.deepEqual(dirty.map(w => [w.dirty, w.files]), [[4, ['d.txt', 'w1.txt', 'w2.txt']]], 'the lane worktree alone: 4 files, the first 3 named');
+});
+
+// 22 December: a repo's one open PR (#53) was in no list - 300 newer ones hid it - and a merge read "awaiting merge" until the list was 10 min old
+test('scan: the pull requests are asked again once main moved; past the newest 300 the open ones too, and one that is in neither keeps its answer', async () => {
+  const repo = path.join(mkTmp('brv-prs-'), 'repo'); fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); commit(repo, 'a.txt', 'a\n', 'a'); g(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
+  const pr = (number, state) => ({ number, state, headRefName: `norn/x${number}`, headRefOid: String(number).padStart(40, '0'), url: `https://github.com/o/r/pull/${number}` });
+  let newest = [pr(3, 'OPEN'), pr(2, 'MERGED'), pr(1, 'OPEN')], open = [], asked = [];
+  const gh = async args => { const st = args[args.indexOf('--state') + 1]; asked.push(st); return JSON.stringify(st === 'open' ? open : newest); }, memo = {};
+  const scan = async () => { asked = []; return Object.fromEntries((await scanBranches(repo, { gh, memo })).prs.map(p => [p.number, p.state])); };
+  assert.deepEqual([await scan(), asked], [{ 1: 'open', 2: 'merged', 3: 'open' }, ['all']]);
+  await scan(); assert.deepEqual(asked, [], 'main where it was and the list fresh: not asked');
+  // main moves; the newest 300 are #4 to #303: of the older ones #1 is still open, #3 is not (closed or merged since: not said to be open)
+  newest = Array.from({ length: 300 }, (_, i) => pr(303 - i, 'MERGED')); open = [pr(1, 'OPEN')];
+  commit(repo, 'b.txt', 'b\n', 'b');
+  const prs = await scan();
+  assert.deepEqual(asked, ['all', 'open'], 'a fresh list is asked again: main moved');
+  assert.deepEqual([prs[1], prs[2], prs[3], prs[4], prs[303]], ['open', 'merged', undefined, 'merged', 'merged']);
+});
+
+test('refreshBranches: of two scans that overlap the one that started later stays, whichever ends last', async () => {
+  const f = setup(), t = Date.now();
+  await refreshBranches(f.project, { gh: null, now: t });
+  const kept = await refreshBranches(f.project, { gh: null, now: t - 60e3 });
+  assert.equal(readBranches(f.state).at, new Date(t).toISOString(), 'the facts of the later start stand'); assert.equal(kept.at, new Date(t).toISOString());
+  await refreshBranches(f.project, { gh: null, now: t + 60e3 });
+  assert.equal(readBranches(f.state).at, new Date(t + 60e3).toISOString());
+});
+
+test('view: a branch whose record has its tip merged awaits nothing; a PR in no list reads merged from the record, else its state is not said', () => {
+  const tip = n => ({ sha: String(n).repeat(40), last: NOW - DAY, author: 'ann', subject: 'feat: x' }), ref = (name, n) => ({ name, local: tip(n), remote: null, merged: false, how: null, ahead: 1, behind: 0 });
+  const dlv = (n, branch, ...evs) => ({ id: `DLV-${n}`, kind: 'deliverable', state: 'open', data: { branch, tip: String(n).repeat(40) }, history: [{ ev: 'create', data: {} }, { ev: 'pr', data: { url: `https://github.com/o/r/pull/${n}`, number: n } }, ...evs] });
+  const view = prs => { const facts = { at: new Date(NOW).toISOString(), main: 'main', refs: [ref('norn/one', 1), ref('norn/two', 2), ref('norn/three', 3)], worktrees: [], prs };
+    const dlvs = [dlv(1, 'norn/one', { ev: 'merged', data: { pr: 1, how: 'pr' } }), dlv(2, 'norn/two'), dlv(3, 'norn/three', { ev: 'merged', data: { pr: 3, how: 'pr' } }, { ev: 'done', data: {} })];
+    return Object.fromEntries(branchesView({ facts, items: {}, dlvs, project: 'p', now: NOW }).rows.map(r => [r.name.slice(5), [r.state, r.pr.state]])); };
+  assert.deepEqual(view([{ number: 9, state: 'open', head: 'norn/other', sha: null, url: null }]), { one: ['stale', 'merged'], two: ['awaiting merge', null], three: ['awaiting merge', 'merged'] },
+    'three: a later DONE went out after its merge, so its new work waits');
+  assert.equal(view([]).two[1], 'open', 'a PR newer than every one listed was opened after the list was read');
 });
 
 // stat-dirty S2: a file written with CRLF under `eol=lf`, added, then turned back to LF is ` M` to `git status` beside an empty `git diff`:

@@ -89,6 +89,15 @@ test('main unchanged: one ls-remote, no fetch, no gh call, no fill; main moved: 
   await waitFor(() => settled(s.item(next)));
 });
 
+// the tick starts its scan before it merges, so branches.json learned of every merge a tick late (15 min at the median, 22 December)
+test('main moved: the branch scan starts too, once; main where it was: no scan', () => {
+  const s = sandbox(), scans = [], spawnFn = (cmd, args) => { scans.push(args.join(' ')); return { unref() {}, on() {} }; };
+  s.project.file = path.join(s.t, 'project.json');
+  const run = () => beat([s.project], { git: s.git, gh: s.ghFn, fill: s.fill, spawnFn });
+  assert.equal(run().rows[0].act, 'moved'); assert.equal(scans.length, 1); assert.match(scans[0], /branches --refresh --project /);
+  assert.equal(run().rows[0].act, 'unchanged'); assert.equal(scans.length, 1);
+});
+
 test('paused (everything): nothing - no ls-remote, no gh call, no fill', () => {
   const s = sandbox();
   s.beat(); s.merge(); s.says = 'MERGED'; s.reset();

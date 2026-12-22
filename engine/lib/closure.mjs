@@ -226,7 +226,7 @@ export function unclosedWork(view, { items = {}, behind = RESOLVE_BEHIND, now = 
     const words = [wt?.dirty > 0 ? plural(wt.dirty, 'uncommitted file') : null, off ? `+${x.ahead ?? '?'} / -${x.behind ?? '?'} off main` : null,
       far ? `more than ${behind} behind` : null, kinds.includes('lost') ? x.why : null, kinds.includes('detached') ? 'detached HEAD' : null].filter(Boolean).join(', ');
     out.push({ name: x.name, kind: x.kind, path: wt?.path ?? null, ahead: x.ahead ?? null, behind: x.behind ?? null, dirty: wt?.dirty ?? null, age_ms: Number.isFinite(x.last) ? now - x.last : null,
-      lane: x.lane?.name ?? null, run: lastRun(x), kinds, rule: far && kinds.length === 1 ? 'far-behind' : 'unclosed-work', acts, why: `${words}; nothing carries it` });
+      lane: x.lane?.name ?? null, run: lastRun(x), kinds, rule: far && kinds.length === 1 ? 'far-behind' : 'unclosed-work', acts, why: `${words}; ${x.pr ? `PR #${x.pr.number} ${x.pr.state === 'open' ? 'is open for it' : `(${x.pr.state ?? 'state not read'}) does not carry it`}` : 'nothing carries it'}` });
   }
   const rank = r => Math.min(...r.kinds.map(k => RANK[k]));
   return out.sort((a, b) => rank(a) - rank(b) || (b.age_ms ?? -1) - (a.age_ms ?? -1) || String(a.name).localeCompare(String(b.name)));

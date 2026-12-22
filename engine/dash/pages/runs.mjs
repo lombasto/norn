@@ -230,7 +230,7 @@ const itemLi = i => `<li class="it-${esc(i.state)}"><span class="small mute">${e
 const ON_MAIN = { yes: 'on main', no: 'not on main', gone: 'on no branch', none: 'on main', unknown: 'not checked against git' };
 const ownWords = (o, now) => o.n == null ? ON_MAIN[o.on_main] ?? o.on_main : o.n === 0 ? 'none of its own'
   : `${plural(o.n, 'commit')}, ${ON_MAIN[o.on_main] ?? o.on_main}${o.took?.pr ? `, taken by PR #${o.took.pr}` : o.took?.sha ? `, taken by ${o.took.sha.slice(0, 8)}` : ''}${o.took?.at ? ` ${fmtTime(o.took.at, now)}` : ''}`;
-const branchWords = b => `${b.name} · ${b.exists ? `+${b.ahead ?? '?'} / -${b.behind ?? '?'}` : 'gone'}${b.pr ? ` · PR #${b.pr.number} (${b.pr.state})` : ''}`;
+const branchWords = b => `${b.name} · ${b.exists ? `+${b.ahead ?? '?'} / -${b.behind ?? '?'}` : 'gone'}${b.pr ? ` · PR #${b.pr.number} (${b.pr.state ?? 'state not read'})` : ''}`;
 const wtWords = w => `${w.path} · ${!w.exists ? 'gone' : w.dirty == null ? 'not checked' : w.dirty ? plural(w.dirty, 'uncommitted file') : 'clean'}${w.live ? ` · used by ${w.live}` : ''}`;
 // runs-size S2b: the row's closure is cut to what the closed row paints (work, reviewed, followed); own commits, branch, worktree and the
 // check time come from the loaded details only (dc, runDoc) - while they load or failed to, S2a's line stands where they go
