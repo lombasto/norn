@@ -160,6 +160,20 @@ export const SCENARIOS = [
   // S6: no answer read - it may wait for you or merge by itself, so no one is named to move it (C3 section 3: "Norn resumes it by itself")
   ['12b the same with no GitHub answer yet', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); },
     row('landing', 'RUN-1 done (S1): PR #7: state not read from GitHub yet', 'unknown', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: state not read from GitHub yet']])],
+  // the next stage ends while the lane's PR is still open: that PR takes its commits along, and "awaits its merge" is not all Norn knows
+  ['12c the next stage done while PR #7 is open', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { checks: 'pending' }); },
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, PR #7: checks running, merges when they pass']])],
+  ['12d PR #7 opened by the run before its own done', b => { b.lane('x'); const r1 = b.run('x', 'done', { h: -3 }); const d = b.dlv('x', r1, { h: -2.9 }); b.pr(d, 7, -2.6); b.done(d, r1, -2.4); b.prRow(d, { checks: 'green' }); },
+    row('landing', 'RUN-1 done (S1): PR #7: checks green, Norn merges it on its next tick', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: checks green, Norn merges it on its next tick']])],
+  ['12e PR #7 closed on GitHub without a merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.prRow(d, { state: 'closed' }); },
+    row('landing', 'RUN-1 done (S1): PR #7 closed without a merge: reopen, park or drop it', 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7 closed without a merge: reopen, park or drop it']])],
+  // parked by hand: nothing merges it until it is unparked, so it does not "await its merge" and Norn does not move it
+  ['12f done, its deliverable parked before a PR', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.parkDlv(d, 'my own check first'); },
+    row('landing', 'RUN-1 done (S1): its merge is parked by the controller until it is unparked: my own check first', 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'its merge is parked by the controller until it is unparked: my own check first']])],
+  ['12g the same with PR #7 open, parked by the owner', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.prRow(d, { auto: true }); b.parkDlv(d, 'not before the demo', -3, 'owner'); },
+    row('landing', 'RUN-1 done (S1): PR #7 is parked by you until it is unparked: not before the demo', 'you', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7 is parked by you until it is unparked: not before the demo']])],
+  ['12h unparked again', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.parkDlv(d, 'my own check first'); b.unparkDlv(d); },
+    row('landing', 'RUN-1 done (S1): awaits its merge', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
   ['13a running, heartbeat late with CPU evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 95e3, late: { cpu: 40 } }); },
     row('running', 'RUN-1 running stage S1 (claude opus high) - heartbeat late (95 s, CPU 40 %)', 'nobody', 'RUN-1', 'S1', 'running')],
   ['13b running, heartbeat stale with no evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 420e3, late: null }); },
@@ -493,7 +507,7 @@ export const SCENARIOS = [
 const STOP_NEVER = [/killed/, /failed/, /no intent recorded/];
 const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2: [/queued/, /no runs/], 3: [/ready for archive/i, /finished/i, /archive/i, /waiting/i], 4: [/\blost\b/, /on no branch/],
   5: [/finished/i, /idle/i, /archive/i], '6a': [/off main/, /landed/, /archive/], '7a': [/shipped/], '7b': [/shipped/], 8: [/^Parked/], 9: [/shipped/, /RUN-2.*landed/], 10: [/^Parked/i], 11: [/^Queued/, /RUN-2.*\d of \d/],
-  '12a': [/merged/, /approval/], '12b': [/merged/, /approval/, /Norn resumes/, /moves it/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
+  '12a': [/merged/, /approval/], '12b': [/merged/, /approval/, /Norn resumes/, /moves it/], '12f': [/awaits/], '12g': [/awaits/, /merges when/], '12h': [/parked/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
   19: [/off main/], '20a': [/stopped/, /\d of \d/], '20b': [/stopped/, /\d of \d/], '20c': [/stopped/, /\d of \d/], 21: [/finished/i, /archive/i], 22: [/stopped at/, /\d of \d/],
   '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/, /failed/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
   34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '3b': [/no run of it known here/], '37c': [/queued/, /home a/], '37e': [/queued/, /ended/], '37f': [/parked/i], '60c': [/the controller/, /failed/], '60d': [/relaunches it/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
@@ -705,7 +719,7 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 // so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask; lane-pr-wait:
 // an open PR whose checks are red under the auto-merge policy (57a: the controller queues its fix run)
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
-  '9 off-main, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
+  '9 off-main, the controller: unreviewed run', '12e landing, the controller: unreviewed run', '12f landing, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
   '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '48f parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',

@@ -209,10 +209,13 @@ function whereOf(r, s) {
   // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
   const a = answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
   if (a) {
-    const { d, merged: m, reverted: rv, pr: { n, url } } = a, sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7);
+    const { d, merged: m, reverted: rv } = a, sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7);
     // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
     // says whether the project installs and the install has this work (the deliverables child's receipts): the track's fourth pip
     const row = s.dlv_rows?.rows[d.id] ?? null;
+    // no PR since r's done, yet the deliverable's row names an open one: opened before it (the next stage ended while the lane's PR waited, or a run
+    // opened it before its own done), it takes r along. "awaits its merge" stood there for 179 of 1,004 done runs, 20 to 29 min each (22 December)
+    const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : a.pr;
     const track = step => ({ track: { step, pr: n, url: /^https:\/\//.test(url ?? '') ? url : null, install: !!row?.install } });
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
@@ -221,14 +224,17 @@ function whereOf(r, s) {
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it
     if (d.state === 'superseded') return dlv('dropped', `superseded by ${a.dropped?.data?.by ?? 'other work'}: ${whyOf(a.dropped?.data?.why)}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('superseded') });
-    // parked: the owner parked this deliverable with a reason (DELIVERABLES-SPEC 5) - still not on main, and no hold on the lane's archive
-    const parked = d.state === 'parked';
+    // parked: a person or the controller holds this deliverable back with a reason (DELIVERABLES-SPEC 5) - still not on main, and no hold on the
+    // lane's archive. It read "awaits its merge - Norn" for 1,621 min over 108 parks: Norn merges nothing that is parked
+    const parked = d.state === 'parked', pk = parked ? lastEv(d, ['park']) : null, pkBy = pk && byWho(pk.by);
+    if (pk) return dlv('dlv', LANE_WORDS.set(n == null ? 'its merge is parked' : `PR #${n} is parked`, pkBy, 'it is unparked', whyOf(pk.data?.why)), pk.ts, { tone: 'amber', parked, mover: mover(pkBy), ...track(n == null ? 'done' : 'pr') });
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
     // the fact's time is when GitHub gave the answer (the tick's ask), never when a reader rebuilt its rows: an answer read 5 min after
     // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; fix = the controller's (it queues the fix run, which
     // goes first: usageguard.mjs isPrFix); read = no answer, so no one is named to move it
     const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
     if (!row?.state) return gh(`PR #${n}: state not read from GitHub yet`, 'read');
+    if (row.state === 'closed') return gh(`PR #${n} closed without a merge: reopen, park or drop it`, 'fix');
     if (row.auto || row.approved) return gh(`PR #${n} merges when its checks pass`);
     // lane-pr-wait (code-heat's PR #749 read "Waits for you" while Norn waited on its rerun): with policy.pr.auto_merge on Norn merges
     // the PR itself once its checks pass (mergeland.mjs autoMergeOpen, the tick), so it is yours only where Norn will not - the policy
@@ -597,6 +603,7 @@ function ended(c) {
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
   // a PR GitHub has not answered for may wait for you or merge by itself: who moves it is unknown, and the line names no one (C3 3)
   if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, { read: 'unknown', fix: 'the controller' }[w.need] ?? 'Norn', at);
+  if (done && w.where === 'dlv' && w.mover) return c.out('landing', `${head}: ${w.what}`, w.mover, w.at);
   // a lane held (norn lane claim) for a check: its holder moves it next (MAIL-b-388, solve-shack view3d-wgpu-plan S4)
   const hold = holdOf(l, now);
   if (done && w.where === 'dlv' && hold) {

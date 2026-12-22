@@ -88,6 +88,9 @@ export function laneFixture(build, { home = 'b' } = {}) {
     merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h),
     /** merged by git with no PR (the tick's latch: how git, the merge commit), a deliverable ruled dropped, one superseded by another */
     mergedGit: (d, commit, h = -6) => dlvEv('merged', d, { how: 'git', tip: commit, merge_commit: commit }, h),
+    /** a deliverable held back by hand (norn deliverables park --why), and let go again */
+    parkDlv: (d, why, h = -3, by = 'controller') => dlvEv('park', d, { why }, h, by),
+    unparkDlv: (d, h = -2) => dlvEv('unpark', d, {}, h, 'controller'),
     dropDlv: (d, why, h = -3) => dlvEv('drop', d, { why }, h, 'checkin'),
     supersede: (d, by, why, h = -3) => dlvEv('supersede', d, { by, why }, h, 'controller'),
     revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h),
