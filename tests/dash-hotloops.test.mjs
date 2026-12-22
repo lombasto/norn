@@ -90,8 +90,10 @@ test('the answers are the ones before the change: branchesView, every runClosure
   // the act ('N commits not on main: no pull request, no run - open a pull request, or drop them', 'pull request #n is open for them'), nothing else moved;
   // lane-state S3a re-pinned it (was cee127d0...): laneClosure is deleted, so its lane answers left the digest; branchesView and runClosure unchanged;
   // merge-credit MC1-r2 re-pinned it (was 1b017349...): the 130 fixture runs ended without DONE, not reviewed, whose own work is on main read closed,
-  // '<head> on main' (was waits-for-review); nothing else moved
-  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), '4ce2b3df8a04b34061b14aab916b5c6a71e7523c7f2de951c82d61e17ac3dab1');
+  // '<head> on main' (was waits-for-review); nothing else moved;
+  // the status fixes of 22 December re-pinned it (was 4ce2b3df...): the 21 fixture runs ruled dropped read dropped (was carried or lost), 3 branches of
+  // archived lanes read stale (was awaiting merge), and PR #9, in no list, has no state (was open: its branch and that lane's 7 runs); nothing else moved
+  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'c9a2ed2b27bcb85b1c78ec1d558cb3589c5811357f7c2450333d191c4210c03d');
 });
 
 // dash-process P5: the keys read on fs.promises (viewKeysA) build the same view with no sync realpath
