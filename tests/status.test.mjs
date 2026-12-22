@@ -99,8 +99,8 @@ test('status strip: stored provider harnesses do not add to Codex or agy counts'
   const f = await fixture();
   try {
     startPools(f.pb.state);
-    const { running } = (await f.get(`/api/strip?project=${f.pb.name}`)).data;
-    assert.deepEqual([running.codex.n, running.agy.n], [1, 1]);
+    const { norn } = (await f.get(`/api/strip?project=${f.pb.name}`)).data.headcount, row = norn.projects.find(p => p.project === f.pb.name), own = Object.fromEntries(norn.own.map(x => [x.name, x.n]));
+    assert.deepEqual([row.codex, row.own, own.agy, own.acme, own.beta], [1, 3, 1, 1, 1]);
   } finally { await f.done(); }
 });
 
