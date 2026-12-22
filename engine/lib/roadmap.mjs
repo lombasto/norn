@@ -211,7 +211,9 @@ export function reach(node, W) {
     const t = delivered.filter(d => !seen.has(d.id)).map(d => Date.parse(d.merged_at || d.merges.at(-1) || d.superseded?.at))
       .concat(own ? [end + 1] : []).filter(x => x > end).sort((a, b) => a - b)[0];
     if (t) byRun.add(t);
-    const pending = rows.length || (g?.on_main === 'no' && g.own > 0) || (r.end.head && lane.some(d => d.done_tip && d.branch === r.end.branch));
+    // an earlier stage's tip has no row of its own once the branch moved on: its deliverable stands for it until that merges (a scan line is gone
+    // after 30 days: 45 shipped items of two projects read 'building' or 'built' by such a tip, 22 December)
+    const pending = rows.length || (g?.on_main === 'no' && g.own > 0) || (r.end.head && lane.some(d => d.done_tip && d.branch === r.end.branch && !onMainOf(d) && !d.merges.some(t => Date.parse(t) > end)));
     if (!delivered.length && (rows.some(d => d.reverted) || (!own && pending))) open.add(r.id);
   }
   return { L, runs, branches, landed, open, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };

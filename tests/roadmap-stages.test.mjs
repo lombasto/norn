@@ -168,6 +168,16 @@ test('MC2 (i): an open item is present, and the stuck fold at its defaults raise
   assert.deepEqual([d.status, d.phase, d.stuck.flag], ['built', 'present', null]);
 });
 
+// 22 December: 45 items whose work had merged weeks before read 'building' or 'built': the scan keeps a run's line for 30 days, and after that an
+// earlier stage's tip counted as open for as long as its branch had a deliverable at a later tip
+test('MC2 (j): no scan line, the branch went on to a later tip: open until that deliverable merges, shipped from then on', () => {
+  const r = done1(), items = [{ ...r, end: { ...r.end, branch: 'norn/a' } }], at = o => mc2({ items, scan: {}, dlv: [{ ...dlvDone, done_tip: BASE, ...o }] });
+  assert.deepEqual(rsw(at({})), [11, 'built', 'all 1 stage DONE; RUN-1 (a) not on main']);
+  assert.deepEqual(rsw(at({ state: 'merged', merges: [iso(NOW - DAY)] })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
+  assert.equal(at({ merges: [iso(NOW - DAY)] }).status, 'shipped', 'merged after this run, open again for a newer round');
+  assert.equal(at({ merges: [iso(NOW - 4 * DAY)] }).status, 'built', 'a merge before this run ended is an earlier round');
+});
+
 // stage-landed S1 round 2: a run that made no commit ends on the commit it started on - on main when its worktree sat there - so
 // "the end head is on main" alone would turn a stopped plan, a limit or a no-result into done. A stage lands only when it built something.
 const WORDS = ['stopped', 'handoff', 'no-result', 'limit', 'crash', 'killed', 'no-marker'];
