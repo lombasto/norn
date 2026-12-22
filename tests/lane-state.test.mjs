@@ -125,6 +125,8 @@ export const SCENARIOS = [
       [['progress', 'RUN-1', '3 of 3'], ['delivery', 'RUN-1', 'landed as PR #414'], ['withdrawn', 'RUN-2', 'for good - fixed by #424']])],
   ['3 another home\'s lane never run here', b => b.awayLane('x', 'a'),
     row('away', 'At home a: no run of it known here', 'home a', null, null, 'away'), 'a/x'],
+  ['3b the same, a run of it ended there', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'done'); },
+    row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
   ['4 a rewritten branch: PR #9 merged after the done, git says no branch', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 9); b.merged(d, 9);
     b.git(-5, { [r1]: { own: 3, on_main: 'gone', how: null, took: null, reachable: false } }); b.stages('x', []); },
   row('finished', 'Finished: S1 landed as PR #9 (RUN-1; its branch was rewritten before the merge)', 'Norn', 'RUN-1', 'S1', 'today',
@@ -277,9 +279,21 @@ export const SCENARIOS = [
     row('finished', 'Finished: S1 landed as PR #418 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #418'], IN7], ['archive'])],
   // F10 (21 lanes of home a): this machine holds the copy of the other home's merged deliverable, or of its queued run
   ['37a another home\'s lane that landed there', b => { b.awayLane('x', 'a'); b.awayLanded('x', 'a', 420); },
-    row('away', 'At home a: landed there as PR #420', 'home a', null, null, 'old'), 'a/x'],
+    row('away', 'At home a: landed there as PR #420', 'nobody', null, null, 'old'), 'a/x'],
   ['37b another home\'s lane with a run queued there', b => { b.awayLane('x', 'a'); b.awayQueue('x', 'a'); },
     row('away', 'At home a: 1 run queued there', 'home a', null, null, 'away'), 'a/x'],
+  // 22 December: home a was paused for ten days and its waiting stages had run here, on this home's lane of the same name; its lanes read "1 run
+  // queued there - home a moves it next" on. The same stage here, later, takes it over; another stage does not
+  ['37c the same, its stage run here since', b => { b.awayLane('x', 'a'); b.awayQueue('x', 'a', -5); b.lane('x'); b.run('x', 'done', { h: -4 }); },
+    row('away', 'Taken over here: lane x, RUN-1 (S1)', 'nobody', null, null, 'old'), 'a/x'],
+  ['37d the same, only another stage run here since', b => { b.awayLane('x', 'a'); b.awayQueue('x', 'a', -5); b.lane('x'); b.run('x', 'done', { stage: 'S2', h: -4 }); },
+    row('away', 'At home a: 1 run queued there', 'home a', null, null, 'away'), 'a/x'],
+  ['37e another home\'s lane parked there', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -3 }); b.awayPark('x', 'a', 'waits for the summer'); },
+    row('away', 'At home a: parked by the controller, indefinitely: waits for the summer', 'nobody', null, null, 'away'), 'a/x'],
+  ['37f the same, this home ran on its lane of that name after the park', b => { b.awayLane('x', 'a'); b.awayPark('x', 'a', 'moves to home b', -6); b.lane('x'); b.run('x', 'done', { stage: 'S2', h: -4 }); },
+    row('away', 'Taken over here: lane x, RUN-1 (S2)', 'nobody', null, null, 'old'), 'a/x'],
+  ['37g a run queued there by a copy nine days old', b => { b.awayLane('x', 'a', -230); b.awayQueue('x', 'a', -220); },
+    row('away', 'At home a: 1 run queued there (home a\'s newest record here: 24 Nov)', 'home a', null, null, 'away'), 'a/x'],
   // F3 (land-waits-for-checks, ci-junit-tests): a run with no stage is named by its id alone
   ['38a a queued run with no stage', b => { b.lane('x', { h: -1 }); const r1 = b.queue('x', { stage: null }); b.walk(r1, false, [CAP]); },
     row('held', 'Queued: RUN-1, waits for a free slot', 'Norn', 'RUN-1', null, 'waiting', [['hold', 'RUN-1', 'waits for a free slot']])],
@@ -307,7 +321,7 @@ export const SCENARIOS = [
   // F10 left (a/hand-landing): no copy of a run or a deliverable here, only the scan's row of its branch, on main
   ['43 another home\'s lane known only by its branch on main', b => { b.awayLane('x', 'a');
     b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'abc1234', last: NOW - 30 * H }, ahead: 0, behind: 3, merged: true, how: 'ancestor' }] }); },
-    row('away', 'At home a: its branch norn/a/x is on main', 'home a', null, null, 'old'), 'a/x'],
+    row('away', 'At home a: its branch norn/a/x is on main', 'nobody', null, null, 'old'), 'a/x'],
   // F16 (rate-override): the check-in reviewed the stopped run (git: its commits on main), then parked the lane - the park stands; its
   // work landed, so Norn has it and it asks no one (LANE-TRUTH, Q-b-122 b)
   ['44 a lane parked after its stopped run was reviewed', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'prerequisite missing', h: -2 });
@@ -482,7 +496,7 @@ const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2
   '12a': [/merged/, /approval/], '12b': [/merged/, /approval/, /Norn resumes/, /moves it/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
   19: [/off main/], '20a': [/stopped/, /\d of \d/], '20b': [/stopped/, /\d of \d/], '20c': [/stopped/, /\d of \d/], 21: [/finished/i, /archive/i], 22: [/stopped at/, /\d of \d/],
   '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/, /failed/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
-  34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
+  34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '3b': [/no run of it known here/], '37c': [/queued/, /home a/], '37e': [/queued/, /ended/], '37f': [/parked/i], '60c': [/the controller/, /failed/], '60d': [/relaunches it/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
   43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/],
   '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': [...STOP_NEVER, /open a pull request/, /open-pr/], '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
   '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/],

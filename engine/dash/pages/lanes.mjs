@@ -197,7 +197,7 @@ function story(l, ctx) {
   const brief = (det?.driver?.sources || []).find(s => s.kind === 'brief'), unread = d === null ? 'loading ...' : 'not loaded';   // lanes-size S1: the driver and the output come with the details
   const asked = brief ? `${laneSrcLink(brief)} ${esc(brief.title)}` : `<span class="mute">${det ? 'no brief' : unread}</span>`;
   // the owner's case (slop-waiver-b9): a lane with no run says why in words, never a bare "no runs"
-  const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.st.group === 'away' ? `<span class="mute">no run here: it runs at home ${esc(l.home)}</span>`
+  const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.st.group === 'away' ? `<span class="mute">no run here: a lane of home ${esc(l.home)}</span>`
     : prs.length ? '<span>no run: committed by hand</span>' : `<span class="mute">${det ? 'nothing built yet' : 'no run'}</span>`;
   const dv = trackOf(l), mine = dv && prs.find(p => p.number === dv.pr), more = prs.filter(p => p !== mine);
   const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(det?.output),

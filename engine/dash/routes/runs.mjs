@@ -21,7 +21,7 @@ import { isWorker, speedWords } from '../../lib/speed.mjs';
 import { subListA, subOneA, subRows, teamSpeedA } from '../../lib/subagents.mjs';
 import { loadDeliverables } from '../../lib/deliverables.mjs';
 import { fixFacts } from '../../lib/prcache.mjs';
-import { lanesState } from '../../lib/lanestate.mjs';
+import { lanesState, takenOver } from '../../lib/lanestate.mjs';
 import { agentsTree, primeAgents, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../../lib/agents.mjs';
 import { runClosure, actedOn } from '../../lib/closure.mjs';
 import { listProcsAsync } from '../../lib/strays.mjs';
@@ -132,10 +132,10 @@ export default cx => {
     await primeBriefs(p, [...names]);   // the lane card's driver reads the lanes' briefs: on fs.promises first
     const rows = new Map(names.size ? withDriver(p, rowsOf(p, { all: true, pick: (_l, name) => names.has(name) })).map(l => [l.name, l]) : []);
     // RM-46 S3: the other homes' runs from their read-only copies - running, queued, or ended inside the window; no feed, no actions
-    const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)))
+    const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)) && !takenOver(r, runs))   // a stage this home took over waits nowhere
       .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
-        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
+        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), ...(r.state === 'queued' ? { queued: r.created } : { started: r.created }), ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
     // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle.
     // runs-size S2b: a part's ended rows carry no speed (endedRow; GET /api/run says it): a part folds its running runs only

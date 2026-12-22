@@ -12,7 +12,7 @@ import { liveOf, usageReading, readingFile } from '../../lib/liveusage.mjs';
 import { isLandingStage } from '../../lib/usageguard.mjs';
 import { mergeWorkers } from '../../lib/capacity.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
-import { lanesState } from '../../lib/lanestate.mjs';
+import { lanesState, takenOver } from '../../lib/lanestate.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { alertLimits } from '../../lib/sync.mjs';
 import { headcount as countHeads, kindOf } from '../../lib/headcount.mjs';
@@ -142,7 +142,7 @@ export default cx => {
     const budget = (await js(o.budgetFile)) ?? {}, cfg = ledgerOf(), away = new Map(); let self = null;
     const newer = (a, b) => (!a || Date.parse(b ?? '') > Date.parse(a) ? b ?? a : a);
     const rows = await Promise.all(cx.projects.map(async p => {
-      const w = atWork(await stAsync(p)), rs = w.runs, sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
+      const fold = await stAsync(p), w = atWork(fold), rs = w.runs, sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
       const beats = Object.fromEntries(await Promise.all(rs.filter(r => r.state === 'running').map(async r => [r.id, (await statA(hbPath(p.state, r.id)))?.mtimeMs ?? null])));
       const pauses = await Promise.all(pausedFiles(p).map(async f => [f, await readA(f, null)])), pz = pauses.find(([, raw]) => raw !== null);
       if (synced) {
@@ -154,7 +154,7 @@ export default cx => {
           const h = away.get(id) ?? away.set(id, { home: id, name: names[id] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(id);
           h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
           if (caps) h.caps[p.name] = caps;
-          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id).map(r => ({ ...r, project: p.name })));
+          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id && !takenOver(r, runsOf(fold))).map(r => ({ ...r, project: p.name })));
         }
       }
       return { name: p.name, runs: rs, executors: w.executors, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced, deploy: await deployFactA(p, p.state) };

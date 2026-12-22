@@ -44,9 +44,12 @@ export function laneFixture(build, { home = 'b' } = {}) {
   const b = {
     state, ids,
     lane: (name, { h = -48, run: by = null } = {}) => rec({ kind: 'lane', ev: 'create', id: `L:${name}`, by: by ? 'checkin' : 'controller', data: { name } }, h, by),
-    /** a lane of another home (joined as L:<home>/<name>), a run queued there, a stage done and merged there as PR #n */
+    /** a lane of another home (joined as L:<home>/<name>), a run queued there, one that ended there, the lane parked there, a stage done and merged there as PR #n */
     awayLane: (name, h2, h = -48) => { rec2(h2, { kind: 'lane', ev: 'create', id: `L:${name}`, by: 'controller', data: { name } }, h); },
     awayQueue: (name, h2, h = -0.5) => rec2(h2, { kind: 'run', ev: 'queue', by: 'launcher', data: runData(name, {}) }, h).id,
+    awayRun: (name, h2, outcome, { stage, h = -1 } = {}) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, { stage }) }, h).id;
+      rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome } }, h + 0.5); return r; },
+    awayPark: (name, h2, why, h = -0.5) => rec2(h2, { kind: 'lane', ev: 'park', id: `L:${name}`, by: 'controller', data: { why } }, h),
     awayLanded: (name, h2, n, h = -30) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, {}) }, h).id; rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } }, h + 0.5);
       const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: 'abc1234', run: r, delivers: name } }, h + 0.6).id;
       rec2(h2, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h + 1) } }, h + 1); },

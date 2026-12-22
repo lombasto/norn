@@ -83,6 +83,20 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
     has(renderTab('roadmap', rm, { now: Date.now(), project: 'kestrel' }), /class="chip onhome"[^>]*>on b</, 'the roadmap row shows "on b"');
   } finally { await f.done(); }
 });
+// 22 December: home a was paused for ten days, its waiting stages had run here, and the Runs page still listed them as its queued runs - with a start time
+test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row', { timeout: 120000 }, async () => {
+  const f = await fx();
+  try {
+    const B = path.join(f.root, 'home-b', 'kestrel'), data = { kind: 'worker', executor: 'claude', lane: 'slop', stage: 'S9' };
+    const id = record(B, { kind: 'run', ev: 'queue', by: 'launcher', data }, { views: false, now: () => new Date(Date.now() - 600e3) }).id;
+    fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl'));
+    const row = async () => (await f.get('/api/agents?project=kestrel&window=24h')).data.tree.find(n => n.id === id), q = await row();
+    assert.deepEqual([q?.home, q?.state, Number.isFinite(Date.parse(q?.queued)), q?.started], ['b', 'queued', true, undefined]);
+    record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data });
+    assert.equal(await row(), undefined, 'its stage ran here since');
+  } finally { await f.close(); }
+});
+
 test('away-lanes S2: b\'s lane whose work is on main reads landed there under Old (row and drawer); one not on main stays At another home', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
