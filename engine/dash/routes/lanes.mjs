@@ -319,13 +319,14 @@ export default cx => {
         .then(v => { c.val = { ...v, project: p.name }; c.tried = Date.now(); c.busy = null; c.hash = planHash(v, Math.floor(Date.now() / 3600e3)); return c.val; });
   }
   // a lane's state changes by the clock too - a time rule of its answer comes (a hold ends, a hand-off got no next session), a running run goes
-  // silent - and no file says so: the page kept the old words until some record came. The stream's part lanes = the last such moment and the
-  // silent runs, by the kept fold and one stat per running run
-  const lapsed = new Map();
+  // silent - and no file says so: the page kept the old words until some record came. The stream's part lanes = the last such moment (told at
+  // most once a minute: a late beat's line counts seconds) and the silent runs, by the kept fold and one stat per running run
+  const lapsed = new Map();   // p.name -> { at, told }
   async function clockSig(p) {
-    const s = cx.stCached(p), now = Date.now(), at = Math.max(lapsed.get(p.name) ?? 0, lanesLapse(s.items, now)); lapsed.set(p.name, at);
+    const s = cx.stCached(p), now = Date.now(), at = lanesLapse(s.items, now), l = lapsed.get(p.name);
+    if (at > (l?.at ?? 0) && now - (l?.told ?? 0) >= 60e3) lapsed.set(p.name, { at, told: now });
     const silent = await Promise.all(runsOf(s).filter(r => r.state === 'running').map(async r => (now - await fs.promises.stat(hbPath(p.state, r.id)).then(x => x.mtimeMs, () => Date.parse(r.created)) > STALE_MS ? r.id : null)));
-    return [at, ...silent.filter(Boolean)].join(' ');
+    return [lapsed.get(p.name)?.at ?? 0, ...silent.filter(Boolean)].join(' ');
   }
   return {
     routes: {
