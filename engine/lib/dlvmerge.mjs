@@ -136,6 +136,22 @@ export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
     dropped };
 }
 
+/** a deliverable's rounds, as the statistics count them: each merge with the runs whose work it landed (named by its create / done since the merge before it), then the
+ *  round still open. One deliverable lives through a lane's stages and is merged once a stage. The Dwarves page credited none of its runs, norn runstats the first and the
+ *  Spend page the last DONE one: "7 % landed" stood where 95 % of the DONE runs were merged (22 December). A revert or a still-open ruling takes the last merge back.
+ *  -> [{ id: 'DLV-n#1', runs, merged_at (ISO) | null: not merged }] */
+export function mergeRounds(it) {
+  const out = []; let runs = [];
+  const close = merged_at => { out.push({ id: `${it.id}#${out.length + 1}`, runs, merged_at }); runs = []; };
+  for (const h of it.history ?? []) {
+    if (['create', 'done'].includes(h.ev) && h.data?.run) { if (!runs.includes(h.data.run)) runs.push(h.data.run); }
+    else if (h.ev === 'merged') close(h.data?.merged_at ?? h.ts);
+    else if (['revert', 'still_open'].includes(h.ev) && !runs.length && out.length) runs = out.pop().runs;
+  }
+  if (runs.length) close(null);
+  return out;
+}
+
 export const DELIVERY_MS = 5 * 60000;
 /** what a DONE run's own end says of its work while no deliverable and no scan answers for it (supervisor.mjs own_diff: the files it changed against its base):
  *  'none' - it changed nothing, so there is nothing to land; 'due' - its supervisor records its delivery now (10 to 12 s after the end at the median, 166 s at

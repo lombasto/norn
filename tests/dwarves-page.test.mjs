@@ -19,6 +19,7 @@ import { SUB_CAP } from '../engine/dash/subviews.mjs';
 import { rollLook, crewState, readCrew } from '../engine/lib/crew.mjs';
 import { loadFolder } from '../engine/lib/folder.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
+import { main as norn } from '../engine/bin/norn.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -236,6 +237,26 @@ test('GET /api/dwarves: the crew (working / free, G), the box scores from runsta
     assert.equal((await f.get('/api/dwarves?project=kestrel&dwarf=nobody')).status, 404);
     const html = renderTab('dwarves', { ...(await f.get('/api/dwarves?project=kestrel')).data, sub: 'crew' }, { project: 'kestrel' });
     assert.match(html, /^<div id="panel-dwarves">/);
+  } finally { await f.done(); }
+});
+
+test('landed: both runs of work merged once a stage count, on the Dwarves page, in norn runstats and in the Spend page\'s class table; the stage still open does not', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, R = (kind, ev, data, id) => record(S, { kind, ev, by: 'launcher', data, ...(id ? { id } : {}) }).id, tip = c => c.repeat(40);
+    const done = stage => { const r = R('run', 'start', { kind: 'worker', executor: 'claude', model: 'opus', lane: 'ship', stage, dwarf: 'harvald-marblekeg', class: 'implementation', class_basis: 'given' }); R('run', 'end', { exit: 0, outcome: 'done' }, r); return r; };
+    const a = done('S1'), d = R('deliverable', 'create', { repo: 'owner/demo', branch: 'norn/ship', lane: 'ship', run: a, delivers: 'ship', tip: tip('a') });
+    R('deliverable', 'merged', { how: 'pr', pr: 5 }, d);
+    const b = done('S2'); R('deliverable', 'done', { run: b, tip: tip('b') }, d);
+    const page = async () => (await f.get('/api/dwarves?project=kestrel&dwarf=harvald-marblekeg')).data.dossier.career.rows.filter(r => r.lane === 'ship').map(r => [r.id, r.landed]).sort();
+    assert.deepEqual(await page(), [[a, true], [b, false]]);
+    R('deliverable', 'merged', { how: 'pr', pr: 6 }, d);
+    const c = done('S3'); R('deliverable', 'done', { run: c, tip: tip('c') }, d);
+    assert.deepEqual(await page(), [[a, true], [b, true], [c, false]], 'the page follows a merge with no run event');
+    const out = []; assert.equal(norn(['runstats', '--state', S, '--json'], { ...process.env, META_ROOT: f.root }, s => out.push(s), s => out.push(s)), 0, out.join('\n'));
+    assert.deepEqual(JSON.parse(out.join('\n')).rows.filter(r => r.lane === 'ship').map(r => [r.id, r.landed]).sort(), [[a, true], [b, true], [c, false]], 'norn runstats');
+    const cls = (await f.get('/api/usage?project=kestrel')).data.parts[0].classes.byClass.find(r => r.class === 'implementation');
+    assert.deepEqual([cls.stages, cls.done, Math.round(cls.merged_rate * cls.stages)], [3, 3, 2], 'the Spend page');
   } finally { await f.done(); }
 });
 

@@ -14,7 +14,8 @@ import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { atomicWrite, POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds } from './dlvmerge.mjs';
+import { memo } from './livestate.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './queueorder.mjs';
@@ -43,6 +44,9 @@ export const loadDeliverables = stateDir => {
   const items = fold(readEvents(recordsFile(stateDir, 'deliverable'))).items;
   return Object.fromEntries(Object.entries(items).filter(([, i]) => i.kind === 'deliverable'));
 };
+/** every round of a project's deliverables (dlvmerge.mjs mergeRounds): what norn runstats, norn cv, norn usage, the Dwarves and the Spend page count as merged. The same array until the log grows
+ *  under the dashboard's store */
+export const mergeRoundsOf = stateDir => memo(`rounds ${path.resolve(stateDir)}`, () => Object.values(loadDeliverables(stateDir)).flatMap(mergeRounds));
 
 // ---------- install receipts: the newest file matching the configured globs ----------
 function expandGlob(pattern) {

@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runRows, runStats, groupStats, statIndex, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
+import { mergeRounds } from '../engine/lib/dlvmerge.mjs';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const at = min => new Date(T0 + min * 60e3).toISOString();
@@ -29,6 +30,18 @@ test('rows: one per ended worker run with its facts; a check-in, a MERGE, a help
     slop: { block: 0, warn: 1, info: 2 }, refusals: null, reds: 0, redo_of: null, redo_by: [], questions: null, minutes: 30, ctx_peak: 150000 });
   assert.equal(runRows({ runs: [run({ state: 'killed' })] })[0].outcome, 'killed', 'a killed or lost run is ended, its state its outcome');
   assert.equal(runRows({ runs: [run({ data: { agent: 'norn-planner' } })] })[0].role, 'planner', 'a start with no agent_role: the role is derived (ctxRole)');
+});
+
+// one deliverable lives through a lane's stages and is merged once a stage: the pages that credited its first run only, its last only or none said 7 % landed for 95 % (22 December)
+test('mergeRounds: a merge credits the runs of its own round, the round still open is not merged; a revert or a still-open ruling takes the last merge back', () => {
+  const rounds = (...evs) => mergeRounds({ id: 'DLV-1', history: evs.map(([ev, data], i) => ({ ev, ts: at(i), data })) }).map(x => [x.id, x.runs.join(' '), x.merged_at]);
+  const three = [['create', { run: 'RUN-1' }], ['merged', { how: 'pr', merged_at: at(90) }], ['done', { run: 'RUN-2' }], ['pr', { number: 6 }], ['done', { run: 'RUN-3' }], ['merged', { how: 'git' }], ['done', { run: 'RUN-4' }]];
+  assert.deepEqual(rounds(...three), [['DLV-1#1', 'RUN-1', at(90)], ['DLV-1#2', 'RUN-2 RUN-3', at(5)], ['DLV-1#3', 'RUN-4', null]], 'GitHub\'s merge time, else the event\'s own');
+  const back = [['create', { run: 'RUN-1' }], ['merged', {}], ['revert', { commit: 'c' }]];
+  assert.deepEqual(rounds(...back), [['DLV-1#1', 'RUN-1', null]]);
+  assert.deepEqual(rounds(...back, ['merged', {}]), [['DLV-1#1', 'RUN-1', at(3)]], 'merged again');
+  assert.deepEqual(rounds(['create', { run: 'RUN-1' }], ['merged', {}], ['still_open', { how: 'ruling' }]), [['DLV-1#1', 'RUN-1', null]]);
+  assert.deepEqual(rounds(['create', {}]), [], 'a branch no run made is no round of a run');
 });
 
 test('rows: the role is the start\'s agent_role when it holds one; a start without it derives the role and counts as "not recorded"', () => {

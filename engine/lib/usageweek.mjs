@@ -1,7 +1,7 @@
 // META-GUARD R1 item 2 (DIR-23): where the week's tokens went - one row per (project, lane, stage): runs, tokens by type (input /
 // cache write / cache read / output - never summed: each has its own list price per model), list-price $ (usage-priced S1: each run's
 // tokens x its model's price), ~share of the weekly plan ($ / the budget's usd_per_pct; "~" always), outcomes (done / stopped / handoff,
-// merged = a deliverable of the group's runs on main), tokens per merged branch; the top 5 spenders by $ with why (turns x mean context).
+// merged = the merges the group's runs landed in: dlvmerge.mjs mergeRounds), tokens per merge; the top 5 spenders by $ with why (turns x mean context).
 // Derived only: run records + cost.mjs (usageOfRun) + standing.mjs (turns, the context split) + deliverable facts (cv.mjs). model-limits S2c:
 // each row names the catalogue families its runs ran on; the caller's readings (calib.readingsNow) ride along. usage-context S7c: one fact
 // per run (its runKey: model version, window, effort - models.mjs) summed by ONE cell sum (cellSum) into the lane / stage rows, the key rows
@@ -68,7 +68,7 @@ function txHead(file, cache) {
 
 /**
  * The ONE cell sum (PLAN-effort 3.4: dyn-effort S4's `norn pick --report` calls it, no second sum). facts: one per run, as usageWeek builds
- * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (DLV id | null), turns,
+ * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (its round's id | null), turns,
  * effort_ran, churn (null: not read) }); keyOf(fact) -> a plain object. -> [{ key, runs, running, pieces (runcount.mjs: a hand-off chain inside the cell is one),
  * tokens, usd, pct, other_tokens, turns, turns_med, turns_max (of the runs whose turns are known; null none), ctx_mean (cache reads / turns of
  * those runs), churn (its facts' summed; null: none read), outcomes, merged, per_done ($ of

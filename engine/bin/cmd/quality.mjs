@@ -47,7 +47,7 @@ import { speedReport, formatSpeed, writeSpeedReading } from '../../lib/speed.mjs
 import { fail } from '../../lib/clierr.mjs';
 import { runStats, formatRunStats, RS_BY } from '../../lib/runstats.mjs';
 import { refusals, HOOK_RULES, hookRules } from '../../lib/scope.mjs';
-import { loadDeliverables } from '../../lib/deliverables.mjs';
+import { mergeRoundsOf } from '../../lib/deliverables.mjs';
 import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, spendSources, cvOf, readPrice, handoffOf } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
@@ -505,7 +505,7 @@ export function runstatsCmd(argv, env, out, err) {
       const name = project?.name ?? path.basename(path.resolve(state));
       for (const i of Object.values(loadState(state).items)) if (i.kind === 'run' || i.kind === 'question') src[i.kind === 'run' ? 'runs' : 'questions'].push({ ...i, project: name });
       for (const r of refusals(state)) src.refusals.push({ ...r, project: name });
-      for (const d of Object.values(loadDeliverables(state))) if (d.merged && d.data.run) src.merged.push({ project: name, run: d.data.run });
+      for (const x of mergeRoundsOf(state)) if (x.merged_at) for (const run of x.runs) src.merged.push({ project: name, run });
     }
     const v = runStats(src, { by, since });
     out(flags.json ? JSON.stringify(v, null, 1) : formatRunStats(v));
