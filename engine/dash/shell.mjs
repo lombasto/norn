@@ -154,9 +154,9 @@ export function renderStatus(s, ctx = {}) {
 // guard both (the Guard's logs, guard.jsonl's alarms: the pages listing every part show either); the strip tells them apart.
 export const PAGE_KEYS = Object.fromEntries(Object.entries(PAGES).map(([id, page]) => [id, page.keys]));
 // what /api/strip reads (routes/shell.mjs statusStrip): the fold (records, runs), the lane counts (worldOf: deliverables, the deliverables
-// from git, the plan, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live usage,
+// from git, the plan, the clock's part, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live usage,
 // the slop meter (the guard part) - never mail, collide, guard / waiver / instruction records, the ledger, the docs, the account usage
-export const STRIP_FILES = ['records', 'runs', 'deliverables', 'adopt', 'roadmap'], STRIP_PARTS = ['reading', 'live', 'branches', 'dlv', 'plan', 'roadmap', 'guard'];
+export const STRIP_FILES = ['records', 'runs', 'deliverables', 'adopt', 'roadmap'], STRIP_PARTS = ['reading', 'live', 'branches', 'dlv', 'plan', 'lanes', 'roadmap', 'guard'];
 const withStrip = (keys, read) => (keys.some(k => read.includes(k)) ? ['strip', ...keys] : keys);
 /** a stream event -> its keys */
 export function keysOf(ev, data = {}) {

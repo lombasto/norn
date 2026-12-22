@@ -35,7 +35,7 @@ import { acts as recordActs, ledgerActs } from './pages/ledger-acts.mjs';
 import { acts as dwarfActs } from './pages/dwarves-acts.mjs';
 
 // Stream parts (routes/stream.mjs sig and urgent). A page not traced part by part reads them all.
-export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'roadmap', 'account', 'guard', 'ins'];
+export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'lanes', 'roadmap', 'account', 'guard', 'ins'];
 const param = (key, v) => v ? `&${key}=${encodeURIComponent(v)}` : '';
 const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
 const detail = (key, field) => ({ read: q => ({ [field]: q.get(key) || null }), write: s => param(key, s[field]) });
@@ -44,10 +44,10 @@ const byProject = load => ({ project, get, ctx }) => load(project, get, ctx);
 // Page order = bar, More, cog, then the setup page (no nav entry). read/write own the page-specific query,
 // clear lists selections incompatible with a different subview. Records and Ledger share one actions module.
 export const PAGES = {
-  lanes: { render: lanesPage, load: loadLanes, acts: laneActs, keys: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'], clear: ['place', 'placeGo'],
+  lanes: { render: lanesPage, load: loadLanes, acts: laneActs, keys: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'lanes', 'branches', 'roadmap', 'state'], clear: ['place', 'placeGo'],   // state: a pause holds every queued lane
     read: q => ({ laneShow: laneShowQs(q.get('show')), laneType: q.get('type') || null }),
     write: s => '&show=' + [...s.laneShow].join(',') + param('type', s.laneType) },
-  runs: { render: runs, load: loadRuns, acts: runActs, keys: ['runs', 'records', 'mail', ...PARTS], clear: ['run'],
+  runs: { render: runs, load: loadRuns, acts: runActs, keys: ['runs', 'records', 'deliverables', 'mail', ...PARTS], clear: ['run'],   // deliverables: where a run's work is
     read: q => ({ run: q.get('run') || null, runsView: runsViewOf(q) }), write: s => param('run', s.run) + runsViewQs(s.runsView) },
   spend: { render: spend, load: loadSpend, acts: spendActs, keys: ['records', 'runs', ...PARTS] },
   slop: { render: slopPage, load: loadSlop, acts: slopActs, keys: ['records', 'runs', 'waivers', ...PARTS], one: true, clear: ['finding', 'findScroll', 'slopKind'],

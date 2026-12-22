@@ -181,6 +181,28 @@ test('stream (S11b): a deliverables refresh that moves only a row\'s days sends 
   } finally { c?.close(); await f.done(); }
 });
 
+// a lane's state changes by the clock alone too, and no file says so: the page kept its old words until some record came
+test('stream: a running run that goes silent, and a time a lane waits for that comes, each send the derived part lanes', async () => {
+  const f = await fixture({ dash: DASH }), S = f.pa.state, hb = path.join(S, 'hb', 'RUN-2.hb'), lane = async n => (await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === n)?.st;
+  let c;
+  try {
+    record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'later' } }, { views: false });
+    const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'later' } }, { views: false }).id;
+    record(S, { kind: 'run', ev: 'kill', id, by: 'controller', data: { why: 'the audit goes first', intent: { kind: 'paused', at: new Date(Date.now() + 5000).toISOString() } } }, { views: false });
+    await booted(f);
+    c = sse(`${f.url}/api/stream?project=kestrel`);
+    await c.wait(x => x.events.some(e => e.event === 'hello'));
+    const lapses = () => c.events.filter(e => e.event === 'derived' && e.json.parts.includes('lanes')).length;
+    assert.equal((await lane('later')).state, 'paused'); assert.equal((await lane('render')).state, 'running');
+    fs.utimesSync(hb, new Date(Date.now() - 3600e3), new Date(Date.now() - 3600e3));
+    await c.wait(() => lapses() >= 1, 20000);
+    assert.match((await lane('render')).reason, /heartbeat/);
+    const n = lapses();
+    await c.wait(() => lapses() > n, 20000);
+    assert.equal((await lane('later')).state, 'stopped', 'its time came: the lane is its stopper\'s to move');
+  } finally { c?.close(); await f.done(); }
+});
+
 test('stream (META-ROADMAP S2): a roadmap append arrives as a rec event (file roadmap) and /api/roadmap shows it on the refetch; one road show start by the event and none after the refetch', async () => {
   const f = await fixture({ dash: DASH });
   const c = sse(`${f.url}/api/stream?project=kestrel`);

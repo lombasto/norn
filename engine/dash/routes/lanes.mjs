@@ -9,13 +9,14 @@ import path from 'node:path';
 import { memo } from '../../lib/livestate.mjs';
 import { homeOf as homeIdOf, laneId, copyItems, copyItemsAsync } from '../../lib/records.mjs';
 import { hbPath, hbLate, STALE_MS } from '../../lib/heartbeat.mjs';
+import { authFile, readAuth } from '../../lib/authguard.mjs';
 import { sweptCpu } from '../../lib/cpu.mjs';
 import { intentWords } from '../../lib/stopintent.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
-import { lanesState, laneNeedsOf, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
+import { lanesState, lanesLapse, laneNeedsOf, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
 import { lanePolicy } from '../../lib/lifecycle.mjs';
 import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
@@ -138,6 +139,8 @@ export default cx => {
       // the fill walk's rows, asked for only while a lane has a queued run (planOf notes that a page wants the plan; the refresher runs it)
       queue: pl?.upnext ? keepW(p, 'queue', plans.get(p.name).at, () => queueOfWalk(plans.get(p.name).at, pl.upnext)) : null,
       roadmap: tree && !tree.error ? keepW(p, 'roadmap', tree, () => roadmapLeft(itemsOf(tree), home?.id ?? null)) : null,
+      // a login episode the probe reclassed: without it a run that ended on a vendor outage read "no login needed" while one was
+      auth: keepW(p, 'auth', readText(authFile(p.state)), () => readAuth(p.state)),
       paths: readJsonS(lanePathsFile(p.state)), probe: readJsonS(laneRulesFile(p.state)),
       notes: keepW(p, 'notes', JSON.stringify(notes), () => notes), briefs: keepW(p, 'briefs', JSON.stringify(briefs), () => briefs) };
     kept?.set(p.state, w); return w;
@@ -315,6 +318,15 @@ export default cx => {
         .then(v => { c.at = Date.now(); c.fails = 0; return v; }, e => { const why = String(e.message).slice(0, 300); c.fails++; return c.val && !c.val.error ? { ...c.val, failed: why } : { error: why }; })
         .then(v => { c.val = { ...v, project: p.name }; c.tried = Date.now(); c.busy = null; c.hash = planHash(v, Math.floor(Date.now() / 3600e3)); return c.val; });
   }
+  // a lane's state changes by the clock too - a time rule of its answer comes (a hold ends, a hand-off got no next session), a running run goes
+  // silent - and no file says so: the page kept the old words until some record came. The stream's part lanes = the last such moment and the
+  // silent runs, by the kept fold and one stat per running run
+  const lapsed = new Map();
+  async function clockSig(p) {
+    const s = cx.stCached(p), now = Date.now(), at = Math.max(lapsed.get(p.name) ?? 0, lanesLapse(s.items, now)); lapsed.set(p.name, at);
+    const silent = await Promise.all(runsOf(s).filter(r => r.state === 'running').map(async r => (now - await fs.promises.stat(hbPath(p.state, r.id)).then(x => x.mtimeMs, () => Date.parse(r.created)) > STALE_MS ? r.id : null)));
+    return [at, ...silent.filter(Boolean)].join(' ');
+  }
   return {
     routes: {
       // dash-speed S13: the archived lanes were 236 of norn's 298 rows and 1 MB of the 1.24 MB answer; they load (?archived=1, those
@@ -364,7 +376,7 @@ export default cx => {
     },
     // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
     prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state), collideFile(p.state)], stats: [briefsDirOf(p)] }),
-    sig: p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-' }),   // the deliverables' and the plan's content hashes: the stream's `derived` parts dlv, plan
+    sig: async p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-', lanes: await clockSig(p) }),   // the stream's `derived` parts dlv, plan (their content hashes) and lanes
     share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, planDue, refreshPlan },
   };
 };

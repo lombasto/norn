@@ -760,7 +760,7 @@ export function archiveHeld(s, onMain = []) {
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
 // words read (late or not, talked, stale or not), never by its ages: a heartbeat ticking recomputes nothing
 const MEMO = new WeakMap();
-const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
+const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.auth, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
   JSON.stringify([w.pause ?? null, w.needs ?? null, Object.entries(w.live || {}).map(([id, v]) => [id, !!v.late, v.talked ?? null, (v.hb_age_ms ?? 0) > STALE_MS])])];
 /** world -> one laneState per lane record, in the records' order (an archived lane only with all: its state is one line, asked for
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:
@@ -775,6 +775,10 @@ export function lanesState(world, { all = false } = {}) {
   slots[all] = { sig, ix, names, rows, until: rows.reduce((a, x) => (x.valid_until ? Math.min(a, ts(x.valid_until)) : a), Infinity) };
   return rows;
 }
+
+/** the last moment an answer kept for these records (a fold's items) ran out by the clock, ms (0 = none did): no file changes then, so an open
+ *  page is told by this (routes/lanes.mjs) */
+export const lanesLapse = (items, now) => Math.max(0, ...Object.values(MEMO.get(items) ?? {}).map(m => m.until).filter(t => t <= now));
 
 // ---------- the one reader ----------
 /** the fill walk's rows as world.queue, { at, rows: { RUN-n: { ready, terms, position } } }: from the walk itself, the digest's queued rows or
