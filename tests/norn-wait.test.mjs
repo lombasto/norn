@@ -54,6 +54,19 @@ test('each kind wakes it, from the state file alone; an event of a kind not aske
   assert.equal((await w).why, 'timeout', 'a run event does not wake a questions-only waiter');
 });
 
+// 22 December: 36 merges reached a waiting controller 16 min late at the median - the beat had latched them within 2 min, but the wait read the scan's list
+test('a merge is told as the beat knows it: from GitHub\'s answer and the beat\'s main, not from the older branch scan; the scan that catches up says nothing new', async () => {
+  const s = tmp(), url = 'https://github.com/o/r/pull/4', cache = state => writeJson(path.join(s, 'deliverables-pr.json'), { [url]: { state } }), beat = sha => writeJson(path.join(s, 'beat.json'), { sha });
+  branches(s, { prs: [pr(4)] }); cache('OPEN'); beat('a'.repeat(40));
+  const o = fast({ kinds: ['prs', 'main'], timeoutMin: 0.1 }), w = wake(s, o);
+  await later(30, () => { cache('MERGED'); beat('b'.repeat(40)); });
+  let lines = (await w).lines;
+  if (lines.length < 2) lines = [...lines, ...(await wake(s, o)).lines];   // the two files are two writes: a waiter may return between them
+  assert.deepEqual(lines, ['pr #4 open -> merged (norn/a/x4)', 'main moved aaaaaaa -> bbbbbbb']);
+  branches(s, { main: 'b'.repeat(40), prs: [pr(4, 'merged')] });
+  assert.equal((await wake(s, fast({ kinds: ['prs', 'main'], timeoutMin: 0 }))).why, 'timeout', 'told once');
+});
+
 test('queued mail and events since the last return are told at once: the next waiter starts at the cursor, nothing is lost between calls', async () => {
   const s = tmp(), r = startRun(s);
   let got = await wake(s, fast({ kinds: ['runs'], timeoutMin: 0 }));

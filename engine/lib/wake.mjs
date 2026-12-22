@@ -80,11 +80,12 @@ function lineOf(e, kinds) {
   if (QWORD[e.ev] && kinds.has('questions')) return `question ${e.id} ${QWORD[e.ev]}${e.ev === 'create' && e.data?.title ? `: ${clip(e.data.title)}` : ''}${e.data?.choice ? ` (${e.data.choice})` : ''}`;
   return null;
 }
-/** the PRs as the tick last saw them: { url: { n, state, head, sha } } - branches.json's list (open and recent) over deliverables-pr.json's answers */
+/** the PRs as Norn last saw them: { url: { n, state, head, sha } } - branches.json's list (open and recent) over deliverables-pr.json's answers, but a
+ *  merge either holds stays one: the list is the older of the two after a merge, and the controller was told of 36 merges 16 min late at the median */
 function prsOf(state) {
   const m = {}, num = u => String(u).match(/\/pull\/(\d+)/)?.[1] ?? u;
   for (const [url, v] of Object.entries(readJson(path.join(state, 'deliverables-pr.json')) || {})) m[url] = { n: num(url), state: String(v?.state ?? '').toLowerCase(), head: null, sha: null };
-  for (const p of readJson(path.join(state, 'branches.json'))?.prs || []) m[p.url || `#${p.number}`] = { n: p.number ?? num(p.url), state: String(p.state ?? '').toLowerCase(), head: p.head ?? null, sha: p.sha ?? null };
+  for (const p of readJson(path.join(state, 'branches.json'))?.prs || []) { const k = p.url || `#${p.number}`, st = String(p.state ?? '').toLowerCase(); m[k] = { n: p.number ?? num(p.url), state: m[k]?.state === 'merged' ? 'merged' : st, head: p.head ?? null, sha: p.sha ?? null }; }
   return m;
 }
 function prLines(was, now) {
@@ -97,7 +98,8 @@ function prLines(was, now) {
   }
   return out;
 }
-const mainOf = state => readJson(path.join(state, 'branches.json'))?.main_sha ?? null;
+/** main's sha as the beat last fetched it (a minute old at most), then as the last branch scan saw it (up to a tick old, or newer: any fetch moves it) */
+const mainsOf = state => [readJson(path.join(state, 'beat.json'))?.sha, readJson(path.join(state, 'branches.json'))?.main_sha].filter(Boolean);
 
 /**
  * Wait for the first event of `kinds` in this state. o: { kinds (default all), by (the reader: its lease, cursor and mail box), timeoutMin
@@ -109,9 +111,9 @@ export function wake(state, { kinds = WAKE_KINDS, by = 'controller', timeoutMin 
   const capped = timeoutMin === null || timeoutMin > capMin, min = capped ? capMin : timeoutMin;
   writeJson(lease, { pid, ppid, started: new Date().toISOString() });
   // the cursor: the last returned waiter's place in each log, else the log's end now; a log that appears later (a new home's copy) from its start
-  const saved = readJson(curF), logs = {}, snap = { prs: saved?.prs ?? null, main: saved?.main ?? null, stamps: {} };
+  const saved = readJson(curF), logs = {}, snap = { prs: saved?.prs ?? null, main: [saved?.main ?? []].flat(), stamps: {} };
   for (const { file } of logsOf(state, want)) logs[file] = saved?.logs && file in saved.logs ? saved.logs[file] : sizeOf(file);
-  if (!saved) { snap.prs = prsOf(state); snap.main = mainOf(state); }
+  if (!saved) { snap.prs = prsOf(state); snap.main = mainsOf(state); }
   const place = f => logs[f] ?? 0;
   let firstMail = true;
   const look = () => {
@@ -125,13 +127,13 @@ export function wake(state, { kinds = WAKE_KINDS, by = 'controller', timeoutMin 
       for (const e of t.events) { const l = lineOf(e, want); if (l) lines.push(l); }
     }
     if (want.has('prs') || want.has('main')) {
-      const st = ['branches.json', 'deliverables-pr.json'].map(f => stamp(path.join(state, f))).join('|');
+      const st = ['branches.json', 'deliverables-pr.json', 'beat.json'].map(f => stamp(path.join(state, f))).join('|');
       if (st !== snap.stamps.json) {
         snap.stamps.json = st;
-        const prs = prsOf(state), main = mainOf(state);
+        const prs = prsOf(state), mains = mainsOf(state), main = mains.find(x => !snap.main.includes(x));
         if (want.has('prs') && snap.prs) lines.push(...prLines(snap.prs, prs));
-        if (want.has('main') && snap.main && main && main !== snap.main) lines.push(`main moved ${sha7(snap.main)} -> ${sha7(main)}`);
-        snap.prs = prs; snap.main = main ?? snap.main;
+        if (want.has('main') && snap.main.length && main) lines.push(`main moved ${sha7(snap.main[0])} -> ${sha7(main)}`);
+        snap.prs = prs; if (mains.length) snap.main = mains;
       }
     }
     if (want.has('mail') && mailGrew) lines.push(...checkMail(state, { by, to, via: 'cli' }).map(formatMail));   // delivers, as norn mail check does
