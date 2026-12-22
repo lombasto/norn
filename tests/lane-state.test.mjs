@@ -384,9 +384,9 @@ export const SCENARIOS = [
     row('parked', 'Parked by the check-in, indefinitely: waits for lane-words S1 on main; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
   // F17 (speed-inbox): parked by the check-in with no run, before and after the idle rule's hour
   ['45a a parked lane with no run, 2 h after it was made', b => { b.lane('x', { h: -2 }); b.park('x', 'waits for dash-speed S13', { h: -1.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the check-in', null, null, 'parked')],
+    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the controller', null, null, 'parked')],
   ['45b the same 10 h after it was made', b => { b.lane('x', { h: -10 }); b.park('x', 'waits for dash-speed S13', { h: -9.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the check-in', null, null, 'parked')],
+    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the controller', null, null, 'parked')],
   // ---- S2a (PLAN section 7, checklist items 2 and 4 to 7): F18 and lane-words' rules (closure.mjs laneSays, PR #407; CHECK-C1 R6) moved here ----
   // F18 (stuck-rule): the drop is stamped before the MERGE run's end - a record's event time, never a probe's read time, so Archive is offered
   ['33b the same, the drop stamped before the merge run\'s end (F18)', b => { b.lane('x', { h: -70 }); const r1 = b.run('x', 'done', { h: -60 }); const d = b.dlv('x', r1, { h: -59 }); b.pr(d, 352, -58); b.merged(d, 352, -57);
@@ -569,12 +569,12 @@ export const SCENARIOS = [
   // owner waits on nothing. One still open keeps today's words; an id no question of the lane has changes nothing
   ['63a parked by the check-in on two questions its why names, both ruled since', b => { b.lane('x', { h: -30 }); const q1 = b.question('x', 'close RM-1?', -29), q2 = b.question('x', 'interim runs?', -29);
     b.park('x', `waits on the owner's ${q1} and ${q2}`, { h: -28, by: 'checkin' }); rule(b, q1, 'a', -5); rule(b, q2, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the check-in', null, null, 'parked')],
+    row('parked', 'Parked by the check-in, indefinitely: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the controller', null, null, 'parked')],
   ['63b the same, its why naming one open question', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29); b.park('x', `waits for ${q}`, { h: -28, by: 'checkin' }); b.stages('x', ['S2'], 'RM-1'); },
     row('parked', 'Parked by the check-in, indefinitely: waits for Q-1', 'the check-in', null, null, 'parked', [['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['63c the same, one question answered on the dashboard and an id the lane has no question of', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29);
     b.park('x', `waits for ${q} and Q-99`, { h: -28, by: 'checkin' }); b.answer(q, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1 and Q-99; Q-1 is ruled', 'the check-in', null, null, 'parked')],
+    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1 and Q-99; Q-1 is ruled', 'the controller', null, null, 'parked')],
   // ---- 22 December: what a queued stage waits for, by the run it is now and what holds its merge (lanestate.mjs waitsOf)
   ['64a a stage that waits for the merge of another lane, parked', b => { const d = doneY(b); b.parkDlv(d, 'my own check first'); waitsY(b, 'after run:RUN-1:merged unmet'); },
     HELD64('waits for RUN-1 (S1) of lane y to merge; its merge is parked by the controller until it is unparked: my own check first', 'the controller')],
@@ -813,13 +813,13 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
   '9 off-main, the controller: unreviewed run', '12e landing, the controller: unreviewed run', '12f landing, the controller: unreviewed run', '12i landing, the controller: unreviewed run', '12j landing, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
-  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
+  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the controller: parked lane', '45b parked, the controller: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '48f parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
   '54 stopped, the controller: unreviewed run', '57a landing, the controller: unreviewed run', '57d1 landing, the controller: unreviewed run', '57d3 landing, the controller: unreviewed run', '57d2 landing, the controller: unreviewed run', '57e landing, the controller: unreviewed run', '57g landing, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '60d failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run',
   // lane-pr-wait S2: a park on questions its why names, ruled or not, is its parker's to lift
-  '63a parked, the check-in: parked lane', '63b parked, the check-in: parked lane', '63c parked, the check-in: parked lane'];
+  '63a parked, the controller: parked lane', '63b parked, the controller: parked lane', '63c parked, the controller: parked lane'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
   const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
   for (const [name, build, , lane = 'x'] of SCENARIOS) {
@@ -1024,11 +1024,11 @@ test('lane state 42: a planned stage only, by its first word, never to a lane of
     { id: 'RM-b-87', status: 'building', links: ['lane:x', 'lane:y', 'lane:v', 'lane:w'], stages: [ran('x', 'S7', 'done'), ran('v', 'S1', 'stopped'), ran('y', 'S10', 'done'), plan('S9 split the guard from the allow list')] },
     { id: 'RM-a-87', status: 'building', links: ['lane:z'], stages: [ran('z', 'S1b', 'done'), plan('S2a wire the reader into the dashboard'), plan('S2b the page prints it')] },
     { id: 'RM-37', status: 'building', links: ['lane:d'], stages: [ran('d', 'S2', 'stopped'), plan('S3 claim allow lasts for the lane pair until one lane is archived')] }], 'b');
-  assert.deepEqual(left, { x: [], y: [], v: [], w: [{ item: 'RM-b-87', stage: 'S9' }], z: [{ item: 'RM-a-87', stage: 'S2a' }], d: [{ item: 'RM-37', stage: 'S3' }] });
+  assert.deepEqual(left, { x: [], y: [], v: [], w: [{ item: 'RM-b-87', stage: 'S9' }], z: [{ item: 'RM-a-87', stage: 'S2a' }, { item: 'RM-a-87', stage: 'S2b' }], d: [{ item: 'RM-37', stage: 'S3' }] });
   const st = l => laneState(laneSnap({ ...fx.world, roadmap: left }, l));
   assert.deepEqual([st('x').state, st('x').reason, st('x').acts], ['finished', 'Finished: S7 landed as PR #409 (RUN-1)', ['archive']]);
   assert.deepEqual([st('y').state, st('y').reason], ['finished', 'Finished: S10 landed as PR #443 (RUN-3)']);
-  assert.deepEqual([st('z').state, st('z').reason, st('z').group], ['idle', 'Awaiting queue assignment by the controller: stage S2a of RM-a-87; S1b landed as PR #437 (RUN-4)', 'waiting']);
+  assert.deepEqual([st('z').state, st('z').reason, st('z').group], ['idle', 'Awaiting queue assignment by the controller: one of the 2 stages left of RM-a-87 (S2a, S2b); S1b landed as PR #437 (RUN-4)', 'waiting']);
   assert.equal(st('w').reason, 'Awaiting queue assignment by the controller: stage S9 of RM-b-87; no run yet');
   assert.deepEqual([st('d').state, st('d').reason], ['finished', 'Finished: dropped - DEC-a-840: S2 dropped, no second round']);
   for (const l of ['x', 'y']) assert.doesNotMatch(st(l).reason, /Awaiting queue assignment/);

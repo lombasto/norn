@@ -85,10 +85,14 @@ const did = (r, verb, tail = '') => (r.data?.stage ? `${r.data.stage} ${verb} ($
 const whoRan = r => [r.data?.executor, r.data?.model, r.data?.effort].filter(Boolean).join(' ');
 // who set a pause or a park, as the owner reads it (DEC-b-224: the owner is "you"; the controller is not a person; Norn acts automatically)
 const BY = { owner: 'you', dashboard: 'you', controller: 'the controller', chat: 'the controller', checkin: 'the check-in', tick: 'Norn automatically', launcher: 'Norn automatically' };
-const byWho = by => (by == null ? 'no one named' : BY[by] ?? by), mover = who => (who === 'Norn automatically' ? 'Norn' : who);
-// the roadmap's first entry left for the lane (roadmapLeft: { item, stage }), as the stage it waits to queue; only an item that names
-// no stage is named itself (DEC-b-224 (1): "with the stage it waits to queue")
-const nextOf = left => `${left[0].stage ? `stage ${left[0].stage}${left[0].item ? ` of ${left[0].item}` : ''}` : `the next stage of ${left[0].item}`}${left.length > 1 ? ` (+ ${left.length - 1} more)` : ''}`;
+// mover: who lifts what `who` set. A check-in is over once it wrote its park or stop: the controller's to-do (mcp.mjs controllerTodo) and the digest's lane rows hold it
+const byWho = by => (by == null ? 'no one named' : BY[by] ?? by), byNorn = who => (who === 'Norn automatically' ? 'Norn' : who), mover = who => (who === 'the check-in' ? 'the controller' : byNorn(who));
+// what the roadmap leaves the lane (roadmapLeft: { item, stage } per stage), as what it waits to queue; only an item that names no stage is named itself (DEC-b-224 (1):
+// "with the stage it waits to queue"). Of several, which one starts next is the controller's pick: the first declared was said, and another one ran in 7 of 12 cases (22 December)
+const nextOf = left => {
+  const { item } = left[0], ks = left.filter(x => x.item === item).map(x => x.stage), more = new Set(left.map(x => x.item)).size - 1, of = item ? ` of ${item}` : '';
+  return `${ks[0] == null ? `the next stage${of}` : ks.length === 1 ? `stage ${ks[0]}${of}` : `one of the ${ks.length} stages left${of} (${ks.slice(0, 3).join(', ')}${ks.length > 3 ? ', ...' : ''})`}${more ? ` (+ ${plural(more, 'more item')})` : ''}`;
+};
 // whose move an open question is: yours alone when it is marked owner_only; the controller's while it has no options to pick from (runasks.mjs
 // shapeWaits); any other is in your Inbox and a check-in may rule it (DIR-47), so it is either's. "the lane asks the controller" stood over all
 // 76 such questions answered since 8 December, and you answered every one (22 December)
@@ -341,7 +345,7 @@ function metOf(i, s) {
 // RUN-7 (audit) ends - the audit goes first". Never a bare "killed": to the owner it read as work discarded. A record older than S4b
 // has no intent and says so, never a guessed one
 function stopSays(ev, s) {
-  const i = ev.data?.intent, why = ev.data?.why ? short(stamp(ev.data.why)) : null, who = `stopped by ${mover(byWho(ev.by))}`;
+  const i = ev.data?.intent, why = ev.data?.why ? short(stamp(ev.data.why)) : null, who = `stopped by ${byNorn(byWho(ev.by))}`;
   return i ? `${who}: ${intentSays(i, s)}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `${who}${why ? `: ${why}` : ''} (no intent recorded)`;
 }
 // a withdrawn queue entry's intent and why, as what follows "RUN-n withdrawn:" - "for good - fixed by #424", "superseded by RUN-9 (S2)"
@@ -777,7 +781,7 @@ export function roadmapLeft(items, here = null) {
   const out = {};
   for (const i of items || []) {
     for (const l of linkedLanes(i, here)) out[l] ??= [];
-    for (const [l, stage] of stageLanes(i, here)) (out[l] ??= []).push({ item: i.id, stage });
+    for (const [l, stages] of stageLanes(i, here)) for (const stage of stages) (out[l] ??= []).push({ item: i.id, stage });
   }
   return out;
 }

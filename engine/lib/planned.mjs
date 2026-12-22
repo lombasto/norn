@@ -20,20 +20,20 @@ export function nextStage(item) {
 }
 /** the lanes an item's lane: links name, as this home (here) names them */
 export const linkedLanes = (item, here = null) => (item.links || []).filter(x => String(x).startsWith('lane:')).map(x => laneNameIn(`L:${String(x).slice(5)}`, here));
-/** whose the planned stages of a derived item are -> Map(lane -> the stage it queues next | null: the item declares none). A planned stage that
+/** whose the planned stages of a derived item are -> Map(lane -> [the stages left for it, as declared; [null]: the item declares none]). A planned stage that
  *  names its lane (<lane>/<stage>) is that lane's, linked or not: `norn run --item` links the run and never the lane, so a lane read Finished
  *  between two declared stages of its own, and the tick archived it in mid-task (22 December: 284 lane hours in 8 days). Only when none names
- *  one is the next stage (nextStage) left for a linked lane none of the item's stages ran on, and for the one lane that ran them; an item
- *  whose stages ran on several lanes leaves it to none of those (RM-b-87: the newest run's lane - stage-model, before it merge-only-branch -
+ *  one are the planned stages left for a linked lane none of the item's stages ran on, and for the one lane that ran them; an item
+ *  whose stages ran on several lanes leaves them to none of those (RM-b-87: the newest run's lane - stage-model, before it merge-only-branch -
  *  is no owner of S1). An item that names no stage leaves itself (null) to a linked lane with no run */
 export function stageLanes(item, here = null) {
-  const out = new Map(), stages = item.stages || [], name = x => laneNameIn(`L:${x}`, here);
+  const out = new Map(), stages = item.stages || [], name = x => laneNameIn(`L:${x}`, here), planned = stages.filter(x => x.state === 'planned');
   if (!OPEN(item.status)) return out;
-  for (const x of stages) if (x.state === 'planned' && x.lane && !out.has(name(x.lane))) out.set(name(x.lane), firstWord(x.key));
-  if (out.size) return out;
-  const { key } = nextStage(item), ran = new Set(stages.filter(x => x.lane && x.run).map(x => name(x.lane)));
-  for (const l of linkedLanes(item, here)) if (!ran.has(l)) out.set(l, key);
-  if (key !== null && ran.size === 1) out.set([...ran][0], key);
+  const words = xs => [...new Set(xs.map(x => firstWord(x.key)))], by = Map.groupBy(planned.filter(x => x.lane), x => name(x.lane));
+  if (by.size) return new Map([...by].map(([l, xs]) => [l, words(xs)]));
+  const ran = new Set(stages.filter(x => x.lane && x.run).map(x => name(x.lane))), left = planned.length ? words(planned) : [null];
+  for (const l of linkedLanes(item, here)) if (!ran.has(l)) out.set(l, left);
+  if (planned.length && ran.size === 1) out.set([...ran][0], left);
   return out;
 }
 
