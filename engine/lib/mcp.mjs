@@ -429,7 +429,7 @@ function pause(a, ctx) {
     if (a.runs) { const r = pauseRuns(ctx.state, a.runs, { by, why: a.why }); return { text: r.map(x => (x.error ? `${x.run}: ${x.error}` : `PAUSE ${x.run}: order ${x.mail} sent`)).join('\n'), data: { runs: r } }; }
     if (a.resume === 'all') {
       const r = resumeAll(ctx.state, { by });
-      return { text: `${r.cleared ? 'RELEASED ' + r.cleared.label : 'no pause to release'}${r.still ? `; still paused: ${r.still.label} (${r.still.file})` : ''}; ${r.resumed.length} paused hand-off(s) queued`, data: r };
+      return { text: `${r.cleared ? 'RELEASED ' + r.cleared.label : 'no pause to release'}${r.still ? `; still paused: ${r.still.label} (${r.still.file})` : ''}; ${r.resumed.filter(x => x.next).length} paused hand-off(s) queued${r.resumed.filter(x => x.error).map(x => `; ${x.run}: ${x.error}`).join('')}`, data: r };
     }
     const r = resumeRun(ctx.state, { run: a.resume, by });
     return { text: `RESUME ${r.run} queued as ${r.next}`, data: { ...r, pause: readPause(pauseFiles(ctx.state)) } };

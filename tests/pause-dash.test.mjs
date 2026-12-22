@@ -60,7 +60,12 @@ test('pause routes: a named mode, a safe pause of one run, the pick of pause hal
     assert.match(renderTab('runs', { tree: [node] }, { now: Date.now(), run: 'RUN-2' }), /data-act="run-resume" data-project="kestrel" data-run="RUN-2"/);
     o = await ov();
     assert.match(pauseMenu(o), /Paused hand-off RUN-2 \(render\) <button[^>]*data-act="run-resume"/);
-    // Resume all: the hold released (RUN-2 has no spec file here: its resume reports the error, the release still happens)
+    // its lane went on without it (the stage redone by a fresh run): nothing waits for a Resume any more
+    const redo = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'render' } }).id;
+    assert.deepEqual((await ov()).waiting.handoffs, []);
+    assert.equal((await f.get('/api/agents?project=kestrel')).data.tree.find(n => n.id === 'RUN-2').pause, undefined);
+    record(S, { kind: 'run', ev: 'end', id: redo, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    // Resume all: the hold released
     const ra = await f.post('/api/pause', { project: 'kestrel', resume: 'all' });
     assert.equal(ra.status, 200, JSON.stringify(ra.data));
     assert.equal((await ov()).pause, null);

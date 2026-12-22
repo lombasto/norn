@@ -147,7 +147,7 @@ export default cx => {
   // cross-home conflicts, the open collision cases of collide.json (RM-a-50 S3), the subject run's Pause / pausing / Resume (RM-37).
   // o: laneRows' { all, pick }
   function rowsOf(p, o = {}) {
-    const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {}, s = st(p), pz = l => pauseState(s.items[l.run]), co = collideOf(p, pol);
+    const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {}, s = st(p), pz = l => pauseState(s.items[l.run], s.items), co = collideOf(p, pol);
     return laneRows(worldOf(p), { ...o, fixes: fixFacts(p.state) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(co.has(l.name) && l.state !== 'archived' ? { collide: co.get(l.name) } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
   }
   // RM-a-50 S3: lane -> its open collision cases, one per row of the tick's collide.json on each of its two lanes (side: 'lane' the later

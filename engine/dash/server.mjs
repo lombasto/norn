@@ -289,12 +289,11 @@ export function createDashboard(o) {
   // pause, the paused hand-offs; the modes and their one-line effects (the header's pause menu)
   const pauseOfP = p => { for (const f of pausedFiles(p)) { const raw = readText(f); if (raw !== null) return parsePause(raw, f); } return null; };
   const pauseView = ps => {
-    const p = ps.find(x => pauseOfP(x)) ?? null, pz = p ? pauseOfP(p) : null, runs = ps.flatMap(x => runsOf(st(x)).filter(r => r.state === 'queued' || pauseState(r)).map(r => ({ ...r, project: x.name })));   // strip-speed S1: only the runs it counts are copied (every run was 16 ms of each /api/strip)
-    const row = r => ({ run: r.id, lane: r.data.lane ?? null, project: r.project, stage: r.data.stage ?? null });
+    const p = ps.find(x => pauseOfP(x)) ?? null, pz = p ? pauseOfP(p) : null, runs = ps.flatMap(x => runsOf(st(x)).map(r => [r.state === 'queued' ? 'queued' : pauseState(r, st(x).items), { run: r.id, lane: r.data.lane ?? null, project: x.name, stage: r.data.stage ?? null }]));
+    const of = k => runs.filter(([s]) => s === k).map(([, r]) => r);
     return { pause: pz ? { ...pz, project: p.name, says: PAUSE_MODES[pz.mode].says, checkins: stopsCheckins(pz) } : null,
       modes: Object.entries(PAUSE_MODES).map(([mode, m]) => ({ mode, ...m })),
-      waiting: { held: holdsStarts(pz) ? runs.filter(r => r.state === 'queued').length : 0, asked: runs.filter(r => pauseState(r) === 'asked').map(row),
-        handoffs: runs.filter(r => pauseState(r) === 'handoff').map(row) } };
+      waiting: { held: holdsStarts(pz) ? of('queued').length : 0, asked: of('asked'), handoffs: of('handoff') } };
   };
 
   // ---------- budget (machine) + policy (project) ----------
