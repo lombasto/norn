@@ -197,6 +197,21 @@ test('ledger at the run end: the supervisor commits after the `end` record (spec
   assert.ok(loadState(state).items[id].history.some(h => h.ev === 'end'));
 });
 
+test('ledger at a hand-off: the next session is started first, the push comes after it (supervisor.mjs postEndPublish)', async () => {
+  const { startRun } = await import('../engine/lib/runs.mjs');
+  const { loadState } = await import('../engine/lib/records.mjs');
+  const { cfg, meta, t } = ledgerTree();
+  const state = path.join(meta, 'state', 'q'), wt = path.join(t, 'wt'); fs.mkdirSync(wt); fs.mkdirSync(state);
+  const brief = path.join(t, 'brief.md'); fs.writeFileSync(brief, 'mode: handoff-once\n');
+  const id = startRun({ state, locksDir: path.join(meta, 'state', 'locks'), executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(t, 'NOTES.md'), hbMs: 150, staleMs: 3000,
+    policy: { auto_resume_max: 1, trigger_on_exit: false }, budget: {}, brief, git_ledger: cfg }).run;
+  const log = loadState(state).items[id].data.log, t0 = performance.now();
+  let text = '';
+  while (performance.now() - t0 < 30000 && !/ ledger: /.test(text)) { await new Promise(r => setTimeout(r, 100)); text = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''; }
+  const resumed = text.search(/ auto-resume -> /), pushed = text.search(/ ledger: /);
+  assert.ok(resumed >= 0 && pushed > resumed, `the resume before the push:\n${text}`);
+});
+
 test('norn ledger status | log | restore: off without the slot; restore into a scratch dir, refused over the live state', () => {
   const a = metaRootTree();
   assert.equal(a.meta('tick', '--reason', 'one').status, 0);
