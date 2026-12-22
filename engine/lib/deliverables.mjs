@@ -14,7 +14,7 @@ import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { atomicWrite, POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf } from './dlvmerge.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './queueorder.mjs';

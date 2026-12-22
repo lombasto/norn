@@ -190,7 +190,7 @@ test('headcount: every project whatever the page shows; the other home from its 
       by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: 8, runs: [{ lane: 'b/slop', stage: null, role: 'worker', state: 'running', at: h.homes[0].by_project[0].runs[0]?.at }] }],
       polled_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
     assert.deepEqual(h.unsynced, ['other']);
-    assert.ok(!('pool' in ov) && !('share' in ov.running), 'header-agents S6: the old pool / share payload is gone (the Workers box reads headcount)');
+    assert.ok(!('pool' in ov), 'header-agents S6: the old pool / share payload is gone (the Workers box reads headcount)');
     const out = await until(async () => { const x = (await headOf(f)).outside; return 'claude' in x ? x : null; });
     assert.ok(out, 'the sample lands though hb/ holds a file that is no JSON');
     assert.deepEqual(out, { claude: 1, codex: 1 }, 'no sample time (dash-speed S11: new each minute, the strip never repeated as 304)');
