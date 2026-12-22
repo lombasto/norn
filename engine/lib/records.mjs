@@ -73,7 +73,7 @@ export const KINDS = {
   lane: { prefix: 'L:', file: 'records', events: {
     create: { from: null, to: 'active', roles: [...CK, ...OWNER] },   // META-OOTB F-1: the owner opens a lane (norn lane new, the dashboard's first task)
     park: { from: ['active'], to: 'parked', roles: CK },
-    unpark: { from: ['parked'], to: 'active', roles: CK },
+    unpark: { from: ['parked'], to: 'active', roles: [...CK, 'launcher'] },   // launcher: only for the stage that overtook the park (check below, reopens)
     done: { from: ['active', 'parked'], to: 'done', roles: CK },
     // lifecycle.mjs: the check-in archives an idle / stopped lane (CHECKIN.md 2j); the tick its orphan / landed / merged-and-old ones
     archive: { from: ['active', 'parked', 'done'], to: 'archived', roles: [...OWNER, ...CK, 'tick'] },
@@ -1122,7 +1122,17 @@ function reviewerDecision(st, kind, ev, by, data, run, runOf) {
 
 // Check one event against the state; returns the full envelope (without seq / ts). run / runOf: the writing run and its lookup (reviewerDecision).
 const liveRunForLane = (r, id, home) => r?.kind === 'run' && r.data?.lane && ['queued', 'claimed', 'running'].includes(r.state) && laneIdIn(r.data.lane, home) === id;
-function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, run = null, runOf = () => null } = {}) {
+/** What run r does to the record of its lane l: an archived lane reopens for any live run of it; a parked one once a stage runs that was asked for after
+ *  the park (the first run of its chain: work from before the park goes on under it, a helper and a check-in do none of the lane's). 30 stages ran
+ *  on 16 lanes that stayed "parked", and the tick archived 5 of them, parked and stopped, while their controller worked on (18 November to 17 December).
+ *  -> 'unarchive' | 'unpark' | null */
+export function reopens(l, r, runs, home) {
+  if (!l || !liveRunForLane(r, l.id, home)) return null;
+  if (l.state === 'archived') return 'unarchive';
+  if (l.state !== 'parked' || r.state !== 'running' || r.data.role === 'helper' || r.data.kind === 'checkin') return null;
+  return Math.min(...before(runs, r.id).map(x => Date.parse(runs[x].created))) > Date.parse(l.history.findLast(h => h.ev === 'park')?.ts ?? '') ? 'unpark' : null;
+}
+function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, run = null, runOf = () => null, runsOf = () => ({}) } = {}) {
   const k = KINDS[kind];
   if (!k) bad(`unknown kind ${JSON.stringify(kind)} (question | decision | directive | lane | run | mail)`);
   const def = k.events[ev];
@@ -1145,8 +1155,8 @@ function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, r
     if (kind === 'run' && ev === 'review' && target.review) fail(`${id} is already reviewed`);
   }
   if (kind !== 'lane' || def.from !== null) validateData(kind, ev, data, target, st, by, home);
-  if (kind === 'lane' && ev === 'unarchive' && by === 'launcher' && !liveRunForLane(runOf(data.run), id, home?.id))
-    fail('role launcher may unarchive only for the lane\'s live run (data.run)');
+  if (kind === 'lane' && by === 'launcher' && reopens(target, runOf(data.run), runsOf(), home?.id) !== ev)
+    fail(`role launcher may ${ev} only for ${ev === 'unpark' ? 'a running stage of the lane that was asked for after the park' : 'the lane\'s live run'} (data.run)`);
   return { id, kind, ev, by, data };
 }
 
@@ -1281,12 +1291,12 @@ function runLaneReopens(stateDir, out) {
   const events = (Array.isArray(out) ? out : [out]).filter(e => e?.kind === 'run' && ['queue', 'start'].includes(e.ev) && e.data?.lane);
   if (!events.length) return [];
   forget(recordsFile(stateDir, 'run')); snap.getStore()?.folds.delete(stateDir);
-  const lanes = loadShared(stateDir, 'lane').items, runs = loadShared(stateDir, 'run').items, seen = new Set();
+  const lanes = loadShared(stateDir, 'lane').items, runs = loadShared(stateDir, 'run').items, seen = new Set(), home = homeOf(stateDir)?.id;
   return events.flatMap(e => {
-    const id = laneId(e.data.lane, stateDir);
-    if (seen.has(id) || lanes[id]?.state !== 'archived' || !liveRunForLane(runs[e.id], id, homeOf(stateDir)?.id)) return [];
+    const id = laneId(e.data.lane, stateDir), act = seen.has(id) ? null : reopens(lanes[id], runs[e.id], runs, home);
+    if (!act) return [];
     seen.add(id);
-    return [{ kind: 'lane', ev: 'unarchive', id, by: 'launcher', data: { run: e.id, why: `${e.id} ${e.ev}: live work reopens its lane` } }];
+    return [{ kind: 'lane', ev: act, id, by: 'launcher', data: { run: e.id, why: act === 'unpark' ? `${e.id} runs a stage asked for after the park` : `${e.id} ${e.ev}: live work reopens its lane` } }];
   });
 }
 // Reopening is a repair after dispatch, never part of its success. Use the refusal feed; even a failed note must not undo dispatch.
@@ -1376,7 +1386,7 @@ function recordCtx(stateDir, evIn, opts) {
     };
     // META-CONTROLLER C4: the lanes (and their holds) live in records.jsonl; a run / deliverable write reads them from there
     let lanes = null, runs = null;
-    const runOf = id => (runs ??= loadShared(stateDir, 'run').items)[id];   // DEC-a-682 item 5: a worker's decision names its run's stage
+    const runsOf = () => (runs ??= loadShared(stateDir, 'run').items), runOf = id => runsOf()[id];   // DEC-a-682 item 5: a worker's decision names its run's stage
     const laneItems = () => (KINDS[kind].file === 'records' ? st.items : (lanes ??= loadShared(stateDir, 'lane').items));
     const push = e => {
       if (e.by === 'checkin') {
@@ -1388,7 +1398,7 @@ function recordCtx(stateDir, evIn, opts) {
       const ln = home && CK.includes(e.by) ? laneOfEvent(e, st, home.id) : null, lh = ln ? homePart(ln) : null;
       if (lh && lh !== home.id) fail(`L:${ln} belongs to home ${lh}: a ${e.by} acts only on the lanes of its own home (${home.id})`);
       if (e.kind === 'question' && e.ev === 'seen' && CK.includes(e.by) && e.data && e.data.until === undefined) e = { ...e, data: { ...e.data, until: isoSec(new Date(now().getTime() + SEEN_MIN * 60000)) } };
-      const c = check(st, e, { ...ids, run, runOf }), def = KINDS[c.kind].events[c.ev], to = typeof def.to === 'function' ? def.to(c.data) : def.to;
+      const c = check(st, e, { ...ids, run, runOf, runsOf }), def = KINDS[c.kind].events[c.ev], to = typeof def.to === 'function' ? def.to(c.data) : def.to;
       // inbox-thread S3: first writer wins on the thread - another writer's fresh seen mark on the waiting messages holds it
       const held = c.kind === 'question' && (c.ev === 'reply' || c.ev === 'seen') ? seenFresh(st.items[c.id], now().getTime()) : null;
       if (held && held.who !== c.by) throw new RecordError(seenMessage(c.id, held), HELD_EXIT);
@@ -1412,8 +1422,8 @@ function recordCtx(stateDir, evIn, opts) {
     // META-ROADMAP S1: an item batch (norn road apply) names its own earlier creates as $n (n = index in the batch)
     const ref$ = v => (typeof v === 'string' && /^\$\d+$/.test(v) ? (primaries[Number(v.slice(1))]?.id ?? bad(`${v}: no earlier event ${v.slice(1)} in this batch`)) : v);
     for (let ev of evs) {
-    // Two dispatches may both see archived before either takes this lock. Only the first needs an unarchive event.
-    if (kind === 'lane' && ev.ev === 'unarchive' && ev.by === 'launcher' && st.items[ev.id]?.state === 'active' && liveRunForLane(runOf(ev.data?.run), ev.id, home?.id)) continue;
+    // Two dispatches may both see archived (or parked) before either takes this lock. Only the first needs the event.
+    if (kind === 'lane' && ['unarchive', 'unpark'].includes(ev.ev) && ev.by === 'launcher' && st.items[ev.id]?.state === 'active' && liveRunForLane(runOf(ev.data?.run), ev.id, home?.id)) continue;
     if (kind === 'item') {
       const d = { ...(ev.data || {}) };
       for (const k of ['parent', 'after']) if (k in d) d[k] = ref$(d[k]);

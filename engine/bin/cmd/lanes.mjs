@@ -319,11 +319,11 @@ export function deliverablesCmd(argv, env, out, err) {
       const qs = closeLandedQuestions(state, { project, dry });
       for (const c of qs) out(`${c.q} withdrawn - ${c.why}`);
       const ls = tickLanes(state, { project, dry });
-      for (const x of ls) out(x.act === 'unarchive' ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}${dry ? '' : `; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}`}) - ${x.why}`);
+      for (const x of ls) out(x.act ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}${dry ? '' : `; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}`}) - ${x.why}`);
       // another home's lane that is over by what this machine holds reads so in its state (lanestate.mjs away: landed there, its branch on main, or taken over here - the Old group)
       const away = lanesState(laneWorld(state, { policy: lanePolicy(project.policy) })).filter(s => s.state === 'away' && s.group === 'old');
       for (const s of away) out(`L:${s.lane} (home ${s.home}: read-only here - for home ${s.home}) ${s.reason}`);
-      out(`${dry ? 'DRY RUN - nothing written: ' : ''}${done.length} deliverable change(s), ${qs.length} question(s) withdrawn, ${ls.filter(x => !x.refused && x.act !== 'unarchive').length} lane(s) archived, ${ls.filter(x => x.act === 'unarchive').length} reopened${ls.some(x => x.refused) ? `, ${ls.filter(x => x.refused).length} refused` : ''}${away.length ? `; ${away.length} other-home lane(s) listed` : ''}`);
+      out(`${dry ? 'DRY RUN - nothing written: ' : ''}${done.length} deliverable change(s), ${qs.length} question(s) withdrawn, ${ls.filter(x => !x.refused && !x.act).length} lane(s) archived, ${ls.filter(x => x.act).length} reopened${ls.some(x => x.refused) ? `, ${ls.filter(x => x.refused).length} refused` : ''}${away.length ? `; ${away.length} other-home lane(s) listed` : ''}`);
       return 0;
     }
     if (sub === 'resolve') {   // META-DLV-R2: a ready resolve brief, dispatched through the normal `norn run` path (--queue)

@@ -16,7 +16,7 @@
 //            the fold is pending and foldPass (the tick) applies it when that run ends. No branch, worktree, source file or run is touched.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, homeOfId, RecordError, laneId } from './records.mjs';
+import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, homeOfId, RecordError, laneId, reopens } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { lastEv } from './dlvmerge.mjs';
@@ -63,13 +63,14 @@ export const lanesProbe = (policy, home = null) => ({ at, items, runs }) => {
  * The tick's step (PLAN 2.5 rule 9): it archives the lanes whose one answer says so - lanestate.mjs tickArchives over lanesState of the
  * world this state dir holds (the records, the deliverables, the scan in branches.json; the roadmap's stages left: the caller's, else
  * built here - the tree asks git) - each a lane archive event by role tick with { why (the state's reason), rule (the
- * state), worktree: removed | kept, at_risk? }. Archived lanes with live runs reopen as launcher, naming the run. Its own git probes
+ * state), worktree: removed | kept, at_risk? }. A lane its live run reopens (records.mjs reopens: archived, or parked before that stage was asked for) and whose
+ * start could not write it reopens here as launcher, naming the run. Its own git probes
  * stay the guard before the act: a worktree at risk or a branch tip main lacks refuses the archive, named in its out.
  * o: { now (ms), git, project (deliverables main, policy), dry, roadmap (lanestate.mjs roadmapLeft, when the caller built the tree; null = its
  * tree did not build), stop ((lanes reached, lanes in the walk) -> true: past the tick's limit, tick.mjs phaseClock past) }.
  * tick-limit S2: the probe walks its lanes by name from the one after the last it reached (lane-rules.json cursor) and stops where stop
  * says so: a lane not reached keeps its last unlanded entry, and a due lane not reached is archived by the next call.
- * -> [{ id, rule, why, worktree?, at_risk?, act?: unarchive, run? } | { id, rule, refused (the guard that held it and what lets it through) }]
+ * -> [{ id, rule, why, worktree?, at_risk?, act?: unarchive | unpark, run? } | { id, rule, refused (the guard that held it and what lets it through) }]
  */
 export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit(), dry = false, roadmap, stop = () => false } = {}) {
   const st = loadState(state), main = project.deliverables?.main || 'main', dlvs = deliverables(state);
@@ -94,12 +95,11 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   const lanes = new Map(Object.values(st.items).filter(l => l.kind === 'lane' && (!home || homeOfId(l.id) === home)).map(l => [laneNameIn(l.id, home), l]));
   const liveOf = name => (runsByLane.get(name) || []).find(r => LIVE.includes(r.state));
   for (const [name, l] of lanes) {
-    const live = liveOf(name);
-    if (l.state === 'archived' && live) {
-      const why = `${live.id} is ${live.state}: a lane with live work stays active`;
-      if (!dry) record(state, { kind: 'lane', ev: 'unarchive', id: l.id, by: 'launcher', data: { run: live.id, why } }, { views: project.views || {}, now: () => new Date(now), run: live.id });
-      out.push({ id: l.id, rule: 'live', act: 'unarchive', why, run: live.id });
-    }
+    const live = (runsByLane.get(name) || []).find(r => LIVE.includes(r.state) && reopens(l, r, st.items, home)), act = live && reopens(l, live, st.items, home);
+    if (!act) continue;
+    const why = act === 'unpark' ? `${live.id} runs a stage asked for after the park` : `${live.id} is ${live.state}: a lane with live work stays active`;
+    if (!dry) record(state, { kind: 'lane', ev: act, id: l.id, by: 'launcher', data: { run: live.id, why } }, { views: project.views || {}, now: () => new Date(now), run: live.id });
+    out.push({ id: l.id, rule: 'live', act, why, run: live.id });
   }
   const world = laneWorld(state, { now, policy: lanePolicy(project.policy), ...(roadmap === undefined ? {} : { roadmap }) });
   const mine = w => lanesState(w).filter(s => lanes.has(s.lane) && s.home === home);
