@@ -47,6 +47,16 @@ test('a missing head or a new DONE during the read cannot inherit the merge, eve
   r.pr(5); r.latch(C); assert.equal(r.row().merge_pr, 5);
 });
 
+// a MERGE run is named by no done, only by the pr event of the PR it opened. The newest merge of its lane answered for it: 56 of one project's 65 merge runs named another PR (22 December)
+test('a merge run answers with the PR it opened itself, whatever its lane has merged since', () => {
+  const state = mkTmp('dlv-pr-own-'), ev = (e, data, n, id) => record(state, { kind: 'deliverable', ev: e, id, data, by: 'launcher' }, { views: false, now: () => t(n) }), url = n => `https://github.com/o/r/pull/${n}`;
+  const id = ev('create', { repo: state, branch: 'feat/x', lane: 'x', tip: A, run: 'RUN-1' }, 1).id;
+  ev('pr', { number: 2, url: url(2), run: 'RUN-2' }, 2, id); ev('merged', { how: 'pr', pr: 2, url: url(2), merged_at: t(3).toISOString() }, 3, id);
+  ev('done', { tip: B, run: 'RUN-3', done_utc: t(5).toISOString() }, 5, id); ev('pr', { number: 7, url: url(7), run: 'RUN-4' }, 7, id); ev('merged', { how: 'pr', pr: 7, url: url(7), merged_at: t(8).toISOString() }, 8, id);
+  const said = (run, stage, n, end) => workByRecords({ id: run, state: 'exited', kind: 'run', created: t(n).toISOString(), data: { lane: 'x', branch: 'feat/x', stage }, end: { outcome: 'done' }, history: [{ ev: 'end', ts: t(end).toISOString(), data: {} }] }, [loadDeliverables(state)[id]]).what;
+  assert.deepEqual([said('RUN-1', 'S1', 0, 1), said('RUN-2', 'MERGE', 1, 2), said('RUN-3', 'S2', 4, 5), said('RUN-4', 'MERGE', 6, 7)], ['landed as PR #2', 'landed as PR #2', 'landed as PR #7', 'landed as PR #7']);
+});
+
 test('a later merge on the same lane for another run is not delivery of B', () => {
   const r = rig(), scan = { 'RUN-2': { own: 1, on_main: 'no' } };
   const other = { ...r.row(), state: 'merged', done_tip: A, run: 'RUN-1', merges: [t(7).toISOString()] };

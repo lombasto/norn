@@ -38,7 +38,7 @@ import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { NID, idNum } from './nid.mjs';
-import { answerOf, mergeLatch, wontLand, ownSays, DELIVERY_MS } from './dlvmerge.mjs';
+import { answerOf, mergeLatch, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, endEv, endMs } from './runchain.mjs';
 
@@ -260,24 +260,10 @@ function whereOf(r, s) {
     const kept = keptOf(d, n);
     if (kept) return dlv('dlv', kept.words, kept.at, { tone: 'amber', parked: kept.parked, mover: kept.who, ...track(n == null ? 'done' : 'pr') });
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
-    // the fact's time is when GitHub gave the answer (the tick's ask), never when a reader rebuilt its rows: an answer read 5 min after
-    // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; fix = the controller's (a fix run, which goes
-    // first: usageguard.mjs isPrFix, or its verdict on a held one); read = no answer, so no one is named to move it
-    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', ...track('pr') });
-    if (!row?.state) return gh(`PR #${n}: state not read from GitHub yet`, 'read');
-    if (row.state === 'closed') return gh(`PR #${n} closed without a merge: reopen, park or drop it`, 'fix');
-    // a red check comes first, whoever would merge: the fix run is the controller's. GitHub refuses Norn's ask for it as well, and that refusal read
-    // "Waits for you: approve PR #921" over a red check for 12.4 h (14 December)
-    if (row.checks === 'red') return gh(`PR #${n}: checks red, the controller queues its fix run`, 'fix');
-    if (row.auto || row.approved) return gh(`PR #${n} merges when its checks pass`);
-    // lane-pr-wait (code-heat's PR #749 read "Waits for you" while Norn waited on its rerun): with policy.pr.auto_merge on Norn merges
-    // the PR itself once its checks pass (mergeland.mjs autoMergeOpen, the tick), so it is yours only where Norn will not - the policy
-    // off, GitHub refused Norn's ask, a draft (Norn leaves drafts alone). The checks word is the tick's answer (prcache.mjs checksWord)
-    // look-pr S4: held by Norn for the controller's or the look verdict (deliverables.mjs autoOf): the controller moves it, not you
-    if (row.held) return gh(`PR #${n} open: auto-merge held (${row.held})`, 'fix');
-    if (!s.auto_merge || row.refused || row.draft) return gh(`PR #${n} open, awaits your approval`, 'approve');
-    return row.checks === 'pending' ? gh(`PR #${n}: checks running, merges when they pass`)
-      : row.checks === 'green' ? gh(`PR #${n}: checks green, Norn merges it on its next tick`) : gh(`PR #${n} merges when its checks pass`);
+    // what the open PR waits for and who moves it (dlvmerge.mjs prWaits). The fact's time is when GitHub gave the answer (the tick's ask), never when a reader
+    // rebuilt its rows: an answer read 5 min after the PR merged is as old as it is (C3 3.1, PR #501)
+    const p = prWaits(row, s.auto_merge);
+    return { where: 'pr', pr: n, what: `PR #${n}${p.what}`, mover: { norn: 'Norn', controller: 'the controller', you: 'you' }[p.who] ?? 'unknown', ask: p.ask, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', ...track('pr') };
   }
   // git answers only for the run it scanned, after that run ended (g is null before that)
   const git = (where, what, o = {}) => ({ where, what, key: 'work', src: 'git', at, since: end, ...o });
@@ -550,8 +536,10 @@ function queued(c) {
     const w = whereOf(build, s);
     progressOf(c, build);
     if (w.until) c.until.push(w.until);
-    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
-    return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is ${claimed ? 'starting' : 'queued'}`, 'Norn', at);
+    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}), ...(w.parked ? { parked: true } : {}) });
+    // parked by hand, or refused: nothing merges it, whatever is queued for it, and whoever holds it moves it
+    const kept = !claimed && w.where === 'dlv' && w.mover ? w : null;
+    return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is ${claimed ? 'starting' : 'queued'}${kept ? `; ${kept.what}` : ''}`, kept?.mover ?? 'Norn', at);
   }
   // a run the fill claimed is on its way to its start: never held, whatever the walk's last row said of it
   if (claimed) return c.out('starting', LANE_WORDS.queued(r, 'starting now: the fill claimed it'), 'Norn', at);
@@ -613,7 +601,7 @@ function ended(c) {
   // S4b: the intent of whoever stopped it from outside - waits: paused or blocked; closes: superseded, withdrawn or discarded
   const pq = parkQ(c), sv = stopOf(r), it = sv?.data?.intent ?? null, waits = ['paused', 'blocked'].includes(it?.kind), closes = !!it && !waits;
   progressOf(c, wr);
-  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
+  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}), ...(w.parked ? { parked: true } : {}) });
   c.read(w.at, w.src);
   if (w.until) c.until.push(w.until);
   // the next session is on its way, whatever the lane's record or a question says: the hand-off is said, never the stop it looks like
@@ -656,18 +644,14 @@ function ended(c) {
   // PLAN 2.4 row 4 (C1 F12): a login only you can renew; a vendor outage clears by itself (authguard.mjs: the held runs resume)
   if (o === 'auth') return authClassOf(r, s.auth) === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
-  // a PR GitHub has not answered for may wait for you or merge by itself: who moves it is unknown, and the line names no one (C3 3)
-  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, { read: 'unknown', fix: 'the controller' }[w.need] ?? 'Norn', at);
-  if (done && w.where === 'dlv' && w.mover) return c.out('landing', `${head}: ${w.what}`, w.mover, w.at);
-  // a lane held (norn lane claim) for a check: its holder moves it next (MAIL-b-388, solve-shack view3d-wgpu-plan S4)
-  const hold = holdOf(l, now);
-  if (done && w.where === 'dlv' && hold) {
-    const words = `held by ${holdWho(hold)} until ${hhmm(hold.until)}${hold.why ? ` (${hold.why})` : ''}`;
-    c.until.push(ts(hold.until));
-    c.F('hold', null, hold.ts, 'records', `the lane is ${words}`);
-    return c.out('landing', `${head}: ${w.what} - ${words}`, holdWho(hold), hold.ts);
+  // its way to main, moved by whom its own answer names (you; the controller; Norn; unknown: a PR GitHub has not answered for may wait for you or merge by itself, C3 3). A lane
+  // held (norn lane claim) for a check says so: its holder moves a merge nobody else holds (MAIL-b-388); an open PR merges under the hold
+  if (done && ['pr', 'dlv'].includes(w.where)) {
+    const hold = holdOf(l, now), words = hold ? `held by ${holdWho(hold)} until ${hhmm(hold.until)}${hold.why ? ` (${hold.why})` : ''}` : null;
+    if (hold) { c.until.push(ts(hold.until)); c.F('hold', null, hold.ts, 'records', `the lane is ${words}`); }
+    if (w.ask) return c.out('waits-you', `Waits for you: ${w.ask} PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at);
+    return c.out('landing', `${head}: ${w.what}${hold ? ` - ${w.mover ? 'the lane is ' : ''}${words}` : ''}`, w.mover ?? (hold ? holdWho(hold) : 'Norn'), w.where === 'dlv' && w.mover ? w.at : hold && !w.mover ? hold.ts : at);
   }
-  if (done && w.where === 'dlv') return c.out('landing', `${head}: ${w.what}`, 'Norn', at);
   if (w.where === 'reverted') return c.out('off-main', `${head}: ${w.what}`, 'the controller', at, 'land');
   if (w.where === 'off') c.acts.push('open-pr');
   if (['off', 'gone'].includes(w.where)) return c.out('off-main', `${head}; ${w.what}`, 'the controller', at, done ? 'land' : 'stopped');

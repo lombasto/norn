@@ -83,7 +83,8 @@ const rule = (b, q, choice, h) => { b.answer(q, choice, h); const at = { views: 
   record(b.state, { kind: 'question', ev: 'apply', id: q, by: 'checkin', data: { refs: [dec] } }, at); return dec; };
 const prWait = (b, said, pr = null) => { if (pr) b.policy({ pr }); const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, said); return d; };
 // Norn's auto-merge ask GitHub refused, as merge-land stores it (deliverables.mjs AUTO_FILE, noteAutoTry)
-const refuseAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, why: 'Pull request is in clean status', merge_state: null, at: iso(-0.2) });
+const FAILED12 = 'required check tests concluded FAILURE: not merged', CLEAN = 'Pull request is in clean status', NOT_ALLOWED = 'Auto merge is not allowed for this repository', AGAIN12 = `PR #12 open: GitHub refused the merge (${CLEAN}), Norn asks again within the hour`, DRAFT12 = 'PR #12 is a draft: Norn merges it once it is marked ready';
+const refuseAuto = (b, n, why = CLEAN) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, why, merge_state: null, at: iso(-0.2) });
 // look-pr S4b: Norn's auto-merge held for the look verdict, as mergeland.mjs holdAutoMerge stores it (held: true, the hold's why) - GitHub never asked
 const LOOK_HOLD = 'RM-2 look: no look verdict newer than its head', HELD12 = `PR #12 open: auto-merge held (${LOOK_HOLD})`;
 const holdAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, held: true, why: LOOK_HOLD, at: iso(-0.2) });
@@ -508,16 +509,34 @@ export const SCENARIOS = [
     row('landing', 'RUN-1 done (S1): PR #12: checks running, merges when they pass', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #12: checks running, merges when they pass']])],
   ['57c the same, its checks green', b => prWait(b, { checks: 'green' }),
     row('landing', 'RUN-1 done (S1): PR #12: checks green, Norn merges it on its next tick', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #12: checks green, Norn merges it on its next tick']])],
-  ['57d the same once GitHub refused Norn\'s auto-merge ask', b => { prWait(b, { checks: 'green' }); refuseAuto(b, 12); }, APPROVE12],
+  // a refusal that names no setting is GitHub's of the moment: Norn asks again on a new head, or within the hour (mergeland.mjs askAgain). It read "Waits for you: approve"
+  ['57d the same once GitHub refused Norn\'s auto-merge ask', b => { prWait(b, { checks: 'green' }); refuseAuto(b, 12); },
+    row('landing', `RUN-1 done (S1): ${AGAIN12}`, 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', AGAIN12]])],
+  // ... and one the repository does not allow is yours: no ask of Norn's will ever pass
+  ['57d4 the same, auto-merge not allowed in the repository', b => { prWait(b, { checks: 'green' }); refuseAuto(b, 12, NOT_ALLOWED); },
+    row('waits-you', 'Waits for you: merge PR #12 (RUN-1, S1)', 'you', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', `PR #12 open: auto-merge refused (${NOT_ALLOWED}) - merge it on GitHub`]])],
   // GitHub refuses the ask over a failed required check too: that PR needs its fix run, not your approval (buildprune's PR #921: 12.4 h, 14 December)
-  ['57d1 the same refusal over red checks', b => { prWait(b, { checks: 'red' }); refuseAuto(b, 12); },
+  ['57d1 the same refusal over red checks', b => { prWait(b, { checks: 'red' }); refuseAuto(b, 12, FAILED12); },
     row('landing', `RUN-1 done (S1): ${RED12}`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', RED12]])],
   ['57d3 checks red with GitHub auto-merge on', b => prWait(b, { checks: 'red', auto: true }),
     row('landing', `RUN-1 done (S1): ${RED12}`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', RED12]])],
+  // PR #349, 21 December: the failed check was run again and GitHub said so, the refusal over it still named a fix run for 28 min; an answer from before the refusal says nothing (57d1)
+  ['57d5 its failed check run again since the refusal', b => { const d = prWait(b, { checks: 'red' }); refuseAuto(b, 12, FAILED12); b.prRow(d, { checks: 'pending' }, -0.1); },
+    row('landing', 'RUN-1 done (S1): PR #12: checks running, merges when they pass', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #12: checks running, merges when they pass']])],
   // look-pr S4: a hold is no refusal - the controller's or the look verdict moves it, not you, and Norn does not merge it on its next tick
   ['57d2 the same once Norn held its auto-merge for the look verdict', b => { prWait(b, { checks: 'green' }); holdAuto(b, 12); },
     row('landing', `RUN-1 done (S1): ${HELD12}`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', HELD12]])],
-  ['57e a draft PR, its checks green', b => prWait(b, { checks: 'green', draft: true }), APPROVE12],
+  // Norn leaves a draft alone until it is marked ready: the controller's look, not your approval
+  ['57e a draft PR, its checks green', b => prWait(b, { checks: 'green', draft: true }),
+    row('landing', `RUN-1 done (S1): ${DRAFT12}`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', DRAFT12]])],
+  // a claim on the lane (norn lane claim) holds no open PR: Norn merges it under the hold, and the line says both
+  ['57f the lane held for a check, its PR open with the checks running', b => { prWait(b, { checks: 'pending' }); b.claim('x', 'my own look', 480, -2); },
+    row('landing', 'RUN-1 done (S1): PR #12: checks running, merges when they pass - the lane is held by the controller until 00:00Z (my own look)', 'Norn', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', 'PR #12: checks running, merges when they pass'], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])],
+  // a merge queued for work the controller holds back: nothing merges it, whatever is queued for it
+  ['57g a merge queued for a parked deliverable', b => { const r1 = done1(b); b.parkDlv(b.dlv('x', r1), 'my own check first'); b.queue('x', { stage: 'MERGE' }); },
+    row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued; its merge is parked by the controller until it is unparked: my own check first', 'the controller', 'RUN-2', 'MERGE', 'land',
+      [['delivery', 'RUN-1', 'its merge is parked by the controller until it is unparked: my own check first']])],
   ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
     row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
   // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11). 59: a done lane that made no
@@ -577,7 +596,7 @@ const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2
   '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/, /failed/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
   34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '3b': [/no run of it known here/], '37c': [/queued/, /home a/], '37e': [/queued/, /ended/], '37f': [/parked/i], '60c': [/the controller/, /failed/], '60d': [/relaunches it/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
   43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/],
-  '48c2': [/Finished/, /archive/], '48c3': [/Finished/, /archive/, /Awaiting/], '48c4': [/Finished/, /archive/], '57d1': [/approve/i], '57d3': [/merges when/], '64a': [/Norn/], '64b': [/Norn/], '64c': [/parked|refused/], '64d': [/parked/], '64f': [/RUN-1\b/],
+  '48c2': [/Finished/, /archive/], '48c3': [/Finished/, /archive/, /Awaiting/], '48c4': [/Finished/, /archive/], '57d': [/approve|you/i], '57d1': [/approve/i], '57d3': [/merges when/], '57e': [/approve|you/i], '57g': [/Norn/], '64a': [/Norn/], '64b': [/Norn/], '64c': [/parked|refused/], '64d': [/parked/], '64f': [/RUN-1\b/],
   '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': [...STOP_NEVER, /open a pull request/, /open-pr/], '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
   '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/],
   57: [/Norn resumes/, /not read/], 58: [/No run yet/, /Awaiting/], 59: [/landed/], '59b': [/landed/], '62a': [/Norn resumes/, /moves it/], '62b': [/Norn resumes/, /moves it/], '60a': [/crash/, /^(?!.*heartbeat 201).*lost/], '60b': [/crash/], 61: [/Finished/, /landed as PR #5;/],
@@ -798,7 +817,7 @@ const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the con
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '48f parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
-  '54 stopped, the controller: unreviewed run', '57a landing, the controller: unreviewed run', '57d1 landing, the controller: unreviewed run', '57d3 landing, the controller: unreviewed run', '57d2 landing, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '60d failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run',
+  '54 stopped, the controller: unreviewed run', '57a landing, the controller: unreviewed run', '57d1 landing, the controller: unreviewed run', '57d3 landing, the controller: unreviewed run', '57d2 landing, the controller: unreviewed run', '57e landing, the controller: unreviewed run', '57g landing, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '60d failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run',
   // lane-pr-wait S2: a park on questions its why names, ruled or not, is its parker's to lift
   '63a parked, the check-in: parked lane', '63b parked, the check-in: parked lane', '63c parked, the check-in: parked lane'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {

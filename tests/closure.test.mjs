@@ -149,10 +149,11 @@ test('its deliverable answers for a run whose commits the scan finds on no branc
 
 // 366 of the 366 DONE runs whose own diff had files got a deliverable, at most 166 s after their end; 41 changed nothing (both projects, to 22 December)
 test('until a scan has read a done run its own end speaks: nothing changed made no commit, a change is a delivery on its way for 5 min, then not checked', () => {
-  const r = files => { const x = run('RUN-9', { outcome: 'done' }); x.end.own_diff = { files }; return x; }, at = m => Date.parse(AT) + m * 60e3;
+  const r = (files, head = files ? H : B) => { const x = run('RUN-9', { outcome: 'done', head }); x.end.own_diff = { files }; return x; }, at = m => Date.parse(AT) + m * 60e3;
   const says = (x, now, runs = {}) => { const c = runClosure(x, { now, items: items(x), facts: facts(runs) }); return [c.state, c.words]; };
   assert.deepEqual(says(r(0), at(1)), ['closed', 'made no commit']);
   assert.deepEqual([says(r(3), at(1)), says(r(3), at(5))], [['unknown', 'its delivery is being recorded'], ['unknown', 'not checked against git yet']]);
+  assert.deepEqual(says(r(0, H), at(1)), ['unknown', 'its delivery is being recorded'], 'a merge commit changes no file of its own, and it is work: RUN-2070 read "no commit"');
   assert.deepEqual(says(r(0), at(1), { 'RUN-9': { own: 2, on_main: 'yes', how: 'on main', took: null } }), ['closed', '2 commits on main (on main)'], 'the scan answers once it has read it');
   assert.deepEqual(says(run('RUN-9', { outcome: 'done' }), at(1)), ['unknown', 'not checked against git yet'], 'an end with no diff says nothing');
 });

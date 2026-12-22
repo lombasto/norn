@@ -164,7 +164,7 @@ test('S2: a PR closed without a merge is due at once - ONE reopen / park / drop 
   const r = s.row();
   assert.deepEqual([r.pr.number, r.pr.state, r.pr.stuck, Date.parse(r.pr.since)], [7, 'closed', false, at(-2).getTime()]);
   assert.equal(r.due, true, 'closed: due at once');
-  assert.deepEqual([r.why_not.text, r.why_not.warn], ['PR #7 closed without a merge', true]);
+  assert.deepEqual([r.why_not.text, r.why_not.warn], ['PR #7 closed without a merge: reopen, park or drop it', true]);
   const q0 = mq(s);
   assert.deepEqual(q0.rows.map(x => x.id), [], 'never picked, updated or batched again');
   assert.deepEqual(q0.held.map(h => [h.id, h.why]), [[s.id, 'PR #7 closed without a merge: the owner is asked']]);
@@ -184,7 +184,7 @@ test('S2: a PR closed without a merge is due at once - ONE reopen / park / drop 
   assert.equal(s.qs().length, 1);
   assert.match(askDeliverable(s.state, s.id, { project: s.p, nowMs: NOW }).refused, /already asked Q-/);
   const r2 = s.row();
-  assert.deepEqual([r2.due, r2.asked, r2.why_not.text], [false, Q.id, `PR #7 closed without a merge (asked ${Q.id})`]);
+  assert.deepEqual([r2.due, r2.asked, r2.why_not.text], [false, Q.id, `PR #7 closed without a merge: reopen, park or drop it (asked ${Q.id})`]);
   assert.equal(mq(s).held[0].why, `PR #7 closed without a merge: the owner is asked (asked ${Q.id})`);
   assert.match(formatDeliverable(r2), new RegExp(`PR #7 closed \\| asked ${Q.id}`));
   assert.match(renderDeliverable(r2, { now: NOW }), /PR #7 closed/);
@@ -201,7 +201,7 @@ test('S2: a young open PR is the ask itself (not due, refused); past policy.pr.s
   const r = s.row();
   assert.deepEqual([r.pr.state, r.pr.stuck, r.due], ['open', false, false], 'no GitHub answer yet: open; DONE 30 h ago, yet not due');
   assert.deepEqual(askPr(s), []);
-  assert.equal(askDeliverable(s.state, s.id, { project: s.p, nowMs: NOW }).refused, `${s.id}: PR #7 is open: it waits for the owner on GitHub (asked again after 72 h)`);
+  assert.equal(askDeliverable(s.state, s.id, { project: s.p, nowMs: NOW }).refused, `${s.id}: PR #7: state not read from GitHub yet (asked again after 72 h)`);
   assert.equal(s.qs().length, 0);
   assert.equal(s.row(NOW + 69 * 3600e3).pr.stuck, false, '71 h');
   const late = s.row(NOW + 71 * 3600e3);

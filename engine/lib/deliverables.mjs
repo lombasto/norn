@@ -13,8 +13,8 @@ import { fold, readEvents, recordsFile, loadState, loadShared, record, RecordErr
 import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
-import { atomicWrite, POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds } from './dlvmerge.mjs';
+import { atomicWrite, autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, prWaits, rerunOf } from './dlvmerge.mjs';
 import { memo } from './livestate.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
@@ -115,9 +115,10 @@ function prsOf(it, merged, prs, tries) {
 // pr-ask S4 (DEC-a-706): GitHub auto-merge of a PR - draft (GitHub's answer), auto (on: GitHub's answer, or Norn's later ask that GitHub
 // took), refused (Norn's last ask, in GitHub's words, unless GitHub says it is on). c = the cached answer, t = Norn's last ask (AUTO_FILE).
 // look-pr S4: held (a try Norn wrote held: the controller's or the look verdict holds it, mergeland.mjs holdAutoMerge) is no refusal -
-// GitHub was never asked: held = the hold's why, refused null
-const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto, off = !auto && !!t && !t.on;
-  return { draft: !!c?.draft, auto, held: off && t.held ? t.why : null, refused: off && !t.held ? t.why : null }; };
+// GitHub was never asked: held = the hold's why, refused null. wait: what Norn itself waits for before it asks. Both are of the head they were
+// asked for, and of the checks they were asked over: a fix run's push, or a failed check run again (rerunOf), leaves its "concluded FAILURE" behind before the tick asks again
+const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto, off = !auto && !!t && !t.on, here = off && !t.held && !(t.head && c?.head && t.head !== c.head) && !rerunOf(c, t);
+  return { draft: !!c?.draft, auto, held: off && t.held ? t.why : null, refused: (here && t.why) || null, wait: (here && t.wait) || null }; };
 // a PR that ended before t: GitHub's merged / closed answer (deliverables-pr.json), or the `merged` event the tick latched for it
 const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'MERGED' ? c.merged_at : c?.state === 'CLOSED' ? c.closed_at : null;
   return Date.parse(end) < t || it.history.some(h => h.ev === 'merged' && h.data?.url === url && Date.parse(h.data.merged_at || h.ts) < t); };
@@ -131,11 +132,11 @@ function lastPr(it, prs, tries) {
   const c = prs[url];
   // A merged PR that did not deliver this DONE belongs in history only. It must not stand in the way of the next PR.
   if (c?.state === 'MERGED' && mergeLatch(it)?.merged?.data?.url !== url) return null;
-  return { pr: { url, number: e.data.number ?? null, state: c ? prWord(c) : 'open', since: e.ts, ...autoOf(c, tries[url]) }, c };
+  return { pr: { url, number: e.data.number ?? null, state: c ? prWord(c) : 'open', since: e.ts, checks: c?.checks ?? null, at: c?.at ?? null, ...autoOf(c, tries[url]) }, c };
 }
 /** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
  *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
- *  state open | approved | merged | closed, auto, approved, draft, held, refused (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
+ *  state open | approved | merged | closed, auto, draft, held, refused, wait (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
  *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr).
  *  late: { <url>: merge time } - the PRs GitHub merged that no `merged` event names. The latch is for the newest DONE alone (latchMerged), so a PR that merged once the next stage had
  *  ended has none: PR #977's run read "PR #978: checks running" for 49 min after its own merge (17 December) */
@@ -143,7 +144,7 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
   const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
   for (const it of Object.values(items)) {
     const l = lastPr(it, prs, tries), of = ev => it.history.filter(h => h.ev === ev).map(h => h.data?.url), named = of('merged'), late = of('pr').filter(u => prs[u]?.state === 'MERGED' && !named.includes(u));
-    if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', draft: l.pr.draft, held: l.pr.held, refused: l.pr.refused, checks: l.c.checks ?? null, at: l.c.at ?? null };
+    if (l?.c) { const { url, since, ...pr } = l.pr; out[it.id] = pr; }
     if (late.length) (out[it.id] ??= {}).late = Object.fromEntries(late.map(u => [u, prs[u].merged_at]));
   }
   return out;
@@ -256,7 +257,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items), {}, fixFacts(stateDir));   // an unreadable state: no runs, so no queue positions in the why words (the deliverables still list)
   const readNotes = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
   const mq = loadMqWhy(stateDir), fill = loadFillWhy(stateDir);   // land-push: the merge queue's skip of each branch; merge-slot: why each queued merge waits
-  const rows = liveAfters(later.map(f => f())).map(r => ({ ...r, state_word: stateWord(r), why_not: whyNotMerged(r, { items: st.items, queue, readNotes, mq, fill }) }));
+  const rows = liveAfters(later.map(f => f())).map(r => ({ ...r, state_word: stateWord(r), why_not: whyNotMerged(r, { items: st.items, queue, readNotes, mq, fill, merges: autoMergeOn(project.policy) }) }));
   scanner.finish();
   writeCache(stateDir, cache, before);
   rows.sort((a, b) => b.days - a.days);
@@ -572,7 +573,7 @@ export function askDeliverable(stateDir, id, { project = {}, by = 'checkin', now
   if (!row.lane) return { refused: NO_LANE(id) };
   const held = row.pr && row.pr.state !== 'merged' ? row.pr : null;
   if (held && held.state !== 'closed' && !held.stuck)
-    return { refused: `${id}: PR #${held.number ?? '?'} is open: ${held.auto ? 'it merges on GitHub when its checks pass' : 'it waits for the owner on GitHub'} (${stuckH ? `asked again after ${stuckH} h` : 'never asked while open: policy.pr.stuck_h is 0'})` };
+    return { refused: `${id}: PR #${held.number ?? '?'}${prWaits(held, autoMergeOn(project.policy)).what} (${stuckH ? `asked again after ${stuckH} h` : 'never asked while open: policy.pr.stuck_h is 0'})` };
   if (row.asked) return { refused: `${id} already asked ${row.asked} (one question per deliverable; a park resurfaces after ${cfg.park_days} d, a new PR starts a new cycle)` };
   if (row.park && !row.park.expired) return { refused: `${id} is parked (${row.park.why}); it comes back after ${cfg.park_days} d` };
   const data = held ? prQuestion(row, cfg, ms, by) : mergeQuestion(row, cfg, by);

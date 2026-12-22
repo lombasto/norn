@@ -276,12 +276,12 @@ test('the tick turns auto-merge on for a ready PR without it (a draft marked rea
   assert.deepEqual(tick(), []); assert.equal(fg.merges().length, 3);
 });
 
-// the lane's words for its open PR (merges when its checks pass, or waits for your approval) are tests/lane-state.test.mjs's rows
-test('the words of an open PR by auto-merge state: merges when its checks pass, draft, awaiting approval', () => {
-  const row = pr => ({ id: 'DLV-2', state: 'done', record_state: 'open', lane: 'a', branch: 'norn/a', pr: { url: 'u', number: 9, state: 'open', ...pr } });
-  assert.deepEqual(whyNotMerged(row({ auto: true })), { kind: 'pr', text: 'PR #9 open: merges when its checks pass', warn: false, url: 'u' });
-  assert.equal(whyNotMerged(row({ draft: true })).text, 'PR #9 open (draft), awaiting approval');
-  assert.equal(whyNotMerged(row({})).text, 'PR #9 open, awaiting approval');
+// every word of an open PR, for the lane row and the drawer alike: tests/lane-state.test.mjs (57 to 57g), tests/overview-truth.test.mjs
+test('the words of an open PR by auto-merge state: merges when its checks pass, a draft, yours to approve with the policy off', () => {
+  const row = pr => ({ id: 'DLV-2', state: 'done', record_state: 'open', lane: 'a', branch: 'norn/a', pr: { url: 'u', number: 9, state: 'open', at: '2026-12-22T10:00:00Z', ...pr } });
+  assert.deepEqual(whyNotMerged(row({ auto: true })), { kind: 'pr', text: 'PR #9 merges when its checks pass', warn: false, url: 'u' });
+  assert.equal(whyNotMerged(row({ draft: true })).text, 'PR #9 is a draft: Norn merges it once it is marked ready');
+  assert.equal(whyNotMerged(row({}), { merges: false }).text, 'PR #9 open, awaits your approval');
 });
 
 test('a stuck PR with auto-merge on: its question says the checks have not passed; the young open one is refused in the words of auto-merge', () => {
@@ -289,7 +289,7 @@ test('a stuck PR with auto-merge on: its question says the checks have not passe
   record(b.state, { kind: 'deliverable', ev: 'pr', id: b.dlv, by: 'launcher', data: { url, number: 50, repo: 'o/r', head: 'feat/a', base: 'main', merge: 'abc' } }, { views: false });
   fs.writeFileSync(path.join(b.state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: true, head: b.f.tip } }));
   const project = { ...b.P, policy: { pr: { stuck_h: 1 } } };
-  assert.match(askDeliverable(b.state, b.dlv, { project }).refused, /PR #50 is open: it merges on GitHub when its checks pass/);
+  assert.match(askDeliverable(b.state, b.dlv, { project }).refused, /PR #50 merges when its checks pass/);
   const a = askDeliverable(b.state, b.dlv, { project, nowMs: Date.now() + 2 * 3600e3 });
   assert.ok(a.id, JSON.stringify(a));
   const q = fold(readEvents(recordsFile(b.state, 'question'))).items[a.id];
