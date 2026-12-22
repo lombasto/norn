@@ -26,7 +26,7 @@ import { normRepo } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
 import { endEv } from './runchain.mjs';
-import { answerOf, lastEv } from './dlvmerge.mjs';
+import { answerOf, lastEv, mergeLatch } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { intentWords } from './stopintent.mjs';
 
@@ -133,8 +133,9 @@ function ownOf(r, facts) {
   return { n: f.own ?? null, on_main: f.on_main, how: f.how ?? null, took: f.took ?? null, reachable: f.reachable ?? null };
 }
 
-// the newest open / parked deliverable of the run's branch or lane, not merged
-const dlvOf = (r, dlvs) => { const b = r.end?.branch, lane = r.data?.lane; return (dlvs || []).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !x.merged && ((b && x.data?.branch === b) || (lane && x.data?.lane === lane))).sort((a, b2) => idNum(b2.id) - idNum(a.id))[0] || null; };
+// the newest open / parked deliverable of the run's branch or lane, not merged since its last DONE. Its `merged` field alone is an earlier round's
+// too: from a lane's second round on, work that waited for its merge read "open a pull request, or drop them"
+const dlvOf = (r, dlvs) => { const b = r.end?.branch, lane = r.data?.lane; return (dlvs || []).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !mergeLatch(x)?.merged && ((b && x.data?.branch === b) || (lane && x.data?.lane === lane))).sort((a, b2) => idNum(b2.id) - idNum(a.id))[0] || null; };
 // work-order W5 (PLAN 5.2): a deliverable carries only a branch origin has - the scan's row of it says local when only this machine has
 // it (no row, no scan yet: not known as unpushed). Its push is the run's end's step (lanes.mjs landLane), the tick's the sweep
 const unpushed = (d, rows) => !!d?.data?.branch && rowsOf(rows).name.get(d.data.branch)?.[1]?.where === 'local';

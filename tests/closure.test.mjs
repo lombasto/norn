@@ -64,7 +64,7 @@ test('commits off main with a queued run on the lane read carried and name that 
   assert.equal(c.state, 'carried'); assert.equal(c.carried_by.id, 'RUN-11'); assert.match(c.words, /RUN-11/); assert.equal(c.mark.tone, 'blue');
   const p = close(r, { items: items(r), facts: f, rows: [branchRow({ ahead: 2, merged: false, pr: { number: 12, state: 'open', url: null } })] });
   assert.equal(p.state, 'carried'); assert.equal(p.carried_by.kind, 'pr'); assert.equal(p.words, '2 commits not on main: pull request #12 is open for them');
-  const dl = close(r, { items: items(r), facts: f, dlvs: [{ id: 'DLV-3', kind: 'deliverable', state: 'open', data: { branch: 'norn/x' } }] });
+  const dl = close(r, { items: items(r), facts: f, dlvs: [{ id: 'DLV-3', kind: 'deliverable', state: 'open', data: { branch: 'norn/x' }, history: [] }] });
   assert.equal(dl.carried_by.id, 'DLV-3');
   const later = run('RUN-12', { base: H, head: 'd'.repeat(40), review: acted });   // starts from RUN-10's end commit
   assert.equal(close(r, { items: items(r, later), facts: f }).carried_by.id, 'RUN-12');
@@ -74,12 +74,16 @@ test('commits off main with a queued run on the lane read carried and name that 
 // fact "carried" needs; a branch only this machine has is work at risk (red), and the words name the missing push
 test('a deliverable whose branch is not on origin does not make its run carried; pushed, it does', () => {
   const r = run('RUN-13', { outcome: 'done' }), f = facts({ 'RUN-13': { own: 2, on_main: 'no', how: null, took: null, reachable: true } });
-  const dlvs = [{ id: 'DLV-4', kind: 'deliverable', state: 'open', data: { branch: 'norn/x', lane: 'x' } }];
+  const dlvs = [{ id: 'DLV-4', kind: 'deliverable', state: 'open', data: { branch: 'norn/x', lane: 'x' }, history: [] }];
   const local = close(r, { items: items(r), facts: f, dlvs, rows: [branchRow({ ahead: 2, merged: false, where: 'local' })] });
   assert.equal(local.state, 'off-main'); assert.equal(local.carried_by, null); assert.equal(local.mark.tone, 'red');
   assert.equal(local.words, '2 commits not on main: DLV-4\'s branch norn/x is not on origin - the run\'s end or the tick pushes it');
   const pushed = close(r, { items: items(r), facts: f, dlvs, rows: [branchRow({ ahead: 2, merged: false, where: 'both' })] });
   assert.equal(pushed.state, 'carried'); assert.equal(pushed.carried_by.id, 'DLV-4');
+  // a lane's second round on the same deliverable: the merge of its first is no merge of this one, so its new DONE waits for one
+  const ev = (e, m, data = {}) => ({ ev: e, ts: `2026-12-01T1${m}:00:00.000Z`, data }), again = [ev('create', 0, { run: 'RUN-1' }), ev('merged', 1, { how: 'pr', pr: 7 }), ev('done', 2, { run: 'RUN-12' })];
+  const second = h => close(r, { items: items(r), facts: f, dlvs: [{ ...dlvs[0], merged: h[1].data, history: h }], rows: [branchRow({ ahead: 2, merged: false, where: 'both' })] });
+  assert.equal(second(again).carried_by?.id, 'DLV-4'); assert.equal(second(again.slice(0, 2)).state, 'off-main', 'merged and no DONE since: it carries nothing more');
 });
 
 test('commits off main, nothing after them, read off-main; with a drop event they read dropped', () => {
