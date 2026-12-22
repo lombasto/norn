@@ -344,7 +344,7 @@ export default cx => {
         let out;
         try { out = await requeueRunAsync({ state: p.state, run: r.id, by: 'dashboard', why: `priority ${data.priority} set on the dashboard`, priority: data.priority }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
         await viewsA(p);
-        if (plans.has(p.name)) plans.get(p.name).at = 0;   // the next Plan read asks again
+        if (plans.has(p.name)) plans.get(p.name).due = true;   // the refresher's next tick asks again
         return { ok: true, ...out };
       },
       'POST /api/stop': async ({ data }) => { const p = cx.projectOf(data);

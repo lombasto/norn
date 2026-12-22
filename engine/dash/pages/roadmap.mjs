@@ -162,7 +162,7 @@ function rmTop(d, ctx) {
     <label class="small"><input type="checkbox" data-rmf="live"${f.live ? ' checked' : ''}> live only</label><label class="small"><input type="checkbox" data-rmf="drift"${f.drift ? ' checked' : ''}> drift only</label>
     ${rmFiltered(f) ? `<span class="small mute">showing ${shown} of ${items.length}</span><button type="button" data-act="rm-clear">show all</button>` : ''}</div>
   ${rmLegend()}
-  <div class="small mute rmsrc">${esc(d.title || d.project)} · ${c.items || 0} items in ${(d.themes || []).length} themes · derived ${esc(fmtTime(d.generated, ctx.now))}${d.error ? ` · <span class="chip bad">error</span> ${esc(d.error)}` : ''}</div>`;
+  <div class="small mute rmsrc">${esc(d.title || d.project)} · ${c.items || 0} items in ${(d.themes || []).length} themes · derived ${esc(fmtTime(d.generated, ctx.now))}${d.error ? ` · <span class="chip bad">error</span> ${esc(d.error)}` : d.failed ? ` · <span class="chip warn">not refreshed since</span> ${esc(d.failed)}` : ''}</div>`;
 }
 const rmThemeOf = (d, id) => (d.themes || []).find(t => rmFlat(t.children || []).some(i => i.id === id))?.id ?? null;
 function rmAudit(d, ctx) {
@@ -295,7 +295,7 @@ export function renderRmEditor(d, id, ctx = {}) {
 // edit needs one project's records and its page token flow). An open root is that project's tree in the tree form (no view switch,
 // no filters, no audit, no edit button); its DOM ids and a deep link (#rm-<project>.RM-n, which opens its root) carry the project.
 function rmProj(t, ctx) {
-  const name = t.project, f = ctx.rm || {}, c = t.counts || {}, err = t.error ? `<span class="chip bad">error</span> <span class="small">${esc(t.error)}</span>` : '';
+  const name = t.project, f = ctx.rm || {}, c = t.counts || {}, err = t.error ? `<span class="chip bad">error</span> <span class="small">${esc(t.error)}</span>` : t.failed ? `<span class="chip warn">not refreshed since ${esc(fmtTime(t.generated, ctx.now))}</span> <span class="small">${esc(t.failed)}</span>` : '';
   const go = `<button type="button" class="rmopen" data-act="rm-project" data-rm-project="${esc(name)}">Open ${esc(name)}</button>`;
   if (!(t.themes || []).length) return `<div class="rmproj none" id="rmp-${esc(name)}"><b>${esc(name)}</b> ${err || '<span class="mute small">no roadmap yet</span>'}${go}</div>`;
   const deep = f.proj === name && f.item, sub = { ...ctx, project: name, rmPid: name, rm: deep ? { item: f.item } : {} };

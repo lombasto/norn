@@ -282,14 +282,15 @@ export default cx => {
   }
   // DELIVERABLES-SPEC 3: `norn deliverables --json --all` in a child process (git never blocks a poll), per project, run by the
   // refresher (at boot, then every o.deliverablesTtlMs, 60 s) and served from its cache. The child keeps its own git cache in the state
-  // dir. Never waits on git: before the first answer it returns { rows: [], pending: true } (the stream's derived event re-renders).
+  // dir. Never waits on git: before the first answer it returns { rows: [], pending: true } (the stream's derived event re-renders). A read
+  // that failed keeps the last rows beside its error: none of them read as if no deliverable had a PR.
   const dlv = new Map();
   function refreshDlv(p) {
     let c = dlv.get(p.name);
     if (!c) { c = { at: 0, val: null, busy: null }; dlv.set(p.name, c); }
     if (!c.busy && Date.now() - c.at > (o.deliverablesTtlMs ?? 60000)) {
       c.busy = (p.file ? kid(process.execPath, [META_CLI, 'deliverables', '--json', '--all', '--project', p.file, '--state', p.state], { timeout: 120000 }).then(s => JSON.parse(s)) : Promise.resolve({ rows: [] }))
-        .catch(e => ({ rows: [], error: 'deliverables: ' + String(e.message).slice(0, 300) }))
+        .catch(e => ({ rows: c.val?.rows ?? [], error: 'deliverables: ' + String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, rows: (v.rows || []).map(r => ({ ...r, project: p.name })) }; c.sig = dlvHash(c.val.rows, c.val.error, Math.floor(Date.now() / 3600e3)); c.at = Date.now(); c.busy = null; return c.val; });
     }
   }
@@ -297,15 +298,22 @@ export default cx => {
   const backlogOf = ps => backlogOfParts(ps.map(p => ({ name: p.name, d: deliverablesOf(p), max: backlogMax(policyOf(p).policy) })));
   // META-PLAN R1: the plan = `norn plan --json` in a child process (the fill walk samples the CPU for 1 s and asks git: never on a
   // poll), per project once a page asked, run by the refresher; before the first answer { pending: true }. R2: with the dashboard's
-  // own budget file, so the Plan's weekly stop is the one every other tab shows (one source)
-  const plans = new Map();
-  const planOf = p => { let c = plans.get(p.name); if (!c) { c = { at: 0, val: null, busy: null, basis: null }; plans.set(p.name, c); }   // the refresher's next tick runs it
+  // own budget file, so the Plan's weekly stop is the one every other tab shows (one source). at: when its last good answer came, tried: when
+  // its last child ended (fails: how many failed in a row), asked: the last request that showed it, due: ask now (none yet, a requeue)
+  const plans = new Map(), PLAN_OLD_MS = 300e3;
+  const planOf = p => { let c = plans.get(p.name); if (!c) { c = { at: 0, tried: 0, fails: 0, asked: 0, due: true, val: null, busy: null, basis: null }; plans.set(p.name, c); }   // the refresher's next tick runs it
+    c.asked = Date.now();
     return c.val ? { ...c.val, pending: false } : { project: p.name, pending: true }; };
+  /** the refresher's test (basis: the records', git's and the pause files' sigs now): when due; after a failure by the clock alone (cx.retryDue);
+   *  on a new basis at most every planTtlMs; and while a page shows it every 5 min - what a queued run waits for (the usage guard, a login,
+   *  a free slot) goes by with no record */
+  const planDue = (c, basis) => { const now = Date.now(), ttl = o.planTtlMs ?? 30000;
+    return !c.busy && (c.due || (c.fails ? cx.retryDue(c.tried, c.fails, ttl) : now - c.tried > ttl && (c.basis !== basis || (now - c.at > PLAN_OLD_MS && now - c.asked < PLAN_OLD_MS)))); };
   function refreshPlan(p, c, basis) {
-    c.basis = basis;
+    c.basis = basis; c.due = false;
     c.busy = kid(process.execPath, [META_CLI, 'plan', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state, ...(o.budgetFile ? ['--budget', o.budgetFile] : [])], { timeout: 120000 }).then(s => JSON.parse(s))
-        .catch(e => ({ error: String(e.message).slice(0, 300) }))
-        .then(v => { c.val = { ...v, project: p.name }; c.at = Date.now(); c.busy = null; c.hash = planHash(v, Math.floor(Date.now() / 3600e3)); return c.val; });
+        .then(v => { c.at = Date.now(); c.fails = 0; return v; }, e => { const why = String(e.message).slice(0, 300); c.fails++; return c.val && !c.val.error ? { ...c.val, failed: why } : { error: why }; })
+        .then(v => { c.val = { ...v, project: p.name }; c.tried = Date.now(); c.busy = null; c.hash = planHash(v, Math.floor(Date.now() / 3600e3)); return c.val; });
   }
   return {
     routes: {
@@ -357,6 +365,6 @@ export default cx => {
     // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
     prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state), collideFile(p.state)], stats: [briefsDirOf(p)] }),
     sig: p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-' }),   // the deliverables' and the plan's content hashes: the stream's `derived` parts dlv, plan
-    share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, refreshPlan },
+    share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, planDue, refreshPlan },
   };
 };

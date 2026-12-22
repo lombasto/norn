@@ -2,11 +2,13 @@
 // read failed, GET /api/lanes's backlog read a calm 0 (backlogOf took the empty rows and dropped the error) while the merge queue
 // could be full. The answer now names the project and the reason (backlog.error), the page says it in words instead of a number,
 // and a read still in flight reads pending, no error.
+// Any refresher's child that failed (deliverables, roadmap, plan) keeps its last answer beside the error and is asked again by itself.
 // reads: engine/dash/routes/lanes.mjs, engine/dash/pages/lanes.mjs, engine/dash/cells.mjs, engine/lib/deliverables.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
+import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { backlogOfParts } from '../engine/dash/routes/lanes.mjs';
 import { lanes } from '../engine/dash/pages/lanes.mjs';
@@ -27,6 +29,30 @@ test('backlog-error 1: a project whose deliverables read fails names itself and 
     assert.match(b.error, /^kestrel: deliverables: \S/, 'it names the project and the reason');
     assert.doesNotMatch(b.error, /\n|other:/, 'one line; the project that read fine is not named');
     assert.match((await f.get('/api/lanes?project=other')).data.backlog.error ?? 'none', /^none$/, 'a project read fine carries no error');
+  } finally { await f.done(); }
+});
+
+// A roadmap or plan child that failed once was not asked again until a record or git changed, and its empty tree read "next stage unknown" on
+// every landed lane meanwhile. The same broken project file fails the three children; writing it back is no record and no git move
+test('a refresher\'s child that failed keeps its last answer, says why, and is asked again by itself', async () => {
+  const f = await fixture({ dash: { deliverablesTtlMs: 100, planTtlMs: 100 } }), good = fs.readFileSync(f.pa.file, 'utf8'), S = f.pa.state;
+  const item = (title, o = {}) => record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title, kind: 'item', ...o } }, { views: false }).id;
+  const ask = async () => { const [road, plan, dlvs] = await Promise.all(['roadmap', 'plan', 'deliverables'].map(async x => (await f.get(`/api/${x}?project=kestrel`)).data)); return { road, plan: plan.parts[0], dlvs }; };
+  const titles = t => (t.themes ?? []).flatMap(x => x.children ?? []).map(x => x.title), until = async (what, ok) => { for (let a, i = 0; i < 1500; i++) { a = await ask(); if (ok(a)) return a; await wait(100); } throw new Error(`${what}: never came`); };
+  try {
+    const parent = item('Theme', { kind: 'theme' }); item('First', { parent });
+    record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'owner/demo', branch: 'norn/kept', lane: 'kept', delivers: 'kept' } }, { views: false });
+    await until('the three first answers', a => titles(a.road).includes('First') && !a.plan.pending && a.dlvs.rows.some(r => r.branch === 'norn/kept'));
+    fs.writeFileSync(f.pa.file, JSON.stringify({ ...JSON.parse(good), vars: { home: 'x' } }));
+    item('Second', { parent });
+    const bad = await until('the three failures', a => a.road.failed && a.plan.failed && a.dlvs.error);
+    assert.match(bad.road.failed, /^roadmap: \S/); assert.equal(bad.road.error, undefined);
+    assert.deepEqual(titles(bad.road), ['First'], 'the last good tree stands');
+    assert.ok(Array.isArray(bad.plan.upnext), 'the last good plan stands'); assert.equal(bad.plan.error, undefined);
+    assert.ok(bad.dlvs.rows.some(r => r.branch === 'norn/kept'), 'the last rows stand beside the error');
+    fs.writeFileSync(f.pa.file, good);
+    const again = await until('the three retries', a => !a.road.failed && !a.plan.failed && !a.dlvs.error);
+    assert.deepEqual(titles(again.road), ['First', 'Second']);
   } finally { await f.done(); }
 });
 
