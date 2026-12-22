@@ -854,7 +854,8 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 // file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's
 const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (heartbeat.mjs hbLate)',
   '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)', '14b2': 'the same of a resume that runs under an id of its own' };
-const ACT_STATES = ['stopped', 'failed', 'off-main', 'handoff'], noGit = () => null, crlf = /\r?\n/;
+// landings that wait for the controller: a PR closed, red, held for a verdict or a draft, a merge refused. Not one they park (12f, 57g) or hold (23) themselves
+const ACT_STATES = ['stopped', 'failed', 'off-main', 'handoff'], ACT_LANDS = ['12e', '12i', '12j', '57a', '57d1', '57d2', '57d3', '57e'], noGit = () => null, crlf = /\r?\n/;
 for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
   const fx = laneFixture(build), st = laneState(laneSnap(fx.world, lane)), line = stateLine(st), rows = laneRows(fx.world, { all: true }).map(l => ({ ...l, project: 'p' })), row = rows.find(l => l.name === lane);
   const card = dash.cardOf(row, null);
@@ -872,7 +873,7 @@ for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${n
   if (!HELD_NOT[k]) assert.deepEqual(mine, listed ? [`- ${lane}: ${line}`] : [], 'STATUS.md says the row\'s line and no other');
   else { const fst = lanesState(laneWorld(fx.state, { now: NOW, policy: fx.world.policy }), { all: true }).find(s => s.lane === lane);
     assert.deepEqual([mine, fst.who], [[`- ${lane}: ${stateLine(fst)}`], st.who], `STATUS.md cannot hold ${HELD_NOT[k]}: its line names the row's who`); }
-  const asked = st.who === 'the controller' && (ACT_STATES.includes(st.state) || (st.state === 'new' && st.group === 'old'));
+  const asked = st.who === 'the controller' && (ACT_STATES.includes(st.state) || (st.state === 'new' && st.group === 'old') || ACT_LANDS.includes(k));
   const dg = (full.sections.lanes || []).filter(r => items[r.id]?.kind === 'lane' && r.lane === lane && r.rule !== 'at-risk');
   assert.deepEqual(dg.map(r => [r.rule, r.why]), asked ? [[st.state, line]] : [], 'the digest\'s lane row is the row\'s state and line');
 });

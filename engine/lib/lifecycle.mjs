@@ -46,11 +46,12 @@ export const lanePolicy = (policy = {}) => ({ idleH: Number.isFinite(policy?.idl
 
 const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');   // a broken log throws: the tick must not act on a guess
 // the states the controller moves next with nothing queued or running: its run stopped, failed, left work off main or handed off with no
-// next session (refused, or never decided), or the lane sat with no run past its hours (lanestate.mjs noRun: state new in the Old group).
-// An idle lane that waits for its next stage is not one
-const ACT_ON = ['stopped', 'failed', 'off-main', 'handoff'];
+// next session (refused, or never decided), or the lane sat with no run past its hours (lanestate.mjs noRun: state new in the Old group), or its pull request
+// waits for them - checks red, auto-merge held for their verdict, closed, a draft: PR #921 stood red for 12 h and no row said so (14 December).
+// An idle lane that waits for its next stage is not one, nor a landing they parked or hold themselves
+const ACT_ON = ['stopped', 'failed', 'off-main', 'handoff'], landingToMove = s => s.state === 'landing' && !s.facts.some(f => f.parked || f.key === 'hold');
 /** the lanes of this home the check-in must act on this pass, from lanesState rows: [{ id, lane, rule (the state), run, why (the state's line) }] */
-export const lanesToActOn = (rows, items, home = null) => rows.filter(s => s.home === home && s.who === 'the controller' && (ACT_ON.includes(s.state) || (s.state === 'new' && s.group === 'old')))
+export const lanesToActOn = (rows, items, home = null) => rows.filter(s => s.home === home && s.who === 'the controller' && (ACT_ON.includes(s.state) || (s.state === 'new' && s.group === 'old') || landingToMove(s)))
   .flatMap(s => { const l = Object.values(items).find(i => i.kind === 'lane' && laneNameIn(i.id, home) === s.lane); return l ? [{ id: l.id, lane: s.lane, rule: s.state, run: s.run, why: stateLine(s) }] : []; });
 /** the gate probe: a lane finding the check-in must act on (lanesToActOn over the facts the gate folded at that time; no file is read:
  * the scan, the roadmap and the queue are not asked, so a state that needs one reads "not checked" and wakes nothing) = `lanes:<state>:L:x`, a MAJOR wake once */
