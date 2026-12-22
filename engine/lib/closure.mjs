@@ -26,7 +26,7 @@ import { normRepo } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
 import { endEv } from './runchain.mjs';
-import { answerOf, lastEv, mergeLatch } from './dlvmerge.mjs';
+import { answerOf, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { intentWords } from './stopintent.mjs';
 
@@ -193,6 +193,9 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (!done && rk !== 'acted') { const on = runOnMain(facts?.runs?.[run.id], run); return on ? out('closed', on) : out('waits-for-review', 'waits for review'); }
   if (own.on_main === 'none') return out('closed', run.data.base === (run.end?.head ?? facts?.runs?.[run.id]?.left) ? 'made no commit' : 'made no commit of its own');   // its only commits merged main in
   if (own.on_main === 'yes') return out('closed', `${plural(own.n ?? 0, 'commit')} on main${own.took?.pr ? `, taken by PR #${own.took.pr}` : own.took?.sha ? `, taken by ${own.took.sha.slice(0, 8)}` : own.how ? ` (${own.how})` : ''}`);
+  // the run's own end speaks until a scan has read it, as on the lane row (dlvmerge.mjs ownSays)
+  const says = own.on_main === 'unknown' ? ownSays(run, now) : null;
+  if (says) return says === 'none' ? out('closed', 'made no commit') : out('unknown', 'its delivery is being recorded');
   return out('unknown', !run.data?.base ? 'start commit not recorded' : facts?.runs?.[run.id] && !run.end?.head && !facts.runs[run.id].left ? 'end commit not recorded' : 'not checked against git yet');
 }
 

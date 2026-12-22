@@ -147,6 +147,16 @@ test('its deliverable answers for a run whose commits the scan finds on no branc
   assert.deepEqual([c.state, c.words], ['closed', 'landed as PR #9 (its branch was rewritten before the merge)'], 'a later run of its own stage took them there');
 });
 
+// 366 of the 366 DONE runs whose own diff had files got a deliverable, at most 166 s after their end; 41 changed nothing (both projects, to 22 December)
+test('until a scan has read a done run its own end speaks: nothing changed made no commit, a change is a delivery on its way for 5 min, then not checked', () => {
+  const r = files => { const x = run('RUN-9', { outcome: 'done' }); x.end.own_diff = { files }; return x; }, at = m => Date.parse(AT) + m * 60e3;
+  const says = (x, now, runs = {}) => { const c = runClosure(x, { now, items: items(x), facts: facts(runs) }); return [c.state, c.words]; };
+  assert.deepEqual(says(r(0), at(1)), ['closed', 'made no commit']);
+  assert.deepEqual([says(r(3), at(1)), says(r(3), at(5))], [['unknown', 'its delivery is being recorded'], ['unknown', 'not checked against git yet']]);
+  assert.deepEqual(says(r(0), at(1), { 'RUN-9': { own: 2, on_main: 'yes', how: 'on main', took: null } }), ['closed', '2 commits on main (on main)'], 'the scan answers once it has read it');
+  assert.deepEqual(says(run('RUN-9', { outcome: 'done' }), at(1)), ['unknown', 'not checked against git yet'], 'an end with no diff says nothing');
+});
+
 test('what followed names the run that went on, never the queue entry it was, and else the stop\'s own words', () => {
   const entry = (id, to, ev = 'fill') => ({ ...run(id, { state: ev === 'fill' ? 'filled' : 'withdrawn' }), [ev]: { next: to } }), went = run('RUN-79', { outcome: 'done', lane: 'y' });
   const killed = (id, intent) => { const r = run(id, { state: 'killed' }); r.end = undefined; r.history = [r.history[0], { ev: 'kill', by: 'controller', ts: AT, data: { why: 'ruled', intent } }]; return r; };

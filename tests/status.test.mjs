@@ -579,16 +579,17 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
   const text = r => buildStatus({ state, project: 'p', budget: {}, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(state, 'uc.json'), digest, ...r }).text;
   const lines = text({ roadmap: [] }).split('\r\n'), at = lines.indexOf('## Lanes (is it running; if not, why, and who moves it next)');
   assert.ok(at > 0, 'the section is there');
-  assert.deepEqual(lines.slice(at + 1, at + 4).sort(), [
-    `- done: Finished: S1 done (${d}), no commit - Norn archives it by itself`,   // DEC-b-328: a done run with no commit ages out
-    `- held: Queued: ${q} (stage S2), held by the usage rate cap - Norn resumes it by itself`,
+  // the days left and the day are lanestate.mjs's (lane-state.test.mjs's rows): this test runs on the real clock, over a midnight too
+  assert.deepEqual(lines.slice(at + 1, at + 4).map(l => l.replace(/ in \d days \(\d+ \w+\)$/, ' in n days (its day)')).sort(), [
+    `- done: Finished: S1 done (${d}), no commit - Norn archives it in n days (its day)`,   // DEC-b-328: a done run with no commit ages out
+    `- held: Queued: ${q} (stage S2), held by the usage rate cap - Norn starts it by itself`,
     `- stop: ${s} stopped: budget review; it made no commit; waits for the controller's ruling - the controller moves it next`]);
   assert.equal(lines[at + 4], '', 'the archived lane has no line');
   // an open roadmap item linked to the lane (roadmapLeft): its next stage waits for the controller, never Finished
   assert.ok(text({ roadmap: [{ id: 'RM-4', status: 'building', links: ['lane:done'], stages: [] }] }).split('\r\n')
     .includes(`- done: Awaiting queue assignment by the controller: the next stage of RM-4; S1 done (${d}), no commit - the controller moves it next`));
   // no digest: the fill walk's rows are not read, and the queued lane says so
-  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn resumes it by itself`));
+  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn starts it by itself`));
 });
 
 // usage-priced S1 (DEC-a-879) item 4: the one-time budget migration cacheR_per_pct -> usd_per_pct = the stored ratio x the $ per cache read

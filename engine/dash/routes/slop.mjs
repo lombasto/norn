@@ -75,7 +75,7 @@ export default cx => {
     const meter = !slop ? null : part('meter', () => meterView(p), null);
     const targets = !slop ? null : part('targets', () => pageTargets(p.state), null);   // RM-a-65: what `norn code targets` stored, for To fix
     const refused = !slop ? [] : await partA('scope', async () => { const all = await refusedOf(p), since = Date.now() - REFUSAL_DAYS * 86400000;
-      const on = new Set(lanesState(cx.use('lanes').worldOf(p)).filter(s => ['idle', 'finished'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
+      const on = new Set(lanesState(cx.use('lanes').worldOf(p)).filter(s => ['idle', 'finished', 'waits-you'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
       return openRefusals(all.filter(r => Date.parse(r.at) >= since), runsOf(st(p)), { landed: l => on.has(l) }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
     // RM-27: a SloppaChoppa row carries its rule's what / why / fix and the waiver path (the same text norn slop check prints)
     const told = new Map(holds.flatMap(h => h.blocks.map(b => ['S-' + b.fp, { ...explainOf(b.rule, p.project_dir), waiver: waiverCmd(b) }])));

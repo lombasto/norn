@@ -69,7 +69,7 @@ test('home lane states act on this home\'s lanes only, while keeping own idle la
   assert.deepEqual(tickLanes(state, { now, git: noGit, dry: true }), []);
 });
 
-test('docs-fixer-2: a lane a check-in created and dispatched nothing on is archived by the tick once that check-in ended', () => {
+test('docs-fixer-2: a lane a check-in created and dispatched nothing on is archived by the tick once that check-in ended and the lane is a day old', () => {
   const state = mkTmp('lc-orphan-');
   lane(state, 'docs-fixer', T0);
   const ck = start(state, 'checkin', T0 + H, { kind: 'checkin' });
@@ -77,9 +77,10 @@ test('docs-fixer-2: a lane a check-in created and dispatched nothing on is archi
   const work = start(state, 'docs-fixer', T0 + H + 2000, { stage: 'fix2' });   // the brief went to the old lane (RUN-26)
   assert.deepEqual(tickLanes(state, { now: T0 + H + 3000, git: noGit }), [], 'not while the check-in runs (it may still dispatch on it)');
   end(state, ck, T0 + H + 60000, 'done');
-  // the orphan is state new with the tick's rule fact and archive in its acts (lanestate.mjs noRun)
-  const why = 'No run: its check-in dispatched nothing - archives at the next tick - by the tick';
-  assert.deepEqual(tickLanes(state, { now: T0 + 2 * H, git: noGit }), [{ id: 'L:docs-fixer-2', rule: 'new', why, worktree: 'none' }]);
+  // the orphan is state new with the tick's rule fact and archive in its acts (lanestate.mjs noRun); it keeps a day, for the controller still queues on it
+  const why = 'No run: its check-in dispatched nothing - by the tick';
+  assert.deepEqual(tickLanes(state, { now: T0 + 24 * H, git: noGit }), [], 'the lane is 23 h old: not yet');
+  assert.deepEqual(tickLanes(state, { now: T0 + 26 * H, git: noGit }), [{ id: 'L:docs-fixer-2', rule: 'new', why, worktree: 'none' }]);
   const a = archives(state, 'docs-fixer-2');
   assert.equal(a.length, 1); assert.equal(a[0].by, 'tick'); assert.deepEqual(a[0].data, { why, rule: 'new', worktree: 'none' });
   assert.equal(loadState(state).items['L:docs-fixer'].state, 'active', 'the lane that got the work stays');
@@ -175,7 +176,7 @@ test('a done lane whose work is merged is archived archive_days after its end (b
   scan(state, T0 + 2 * H);
   start(state, 'live', T0 + 2 * H);   // a new round is running: never archived
   const fin = `Finished: FIX landed as PR #6 (${m})`, mg = lane1(state, 'merged', T0 + 5 * D);
-  assert.deepEqual([...said(mg), mg.facts.find(f => f.key === 'rule').words], ['finished', fin, 'Norn', ['archive'], 'the lane archives in 3 days (24 Nov)']);
+  assert.deepEqual([...said(mg), mg.facts.find(f => f.key === 'rule').words], ['finished', fin, 'Norn', ['archive'], 'the lane archives in 2 days (24 Nov)']);
   assert.deepEqual(said(lane1(state, 'unmerged', T0 + 5 * D)), ['landing', `${u} done (FIX): awaits its merge`, 'Norn', []]);
   assert.deepEqual(tickLanes(state, { now: T0 + 5 * D, git: noGit }), [], 'before archive_days');
   assert.deepEqual(tickLanes(state, { now: T0 + 8 * D, git: noGit, project: { policy: { done_lanes: { archive_days: 0 } } } }), [], '0 = off');

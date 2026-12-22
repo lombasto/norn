@@ -2,10 +2,11 @@
 // rule of a deliverable record (landedOf), and the verdict facts at its done tip (doneTipOf, verdictOf, wontLand: intents.mjs reads them,
 // and runs.mjs imports intents.mjs). Kept apart from deliverables.mjs
 // so after.mjs (`--after dlv:`) and records.mjs (the lane archive guard) use the same rule without an import cycle: this module
-// imports git helpers and path spelling only, never the records.
+// imports git helpers, path spelling and the run's end time (runchain.mjs, a leaf) only, never the records.
 import { scanRepo, makeGit, pruneCache, workOnMain, contentOnMain, goneTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { idNum } from './nid.mjs';
+import { endMs } from './runchain.mjs';
 
 export const fwd = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
 export const sameRepo = (a, b) => pathKey(a) === pathKey(b);   // the same repo in any spelling (8.3 short name, link, case)
@@ -134,6 +135,12 @@ export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
   return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, pr: { n: merged?.data?.pr ?? pr?.data?.number ?? null, url: merged?.data?.url ?? pr?.data?.url ?? null },
     dropped };
 }
+
+export const DELIVERY_MS = 5 * 60000;
+/** what a DONE run's own end says of its work while no deliverable and no scan answers for it (supervisor.mjs own_diff: the files it changed against its base):
+ *  'none' - it changed nothing, so there is nothing to land; 'due' - its supervisor records its delivery now (10 to 12 s after the end at the median, 166 s at
+ *  worst; no run of 366 that changed a file went without one) | null: it says nothing. "not checked against git yet" stood there until the next scan, up to 45 min */
+export const ownSays = (r, now) => { const n = r.end?.outcome === 'done' ? r.end.own_diff?.files : null; return n === 0 ? 'none' : n > 0 && now - endMs(r) < DELIVERY_MS ? 'due' : null; };
 
 const noScan = tip =>({ tip, exists: null, merged: false, installed: false, behind: null, ahead: null, native: null, native_files: [], ref_date: null, subject: null });
 

@@ -58,10 +58,10 @@ export function laneFixture(build, { home = 'b' } = {}) {
     /** a run queued (it has no start, no end) -> its id */
     queue: (lane, o = {}) => run('queue', null, runData(lane, o), o.h ?? -0.5).id,
     /** a run started, ended with outcome unless outcome is null (it stays running) -> its id. o.checklist = the count its end record
-     *  keeps ({ done, total, not_done, not_stated }, what `norn done` wrote into its result: lane-state S4a) */
+     *  keeps ({ done, total, not_done, not_stated }, what `norn done` wrote into its result: lane-state S4a); o.files = the files it changed (own_diff) */
     run: (lane, outcome, o = {}) => {
       const id = run('start', null, runData(lane, o), o.h ?? -10).id;
-      if (outcome) b.end(id, outcome, o.end ?? (o.h ?? -10) + 0.5, { ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}), ...(o.checklist ? { checklist: o.checklist } : {}) });
+      if (outcome) b.end(id, outcome, o.end ?? (o.h ?? -10) + 0.5, { ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}), ...(o.checklist ? { checklist: o.checklist } : {}), ...(o.files == null ? {} : { own_diff: { files: o.files, added: o.files, removed: 0 } }) });
       return id;
     },
     /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off, the checklist count), a pause order, a
@@ -83,7 +83,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     question: (lane, text, h = -2, more = {}) => rec({ kind: 'question', ev: 'create', by: 'checkin', data: { title: text, lane, options: [{ key: 'a', text: 'the first' }, { key: 'b', text: 'the second' }], ...more } }, h).id,
     answer: (q, choice, h = -0.5) => rec({ kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice, text: `${choice}, please`, via: 'dashboard' } }, h),
     dlv: (lane, r, { h = -9, branch = `norn/b/${lane}` } = {}) => rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', run: r, delivers: lane } }, h).id,
-    done: (d, r, h) => dlvEv('done', d, { run: r, tip: 'def5678' }, h),
+    done: (d, r, h, tip = 'def5678') => dlvEv('done', d, { run: r, tip }, h),
     pr: (d, n, h = -8) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n }, h),
     merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h),
     /** merged by git with no PR (the tick's latch: how git, the merge commit), a deliverable ruled dropped, one superseded by another */
@@ -91,6 +91,9 @@ export function laneFixture(build, { home = 'b' } = {}) {
     /** a deliverable held back by hand (norn deliverables park --why), and let go again */
     parkDlv: (d, why, h = -3, by = 'controller') => dlvEv('park', d, { why }, h, by),
     unparkDlv: (d, h = -2) => dlvEv('unpark', d, {}, h, 'controller'),
+    /** the controller's verdict at a done tip, a full sha (norn deliverables refuse --why / accept --tip): a refusal holds until a done at another tip is accepted */
+    refuseDlv: (d, why, h = -3) => dlvEv('refuse', d, { why, tip: 'a'.repeat(40) }, h, 'controller'),
+    acceptDlv: (d, tip, h = -1) => dlvEv('accept', d, { tip }, h, 'controller'),
     dropDlv: (d, why, h = -3) => dlvEv('drop', d, { why }, h, 'checkin'),
     supersede: (d, by, why, h = -3) => dlvEv('supersede', d, { by, why }, h, 'controller'),
     revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h),
