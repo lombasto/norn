@@ -24,7 +24,7 @@ import { firstReason } from './waitwords.mjs';
 import { STALE_MS, hbPath } from './heartbeat.mjs';
 import { intentWords, untilWords } from './stopintent.mjs';
 import { says as plural } from './collide.mjs';
-import { handoffOf, deciding, sessionOf, HANDOFF_WAIT_MS } from './handoffs.mjs';
+import { handoffOf, deciding, sessionOf, relaunchable, HANDOFF_WAIT_MS, LOST_RESUME_MAX_AGE_MS } from './handoffs.mjs';
 import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
@@ -326,7 +326,7 @@ function endSays(r, s) {
   return `${outcomeWord(r)}${r.end?.why ? `: ${short(r.end.why)}` : ''}`;
 }
 // what follows a run that was stopped, from its record: its requeue, or nothing
-const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : 'nothing queued: the controller decides');
+const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : `${r.resume?.refused ? `not relaunched (${whyOf(r.resume.refused)})` : 'nothing queued'}: the controller decides`);
 const endWord = (r, s) => (r.end?.outcome === 'done' ? 'done,' : `${endSays(r, s)};`);
 
 // 2.3 rules 3 to 5 (S4a): a run's progress is its own. An ended run's is its record's - the count `norn done` wrote into its result and
@@ -543,7 +543,7 @@ function ended(c) {
   c.read(w.at, w.src);
   // the next session is on its way, whatever the lane's record or a question says: the hand-off is said, never the stop it looks like
   const ho = handoffOf(r, c.byId, { now });
-  if (ho?.step === 'ending') { c.until.push(ts(r.updated) + HANDOFF_WAIT_MS + 1); return c.out('starting', `Hand-off in progress - session ${ho.session} next`, 'Norn', at, 'running'); }
+  if (ho?.step === 'ending') { c.until.push(endMs(r) + HANDOFF_WAIT_MS + 1); return c.out('starting', `Hand-off in progress - session ${ho.session} next`, 'Norn', at, 'running'); }
   if (['open', 'answered'].includes(pq?.state)) return byPark(c);
   // a park set after the work reached main stands (C1 round 2 F16, rate-override: reviewed, then parked to wait for lane-words); a
   // landing after the park still finishes the lane (scenarios 7 and 8)
@@ -574,6 +574,9 @@ function ended(c) {
   // the stop asks nothing: where the run's work is decides below, as for a run that ended by itself. No intent - a record older than
   // S4b, or a death the sweep found - is failed, and the controller decides
   if (waits) return waiting(c, sv, it, w, at);
+  // died (its supervisor gone, a reboot): Norn's next tick relaunches it, or its verdict says why not - "nothing queued: the controller decides" was said
+  // of 8 such runs for up to 14 min each
+  if (relaunchable(r, now)) { c.until.push(endMs(r) + LOST_RESUME_MAX_AGE_MS + 1); return c.out('starting', `${r.id} ${endSays(r, s)}; Norn relaunches it at its next tick, or says why not`, 'Norn', at); }
   if (!closes && (['lost', 'killed'].includes(r.state) || r.end?.outcome_source === 'sweep')) return c.out('failed', `${r.id} ${endSays(r, s)}${w.nothing ? `; ${w.what}` : ''}; ${follow(r)}`, 'the controller', at);
   // PLAN 2.4 row 4 (C1 F12): a login only you can renew; a vendor outage clears by itself (authguard.mjs: the held runs resume)
   if (o === 'auth') return authClassOf(r, s.auth) === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);

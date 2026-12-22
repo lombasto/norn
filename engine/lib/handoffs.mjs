@@ -17,11 +17,21 @@
 //                            says why and that the controller starts the next session), or the chain ended (its tip's own state says how)
 // talked(id) = the run's session produced its first model event (agents.mjs runTalked); wrote(id) = its result.json says handoff,
 // written since its start. A 'closing' run whose resume is later refused (cap, pause, weekly guard) drops to null at its end.
+import { endMs } from './runchain.mjs';
+
 // the start itself takes a loaded machine minutes (norn, November to December: 13 of 149 verdicts came later than 2 min after the end, the last at 231 s)
 export const HANDOFF_WAIT_MS = 10 * 60000;
 export const sessionOf = r => (Number(r?.data?.resumes) || 0) + 1;
-/** r exited HANDOFF and its supervisor still decides on the next session (step 'ending'): no stop, and no gate on it can be called lost (after.mjs makeEval) */
-export const deciding = (r, now = Date.now(), waitMs = HANDOFF_WAIT_MS) => r?.state === 'exited' && r.end?.outcome === 'handoff' && !r.end.paused && !r.resume && now - Date.parse(r.updated) <= waitMs;
+/** r exited HANDOFF and its supervisor still decides on the next session (step 'ending'): no stop, and no gate on it can be called lost (after.mjs makeEval).
+ *  Measured from its end, never its last event: a review 30 min later opened the wait anew, and a dead hand-off read "in progress" again */
+export const deciding = (r, now = Date.now(), waitMs = HANDOFF_WAIT_MS) => r?.state === 'exited' && r.end?.outcome === 'handoff' && !r.end.paused && !r.resume && now - endMs(r) <= waitMs;
+// the causes of a lost run (lost.mjs sweepLost) whose death is certain: Norn relaunches it by itself; `stale` may be a stall, never relaunched
+export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
+export const LOST_RESUME_MAX_AGE_MS = 24 * 3600e3;   // an older dead run is the check-in's (its worktree has moved on)
+/** a lost run the next tick relaunches, or writes down why not (relaunch.mjs relaunchLost; a check-in is the tick's own, a helper belongs to its parent):
+ *  until that verdict it is no stop, nobody else moves it, and no gate on it can be called lost (after.mjs makeEval) */
+export const relaunchable = (r, now = Date.now()) => r?.state === 'lost' && !r.review && DEAD_CAUSES.includes(r.lost?.cause) && !r.history.some(h => h.ev === 'resume')
+  && r.data.kind !== 'checkin' && r.data.role !== 'helper' && now - endMs(r) <= LOST_RESUME_MAX_AGE_MS;
 const handoffResume = (r, items) => { const p = items[r?.data?.resume_of], d = r?.data || {};
   return !!p && p.end?.outcome === 'handoff' && (p.resume?.next ?? r.id) === r.id && !d.slop_of && !d.dod_of && !d.nudge; };
 // text = the full words; short = the same for a map node / label (no room for the full line)

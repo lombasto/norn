@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { checkinGate, noteCheckin, wakeClass, routineIds } from '../engine/lib/gate.mjs';
-import { routineOf, handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, checkinDays, checkinDoctorLines } from '../engine/lib/checkins.mjs';
+import { routineOf, handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, checkinDays, checkinDoctorLines, metaCli, CLI_MS, RUN_CLI_MS } from '../engine/lib/checkins.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { applySettings, withDefaults, settingsFor, sectionOf } from '../engine/lib/policy.mjs';
@@ -161,6 +161,16 @@ test('tick: the debounce window folds 3 run ends into ONE check-in (one delayed 
   for (const w of ws) assert.match(r.msg + fs.readFileSync(path.join(f.state, 'tick.log'), 'utf8'), new RegExp(`end:${w.id}`));
   assert.equal(f.checkins(), 2, 'baseline + ONE for the three ends');
   f.done('RUN-5');
+});
+
+// 22 December: 8 merge starts in 5 days were cut off at 60 s with no word of why ("stuck - norn run --queue exit 1:"), one of them after its start record
+test('a norn command its caller cuts off says so first; one that answers keeps its exit code and both streams; a start may take longer than any other command', () => {
+  const t = mkTmp('meta-diet-cli-'), slow = path.join(t, 'slow.mjs'), quick = path.join(t, 'quick.mjs');
+  fs.writeFileSync(slow, 'setTimeout(() => {}, 120000);\n'); fs.writeFileSync(quick, "console.log('{}'); console.error('a warning'); process.exitCode = 3;\n");
+  const cut = metaCli(slow, process.env, { ms: 1500 })(['run', '--queue', 'RUN-1']);
+  assert.equal(cut.code, 1); assert.match(cut.out, /^norn run had no answer after 2 s: stopped/);
+  assert.deepEqual(metaCli(quick)(['deliverables']), { code: 3, stdout: '{}\n', out: '{}\na warning' });
+  assert.ok(RUN_CLI_MS > CLI_MS);
 });
 
 test('settings: the policy.checkin rows (checkins/schedule) save, lane globs are accepted, unknown routine kinds refused; per-day count', () => {

@@ -61,9 +61,13 @@ export function stageArgs(p, r, rt, cp) {
   return { brief, run, out };
 }
 // With --json the result is the whole stdout. Only out (for display) joins stdout and stderr: warnings may name other runs.
-export const metaCli = (metaCmd, env = process.env) => args => {
-  const r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout: 60000, windowsHide: true, env });
-  return { code: r.status ?? 1, stdout: r.stdout || '', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+// A start takes minutes on a loaded machine (its git checks, up to 1 s each): cut off at 60 s, 8 merge starts in 5 days left no reason behind
+// ("stuck - norn run --queue exit 1:") and one a run nobody ran. ms: a caller's own limit; a child cut off says so first
+export const CLI_MS = 60000, RUN_CLI_MS = 5 * 60000;
+export const metaCli = (metaCmd, env = process.env, { ms = null } = {}) => args => {
+  const timeout = ms ?? (args[0] === 'run' ? RUN_CLI_MS : CLI_MS), r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout, windowsHide: true, env });
+  const late = r.error?.code === 'ETIMEDOUT' ? `norn ${args[0]} had no answer after ${Math.round(timeout / 1000)} s: stopped\n` : '';
+  return { code: r.status ?? 1, stdout: r.stdout || '', out: `${late}${r.stdout || ''}${r.stderr || ''}`.trim() };
 };
 
 // norn run or deliverables resolve. A missing or malformed result proves neither a dispatch nor a refusal.

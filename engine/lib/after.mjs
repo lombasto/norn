@@ -5,7 +5,7 @@ import { loadState, fold, readEvents, recordsFile } from './records.mjs';
 import { condText } from './queuewords.mjs';
 import { NID, idNum } from './nid.mjs';
 import { CONTINUES } from './runchain.mjs';
-import { deciding } from './handoffs.mjs';
+import { deciding, relaunchable } from './handoffs.mjs';
 import fs from 'node:fs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { dlvMerged, lastEv } from './dlvmerge.mjs';
@@ -164,8 +164,9 @@ export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
     // run (META-AUTONOMY R1: the run FAMILY - fills, resumes, re-queues, then the newest later run of the same lane + stage)
     const seen = new Set();
     let r = follow(all, it, seen);
-    // a run that just handed off goes on as soon as its supervisor starts the next session: live, never "ended handoff", which asked for a ruling
-    const live = x => LIVE.includes(x.state) || deciding(x);
+    // a run that just handed off goes on as soon as its supervisor starts the next session, a dead one at Norn's next tick: live, never "ended handoff"
+    // or "lost", which asked for a ruling (RUN-b-1408 was held 6 min for one behind a run Norn relaunched by itself)
+    const live = x => LIVE.includes(x.state) || deciding(x) || relaunchable(x);
     const landed = () => [...seen].some(id => all[id]?.landed);   // a check-in's ruling "counted merged" (norn runs landed)
     if (landed()) return { met: true, gone: null };
     if (live(r)) return { met: false, gone: null };

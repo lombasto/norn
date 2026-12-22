@@ -158,6 +158,18 @@ test('RUN-1091 shape, before the next session is started: a hand-off its supervi
   assert.deepEqual(d.ev(x), { met: false, gone: `${x} (via ${y}) ended handoff` });
 });
 
+// RUN-b-1408 (22 December) was held 6 min for a ruling behind a run whose supervisor had died and which Norn relaunched by itself
+test('a dead run Norn relaunches by itself holds its gate like one that runs; its relaunch refused, or a stall that may live on: gone', () => {
+  const d = sandbox(); repo(d);
+  const { q: x, id: y } = d.filled({ lane: 'x', stage: 'S1' }, { outcome: null }), { q: s, id: t } = d.filled({ lane: 'z', stage: 'S1' }, { outcome: null });
+  d.rec('lost', { cause: 'gone', why: 'supervisor pid 7 gone without an end record' }, y); d.rec('lost', { cause: 'stale', why: 'heartbeat 201 s old' }, t);
+  const dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), priority: 'P0', after: parseAfter(`run:${x}:merged`) });
+  assert.deepEqual([d.ev(x), d.ev(s)], [{ met: false, gone: null }, { met: false, gone: `${s} (via ${t}) lost` }]);
+  assert.deepEqual(afterTerms(d.row(dep)), [`after run:${x}:merged unmet`], 'never "needs a ruling" while the relaunch is due');
+  d.rec('resume', { refused: 'cap 2/2', count: 2, max: 2 }, y);
+  assert.deepEqual(d.ev(x), { met: false, gone: `${x} (via ${y}) lost` });
+});
+
 test('RUN-1091 shape, continued by hand: the hand-off\'s auto-resume refused, the continuation named it (--parent / resume_of) with no stage - met through the back link', () => {
   for (const link of ['parent', 'resume_of']) {
     const d = sandbox(), g = repo(d);

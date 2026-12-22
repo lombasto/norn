@@ -71,6 +71,17 @@ test('sweep: a resume that shows no start (no heartbeat) within 2 min -> lost, c
   assert.equal(d.item(r).lost.cause, 'no-start'); assert.match(d.item(r).lost.why, /never started/);
 });
 
+// RUN-1542 of one project: its launcher was cut off 4 s after the start record; "stale" - maybe a stall - kept it from its relaunch
+test('sweep: a first beat that names no supervisor is a run that never started: lost, cause no-start - after 30 s when its launcher is gone, after the stale cut when it lives', () => {
+  const d = sandbox(), at = s => ({ now: () => new Date(Date.now() + s * 1000), load: () => 0 });
+  const cut = d.start({ launcher: { pid: deadPid() } }), busy = d.start({ launcher: { pid: process.pid } });
+  for (const id of [cut, busy]) d.hb(id, { pid: null, supervisor_pid: null });
+  assert.deepEqual(sweepLost(d.state, at(15)), [], 'the launcher writes the pid as soon as it spawned the supervisor: too early to say');
+  assert.deepEqual(sweepLost(d.state, at(60)), [cut]);
+  assert.deepEqual(sweepLost(d.state, at(200)), [busy]);
+  for (const id of [cut, busy]) { assert.equal(d.item(id).lost.cause, 'no-start'); assert.match(d.item(id).lost.why, /^no supervisor \d+ s after its start record: the run never started/); }
+});
+
 test('relaunch: a certain death goes through the auto-resume policy once (relaunched + routine review); refused -> the resume record says why; a stale one stays for the check-in', () => {
   const d = sandbox(), a = d.start(), capped = d.start(), off = d.start(), st = d.start(), ck = d.start({ kind: 'checkin' });
   d.spec(a); d.spec(capped, { resumes: 2 }); d.spec(off, { policy: { auto_resume_handoff: false } }); d.spec(st); d.spec(ck);

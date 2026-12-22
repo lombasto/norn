@@ -672,6 +672,7 @@ function checkRetryTree(o, lock) {
 }
 
 function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
+  let unborn = null;   // the run on record as started while no supervisor runs it yet: a launch that fails there ends it below
   let lock = o.lock === false ? { file: null, files: [], refresh() {}, release() {} } : acquireTrees(o.locksDir, writeTrees(o), { run: 'pending', staleMs });
   try {
     if (isMergeWtSpec(o) && o.lock !== false) lock = handleOf([...lock.hs, acquireSlot(o, { run: 'pending', staleMs })]);
@@ -692,7 +693,7 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
     const facts = boxFacts(o, info);
     checkRetryTree(o, lock);
     const mem = {}, ev = withDwarf(o, info, staleMs, (dw, s) => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(s, info), base: startBase(s), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(s), ctx_marks: ctxMarks(s), warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
-    const run = ev.id;
+    const run = unborn = ev.id;
     o = withMemory(mem.o, mem.block, !!ad.appendsSystem, () => mem.o.promptText ?? runPrompt(mem.o));   // the dwarf's memory and prompt additions: the headless line, else the prompt's head
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
@@ -709,15 +710,20 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
     const away = job ? spawnOutside(process.execPath, [SUPERVISOR, specFile], { cwd: o.worktree, strict: true }) : null;
     if (job && !away?.pid) {
       const why = `independent run refused: it cannot leave run job ${job} (${away?.refused ?? 'no jobguard spawn'}) - started inside, that run's reap would kill it`;
-      record(o.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: null, outcome: 'no-result', outcome_source: 'none', refused: why } });
-      fs.rmSync(hbPath(o.state, run), { force: true });
       throw new RunError(why);
     }
     const pid = away ? away.pid : startSupervisor(specFile, { cwd: o.worktree, boot: bootPath(log) });
+    unborn = null;
     if (pid && !readJson(hbPath(o.state, run))?.supervisor_pid) writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: pid, ts: new Date().toISOString() });
     lock.refresh({ pid });
     return { run, pid, log, final, session_id, ...(warnings.length ? { warnings } : {}), ...(o.limitFallback ? { fallback: o.limitFallback } : {}), ...(col?.lines?.length ? { collide: col.lines } : {}), spawned: away ? 'breakaway' : 'plain' };
-  } catch (e) { lock.release(); throw e; }
+  } catch (e) {
+    if (unborn) try {
+      record(o.state, { kind: 'run', ev: 'end', id: unborn, by: 'launcher', data: { exit: null, outcome: 'no-result', outcome_source: 'none', refused: e.message } });
+      fs.rmSync(hbPath(o.state, unborn), { force: true });
+    } catch { /* the log refused it: the sweep finds a run with no supervisor (lost.mjs, no-start) */ }
+    lock.release(); throw e;
+  }
 }
 
 export function startRun({ fromQueue: _prior, ...o }) {
