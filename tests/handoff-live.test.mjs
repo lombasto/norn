@@ -61,6 +61,19 @@ test('handoffOf: pending while the session closes, the supervisor decides, the n
   assert.equal(handoffOf(items(S2)[x], items(S2), talking), null, 'ended');
 });
 
+// one project, to 22 December: 52 of its 57 resumes waited in the queue and started under an id of their own; "session n starting" was said of none of them
+test('handoffOf: a resume that waited in the queue runs under an id of its own, filled or queued again: one hand-off from every run of it; another run that names the same hand-off is none', () => {
+  const S = mkTmp('meta-ho-'), a = start(S); end(S, a);
+  const queue = () => record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'relay', resume_of: a, resumes: 1 } }).id;
+  const q = queue(), again = queue(), on = (ev, id, data) => record(S, { kind: 'run', ev, id, by: 'launcher', data });
+  resume(S, a, { next: q, count: 1, max: 2 }); on('withdraw', q, { next: again, why: 'queued again' });
+  const said = (id, o) => { const I = items(S), h = handoffOf(I[id], I, o); return h && [h.step ?? h.phase, h.session, h.run, h.from]; };
+  for (const id of [a, q, again]) assert.deepEqual(said(id), ['queued', 2, again, a], id);
+  const b = start(S, { resume_of: a, resumes: 1, from_queue: again }); on('fill', again, { next: b });
+  for (const id of [a, q, again, b]) assert.deepEqual([said(id, { talked: () => false }), said(id)], [['starting', 2, b, a], ['resumed', 2, b, a]], id);
+  assert.equal(said(start(S, { resume_of: a, resumes: 1 }), { talked: () => false }), null, 'a second run on the same hand-off is not the session it went on as');
+});
+
 test('handoffOf: a refused resume and a slop / Done-check resume are no hand-off in progress', () => {
   const S = mkTmp('meta-ho-'), a = start(S); end(S, a); resume(S, a, { refused: 'cap 2/2', count: 2, max: 2 });
   assert.equal(handoffOf(items(S)[a], items(S)), null);

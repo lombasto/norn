@@ -5,7 +5,7 @@
 // command it started keeps the process alive), then the supervisor records the end and auto-resumes: a NEW run on the same lane and
 // brief (data.resume_of = the run that handed off, data.resumes + 1 = its session number), which starts, then talks. Through all of
 // that the old run's last message ("I stopped this run with a hand-off ...") is the newest thing on screen. Walk from any run of the
-// chain to its tip (the newest run along resume.next, as after.mjs follows a HANDOFF), then:
+// chain to its tip (the newest run along resume.next and the queue entries between, as after.mjs follows a HANDOFF), then:
 //   pending, step 'closing'  the tip is running and its own result (written since its start) says HANDOFF: the session handed off and
 //                            its executor is exiting; session n+1 comes next
 //   pending, step 'ending'   the tip exited HANDOFF and the supervisor has no resume verdict yet (at most waitMs after the end: a
@@ -32,8 +32,12 @@ export const LOST_RESUME_MAX_AGE_MS = 24 * 3600e3;   // an older dead run is the
  *  until that verdict it is no stop, nobody else moves it, and no gate on it can be called lost (after.mjs makeEval) */
 export const relaunchable = (r, now = Date.now()) => r?.state === 'lost' && !r.review && DEAD_CAUSES.includes(r.lost?.cause) && !r.history.some(h => h.ev === 'resume')
   && r.data.kind !== 'checkin' && r.data.role !== 'helper' && now - endMs(r) <= LOST_RESUME_MAX_AGE_MS;
-const handoffResume = (r, items) => { const p = items[r?.data?.resume_of], d = r?.data || {};
-  return !!p && p.end?.outcome === 'handoff' && (p.resume?.next ?? r.id) === r.id && !d.slop_of && !d.dod_of && !d.nudge; };
+// the run r went on as: a hand-off's next session, and the run its queue entry became - filled (52 of 57 resumes of one project start under an id of
+// their own, and "session n starting" was said of none of them), or queued again
+const wentOn = (r, items) => items[r?.end?.outcome === 'handoff' ? r.resume?.next : { filled: r?.fill, withdrawn: r?.withdraw }[r?.state]?.next] ?? null;
+const handoffResume = (r, items) => { const p = items[r?.data?.resume_of], d = r?.data || {}; let n = wentOn(p, items);
+  for (const seen = new Set(); n && n.id !== r.id && !seen.has(n.id) && ['filled', 'withdrawn'].includes(n.state); n = wentOn(n, items)) seen.add(n.id);
+  return p?.end?.outcome === 'handoff' && (n ? n.id : p.resume?.next ?? r.id) === r.id && !d.slop_of && !d.dod_of && !d.nudge; };
 // text = the full words; short = the same for a map node / label (no room for the full line)
 export const handoffWords = (h, short = false) => (!h ? null : h.phase === 'resumed' ? (short ? `resumed (session ${h.session})` : `resumed after hand-off (session ${h.session})`)
   : `${short ? 'hand-off:' : 'hand-off in progress -'} session ${h.session} ${h.step === 'closing' && !short ? 'next (the last session is closing)' : ['closing', 'ending'].includes(h.step) ? 'next' : h.step === 'queued' ? 'queued' : 'starting'}`);
@@ -41,7 +45,7 @@ export const handoffWords = (h, short = false) => (!h ? null : h.phase === 'resu
 export function handoffOf(r, items, { talked = () => true, wrote = () => false, now = Date.now(), waitMs = HANDOFF_WAIT_MS } = {}) {
   if (!r || r.kind !== 'run') return null;
   let tip = r;
-  for (const seen = new Set([r.id]); tip.end?.outcome === 'handoff' && items[tip.resume?.next] && !seen.has(tip.resume.next);) { tip = items[tip.resume.next]; seen.add(tip.id); }
+  for (let seen = new Set([r.id]), n; (n = wentOn(tip, items)) && !seen.has(n.id); seen.add(n.id)) tip = n;
   const out = (phase, step, session, from) => { const h = { phase, step, session, run: tip.id, from }; return { ...h, text: handoffWords(h), short: handoffWords(h, true) }; };
   if (tip.state === 'running' && wrote(tip.id)) return out('pending', 'closing', sessionOf(tip) + 1, tip.id);
   if (deciding(tip, now, waitMs)) return out('pending', 'ending', sessionOf(tip) + 1, tip.id);
