@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, recordAsync, loadState, refreshViews, refreshViewsAsync } from '../engine/lib/records.mjs';
-import { HEADER, VIEW_FILES, renderQuestions, renderDecisions, renderDirectives } from '../engine/lib/views.mjs';
+import { HEADER, VIEW_FILES, renderQuestions, renderDecisions, renderDirectives, renderQueue } from '../engine/lib/views.mjs';
 import { writeQueueView } from '../engine/lib/runs.mjs';
 import { newSnap, snap, prime } from '../engine/lib/fsnap.mjs';
 import { importsOf } from '../engine/lib/cisuite.mjs';
@@ -114,6 +114,16 @@ const golden = (name, text) => {
   if (process.env.UPDATE_GOLDEN) fs.writeFileSync(f, text);
   assert.equal(text, fs.readFileSync(f, 'utf8'), `${name} differs from tests/golden (UPDATE_GOLDEN=1 to re-record, then review the diff)`);
 };
+
+test('queue view: a recent end carries the time the run ended; what is recorded on it later moves it nowhere', () => {
+  const d = tmp(), at = h => ({ now: () => new Date(Date.UTC(2026, 11, 1, h)), views: false });
+  const run = (lane, h) => { const id = record(d, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane } }, at(1)).id;
+    record(d, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, at(h)); return id; };
+  const a = run('x', 2), b = run('y', 3);
+  record(d, { kind: 'run', ev: 'review', id: a, by: 'controller', data: { refs: [a], why: 'read' } }, at(9));
+  const ends = renderQueue(loadState(d)).split('\n').filter(l => l.includes(' ended done ')).map(l => l.split(' '));
+  assert.deepEqual(ends.map(w => [w[1], new Date(w.at(-1)).getUTCHours()]), [[b, 3], [a, 2]]);
+});
 
 test('golden views: questions, decisions, directives', () => {
   const st = history(tmp());

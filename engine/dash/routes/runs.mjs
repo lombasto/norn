@@ -135,7 +135,7 @@ export default cx => {
     const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)) && !takenOver(r, runs))   // a stage this home took over waits nowhere
       .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
-        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), ...(r.state === 'queued' ? { queued: r.created } : { started: r.created }), ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
+        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), ...(r.state === 'queued' ? { queued: r.created } : { started: r.created }), ended: r.state === 'running' || r.state === 'queued' ? null : endedAt(r) ?? r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
     // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle.
     // runs-size S2b: a part's ended rows carry no speed (endedRow; GET /api/run says it): a part folds its running runs only
@@ -265,7 +265,7 @@ export default cx => {
       ended: () => inSnap(async () => { const r = await run(); return r?.state !== 'running' || (!!sub && (await subsOf(r)).find(x => x.id === sub.id)?.state !== 'running'); }),
       head: ({ ctx, peak, window }) => inSnap(async () => {
         const [r] = await Promise.all([run(), readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);
-        const d = r.data || {}, end = r.end || {}, t1 = r.state === 'running' ? Date.now() : Date.parse(r.updated), marker = await resultMarker(p.state, r.id);
+        const d = r.data || {}, end = r.end || {}, t1 = r.state === 'running' ? Date.now() : Date.parse(endedAt(r) ?? r.updated), marker = await resultMarker(p.state, r.id);
         return { run: r.id, ...doerOf(r), project: p.name, lane: d.lane ?? null, kind: d.kind ?? null, role: d.role ?? null, executor: d.executor ?? null,
           model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, started: r.created,
           elapsed_min: Math.max(0, Math.round((t1 - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null, ctx, ctx_peak: peak ?? null,

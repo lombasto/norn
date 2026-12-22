@@ -62,6 +62,15 @@ test('feed: a fake run appends lines -> the client sees them live; head carries 
   c.close();
 }));
 
+// RUN-b-1343 ran 1.3 min and read "11 d 19 h of 1 h 00 budget", in red: its review days later was taken for its end
+test('feed: the head of an ended run counts to its end, not to what was recorded about it later', async () => withRun(async ({ f }) => {
+  const at = min => ({ now: () => new Date(Date.now() - min * 60000) }), S = f.pa.state, log = path.join(S, 'logs', 'late.log'); fs.writeFileSync(log, 'x\n');
+  const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'gen', log, budget_min: 60 } }, at(300)).id;
+  record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, at(298)); record(S, { kind: 'run', ev: 'review', id, by: 'controller', data: { refs: [id], why: 'read' } }, at(10));
+  const c = sse(`${f.url}/api/feed?project=kestrel&run=${id}`); await c.wait(x => x.events.some(e => e.event === 'head')); c.close();
+  assert.equal(c.events.find(e => e.event === 'head').json.elapsed_min, 2);
+}));
+
 test('feed: reconnect with Last-Event-ID resumes without repeats', async () => withRun(async ({ log, url }) => {
   fs.appendFileSync(log, 'one\ntwo\n');
   const a = sse(url);

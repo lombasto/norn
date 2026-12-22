@@ -12,6 +12,7 @@ import { mkScratch, scratchRoot } from './scratch.mjs';
 import { parseAudit } from './audit.mjs';
 import { readJsonS, readText as snapText } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
+import { endEv } from './runchain.mjs';
 import { atomicWrite } from './policy.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
@@ -233,7 +234,7 @@ export function fixDeclines(items, { readNotes = readText, readBrief = readRunBr
     const sigs = readSigs(r) || {};
     for (const s of findingStatus(readNotes(r.data.notes), briefIds(readBrief(r)))) {
       if (s.state === 'drafted') out.delete(s.id);
-      else if (s.state === 'skipped' && s.why && sigs[s.id]) out.set(s.id, { run: r.id, why: s.why, sig: sigs[s.id], at: r.end.at ?? r.updated ?? r.created });
+      else if (s.state === 'skipped' && s.why && sigs[s.id]) out.set(s.id, { run: r.id, why: s.why, sig: sigs[s.id], at: endEv(r)?.ts ?? r.updated });
     }
   }
   return out;
@@ -342,7 +343,7 @@ export function fixCards(items, { batch = 40, readNotes = readText, readBrief = 
       const at = f => (path.isAbsolute(f) || /^[A-Za-z]:[\\/]/.test(f) ? f : root ? path.join(root, f) : f);   // a hunk's file: the brief lists it relative to the root
       const res = fixResult(r.data.notes ? readNotes(r.data.notes) : '', ids, { rows, readFile: f => readFile(at(f)) });
       for (const h of res.hunks) { if (!files.has(h.file)) files.set(h.file, []); files.get(h.file).push({ id: h.id, line: h.line, patch: h.patch, applies: h.applies, why: h.why }); }
-      out.push({ run: r.id, directive: d.id, dec: d.data.fixall, curate: rows.find(x => isCurate(x.id))?.file ?? null, created: r.end?.at ?? r.updated ?? r.created, outcome: r.end?.outcome ?? null, notes: r.data.notes ?? null,
+      out.push({ run: r.id, directive: d.id, dec: d.data.fixall, curate: rows.find(x => isCurate(x.id))?.file ?? null, created: endEv(r)?.ts ?? r.updated, outcome: r.end?.outcome ?? null, notes: r.data.notes ?? null,
         state: res.failed ? 'failed' : res.declined ? 'declined' : 'ready', fail: res.fail, files: [...files].map(([file, hunks]) => ({ file, hunks, n: hunks.filter(h => h.applies).length })),
         n: res.hunks.filter(h => h.applies).length, bad: res.hunks.filter(h => !h.applies).length, open: res.open, status: res.status, ids,
         left: plan.left.filter(x => !ids.includes(x)).length, more: plan.next || plan.live ? 0 : plan.more });

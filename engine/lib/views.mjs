@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { condText, evalAll, readyWords } from './queuewords.mjs';
 import { idNum as num } from './nid.mjs';
+import { endEv } from './runchain.mjs';
 import { threadLines } from './qthread.mjs';
 import { qShown, asksOwner } from './qshown.mjs';
 
@@ -88,7 +89,9 @@ export function renderQueue(st, { evalAfter = null, ready = null } = {}) {
   const queued = runs.filter(r => r.state === 'queued').sort((a, b) => (R ? (R.get(a.id)?.order ?? 1e9) - (R.get(b.id)?.order ?? 1e9) : 0));
   const words = r => { const x = R?.get(r.id); return x ? '; ' + readyWords(x) : ''; };
   const pe = r => [r.data.priority, r.data.epic].filter(Boolean).join(' ');
-  const ends = runs.filter(r => ['exited', 'lost', 'killed', 'withdrawn'].includes(r.state)).sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated) || num(b.id) - num(a.id)).slice(0, 10);
+  // when it ended, never its last event: a review hours later moved a run to the top of the list as if it had ended then
+  const endedAt = r => (r.state === 'withdrawn' ? r.history.findLast(h => h.ev === 'withdraw') : endEv(r))?.ts ?? r.updated;
+  const ends = runs.filter(r => ['exited', 'lost', 'killed', 'withdrawn'].includes(r.state)).sort((a, b) => Date.parse(endedAt(b)) - Date.parse(endedAt(a)) || num(b.id) - num(a.id)).slice(0, 10);
   const trig = r => {
     const after = r.data.after || [];
     if (!after.length) return '';
@@ -101,7 +104,7 @@ export function renderQueue(st, { evalAfter = null, ready = null } = {}) {
     '', '(Prose next actions live in the ledger + DEC records; queue a triggered run with `norn run ... --after <conds> --inputs DLV-n`.)',
     '', `## Running (${running.length})`, '', ...running.map(r => `- ${tag(r)} since ${r.created}`),
     '', `## Queued (${queued.length})`, '', ...queued.map((r, i) => `- ${i + 1}. ${tag(r)} queued ${r.created}${r.data.not_before ? ` not_before ${r.data.not_before}` : ''}${trig(r)}${r.data.inputs?.length ? '; inputs ' + r.data.inputs.join(', ') : ''}${pe(r) ? '; ' + pe(r) : ''}${words(r)}`),
-    '', `## Recent ends (${ends.length})`, '', ...ends.map(r => `- ${tag(r)} ${endWord(r)} ${r.updated}`)].join('\n') + '\n';
+    '', `## Recent ends (${ends.length})`, '', ...ends.map(r => `- ${tag(r)} ${endWord(r)} ${endedAt(r)}`)].join('\n') + '\n';
 }
 
 const RENDER = { questions: renderQuestions, decisions: renderDecisions, directives: renderDirectives };
