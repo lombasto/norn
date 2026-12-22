@@ -17,7 +17,7 @@ import { makeGit } from './dlvgit.mjs';
 import { ownRevs, dirtyLines } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
-import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
+import { loadDeliverables, readAutoTries, noteAutoTry, noteOpenPr, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
 import { record, loadState, laneName } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
@@ -249,6 +249,7 @@ export function openPrs(o) {
     }
     if (dlv && stateDir && dlv.history.findLast?.(h => h.ev === 'pr')?.data?.url !== pr.url)
       record(stateDir, { kind: 'deliverable', ev: 'pr', id: dlv.id, by: 'launcher', data: { url: pr.url, number: pr.number, repo: slug, head: branch, base: main, merge: head, ...(run ? { run } : {}) } }, { views: false });
+    if (dlv && stateDir) noteOpenPr(stateDir, pr, tip);
     // pr-ask S4: merged once its required checks passed (autoMerge); a wait or a refusal never fails merge-land (the PR is open either way) and is kept for this head.
     const vh = prHold(dlv, tip, { review, look, git, repo, main: `refs/remotes/${remote}/${main}` });
     // land-waits round 2: GitHub's auto-merge armed by Norn's own last ask is taken back first (takeBackArm); one a person armed is left on

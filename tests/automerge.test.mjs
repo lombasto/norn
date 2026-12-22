@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { openPrs, openProjectPrs, prLine, autoMerge, autoMergeOpen } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, fold, readEvents, recordsFile } from '../engine/lib/records.mjs';
-import { deliverablesView, formatDeliverable, askDeliverable, AUTO_FILE } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, formatDeliverable, askDeliverable, latchMerged, prRows, AUTO_FILE } from '../engine/lib/deliverables.mjs';
 import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -67,6 +67,18 @@ const tries = state => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), '
 const heldRow = (state, project, dlv, re) => { const r = deliverablesView({ stateDir: state, project }).rows.find(x => x.id === dlv), line = formatDeliverable(r);
   assert.match(r.pr.held ?? '', re); assert.equal(r.pr.refused, null); assert.match(line, /PR #\d+ auto-merge held \(/); assert.doesNotMatch(line, /refused/); };
 const land = (b, gh, o = {}) => openPrs({ repo: b.f.repo, wt: b.wt, branches: ['feat/a'], stateDir: b.state, git: b.git, gh, ...o })[0];
+
+// the lane read "PR #41: state not read from GitHub yet" until the next tick asked, 7 to 8 min for each PR Norn itself had just opened
+test('a PR merge-land opened is open at once, its checks unknown, and the next pass asks GitHub for them', () => {
+  const b = box(), fg = fakeGh({ head: b.f.tip }), asked = []; land(b, fg.gh);
+  const row = () => { const r = prRows(b.state)[b.dlv]; return [r.number, r.state, r.checks]; };
+  assert.deepEqual(row(), [41, 'open', null]);
+  const view = args => { asked.push(args[2]); return { code: 0, out: JSON.stringify({ state: 'OPEN', headRefOid: b.f.tip, isDraft: false, mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ __typename: 'CheckRun', name: 'ci', status: 'IN_PROGRESS' }] }), err: '' }; };
+  latchMerged(b.state, { project: b.P, git: b.git, gh: view });
+  assert.deepEqual([asked, row()], [[URL41], [41, 'open', 'pending']], 'asked within the ten minutes an open answer is kept');
+  latchMerged(b.state, { project: b.P, git: b.git, gh: view });
+  assert.equal(asked.length, 1, 'GitHub\'s own answer is kept as before');
+});
 
 // A merge into the base makes GitHub compute the other PRs' merge states again. Move the answer on each PR read, never on a rules read.
 function greenGh(answer) {

@@ -679,6 +679,13 @@ export function noteAutoTry(stateDir, url, t) {
   const all = { ...had, [url]: t }, f = path.join(stateDir, AUTO_FILE), tmp = f + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(all)); fs.renameSync(tmp, f);
 }
+/** GitHub's word on a PR merge-land just opened, or found open, kept as latchMerged keeps its answers: the lane named the PR "state not read from GitHub
+ *  yet" until the next tick asked, 7 to 8 min for each PR. It holds no checks and no review, so the next pass asks at once (opened) */
+export function noteOpenPr(stateDir, { url, isDraft, autoMergeRequest }, head) {
+  let all = {}; try { all = JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { /* none yet */ }
+  if (all[url]?.state === 'OPEN') return;
+  atomicWrite(prFile(stateDir), JSON.stringify({ ...all, [url]: { at: new Date().toISOString(), state: 'OPEN', merged_at: null, merge_commit: null, review: null, closed_at: null, draft: !!isDraft, auto: !!autoMergeRequest, head, merge_state: null, checks: null, opened: true } }));
+}
 // an open PR is asked again at most every 10 min (the tick runs every 15); a merged answer is final. RM-b-69 S3: a CLOSED one too is asked
 // again, as the owner may press GitHub's Reopen - only the row's last PR and only while its deliverable is open (latchMerged's open()), so a
 // PR closed for good costs one `gh pr view` per 10 min until its deliverable lands or is dropped
@@ -819,7 +826,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
     const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head; b86-gaps S1: merge state; pr-fix-first S1: its checks
       const c = cache[url];
-      if (c && !((c.state === 'OPEN' || (last && (c.state === 'CLOSED' || (c.state === 'MERGED' && !c.head)))) && (fresh || t - Date.parse(c.at) > PR_TTL))) return c;
+      if (c && !((c.state === 'OPEN' || (last && (c.state === 'CLOSED' || (c.state === 'MERGED' && !c.head)))) && (fresh || c.opened || t - Date.parse(c.at) > PR_TTL))) return c;
       const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus,statusCheckRollup']);
       let j = null; try { j = r.code === 0 ? JSON.parse(r.out) : null; } catch { j = null; }
       if (!j?.state) return null;   // gh absent / offline / not logged in: asked again next tick
