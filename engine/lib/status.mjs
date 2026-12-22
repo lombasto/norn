@@ -26,6 +26,7 @@ import { readPause, PAUSE_MODES, pauseFiles } from './pausemode.mjs';
 import { readLift, liftOn } from './ratelift.mjs';
 import { speedReadingLine } from './speed.mjs';
 import { usageWeek } from './usageweek.mjs';
+import { endEv } from './runchain.mjs';
 
 const pad = n => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -180,7 +181,7 @@ function runLines(items, state, now, lastCk) {
 // one run: a single line when it is settled (ended before the last tick and reviewed), else the full entry with NOTES and log
 function runLine(r, lastCk, rel) {
   const d = r.data, last = r.history.at(-1);
-  const end = r.history.find(h => ['end', 'lost', 'kill'].includes(h.ev)), ed = end?.data || {};
+  const end = endEv(r), ed = end?.data || {};
   const isNew = end && Date.parse(end.ts) > lastCk.getTime() ? 'NEW ' : '';
   const unrev = ['exited', 'lost', 'killed'].includes(r.state) && !r.review;   // the Records block's "unreviewed"
   if (r.state !== 'running' && !isNew && !unrev) return [`- ${r.id} ${dash(d.lane)} ${r.state}/${ed.outcome ?? r.state}`];

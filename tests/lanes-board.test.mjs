@@ -62,6 +62,14 @@ test('the run strip: oldest left, at most 6, each bead says what it continues (a
   assert.equal(l.runs.at(-1).by, null, 'started by hand, not by a check-in');
 });
 
+test('the run strip: a killed or lost run\'s minutes stop where it ended, a running one\'s go on', () => {
+  const s = mkTmp('lanes-board-'), at = min => ({ now: () => new Date(Date.now() - min * 60000) }), rec = (ev, id, min, data) => record(s, { kind: 'run', ev, ...(id ? { id } : {}), by: ev === 'kill' ? 'controller' : 'launcher', data }, at(min)).id;
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } }, at(200));
+  const go = min => rec('start', null, min, { kind: 'worker', executor: 'claude', lane: 'reef' }), k = go(180), l = (rec('kill', k, 150, { why: 'w', intent: { kind: 'withdrawn' } }), go(120)); rec('lost', l, 100, { cause: 'gone', why: 'supervisor gone' }); go(30);
+  const min = rowsOf(s).find(x => x.name === 'reef').runs.map(r => r.min);
+  assert.deepEqual(min.slice(0, 2), [30, 20]); assert.ok(min[2] >= 30, `${min[2]}`);
+});
+
 test('dash-speed S13: pick builds rows only for the lanes it takes, the same rows as the unpicked view filtered', () => {
   const s = mkTmp('lanes-board-');
   for (const n of ['reef', 'kelp', 'tide']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });

@@ -16,11 +16,11 @@ import { ownerAsks, laneRuns } from './laneout.mjs';
 import { openFromSource, pickOf } from './qsource.mjs';
 import { fwd } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
+import { endEv } from './runchain.mjs';
 
 const mtimeOf = f => { try { return fs.statSync(f).mtimeMs; } catch { return null; } };
 const listMd = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile() && /\.(?:md|markdown)$/i.test(e.name)).map(e => e.name); } catch { return []; } };
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '~' : s);
-const endEv = r => (r.history || []).findLast(h => ['end', 'lost', 'kill'].includes(h.ev)) ?? null;
 /** a run whose notes may ask the owner something: a lane's worker / audit / merge run (a check-in or a helper never) */
 export const asksOf = r => r?.kind === 'run' && !!r.data?.lane && r.data.role !== 'helper' && r.data.kind !== 'checkin';
 

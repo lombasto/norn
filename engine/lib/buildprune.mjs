@@ -20,6 +20,7 @@ import { pathKey, realPath, fwd } from './config.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { withDefaults } from './policy.mjs';
+import { endMs } from './runchain.mjs';
 
 export class PruneError extends Error {}
 // the lane states whose folders may go; any other (busy, away, new, applying, one added later) keeps them: a new state is safe by default
@@ -56,7 +57,7 @@ export function dirSize(dir, deadline = Date.now() + SIZE_MS, io = fs) {
 
 // the newest start or end event of the lane's runs, else its lane record's created; null = neither known. The quiet time and the tick's
 // idle age both read it
-const lastActive = (l, runs) => { const t = runs.flatMap(r => (r.history ?? []).filter(h => h.ev === 'start' || h.ev === 'end').map(h => Date.parse(h.ts))).filter(Number.isFinite); return t.length ? Math.max(...t) : l?.created ? Date.parse(l.created) : null; };
+const lastActive = (l, runs) => { const t = runs.flatMap(r => [endMs(r), Date.parse(r.history?.findLast(h => h.ev === 'start')?.ts ?? '')]).filter(Number.isFinite); return t.length ? Math.max(...t) : l?.created ? Date.parse(l.created) : null; };
 // why the lane's folders stay | null (wt: its worktree's path key). idleHours null: the hand command (no age rule); a number: the tick's
 // rule, the age checked last (every check here is cheap: no git, no walk)
 function laneWhy(own, l, wt, st, now, last, idleHours, runs) {

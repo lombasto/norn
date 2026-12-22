@@ -42,6 +42,7 @@ import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
+import { endEv } from './runchain.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
@@ -54,7 +55,6 @@ const H = 3600e3;
 export const WINDOW_H = 72;
 const NOT_WORK = ['checkin', 'talk', 'interactive', 'fake', 'audit'];
 const isWork = d => !NOT_WORK.includes(d.kind) && d.role !== 'helper' && !d.parent;
-const endOf = r => r.history.find(h => ['end', 'lost', 'kill'].includes(h.ev)) || null;
 const BAD_END = ['crash', 'no-result'];
 const isMain = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
 const age = (now, ts) => +((now - Date.parse(ts)) / H).toFixed(1);
@@ -70,7 +70,7 @@ function finished(runs, dlvRows, { now, git, facts, cited }) {
   }
   const covered = new Set(dlvRows.map(d => d.run).filter(Boolean));
   for (const r of runs) {
-    const e = endOf(r);
+    const e = endEv(r);
     if (!e || e.ev !== 'end' || e.data?.outcome !== 'done' || now - Date.parse(e.ts) > WINDOW_H * H) continue;
     const rk = reviewKind(r, cited);
     if (rk === 'acted' || covered.has(r.id)) continue;
@@ -94,7 +94,7 @@ function finished(runs, dlvRows, { now, git, facts, cited }) {
 function ended(runs, { now, facts }) {
   const rows = [];
   for (const r of runs) {
-    const e = endOf(r);
+    const e = endEv(r);
     if (!e || now - Date.parse(e.ts) > WINDOW_H * H) continue;
     const bad = r.state === 'lost' || r.state === 'killed' || (r.state === 'exited' && BAD_END.includes(e.data?.outcome));
     if (!bad || runOnMain(facts?.runs?.[r.id], r)) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
@@ -320,7 +320,7 @@ export const digestIds = d => Object.fromEntries(Object.entries(d.sections).map(
 function driftRows(runs, { now, git, main }) {
   const rows = [];
   for (const r of runs) {
-    const e = endOf(r);
+    const e = endEv(r);
     if (r.state !== 'exited' || !e || now - Date.parse(e.ts) > WINDOW_H * H || r.history.some(h => h.ev === 'review')) continue;
     const d = runDrift(r, { git, main });
     if (d?.hint) rows.push({ id: r.id, run: r.id, kind: 'drift', cls: 'drift', lane: r.data.lane ?? null, why: d.hint });

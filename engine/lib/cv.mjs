@@ -10,6 +10,7 @@ import { loadState } from './records.mjs';
 import { loadDeliverables, deliverablesView, deliverableConfig } from './deliverables.mjs';
 import { writeGuarded } from './views.mjs';
 import { makeGit } from './dlvgit.mjs';
+import { endMs } from './runchain.mjs';
 
 const DAY = 86400000;
 export const CV_WINDOWS = [7, 30];
@@ -29,7 +30,6 @@ const FIELDS = {
 };
 const keyOf = (r, by) => (by === 'key' ? ['executor', 'model', 'effort', 'agent'] : [by]).reduce((k, f) => ({ ...k, [f]: FIELDS[f](r) }), {});
 export const keyText = k => Object.values(k).join(' / ');
-const endTs = r => { const h = (r.history || []).findLast(x => x.ev === 'end' || x.ev === 'kill' || x.ev === 'lost'); return h ? Date.parse(h.ts) : NaN; };
 function outcomeOf(r) {
   if (r.state === 'killed') return 'killed';
   if (r.state !== 'exited') return 'other';
@@ -82,8 +82,8 @@ export function cvWindow(parts, o = {}) {
     for (const m of runs) {
       if (m.data?.stage !== 'MERGE' || m.state !== 'exited' || m.end?.outcome !== 'stopped' || !REVERTED.test(m.end?.why || '')) continue;
       const t = Date.parse(m.created);
-      const last = runs.filter(r => r !== m && r.data?.lane === m.data.lane && r.data?.stage !== 'MERGE' && r.end?.outcome === 'done' && endTs(r) <= t)
-        .sort((a, b) => endTs(b) - endTs(a))[0];
+      const last = runs.filter(r => r !== m && r.data?.lane === m.data.lane && r.data?.stage !== 'MERGE' && r.end?.outcome === 'done' && endMs(r) <= t)
+        .sort((a, b) => endMs(b) - endMs(a))[0];
       if (last) reverted.set(last.id, (reverted.get(last.id) || 0) + 1);
     }
     for (const r of runs) {
@@ -107,7 +107,7 @@ export function cvWindow(parts, o = {}) {
       g.ended++;
       const out = outcomeOf(r);
       g.n[out]++;
-      const e = endTs(r), wall = (e - c) / 60000;
+      const e = endMs(r), wall = (e - c) / 60000;
       if (Number.isFinite(wall)) { g.walls.push(wall); if (r.data?.budget_min > 0) g.ratios.push(wall / r.data.budget_min); }
       if (out === 'done') {
         if (u.tokens) { g.doneCr += u.tokens.cache_read; g.doneN++; }

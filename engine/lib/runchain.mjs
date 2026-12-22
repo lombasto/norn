@@ -10,6 +10,14 @@
 //   replaces    the queue entry a norn requeue replaces                parent       a hand resume's run - or the run that started a helper
 export const CONTINUES = ['from_queue', 'resume_of', 'requeue_of', 'fallback_of', 'replaces', 'parent'];
 export const LIVE = ['queued', 'running', 'claimed'];
+// A run ends with the LAST of these events, never the first: the sweep records `lost` for a run whose own end may still come (start > lost >
+// end). Some twenty modules each kept this reading; those that took the first one, or `end` alone, printed "outcome=undefined" for such a
+// run, left it out of the digest and let a killed run's minutes grow with the clock (22 December: 46 runs of two projects).
+const ENDS = ['end', 'lost', 'kill'];
+/** the event that ended run r | null: it runs (also again: `alive` after `lost`, a late beat came back), or never ran */
+export const endEv = r => { const h = r?.history?.findLast(x => ENDS.includes(x.ev) || x.ev === 'alive'); return h && h.ev !== 'alive' ? h : null; };
+/** its time in ms | NaN */
+export const endMs = r => Date.parse(endEv(r)?.ts ?? '');
 // parent has two meanings: a helper / check-in names the run that started it (its work, not a continuation); a run beside a parent that
 // is still live is its child (it may mail it, records.mjs mailGuard), not its resume
 const helperish = r => r?.data?.role === 'helper' || r?.data?.kind === 'checkin';

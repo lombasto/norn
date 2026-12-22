@@ -50,10 +50,13 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   ];
   const runs = [
     { id: 'RUN-5', kind: 'run', created: T(1), state: 'exited', data: { kind: 'worker', lane: 'gen', stage: 'R1', executor: 'claude', model: 'claude-opus-5-5', effort: 'high' },
-      history: [{ ev: 'start', ts: T(1) }, { ev: 'end', ts: T(9) }], end: { outcome: 'done', summary: `shots ${SHOT}` } },
+      history: [{ ev: 'start', ts: T(1) }, { ev: 'end', ts: T(9), data: { outcome: 'done', summary: `shots ${SHOT}` } }] },
     { id: 'RUN-6', kind: 'run', created: T(2), state: 'running', data: { kind: 'checkin', lane: null }, history: [{ ev: 'start', ts: T(2) }] },
     { id: 'RUN-7', kind: 'run', created: T(3), state: 'running', data: { kind: 'worker', role: 'helper', parent: 'RUN-5' }, history: [{ ev: 'start', ts: T(3) }] },
-    { id: 'RUN-8', kind: 'run', created: T(4), state: 'exited', data: { kind: 'worker', lane: 'mq', stage: 'MERGE' }, history: [{ ev: 'start', ts: T(4) }, { ev: 'end', ts: T(5) }], end: { outcome: 'done' } },
+    { id: 'RUN-8', kind: 'run', created: T(4), state: 'exited', data: { kind: 'worker', lane: 'mq', stage: 'MERGE' }, history: [{ ev: 'start', ts: T(4) }, { ev: 'end', ts: T(5), data: { outcome: 'done' } }] },
+    // a queue entry never started, whatever became of it; a run killed from outside has no `end` event and still ended
+    { id: 'RUN-9', kind: 'run', created: T(5.1), state: 'filled', data: { kind: 'worker', lane: 'gen', stage: 'R2' }, history: [{ ev: 'queue', ts: T(5.1) }, { ev: 'fill', ts: T(5.2), data: { next: 'RUN-10' } }] },
+    { id: 'RUN-10', kind: 'run', created: T(5.2), state: 'killed', data: { kind: 'worker', lane: 'gen', stage: 'R2' }, history: [{ ev: 'start', ts: T(5.2) }, { ev: 'kill', ts: T(5.5), data: { why: 'superseded' } }] },
   ];
   const ledger = [{ kind: 'check-in', ts: T(6), headline: 'reviewed RUN-5', subs: [] }, { kind: 'other', ts: null, headline: '# heading', subs: [] },
     { kind: 'minor', ts: T(7), headline: 'nothing new', subs: [] }];
@@ -61,11 +64,12 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   const ev = homeEvents({ thread, runs, ledger, needs });
   assert.deepEqual(ev.map(e => [e.cat, e.kind]), [
     ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['merge', 'run-start'], ['merge', 'run-end'],
-    ['checkin', 'checkin'], ['needs', 'question'], ['run', 'run-end'], ['chat', 'stop']]);
+    ['run', 'run-start'], ['run', 'run-end'], ['checkin', 'checkin'], ['needs', 'question'], ['run', 'run-end'], ['chat', 'stop']]);
   assert.deepEqual([ev[2].name, ev[3].name], ['norn_boot', 'norn_status'], 'controller-window L3: one row per tool, the MCP prefix dropped');
   assert.deepEqual([ev[2].done, ev[3].done], [true, true], 'the turn\'s end closes a tool left without a result');
   assert.deepEqual(ev[4].images, [SHOT], 'images named in the controller text (not the .txt)');
   assert.deepEqual(ev.find(e => e.kind === 'run-end' && e.run === 'RUN-5').images, [SHOT], 'a run marker line carries its shots');
+  assert.deepEqual(ev.filter(e => ['RUN-9', 'RUN-10'].includes(e.run)).map(e => [e.run, e.kind, e.outcome ?? null, e.why ?? null]), [['RUN-10', 'run-start', null, null], ['RUN-10', 'run-end', 'killed', 'superseded']], 'the entry has no line, the killed run ends');
   assert.ok(!ev.some(e => e.run === 'RUN-6' || e.run === 'RUN-7'), 'check-in runs (the ledger line says it) and helpers are not thread items');
   assert.ok(!ev.some(e => e.kind === 'answered'), 'only what needs you now');
   assert.equal(new Set(ev.map(e => e.key)).size, ev.length, 'a unique key per item');

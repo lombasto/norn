@@ -15,6 +15,7 @@ import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
 import { laneId, laneIdIn, heldLanes } from './records.mjs';
 import { dispatchRun } from './checkins.mjs';
 import { linkTip } from './after.mjs';
+import { endEv } from './runchain.mjs';
 
 export const PICKS = ['queue', 'later', 'drop'];
 const BRIEF_RE = /^brief-(S\d+)\.md$/i;
@@ -56,7 +57,7 @@ function picksOf(all, ids) {
   return m;
 }
 
-const endOf = r => r.history?.findLast(h => ['end', 'kill', 'lost'].includes(h.ev))?.ts ?? null;
+const endOf = r => endEv(r)?.ts ?? null;
 /** every planner DONE with its proposal -> [{ run, lane, executor, worktree, notes, dir, item, summary [lines], plans [paths], ended,
  *  stages [{ key, brief, title, state open | queue | later | drop | launched, dec?, ref? }], open (count) }], newest first.
  *  One per notes folder: a refresh planner rewrites the same briefs, so the newest planner run of the folder is the proposal and the

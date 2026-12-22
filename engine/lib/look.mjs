@@ -12,6 +12,7 @@ import { POLICY_DEFAULTS } from './policy.mjs';
 import { fold, readEvents, recordsFile } from './records.mjs';
 import { linksOf, loadRoadmap } from './roadmap.mjs';
 import { linkTip } from './after.mjs';
+import { endMs } from './runchain.mjs';
 
 const fwd = p => String(p ?? '').replace(/\\/g, '/');
 const ms = s => Date.parse(s ?? '') || null;
@@ -55,7 +56,6 @@ export function rowLookItems(nodes, row, runs = {}) {
   });
 }
 
-const endMs = r => ms((r.history || []).findLast(x => x.ev === 'end')?.ts) ?? ms(r.updated) ?? 0;
 /** a row's picture proof over its DONE run records (history order): the newest by end time that ended done naming a picture is judged - its
  *  image exists and is newer than its start -> { ok, run, image } | { ok: false, why }; none named one: the last run's reason. look-pr S6 (PRs
  *  #817, #819, #821): a later round that names no picture (a CSS rule, two test files) changes nothing - the verdict dates the head */

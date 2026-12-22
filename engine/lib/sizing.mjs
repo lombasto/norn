@@ -20,6 +20,7 @@ import { readJsonS } from './fsnap.mjs';
 import { kTok, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { pctOf } from './progress.mjs';
 import { median } from './plan.mjs';
+import { endEv } from './runchain.mjs';
 
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
 const COMMIT = /\bgit\s+(?:-[cC]\s+\S+\s+)*commit\b/;
@@ -133,7 +134,7 @@ export const sizingThresholds = policy => ({ ...POLICY_DEFAULTS.sizing, ...withD
 // S5: a stage's kind is its name without its number and suffix (S1, S3a, S7crit -> s; MERGE; resolve): a new stage has no run of its own,
 // its lane's earlier stages of the kind are its peers
 const stageKind = s => { const t = String(s ?? '').toLowerCase(); return t.replace(/\d.*$/, '') || t; };
-const endedAt = r => r.history?.find(h => h.ev === 'end')?.ts ?? null;
+const endedAt = r => endEv(r)?.ts ?? null;
 // one peer per hand-off chain (a stage's sessions are one piece of work): its root run and its sessions' turns summed
 function chainTurns(runs) {
   const by = new Map(runs.map(r => [r.id, r])), root = r => { let y = r; for (const seen = new Set(); y.data.resume_of && by.has(y.data.resume_of) && !seen.has(y.id);) { seen.add(y.id); y = by.get(y.data.resume_of); } return y.id; };

@@ -10,6 +10,7 @@ import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who 
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons; B5: the run rows', the options' star
 import { picStrip } from './pics.mjs';   // pictures-view S2: the one picture strip (a line's, a question's, an option's)
+import { endEv, endMs } from '../lib/runchain.mjs';
 import { imagePaths } from '../lib/pictext.mjs';   // pictures-view S5: the pictures a text names (the doors judge the same paths)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
@@ -24,9 +25,7 @@ const FILTER_CAT = { talk: 'chat', needs: 'needs', checkin: 'checkin', run: 'run
 const docUrl = (project, p) => `/?project=${encodeURIComponent(project)}&tab=docs&doc=${encodeURIComponent(`path:${p}`)}`;
 
 const tool = n => String(n ?? 'tool').replace(/^mcp__norn__/, '');
-const endOf = r => [...(r.history || [])].reverse().find(h => h.ev === 'end')?.data ?? r.end ?? null;
-const startTs = r => (r.history || []).find(h => h.ev === 'start')?.ts ?? r.created;
-const endTs = r => [...(r.history || [])].reverse().find(h => h.ev === 'end')?.ts ?? null;
+const startTs = r => r.history?.find(h => h.ev === 'start')?.ts ?? null;
 
 // ---------- META-HOME-POLISH R1: a check-in event is ONE line from the records it wrote, never its ledger prose ----------
 const FACT_KEYS = ['reviewed', 'ruled', 'dispatched', 'asked', 'landed'];
@@ -148,12 +147,12 @@ export function homeEvents({ thread = [], runs = [], items = null, ledger = [], 
     if (d.kind === 'checkin' || d.role === 'helper') continue;
     const cat = String(d.stage ?? '').toUpperCase() === 'MERGE' ? 'merge' : 'run';
     const head = { run: r.id, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf ?? null };
-    if (r.state !== 'queued') out.push({ key: `r${r.id}`, ts: startTs(r), cat, kind: 'run-start', ...head, executor: d.executor ?? null, model: d.model ?? null, effort: d.effort ?? null });
-    const end = endOf(r), ets = endTs(r);
-    if (end && ets) out.push({ key: `e${r.id}`, ts: ets, cat, kind: 'run-end', ...head, outcome: end.outcome ?? r.state, why: end.why ?? null, dod_ready: d.dod_ready ?? null, dod: end.dod ?? null,
-      images: imagePaths(`${end.why ?? ''} ${end.summary ?? ''}`) });
+    const from = startTs(r), end = endEv(r);   // a queue entry never started: the run that filled it has its own line
+    if (from) out.push({ key: `r${r.id}`, ts: from, cat, kind: 'run-start', ...head, executor: d.executor ?? null, model: d.model ?? null, effort: d.effort ?? null });
+    if (end) out.push({ key: `e${r.id}`, ts: end.ts, cat, kind: 'run-end', ...head, outcome: end.data?.outcome ?? r.state, why: end.data?.why ?? null, dod_ready: d.dod_ready ?? null, dod: end.data?.dod ?? null,
+      images: imagePaths(`${end.data?.why ?? ''} ${end.data?.summary ?? ''}`) });
   }
-  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: endTs(r) ? Date.parse(endTs(r)) : null }))
+  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: endMs(r) || null }))
     .filter(c => Number.isFinite(c.start));
   ledger.forEach((e, i) => { if (e.kind === 'check-in' && e.ts) out.push({ key: `l${i}`, ts: e.ts, cat: 'checkin', kind: 'checkin', ckrun: checkinRunAt(e.ts, checkins), line: null }); });
   for (const n of needs) {

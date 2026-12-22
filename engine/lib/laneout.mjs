@@ -12,6 +12,7 @@ import { fwd } from './config.mjs';
 import { idNum as num } from './nid.mjs';
 import { laneIndex } from './laneindex.mjs';
 import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
+import { endEv, endMs } from './runchain.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -43,11 +44,10 @@ export async function walkOutputs(dir, { fsp = fs.promises } = {}) {
   return out;
 }
 const startOf = r => Date.parse(r.created ?? '');
-const endAt = r => { const h = (r.history || []).findLast(x => ['end', 'lost', 'kill'].includes(x.ev)); return h ? Date.parse(h.ts) : Infinity; };
 /** the run that wrote a file at mtime: the newest of the lane's runs whose window [start, end + 2 min] holds it; null = none */
 export function writerOf(mtime, runs) {
   const t = Date.parse(mtime);
-  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => startOf(r) - 60e3 <= t && t <= endAt(r) + 120e3)?.id ?? null;
+  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
 }
 /** the lane's runs (helpers aside), newest first, from a loadState fold's items; ix = laneIndex(items) (laneindex.mjs), passed by a caller
  *  that reads many lanes, else built here - the same for every reader below */
@@ -202,7 +202,6 @@ export function cutoffOf(log) {
 }
 
 // ---------- one lane, assembled (the dash's Lanes row and its details) ----------
-const endEv = r => (r?.history || []).findLast(h => ['end', 'lost', 'kill'].includes(h.ev)) ?? null;
 /** a run's outcome once it ended: its end's outcome (done, stopped, handoff, no-result, crash ...), lost or killed; null = not ended */
 export const outcomeOf = r => { const e = endEv(r); return !e ? null : e.ev === 'end' ? r.end?.outcome ?? 'done' : e.ev === 'lost' ? 'lost' : 'killed'; };
 /** the owner questions on the lane, newest first: [{ id, title, state, open, ask (posted from the notes), origin, answer { choice, text, by, at } }] */

@@ -39,7 +39,7 @@ import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { follow as tipOf } from './after.mjs';
-import { CONTINUES } from './runchain.mjs';
+import { CONTINUES, endEv, endMs } from './runchain.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
@@ -56,7 +56,7 @@ const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or 
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
 // a run's end is its `end` event; when the sweep wrote that end for a run already recorded lost or killed, the earlier event is when it
 // stopped (RUN-b-1438: lost 17:43Z, the sweep's crash end 18:06Z). A lost run whose own end came later ended then (RUN-b-1471)
-const endOf = r => (r.end?.outcome_source === 'sweep' ? lastEv(r, ['lost', 'kill']) : null)?.ts ?? lastEv(r, ['end', 'lost', 'kill'])?.ts ?? r.updated;
+const endOf = r => (r.end?.outcome_source === 'sweep' ? lastEv(r, ['lost', 'kill']) : null)?.ts ?? endEv(r)?.ts ?? r.updated;
 // a why is one line of at most 100 characters: the row has one line, a record's why may be a paragraph (lane-words)
 const short = (s, n = 100) => { const t = String(s).split(/\r?\n/)[0].replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
 const whyOf = why => short(why ?? 'no reason given');

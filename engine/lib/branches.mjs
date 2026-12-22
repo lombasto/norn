@@ -23,6 +23,7 @@ import { githubRepo } from './overlap.mjs';
 import { pathKey, pathKeyA } from './config.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { madeCommit } from './stuck.mjs';
+import { endMs } from './runchain.mjs';
 
 export const BRANCHES_TTL_MS = 10 * 60000;
 export const STALE_DAYS = 14;
@@ -218,7 +219,7 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
     const k = `own ${base} ${head}`, e = memo.runs[k];
     keep.add(k);
     if (e?.r === RUN_RULES && (e.v.on_main === 'yes' || e.main === mainSha)) out[r.id] = e.v;
-    else ask.push({ id: r.id, base, head, k, lane: r.data?.lane ?? null, was: e?.r === RUN_RULES ? e.v.own : null, end: Date.parse(r.history?.findLast(h => h.ev === 'end')?.ts ?? '') });
+    else ask.push({ id: r.id, base, head, k, lane: r.data?.lane ?? null, was: e?.r === RUN_RULES ? e.v.own : null, end: endMs(r) });
   }
   const tipOf = new Map((refs || []).map(x => [x.name, (x.local || x.remote)?.sha]).filter(([, s]) => s));
   // a head on no branch: the lane's own branch first, then at most the branches whose name holds the lane's name (no walk over every ref);

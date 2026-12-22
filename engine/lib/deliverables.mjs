@@ -22,6 +22,7 @@ import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { lines } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
+import { endEv } from './runchain.mjs';
 
 export const DEFAULTS = { main: 'main', remote: 'origin', branches: ['feat/*', 'fix/*'], native: null, receipts: [],
   receipt_keys: ['main_merge', 'main_pins_changelog', 'source_head'], receipt_re: '\\bmain\\s+([0-9a-f]{7,40})\\b',
@@ -256,7 +257,7 @@ const NOT_DELIVERING = ['checkin', 'talk', 'interactive', 'fake', 'audit'];
 // reached the merge queue.
 const isDeliveringRun = r => r?.kind === 'run' && r.end?.outcome === 'done' && !NOT_DELIVERING.includes(r.data?.kind) && r.data?.role !== 'helper';
 const isMainBranch = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
-const endTs = r => r.history.find(h => h.ev === 'end')?.ts || r.updated;
+const endTs = r => endEv(r)?.ts ?? r.updated;
 const runNum = id => Number(String(id).replace(/\D/g, ''));
 function heading(file) {
   if (!file) return null;

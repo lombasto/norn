@@ -21,6 +21,7 @@ import { MACHINE_DEFAULTS } from './policy.mjs';
 import { findTranscript } from './harness/claude.mjs';
 import { unanswered, seenFresh } from './qthread.mjs';
 import { subFiles } from './agents.mjs';
+import { endEv } from './runchain.mjs';
 
 export const GATE_DEFAULTS = { checkin_gate: MACHINE_DEFAULTS.checkin_gate, checkin_max_quiet_min: MACHINE_DEFAULTS.checkin_max_quiet_min, checkin_quiet_max_min: MACHINE_DEFAULTS.checkin_quiet_max_min };
 export const gateFile = state => path.join(state, 'checkin-gate.json');
@@ -137,7 +138,7 @@ const diff = (a, b) => [...[...b].filter(x => !a.has(x)).map(x => '+' + x), ...[
 const loadEvents = state => ({ rec: readEvents(recordsFile(state, 'question')), run: readEvents(recordsFile(state, 'run')), dlv: readEvents(recordsFile(state, 'deliverable')) });
 // what check-in `run` saw: everything up to its start + its own actions while it was alive (a worker it dispatched inherits
 // META_RUN_ID, so that worker's later end / resume events carry the check-in's id too: those are news, not its own action)
-export const endOf = (runEvs, run) => { const it = fold(runEvs).items[run]; const h = it?.history.find(x => ['end', 'lost', 'kill'].includes(x.ev)); return h ? Date.parse(h.ts) : Infinity; };
+export const endOf = (runEvs, run) => { const h = endEv(fold(runEvs).items[run]); return h ? Date.parse(h.ts) : Infinity; };
 const seenBy = (evs, run, startMs, endMs) => evs.filter(e => { const t = Date.parse(e.ts); return t <= startMs || (e.run === run && t <= endMs); });
 const SUPERVISOR_EVS = ['end', 'resume', 'lost'];
 /**
