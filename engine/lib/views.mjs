@@ -96,7 +96,7 @@ export function renderQueue(st, { evalAfter = null, ready = null } = {}) {
     const after = r.data.after || [];
     if (!after.length) return '';
     const word = c => (c.met ? 'met' : c.gone ? `GONE (${c.gone})` : 'unmet');
-    const a = evalAfter ? evalAll(after, evalAfter).conds : after.map(c => ({ cond: condText(c), met: null }));
+    const a = evalAfter ? evalAll(after, evalAfter, r.id).conds : after.map(c => ({ cond: condText(c), met: null }));
     return '; after ' + a.map(c => `${c.cond} ${c.met === null ? '?' : word(c)}`).join(', ');
   };
   const endWord = r => r.state === 'exited' ? `ended ${r.end?.outcome ?? '?'}` : r.state === 'withdrawn' ? `withdrawn${r.withdraw?.why ? ': ' + r.withdraw.why : ''}` : r.state;

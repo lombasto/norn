@@ -208,6 +208,19 @@ test('RUN-823 / RUN-672 shape: after X:merged + W:merged, X filled as Y (merged)
   assert.deepEqual(afterTerms(d.row(dep)), []);
 });
 
+// RUN-b-3274 (16 December): queued after run:RUN-b-3271:done, its own stage's stopped run - the newest later run of that lane and stage was itself
+test('a stage queued again behind the run it replaces never waits for itself: the condition needs a ruling; another dependant follows the stage to the new run', () => {
+  const d = sandbox();
+  const a = d.ran({ lane: 'x', stage: 'S1', outcome: 'stopped' }), cond = `run:${a}:done`;
+  const again = d.q({ lane: 'x', stage: 'S1', after: parseAfter(cond) }), dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), after: parseAfter(cond) });
+  assert.deepEqual(makeEval(d.state)(parseAfter(cond)[0], again), { met: false, gone: `${a} ended stopped` });
+  assert.deepEqual(d.ev(a, 'done'), { met: false, gone: null }, 'asked by anyone else: the stage goes on as the queued run');
+  assert.match(afterTerms(d.row(again)).join(), /needs a ruling.* ended stopped/);
+  assert.deepEqual(afterTerms(d.row(dep)), [`after ${cond} unmet`]);
+  const said = id => digest(d.state, {}, {}).sections.queued.find(r => r.id === id).after;
+  assert.deepEqual([said(again)[0].gone, said(dep)[0].gone], [`${a} ended stopped`, null], 'the digest asks it the same way');
+});
+
 test('chains behind them (A5c..A10): c after b:merged after a:merged, each one filled under a new id - each link lets go as the one before lands', () => {
   const d = sandbox(), g = repo(d);
   const { q: a } = d.filled({ lane: 'chain', stage: 'A5a' }, { head: g.branch('feat/a', [['a5a.txt']]) });

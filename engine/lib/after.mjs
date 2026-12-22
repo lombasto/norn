@@ -113,8 +113,9 @@ export function follow(runs, r, seen) { return chain(runs, r, seen).at(-1) ?? r;
 export const linkTip = (runs, id) => (runs?.[id] ? follow(runs, runs[id]).id : id);
 
 /**
- * makeEval(stateDir, { git, items }) -> cond => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /
- * superseded, run killed / lost / withdrawn / ended not DONE, DLV dropped, DIR revoked / superseded). Records are read once per evaluator.
+ * makeEval(stateDir, { git, items }) -> (cond, self) => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /
+ * superseded, run killed / lost / withdrawn / ended not DONE, DLV dropped, DIR revoked / superseded). self: the queued run that waits, never the run its
+ * own condition waits for: a stage queued again after the run it replaces waited for itself for 66 min, "waits for RUN-b-3271 to finish" (16 December). Records are read once per evaluator.
  * The real git's landing answers are memoized (landKey); an injected one (a test's) is asked every time.
  */
 export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
@@ -143,7 +144,7 @@ export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
     const main = d?.data.main || 'main';
     return { met: ask(repo, main, `wom ${head}`, () => workOnMain(repo, head, main, { git })) || (!!d && dlvLanded(d)), gone: null };
   };
-  return c => {
+  return (c, self = null) => {
     if (c.kind === 'dlv') {
       const d = dlvs()[c.id];
       if (!d) return { met: false, gone: `${c.id} does not exist` };
@@ -162,7 +163,7 @@ export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
       return { met: it.state === 'done', gone: null };
     }
     // run (META-AUTONOMY R1: the run FAMILY - fills, resumes, re-queues, then the newest later run of the same lane + stage)
-    const seen = new Set();
+    const seen = new Set(self ? [self] : []);
     let r = follow(all, it, seen);
     // a run that just handed off goes on as soon as its supervisor starts the next session, a dead one at Norn's next tick: live, never "ended handoff"
     // or "lost", which asked for a ruling (RUN-b-1408 was held 6 min for one behind a run Norn relaunched by itself)

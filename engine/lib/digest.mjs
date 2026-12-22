@@ -144,7 +144,7 @@ function directives(items, { now }) {
 function queued(runs, { evalAfter, ready }) {
   const R = new Map(ready.map((r, i) => [r.id, { ...r, order: i }]));
   return runs.filter(r => r.state === 'queued').sort((a, b) => (R.get(a.id)?.order ?? 1e9) - (R.get(b.id)?.order ?? 1e9)).map(r => ({ id: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, not_before: r.data.not_before ?? null,
-    after: (r.data.after || []).map(c => { const v = evalAfter(c); return { cond: condText(c), met: v.met, gone: v.gone }; }), inputs: r.data.inputs || [],
+    after: (r.data.after || []).map(c => { const v = evalAfter(c, r.id); return { cond: condText(c), met: v.met, gone: v.gone }; }), inputs: r.data.inputs || [],
     ...(R.has(r.id) ? { ready: R.get(r.id).ready, terms: R.get(r.id).terms } : {}) }));
 }
 

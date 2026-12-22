@@ -924,7 +924,7 @@ const claudeLive = (state, staleMs, pending, me, budget) => {
 // and a MERGE this home may start (leaderRefusal)
 function waitingLanding(state, queue, now, ev = () => makeEval(state)) {
   let E = null;
-  return queue.filter(q => isLandingStage(q.stage) && !(q.not_before && Date.parse(q.not_before) > now) && !(q.after.length && !evalAll(q.after, (E ??= ev())).conds.every(c => c.met))
+  return queue.filter(q => isLandingStage(q.stage) && !(q.not_before && Date.parse(q.not_before) > now) && !(q.after.length && !evalAll(q.after, (E ??= ev()), q.id).conds.every(c => c.met))
     && (!isMergeStage(q.stage) || leaderRefusal({ ...(readJson(queueSpecPath(state, q.id)) || {}), now }) === null));
 }
 /**
@@ -939,7 +939,7 @@ function ringCheck(state, queue, ev, { write = false, items } = {}) {
   const recs = { ...(items ?? fold(readEvents(recordsFile(state, 'run'))).items), ...fold(readEvents(recordsFile(state, 'deliverable'))).items };
   for (const q of queue) {
     for (const holder of H[q.id]?.holders || []) edges.push({ run: q.id, lane: q.lane, holder });
-    if (q.after.length) evalAll(q.after, ev()).conds.forEach((c, i) => { const holder = !c.met && ['run', 'dlv'].includes(q.after[i].kind) ? recs[q.after[i].id]?.data?.lane : null; if (holder) edges.push({ run: q.id, lane: q.lane, holder, hand: true }); });
+    if (q.after.length) evalAll(q.after, ev(), q.id).conds.forEach((c, i) => { const holder = !c.met && ['run', 'dlv'].includes(q.after[i].kind) ? recs[q.after[i].id]?.data?.lane : null; if (holder) edges.push({ run: q.id, lane: q.lane, holder, hand: true }); });
   }
   if (!edges.length) return out;
   const cases = casesOf(state), { live, kept } = ringReleases(cases), r = ringsOf(edges, queue.map(q => q.id), new Set([...kept, ...Object.entries(live).flatMap(([run, l]) => Object.keys(l).map(x => `${run}>${x}`))]));
@@ -978,7 +978,7 @@ export function walkQueue(state, { now = Date.now(), act = null, resources = sam
       act?.withdraw(q.id, r.text);
     };
     if (q.after.length) {   // NORN-WATCH S4: an unmet trigger waits without blocking FIFO (like not_before)
-      const a = evalAll(q.after, (E ??= makeEval(state)));
+      const a = evalAll(q.after, (E ??= makeEval(state)), q.id);
       // META-AUTONOMY R1 cause 4: never a silent withdraw - a condition that can no longer be met (after the run family's fills /
       // resumes / re-queues / same lane + stage successors, after.mjs) HOLDS the run as "needs a ruling" for the check-in to repair
       const rw = ring.ruling.get(q.id);   // work-order W2: a ring of hand-written conditions waits for a person, like a condition that cannot be met
