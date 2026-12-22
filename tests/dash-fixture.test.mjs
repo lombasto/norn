@@ -2,9 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { timed } from './helpers/race.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 // CI-44593815866: the server shares this process's event loop; a step that stalls it past the server's keep-alive timeout (5 s; a
 // sync record on a starved Windows runner) left fetch's pooled socket due for the server's close, so the next request was reset
@@ -18,6 +20,19 @@ test('the fixture: requests after the loop stalled past the server keep-alive ti
       assert.equal((await f.post('/api/chat/approve', { project: f.pa.name, id: 'AP-00000000', verdict: 'approve' })).status, 404);
     }
   } finally { await f.done(); }
+});
+
+// 22 December: a page open on a thread with an owner line keeps its chat warm, and the fixture named no program: the page rows started the `claude` of PATH
+test('the fixture starts no vendor CLI: the page that warms a chat finds no program, as on a CI runner', { timeout: 60000 }, async () => {
+  const f = await fixture(), thread = path.join(f.pa.state, 'chat', 'thread.jsonl'), ac = new AbortController();
+  const stop = () => fs.readFileSync(thread, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).find(l => l.kind === 'stop');
+  fs.mkdirSync(path.dirname(thread), { recursive: true }); fs.writeFileSync(thread, JSON.stringify({ kind: 'owner', text: 'hello' }) + '\n');
+  try {
+    assert.equal((await f.get('/api/chat/tail?project=kestrel')).status, 200, 'the tail makes the chat');
+    const page = await fetch(f.url + '/api/stream?project=kestrel', { signal: ac.signal }); assert.equal(page.status, 200);
+    await waitFor(stop, { what: 'the stop line of the warm start' });
+    assert.equal(stop().why, 'spawn'); assert.match(stop().err, /no-vendor-cli/);
+  } finally { ac.abort(); await f.done(); }
 });
 
 // fixture-bounds S1 (CI 47894681053): inbox-live ran into its 240 s timeout with no message, then held its file past the 600 s cap: the

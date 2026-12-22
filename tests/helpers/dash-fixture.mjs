@@ -1,5 +1,6 @@
 // Shared dashboard fixture (S6 tests + S7 UI tests): two projects on temp-dir state, trimmed transcripts, fake platform.
 import { AsyncResource } from 'node:async_hooks';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -25,6 +26,10 @@ export const budget0 = { max_claude_workers: 2, max_codex: 5, max_astra: 5, max_
 // budget's 'YYYY-MM-DDTHH:MM local' form, parseReset's: a local wall time, the minute floored)
 const p2 = n => String(n).padStart(2, '0');
 export const localReset = t => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())} local`; };
+
+// The chat's program in a fixture: the fake chat runs on node and starts; a vendor's CLI never does, it fails as on a CI runner, which has none. With no default the open page of a row with an owner
+// line in a thread started the `claude` of PATH, the owner's signed-in one: 173 starts and 5 model turns in 16 days on one PC (22 December). A row with a chat of its own passes chatSpawnFn
+export const noVendorCli = (exe, args, opts) => spawn(exe === process.execPath ? exe : path.join(HERE, 'no-vendor-cli'), args, opts);
 
 export function walkFiles(d, out = []) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walkFiles(p, out); else out.push(p); } return out; }
 
@@ -129,7 +134,7 @@ export async function fixture(extra = {}) {
   const quietFile = path.join(root, 'common-rules.txt'); fs.writeFileSync(quietFile, 'QUIET: no GPU while the owner plays\n');
   const ledgerDir = path.join(root, 'ledger.git');   // RM-46 S3: a synced fixture's ledger (the test builds the repo; nothing is pushed)
   const machine = { home: root, ...(extra.synced ? { ledger: { dir: ledgerDir, state_root: path.dirname(S), remote: 'file:///nowhere-synthetic' } } : {}) };
-  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, quietFile, ...(extra.dash || {}) };
+  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, quietFile, chatSpawnFn: noVendorCli, ...(extra.dash || {}) };
   let app = createDashboard(dashOpts);
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port, url = `http://127.0.0.1:${port}`;
