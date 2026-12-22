@@ -4,9 +4,9 @@
 //     - min(retries*50, 300) + dlv_hours; retries = its resolve / fix rounds, dlv_hours = the DLV's age since DONE. lane-collide S1b (SPEC 4A.1, landing the holder early): + min(waiters*100, 300),
 //     waiters = the queued runs a collision holds on the DLV's lane (<state>/collide-holds.json; derived each pass, so it ends with the wait).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { mkScratch } from './scratch.mjs';
 import { fold, readEvents, recordsFile, noteRed } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables, afterHold, droppedIn } from './deliverables.mjs';
@@ -320,7 +320,7 @@ function gateJunit(gate, addopts, say) {
   if (own.test(String(gate.cmd))) { say('the gate command passes its own --junitxml: Norn adds no junit of its own, so no pytest case times from this run'); return null; }
   if (own.test(addopts ?? '')) { say('the environment\'s PYTEST_ADDOPTS already holds a junit option, and it wins: Norn adds no junit of its own, so no pytest case times from this run'); return null; }
   let tmp;
-  try { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-junit-')); } catch (e) { say(`no temp folder for the pytest junit (${e.message}): no pytest case times from this run`); return null; }
+  try { tmp = mkScratch('junit-'); } catch (e) { say(`no temp folder for the pytest junit (${e.message}): no pytest case times from this run`); return null; }
   const file = fwd(path.join(tmp, 'junit.xml'));
   return { addopts: `${addopts ? `${addopts} ` : ''}--junitxml="${file}" -o junit_family=xunit1`, harvest({ dir, state, home, run = null, cwd }) {
     try {

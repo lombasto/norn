@@ -6,9 +6,9 @@
 // finding: drafted, or skipped and why. A run takes at most policy.fixer.batch findings; a Send approves ceil(n / batch) runs, never
 // more (decision.data.runs; a decision without it approved ONE run). Node built-ins only.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { mkScratch, scratchRoot } from './scratch.mjs';
 import { parseAudit } from './audit.mjs';
 import { readJsonS, readText as snapText } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
@@ -382,7 +382,7 @@ const firstFault = f => { try { f(); return null; } catch (e) { return e.message
 // gives for it (never retyped here: a new check in scope.mjs shows up in the brief by itself); `mode` is Install's, so it is left out
 function hookSchema(on) {
   const probe = { id: 'PH-probe', on, mode: 'on', say: 's', rule: 'D-probe', explain: 'e', needles: ['probe'], ...{ command: { program: 'probe', args: 'probe' }, path: { paths: ['probe/**'] }, content: { pattern: 'probe' } }[on], fixture: { hit: [{}], miss: [{}] } };
-  const seen = new Set(), out = [`- \`id\`: ${firstFault(() => installHookRule(os.tmpdir(), { id: 'probe' }))}; it is also the file's name`];
+  const seen = new Set(), out = [`- \`id\`: ${firstFault(() => installHookRule(scratchRoot(), { id: 'probe' }))}; it is also the file's name`];
   for (const k of Object.keys(probe).filter(x => !['id', 'mode'].includes(x))) { const m = firstFault(() => compileHookRule(omit(probe, k), 'PH-probe')); if (m && !seen.has(m)) { seen.add(m); out.push(`- \`${k}\`: ${m}`); } }
   return out;
 }
@@ -439,7 +439,7 @@ export function guarantorBrief({ project, row, places = [], breaks = null, root 
 
 /** a rule file in a temp project folder, the slop check's own load: -> the first fault or null */
 function slopFault(rule) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-guarantor-'));
+  const dir = mkScratch('guarantor-');
   try { const f = path.join(dir, 'rules', 'slop', `${rule.id}.json`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(rule)); return firstFault(() => effectiveRules({ projectDir: dir })); }
   finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
@@ -454,7 +454,7 @@ function slopFixture(rule) {
 }
 /** the hook rule's check, as Install will run it (check.mjs installHookRule, in a temp folder that is removed): its message or null */
 function hookFault(rule) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-guarantor-'));
+  const dir = mkScratch('guarantor-');
   try { return firstFault(() => installHookRule(dir, rule, { mode: 'watch' })); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 /** the check of a proposed rule by code (no replay): -> null (it loads and its fixture passes) | why not. Install runs it again. */

@@ -32,12 +32,12 @@
 // only when its first row is past LOG_DAYS + 1 days (at most once a day, not 21 MB at every start), through a temp file and a rename.
 // <dir> is machine-wide: <the state root>/testcache, beside the gate lock (every project and run of the machine shares it).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { mkScratch } from './scratch.mjs';
 import { importsOf, suiteEnv, readsOf, readsMatch } from './cisuite.mjs';
 import { boundedSync } from './bounded.mjs';
 import { holderGone } from './gatelock.mjs';
@@ -324,7 +324,7 @@ export async function runCached(file, o) {
     const l = waited && Date.now() - t0 > capMs ? { held: true, release: () => {} } : takeLock(dir, key, me, o);   // waited past the cap: run it here
     if (!l.held && !l.holder) l.release = () => {};   // no lock to take (an fs error): run it unguarded rather than never
     if (l.held || !l.holder) {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-tests-root-'));
+      const root = mkScratch('tests-root-');
       try {
         const caseOut = path.join(root, 'cases.jsonl'), recDir = path.join(root, 'readrec'), cenv = { ...suiteEnv(env), META_ROOT: root, ...childEnv };
         fs.mkdirSync(recDir);

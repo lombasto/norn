@@ -40,10 +40,10 @@ test('machineProcs + pulseLine: a pulse with a listing names the machine-wide co
     'ci-suite: pulse 2.0 min: 0 running, 3 of 9 done, memory free 13.0 of 16.0 GB, 4 process(es) under the suite, 18 on the machine (most: conhost.exe 7, msedge.exe 4, node.exe 3, a.exe 2, b.exe 1)');
 });
 
-const checkout = '/work/repo/repo', tmp = '/tmp/ci-suite-abc';   // no home-style path: tests/lint.test.mjs reads every tracked file
+const checkout = '/work/repo/repo', tmp = '/tmp/norn-1001/ci-abc';   // no home-style path: tests/lint.test.mjs reads every tracked file
 const proc = (pid, ppid, cmd, created = 101) => ({ pid, ppid, cmd, created });
 const linuxEnd = ps => endSurvivors(ps, 10, 100, [checkout, tmp], 'linux');
-const winEnd = ps => endSurvivors(ps, 10, 100, ['D:\\a\\repo\\repo', 'D:\\tmp\\ci-suite-abc'], 'win32');
+const winEnd = ps => endSurvivors(ps, 10, 100, ['D:\\a\\repo\\repo', 'D:\\tmp\\norn\\ci-abc'], 'win32');
 
 test('STOP1b end: Windows system hosts with a live parent (49948279240) stay quiet', () => {
   const hosts = [proc(3, 2, 'wbem/wmiprvse.exe -secured -Embedding'), proc(4, 2, 'x64/VCTIP.EXE')];

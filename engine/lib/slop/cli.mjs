@@ -1,8 +1,8 @@
 // META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | loc | sweep | daily | fixtures | replay (S1b) | rules (slop-rules-ui S1) | rule (S2: one rule's
 // switch, level, exclude). Code only, no model; every write goes through hostWrite, a rule's patch (and S4: its published copy) through check.mjs overridePlan after its decision.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkScratch } from '../scratch.mjs';
 import { loadRules, slopCheck, gitRun, replay, budget, budgetLines, ruleTable, effectiveRules, overridePlan } from './check.mjs';
 import { atomicWrite } from '../policy.mjs';
 import { fail } from '../clierr.mjs';
@@ -206,7 +206,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
   let bad = 0;
   for (const rule of loadRules().filter(r => r.tool)) {
     for (const which of ['hit', 'miss']) {
-      const fx = rule.fixture[which], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slop-fx-'));
+      const fx = rule.fixture[which], dir = mkScratch('slop-fx-');
       try {
         const g = (...a) => gitRun(dir, a);
         g('init', '-q', '-b', 'main'); g('config', 'user.email', 'slop@norn'); g('config', 'user.name', 'slop'); g('config', 'core.autocrlf', 'false');

@@ -1,6 +1,7 @@
 // `norn instructions|audit|critique|fix|guard|models|context|size|cv|usage|runstats|tokens|speed` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
+import { mkScratch } from '../../lib/scratch.mjs';
 import { record, loadState, RecordError, RUN_ID_RE } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { storedFindings } from '../../lib/advisory.mjs';
@@ -719,7 +720,7 @@ export function contextCmd(argv, env, out, err) {
     const w = where(flags, env), home = path.dirname(path.resolve(w.state)), { machine } = machineOf(flags, env);
     const exe = flags.exe ? path.resolve(flags.exe) : machine?.claude?.exe;
     if (!exe || !fs.existsSync(exe)) throw new RunError(`no Claude Code CLI to probe (${exe || 'machine.json names no claude.exe'}): pass --exe`);
-    const cwd = path.resolve(flags.cwd || w.project?.root || process.cwd()), emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-probe-'));
+    const cwd = path.resolve(flags.cwd || w.project?.root || process.cwd()), emptyDir = mkScratch('context-');
     try {
       const r = contextProbe(home, { exe, cwd, emptyDir, claudeDir: machine?.claude?.config_dir });
       if (flags.json) out(JSON.stringify(r, null, 1)); else { for (const l of probeTable(r)) out(l); out(`written ${fwd(probeFile(home))}`); }

@@ -2,8 +2,8 @@
 // Every event is written through record() as role `migration`; the legacy author is data.legacy_by. Text is kept byte-equal
 // (data.legacy_text + data.source = FILE:line[-line]); any line or key the rules below do not map FAILS the whole import.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkScratch } from './scratch.mjs';
 import { record, loadState, refreshViews, recordsFile } from './records.mjs';
 import { placeOf } from './advisory.mjs';
 import { readingWindow } from './status.mjs';
@@ -270,7 +270,7 @@ const writeJson = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true })
 export function runMigration(s, opts = {}) {
   const plan = planMigration(s, opts);
   if (opts.dryRun) {
-    const t = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-migrate-dry-'));
+    const t = mkScratch('migrate-');
     try { return runMigration(s, { ...opts, dryRun: false, state: t, budgetOut: path.join(t, 'budget.json'), projectOut: path.join(t, 'project.json'), views: undefined, map: false }); }
     finally { fs.rmSync(t, { recursive: true, force: true }); }
   }

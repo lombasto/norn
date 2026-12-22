@@ -5,18 +5,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { record } from '../engine/lib/records.mjs';
-import { hbPath } from '../engine/lib/heartbeat.mjs';
-import { mkTmp } from './helpers/tmp.mjs';
 
-const TESTS = path.dirname(fileURLToPath(import.meta.url));
+const TESTS = path.dirname(fileURLToPath(import.meta.url)), ENGINE = path.join(TESTS, '..', 'engine');
 const HELPER = path.join(TESTS, 'helpers', 'tmp.mjs'), SELF = fileURLToPath(import.meta.url);
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => {
   const f = path.join(d, e.name);
-  if (e.isDirectory()) return ['fixtures', 'golden'].includes(e.name) && d === TESTS ? [] : walk(f);
+  if (e.isDirectory()) return (['fixtures', 'golden'].includes(e.name) && d === TESTS) || e.name === 'target' ? [] : walk(f);
   return /\.m?js$/.test(e.name) ? [f] : [];
 });
 
@@ -29,14 +25,9 @@ test('tmpdir guard: no test file calls os.tmpdir() itself - every temp dir comes
   assert.deepEqual(bad, [], 'use mkTmp() from tests/helpers/tmp.mjs, never os.tmpdir() directly');
 });
 
-// the kill criterion on a fake temp dir (never the runner's real one: scanning that is the very cost this guard exists for)
-function withTmpdir(dir, fn) {
-  const keys = ['TMPDIR', 'TMP', 'TEMP'], old = keys.map(k => process.env[k]);
-  for (const k of keys) process.env[k] = dir;
-  try { return fn(); } finally { keys.forEach((k, i) => { if (old[i] === undefined) delete process.env[k]; else process.env[k] = old[i]; }); }
-}
-function plantLive(dir) {
-  const id = record(dir, { kind: 'run', ev: 'start', by: 'migration', data: { kind: 'worker', project: 'kestrel', lane: 'x', executor: 'fake' } }, { views: false }).id;
-  fs.mkdirSync(path.dirname(hbPath(dir, id)), { recursive: true });
-  fs.writeFileSync(hbPath(dir, id), JSON.stringify({ run: id, ts: new Date().toISOString() }));
-}
+// 2026-12-22: Norn's leftovers filled a PC's temp folder (22 GB) under names nothing could tell from another program's. What the engine
+// makes there it makes through scratch.mjs, in the one folder the tick tidies; the other files on this list only compare or name the path
+test('tmpdir guard: the engine makes its temp folders and files through scratch.mjs alone', () => {
+  const uses = walk(ENGINE).filter(f => /tmpdir\s*\(/.test(fs.readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, ''))).map(f => path.relative(ENGINE, f).split(path.sep).join('/'));
+  assert.deepEqual(uses.sort(), ['lib/codeuse.mjs', 'lib/derelict.mjs', 'lib/models.mjs', 'lib/scope.mjs', 'lib/scratch.mjs'], 'use mkScratch() or scratchHome() from engine/lib/scratch.mjs');
+});

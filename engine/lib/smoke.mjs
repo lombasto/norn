@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkScratch } from './scratch.mjs';
 import { loadState } from './records.mjs';
 import { RUST_PARTS, ensurePart, binOf, srcOf, storeOf } from './rustbin.mjs';
 
@@ -51,7 +52,7 @@ export function sandboxEnv({ home, bin, cfg, root }, base = process.env) {
 
 /** o: { out, err, keep, update (re-record the goldens into this repo) } -> exit code */
 export async function smoke({ out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), keep = false, update = false } = {}) {
-  const t0 = Date.now(), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-smoke-'));
+  const t0 = Date.now(), tmp = mkScratch('smoke-');
   const secs = () => ((Date.now() - t0) / 1000).toFixed(1);
   const ok = (step, detail) => out(`ok ${step} - ${detail} (${secs()} s)`);
   const M = path.join(tmp, 'meta'), home = path.join(tmp, 'home'), bin = path.join(tmp, 'bin'), cfg = path.join(tmp, 'claude');

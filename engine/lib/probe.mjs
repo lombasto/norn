@@ -3,10 +3,10 @@
 // provider is read from the env at spawn time only (child env), never printed: any echo of it in the child's output is masked.
 // Codex is never probed (it would spend the Codex plan; a real run proves it), nor an openai-compatible entry (the Codex CLI path).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { mkScratch } from './scratch.mjs';
 import { BUILTIN, isApi, isCli, isOpenAI, isTyped, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
 import { presetEnv } from './presets.mjs';
@@ -40,7 +40,7 @@ const oneLine = s => String(s ?? '').split(/\r?\n/).map(l => l.trim()).find(Bool
 
 /** Runs the probe; prints exactly one line ("ok probe <name>: ..." / "PROBE FAILED <name>: <reason>"); returns the exit code. */
 export function runProbe({ name, entry = {}, machine, env = process.env, out, timeoutMs = 180000 }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-probe-'));
+  const dir = mkScratch('probe-');
   const secret = isApi(entry) ? env[entry.api_key_env] : null;
   const mask = s => (secret ? s.split(secret).join('***') : s).slice(0, 300);
   const fail = (why, code = 1) => { out(`PROBE FAILED ${name}: ${mask(why)}`); return code; };

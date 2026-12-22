@@ -37,6 +37,7 @@ import { listProcsAsync } from '../lib/strays.mjs';
 import { tcpCount, holder, tcpLine } from '../lib/tcpcount.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob, procList } from '../lib/jobguard.mjs';
+import { mkScratch } from '../lib/scratch.mjs';
 import { parseShard, planShards, timesOf, joinShards, exitName, noBrowserLine, prShards, WINDOWS_TESTS, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
@@ -207,7 +208,10 @@ if (!gate.held) console.log(`ci-suite: no machine gate lock taken (${gate.why})`
 // a ci-suite started from inside a test must run its files (no NODE_TEST_CONTEXT), and a calling run's identity stays out (suiteEnv);
 // a project gate its files start runs under this suite's gate lock (META_GATE_HELD)
 const childEnv = { ...suiteEnv(process.env), ...gate.env };
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-suite-'));
+const tmp = mkScratch('ci-');
+// what a file made goes when the file is done, the suite's folder at its end (NORN_KEEP_TMP=1 keeps both); one still held waits for the
+// tick's tidy (lib/tidy.mjs). A removal that fails is no red: the leak check is what judges a file
+const drop = (...ps) => { if (process.env.NORN_KEEP_TMP !== '1') for (const p of ps) try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still held */ } };
 const preload = census ? path.join(tmp, 'census-preload.cjs') : null;
 if (preload) fs.writeFileSync(preload, CENSUS_PRELOAD);
 // fair-slots 5b / 6b: nothing a test file starts outlives the suite. Windows: the suite holds itself in a Job Object (jobguard.mjs,
@@ -218,7 +222,7 @@ const running = new Map(), started = performance.timeOrigin;
 let filesDone = false, doneN = 0;
 // process.exit need not flush a queued write. A closed runner pipe must not change the exit code.
 const warnAtExit = (title, text) => { try { fs.writeSync(1, suiteWarning(title, text) + '\n'); } catch { /* no reader left */ } };
-process.on('exit', () => { if (!filesDone) for (const p of procsNaming([tmp])) killTree(p.pid); });
+process.on('exit', () => { if (!filesDone) for (const p of procsNaming([tmp])) killTree(p.pid); drop(tmp); });
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => {
   console.error(`ci-suite: ${s}: stopping, the test processes are killed`);
   warnAtExit('stopped', `${s}: ${pulseProgress({ t0: started, now: Date.now(), running, done: doneN, total: files.length })}`);
@@ -269,12 +273,13 @@ const heldAt = (pid, f, t0, ps, others) => {
   return `at the cap its test subprocess ${sub ? `was alive (pid ${sub.pid})` : 'had ended'}, alive under it: ${all.length ? all.slice(0, 12).map(one).join('; ') : 'nothing listed'}${all.length > 12 ? `; ${all.length - 12} more` : ''}`;
 };
 const runFile = (name, f, i) => new Promise(resolve => {
-  const ft = path.join(tmp, `${name}-${i}`), out = path.join(tmp, `${name}-${i}.jsonl`);
+  // short names: git stops at Windows' 260 characters, and a test's repo sits below <temp>/norn/ci-X/p12/norn/<its own folder>
+  const ft = path.join(tmp, `${name[0]}${i}`), out = `${ft}.jsonl`;
   fs.mkdirSync(ft);
   // the census dir sits beside the file's temp dir, never in it: a test that lists or cleans its TEMP sees nothing of the census
-  const cd = path.join(tmp, `${name}-${i}.census`);
+  const cd = `${ft}.census`;
   // inbox-hang S2: what the file's own process says holds it (tests/helpers/hangprobe.mjs), read at the cap; beside the temp dir, as the census
-  const probe = path.join(tmp, `${name}-${i}.probe`);
+  const probe = `${ft}.probe`;
   if (census) fs.mkdirSync(path.join(cd, 'trace2'), { recursive: true });
   const t0 = Date.now();
   running.set(f, t0);
@@ -284,7 +289,7 @@ const runFile = (name, f, i) => new Promise(resolve => {
   const buf = [];
   child.stdout.on('data', d => buf.push(d)); child.stderr.on('data', d => buf.push(d));
   let hung = false, ended = false, held = false;
-  // DEC-1088: its kills are receipted (kills.mjs: the calling run's state, else <tmp>/norn-kills.jsonl)
+  // DEC-1088: its kills are receipted (kills.mjs: the calling run's state, else <temp>/norn/kills.jsonl)
   runners.set(f, child.pid);
   let atCap = '';
   // inbox-hang S1: the listing is taken BEFORE the kill (heldAt names what was alive), and the kill walks that same listing. S2: then what
@@ -311,6 +316,7 @@ const runFile = (name, f, i) => new Promise(resolve => {
     for (const p of left) killTree(p.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: left alive after the file (its command line names ${fwd(ft)})` });
     const stdio = held ? 'left its stdio still held 5 s after its exit (a process it started keeps the pipe open)' : null;
     const leak = alive || stdio ? { file: f, name: [stdio, alive?.name].filter(Boolean).join('; ') } : null;
+    drop(ft, out, cd, probe);
     resolve({ f, status, signal, fails, leak, hang, row });
   };
   child.on('close', end);

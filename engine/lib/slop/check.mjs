@@ -4,11 +4,11 @@
 // carried through git's rename detection, and a head finding is new only when the base had fewer of that fingerprint.
 // The check is pure on git: it returns ONE result object; host.mjs is the one writer (holds, reports, waivers applied).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkScratch } from '../scratch.mjs';
 import { globToRe } from '../dlvgit.mjs';
 import { runTool, PARSE, SCANNERS } from './tools.mjs';
 import { norm, lineAt, lineText, isReason, prefix } from './scan.mjs';
@@ -252,7 +252,7 @@ export function overridePlan(projectDir, id, change = {}, { seen = {}, rule = nu
 export function fixtureFault(rule) {
   if (rule.tool || rule.kind === 'model' || rule.machine || rule.fixture.hit.signals) return null;
   const run = fx => {
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-slopfx-')), g = (...a) => gitRun(repo, ['-c', 'user.name=norn', '-c', 'user.email=norn@localhost', '-c', 'core.autocrlf=false', ...a]);
+    const repo = mkScratch('slop-fx-'), g = (...a) => gitRun(repo, ['-c', 'user.name=norn', '-c', 'user.email=norn@localhost', '-c', 'core.autocrlf=false', ...a]);
     const put = files => { for (const [f, t] of Object.entries(files || {})) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), t); } };
     try {
       g('init', '-q', '-b', 'main'); put(fx.base); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'base'); g('checkout', '-q', '-b', 'fx');

@@ -1,11 +1,11 @@
 // fair-slots 5c / 6 (2026-11-19): test processes that outlive their test. A run's supervisor is detached (a real run outlives its
 // launcher), so when ci-suite kills a test file at its cap or a worker dies mid-test the teardown never runs, and Windows does not kill
-// orphans: supervisor + fake-executor pairs from Temp\ci-suite-*\parallel-*\meta-tp-* and Temp\meta-agn-*, a guard-dash test with its
+// orphans: supervisor + fake-executor pairs from a killed suite's temp folders, a guard-dash test with its
 // headless Edge, a meta-leak `node -e` keeper - alive 1-2 days, two supervisors polling for ever (6,000 s CPU each).
 //   the test owner: tests/helpers/tmp.mjs puts META_TEST_OWNER=<pid>:<start ms> in its env, so every process a test starts inherits
 //                   it; a supervisor that has one exits once that process is gone (supervisor.mjs: the pid each beat, its start time
 //                   every OWNER_PROBE_MS, so a reused pid cannot keep it alive).
-//   the sweep:      the tick kills a process whose command line names a test temp dir (<tmp>/ci-suite-* or <tmp>/meta-*) only on the
+//   the sweep:      the tick kills a process whose command line names a folder of Norn's scratch home (scratch.mjs) only on the
 //                   evidence of derelictVerdict - its parent dead or its dir deleted, no live run owns it, older than 2 h - and records
 //                   each kill with that evidence (<state>/derelicts.jsonl + tick.log). The listing and the kill are injectable.
 // derelictVerdict is pure (a process row + its facts -> { kill, why }): the proc-hygiene lane's sweep uses the same rule.
@@ -39,10 +39,10 @@ export function ownerGoneWhy(owner, { alive, start }) {
 }
 
 const fwd = s => String(s ?? '').split('\\').join('/');
-const SEG = '[^/\\s"\'=;,]+';
-const TEST_DIR = new RegExp(`^(?:ci-suite-${SEG}(?:/${SEG}(?:/meta-${SEG})?)?|meta-${SEG})`, 'i');
-const NOT_TEST = /^meta-jobguard-/i;           // the cached job helper exe (jobguard.mjs), not a test's dir
-/** the test temp dir a command line names (the deepest of <tmp>/ci-suite-X[/parallel-n[/meta-Y]] or <tmp>/meta-Y), or null */
+const SEG = '[^/\\s"\'=;,]+', HOME = 'norn(?:-\\d+)?';   // scratch.mjs scratchRoot
+const TEST_DIR = new RegExp(`^${HOME}/(?:ci-${SEG}(?:/${SEG}(?:/${HOME}/${SEG})?)?|${SEG})`, 'i');
+const NOT_TEST = new RegExp(`^${HOME}/meta-jobguard-`, 'i');   // the cached job helper exe (bounded.mjs), not a test's dir
+/** the scratch folder a command line names (the deepest of <tmp>/norn/X and, below a suite's X = ci-*, X/pN and X/pN/norn/Y), or null */
 export function testDirOf(cmd, tmpRoots = [os.tmpdir()], { win = process.platform === 'win32' } = {}) {
   const c = fwd(cmd), lc = win ? c.toLowerCase() : c;
   let best = null;

@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
+import { scratchHome } from './scratch.mjs';
 import { withLock, KINDS } from './records.mjs';
 
 export const BIG_BYTES = 5 * 1024 * 1024;   // anything larger stays out (named in the commit message)
@@ -253,7 +254,7 @@ export function ledgerRestore(cfg, { at, to }) {
     if ((live !== cfg.root && inside(dest, live)) || inside(live, dest)) throw new Error(`refused: ${fwd(dest)} is a live path (${fwd(live)}) - restore into a scratch dir`);
   if (fs.existsSync(dest) && fs.readdirSync(dest).length) throw new Error(`refused: ${fwd(dest)} is not empty`);
   const sha = git(cfg, ['rev-parse', '--verify', `${at}^{commit}`]).out.trim();
-  const index = path.join(os.tmpdir(), `ledger-restore-${process.pid}-${Date.now()}.index`);
+  const index = path.join(scratchHome(), `ledger-restore-${process.pid}-${Date.now()}.index`);
   fs.mkdirSync(dest, { recursive: true });
   try {
     git(cfg, ['read-tree', sha], { index });

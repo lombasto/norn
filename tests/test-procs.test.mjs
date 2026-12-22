@@ -11,6 +11,7 @@ import { suiteEnv } from '../engine/lib/cisuite.mjs';
 import { procsNaming, aliveNaming, leakText, doomed, leakAfter } from '../engine/lib/testprocs.mjs';
 import { killTree } from '../engine/lib/killtree.mjs';
 import { listProcs } from '../engine/lib/strays.mjs';
+import { scratchRoot } from '../engine/lib/scratch.mjs';
 import { mkTmp, orphanHolds } from './helpers/tmp.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,23 +26,21 @@ test('a test that holds a supervisor + fake executor and has no teardown of its 
     assert.equal(r.status, 0, r.stdout + r.stderr);
     left = aliveNaming([dir]);
     assert.deepEqual(left, [], `still alive after the file ended:\n${show(left)}\nthe file's exit reap: ${reapsIn(dir)}`);
+    assert.deepEqual(madeIn(dir), [], 'and none of its temp folders stays');
   } finally { for (const p of left) killTree(p.pid); }
 });
 
 // CI 46549603300: the supervisor outlived its file (pid 83709, parent 1) and the log held neither what the exit reaper's scan saw nor
-// what its kills did. Each temp dir mkTmp made now keeps reap.json: the listing's size, the processes it named, each kill's tree and
+// what its kills did. A temp dir mkTmp made that is kept holds reap.json: the listing's size, the processes it named, each kill's tree and
 // what still named a dir after the kills - a leftover's red names which of the scan or the kill missed it.
-function reapsIn(dir) {
-  const ts = fs.readdirSync(dir).filter(d => d.startsWith('meta-tpx-'));
-  return ts.map(d => { try { return fs.readFileSync(path.join(dir, d, 'reap.json'), 'utf8').trim(); } catch { return `${d}: no reap.json`; } }).join('\n') || 'no meta-tpx- dir';
-}
-test('the exit reap of a file leaves reap.json in each temp dir it made: what its scan listed and named, what each kill took, what was left', () => {
+const madeIn = dir => { try { return fs.readdirSync(scratchRoot(dir)).filter(d => d.startsWith('meta-tpx-')).map(d => path.join(scratchRoot(dir), d)); } catch { return []; /* the file made none */ } };
+const reapsIn = dir => madeIn(dir).map(d => { try { return fs.readFileSync(path.join(d, 'reap.json'), 'utf8').trim(); } catch { return `${path.basename(d)}: no reap.json`; } }).join('\n') || 'no meta-tpx- dir';
+test('the exit reap of a file under NORN_KEEP_TMP=1 leaves reap.json in each temp dir it made: what its scan listed and named, what each kill took, what was left', () => {
   const dir = mkTmp('meta-tp-reap-');
-  const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: tempEnv(dir), windowsHide: true });
+  const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: { ...tempEnv(dir), NORN_KEEP_TMP: '1' }, windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const t =fs.readdirSync(dir).find(d => d.startsWith('meta-tpx-'));
   let rec = null;
-  try { rec = JSON.parse(fs.readFileSync(path.join(dir, t, 'reap.json'), 'utf8')); } catch { /* asserted next */ }
+  try { rec = JSON.parse(fs.readFileSync(path.join(madeIn(dir)[0], 'reap.json'), 'utf8')); } catch { /* asserted next */ }
   assert.ok(rec, reapsIn(dir));
   assert.ok(Number.isInteger(rec.pid) && !Number.isNaN(Date.parse(rec.at)), reapsIn(dir));
   assert.ok(rec.listed > 1, `the scan listed ${rec.listed} process(es)`);
@@ -96,8 +95,8 @@ test('leakAfter (ci-suite after a file): a process the kernel is already killing
 // the hard check: ci-suite runs each file with its own temp dir; a process still naming it after the file is a red no KNOWN-REDS
 // line can hold, the pids named, and the suite kills it
 const ci = (glob, known) => spawnSync(process.execPath, [path.join(REPO, 'engine', 'bin', 'ci-suite.mjs'), '--known', known, glob],
-  { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env) });
-test('ci-suite: a file that leaves a process alive fails naming its pid (even when KNOWN-REDS lists the file), and the process is killed; a file whose teardown is the shared helper passes', () => {
+  { cwd: REPO, encoding: 'utf8', env: tempEnv(path.dirname(known)) });
+test('ci-suite: a file that leaves a process alive fails naming its pid (even when KNOWN-REDS lists the file), and the process is killed; a file whose teardown is the shared helper passes; neither suite leaves its temp folder', () => {
   const dir = mkTmp('meta-tp-known-');
   const known = path.join(dir, 'known.txt');
   fs.writeFileSync(known, 'tests/fixtures/ci-suite-leak/leak.test.mjs :: \n');
@@ -111,6 +110,7 @@ test('ci-suite: a file that leaves a process alive fails naming its pid (even wh
   const ok = ci('tests/fixtures/test-procs/no-teardown.test.mjs', known);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /ci-suite: 0 listed red\(s\), 0 new, 0 leak\(s\)/);
+  assert.deepEqual(fs.readdirSync(scratchRoot(dir)).filter(n => n.startsWith('ci-')), []);
 });
 
 // CHECK bug (CI-RED R1 note): procsNaming matched with includes(), so ci-suite's parallel-2 dir also "named" every process of

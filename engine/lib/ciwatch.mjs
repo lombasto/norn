@@ -14,7 +14,7 @@
 // legVerdicts: per matrix leg of one run, ok / not-run (GitHub gave it no runner) / red; ci.yml's `suite` gate and the jobs read use it.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
+import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { readJunit } from './junit.mjs';
 import { fwd } from './config.mjs';
@@ -202,7 +202,7 @@ export function ciJunit({ repo, workflow, branch = 'main', subdir, name, state, 
     const id = String(r.databaseId), mark = { sha: r.headSha ?? null, branch: r.headBranch ?? null, event: r.event ?? null, ran: r.updatedAt || r.createdAt || null };
     let tmp = null;
     try {
-      tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-ci-junit-'));
+      tmp = mkScratch('ci-junit-');
       try { gh(['run', 'download', id, '--repo', repo, '--name', JUNIT_ARTIFACT, '--dir', tmp], { timeout: 120000 }); }
       catch (e) { if (!NO_ARTIFACT.test(e.message)) throw e; m.runs[id] = { at: now.toISOString(), how: 'none', ...mark }; out.none.push(Number(id)); continue; }
       const rows = fromProject(xmlsIn(tmp).flatMap(f => readJunit(fs.readFileSync(f, 'utf8'))), subdir);

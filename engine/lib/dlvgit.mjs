@@ -1,10 +1,10 @@
 // Git facts for deliverables (the Norn project's design/DELIVERABLES-SPEC.md 1): branch tips, merged / installed sets, commits behind main,
 // native-touching paths. Read-only git, batched: a warm scan is ONE `for-each-ref`; everything else is cached by commit ids
 // (merged sets by main sha, behind counts by tip + main, native paths by tip). Node built-ins only; no records import.
+import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { ownRevs } from './gitfacts.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 // proc-hygiene: every call is bounded (GIT_TIMEOUT_MS) and its timeout kills the whole tree (bounded.mjs boundedSync), never a lone
@@ -185,7 +185,7 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
   // -z: the conflicting paths come NUL-separated and unquoted (the real path, also for names core.quotePath would quote).
   const odb = () => (c.odb ||= path.resolve(repo, git(repo, ['rev-parse', '--git-path', 'objects']).trim()));
   const scratchEnv = fn => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-dlv-mt-'));
+    const scratch = mkScratch('merge-tree-');
     try { return fn({ GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: odb() }); } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
   };
   const rehearse = tip => {

@@ -5,11 +5,11 @@
 // RM-a-69: a pinned SCANNER is a release binary per OS (tools/<set>/manifest.json + lock.json, a sha256 per archive), installed the same
 // way by binHome and run by Norn on the branch's added lines (LS: gitleaks); its SARIF goes to the lint kind's tool sarif.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkScratch } from '../scratch.mjs';
 import { which, resolveShim } from '../paths.mjs';
 import { metaRoot } from '../config.mjs';
 import { gen } from '../setup.mjs';
@@ -130,7 +130,7 @@ function addedLines(dir, base, head) {
  */
 function scanRun(rule, side, { dir, texts, env, download }) {
   if (side === 'base') return NO_RESULTS;
-  const added = addedLines(dir, rule.base, rule.head), bin = binHome(SCANNERS[rule.scan].set, env, download), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-scan-'));
+  const added = addedLines(dir, rule.base, rule.head), bin = binHome(SCANNERS[rule.scan].set, env, download), tmp = mkScratch('scan-');
   try {
     let n = 0;
     for (const [f, text] of texts) {

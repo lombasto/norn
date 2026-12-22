@@ -8,7 +8,7 @@
 //            fill) breaks away (jobguard `spawn`, CREATE_BREAKAWAY_FROM_JOB); a helper of the run stays inside and dies with it.
 //   POSIX:   the executor is its own process group (spawn detached); the end kills the group (setsid escapes: documented gap).
 // The helper is C# compiled on first use with the csc.exe of .NET Framework 4 (every Windows 10 / 11; no native npm build), cached
-// as <tmp>/meta-jobguard-<source sha>.exe (bounded.mjs, with boundedSync). No csc / compile failure = null: the run goes on unguarded
+// as <temp>/norn/meta-jobguard-<source sha>.exe (bounded.mjs, with boundedSync). No csc / compile failure = null: the run goes on unguarded
 // and says so in its log.
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { jobguardCached, jobguardExe, jobguardExeAsync, winQuote } from './bounded.mjs';

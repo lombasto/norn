@@ -10,8 +10,8 @@
 // SloppaChoppa 2 S4 (SPEC 4.1 a) the branch's size line (net lines by area from its merge base with main, tests apart), and RM-a-68 its
 // one-line risk rank (coderisk.mjs: where it stands against the last 100 landings).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { ownRevs, dirtyLines } from './gitfacts.mjs';
@@ -237,7 +237,7 @@ export function openPrs(o) {
       const title = deliversOf(dlv) || branch;
       const body = [`Lane branch \`${branch}\`${dlv ? ` (${dlv.id}${dlv.data.lane ? `, lane ${dlv.data.lane}` : ''})` : ''}.`,
         `Norn tested it merged on ${main}: merge ${s7(head)}${run ? `, run ${run}` : ''}.`, ahead ? `The branch is ${ahead} commit(s) past that merge: merges of ${main} only.` : '', slop].filter(Boolean).join('\n\n');
-      const bf = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'norn-pr-')), 'body.md');
+      const bf = path.join(mkScratch('pr-'), 'body.md');
       fs.writeFileSync(bf, body + '\n');
       const c = gh(['pr', 'create', '--repo', slug, '--base', main, '--head', branch, '--title', title, '--body-file', bf]);
       fs.rmSync(path.dirname(bf), { recursive: true, force: true });

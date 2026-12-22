@@ -3,10 +3,10 @@
 // push was built on (non-fast-forward = rejected; a concurrent update = a failed ref lock) - a compare-and-swap on the branch.
 // Locally the fetched tip is refs/sync/claims of this machine's ledger repo (bare). Endpoint f = { dir: that repo, remote, host }.
 // Node built-ins + the git binary only; every git child is bounded (bounded.mjs boundedSync: a timeout kills its tree, no orphan at birth).
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { scratchHome } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { refSha } from './gitfacts.mjs';
 import { withLock } from './records.mjs';
@@ -99,7 +99,7 @@ function readClaimsGit(f) {
 /** commit `edits` ({ key: claim | null (remove) }) on `tip` and push it to claims without force: { ok, sha } | { rejected: why }.
  * beforePush(sha) runs between the commit and the push (tests force a race there). */
 export function casClaims(f, tip, edits, msg, { beforePush } = {}) {
-  const index = path.join(os.tmpdir(), `claims-${process.pid}-${crypto.randomBytes(4).toString('hex')}.index`);
+  const index = path.join(scratchHome(), `claims-${process.pid}-${crypto.randomBytes(4).toString('hex')}.index`);
   try {
     rgit(f, tip ? ['read-tree', tip] : ['read-tree', '--empty'], { index });
     const lines = Object.entries(edits).map(([key, c]) => (c === null ? `0 ${'0'.repeat(40)}\t${key}`   // mode 0 = remove (no work tree needed)

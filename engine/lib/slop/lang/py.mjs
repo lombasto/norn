@@ -3,9 +3,9 @@
 // run as `uv run --no-sync --project <the config's folder in the main checkout> ruff` with VIRTUAL_ENV unset (never `uv sync`),
 // under the config of the MERGE BASE (the nearest pyproject.toml with [tool.ruff], or ruff.toml), on the touched files only.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { mkScratch } from '../../scratch.mjs';
 import { which } from '../../paths.mjs';
 import { COMMENT, STRING, lineAt, markQuotes, tomlTables } from '../scan.mjs';
 
@@ -82,7 +82,7 @@ function run(rule, side, { texts, env = process.env }) {
   if (!groups.length) return '[]';
   const uv = which('uv', { env }), main = P.basename(rule.git) === '.git' ? P.dirname(rule.git) : rule.git, all = [];
   if (!uv) throw new Error('uv not found on PATH: the project\'s ruff cannot run');
-  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'norn-ruff-'))), { VIRTUAL_ENV: _venv, ...clean } = env;
+  const tmp = fs.realpathSync.native(mkScratch('ruff-')), { VIRTUAL_ENV: _venv, ...clean } = env;
   try {
     for (const [d, g, here] of groups) {
       const cwd = path.join(tmp, d);

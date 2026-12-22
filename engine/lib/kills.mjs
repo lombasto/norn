@@ -5,15 +5,15 @@
 // The reap writes its own lines from the native helper (jobguard.cs: read off the very handle it kills); every other kill (killTree:
 // the tree treeOf walks, the same rows it ends) is receipted here from one process listing the caller passes (jobguard.mjs
 // procList). A kill with no project state (ci-suite, exit-watch) is receipted in the calling run's state (META_RUN_STATE), else
-// <tmp>/norn-kills.jsonl. No imports from Norn: jobguard.mjs and runs.mjs both build on this file.
+// <temp>/norn/kills.jsonl. A leaf but for scratch.mjs: jobguard.mjs and runs.mjs both build on this file.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { scratchRoot } from './scratch.mjs';
 
 export const killsFile = state => path.join(state, 'kills.jsonl');
 const CMD_MAX = 300;
 /** the receipts file of a kill context { file?, state? } */
-export const receiptsOf = rc => rc?.file || (rc?.state || process.env.META_RUN_STATE ? killsFile(rc?.state || process.env.META_RUN_STATE) : path.join(os.tmpdir(), 'norn-kills.jsonl'));
+export const receiptsOf = rc => rc?.file || (rc?.state || process.env.META_RUN_STATE ? killsFile(rc?.state || process.env.META_RUN_STATE) : path.join(scratchRoot(), 'kills.jsonl'));
 const killerOf = rc => rc?.killer || `${process.env.META_RUN_ID || 'norn'} pid ${process.pid}`;
 
 /** JSON lines -> objects (a torn line, a half-written receipt, is left out) */
