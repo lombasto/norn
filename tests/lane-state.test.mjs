@@ -170,6 +170,12 @@ export const SCENARIOS = [
     row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, PR #7: checks running, merges when they pass']])],
   ['12d PR #7 opened by the run before its own done', b => { b.lane('x'); const r1 = b.run('x', 'done', { h: -3 }); const d = b.dlv('x', r1, { h: -2.9 }); b.pr(d, 7, -2.6); b.done(d, r1, -2.4); b.prRow(d, { checks: 'green' }); },
     row('landing', 'RUN-1 done (S1): PR #7: checks green, Norn merges it on its next tick', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: checks green, Norn merges it on its next tick']])],
+  // the latch is for the newest DONE alone: no event names a merge that came once the next stage had ended, GitHub's kept answer does (deliverables.mjs prRows late)
+  ['12o PR #7 merged once the next stage had ended, PR #8 open', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.prRow(d, { checks: 'pending' }); },
+    row('landing', 'RUN-2 done (S2): PR #8: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #8: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  // DLV-b-107 (27 November): a merge latched from git that was none; the owner ruled it still open, and the lane read "landed" for 7.8 h more
+  ['12p a latched merge the owner ruled still open, PR #7 green', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.mergedGit(d, 'fedcba9'); b.stillOpen(d); b.pr(d, 7, -2); b.prRow(d, { checks: 'green' }); },
+    row('landing', 'RUN-1 done (S1): PR #7: checks green, Norn merges it on its next tick', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: checks green, Norn merges it on its next tick']])],
   ['12e PR #7 closed on GitHub without a merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.prRow(d, { state: 'closed' }); },
     row('landing', 'RUN-1 done (S1): PR #7 closed without a merge: reopen, park or drop it', 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7 closed without a merge: reopen, park or drop it']])],
   // parked by hand: nothing merges it until it is unparked, so it does not "await its merge" and Norn does not move it

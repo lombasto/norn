@@ -25,17 +25,18 @@ function rig() {
   const row = () => deliverablesView({ stateDir: state, project, git, now: +t(9) }).rows[0];
   const run = { id: 'RUN-2', state: 'exited', kind: 'run', created: t(3).toISOString(), data: { lane, branch, base: A, stage: 'S2' }, end: { outcome: 'done', head: B }, history: [] };
   const road = (dlv, scan) => derive({ state: 'open', links: ['run:RUN-2'] }, worldOf({ items: { [run.id]: run }, dlv, scan, now: +t(9) })).status;
-  return { state, id, done, pr, latch, row, road, where: () => workByRecords(run, [loadDeliverables(state)[id]]).where };
+  return { state, id, done, pr, latch, row, road, where: () => workByRecords(run, [loadDeliverables(state)[id]]).where, rows: () => prRows(state)[id] };
 }
 
 test('A merges between DONE B and its push: only a later PR containing B lands the row, lane and roadmap', () => {
   const r = rig();
   assert.deepEqual(r.latch(A), []);
   assert.equal(r.where(), 'dlv'); assert.equal(r.row().state, 'done');
-  assert.equal(r.row().pr, null); assert.equal(prRows(r.state)[r.id], undefined);
+  assert.equal(r.row().pr, null); assert.deepEqual(r.rows(), { late: { 'https://github.com/o/r/pull/2': t(7).toISOString() } }, 'no PR for DONE B; the merge no event names is A\'s');
   assert.equal(r.row().prs[0].state, 'merged', 'A remains in history');
   assert.equal(r.road([r.row()]), 'built');
   r.pr(5); r.latch(C);
+  assert.deepEqual(r.rows().late, { 'https://github.com/o/r/pull/2': t(7).toISOString() }, 'PR 5 has its merged event, PR 2 never gets one');
   assert.equal(r.row().merge_pr, 5); assert.equal(r.where(), 'landed'); assert.equal(r.road([r.row()]), 'shipped');
 });
 

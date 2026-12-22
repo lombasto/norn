@@ -96,18 +96,19 @@ function writeCache(stateDir, cache, before) {
 
 
 // lane-outputs item 6: every PR a deliverable had (fix rounds, ci-fix: several 'pr' events), newest first, with its state open | approved
-// | merged | closed and its merge date, from the tick's GitHub answers (latchMerged, deliverables-pr.json). No answer yet: the last PR of
-// a landed deliverable (merged, or superseded: LANE-TRUTH, rm26's PR #28 read 'awaiting your approval' long after it merged) reads
-// merged (no date), every other one open.
+// | merged | closed | ended and its merge date, from the tick's GitHub answers (latchMerged, deliverables-pr.json). No answer: a PR a
+// `merged` event names, or the last PR of a landed deliverable (merged, or superseded: LANE-TRUTH, rm26's PR #28 read 'awaiting your
+// approval' long after it merged) reads merged (no date); a PR with a later one of the same branch has ended, merged or closed (ten read "open"
+// for good, 22 December); only the last one is open.
 const prWord = c => c.state === 'MERGED' ? 'merged' : c.state === 'CLOSED' ? 'closed' : c.review === 'APPROVED' ? 'approved' : 'open';
 function prsOf(it, merged, prs, tries) {
-  const evs = it.history.filter(h => h.ev === 'pr' && h.data?.url).reverse(), seen = new Set(), out = [];
+  const evs = it.history.filter(h => h.ev === 'pr' && h.data?.url).reverse(), named = new Set(it.history.filter(h => h.ev === 'merged').map(h => h.data?.url)), seen = new Set(), out = [];
   for (const [i, h] of evs.entries()) {
     const url = h.data.url;
     if (seen.has(url)) continue;
     seen.add(url);
     const c = prs[url];
-    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state: c ? prWord(c) : merged && i === 0 ? 'merged' : 'open', merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null, ...autoOf(c, tries[url]) });
+    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state: c ? prWord(c) : named.has(url) || (merged && i === 0) ? 'merged' : i ? 'ended' : 'open', merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null, ...autoOf(c, tries[url]) });
   }
   return out;
 }
@@ -135,10 +136,16 @@ function lastPr(it, prs, tries) {
 /** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
  *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
  *  state open | approved | merged | closed, auto, approved, draft, held, refused (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
- *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr) */
+ *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr).
+ *  late: { <url>: merge time } - the PRs GitHub merged that no `merged` event names. The latch is for the newest DONE alone (latchMerged), so a PR that merged once the next stage had
+ *  ended has none: PR #977's run read "PR #978: checks running" for 49 min after its own merge (17 December) */
 export function prRows(stateDir, items = loadDeliverables(stateDir)) {
   const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
-  for (const it of Object.values(items)) { const l = lastPr(it, prs, tries); if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', draft: l.pr.draft, held: l.pr.held, refused: l.pr.refused, checks: l.c.checks ?? null, at: l.c.at ?? null }; }
+  for (const it of Object.values(items)) {
+    const l = lastPr(it, prs, tries), of = ev => it.history.filter(h => h.ev === ev).map(h => h.data?.url), named = of('merged'), late = of('pr').filter(u => prs[u]?.state === 'MERGED' && !named.includes(u));
+    if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', draft: l.pr.draft, held: l.pr.held, refused: l.pr.refused, checks: l.c.checks ?? null, at: l.c.at ?? null };
+    if (late.length) (out[it.id] ??= {}).late = Object.fromEntries(late.map(u => [u, prs[u].merged_at]));
+  }
   return out;
 }
 

@@ -120,7 +120,8 @@ export function landedOf(it) {
  * superseded) stands for them all.
  * The lane rows (lanestate.mjs whereOf) and the Runs page (closure.mjs runClosure) both ask here: each had its own reading, and 446 of 2,180 runs
  * read "landed" on one page and "not checked against git yet" on the other (22 December).
- * -> { d, own: it names r itself, merged, reverted (events | null; reverted: after that merge), pr: { n, url } (nulls: none), dropped: 'drop' | 'supersede' event | null } | null */
+ * -> { d, own: it names r itself, merged, reverted (events | null; reverted: after that merge; a merge the owner ruled still open is none), pr: { n, url } (nulls: none),
+ *  opened: { n, url } of the PR opened for r's own round, before the next stage's done | null, dropped: 'drop' | 'supersede' event | null } | null */
 export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
   let d = null, di = -1;
   for (const x of dlvs) {
@@ -130,10 +131,11 @@ export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
   if (!d) return null;
   const own = d.history[di].data.run === r.id, dropped = { dropped: lastEv(d, ['drop']), superseded: lastEv(d, ['supersede']) }[d.state] ?? null;
   if (gone && !own && !dropped && !runs.some(x => idNum(x.id) > idNum(r.id) && x.data?.stage === r.data?.stage && x.end?.outcome === 'done')) return null;
-  const rest = d.history.slice(di + 1), mi = rest.findIndex(h => h.ev === 'merged'), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut);
-  const last = ev => after.findLast(h => h.ev === ev) ?? null, merged = last('merged'), rv = last('revert'), pr = last('pr');
+  const rest = d.history.slice(di + 1), stands = (h, i) => h.ev === 'merged' && rest.slice(i + 1).find(x => ['merged', 'done', 'still_open'].includes(x.ev))?.ev !== 'still_open';
+  const mi = rest.findIndex(stands), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut), nx = after.findIndex(h => h.ev === 'done');
+  const last = ev => after.findLast(h => h.ev === ev) ?? null, merged = after.findLast(stands) ?? null, rv = last('revert'), pr = last('pr'), first = (nx < 0 ? after : after.slice(0, nx)).findLast(h => h.ev === 'pr')?.data;
   return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, pr: { n: merged?.data?.pr ?? pr?.data?.number ?? null, url: merged?.data?.url ?? pr?.data?.url ?? null },
-    dropped };
+    opened: first?.url ? { n: first.number ?? null, url: first.url } : null, dropped };
 }
 
 /** a deliverable's rounds, as the statistics count them: each merge with the runs whose work it landed (named by its create / done since the merge before it), then the

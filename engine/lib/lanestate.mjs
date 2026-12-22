@@ -244,7 +244,10 @@ function whereOf(r, s) {
     // no PR since r's done, yet the deliverable's row names an open one: opened before it (the next stage ended while the lane's PR waited, or a run
     // opened it before its own done), it takes r along. "awaits its merge" stood there for 179 of 1,004 done runs, 20 to 29 min each (22 December)
     const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : a.pr;
-    const track = step => ({ track: { step, pr: n, url: /^https:\/\//.test(url ?? '') ? url : null, install: !!row?.install } });
+    const track = (step, p = { n, url }) => ({ track: { step, pr: p.n, url: /^https:\/\//.test(p.url ?? '') ? p.url : null, install: !!row?.install } });
+    // its own PR merged once the next stage had ended: no event names that merge, GitHub's answer does (deliverables.mjs prRows late)
+    const late = a.opened ? row?.late?.[a.opened.url] : null;
+    if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
     if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
