@@ -106,8 +106,8 @@ test('model-tab-visualization: an owner lane with no run is idle past policy.idl
   assert.deepEqual(lanesProbe({ idle_lanes: { hours: 12 } })({ at: T0 + 7 * H, items: Object.values(loadState(state).items) }), [], 'the policy hours: no gate wake');
 });
 
-// RM-a-87 S3a: work ruled landed with no deliverable has no tick rule (PLAN 2.4 row 15): the lane reads Finished and waits for your Archive
-test('run-efficiency: a stopped lane whose work was ruled landed (norn runs landed) is Finished for the owner\'s Archive; a stopped-not-landed lane is the controller\'s and its Archive is refused', () => {
+// Work ruled landed with no deliverable ages out as every finished lane does: "you move it next" stood on it in a group nobody opens (22 December)
+test('run-efficiency: a stopped lane whose work was ruled landed (norn runs landed) is Finished and archives on its day; a stopped-not-landed lane is the controller\'s and its Archive is refused', () => {
   const state = mkTmp('lc-stopped-');
   lane(state, 'run-efficiency', T0); lane(state, 'stuck-one', T0);
   const a = start(state, 'run-efficiency', T0 + H), b = start(state, 'stuck-one', T0 + H);
@@ -117,10 +117,10 @@ test('run-efficiency: a stopped lane whose work was ruled landed (norn runs land
   // the scan after both ends: stuck-one's 2 commits are not on main (run-efficiency's ruling answers for its run, not git)
   scan(state, T0 + 2 * H + 60e3, { [b]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } });
   const now = T0 + 3 * H, stuck = `${b} stopped: needs an owner pick; 2 commits not on main: no pull request, no run - open a pull request, or drop them`;
-  assert.deepEqual(said(lane1(state, 'run-efficiency', now)), ['finished', `Finished: FIX landed on main (${a}; ruled: DEC-9: landed as uncle-chucks PR #6)`, 'you', ['archive']]);
+  assert.deepEqual(said(lane1(state, 'run-efficiency', now)), ['finished', `Finished: FIX landed on main (${a}; ruled: DEC-9: landed as uncle-chucks PR #6)`, 'Norn', ['archive']]);
   assert.deepEqual(lanesToActOn(lanesState(laneWorld(state, { now })), loadState(state).items).map(x => [x.id, x.rule, x.why]), [['L:stuck-one', 'off-main', `${stuck} - the controller moves it next`]]);
-  assert.deepEqual(tickLanes(state, { now, git: noGit }), [], 'a ruling with no deliverable: no rule fact, the tick archives neither lane');
-  assert.deepEqual(tickLanes(state, { now: T0 + 30 * D, git: noGit }), [], 'not later either');
+  assert.deepEqual(tickLanes(state, { now, git: noGit }), [], 'before archive_days: neither lane');
+  assert.deepEqual(tickLanes(state, { now: T0 + 30 * D, git: noGit, dry: true }).map(x => x.id), ['L:run-efficiency'], 'past them the ruled one alone: work off main never ages out');
   const v = laneRows(laneWorld(state, { now })).find(l => l.name === 'stuck-one').st;
   assert.deepEqual([v.state, v.who], ['off-main', 'the controller'], 'the Lanes page: the controller moves it next');
   const d = digest(state, {}, { now, git: noGit });
@@ -130,9 +130,9 @@ test('run-efficiency: a stopped lane whose work was ruled landed (norn runs land
   assert.equal(loadState(state).items['L:run-efficiency'].state, 'archived', 'the owner\'s Archive passes the guard: its acts hold archive');
 });
 
-// The archive removes the worktree a resume of a stopped run needs, so the tick waits for the check-in's review of it (DEC-99). RM-a-87
-// S3a: that wait is the rule fact's `after` on work a deliverable landed (p2); work ruled landed (p1) has no tick rule - your Archive
-test('Sappers RUN-87 (DEC-99): a stopped run waits for the check-in\'s review; then a deliverable\'s landing is archived by the tick, a ruling\'s waits for the owner\'s Archive', () => {
+// The archive removes the worktree a resume of a stopped run needs, so the tick waits for the check-in's review of it (DEC-99): the rule
+// fact's `after` on work a deliverable landed (p2). Work ruled landed (p1) waits for none: the ruling says no resume comes
+test('Sappers RUN-87 (DEC-99): a stopped run waits for the check-in\'s review, one a ruling closed does not; then the tick archives its lane on its day', () => {
   const state = mkTmp('lc-review-');
   lane(state, 'p1', T0); const a = start(state, 'p1', T0 + H); end(state, a, T0 + 2 * H, 'done');
   rec(state, { kind: 'run', ev: 'landed', id: a, by: 'checkin', data: { why: 'DEC-1 merged' } });
@@ -143,24 +143,34 @@ test('Sappers RUN-87 (DEC-99): a stopped run waits for the check-in\'s review; t
   rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: new Date(T0 + 5 * H).toISOString() } }, { now: at(T0 + 5 * H) });
   // the scan after the ends: p1's stopped run has 2 commits on main, not reviewed
   scan(state, T0 + 5 * H, { [s]: { own: 2, on_main: 'yes', how: 'patches on main', took: null, reachable: null } });
-  const now = T0 + 6 * H, p2 = `Finished: FIX landed as PR #7 (${s2})`;
+  const now = T0 + 6 * H, day = T0 + 4 * H + 7 * D, p2 = `Finished: FIX landed as PR #7 (${s2})`;
   assert.deepEqual(said(lane1(state, 'p1', now)), ['stopped', `${s} stopped: quota; its 2 commits are on main (patches on main); waits for the check-in's review`, 'the controller', []]);
   assert.deepEqual(said(lane1(state, 'p2', now)), ['finished', p2, 'the check-in', ['archive']]);
   assert.equal(lane1(state, 'p2', now).facts.find(f => f.key === 'rule').words, `the lane archives once ${s2} is reviewed`);
-  rec(state, { kind: 'run', ev: 'landed', id: s, by: 'checkin', data: { why: 'nothing new' } });   // a ruling alone archives nothing
-  const p1 = ['finished', `Finished: FIX landed on main (${s}; ruled: nothing new)`, 'you', ['archive']];
-  assert.deepEqual(said(lane1(state, 'p1', now)), p1);
-  assert.deepEqual(tickLanes(state, { now, git: noGit }), [], 'unreviewed: the tick archives nothing');
-  assert.equal(loadState(state).items['L:p2'].state, 'active');
+  rec(state, { kind: 'run', ev: 'landed', id: s, by: 'checkin', data: { why: 'nothing new' } });
+  const p1 = ['finished', `Finished: FIX landed on main (${s}; ruled: nothing new)`, 'Norn', ['archive']];
+  assert.deepEqual(said(lane1(state, 'p1', now)), p1, 'ruled: no review is waited for');
+  assert.deepEqual(tickLanes(state, { now, git: noGit }), [], 'before their day the tick archives nothing');
+  assert.deepEqual(tickLanes(state, { now: day, git: noGit, dry: true }).map(x => x.id), ['L:p1'], 'on it p2 still waits for the review of its run');
   for (const id of [s, s2]) rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } });
-  assert.deepEqual(said(lane1(state, 'p1', now)), p1, 'reviewed: still yours to archive (no deliverable landed it)');
-  assert.deepEqual(said(lane1(state, 'p2', now)), ['finished', p2, 'Norn', ['archive']]);
+  assert.deepEqual([said(lane1(state, 'p1', now)), said(lane1(state, 'p2', now))], [p1, ['finished', p2, 'Norn', ['archive']]]);
+  assert.deepEqual(tickLanes(state, { now, git: noGit }), [], 'reviewed: its day is still 7 days after its run ended');
   const why = `${p2} - by the tick`;
-  assert.deepEqual(tickLanes(state, { now, git: noGit }), [{ id: 'L:p2', rule: 'finished', why, worktree: 'none' }], 'reviewed: archived');
+  assert.deepEqual(tickLanes(state, { now: day, git: noGit }).map(x => [x.id, x.why]), [['L:p1', `${p1[1]} - by the tick`], ['L:p2', why]], 'and then archived');
   assert.deepEqual(archives(state, 'p2')[0].data, { why, rule: 'finished', worktree: 'none' });
-  assert.equal(loadState(state).items['L:p1'].state, 'active');
-  rec(state, { kind: 'lane', ev: 'archive', id: 'L:p1', by: 'owner', data: { why: 'its work landed (DEC-1)' } });
-  assert.equal(loadState(state).items['L:p1'].state, 'archived', 'the owner\'s Archive passes the guard');
+});
+
+// a stop as "discarded by DEC-n" is the drop ruling for the run's commits: the lane reads "Finished: dropped", and the tick's own git probe must know
+// that tip too, or it refuses at every tick an archive the line promises. A killed run has no end commit on record: the scan names the one it left
+test('a run stopped as discarded: on its day the tick archives the lane with the commit it left on its branch; a later commit there still holds it', () => {
+  const t = mkTmp('lc-discard-'), { repo, state, tips } = branchRepo(t, { on: ['base'], off: ['b'] });
+  lane(state, 'b', T0); const id = start(state, 'b', T0);
+  rec(state, { kind: 'run', ev: 'kill', id, by: 'controller', data: { intent: { kind: 'discarded', ruling: 'DEC-9' } } }, { now: at(T0 + H) });
+  const on = left => { scan(state, T0 + 2 * H, { [id]: { own: 1, on_main: 'no', how: null, took: null, reachable: true, left } }); return tickLanes(state, { now: T0 + 9 * D, project: { root: repo }, dry: true }).map(x => [x.id, x.rule, !!x.refused]); };
+  assert.deepEqual(lane1(state, 'b', T0 + 2 * H).acts, [], 'no scan has read it yet');
+  assert.deepEqual(on(tips.b), [['L:b', 'finished', false]]);
+  assert.equal(lane1(state, 'b', T0 + 2 * H).reason, `Finished: dropped - discarded by DEC-9 (1 commit off main)`);
+  assert.deepEqual(on(tips.base), [['L:b', 'finished', true]], 'the branch went on from the commit the ruling dropped');
 });
 
 // RM-a-87 S3a: "merged" is a deliverable merged after the run's done (the tick's rule is for work a deliverable landed), read on a scan
@@ -190,8 +200,8 @@ test('a done lane whose work is merged is archived archive_days after its end (b
   assert.equal(loadState(state).items['L:merged'].state, 'active');
 });
 
-// RM-a-87 S3a: both lanes' work is ruled landed (norn runs landed, no deliverable): the tick archives neither and removes no worktree; the
-// clean one is Finished for the owner's Archive, the dirty one is off main (its uncommitted file) and its Archive is refused
+// both lanes' work is ruled landed (norn runs landed, no deliverable): the clean one is Finished and goes on its day, its worktree with it;
+// the dirty one is off main (its uncommitted file), its Archive refused and its worktree kept
 test('lane-live-work A: only the clean landed lane can be archived; a dirty lane and its worktree stay active', async () => {
   // the long spelling of the temp dir (Windows' may be an 8.3 name, LONGNA~1): the scan lists the worktrees as git spells them, long
   const t = fs.realpathSync.native(mkTmp('lc-wt-')), repo = path.join(t, 'repo'), state = path.join(t, 'state', 'p');
@@ -209,17 +219,17 @@ test('lane-live-work A: only the clean landed lane can be archived; a dirty lane
     rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } });   // DEC-99: the check-in reviewed it
   }
   const now = T0 + 2 * H; await realScan(state, repo, now);   // the worktrees read after the runs' end
-  assert.deepEqual(said(lane1(state, 'clean', now)), ['finished', `Finished: FIX landed on main (${ids.clean}; ruled: DEC-2)`, 'you', ['archive']]);
+  assert.deepEqual(said(lane1(state, 'clean', now)), ['finished', `Finished: FIX landed on main (${ids.clean}; ruled: DEC-2)`, 'Norn', ['archive']]);
   const held = `FIX landed on main (${ids.dirty}; ruled: DEC-2); 1 uncommitted file in ${dirty} (wip.txt) at the 12:00Z scan, no run uses it`;   // lane-state S4b: the file the real scan named, and its time
   assert.deepEqual(said(lane1(state, 'dirty', now)), ['off-main', held, 'the controller', []]);
-  assert.deepEqual(tickLanes(state, { now, project: { root: repo } }), [], 'a ruling with no deliverable: no rule fact, the tick archives neither');
+  assert.deepEqual(tickLanes(state, { now, project: { root: repo } }), [], 'before its day the tick archives neither');
   // RM-b-87 S9: the tick's own probe still names the dirty lane's work at risk (lane-rules.json, the claim release's reader)
   assert.deepEqual(JSON.parse(fs.readFileSync(laneRulesFile(state), 'utf8')).unlanded, ['dirty']);
   assert.equal(fs.existsSync(clean), true, 'the tick removes no worktree of a lane it does not archive'); assert.equal(fs.readFileSync(path.join(dirty, 'wip.txt'), 'utf8'), 'not committed');
   assert.throws(() => rec(state, { kind: 'lane', ev: 'archive', id: 'L:dirty', by: 'owner', data: { why: 'done' } }), { message: `L:dirty cannot be archived: ${held} - ${GUARD}` });
   assert.equal(archives(state, 'dirty').length, 0); assert.equal(loadState(state).items['L:dirty'].state, 'active');
-  rec(state, { kind: 'lane', ev: 'archive', id: 'L:clean', by: 'owner', data: { why: 'its work landed (DEC-2)' } });
-  assert.equal(loadState(state).items['L:clean'].state, 'archived', 'the owner\'s Archive passes the guard');
+  assert.deepEqual(tickLanes(state, { now: T0 + 9 * D, project: { root: repo } }).map(x => [x.id, x.worktree]), [['L:clean', 'removed']]);
+  assert.deepEqual([loadState(state).items['L:clean'].state, loadState(state).items['L:dirty'].state, fs.existsSync(clean), fs.existsSync(path.join(dirty, 'wip.txt'))], ['archived', 'active', false, true]);
 });
 
 test('the gate probe: a lane with a live run is never idle; a lane state wakes the check-in only for its own findings', () => {
@@ -428,7 +438,7 @@ function branchRepo(t, { on = [], off = [] } = {}) {
   for (const n of off) { g(repo, 'checkout', '-q', '-b', `norn/${n}`); fs.writeFileSync(path.join(repo, n), n); g(repo, 'add', n); g(repo, 'commit', '-q', '-m', n); tips[n] = g(repo, 'rev-parse', 'HEAD'); g(repo, 'checkout', '-q', 'main'); }
   return { repo, state, tips };
 }
-// per lane of branchRepo a worker run ended stopped, its work ruled landed and reviewed - Finished for the owner's Archive, no rule fact: probed every walk
+// per lane of branchRepo a worker run ended stopped, its work ruled landed and reviewed - Finished, its archive day ahead, by a ruling's word alone: probed every walk
 function probedLanes(t, { on = [], off = [] } = {}) {
   const { repo, state, tips } = branchRepo(t, { on, off });
   for (const n of [...on, ...off]) {

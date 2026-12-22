@@ -2,10 +2,9 @@
 // sits. What a lane is doing, why, and whether Norn archives it is ONE answer, lanestate.mjs laneState (RM-a-87 S3a: the rules that
 // lived here as laneRules - orphan, idle, stopped, archive, shipped, dropped - are its states, its rule fact and its acts). This module
 // acts on that answer and reads nothing of its own:
-//   tickLanes   archives the lanes lanestate.mjs tickArchives names: finished with a rule fact due (work a deliverable landed: a done
-//               lane policy.done_lanes.archive_days after its end, a parked one or one whose run ended without DONE at the next tick,
-//               once that run was reviewed - Sappers RUN-87, DEC-99), or a check-in's orphan (solve-shack docs-fixer-2). A lane whose
-//               work was dropped, landed with no deliverable or made no commit waits for the owner's Archive. Unlanded branch commits
+//   tickLanes   archives the lanes lanestate.mjs tickArchives names: finished with a rule fact due (policy.done_lanes.archive_days after its
+//               last run's end, whatever became of its work - on main, dropped, none made; one whose run ended without DONE once that
+//               run was reviewed or ruled - Sappers RUN-87, DEC-99), or a check-in's orphan (docs-fixer-2). Unlanded branch commits
 //               or a dirty worktree refuse every tick archive (its git probes); a clean landed worktree goes with the lane.
 //   lanesProbe  the gate's wake for a lane the controller moves next (stopped, failed, off main, idle by its rule); the digest's lane
 //               rows are the same lanes (digest.mjs).
@@ -34,7 +33,8 @@ import { runsOf } from './delegate.mjs';
 import { fwd } from './config.mjs';
 import { CI_FIX_LANE } from './usageguard.mjs';
 import { autoMergeOn } from './policy.mjs';
-import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
+import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, stopOf, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
+import { readBranches } from './branches.mjs';
 
 export const LIVE = ['queued', 'claimed', 'running'];
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
@@ -82,9 +82,12 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   }
   // RM-b-69 S3: the last tip of every dropped deliverable -> its id: a clean worktree or a branch at one holds dropped work, kept, not at risk
   const dropTips = new Map(dlvs.filter(d => d.state === 'dropped').map(d => [lastEv(d, ['done'])?.data?.tip || d.data?.tip, d.id]).filter(([t]) => t));
-  // run-closure S3: the tip-bound drop rulings too - a run's (`norn runs drop`: its end commit) and a branch's (`norn branches drop`: its tip)
+  // run-closure S3: the tip-bound drop rulings too - a run's (`norn runs drop`, or a stop as discarded by a ruling: its end commit, else the one the scan found it left) and a
+  // branch's (`norn branches drop`: its tip)
+  const scan = readBranches(state)?.runs ?? {}, droppedRun = r => r.drop || stopOf(r)?.data?.intent?.kind === 'discarded';
   for (const i of Object.values(st.items)) {
-    if (i.kind === 'run' && i.drop && i.end?.head && !dropTips.has(i.end.head)) dropTips.set(i.end.head, i.id);
+    const tip = i.kind === 'run' && droppedRun(i) ? i.end?.head ?? scan[i.id]?.left : null;
+    if (tip && !dropTips.has(tip)) dropTips.set(tip, i.id);
     if (i.kind === 'decision' && i.state === 'in-force' && i.data?.drop?.tip && !dropTips.has(i.data.drop.tip)) dropTips.set(i.data.drop.tip, i.id);
   }
   // M1: a lane's worktree HEAD and its branch are mostly the same tip, asked of main twice (once per checkout): one answer per tip a call
@@ -116,8 +119,9 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   };
   const heldWords = why => `work not on main (${why}) - commit it and land it on main, or rule it dropped (norn runs drop / norn branches drop); the next tick archives it then`;
   // Ask the answer first, probe git only where it can contradict it: a lane the tick archives now, and every lane with no live run
-  // whose answer reads as on main or dropped (a green or muted work / delivery fact) - but one whose archive day is still ahead
-  const ahead = s => s.facts.some(f => f.key === 'rule' && ts(f.due) > now), said = s => s.facts.some(f => ['work', 'delivery'].includes(f.key) && ['green', 'muted'].includes(f.tone));
+  // whose answer reads as on main or dropped (a green or muted work / delivery fact) - but one whose archive day is still ahead, where
+  // a deliverable's merge says so or no commit was made. A ruling's word, or a scan's, is probed each round: the claim's release reads it
+  const ahead = s => s.facts.some(f => f.key === 'rule' && ts(f.due) > now) && !s.facts.some(f => f.key === 'work' && ['landed', 'dropped'].includes(f.where)), said = s => s.facts.some(f => ['work', 'delivery'].includes(f.key) && ['green', 'muted'].includes(f.tone));
   // tick-limit S2: by name from the one after the last lane reached, so a walk the limit stops does not spend every tick on the same first lanes
   const was = readJsonS(laneRulesFile(state)), byName = rows.filter(s => due.includes(s) || (!ahead(s) && !liveOf(s.lane) && said(s))).sort((a, b) => a.lane.localeCompare(b.lane));
   const k = was?.cursor == null ? -1 : byName.findIndex(s => s.lane.localeCompare(was.cursor) > 0), walk = k > 0 ? [...byName.slice(k), ...byName.slice(0, k)] : byName;

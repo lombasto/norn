@@ -189,7 +189,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 
 ## 2j. Lanes nothing acts on (digest sec. 13; no lane sits)
 - The tick archives by itself: a lane a check-in created and dispatched nothing on (so write the brief on the lane you dispatch, or
-  dispatch on the lane you created), a STOPPED lane whose work landed anyway, and a done lane merged on main past policy.done_lanes.archive_days.
+  dispatch on the lane you created), and every finished lane policy.done_lanes.archive_days after its last run ended - a STOPPED one only once you reviewed that run.
 - Every `idle` row (an active lane with no run, or none for policy.idle_lanes.hours) and every `stopped` row (its work did not land) is
   yours THIS pass, one of three: start / resume it (a brief exists and its item is due: sec. 2i / 3); park it with a why
   (`META rec park L:x --why W`, or a Q with `--blocks` when the owner must pick); or archive it (`META rec archive L:x`) when its work

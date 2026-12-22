@@ -685,7 +685,7 @@ function waiting(c, sv, it, w, at) {
 // needs evidence for every piece - no uncommitted file (git read after the end), the roadmap read and no stage left, nothing live, every
 // other ended run of `work` closed or dropped by the same rules - and the first piece missing is named, the lane staying idle
 function settled(c, w, at, wr) {
-  const { s, l, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : fullOf(wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
+  const { s, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : fullOf(wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
   const dirty = scanned ? s.git.worktrees.find(x => key(x.path) === key(wt) && x.dirty > 0) : null, idle = (what, who = 'the controller') => c.out('idle', what, who, at);
   if (dirty && !s.runs.some(x => LIVE.includes(x.state) && x.data?.worktree === wt)) {
     const words = `${dirtyWords(dirty, wt, s.git.at)}, no run uses it`;
@@ -710,19 +710,15 @@ function settled(c, w, at, wr) {
   if (live) return idle(LANE_WORDS.idle(`${full}; ${live.id} (${live.data?.role ?? live.data?.kind ?? 'run'}) is ${live.state}`), 'nobody');
   // an older run stopped before it did anything left nothing off main: it is closed (S4b)
   for (const x of work) if (x.id !== r.id && x.id !== wr.id) { const wx = whereOf(x, s); if (!SETTLED.includes(wx.where) && !wx.nothing) return idle(LANE_WORDS.idle(`${full}; ${x.id}${tag(x)} is not closed: ${wx.what}`)); }
-  // finished. The rule fact is the tick's rule for work a deliverable landed (lifecycle.mjs tickLanes acts on it; C1 F7): a parked lane, or one
-  // whose last run ended without DONE, archives at the next tick; a done lane ages out archive_days after its run's end - the fact says
-  // that day and carries it (due), and the answer changes when the day count drops. A done run that made no commit ages out the same
-  // way (Q-b-128 a, DEC-b-328: nothing is left to land, as before S3a). A dropped lane, one landed with no deliverable, or a policy with
-  // no archive days has no rule: it waits for your Archive
-  const aged = r.end?.outcome === 'done' && l?.state !== 'parked', due = ts(end) + s.archive_days * D;
-  const rule = (w.by === 'dlv' || (w.where === 'none' && wr.end?.outcome === 'done')) && (!aged || s.archive_days > 0);
+  // finished. The rule fact is the tick's rule (lifecycle.mjs tickLanes acts on it; C1 F7), one for every finished lane: it archives archive_days after its run's end - the fact says that day
+  // and carries it (due), and the answer changes when the day count drops. A parked lane went at the next tick, its worktree with it: 7 of 10 such archives were taken back. A dropped lane, and one
+  // landed with no deliverable, had no rule: "you move it next" stood in a group nobody opens for up to 168 h (22 December). A policy with no archive days leaves them to your Archive
+  const due = ts(end) + s.archive_days * D, rule = s.archive_days > 0;
   // DEC-99 (Sappers RUN-87): a run that ended without DONE is the check-in's to review before the tick archives its lane - the archive
-  // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review
-  const review = rule && r.end?.outcome !== 'done' && !r.review;
-  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : archivesOn(now, aged ? due : now), null,
-    review ? { after: 'review' } : aged ? { due: new Date(due).toISOString() } : null);
-  if (rule && aged && due > now) c.until.push(rollOver(now, due));
+  // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review. A ruling on the run (dropped, landed), or a stop for good, says no resume comes
+  const review = rule && r.end?.outcome !== 'done' && !r.review && !r.drop && !r.landed && w.where !== 'dropped' && !w.nothing;
+  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : archivesOn(now, due), null, review ? { after: 'review' } : { due: new Date(due).toISOString() });
+  if (rule && !review && due > now) c.until.push(rollOver(now, due));
   c.until.push(ts(at) + D);
   return c.out('finished', LANE_WORDS.finished(full), review ? 'the check-in' : rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
 }
