@@ -12,6 +12,7 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { acquireLock } from '../engine/lib/wtlock.mjs';
 import { digest } from '../engine/lib/digest.mjs';
+import { renderDigest } from '../engine/lib/views.mjs';
 import { cleanPass, tickClean, startClean, removals, cleanDoctorLines, cleanEnd, PASS_MS } from '../engine/lib/clean.mjs';
 import { worktreeRows, laneTempRows } from '../engine/lib/cleanwt.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -206,6 +207,8 @@ const plain = () => { const S = mkTmp('clean-tick-', 'proj'), base = path.dirnam
 
 test('the tick\'s pass: an hour apart, a daily step once a day, only a look in the day after the first one, whoever starts it, nothing new past the limit; a step that fails leaves the others', () => {
   const f = plain(), spawned = [], spawnFn = (exe, args) => { spawned.push(args.slice(1)); return { pid: 7 }; }, start = ms => startClean(f.p, f.p.state, { spawnFn, now: T0 + ms });
+  // nothing to remove yet: nobody is told, so the day does not start, and the next hour looks again
+  const none = tickClean(f.p, { steps: [step('hourly', [{ why: 'in use' }])], ...f.at(-H) }); assert.deepEqual([none.notice, f.last().first, start(-H), start(0)], [null, null, 'clean: started pid 7', 'clean: started pid 7']); spawned.length = 0; fs.rmSync(path.join(f.p.state, 'clean.started'));
   const hourly = step('hourly', [{}]), daily = step('daily', [{ n: 3 }], { every: DAY }), bad = { name: 'bad', rows: () => { throw new Error('no answer'); } }, steps = [hourly, bad, daily];
   assert.equal(start(0), 'clean: started pid 7'); assert.deepEqual(spawned, [['clean', '--due', '--project', f.p.file, '--state', f.p.state]]);
   assert.equal(start(H - 1), null, 'one an hour'); assert.equal(startClean({ ...f.p, file: null }, f.p.state, { spawnFn, now: T0 + 9 * H }), null, 'no project file to name');
@@ -226,7 +229,17 @@ test('the tick\'s pass: an hour apart, a daily step once a day, only a look in t
   assert.deepEqual(stuck.rows.map(r => [r.act, r.why]), [['left', 'EBUSY: in use'], ['left', 'gone wrong']]); assert.equal(cleanEnd(stuck)[0], '2 not removed');
   assert.deepEqual(removals(f.p.state).slice(-2).map(r => [r.end, r.by]), [['left', 'owner'], ['left', 'owner']]);
   assert.throws(() => cleanPass(f.p, { steps, apply: true }), /names the role/); assert.throws(() => cleanPass(f.p, { steps, only: ['nope'] }), /no step nope \(hourly, bad, daily\)/);
-  const quiet = plain(); assert.equal(tickClean(quiet.p, { steps: [step('a', [{ why: 'in use' }])], ...quiet.at(0) }).notice, null, 'nothing would go: no notice');
+});
+
+test('the day before the first removals: norn doctor and the digest say when they begin and what lists them, for a machine that sends no notices; the look sizes only what goes', () => {
+  const f = plain(), sized = [], size = n => () => { sized.push(n); return { bytes: 1 }; }, steps = [step('a', [{ size: size('goes') }, { path: 'C:/x/kept', why: 'in use', size: size('kept') }])];
+  const says = ms => [cleanDoctorLines(f.p, T0 + ms)[0].text.split('; ')[2] ?? null, (digest(f.p.state, {}, { now: T0 + ms, git: () => null }).sections.lanes ?? []).map(r => r.why)];
+  tickClean(f.p, { steps: [step('a', [])], ...f.at(0) }); assert.deepEqual(says(0), [null, []], 'nothing would go');
+  tickClean(f.p, { steps, ...f.at(5 * H) }); assert.deepEqual(sized, ['goes']);
+  const words = `removals begin ${new Date(T0 + 29 * H).toISOString().slice(0, 16)}Z: norn clean --project proj lists them`;
+  for (const h of [5, 28]) assert.deepEqual(says(h * H), [words, [words]]); assert.deepEqual(says(29 * H), [null, []], 'the day is over');
+  assert.match(renderDigest(digest(f.p.state, f.p, { now: T0 + 6 * H, git: () => null })), new RegExp(`^- clean-up notice: ${words}$`, 'm'));
+  cleanPass(f.p, { steps, now: () => T0 }); assert.deepEqual(sized, ['goes', 'goes', 'kept'], 'norn clean, by hand, sizes what stays too');
 });
 
 test('one tick at a wrong date, a year ahead: the marks it leaves do not count once the clock is right again, and what it told is told again a day before the removals', () => {

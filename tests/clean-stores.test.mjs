@@ -158,6 +158,6 @@ test('a step of the machine\'s stores is one project\'s a day, on the look befor
   const S = path.join(a.root, 'other'), b = { ...a.p, name: 'other', state: S }, ran = []; fs.mkdirSync(S);
   const steps = [{ name: 'shared', every: DAY, machine: true, rows: x => { ran.push(x.p.name); return [{ path: 'C:/x', note: 'old', why: null, size: () => ({ bytes: 1 }), remove: () => null }]; } }];
   const tick = (p, days) => tickClean(p, { steps, now: () => T0 + days * DAY }).rows.map(r => r.act);
-  assert.deepEqual([tick(a.p, 0), tick(b, 0), tick(b, 0.9), tick(b, 1), tick(a.p, 1.5), tick(a.p, 2)], [['goes'], [], [], ['gone'], [], ['gone']]);
+  assert.deepEqual([tick(a.p, 0), tick(b, 0), tick(b, 0.9), tick(b, 1), tick(a.p, 1.5), tick(a.p, 2)], [['goes'], [], [], ['goes'], [], ['gone']], 'the other project was not told yet: a look');
   assert.deepEqual(ran, ['proj', 'other', 'proj']);
 });

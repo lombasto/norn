@@ -1,8 +1,8 @@
 // What Norn no longer needs on the disk goes by itself (owner, 22 December 2026: Norn fills the hard drive with old builds and other data as time goes on).
 // Every store had a writer and nobody who ended its data: on one PC 3.8 GB of finished lanes' worktrees, 4.5 GB of code-graph files no engine reads any more,
 // 21 GB of test folders in the temp folder. One pass over the steps below. `norn clean` is a look - what would go, what stays and why, with sizes - and changes
-// nothing; --apply removes. The tick starts the pass once an hour in a process of its own (startClean: `norn clean --due`), so it never holds a tick; the very
-// first one on a state only tells the owner what will go, and the removals begin a day later.
+// nothing; --apply removes. The tick starts the pass once an hour in a process of its own (startClean: `norn clean --due`), so it never holds a tick. The
+// passes of a state only look until one finds something to remove; that one tells the owner, and the removals begin a day later.
 // A step is a generator of rows, each judged just before it is handed out and again by its own remove():
 //   { path, why (it stays: the reason) | null, remove() -> null (gone) | what stopped it, size() -> { bytes, more }?, note (why it goes), n (files or folders,
 //     when the row stands for many), lane, branch, head, risk (it holds work nobody else has), inUse (nothing to look at) }
@@ -58,9 +58,9 @@ export function removals(state) {
   return out;
 }
 
-function settle(x, step, { remove, size, ...r }, { apply, by }) {
+function settle(x, step, { remove, size, ...r }, { apply, by, sized }) {
   const row = { step, ...r, act: r.why ? 'stays' : 'goes' };
-  if (!apply || !r.why) Object.assign(row, (size ?? (() => dirSize(r.path)))());   // the tick's pass sizes only what goes: a walk of every kept folder each hour is the cost
+  if (sized || !r.why) Object.assign(row, (size ?? (() => dirSize(r.path)))());
   if (!apply || r.why) return row;
   const ts = () => iso(x.now());
   note(x.state, { ts: ts(), step, path: r.path, act: 'start', note: r.note, bytes: row.bytes, ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
@@ -76,10 +76,11 @@ function machineStores() {
   return { engine: ENGINE, temp: scratchRoot(), ledger };
 }
 /**
- * One pass. o: { apply, by (the role that removes: no default), only ([step names]), due(step) -> bool (asked when its turn comes), until (ms: nothing new after it), now, git, say(row),
+ * One pass. o: { apply, by (the role that removes: no default), sized (what stays gets its size too, for a person who looks: the tick's passes, a look of theirs too, leave
+ * out the walk of every kept folder each hour), only ([step names]), due(step) -> bool (asked when its turn comes), until (ms: nothing new after it), now, git, say(row),
  * steps, root (the state root: its locks and the machine's stores), machine (machineStores: none in a test, which must not touch the real ones) } -> { rows (each with act: goes | stays | gone | left), errors: [text], cut (the step the limit stopped) | null, ran: [step names] }
  */
-export function cleanPass(p, { apply = false, by = null, only = null, due = () => true, until = Infinity, now = () => Date.now(), git = makeGit(), say = () => {}, steps = STEPS, root = path.dirname(path.resolve(p.state)),
+export function cleanPass(p, { apply = false, by = null, sized = !apply, only = null, due = () => true, until = Infinity, now = () => Date.now(), git = makeGit(), say = () => {}, steps = STEPS, root = path.dirname(path.resolve(p.state)),
   machine = process.env.NODE_TEST_CONTEXT || testOwner() ? {} : machineStores() } = {}) {
   if (apply && !by) throw new CleanError('a removal names the role that runs it: no by given');
   const none = (only ?? []).find(n => !steps.some(s => s.name === n));
@@ -93,7 +94,7 @@ export function cleanPass(p, { apply = false, by = null, only = null, due = () =
     try {
       for (const r of s.rows(x)) {
         if (now() >= until) { cut = s.name; break; }
-        const row = settle(x, s.name, r, { apply, by });
+        const row = settle(x, s.name, r, { apply, by, sized });
         rows.push(row); say(row);
       }
     } catch (e) { errors.push(`${s.name}: ${e.message}`); }   // one step that fails leaves the others to run
@@ -114,22 +115,22 @@ function takes(root, s, t) {
   });
 }
 /**
- * The tick's pass, in its own process: the steps that are due, with the time limit. The first one on a state says what will go (notice), and until it is a day old every
- * pass only looks, whoever starts it, and marks no step as done: the removals begin with all of them. -> cleanPass's answer + { notice: { title, body } | null }
+ * The tick's pass, in its own process: the steps that are due, with the time limit. The first look that finds something to remove tells it (notice). Until that is a day old
+ * every pass only looks, whoever starts it, and marks no step as done: the removals begin with all of them. -> cleanPass's answer + { notice: { title, body } | null }
  */
 export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = path.dirname(path.resolve(p.state)), ...o } = {}) {
   const t0 = now(), at = iso(t0), last = readJsonS(cleanFile(p.state)) ?? {}, told = within(t0, last.first, Infinity), looks = !told || within(t0, last.first, DAY);
   const due = s => !s.every || (s.machine ? takes(root, s, t0) : !within(t0, last.ran?.[s.name], s.every));
-  const r = cleanPass(p, { ...o, now, steps, root, apply: !looks, by: 'tick', until: t0 + PASS_MS, due });
+  const r = cleanPass(p, { ...o, now, steps, root, apply: !looks, sized: false, by: 'tick', until: t0 + PASS_MS, due });
   const goes = sum(r.rows.filter(x => x.act === 'goes')), held = r.rows.filter(x => x.risk).map(x => ({ path: x.path, lane: x.lane ?? null, why: x.why }));
-  atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : at, ms: now() - t0, cut: r.cut, errors: r.errors, held: r.ran.includes('worktrees') ? held : last.held ?? [],
+  atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : goes.n ? at : null, ms: now() - t0, cut: r.cut, errors: r.errors, held: r.ran.includes('worktrees') ? held : last.held ?? [],
     ran: { ...last.ran, ...(looks ? {} : Object.fromEntries(r.ran.filter(n => !steps.find(s => s.name === n).machine).map(n => [n, at]))) } }, null, 1) + '\n');
   return { ...r, notice: !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
     body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
 }
 
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
-/** the tick's step: `norn clean --due` detached, at most once an hour and not in the day after the first look -> a tick.log line | null. The mark is written before the start, so
+/** the tick's step: `norn clean --due` detached, at most once an hour and not in the day after the look that told -> a tick.log line | null. The mark is written before the start, so
  *  two ticks start one pass */
 export function startClean(p, state, { spawnFn, now = Date.now() } = {}) {
   if (!p.file || within(now, textOf(markFile(state)), HOUR) || within(now, readJsonS(cleanFile(state))?.first, DAY)) return null;
@@ -140,6 +141,11 @@ export function startClean(p, state, { spawnFn, now = Date.now() } = {}) {
   return `clean: started pid ${c.pid ?? '?'}`;
 }
 
+/** in the day before the first removals, the words for it | null (norn doctor, the digest): the notice reaches nobody on a machine that sends none */
+export function cleanBegins(state, name, now = Date.now()) {
+  const first = readJsonS(cleanFile(state))?.first;
+  return within(now, first, DAY) ? `removals begin ${iso(Date.parse(first) + DAY).slice(0, 16)}Z: norn clean --project ${name} lists them` : null;
+}
 /** the worktrees of archived lanes that hold work nobody else has, as the last pass found them: [{ path, lane, why }] (the digest) */
 export const heldWork = state => (readJsonS(cleanFile(state))?.held ?? []).filter(h => fs.existsSync(h.path));
 
@@ -157,7 +163,7 @@ export function cleanEnd({ rows, errors, cut }) {
 export function cleanDoctorLines(p, now = Date.now()) {
   const last = readJsonS(cleanFile(p.state)), days = withDefaults({ policy: p.policy || {} }).policy.clean.worktree_days;
   if (!last) return [{ level: 'ok', text: `${p.name}: clean-up: no pass yet (the tick starts it; norn clean looks)` }];
-  const wk = sum(removals(p.state).filter(r => r.end === 'gone' && within(now, r.ts, 7 * DAY))), held = heldWork(p.state).length;
+  const wk = sum(removals(p.state).filter(r => r.end === 'gone' && within(now, r.ts, 7 * DAY))), held = heldWork(p.state).length, begins = cleanBegins(p.state, p.name, now);
   return [{ level: last.errors?.length ? 'warn' : 'ok', text: `${p.name}: clean-up: last pass ${last.at.slice(0, 16)}Z${last.errors?.length ? `, failed: ${last.errors.join('; ')}` : ''}; ${wk.n} removed in 7 days (${human(wk.bytes, wk.more)})`
-    + `${days ? '' : '; finished lanes keep their worktrees (policy.clean.worktree_days 0)'}${held ? `; ${held} worktree${held === 1 ? '' : 's'} of finished lanes ${held === 1 ? 'holds' : 'hold'} work that is nowhere else (norn clean names it)` : ''}` }];
+    + `${begins ? `; ${begins}` : ''}${days ? '' : '; finished lanes keep their worktrees (policy.clean.worktree_days 0)'}${held ? `; ${held} worktree${held === 1 ? '' : 's'} of finished lanes ${held === 1 ? 'holds' : 'hold'} work that is nowhere else (norn clean names it)` : ''}` }];
 }
