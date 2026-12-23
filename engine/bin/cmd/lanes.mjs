@@ -376,7 +376,7 @@ export function laneCmd(argv, env, out, err) {
     const p = loadProject(pf), name = pos[0];
     const r = newLane(p, { name, task: f.task, by: f.as || 'owner' });
     out(`lane ${name}: worktree ${r.worktree} on branch ${r.branch} (${r.worktree_created ? (r.base ? `created from ${r.base}` : 'created on the existing branch') : 'exists, kept'})`);
-    out(`record ${r.lane}: ${r.created ? 'created' : 'exists'}`);
+    out(`record ${r.lane}: ${r.created ? 'created' : r.archived ? 'exists, archived: its next run reopens it' : 'exists'}`);
     if (r.directive) out(`directive ${r.directive}: ${f.task.trim()}`);
     if (f.task !== undefined) out(`brief ${r.brief} (${r.brief_created ? 'written' : 'exists, kept'})`);
     out(`next: norn run --executor claude --lane ${name} --brief ${r.brief} --project ${p.file.replace(/\\/g, '/')}`);
