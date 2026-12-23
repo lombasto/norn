@@ -45,7 +45,7 @@ const typed = s => s.replace(/[\u201C-\u201E]/g, '"').replace(/[\u2018-\u201B]/g
 function read(source, ps) {
   const text = (ps ? typed(source) : source.replace(/([;&|])\\\n(?=[;&|])/g, '$1')).replace(/\r\n/g, '\n').replace(/[\uE000-\uE1FF]/g, '\uFFFD'), esc = ps ? '`' : '\\', late = [];
   let i = 0, cmd = null;
-  const see = re => { re.lastIndex = i; return re.exec(text); };
+  const see = re => { re.lastIndex = Math.min(i, text.length); return re.exec(text); };   // i is past the end behind an escape that ends the text
   const blanks = () => { i += see(/[ \t]*/y)[0].length; };
   // how far blanks, line ends and comments go from i, in PowerShell
   const gap = () => see(/(?:\s|#[^\n]*|<#[^]*?#>)*/y)[0].length;
@@ -431,19 +431,24 @@ function nameless(name, ws, ps) {
 }
 // a delete or a move may take away a folder that is there now
 const TAKES = /^(rm|rmdir|rd|ri|del|erase|remove-item|mv|mi|move|move-item|ren|rename-item)$/;
-const isDir = d => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
+const isDir = d => { try { return fs.statSync(d).isDirectory(); } catch { return false; /* none there, or one it may not see: the cd can fail */ } };
 /** what a shell knows when a text begins: its folder and its environment (null = unknown), PowerShell or not; disk.same: nothing was deleted or moved yet, so the folders of now are there */
-export const shell = ({ cwd = null, env = {}, ps = false } = {}) => ({ ps, env: { ...env }, cwd: cwd ? [path.resolve(cwd)] : null, vars: new Map(), loops: new Set(), disk: { same: true } });
+export const shell = ({ cwd = null, env = {}, ps = false } = {}) => ({ ps, env: { ...env }, cwd: cwd ? [path.resolve(cwd)] : null, vars: new Map(), loops: new Set(), disk: { same: true }, work: { n: 0 } });
 
+// a line whose functions and loops make this many commands (the longest of 65,893 real ones makes 326) is followed no further: what was read before is not read again, and the folder
+// the shell stands in after that is one nobody can tell
+const MANY = 5000;
 /** every command a text runs, in its order: { name: its program (a variable that holds one is read), ws: its words past what stands before the program, sh: { ps, env, cwd: the folders it can
  *  stand in, vars: name -> what the text's own variables can hold, loops: the names a loop sets } } */
 export function* runs(text, from, inner = false) {
-  const tree = read(text, from.ps), own = namesIn(text, tree, from.ps), log = [], dirs = [], fns = new Map(), bodies = [], walked = new Set();
+  const tree = read(text, from.ps), own = namesIn(text, tree, from.ps), log = [], dirs = [], fns = new Map(), bodies = [], walked = new Set(), lists = new Map();
   const sh = { ...from, fn: null, vars: new Map([...from.vars, ...[...own].filter(([, n]) => n > 0).map(([k]) => [k, null])]), loops: new Set(from.loops) };
   let docs = [], started = inner, deep = 0;   // the heredocs, and whether anything here could run what one of them wrote; how deep an eval or a function call stands in others
   const called = w => (sh.ps ? w.toLowerCase() : w);   // a function's name as fns has it
+  const once = t => lists.get(t) ?? lists.set(t, read(t, sh.ps)).get(t);   // the same commands for the same text: two traps that set each other would be new to walk each time
+  const tired = () => sh.work.n > MANY;
   /** a text that runs in this shell (an eval's, a trap's) -> its commands. What it sets in a way nobody can follow counts from here on */
-  const here = t => { const l = read(t, sh.ps); for (const [k, n] of namesIn(t, l, sh.ps)) if (n > 1) { own.set(k, 2); sh.vars.set(k, null); } return l; };
+  const here = t => { for (const [k, n] of namesIn(t, once(t), sh.ps)) if (n > 1) { own.set(k, 2); sh.vars.set(k, null); } return once(t); };
   const blank = (names = []) => new Map([...sh.vars.keys(), ...names].map(k => [k, null]));
   // a name whose assignment may not have run holds what it held before: the environment's value, or nothing (PowerShell has no ${D:?} for that: unknown)
   const doubt = k => { const v = sh.vars.get(k); if (v) sh.vars.set(k, sh.ps || !sh.env ? null : uniq([...v, sh.env[k] ?? ''])); };
@@ -453,6 +458,7 @@ export function* runs(text, from, inner = false) {
     const begin = () => { seen = sh.cwd; loose = []; sure = true; }, over = () => { sh.cwd = seen; loose.forEach(doubt); begin(); };
     begin();
     for (const [n, x] of list.entries()) {
+      sh.work.n++;
       const apart = !sh.ps && (x.kind === '(' || x.op === '|' || x.piped), stays = x.op === '||' && !apart && leaves(x) ? { cwd: sh.cwd, vars: new Map(sh.vars) } : null;
       if (x.op !== '&&') over();
       const { cwd, vars, env } = sh, at = log.length, d = docs.length;
@@ -477,7 +483,7 @@ export function* runs(text, from, inner = false) {
   }
   /** lists that may run or not. A loop goes round until it leads to no folder it has not been in and its environment is the same */
   function* round(lists, loop, how = walk) {
-    for (let more = true; more;) { const { cwd, env } = sh; for (const l of lists) yield* how(l); sh.cwd = either(cwd, sh.cwd); more = loop && (String(sh.cwd) !== String(cwd) || sh.env !== env); }
+    for (let more = true; more;) { const { cwd, env } = sh; for (const l of lists) yield* how(l); sh.cwd = tired() ? null : either(cwd, sh.cwd); more = loop && (String(sh.cwd) !== String(cwd) || sh.env !== env); }
   }
   function* block(x) {
     const head = /^(for|select)$/.test(x.kind) ? x.list[0] : null, body = head ? x.list.slice(1) : x.list, loop = LOOP.test(x.kind);
@@ -540,7 +546,7 @@ export function* runs(text, from, inner = false) {
     else if (/^(cd|pushd|push-location|set-location|sl|chdir|popd|pop-location)$/.test(name)) { sh.cwd = go(name, ws); return sh.disk.same && sh.cwd?.length === 1 && isDir(sh.cwd[0]); }
     else if (run) yield* call(texts(ws.slice(1).join(' '), sh).map(here), sh.fn);
     else if (name === 'trap') bodies.push(...texts(ws.slice(1).find(w => w !== '--') ?? '', sh).map(here));   // it runs when the shell ends
-    else if (/^(alias|(set|new)-alias|[sn]al)$/.test(name)) bodies.push(...ws.slice(1).map(w => read(`${plain(w).replace(/^\w+=/, '')} ${sh.ps ? '@args' : '"$@"'}`, sh.ps)));   // it runs with any words
+    else if (/^(alias|(set|new)-alias|[sn]al)$/.test(name)) bodies.push(...ws.slice(1).map(w => once(`${plain(w).replace(/^\w+=/, '')} ${sh.ps ? '@args' : '"$@"'}`)));   // it runs with any words
     // an eval, a script read in (a .ps1 that is only called changes $env: too) and a name nobody can tell: each may have set any variable
     if (run || (!fn && (dot || /^source$|\.ps1$/.test(name))) || nameless(name, ws, sh.ps)) { sh.vars = blank(); sh.env = null; }
     return false;
@@ -548,7 +554,7 @@ export function* runs(text, from, inner = false) {
   /** a function's body or eval's texts, read where they run. fn: the names that are the function's own (local): behind it nobody can tell them */
   function* call(lists, fn = new Set()) {
     const was = sh.fn;
-    if (++deep > 4) sh.cwd = null;   // too deep to follow
+    if (++deep > 4 || (tired() && lists.every(l => walked.has(l)))) sh.cwd = null;   // too deep to follow, or too often
     else { sh.fn = fn; for (const l of lists) { walked.add(l); yield* walk(l); } }
     deep--; sh.fn = was;
     if (fn !== was) for (const k of fn) sh.vars.set(k, null);
@@ -560,7 +566,7 @@ export function* runs(text, from, inner = false) {
     if (name.startsWith('push')) dirs.push(sh.cwd);
     const home = homeOf(sh) && [homeOf(sh)];
     if (w === undefined || plain(w) === '-') return w || name.startsWith('push') ? null : home;
-    if ((sh.vars.has('CDPATH') || sh.env?.CDPATH) && !/^(\.\.?)?(\/|$)/.test(plain(w))) return null;   // a name is looked for in the folders of CDPATH first
+    if ((sh.vars.has('CDPATH') || Object.hasOwn(sh.env ?? {}, 'CDPATH')) && !/^(\.\.?)?(\/|$)/.test(plain(w))) return null;   // a name is looked for in the folders of CDPATH first
     return !w.includes(EDGE) && expand(w, sh)?.includes('') ? either(folders(w, sh), home) : folders(w, sh);   // cd "" stays, a bare empty word is no word: cd goes home
   }
 
