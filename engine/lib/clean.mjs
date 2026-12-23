@@ -136,7 +136,7 @@ export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = pat
     const done = ended(true); if (Object.keys(done).length) marks(root, m => ({ ran: { ...m.ran, ...done } }));
   } catch (e) { r.errors.push(`clean.json: ${e.message}`); }   // the work is done all the same: what has no mark is done again
   return { ...r, notice: kept && !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
-    body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
+    body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean --project ${p.name}" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
 }
 
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
@@ -162,18 +162,18 @@ export const heldWork = state => (readJsonS(cleanFile(state))?.held ?? []).filte
 const SAYS = { goes: r => `would go: ${r.note}`, gone: r => `removed: ${r.note}`, stays: r => `stays: ${r.why}`, left: r => `not removed: ${r.why}` };
 /** a row as a line | null (in use: nothing to look at; the end counts them) */
 export const cleanLine = r => (r.inUse ? null : `${r.step}  ${r.path}  ${r.bytes === undefined ? '-' : human(r.bytes, r.more)}  ${SAYS[r.act](r)}`);
-/** the pass's last lines: the sums, a step that failed, the limit */
-export function cleanEnd({ rows, errors, cut }) {
+/** the pass's last lines: the sums, a step that failed, the limit. name: the project's, for the command that removes */
+export function cleanEnd({ rows, errors, cut }, name) {
   const of = act => rows.filter(r => r.act === act && !r.inUse), goes = sum(of('goes')), gone = sum(of('gone')), size = s => human(s.bytes, s.more), used = rows.filter(r => r.inUse).length;
   const parts = [goes.n && `${goes.n} files and folders would go (${size(goes)})`, gone.n && `${gone.n} files and folders removed (${size(gone)})`, of('left').length && `${of('left').length} not removed`, of('stays').length && `${of('stays').length} stay`, used && `${used} in use`].filter(Boolean);
-  return [parts.length ? `${parts.join(', ')}${goes.n ? '; norn clean --apply removes them' : ''}` : 'nothing to clean up', ...errors.map(e => `failed: ${e}`), ...(cut ? [`stopped at the time limit in ${cut}: the next pass goes on`] : [])];
+  return [parts.length ? `${parts.join(', ')}${goes.n ? `; norn clean --project ${name} --apply --as owner removes them` : ''}` : 'nothing to clean up', ...errors.map(e => `failed: ${e}`), ...(cut ? [`stopped at the time limit in ${cut}: the next pass goes on`] : [])];
 }
 
 /** norn doctor's line for a project: the last pass, what went in 7 days, the folders that hold work */
 export function cleanDoctorLines(p, now = Date.now()) {
   const last = readJsonS(cleanFile(p.state)), days = withDefaults({ policy: p.policy || {} }).policy.clean.worktree_days;
-  if (!last) return [{ level: 'ok', text: `${p.name}: clean-up: no pass yet (the tick starts it; norn clean looks)` }];
+  if (!last) return [{ level: 'ok', text: `${p.name}: clean-up: no pass yet (the tick starts it; norn clean --project ${p.name} looks)` }];
   const wk = sum(removals(p.state).filter(r => r.end === 'gone' && within(now, r.ts, 7 * DAY))), held = heldWork(p.state).length, begins = cleanBegins(p.state, p.name, now);
   return [{ level: last.errors?.length ? 'warn' : 'ok', text: `${p.name}: clean-up: last pass ${last.at.slice(0, 16)}Z${last.errors?.length ? `, failed: ${last.errors.join('; ')}` : ''}; ${wk.n} removed in 7 days (${human(wk.bytes, wk.more)})`
-    + `${begins ? `; ${begins}` : ''}${days ? '' : '; finished lanes keep their worktrees (policy.clean.worktree_days 0)'}${held ? `; ${held} worktree${held === 1 ? '' : 's'} of finished lanes ${held === 1 ? 'holds' : 'hold'} work that is nowhere else (norn clean names it)` : ''}` }];
+    + `${begins ? `; ${begins}` : ''}${days ? '' : '; finished lanes keep their worktrees (policy.clean.worktree_days 0)'}${held ? `; ${held} worktree${held === 1 ? '' : 's'} of finished lanes ${held === 1 ? 'holds' : 'hold'} work that is nowhere else (norn clean --project ${p.name} names it)` : ''}` }];
 }

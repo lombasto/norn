@@ -136,7 +136,7 @@ test('git\'s own housekeeping: the lock and the half-written packs of one that w
   assert.match(real(f.repo, ['log', '--format=%s', 'main']), /^c2\nc1\n$/);
   // due by its packs alone: they count, and the first notice names no size, which would be 0
   const packed = { steps: STEPS.filter(s => s.name === 'git'), git: (repo, args, o) => (args[0] === 'count-objects' ? 'count: 0\nsize: 0\nin-pack: 900\npacks: 60\n' : real(repo, args, o)), now: () => T0 };
-  assert.match(cleanEnd(cleanPass(f.p, packed))[0], /^60 files and folders would go \(0 B\)/); assert.equal(tickClean(f.p, packed).notice.title, 'Norn will clear old files from tomorrow');
+  assert.match(cleanEnd(cleanPass(f.p, packed), 'proj')[0], /^60 files and folders would go \(0 B\)/); assert.equal(tickClean(f.p, packed).notice.title, 'Norn will clear old files from tomorrow');
 });
 
 test('git\'s own housekeeping: a repository whose owner switched it off is left alone, whatever Norn\'s own switch in the environment says; the root and the repository deliverables.repo names both get theirs', () => {

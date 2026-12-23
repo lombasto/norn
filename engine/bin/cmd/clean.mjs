@@ -2,12 +2,12 @@
 // --apply removes and needs a role; --due is the tick's own pass (startClean), which also sends the one notice before the first removals.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadProject, loadMachine, metaRoot, ConfigError } from '../../lib/config.mjs';
+import { loadProject, loadMachine, metaRoot, pickProject, noProjectHint, ConfigError } from '../../lib/config.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { cleanPass, tickClean, cleanLine, cleanEnd, CleanError, STEPS } from '../../lib/clean.mjs';
-import { namedProject, csv } from './shared.mjs';
+import { csv } from './shared.mjs';
 
-const CLEAN_USAGE = `norn clean [--apply [--as <role>]] [--only <step>[,<step>]] [--json] | --due    --project <name | project.json> [--state <dir>]    (what Norn no longer needs on the disk, with sizes, and what stays and why; --apply removes it. Steps: ${STEPS.map(s => s.name).join(', ')}. --due is the tick's hourly pass)`;
+const CLEAN_USAGE = `norn clean [--apply [--as <role>]] [--only <step>[,<step>]] [--json] | --due    [--project <name | project.json>] [--state <dir>]    (what Norn no longer needs on the disk, with sizes, and what stays and why; --apply removes it. Steps: ${STEPS.map(s => s.name).join(', ')}. --due is the tick's hourly pass)`;
 const VALUED = ['project', 'state', 'only', 'as'], SWITCHES = ['apply', 'json', 'due'];
 
 function flagsOf(argv) {
@@ -30,12 +30,12 @@ async function tell(p, notice, env) {
 
 export function cleanCmd(argv, env, out, err) {
   try {
-    const f = flagsOf(argv), pf = namedProject(f, env), by = f.as || env.META_ROLE;
-    if (!pf) return fail(err, 'no project: pass --project <name | project.json>', CLEAN_USAGE);
+    const f = flagsOf(argv), pf = pickProject(f, env), by = f.as || env.META_ROLE;
+    if (!pf) return fail(err, `no project: pass --project <name | project.json>${noProjectHint(env)}`, CLEAN_USAGE);
     if (f.apply && !by) return fail(err, 'no role: pass --as <role> or set META_ROLE', CLEAN_USAGE);   // the log says who removed what
     const p0 = loadProject(pf, { meta: metaRoot(env) }), p = { ...p0, state: f.state || p0.state }, say = f.json ? undefined : r => { const l = cleanLine(r); if (l) out(l); };
     const r = f.due ? tickClean(p, { say }) : cleanPass(p, { apply: !!f.apply, by, only: csv(f.only) ?? null, say }), code = r.errors.length || r.rows.some(x => x.act === 'left') ? 1 : 0;
-    if (f.json) out(JSON.stringify({ rows: r.rows, errors: r.errors, cut: r.cut }, null, 1)); else for (const l of cleanEnd(r)) out(l);
+    if (f.json) out(JSON.stringify({ rows: r.rows, errors: r.errors, cut: r.cut }, null, 1)); else for (const l of cleanEnd(r, p.name)) out(l);
     return r.notice ? tell(p, r.notice, env).then(() => code, e => { err(`notice not sent: ${e.message}`); return code; }) : code;
   } catch (e) {
     if (e instanceof CleanError || e instanceof ConfigError) return fail(err, e.message, CLEAN_USAGE);
