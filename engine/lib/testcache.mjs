@@ -38,11 +38,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { atomicWrite } from './atomic.mjs';
-import { mkScratch } from './scratch.mjs';
+import { mkScratch, tempEnv } from './scratch.mjs';
 import { importsOf, suiteEnv, readsOf, readsMatch } from './cisuite.mjs';
-import { boundedSync } from './bounded.mjs';
+import { boundedSync, lendJobguard } from './bounded.mjs';
 import { holderGone } from './gatelock.mjs';
 import { stateRootOf, fwd } from './config.mjs';
+import { inGitRepo } from './gitfacts.mjs';
 import { testCounts } from './progress.mjs';
 import { readText, readJsonS as readJson } from './fsnap.mjs';
 import { jsonLines } from './jsonl.mjs';
@@ -105,10 +106,6 @@ function repoFiles(root, git = boundedSync) {
   }
   const first = String(r.stderr ?? '').split(/\r?\n/).map(l => l.trim()).find(Boolean);
   throw new Error(`git ls-files in ${root} failed ${GIT_TRIES} times (status ${r.status ?? 'none'}${r.error ? `, ${r.error.code ?? r.error.message}` : ''}${first ? `: ${first}` : ''}): no file listing, so no test result`);
-}
-/** a .git entry (a folder, or a worktree's file) in root or a folder above it */
-function inGitRepo(root) {
-  for (let d = path.resolve(root); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return true; if (path.dirname(d) === d) return false; }
 }
 /** the files a test can reach in a repo: o.read(rel) -> text | null (cached per call of keyOf's caller), the module index by basename,
  *  o.files() -> the repo's files (repoFiles, listed once per index: a reads header and a pass's recorded reads ask for it; it throws when
@@ -282,10 +279,11 @@ function pruneLog(f, floor, rows, now) {
     atomicWrite(f, rows(since).map(r => JSON.stringify(r) + '\n').join(''));
   } catch { /* no log yet, or a backup or scan program holds it: the old log stays whole, a later start tries again */ }
 }
-/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
+/** drop results past RESULT_TTL_MS, a killed run's lock (its name is the content's, so no later run takes it over) after a day, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
 export function prune(dir, now = Date.now()) {
   let names = []; try { names = fs.readdirSync(dir); } catch { return; /* no cache folder yet: nothing to prune, the first run makes it */ }
   for (const n of names.filter(n => /^[0-9a-f]{40}\.json$/.test(n))) { const r = readJson(path.join(dir, n)); if (!r || now - Date.parse(r.at) > RESULT_TTL_MS) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* another run removed it first: the next file goes on */ } } }
+  for (const f of names.filter(n => /^[0-9a-f]{40}\.lock$/.test(n)).map(n => path.join(dir, n))) try { if (now - fs.statSync(f).mtimeMs > 86400e3) fs.unlinkSync(f); } catch { /* let go since */ }
   pruneLog(logFile(dir), 256 * 1024, since => cacheLog(dir, { since }), now);
   pruneLog(casesFile(dir), 4 * 1024 * 1024, since => caseLog(dir, { since }), now);
 }
@@ -325,10 +323,12 @@ export async function runCached(file, o) {
     const l = waited && Date.now() - t0 > capMs ? { held: true, release: () => {} } : takeLock(dir, key, me, o);   // waited past the cap: run it here
     if (!l.held && !l.holder) l.release = () => {};   // no lock to take (an fs error): run it unguarded rather than never
     if (l.held || !l.holder) {
-      const root = mkScratch('tests-root-');
+      // the file's temp folder is inside its root: a test process killed at the cap cleans up nothing, and the one removal below takes it all. Short names: git stops at 260 characters
+      const root = mkScratch('t-'), tmp = path.join(root, 't');
       try {
-        const caseOut = path.join(root, 'cases.jsonl'), recDir = path.join(root, 'readrec'), cenv = { ...suiteEnv(env), META_ROOT: root, ...childEnv };
-        fs.mkdirSync(recDir);
+        const caseOut = path.join(root, 'cases.jsonl'), recDir = path.join(root, 'readrec'), cenv = { ...suiteEnv(env), META_ROOT: root, ...tempEnv(tmp), ...childEnv };
+        for (const d of [recDir, tmp]) fs.mkdirSync(d);
+        lendJobguard(tmp);
         // the recorder rides the child env, not nodeArgs (they are part of the key): the test process and every node child it starts load it
         Object.assign(cenv, { NODE_OPTIONS: withRecorder(cenv.NODE_OPTIONS), NORN_READREC_DIR: recDir, NORN_READREC_ROOT: path.resolve(ix.root) });
         const r = await runNode(f, { cwd: ix.root, env: cenv, nodeArgs, capMs, caseOut });
@@ -338,7 +338,7 @@ export async function runCached(file, o) {
         const state = env.META_RUN_STATE ? path.basename(path.resolve(env.META_RUN_STATE)) : null;
         appendCases(dir, cases.map(c => ({ file: f, id: c.id, ms: c.ms, ok: c.ok })), { at: res.at, run, state, append: o.append, pause: o.pause });
         return done({ how: 'ran', ok: res.ok, ms: r.ms, saved_ms: 0, by: run, counts: res.counts, at: res.at, ...(r.timedOut ? { timed_out: true } : {}), ...(res.ok ? {} : { tail: r.text.slice(-8000), red: redOf(cases) }) });
-      } finally { l.release(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+      } finally { l.release(); if (env.NORN_KEEP_TMP !== '1') try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a process the test left behind works in it: the verdict stands, the clean-up pass takes the folder (cleanstores.mjs tempRows) */ } }
     }
     if (!waited && l.holder) say(`${f}: already running in ${l.holder.run ?? `pid ${l.holder.pid}`} on the same content since ${l.holder.at} - waiting for its result instead of a second copy`);
     waited = true;

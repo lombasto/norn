@@ -8,8 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const TESTS = path.dirname(fileURLToPath(import.meta.url)), ENGINE = path.join(TESTS, '..', 'engine');
-const HELPER = path.join(TESTS, 'helpers', 'tmp.mjs'), SELF = fileURLToPath(import.meta.url);
+const SELF = fileURLToPath(import.meta.url), TESTS = path.dirname(SELF), ENGINE = path.join(TESTS, '..', 'engine');
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => {
   const f = path.join(d, e.name);
   if (e.isDirectory()) return (['fixtures', 'golden'].includes(e.name) && d === TESTS) || e.name === 'target' ? [] : walk(f);
@@ -19,15 +18,15 @@ const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => {
 test('tmpdir guard: no test file calls os.tmpdir() itself - every temp dir comes from helpers/tmp.mjs mkTmp (<mkdtemp>/state/<project>)', () => {
   const bad = [];
   for (const f of walk(TESTS)) {
-    if (f === HELPER || f === SELF) continue;
+    if (f === SELF) continue;
     fs.readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (/tmpdir\s*\(/.test(l)) bad.push(`${path.relative(TESTS, f)}:${i + 1}`); });
   }
   assert.deepEqual(bad, [], 'use mkTmp() from tests/helpers/tmp.mjs, never os.tmpdir() directly');
 });
 
 // 2026-12-22: Norn's leftovers filled a PC's temp folder (22 GB) under names nothing could tell from another program's. What the engine
-// makes there it makes through scratch.mjs, in the one folder the tick tidies; the other files on this list only compare or name the path
+// makes there it makes through scratch.mjs, in the one folder the tick tidies; scope.mjs only names a path there
 test('tmpdir guard: the engine makes its temp folders and files through scratch.mjs alone', () => {
   const uses = walk(ENGINE).filter(f => /tmpdir\s*\(/.test(fs.readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, ''))).map(f => path.relative(ENGINE, f).split(path.sep).join('/'));
-  assert.deepEqual(uses.sort(), ['lib/codeuse.mjs', 'lib/derelict.mjs', 'lib/models.mjs', 'lib/scope.mjs', 'lib/scratch.mjs'], 'use mkScratch() or scratchHome() from engine/lib/scratch.mjs');
+  assert.deepEqual(uses.sort(), ['lib/scope.mjs', 'lib/scratch.mjs'], 'use mkScratch() or scratchHome() from engine/lib/scratch.mjs');
 });

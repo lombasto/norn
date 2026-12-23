@@ -1,6 +1,6 @@
 // RM-35 (handedit-diff): a file Norn wrote never trips its own hand-edit guard. The false "changed outside Norn" notice came from
 // guarded writers that read the hash file, wrote the view, and wrote the WHOLE hash map back without a lock: a second writer in
-// between (the fill under queue.lock vs `norn views`, the dashboard, a lane worktree's engine) lost the other's hash, so the next
+// between (the fill under queue.lock vs the tick, the dashboard, a lane worktree's engine) lost the other's hash, so the next
 // write saw Norn's own text as a hand edit. Also a rename blocked on Windows (EPERM / EBUSY: an editor, a scanner) must never leave
 // the hash ahead of or behind the file. Temp state dirs only.
 import test from 'node:test';

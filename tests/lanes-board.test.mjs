@@ -34,7 +34,7 @@ test('lane-live-work C: the PR track follows current work, leaving an older deli
   assert.deepEqual(trackOf(by('m')), { step: 'merged', pr: 51, url: 'https://example.invalid/pr/51', install: false }, 'C2: newest work is the delivery');
   for (const [n, run_state] of [['q', 'queued'], ['r', 'running'], ['x', 'exited']]) {
     assert.equal(by(n).run_state, run_state, n); assert.equal(trackOf(by(n)), null, `${run_state}: a newer run lights no pip of the stage before`);
-    assert.deepEqual(by(n).said.filter(f => f.key === 'before').map(f => f.words), [`${first[n]} (S1): done, landed as PR #51`], `${run_state}: the older delivery is the run before, in words`);
+    assert.deepEqual(by(n).said.filter(f => f.key === 'before').map(f => f.words), [`before that: ${first[n]} (S1) done, landed as PR #51`], `${run_state}: the older delivery is the run before, in words`);
   }
   assert.match(lanes({ lanes: [{ ...by('q'), project: 'p' }] }, { now: Date.now(), laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set() }), /<span class="ltrack none"><\/span>/, 'the page draws no track for it');
 });
@@ -165,12 +165,12 @@ test('the page: every row sits in its st.group, the groups in LANE_SHOW order wi
 });
 
 test('the page: the now line prints row.line, the run before under it only when there is one, a late heartbeat in the tile', () => {
-  const late = ROW('a', { group: 'running', state: 'running', run: 'RUN-2', reason: 'Running claude for 30 min - heartbeat late (12 min)' }, { line: 'Running claude for 30 min - heartbeat late (12 min) - Norn watches it', said: [{ key: 'before', tone: 'muted', words: 'RUN-1 (S1): done, landed as PR #8' }] });
+  const late = ROW('a', { group: 'running', state: 'running', run: 'RUN-2', reason: 'Running claude for 30 min - heartbeat late (12 min)' }, { line: 'Running claude for 30 min - heartbeat late (12 min) - Norn watches it', said: [{ key: 'before', tone: 'muted', words: 'before that: RUN-1 (S1) done, landed as PR #8' }] });
   const plain = ROW('b', { group: 'waiting', state: 'held', run: 'RUN-3', reason: 'Queued: RUN-3 (stage S2), waits for a free slot' }, { line: 'Queued: RUN-3 (stage S2), waits for a free slot - Norn resumes it by itself' });
   const h = lanes({ lanes: [late, plain] }, ctx()), a = rowHtml(h, 'a'), b = rowHtml(h, 'b');
   // readable-text S4: the line's body is the inline renderer's (its marks: the S4 row below); its words and its title as written
   const words = h => h.replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
-  assert.match(a, /<div class="lnow small" title="Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-1 \(S1\): done, landed as PR #8<\/div>/);
+  assert.match(a, /<div class="lnow small" title="Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">before that: RUN-1 \(S1\) done, landed as PR #8<\/div>/);
   assert.match(words(a), /Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it/);
   assert.match(a, /aria-label="Running, heartbeat late"/);
   const quiet = ROW('q', { group: 'running', state: 'running', run: 'RUN-4', reason: 'RUN-4 running stage S1 (claude opus high) - no heartbeat for 7 min; Norn\'s sweep judges it at the next tick' });

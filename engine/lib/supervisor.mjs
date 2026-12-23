@@ -48,6 +48,7 @@ import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
 import { ownDirs } from './scope.mjs';
+import { leaveRunTemp, makeRunTemp, scratchHome } from './scratch.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
@@ -67,6 +68,7 @@ import { countProcess } from './codeuse.mjs';
 import { timeProcess } from './codetime.mjs';
 
 const NORN_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
+leaveRunTemp();
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const { run, state } = spec;
 // RM-a-92: code use, after the spec names the state; code-heat S4: code time beside it (blocks on: counted and timed together)
@@ -170,12 +172,17 @@ function endBeat() {
 }
 
 const env = presetEnv(spec.provider);
-// executor env from the project: null deletes; "${env:NAME}" expands from this process (e.g. PATH prepends); Windows keys
-// are case-insensitive, so a set replaces any same-name key ("Path") instead of adding a duplicate
-for (const [k, v] of Object.entries(spec.env || {})) {
-  for (const old of Object.keys(env)) if (old.toUpperCase() === k.toUpperCase()) delete env[old];
-  if (v !== null) env[k] = String(v).replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, n) => process.env[n] ?? '');
-}
+// Windows keys are case-insensitive, so a set replaces any same-name key ("Path") instead of adding a duplicate
+const setEnv = (k, v) => { for (const old of Object.keys(env)) if (old.toUpperCase() === k.toUpperCase()) delete env[old]; if (v !== null) env[k] = v; };
+// TEMP is the lane's own folder (scratch.mjs). TMP stays the machine's: Git Bash puts /tmp where the first shell alive on the machine has its TMP, so with one per
+// lane a file in /tmp would be gone at the next command, once another lane's shell had ended (measured)
+try {
+  const home = scratchHome(), own = makeRunTemp(spec);   // both or neither: with TEMP alone the guard takes the lane's folder for the machine's. home is made here, for Codex's sandbox leaves out a writable root that is not there
+  for (const k of ['TEMP', 'TMPDIR']) setEnv(k, own);
+  setEnv('NORN_SCRATCH', home);
+} catch (e) { logLine(`no temp folder of its own (${e.message}): the run has the machine's`); }
+// executor env from the project: null deletes; "${env:NAME}" expands from this process (e.g. PATH prepends)
+for (const [k, v] of Object.entries(spec.env || {})) setEnv(k, v === null ? null : String(v).replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, n) => process.env[n] ?? ''));
 // a typed executor: claude-compatible gets ANTHROPIC_* from its entry (openai-compatible / cli: none); the key comes from this process's env only (never the spec / a record)
 if (spec.provider) for (const [k, v] of Object.entries(providerEnv(spec.provider, process.env).vars)) { if (v === null) delete env[k]; else env[k] = String(v); }
 // OOTB-R2 N-16: META_RUN_STATE = the state dir of this run: META_RUN_ID / META_ROLE speak only for records of THAT state

@@ -49,7 +49,7 @@ test('the tick: a parked lane shipped by the records but holding work main lacks
   fs.writeFileSync(path.join(wts.ahead, 'b'), 'b'); g(wts.ahead, 'add', 'b'); g(wts.ahead, 'commit', '-q', '-m', 'ahead');
   assert.deepEqual(tickLanes(state, { now: DUE - H, project: { root: repo }, dry: true }).map(x => [x.id, x.refused ? 'refused' : 'archived']), [], 'an hour before the day: nothing archived, nothing refused');
   const out = tickLanes(state, { now: DUE, project: { root: repo } }), by = Object.fromEntries(out.map(x => [x.id, x]));
-  assert.deepEqual(by['L:clean'], { id: 'L:clean', rule: 'finished', why: `Finished: S1 landed as PR #3 (${ids.clean}) - by the tick`, worktree: 'removed' }, JSON.stringify(out));
+  assert.deepEqual(by['L:clean'], { id: 'L:clean', rule: 'finished', why: `Finished: S1 landed as PR #3 (${ids.clean}) - by the tick` }, JSON.stringify(out));
   assert.equal(loadState(state).items['L:clean'].state, 'archived');
   const held = why => `work not on main (${why}) - commit it and land it on main, or rule it dropped (norn runs drop / norn branches drop); the next tick archives it then`;
   for (const n of ['dirty', 'ahead']) {

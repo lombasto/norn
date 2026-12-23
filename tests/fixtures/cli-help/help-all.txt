@@ -60,6 +60,7 @@ Machine:
   norn sched                       show / install / remove the OS scheduler
   norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
   norn executors                   which executors are detected (--caps)
+  norn clean                       what Norn no longer needs on the disk, with sizes (--apply removes it)
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
   norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)
   norn ledger                      the git-backed ledger of the state

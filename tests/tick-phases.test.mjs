@@ -132,11 +132,11 @@ const settle = async state => {   // the fake check-in a full pass started
     for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
   }
 };
-const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq paths plans lanes collide fold savings prune';
+const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches clean overlap deploy prq paths plans lanes collide fold savings prune';
 
 // F45: a lap happens even when its job did not run. Trace the actual calls as well, including which side of the lock they ran on.
-const FULL_PASS = 'pause fill remind lock lost orphans derelicts guard claims mergeq prs fix slop models tests speed code bench branches routine overlap latch deploy questions prq automerge asks paths plans lanes collide fold refill stuck status controller rest savings prune notices';
-const UPKEEP = 'derelicts mergeq slop models tests speed branches controller prune:unlocked';
+const FULL_PASS = 'pause fill remind lock lost orphans derelicts guard claims mergeq prs fix slop models tests speed code bench branches clean routine overlap latch deploy questions prq automerge asks paths plans lanes collide fold refill stuck status controller rest savings prune notices';
+const UPKEEP = 'derelicts mergeq slop models tests speed branches clean controller prune:unlocked';
 for (const [mode, calls] of [['normal', UPKEEP], ['paused', ''], ['dry', 'mergeq speed controller'], ['skipped', 'mergeq controller'], ['failure', UPKEEP]]) {
   test(`maintenance trace: ${mode} pass`, t => {
     // Make even the shortest lap visible; the skipped pass crosses the limit before the first optional job.
@@ -156,7 +156,7 @@ for (const [mode, calls] of [['normal', UPKEEP], ['paused', ''], ['dry', 'mergeq
     const r = tick({ ...base, project, reason: 'schedule', dry, code: false, gh: () => null,
       spawnMergeq: spawn, spawnSpeed: spawn, spawnModels: spawn, models: !dry,
       ...(!dry && { listProcs: () => { trace('derelicts'); return []; }, spawnFix: spawn, spawnSlop: spawn, spawnTests: spawn,
-        spawnBench: spawn, spawnBranches: spawn, spawnDeploy: spawn,
+        spawnBench: spawn, spawnBranches: spawn, spawnClean: spawn, spawnDeploy: spawn,
         prune: { load: () => { trace('prune'); return { items: {} }; } } }),
       boot: () => { trace('controller'); pause('checkins'); return { text: 'controller' }; } });   // stop only the final check-in launch
     assert.equal(r.code, 0, r.msg);

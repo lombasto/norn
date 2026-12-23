@@ -76,6 +76,7 @@ a second machine.
 | `norn tokens check` | the token counter's error per model against the runs' own counts; whether its weights hold |
 | `norn slop check` | the slop checks on a lane or a diff |
 | `norn doctor`, `norn smoke` | check the install and every project; an end-to-end self-test in a temp clone |
+| `norn clean` | what Norn no longer needs on the disk, with sizes (`--apply` removes it) |
 | `norn sched show\|install\|remove` | the OS scheduler entry that runs the check-ins |
 | `norn shot <url> --out <png>` | a screenshot in a private, signed-out headless browser |
 

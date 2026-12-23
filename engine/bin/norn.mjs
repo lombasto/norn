@@ -15,6 +15,7 @@ import { sessionProcess } from '../lib/codetimerun.mjs';
 import { loadProject, pickProject } from '../lib/config.mjs';
 import { isMain } from '../lib/paths.mjs';
 import { loadFolder } from '../lib/folder.mjs';
+import { noHousekeeping } from '../lib/bounded.mjs';
 
 /** the folder's modules ([{ file, mod }], loadFolder) -> Map name -> entry. A module with no COMMANDS (shared.mjs) adds none; a name two
  *  modules export stops the load naming both files, so a collision of two lanes' commands fails the first run, not the second caller. */
@@ -70,6 +71,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
 }
 
 if (isMain(import.meta.url)) {
+  noHousekeeping(process.env);   // every git of this process and of the runs it starts
   // a long-lived server (`server: true`) is not timed or counted as one command
   if (!sessionProcess() && !COMMANDS.get(process.argv[2])?.server) { const kind = kindOf(process.argv.slice(2)), use = countProcess({ kind, cmd: process.argv[2], entry: import.meta.url }); timeProcess({ kind, cmd: process.argv[2], counted: use.counting }); }
   const code = main(process.argv.slice(2));

@@ -304,7 +304,7 @@ export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, a
 }
 
 // RM-b-20 S3: a gate that runs pytest leaves its per-case times in the machine's case log. pytest reads PYTEST_ADDOPTS (any interpreter,
-// any wrapper), so runGate appends `--junitxml=<temp>/norn/norn-junit-*/junit.xml -o junit_family=xunit1` to it - never a repo file, never
+// any wrapper), so runGate appends `--junitxml=<temp>/norn/junit--*/junit.xml -o junit_family=xunit1` to it - never a repo file, never
 // a rewritten command - and after exit reads the file (junit.mjs) into cases.jsonl (testcache.mjs appendCases), then removes the folder.
 // A command that is not pytest writes no file: no row, no line. A junit option already there gets nothing (DEC-b-138, RM-b-76: pytest
 // takes the last one, so Norn's would override the project's own, or an outer gate's; one line says which): on the gate command, or in

@@ -29,7 +29,7 @@ test('a run\'s "Owner-only questions" section is posted owner_only, one question
 // line "Owner-only questions:" before a list marks its items too, and a section that says it has none ("None new (checklist 5)",
 // NOTES-D1.md) is no ask: the heading alone must not post an owner-only "None" question
 test('postRunAsks files an "Owner-only questions" ask with owner_only on the record; a lead-in line marks its list; "None ..." is no ask', () => {
-  const root = mkTmp('asks-owner-only'), state = path.join(root, 'state'), dir = path.join(state, 'notes', 'admin');
+  const root = mkTmp('asks-owner-only-'), state = path.join(root, 'state'), dir = path.join(state, 'notes', 'admin');
   fs.mkdirSync(dir, { recursive: true });
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'admin', stage: 'plan', agent: 'planner', brief: path.join(state, 'b.md'), notes: path.join(dir, 'NOTES.md') } });
   fs.writeFileSync(path.join(dir, 'NOTES.md'), ask('Owner-only questions'));

@@ -16,6 +16,7 @@ import { plannedRows, pastStart } from '../../lib/planned.mjs';
 import { briefMarker } from '../../lib/mergebrief.mjs';
 import { isMergeStage } from '../../lib/usageguard.mjs';
 import { cv, cvPart } from '../../lib/cv.mjs';
+import { defaultProjectsDir } from '../../lib/billing.mjs';
 import { ctxLimits, ctxRole } from '../../lib/ctxlimit.mjs';
 import { priceBrief, priceLine } from '../../lib/readprice.mjs';
 import { normPath } from '../../lib/declinks.mjs';
@@ -147,7 +148,7 @@ export function machineOf(flags, env) {
     budget: fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8').replace(/^\uFEFF/, '')) : {} };
 }
 
-export const projectsDirOf = (machine, env) => machine?.claude?.projects_dir || path.join(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || '', '.claude'), 'projects');
+export const projectsDirOf = (machine, env) => machine?.claude?.projects_dir || defaultProjectsDir(env);
 
 // usage-priced S1: the sources the priced spend sums (status.accountSpend) - transcripts, check-in / chat result jsons
 export const spendSources = (m, env) => ({ projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, stateRoot: path.join(m.root, 'state'), env });

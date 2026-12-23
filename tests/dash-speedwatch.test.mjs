@@ -210,7 +210,7 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl; it
 // evaluate() clears it after clear_h with no new event; a restart reads it back open
 test('event() opens a non-budget breach in dash-speed.jsonl; it clears after clear_h with no new event', async () => {
   let t = Date.parse('2026-12-01T10:00:00Z');
-  const dir = mkTmp('speed-event'), file = path.join(dir, 'dash-speed.jsonl'), rows = () => fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const dir = mkTmp('speed-event-'), file = path.join(dir, 'dash-speed.jsonl'), rows = () => fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
   const sw = speedwatch({ file, evalMs: 0, clock: () => t });
   try {
     await sw.ready;

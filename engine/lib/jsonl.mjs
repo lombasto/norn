@@ -21,6 +21,9 @@ const textOf = (whole, rows) => (whole ? '' : '\n') + rows.map(r => JSON.stringi
 export function appendLines(file, rows) { if (rows.length) fs.appendFileSync(file, textOf(endsWhole(file), rows)); }
 export async function appendLinesAsync(file, rows) { if (rows.length) await fs.promises.appendFile(file, textOf(await endsWholeAsync(file), rows)); }
 
+/** the newer half of a log's text, from a line start: what stays of one that has grown past its limit */
+export const newerHalf = t => t.slice(t.indexOf('\n', t.length >> 1) + 1);
+
 /** a half-written last line is cut off, its bytes kept in <file>.torn; a line that lacks only its break gets it. Under the log's lock -> the bytes cut (0: nothing was lost) */
 export function mendTail(file) {
   if (endsWhole(file)) return 0;

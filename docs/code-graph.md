@@ -413,12 +413,15 @@ with no wrong definition and no wrong chosen call edge (tests/code-graph-grade.t
   The indexer reads each missing source blob's bytes once, even when several grammars need them. The extension selects the grammar
   (`js`, `ts`, `tsx`, `py` or `rs`): a rename from `.js` to `.ts` needs TypeScript facts, while `.ts` to `.mts` reuses them.
 - `v6` is the store schema (`norn-code version` prints it, beside the hash of its sources; rustbin.mjs `CODE_STORE_SCHEMA`).
-  Facts and snapshots from older schemas stay on disk but are never read. The indexer rebuilds them on demand.
+  Facts and snapshots from older schemas are never read, and the clean-up removes them. The indexer rebuilds them on demand.
 - Writes are atomic (tmp then rename); a tree has a lock, and a second writer waits for it, then reads the snapshot. A lock older than `LOCK_STALE_S` belongs to an indexer that was killed: the next writer takes it over.
 - `--worktree` answers are resolved in memory and never stored as a tree.
 - Freshness: an answer is always for the commit asked (indexed on demand) unless `noIndex` is given, and then `stamp.exact` says
   so. `norn code history` (run by the tick when HEAD moves) indexes HEAD first, because its `fan_in` is `fans()`.
-- No garbage collection yet: the store keeps every tree it wrote (a follow-up).
+- The clean-up (`norn clean`, step `graph`: CONCEPTS.md "What Norn removes from the disk") keeps the newest 40 snapshots, the ones `HEAD` and
+  `index.json` name, and every fact a kept snapshot needs: `norn-code` answers a stored snapshot from its files' facts and fails without one.
+  An index run in the middle of that step can store a snapshot whose facts then go: the next query of that commit drops the snapshot and
+  indexes the commit again (codegraph.mjs `query`).
 
 ### The norn-code binary (rustbin.mjs)
 

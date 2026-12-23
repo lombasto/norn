@@ -4,7 +4,7 @@
 // Sections: finished (not on main; and a possible partial revert of a merged deliverable the tick found, road-hardening S2), queued (+ after / inputs, evaluated by S4), questions, ended (no clean successor), directives,
 // ci (META-CIWATCH: the project's main CI is red - the run, its sha, its failing tests; leaves when a LATER main run is green),
 // overlap (GAP-12: a running lane's changed files overlap a remote branch or open PR; leaves when the lane stops or the overlap goes),
-// lanes (lifecycle.mjs: an idle or stopped lane the check-in must start / resume, park or archive; a worktree an archive left at risk),
+// lanes (lifecycle.mjs: an idle or stopped lane the check-in must start / resume, park or archive; an archived lane's worktree with work nobody else has, clean.mjs),
 // stalled (stalled-plan S1, proposals.mjs stalledPlans: an open plan stage of an active lane nobody queued past policy.plans.stall_hours),
 // homes (RM-46 S1d: a synced dir's refused cross-home writes and copies that did not fold),
 // stale_decisions (RM-a-58: decisions whose governed paths changed on main in the window - stated / runs links only, LINKS.stale_sources -
@@ -12,7 +12,7 @@
 // mail (HOME-MAIL S2: each mail for this home's controller not acked yet, with its age; leaves at the ack),
 // sync (HOME-MAIL S3: a home's heartbeat past the limit, our mail unacked at another home past the limit; leaves when the rule holds).
 // split (usage-context S5: a queued run whose peers' p75 turns pass policy.sizing.split_turns, its peers named; leaves when it starts or the line moves).
-import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneName, SHARED_KINDS, KINDS, roleAddr } from './records.mjs';
+import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneId, SHARED_KINDS, KINDS, roleAddr } from './records.mjs';
 import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { makeGit } from './dlvgit.mjs';
@@ -23,7 +23,6 @@ import { projectCi } from './ciwatch.mjs';
 import { unplacedNow, loadRoadmap } from './roadmap.mjs';
 import { possibleAnswers } from './qreconcile.mjs';
 import { unshaped } from './runasks.mjs';
-import fs from 'node:fs';
 import path from 'node:path';
 import { guardRows } from './guard.mjs';
 import { runDrift } from './drift.mjs';
@@ -38,6 +37,7 @@ import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
 import { laneWorld, lanesState, stopOf } from './lanestate.mjs';
+import { notesDirOf } from './laneout.mjs';
 import { readSync } from './claims.mjs';
 import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
@@ -47,9 +47,10 @@ import { endEv } from './runchain.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
+import { heldWork, cleanBegins } from './clean.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
-import { metaRoot } from './config.mjs';
+import { metaRoot, pathKey } from './config.mjs';
 import { openBreaches, breachWords } from './speedfix.mjs';
 import { predictTurns, splitLine, sizingThresholds } from './sizing.mjs';
 
@@ -227,10 +228,13 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // cache, the digest only reads it) - the check-in decides: carry on, rebase onto it, or ask the owner
   const ov = overlapOn(project?.policy) ? overlapRows(stateDir, st.items) : [];
   if (ov.length) sections.overlap = ov;
-  // lane norn-lifecycle item 5: no lane sits - each lane the controller moves next (lanestate.mjs: stopped, failed, off main, idle by its rule; lifecycle.mjs lanesToActOn) is the check-in's to act on this pass (CHECKIN.md 2j); a worktree a
-  // tick archive kept (dirty or not on main) stays a row while it exists. Only while any.
-  const ln = [...lanesToActOn(lanesState(laneWorld(stateDir, { now, policy: lanePolicy(project?.policy) })), st.items, homeOf(stateDir)?.id ?? null), ...atRisk(stateDir, items), ...unclosedRows(stateDir, st, project, now)];
+  // lane norn-lifecycle item 5: no lane sits - each lane the controller moves next (lanestate.mjs: stopped, failed, off main, idle by its rule; lifecycle.mjs lanesToActOn) is the check-in's to act on this pass (CHECKIN.md 2j); a worktree
+  // the clean-up kept for its work (atRisk) stays a row while it exists and its lane is archived. Only while any.
+  const ln = [...lanesToActOn(lanesState(laneWorld(stateDir, { now, policy: lanePolicy(project?.policy) })), st.items, homeOf(stateDir)?.id ?? null), ...atRisk(stateDir, st.items, project), ...unclosedRows(stateDir, st, project, now)];
   if (ln.length) sections.lanes = ln;
+  // the day before the clean-up's first removals: a row that says so, until they begin
+  const cb = cleanSoon(stateDir, project, now);
+  if (cb.length) sections.lanes = [...ln, ...cb];
   // stalled-plan S1 (DEC-a-679): an approved plan's next stage nobody queued past policy.plans.stall_hours - the check-in rules each
   // this pass (CHECKIN.md 2i); report only, nothing is queued here. Only while any.
   const sp = stalledPlans(stateDir, st.items, loadRoadmap(stateDir), { now, stallH: stallHours(project?.policy) });
@@ -272,6 +276,8 @@ const splitRows = (items, policy) => Object.values(items).filter(r => r.kind ===
   return line ? [{ id: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, median: p.median, p75: p.p75, split_turns: sizingThresholds(policy).split_turns, basis: p.basis, peers: p.peers.map(x => x.run), line }] : [];
 });
 
+const cleanSoon = (stateDir, project, now) => [cleanBegins(stateDir, project?.name ?? path.basename(stateDir), now)].filter(Boolean).map(why => ({ id: 'clean-up', lane: null, rule: 'notice', run: null, why }));
+
 // run-closure S3 (SPEC 2.4): the standing check - every branch / worktree whose work nothing carries and every far-behind branch with
 // unmerged work (closure.mjs unclosedWork over branches.json, no git here), one row each with its acts (CHECKIN.md 2j: never delete).
 // Rows of the lanes section (rules unclosed-work / far-behind): views.mjs renderDigest prints that section's rows as they are.
@@ -281,10 +287,22 @@ const unclosedRows = (stateDir, st, project, now) => {
   return unclosedWork(view, { items: st.items, behind: deliverableConfig(project).resolve_behind, now }).map(r => ({ id: r.name, lane: r.lane, rule: r.rule, run: r.run,
     why: `${r.why}${r.path ? ` (${r.path})` : ''}${r.age_ms != null ? `, last commit ${Math.floor(r.age_ms / 864e5)} d ago` : ''} - ${unclosedActs(r).join(' | ') || 'commit or rule it by hand'}; never delete` }));
 };
-// an archived lane whose archive kept its worktree (lifecycle.mjs dropWorktree: uncommitted changes / commits not on main), while it exists
-const atRisk = (stateDir, items) => items.filter(l => l.kind === 'lane' && l.state === 'archived').flatMap(l => {
-  const a = l.history.findLast(h => h.ev === 'archive')?.data?.at_risk, wt = a ? a.slice(0, a.lastIndexOf(': ')) : null;
-  return wt && fs.existsSync(wt) ? [{ id: l.id, lane: laneName(l.id, stateDir), rule: 'at-risk', run: null, why: `work at risk: ${a} - commit / merge it or remove the worktree by hand` }] : [];
+// an archived lane's worktree the last clean-up pass kept for work that is nowhere else (cleanwt.mjs), while it exists and its lane is still archived, with the act its reason asks for.
+// Never its removal: git deletes an ignored file with the worktree and says nothing (9 November 2026: two lanes' reports). What a repository inside it holds is somebody's to look at:
+// its branches are not the project's
+const DROP = 'or rule it dropped: norn branches drop <branch> --why W';
+// the lane's NOTES folder, or its place in the state: a run can have its notes in the very worktree that is to go
+const notesFor = (h, stateDir, items) => { const d = notesDirOf(stateDir, h.lane, items); return fwd(pathKey(d).startsWith(`${pathKey(h.path)}/`) ? path.join(stateDir, 'notes', h.lane) : d); };
+const riskAct = (h, stateDir, items, project) => {
+  const says = h.why.replace(/^the git worktree .+? in it: /, ''), none = /^commits not on main: no branch at (\S+)/.exec(says);   // a temp folder's why begins so
+  if (says.startsWith('ignored files that may be the only copy')) return `move them into ${h.lane ? notesFor(h, stateDir, items) : 'a lane\'s NOTES folder'}: the next clean-up then removes the folder`;
+  if (none) return `give them a branch (git branch <branch> ${none[1]}), then merge it ${DROP}`;
+  if (says.startsWith('uncommitted changes')) return `commit them, then merge the branch ${DROP}`;
+  return says.startsWith('commits not on main') ? `merge the branch ${DROP}` : `look at it: norn clean --project ${project?.name ?? path.basename(stateDir)}`;
+};
+const atRisk = (stateDir, items, project) => heldWork(stateDir).flatMap(h => {
+  const id = h.lane ? laneId(h.lane, stateDir) : h.path;
+  return items[id] && items[id].state !== 'archived' ? [] : [{ id, lane: h.lane, rule: 'at-risk', run: null, why: `work at risk: ${h.path}: ${h.why} - ${riskAct(h, stateDir, items, project)}` }];
 });
 // RM-46 S2b: <state>/sync/claim-holds.json (runs.mjs claimDoor) for runs still queued + <state>/sync/claims-digest.json (tick.mjs claimsPass)
 function claimRows(stateDir, items) {

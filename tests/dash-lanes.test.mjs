@@ -35,7 +35,7 @@ test('lane-live-work C1/C2: the Lanes API lights the merged delivery, and for qu
     record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'stages', stage: 'S2' } });
     const queued = await row(); assert.equal(queued.run_state, 'queued');
     assert.equal(trackOf(queued), null, 'queued work has no delivery of its own');
-    assert.deepEqual(queued.said.filter(x => x.key === 'before').map(x => x.words), [`${r}: done, landed as PR #51`], `${d}'s merge is the run before, in words`);
+    assert.deepEqual(queued.said.filter(x => x.key === 'before').map(x => x.words), [`before that: ${r} done, landed as PR #51`], `${d}'s merge is the run before, in words`);
     const html = track(trackOf(queued)); assert.doesNotMatch(html, /<i class="on/); assert.equal(html, '<span class="ltrack none"></span>');
   } finally { await f.done(); }
 });

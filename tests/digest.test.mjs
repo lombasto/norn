@@ -164,7 +164,7 @@ test('norn digest --state D [--json]: the CLI prints the digest (read-only: no r
   const w = start(state, m, { lane: 'meta-z', stage: 'S1' });
   end(state, w.id, m + 5, { outcome: 'crash', exit: 143 });
   const before = fs.readFileSync(path.join(state, 'runs.jsonl'), 'utf8');
-  const env = { ...process.env, META_ROLE: '', META_PROJECT: '', META_RUN_ID: '' };
+  const env = { ...process.env, META_ROLE: '', META_PROJECT: '', META_RUN_ID: '', CLAUDE_CONFIG_DIR: path.join(state, 'claude') };
   const r = spawnSync(process.execPath, [META, 'digest', '--state', state, '--json'], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout).sections.ended.map(x => x.id), [w.id]);
@@ -189,7 +189,7 @@ test('norn status: STATUS.md carries a ## Digest block and <state>/DIGEST.md is 
   const m = nowMin();
   const w = start(state, m, { lane: 'meta-s', stage: 'S1' });
   end(state, w.id, m + 5, { outcome: 'crash', exit: 143 });
-  const env = { ...process.env, META_ROLE: '', META_PROJECT: '' };
+  const env = { ...process.env, META_ROLE: '', META_PROJECT: '', CLAUDE_CONFIG_DIR: path.join(state, 'claude') };
   const r = spawnSync(process.execPath, [META, 'status', '--state', state, '--budget', path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), '--machine', path.join(state, 'none.json')], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
   const st = fs.readFileSync(path.join(state, 'STATUS.md'), 'utf8');
@@ -244,7 +244,7 @@ test('L-21: a digest that cannot be built is an {error} STATUS prints; a corrupt
     fs.rmSync(f);
   }
   fs.writeFileSync(recordsFile(state, 'deliverable'), '{ torn\n');
-  const env = { ...process.env, META_ROLE: '', META_PROJECT: '' };
+  const env = { ...process.env, META_ROLE: '', META_PROJECT: '', CLAUDE_CONFIG_DIR: path.join(state, 'claude') };
   const r = spawnSync(process.execPath, [META, 'status', '--state', state, '--budget', path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), '--machine', path.join(state, 'none.json')], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
   const md = fs.readFileSync(path.join(state, 'STATUS.md'), 'utf8');
@@ -337,6 +337,31 @@ function planFixture() {
   end(state, p.id, 10);
   return { state, run: p.id };
 }
+
+test('digest sec 13: a worktree the clean-up kept for work that is nowhere else names the act that ends it, by its reason, never a removal; a lane reopened since the pass has no row', () => {
+  const state = path.join(tmp('meta-dgrisk-'), 'state', 'demo'), S = state.replace(/\\/g, '/'), drop = 'the branch or rule it dropped: norn branches drop <branch> --why W', only = 'ignored files that may be the only copy: own/NOTES.md';
+  const CASES = {
+    ignored: [only, `move them into ${S}/notes/ignored: the next clean-up then removes the folder`],
+    changed: ['uncommitted changes: a.txt', `commit them, then merge ${drop}`],
+    ahead: ['commits not on main: branch norn/ahead at abc1234', `merge ${drop}`],
+    loose: ['commits not on main: no branch at abc1234', `give them a branch (git branch <branch> abc1234), then merge it ${drop.replace('the branch ', '')}`],
+    inside: [only, `move them into ${S}/notes/inside: the next clean-up then removes the folder`],   // its run had its NOTES in the very worktree that is to go
+    temp: ['the git worktree tree in it: uncommitted changes: a.txt', `commit them, then merge ${drop}`],
+    midway: ['a merge or a rebase is under way in it (MERGE_HEAD)', 'look at it: norn clean --project demo'],
+    nested: ['a repository in it, vendor/lib: uncommitted changes', 'look at it: norn clean --project demo'],   // its branches are not the project's
+    back: ['uncommitted changes: a.txt'],
+  };
+  const lane = (ev, n, data = {}) => record(state, { kind: 'lane', ev, id: `L:${n}`, by: data.override ? 'owner' : 'controller', data }, { now: at(0), run: null });
+  for (const n of Object.keys(CASES)) {
+    lane('create', n, { name: n }); if (n === 'inside') end(state, start(state, 0, { lane: n, notes: path.join(state, 'own', 'NOTES.md') }).id, 1);
+    lane('archive', n, { why: 'over', ...(n === 'inside' ? { override: 'its run' } : {}) });
+  }
+  lane('unarchive', 'back');
+  fs.writeFileSync(path.join(state, 'clean.json'), JSON.stringify({ held: [...Object.entries(CASES).map(([n, [why]]) => ({ path: S, lane: n, why })), { path: S, lane: null, why: only }] }));
+  const said = Object.fromEntries(dg(state).sections.lanes.filter(r => r.rule === 'at-risk').map(r => [r.id, r.why]));
+  assert.deepEqual(said, { ...Object.fromEntries(Object.entries(CASES).filter(([, c]) => c[1]).map(([n, [why, act]]) => [`L:${n}`, `work at risk: ${S}: ${why} - ${act}`])),
+    [S]: `work at risk: ${S}: ${only} - move them into a lane's NOTES folder: the next clean-up then removes the folder` });
+});
 
 test('digest sec 16: a stalled plan stage is a row (run, stage, lane, held-by, the command); no stall, no section', () => {
   const { state, run } = planFixture();

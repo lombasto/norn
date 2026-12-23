@@ -259,10 +259,12 @@ test('first task: run on a lane with no worktree = one line naming lane new; lan
   const again = run('lane', 'new', 'first');   // again: nothing duplicated, nothing broken
   assert.equal(again.code, 0, again.err + again.out); assert.match(again.out, /exists/);
   assert.equal(s.recs().filter(e => e.kind === 'lane').length, 1);
+  const over = run('rec', 'archive', 'L:first', '--as', 'controller'); assert.equal(over.code, 0, over.err + over.out);
+  assert.match(run('lane', 'new', 'first').out, /^record L:first: exists, archived: its next run reopens it$/m);
   const go = run('run', '--executor', 'fake', '--lane', 'first', '--brief', brief, '--wait');
   assert.equal(go.code, 0, go.err + go.out);
   assert.match(go.out, /^STARTED RUN-1 lane first fake/m); assert.doesNotMatch(go.out, /fake fake/, 'executor and model said once');
-  assert.match(go.out, /^RUN-1 exited: DONE$/m);
+  assert.match(go.out, /^RUN-1 exited: DONE$/m); assert.ok(s.recs().some(e => e.id === 'L:first' && e.ev === 'unarchive'));
 });
 
 test('dashboard on a fresh project: Settings offers the profiles (fill-in only); Overview offers the first task with the caps in force, and the box records it', async () => {

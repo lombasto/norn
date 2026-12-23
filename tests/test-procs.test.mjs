@@ -11,18 +11,18 @@ import { suiteEnv } from '../engine/lib/cisuite.mjs';
 import { procsNaming, aliveNaming, leakText, doomed, leakAfter } from '../engine/lib/testprocs.mjs';
 import { killTree } from '../engine/lib/killtree.mjs';
 import { listProcs } from '../engine/lib/strays.mjs';
-import { scratchRoot } from '../engine/lib/scratch.mjs';
+import { scratchRoot, tempEnv } from '../engine/lib/scratch.mjs';
 import { mkTmp, orphanHolds } from './helpers/tmp.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tempEnv = dir => ({ ...suiteEnv(process.env), TEMP: dir, TMP: dir, TMPDIR: dir });
+const suiteIn = dir => ({ ...suiteEnv(process.env), ...tempEnv(dir) });
 const show = ps => ps.map(p => `pid ${p.pid}: ${p.cmd}`).join('\n');
 
 test('a test that holds a supervisor + fake executor and has no teardown of its own leaves no process alive after its file', () => {
   const dir = mkTmp('meta-tp-');
   let left = [];
   try {
-    const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: tempEnv(dir) });
+    const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: suiteIn(dir) });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     left = aliveNaming([dir]);
     assert.deepEqual(left, [], `still alive after the file ended:\n${show(left)}\nthe file's exit reap: ${reapsIn(dir)}`);
@@ -37,7 +37,7 @@ const madeIn = dir => { try { return fs.readdirSync(scratchRoot(dir)).filter(d =
 const reapsIn = dir => madeIn(dir).map(d => { try { return fs.readFileSync(path.join(d, 'reap.json'), 'utf8').trim(); } catch { return `${path.basename(d)}: no reap.json`; /* the row below says which file lacks it */ } }).join('\n') || 'no meta-tpx- dir';
 test('the exit reap of a file under NORN_KEEP_TMP=1 leaves reap.json in each temp dir it made: what its scan listed and named, what each kill took, what was left', () => {
   const dir = mkTmp('meta-tp-reap-');
-  const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: { ...tempEnv(dir), NORN_KEEP_TMP: '1' }, windowsHide: true });
+  const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: { ...suiteIn(dir), NORN_KEEP_TMP: '1' }, windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   let rec = null;
   try { rec = JSON.parse(fs.readFileSync(path.join(madeIn(dir)[0], 'reap.json'), 'utf8')); } catch { /* asserted next */ }
@@ -95,7 +95,7 @@ test('leakAfter (ci-suite after a file): a process the kernel is already killing
 // the hard check: ci-suite runs each file with its own temp dir; a process still naming it after the file is a red no KNOWN-REDS
 // line can hold, the pids named, and the suite kills it
 const ci = (glob, known) => spawnSync(process.execPath, [path.join(REPO, 'engine', 'bin', 'ci-suite.mjs'), '--known', known, glob],
-  { cwd: REPO, encoding: 'utf8', env: tempEnv(path.dirname(known)) });
+  { cwd: REPO, encoding: 'utf8', env: suiteIn(path.dirname(known)) });
 test('ci-suite: a file that leaves a process alive fails naming its pid (even when KNOWN-REDS lists the file), and the process is killed; a file whose teardown is the shared helper passes; neither suite leaves its temp folder', () => {
   const dir = mkTmp('meta-tp-known-');
   const known = path.join(dir, 'known.txt');

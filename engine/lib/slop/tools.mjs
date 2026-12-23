@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { mkScratch } from '../scratch.mjs';
+import { TOOL_SETS, lockHash } from './toolset.mjs';
 import { which, resolveShim } from '../paths.mjs';
 import { stateRootOf } from '../config.mjs';
 import { gen } from '../setup.mjs';
@@ -18,8 +18,6 @@ import { RUFF } from './lang/py.mjs';
 import { CLIPPY } from './lang/rs.mjs';   // not lang/index.mjs: lang/js.mjs imports this module (a cycle)
 import { SARIF } from './lang/sarif.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TOOL_SETS = path.join(HERE, '..', '..', '..', 'tools');
 /** the project's own lint tools (S3): each pack runs it (ruff in the project's venv) or reads its log (clippy, a SARIF file); never pinned here */
 const PROJECT_TOOLS = { ruff: RUFF, clippy: CLIPPY, sarif: SARIF };
 export const TOOLS = { eslint: { set: 'lint', bin: ['node_modules', 'eslint', 'bin', 'eslint.js'] }, 'ast-grep': { set: 'ast' } };
@@ -50,7 +48,7 @@ const refused = (set, home) => new Error(`${set} is not in the tool cache (${hom
  */
 export function toolHome(set, env = process.env) {
   const src = path.join(TOOL_SETS, set), lock = fs.readFileSync(path.join(src, 'package-lock.json'));
-  const hash = crypto.createHash('sha256').update(lock).digest('hex').slice(0, 12), home = path.join(toolCache(env), set, hash);
+  const hash = lockHash(lock), home = path.join(toolCache(env), set, hash);
   if (fs.existsSync(path.join(home, 'node_modules'))) return home;
   if (noInstall(env)) throw refused(set, home);
   const npm = which('npm', { env }), tmp = `${home}.${process.pid}-${Date.now()}`;
@@ -90,7 +88,7 @@ export function binHome(set, env = process.env, download) {
   if (man.version !== lock.version) throw new Error(`tools/${set}: the manifest pins ${man.version}, the lock ${lock.version}`);
   const key = `${process.platform}-${process.arch}`, a = lock.assets[key];
   if (!a) throw new Error(`${set} ${lock.version} has no pinned binary for ${key}`);
-  const home = path.join(toolCache(env), set, crypto.createHash('sha256').update(raw).digest('hex').slice(0, 12), key), bin = path.join(home, a.bin);
+  const home = path.join(toolCache(env), set, lockHash(raw), key), bin = path.join(home, a.bin);
   if (fs.existsSync(bin)) return bin;
   const tmp = `${home}.${process.pid}-${Date.now()}`, arc = path.join(tmp, a.file);
   fs.mkdirSync(tmp, { recursive: true });
@@ -174,7 +172,8 @@ function eslintRun(t, run, texts, env) {
     const repo = typeof run.config === 'string';
     if (repo) fs.writeFileSync(path.join(dir, 'repo.eslint.config.mjs'), run.config);
     fs.writeFileSync(path.join(dir, 'eslint.config.mjs'), eslintConfig({ ...run, repo }));
-    const r = spawnSync(process.execPath, [path.join(home, ...t.bin), '-f', 'json', '--no-warn-ignored', ...texts.keys()], { cwd: dir, env, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
+    // ESLint's own start turns on Node's compile cache in the temp folder, keyed by path: this folder is new each time, so every check left entries no other one reads (294 MB)
+    const r = spawnSync(process.execPath, [path.join(home, ...t.bin), '-f', 'json', '--no-warn-ignored', ...texts.keys()], { cwd: dir, env: { ...env, NODE_DISABLE_COMPILE_CACHE: '1' }, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
     if (r.error) throw r.error;
     if ((r.status !== 0 && r.status !== 1) || !r.stdout.trim()) throw new Error(`eslint exited ${r.status}${r.stdout.trim() ? '' : ' with no report'}: ${String(r.stderr).trim().split('\n').slice(-2).join(' ')}`);
     return JSON.stringify(JSON.parse(r.stdout).map(x => ({ ...x, filePath: path.relative(dir, x.filePath) })));

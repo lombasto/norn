@@ -744,7 +744,7 @@ test('the tick archives no lane on a state that rests on a scan older than its r
   const lane8 = h => b => { const d = parked7(b); b.merged(d, 12, -0.5); b.stages('x', []); b.git(h, {}); };
   const fresh = ticked(lane8(-0.4), 'x', NOW + 7 * 24 * H), stale = ticked(lane8(-9.8), 'x', NOW), later = ticked(lane8(-9.8), 'x', NOW + 8 * 24 * H);
   assert.deepEqual([fresh.st.state, fresh.st.acts, fresh.archived], ['finished', ['archive'], true]);
-  assert.deepEqual(fresh.out, [{ id: 'L:x', rule: 'finished', why: 'Finished: S1 landed as PR #12 (RUN-1) - by the tick', worktree: 'none' }]);
+  assert.deepEqual(fresh.out, [{ id: 'L:x', rule: 'finished', why: 'Finished: S1 landed as PR #12 (RUN-1) - by the tick' }]);
   assert.deepEqual([stale.st.state, stale.st.acts, stale.archived, stale.out], ['idle', [], false, []]);
   assert.equal(stale.st.reason, 'Idle: S1 landed as PR #12 (RUN-1); its worktree is not checked yet (git facts from 08:12, the run ended 08:30)');
   assert.deepEqual([later.st.state, later.archived, later.out], ['idle', false, []], 'no archive day turns a scan from before the run\'s end into an archive');
@@ -873,6 +873,7 @@ for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${n
   const card = dash.cardOf(row, null);
   assert.deepEqual([card.state, card.line], [st.state, line], 'the lane card carries the state id and the one line of the row');
   assert.ok(laneCard(card, 'x').includes(`<div class="small lc-line">${esc(line)}</div>`), 'and the Runs page\'s lane cell prints that line');
+  if (card.last) assert.ok(laneCard(card, 'x').includes(`<div class="small mute">${esc(card.last)}`), 'and the run before it in the row\'s own words, which begin "before that"');
   assert.deepEqual(dash.laneCounts(lanesState(fx.world, { all: true }).filter(s => s.lane === lane)), { running: +(want.state === 'running'), parked: +(want.group === 'parked') }, 'the strip counts the lane where the table\'s row puts it');
   // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's; the boot is before every
   // run - a CI runner boots minutes before the job, after the fixture's 3 December runs). The digest's queued rows carry the fixture's
@@ -1051,9 +1052,9 @@ test('lane state 42: a planned stage only, by its first word, never to a lane of
   for (const l of ['x', 'y', 'z', 'w', 'd']) assert.doesNotMatch(st(l).reason, /stage S1 of|split the guard|wire the reader|claim allow/, 'a stage that ran on another lane, or a declared stage\'s whole line');
 });
 
-test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30)', () => {
+test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30), the stage before "before that"', () => {
   const st = { run: 'RUN-2' }, f = (key, stage, words) => factWords({ key, run: 'RUN-1', stage, words }, st);
-  assert.deepEqual([f('before', null, 'done, no commit'), f('before', 'S1', 'done, no commit')], ['RUN-1: done, no commit', 'RUN-1 (S1): done, no commit']);
+  assert.deepEqual([f('before', null, 'done, no commit'), f('before', 'S1', 'done, no commit')], ['before that: RUN-1 done, no commit', 'before that: RUN-1 (S1) done, no commit']); assert.equal(f('landed', 'S1', 'landed as PR #5'), 'RUN-1 (S1): landed as PR #5');
   assert.deepEqual([f('queued', 'S5', 'since 12:00Z'), f('queued', null, 'since 12:00Z')], ['also queued: RUN-1 (S5) since 12:00Z', 'also queued: RUN-1 since 12:00Z']);
   assert.equal(f('withdrawn', 'S1', 'fixed by #424'), 'then RUN-1 withdrawn: fixed by #424');
 });

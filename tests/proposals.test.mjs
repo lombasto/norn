@@ -19,7 +19,7 @@ const NOTES = `# sizing / plan (RUN-1)\n\nDesign run.\n\n## Summary for the owne
 
 /** a state with one planner run that ended DONE (notes folder: NOTES.md, SIZING.md, brief-S1..S3) + a theme and an item linking its lane */
 function fixture({ outcome = 'done', agent = 'planner', item = true, executor = 'fake' } = {}) {
-  const root = mkTmp('proposals'), state = path.join(root, 'state'), notesDir = path.join(state, 'notes', 'sizing'), wt = path.join(root, 'wt');
+  const root = mkTmp('proposals-'), state = path.join(root, 'state'), notesDir = path.join(state, 'notes', 'sizing'), wt = path.join(root, 'wt');
   fs.mkdirSync(notesDir, { recursive: true }); fs.mkdirSync(wt, { recursive: true });
   fs.writeFileSync(path.join(notesDir, 'NOTES.md'), NOTES.replace('Design run.', 'Design run. Plan: `SIZING.md`.'));
   fs.writeFileSync(path.join(notesDir, 'SIZING.md'), '# the plan\n');

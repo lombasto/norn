@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { repoIndex, keyOf, runCached, cacheLog, caseLog, caseIds, freshPass } from '../engine/lib/testcache.mjs';
 import { readsOf, readsMatch } from '../engine/lib/cisuite.mjs';
+import { scratchRoot } from '../engine/lib/scratch.mjs';
 import * as tc from '../engine/lib/testcache.mjs';
 
 const SLOW = `import test from 'node:test';
@@ -31,6 +32,9 @@ function world() {
   return { root, dir, starts, go };
 }
 
+/** the root runCached made for the test file that made own, t-XXXXXX in Norn's folder: what a row may remove itself, and nothing else */
+const rootOf = own => { const n = path.relative(scratchRoot(), own).split(path.sep)[0]; assert.match(n, /^t-/, own); return path.join(scratchRoot(), n); };
+
 test('two runs at once on the same test and content: one node process, the second waits for its result; a third run reuses it', async () => {
   const w = world(), said = [];
   const [a, b] = await Promise.all([w.go('RUN-1'), w.go('RUN-2', { say: l => said.push(l) })]);
@@ -47,6 +51,26 @@ test('two runs at once on the same test and content: one node process, the secon
   assert.deepEqual(log.map(r => [r.run, r.how, r.ok]), [['RUN-1', 'ran', true], ['RUN-2', 'waited', true], ['RUN-3', 'reused', true]]);
   assert.ok(log.every(r => r.key === a.key && r.file === 'tests/a.test.mjs'));
   assert.equal(fs.readdirSync(w.dir).filter(n => n.endsWith('.lock')).length, 0, 'the lock is freed');
+});
+
+test('a test file has its temp folder inside its root, with the job helper in it: nothing stays, whether it is killed or not; a process it left behind in there costs no verdict', async () => {
+  const w = world(), at = path.join(w.root, 'at.json'), file = body => fs.writeFileSync(path.join(w.root, 'tests', 'a.test.mjs'), `import test from 'node:test'; import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process';
+test('t', () => { const tmp = process.env.TMPDIR, own = fs.mkdtempSync(path.join(tmp, 'own-')), home = path.join(tmp, fs.readdirSync(tmp).find(n => n.startsWith('norn')) ?? 'none'), say = o => fs.writeFileSync(process.env.COUNT_FILE, JSON.stringify({ own, scratch: process.env.NORN_SCRATCH ?? null, helper: fs.existsSync(home) && fs.readdirSync(home).some(n => n.startsWith('meta-jobguard-')), ...o }));
+  ${body} });\n`), saw = () => JSON.parse(fs.readFileSync(at, 'utf8')), go = () => w.go('RUN-1', { childEnv: { COUNT_FILE: at }, env: { ...process.env, NORN_SCRATCH: path.join(w.root, 'elsewhere'), NORN_KEEP_TMP: undefined } });
+  file(`say(); process.kill(process.pid, 'SIGKILL');`);
+  const dead = await go(), d = saw(); assert.deepEqual([dead.ok, d.scratch, d.helper, fs.existsSync(d.own)], [false, null, process.platform === 'win32', false]); assert.equal(fs.existsSync(path.dirname(d.own)), false, 'its root is gone');
+  file(`const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { cwd: own, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); say({ pid: c.pid });`);
+  const green = await go(), g = saw(); try { assert.deepEqual([green.ok, green.how, fs.existsSync(g.own)], [true, 'ran', process.platform === 'win32'], green.tail); } finally { process.kill(g.pid); fs.rmSync(rootOf(g.own), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+});
+
+test('NORN_KEEP_TMP=1 keeps the folders of a red test, also in a file that ends with cleanTmp; without it none stays', async () => {
+  const w = world(), at = path.join(w.root, 'at.txt');
+  fs.writeFileSync(path.join(w.root, 'tests', 'a.test.mjs'), `import test from 'node:test'; import fs from 'node:fs'; import { mkTmp, cleanTmp } from '${new URL('./helpers/tmp.mjs', import.meta.url)}';
+test.after(cleanTmp); test('red', () => { const own = mkTmp('own-'); fs.writeFileSync(process.env.COUNT_FILE, own); throw new Error('look into it'); });\n`);
+  for (const keep of ['1', undefined]) {
+    fs.writeFileSync(at, ''); const r = await w.go('RUN-1', { childEnv: { COUNT_FILE: at }, env: { ...process.env, NORN_KEEP_TMP: keep } }), own = fs.readFileSync(at, 'utf8'), root = rootOf(own);
+    try { assert.deepEqual([r.ok, fs.existsSync(path.join(own, '..', '..', 'reap.json')), fs.existsSync(root)], [false, !!keep, !!keep], r.tail); } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+  }
 });
 
 test('an edited import is a new key and runs again; a fail is never reused; a lock left by a dead run is taken over', async () => {
@@ -358,6 +382,11 @@ test('B1 (e) prune rewrites a log past its floor only when its first row is past
   tc.prune(old, now);
   assert.deepEqual(cacheLog(old).map(r => r.n), Array.from({ length: 300 }, (_, i) => i + 1), 'the 9-day row gone, the young ones in order');
   assert.deepEqual(fs.readdirSync(old), ['log.jsonl'], 'no temp file left');
+});
+test('prune: the lock a killed run left in the cache goes after a day, a younger one and any other file stay', () => {
+  const dir = mkTmp('meta-tc-lock-'), now = Date.now(), at = (n, days) => { const f = path.join(dir, n), t = new Date(now - days * 86400e3); fs.writeFileSync(f, '{}'); fs.utimesSync(f, t, t); return n; };
+  at(`${'a'.repeat(40)}.lock`, 2); const stay = [at(`${'b'.repeat(40)}.lock`, 0.5), at('other.lock', 9)];
+  tc.prune(dir, now); assert.deepEqual(fs.readdirSync(dir).sort(), stay.sort());
 });
 test('B1 (f) prune with the rename held (EBUSY): no throw, the log whole, no temp file left', () => {
   const now = Date.parse('2026-12-12T12:00:00Z'), dir = oldLog(9, now), before = fs.readFileSync(path.join(dir, 'log.jsonl')), rename = fs.renameSync;

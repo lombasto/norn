@@ -47,7 +47,7 @@ export function lanePaths(p, name) {
 }
 
 /**
- * newLane(p, { name, task, by, views }) -> { lane, created, worktree, worktree_created, branch, base, notes, directive, brief, brief_created }.
+ * newLane(p, { name, task, by, views }) -> { lane, created, archived (the lane there was: a run's start reopens it), worktree, worktree_created, branch, base, notes, directive, brief, brief_created }.
  * p = a loaded project (root, state, lane_defaults, briefs_dir, views). by = the role recording the lane (owner | dashboard | controller | checkin);
  * the directive is always the owner's (by owner, or dashboard when the dashboard acts for the owner).
  */
@@ -94,5 +94,5 @@ export function* laneSteps(p, { name, task, by = 'owner', now, reuseTask = false
       brief_created = true;
     }
   }
-  return { lane: id, created, worktree: fwd(at.worktree), worktree_created, branch: at.branch, base, notes: at.notes ? fwd(at.notes) : null, directive, brief: fwd(at.brief), brief_created: taskText ? brief_created : false };
+  return { lane: id, created, archived: st.items[id]?.state === 'archived', worktree: fwd(at.worktree), worktree_created, branch: at.branch, base, notes: at.notes ? fwd(at.notes) : null, directive, brief: fwd(at.brief), brief_created };
 }

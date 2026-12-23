@@ -20,6 +20,7 @@ import { USE, countServer, countProcess, srcCache } from '../engine/lib/codeuse.
 import { TIME, timeDir, compactProfile, parseProfile, sourceOf, handOverTime, timeServer, timeProcess, drawOf } from '../engine/lib/codetime.mjs';
 import { timeAt, foldTime } from '../engine/lib/codetimestore.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
+import { tempEnv } from '../engine/lib/scratch.mjs';
 
 const SELF = fileURLToPath(import.meta.url), HERE = 'tests/codetime.test.mjs', MARK = 'zq7marker9xk', T_MS = 400;
 const ROUTES = ['/api/strip', '/api/lanes', '/api/inbox', '/api/records?project=kestrel'];
@@ -244,7 +245,7 @@ test('a test process, a temp META_ROOT, a lane worktree\'s engine and policy.cod
     assert.deepEqual([t.timing, typeof t.why], [false, 'string'], why);
   }
   // in a child whose temp folder is elsewhere (the one condition left broken); the same layout with nothing broken times (the spin test)
-  for (const [why, env] of [['META_ROOT under the temp folder', countedEnv(L, { TEMP: SYSTEM_TMP, TMP: SYSTEM_TMP, TMPDIR: SYSTEM_TMP })], ['a lane worktree\'s engine', countedEnv(lane)], ['policy.code.use false', countedEnv(off)]]) {
+  for (const [why, env] of [['META_ROOT under the temp folder', countedEnv(L, tempEnv(SYSTEM_TMP))], ['a lane worktree\'s engine', countedEnv(lane)], ['policy.code.use false', countedEnv(off)]]) {
     const r = part('rule', env);
     assert.deepEqual([r.out?.timing, r.out?.inspector], [false, false], `${why}: ${r.said}`);
   }

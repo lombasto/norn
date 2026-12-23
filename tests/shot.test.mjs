@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BROWSERS, findBrowser, browserArgs, browserEnv, allowedUrl, checkSteps, shot, parseShotArgs, ShotError, killProfileProcs, removeProfile, closeBrowser, launchBrowser, waitDevToolsPort } from '../engine/lib/shot.mjs';
 import { renderMergeBrief } from '../engine/lib/mergebrief.mjs';
 import { jobguardExe } from '../engine/lib/bounded.mjs';
-import { scratchRoot } from '../engine/lib/scratch.mjs';
+import { scratchRoot, tempEnv } from '../engine/lib/scratch.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 after(cleanTmp);
@@ -118,7 +118,7 @@ test('shot: norn shot on the command line drives the fake browser and leaves no 
   const tmp = mkTmp('meta-shot-'), logf = path.join(tmp, 'fake.log'), out = path.join(tmp, 'd.png'), prof = path.join(tmp, 'prof');
   fs.mkdirSync(prof);
   const r = spawnSync(process.execPath, [META, 'shot', 'http://127.0.0.1:4000/', '--out', out, '--size', '800x600', '--theme', 'light', '--browser', FAKE],
-    { encoding: 'utf8', env: { ...process.env, FAKE_BROWSER_LOG: logf, TMP: prof, TEMP: prof, TMPDIR: prof } });
+    { encoding: 'utf8', env: { ...process.env, FAKE_BROWSER_LOG: logf, ...tempEnv(prof) } });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^shot .*d\.png$/m);
   assert.ok(fs.existsSync(out));

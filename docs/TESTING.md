@@ -143,6 +143,9 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
 - A browser, timing or load-sensitive test that fails: rerun that one file **once, alone**.
   - It passes alone: it is a load red. Report it as such (test id, machine load if known) and move on.
   - It fails alone: it is a real red. Fix it or report it.
+- To look into a red, `NORN_KEEP_TMP=1` keeps the temp folders of the test file or the suite (`norn tests run` puts a file's in a `t-*` folder
+  of Norn's temp folder); each one has a `reap.json` that lists the processes its end stopped. Delete the folders when you are done: the
+  clean-up takes them after a day.
 - Never loop a test, never a third run of the same red in one run, never a longer timeout to get it green.
 - A row with a wall-clock bound that was red under load moves to the suite's serial phase (`SERIAL` in engine/bin/ci-suite.mjs, with
   the red run's id; DEC-78, DEC-b-582) before a quarantine is asked for.
@@ -222,7 +225,7 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   (before the `package-init` leaf rule: 829 / 1238 / 1432, the same 746 hits). `light_per` 2 or 3 for pytest raised the light hits to
   19 % / 22 % but the light set's median from 6 to 11 / 13, so it stays 1.
 - **Per-test time (pytest).** Norn never runs pytest on its own for times: the merge queue's batch gate and the Done check's jobs
-  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<temp>/norn/norn-junit-*/junit.xml -o junit_family=xunit1` to the child's
+  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<temp>/norn/junit--*/junit.xml -o junit_family=xunit1` to the child's
   `PYTEST_ADDOPTS` (after any value already set, which stays as it is), read the file after exit with engine/lib/junit.mjs (one row
   per node id: the params of a parametrized test summed, a skipped case left out) into the machine's case log `cases.jsonl` with the
   run's state, and remove the folder. Nothing is written in the repo and the command is not rewritten. Not assumed: that the command

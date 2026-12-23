@@ -46,6 +46,12 @@ export function jobguardExe({ platform = process.platform, dir = scratchHome(), 
   return jobguardSettle(p, r.status === 0);
 }
 
+/** the compiled helper copied into a temp folder a child process is given (scratch.mjs tempEnv): without it every test file compiled its own there, 1.2 s in 92 of 367 files */
+export function lendJobguard(dir) {
+  const exe = jobguardExe(), home = scratchRoot(dir);
+  if (exe) try { fs.mkdirSync(home, { recursive: true, mode: 0o700 }); fs.copyFileSync(exe, path.join(home, path.basename(exe))); } catch { /* the child compiles one */ }
+}
+
 /** jobguardExe without blocking the event loop (CI-RED-D5B3788: a first-use compile in a fresh TEMP stopped the supervisor's
  * heartbeat for the whole csc run - seconds under load - and a sweep marked the live run lost). Resolves the path or null. */
 export function jobguardExeAsync({ platform = process.platform, dir = scratchHome(), csc = CSC, timeoutMs = 60000 } = {}) {
@@ -117,6 +123,18 @@ export function boundedSync(file, args, { timeout, cwd, env, input, encoding = '
   if (!exe) return spawnSync(file, args, { ...base, timeout });
   const r = spawnSync(exe, ['run', String(timeout), cwd || '-', [resolveExe(file, env), ...args].map(winQuote).join(' ')], { ...base, timeout: timeout + 10000 });
   return runResult(r, 'spawnSync', file);
+}
+
+// git does its housekeeping (loose objects into packs) at the end of a commit, a merge or a fetch, on Windows inside that command. Cut there - boundedSync's limit,
+// a run's end - it leaves objects/maintenance.lock, and with that in place every later one ends at once, with exit 0 and no word: one repository had none for 19 days
+// (44,306 loose objects, 298 MB). So git starts none in Norn's processes, their runs and the test suite; the clean-up does it, with time enough (cleanstores.mjs gitRows)
+const GIT_C = 'GIT_CONFIG_PARAMETERS';   // git's own variable, no switch of Norn's: what `git -c` hands to the gits it starts
+/** env, changed: git starts no housekeeping of its own. In the variable of `git -c`, behind what is in it; asked twice it is set once. Not by GIT_CONFIG_COUNT and its KEY_n and
+ *  VALUE_n: Codex can drop the names with KEY in them and hand the count on, and every git command fails then */
+export function noHousekeeping(env) {
+  const off = "'maintenance.auto=false'", had = env[GIT_C];
+  if (!had?.includes(off)) env[GIT_C] = had ? `${had} ${off}` : off;
+  return env;
 }
 
 /** boundedSync off the event loop (the async git of branches.mjs and the sync loop): resolves the same shape, never rejects. Never

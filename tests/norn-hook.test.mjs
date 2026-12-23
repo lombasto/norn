@@ -13,6 +13,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { sendMail, ackMail, flagFile, loadMail, injectJson } from '../engine/lib/mail.mjs';
 import { writeScopeFile, scopeFile, scopeCheck, denyJson } from '../engine/lib/scope.mjs';
+import { realPath } from '../engine/lib/config.mjs';
 import { ensurePart, partProblem, hookEntry, binOf, srcOf, sourceHash } from '../engine/lib/rustbin.mjs';
 import { writeWarnTable, warnsOf } from '../engine/lib/codewarn.mjs';
 
@@ -64,15 +65,16 @@ test('mail: a send raises the flag of each running run its address reaches (run,
   assert.deepEqual(up(), []);
 });
 
+// a run's folders have their long names, as a real worktree has; given = the same root as Windows may hand it out, with an 8.3 short name in it
 function world() {
-  const root = mkTmp('meta-hookscope-'), wt = path.join(root, 'Wt'), notes = path.join(root, 'reviews', 'lane', 'NOTES.md'), extra = path.join(root, 'extra'), state = path.join(root, 'state');
+  const given = mkTmp('meta-hookscope-'), root = realPath(given), wt = path.join(root, 'Wt'), notes = path.join(root, 'reviews', 'lane', 'NOTES.md'), extra = path.join(root, 'extra'), state = path.join(root, 'state');
   for (const d of [wt, extra, path.dirname(notes), path.join(state, 'runs')]) fs.mkdirSync(d, { recursive: true });
   const brief = path.join(root, 'brief.md');
   fs.writeFileSync(brief, '# t\nScope: engine/lib/**, tests/*.mjs, ./docs/\nDone: ## DONE\n');
   const spec = { run: 'RUN-1', lane: 'demo', kind: 'run', worktree: wt, addDirs: [extra], notes, brief, state };
   fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify(spec));
   writeScopeFile(state, 'RUN-1', spec);
-  return { root, wt, notes, extra, state, brief };
+  return { root, given, wt, notes, extra, state, brief };
 }
 const pay = (tool_name, tool_input, cwd) => JSON.stringify({ session_id: 'S', hook_event_name: 'PreToolUse', tool_name, tool_input, cwd });
 
@@ -93,6 +95,9 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   const judged = [
     pay('Bash', { command: 'git push --force' }, w.wt), pay('Bash', { command: 'git push origin feat/x' }, w.wt), pay('Bash', { command: 'rm -rf ../other' }, w.wt),
     pay('Bash', { command: 'node --test tests/' }, w.wt), pay('Bash', { command: 'bash -c "gh repo delete me/x"' }, w.wt),
+    ...['kill 4711', 'for p in 1 2; do kill $p; done', 'taskkill //PID 4711 //T //F', 'taskkill //PID 4711 //F', 'find .. -name x -delete'].map(command => pay('Bash', { command }, w.wt)),
+    ...['Stop-Process -Id 4711', 'taskkill /PID 4711 /T'].map(command => pay('PowerShell', { command }, w.wt)),
+    ...['pkill -f server.mjs', 'killall node'].map(command => pay('Bash', { command }, w.wt)), pay('Monitor', { command: 'rm -rf ../other' }, w.wt),
     pay('Edit', { file_path: sub('README.md') }, w.wt), pay('Write', { file_path: path.join(w.root, 'stray.txt') }, w.wt), pay('Edit', { file_path: '../x/../Wt/tests/a/b.mjs' }, w.wt),
   ];
   for (const p of judged) {
@@ -101,6 +106,15 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
     assert.equal(h.stdout, nodeSays(w.state, p), p);
   }
   assert.match(hook('scope', w.state, { input: judged[0] }).stdout, /"permissionDecision":"deny".*force/);
+  const stops = judged.filter(p => /kill|Stop-Process/.test(p)).map(p => (nodeSays(w.state, p) ? 'refused' : 'passes'));
+  const tree = process.platform === 'win32' ? 'refused' : 'passes';   // Git Bash's kill <pid>; elsewhere it ends that one process
+  assert.deepEqual(stops, [tree, tree, 'refused', 'passes', 'passes', 'refused', 'refused', 'refused'], 'a tree kill and one by name are refused, the end of one process is not');
+  // the scope file holds long names and norn-hook compares text: a file named by its 8.3 short name is Node's to judge, and Node knows the folder
+  if (w.given !== w.root) {
+    const p = pay('Edit', { file_path: path.join(w.given, 'Wt', 'engine', 'lib', 'x.mjs') }, w.wt);
+    assert.equal(hook('scope', w.state, { input: p, node: NO_NODE }).status, 1, 'a short name: Node judges');
+    silent(hook('scope', w.state, { input: p }), p);
+  }
   // a run with no scope file (its spec cannot be read either): Node's fail-closed refusal
   assert.match(JSON.parse(hook('scope', w.state, { input: pass[0], run: 'RUN-9' }).stdout).hookSpecificOutput.permissionDecisionReason, /spec/);
   // the brief edited since launch: a file call goes to Node (scopeOf reads the brief at each call); a shell call does not need it
@@ -114,13 +128,14 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   // (policy.tests light, a budget) a test command goes to Node, `norn tests run` included
   const test = pay('Bash', { command: 'node --test tests/a.test.mjs' }, w.wt), nt = pay('Bash', { command: 'norn tests run --changed' }, w.wt);
   assert.equal(JSON.parse(fs.readFileSync(scopeFile(w.state, 'RUN-1'), 'utf8')).tests_free, false);
-  for (const p of [test, nt]) assert.equal(hook('scope', w.state, { input: p, node: NO_NODE }).status, 1, `Node judges: ${p}`);
+  const others = ['npx vitest run', 'npx jest a', 'cargo test -p a', 'cargo nextest run', 'go test ./...', 'dotnet test', 'ctest', 'norn smoke'].map(command => pay('Bash', { command }, w.wt));
+  for (const p of [test, nt, ...others]) assert.equal(hook('scope', w.state, { input: p, node: NO_NODE }).status, 1, `Node judges: ${p}`);
   silent(hook('scope', w.state, { input: pay('Bash', { command: 'meta tests run --changed' }, w.wt), node: NO_NODE }), 'no-shim S3b: the retired name `meta` is no test run');
   const free = path.join(w.root, 'free.json');
   fs.writeFileSync(free, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: w.root.replace(/\\/g, '/'), policy: { tests: { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' } } }));
   const spec = JSON.parse(fs.readFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), 'utf8'));
   writeScopeFile(w.state, 'RUN-1', { ...spec, ctx_from: free });
-  for (const p of [test, nt]) silent(hook('scope', w.state, { input: p, node: NO_NODE }), p);
+  for (const p of [test, nt, ...others]) silent(hook('scope', w.state, { input: p, node: NO_NODE }), p);
   assert.equal(hook('scope', w.state, { input: judged[0], node: NO_NODE }).status, 1, 'the other checks stay');
 });
 

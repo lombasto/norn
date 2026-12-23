@@ -202,11 +202,13 @@ test('tests/helpers/tmp.mjs: importing it drops the calling run identity (CALLER
 });
 
 test('suiteEnv: the temp repos of the suite skip git auto maintenance (a gc / maintenance process per commit or fetch, not under test); the git config entries of a caller are kept', () => {
-  const e = suiteEnv({ PATH: 'p' });
-  const cfg = Object.fromEntries(Array.from({ length: Number(e.GIT_CONFIG_COUNT) }, (_, i) => [e['GIT_CONFIG_KEY_' + i], e['GIT_CONFIG_VALUE_' + i]]));
-  assert.deepEqual(cfg, { 'maintenance.auto': 'false', 'gc.auto': '0' });
-  const k = suiteEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.x', GIT_CONFIG_VALUE_0: 'y' });
-  assert.equal(k.GIT_CONFIG_COUNT, '3'); assert.equal(k.GIT_CONFIG_KEY_0, 'core.x'); assert.equal(k.GIT_CONFIG_KEY_2, 'gc.auto');
+  const cwd = mkTmp('meta-ci-git-'), bare = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_CONFIG_'))), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(cwd, 'none') };
+  const says = env => { const r = spawnSync('git', ['config', '--get-regexp', '^(maintenance.auto|core.[xz])$'], { cwd, env, encoding: 'utf8', windowsHide: true }); return [r.status, ...r.stdout.trim().split(/\r?\n/), ...(r.status ? [r.stderr.trim()] : [])]; };
+  assert.deepEqual(says(suiteEnv(bare)), [0, 'maintenance.auto false']);
+  // Codex can drop the names with KEY, SECRET or TOKEN in them from the env of what it runs: every git command failed once a key was gone and the count was not
+  assert.deepEqual(says(Object.fromEntries(Object.entries(suiteEnv(bare)).filter(([n]) => !/KEY|SECRET|TOKEN/i.test(n)))), [0, 'maintenance.auto false']);
+  const k = suiteEnv({ ...bare, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.x', GIT_CONFIG_VALUE_0: 'y', GIT_CONFIG_PARAMETERS: "'core.z=1'" });
+  assert.deepEqual(says(k), [0, 'core.x y', 'core.z 1', 'maintenance.auto false']); assert.deepEqual(suiteEnv(k), k, 'a suite started from a suite: once');
 });
 
 test('suiteEnv: a test file installs no slop tool from the network (NORN_NO_TOOL_INSTALL=1, DEC-a-810), whatever the caller set', () => {

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { TEST_OWNER, testOwner, testOwnerValue, ownerGoneWhy, testDirOf, derelictVerdict, derelictFacts, sweepDerelicts, tickDerelicts, DERELICTS_FILE, orphanLoops, orphanLoopLine, stopLoops, LOOP_MIN, LOOP_STOP_MAX } from '../engine/lib/derelict.mjs';
-import { scratchRoot } from '../engine/lib/scratch.mjs';
+import { runTemp, scratchRoot } from '../engine/lib/scratch.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -130,6 +130,15 @@ test('tickDerelicts: once per window machine-wide (a stamp in <state root>/locks
   assert.deepEqual(tickDerelicts(state, { ...o, now: NOW + 60e3 }), [], 'the next tick in the window does not sweep');
   assert.deepEqual(tickDerelicts(mkTmp('meta-drl2-'), { kill: () => assert.fail('killed a real process') }), [], 'inside a test: no real listing');
   assert.deepEqual(tickDerelicts(mkTmp('meta-drl3-'), { env: {}, kill: () => assert.fail('killed a real process') }), [], 'a state in the temp dir (a fixture whose spawn dropped META_*): no real listing');
+});
+
+test('a state that a run made in its own $TEMP is one in the temp dir, whatever name each goes by: TEMP is the real path, the machine\'s can be an 8.3 name or a link', () => {
+  const base = path.dirname(mkTmp('meta-drl4-')), link = path.join(base, 'link'), had = process.env.NORN_SCRATCH; fs.mkdirSync(path.join(base, 'real')); fs.symlinkSync(path.join(base, 'real'), link, 'junction');
+  try {
+    process.env.NORN_SCRATCH = path.join(link, 'norn');
+    const made = path.join(runTemp({ state: path.resolve('/x/state/proj'), lane: 'demo' }), 'state', 'p');
+    assert.deepEqual([tickDerelicts(made, { env: {}, kill: () => assert.fail('killed a real process') }), fs.existsSync(path.dirname(made))], [[], false], 'no listing, no stamp');
+  } finally { if (had === undefined) delete process.env.NORN_SCRATCH; else process.env.NORN_SCRATCH = had; }
 });
 
 test('tick: the dry tick sweeps with the injected listing and logs each kill in tick.log (an orphaned norn loop too: policy.wake.stop_loops is on by default)', async () => {

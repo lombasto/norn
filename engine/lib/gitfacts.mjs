@@ -79,9 +79,9 @@ export function scratchObjects(repo) {
 }
 
 // the path a status line asks about (v1 ` M <path>`, v2 `1 .M N... <modes> <shas> <path>`, unquoted) | undefined; the diff that asks
-// (its pathspecs literal, from the top); the asked paths the diff does not name (a failed or no call: none)
+// (its pathspecs literal, from the top; by itself `git diff` leaves out a submodule whose only change is a new file); the asked paths the diff does not name (a failed or no call: none)
 const askOf = (l, v2) => { const p = (v2 ? /^1 \.M N\.\.\. (?:\S+ ){5}(.+)$/ : /^ M (.+)$/).exec(l)?.[1]; return p && !p.startsWith('"') ? p : undefined; };
-const diffArgs = asked => ['diff', '--name-only', '--', ...asked.map(p => `:(top,literal)${p}`)];
+const diffArgs = asked => ['diff', '--name-only', '--ignore-submodules=none', '--', ...asked.map(p => `:(top,literal)${p}`)];
 const unchanged = (asked, out) => (out == null ? new Set() : (c => new Set(asked.filter(p => !c.has(p))))(new Set(lines(out))));
 /**
  * The paths of `git status --porcelain` lines (st) whose only state is an unstaged change git's content does not show (a size-only entry):
@@ -100,6 +100,10 @@ export async function dirtyLinesAsync(st, run, { v2 = false } = {}) {
 }
 
 // ---------- refs from files ----------
+/** a .git entry (a folder, or a worktree's file) in root or a folder above it */
+export function inGitRepo(root) {
+  for (let d = path.resolve(root); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return true; if (path.dirname(d) === d) return false; }
+}
 /** a worktree's (or a repo's) git dir and common dir, or null when it is no git checkout */
 export function gitDirs(wt) {
   const dot = path.join(wt, '.git');

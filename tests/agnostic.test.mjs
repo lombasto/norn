@@ -112,7 +112,7 @@ test('openai-compatible: codex exec + -c model_provider / model_providers.<name>
   assert.ok(i > 0 && c.args[i - 1] === '-c');
   assert.deepEqual(c.args.slice(i + 1, i + 9), ['-c', 'model_providers.openrouter-oa.name="openrouter-oa"', '-c', 'model_providers.openrouter-oa.base_url="https://openrouter.ai/api/v1"',
     '-c', 'model_providers.openrouter-oa.env_key="META_TEST_OA_KEY"', '-c', 'model_providers.openrouter-oa.wire_api="responses"']);
-  assert.ok(c.args.includes("sandbox_workspace_write.writable_roots=['C:/r/.git']"));
+  assert.ok(c.args.some(a => a.startsWith('sandbox_workspace_write.writable_roots=["C:/r/.git",')));
   assert.ok(buildCommand({ ...o, provider: { ...OA, wire_api: 'chat' } }).args.includes('model_providers.openrouter-oa.wire_api="chat"'));
   assert.equal(at(buildCommand({ ...o, readonly: true }).args, '-s'), 'read-only');
   assert.deepEqual(executorInfo('or', OA), { kind: 'provider', harness: 'codex', caps: ['max_or'] });

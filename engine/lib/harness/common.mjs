@@ -135,10 +135,13 @@ export function detectExe(exe, env) {
 export const HEADLESS_SLOP = ' Before you end with `norn done`, run `norn slop check` in your worktree and fix every BLOCK it lists.';
 // proc-hygiene (6): 84 `tail -f <log> | grep --line-buffered` watchers outlived the workers that started them (tail -f never exits)
 export const HEADLESS_WATCH = 'Wait on a command\'s exit, never on `tail -f | grep`; a watcher you start must end by itself (`timeout N`, `grep -m1`). ';
+/** where a run's scratch goes: 35.7 GB of it lay in one machine's temp folder, much of it copies a run had tried to delete */
+export const HEADLESS_TEMP = 'Scratch files go in `$TEMP` (in PowerShell `$env:TEMP`): your lane\'s own folder, which goes with the lane. Delete only names in it (`rm -rf "$TEMP/x"`), never the folder itself. '
+  + 'What another lane or session must find goes in your NOTES folder; put nothing in /tmp, the machine\'s. ';
 // readable-text RM-b-30 S9b (DEC-b-399): the writers' rule lives here, the line every harness hands its worker, so a run's why and mail
 // arrive as a lead and a list (the same sentence as CHECKIN.md and CONTROLLER.md)
 export const HEADLESS_CORE = 'You run headless: nobody answers questions and your process ends with your turn. Decide under the '
-  + "brief's DECISION-RULES or stop. Write your log to your NOTES file. "
+  + "brief's DECISION-RULES or stop. Write your log to your NOTES file. " + HEADLESS_TEMP
   + 'A text you write over 400 characters: a lead sentence, then a list; files and commands in code spans. ' + HEADLESS_WATCH + DONE_LINE
   + HEADLESS_SLOP;
 // META-GTP-MAIL delivery (b): the line for executors WITHOUT the mail hook (a claude run gets its mail from a PostToolUse hook)

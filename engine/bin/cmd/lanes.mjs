@@ -320,7 +320,7 @@ export function deliverablesCmd(argv, env, out, err) {
       const qs = closeLandedQuestions(state, { project, dry });
       for (const c of qs) out(`${c.q} withdrawn - ${c.why}`);
       const ls = tickLanes(state, { project, dry });
-      for (const x of ls) out(x.act ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}${dry ? '' : `; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}`}) - ${x.why}`);
+      for (const x of ls) out(x.act ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}) - ${x.why}`);
       // another home's lane that is over by what this machine holds reads so in its state (lanestate.mjs away: landed there, its branch on main, or taken over here - the Old group)
       const away = lanesState(laneWorld(state, { policy: lanePolicy(project.policy) })).filter(s => s.state === 'away' && s.group === 'old');
       for (const s of away) out(`L:${s.lane} (home ${s.home}: read-only here - for home ${s.home}) ${s.reason}`);
@@ -376,7 +376,7 @@ export function laneCmd(argv, env, out, err) {
     const p = loadProject(pf), name = pos[0];
     const r = newLane(p, { name, task: f.task, by: f.as || 'owner' });
     out(`lane ${name}: worktree ${r.worktree} on branch ${r.branch} (${r.worktree_created ? (r.base ? `created from ${r.base}` : 'created on the existing branch') : 'exists, kept'})`);
-    out(`record ${r.lane}: ${r.created ? 'created' : 'exists'}`);
+    out(`record ${r.lane}: ${r.created ? 'created' : r.archived ? 'exists, archived: its next run reopens it' : 'exists'}`);
     if (r.directive) out(`directive ${r.directive}: ${f.task.trim()}`);
     if (f.task !== undefined) out(`brief ${r.brief} (${r.brief_created ? 'written' : 'exists, kept'})`);
     out(`next: norn run --executor claude --lane ${name} --brief ${r.brief} --project ${p.file.replace(/\\/g, '/')}`);

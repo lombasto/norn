@@ -34,6 +34,7 @@ import { fixFacts } from '../../lib/prcache.mjs';
 import { readiness } from '../../lib/runs.mjs';
 import { firstReason } from '../../lib/waitwords.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
+import { leaveRunTemp } from '../../lib/scratch.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../../lib/billing.mjs';
@@ -300,6 +301,7 @@ export function s5Cmd(argv, env, out, err) {
 export const DASH_USAGE = 'usage: norn dash [--port N (0 = random)] [--project <project.json>]... [--open | --no-open]    (default: machine.json dash.port + registered projects; a browser opens only on a terminal or with --open)  |  norn dash --background    (the live dashboard of this install, started detached with no window unless it already answers; the way to start it from a shell)  |  norn dash restart    (the live dashboard of this install: stops ONLY its recorded pid, starts it detached on the configured port; a taken port = an error naming the holder)';
 
 export function dashCmd(argv, env, out, err) {
+  for (const e of new Set([process.env, env])) leaveRunTemp(e);   // env can be a copy (norn.mjs scopedEnv)
   if (argv[0] === 'restart') return dashRestartCmd(argv.slice(1), env, out, err);
   if (argv[0] === '--background') return dashRestartCmd(argv.slice(1), env, out, err, { keep: true });
   const o = { projects: [], open: null, port: null };

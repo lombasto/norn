@@ -37,7 +37,8 @@ import { listProcsAsync } from '../lib/strays.mjs';
 import { tcpCount, holder, tcpLine } from '../lib/tcpcount.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob, procList } from '../lib/jobguard.mjs';
-import { mkScratch } from '../lib/scratch.mjs';
+import { lendJobguard } from '../lib/bounded.mjs';
+import { mkScratch, tempEnv } from '../lib/scratch.mjs';
 import { parseShard, planShards, timesOf, joinShards, exitName, noBrowserLine, prShards, WINDOWS_TESTS, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
@@ -275,7 +276,7 @@ const heldAt = (pid, f, t0, ps, others) => {
 const runFile = (name, f, i) => new Promise(resolve => {
   // short names: git stops at Windows' 260 characters, and a test's repo sits below <temp>/norn/ci-X/p12/norn/<its own folder>
   const ft = path.join(tmp, `${name[0]}${i}`), out = `${ft}.jsonl`;
-  fs.mkdirSync(ft);
+  fs.mkdirSync(ft); lendJobguard(ft);
   // the census dir sits beside the file's temp dir, never in it: a test that lists or cleans its TEMP sees nothing of the census
   const cd = `${ft}.census`;
   // inbox-hang S2: what the file's own process says holds it (tests/helpers/hangprobe.mjs), read at the cap; beside the temp dir, as the census
@@ -285,7 +286,7 @@ const runFile = (name, f, i) => new Promise(resolve => {
   running.set(f, t0);
   console.log(`ci-suite: start ${f}`);
   const child = spawn(process.execPath, ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
-    `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, TEMP: ft, TMP: ft, TMPDIR: ft, NORN_HANG_PROBE: probe, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
+    `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, ...tempEnv(ft), NORN_HANG_PROBE: probe, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
   const buf = [];
   child.stdout.on('data', d => buf.push(d)); child.stderr.on('data', d => buf.push(d));
   let hung = false, ended = false, held = false;
