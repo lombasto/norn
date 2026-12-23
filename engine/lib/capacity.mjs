@@ -7,7 +7,6 @@ import { sweptCpu } from './cpu.mjs';
 import { projectStates, readJson } from './runfacts.mjs';
 import { runsOf } from './runrecords.mjs';
 import { BUILTIN, capDefault, capsOfRun, infoOf } from './executors.mjs';
-import { shareOf } from './share.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { reason } from './runerrors.mjs';
 import { MACHINE_DEFAULTS } from './policy.mjs';
@@ -35,20 +34,8 @@ function capRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
   return live;
 }
 
+/** a run that takes a slot of the Claude worker pool (a check-in does not) */
 export const onClaudeCap = data => data.kind !== 'checkin' && capsOfRun(data).includes('max_claude_workers');
-/**
- * fair-slots item 8c: the Claude worker pool per project, machine-wide -> { cap, rows: [{ project, reserved, using, queued, ceiling }] }
- * (every project with a state dir; ceiling null = no ceiling). budget: the machine budget in force.
- */
-export function capacityView(state, budget, { staleMs = STALE_MS, now = Date.now() } = {}) {
-  const live = liveRuns(state, { staleMs, now });
-  const rows = projectStates(state).map(s => {
-    const project = path.basename(s), sh = shareOf(budget, project);
-    return { project, reserved: sh.reserve, using: live.filter(r => r.state_dir === s && onClaudeCap(r.data)).length,
-      queued: runsOf(s).filter(r => r.state === 'queued' && onClaudeCap(r.data)).length, ceiling: sh.ceiling };
-  });
-  return { cap: Number.isInteger(budget?.max_claude_workers) ? budget.max_claude_workers : null, rows };
-}
 
 // merge-slot (owner 11-21: "a dedicated merge worker"): budget.merge_workers Claude slots (default 1) on top of max_claude_workers,
 // machine-wide, that only a landing run (MERGE / resolve) may take - so finished work never waits behind lanes that started first.
