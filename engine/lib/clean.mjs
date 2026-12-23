@@ -6,8 +6,8 @@
 // A step is a generator of rows, each judged just before it is handed out and again by its own remove():
 //   { path, why (it stays: the reason) | null, remove() -> null (gone) | what stopped it, size() -> { bytes, more }?, note (why it goes), n (files or folders,
 //     when the row stands for many), lane, branch, head, risk (it holds work nobody else has), inUse (nothing to look at) }
-// <state>/clean.jsonl has a line BEFORE each removal and one after it: a pass that is killed half-way leaves a folder the next one can finish, and branch + head
-// bring a worktree back (git worktree add <path> <branch>). <state>/clean.json is the last pass, for norn doctor and the digest.
+// <state>/clean.jsonl has a line BEFORE each removal and one after it: what a pass was at when it was killed stands there, and branch + head bring a worktree
+// back (git worktree add <path> <branch>). <state>/clean.json is the last pass, for norn doctor and the digest.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -87,9 +87,7 @@ export function cleanPass(p, { apply = false, by = null, sized = !apply, only = 
   if (apply && !by) throw new CleanError('a removal names the role that runs it: no by given');
   const none = (only ?? []).find(n => !steps.some(s => s.name === n));
   if (none) throw new CleanError(`no step ${none} (${steps.map(s => s.name).join(', ')})`);
-  const open = new Map();   // the removals begun and not finished, by path: the newest start of each
-  for (const r of removals(p.state)) if (r.end === 'gone') open.delete(r.path); else open.set(r.path, Date.parse(r.ts));
-  const x = { p, state: p.state, root, policy: withDefaults({ policy: p.policy || {} }).policy, git, now, begun: f => open.get(f) ?? null, ...machine }, rows = [], errors = [], ran = [];
+  const x = { p, state: p.state, root, policy: withDefaults({ policy: p.policy || {} }).policy, git, now, ...machine }, rows = [], errors = [], ran = [];
   let cut = null;
   for (const s of steps) {
     try {
