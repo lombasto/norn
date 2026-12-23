@@ -585,9 +585,12 @@ export function generatedLines(b,extra={}){const f=withDefaults(b),p=f.policy,c=
     'checkin':`POLICY (generated from the machine budget + project policy on Save): caps ${capText(f.max_claude_workers)} Claude / ${capText(f.max_codex)} Codex (${capText(f.max_astra)} Astra, ${capText(f.max_sol)} Sol)${f.max_agy!=null?` / ${capText(f.max_agy)} Antigravity`:''}, 1 writer per lane; ${isApi(f)?`API billing: no weekly limit, ${usdCap(f)===null?'no daily $ cap':`daily cap $${usdCap(f)}`}`:`weekly guard ${capText(f.weekly_stop_pct)} %, rate cap ${capText(f.usage_rate_cap_pct_per_h)} %/h`}; a run past ${p.iteration.wall_time_multiplier}x its time budget wakes a check-in; critical lanes [${p.critical_lanes.join(', ')}]; fallback: Fable unavailable -> ${p.fallbacks.fable_unavailable}; own-account executors on: ${(extra.enabled||[]).join(", ")||"none"}.`};
 }
 const MARK=/<!-- policy:([a-z_.]+) -->\s*$/;
+/** the key line `l` is marked with, else undefined. A marker ends its line: one in mid-sentence or in a table cell marks nothing, a Save
+ *  leaves that line as it is. */
+export const policyMark=l=>l.match(MARK)?.[1];
 export function rewriteMarked(text,lines){const eol=text.includes('\r\n')?'\r\n':'\n',changed=[],unknown=[];
-  const out=text.split(eol).map(l=>{const m=l.match(MARK);if(!m)return l;const g=lines[m[1]];if(g===undefined){unknown.push(m[1]);return l;}
-    const n=`${g} <!-- policy:${m[1]} -->`;if(n!==l)changed.push(m[1]);return n;});
+  const out=text.split(eol).map(l=>{const k=policyMark(l);if(!k)return l;const g=lines[k];if(g===undefined){unknown.push(k);return l;}
+    const n=`${g} <!-- policy:${k} -->`;if(n!==l)changed.push(k);return n;});
   return {text:out.join(eol),changed,unknown};}
 /** Executors (not 'auto') allowed to do work class `cls` - for code that picks a helper by class (e.g. a future `norn delegate`). */
 export function executorsFor(policy,cls,providers=[],agents){return rankNames(providers,{agents}).filter(n=>allowedClasses(policy,n,providers).includes(cls));}

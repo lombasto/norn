@@ -10,7 +10,7 @@ import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from 
 import { billingChoices } from '../../lib/billing.mjs';
 import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
-import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, isSetting, WORK_CLASSES } from '../../lib/policy.mjs';
+import { settingsView, applySettings, generatedLines, policyMark, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, isSetting, WORK_CLASSES } from '../../lib/policy.mjs';
 import { classOfRun } from '../../lib/workclass.mjs';
 import { LIVE, endEv } from '../../lib/runchain.mjs';
 import { homeOf as homeIdOf } from '../../lib/records.mjs';
@@ -69,7 +69,7 @@ export default cx => {
   function settingsInfo(p) {
     const s = settingsState(p), generated = generatedLines(s.view, exExtra(p));
     // the markers a Save rewrites: a line marked with a key generatedLines has not stays as it is
-    const targets = (p.policy_targets || []).map(f => { const t = read(f, null); return { file: f, exists: t !== null, markers: t === null ? [] : [...t.matchAll(/<!-- policy:([a-z_.]+) -->/g)].map(m => m[1]).filter(k => Object.hasOwn(generated, k)) }; });
+    const targets = (p.policy_targets || []).map(f => { const t = read(f, null); return { file: f, exists: t !== null, markers: (t ?? '').split(/\r?\n/).map(policyMark).filter(k => k && Object.hasOwn(generated, k)) }; });
     return { project: p.name, title: p.title ?? null, version: s.version, files: { machine: o.budgetFile, project: p.file },
       settings: settingsView(s.view, exExtra(p)), sections: SECTIONS, generated, targets,
       // F-6: each profile as Settings changes for this project's executors + role agents - the form is filled, Save stays the human step

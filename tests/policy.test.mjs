@@ -71,6 +71,7 @@ test('generated prompt lines come from the policy and rewrite only marked lines'
   assert.equal(r.text.split('\n')[0],'keep 1');assert.match(r.text.split('\n')[1],/~310k.*<!-- policy:context\.implementer -->$/);
   assert.deepEqual(r.changed,['context.implementer']);assert.deepEqual(r.unknown,['unknown']);
   assert.equal(rewriteMarked('a\r\nb <!-- policy:checkin -->\r\n',lines).text.split('\r\n').length,3,'CRLF kept');
+  assert.deepEqual(rewriteMarked('see <!-- policy:checkin --> above',lines),{text:'see <!-- policy:checkin --> above',changed:[],unknown:[]},'a marker inside a line marks nothing');
 });
 
 test('NORN-CTX-1M: a _1m context row takes up to 1000k, a plain row keeps its 400k cap',()=>{
