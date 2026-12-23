@@ -92,8 +92,9 @@ test('the answers are the ones before the change: branchesView, every runClosure
   // merge-credit MC1-r2 re-pinned it (was 1b017349...): the 130 fixture runs ended without DONE, not reviewed, whose own work is on main read closed,
   // '<head> on main' (was waits-for-review); nothing else moved;
   // the status fixes of 22 December re-pinned it (was 4ce2b3df...): the 21 fixture runs ruled dropped read dropped (was carried or lost), 3 branches of
-  // archived lanes read stale (was awaiting merge), and PR #9, in no list, has no state (was open: its branch and that lane's 7 runs); nothing else moved
-  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'c9a2ed2b27bcb85b1c78ec1d558cb3589c5811357f7c2450333d191c4210c03d');
+  // archived lanes read stale (was awaiting merge), PR #9, in no list, has no state (was open: its branch and that lane's 7 runs), and the 14 runs a
+  // resume went on from read carried, 'goes on as RUN-n' (was waits-for-review); nothing else moved
+  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), '81f341ec618093f7ccaf93b94d145d2b340cb5d3dd02cda345b00b79d3eb8a0c');
 });
 
 // dash-process P5: the keys read on fs.promises (viewKeysA) build the same view with no sync realpath
