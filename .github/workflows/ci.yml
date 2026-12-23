@@ -80,6 +80,23 @@ jobs:
           cargo test --locked
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+      # The slop check's locked tools, for pr.yml's slop job: a pull request reads only its own caches and main's, so the one copy all of them
+      # share is saved here. The same path and key as there (GitHub keys a cache by its path too); META_ROOT as that job's check has it.
+      - uses: actions/cache@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          path: ${{ runner.temp }}/norn/state/tools
+          key: slop-tools-${{ runner.os }}-${{ hashFiles('tools/lint/package-lock.json', 'tools/ast/package-lock.json', 'tools/gitleaks/lock.json') }}
+      - name: the slop check's locked tools (ESLint, ast-grep, gitleaks) - installed only on a cache miss
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          META_ROOT: ${{ runner.temp }}/norn
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { toolHome, binHome } from "./engine/lib/slop/tools.mjs";
+            for (const s of ["lint", "ast"]) console.log(s + ": " + toolHome(s));
+            console.log("gitleaks: " + binHome("gitleaks"));'
   # ci-shards S1: the node suite in time-balanced shards (ci-suite --shard K/N over tests/ci-times/<platform>.json). Run 47204701738's
   # files at concurrency 3: Windows 4892 s = ~27 min in one job, ~7 min a shard in 4; ubuntu 1430 s = ~8 min, ~4 min a shard in 2. With a
   # job's ~1 min start each OS lands under 10 min wall, in 6 concurrent jobs of the plan's 20. The join below expects `of` reports per OS
@@ -149,7 +166,7 @@ jobs:
       # Q-b-220 (a): the grade tool set (typescript by toolHome('grade'), rust-analyzer by tools/grade/scip-rust.mjs) is installed here,
       # not by tests/code-graph-grade's rows from GitHub's CDN (CI-49922049292: a stalled download read rust n/a). The suite passes no
       # META_ROOT, so a test's tool cache is the checkout's state/tools (config.mjs metaRoot); this step installs into that same folder
-      # (no META_ROOT either) and actions/cache carries it, keyed by the set's locks, as pr.yml does for tools/lint.
+      # (no META_ROOT either) and actions/cache carries it, keyed by the set's locks, as the rust job does for the slop check's sets.
       - uses: actions/cache@v4
         with:
           path: state/tools/grade

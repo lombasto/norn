@@ -1,7 +1,7 @@
 // S8 + META-GTP-CI 3 CI workflow lint (no actionlint on this machine; Node built-ins only): `norn smoke` runs on Windows and ubuntu on
 // a push to main, also on macOS nightly and on demand. A lane branch push must start no hosted run (spending is owner-only).
 // META-PR-FAST (RM-29): a pull request runs only pr.yml's fast check; the full suite runs on a push to main and nightly (ci.yml).
-// reads: .github/workflows/*
+// reads: .github/workflows/*, engine/lib/slop/tools.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
+import { TOOL_SETS, lockHash } from '../engine/lib/slop/toolset.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflows = path.join(REPO, '.github', 'workflows');
@@ -287,12 +288,12 @@ test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --cha
 // NORN-CI-SLOP-BUILD: the slop check reads the code graph (K10), so norn-code must exist in the clone's store before it runs, built by
 // Norn's own part build (rustbin ensurePart), never skipped; smoke shares the step pattern for both parts, and so does tests
 // (NORN-CI-TESTS-PARTS: its pick can hold the graph tests, slop-lang / slop-kinds, red without norn-code). The cache is keyed by the
-// parts' sources (target/ left out), so a PR that does not touch Rust builds nothing.
+// parts' sources (target/ left out) and saved on main under that key (the next test), so a PR that does not touch Rust builds nothing.
 test('pr.yml: slop, smoke and the test shards build their Rust parts through ensurePart before their check, cached by the parts\' sources', () => {
   const lines = WF('pr.yml').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.trim());
   const job = n => { const i = lines.indexOf(`${n}:`), j = lines.findIndex((l, k) => k > i && /^(slop|smoke|plan|shard|windows|node26|tests):$/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
   const key = parts => `key: rust-${parts.join('-')}-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles(${parts.map(p => `'engine/${p}-rs/**', '!engine/${p}-rs/target/**'`).join(', ')}) }}`;
-  for (const [n, parts, check] of [['slop', ['code'], "- name: slop check of the PR's diff from its merge base"], ['smoke', ['hook', 'code', 'jobguard'], '- name: norn smoke'],
+  for (const [n, parts, check] of [['slop', ['hook', 'code', 'jobguard'], "- name: slop check of the PR's diff from its merge base"], ['smoke', ['hook', 'code', 'jobguard'], '- name: norn smoke'],
     ['shard', ['hook', 'code', 'jobguard'], "- name: the tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"],
     ['windows', ['hook', 'code', 'jobguard'], "- name: the Windows-sensitive tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"],
     ['node26', ['hook', 'code', 'jobguard'], "- name: the Node-26-only tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"]]) {
@@ -304,6 +305,37 @@ test('pr.yml: slop, smoke and the test shards build their Rust parts through ens
     assert.ok(body.some(l => l === 'import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";') && body.some(l => /ensurePart\(p, /.test(l)), `${n}: Norn's part build`);
     assert.ok(body.some(l => l.includes('process.exit(1)')), `${n}: a part that cannot be had fails the step`);
   }
+});
+
+// GitHub gives a pull request its own caches and main's, never another PR's. Two keys of the slop job were saved by no run on main (Dec 2026): each PR built
+// norn-code again and installed the tools again, and their copies were 600 of the 650 caches, 9.1 of the 10 GB GitHub keeps.
+// steps with a cache: { uses, path, key, if }, per job
+const caches = (t, job) => jobLines(t, job).join('\n').split(/^- /m).filter(s => s.startsWith('uses: actions/cache')).map(s => Object.fromEntries(s.trim().split('\n').filter(l => l !== 'with:').map(l => l.match(/^(\w+): (.*)$/).slice(1))));
+test('pr.yml: every cache a pull request reads is saved by a job of ci.yml on main, under the same path and key; the tools are only read', () => {
+  const pr = WF('pr.yml'), ci = WF('ci.yml'), saved = ['rust', 'shard'].flatMap(j => caches(ci, j));
+  let n = 0;
+  for (const job of block(pr, 'jobs').filter(l => /^ {2}\S/.test(l)).map(l => l.trim().slice(0, -1))) for (const c of caches(pr, job)) {
+    const os = jobLines(pr, job).find(l => l.startsWith('runs-on: ')).slice(9), on = saved.filter(s => s.uses === 'actions/cache@v4' && s.path === c.path && s.key === c.key);
+    assert.ok(on.some(s => !s.if || s.if === `matrix.os == '${os}'`), `${job}: no job of ci.yml saves ${c.key} for ${os}`); n++;
+    assert.equal(c.uses, c.path.endsWith('/tools') ? 'actions/cache/restore@v4' : 'actions/cache@v4', `${job}: ${c.path}`);
+  }
+  assert.ok(n >= 6, `the cache steps were read (${n})`);
+});
+test('ci.yml: the rust job fills the cache of the slop check\'s tools through toolHome and binHome, with every lock its key names; a tool that cannot be had fails the step', () => {
+  const t = WF('ci.yml'), j = jobLines(t, 'rust'), at = j.findIndex(l => l.startsWith("- name: the slop check's locked tools")), c = caches(t, 'rust').find(x => x.path.endsWith('/tools'));
+  assert.deepEqual(j.slice(at + 1, at + 6), ["if: matrix.os == 'ubuntu-latest'", 'env:', 'META_ROOT: ${{ runner.temp }}/norn', 'shell: bash', 'run: |']);
+  assert.equal(c.if, "matrix.os == 'ubuntu-latest'");
+  assert.deepEqual([...c.key.matchAll(/'tools\/(\w+)\/([\w.-]+)'/g)].map(m => [m[1], m[2]]), [['lint', 'package-lock.json'], ['ast', 'package-lock.json'], ['gitleaks', 'lock.json']]);
+  // its own script on a cache that holds the three sets, then on an empty one (NORN_NO_TOOL_INSTALL: a test installs nothing)
+  const script = j.slice(at + 7).join('\n').replace(/'$/, ''), root = mkTmp('ci-tools-'), home = (s, f) => path.join(root, 'state', 'tools', s, lockHash(fs.readFileSync(path.join(TOOL_SETS, s, f))));
+  const run = META_ROOT => spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: REPO, encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT, NORN_NO_TOOL_INSTALL: '1' } });
+  const os = `${process.platform}-${process.arch}`, bin = path.join(home('gitleaks', 'lock.json'), os, JSON.parse(fs.readFileSync(path.join(TOOL_SETS, 'gitleaks', 'lock.json'), 'utf8')).assets[os].bin);
+  for (const s of ['lint', 'ast']) fs.mkdirSync(path.join(home(s, 'package-lock.json'), 'node_modules'), { recursive: true });
+  fs.mkdirSync(path.dirname(bin), { recursive: true }); fs.writeFileSync(bin, '');
+  const ok = run(root);
+  assert.deepEqual([ok.status, ok.stdout.trim().split(/\r?\n/)], [0, [`lint: ${home('lint', 'package-lock.json')}`, `ast: ${home('ast', 'package-lock.json')}`, `gitleaks: ${bin}`]], ok.stderr);
+  const none = run(mkTmp('ci-tools-'));
+  assert.equal(none.status, 1); assert.match(none.stderr, /lint is not in the tool cache/);
 });
 
 // A workflow-level env (indent 0) or job-level env (indent 4) offers only github, needs, strategy, matrix, vars, secrets and inputs:

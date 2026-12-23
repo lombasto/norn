@@ -68,7 +68,8 @@ every PR that picks it, not only on one that changes it.
 ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (RM-26 S2), through rustbin `ensurePart` as pr.yml does,
 with the store's bin/ cached by the parts' sources, and runs norn-code's cargo test, fmt and clippy in that build's target dir. Each
 shard restores the same cache, so its ensurePart and the suite's `test.before(rustReady)` find the binaries and build nothing (on a
-cache miss they build them).
+cache miss they build them). The `rust` job's ubuntu leg also saves the slop check's locked tools (ESLint, ast-grep, gitleaks), which the PR
+check's `slop` job restores: GitHub gives a pull request its own caches and main's, never another PR's, so a cache that PRs share is saved here.
 The `smoke` job in ci.yml runs `norn smoke` and `tests/guide.test.mjs`. A failed leg fails `suite`, so the CI watch sees it (Q-b-218).
 On a push, `rust` and `smoke` run on Windows and ubuntu. Both add macOS only nightly and on dispatch because GitHub can leave several runs in a row without a macOS runner.
 A macOS `rust` leg that GitHub never gave a runner (cancelled after 15 min with no step; `needs.rust.result` reads `abandoned`) is not
