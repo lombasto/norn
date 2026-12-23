@@ -14,7 +14,7 @@ import { atomicWrite } from './atomic.mjs';
 import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { claudeTranscript, hasClaudeUsage, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
-import { endMs } from './runchain.mjs';
+import { endMs, runEndMs } from './runchain.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
 // every model: the relative token-type weights the class cost (classcost.mjs) and the replay test (outreplay.mjs) rank by. No %-of-week
@@ -183,7 +183,7 @@ export function parseReset(value) {
 export function runsTotal(runs, o = {}) {
   const t = { runs: 0, tokens: 0, min: 0, unmeasured: 0 }, now = o.now ?? Date.now();
   for (const r of runs) {
-    const u = usageOfRun(r, o), s = Date.parse(r.history?.find(h => h.ev === 'start')?.ts ?? r.created), e = r.state === 'running' ? now : endMs(r);
+    const u = usageOfRun(r, o), s = Date.parse(r.history?.find(h => h.ev === 'start')?.ts ?? r.created), e = r.state === 'running' ? now : runEndMs(r);
     t.runs++; if (u.total === null) t.unmeasured++; else t.tokens += u.total;
     if (Number.isFinite(s) && Number.isFinite(e)) t.min += Math.max(0, e - s) / 60000;
   }
@@ -223,7 +223,7 @@ export function costRollup(items, o = {}) {
     if (u.tokens) add(x, u.tokens);
     if (d.kind === 'checkin' && u.tokens) {
       ck.ticks++; add(ck.sum, u.tokens);
-      const e = endMs(r); if (Number.isFinite(e)) ck.dur.push((e - c) / 1000);
+      const e = runEndMs(r); if (Number.isFinite(e)) ck.dur.push((e - c) / 1000);
       if (c >= now - DAY) { ck.last24h.ticks++; add(ck.last24h, u.tokens); }
     }
   }

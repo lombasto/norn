@@ -19,7 +19,7 @@
 // Lane feed-activity (RM-36, engine/dash/activity.mjs) folds the same transcript for the feed drawer's activity view; when both are on
 // main the tool-call fold here can be its activityAdd (NOTES of lane run-progress).
 import { classify, isTest } from './testcmd.mjs';
-import { runEnd } from './runchain.mjs';
+import { runEndMs } from './runchain.mjs';
 
 const STALE_MIN = 30, MAX_CALLS = 4000;
 const fwd = s => String(s ?? '').replace(/\\/g, '/');
@@ -218,8 +218,6 @@ function indexOf(runs) {
 }
 // a run that never ran: a queue entry (waiting, withdrawn, or filled into the run that carries its fields on)
 const NEVER_RAN = ['queued', 'withdrawn', 'filled'];
-// when a run stopped, in ms | NaN: it runs, or never ran
-const stopMs = r => Date.parse(runEnd(r)?.ts ?? '');
 /** the sessions of this run's own chain, oldest first, this run last: the run it resumes (data.resume_of: a hand-off's next session,
  * or the same session taken up again after a red Done check or a nudge), and the run that one resumed. A run's age is its own (PLAN
  * 2.3 rule 6, C1 8.1): the lane + stage rule this replaces counted every run of the stage with a lower id, so RUN-b-1472, 30 min old,
@@ -235,7 +233,7 @@ export function sessionsOf(run, runs) {
 function estimate(run, runs) {
   const ix = indexOf(runs), done = ix.done.filter(r => r.data?.kind === run.data?.kind && r.id !== run.id);
   // a piece of work's whole time = its sessions (the hand-offs before the done run); one sum per run and fold
-  const whole = r => ix.whole.get(r.id) ?? ix.whole.set(r.id, sessionsOf(r, runs).reduce((s, x) => s + (stopMs(x) - Date.parse(x.created) || 0), 0) / 60000).get(r.id);
+  const whole = r => ix.whole.get(r.id) ?? ix.whole.set(r.id, sessionsOf(r, runs).reduce((s, x) => s + (runEndMs(x) - Date.parse(x.created) || 0), 0) / 60000).get(r.id);
   const lane = done.filter(r => r.data?.lane === run.data?.lane), similar = done.filter(r => (r.data?.agent ?? null) === (run.data?.agent ?? null));
   const pick = lane.length >= 2 ? ['the lane\'s own stages', lane] : similar.length >= 2 ? [`similar runs (${run.data?.agent ?? 'no agent'})`, similar] : null;
   if (!pick) return null;
@@ -352,7 +350,7 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
   const subLast = subLive.map(s => s.last).filter(Boolean).sort().at(-1) ?? null;
   // a mail to the lane since the chain started is a slow reason (scope it added), never an item; a check-in has no brief Scope: none
   const plan = briefPlan(brief), added = run.data?.kind === 'checkin' ? [] : mails.filter(m => Date.parse(m.created) >= Date.parse(first.created)).sort((a, b) => num(a.id) - num(b.id));
-  const end = live ? now : stopMs(run) || now, at = typeof notes_at === 'string' ? Date.parse(notes_at) : notes_at;
+  const end = live ? now : runEndMs(run) || now, at = typeof notes_at === 'string' ? Date.parse(notes_at) : notes_at;
   const own = live && Number.isFinite(at) && at >= Date.parse(first.created) ? notes : '', rec = live || waits ? null : run.end?.checklist ?? null;
   // an ended run's items are the stated lines of its stage's notes section, shown only while they still count as its record does (a
   // later round writes a new section under the same stage); no evidence guess is added after the end
@@ -370,7 +368,7 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
     : done === n ? `${n} of ${n}` : [`${done} of ${n}`, ...said].filter(Boolean).join(' · ');
   // pace: the sessions of the run's own chain, each from its start to its end; a queued run has run for no minute. The budget is the
   // brief's (else the run's own)
-  const elapsed = waits ? 0 : sess.reduce((s, x) => s + ((x.id === run.id ? end : stopMs(x) || end) - Date.parse(x.created)), 0) / 60000;
+  const elapsed = waits ? 0 : sess.reduce((s, x) => s + ((x.id === run.id ? end : runEndMs(x) || end) - Date.parse(x.created)), 0) / 60000;
   // a subagent's commit, edit or changed test result is a move of the run (a finished one's too)
   const budget = plan.budget_min ?? run.data?.budget_min ?? null, est = estimate(run, runs), moved = works.map(lastMove).filter(Boolean).sort().at(-1) ?? null;
   // the stall clock starts no earlier than this run's own start: an earlier session's last move is not this run's silence (issue #153)

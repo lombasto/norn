@@ -20,10 +20,12 @@ export const endEv = r => { const h = r?.history?.findLast(x => ENDS.includes(x.
 export const endAt = r => endEv(r)?.ts ?? null;
 /** the same in ms | NaN */
 export const endMs = r => Date.parse(endAt(r) ?? '');
-/** when run r stopped: endEv, but for an end the sweep wrote. That one closes a run recorded lost (or killed) seconds to two days before, so the
- * earlier event is when it stopped (RUN-b-1438: lost 17:43Z, the sweep's crash end 18:06Z); a lost run whose own end came later ended then
- * (RUN-b-1471). For the time only: what the end says (outcome, why) is endEv's */
-export const runEnd = r => (r?.end?.outcome_source === 'sweep' ? r.history?.findLast(h => h.ev === 'lost' || h.ev === 'kill') : null) ?? endEv(r);
+/** when run r stopped: endEv, but for an end the sweep wrote. That one closes a run recorded lost seconds to a week before, so the loss is when it
+ * stopped (RUN-b-1438: lost 17:43Z, the sweep's crash end 18:06Z); a lost run whose own end came later ended then (RUN-b-1471). For the time only:
+ * what the end says (outcome, why) is endEv's */
+export const runEnd = r => (r?.end?.outcome_source === 'sweep' ? r.history?.findLast(h => h.ev === 'lost') : null) ?? endEv(r);
+/** the same in ms | NaN: how long a run ran, wherever that is told */
+export const runEndMs = r => Date.parse(runEnd(r)?.ts ?? '');
 // parent has two meanings: a helper / check-in names the run that started it (its work, not a continuation); a run beside a parent that
 // is still live is its child (it may mail it, records.mjs mailGuard), not its resume
 const helperish = r => r?.data?.role === 'helper' || r?.data?.kind === 'checkin';

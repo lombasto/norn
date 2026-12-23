@@ -57,4 +57,14 @@ test('the check-in sees it: an ended, unreviewed run with a drift gets a digest 
   assert.ok(calls.some(c => /^diff --name-only base1 abc/.test(c)), calls.join(' | '));
   record(st, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } }, { run: null, views: false });
   assert.equal(digest(st, { name: 'x' }, { git, dlv: [] }).sections.guard, undefined, 'reviewed: the row leaves');
+  // a run the sweep closed an hour ago stopped when it was lost (runchain.mjs runEnd): 97 h ago is out of the digest's 72 h, 71 h ago is in
+  const T = Date.now(), ago = h => ({ run: null, views: false, now: () => new Date(T - h * 3600e3) }), guard = () => digest(st, { name: 'x' }, { git, dlv: [] }).sections.guard?.map(r => r.run);
+  const swept = (lane, h) => {
+    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane, stage: 'S1', brief, notes, worktree: wt } }, ago(h + 1)).id;
+    record(st, { kind: 'run', ev: 'lost', id, by: 'status', data: { why: 'machine rebooted' } }, ago(h));
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'crash', exit: null, outcome_source: 'sweep', branch: 'feat/water', head: 'abc' } }, ago(1));
+    return id;
+  };
+  swept('ice', 97); const near = swept('fog', 71);
+  assert.deepEqual(guard(), [near]);
 });

@@ -485,7 +485,7 @@ function away(c) {
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why)), park.ts);
   const on = landedThere(a.dlvs, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
-  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayOf(endMs(last) || last.updated)}`, last.updated, home) : said('no run of it known here', undefined, home);
+  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayOf(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
 }
 
 // the tick's rule in words: when it archives the lane - by the calendar the date is read on ("in 1 day (21 Dec)" stood there on 21 December) - and the next moment these words change

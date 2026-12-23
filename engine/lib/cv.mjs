@@ -9,7 +9,7 @@ import { runKey } from './models.mjs';
 import { loadState } from './records.mjs';
 import { mergeRoundsOf } from './deliverables.mjs';
 import { writeGuarded } from './views.mjs';
-import { endMs } from './runchain.mjs';
+import { endMs, runEndMs } from './runchain.mjs';
 
 const DAY = 86400000;
 export const CV_WINDOWS = [7, 30];
@@ -106,7 +106,7 @@ export function cvWindow(parts, o = {}) {
       g.ended++;
       const out = outcomeOf(r);
       g.n[out]++;
-      const e = endMs(r), wall = (e - c) / 60000;
+      const e = runEndMs(r), wall = (e - c) / 60000;
       if (Number.isFinite(wall)) { g.walls.push(wall); if (r.data?.budget_min > 0) g.ratios.push(wall / r.data.budget_min); }
       if (out === 'done') {
         if (u.tokens) { g.doneCr += u.tokens.cache_read; g.doneN++; }

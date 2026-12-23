@@ -8,7 +8,7 @@ import { laneNameIn } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { runWord } from './map.mjs';
 import { lanesState, stateLine, factWords } from './lanestate.mjs';
-import { LIVE, endMs } from './runchain.mjs';
+import { LIVE, runEndMs } from './runchain.mjs';
 
 // fair-slots item 3 + owner 2026-11-23: the priority of the lane's subject run (data.priority; none = the fill's default P2, said so);
 // live = queued or running: only then can it be changed; no run = null
@@ -68,7 +68,7 @@ function stripsOf(items, now) {
     for (const r of rs.sort((a, b) => runNum(a.id) - runNum(b.id))) { const k = r.data.stage ?? ''; (stages.get(k) ?? stages.set(k, []).get(k)).push(r); }
     return [lane, [...stages.values()].sort((a, b) => runNum(a.at(-1).id) - runNum(b.at(-1).id)).flatMap(st => { let rounds = 0; const round = new Map();
       return st.map((r, i) => {
-        const [cls, word] = r.state === 'queued' ? ['idle', 'queued'] : runWord(r), e = endMs(r), p = ids.get(r.data.resume_of);
+        const [cls, word] = r.state === 'queued' ? ['idle', 'queued'] : runWord(r), e = runEndMs(r), p = ids.get(r.data.resume_of);
         const link = !i || STANDING.includes(r.data.kind) ? null : p?.end?.outcome === 'handoff' ? 'handoff' : 'round';
         round.set(r.id, link === 'handoff' ? round.get(p.id) ?? rounds : ++rounds);
         return { id: r.id, ...doerOf(r), cls, word, stage: r.data.stage ?? null, min: r.state === 'queued' ? null : Math.max(0, Math.round(((e || now) - Date.parse(r.created)) / 60000)),
