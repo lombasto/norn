@@ -95,7 +95,7 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   const judged = [
     pay('Bash', { command: 'git push --force' }, w.wt), pay('Bash', { command: 'git push origin feat/x' }, w.wt), pay('Bash', { command: 'rm -rf ../other' }, w.wt),
     pay('Bash', { command: 'node --test tests/' }, w.wt), pay('Bash', { command: 'bash -c "gh repo delete me/x"' }, w.wt),
-    ...['kill 4711', 'for p in 1 2; do kill $p; done', 'taskkill //PID 4711 //T //F', 'taskkill //PID 4711 //F'].map(command => pay('Bash', { command }, w.wt)),
+    ...['kill 4711', 'for p in 1 2; do kill $p; done', 'taskkill //PID 4711 //T //F', 'taskkill //PID 4711 //F', 'find .. -name x -delete'].map(command => pay('Bash', { command }, w.wt)),
     ...['Stop-Process -Id 4711', 'taskkill /PID 4711 /T'].map(command => pay('PowerShell', { command }, w.wt)),
     pay('Edit', { file_path: sub('README.md') }, w.wt), pay('Write', { file_path: path.join(w.root, 'stray.txt') }, w.wt), pay('Edit', { file_path: '../x/../Wt/tests/a/b.mjs' }, w.wt),
   ];

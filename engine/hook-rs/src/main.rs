@@ -702,6 +702,7 @@ fn shell_may_act(cmd: &str, tests_free: bool) -> bool {
             || (has(&["norn"]) && has(&["tests"]) && has(&["run"])));
     tests
         || has(&["rm", "remove-item", "ri", "del", "erase", "rmdir", "rd"])
+        || has(&["-delete", "robocopy", "rsync"]) // find -delete; the other two empty their target of what the source lacks
         || has(&["kill", "taskkill", "stop-process", "spps"])
         || (has(&["git"]) && has(&["push", "reset", "clean", "branch", "worktree"]))
         || (has(&["gh"]) && has(&["repo", "api"]))
@@ -837,6 +838,7 @@ mod tests {
             "sed -n 1,5p f",
             "norn tests for engine/lib/x.mjs",
             "grep -n killtree engine/lib/x.mjs",
+            "find . -name x -print",
         ] {
             assert!(!shell_may_act(c, false), "{c}");
         }
@@ -846,6 +848,8 @@ mod tests {
             "g\"i\"t push",
             "rm -rf x",
             "Remove-Item x",
+            "find . -name x -delete",
+            "robocopy a b /MIR",
             "node --test tests/a.test.mjs",
             "npm test",
             "bash -c 'gh repo delete x'",

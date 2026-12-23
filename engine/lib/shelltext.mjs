@@ -290,6 +290,17 @@ function script(name, ws) {
   const opt = SH.test(name) ? /^-\w*c\w*$/ : PS.test(name) ? /^-c(o(m(m(a(n(d)?)?)?)?)?)?$/i : name === 'cmd' ? /^\/\/?[ck]$/i : null, i = opt ? ws.findIndex((w, k) => k > 0 && opt.test(plain(w))) : -1;
   return i > 0 && i + 1 < ws.length ? ws.slice(i + 1).join(' ') : null;
 }
+/** find, rsync and robocopy delete too: what that amounts to, as commands of their own. '*' = all there is below a folder, 'x' = what a find looks for by name */
+function amounts(name, ws) {
+  const a = ws.map(plain), empty = dirs => dirs.map(d => ['rm', '-r', `${d}/*`]);
+  if (name === 'robocopy') return a.some(w => /^\/\/?(mir|purge)$/i.test(w)) ? empty([/^\/\/?\w+(:|$)/.test(a[1]) ? '$' : ws[2] ?? '$']) : [];   // from, to, then the rest
+  if (name === 'rsync') return a.some(w => /^--del/.test(w)) ? empty(ws.filter((w, i) => i && !a[i].startsWith('-')).slice(1)) : [];
+  const test = name === 'find' ? a.findIndex((w, i) => i && /^(-[a-z]|[(!])/.test(w)) : -1;
+  if (test < 0) return [];
+  const below = a.some(w => /^-i?(name|path|regex|wholename)$/.test(w)) ? '/x' : '/*', from = ws.slice(1, test).filter((w, i) => !a[i + 1].startsWith('-'));   // the folders stand before its first test; none = where it runs
+  const acts = a.flatMap((w, i) => (w === '-delete' ? [['rm', '-r', '{}']] : /^-(exec|ok)(dir)?$/.test(w) ? [ws.slice(i + 1, a.findIndex((e, k) => k > i && /^[;+]$/.test(e)))] : []));
+  return (from.length ? from : ['.']).flatMap(d => acts.map(c => c.map(w => ['{}', hide('{}')].reduce((s, it) => s.split(it).join(d + below), w))));
+}
 // programs that take a heredoc as text; any other may run it. And what can run a text that went into a file or a variable: a shell, or a script by its name
 const READER = /^(cat|tee|python[\d.]*|py|node|git|gh)$/, RUNNER = /^(sh|bash|zsh|dash|powershell|pwsh|cmd|ssh|eval|source|chmod|make)$|\.(sh|bash|ps1|cmd|bat)$/;
 /** `cmd || exit`: what follows runs only where cmd went well */
@@ -365,6 +376,7 @@ export function* runs(text, from, depth = 0) {
       return false;
     }
     yield { name, ws, sh };
+    for (const w of amounts(name, ws)) yield* one({ ws: w, subs: [], docs: [] }, docs.length);
     if (TAKES.test(name)) sh.disk.same = false;
     if (/^(cd|pushd|push-location|set-location|sl|chdir|popd|pop-location)$/.test(name)) { sh.cwd = go(name, ws); return sh.disk.same && sh.cwd?.length === 1 && isDir(sh.cwd[0]); }
     if (name === 'eval') yield* call(texts(ws.slice(1).join(' '), sh).map(t => read(t, sh.ps)), sh.fn);

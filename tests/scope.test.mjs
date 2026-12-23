@@ -276,6 +276,12 @@ test('a recursive delete is found in what stands around it: blocks, functions, a
   [null, 'f() { rm -rf "$TEMP/x"; }; f', 'grep -rn "rm -rf /x" .', 'echo rm -rf /x', 'git commit -m "no rm -rf /x"', 'ls | xargs rm -f']]);
 });
 
+test('find -delete, find -exec rm, rsync --delete and robocopy /MIR are judged as the rm they amount to, below the folders they are given', () => {
+  table(shellWorld().run, [[OUTSIDE, 'find /x -delete', 'find /x -name y -exec rm -rf {} +', 'find . /x \\( -name a -o -name b \\) -print -delete', 'cd /x && find -name y -delete', 'find /x -name y -exec sh -c \'rm -rf "{}"\' \\;', 'rsync -a a/ /x/ --delete --exclude b', 'robocopy a /x //MIR'],
+    [/ is all of your lane's temp folder, /, 'find "$TEMP" -mindepth 1 -delete'], [UNKNOWN, 'find $1 -name y -delete', 'robocopy //MIR a /x'],
+    [null, 'find "$TEMP" -name "*.png" -delete', 'find . -name __pycache__ -prune -exec rm -rf {} +', 'find /x -name y -exec grep -l z {} +', 'rsync -a --delete /x/ "$TEMP/copy/"', 'rsync -a a/ /x/', 'robocopy a /x //E']]);
+});
+
 test('gh: repo edit / visibility / delete are refused; other gh calls pass', () => {
   const w = world(), c = ctx(w);
   for (const cmd of ['gh repo edit --visibility public', 'gh repo delete me/x --yes', 'gh api -X PATCH repos/me/x -f visibility=public', 'gh api --method DELETE repos/me/x'])
