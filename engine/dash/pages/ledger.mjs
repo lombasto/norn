@@ -57,7 +57,8 @@ function weightCell(w) {
 // ui-pass S6: each button states its effect before the click
 export const recAct = (r, project) => (r.state === 'active' && r.kind === 'directive' ? `<button class="ghost" data-act="revoke" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Revoke ${r.id}: the check-in no longer reads it (asks first; can't be undone)`)}">Revoke</button>`
   : r.state === 'in-force' && r.kind === 'decision' ? `<button class="ghost" data-act="overrule" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Overrule ${r.id}: a new decision you type replaces it; this one ends`)}">Overrule</button>` : '');
-const states = r => `${chip(r.state)}${r.data.fyi ? ' ' + chip('needs', 'FYI') : ''}${r.kind === 'decision' ? decMark(r) : ''} ${homeChip(r)}${pendingChips(r)}`;
+const stateChip = r => (r.over ? `${chip('idle', 'over')} <span class="small mute">${esc(r.over)}</span>` : chip(r.state));   // over: active in the records, but it binds nobody any more (lib/inforce.mjs)
+const states = r => `${stateChip(r)}${r.data.fyi ? ' ' + chip('needs', 'FYI') : ''}${r.kind === 'decision' ? decMark(r) : ''} ${homeChip(r)}${pendingChips(r)}`;
 function row(r, d, ctx) {
   const by = r.kind === 'directive' ? r.data.via ?? r.by : r.by;
   return `<tr id="rec-${esc(r.id)}" data-state="${esc(r.state)}"><td class="id rnw"><button class="lnk" data-act="rec-open" data-id="${esc(r.id)}" title="Open ${esc(r.id)}: who cites it, its history">${esc(r.id)}</button></td>
@@ -88,6 +89,7 @@ function mailTable(m, d, ctx) {
     ${more ? `<div style="padding:10px 14px"><button class="ghost" data-act="sub-more">Show older (${int(Math.min(SUB_CAP, left))} more of ${int(left)})</button></div>` : ''}</div>`;
 }
 const HELP = `<details class="lhelp"><summary aria-label="About the records">?</summary><div class="small">Only <b>active</b> directives and <b>in-force</b> decisions bind the check-in.
+  A directive is <b>over</b> once its expiry has passed or the lanes it was given to are archived: it binds nobody, though nobody closed it.
   <b>Weight</b>: <b>cited</b> counts the other records, runs, run notes and ledger lines that name the record; <b>conflicts</b> are possible duplicate directives and owner overrules;
   <b>stood</b> is how long it was in force; a <b>violation</b> shows only where a guard or Norn's scope hook recorded one citing it. Tap an id for who cites it.
   <b>Mail</b> is what the agents wrote to each other, newest first: to read, nothing to answer.</div></details>`;
@@ -115,7 +117,7 @@ export function records(d, ctx) {
 function history(r, ctx, px) {
   return `<ol class="small mono rhist">${(r.history || []).map(h => `<li>${esc(h.seq)} ${fmtTime(h.ts, ctx.now)} ${esc(h.ev)} by ${esc(h.by)}${h.data?.text && h.ev !== 'create' ? ': ' + proseLine(h.data.text, px) : ''}</li>`).join('')}</ol>`;
 }
-export function recordHead(r) { return `<b>${esc(r.id)}</b> <span class="small">${chip(r.state)} ${r.kind}</span>`; }
+export function recordHead(r) { return `<b>${esc(r.id)}</b> <span class="small">${stateChip(r)} ${r.kind}</span>`; }
 export function renderRecord(r, d, ctx = {}) {
   if (!r) return '<p class="small mute">record not found (refresh the page)</p>';
   const w = r.weight, p = d.project, px = proseCx(d, ctx), kv = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`, list = (xs, f) => (xs.length ? xs.map(f).join(' ') : '<span class="mute">none</span>');
@@ -123,7 +125,7 @@ export function renderRecord(r, d, ctx = {}) {
   const nums = w ? `${kv('cited', `${int(w.cited.total)} <span class="mute">(records ${int(w.cited.records)} · runs ${int(w.cited.runs)} · notes ${int(w.cited.notes)} · ledger lines ${int(w.cited.ledger)})</span>`)}
     ${kv('edits', int(w.edits))}${kv('supersedes', list(w.supersedes, x => idChip(x, px)))}${w.superseded_by ? kv('superseded by', idChip(w.superseded_by, px)) : ''}
     ${kv('conflicts', w.conflicts.length ? `<ul class="rlist">${w.conflicts.map(c => `<li>${/^(DIR|DEC)-/.test(c.id) ? idChip(c.id, px) : esc(c.id)}: ${proseLine(c.why, px)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}
-    ${kv('age', `${days(w.age_days)} · stood ${days(w.stood_days)}${IN_FORCE.includes(r.state) ? ' (still in force)' : ''}`)}
+    ${kv('age', `${days(w.age_days)} · stood ${days(w.stood_days)}${IN_FORCE.includes(r.state) && !r.over ? ' (still in force)' : ''}`)}
     ${kv('violations', w.violations.length ? `<ul class="rlist">${w.violations.map(x => `<li>${esc(x.source)}${x.run ? ` ${idChip(x.run, px)}` : ''}${x.at ? ` · ${fmtTime(x.at, ctx.now)}` : ''}: ${proseLine(x.why, px)}</li>`).join('')}</ul>` : '<span class="mute">none recorded</span>')}
     ${kv('cited by runs', list(w.by.runs, x => idChip(x, px)))}${kv('lanes', list(w.by.lanes, x => idChip(`L:${x}`, px)))}${kv('records', list(w.by.records, x => idChip(x, px)))}
     ${kv('notes', w.by.notes.length ? `<ul class="rlist mono small">${w.by.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}` : '';

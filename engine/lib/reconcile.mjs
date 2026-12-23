@@ -8,6 +8,7 @@
 import { loadShared, homeOf, homeOfId, record, authorOf, OWNER } from './records.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { wordsOf, jaccard } from './dupdirs.mjs';
+import { ordersInForce } from './inforce.mjs';
 import { overlapOf } from './claims.mjs';
 
 // the rules as data: per kind the active records and their text; the link kinds that make a pair; the card's lane
@@ -25,7 +26,7 @@ const LINK_OF = { directive: 'dir', decision: 'dec' };
 const recordsOf = stateDir => {
   const R = loadRoadmap(stateDir), st = loadShared(stateDir, 'question');
   const pick = (k, list) => list.filter(RECONCILE.kinds[k].active).map(x => ({ id: x.id, kind: k, text: RECONCILE.kinds[k].text(x) ?? '', links: x.links || [], rec: x }));
-  return { R, st, all: [...pick('item', Object.values(R.items)), ...pick('directive', Object.values(st.items)), ...pick('decision', Object.values(st.items))] };
+  return { R, st, all: [...pick('item', Object.values(R.items)), ...pick('directive', ordersInForce(st.items, Date.now())), ...pick('decision', Object.values(st.items))] };
 };
 // a lane link names the item's own home's lane unless it is qualified (lane:b/x)
 const laneOf = (link, home) => { const n = link.slice(5); return n.includes('/') ? { home: n.split('/')[0], lane: n.split('/')[1] } : { home, lane: n }; };

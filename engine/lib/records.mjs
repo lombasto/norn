@@ -870,6 +870,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'directive') {
     if (ev === 'create') {
       str(d.text, 'text'); via(d.via, ['dashboard', 'talk', 'chat', 'cli']); list(d.scope, 'scope'); str(d.expires_utc, 'expires_utc', { req: false });
+      if (d.expires_utc && Number.isNaN(Date.parse(d.expires_utc))) fail(`expires_utc "${d.expires_utc}" is no date: the directive would never run out (inforce.mjs)`);
       list(d.distinct_from, 'distinct_from'); repoPaths(d.paths);   // gap #5: the active DIRs this one was created next to on purpose (--new): no duplicate row
     }
     if (ev === 'done') list(d.refs, 'refs', { req: true });

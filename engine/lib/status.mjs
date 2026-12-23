@@ -10,6 +10,7 @@ import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
+import { ordersInForce, ordersOver } from './inforce.mjs';
 import { liveRuns } from './capacity.mjs';
 import { sweepLost } from './lost.mjs';
 import { STALE_MS } from './heartbeat.mjs';
@@ -203,13 +204,13 @@ function runLine(r, lastCk, rel) {
  *      CI runner booted minutes ago records every running run of the fixture lost to a reboot) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
-function steeringLines(B, pz, dirs, state, now) {
+function steeringLines(B, pz, dirs, over, state, now) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   const L = ['## Steering (BUDGET; future dispatch only)'];
   L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}${B.max_agy !== undefined ? `; max_agy=${cs(B.max_agy)}` : ''}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
   L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}${B.agy_model || B.agy_effort || B.max_agy !== undefined ? `; agy_model=${B.agy_model || BUILT_IN.defaults.agy}; agy_effort=${B.agy_effort || 'high'}` : ''}`);
   L.push(`- pause: ${pz ? `${pz.label}${pz.by ? ` by ${pz.by}` : ''}${pz.at ? ` since ${pz.at.slice(0, 16)}Z` : ''}${pz.why ? ` (${pz.why})` : ''} - ${PAUSE_MODES[pz.mode].says}` : 'none'}`);
-  L.push(`- directive count: ${dirs.length} active (listed under ## Records; below DECISION-RULES stops and owner-only asks)`);
+  L.push(`- directives in force: ${dirs.length} (listed under ## Records; below DECISION-RULES stops and owner-only asks)${over ? `; ${over} more are over, their expiry passed or their lanes archived: not listed, they bind nobody` : ''}`);
   const lanes = Object.entries(B.lanes || {});
   if (lanes.length) for (const [k, v] of lanes) L.push(`- lane override ${k}: executor=${ps(v.executor)}; effort=${v.effort || '(executor default)'}`);
   else L.push('- lane overrides: none (auto)');
@@ -309,11 +310,11 @@ export function buildStatus(o) {
   const paused = o.paused || pauseFiles(o.state), lastTickF = path.join(o.state, 'last-tick.txt');
   const lastCk = fs.existsSync(lastTickF) ? new Date(fs.readFileSync(lastTickF, 'utf8').trim()) : new Date(now.getTime() - 12 * 3600000);
   sweepLost(o.state, { staleMs, by: 'status', ...o.sweep });
-  const st = loadState(o.state), items = Object.values(st.items), dirs = items.filter(i => i.kind === 'directive' && i.state === 'active');
+  const st = loadState(o.state), items = Object.values(st.items), dirs = ordersInForce(items, now.getTime());
   const pz = readPause(paused);
   const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
   if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), name: o.project, ...o.ci }), '');
-  L.push(...steeringLines(B, pz, dirs, o.state, now), '');
+  L.push(...steeringLines(B, pz, dirs, ordersOver(items, now.getTime()).size, o.state, now), '');
   const rc = runCountsSection(o, B, items, now, lastCk, staleMs);
   L.push(...rc.lines, '');
   L.push(...recordLines(st, items, dirs, o.state, now), '');

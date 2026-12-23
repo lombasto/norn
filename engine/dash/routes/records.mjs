@@ -7,6 +7,7 @@
 import { NID } from '../../lib/nid.mjs';
 import { statA } from '../../lib/fsnap.mjs';
 import { recordWeights, ageOf } from '../../lib/recordweight.mjs';
+import { ordersOver } from '../../lib/inforce.mjs';
 
 /** the weighed rows' rebuilds and, for the last 20, which keys moved (records-speed.test: a warm GET rebuilds nothing; a red names the key) */
 export const recordsBuilds = { n: 0, why: [] };
@@ -42,9 +43,9 @@ export default cx => {
   const titleOf = i => { const t = String((i.kind === 'directive' ? i.data?.text : i.data?.question ?? i.data?.choice) ?? '').split('\n').map(x => x.trim()).find(Boolean) ?? '';
     return t.length > TITLE ? t.slice(0, TITLE - 1) + '…' : t; };
   const counts = w => (w ? Object.fromEntries([['cited', w.cited.total], ['edits', w.edits], ['supersedes', w.supersedes.length], ['conflicts', w.conflicts.length], ['violations', w.violations.length]].filter(([, n]) => n)) : null);
-  const rowOf = (p, S, W, i) => { const w = W[i.id], d = Object.fromEntries(ROW_DATA.filter(x => i.data?.[x]).map(x => [x, i.data[x]]));
+  const rowOf = (p, S, W, i, over) => { const w = W[i.id], d = Object.fromEntries(ROW_DATA.filter(x => i.data?.[x]).map(x => [x, i.data[x]]));
     if (i.data?.made_under?.below_floor || i.data?.made_under?.judged === 'none') d.made_under = i.data.made_under;
-    return { id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, title: titleOf(i), data: d, ...(i.superseded_by ? { superseded_by: i.superseded_by } : {}),
+    return { id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, title: titleOf(i), data: d, ...(over ? { over } : {}), ...(i.superseded_by ? { superseded_by: i.superseded_by } : {}),
       weight: w ? { ...counts(w), age_days: w.age_days, stood_days: w.stood_days } : null, ...foreign(p, S, i.id) }; };
   // records-speed S1 (RM-b-82): the weighed rows kept per project on what they were made from - the fold (a new object after any append),
   // the ledger's lines, the notes' versions and the refusals (each the same object until it changes), so a GET with none of them moved
@@ -59,8 +60,9 @@ export default cx => {
     recordsBuilds.n++; recordsBuilds.why = [...recordsBuilds.why, moved].slice(-20);
     if (!tokenCaches.has(p.name)) tokenCaches.set(p.name, new Map());
     const W = recordWeights(S.items, { ledger, notes: notes.list, refusals: refused, cache: tokenCaches.get(p.name) });
+    const over = ordersOver(S.items, Date.now());   // an active order that is over (its expiry passed, its lanes archived) binds nobody: with the ended ones
     const rows = Object.values(S.items).filter(i => KINDS.includes(i.kind)).reverse().sort((a, b) => (String(a.created) < String(b.created)) - (String(a.created) > String(b.created)))
-      .map(i => { const row = rowOf(p, S, W, i), force = IN_FORCE.includes(i.state); return { row, group: force ? 'force' : 'ended', lane: row.data.lane ?? null, cited: row.weight?.cited ?? 0, stood: force ? null : row.weight?.stood_days }; });
+      .map(i => { const row = rowOf(p, S, W, i, over.get(i.id)), force = IN_FORCE.includes(i.state) && !over.has(i.id); return { row, group: force ? 'force' : 'ended', lane: row.data.lane ?? null, cited: row.weight?.cited ?? 0, stood: force ? null : row.weight?.stood_days }; });
     const v = { S, ledger, notes: notes.sig, refused, W, rows }; kept.set(p.name, v); return v;
   }
   const aged = (x, now) => { if (!x.row.weight) return x.row; const age = ageOf(x.row.created, now); return { ...x.row, weight: { ...x.row.weight, age_days: age, stood_days: x.stood ?? age } }; };
@@ -93,8 +95,8 @@ export default cx => {
   async function record(p, url) {
     const id = url.searchParams.get('id') ?? '', { S, W, rows } = await weighed(p), i = S.items[id];
     if (!i || !KINDS.includes(i.kind)) throw fail(404, `no directive or decision ${id} in ${p.name}`);
-    const { age_days, stood_days } = aged(rows.find(x => x.row.id === id), Date.now()).weight;   // the GET's ages, as the row's
-    return { project: p.name, record: { id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, updated: i.updated, data: i.data, history: i.history, superseded_by: i.superseded_by ?? null, weight: { ...W[i.id], age_days, stood_days }, ...foreign(p, S, i.id) } };
+    const row = rows.find(x => x.row.id === id), { age_days, stood_days } = aged(row, Date.now()).weight;   // the GET's ages, as the row's
+    return { project: p.name, record: { id: i.id, kind: i.kind, state: i.state, ...(row.row.over ? { over: row.row.over } : {}), by: i.by, created: i.created, updated: i.updated, data: i.data, history: i.history, superseded_by: i.superseded_by ?? null, weight: { ...W[i.id], age_days, stood_days }, ...foreign(p, S, i.id) } };
   }
   return {
     routes: {

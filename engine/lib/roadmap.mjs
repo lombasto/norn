@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, readEvents, recordsFile, loadState, loadShared, homeOf, laneIdIn, laneNameIn, homeOfId, copyItems } from './records.mjs';
+import { ordersInForce } from './inforce.mjs';
 import { deliverablesView, deliverableConfig, lastInstall, mergeTimes, deliversOf } from './deliverables.mjs';
 import { scanRepo, makeGit } from './dlvgit.mjs';
 import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
@@ -355,7 +356,7 @@ export function unplacedOf(nodes, W) {
     out.push({ kind: 'lane', id: W.lane(l), why: `${plural(rs.length, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}` });
   for (const d of W.dlv) if ((d.state === 'done' || d.state === 'unknown') && !d.superseded && !d.dropped && !['superseded', 'dropped'].includes(d.record_state) && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
     out.push({ kind: 'dlv', id: d.id, why: `${d.branch} DONE ${Number(d.days ?? 0).toFixed(0)} d, not on main` });
-  for (const i of Object.values(W.items)) if (i.kind === 'directive' && i.state === 'active' && !L.dir.includes(i.id))
+  for (const i of ordersInForce(W.items, W.now)) if (!L.dir.includes(i.id))
     out.push({ kind: 'dir', id: i.id, why: String(i.data?.text ?? '').replace(/\s+/g, ' ').slice(0, 90) });
   return out;
 }

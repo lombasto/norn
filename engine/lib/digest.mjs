@@ -32,6 +32,7 @@ import { slopOn } from './policy.mjs';
 import { adviceDigestRow } from './advice.mjs';
 import { critiqueRows } from './critique.mjs';
 import { dupPairs } from './dupdirs.mjs';
+import { ordersInForce } from './inforce.mjs';
 import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mjs';
 import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
@@ -134,7 +135,7 @@ function questions(items, { now, byId, bare }) {
 
 function directives(items, { now }) {
   const cites = items.filter(i => i.kind === 'decision' || i.kind === 'run').map(i => JSON.stringify([i.data, i.history.map(h => h.data)]));
-  return items.filter(i => i.kind === 'directive' && i.state === 'active' && now - Date.parse(i.created) <= WINDOW_H * H)
+  return ordersInForce(items, now).filter(i => now - Date.parse(i.created) <= WINDOW_H * H)
     .filter(i => { const re = new RegExp(`\\b${i.id}(?!\\d)`); return !cites.some(t => re.test(t)); })
     .map(i => ({ id: i.id, text: String(i.data.text || '').split('\n')[0].slice(0, 200), hours: age(now, i.created) }));
 }
@@ -218,8 +219,8 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // META-DOD 3: the plan reviews with findings (or no clean end) the check-in has not reviewed yet - the builds they hold wait for it
   const cr = critiqueRows(st.items);
   if (cr.length) sections.critique = cr;
-  // gap #5: two active directives where the newer restates the older - the check-in folds them (supersede the older by the newer)
-  const dd = dupPairs(st.items);
+  // gap #5: two directives in force where the newer restates the older - the check-in folds them (supersede the older by the newer)
+  const dd = dupPairs(st.items, undefined, now);
   if (dd.length) sections.dupdirs = dd;
   // GAP-12: a running lane whose changed files overlap a remote branch / open PR (overlap.mjs; the tick and a lane start refresh the
   // cache, the digest only reads it) - the check-in decides: carry on, rebase onto it, or ask the owner

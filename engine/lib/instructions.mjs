@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates } from './setup.mjs';
 import { loadState } from './records.mjs';
+import { ordersInForce } from './inforce.mjs';
 import { NID } from './nid.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
@@ -379,7 +380,7 @@ function pathCandidate(tok, vars) {
 /**
  * Read-only hints over the hand-written rows (a generated target is linted through its source): missing-path, unknown-command,
  * duplicate (a paragraph of >= 120 chars in two files), stale-citation (a DIR- / DEC- id that was revoked / superseded / overruled),
- * directive-clash (an active directive newer than the file shares a `term` with a line of opposite polarity - never / always).
+ * directive-clash (a directive in force newer than the file shares a `term` with a line of opposite polarity - never / always).
  * o: { project, commands (Set), home } -> [{ id, path, kind, line, text }]
  */
 export function lint(rows, { project: p = {}, commands = knownCommands(), home } = {}) {
@@ -387,8 +388,7 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
   home = fwd(home || process.env.USERPROFILE || process.env.HOME || '');
   const vars = { home, root: p.root, meta: p.meta, project_dir: p.project_dir, state: p.state, dev: p.dev, name: p.name };
   const bases = [p.root, p.project_dir, p.meta, p.dev, home].filter(Boolean);
-  const items = p.state ? loadState(p.state).items : {};
-  const directives = Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active');
+  const items = p.state ? loadState(p.state).items : {}, directives = ordersInForce(items, Date.now());
   const paras = new Map();
   for (const r of files) {
     const text = readText(r.path) || '', lines = proseLines(text), hint = (kind, line, t, x = {}) => hints.push({ id: r.id, places: [placeOf(r.path, line)], kind, text: t, ...x });

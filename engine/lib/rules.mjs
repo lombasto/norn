@@ -25,6 +25,7 @@ import { frontOf } from './instrchecks.mjs';
 import { generatedLines, withDefaults } from './policy.mjs';
 import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
+import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
 import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
@@ -70,7 +71,7 @@ export function ruleLines(rows, items = {}) {
       for (const x of parts) out.push({ path: fwd(r.path), row: r.id ?? null, kind: r.kind, line: n, raw: x, text: clean(x) });
     }
   }
-  for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && RULE_RE.test(i.data?.text || '')))
+  for (const d of ordersInForce(items, Date.now()).filter(i => RULE_RE.test(i.data?.text || '')))
     out.push({ path: `records:${d.id}`, row: null, kind: 'directive', line: null, raw: d.data.text, text: clean(d.data.text).slice(0, 400) });
   return out.filter(x => x.text.length >= 8);
 }

@@ -132,6 +132,9 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   const fresh = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'v', worktree: t, brief: path.join(p.state, 'briefs', 'v.md'), log: path.join(p.state, 'logs', 'v.log'), notes: path.join(t, 'none.md') } });
   fs.mkdirSync(path.join(p.state, 'hb'), { recursive: true }); fs.writeFileSync(path.join(p.state, 'hb', fresh.id + '.hb'), '{}');
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'x'.repeat(200) + '\nsecond line', via: 'cli' } });
+  record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gone' } }); record(p.state, { kind: 'lane', ev: 'archive', id: 'L:gone', by: 'controller', data: { why: 'landed' } });
+  record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'ran out long ago', via: 'cli', expires_utc: '2026-01-01T00:00:00Z' } });
+  record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'for a lane that is archived', via: 'cli', scope: ['gone'] } });
   const s2 = buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 3 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') });
   assert.match(s2.text, new RegExp(`^- ${old.id} w exited/done\\r?$`, 'm'));
   assert.doesNotMatch(s2.text, new RegExp(`\\*\\*${old.id}\\*\\*`));
@@ -139,6 +142,8 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   assert.match(s2.text, /^  - log logs\/v\.log\r?$/m);
   assert.doesNotMatch(s2.text, /no NOTES/);
   assert.match(s2.text, new RegExp(`^- DIR-\\d+ active: ${'x'.repeat(80)}\\r?$`, 'm'));
+  assert.match(s2.text, /^- directives in force: 1 \(listed under ## Records; [^)]*\); 2 more are over, /m, 'one ran out, one was given to a lane that is archived');
+  assert.doesNotMatch(s2.text, /ran out long ago|for a lane that is archived/, 'what binds nobody is not listed as binding');
 });
 
 test('STATUS prints the speed reading\'s verdict with its age under the workers line; no reading, no line', () => {

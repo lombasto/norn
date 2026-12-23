@@ -6,12 +6,13 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 
 ## 1. Read (in this order, nothing else unless a step needs it)
 - STATUS {{status}}, once, whole; do not grep it again (fresh, from "norn status"; its "## Records" block lists open /
-  answered-unapplied questions, active directives, parked lanes, unreviewed runs; "## Runs" shows running, NEW and unreviewed runs
+  answered-unapplied questions, directives in force, parked lanes, unreviewed runs; "## Runs" shows running, NEW and unreviewed runs
   in full, every other run on one line, paths relative to STATE) and the BUDGET file {{budget}} (a cap of 0 = dispatch nothing on that executor).
 - LEDGER {{ledger}}, once, its LAST 40 lines.
 - Rules, whole: {{rules}}
 - Records: the "## Records" block (ids + states, RECORDS.md). Do not re-ask a subject that has an open Q; never read or edit the generated views.
-- Active directives: the STATUS "## Records" block lists them all, each in its first 80 characters (only these bind);
+- Directives in force: the STATUS "## Records" block lists them all, each in its first 80 characters (only these bind; one that ran
+  out, or whose lanes are all archived, is over and not listed);
   `META rec show DIR-n` gives the full text of one you act on. Obey them above dispatch defaults,
   but below the rules' stops / owner-only asks and the hard safety rules, caps, RATE_OK and one-writer gate below.
   Never interpret a directive as permission to violate section 4, exceed a cap, or dispatch a paused lane.
@@ -91,6 +92,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   `META rec not-an-answer DEC-m --q Q-n --why W`. Either one; the row leaves.
 - Every active DIR and open Q older than a newer OWNER record on the same subject (caps, a lane, an executor):
   `META rec supersede X --by Y --why "<its own words>"`.
+- A directive that asked for one thing, now done (its item shipped, its run landed, its hunks applied): close it the same pass,
+  `META rec done DIR-n --refs <RUN / DLV / DEC ids>`. A standing rule (how the work is done) stays.
 - Every digest row "possible duplicate directives: DIR-a ~ DIR-b" (the newer restates the older): fold them the same pass. When the
   newer covers the older, `META rec supersede DIR-a --by DIR-b --why "restated by DIR-b"`; when the older holds something the newer
   lacks, act on both as one and cite both ids. Never create (or ask for) a directive that restates an active one: name the active DIR.

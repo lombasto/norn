@@ -40,7 +40,9 @@ writer's RUN id from env `META_RUN_ID` (null for the owner). State = fold of eve
 - decision `DEC-n`: lane, question, options, choice, why, cost, source (citation), answers (Q-n, if an owner answer), owner_words
   (verbatim; with answers it answers + applies the open Q in the same write), not_an_answer (true), notify (FYI to owner), on_runs
   [RUN-n]. notanswer: {q, why} (this DEC is not Q-n's answer). overrule (owner): {text, rework_lane}. supersede: {by: DEC-n, why}.
-- directive `DIR-n`: text verbatim, via (dashboard | talk | chat), scope [lanes] optional, expires_utc optional.
+- directive `DIR-n`: text verbatim, via (dashboard | talk | chat), scope [lanes] optional, expires_utc optional. An active one past its
+  expires_utc, or whose scope lanes are all archived, is over: it binds nobody and no list of what binds names it (inforce.mjs). Its
+  state stays active until somebody closes it.
 - lane `L:<name>`: worktree, notes, branch, brief_dir, stage, round_estimate, executor_hint. park: {why, q}. done / archive.
 - run `RUN-n` (runs.jsonl): kind (worker | codex | cli | provider | checkin | talk | interactive | fake), project, lane, stage, round,
   executor, agent, model, effort, worktree, brief, notes, log, final, session_id, transcript, pid, supervisor_pid, budget_min,
