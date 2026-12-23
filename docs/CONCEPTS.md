@@ -74,3 +74,18 @@ What is never removed:
 - anything outside a lane's worktree
 
 The tick does the same by itself, once an hour, with one more rule: the lane's idle age. A lane is idle since the newest start or end of its runs, or, with no run, since its lane record was made. The tick removes a lane's named folders only when every rule above lets them go and the lane has been idle for `policy.build_prune.idle_hours` (default 24) or more. A lane whose age is not known keeps them. With `0` the tick removes none, and `norn lane prune --apply` still works, with no age rule. Each removal is a line of `buildprune.jsonl` by `tick`. One pass stops starting new folders after 2 minutes. The next tick goes on from the first lane that pass did not reach (`<state>/buildprune.next`) and wraps around to the first lane. `norn doctor` prints one line per project that names `build_dirs`: the folders, the age in force, and the count and bytes removed in the last 7 days. The look ends the row of a folder that would go with the lane's idle age, for example `(idle 51 h)`, and `--json` gives it as `idle_h`.
+
+## What Norn removes from the disk
+
+Work leaves files behind: a finished lane's worktree is 10 to 200 MB. Once an hour the tick starts a clean-up pass in a process of its own. `norn clean --project <project.json>` shows what that pass would remove and what stays, each with its size and the reason. It changes nothing. `norn clean --apply [--as <role>]` removes it at once. Who ran it is `--as <role>`, else `META_ROLE`. With neither, it is refused. `--only <step>` runs one step.
+
+The first pass on a project removes nothing. It sends one notice with the size, and the removals start a day later. Each removal writes a line to `<state>/clean.jsonl` before it and one after it, with the lane, the branch and its commit. A pass takes nothing new after 10 minutes, and the next one goes on. `norn doctor` prints one line per project: the last pass, and what went in the last 7 days.
+
+**`worktrees`**: a lane's worktree (a folder under `<state>/wt`) goes `policy.clean.worktree_days` days (default 1) after the lane is archived, whoever archived it. With `0` it stays for good. The branch always stays, so `git worktree add <folder> <branch>` brings the folder back. The folder stays when one of these holds:
+- a lane that names it (by its name, its record, or a run that worked there) is not archived, was archived less than that ago, or has a run that has not ended; or no lane record names it
+- it is locked (`git worktree lock`), or a run is about to work in it
+- it has uncommitted changes, a merge or a rebase under way, or commits that are not on main
+- it has an ignored file that no build makes again. Git deletes those with the worktree and says nothing. `node_modules`, `target`, `.venv`, `__pycache__`, `dist`, `build`, `coverage` and the like are made again, and so are the project's `build_dirs`
+- its work was ruled dropped
+
+The check-in's digest lists each worktree that holds such changes, commits or files as work at risk. A folder git no longer lists goes only when Norn itself had begun to remove it. A link under `<state>/wt` is left alone, and a link inside a removed folder is unlinked, never followed.

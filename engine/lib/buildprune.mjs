@@ -169,7 +169,8 @@ export function pruneDoctorLines(p, now = Date.now()) {
 }
 const isLink = p => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { /* lstat failed: nothing is at the path, so no link; the lane skips it */ return false; } };
 
-const human = (b, more) => `${more ? 'at least ' : ''}${b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(1)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024 ** 3).toFixed(1)} GB`}`;
+/** bytes in words; more: the count stopped early */
+export const human = (b, more) => `${more ? 'at least ' : ''}${b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(1)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024 ** 3).toFixed(1)} GB`}`;
 const SAYS = { goes: () => 'would go', removed: () => 'removed', kept: r => `kept: ${r.why}`, partly: r => `not fully removed (${r.code}): a file in it is in use` };
 /** the plan as lines: one per lane folder, the lane first (tests and BP2's callers read these words) */
 export const pruneLines = (p, { dirs, rows }) => (!dirs.length ? [`${p.name} names no build folders (project.json build_dirs): nothing is removed`]

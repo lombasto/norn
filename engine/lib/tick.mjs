@@ -77,6 +77,7 @@ import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs
 import { dropEnded } from './ratelift.mjs';
 import { tickSavings } from './savings.mjs';
 import { tickPrune } from './buildprune.mjs';
+import { startClean } from './clean.mjs';
 import { fedOf } from './claimsref.mjs';
 import { fireDue } from './chatevents.mjs';
 import { listClaims, localClaims, renewWork, releaseWork, dropAllows, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
@@ -98,7 +99,7 @@ export const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state
 // on a busy machine every tick runs over the limit, so skipping it would leave green PRs open indefinitely.
 export const CAN_WAIT = new Set([
   // timed readings and refreshes behind their own marks (once a window, a day, an hour, 10 min): the next tick finds them still due
-  'derelicts', 'slop', 'models', 'tests', 'speed', 'code', 'bench', 'branches', 'overlap', 'savings', 'prune',
+  'derelicts', 'slop', 'models', 'tests', 'speed', 'code', 'bench', 'branches', 'clean', 'overlap', 'savings', 'prune',
   // starts by code the next tick derives again: a follower's PR, the fixer, a deploy, a PR question - a tick later
   'prs', 'fix', 'deploy', 'prq',
   // the walks over every lane (lanes 9 min, paths 3 min at p95): a pushed branch, a plan stage, an archive, a collision row a tick later;
@@ -311,6 +312,7 @@ function startMaintenance(o, job) {
   job('code', { label: 'code history', onDry: o.spawnCode, run: () => tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }) });
   job('bench', { label: 'dash bench', onDry: o.spawnBench, run: () => tickBench(p, state, { spawnFn: o.spawnBench }) });
   job('branches', { onDry: o.spawnBranches, run: () => tickBranches(p, state, { spawnFn: o.spawnBranches }) });
+  job('clean', { onDry: o.spawnClean, run: () => startClean(p, state, { spawnFn: o.spawnClean, ...(o.now ? { now: o.now().getTime() } : {}) }) });
 }
 
 /**
@@ -789,7 +791,7 @@ function tickPass(o, g = {}) {
     // before the digest (which then lists the idle and stopped ones for the check-in); never fails the tick. tick-limit S2: the roadmap's
     // stages left go in (a tree that did not build: null, the probe of every quiet lane), so its probe skips a lane whose archive day is ahead
     // - with none due tickLanes once left the roadmap unread and probed every quiet landed lane (M1: 129 lanes, not 5)
-    if (!ph.skip('lanes') && (!o.dry || o.lanes)) try { const tr = treeOf(); for (const x of tickLanes(state, { project: p, stop: ph.past('lanes'), roadmap: tr instanceof Error ? null : roadmapLeft(tr ? itemsOf(tr) : [], homeOf(state)?.id ?? null), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, x.act ? `${tag}: reopened ${x.id} - ${x.why}` : x.refused ? `${tag}: ${x.id} (${x.rule}) not archived: ${x.refused}` : `${tag}: archived ${x.id} (${x.rule}; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}) - ${x.why}`); } catch (e) { tickLog(state, `${tag}: lanes: ${e.message}`); }
+    if (!ph.skip('lanes') && (!o.dry || o.lanes)) try { const tr = treeOf(); for (const x of tickLanes(state, { project: p, stop: ph.past('lanes'), roadmap: tr instanceof Error ? null : roadmapLeft(tr ? itemsOf(tr) : [], homeOf(state)?.id ?? null), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, x.act ? `${tag}: reopened ${x.id} - ${x.why}` : x.refused ? `${tag}: ${x.id} (${x.rule}) not archived: ${x.refused}` : `${tag}: archived ${x.id} (${x.rule}) - ${x.why}`); } catch (e) { tickLog(state, `${tag}: lanes: ${e.message}`); }
     ph.lap('lanes');
     // lane-collide S1c: this home's collisions into collide.json (the digest reads it), the told mails, the stale corrections - after the
     // merge latch and the lane archive (a merged or archived lane is no open work), before the digest; never fails the tick
