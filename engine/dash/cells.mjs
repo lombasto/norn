@@ -69,7 +69,6 @@ export function stateOf(text) {
   if (t.startsWith('withdrawn')) return ['idle', 'withdrawn'];
   return ['idle', t || '-'];
 }
-export const runChip = s => chip({ running: 'running', exited: 'done', finished: 'done', alive: 'running', stopped: 'idle', lost: 'lost', killed: 'bad' }[s] ?? 'idle', s ?? '-');
 export const projTag = (ctx, p) => ctx.project === 'all' && p ? `<span class="id">${esc(p)}</span> ` : '';
 // NORN-DASH-1123 item 6: the homes' display names (the strip's home_names, set by index.html); the id stays the key, a home with no name shows its id
 let HOME_NAMES = Object.create(null);
