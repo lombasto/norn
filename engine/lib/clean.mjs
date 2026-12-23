@@ -14,7 +14,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeGit } from './dlvgit.mjs';
 import { withDefaults } from './policy.mjs';
-import { ENGINE } from './config.mjs';
+import { ENGINE, loadMachine, metaRoot } from './config.mjs';
+import { ledgerConfig } from './ledger.mjs';
 import { withLock } from './records.mjs';
 import { testOwner } from './derelict.mjs';
 import { scratchRoot } from './scratch.mjs';
@@ -23,7 +24,7 @@ import { atomicWrite } from './atomic.mjs';
 import { jsonLines, appendLines } from './jsonl.mjs';
 import { dirSize, human } from './buildprune.mjs';
 import { worktreeRows, laneTempRows } from './cleanwt.mjs';
-import { graphRows, buildRows, toolRows, tempRows, partialRows } from './cleanstores.mjs';
+import { graphRows, partialRows, logRows, buildRows, toolRows, tempRows, gitRows } from './cleanstores.mjs';
 
 export class CleanError extends Error {}
 const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -34,9 +35,11 @@ export const STEPS = [
   { name: 'lane-temp', rows: laneTempRows },
   { name: 'graph', rows: graphRows, every: DAY },
   { name: 'partial', rows: partialRows, every: DAY },
+  { name: 'logs', rows: logRows, every: DAY },
   { name: 'builds', rows: buildRows, every: DAY, machine: true },
   { name: 'tools', rows: toolRows, every: DAY, machine: true },
   { name: 'temp', rows: tempRows, every: DAY, machine: true },
+  { name: 'git', rows: gitRows, every: DAY },   // last: it can take minutes
 ];
 
 // in a state: its last pass; in the state root: when a pass last took each of the machine's steps
@@ -64,12 +67,18 @@ function settle(x, step, { remove, size, ...r }, { apply, by }) {
   return { ...row, act: left ? 'left' : 'gone', ...(left ? { why: left } : {}) };
 }
 
+// the stores of this machine beside the state root: the running engine, Norn's temp folder, the records' backup
+function machineStores() {
+  const meta = metaRoot(), f = path.join(meta, 'local', 'machine.json');
+  let ledger = null; try { ledger = fs.existsSync(f) ? ledgerConfig(loadMachine(f, { meta }), { metaRoot: meta })?.dir ?? null : null; } catch { /* norn doctor says what is wrong with it: its logs wait */ }
+  return { engine: ENGINE, temp: scratchRoot(), ledger };
+}
 /**
  * One pass. o: { apply, by (the role that removes: no default), only ([step names]), due(step) -> bool (asked when its turn comes), until (ms: nothing new after it), now, git, say(row),
- * steps, root (the state root: its locks and the machine's stores), machine ({ engine, temp }: the running engine and Norn's temp folder - none in a test, which must not touch the real ones) } -> { rows (each with act: goes | stays | gone | left), errors: [text], cut (the step the limit stopped) | null, ran: [step names] }
+ * steps, root (the state root: its locks and the machine's stores), machine (machineStores: none in a test, which must not touch the real ones) } -> { rows (each with act: goes | stays | gone | left), errors: [text], cut (the step the limit stopped) | null, ran: [step names] }
  */
 export function cleanPass(p, { apply = false, by = null, only = null, due = () => true, until = Infinity, now = () => Date.now(), git = makeGit(), say = () => {}, steps = STEPS, root = path.dirname(path.resolve(p.state)),
-  machine = process.env.NODE_TEST_CONTEXT || testOwner() ? {} : { engine: ENGINE, temp: scratchRoot() } } = {}) {
+  machine = process.env.NODE_TEST_CONTEXT || testOwner() ? {} : machineStores() } = {}) {
   if (apply && !by) throw new CleanError('a removal names the role that runs it: no by given');
   const none = (only ?? []).find(n => !steps.some(s => s.name === n));
   if (none) throw new CleanError(`no step ${none} (${steps.map(s => s.name).join(', ')})`);

@@ -1,10 +1,12 @@
-// The files Norn makes again when somebody asks for them, and what a killed process left behind (clean.mjs steps graph, builds, tools, temp, partial).
+// The files Norn makes again when somebody asks for them, what a killed process left behind, and what only grows (clean.mjs steps graph, partial, logs, builds, tools, temp, git).
 // Each store had a writer and nobody who ended its data: on one PC (22 December 2026) 4.5 GB of code-graph files in formats no engine reads any more,
 // 26 builds of three Rust helpers, 21 GB of test folders. A step hands out only what goes; a day (or KEEP's days) apart from any live use.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fwd } from './config.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { atomicWrite } from './atomic.mjs';
+import { newerHalf } from './jsonl.mjs';
 import { deliverableConfig } from './deliverables.mjs';
 import { gitDirs } from './gitfacts.mjs';
 import { removeDir } from './mergewt.mjs';
@@ -16,8 +18,8 @@ import { CODE_STORE_SCHEMA, RUST_PARTS, LOCK, binOf, covOf, lockOf, srcOf, store
 import { TOOL_SETS, lockHash } from './slop/toolset.mjs';
 
 const DAY = 864e5;
-/** what each step keeps: the newest trees, and the days a thing nobody uses stays */
-export const KEEP = { trees: 40, fact_days: 7, build_days: 14, tool_days: 14, left_days: 1 };
+/** what each step keeps: the newest trees, the days a thing nobody uses stays, a log's size, and the loose objects and packs git itself lives with (its gc.auto, gc.autoPackLimit) */
+export const KEEP = { trees: 40, fact_days: 7, build_days: 14, tool_days: 14, left_days: 1, log_mb: 5, loose: 6700, packs: 50 };
 
 const entries = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).map(e => ({ name: e.name, path: path.join(dir, e.name), dir: e.isDirectory(), file: e.isFile() })); } catch { return []; /* no such store on this machine */ } };
 // when a file was last written; one that is gone or cannot be read is never old
@@ -111,4 +113,39 @@ export function* partialRows(x) {
   const walk = dir => entries(dir).flatMap(e => (e.dir ? (skip.has(e.path) || fs.existsSync(path.join(e.path, '.git')) ? [] : walk(e.path)) : e.file && /\.\d+(?:\.\w+)?\.tmp$|\.tmp-\d+$/.test(e.name) && x.now() - at(e.path) > KEEP.left_days * DAY ? [e.path] : []));
   const halves = walk(x.state);
   if (halves.length) yield many(x.state, halves, 'half-written files of processes that are gone');
+}
+
+/** logs that are only ever added to: one over KEEP.log_mb loses its older half (a line added in that moment may go with it). No record and no progress.md is among them:
+ *  their whole past is read. x.ledger: the backup's folder, x.temp: Norn's temp folder - a test's pass has neither */
+export function* logRows(x) {
+  const local = path.join(x.root, '..', 'local'), timing = entries(local).filter(e => /^dash-timing-\d+\.jsonl$/.test(e.name)), dead = timing.filter(e => x.now() - at(e.path) > KEEP.build_days * DAY);
+  if (dead.length) yield many(local, dead.map(e => e.path), 'load times of dashboards on ports nobody uses any more');
+  const of = (dir, ...names) => (dir ? names.map(n => path.join(dir, n)) : []);
+  for (const f of [...of(x.state, 'tick.log', 'kills.jsonl', 'notify.jsonl', path.join('mq', 'run.log')), ...of(x.temp, 'kills.jsonl'), ...of(x.ledger, 'sync.log', 'ledger.log', 'push.log'), ...timing.filter(e => !dead.includes(e)).map(e => e.path)]) {
+    const bytes = fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0;
+    if (bytes > KEEP.log_mb << 20) yield { path: fwd(f), note: `the older half of a log over ${KEEP.log_mb} MB`, size: () => ({ bytes: bytes >> 1 }), remove: () => { atomicWrite(f, newerHalf(fs.readFileSync(f, 'utf8'))); return null; } };
+  }
+}
+
+const HOUSE_MIN = 30;   // a repository that had no housekeeping for 19 days took 5.5 min
+/** git's housekeeping in the project's repository, which no git of Norn starts by itself (bounded.mjs noHousekeeping): first the lock of one that was cut, which stops every
+ *  later one, then loose objects and small packs into few packs, at git's own limits. What it drops is git's rule: commits nothing has named for two weeks */
+export function* gitRows(x) {
+  const { repo } = deliverableConfig(x.p), common = gitDirs(repo)?.common;
+  if (!common) return;
+  const store = path.join(common, 'objects'), lock = path.join(store, 'maintenance.lock');
+  if (fs.existsSync(lock)) {
+    const n = days(x.now() - at(lock));
+    if (n < KEEP.left_days) return;   // one is under way
+    yield { path: fwd(lock), note: `the lock of a git housekeeping that was cut ${n} days ago: git has done none since`, size: () => ({ bytes: 0 }), remove: () => removeDir(lock) };
+  }
+  const count = () => Object.fromEntries((x.git(repo, ['count-objects', '-v'], { allowFail: true }) ?? '').split('\n').map(l => { const [k, v] = l.split(': '); return [k, Number(v)]; }));
+  const due = c => c.count >= KEEP.loose || c.packs > KEEP.packs, c = count();
+  if (!due(c)) return;
+  const remove = () => {
+    const r = x.git(repo, ['maintenance', 'run', '--quiet'], { status: true, allowFail: true, timeout: HOUSE_MIN * 60000 });
+    if (!r) return `git was not done in ${HOUSE_MIN} min${removeDir(lock) ? ' and left its lock' : ''}`;
+    return r.code ? `git maintenance ended with ${r.code}: ${r.err.trim().split('\n')[0]}` : due(count()) ? 'git left them as they are' : null;
+  };
+  yield { path: fwd(store), n: c.count, note: `${c.count} loose objects, into packs (git maintenance run; there are ${c.packs})`, size: () => ({ bytes: c.size * 1024 }), remove };
 }

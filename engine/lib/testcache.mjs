@@ -282,10 +282,11 @@ function pruneLog(f, floor, rows, now) {
     atomicWrite(f, rows(since).map(r => JSON.stringify(r) + '\n').join(''));
   } catch { /* no log yet, or a backup or scan program holds it: the old log stays whole, a later start tries again */ }
 }
-/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
+/** drop results past RESULT_TTL_MS, a killed run's lock (its name is the content's, so no later run takes it over) after a day, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
 export function prune(dir, now = Date.now()) {
   let names = []; try { names = fs.readdirSync(dir); } catch { return; /* no cache folder yet: nothing to prune, the first run makes it */ }
   for (const n of names.filter(n => /^[0-9a-f]{40}\.json$/.test(n))) { const r = readJson(path.join(dir, n)); if (!r || now - Date.parse(r.at) > RESULT_TTL_MS) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* another run removed it first: the next file goes on */ } } }
+  for (const f of names.filter(n => /^[0-9a-f]{40}\.lock$/.test(n)).map(n => path.join(dir, n))) try { if (now - fs.statSync(f).mtimeMs > 86400e3) fs.unlinkSync(f); } catch { /* let go since */ }
   pruneLog(logFile(dir), 256 * 1024, since => cacheLog(dir, { since }), now);
   pruneLog(casesFile(dir), 4 * 1024 * 1024, since => caseLog(dir, { since }), now);
 }

@@ -369,6 +369,11 @@ test('B1 (e) prune rewrites a log past its floor only when its first row is past
   assert.deepEqual(cacheLog(old).map(r => r.n), Array.from({ length: 300 }, (_, i) => i + 1), 'the 9-day row gone, the young ones in order');
   assert.deepEqual(fs.readdirSync(old), ['log.jsonl'], 'no temp file left');
 });
+test('prune: the lock a killed run left in the cache goes after a day, a younger one and any other file stay', () => {
+  const dir = mkTmp('meta-tc-lock-'), now = Date.now(), at = (n, days) => { const f = path.join(dir, n), t = new Date(now - days * 86400e3); fs.writeFileSync(f, '{}'); fs.utimesSync(f, t, t); return n; };
+  at(`${'a'.repeat(40)}.lock`, 2); const stay = [at(`${'b'.repeat(40)}.lock`, 0.5), at('other.lock', 9)];
+  tc.prune(dir, now); assert.deepEqual(fs.readdirSync(dir).sort(), stay.sort());
+});
 test('B1 (f) prune with the rename held (EBUSY): no throw, the log whole, no temp file left', () => {
   const now = Date.parse('2026-12-12T12:00:00Z'), dir = oldLog(9, now), before = fs.readFileSync(path.join(dir, 'log.jsonl')), rename = fs.renameSync;
   fs.renameSync = () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); };

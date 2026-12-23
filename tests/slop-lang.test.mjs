@@ -12,6 +12,7 @@ import * as rs from '../engine/lib/slop/lang/rs.mjs';
 import * as py from '../engine/lib/slop/lang/py.mjs';
 import { ruffArgs } from '../engine/lib/slop/lang/py.mjs';
 import { makeTool } from '../engine/lib/slop/tools.mjs';
+import { TOOL_SETS, lockHash } from '../engine/lib/slop/toolset.mjs';
 import { CODE, COMMENT, STRING, QUOTE } from '../engine/lib/slop/scan.mjs';
 import { snapshot } from '../engine/lib/slop/loc.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -121,6 +122,12 @@ test('LP selects ERA001 beside the project\'s own ruff config (which does not se
   assert.deepEqual(r.blocks, []);
   assert.deepEqual(ruffArgs(['a.py'], ['ERA001']), ['ruff', 'check', '--output-format', 'json', '--no-cache', '--force-exclude', '--extend-select', 'ERA001', 'a.py']);
   assert.ok(!ruffArgs(['a.py']).includes('--extend-select'), 'no select: the project\'s config alone');
+});
+test('ESLint writes no compile cache: its entries are keyed by the run\'s folder, which is new each time, so none was ever read again', () => {
+  const root = mkTmp('meta-slop-eslint-'), home = path.join(root, 'state', 'tools', 'lint', lockHash(fs.readFileSync(path.join(TOOL_SETS, 'lint', 'package-lock.json'))));
+  put(home, { 'node_modules/eslint/bin/eslint.js': "process.stdout.write(JSON.stringify([{ filePath: require('path').join(process.cwd(), 'a.mjs'), messages: [], off: process.env.NODE_DISABLE_COMPILE_CACHE ?? null }]));\n" });
+  const env = { ...process.env, META_ROOT: root }; delete env.META_RUN_STATE;
+  assert.deepEqual(JSON.parse(makeTool({ env })({ tool: 'eslint', rules: {}, config: null }, 'head', { texts: new Map([['a.mjs', 'x\n']]) })), [{ filePath: 'a.mjs', messages: [], off: '1' }]);
 });
 test('LP with no uv on PATH: a side with no touched file under a ruff config has nothing to lint (no uv asked for); one under a config could not run', () => {
   const env = { PATH: '' }, texts = new Map([['tests/t.py', 'X = 1\n']]), at = configs => ({ git: '/r/.git', select: [], configs });

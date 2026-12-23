@@ -172,7 +172,8 @@ function eslintRun(t, run, texts, env) {
     const repo = typeof run.config === 'string';
     if (repo) fs.writeFileSync(path.join(dir, 'repo.eslint.config.mjs'), run.config);
     fs.writeFileSync(path.join(dir, 'eslint.config.mjs'), eslintConfig({ ...run, repo }));
-    const r = spawnSync(process.execPath, [path.join(home, ...t.bin), '-f', 'json', '--no-warn-ignored', ...texts.keys()], { cwd: dir, env, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
+    // ESLint's own start turns on Node's compile cache in the temp folder, keyed by path: this folder is new each time, so every check left entries no other one reads (294 MB)
+    const r = spawnSync(process.execPath, [path.join(home, ...t.bin), '-f', 'json', '--no-warn-ignored', ...texts.keys()], { cwd: dir, env: { ...env, NODE_DISABLE_COMPILE_CACHE: '1' }, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
     if (r.error) throw r.error;
     if ((r.status !== 0 && r.status !== 1) || !r.stdout.trim()) throw new Error(`eslint exited ${r.status}${r.stdout.trim() ? '' : ' with no report'}: ${String(r.stderr).trim().split('\n').slice(-2).join(' ')}`);
     return JSON.stringify(JSON.parse(r.stdout).map(x => ({ ...x, filePath: path.relative(dir, x.filePath) })));

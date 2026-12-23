@@ -97,11 +97,13 @@ The check-in's digest lists each worktree that holds such changes, commits or fi
 
 A git worktree somebody made in it is judged like a lane's worktree, and keeps the folder while it holds work. A program that still works in the folder keeps it whole. `TMP`, and with it Git Bash's `/tmp`, stays the machine's: every Git Bash on the machine shares one `/tmp`, that of the first one started. What must outlive the lane goes in its NOTES folder.
 
-Once a day the pass also takes what Norn makes again when it is needed, and what a killed process left:
+Once a day the pass also takes what Norn makes again when it is needed, what a killed process left, and what only grows:
 - **`graph`**: files of the code graph in an older format, its snapshots past the newest 40, and the facts no kept snapshot needs. A commit asked for later is read again.
 - **`partial`**: half-written files in the state folder, a day old or more.
+- **`logs`**: the older half of a log over 5 MB: the tick's, the kills, the notices, the merge queue's, the backup's, and the dashboard's load times. The load times of a port nobody used for 14 days go whole. A record is never cut.
 - **`builds`**: programs built from older sources of Norn's Rust helpers, 14 days after a newer one was built; cargo's build folders when nothing was built in them for 14 days.
 - **`tools`**: the checkers' installs of an older lock file after 14 days, and the folders of checks that were killed.
 - **`temp`**: folders in `<temp>/norn` that nothing touched for a day and no process names.
+- **`git`**: git's own housekeeping (`git maintenance run`) in the project's repository, once it has 6,700 loose objects or more than 50 packs, git's own limits. Git starts it by itself at the end of a commit or a fetch. Cut there by a time limit, it leaves a lock, and from then on it never runs again. So the git of Norn and of its runs starts none, and this step does it, with 30 minutes to finish. It also removes such a lock after a day. As always with git, a commit that no branch, tag or log has named for two weeks may go.
 
-The last three belong to the machine, not to one project: the first project's pass of a day takes them for all.
+`builds`, `tools` and `temp` belong to the machine, not to one project: the first project's pass of a day takes them for all.

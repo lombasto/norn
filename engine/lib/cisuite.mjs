@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { globToRe } from './dlvgit.mjs';
+import { noHousekeeping } from './bounded.mjs';
 
 const fwd = s => s.split('\\').join('/');
 
@@ -78,16 +79,12 @@ export function judge(fails, known) {
 // wt-reds: META_RESULT / META_RESULT_DIR (the worker's own result file): a fake executor a test spawns would write into it (or throw).
 export const CALLER_ENV = ['META_RUN_ID', 'META_RUN_STATE', 'META_ROLE', 'META_STATE', 'META_PROJECT', 'META_SESSION_ID', 'META_RESUMES',
   'META_NOTES', 'META_JOB', 'META_PARENT_RUN', 'META_RESULT', 'META_RESULT_DIR', 'CLAUDECODE'];
-// META-TEST-TRIM: git's auto maintenance (gc / maintenance --auto after a commit, fetch or push) is one more process per git write
+// META-TEST-TRIM: git's auto maintenance (after a commit, fetch or push) is one more process per git write
 // in the suite's temp repos and nothing under test; on Windows it cost ~1/4 of a git-heavy test (mergeq main-red 70 s -> 54 s).
-const SUITE_GIT = [['maintenance.auto', 'false'], ['gc.auto', '0']];
 /** env -> the suite's env: without NODE_TEST_CONTEXT (a ci-suite started from a test runs its files) and without CALLER_ENV; git
- *  auto maintenance off (appended to any GIT_CONFIG_COUNT entries the caller set). */
+ *  auto maintenance off (noHousekeeping). */
 export const suiteEnv = env => {
-  const e = Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'NODE_TEST_CONTEXT' && !CALLER_ENV.includes(k.toUpperCase())));
-  let n = Number(e.GIT_CONFIG_COUNT) || 0;
-  for (const [k, v] of SUITE_GIT) { e['GIT_CONFIG_KEY_' + n] = k; e['GIT_CONFIG_VALUE_' + n] = v; n++; }
-  e.GIT_CONFIG_COUNT = String(n);
+  const e = noHousekeeping(Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'NODE_TEST_CONTEXT' && !CALLER_ENV.includes(k.toUpperCase()))));
   e.NORN_NO_TOOL_INSTALL = '1';   // DEC-a-810: a test file installs no slop tool from the network; slop-secrets owns the one real install
   return e;
 };

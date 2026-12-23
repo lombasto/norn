@@ -13,6 +13,8 @@ import { settled } from './helpers/settled.mjs';
 import { waitFor, supervisorAlive } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
+const NORN = path.resolve('engine/bin/norn.mjs');
+
 test('the folder: one a lane beside Norn\'s own in the machine\'s temp folder, two installs apart; a check-in and a run of no lane have one each; a test\'s state holds its own', () => {
   const S = path.resolve('/x/norn/state/proj'), T = path.resolve('/y/norn/state/proj'), dir = lanesTemp(S), of = o => path.relative(dir, runTemp({ state: S, run: 'RUN-7', ...o }));
   assert.equal(path.dirname(dir), `${scratchRoot()}-lanes`); assert.match(path.basename(dir), /^proj-[0-9a-f]{6}$/); assert.notEqual(lanesTemp(T), dir);
@@ -41,4 +43,14 @@ test('a run has its lane\'s folder as TEMP and TMPDIR, made for it, and TMP as t
   const own = fs.realpathSync.native(path.dirname(S)) + path.sep + ['kestrel', 'tmp', 'demo'].join(path.sep), tmp = process.env.TMP ?? '';
   assert.deepEqual(await saw('demo'), [own, tmp, own, scratchRoot()]); assert.ok(fs.statSync(own).isDirectory());
   assert.deepEqual(await saw('demo', { env: { TEMP: '${env:NORN_NO_SUCH}D:/mine', TMPDIR: null } }), ['D:/mine', tmp, '', scratchRoot()]);
+});
+
+test('what `norn run` starts has git\'s own housekeeping switched off: cut at the run\'s end it would leave its lock in the repository (clean-stores.test.mjs)', async () => {
+  const S = mkTmp('run-temp-'), wt = path.join(path.dirname(S), 'wt'), brief = path.join(wt, 'brief.md'), NAMES = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
+  fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(brief, `mode: done\nenv: ${NAMES.join(',')}\n`);
+  const r = spawnSync(process.execPath, [NORN, 'run', '--executor', 'fake', '--lane', 'demo', '--brief', brief, '--worktree', wt, '--no-tick', '--state', S, '--locks', path.join(path.dirname(S), 'locks')],
+    { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_CONFIG_'))), META_ROOT: path.dirname(S) }, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const run = Object.values(loadState(S).items).find(i => i.kind === 'run'); await waitFor(() => settled(loadState(S).items[run.id]), { producer: supervisorAlive(S, () => loadState(S).items[run.id]), what: 'the run ended' });
+  const text = fs.readFileSync(run.data.log, 'utf8'); assert.deepEqual(NAMES.map(n => text.match(new RegExp(`^fake env ${n}=(.*?)\\r?$`, 'm'))?.[1]), ['1', 'maintenance.auto', 'false']);
 });

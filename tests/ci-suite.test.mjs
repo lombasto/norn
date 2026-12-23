@@ -204,9 +204,9 @@ test('tests/helpers/tmp.mjs: importing it drops the calling run identity (CALLER
 test('suiteEnv: the temp repos of the suite skip git auto maintenance (a gc / maintenance process per commit or fetch, not under test); the git config entries of a caller are kept', () => {
   const e = suiteEnv({ PATH: 'p' });
   const cfg = Object.fromEntries(Array.from({ length: Number(e.GIT_CONFIG_COUNT) }, (_, i) => [e['GIT_CONFIG_KEY_' + i], e['GIT_CONFIG_VALUE_' + i]]));
-  assert.deepEqual(cfg, { 'maintenance.auto': 'false', 'gc.auto': '0' });
+  assert.deepEqual(cfg, { 'maintenance.auto': 'false' }); assert.equal(spawnSync('git', ['config', '--get', 'maintenance.auto'], { env: suiteEnv(process.env), encoding: 'utf8', windowsHide: true }).stdout.trim(), 'false', 'git reads it');
   const k = suiteEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.x', GIT_CONFIG_VALUE_0: 'y' });
-  assert.equal(k.GIT_CONFIG_COUNT, '3'); assert.equal(k.GIT_CONFIG_KEY_0, 'core.x'); assert.equal(k.GIT_CONFIG_KEY_2, 'gc.auto');
+  assert.deepEqual([k.GIT_CONFIG_COUNT, k.GIT_CONFIG_KEY_0, k.GIT_CONFIG_KEY_1], ['2', 'core.x', 'maintenance.auto']); assert.deepEqual(suiteEnv(k), k, 'a suite started from a suite: once');
 });
 
 test('suiteEnv: a test file installs no slop tool from the network (NORN_NO_TOOL_INSTALL=1, DEC-a-810), whatever the caller set', () => {

@@ -13,6 +13,7 @@ import { projectStates } from './runfacts.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { record } from './records.mjs';
+import { newerHalf } from './jsonl.mjs';
 import { runsOf, tryRecord } from './runrecords.mjs';
 import { readSync } from './claims.mjs';
 import { walkQueue, startResolved, writeQueueView, ClaimHeld, noteClaimHold, noteCollideHeld, noteCollideFree } from './runs.mjs';
@@ -163,6 +164,6 @@ function noteSkip(state, id, why, now) {
   if (text.split('\n').filter(l => l.includes(tag)).pop()?.endsWith(tag + why)) return;
   try {
     fs.appendFileSync(f, `${new Date(now).toISOString()}${tag}${why}\n`);
-    if (text.length > FILL_LOG_MAX) { const t = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, t.slice(t.indexOf('\n', t.length >> 1) + 1)); }
+    if (text.length > FILL_LOG_MAX) fs.writeFileSync(f, newerHalf(fs.readFileSync(f, 'utf8')));
   } catch { /* a log never fails a fill */ }
 }

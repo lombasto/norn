@@ -125,6 +125,16 @@ export function boundedSync(file, args, { timeout, cwd, env, input, encoding = '
   return runResult(r, 'spawnSync', file);
 }
 
+// git does its housekeeping (loose objects into packs) at the end of a commit, a merge or a fetch, on Windows inside that command. Cut there - boundedSync's limit,
+// a run's end - it leaves objects/maintenance.lock, and with that in place every later one ends at once, with exit 0 and no word: one repository had none for 19 days
+// (44,306 loose objects, 298 MB). So git starts none in Norn's processes, their runs and the test suite; the clean-up does it, with time enough (cleanstores.mjs gitRows)
+/** env, changed: git starts no housekeeping of its own. Behind the GIT_CONFIG_COUNT entries env has; asked twice it is set once */
+export function noHousekeeping(env) {
+  const n = Number(env.GIT_CONFIG_COUNT) || 0;
+  if (Array.from({ length: n }, (_, i) => env['GIT_CONFIG_KEY_' + i]).includes('maintenance.auto')) return env;
+  return Object.assign(env, { ['GIT_CONFIG_KEY_' + n]: 'maintenance.auto', ['GIT_CONFIG_VALUE_' + n]: 'false', GIT_CONFIG_COUNT: String(n + 1) });
+}
+
 /** boundedSync off the event loop (the async git of branches.mjs and the sync loop): resolves the same shape, never rejects. Never
  * compiles the C# helper (that blocks): no built helper = execFile's own timeout, direct child only */
 export function boundedAsync(file, args, { timeout, cwd, env, encoding = 'utf8', maxBuffer = 64 << 20, exe } = {}) {
