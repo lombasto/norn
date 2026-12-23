@@ -14,7 +14,8 @@ import { startRun, readiness } from '../engine/lib/runs.mjs';
 import { lockPath } from '../engine/lib/wtlock.mjs';
 import { deliverablesView, askDeliverable, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import { main } from '../engine/bin/norn.mjs';
-import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, pickBatch, mergeqRun, intoSha, mainShaOf } from '../engine/lib/mergeq.mjs';
+import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, pickBatch, mergeqRun, intoSha } from '../engine/lib/mergeq.mjs';
+import { mainTip } from '../engine/lib/mergewt.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { tick, gateProbes } from '../engine/lib/tick.mjs';
@@ -207,7 +208,7 @@ function qState(f) {
 const qProject = (repo, merge) => ({ name: 't', root: repo, deliverables: { native: ['**/*.rs'], receipts: [] }, ...(merge ? { merge } : {}) });
 
 // a branch tip lookup (remote ref first, then the local one) is ONE git spawn wherever the branch lives: the merge pass makes many
-test('git cost: intoSha / mainShaOf are one git call (remote, local or missing); the answer is the remote tip first, exact names only', () => {
+test('git cost: intoSha / mainTip are one git call (remote, local or missing); the answer is the remote tip first, exact names only', () => {
   const f = qRepo();
   g(f.repo, 'branch', 'int/x', 'main~1');                              // local only
   g(f.repo, 'update-ref', 'refs/remotes/origin/int/r', f.tips['feat/a']);  // remote only
@@ -219,10 +220,10 @@ test('git cost: intoSha / mainShaOf are one git call (remote, local or missing);
   assert.deepEqual(one(git => intoSha(cfg, 'feat/a', git)), [f.tips['feat/a'], 1]);
   assert.deepEqual(one(git => intoSha(cfg, 'int', git)), [null, 1], 'refs/heads/int/x is not the branch int');
   assert.deepEqual(one(git => intoSha(cfg, 'nope', git)), [null, 1]);
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'main', git })), [g(f.repo, 'rev-parse', 'refs/remotes/origin/main'), 1], 'the remote main first');
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/x', git })), [f.tips['feat/b'], 1], 'both: the remote main wins');
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/r', git })), [f.tips['feat/a'], 1], 'remote only');
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'nope', git })), [null, 1]);
+  assert.deepEqual(one(git => mainTip(f.repo, { main: 'main', git })), [g(f.repo, 'rev-parse', 'refs/remotes/origin/main'), 1], 'the remote main first');
+  assert.deepEqual(one(git => mainTip(f.repo, { main: 'int/x', git })), [f.tips['feat/b'], 1], 'both: the remote main wins');
+  assert.deepEqual(one(git => mainTip(f.repo, { main: 'int/r', git })), [f.tips['feat/a'], 1], 'remote only');
+  assert.deepEqual(one(git => mainTip(f.repo, { main: 'nope', git })), [null, 1]);
 });
 
 test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300) + dlv_h; the queue sorts by it', () => {

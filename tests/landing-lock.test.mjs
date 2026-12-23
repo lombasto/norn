@@ -16,6 +16,7 @@ function fixture() {
   const git = (_, all) => {
     const args = all[0] === '-c' ? all.slice(2) : all;
     if (args[0] === 'rev-parse') return args.at(-1).endsWith('/feat/a') ? row.tip : 'b'.repeat(40);
+    if (args[0] === 'for-each-ref') return `refs/remotes/origin/main\t${'b'.repeat(40)}`;
     if (args[0] === 'merge') return { code: 0 };
     if (args[0] === 'worktree' && args[1] === 'remove') removals.push(args.at(-1));
     if (args[0] === 'worktree' && args[1] === 'add') fs.mkdirSync(wt);
