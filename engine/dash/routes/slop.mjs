@@ -184,8 +184,9 @@ export default cx => {
         const closes = d.state === 'active' && (d.data.findings || []).every(x => done.has(x));
         const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall-result', directive: c.directive, run: c.run, ids: took, ...(open.length ? { open } : {}), choice, skipped_files: skip,
           question: `Fixer result ${c.run} (${c.directive}): ${c.n} hunk(s) in ${c.files.length} file(s)`, why: choice === 'apply' ? `The owner applies ${kept} hunk(s)${skip.length ? `; skipped: ${skip.join(', ')}` : ''}.` : c.state === 'declined' ? 'The fixer declined every finding with a reason: nothing to apply. Each decline stands on its finding (Slop page: accept it or re-scope).' : 'The owner discards the drafts: nothing changes.' } });
-        const text = verdictText(c, { choice, skip, close: closes ? r.id : null });
+        const text = verdictText(c, { choice, skip });
         const x = text ? await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: text.slice(0, 4000), via: 'dashboard' } }) : null;
+        if (closes) await rec(p, { kind: 'directive', ev: 'done', id: d.id, by: 'dashboard', data: { refs: [r.id] } });   // every finding has its verdict: closed here, not by a sentence that asks a check-in to
         return { ...r, directive: x?.id ?? null, closes };
       },
       'POST /api/fixdecline': async ({ data }) => { const p = cx.projectOf(data);   // a declined finding's owner tap: accept the decline (the finding closes) or re-scope it (a new fix sentence: offered again)

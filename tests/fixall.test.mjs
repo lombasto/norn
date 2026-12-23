@@ -191,7 +191,7 @@ test('POST /api/fixall: ONE decision + ONE directive with the ids, the picked wa
 import fs from 'node:fs';
 import path from 'node:path';
 import { findingsFile, fixerBrief, curateId, guarantorAnswer, keepProposal, keepRegisterDraft } from '../engine/lib/fixer.mjs';
-import { loadState } from '../engine/lib/records.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
 import { hookRulesDir } from '../engine/lib/scope.mjs';
 import { main } from '../engine/bin/norn.mjs';
 
@@ -274,5 +274,30 @@ test('H6: install from the proposal card - the rule file and the row\'s link in 
     assert.deepEqual(JSON.parse(fs.readFileSync(regF, 'utf8')).rows.map(w => w.id), ['D-no-stash', 'D-tests-runner'], 'rows only added');
     assert.equal((await f.get('/api/docs?project=kestrel&part=rules')).data.draft, null, 'the card ended');
     assert.deepEqual(snap(f.pa.root), before, 'still nothing in the repo');
+  } finally { await f.done(); }
+});
+
+test('a Fix all is closed by the tap that gives its last verdict, not by a sentence that asks a check-in to; one with a finding left stays active', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, fx = path.join(S, 'fixer');
+    fs.mkdirSync(fx, { recursive: true }); fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), 'x\nIMPORTANT: ALWAYS think.\ny\n');
+    const fixAll = findings => {
+      const dec = record(S, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'fixall', question: 'Fix all', choice: 'send the fixer', why: 'w', runs: 1 } }).id;
+      const id = record(S, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'Fix all', via: 'dashboard', fixall: dec, findings } }).id, brief = path.join(fx, `${id}-1.brief.md`), notes = path.join(fx, `${id}-1.md`);
+      fs.writeFileSync(brief, `- id: ${findings[0]}\n  file: CLAUDE.md:2\n`);
+      fs.writeFileSync(notes, ['### `CLAUDE.md:2` - high - remove', '```diff', '--- a/CLAUDE.md', '+++ b/CLAUDE.md', '@@ -1,3 +1,2 @@', ' x', '-IMPORTANT: ALWAYS think.', ' y', '```', '## Findings', `- ${findings[0]}: drafted`].join('\n'));
+      const run = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { lane: 'fixall', kind: 'audit', executor: 'fake', brief, notes } }).id;
+      record(S, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { outcome: 'done', exit: 0 } });
+      return { id, run };
+    };
+    const tap = async (run, choice) => { const r = await f.post('/api/fixresult', { project: 'kestrel', run, choice }); assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
+    const at = id => loadState(S).items[id], one = fixAll(['F-1']), two = fixAll(['F-2', 'F-3']), three = fixAll(['F-4']);
+    const a = await tap(one.run, 'apply'), b = await tap(two.run, 'apply'), c = await tap(three.run, 'discard');
+    assert.deepEqual([at(one.id).state, at(one.id).done.refs, at(one.id).history.at(-1).by], ['done', [a.id], 'dashboard']);
+    assert.match(at(a.directive).data.text, /^Apply the fixer hunks of RUN-\d+ \(Fix all DIR-\d+, DEC-\d+\): 1 hunk\(s\) in CLAUDE\.md\./, 'what is left to do is an order of its own');
+    assert.doesNotMatch(at(a.directive).data.text, /rec done/);
+    assert.deepEqual([at(two.id).state, b.closes], ['active', false], 'F-3 has no verdict yet');
+    assert.deepEqual([at(three.id).state, c.directive], ['done', null], 'a discard: closed too, and nothing is asked for');
   } finally { await f.done(); }
 });

@@ -214,12 +214,11 @@ test('the result card: one per ended fixer run without a verdict - files with th
   assert.equal(fixCards(w.items, { readNotes: () => text, readBrief: w.readBrief, root: '/r', readFile: () => null })[0].fail, 'no hunk applies', 'the files are not there: nothing applies');
   w.items['DEC-3'] = { id: 'DEC-3', kind: 'decision', state: 'in-force', created: '2026-11-17T08:00:00Z', data: { lane: 'fixall-result', directive: 'DIR-9', run: 'RUN-1', ids: ['I-c16-000'], choice: 'apply' } };
   assert.equal(fixCards(w.items, { readNotes: () => text, readBrief: w.readBrief, root: '/r', readFile }).length, 0, 'a verdict: the card leaves');
-  const t = verdictText(c, { choice: 'apply', skip: ['AGENTS.md'], close: 'DEC-3' });
+  const t = verdictText(c, { choice: 'apply', skip: ['AGENTS.md'] });
   assert.match(t, /Apply the fixer hunks of RUN-1 \(Fix all DIR-9, DEC-1\): 1 hunk\(s\) in CLAUDE\.md\./);
   assert.match(t, /leave AGENTS\.md as it is/);
-  assert.match(t, /`norn rec done DIR-9 --refs DEC-3`/);
-  assert.equal(verdictText(c, { choice: 'discard' }), null, 'a discard that closes nothing: no directive');
-  assert.match(verdictText(c, { choice: 'discard', close: 'DEC-3' }), /^Then close DIR-9/);
+  assert.doesNotMatch(t, /rec done/, 'nobody is asked to close the Fix all: the tap that gives its last verdict does (fixall.test)');
+  assert.equal(verdictText(c, { choice: 'discard' }), null, 'a discard: nothing to apply, no directive');
 });
 
 // R2 (controller ruling): "Apply all n" counts only hunks that apply to the file as it is now; one that does not shows "does not apply" with

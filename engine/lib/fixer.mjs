@@ -359,13 +359,11 @@ export const verdictIds = card => {
   return { ids: card.ids.filter(x => !open.includes(x)), open };
 };
 
-/** the text of a verdict's directive (the audit accept path: the check-in applies the hunks; Norn edits nothing), or null */
-export function verdictText(card, { choice, skip = [], close = null }) {
+/** the text of a verdict's directive (the audit accept path: the check-in applies the hunks; Norn edits nothing), or null = nothing to apply */
+export function verdictText(card, { choice, skip = [] }) {
   const files = card.files.filter(f => !skip.includes(f.file)).map(f => ({ ...f, hunks: f.hunks.filter(h => h.applies !== false) })).filter(f => f.hunks.length);
   const n = files.reduce((a, f) => a + f.hunks.length, 0), bad = card.files.flatMap(f => f.hunks.filter(h => h.applies === false).map(h => `${f.file}:${h.line}`));
-  const closing = close ? ` Then close ${card.directive} (every finding applied, skipped or discarded): \`norn rec done ${card.directive} --refs ${close}\`.` : '';
-  if (choice === 'apply' && n) return `Apply the fixer hunks of ${card.run} (Fix all ${card.directive}, ${card.dec}): ${n} hunk(s) in ${files.map(f => f.file).join(', ')}. The diffs are the \`### file:line\` blocks of ${fwd(card.notes)}${skip.length ? `; leave ${skip.join(', ')} as it is` : ''}${bad.length ? `; leave the block(s) that do not apply (${bad.join(', ')})` : ''}. Apply the ${n} as written, one commit; edit nothing else. The next scan drops the fixed findings.${closing}`;
-  return close ? closing.trim() : null;
+  return choice !== 'apply' || !n ? null : `Apply the fixer hunks of ${card.run} (Fix all ${card.directive}, ${card.dec}): ${n} hunk(s) in ${files.map(f => f.file).join(', ')}. The diffs are the \`### file:line\` blocks of ${fwd(card.notes)}${skip.length ? `; leave ${skip.join(', ')} as it is` : ''}${bad.length ? `; leave the block(s) that do not apply (${bad.join(', ')})` : ''}. Apply the ${n} as written, one commit; edit nothing else. The next scan drops the fixed findings.`;
 }
 
 // ---------- doc-findings-view H6 (PLAN-HOMES s.2 "Who creates rows", s.4 "How a guarantor is proposed"): proposals ----------
