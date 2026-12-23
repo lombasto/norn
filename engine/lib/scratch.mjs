@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { realPath } from './config.mjs';
 
 /** the folder's path (it may not exist yet). In a run NORN_SCRATCH names it, for TEMP is the lane's there. POSIX: /tmp is one folder for every user of the machine,
  *  so the user's id is in the name */
@@ -39,11 +40,11 @@ export function lanesTemp(state, platform = process.platform) {
   if (!rel.startsWith('..') && !path.isAbsolute(rel)) return path.join(s, 'tmp');
   return platform === 'darwin' ? path.join('/tmp', `${path.basename(root)}-lanes`, tag(s)) : path.join(`${root}-lanes`, `${path.basename(s)}-${tag(s)}`);
 }
-/** the temp folder of a run (its spec): its lane's. A check-in and a run of no lane have one of their own */
-export const runTemp = ({ state, lane, kind, run }) => path.join(lanesTemp(state), lane && kind !== 'checkin' ? lane : run);
-/** how that folder, once it is made, is spelled: first the one TEMP gets, the long form. Where that one has a blank it is the given one, for Windows hands out the 8.3 form then and an
- *  unquoted $TEMP/x would be two words. Claude Code compares the texts, so its --add-dir gets both */
-export function tempNames(spec) {
-  const own = runTemp(spec), long = fs.realpathSync.native(own);
-  return [...new Set(/\s/.test(long) ? [own, long] : [long, own])];
+/** the temp folder of a run (its spec): its lane's; a check-in and a run of no lane have one of their own. -> its spellings, the one to use first: the real path, for Windows can hand out
+ *  an 8.3 form and a Mac's /tmp is a link; where that has a blank the given one, for an unquoted $TEMP/x would be two words. Claude Code compares the texts, so its --add-dir gets both */
+export function tempNames({ state, lane, kind, run }) {
+  const given = path.join(lanesTemp(state), lane && kind !== 'checkin' ? lane : run), real = realPath(given);
+  return [...new Set(/\s/.test(real) ? [given, real] : [real, given])];
 }
+/** that folder as the run's TEMP names it and the guard goes by it */
+export const runTemp = spec => tempNames(spec)[0];
