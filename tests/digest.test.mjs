@@ -346,6 +346,7 @@ test('digest sec 13: a worktree the clean-up kept for work that is nowhere else 
     ahead: ['commits not on main: branch norn/ahead at abc1234', `merge ${drop}`],
     temp: ['the git worktree tree in it: uncommitted changes: a.txt', `commit them, then merge ${drop}`],
     midway: ['a merge or a rebase is under way in it (MERGE_HEAD)', 'look at it: norn clean --project demo'],
+    nested: ['a repository in it, vendor/lib: uncommitted changes', 'look at it: norn clean --project demo'],   // its branches are not the project's
     back: ['uncommitted changes: a.txt'],
   };
   const lane = (ev, n, data = {}) => record(state, { kind: 'lane', ev, id: `L:${n}`, by: 'controller', data }, { now: at(0), run: null });

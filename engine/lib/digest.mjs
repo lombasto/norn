@@ -288,12 +288,15 @@ const unclosedRows = (stateDir, st, project, now) => {
     why: `${r.why}${r.path ? ` (${r.path})` : ''}${r.age_ms != null ? `, last commit ${Math.floor(r.age_ms / 864e5)} d ago` : ''} - ${unclosedActs(r).join(' | ') || 'commit or rule it by hand'}; never delete` }));
 };
 // an archived lane's worktree the last clean-up pass kept for work that is nowhere else (cleanwt.mjs), while it exists and its lane is still archived, with the act its reason asks for.
-// Never its removal: git deletes an ignored file with the worktree and says nothing (9 November 2026: two lanes' reports)
+// Never its removal: git deletes an ignored file with the worktree and says nothing (9 November 2026: two lanes' reports). What a repository inside it holds is somebody's to look at:
+// its branches are not the project's
 const DROP = 'the branch or rule it dropped: norn branches drop <branch> --why W';
-const riskAct = (h, stateDir, items, project) => (/ignored files that may be the only copy/.test(h.why)
-  ? `move them into ${h.lane ? fwd(notesDirOf(stateDir, h.lane, items)) : 'a lane\'s NOTES folder'}: the next clean-up then removes the folder`
-  : /uncommitted changes/.test(h.why) ? `commit them, then merge ${DROP}` : /commits not on main/.test(h.why) ? `merge ${DROP}`
-    : `look at it: norn clean --project ${project?.name ?? path.basename(stateDir)}`);
+const riskAct = (h, stateDir, items, project) => {
+  const says = h.why.replace(/^the git worktree .+? in it: /, ''), notes = h.lane ? fwd(notesDirOf(stateDir, h.lane, items)) : 'a lane\'s NOTES folder';   // a temp folder's why begins so
+  if (says.startsWith('ignored files that may be the only copy')) return `move them into ${notes}: the next clean-up then removes the folder`;
+  if (says.startsWith('uncommitted changes')) return `commit them, then merge ${DROP}`;
+  return says.startsWith('commits not on main') ? `merge ${DROP}` : `look at it: norn clean --project ${project?.name ?? path.basename(stateDir)}`;
+};
 const atRisk = (stateDir, items, project) => heldWork(stateDir).flatMap(h => {
   const id = h.lane ? laneId(h.lane, stateDir) : h.path;
   return items[id] && items[id].state !== 'archived' ? [] : [{ id, lane: h.lane, rule: 'at-risk', run: null, why: `work at risk: ${h.path}: ${h.why} - ${riskAct(h, stateDir, items, project)}` }];
