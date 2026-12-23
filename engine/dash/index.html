@@ -494,7 +494,7 @@ function cwStream(p) {
   if (p === S.project || S.project === 'all') p = null; if (cwES?.p === p) return; cwES?.close(); cwES = null; if (!p) return;
   const w = cwES = new EventSource(`/api/stream?project=${encodeURIComponent(p)}`); w.p = p;
   w.addEventListener('chat', m => { let d = {}; try { d = JSON.parse(m.data); } catch {} chatView.event(d); });
-  for (const k of ['hello', 'rec', 'derived', 'state']) w.addEventListener(k, () => { cwin.feedPoke(); if (k === 'rec') cwin.inboxPoke(); });
+  for (const k of ['hello', 'rec', 'derived', 'state']) w.addEventListener(k, () => { cwin.feedPoke(); cwin.inboxPoke(k === 'rec' ? null : 'now'); });
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
 // X2b: the picker in the window's "..." head, judged against the window's own feed's status
@@ -629,13 +629,13 @@ function openStream() {
   es.addEventListener('hello', m => { S.live = true; sched.poke('all'); cwin.feedPoke(); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
   // dash-speed S11d: a pulse refetches the strip at most once a minute (S.at: the last strip answer, whatever asked for it); a record
   // appended also pokes the reason 'rec' (no page key: it refetches nothing more) so its render paints (home.mjs mayKeep)
-  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (keysOf(k, d).some(feedKey)) cwin.feedPoke(); if (k === 'rec') { recLand(d.records, C); cwin.inboxPoke(); }   // dash-speed S14, X2d: a reply lands in its thread at once in the panel (pages/inbox-acts.mjs recLand), the panel's read follows
+  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (keysOf(k, d).some(feedKey)) cwin.feedPoke(); if (k === 'rec') { recLand(d.records, C); cwin.inboxPoke(); } else if (k === 'derived' && refetchFor('lanes', keysOf(k, d)).page) cwin.inboxPoke('now');   // the Now rows are the lanes' lines. dash-speed S14, X2d: a reply lands in its thread at once in the panel (pages/inbox-acts.mjs recLand), the panel's read follows
     if (k === 'pulse' && document.querySelector('#cwin .cw-inbox:not([hidden]) .qlive')) { sched.poke('runs'); cwin.inboxPoke(); } });   // inbox-live S2: a run beat while a reply is on its way = the answerer's heartbeat read again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   // controller-window L2/L3: the controller chat rides this stream - its lines and live events (pieces, tools) go to the conversation view,
   // which draws them where they land (no read, no render; it keeps its rows when the page is another tab)
   es.addEventListener('chat', m => { let d = {}; try { d = JSON.parse(m.data); } catch {} chatView.event(d); });
-  es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); cwin.feedPoke(); });
+  es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); cwin.feedPoke(); cwin.inboxPoke('now'); });
   es.onerror = () => { if (stream !== es) return; S.live = false; const st = $('#status'); if (st) st.innerHTML = st.innerHTML.replace(/live$/, 'reconnecting ...'); };
 }
 // ---- inbox-live S4: a page older than the running dashboard. The stream's hello carries the server's start mark; a new one (the dashboard

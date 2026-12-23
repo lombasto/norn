@@ -503,6 +503,7 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
 .hs+.hs{margin-top:20px}.hs h4{margin:0 0 6px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);font-weight:600}
 .hrow{display:flex;gap:6px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--soft);min-width:0}
 .hrow .id{white-space:nowrap;flex:none}.hrow .ell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow>.small{white-space:nowrap;padding-left:4px}
+.hnow{border-bottom:1px solid var(--soft)}.hnow .hrow{border-bottom:0}.hline{padding:0 0 6px 22px}
 .gl{flex:none;width:16px;text-align:center}.gl-run{color:var(--run)}.gl-idle{color:var(--mute)}
 .hbar{display:block;position:relative;height:8px;border:1px solid var(--line);background:var(--bg);margin:4px 0}
 .hbar i{position:absolute;left:0;top:0;bottom:0;background:var(--warn)}.hbar b{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--run)}

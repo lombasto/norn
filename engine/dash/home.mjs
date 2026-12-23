@@ -402,11 +402,12 @@ export const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravit
 const exLabel = (ex, st = null) => st?.choices?.executors?.find(c => c.name === ex)?.label ?? HARNESS[ex] ?? ex ?? '?';
 /** one box of the inbox panel's Now and Orders views (a head, its rows; I1) */
 export const sideBox = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
-const NOW_GLYPH = { running: ['run', '▶'], queued: ['idle', '‖'], claimed: ['idle', '‖'] };
-/** the inbox panel's Now view's rows: the runs running or queued (GET /api/home side.now; I1) */
-export const nowRows = s => (s.now || []).map(n => { const [c, g] = NOW_GLYPH[n.state] ?? ['idle', '○'];
-    return `<div class="hrow"><span class="gl gl-${c}" aria-label="${esc(n.state)}">${g}</span>${rid(n.run)}${runWho(n.dwarf, n.kind_word)} <span class="ell">${esc(n.lane ?? '')}</span><span class="spacer"></span><span class="mute small">${n.state === 'running' ? `${fin(n.ran_min) ? `${Math.round(n.ran_min)} min` : ''}${fin(n.ctx) ? ` · ${kTok(n.ctx)}` : ''}` : esc(n.state)}</span></div>${n.handoff ? `<div class="hrow ho-row">${hoChip(n.handoff, n.run)}</div>` : ''}`; }).join('')
-    || '<div class="mute small">no run is running or queued</div>';
+const NOW_GLYPH = { running: ['run', '▶'], starting: ['run', '▷'], landing: ['run', '↑'], queued: ['idle', '‖'] };
+/** the inbox panel's Now view's rows (GET /api/home side.now; I1): what runs, with its minutes and context; what starts, is queued or is on its way to main, with its lane's line: what it
+ *  waits for and who moves it */
+export const nowRows = (s, ctx = {}) => (s.now || []).map(n => { const [c, g] = NOW_GLYPH[n.state];
+    return `<div class="hnow"><div class="hrow"><span class="gl gl-${c}" aria-label="${esc(n.state)}">${g}</span>${rid(n.run)}${runWho(n.dwarf, n.kind_word)} <span class="ell">${esc([n.lane, n.stage].filter(Boolean).join(' · '))}</span><span class="spacer"></span><span class="mute small">${n.state === 'running' ? `${fin(n.ran_min) ? `${Math.round(n.ran_min)} min` : ''}${fin(n.ctx) ? ` · ${kTok(n.ctx)}` : ''}` : esc(n.state)}</span></div>${n.line ? `<div class="hline small mute">${line(n.line, ctx)}</div>` : ''}${n.handoff ? `<div class="hrow ho-row">${hoChip(n.handoff, n.run)}</div>` : ''}</div>`; }).join('')
+    || '<div class="mute small">nothing runs, is queued or is on its way to main</div>';
 /** META-LIMIT-GATE: an executor family out of quota (norn run refuses it, the fill holds it until the reset), '' when none - under the inbox
  *  panel's Now view (X2c: the side column it stood in went with its page) */
 export const quotaBox = s => ((s.limits || []).length ? sideBox('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '');

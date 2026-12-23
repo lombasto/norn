@@ -49,7 +49,10 @@ test('I1 the panel\'s four views: Needs you (questions and cards), Now, Orders, 
   // Now and Orders: the Controller page's side columns (GET /api/home side), drawn by the same code (home.mjs)
   const side = { now: [{ run: 'RUN-9', lane: 'gen', state: 'running', ran_min: 12 }, { run: 'RUN-10', lane: 'web', state: 'queued' }], orders: [{ id: 'DIR-3', text: 'keep it short', created: '2026-12-01T10:00:00Z' }], ruled: [{ id: 'DEC-8', text: 'door: a', created: '2026-12-07T08:00:00Z' }] };
   const now = inboxPanel('now', side, ctx); assert.match(now, /RUN-9/); assert.match(now, /RUN-10/); assert.match(now, /queued/);
-  assert.match(inboxPanel('now', {}, ctx), /no run is running or queued/);
+  assert.match(inboxPanel('now', {}, ctx), /nothing runs, is queued or is on its way to main/);
+  // a row that does not run says its lane's line: what it waits for, who moves it
+  const late = inboxPanel('now', { now: [{ run: 'RUN-11', lane: 'web', stage: 'S4', state: 'landing', line: 'RUN-11 done (S4): PR #12: checks running, merges when they pass - Norn merges it by itself' }] }, ctx);
+  assert.match(late, /aria-label="landing">↑<\/span>[^]*?RUN-11[^]*?<span class="ell">web · S4<\/span>[^]*?>landing<\/span><\/div><div class="hline small mute">[^]*?checks running, merges when they pass - Norn merges it by itself/);
   const ord = inboxPanel('orders', side, ctx); assert.match(ord, /DIR-3/); assert.match(ord, /keep it short/); assert.match(ord, /DEC-8/); assert.match(ord, /door: a/);
   assert.throws(() => inboxPanel('mail', {}, ctx), /view/);
 });

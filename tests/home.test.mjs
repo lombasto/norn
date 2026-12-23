@@ -236,6 +236,25 @@ test('C2 /api/home on the fixture state: the thread file, runs, needs, the side 
   } finally { await f.done(); }
 });
 
+// 21 December, one project: "no run is running or queued" stood in the Now view for 174 of the 386 min of a gated task, while its finished stages waited for their checks
+test('/api/home: the Now view has the lane whose work is on its way to main, in its lane\'s line', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, rec = e => record(S, e, { views: false }), tip = 'a'.repeat(40), url = 'https://github.com/o/r/pull/12';
+    rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'late' } });
+    const run = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', model: 'opus', lane: 'late', stage: 'S4', worktree: 'wt/late' } }).id;
+    rec({ kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', head: tip } });
+    const dlv = rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.pa.root, branch: 'norn/late', tip, lane: 'late', run } }).id;
+    rec({ kind: 'deliverable', ev: 'pr', id: dlv, by: 'launcher', data: { url, number: 12 } });
+    const now = async () => (await f.get('/api/home?project=kestrel')).data.side.now, mine = rows => rows.find(n => n.run === run);
+    const row = mine(await now());
+    assert.deepEqual([row.lane, row.stage, row.state], ['late', 'S4', 'landing']); assert.match(row.line, new RegExp(`^${run} done \\(S4\\): PR #12\\b`));
+    assert.equal((await now()).find(n => n.run === 'RUN-2').line, null, 'a running run needs no line');
+    rec({ kind: 'deliverable', ev: 'merged', id: dlv, by: 'launcher', data: { how: 'pr', pr: 12, url, tip, merged_at: new Date().toISOString() } });
+    assert.equal(mine(await now()), undefined, 'merged: gone from Now');
+  } finally { await f.done(); }
+});
+
 test('C2 /api/file: images inside the allow-listed roots (project root, state, run worktrees and NOTES folders) only; a path outside is refused', async () => {
   const f = await fixture();
   const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
