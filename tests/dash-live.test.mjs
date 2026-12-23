@@ -8,11 +8,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { which } from '../engine/lib/paths.mjs';
 import { dashFile, readDash, writeDash, dashRows, isDashCmd, dashRestart, restartLine, DashError } from '../engine/lib/dashlive.mjs';
-import { renderMergeBrief, renderBatchBrief } from '../engine/lib/mergebrief.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
 

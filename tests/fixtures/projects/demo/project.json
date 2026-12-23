@@ -21,8 +21,7 @@
   },
   "lane_defaults": {
     "worktree": "${dev}/demo-repo-${lane}",
-    "notes": "${notes_root}/${lane}/NOTES.md",
-    "push": "feat/*"
+    "notes": "${notes_root}/${lane}/NOTES.md"
   },
   "executors": {
     "claude": {

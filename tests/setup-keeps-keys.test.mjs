@@ -18,7 +18,7 @@ const WIN = process.platform === 'win32';
 const KEPT = {
   ledger: { remote: 'https://example.invalid/synthetic/ledger.git', home_id: 'a', doorbell: { topic: 'synthetic-doorbell-0000' } },
   usage: { checkin: ['five_hour'], chat: ['seven_day'] },
-  fed: { host: 'host-a', labels: ['win'] },
+  fed: { host: 'host-a' },
 };
 // keys the schema does not know: every command refuses such a file (loadMachine), but setup - the repair step - must not lose them either
 const UNKNOWN = { zz_future: { any: ['thing', 1, null] } };

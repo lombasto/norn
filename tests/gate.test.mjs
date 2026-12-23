@@ -3,13 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, loadState, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { checkinGate, noteCheckin, notePaused, gateFile, actionsOf, bookkeepingIds, endOf, rateBand, wakeClass, GATE_DEFAULTS } from '../engine/lib/gate.mjs';
 import { tick } from '../engine/lib/tick.mjs';
-import { settingsFor, withDefaults, sectionOf } from '../engine/lib/policy.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -59,7 +57,7 @@ test('gate: the check-in\'s OWN actions are part of what it saw (no self-wake); 
 });
 
 test('gate: run start by another (controller / resume) and a kill wake; a reviewed end the check-in saw does not', () => {
-  const { state, c } = base();
+  const { state } = base();
   const w = worker(state, 10);
   assert.match(gateAt(state, 11).why, new RegExp(`run:${w.id}`));
   const s2 = base();

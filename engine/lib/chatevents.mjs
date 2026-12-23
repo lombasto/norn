@@ -15,7 +15,6 @@ import { readEventsAsync, readEvents as readLog, record, RecordError, isoSec, re
 import { controllerMail } from './mail.mjs';
 import { mergeRounds, mergeNews, mergeWords, openedPrs } from './dlvmerge.mjs';
 
-export const CLASSES = ['wake', 'ride', 'never'];
 export const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n) + ' ...' : String(s));
 const RUN_VERB = { start: 'started', queue: 'queued', kill: 'killed', withdraw: 'withdrew', rewire: 'rewired', landed: 'marked landed', review: 'reviewed' };
 const viaChat = e => /^chat:/.test(String(e.data?.via ?? ''));

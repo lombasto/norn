@@ -174,10 +174,8 @@ test('cv: both windows (7 d / 30 d) unless one is asked; CV.md text; the check-i
 
 // ---------- piece 2: `norn cv` + views/CV.md (temp state dirs; META_ROOT = a temp dir, so no machine.json / budget is read) ----------
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { main } from '../engine/bin/norn.mjs';
-import { CV_FILE } from '../engine/lib/cv.mjs';
 
 function tempState() {
   const d = mkTmp('meta-cv-'), st = path.join(d, 'state');
@@ -212,9 +210,8 @@ test('norn cv [--by] [--since Nd] [--json]: both windows by default; one with --
 
 // ---------- piece 3: the check-in pack's CV table (<= 600 bytes; no git on the tick path) ----------
 import { checkinCv } from '../engine/lib/cv.mjs';
-import { renderCheckin, tick } from '../engine/lib/tick.mjs';
+import { renderCheckin } from '../engine/lib/tick.mjs';
 import { loadState } from '../engine/lib/records.mjs';
-import { settled } from './helpers/settled.mjs';
 
 test('checkinCv: the 7 d pack of a project state (top 5 keys by runs, <= 600 bytes); no run in 7 d -> empty; renderCheckin appends it', () => {
   const { d, st } = tempState();

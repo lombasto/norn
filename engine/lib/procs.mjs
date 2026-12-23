@@ -45,5 +45,3 @@ export function procStartAsync(pid, platform = process.platform) {
   if (platform === 'linux') return Promise.resolve(linuxStart(pid));
   return new Promise(resolve => execFile(...startProbe(pid, platform), (err, stdout) => resolve(startOf(err ? 1 : 0, stdout, platform))));
 }
-// the same process: alive and created within 120 s of the recorded start (a pid reused later starts after that)
-export const sameProcess = (pid, startedMs, probe = procStart) => { const t = probe(pid); return t !== null && Math.abs(t - startedMs) < 120e3; };

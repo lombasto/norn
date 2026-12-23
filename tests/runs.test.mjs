@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +15,6 @@ import { parseIntent, stopIntent, intentWords, untilWords, STOP_INTENTS, INTENT_
 import { RunRefused, RunError } from '../engine/lib/runerrors.mjs';
 import { parseCodexLog } from '../engine/lib/harness/codex.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { resolveShim } from '../engine/lib/paths.mjs';
 import { GROK } from './helpers/command-matrix.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';

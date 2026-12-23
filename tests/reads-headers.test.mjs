@@ -87,7 +87,6 @@ const UNDECIDED = new Map([
   ['tests/ootb.test.mjs', 'reached by stem / graph: help, setup, doctor, dash, status, rec (setup.mjs, status.mjs imported; usage lines in norn.mjs, a hub)'],
   ['tests/overlap.test.mjs', 'reached by stem / graph: overlap (overlap.mjs stem)'],
   ['tests/pause.test.mjs', 'reached by stem / graph: pause, resume (pause.mjs stem)'],
-  ['tests/plan.test.mjs', 'reached by stem / graph: plan (plan.mjs stem)'],
   ['tests/probe.test.mjs', 'reached by stem / graph: doctor --probe (probe.mjs stem)'],
   ['tests/project-new.test.mjs', 'reached by stem / graph: setup, project new (server.mjs and profiles.mjs imported, setup.mjs reached)'],
   ['tests/project-remove.test.mjs', 'reached by stem / graph: project list/remove, sched (setup.mjs, sched/index.mjs imported)'],

@@ -1,7 +1,6 @@
 // Harness adapter: Antigravity CLI (`agy -p`, `--output-format stream-json`, NDJSON events ending in a `result` envelope).
 // Model discovery via `agy models` (tab-separated slug + label); live feed tails the NDJSON stream written to spec.final.
-import path from 'node:path';
-import { existsS, existsA } from '../fsnap.mjs';
+import { existsA } from '../fsnap.mjs';
 import { prompt, modeOf, readText, EMPTY, jsonObject, detectExe, HEADLESS_CORE, HEADLESS_MAIL, feedFiles, logLine, oneLine, argSummary, promptArg, slimInput, clip, cut } from './common.mjs';
 
 const caps = { modes: ['write', 'read-only'], resume: true, mcp: 'config', output: 'final', usage: 'tokens', skills: 'agents',
@@ -131,18 +130,6 @@ function endData({ final }) {
 }
 
 export const usageCtx = u => (Number(u?.input_tokens) || 0) + (Number(u?.cache_read_tokens) || 0);
-
-/** ~/.gemini/antigravity-cli/brain/<sid>/.system_generated/logs/transcript.jsonl, or null. */
-export function findTranscript(brainDir, sid) {
-  if (!brainDir || !sid) return null;
-  const f = path.join(brainDir, sid, '.system_generated', 'logs', 'transcript.jsonl');
-  return existsS(f) ? f : null;
-}
-export async function findTranscriptA(brainDir, sid) {
-  if (!brainDir || !sid) return null;
-  const f = path.join(brainDir, sid, '.system_generated', 'logs', 'transcript.jsonl');
-  return (await existsA(f)) ? f : null;
-}
 
 function toolStepEvent(s, id) {
   const name = String(s.tool_name ?? s.tool_info?.name ?? 'tool'), params = s.tool_info?.parameters;

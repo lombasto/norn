@@ -1,9 +1,9 @@
-// META-TEND (REPORT s.5.3): the shared chart widgets, built once - `meter` (one value against a max), `bars` (a ranked list, one horizontal bar each), `columns` (one
-// value over time, a column per point), `stack` (one bar split into its parts + a legend), `capStrip` (the Claude worker pool per
+// META-TEND (REPORT s.5.3): the shared chart widgets, built once - `meter` (one value against a max), `bars` (a ranked list, one horizontal bar each), `lines` (values
+// over days, a line per series), `stack` (one bar split into its parts + a legend), `capStrip` (the Claude worker pool per
 // project), `workersBox` / `workersList` / `listKey` (the header's Workers box), `ageBar` / `ageAxis` (a run's
 // time against its budget, on one shared axis), `timeChart` / `nornChart` (a zoomable time series; the <norn-chart>
 // element at the end) and `outliers` (a ranked top N + a log dot strip). Pure: data -> HTML on the palette's CSS variables (css/base.css
-// .wbars / .wcols / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
+// .wbars / .wlines / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fin = v => typeof v === 'number' && Number.isFinite(v);
 // built-ins by name; every configured (typed) executor - API or cli - is an own-account executor ('prov')
@@ -28,7 +28,7 @@ export function hoChip(h, self = null, { short = false } = {}) {
 }
 
 /**
- * fair-slots item 8c: the machine's Claude worker pool per project (capacity.mjs capacityView: { cap, rows: [{ project, reserved, using,
+ * fair-slots item 8c: the machine's Claude worker pool per project (routes/settings.mjs capacityOf: { cap, rows: [{ project, reserved, using,
  * queued, ceiling }] }) -> one line per project: a slot strip (one cell per slot of the cap: filled = in use, ringed = reserved and
  * free, faded = past the project's ceiling) and its numbers as text. Each line wraps under its name, so it fits a phone. mine = the
  * project the page shows (its name in bold).
@@ -398,30 +398,14 @@ export function ageAxis(top) {
 }
 
 // UX review 6: every time chart says what it plots and over what - the y axis starts at a labelled 0 (the baseline) and its top is the
-// largest value with its unit; the x axis names the first and last point and the period (n points / n days); the title is visible text.
+// largest value with its unit; the x axis names the first and last day and the period (n days).
 const yAxis = (top, unit) => `<div class="wyax small mute" aria-hidden="true"><span>${esc(top)}${unit ? ` ${esc(unit)}` : ''}</span><span>0</span></div>`;
-const chartTitle = (title, unit) => (title ? `<div class="small wtitle">${esc(title)}${unit ? ` <span class="mute">(${esc(unit)})</span>` : ''}</div>` : '');
-
-/** points [{ label, value, cls? }] in time order -> one column each from a 0 baseline; the y axis 0 .. max (unit), the x axis first / last
- * label and the period (`per`: what one column is, e.g. 'day' -> "14 days") */
-export function columns(points, { fmt = String, title = '', id = '', unit = '', per = 'point', showTitle = false } = {}) {
-  const m = Math.max(0, ...points.map(p => (fin(p.value) ? p.value : 0)));
-  const aria = `${title}${unit ? ` (${unit})` : ''}: ${points.map(p => `${p.label} ${fmt(p.value)}`).join(', ')}`;
-  return `<div class="wcols"${id ? ` id="${esc(id)}"` : ''} role="img" aria-label="${esc(aria)}">${showTitle ? chartTitle(title, unit) : ''}<div class="wplot">${yAxis(fmt(m), unit)}<div class="wcolrow">${points.map(p => `<span class="wcol ${esc(p.cls ?? '')}" style="height:${w(p.value, m)}%" title="${esc(`${p.label}: ${fmt(p.value)}${unit ? ' ' + unit : ''}`)}"></span>`).join('')}</div></div>
-    <div class="wcolax small mute"><span>${esc(points[0]?.label ?? '')}</span><span>${esc(`${points.length} ${per}${points.length === 1 ? '' : 's'}`)}</span><span>${esc(points.at(-1)?.label ?? '')}</span></div></div>`;
-}
 
 /** parts [{ key, label, value }] -> one bar split by value + a legend; colour class seg-<key> */
 export function stack(parts, { fmt = String, id = '' } = {}) {
   const ps = parts.filter(p => fin(p.value) && p.value > 0), tot = ps.reduce((n, p) => n + p.value, 0) || 1;
   return `<div class="wstack"${id ? ` id="${esc(id)}"` : ''}><div class="insbar" role="img" aria-label="${esc(ps.map(p => `${p.label} ${fmt(p.value)}`).join(', '))}">${ps.map(p => `<span class="insseg seg-${esc(p.key)}" style="width:${(100 * p.value / tot).toFixed(2)}%" title="${esc(`${p.label} ${fmt(p.value)}`)}"></span>`).join('')}</div>
     <div class="small inslegend">${ps.map(p => `<span><i class="insdot seg-${esc(p.key)}"></i>${esc(p.label)} ${esc(fmt(p.value))}</span>`).join(' ')}</div></div>`;
-}
-
-/** cols [{ key, label, cards: [html], note?, more? }] -> a board: one column per state, its count in the header, the cards stacked (META-TEND P3: the ladder) */
-export function board(cols, { id = '', aria = '' } = {}) {
-  return `<div class="wboard"${id ? ` id="${esc(id)}"` : ''} role="list" aria-label="${esc(aria || cols.map(c => `${c.label} ${c.cards.length + (c.more || 0)}`).join(', '))}">${cols.map(c => `<section class="wbcol wb-${esc(c.key)}" role="listitem">
-    <h4>${esc(c.label)} <b>${c.cards.length + (c.more || 0)}</b></h4>${c.cards.length ? c.cards.map(x => `<div class="wbcard">${x}</div>`).join('') : `<p class="small mute">${esc(c.note ?? 'none')}</p>`}${c.more ? `<p class="small mute">+${c.more} more</p>` : ''}</section>`).join('')}</div>`;
 }
 
 /** series [{ key, label, points: [{ x (a day, YYYY-MM-DD), y }] }] over `days` (the x axis, in order) -> one SVG line per series + a

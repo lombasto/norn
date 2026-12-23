@@ -70,13 +70,7 @@ jobs:
         shell: bash
         run: |
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
       # Chromium's Linux SUID sandbox (as ci.yml's shard): the helper beside each browser must be root-owned, mode 4755, else it aborts.
       - name: configure the browsers' SUID sandbox helper (Linux)
         shell: bash

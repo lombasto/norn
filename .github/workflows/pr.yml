@@ -29,7 +29,7 @@ jobs:
   # is set on the step because a job's env has no `runner` context and GitHub rejects the whole file for it (the PR check did not
   # run from 11-20 to this fix).
   # Norn's Rust parts (slop: norn-code, the code graph the imports rules such as K10 read; smoke and tests: all three, the picked tests can
-  # hold the graph tests, slop-lang / slop-kinds, and the hook's): one step pattern in the three jobs,
+  # hold the graph tests, slop-lang / slop-kinds, and the hook's): one step in each job, engine/bin/ci-rust.mjs,
   # Norn's own build (rustbin.mjs ensurePart: cargo build --release --locked into the clone's store <.git>/norn/rust, the binary named
   # by its source hash) with the runner's cargo (ubuntu-latest ships rustup; the repo pins no toolchain). actions/cache carries the
   # store's bin/ keyed by the parts' sources (target/ left out, as sourceHash does), so a PR that does not touch Rust builds nothing;
@@ -59,13 +59,7 @@ jobs:
         shell: bash
         run: |
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
       # no --project on purpose: the rules are the built-ins plus slop-rules.json at "$base" (runend.mjs checkBranch)
       - name: slop check of the PR's diff from its merge base
         env:
@@ -92,13 +86,7 @@ jobs:
         shell: bash
         run: |
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
       - name: norn smoke
         shell: bash
         run: node engine/bin/norn.mjs smoke
@@ -161,13 +149,7 @@ jobs:
         shell: bash
         run: |
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
       # Chromium's Linux SUID sandbox: the dash tests start a browser; see ci.yml for the why.
       - name: configure the browsers' SUID sandbox helper
         shell: bash
@@ -223,13 +205,7 @@ jobs:
         shell: bash
         run: |
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
       - name: the Windows-sensitive tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)
         shell: bash
         run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}" --json "$RUNNER_TEMP/shard.json"
@@ -271,13 +247,7 @@ jobs:
         shell: bash
         run: |
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
       - name: the Node-26-only tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)
         shell: bash
         run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --node26 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.nshards }}" --json "$RUNNER_TEMP/shard.json"

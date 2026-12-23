@@ -65,7 +65,7 @@ locks, child processes, process liveness or the dashboard's async writes, and ev
 itself (a held profile is an EPERM on Windows only). When main's Windows shards go red on a file alone, add it there: it then runs on
 every PR that picks it, not only on one that changes it.
 
-ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (RM-26 S2), through rustbin `ensurePart` as pr.yml does,
+ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (RM-26 S2), with engine/bin/ci-rust.mjs (rustbin `ensurePart`) as pr.yml does,
 with the store's bin/ cached by the parts' sources, and runs norn-code's cargo test, fmt and clippy in that build's target dir. Each
 shard restores the same cache, so its ensurePart and the suite's `test.before(rustReady)` find the binaries and build nothing (on a
 cache miss they build them).

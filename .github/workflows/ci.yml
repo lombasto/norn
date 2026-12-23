@@ -1,8 +1,8 @@
 # The full node suite on GitHub-hosted runners (Windows + Linux) after the merge: on a push to main and nightly. A pull request runs
 # the fast check instead (pr.yml, META-PR-FAST RM-29): slop, smoke and the tests of the files it changes.
 # engine/bin/ci-suite.mjs fails only on a red NOT listed in tests/KNOWN-REDS.txt. The suite runs in time-balanced shards (ci-shards S1:
-# Windows 4, ubuntu 2) and one join job, `suite`, is the run's verdict. norn-hook, norn-code and norn-jobguard are built through rustbin
-# ensurePart (cached by their sources) and norn-code (engine/code-rs, the code graph: docs/code-graph.md) is gated once per OS in `rust`:
+# Windows 4, ubuntu 2) and one join job, `suite`, is the run's verdict. engine/bin/ci-rust.mjs builds norn-hook, norn-code and norn-jobguard
+# (rustbin ensurePart, cached by their sources); norn-code (engine/code-rs, the code graph: docs/code-graph.md) is gated once per OS in `rust`:
 # test, fmt and clippy with --locked in that build's target dir; on macOS `rust` checks only norn-code (DEC-a-574).
 # Q-b-218: the CI watch reads only `ci`, so the smoke legs run here and count in `suite`. Both `rust` and `smoke` add macOS
 # only nightly and on dispatch. For either job, `suite` warns if GitHub gave macOS no runner; every other bad leg fails the join.
@@ -58,7 +58,7 @@ jobs:
         with:
           path: .git/norn/rust/bin
           key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}
-      # RM-26 S2: the one build of each part is Norn's own (rustbin ensurePart, as pr.yml), so the suite's rustReady finds the
+      # RM-26 S2: the one build of each part is Norn's own (ci-rust.mjs, as in pr.yml), so the suite's rustReady finds the
       # content-named binary and builds nothing; norn-code's test, fmt and clippy run in ensurePart's target dir (targetOf), so the
       # crate's dependencies compile once per job.
       - name: Norn's Rust parts (norn-hook, norn-code, norn-jobguard) - ensurePart, then norn-code's test, fmt, clippy in its target dir
@@ -68,13 +68,7 @@ jobs:
         run: |
           rustup component add rustfmt clippy
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
           export CARGO_TARGET_DIR="$(node --input-type=module -e 'import { targetOf } from "./engine/lib/rustbin.mjs"; console.log(targetOf("code"))')"
           cd engine/code-rs
           cargo test --locked
@@ -139,13 +133,7 @@ jobs:
         shell: bash
         run: |
           cargo --version
-          node --input-type=module -e '
-            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
-            for (const p of process.env.PARTS.split(" ")) {
-              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
-              if (!r.ok) { console.error(r.why); process.exit(1); }
-              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
-            }'
+          node engine/bin/ci-rust.mjs
       # Q-b-220 (a): the grade tool set (typescript by toolHome('grade'), rust-analyzer by tools/grade/scip-rust.mjs) is installed here,
       # not by tests/code-graph-grade's rows from GitHub's CDN (CI-49922049292: a stalled download read rust n/a). The suite passes no
       # META_ROOT, so a test's tool cache is the checkout's state/tools (config.mjs metaRoot); this step installs into that same folder

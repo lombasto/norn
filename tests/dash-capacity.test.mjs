@@ -2,10 +2,13 @@
 // one screen, a save that overflows the machine cap is refused with the overflow named, each capacity change is a decision record with
 // an Undo (the before-values written back through the same save path), and the Lanes page shows the Claude pool per project (8c).
 // Sandbox only: the shared dash fixture (temp dirs, two projects kestrel + other, max_claude_workers 2) and a private headless browser.
+// reads: engine/dash/routes/settings.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { record, loadState } from '../engine/lib/records.mjs';
+import { hbPath, STALE_MS } from '../engine/lib/heartbeat.mjs';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
 import { capStrip } from '../engine/dash/widgets.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -58,6 +61,24 @@ test('Settings > Capacity: every project\'s reserve + ceiling, the overflow refu
     const s3 = await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: { [R('other')]: 1 } });
     const b = budgetOf(f); b.project_workers.other.reserve_claude_workers = 0; fs.writeFileSync(f.budgetFile, JSON.stringify(b));
     assert.equal((await f.get('/api/settings?project=kestrel')).data.capacity_undo, null, `${s3.data.capacity}'s values are no longer in force`);
+  } finally { await f.done(); }
+});
+
+test('GET /api/settings: the Claude pool per project - a running worker with a fresh heartbeat uses a slot, a queued one waits; nothing else counts', async () => {
+  const f = await fixture({ budget: { max_claude_workers: 3, project_workers: { kestrel: { reserve_claude_workers: 1 }, other: { reserve_claude_workers: 1 } } } });
+  try {
+    const run = (p, ev, data = {}, age = 0) => {
+      const { id } = record(p.state, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', ...data } });
+      if (ev !== 'start') return;
+      const hb = hbPath(p.state, id), t = new Date(Date.now() - age);
+      fs.mkdirSync(path.dirname(hb), { recursive: true }); fs.writeFileSync(hb, '{}'); fs.utimesSync(hb, t, t);
+    };
+    run(f.pa, 'start'); run(f.pa, 'start'); run(f.pa, 'queue'); run(f.pb, 'queue');
+    // an interactive session, a check-in, a worker past its heartbeat and a queued run of another vendor; the fixture's codex RUN-2 runs too
+    run(f.pa, 'start', { kind: 'interactive' }); run(f.pa, 'start', { kind: 'checkin' }); run(f.pa, 'start', {}, 2 * STALE_MS); run(f.pa, 'queue', { kind: 'codex', executor: 'codex-sol' });
+    const { cap, rows } = (await f.get('/api/settings?project=kestrel')).data.capacity;
+    assert.equal(cap, 3);
+    assert.deepEqual(rows.map(r => [r.project, r.reserved, r.using, r.queued, r.ceiling]), [['kestrel', 1, 2, 1, 3], ['other', 1, 0, 1, 3]]);
   } finally { await f.done(); }
 });
 

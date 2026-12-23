@@ -11,7 +11,7 @@ import { record, loadState, RecordError, holdOf, heldLanes, HELD_EXIT } from '..
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
-import { cliPlan, HOLD_MIN, threadFile } from '../engine/lib/chatact.mjs';
+import { cliPlan, HOLD_MIN } from '../engine/lib/chatact.mjs';
 import { createChat, readThread, rolePack } from '../engine/lib/chat.mjs';
 import { sendMail, loadMail } from '../engine/lib/mail.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -125,10 +125,6 @@ test('C4 first writer wins on a Q: an answer recorded twice - the second is refu
 });
 
 // ---------- the chat's acts set / extend the hold; norn_cli lane claim / release ----------
-const own = (state, ...texts) => {
-  fs.mkdirSync(path.dirname(threadFile(state)), { recursive: true });
-  for (const text of texts) fs.appendFileSync(threadFile(state), JSON.stringify({ ts: new Date().toISOString(), seg: 1, kind: 'owner', text }) + '\n');
-};
 const ctxOf = (state, o = {}) => context({ state, project: null, profile: o.profile ?? 'chat', client: o.client ?? 'chat', env: {}, cli: o.cli ?? ((argv, env, out, err) => main(argv, env, out, err)),
   approvalMs: 60000, pollMs: 10, notifyFn: () => {} });
 let n = 0;

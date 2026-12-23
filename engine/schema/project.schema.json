@@ -23,7 +23,7 @@
       "cwd": { "type": "string" }, "add_dirs": { "type": "array", "items": { "type": "string" } }, "interval_min": { "type": "integer", "minimum": 1 }, "max_quiet_min": { "type": "integer", "minimum": 1 }, "stall_idle_min": { "type": "integer", "minimum": 1 },
       "watch_lanes": { "type": "array", "items": { "type": "string" } } } },
     "lane_defaults": { "type": "object", "additionalProperties": false, "properties": {
-      "worktree": { "type": "string" }, "notes": { "type": "string" }, "push": { "type": "string" } } },
+      "worktree": { "type": "string" }, "notes": { "type": "string" } } },
     "executors": { "type": "object", "additionalProperties": { "type": "object", "properties": {
       "enabled": { "type": "boolean" }, "type": { "enum": ["claude-compatible", "openai-compatible", "cli"] }, "base_url": { "type": "string" }, "api_key_env": { "type": "string" },
       "small_model": { "type": "string" }, "runner": { "enum": ["claude", "fake"] }, "env": { "type": "object" }, "agent": { "type": "string" }, "model": { "type": "string" }, "effort": { "type": "string" },
@@ -35,7 +35,6 @@
       "properties": { "tab": { "type": "string" }, "path": { "type": "string" } } } },
     "policy_targets": { "type": "array", "items": { "type": "string" } },
     "install": { "type": "object", "additionalProperties": false, "properties": { "agents": { "type": "string" }, "skills": { "type": "string" }, "roles": { "type": "string" }, "harness_global": { "type": "string" }, "resume_hook": { "type": "string" } } },
-    "transcript_roots": { "type": "array", "items": { "type": "string" } },
     "build_dirs": { "type": "array", "items": { "type": "string" }, "$comment": "buildprune: folders relative to a lane worktree's root that norn lane prune removes from idle lanes; each entry checked in buildprune.mjs buildDirProblem" },
     "deliverables": { "type": "object", "additionalProperties": false, "properties": {
       "repo": { "type": "string" }, "main": { "type": "string" }, "remote": { "type": "string" },

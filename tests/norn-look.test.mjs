@@ -3,13 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { ENGINE, fixture } from './helpers/dash-fixture.mjs';
 import { PALETTE } from '../engine/dash/norn/palette.mjs';
-import { HEX, artScale, glyphPixels, GLYPHS, RAMP } from '../engine/dash/norn/pixel.mjs';
+import { HEX, glyphPixels, GLYPHS, RAMP } from '../engine/dash/norn/pixel.mjs';
 import { ASSETS, PLACEHOLDER } from '../engine/dash/norn/assets.mjs';
 import { createScheduler, motionAllowed } from '../engine/dash/norn/motion.mjs';
 import { mkTmp } from './helpers/tmp.mjs';

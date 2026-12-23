@@ -12,7 +12,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { which } from '../engine/lib/paths.mjs';
-import { parseGuide, walkGuide } from './helpers/guide.mjs';
+import { walkGuide } from './helpers/guide.mjs';
 import { rustReady, rustInto } from './helpers/rust.mjs';
 
 test.before(rustReady);   // the guide's norn setup builds norn-hook and norn-code: a cold build runs here, never inside the walk's time limit

@@ -3,12 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { loadProject } from '../engine/lib/config.mjs';
-import { renderCheckin } from '../engine/lib/tick.mjs';
+import '../engine/lib/tick.mjs';   // the S5 row starts `norn tick`: this import is why a change of tick.mjs picks this file (a hub: no `// reads:` header may name it)
 import { record } from '../engine/lib/records.mjs';
 import { checkinGate, noteCheckin } from '../engine/lib/gate.mjs';
 import { watchProbe } from '../engine/lib/watch.mjs';
@@ -16,7 +14,6 @@ import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(HERE, '..');
-const DEMO = path.join(REPO, 'tests', 'fixtures', 'projects', 'demo', 'project.json');   // norn's own config: norn-projects tests/owner-config.test.mjs
 const tmp = p => mkTmp(p);
 const fwd = p => p.replace(/\\/g, '/');
 const T0 = Date.parse('2026-11-09T10:00:00Z');

@@ -23,7 +23,7 @@
   --k1: #425a7d; --k2: #a0569a; --k3: #a5302e; --k4: #6e430f; --k5: #17504f; --k6: #5a7a2c; --k7: #b8801e; --k8: #2e3f5f; --k9: #6b4a30; --kgen: #a0569a;
   --mood-0: #52b8a0; --mood-1: #eec24a; --mood-2: #b8801e; --mood-3: #e2683f; --mood-0-ink: #241a14; --mood-1-ink: #241a14; --mood-2-ink: #241a14; --mood-3-ink: #241a14; }
 
-:root.norn img, :root.norn canvas, :root.norn .gl, :root.norn .tk { image-rendering: pixelated; image-rendering: crisp-edges; }
+:root.norn img, :root.norn canvas, :root.norn .gl { image-rendering: pixelated; image-rendering: crisp-edges; }
 /* headings in the pixel font at 8 art px (each font pixel on whole device px); body text stays the system UI font */
 :root.norn header h1, :root.norn .card h2, :root.norn .tablecard>h3, :root.norn .ssub>h3, :root.norn .scat>h2,
 :root.norn .drawer .dh b { font-family: var(--pix); font-weight: 400; font-size: calc(8 * var(--px)); letter-spacing: 0; -webkit-font-smoothing: none; text-transform: uppercase; }

@@ -39,15 +39,7 @@ function transcript(file, endAgoMin, tag = '', mtime = new Date()) {
   fs.writeFileSync(file, out.join('\n') + '\n{"type":"user","message":{"content":"no usage"}}\nnot json "usage"\n');
   fs.utimesSync(file, mtime, mtime);
 }
-function jsonAt(file, src, agoMin) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.copyFileSync(src, file);
-  const t = new Date(Date.now() - agoMin * 60000);
-  fs.utimesSync(file, t, t);
-}
 
-// fixed totals land inside 0.01 - deterministic, the transcripts are fixed data). 1e-9: float noise at the 0.01 edge
-const near = (a, b) => Math.abs(a - b) <= 0.01 + 1e-9;
 const grab = (txt, re) => { const m = txt.match(re); assert.ok(m, `no ${re} in\n${txt}`); return m; };
 const num = s => Number(s.replace(/,/g, ''));
 

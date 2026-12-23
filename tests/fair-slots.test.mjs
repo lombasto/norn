@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { startRun, queueRun, readiness } from '../engine/lib/runs.mjs';
-import { capacityView } from '../engine/lib/capacity.mjs';
 import { fillAll } from '../engine/lib/fill.mjs';
 import { hbPath } from '../engine/lib/heartbeat.mjs';
 import { RunRefused } from '../engine/lib/runerrors.mjs';
@@ -107,8 +106,6 @@ test('reserve 1 each, cap 3: the busy project never takes the other\'s reserved 
   norn.end(a);   // a norn run ends: the lent slot goes back to shack first
   assert.match(norn.row(n3).terms.join(), /^reserved: the free Claude slot is kept for shack/);
   assert.equal(shack.row(s1).ready, true);
-  const cv = capacityView(norn.state, { max_claude_workers: 3, project_workers: { norn: { reserve_claude_workers: 1 }, shack: { reserve_claude_workers: 1 } } });
-  assert.deepEqual(cv.rows.map(r => [r.project, r.reserved, r.using, r.queued, r.ceiling]), [['norn', 1, 2, 1, 3], ['shack', 1, 0, 1, 3]]);
   // a direct start obeys the queue first (same priority: exit 4), then shack's reserve (a P0 passes the queue, not the reserve)
   assert.throws(() => startRun(norn.opts()), e => e instanceof RunRefused && e.code === 4 && /go first: norn RUN-\d+ P2 #1, shack/.test(e.message));
   assert.throws(() => startRun(norn.opts({ priority: 'P0' })), e => e instanceof RunRefused && e.code === 4 && /^reserved: /.test(e.message));

@@ -16,7 +16,8 @@ import { endEv } from '../../lib/runchain.mjs';
 import { homeOf as homeIdOf } from '../../lib/records.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
 import { SHARE_KEY, RESERVE, shareOf } from '../../lib/share.mjs';
-import { executorExtra, capsOfRun } from '../../lib/executors.mjs';
+import { executorExtra } from '../../lib/executors.mjs';
+import { onClaudeCap } from '../../lib/capacity.mjs';
 import { loadCatalogue, loadCatalogueA, listNames, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../../lib/models.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../../lib/notify.mjs';
 import { statA, prime } from '../../lib/fsnap.mjs';
@@ -32,10 +33,9 @@ export default cx => {
   const cats = new Map(), catHome = p => path.dirname(path.resolve(p.state));
   const catalogueOf = async p => { const h = catHome(p), c = await loadCatalogueA(h); cats.set(h, c); return c; };
   const exExtra = p => ({ ...executorExtra(p), project: p, projects: cx.projects.map(x => x.name).sort(), catalogue: cats.get(catHome(p)) ?? loadCatalogue() });   // project: a typed executor's own model (a blank row's words)
-  // fair-slots item 8c: the Claude pool per registered project, counted as capacity.mjs capacityView counts it (using = a running,
-  // non-interactive run on the Claude cap with a fresh heartbeat; queued = a queued one on it) but on fs.promises: capacityView's
-  // existsSync / statSync would be sync reads in a GET (DEC-338, tests/dash-async-census)
-  const onClaudeCap = d => d.kind !== 'checkin' && capsOfRun(d).includes('max_claude_workers');
+  // fair-slots item 8c: the Claude pool per registered project (reserved, ceiling = its shares; using = its running, non-interactive
+  // runs on the Claude cap with a fresh heartbeat; queued = its queued ones on it), on fs.promises: no sync read in a GET (DEC-338,
+  // tests/dash-async-census)
   async function capacityOf() {
     const budget = JSON.parse((await readA(o.budgetFile, '{}')) || '{}'), now = Date.now();
     const rows = await Promise.all(cx.projects.map(async p => {

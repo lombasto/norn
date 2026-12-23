@@ -10,8 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { loadState } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
-import { scan, AdoptError, draftFacts, proposalOf, adoptStart, adoptDecide, adoptApply, adoptClose, interviewOf, checkDraft, draftRead, parseRead,
-  readBrief, readStart, readWait, ingestRead } from '../engine/lib/adopt.mjs';
+import { scan, AdoptError, proposalOf, adoptStart, adoptDecide, adoptApply, adoptClose, interviewOf, checkDraft, draftRead, readStart, readWait, ingestRead } from '../engine/lib/adopt.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
