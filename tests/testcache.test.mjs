@@ -49,6 +49,16 @@ test('two runs at once on the same test and content: one node process, the secon
   assert.equal(fs.readdirSync(w.dir).filter(n => n.endsWith('.lock')).length, 0, 'the lock is freed');
 });
 
+test('a test file has its temp folder inside its root, with the job helper in it: nothing stays, whether it is killed or not; a process it left behind in there costs no verdict', async () => {
+  const w = world(), at = path.join(w.root, 'at.json'), file = body => fs.writeFileSync(path.join(w.root, 'tests', 'a.test.mjs'), `import test from 'node:test'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process';
+test('t', () => { const own = fs.mkdtempSync(path.join(os.tmpdir(), 'own-')), home = path.join(os.tmpdir(), fs.readdirSync(os.tmpdir()).find(n => n.startsWith('norn')) ?? 'none'), say = o => fs.writeFileSync(process.env.COUNT_FILE, JSON.stringify({ own, scratch: process.env.NORN_SCRATCH ?? null, helper: fs.existsSync(home) && fs.readdirSync(home).some(n => n.startsWith('meta-jobguard-')), ...o }));
+  ${body} });\n`), saw = () => JSON.parse(fs.readFileSync(at, 'utf8')), go = () => w.go('RUN-1', { childEnv: { COUNT_FILE: at }, env: { ...process.env, NORN_SCRATCH: path.join(w.root, 'elsewhere') } });
+  file(`say(); process.kill(process.pid, 'SIGKILL');`);
+  const dead = await go(), d = saw(); assert.deepEqual([dead.ok, d.scratch, d.helper, fs.existsSync(d.own)], [false, null, process.platform === 'win32', false]); assert.equal(fs.existsSync(path.dirname(d.own)), false, 'its root is gone');
+  file(`const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { cwd: own, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); say({ pid: c.pid });`);
+  const green = await go(), g = saw(); try { assert.deepEqual([green.ok, green.how, fs.existsSync(g.own)], [true, 'ran', process.platform === 'win32'], green.tail); } finally { process.kill(g.pid); fs.rmSync(path.dirname(path.dirname(g.own)), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+});
+
 test('an edited import is a new key and runs again; a fail is never reused; a lock left by a dead run is taken over', async () => {
   const w = world();
   const k1 = keyOf('tests/a.test.mjs', repoIndex(w.root)).key;

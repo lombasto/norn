@@ -38,9 +38,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { atomicWrite } from './atomic.mjs';
-import { mkScratch } from './scratch.mjs';
+import { mkScratch, tempEnv } from './scratch.mjs';
 import { importsOf, suiteEnv, readsOf, readsMatch } from './cisuite.mjs';
-import { boundedSync } from './bounded.mjs';
+import { boundedSync, lendJobguard } from './bounded.mjs';
 import { holderGone } from './gatelock.mjs';
 import { stateRootOf, fwd } from './config.mjs';
 import { testCounts } from './progress.mjs';
@@ -325,10 +325,12 @@ export async function runCached(file, o) {
     const l = waited && Date.now() - t0 > capMs ? { held: true, release: () => {} } : takeLock(dir, key, me, o);   // waited past the cap: run it here
     if (!l.held && !l.holder) l.release = () => {};   // no lock to take (an fs error): run it unguarded rather than never
     if (l.held || !l.holder) {
-      const root = mkScratch('tests-root-');
+      // the file's temp folder is inside its root: a test process killed at the cap cleans up nothing, and the one removal below takes it all. Short names: git stops at 260 characters
+      const root = mkScratch('t-'), tmp = path.join(root, 't');
       try {
-        const caseOut = path.join(root, 'cases.jsonl'), recDir = path.join(root, 'readrec'), cenv = { ...suiteEnv(env), META_ROOT: root, ...childEnv };
-        fs.mkdirSync(recDir);
+        const caseOut = path.join(root, 'cases.jsonl'), recDir = path.join(root, 'readrec'), cenv = { ...suiteEnv(env), META_ROOT: root, ...tempEnv(tmp), ...childEnv };
+        for (const d of [recDir, tmp]) fs.mkdirSync(d);
+        lendJobguard(tmp);
         // the recorder rides the child env, not nodeArgs (they are part of the key): the test process and every node child it starts load it
         Object.assign(cenv, { NODE_OPTIONS: withRecorder(cenv.NODE_OPTIONS), NORN_READREC_DIR: recDir, NORN_READREC_ROOT: path.resolve(ix.root) });
         const r = await runNode(f, { cwd: ix.root, env: cenv, nodeArgs, capMs, caseOut });
@@ -338,7 +340,7 @@ export async function runCached(file, o) {
         const state = env.META_RUN_STATE ? path.basename(path.resolve(env.META_RUN_STATE)) : null;
         appendCases(dir, cases.map(c => ({ file: f, id: c.id, ms: c.ms, ok: c.ok })), { at: res.at, run, state, append: o.append, pause: o.pause });
         return done({ how: 'ran', ok: res.ok, ms: r.ms, saved_ms: 0, by: run, counts: res.counts, at: res.at, ...(r.timedOut ? { timed_out: true } : {}), ...(res.ok ? {} : { tail: r.text.slice(-8000), red: redOf(cases) }) });
-      } finally { l.release(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+      } finally { l.release(); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a process the test left behind works in it: the verdict stands, the clean-up pass takes the folder (cleanstores.mjs tempRows) */ } }
     }
     if (!waited && l.holder) say(`${f}: already running in ${l.holder.run ?? `pid ${l.holder.pid}`} on the same content since ${l.holder.at} - waiting for its result instead of a second copy`);
     waited = true;

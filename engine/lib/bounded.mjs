@@ -46,6 +46,12 @@ export function jobguardExe({ platform = process.platform, dir = scratchHome(), 
   return jobguardSettle(p, r.status === 0);
 }
 
+/** the compiled helper copied into a temp folder a child process is given (scratch.mjs tempEnv): without it every test file compiled its own there, 1.2 s in 92 of 367 files */
+export function lendJobguard(dir) {
+  const exe = jobguardExe(), home = scratchRoot(dir);
+  if (exe) try { fs.mkdirSync(home, { recursive: true, mode: 0o700 }); fs.copyFileSync(exe, path.join(home, path.basename(exe))); } catch { /* the child compiles one */ }
+}
+
 /** jobguardExe without blocking the event loop (CI-RED-D5B3788: a first-use compile in a fresh TEMP stopped the supervisor's
  * heartbeat for the whole csc run - seconds under load - and a sweep marked the live run lost). Resolves the path or null. */
 export function jobguardExeAsync({ platform = process.platform, dir = scratchHome(), csc = CSC, timeoutMs = 60000 } = {}) {
