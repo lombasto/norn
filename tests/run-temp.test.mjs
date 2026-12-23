@@ -70,11 +70,11 @@ test('a supervisor and a dashboard started in a run outlive it: each goes back t
 });
 
 test('what `norn run` starts has git\'s own housekeeping switched off: cut at the run\'s end it would leave its lock in the repository (clean-stores.test.mjs)', async () => {
-  const S = mkTmp('run-temp-'), wt = path.join(path.dirname(S), 'wt'), brief = path.join(wt, 'brief.md'), names = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
+  const S = mkTmp('run-temp-'), wt = path.join(path.dirname(S), 'wt'), brief = path.join(wt, 'brief.md'), names = ['GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT'];
   fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(brief, `mode: done\nenv: ${names.join(',')}\n`);
   const r = spawnSync(process.execPath, [NORN, 'run', '--executor', 'fake', '--lane', 'demo', '--brief', brief, '--worktree', wt, '--no-tick', '--state', S, '--locks', path.join(path.dirname(S), 'locks')],
     { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_CONFIG_'))), META_ROOT: path.dirname(S) }, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const run = Object.values(loadState(S).items).find(i => i.kind === 'run'); await waitFor(() => settled(loadState(S).items[run.id]), { producer: supervisorAlive(S, () => loadState(S).items[run.id]), what: 'the run ended' });
-  const text = fs.readFileSync(run.data.log, 'utf8'); assert.deepEqual(names.map(n => text.match(new RegExp(`^fake env ${n}=(.*?)\\r?$`, 'm'))?.[1]), ['1', 'maintenance.auto', 'false']);
+  const text = fs.readFileSync(run.data.log, 'utf8'); assert.deepEqual(names.map(n => text.match(new RegExp(`^fake env ${n}=(.*?)\\r?$`, 'm'))?.[1]), ["'maintenance.auto=false'", ''], 'one variable, which a program takes whole or not at all');
 });
