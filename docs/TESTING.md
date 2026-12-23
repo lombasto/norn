@@ -225,7 +225,7 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   (before the `package-init` leaf rule: 829 / 1238 / 1432, the same 746 hits). `light_per` 2 or 3 for pytest raised the light hits to
   19 % / 22 % but the light set's median from 6 to 11 / 13, so it stays 1.
 - **Per-test time (pytest).** Norn never runs pytest on its own for times: the merge queue's batch gate and the Done check's jobs
-  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<temp>/norn/norn-junit-*/junit.xml -o junit_family=xunit1` to the child's
+  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<temp>/norn/junit--*/junit.xml -o junit_family=xunit1` to the child's
   `PYTEST_ADDOPTS` (after any value already set, which stays as it is), read the file after exit with engine/lib/junit.mjs (one row
   per node id: the params of a parametrized test summed, a skipped case left out) into the machine's case log `cases.jsonl` with the
   run's state, and remove the folder. Nothing is written in the repo and the command is not rewritten. Not assumed: that the command
