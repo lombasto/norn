@@ -10,7 +10,6 @@ export const STRIPS = {   // ORC-1 R8 (norn-art-orc out-r8/anim/timings.json): f
 };
 // RM-b-33 S3: the header's yell strips (orc-32-yell / orc-16-yell, one frame per time), played BURST_LOOPS times (~3 s) per burst
 export const YELL = [140, 90, 160, 90], BURST_LOOPS = 6;
-export const POPUP_MODES = ['off', 'on', 'quiet'];
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen',
   'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 /** a count in plain words (0-20), digits past twenty */
