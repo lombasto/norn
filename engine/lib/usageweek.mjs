@@ -68,7 +68,7 @@ function txHead(file, cache) {
 
 /**
  * The ONE cell sum (PLAN-effort 3.4: dyn-effort S4's `norn pick --report` calls it, no second sum). facts: one per run, as usageWeek builds
- * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (its round's id | null), turns,
+ * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (its project's and its round's id | null), turns,
  * effort_ran, churn (null: not read) }); keyOf(fact) -> a plain object. -> [{ key, runs, running, pieces (runcount.mjs: a hand-off chain inside the cell is one),
  * tokens, usd, pct, other_tokens, turns, turns_med, turns_max (of the runs whose turns are known; null none), ctx_mean (cache reads / turns of
  * those runs), churn (its facts' summed; null: none read), outcomes, merged, per_done ($ of
@@ -165,10 +165,11 @@ function addSources(r, p, o, cache, prod, files) {
   if (o.lean) cache.delete('\u0000standing:' + f);   // a full-week scan: keep the memory flat
 }
 const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
-// the window's totals over the lane / stage rows; churn_share = the rows' churn / the window's cache reads (S3's footer)
+// the window's totals over the lane / stage rows, but for the merges: one merge lands the runs of several stages, so it stands in several rows (209 for
+// 173 in a week of one project); churn_share = the rows' churn / the window's cache reads (S3's footer)
 function totalsOf(out, facts) {
   const sum = k => out.reduce((a, x) => a + (x[k] ?? 0), 0), t = { runs: sum('runs'), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
-    pct: out.some(x => x.pct !== null) ? sum('pct') : null, merged: sum('merged'), unmeasured: facts.filter(f => f.why).length,
+    pct: out.some(x => x.pct !== null) ? sum('pct') : null, merged: new Set(facts.map(f => f.merged).filter(Boolean)).size, unmeasured: facts.filter(f => f.why).length,
     unpriced: facts.reduce((a, f) => (f.why ? { ...a, [f.why]: (a[f.why] ?? 0) + 1 } : a), {}), churn: out.some(x => x.churn !== null) ? sum('churn') : null };
   return { ...t, churn_share: t.churn !== null && t.tokens.cache_read ? t.churn / t.tokens.cache_read : null };
 }
@@ -266,7 +267,7 @@ export function usageWeek(parts, o = {}) {
     const runs = inWin.filter(r => !BOOKKEEPING.includes(r.state));   // OVERVIEW-TRUTH (6): a queue entry is no run of the group
     const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project, sessions };
     const merged = new Map();
-    for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
+    for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, `${p.project} ${d.id}`);   // DLV-1 of two projects is two merges
     const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p, store: o.store }, merged, cat, perPct, cache, money: !!o.money,
       byId: new Map((p.items || []).map(i => [i.id, i])) };
     for (const r of runs) {
