@@ -34,7 +34,7 @@ const lane1 = (state, name, now) => lanesState(laneWorld(state, { now })).find(x
 const said = x => [x.state, x.reason, x.who, x.acts];
 const GUARD = 'land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)';
 
-for (const live of ['queued', 'claimed', 'running']) test(`lane-live-work B2: tick reopens an archived lane with a ${live} run already on disk`, () => {
+for (const live of ['queued', 'running']) test(`lane-live-work B2: tick reopens an archived lane with a ${live} run already on disk`, () => {
   const state = mkTmp('lc-live-'); lane(state, 'again', T0);
   rec(state, { kind: 'lane', ev: 'archive', id: 'L:again', by: 'controller', data: {} });
   // Old state: bypass today's writer, which must reopen in the queue/start act.

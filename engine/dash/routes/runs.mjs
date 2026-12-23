@@ -298,7 +298,7 @@ export default cx => {
         const part = url.searchParams.get('part'); if (part !== null && !RUN_PARTS.includes(part)) throw fail(400, `part must be one of ${RUN_PARTS.join(', ')}`);
         const ps = pick(url, { all: true }), win = windowMs(w); await warmed(ps);
         // OVERVIEW-TRUTH (6): the window's runs counted by the one rule (runcount.mjs): bookkeeping apart, hand-off chains as one piece
-        const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'claimed', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
+        const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
         // usage-context S1b: a run's $ is the runs table's (its session in the home's account cache), so this line and the Spend page agree
         const usd = inWin.length ? await cx.use('spend').usdOfRuns(ps) : () => 0;
         const rc = runCounts(inWin, usd), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };

@@ -217,7 +217,7 @@ function indexOf(runs) {
   return x;
 }
 // a run that never ran: a queue entry (waiting, withdrawn, or filled into the run that carries its fields on)
-const NEVER_RAN = ['queued', 'claimed', 'withdrawn', 'filled'];
+const NEVER_RAN = ['queued', 'withdrawn', 'filled'];
 /** the sessions of this run's own chain, oldest first, this run last: the run it resumes (data.resume_of: a hand-off's next session,
  * or the same session taken up again after a red Done check or a nudge), and the run that one resumed. A run's age is its own (PLAN
  * 2.3 rule 6, C1 8.1): the lane + stage rule this replaces counted every run of the stage with a lower id, so RUN-b-1472, 30 min old,

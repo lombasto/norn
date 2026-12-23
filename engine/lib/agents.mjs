@@ -188,7 +188,7 @@ export function runTalked(r, o = {}) {
 const ended = r => r.state !== 'running';
 /** when run r ended: the ts of its last end / lost / kill event (a later review or resume verdict is no end); null while running */
 export const endedAt = r => (ended(r) ? endAt(r) : null);
-const QUEUE_STATES = ['queued', 'claimed', 'filled', 'withdrawn'];   // claimed: a node runs it under its own id
+const QUEUE_STATES = ['queued', 'filled', 'withdrawn'];
 // a queue entry is no session: the Runs page lists the queued ones apart (META-GT12); ended runs stay `win` ms (RECENT_MS)
 const shown = (r, now, win = RECENT_MS) => !QUEUE_STATES.includes(r.state) && !(ended(r) && now - Date.parse(endedAt(r)) > win);
 // NORN-UI-RUNS: the Runs page asks its live runs first (part 'live') and the ended ones after (part 'history'); no part = both

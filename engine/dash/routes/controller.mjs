@@ -201,7 +201,7 @@ export default cx => {
     // running or queued" for 174 of the 386 min of a gated task (one project, 21 December) while its stages waited for their checks, and "queued" whatever a stage waited for
     const lanes = new Map(lanesState(cx.use('lanes').worldOf(p)).filter(x => ['starting', 'held', 'landing'].includes(x.state)).map(x => [x.run, x]));
     // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
-    const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || lanes.has(r.id) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
+    const now = runs.filter(r => (['running', 'queued'].includes(r.state) || lanes.has(r.id) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
       .map(r => { const n = nodes.get(r.id) ?? {}, l = lanes.get(r.id), at = l?.state === 'held' ? 'queued' : l?.state ?? (['running', 'queued'].includes(r.state) ? r.state : 'starting');
         return { run: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, ...doerOf(r), state: at, line: l ? stateLine(l) : null, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
       .sort((a, b) => NOW_ORDER.indexOf(a.state) - NOW_ORDER.indexOf(b.state));

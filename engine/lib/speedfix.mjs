@@ -11,7 +11,7 @@ export const SPEED_FIX_LANE = 'speed-fix';
  *  "Queue a fix lane" stays as the one way (the stage's kill number: 2 lanes ending done with their budget still over in 7 days) */
 export const AUTO_QUEUE = true;
 export const WAIVE_DAYS = 7;
-const LIVE = ['queued', 'claimed', 'running'];
+const LIVE = ['queued', 'running'];
 
 /** the breach log's text (<META_ROOT>/local/dash-speed.jsonl) -> { open: Map(budget -> row + worst, under_since, last_still, last_over (ms)),
  *  waived: Map(budget -> until ms) }. An open row's value is its worst so far; a still row says the value now, the worst and since when

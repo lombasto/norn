@@ -9,7 +9,7 @@
 //   requeue_of  the run a limit / crash re-queue carries on            fallback_of  the run a model fallback carries on
 //   replaces    the queue entry a norn requeue replaces                parent       a hand resume's run - or the run that started a helper
 export const CONTINUES = ['from_queue', 'resume_of', 'requeue_of', 'fallback_of', 'replaces', 'parent'];
-export const LIVE = ['queued', 'running', 'claimed'];
+export const LIVE = ['queued', 'running'];
 // A run ends with the LAST of these events, never the first: the sweep records `lost` for a run whose own end may still come (start > lost >
 // end). Some twenty modules each kept this reading; those that took the first one, or `end` alone, printed "outcome=undefined" for such a
 // run, left it out of the digest and let a killed run's minutes grow with the clock (22 December: 46 runs of two projects).

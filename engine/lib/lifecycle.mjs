@@ -36,7 +36,7 @@ import { autoMergeOn } from './policy.mjs';
 import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, stopOf, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
 import { readBranches } from './branches.mjs';
 
-export const LIVE = ['queued', 'claimed', 'running'];
+export const LIVE = ['queued', 'running'];
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
 
 /** the lane policy in force: { idleH, archiveDays, autoMerge } from a project policy (policy.idle_lanes.hours, policy.done_lanes.archive_days,
@@ -220,7 +220,7 @@ export function foldFacts(state, { lane, into, repo = null, main = 'main', remot
   const log = ref?.sha ? git1(wt, ['log', '--oneline', `${ref.sha}..HEAD`]) : null, commits = lines(log);
   const leads = [...new Set([...Object.values(rulingsOf(casesOf(state))).filter(r => r.part?.of === lane).map(r => r.part.lane),
     ...Object.values(runs).filter(r => r.kind === 'run' && r.data?.part_of === lane && LIVE.includes(r.state)).map(r => r.data.lane)])].filter(l => l !== into);
-  return { lane, into, live: mine.find(r => ['running', 'claimed'].includes(r.state))?.id ?? null, worktree: wt, branch: git1(wt, ['rev-parse', '--abbrev-ref', 'HEAD']), tip: git1(wt, ['rev-parse', 'HEAD']),
+  return { lane, into, live: mine.find(r => r.state === 'running')?.id ?? null, worktree: wt, branch: git1(wt, ['rev-parse', '--abbrev-ref', 'HEAD']), tip: git1(wt, ['rev-parse', 'HEAD']),
     commits, read: log !== null, leads, keepArchived: st.items[laneId(into, state)]?.state === 'archived', queued: mine.filter(r => r.state === 'queued'),
     keepWt: keep.filter(r => r.data.worktree).at(-1)?.data.worktree ?? null, keepNotes: keep.filter(r => r.data.notes).at(-1)?.data.notes ?? null, runs };
 }

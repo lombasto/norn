@@ -31,7 +31,7 @@ const iso = t => new Date(t).toISOString();
 export const madeCommit = (r, own) => { const b = r.data?.base, h = r.end?.head; return b && h ? !(b.startsWith(h) || h.startsWith(b)) && own !== 0 : null; };
 // a run of the alarm's rounds: a started work run, not a merge run or its conflict's resolve, a helper or an approach review (#161: its stop counted its model as stuck)
 const isRound = r => !isMergeRun(r.data) && !isLandingStage(r.data?.stage) && r.data?.role !== 'helper' && String(r.data?.stage ?? '').toUpperCase() !== REVIEW_STAGE
-  && !['queued', 'claimed', 'withdrawn', 'filled'].includes(r.state);
+  && !['queued', 'withdrawn', 'filled'].includes(r.state);
 // DEC-b-534 item 1 (S5): the stopped row counts the stops of ONE problem. A lane that takes a different red each round (ci-fix: a stage
 // per CI run) stops on three problems, not one. The key is the stage, its round mark aside (CI-1-r2 / S1r2 / S1 r2 = CI-1 / S1); no stage = null.
 // road-match S2: a mark is -r<n> / ' r<n>' at the end, or r<n> straight after a digit - the r823 of the fix key fixci-pr823 names its PR

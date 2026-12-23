@@ -227,7 +227,7 @@ export function recommend(h, me, o, policy) {
 }
 
 // ---------- stale: the proof of death (SPEC 4A.1) and the caveat check ----------
-const LIVE = ['running', 'queued', 'claimed'];
+const LIVE = ['running', 'queued'];
 const ENDED = ['exited', 'lost', 'killed', 'withdrawn', 'filled'];
 /**
  * dead(id, { runs: loadState items, hbAge: id -> ms | null, openDlvRuns: Set of run ids, staleMs }) -> null (alive, or unknown) |

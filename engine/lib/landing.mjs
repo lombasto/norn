@@ -99,7 +99,7 @@ export async function landPass(o) {
   const runs = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).filter(r => r.kind === 'run');
   let decs = null;   // the decision records, read once and only when a row asks landableRun (a ruling counting a stopped run done)
   const decisions = () => (decs ??= Object.values(loadShared(stateDir, 'decision').items).filter(d => d.kind === 'decision'));
-  const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && ['queued', 'running', 'claimed'].includes(r.state));
+  const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && ['queued', 'running'].includes(r.state));
   git(cfg.repo, ['fetch', '--quiet', cfg.remote], { allowFail: true });
   for (const r of rows) {
     if (r.pr || r.branch_exists === false || !r.lane || !r.tip) continue;

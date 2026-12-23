@@ -61,7 +61,7 @@ export function checkRefs(stateDir, after = [], inputs = []) {
 // its re-queue (withdraw.next, norn requeue), its resume (resume.next: a HANDOFF's auto-resume, a lost run's relaunch, a nudge) - else the
 // newest run that names it as the run it continues (runchain.mjs CONTINUES, the one list of those fields - a hand resume with --parent after a refused
 // auto-resume, a limit re-queue, a fallback, a resume whose forward event was never written), followed to the end.
-const LIVE = ['queued', 'running', 'claimed'];   // claimed: a node runs it (META-GTP-FED)
+const LIVE = ['queued', 'running'];
 // RUN-n -> the newest run naming it, built once per records map (a fold is a new object on every change; buildPlan follows every run of a
 // group): a helper / check-in naming it as parent is its work, not its continuation
 const BACK_IX = new WeakMap();

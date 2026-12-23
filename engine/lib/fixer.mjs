@@ -49,7 +49,7 @@ export function fixPlan(dir, items, { batch = 40, readBrief = () => '' } = {}) {
   const ids = dir.data.findings || [], dec = items[dir.data.fixall];
   const extra = Object.values(items).filter(i => i.kind === 'decision' && i.data?.lane === FIX_LANE && i.data.rest_of === dir.id && i.state === 'in-force');
   const approved = (Number(dec?.data?.runs) || 1) + extra.reduce((n, d) => n + (Number(d.data.runs) || 1), 0);
-  const runs = fixRuns(items, dir.id), live = runs.find(r => ['queued', 'claimed', 'running'].includes(r.state)) ?? null;
+  const runs = fixRuns(items, dir.id), live = runs.find(r => ['queued', 'running'].includes(r.state)) ?? null;
   // a verdict's open ids (hunks that did not apply) go back to the rest: a later batch can take them
   const vs = verdicts(items, dir.id), reopen = r => new Set(vs.filter(v => v.data.run === r.id).flatMap(v => v.data.open || []));
   const took = new Set(runs.filter(r => r.end?.outcome !== 'crash' && r.state !== 'cancelled').flatMap(r => { const o = reopen(r); return briefIds(readBrief(r)).filter(x => !o.has(x)); }));
@@ -298,7 +298,7 @@ function stampFree(stamp, now) {
 // while DIR-8's RUN-32 waited in the queue). It waits for the lane instead and says so.
 export function tickFix(p, state, { metaCmd, spawnFn, items, now = Date.now() } = {}) {
   const out = [];
-  const holder = Object.values(items).find(i => i.kind === 'run' && i.data?.lane === FIX_LANE && i.data?.stage === 'fixer' && ['queued', 'claimed', 'running'].includes(i.state));
+  const holder = Object.values(items).find(i => i.kind === 'run' && i.data?.lane === FIX_LANE && i.data?.stage === 'fixer' && ['queued', 'running'].includes(i.state));
   for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall)) {
     if (!fs.existsSync(findingsFile(state, d.id)) || !fixPlan(d, items, { readBrief: readRunBrief }).next) continue;
     if (holder) { out.push(`fix: ${d.id} waits: fixer ${holder.id} is ${holder.state} (one fixer run at a time)`); continue; }

@@ -615,7 +615,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
 }
 
 // ---------- lane-collide S3 (SPEC 4A.6): the outcome loop ----------
-const LIVE_RUN = ['running', 'queued', 'claimed'];
+const LIVE_RUN = ['running', 'queued'];
 const HOLD_ACTS = ['hold', 'after', 'wait'];
 const msOf = t => Date.parse(t ?? '');
 const startOf = r => msOf(r.history?.find(h => h.ev === 'start')?.ts ?? r.created);

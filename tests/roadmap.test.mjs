@@ -113,7 +113,7 @@ const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const runRec = (id, lane, { state = 'exited', outcome = 'done', start = 2, end = 1, stage, kind = 'worker', parent } = {}) => ({
   id, kind: 'run', state, created: iso(NOW - start * DAY), data: { lane, stage, kind, ...(parent ? { parent } : {}) },
   ...(state === 'exited' ? { end: { outcome } } : {}),
-  history: [{ ev: ['queued', 'claimed'].includes(state) ? 'queue' : 'start', ts: iso(NOW - start * DAY), data: {} },
+  history: [{ ev: state === 'queued' ? 'queue' : 'start', ts: iso(NOW - start * DAY), data: {} },
     ...(['exited', 'lost', 'killed'].includes(state) ? [{ ev: state === 'exited' ? 'end' : state === 'lost' ? 'lost' : 'kill', ts: iso(NOW - end * DAY), data: { outcome } }] : [])] });
 const recd = (id, kind, state, data = {}) => ({ id, kind, state, created: iso(NOW - 5 * DAY), data, history: [] });
 const byId = xs => Object.fromEntries(xs.map(x => [x.id, x]));

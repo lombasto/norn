@@ -6,7 +6,7 @@ import { idNum } from './nid.mjs';
 import { mqWhyOf } from './mqwhy.mjs';
 import { prWaits } from './dlvmerge.mjs';
 
-const LIVE = ['running', 'queued', 'claimed'];
+const LIVE = ['running', 'queued'];
 // the STOPPED line a merge worker wrote to its notes (MERGE-NOTES.md), else the outcome's why
 export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.trim()).filter(l => /\bSTOPPED\b/.test(l)).pop()?.replace(/^[#>*\-\s]+/, '').replace(/^STOPPED\s*[:\-]?\s*/, '') || null;
 
@@ -41,7 +41,7 @@ export function whyNotMerged(row, { items = {}, queue = [], readNotes = () => nu
   const landing = runs.filter(r => isLandingStage(r.data.stage));
   const run = landing.find(r => r.state === 'running');
   if (run) return { kind: 'merging', text: `merging now as ${run.id}`, warn: false, run: run.id };
-  const q = landing.find(r => r.state === 'queued' || r.state === 'claimed'), m = mqWhyOf(mq, row);
+  const q = landing.find(r => r.state === 'queued'), m = mqWhyOf(mq, row);
   if (q) { const pos = queue.find(x => x.id === q.id)?.position ?? null, w = fill[q.id]?.why; return { kind: 'queued', text: `merge queued as ${q.id}${pos ? ` (#${pos})` : ''}${w ? `, waits: ${w}` : ''}${m ? ` - ${m.why}` : ''}`, warn: false, run: q.id, position: pos }; }   // merge-slot: the fill's why (mqwhy.mjs loadFillWhy)
   const last = landing.find(r => r.state === 'exited' && Date.parse(r.created) >= done);
   if (last?.end?.outcome === 'stopped') {

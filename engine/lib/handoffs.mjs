@@ -10,7 +10,7 @@
 //                            its executor is exiting; session n+1 comes next
 //   pending, step 'ending'   the tip exited HANDOFF and the supervisor has no resume verdict yet (at most waitMs after the end: a
 //                            supervisor that died there never decides, and the lane then reads "handed off, no next session started")
-//   pending, step 'queued'   the tip is the hand-off resume and waits in the queue (queued / claimed)
+//   pending, step 'queued'   the tip is the hand-off resume and waits in the queue
 //   pending, step 'starting' the tip is the hand-off resume, running, and its session has said nothing yet (talked(id) false)
 //   resumed                  the tip is the hand-off resume, running, and its session has talked: the run goes on
 //   null                     anything else: no hand-off, a person paused it (it waits for norn resume), the resume was refused (the lane
@@ -51,7 +51,7 @@ export function handoffOf(r, items, { talked = () => true, wrote = () => false, 
   if (deciding(tip, now, waitMs)) return out('pending', 'ending', sessionOf(tip) + 1, tip.id);
   if (!handoffResume(tip, items)) return null;
   const from = tip.data.resume_of;
-  if (['queued', 'claimed'].includes(tip.state)) return out('pending', 'queued', sessionOf(tip), from);
+  if (tip.state === 'queued') return out('pending', 'queued', sessionOf(tip), from);
   if (tip.state !== 'running') return null;
   return talked(tip.id) ? out('resumed', null, sessionOf(tip), from) : out('pending', 'starting', sessionOf(tip), from);
 }
