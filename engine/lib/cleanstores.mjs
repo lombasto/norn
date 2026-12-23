@@ -22,8 +22,8 @@ const DAY = 864e5;
 export const KEEP = { trees: 40, fact_days: 7, build_days: 14, tool_days: 14, left_days: 1, log_mb: 5, loose: 6700, packs: 50 };
 
 const entries = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).map(e => ({ name: e.name, path: path.join(dir, e.name), dir: e.isDirectory(), file: e.isFile() })); } catch { return []; /* no such store on this machine */ } };
-// when a file was last written; one that is gone or cannot be read is never old
-const at = f => { try { return fs.lstatSync(f).mtimeMs; } catch { return Infinity; } };
+// when a file was last written
+const at = f => { try { return fs.lstatSync(f).mtimeMs; } catch { return Infinity; /* gone, or not to be read: never old, so it stays */ } };
 // when a folder was last worked in: its own time, its entries' and theirs
 const usedAt = (dir, deep = 2) => entries(dir).reduce((n, e) => Math.max(n, deep > 1 && e.dir ? usedAt(e.path, deep - 1) : at(e.path)), at(dir));
 const days = ms => Math.floor(ms / DAY);
