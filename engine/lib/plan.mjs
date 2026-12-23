@@ -35,7 +35,6 @@ export function dayClock(ms, now = Date.now()) {
   const days = Math.round(Math.abs(midnight(d) - midnight(n)) / DAY);
   return days === 0 ? `today ${hm}` : days < 7 ? `${DAYS[d.getDay()]} ${hm}` : `${DAYS[d.getDay()]} ${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${hm}`;
 }
-export const clock = dayClock;
 /** the zone the clock speaks (named once per plan) */
 export const zoneName = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'; } catch { return 'local time'; } };
 /** a rough duration: "~45 min", "~1.5 h" (never false precision) */
