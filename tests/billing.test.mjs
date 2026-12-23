@@ -11,7 +11,8 @@ import { usageRefusal } from '../engine/lib/usageguard.mjs';
 import { billingChanges, billingChoices, spendDay, billingLine, BILLING_NAMES } from '../engine/lib/billing.mjs';
 import { liveBudget, startRun, readiness } from '../engine/lib/runs.mjs';
 import { fillQueue } from '../engine/lib/fill.mjs';
-import { capsMissing } from '../engine/lib/policy.mjs';
+import { capsMissing, generatedLines } from '../engine/lib/policy.mjs';
+import { policyLine } from '../engine/lib/tick.mjs';
 import { loadPlan } from '../engine/lib/plan.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
@@ -81,6 +82,15 @@ test('caps: an API budget does not need a weekly stop or a rate cap; a plan stil
   assert.deepEqual(capsMissing({ billing: 'api', max_claude_workers: 3, max_codex: 0 }), []);
   assert.deepEqual(capsMissing({ max_claude_workers: 3, max_codex: 0 }), ['weekly_stop_pct', 'usage_rate_cap_pct_per_h']);
   assert.deepEqual(capsMissing({ billing: 'pro', max_claude_workers: 1, max_codex: 0 }), ['weekly_stop_pct', 'usage_rate_cap_pct_per_h']);
+});
+
+test('a check-in reads the caps in force: neither its prompt line nor the generated line names the weekly guard or the rate cap under API billing', () => {
+  const B = { billing: 'api', api_usd_per_day: 50, max_claude_workers: 2, max_codex: 0, weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.43 };
+  for (const line of [policyLine, b => generatedLines(b).checkin]) {
+    assert.match(line(B), /API billing: no weekly limit, daily cap \$50/); assert.doesNotMatch(line(B), /weekly guard|rate cap/);
+    const plan = line({ ...B, billing: 'max-5x' });
+    assert.match(plan, /weekly guard 95 %/); assert.match(plan, /rate cap 0\.43 %\/h/); assert.doesNotMatch(plan, /API billing/);
+  }
 });
 
 test('modes: each plan sets its caps; api sets only the mode (+ the daily cap); a $ cap on a plan is refused', () => {

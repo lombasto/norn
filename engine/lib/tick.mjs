@@ -145,12 +145,12 @@ export function tickModels(p, state, { metaCmd = META_CMD, spawnFn, now = Date.n
 // rule STATUS lists a reading by), named as STATUS names it (fable -> Fable); none calibrated = the line as before
 const calibratedText = B => { const m = BUILT_IN.families.filter(f => Number.isFinite(B.model_calib?.[f]?.pct) && Number.isFinite(Date.parse(B.model_calib[f].time_utc ?? '')));
   return m.length ? ` (also each calibrated model: ${m.map(f => f.charAt(0).toUpperCase() + f.slice(1)).join(', ')})` : ''; };
-/** The check-in's policy line: the machine budget's caps, and the project's critical lanes (policy.critical_lanes: CHECKIN.md sends
- * Claude work to them, so the prompt names them) when `critical` is given. */
+/** The check-in's policy line: the machine budget's caps in force (API billing turns the weekly guard and the rate cap off), and the
+ * project's critical lanes (policy.critical_lanes: CHECKIN.md sends Claude work to them, so the prompt names them) when `critical` is given. */
 export function policyLine(B = {}, critical = null) {
   const astra = B.max_astra ?? B.max_codex, sol = B.max_sol ?? B.max_codex;
   return `POLICY (from the machine budget): caps ${capText(B.max_claude_workers)} Claude / ${capText(B.max_codex)} Codex (${capText(astra)} codex-astra, ${capText(sol)} codex-sol), `
-    + `1 writer per worktree; usage rate cap ${capText(B.usage_rate_cap_pct_per_h)} %/h${isApi(B) ? `; API billing: no weekly limit${usdCap(B) === null ? '' : `, daily cap $${usdCap(B)}`}` : B.weekly_stop_pct !== undefined ? `; weekly guard ${B.weekly_stop_pct} %${calibratedText(B)}` : ''}.`
+    + `1 writer per worktree; ${isApi(B) ? `API billing: no weekly limit${usdCap(B) === null ? '' : `, daily cap $${usdCap(B)}`}` : `usage rate cap ${capText(B.usage_rate_cap_pct_per_h)} %/h${B.weekly_stop_pct !== undefined ? `; weekly guard ${B.weekly_stop_pct} %${calibratedText(B)}` : ''}`}.`
     + (floorOf(B) ? ` WORKER MINIMUM: every worker run (merges and helpers too) uses ${floorText(floorOf(B))}; never pass a lower --model / --effort (the launcher raises it anyway).` : '')
     + (critical ? ` policy.critical_lanes: ${critical.join(', ') || 'none'}.` : '');
 }
