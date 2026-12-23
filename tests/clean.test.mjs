@@ -127,7 +127,7 @@ test('a finished lane\'s worktree goes a day after the archive, whoever archived
   assert.match(look.notice.title, /^Norn will clear .+ of old files from tomorrow$/);
   const risk = digest(f.S, {}, { now: T0, git: () => null }).sections.lanes.filter(r => r.rule === 'at-risk');
   assert.deepEqual(risk.map(r => r.lane).sort(), Object.keys(CASES).filter(n => CASES[n][3]).sort());
-  assert.equal(risk.find(r => r.lane === 'notes').why, `work at risk: ${fwd(f.wt('notes'))}: ignored files that may be the only copy: own/a/b/NOTES.md, q/r/k.local - commit / merge it or remove the worktree by hand`);
+  assert.equal(risk.find(r => r.lane === 'notes').why, `work at risk: ${fwd(f.wt('notes'))}: ignored files that may be the only copy: own/a/b/NOTES.md, q/r/k.local - move them into ${fwd(path.join(f.S, 'notes', 'notes'))}: the next clean-up then removes the folder`);
   const silent = cleanPass(p, { steps, now: () => T0, git: (repo, args, o) => (args.includes('list') ? null : real(repo, args, o)), apply: true, by: 'owner' });
   assert.deepEqual([silent.errors, silent.rows], [['worktrees: git worktree list gave no answer'], []]);
 });
