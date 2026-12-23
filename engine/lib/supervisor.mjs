@@ -48,7 +48,7 @@ import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
 import { ownDirs } from './scope.mjs';
-import { leaveRunTemp, runTemp, scratchRoot, tempNames } from './scratch.mjs';
+import { leaveRunTemp, runTemp, scratchHome, tempNames } from './scratch.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
@@ -179,7 +179,7 @@ const setEnv = (k, v) => { for (const old of Object.keys(env)) if (old.toUpperCa
 try {
   fs.mkdirSync(runTemp(spec), { recursive: true, mode: 0o700 });
   for (const k of ['TEMP', 'TMPDIR']) setEnv(k, tempNames(spec)[0]);
-  setEnv('NORN_SCRATCH', scratchRoot());
+  setEnv('NORN_SCRATCH', scratchHome());   // made here: Codex's sandbox leaves out a writable root that is not there
 } catch (e) { logLine(`no temp folder of its own (${e.message}): the run has the machine's`); }
 // executor env from the project: null deletes; "${env:NAME}" expands from this process (e.g. PATH prepends)
 for (const [k, v] of Object.entries(spec.env || {})) setEnv(k, v === null ? null : String(v).replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, n) => process.env[n] ?? ''));

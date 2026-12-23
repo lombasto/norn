@@ -19,7 +19,7 @@ const NORN = path.resolve('engine/bin/norn.mjs'), NAMES = ['TEMP', 'TMP', 'TMPDI
 async function saw(S, o = {}) {
   const wt = path.join(path.dirname(S), 'wt'), brief = path.join(wt, 'brief.md');
   fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(brief, `mode: done\nenv: ${NAMES.join(',')}\n`);
-  const { run, log } = startRun({ state: S, locksDir: path.join(path.dirname(S), 'locks'), executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(wt, 'NOTES.md'), hbMs: 150, policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {}, brief, ...o });
+  const { run, log } = startRun({ state: S, locksDir: path.join(path.dirname(S), 'locks'), executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(wt, 'NOTES.md'), hbMs: 150, policy: { auto_resume_max: 0, trigger_on_exit: false, reap: 'off' }, budget: {}, brief, ...o });
   await waitFor(() => settled(loadState(S).items[run]), { producer: supervisorAlive(S, () => loadState(S).items[run]), what: `${run} ended` });
   const text = fs.readFileSync(log, 'utf8'); return NAMES.map(n => text.match(new RegExp(`^fake env ${n}=(.*?)\\r?$`, 'm'))?.[1]);
 }
@@ -59,11 +59,12 @@ test('where the long form has a blank TEMP keeps the given one: Windows hands ou
 });
 
 test('a supervisor and a dashboard started in a run outlive it: each goes back to the machine\'s temp folder, for the run\'s goes with its lane', async () => {
-  const S = mkTmp('run-temp-'), temp = machineTemp(), lane = path.join(path.dirname(S), 'a-lane'), inRun = { TEMP: lane, TMPDIR: lane, NORN_SCRATCH: scratchRoot() }, before = { ...process.env };
+  const S = mkTmp('run-temp-'), temp = path.join(path.dirname(S), 'temp'), home = path.join(temp, path.basename(scratchRoot())), lane = path.join(path.dirname(S), 'a-lane'), inRun = { TEMP: lane, TMPDIR: lane, NORN_SCRATCH: home }, before = { ...process.env };
   const back = () => { for (const k of Object.keys(inRun)) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k]; };
   try {
     Object.assign(process.env, inRun);
     assert.deepEqual(await saw(S, { env: { TEMP: '${env:TEMP}', TMPDIR: '${env:TMPDIR}', NORN_SCRATCH: '${env:NORN_SCRATCH}' } }), [temp, before.TMP ?? '', temp, ''], 'the supervisor\'s own, as a run\'s env can name them');
+    assert.ok(fs.statSync(home).isDirectory(), 'and Norn\'s own folder is made before the run starts: Codex\'s sandbox leaves out a writable root that is not there');
     const env = { ...inRun }; assert.equal(dashCmd(['--no-such'], env, () => {}, () => {}), 2);
     assert.deepEqual([env, process.env.TEMP, process.env.TMPDIR, process.env.NORN_SCRATCH], [{ TEMP: temp, TMPDIR: temp }, temp, temp, undefined]);
   } finally { back(); }
