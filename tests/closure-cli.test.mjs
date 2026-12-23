@@ -56,6 +56,13 @@ test('norn runs drop: a stopped run is ruled dropped (its closure reads dropped)
   // the list's closure column and --json's closure object
   const list = s.cli(['runs']);
   assert.match(list.out, new RegExp(`${stopped}  exited  stopped  dropped  x`));
+  // the stage after the lane; a queued run says what it waits for: "#1 not_before -" stood in all 467 rows of 8 to 21 December, whatever held them
+  const q = s.rec('queue', { kind: 'worker', executor: 'claude', lane: 'w', stage: 'S2', after: [{ kind: 'run', id: live, state: 'merged' }] }).id;
+  const budgetFile = path.join(s.root, 'budget.json'), worktree = path.join(s.root, 'wt');
+  for (const [f, j] of [[budgetFile, {}], [path.join(s.state, 'runs', `${q}.queue.json`), { budget_file: budgetFile, worktree, executor: 'claude' }]]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(j)); }
+  const rows = s.cli(['runs']).out;
+  assert.match(rows, new RegExp(`^${stopped}  exited  stopped  dropped  x  S1  claude  `, 'm'));
+  assert.match(rows, new RegExp(`^${q}  queued  #1 waits for ${live} to merge.*  -  w  S2  claude$`, 'm'));
   const j = JSON.parse(s.cli(['runs', '--json']).out);
   assert.equal(j.find(x => x.id === stopped).closure.state, 'dropped'); assert.equal(j.find(x => x.id === live).closure, null);
 });

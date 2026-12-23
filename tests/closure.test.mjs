@@ -170,6 +170,17 @@ test('what followed names the run that went on, never the queue entry it was, an
   assert.deepEqual(said(killed('RUN-70', { kind: 'discarded', ruling: 'DEC-4' })), ['meant', 'DEC-4', 'discarded by DEC-4']);
 });
 
+// 84 hand-offs of both projects read "waits for review" from their end to the next merge of their lane, 82 min at the median (8 to 21 December)
+test('a run that was resumed goes on as its next session, under the id that session runs as; nobody reviews it. Not resumed, it waits for review', () => {
+  const entry = { ...run('RUN-71', { state: 'filled' }), fill: { next: 'RUN-79' } }, next = run('RUN-79', { state: 'running' });
+  const says = (r, ...more) => { const c = close(r, { items: items(r, ...more), facts: facts({}) }); return [c.state, c.words]; };
+  const hand = resume => run('RUN-70', { outcome: 'handoff', extra: resume ? { resume } : {} });
+  assert.deepEqual(says(hand({ next: 'RUN-71' }), entry, next), ['carried', 'goes on as RUN-79']);
+  assert.deepEqual(says(hand({ refused: 'cap 4 reached' })), ['waits-for-review', 'waits for review']);
+  assert.deepEqual(says(hand(null)), ['waits-for-review', 'waits for review'], 'no verdict yet');
+  assert.deepEqual(says(hand({ next: 'RUN-71' }), { ...run('RUN-71', { state: 'withdrawn' }), withdraw: {} }), ['waits-for-review', 'waits for review'], 'its next session was withdrawn: nothing goes on');
+});
+
 test('a killed run has no end commit: the one the scan took for it closes it, and with none the words say that no scan will answer', () => {
   const r = run('RUN-80', { state: 'killed', head: null, review: acted }), of = f => { const c = close(r, { items: items(r), facts: facts({ 'RUN-80': f }) }); return [c.state, c.words]; };
   assert.deepEqual(of({ own: null, on_main: 'unknown' }), ['unknown', 'end commit not recorded']);

@@ -14,7 +14,7 @@
 //            event between two calls is told by the next one (the first waiter ever starts at the end: no replay of history).
 import fs from 'node:fs';
 import path from 'node:path';
-import { RecordError, homeOf, roleAddr, recordsFile, KINDS } from './records.mjs';
+import { RecordError, homeOf, roleAddr, recordsFile, KINDS, loadState } from './records.mjs';
 import { checkMail, formatMail } from './mail.mjs';
 import { tickFetch as realTickFetch, alertLimits } from './sync.mjs';
 import { notify as realNotify } from './notify.mjs';
@@ -69,11 +69,14 @@ function tail(f, from) {
   } finally { fs.closeSync(fd); }
 }
 const QWORD = { create: 'opened', reopen: 'reopened', answer: 'answered', withdraw: 'withdrawn', supersede: 'superseded' };
-/** one event's line for the asked kinds, or null */
-function lineOf(e, kinds) {
+/** one event's line for the asked kinds, or null. run(id) = the run's folded record: only a start and a queue event carry the lane and the stage, so 32
+ *  of the 61 lines a controller got on 21 December were "run RUN-n exited (done)", and it had to ask what that was */
+function lineOf(e, kinds, run) {
   if (e.kind === 'run' && kinds.has('runs')) {
-    const to = e.to ?? KINDS.run.events[e.ev]?.to, d = e.data || {};
-    return to ? `run ${e.id} ${to}${d.outcome ? ` (${d.outcome})` : ''}${d.lane ? ` lane ${d.lane}${d.stage ? ' ' + d.stage : ''}` : ''}` : null;
+    const d = e.data || {}, refused = e.ev === 'resume' && d.refused, to = refused ? 'is not resumed' : e.to ?? KINDS.run.events[e.ev]?.to;
+    if (!to) return null;
+    const r = run(e.id), { lane, stage } = r?.data ?? d, next = ['fill', 'withdraw'].includes(e.ev) ? d.next : e.ev === 'end' ? r?.resume?.next : null;
+    return `run ${e.id} ${to}${d.outcome ? ` (${d.outcome})` : ''}${lane ? ` lane ${lane}${stage ? ' ' + stage : ''}` : ''}${d.resume_of ? `, resumes ${d.resume_of}` : ''}${next ? `, goes on as ${next}` : ''}${refused ? `: ${clip(d.refused)}` : ''}`;
   }
   if (e.kind !== 'question') return null;
   if (e.ev === 'say' && kinds.has('owner')) return `owner wrote in ${e.id}: ${clip(e.data?.text)}`;
@@ -124,7 +127,7 @@ export function wake(state, { kinds = WAKE_KINDS, by = 'controller', timeoutMin 
       const t = tail(file, place(file));
       logs[file] = t.end;
       if (mail) { mailGrew ||= t.events.length > 0; continue; }
-      for (const e of t.events) { const l = lineOf(e, want); if (l) lines.push(l); }
+      for (const e of t.events) { const l = lineOf(e, want, id => loadState(state).items[id]); if (l) lines.push(l); }
     }
     if (want.has('prs') || want.has('main')) {
       const st = ['branches.json', 'deliverables-pr.json', 'beat.json'].map(f => stamp(path.join(state, f))).join('|');

@@ -31,6 +31,8 @@ import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, liveNow } from '../../lib/liveusage.mjs';
 import { deliverableConfig, loadDeliverables } from '../../lib/deliverables.mjs';
 import { fixFacts } from '../../lib/prcache.mjs';
+import { readiness } from '../../lib/runs.mjs';
+import { firstReason } from '../../lib/waitwords.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
@@ -43,7 +45,7 @@ export const S5_USAGE = {
   fill: 'norn fill [--project <name | project.json> | --state D] [--for <verb>:<pid>]    (fill the queue of every project on this machine now, in this process, and log its starts to <state>/fill.log. status, requeue, resume and run --after start it detached and return at once, so a kill of those commands cannot reach the runs it starts)',
   tick: 'norn tick [--project <name | project.json>] [--reason R] [--at ISO] [--dry] [--machine F] [--budget F]    (no --project = every project in machine.json; --dry = FAKE claude; --at = wait until that time: the debounce tick)',
   beat: 'norn beat [--project <name | project.json>] [--machine F]    (work-order W4: what the scheduler runs every beat_min min - per project one git ls-remote of main; main moved: fetch it, latch the merged PRs, fill once. No --project = every project in machine.json)',
-  runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s 4th column is the closure state (closure.mjs); --json carries the closure object',
+  runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s columns: id, state, outcome (queued: its place and what it waits for), closure state (closure.mjs), lane, stage, executor, notes; --json carries the closure object',
   overlap: 'norn overlap [--project <name | project.json>] [--state D] [--force]    (GAP-12: fetch origin (at most every 10 min; --force now) and list each running lane overlaps with the remote branches and open PRs (gh, GitHub); policy.overlap.enabled false = off)',
   branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
   boot: 'norn boot --role controller|checkin [--project <name | project.json> | --state D]    (usage-context S6: the norn_boot text - the role pack + the state digest - for a session off the MCP; the tick keeps the controller one in <state>/CONTROLLER.rendered.md; read-only)',
@@ -269,8 +271,11 @@ export function s5Cmd(argv, env, out, err) {
     const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
     if (flags.json) out(JSON.stringify(items.map(({ history: _history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));
     const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, fixFacts(state)).map(q => [q.id, q]));
-    const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} not_before ${pos1[i.id].not_before ?? '-'}` : i.end?.outcome ?? '-';
-    if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
+    // what a queued run waits for, in the lane row's words: the first unmet term of the fill's own walk. The column said "not_before -", whatever held it
+    const walk = new Map(!flags.json && items.some(i => !i.home && i.state === 'queued') ? readiness(state).map(r => [r.id, r]) : []);
+    const label = id => { const s = st0.items[id]?.data?.stage; return s ? `${id} (${s})` : id; }, waitsFor = i => { const f = firstReason(walk.get(i.id), { label }); return !f ? 'starting' : `${f.text}${f.more ? ` (+${f.more} more: norn ready)` : ''}`; };
+    const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} ${waitsFor(i)}` : i.end?.outcome ?? '-';
+    if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.stage ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, S5_USAGE[cmd]));

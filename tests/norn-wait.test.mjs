@@ -73,11 +73,26 @@ test('queued mail and events since the last return are told at once: the next wa
   assert.equal(got.why, 'timeout', 'the first waiter starts at the end of the logs (no replay of history)');
   rec(s, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } });   // while nobody waits
   got = await wake(s, fast({ kinds: ['runs'] }));
-  assert.equal(got.why, 'events'); assert.deepEqual(got.lines, ['run RUN-1 exited (done)']);
+  assert.equal(got.why, 'events'); assert.deepEqual(got.lines, ['run RUN-1 exited (done) lane demo']);
   assert.equal((await wake(s, fast({ kinds: ['runs'], timeoutMin: 0 }))).why, 'timeout', 'told once');
   mailCtl(s, r, 'queued');
   got = await wake(s, fast({ kinds: ['mail'], timeoutMin: 0 }));
   assert.equal(got.why, 'events'); assert.match(got.lines[0], /^MAIL-1 from RUN-1: queued/);
+});
+
+// 21 December: 32 of a controller's 61 lines were "run RUN-n exited (done)", and it asked four other commands what had moved
+test('a run\'s line names its lane and stage at every event; a hand-off says as which run it goes on, or that it is not resumed', async () => {
+  const s = tmp(), run = (ev, data, id, by = 'launcher') => rec(s, { kind: 'run', ev, by, id, data }).id, spec = { kind: 'fake', lane: 'gen', stage: 'S2' };
+  const a = run('start', spec), told = async () => (await wake(s, fast({ kinds: ['runs'], timeoutMin: 0 }))).lines;
+  await told();   // the cursor
+  run('end', { exit: 0, outcome: 'handoff' }, a); const q = run('queue', { ...spec, resume_of: a }); run('resume', { next: q }, a);
+  assert.deepEqual(await told(), [`run ${a} exited (handoff) lane gen S2, goes on as ${q}`, `run ${q} queued lane gen S2, resumes ${a}`]);
+  const b = run('start', { ...spec, resume_of: a }); run('fill', { next: b }, q);
+  assert.deepEqual(await told(), [`run ${b} running lane gen S2, resumes ${a}`, `run ${q} filled lane gen S2, resumes ${a}, goes on as ${b}`].map((l, i) => (i ? `run ${q} filled lane gen S2, goes on as ${b}` : l)));
+  run('end', { exit: 0, outcome: 'handoff' }, b); run('resume', { refused: 'cap 4 reached' }, b);
+  assert.deepEqual(await told(), [`run ${b} exited (handoff) lane gen S2`, `run ${b} is not resumed lane gen S2: cap 4 reached`]);
+  const c = run('start', { kind: 'fake', lane: 'gen' }); run('kill', { why: 'x' }, c, 'controller');
+  assert.deepEqual(await told(), [`run ${c} running lane gen`, `run ${c} killed lane gen`]);
 });
 
 test('the timeout: nothing asked for happens -> why timeout after timeoutMin; the cap ends it first whatever timeoutMin says', async () => {

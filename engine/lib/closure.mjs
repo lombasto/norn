@@ -173,8 +173,8 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const worktree = wk ? { path: run.data.worktree, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null, live: liveIn?.id ?? null } : null;
   const at = Date.parse(facts?.at ?? ''), checked_at = Number.isFinite(at) ? { at: facts.at, age_ms: now - at, stale: now - at > CHECK_STALE_MS } : null;
   const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { ix, branch: row, dlvs, live, rows }) : null;
-  const done = run.end?.outcome === 'done', drop = run.drop || null;
-  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followedOf(run, ix), own, branch, worktree, carried_by, checked_at });
+  const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix);
+  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed, own, branch, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
   if (run.landed) return out('closed', `ruled landed: ${run.landed.why ?? 'no reason given'}`);
@@ -190,7 +190,8 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (offMain && !carried_by) return out('off-main', `${plural(own.n, 'commit')} not on main: ${local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : NO_CARRIER}`);
   if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main: ${carried_by.words}`);
   // merge-credit MC1-r2: work on main (branches.mjs runOnMain, the one answer) landed: nothing to review
-  if (!done && rk !== 'acted') { const on = runOnMain(facts?.runs?.[run.id], run); return on ? out('closed', on) : out('waits-for-review', 'waits for review'); }
+  if (!done && rk !== 'acted') { const on = runOnMain(facts?.runs?.[run.id], run); return on ? out('closed', on)
+    : followed.kind === 'resumed' ? out('carried', `goes on as ${followed.id}`) : out('waits-for-review', 'waits for review'); }   // resumed: its next session has the work, and nobody reviews this one (84 hand-offs read "waits for review" till their merge, 82 min at the median)
   if (own.on_main === 'none') return out('closed', run.data.base === (run.end?.head ?? facts?.runs?.[run.id]?.left) ? 'made no commit' : 'made no commit of its own');   // its only commits merged main in
   if (own.on_main === 'yes') return out('closed', `${plural(own.n ?? 0, 'commit')} on main${own.took?.pr ? `, taken by PR #${own.took.pr}` : own.took?.sha ? `, taken by ${own.took.sha.slice(0, 8)}` : own.how ? ` (${own.how})` : ''}`);
   // the run's own end speaks until a scan has read it, as on the lane row (dlvmerge.mjs ownSays)
