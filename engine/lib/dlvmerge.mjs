@@ -111,6 +111,30 @@ export function landedOf(it) {
   return !m ? null : { how: m.how ?? 'git', pr: m.pr ?? null, words: m.pr ? `PR #${m.pr}` : m.how === 'ruling' ? 'ruled merged' : 'on main' };
 }
 
+/** the deliverable that answers for run r, and where in its history that begins: after the create / done that names r, else at the `pr` event of the PR r opened, else after the done that names the
+ *  nearest later run -> { d, at (an index of its history), own: it names r itself } | null */
+function answering(r, dlvs) {
+  let d = null, di = -1;
+  for (const x of dlvs) {
+    const i = (x.history ?? []).findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));
+    if (i >= 0 && (!d || idNum(x.history[i].data.run) <= idNum(d.history[di].data.run))) { d = x; di = i; }
+  }
+  if (d?.history[di].data.run === r.id) return { d, at: di + 1, own: true };
+  const opened = x => (x.history ?? []).findIndex(h => h.ev === 'pr' && h.data?.run === r.id), byPr = dlvs.findLast(x => opened(x) >= 0);
+  return byPr ? { d: byPr, at: opened(byPr), own: true } : d && { d, at: di + 1, own: false };
+}
+/** the round a deliverable's history begins with (rest: from `at` on): up to the next stage's done after a merge that stands - one the owner ruled still open does not
+ *  -> { evs, merged: its last merge that stands | null } */
+function roundIn(rest) {
+  const stands = (h, i) => h.ev === 'merged' && rest.slice(i + 1).find(x => ['merged', 'done', 'still_open'].includes(x.ev))?.ev !== 'still_open';
+  const mi = rest.findIndex(stands), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), evs = cut < 0 ? rest : rest.slice(0, cut);
+  return { evs, merged: evs.findLast(stands) ?? null };
+}
+/** a round's PRs -> { pr: its merge's, else the last one opened (nulls: none), opened: the last one before the next stage's done | null } */
+function roundPrs({ evs, merged }) {
+  const nx = evs.findIndex(h => h.ev === 'done'), lastIn = xs => xs.findLast(h => h.ev === 'pr')?.data, pr = lastIn(evs), first = lastIn(nx < 0 ? evs : evs.slice(0, nx));
+  return { pr: { n: merged?.data?.pr ?? pr?.number ?? null, url: merged?.data?.url ?? pr?.url ?? null }, opened: first?.url ? { n: first.number ?? null, url: first.url } : null };
+}
 /** The deliverable that answers for run r, from the records alone: the one whose create / done names r, else the one that names the nearest later run
  * of its lane (r's commits went out under that done) - never a newer deliverable over the one that names r (C1 F5, capacity-ux: RUN-b-633 is
  * DLV-b-7's, superseded, and read "landed as PR #284" from DLV-b-108). It answers from that event on (claim-orphan's guard, here once) and only
@@ -125,21 +149,12 @@ export function landedOf(it) {
  * -> { d, own: it names r itself, merged, reverted (events | null; reverted: after that merge; a merge the owner ruled still open is none), pr: { n, url } (nulls: none),
  *  opened: { n, url } of the PR opened for r's own round, before the next stage's done | null, dropped: 'drop' | 'supersede' event | null } | null */
 export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
-  let d = null, di = -1;
-  for (const x of dlvs) {
-    const i = (x.history ?? []).findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));
-    if (i >= 0 && (!d || idNum(x.history[i].data.run) <= idNum(d.history[di].data.run))) { d = x; di = i; }
-  }
-  const opened = x => (x.history ?? []).findIndex(h => h.ev === 'pr' && h.data?.run === r.id), byPr = d?.history[di].data.run === r.id ? null : dlvs.findLast(x => opened(x) >= 0);
-  if (byPr) { d = byPr; di = opened(d) - 1; }
-  if (!d) return null;
-  const own = !!byPr || d.history[di].data.run === r.id, dropped = { dropped: lastEv(d, ['drop']), superseded: lastEv(d, ['supersede']) }[d.state] ?? null;
+  const found = answering(r, dlvs);
+  if (!found) return null;
+  const { d, at, own } = found, dropped = { dropped: lastEv(d, ['drop']), superseded: lastEv(d, ['supersede']) }[d.state] ?? null;
   if (gone && !own && !dropped && !runs.some(x => idNum(x.id) > idNum(r.id) && x.data?.stage === r.data?.stage && x.end?.outcome === 'done')) return null;
-  const rest = d.history.slice(di + 1), stands = (h, i) => h.ev === 'merged' && rest.slice(i + 1).find(x => ['merged', 'done', 'still_open'].includes(x.ev))?.ev !== 'still_open';
-  const mi = rest.findIndex(stands), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut), nx = after.findIndex(h => h.ev === 'done');
-  const last = ev => after.findLast(h => h.ev === ev) ?? null, merged = after.findLast(stands) ?? null, rv = last('revert'), pr = last('pr'), first = (nx < 0 ? after : after.slice(0, nx)).findLast(h => h.ev === 'pr')?.data;
-  return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, pr: { n: merged?.data?.pr ?? pr?.data?.number ?? null, url: merged?.data?.url ?? pr?.data?.url ?? null },
-    opened: first?.url ? { n: first.number ?? null, url: first.url } : null, dropped };
+  const round = roundIn(d.history.slice(at)), { merged } = round, rv = round.evs.findLast(h => h.ev === 'revert');
+  return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, ...roundPrs(round), dropped };
 }
 
 /** a deliverable's rounds, as the statistics count them: each merge with the runs whose work it landed (named by its create / done since the merge before it), then the
