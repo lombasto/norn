@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkProject } from '../engine/lib/config.mjs';
-import { providerProblems, executorInfo, capsOfRun, capDefault, cliMode, executorExtra, BUILTIN } from '../engine/lib/executors.mjs';
+import { providerProblems, executorInfo, capsOfRun, capDefault, cliMode, executorExtra, roleAgents, BUILTIN } from '../engine/lib/executors.mjs';
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { liveRuns } from '../engine/lib/capacity.mjs';
 import { stopRun } from '../engine/lib/stop.mjs';
@@ -137,6 +137,8 @@ test('caps: max_<name> per typed executor; unset = the entry cap (kestrel grok 4
   assert.deepEqual(capsOfRun({ kind: 'grok', executor: 'grok' }), ['max_grok'], 'a legacy grok run still counts');
   const extra = executorExtra(proj({ grok: GROK, oa: { ...OA, enabled: false } }));
   assert.deepEqual(extra, { providers: ['grok', 'oa'], caps: { grok: 4, oa: 1 }, enabled: ['grok'], agents: [] });   // agents: META-OOTB F-2 (none: no agent files, no policy names)
+  assert.deepEqual(roleAgents({ policy: { executors: { review: { executor: 'my-planner' } }, fallbacks: { fable_unavailable: 'my-implementer', codex_down: 'gone-implementer' } } }), ['my-implementer', 'my-planner'],
+    'the agents the class rows and the Fable fallback name, not what an old file holds under a fallback that is no setting');
   const rows = Object.fromEntries(settingsView({}, extra).map(s => [s.key, s]));
   assert.equal(rows.max_grok.value, 4); assert.equal(rows.max_oa.value, 1); assert.equal(rows['policy.agents.grok_enabled'], undefined);
   assert.equal(Object.fromEntries(settingsView({ max_grok: 2 }, extra).map(s => [s.key, s])).max_grok.value, 2);

@@ -114,13 +114,14 @@ test('save round-trip: every rendered control keeps its key; changing it writes 
 });
 
 test('the Settings tab renders categories from the schema: left nav, search box, help per row, modified marker + reset, danger zone', async () => {
-  // speed_mode, codex_down, desired_burn_pct_per_h: settings that went, still in the files of a project and a machine of before
-  const f = await fixture({ project: { policy: { lanes: {}, checkin: { merge_effort: 'high' }, speed_mode: { A: false }, fallbacks: { codex_down: 'agy' } } }, budget: { desired_burn_pct_per_h: 0.7 } });
+  // speed_mode, the two fallbacks, desired_burn_pct_per_h: settings that went, still in the files of a project and a machine of before. A
+  // fallback's value names an agent, and the executor dropdowns offer every agent the policy routes to
+  const f = await fixture({ project: { policy: { lanes: {}, checkin: { merge_effort: 'high' }, speed_mode: { A: false }, fallbacks: { codex_down: 'gone-implementer', claude_over_guard: 'gone-planner' } } }, budget: { desired_burn_pct_per_h: 0.7 } });
   try {
     const d = await loadTab('settings', 'kestrel', async r => (await f.get(r)).data);
     assert.deepEqual(d.sections.map(c => c.id), SECTIONS.map(c => c.id), 'sections served from the schema');
     const html = renderTab('settings', d, { project: 'kestrel' });
-    assert.doesNotMatch(JSON.stringify(d) + html, /speed_mode|speed mode|codex_down|desired_burn|desired burn/i, 'a setting that went shows nowhere');
+    assert.doesNotMatch(JSON.stringify(d) + html, /speed_mode|speed mode|codex_down|claude_over_guard|gone-(implementer|planner)|desired_burn|desired burn/i, 'a setting that went shows nowhere, nor does the agent it named');
     assert.match(html, /id="set-search"/);
     for (const c of SECTIONS) { assert.ok(html.includes(`id="nav-${c.id}"`), 'nav ' + c.id); assert.ok(html.includes(`id="cat-${c.id}"`), 'pane ' + c.id); }
     const row = html.match(/<div class="srow[^"]*"[^>]*id="set-policy\.checkin\.merge_effort"[\s\S]*?<\/div><\/div>/)?.[0] ?? '';
