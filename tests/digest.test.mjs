@@ -344,13 +344,18 @@ test('digest sec 13: a worktree the clean-up kept for work that is nowhere else 
     ignored: [only, `move them into ${S}/notes/ignored: the next clean-up then removes the folder`],
     changed: ['uncommitted changes: a.txt', `commit them, then merge ${drop}`],
     ahead: ['commits not on main: branch norn/ahead at abc1234', `merge ${drop}`],
+    loose: ['commits not on main: no branch at abc1234', `give them a branch (git branch <branch> abc1234), then merge it ${drop.replace('the branch ', '')}`],
+    inside: [only, `move them into ${S}/notes/inside: the next clean-up then removes the folder`],   // its run had its NOTES in the very worktree that is to go
     temp: ['the git worktree tree in it: uncommitted changes: a.txt', `commit them, then merge ${drop}`],
     midway: ['a merge or a rebase is under way in it (MERGE_HEAD)', 'look at it: norn clean --project demo'],
     nested: ['a repository in it, vendor/lib: uncommitted changes', 'look at it: norn clean --project demo'],   // its branches are not the project's
     back: ['uncommitted changes: a.txt'],
   };
-  const lane = (ev, n, data = {}) => record(state, { kind: 'lane', ev, id: `L:${n}`, by: 'controller', data }, { now: at(0), run: null });
-  for (const n of Object.keys(CASES)) { lane('create', n, { name: n }); lane('archive', n, { why: 'over' }); }
+  const lane = (ev, n, data = {}) => record(state, { kind: 'lane', ev, id: `L:${n}`, by: data.override ? 'owner' : 'controller', data }, { now: at(0), run: null });
+  for (const n of Object.keys(CASES)) {
+    lane('create', n, { name: n }); if (n === 'inside') end(state, start(state, 0, { lane: n, notes: path.join(state, 'own', 'NOTES.md') }).id, 1);
+    lane('archive', n, { why: 'over', ...(n === 'inside' ? { override: 'its run' } : {}) });
+  }
   lane('unarchive', 'back');
   fs.writeFileSync(path.join(state, 'clean.json'), JSON.stringify({ held: [...Object.entries(CASES).map(([n, [why]]) => ({ path: S, lane: n, why })), { path: S, lane: null, why: only }] }));
   const said = Object.fromEntries(dg(state).sections.lanes.filter(r => r.rule === 'at-risk').map(r => [r.id, r.why]));
