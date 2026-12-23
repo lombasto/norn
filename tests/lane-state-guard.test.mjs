@@ -105,16 +105,16 @@ test('lane-state guard: laneType\'s answer has no now, also for a lane whose mer
 });
 
 // the lane* exports of engine/lib besides lanestate.mjs, as they stand after S3b: each answers something else (a lane's id or name,
-// its paths, its runs, its asks, its rules, its pins). A new lane* export that answers "what state is this lane in" belongs in
+// its paths, its temp folder, its runs, its asks, its rules, its pins). A new lane* export that answers "what state is this lane in" belongs in
 // lanestate.mjs, not here; one that answers something else is added to this list.
 const LANE_EXPORTS = {
-  'adopt.mjs': ['laneNameOf'], 'checkins.mjs': ['laneLevel'], 'collide.mjs': ['laneAlive'], 'crew.mjs': ['lanePins', 'lanePinsAsync'],
+  'adopt.mjs': ['laneNameOf'], 'checkins.mjs': ['laneLevel'], 'cleanwt.mjs': ['laneTempRows'], 'collide.mjs': ['laneAlive'], 'crew.mjs': ['lanePins', 'lanePinsAsync'],
   'intents.mjs': ['laneItems'], 'landing.mjs': ['laneHolds'], 'laneindex.mjs': ['laneIndex'],
   'lanenew.mjs': ['laneBranch', 'laneBranchPrefix', 'lanePaths', 'laneSteps'], 'laneout.mjs': ['laneAsks', 'lanePlan', 'lanePrs', 'laneRuns'], 'lanes.mjs': ['laneRows'],
   'launchargs.mjs': ['laneNames'], 'lifecycle.mjs': ['lanePolicy', 'lanesProbe', 'lanesToActOn'],
   'overlap.mjs': ['laneConflicts'], 'policy.mjs': ['laneMatch'], 'purpose.mjs': ['laneBriefFiles', 'laneDriver', 'laneOutput', 'laneType'],
   'records.mjs': ['laneAddrIn', 'laneId', 'laneIdIn', 'laneName', 'laneNameIn'], 'roadmap.mjs': ['laneFit'], 'runs.mjs': ['laneWriter'],
-  'savings.mjs': ['laneLine'],
+  'savings.mjs': ['laneLine'], 'scratch.mjs': ['lanesTemp'],
 };
 test('lane-state guard: no engine/lib module but lanestate.mjs grows a new lane* export', () => {
   const extra = [];
