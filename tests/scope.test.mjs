@@ -564,7 +564,7 @@ test('the run feed: the adapter poll plus the run refusals, both cursor keys car
 test('RM-a-90: a worker\'s Git Bash kill <pid> and any taskkill /T are refused with the safe form; one-process kills, job specs and look-alikes pass', () => {
   const sh = (command, tool = 'Bash') => killCheck({ tool_name: tool, tool_input: { command }, cwd: '.' });
   for (const cmd of ['kill 1234', 'kill -9 $PID', 'kill -TERM 99', '/usr/bin/kill 5', 'sleep 1; kill $!', 'bash -c "kill 77"', 'nohup kill 5',
-    'taskkill /PID 5 /T /F', 'taskkill //PID 5 //T //F', 'taskkill.exe /f /t /pid 5', 'cmd /c taskkill /pid 5 /t', 'for p in 1 2; do kill $p; done', 'ps | awk "{print \$1}" | xargs kill -9'])
+    'taskkill /PID 5 /T /F', 'taskkill //PID 5 //T //F', 'taskkill.exe /f /t /pid 5', 'cmd /c taskkill /pid 5 /t', 'for p in 1 2; do kill $p; done', 'ps | awk "{print \\$1}" | xargs kill -9'])
     refusedBy(sh(cmd), /taskkill \/PID <windows pid> \/F/);
   refusedBy(sh('taskkill /T /F /PID 5', 'PowerShell'), /one process/);
   refusedBy(sh('powershell -Command "taskkill /PID 5 /T /F"'), /taskkill/);

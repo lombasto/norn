@@ -94,5 +94,5 @@ export function* laneSteps(p, { name, task, by = 'owner', now, reuseTask = false
       brief_created = true;
     }
   }
-  return { lane: id, created, archived: st.items[id]?.state === 'archived', worktree: fwd(at.worktree), worktree_created, branch: at.branch, base, notes: at.notes ? fwd(at.notes) : null, directive, brief: fwd(at.brief), brief_created: taskText ? brief_created : false };
+  return { lane: id, created, archived: st.items[id]?.state === 'archived', worktree: fwd(at.worktree), worktree_created, branch: at.branch, base, notes: at.notes ? fwd(at.notes) : null, directive, brief: fwd(at.brief), brief_created };
 }
