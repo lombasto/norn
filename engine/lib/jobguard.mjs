@@ -12,7 +12,8 @@
 // and says so in its log.
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { jobguardCached, jobguardExe, jobguardExeAsync, winQuote } from './bounded.mjs';
-import { receiptsOf, writeReceipts, jsonLines } from './kills.mjs';
+import { receiptsOf, writeReceipts } from './kills.mjs';
+import { jsonLines } from './jsonl.mjs';
 import { listProcs, imageOf } from './strays.mjs';
 
 /** every process now, [{ pid, ppid, name, cmd, created }] (a kill's receipts, kills.mjs): the compiled helper's `procs` (~0.2 s), else

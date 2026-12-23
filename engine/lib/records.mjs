@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA, readJsonS, snap, newSnap, prime, forget } from './fsnap.mjs';
+import { endsWhole, mendTail } from './jsonl.mjs';
 import { heldEntry, memo, wrote, plainRead } from './livestate.mjs';
 import { recordViewSet, writeViewSet, writeViewSetAsync } from './views.mjs';
 import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './qreconcile.mjs';
@@ -351,6 +352,16 @@ export function readEvents(file) {   // META-DASH-ASYNC R1: snapshot-aware (lib/
 const lockOf = file => file.replace(/\.jsonl$/, '.lock');
 const heldLocks = new Set();   // the lock files this process holds now (withLock is not re-entrant)
 const inFlight = (file, raw) => raw !== '' && !raw.endsWith('\n') && file.endsWith('.jsonl') && !heldLocks.has(lockOf(file));
+/** a full disk or a power cut left a record log's last line half written: it ends at a whole line again (jsonl.mjs mendTail; the bytes stay in <log>.torn), under its lock.
+ *  Until then every reader and writer refuses the log, and no project starts a run: the caps count the runs of all of them. -> [{ file, cut }] of the logs that lost a line */
+export function mendLogs(stateDir) {
+  const out = [];
+  for (const file of new Set(Object.keys(KINDS).map(k => recordsFile(stateDir, k)))) {
+    const cut = endsWhole(file) ? 0 : withLock(lockOf(file), () => { forget(file); return mendTail(file); });
+    if (cut) out.push({ file: path.basename(file), cut });
+  }
+  return out;
+}
 /** the jsonl text of one records file -> its events (pure; the sync and the async reader share it) */
 export function parseEvents(file, raw) {
   if (raw === '') return [];

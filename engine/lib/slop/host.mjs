@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic.mjs';
 import { readText } from '../fsnap.mjs';
+import { jsonLines, appendLines, appendLinesAsync } from '../jsonl.mjs';
 import { activeWaivers, covers } from './waivers.mjs';
 import { explainOf } from './check.mjs';
 import { originOf } from './classes.mjs';
@@ -34,7 +35,7 @@ export const slopHolds = state => readJ(holdsFile(state), {});
 export const slopReport = state => readJ(path.join(slopDir(state), 'report.json'), null);
 export const slopSeries = state => readJ(path.join(slopDir(state), 'series.json'), { days: {} });
 /** S4: the stored landing points, oldest first */
-export const slopLandings = state => (readText(landingsFile(state)) || '').split('\n').filter(Boolean).map(l => JSON.parse(l));
+export const slopLandings = state => jsonLines(readText(landingsFile(state)));
 /** slop-meter S1: the days that carry a meter, oldest first: [{ day, ...point.meter }] (the band's hysteresis, the strip, the gauge) */
 export const meterSeries = state => Object.entries(slopSeries(state).days).filter(([, p]) => p?.meter).sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, p]) => ({ day, ...p.meter }));
 
@@ -47,7 +48,7 @@ export function openBlocks(state, branch, { now = Date.now() } = {}) {
   return h ? unwaived(state, h.blocks, { now }) : [];
 }
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
-export const slopChecks = state => (readText(checksFile(state)) || '').split('\n').filter(Boolean).map(l => JSON.parse(l));
+export const slopChecks = state => jsonLines(readText(checksFile(state)));
 
 // The same diff and selected rules, plus the routed voice when required. Unknown bases never prove a check.
 export function storedCheck(state, { branch, base, head, hash, voice = null }) {
@@ -61,7 +62,7 @@ export function storedCheck(state, { branch, base, head, hash, voice = null }) {
 export const RATING = { rated: 20, block: 0.9, trend: 0.5 };
 /** rating rows (oldest first) -> fp -> its last rating { fp, rule, up, by, at } */
 export const ratedOf = rows => new Map(rows.map(r => [r.fp, r]));
-export const slopRatings = state => ratedOf((readText(ratingsFile(state)) || '').split('\n').filter(Boolean).map(l => JSON.parse(l)));
+export const slopRatings = state => ratedOf(jsonLines(readText(ratingsFile(state))));
 const modelFinding = (state, fp) => slopChecks(state).flatMap(c => c.findings).find(f => f.fp === fp && f.voice) || null;
 /** the second voice's calls today (UTC), from the stored checks: the daily cap (policy.slop.voice_reads_per_day) counts these */
 export function voiceReadsToday(state, now = Date.now()) {
@@ -85,7 +86,7 @@ export function voicePrecision(state, rules, { rated = slopRatings(state) } = {}
 }
 
 // ---------- SloppaChoppa 2 S1c (SPEC 3.5): the outcomes of the run end's autofix, and its demotion rule ----------
-export const slopOutcomes = state => (readText(outcomesFile(state)) || '').split('\n').filter(Boolean).map(l => JSON.parse(l));
+export const slopOutcomes = state => jsonLines(readText(outcomesFile(state)));
 // lane-collide's demotion rule (its sec. 4A.6): a class (a finding's rule) with DEMOTE.reverts reverted fixes among its last DEMOTE.last
 // fixes (one fix = one autofix commit) is off - nothing fixes it by code again; switching it back on is the owner's
 export const DEMOTE = { last: 10, reverts: 2 };
@@ -103,10 +104,10 @@ export const revertedAt = (state, branch, head) => slopOutcomes(state).some(o =>
 const fillDay = (was, p) => (!was ? p : was.structure || !p.structure ? was : { ...was, structure: p.structure });
 // landings.jsonl: append the points whose sha is not stored yet; rebuild = the file is these points (RM-42 S2: measured again from git)
 function writeLandings(state, points, rebuild) {
-  const have = new Set(rebuild ? [] : slopLandings(state).map(p => p.sha)), add = points.filter(p => !have.has(p.sha) && have.add(p.sha)), text = add.map(p => JSON.stringify(p) + '\n').join('');
+  const have = new Set(rebuild ? [] : slopLandings(state).map(p => p.sha)), add = points.filter(p => !have.has(p.sha) && have.add(p.sha));
   fs.mkdirSync(slopDir(state), { recursive: true });
-  if (rebuild) fs.writeFileSync(landingsFile(state), text);
-  else if (add.length) fs.appendFileSync(landingsFile(state), text);
+  if (rebuild) fs.writeFileSync(landingsFile(state), '');
+  appendLines(landingsFile(state), add);
   return { added: add.length };
 }
 /**
@@ -127,7 +128,7 @@ export function hostWrite(state, payload) {
     const check = { branch: branch ?? null, base: payload.base, head: payload.head, hash: payload.hash, lane: payload.lane ?? null, run: payload.run ?? null, at,
       findings: payload.findings.filter(f => f.new !== false), ...(payload.voice_reads ? { voice_reads: payload.voice_reads } : {}), ...(payload.voice_routed ? { voice_routed: true } : {}) };
     fs.mkdirSync(slopDir(state), { recursive: true });
-    fs.appendFileSync(checksFile(state), JSON.stringify(check) + '\n');
+    appendLines(checksFile(state), [check]);
     if (!branch) return { open: unwaived(state, payload.blocks), check };
     if (payload.blocks.length) holds[branch] = { lane: payload.lane ?? null, run: payload.run ?? null, base: payload.base, head: payload.head,
       at, blocks: payload.blocks };
@@ -150,8 +151,8 @@ export function hostWrite(state, payload) {
   if (payload.type === 'outcome') {
     const was = fixOff(state), at = new Date().toISOString();
     fs.mkdirSync(slopDir(state), { recursive: true });
-    fs.appendFileSync(outcomesFile(state), payload.findings.map(f => JSON.stringify({ at, branch: payload.branch ?? null, lane: payload.lane ?? null, run: payload.run ?? null, head: payload.head,
-      fix: payload.fix ?? null, rule: f.rule, fp: f.fp, file: f.file, line: f.line, action: payload.action }) + '\n').join(''));
+    appendLines(outcomesFile(state), payload.findings.map(f => ({ at, branch: payload.branch ?? null, lane: payload.lane ?? null, run: payload.run ?? null, head: payload.head,
+      fix: payload.fix ?? null, rule: f.rule, fp: f.fp, file: f.file, line: f.line, action: payload.action })));
     const off = [...fixOff(state)].filter(k => !was.has(k));
     if (off.length) {
       const rep = slopReport(state) || { day: null, at: null, main: null, line: 'slop: no daily report yet' };
@@ -169,7 +170,7 @@ export async function hostRate(state, { fp, up, by }) {
   if (!f) throw new Error(`hostRate: no model finding ${fp} in the stored checks`);
   const rating = { fp: f.fp, rule: f.rule, up, by: by || null, at: new Date().toISOString() };
   await fs.promises.mkdir(slopDir(state), { recursive: true });
-  await fs.promises.appendFile(ratingsFile(state), JSON.stringify(rating) + '\n');
+  await appendLinesAsync(ratingsFile(state), [rating]);
   return { rating };
 }
 

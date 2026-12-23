@@ -10,6 +10,7 @@ import { ENGINE, fwd, expandLate } from './config.mjs';
 import { ActError, insideRoots } from './chatact.mjs';
 import { loadState } from './records.mjs';
 import { quietFlag } from './tick.mjs';
+import { jsonLines, appendLines } from './jsonl.mjs';
 
 export const ORDER_KINDS = { pictures: { template: 'ORDER-PICTURES.md', lane: 'shots' }, bench_pair: { template: 'ORDER-BENCH-PAIR.md', lane: 'pair' } };
 export const TIMEOUT_MIN = 30;   // a tool with no timeout_min: one run of its command may take this long (the deploy step's default)
@@ -21,13 +22,13 @@ export const ordersFile = state => path.join(state, 'orders.jsonl');
 export function readOrders(state) {
   let text; try { text = fs.readFileSync(ordersFile(state), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
   const by = new Map();
-  for (const l of text.split('\n').filter(Boolean).map(s => JSON.parse(s))) {
+  for (const l of jsonLines(text)) {
     if (l.ev === 'queue') by.set(l.run, { ...l });
     else if (l.ev === 'attach' && by.has(l.run)) Object.assign(by.get(l.run), { attached: l.ts, images: l.images, numbers: l.numbers, units: l.units });
   }
   return [...by.values()];
 }
-const append = (state, l) => fs.appendFileSync(ordersFile(state), JSON.stringify({ ts: new Date().toISOString(), ...l }) + '\n');
+const append = (state, l) => appendLines(ordersFile(state), [{ ts: new Date().toISOString(), ...l }]);
 
 /** the project's tool for an order kind -> { cmd, timeout_min, out }; none = refused, naming the key to set (Norn has no default command) */
 export function toolOf(p, kind) {

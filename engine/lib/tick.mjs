@@ -27,7 +27,7 @@ import { providersOf } from './executors.mjs';
 import { capsOf, checkinBar, noExeWhy } from './harness/index.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal, openLimits } from './limitgate.mjs';
-import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords } from './records.mjs';
+import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords, mendLogs } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
@@ -330,10 +330,12 @@ export function tick(o) {
     job('savings', { onDry: o.savings, run: () => tickSavings(o.project, o.project.state, {
       now: o.now ? o.now().getTime() : Date.now(), projectsDir: o.machine?.claude?.projects_dir, resetAt: o.budget?.reset }) });
     job('prune', { onDry: o.prune, run: () => tickPrune(o.project, o.project.state, { ...(o.now ? { now: () => o.now().getTime() } : {}), ...o.prune }) });
-    if (g.raised?.length) r = { ...r, guard: g.raised, guard_push: g.push };
-    if (g.lost) r = { ...r, lost_notice: g.lost };
-    if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one notice per new stuck flag (the caller sends them, class alert)   // META-CATCH S1: one notice per sweep that handled dead runs (the caller sends it, class alert)   // META-GUARD R1: the caller sends them (class usage)
-    if (g.merged?.length) r = { ...r, merge_notices: g.merged };   // one per merge this pass recorded (the caller sends them, class merge)
+    // what the pass found for the owner: the caller sends each (ops.mjs)
+    if (g.raised?.length) r = { ...r, guard: g.raised, guard_push: g.push };   // META-GUARD R1: class usage
+    if (g.lost) r = { ...r, lost_notice: g.lost };       // META-CATCH S1: one per sweep that handled dead runs (class alert)
+    if (g.mended) r = { ...r, mended_notices: g.mended.map(x => ({ title: `${x.file} ended in half a line`, body: `A full disk or a power cut stopped a write: ${x.cut} bytes were cut off and kept in ${fwd(path.join(o.project.state, `${x.file}.torn`))}. What was being written then is not recorded.` })) };
+    if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one per new stuck flag (class alert)
+    if (g.merged?.length) r = { ...r, merge_notices: g.merged };   // one per merge this pass recorded (class merge)
     // META-AUTH: the one owner notice of a login outage (authguard.mjs; the caller sends it: meta tick -> meta notify, class alert)
     try {   // META-AUTH-VENDOR: a vendor-class notice counts the runs it holds
       const held = h => loginHolds(o.project.state, Object.values(fold(readEvents(recordsFile(o.project.state, 'run'))).items),
@@ -686,6 +688,8 @@ function tickPass(o, g = {}) {
   const p = o.project, state = p.state, staleMs = o.staleMs ?? STALE_MS, ph = g.ph ?? phaseClock();
   const paused = pauseFiles(state);
   const tag = `tick ${p.name}${o.reason ? ' (' + o.reason + ')' : ''}`;
+  try { for (const x of mendLogs(state)) { tickLog(state, `${tag}: ${x.file} ended in half a line (a full disk or a power cut): ${x.cut} bytes cut off, kept in ${x.file}.torn`); (g.mended ??= []).push(x); } }
+  catch (e) { tickLog(state, `${tag}: record logs: ${e.message}`); }
   // RM-37: Pause everything exits before the sweep, the status and the check-in; Pause check-ins runs all of it but the check-in (below)
   { const pz = readPause(paused); if (stopsTick(pz)) { notePaused(state); holdStep(state, tag); return { code: 0, msg: `${tag}: PAUSED (${pz.label}) - exit before status or check-in` }; } }
   fs.mkdirSync(state, { recursive: true });

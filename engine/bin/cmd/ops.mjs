@@ -141,6 +141,7 @@ export function s5Cmd(argv, env, out, err) {
         if (r.pause_notice) say('pause', r.pause_notice);   // RM-37: ONE per run asked to pause that reached no clean point within policy.pause.clean_min (pause.mjs)
         if (r.lost_notice) say('lost-runs', r.lost_notice); // META-CATCH S1: ONE per sweep that handled dead runs ("machine rebooted at T: n runs lost, m relaunched")
         for (const n of r.sync_notices || []) say('sync', n);     // HOME-MAIL S3: ONE per broken sync rule (sync.mjs syncAlerts: a stale heartbeat, our mail unacked there) + S2's urgent arrivals
+        for (const n of r.mended_notices || []) say('log', n);     // ONE per record log a full disk or a power cut tore (records.mjs mendLogs)
         for (const n of r.stuck_notices || []) say('stuck', n);   // META-CATCH S1: ONE per new stuck flag (stuck.mjs: stuck.json noticed)
         for (const n of r.merge_notices || []) say('merge', n, 'merge');   // one per merge this pass recorded
         // META-GUARD R1: one "usage" notice per new GRD alarm - batched into the FYI digest unless policy guard.push

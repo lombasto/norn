@@ -5,19 +5,17 @@
 // The reap writes its own lines from the native helper (jobguard.cs: read off the very handle it kills); every other kill (killTree:
 // the tree treeOf walks, the same rows it ends) is receipted here from one process listing the caller passes (jobguard.mjs
 // procList). A kill with no project state (ci-suite, exit-watch) is receipted in the calling run's state (META_RUN_STATE), else
-// <temp>/norn/kills.jsonl. A leaf but for scratch.mjs: jobguard.mjs and runs.mjs both build on this file.
+// <temp>/norn/kills.jsonl. A leaf but for scratch.mjs and jsonl.mjs: jobguard.mjs and runs.mjs both build on this file.
 import fs from 'node:fs';
 import path from 'node:path';
 import { scratchRoot } from './scratch.mjs';
+import { jsonLines } from './jsonl.mjs';
 
 export const killsFile = state => path.join(state, 'kills.jsonl');
 const CMD_MAX = 300;
 /** the receipts file of a kill context { file?, state? } */
 export const receiptsOf = rc => rc?.file || (rc?.state || process.env.META_RUN_STATE ? killsFile(rc?.state || process.env.META_RUN_STATE) : path.join(scratchRoot(), 'kills.jsonl'));
 const killerOf = rc => rc?.killer || `${process.env.META_RUN_ID || 'norn'} pid ${process.pid}`;
-
-/** JSON lines -> objects (a torn line, a half-written receipt, is left out) */
-export const jsonLines = out => String(out || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 
 // RM-a-90 (MAIL-a-470): Windows records a parent pid and never checks it again - a supervisor started by a tick that exited names a free
 // pid as its parent, and a tree kill of whatever reuses that pid (taskkill /T, Git Bash kill) took the supervisor and its run. A child

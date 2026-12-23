@@ -192,6 +192,35 @@ test('a pass that records a merge hands on one notice of it, the next pass none'
   assert.equal(pass().merge_notices, undefined, 'told once');
 });
 
+// three ticks of December 2026 ended at a refused STATUS.md: the lock stayed, the projects after it were not looked at
+test('a STATUS.md that refuses the write is said in tick.log: the pass goes on without a check-in, its lock is let go, and the next pass writes it', () => {
+  const { state, base } = limitBase('meta-tickrefused-'), out = path.join(state, 'STATUS.md');
+  fs.mkdirSync(path.join(out, 'x'), { recursive: true });   // a folder of that name: the rename is refused on every system
+  const r = tick({ ...base, reason: 'schedule', boot: bootText });
+  assert.equal(r.code, 1); assert.match(r.msg, /^tick demo \(schedule\): the status was not written \(tick\.log says why\) - no check-in/);
+  assert.equal(logOf(state).filter(l => / tick demo \(schedule\): status: E/.test(l)).length, 1);
+  assert.ok(fs.existsSync(path.join(state, 'CONTROLLER.rendered.md')), 'the steps after it ran');
+  assert.ok(!fs.existsSync(path.join(state, 'tick.lock')), 'the lock is let go');
+  assert.deepEqual(Object.values(loadState(state).items).filter(i => i.kind === 'run'), [], 'no check-in on an old status');
+  assert.deepEqual(fs.readdirSync(state).filter(f => f.endsWith('.tmp')), [], 'no half file left');
+  fs.rmSync(out, { recursive: true });
+  fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'checkins' }));
+  assert.equal(tick({ ...base, reason: 'schedule' }).code, 0); assert.ok(fs.statSync(out).isFile());
+});
+
+test('a pass mends a record log that ends in half a line before anything reads it, and hands on one notice', () => {
+  const { state, base } = limitBase('meta-tickmend-'), runs = path.join(state, 'runs.jsonl');
+  fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'checkins' }));
+  record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'interactive', executor: 'fake', lane: 'x' } });
+  const whole = fs.readFileSync(runs, 'utf8');
+  fs.appendFileSync(runs, '{"seq":2,"ki');
+  const r = tick({ ...base, reason: 'schedule' });
+  assert.equal(r.code, 0, r.msg); assert.ok(fs.readFileSync(runs, 'utf8').startsWith(whole)); assert.equal(fs.readFileSync(runs + '.torn', 'utf8'), '{"seq":2,"ki\n');
+  assert.deepEqual(r.mended_notices.map(n => n.title), ['runs.jsonl ended in half a line']); assert.match(r.mended_notices[0].body, /12 bytes were cut off and kept in .*runs\.jsonl\.torn/);
+  assert.ok(logOf(state).some(l => /: runs\.jsonl ended in half a line .*12 bytes cut off/.test(l)));
+  assert.equal(tick({ ...base, reason: 'schedule' }).mended_notices, undefined, 'told once');
+});
+
 test("takeLock's held line names the holder's pid, reason and since when", () => {
   const { state, base } = limitBase('meta-ticklockwho-'), ts = new Date(Date.now() - 3 * 60000 - 5000).toISOString();
   fs.writeFileSync(path.join(state, 'tick.lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), ts, start: 0, reason: 'schedule' }));

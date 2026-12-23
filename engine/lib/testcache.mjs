@@ -45,6 +45,7 @@ import { holderGone } from './gatelock.mjs';
 import { metaRoot, fwd } from './config.mjs';
 import { testCounts } from './progress.mjs';
 import { readText, readJsonS as readJson } from './fsnap.mjs';
+import { jsonLines } from './jsonl.mjs';
 
 export const RESULT_TTL_MS = 24 * 3600e3, LOG_DAYS = 7, WAIT_POLL_MS = 1000, FILE_CAP_MS = 600e3;
 /** the cache folder of a project state dir (<state root>/testcache), and of the calling process (its run's state, else META_ROOT's) */
@@ -244,7 +245,6 @@ function takeLock(dir, key, me, { alive, start } = {}) {
   return { held: false, holder: readJson(f) };
 }
 const logRow = (dir, row, io) => appendLog(logFile(dir), JSON.stringify(row) + '\n', io);
-const jsonLines = t => String(t ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 /** the log rows (oldest first); since = ms */
 export const cacheLog = (dir, { since = 0 } = {}) => jsonLines(readText(logFile(dir))).filter(r => Date.parse(r.at) >= since);
 /** the per-case rows (oldest first); since = ms */
