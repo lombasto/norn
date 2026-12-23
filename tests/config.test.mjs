@@ -1,4 +1,5 @@
 // S3 config: ${var} expansion + cycle detection + schema check (META-GENERAL-DESIGN 4.2 / 4.3).
+// reads: engine/schema/*.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

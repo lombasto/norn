@@ -13,7 +13,7 @@ import { startRun, readiness } from '../engine/lib/runs.mjs';
 import { lockPath } from '../engine/lib/wtlock.mjs';
 import { deliverablesView, askDeliverable, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import { main } from '../engine/bin/norn.mjs';
-import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, mergeqRun } from '../engine/lib/mergeq.mjs';
+import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, queueSkips, mergeqRun } from '../engine/lib/mergeq.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { tick } from '../engine/lib/tick.mjs';
@@ -218,6 +218,12 @@ test('git cost: mainTip is one git call (remote, local or missing); the answer i
   assert.deepEqual(one('feat/a'), [f.tips['feat/a'], 1], 'local only');
   assert.deepEqual(one('int'), [null, 1], 'refs/heads/int/x is not the branch int');
   assert.deepEqual(one('nope'), [null, 1]);
+});
+
+test('queueSkips: the landing\'s word on a row wins, else its update\'s conflict or "not pushed"; an update that went well says nothing', () => {
+  const rows = ['a', 'b', 'c', 'd'].map((x, i) => ({ id: `DLV-${i + 1}`, branch: `feat/${x}`, tip: x.repeat(7) })), up = (id, action, why) => ({ id, action, why });
+  const s = queueSkips({ rows }, { updates: [up('DLV-1', 'conflict', 'w'), up('DLV-2', 'skip', 'not pushed: w'), up('DLV-3', 'conflict', 'w'), up('DLV-4', 'updated', 'w')], land: { 'feat/c': null } });
+  assert.deepEqual(Object.entries(s).map(([b, x]) => [b, x?.kind ?? null]), [['feat/a', 'conflict'], ['feat/b', 'unpushed'], ['feat/c', null]]);
 });
 
 test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300) + dlv_h; the queue sorts by it', () => {

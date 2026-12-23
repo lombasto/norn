@@ -9,6 +9,7 @@ import { stepHist, histTypes } from '../engine/lib/slophist.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { fixResultCard } from '../engine/dash/pages/slop.mjs';
 import { auditCard } from '../engine/dash/cards.mjs';
+import { TESTS_SUBS } from '../engine/dash/testparts.mjs';
 
 const adv = (o) => advisory({ source: 'test', fix: { tier: 'flag', kind: 'drafts', action: 'look' }, why: 'a finding', surface: 'x', severity: 'medium', ...o });
 
@@ -31,6 +32,7 @@ test('guardRows: every phase and SloppaChoppa typed, each with the tab that fixe
   assert.equal(by['rules:C:/p/CLAUDE.md'].go.ins, 'r-claude');
   assert.deepEqual(by['models:class chores'].go, { tab: 'spend', sub: 'advice' });
   assert.equal(by['models:class chores'].cls, 'chores');
+  assert.ok(TESTS_SUBS.some(([k]) => k === by['tests:tests/a.test.mjs'].go.sub), 'the link opens a view the Tests page has');
   assert.ok(!rows.some(r => r.id === 'M-k2'), 'a decided advice card is closed');
   assert.deepEqual(by['code:a.mjs'].go, { tab: 'slop', jump: 'slop-S-f00' });
   assert.equal(by['code:a.mjs'].severity, 'high');
