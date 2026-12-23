@@ -3,6 +3,7 @@
 // its own part (GET /api/docs?part=file&file=<key>, through ui.mjs loadParts); each scan finding sits beside its paragraph / line.
 // The list and the findings come from the ONE instruction scan (server insCache); nothing here reads a file. Pure: the browser loads it.
 import { capList, SUB_CAP } from './subviews.mjs';
+import { LIVE } from '../lib/runchain.mjs';
 
 /** [id, label] in the order the list shows them: who loads the file. doc-findings-view H3 (PLAN-HOMES s.3): the list is a tree by home -
  * the three homes first (every run, in a folder, on demand), then the existing groups */
@@ -151,7 +152,6 @@ export function guarantorsPart(v, { what = {}, watched = {}, fixed = [] } = {}) 
  * else the row's newest run: queued / running (in flight), checking (ended, its answer not checked yet: the tick's `norn fix keep` does it),
  * or checked with no card (failed / not checkable, its why: the act is offered again). A run checked as a card whose card is gone (installed:
  * the row has its guarantor; discarded) says nothing, so the act comes back on a discarded one */
-export const PROPOSE_LIVE = ['queued', 'running'];
 export function proposeStates(runs = [], cards = []) {
   const out = {}, seen = new Set();
   for (const a of cards) if (a?.state === 'card' && a.row?.id) { out[a.row.id] = { state: 'card', id: a.rule?.id ?? null }; seen.add(a.row.id); }
@@ -162,7 +162,7 @@ export function proposeStates(runs = [], cards = []) {
   }
   return out;
 }
-const runState = (r, c) => (PROPOSE_LIVE.includes(r.state) && !r.end ? { state: r.state, run: r.id } : !c ? { state: 'checking', run: r.id }
+const runState = (r, c) => (LIVE.includes(r.state) && !r.end ? { state: r.state, run: r.id } : !c ? { state: 'checking', run: r.id }
   : c.state === 'card' ? null : { state: c.state, run: r.id, ...(c.why ? { why: String(c.why).slice(0, 200) } : {}) });
 
 /** the findings of one file by line (both reader modes): at = Map line -> findings (a finding's marker sits on the first line of each of its

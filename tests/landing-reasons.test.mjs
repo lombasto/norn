@@ -38,6 +38,7 @@ function fixture(mode, branch = 'feat/x') {
   const git = (_, a) => {
     if (a[0] === 'remote') return 'https://github.com/o/r.git';
     if (a[0] === 'merge') return { code: 0 };
+    if (a[0] === 'for-each-ref') return `refs/remotes/origin/main\t${tip}`;
     if (a[0] === 'rev-parse') return a.at(-1) === 'MERGE_HEAD' || (mode === 'unpushed' && a.at(-1).endsWith(branch)) ? null : tip;
     return a[0] === 'rev-list' && mode !== 'empty' && a.at(-1) !== tip ? tip : '';
   };

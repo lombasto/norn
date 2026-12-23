@@ -12,6 +12,7 @@ import { gitRun } from './check.mjs';
 import { scratchObjects, worktreeList } from '../gitfacts.mjs';
 import { mainRef } from './loc.mjs';
 import { loadState, homeOf } from '../records.mjs';
+import { LIVE } from '../runchain.mjs';
 import { pathKey } from '../config.mjs';
 
 export const IDLE_DAYS = 7;
@@ -32,7 +33,7 @@ const isAncestor = (repo, a, b) => { try { gitRun(repo, ['merge-base', '--is-anc
 // by pathKey: a run's record and git's list spell one folder in two ways (8.3 short name, link, case; CI-RED-7E52345)
 function liveWorktrees(state) {
   if (!state) return new Set();
-  return new Set(Object.values(loadState(state).items).filter(i => i.kind === 'run' && ['running', 'queued'].includes(i.state) && i.data.worktree).map(i => pathKey(i.data.worktree)));
+  return new Set(Object.values(loadState(state).items).filter(i => i.kind === 'run' && LIVE.includes(i.state) && i.data.worktree).map(i => pathKey(i.data.worktree)));
 }
 
 // Gap #7: a monorepo project (own = { name, subdir }) sweeps only its own part of the shared repo: its lane branches

@@ -10,7 +10,7 @@ import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who 
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons; B5: the run rows', the options' star
 import { picStrip } from './pics.mjs';   // pictures-view S2: the one picture strip (a line's, a question's, an option's)
-import { endEv, endMs } from '../lib/runchain.mjs';
+import { endEv, runEnd, runEndMs } from '../lib/runchain.mjs';
 import { imagePaths } from '../lib/pictext.mjs';   // pictures-view S5: the pictures a text names (the doors judge the same paths)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
@@ -149,11 +149,11 @@ export function homeEvents({ thread = [], runs = [], items = null, merges = [], 
     const cat = 'run', head = { run: r.id, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf ?? null };
     const from = startTs(r), end = endEv(r);   // a queue entry never started: the run that filled it has its own line
     if (from) out.push({ key: `r${r.id}`, ts: from, cat, kind: 'run-start', ...head, executor: d.executor ?? null, model: d.model ?? null, effort: d.effort ?? null });
-    if (end) out.push({ key: `e${r.id}`, ts: end.ts, cat, kind: 'run-end', ...head, outcome: end.data?.outcome ?? r.state, why: end.data?.why ?? null, dod_ready: d.dod_ready ?? null, dod: end.data?.dod ?? null, pr: opened?.get(r.id) ?? null,
+    if (end) out.push({ key: `e${r.id}`, ts: runEnd(r).ts, cat, kind: 'run-end', ...head, outcome: end.data?.outcome ?? r.state, why: end.data?.why ?? null, dod_ready: d.dod_ready ?? null, dod: end.data?.dod ?? null, pr: opened?.get(r.id) ?? null,
       images: imagePaths(`${end.data?.why ?? ''} ${end.data?.summary ?? ''}`) });
   }
   for (const m of merges) out.push({ key: `m${m.id}`, ts: m.at, cat: 'merge', kind: 'merged', dlv: m.dlv, lane: m.lane, stages: m.stages, pr: m.pr });
-  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: endMs(r) || null }))
+  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: runEndMs(r) || null }))
     .filter(c => Number.isFinite(c.start));
   ledger.forEach((e, i) => { if (e.kind === 'check-in' && e.ts) out.push({ key: `l${i}`, ts: e.ts, cat: 'checkin', kind: 'checkin', ckrun: checkinRunAt(e.ts, checkins), line: null }); });
   for (const n of needs) {

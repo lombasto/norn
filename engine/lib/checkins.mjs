@@ -16,7 +16,6 @@ import { isMergeStage } from './usageguard.mjs';
 import { POLICY_DEFAULTS, laneMatch } from './policy.mjs';
 
 export const ROUTINE_KINDS = ['merge_done', 'worker_done_stage'];   // = the policy.checkin.routine row's options
-export const LEVELS = ['none', 'on-end', 'full'];
 // the defaults live in policy.mjs (the Settings rows): merge_done only reviews; worker_done_stage acts only on auto_stage lanes (none by default)
 export const checkinPolicy = policy => ({ ...POLICY_DEFAULTS.checkin, ...(policy?.checkin || {}) });
 
@@ -98,7 +97,7 @@ export function handleRoutineEnds(state, p, o = {}) {
     const rt = routineOf(r, { cp, recEvs, mailEvs, pushed: o.pushed || pushedHead, home });
     if (!rt) continue;
     const data = { refs: [r.id], routine: rt.kind, why: rt.why };
-    if (rt.action === 'stage') data.why += p.merge?.gate?.fast ? ' (the fast merge-queue gate batches its deliverable: meta mergeq)'
+    if (rt.action === 'stage') data.why += p.merge?.gate?.fast ? ' (the fast merge-queue gate batches its deliverable: norn mergeq)'
       : ' (mergeq lands it by code: a conflict, red check or slop block queues its MERGE)';
     record(state, { kind: 'run', ev: 'review', id: r.id, by: 'launcher', data }, { run: null, ...(o.now ? { now: o.now } : {}) });
     out.push({ id: r.id, kind: rt.kind, ok: true, note: 'reviewed' });

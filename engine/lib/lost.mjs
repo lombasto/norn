@@ -43,7 +43,7 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
   };
   for (const it of runsOf(state)) {
     // a stall swept lost (cause stale) whose beat is fresh again and whose supervisor lives is running after all: the board shows it running and the sweep watches its beat again
-    if (it.state === 'lost' && it.lost?.cause === 'stale' && it.data.kind !== 'interactive') {
+    if (it.state === 'lost' && it.lost?.cause === 'stale') {
       const { age, has } = hbAge(state, it, t), hb = has ? readJson(hbPath(state, it.id)) : null;
       const lostAt = Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts);
       if (has && age <= staleMs && t - age > lostAt && hb && !gone(hb.supervisor_pid)) {
@@ -51,7 +51,7 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
       }
       continue;
     }
-    if (it.state !== 'running' || it.data.kind === 'interactive') continue;
+    if (it.state !== 'running') continue;
     const { age, has } = hbAge(state, it, t);
     const hb = has ? readJson(hbPath(state, it.id)) : null;
     let cause, why;
@@ -85,7 +85,7 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
 export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
   const out = [];
   for (const it of runsOf(state)) {
-    if (it.state !== 'lost' || it.data.kind === 'interactive' || relaunchable(it, now)) continue;
+    if (it.state !== 'lost' || relaunchable(it, now)) continue;
     if (beatSinceLost(state, it)) continue;   // it beat after the lost record - never ended (a live stall is revived above)
     const hb = readJson(hbPath(state, it.id)), pids = [hb?.supervisor_pid, hb?.pid, it.lost?.supervisor_pid].filter(p => Number.isInteger(p) && p > 0);
     if (!pids.every(gone)) continue;

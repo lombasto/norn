@@ -39,9 +39,9 @@ export function startupCrash({ spec: s, start, end: e, exitMs, idle, classifierF
       || e.signal || e.error || e.external_term || e.capped || e.cutoff || e.ctx_forced || e.paused || paused || e.swept || e.reap_error
       || classifierFailed || !idle || start?.state !== 'running' || !start.data || start.history?.some(h => h.ev === 'kill' || h.ev === 'lost')) return null;
   if (!s.lane || !s.stage || !s.brief || !s.worktree || s.lock === false || !takesDwarf(s) || isLandingStage(s.stage)
-      || s.kind === 'talk' || s.critique || s.adopt || s.parent || s.resumeSid || s.resumeOf || s.resumes || s.nudge
+      || s.critique || s.adopt || s.parent || s.resumeSid || s.resumeOf || s.resumes || s.nudge
       || s.slopOf || s.dodOf || s.fallbackOf || s.limitFallback || s.auth_requeues || !takesDwarf(start.data)
-      || start.data.kind === 'talk' || start.data.parent || start.data.resume_of || start.data.resumes || start.data.fallback_of) return null;
+      || start.data.parent || start.data.resume_of || start.data.resumes || start.data.fallback_of) return null;
   const elapsed_ms = exitMs - Date.parse(start.created);
   if (!Number.isFinite(exitMs) || !(elapsed_ms >= 0 && elapsed_ms <= 120000) || s.session_id || start.data.session_id
       || observed(e) || e.transcript || e.result || e.handoff || e.autofix || !cleanTree(e) || start.data.base !== e.head

@@ -41,6 +41,11 @@ export const loadPath = state => path.join(state, 'hb', 'load.json');
 /** the CPU % the last sweep sampled, when it is at most maxMs old, else null (the pages' "heartbeat late (N s, CPU x %)"); read: the dash's snapshot reader */
 export const sweptCpu = (state, { now = Date.now(), maxMs = 5 * 60e3, read = readJson } = {}) => { const l = read(loadPath(state)); return l && now - Date.parse(l.ts) <= maxMs ? l.cpu_pct : null; };
 
+/** this PC's CPU time since it started, over all cores: { idle, all } */
+export const cpuTotals = () => os.cpus().reduce((s, c) => { const t = c.times; s.idle += t.idle; s.all += t.user + t.nice + t.sys + t.idle + t.irq; return s; }, { idle: 0, all: 0 });
+/** how busy this PC was from cpuTotals() a to b, in % of all cores (0 when no time passed) */
+export const busyPct = (a, b) => (b.all > a.all ? 100 * (1 - (b.idle - a.idle) / (b.all - a.all)) : 0);
+
 /** { free_gb, cpu_pct } now: os.freemem() and the os.cpus() deltas over ms; env META_FILL_SAMPLE (that JSON) pins it (tests, a drill) */
 export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: who sampled, for cpu.jsonl
   const pin = process.env.META_FILL_SAMPLE;
@@ -50,10 +55,9 @@ export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: wh
     if (!(typeof v?.free_gb === 'number' && typeof v?.cpu_pct === 'number')) throw new RunError(`META_FILL_SAMPLE ${JSON.stringify(pin)}: want {"free_gb": n, "cpu_pct": n}`);
     return { free_gb: v.free_gb, cpu_pct: v.cpu_pct };
   }
-  const tot = () => os.cpus().reduce((s, c) => { const t = c.times; s.idle += t.idle; s.all += t.user + t.nice + t.sys + t.idle + t.irq; return s; }, { idle: 0, all: 0 });
-  const a = tot();
+  const a = cpuTotals();
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  const b = tot(), all = b.all - a.all, cpu = all > 0 ? 100 * (1 - (b.idle - a.idle) / all) : 0;
+  const cpu = busyPct(a, cpuTotals());
   noteCpu(cpu, src);
   return { free_gb: os.freemem() / 2 ** 30, cpu_pct: cpu };
 }

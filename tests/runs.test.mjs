@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +15,6 @@ import { parseIntent, stopIntent, intentWords, untilWords, STOP_INTENTS, INTENT_
 import { RunRefused, RunError } from '../engine/lib/runerrors.mjs';
 import { parseCodexLog } from '../engine/lib/harness/codex.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { resolveShim } from '../engine/lib/paths.mjs';
 import { GROK } from './helpers/command-matrix.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -97,10 +95,10 @@ test('worktree lock: second writer refused (code 3) naming the holder; a stale l
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).run, 'RUN-4');
 });
 
-test('stale heartbeat -> lost (role status); fresh heartbeat and interactive runs untouched', () => {
+test('stale heartbeat -> lost (role status); a fresh heartbeat is untouched, a run without one is lost once it is older than the threshold', () => {
   const d = sandbox();
   const start = data => record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', lane: 'demo', ...data } }).id;
-  const a = start({}), b = start({}), c = start({ kind: 'interactive' }), e = start({});
+  const a = start({}), b = start({}), e = start({});
   fs.mkdirSync(path.join(d.state, 'hb'), { recursive: true });
   for (const id of [a, b]) fs.writeFileSync(hbPath(d.state, id), '{}');
   const old = new Date(Date.now() - 300000);
@@ -108,9 +106,7 @@ test('stale heartbeat -> lost (role status); fresh heartbeat and interactive run
   const lost = sweepLost(d.state, { staleMs: 120000, by: 'status', now: () => new Date(Date.now() + 1000) });
   assert.deepEqual(lost.sort(), [a].sort());
   assert.equal(d.item(a).state, 'lost'); assert.match(d.item(a).lost.why, /heartbeat/);
-  assert.equal(d.item(b).state, 'running'); assert.equal(d.item(c).state, 'running');
-  // no heartbeat file at all: lost once the run is older than the threshold
-  assert.equal(d.item(e).state, 'running');
+  assert.equal(d.item(b).state, 'running'); assert.equal(d.item(e).state, 'running');
   assert.deepEqual(sweepLost(d.state, { staleMs: 120000, by: 'status', now: () => new Date(Date.now() + 200000) }).sort(), [b, e].sort());
 });
 
@@ -284,23 +280,6 @@ test('detached: the run outlives the launching process (launcher exits at once, 
   assert.equal(d.item(id).state, 'running', 'launcher returned before the child finished');
   fs.writeFileSync(release, '');
   assert.equal((await d.ended(id)).end.outcome, 'done');
-});
-
-test('norn hook session: SessionStart -> RUN interactive with session id + transcript; SessionEnd -> exited ended; junk never fails', () => {
-  const d = sandbox();
-  const hook = input => spawnSync(process.execPath, [META, 'hook', 'session', '--state', d.state], { input, encoding: 'utf8' });
-  const start = { session_id: 'sess-1', transcript_path: '/t/sess-1.jsonl', cwd: d.wt, hook_event_name: 'SessionStart', source: 'startup' };
-  assert.equal(hook(JSON.stringify(start)).status, 0);
-  const [r] = d.runs();
-  assert.equal(r.state, 'running'); assert.equal(r.data.kind, 'interactive');
-  assert.equal(r.data.session_id, 'sess-1'); assert.equal(r.data.transcript, '/t/sess-1.jsonl'); assert.equal(r.data.worktree, d.wt);
-  assert.equal(hook(JSON.stringify({ ...start, source: 'resume' })).status, 0);
-  assert.equal(d.runs().length, 1, 'a resumed session with a running RUN is not registered twice');
-  assert.equal(hook(JSON.stringify({ session_id: 'sess-1', transcript_path: '/t/sess-1.jsonl', hook_event_name: 'SessionEnd', reason: 'exit' })).status, 0);
-  assert.equal(d.item(r.id).state, 'exited'); assert.equal(d.item(r.id).end.outcome, 'ended'); assert.equal(d.item(r.id).end.reason, 'exit');
-  const junk = hook('not json');
-  assert.equal(junk.status, 0); assert.match(junk.stderr, /norn hook/);
-  assert.equal(d.runs().length, 1);
 });
 
 test('stopRun refuses a run that is not running and an unknown id', () => {

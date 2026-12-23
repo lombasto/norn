@@ -323,7 +323,7 @@ function graphCmd(argv, { out, err, where }) {
 export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file || !p.root) return null;
   let head;
-  try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo: nothing to index */ }
+  try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo, or git gave no answer in a minute: nothing to index */ }
   const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickRust(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now }), tickSummary(p, state, { metaCmd, spawnFn, now, head })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }
@@ -419,7 +419,7 @@ function readTokensAt(p, sha, file) {
   if (!p.root) return Promise.resolve(null);
   const repo = projectHome(p), k = `${repo}\0${sha}\0${file}`;
   if (!tokAt.has(k)) {
-    tokAt.set(k, new Promise(ok => execFile('git', ['-C', repo, 'show', `${sha}:./${file}`], { encoding: 'buffer', maxBuffer: 1 << 28, windowsHide: true }, (e, out) => ok(e ? null : readTokens(out)))));   // gone from git: no number
+    tokAt.set(k, new Promise(ok => execFile('git', ['-C', repo, 'show', `${sha}:./${file}`], { encoding: 'buffer', maxBuffer: 1 << 28, windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : readTokens(out)))));   // gone from git: no number
     if (tokAt.size > TOK_KEEP) tokAt.delete(tokAt.keys().next().value);
   }
   return tokAt.get(k);

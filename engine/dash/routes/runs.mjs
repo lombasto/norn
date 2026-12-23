@@ -5,7 +5,6 @@
 // through cx.use('runs'). It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { resultPath } from '../../lib/result.mjs';
 import { createFeeds, decodeCursor } from '../feed.mjs';
 import { briefItems, namedDone } from '../activity.mjs';
@@ -15,7 +14,7 @@ import { queueOf } from '../../lib/queueorder.mjs';
 import { requeueRunAsync } from '../../lib/requeue.mjs';
 import { stopRunAsync } from '../../lib/stop.mjs';
 import { STALE_MS, hbPath } from '../../lib/heartbeat.mjs';
-import { noteCpuA, cpuLogFile, loadPath } from '../../lib/cpu.mjs';
+import { noteCpuA, cpuLogFile, loadPath, cpuTotals, busyPct } from '../../lib/cpu.mjs';
 import { parseIntent } from '../../lib/stopintent.mjs';
 import { isWorker, speedWords } from '../../lib/speed.mjs';
 import { subListA, subOneA, subRows, teamSpeedA } from '../../lib/subagents.mjs';
@@ -37,6 +36,7 @@ import { snap, newSnap, readText, existsS, statS, prime } from '../../lib/fsnap.
 import { guardChips } from '../../lib/guard.mjs';
 import { runCounts, countsLine } from '../../lib/runcount.mjs';
 import { GUARD_WORDS } from '../../lib/checkinguards.mjs';
+import { LIVE } from '../../lib/runchain.mjs';
 import { withRefusals } from '../../lib/scope.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../../lib/pause.mjs';
 import { runLine, wordable } from '../../lib/savings.mjs';
@@ -53,8 +53,8 @@ export default cx => {
   // real time on a loaded Windows box (a browser test saw 2 s of it in 23 s, unthrottled)
   let cpuPrev = null, cpuPct = null;
   const cpuSample = () => {
-    const t = os.cpus().reduce((s, c) => { const x = c.times; s.idle += x.idle; s.all += x.user + x.nice + x.sys + x.idle + x.irq; return s; }, { idle: 0, all: 0 });
-    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = 100 * (1 - (t.idle - cpuPrev.idle) / (t.all - cpuPrev.all)); if (metaRootDir) track(noteCpuA(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) })); }   // close() awaits it
+    const t = cpuTotals();
+    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = busyPct(cpuPrev, t); if (metaRootDir) track(noteCpuA(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) })); }   // close() awaits it
     cpuPrev = t;
   };
   cpuSample(); const cpuTimer = setInterval(cpuSample, o.cpuMs ?? 15000); cpuTimer.unref?.();
@@ -132,10 +132,10 @@ export default cx => {
     await primeBriefs(p, [...names]);   // the lane card's driver reads the lanes' briefs: on fs.promises first
     const rows = new Map(names.size ? withDriver(p, rowsOf(p, { all: true, pick: (_l, name) => names.has(name) })).map(l => [l.name, l]) : []);
     // RM-46 S3: the other homes' runs from their read-only copies - running, queued, or ended inside the window; no feed, no actions
-    const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)) && !takenOver(r, runs))   // a stage this home took over waits nowhere
+    const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (LIVE.includes(r.state) ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)) && !takenOver(r, runs))   // a stage this home took over waits nowhere
       .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
-        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), ...(r.state === 'queued' ? { queued: r.created } : { started: r.created }), ended: r.state === 'running' || r.state === 'queued' ? null : endedAt(r) ?? r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
+        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), ...(r.state === 'queued' ? { queued: r.created } : { started: r.created }), ended: LIVE.includes(r.state) ? null : endedAt(r) ?? r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
     // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle.
     // runs-size S2b: a part's ended rows carry no speed (endedRow; GET /api/run says it): a part folds its running runs only
@@ -201,7 +201,7 @@ export default cx => {
     'started', 'ended', 'acts', 'handoff', 'guard', 'pause', 'lane_acts', 'look', 'look_more', 'home', 'readonly', 'role'];   // role: another home's helper (runKindOf)
   const PROG = ['line', 'done', 'total', 'items', 'alarms'], PACE = ['budget_min', 'handoffs', 'words'], CLOSURE = ['state', 'mark', 'words', 'reviewed', 'followed'], BRANCH = ['exists', 'ahead', 'behind'], CHILD = ['id', 'kind', 'state'];
   const keep = (x, ks) => Object.fromEntries(ks.filter(k => k in x).map(k => [k, x[k]]));
-  const liveRow = n => ['running', 'queued', 'alive'].includes(n.state);   // alive: a talk session that runs
+  const liveRow = n => LIVE.includes(n.state);
   function endedRow(n) {
     const g = n.progress, c = n.closure;
     return { ...keep(n, ROW), ...(n.children ? { children: n.children.map(k => keep(k, CHILD)) } : {}),   // a helper child of an ended root ended too
@@ -269,7 +269,7 @@ export default cx => {
         return { run: r.id, ...doerOf(r), project: p.name, lane: d.lane ?? null, kind: d.kind ?? null, role: d.role ?? null, executor: d.executor ?? null,
           model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, started: r.created,
           elapsed_min: Math.max(0, Math.round((t1 - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null, ctx, ctx_peak: peak ?? null,
-          ...(d.kind === 'interactive' ? { ctx_limit: null, ctx_hard: null } : (({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy()))), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
+          ...(({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy())), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
       }),
     };
   }
@@ -298,7 +298,7 @@ export default cx => {
         const part = url.searchParams.get('part'); if (part !== null && !RUN_PARTS.includes(part)) throw fail(400, `part must be one of ${RUN_PARTS.join(', ')}`);
         const ps = pick(url, { all: true }), win = windowMs(w); await warmed(ps);
         // OVERVIEW-TRUTH (6): the window's runs counted by the one rule (runcount.mjs): bookkeeping apart, hand-off chains as one piece
-        const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'claimed', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
+        const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => LIVE.includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
         // usage-context S1b: a run's $ is the runs table's (its session in the home's account cache), so this line and the Spend page agree
         const usd = inWin.length ? await cx.use('spend').usdOfRuns(ps) : () => 0;
         const rc = runCounts(inWin, usd), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };

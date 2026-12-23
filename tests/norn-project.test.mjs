@@ -4,15 +4,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadProject } from '../engine/lib/config.mjs';
-import { renderCheckin, tick, projectBudget } from '../engine/lib/tick.mjs';
+import { tick, projectBudget } from '../engine/lib/tick.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
-import { record, loadState } from '../engine/lib/records.mjs';
+import { loadState } from '../engine/lib/records.mjs';
 import { readGate, gateFile } from '../engine/lib/gate.mjs';
 import { renderMergeBrief, renderBatchBrief, MERGE_TEMPLATE } from '../engine/lib/mergebrief.mjs';
 import { mergeWtPath } from '../engine/lib/mergewt.mjs';
@@ -35,11 +33,6 @@ function proj(t, name, extra = {}) {
   fs.mkdirSync(root, { recursive: true }); fs.mkdirSync(state, { recursive: true });
   return { name, root, state, ledger: path.join(t, name + '-ledger.md'), briefs_dir: t, checkin: { cwd: root }, views: {}, ...extra };
 }
-const liveRun = (state, data) => {
-  const r = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', worktree: state, brief: 'b', ...data } });
-  fs.mkdirSync(path.join(state, 'hb'), { recursive: true }); fs.writeFileSync(path.join(state, 'hb', r.id + '.hb'), '{}');
-  return r;
-};
 
 test('two projects in sibling state dirs: a norn run records to state/norn; the kestrel cap counts it; kestrel STATUS / --unreviewed show no norn run', () => {
   const t = tmp('meta-norn2-');

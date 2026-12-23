@@ -18,7 +18,7 @@ import { killTree } from './killtree.mjs';
 
 export const TEST_OWNER = 'META_TEST_OWNER';
 export const DERELICT_HOURS = 2;
-export const SAME_START_MS = 120e3;            // legacy.sameProcess's tolerance: a start time within it is the same process
+export const SAME_START_MS = 120e3;            // a start time within it of the recorded one is the same process (a pid reused later starts after that)
 export const OWNER_PROBE_MS = 30e3;            // a supervisor re-reads its test owner's start time at most this often (a PowerShell spawn on Windows)
 export const SWEEP_MS = 15 * 60e3;             // one machine-wide sweep per window, whichever tick comes first (the stamp's mtime)
 export const DERELICTS_FILE = 'derelicts.jsonl';

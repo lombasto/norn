@@ -113,7 +113,7 @@ const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const runRec = (id, lane, { state = 'exited', outcome = 'done', start = 2, end = 1, stage, kind = 'worker', parent } = {}) => ({
   id, kind: 'run', state, created: iso(NOW - start * DAY), data: { lane, stage, kind, ...(parent ? { parent } : {}) },
   ...(state === 'exited' ? { end: { outcome } } : {}),
-  history: [{ ev: ['queued', 'claimed'].includes(state) ? 'queue' : 'start', ts: iso(NOW - start * DAY), data: {} },
+  history: [{ ev: state === 'queued' ? 'queue' : 'start', ts: iso(NOW - start * DAY), data: {} },
     ...(['exited', 'lost', 'killed'].includes(state) ? [{ ev: state === 'exited' ? 'end' : state === 'lost' ? 'lost' : 'kill', ts: iso(NOW - end * DAY), data: { outcome } }] : [])] });
 const recd = (id, kind, state, data = {}) => ({ id, kind, state, created: iso(NOW - 5 * DAY), data, history: [] });
 const byId = xs => Object.fromEntries(xs.map(x => [x.id, x]));
@@ -194,6 +194,9 @@ test('derive rows 10-14: runs not all DONE = building; all DONE and no branch = 
   const h = runRec('RUN-9', 'a', { outcome: 'handoff', stage: 'S1', start: 3, end: 2.5 }), h2 = runRec('RUN-10', 'a', { stage: 'S1', start: 2.4, end: 2 });
   assert.deepEqual(st(node(['lane:a']), W({ items: [h, h2] })), [11, 'shipped', 'past']);
   assert.deepEqual(st(node(['lane:a']), W({ items: [h, h2], install: true })), [11, 'built', 'present']);
+  // a run lost before its successor started, closed by the sweep after that one's DONE: the DONE is the stage's last word
+  const lost = runRec('RUN-15', 'a', { outcome: 'crash', stage: 'S1', start: 3, end: 1 }); lost.end.outcome_source = 'sweep'; lost.history.splice(1, 0, { ev: 'lost', ts: iso(NOW - 2.5 * DAY), data: {} });
+  assert.deepEqual(derive(node(['lane:a']), W({ items: [lost, h2] })).stages.map(s => [s.key, s.state, s.run]), [['S1', 'done', 'RUN-10']]);
   assert.deepEqual(st(node(['sha:abc1234']), W({ shas: { abc1234: true } })), [12, 'shipped', 'past']);
   assert.deepEqual(st(node(['sha:abc1234']), W({ shas: { abc1234: false } })).slice(1), ['idea', 'future'], 'a sha not on main is no evidence');
   assert.deepEqual(st(node([], { horizon: 'later' }), W()), [13, 'planned', 'future']);
@@ -542,38 +545,19 @@ test('norn road next: the planned rows in order, one line each, the first starta
   assert.deepEqual(JSON.parse(meta(['road', 'next', '--json', '--state', e]).out), []);
 });
 
-// ---------- META-ROADMAP S4 (SPEC sec. 5): import a hand-kept catalogue, review the plan, apply, the view takes the old path ----------
-test('norn road import --legacy: a dry-run plan (nothing written), the review summary; apply as migration; the view replaces the frozen file', () => {
-  const s = seedState(), root = path.join(s, '..', 'repo');
-  fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'docs', 'map.md'), '# map\n');
-  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'adopt', 'catalogue.md'), 'utf8');
-  const old = path.join(root, 'ROADMAP.md');
-  fs.writeFileSync(old, src.replace(/DIR-3\b/g, 'DIR-1').replace(/RUN-4\b/g, 'RUN-1'));   // the fixture copy, citing a directive + a run this state has
-  const pj = path.join(s, '..', 'project.json');
+// ---------- META-ROADMAP S4 (SPEC sec. 5): a plan's legacy words, and the view at the path of a hand-kept file ----------
+test('norn road apply --as migration: a legacy word is a claim in the audit; the view never overwrites a hand-kept file, takes its path once it is moved away, refuses a hand edit', () => {
+  const s = seedState(), root = path.join(s, '..', 'repo'), old = path.join(root, 'ROADMAP.md'), pj = path.join(s, '..', 'project.json'), plan = path.join(s, '..', 'plan.json');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(old, '# ROADMAP, kept by hand\n');
   fs.writeFileSync(pj, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root, views: { roadmap: old } }));
-  const before = fs.readFileSync(path.join(s, 'roadmap.jsonl'), 'utf8');
-  const plan = path.join(s, '..', 'plan.json');
-  let o = meta(['road', 'import', '--legacy', old, '--out', plan, '--project', pj, '--state', s]);
+  const row = (title, word, line, links = []) => ({ title, links, legacy: { word, text: `| ${title} | ${word} |`, line, file: 'ROADMAP.md' } });
+  fs.writeFileSync(plan, JSON.stringify({ themes: [{ title: 'Installs and doors', items: [row('TIDE CACHE', 'SHIPPED', 14, ['run:RUN-1']), row('Watch app', 'MERGED DEFAULT OFF', 35)] }] }));
+  let o = meta(['road', 'apply', plan, '--project', pj, '--state', s, '--as', 'migration']);
   assert.equal(o.code, 0, o.err);
-  assert.equal(fs.readFileSync(path.join(s, 'roadmap.jsonl'), 'utf8'), before, 'the import is a dry run: no record');
-  assert.match(o.out, /^placed 7 of 8 rows \(87\.5 %\); 3 themes; 1 not placed/m);
-  assert.match(o.out, /^## Now \(2\)$/m);
-  assert.match(o.out, /L14 +SHIPPED +TIDE CACHE +links: dir:DIR-1, run:RUN-1; unresolved: branch:feat\/tide-cache$/m, 'what does not resolve is listed for the review');
-  assert.match(o.out, /^not placed: L30 \(Maps and look\): no item text$/m);
-  const p = JSON.parse(fs.readFileSync(plan, 'utf8'));
-  assert.deepEqual(p.themes.map(t => t.title), ['Now', 'Maps and look', 'Platform']);
-  assert.deepEqual(p.themes[1].items[0].links, ['doc:docs/map.md'], 'a doc is linked when it exists under the project root');
-  assert.deepEqual(p.themes[1].items[3].dropped, undefined, 'DEC-12 is unknown here: no drop, the word stays a claim');
-  o = meta(['road', 'import', '--legacy', old, '--project', pj, '--state', s, '--sections', 'nope']);
-  assert.equal(o.code, 1, 'nothing placed: exit 1'); assert.match(o.out, /placed 0 of 0 rows/);
-  p.themes[0].title = 'Installs and doors';   // the review renames a theme in the plan file
-  fs.writeFileSync(plan, JSON.stringify(p));
-  o = meta(['road', 'apply', plan, '--project', pj, '--state', s, '--as', 'migration']);
-  assert.equal(o.code, 0, o.err);
-  assert.match(o.out, /applied 10 nodes \(3 themes, 7 items\)/);
+  assert.match(o.out, /applied 3 nodes \(1 theme, 2 items\)/);
   assert.match(o.err, /edited by hand - not rewritten/, 'the hand-kept file is never overwritten before it is frozen');
-  assert.equal(fs.readFileSync(old, 'utf8').includes('# ROADMAP: the tide-app program'), true);
+  assert.equal(fs.readFileSync(old, 'utf8'), '# ROADMAP, kept by hand\n');
   const R = loadRoadmap(s), tide = Object.values(R.items).find(i => i.title === 'TIDE CACHE');
   assert.deepEqual([tide.legacy.word, tide.legacy.line, tide.by, R.items[tide.parent].title], ['SHIPPED', 14, 'migration', 'Installs and doors']);
   fs.renameSync(old, path.join(root, 'ROADMAP-LEGACY.md'));   // the freeze: nothing deleted

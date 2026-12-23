@@ -26,6 +26,7 @@ import { frontOf } from './instrchecks.mjs';
 import { generatedLines, withDefaults } from './policy.mjs';
 import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
+import { NID } from './nid.mjs';
 import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
@@ -161,6 +162,7 @@ export function repeats(texts) {
 // (data.fixall, server /api/fixall), an audit hunk accept (audit.mjs acceptText), a fixer verdict (fixer.mjs verdictText). They share
 // their boilerplate, so they would cluster with each other.
 const APPROVAL_RE = /^(?:Enforce|Fold) \(advisory A-[0-9a-f]+/;
+const LEAD_ID = new RegExp(`^(${NID('[A-Z]+')}):`), ONE_ID = new RegExp(`^${NID('[A-Z]+')}$`);   // the id a card's item starts with; one id of an approval's list
 const MACHINE_RE = /^(?:Apply audit hunk \(advisory A-|Apply the fixer hunks of |Then close DIR-)/;
 const machineMade = i => !!(i.data.card || i.data.fixall) || APPROVAL_RE.test(i.data.text) || MACHINE_RE.test(i.data.text);
 // what the owner still means, once: a revoked or expired directive is no longer the owner's wish (an enforcement drafted from it would outlive
@@ -437,12 +439,12 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
  * ids it lists are in the card, at least 2). Newest first, an active directive before any other.
  */
 export function askedBy(card, items = {}) {
-  const mine = new Set((card.items || []).map(x => String(x.text).match(/^([A-Z]+-\d+):/)?.[1]).filter(Boolean));
+  const mine = new Set((card.items || []).map(x => String(x.text).match(LEAD_ID)?.[1]).filter(Boolean));
   const hit = d => {
     const t = String(d.data?.text || '');
     if (d.data?.card === card.id || t.includes(card.id)) return true;
     const said = APPROVAL_RE.test(t) ? t.match(/said \d+ times \(([^)]*)\)/)?.[1] : null;
-    const ids = said ? said.split(/,\s*/).filter(x => /^[A-Z]+-\d+$/.test(x)) : [], n = ids.filter(x => mine.has(x)).length;
+    const ids = said ? said.split(/,\s*/).filter(x => ONE_ID.test(x)) : [], n = ids.filter(x => mine.has(x)).length;
     return n >= 2 && n * 2 > ids.length;
   };
   const ds = Object.values(items).filter(i => i.kind === 'directive' && hit(i))

@@ -1,10 +1,10 @@
 // META-PLAN R1 (norn DIR-13): engine/lib/plan.mjs - the Plan tab's model (Up next, Chains, Landing next, Forecast), pure over fixtures
+// reads: engine/bin/cmd/lanes.mjs
 process.env.TZ = 'UTC';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPlan, loadPlan, formatPlan, dayClock, labelOf, estimator, forecastOf } from '../engine/lib/plan.mjs';
+import { buildPlan, loadPlan, formatPlan, estimator, forecastOf } from '../engine/lib/plan.mjs';
 import { queueOf } from '../engine/lib/queueorder.mjs';
-import { waitWords } from '../engine/lib/waitwords.mjs';
 
 const NOW = Date.parse('2026-11-12T22:00:00Z');
 const T = min => new Date(NOW + min * 60000).toISOString();
@@ -33,7 +33,7 @@ test('Up next: every queued run in the fill order itself (queueOf, priority then
 
 test('hold-ups in plain words from the real walk terms (after / usage / resources / cap / not_before / question / worktree)', () => {
   const runs = [run(1, 'running', { lane: 'adopt', stage: 'A1' })];
-  const w = t => waitWords(t, { label: id => labelOf({ ...runs.find(r => r.id === id).data, id }), now: NOW, clock: dayClock }).text;
+  const w = t => buildPlan({ runs: [...runs, run(2, 'queued', { lane: 'adopt', stage: 'A2' })], ready: [{ id: 'RUN-2', ready: false, terms: [t] }], now: NOW }).upnext[0].holds[0];
   assert.equal(w('after run:RUN-1:merged unmet'), 'waits for Adopt A1 to merge');
   assert.equal(w('after run:RUN-1:done unmet'), 'waits for Adopt A1 to finish');
   assert.equal(w('usage: RATE_OK=0'), 'held: usage over the hourly cap');
@@ -218,9 +218,8 @@ test('ui: the Plan page is gone (owner 2026-11-20: Up next folds into Lanes); Ru
   const { TABS, renderTab } = await import('../engine/dash/ui.mjs');
   const { MORE } = await import('../engine/dash/shell.mjs');
   const { forecastCard } = await import('../engine/dash/pages/spend.mjs');
-  const { TABS: SERVER_TABS } = await import('../engine/dash/server.mjs');
   assert.ok(!MORE.some(g => g[1].includes('plan')), 'no Plan page in More');
-  assert.ok(!TABS.some(t => t[0] === 'plan') && !SERVER_TABS.includes('plan'), 'no plan tab');
+  assert.ok(!TABS.some(t => t[0] === 'plan'), 'no plan tab');
   const queue = [{ id: 'RUN-4', position: 1, lane: 'qlane', state: 'queued', project: 'demo' }];
   const ag = renderTab('runs', { tree: [], queue }, { project: 'demo' });
   assert.match(ag, /<tr class="rrow queued" id="node-RUN-4"[^]*?qlane/, 'the queued run is a row of the Runs table');

@@ -21,7 +21,6 @@ function fixture(owned = false) {
     if (cmd === 'merge' && opt === '--no-ff') { head = merges[tips.indexOf(args.at(-1)) - 1]; return { code: 0 }; }
     if (cmd === 'checkout') head = args.at(-1);
     if (cmd === 'rev-parse' && opt === 'HEAD') return head;
-    if (cmd === 'rev-parse' && opt === '--verify') return ['main^{commit}', 'refs/heads/main^{commit}'].includes(args.at(-1)) ? tips[0] : null;
     if (cmd === 'merge-base') return opt === tips[0] ? tips[0] : null;
     if (cmd === 'rev-list') return '1';
     if (cmd === 'diff' && opt === '--no-renames') return args.includes('--name-status') ? 'A\0new\0' : 'new\0';

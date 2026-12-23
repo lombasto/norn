@@ -11,6 +11,7 @@ import { nextReset } from '../../lib/cost.mjs';
 import { liveOf, usageReading, readingFile } from '../../lib/liveusage.mjs';
 import { landedSince } from '../../lib/deliverables.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
+import { LIVE } from '../../lib/runchain.mjs';
 import { lanesState, takenOver } from '../../lib/lanestate.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { alertLimits } from '../../lib/sync.mjs';
@@ -121,11 +122,11 @@ export default cx => {
   // store follows (livestate memo; every GET polls the store first, so a fetched copy is folded anew), keyed by the homes listed too
   async function copiesAtWork(p, hs) {
     await prime({ files: hs.map(h => copyFile(p.state, h, 'run')).filter(f => !heldEntry(f)) });   // none held (no store, or a write not polled yet): read on fs.promises
-    return memo(`strip copies ${path.resolve(p.state)} ${hs.join(',')}`, () => copyItems(p.state, 'run').filter(r => r.state === 'running' || r.state === 'queued'));
+    return memo(`strip copies ${path.resolve(p.state)} ${hs.join(',')}`, () => copyItems(p.state, 'run').filter(r => LIVE.includes(r.state)));
   }
   // strip-speed S1: a fold's runs at work (queued or running: all countProject counts) and the own executors every run names (each a row
   // at 0), once per fold - the walk over every run of the project (kindOf each) was a tenth of the head count
-  const workOf = new WeakMap(), atWork = s => workOf.get(s) ?? workOf.set(s, (rs => ({ runs: rs.filter(r => r.state === 'running' || r.state === 'queued'),
+  const workOf = new WeakMap(), atWork = s => workOf.get(s) ?? workOf.set(s, (rs => ({ runs: rs.filter(r => LIVE.includes(r.state)),
     executors: [...new Set(rs.filter(r => kindOf(r.data) === 'own').map(r => r.data.executor))] }))(runsOf(s))).get(s);
   async function headcountOf(names) {
     const js = async f => { try { const x = JSON.parse(await readA(f, 'null')); return x && typeof x === 'object' ? x : null; } catch { return null; } };

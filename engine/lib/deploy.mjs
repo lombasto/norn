@@ -3,7 +3,7 @@
 // no deploy has had) or on order (`norn deploy --run`, a card from the chat), in the project root, and records each one in
 // <state>/deploy.jsonl: queue (commit, by, log) -> start (pid) -> end (result ok | failed | timeout, exit code). A failure mails the
 // controller and is never retried by itself: a commit with a record is never deployed again by the tick. Before it a hand session
-// deployed over ssh 48 times (PLAN 1.2); "is it deployed" is now the strip's fact (deployFact), no model.
+// deployed over ssh 48 times (PLAN 1.2); "is it deployed" is now the strip's fact (deployFactA), no model.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -110,9 +110,8 @@ export async function runDeploy(p, state, id) {
   return { id, commit: d.commit, result, code, log: d.log, ...(mail ? { mail } : {}) };
 }
 
-/** the strip's fact: the newest finished deploy { commit, result, at } of a project with the step; null without the step or a deploy */
-export const deployFact = (p, state) => (deployOf(p) ? factOf(readDeploys(state)) : null);
-/** deployFact on fs.promises: the strip's GET (routes/shell.mjs headcountOf) never reads sync */
+/** the strip's fact: the newest finished deploy { commit, result, at } of a project with the step; null without the step or a deploy.
+ * On fs.promises: the strip's GET (routes/shell.mjs headcountOf) never reads sync */
 export async function deployFactA(p, state) {
   if (!deployOf(p)) return null;
   let t; try { t = await fs.promises.readFile(deployFile(state), 'utf8'); } catch { return null; /* no deploy.jsonl yet: no deploy to tell, the strip says nothing until the first one ends */ }

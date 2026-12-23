@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { mainShaOf, autoUpdate } from '../engine/lib/mergeq.mjs';
+import { autoUpdate } from '../engine/lib/mergeq.mjs';
+import { mainTip } from '../engine/lib/mergewt.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -29,10 +30,10 @@ function staleClone() {
   return { root, origin, co: fwd(co), tip, local: g(co, 'rev-parse', 'refs/heads/main'), remote: g(co, 'rev-parse', 'refs/remotes/origin/main') };
 }
 
-test('mergeq: mainShaOf and the update take origin/main over a stale local main', () => {
+test('mergeq: mainTip and the update take origin/main over a stale local main', () => {
   const f = staleClone();
   assert.equal(g(f.co, 'rev-list', '--count', `${f.local}..${f.remote}`), '3');
-  assert.equal(mainShaOf(f.co), f.remote, 'the remote main, not the checkout\'s stale local main');
+  assert.equal(mainTip(f.co), f.remote, 'the remote main, not the checkout\'s stale local main');
   const cfg = mergeConfig({ name: 't', root: f.co, deliverables: { receipts: [] } });
   const row = { id: 'DLV-1', repo: f.co, branch: 'lane', lane: 'lane', tip: f.tip, behind: 3, rehearsal: { clean: true }, red: null, native: false, native_files: [] };
   const r = autoUpdate(row, { cfg, locksDir: path.join(f.root, 'locks') });

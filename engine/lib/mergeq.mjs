@@ -14,7 +14,7 @@ import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverab
 import { fwd } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
 import { makeGit, globToRe, branchWorktree } from './dlvgit.mjs';
-import { ensureMergeWorktree } from './mergewt.mjs';
+import { ensureMergeWorktree, refsOf, mainNames, firstOf, mainTip } from './mergewt.mjs';
 import { pathKey } from './config.mjs';
 import { laneWriter } from './runs.mjs';
 import { liveIn } from './capacity.mjs';
@@ -127,20 +127,8 @@ export function formatMq(r) {
 }
 
 // ---------- 2. auto-UPDATE (not rebase; GitHub merge queue "update branch" / Gas Town done_rebase.go:28-46 aborts on conflict) ----------
-// the commit of the first of these full ref names that exists: ONE for-each-ref for all of them (ENGINE-GIT, DEC-88; was a rev-parse
-// each). for-each-ref patterns also match the refs below a name (refs/heads/a matches refs/heads/a/b): only exact names count.
-const refsOf = (repo, names, git) => new Map((git(repo, ['for-each-ref', '--format=%(refname)%09%(objectname)', ...names], { allowFail: true }) || '')
-  .split(/\r?\n/).filter(Boolean).map(l => l.split('\t')));
-const first = (got, names) => { for (const n of names) if (got.get(n)) return got.get(n); return null; };
-function firstRef(repo, names, git) { return first(refsOf(repo, names, git), names); }
-// the main the update merges: the remote's (what GitHub has; a checkout's local main may be stale), else the local one (mergewt mainTip's rule)
-export function mainShaOf(repo, { main = 'main', remote = 'origin', git = makeGit() } = {}) {
-  return firstRef(repo, [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`], git);
-}
 // a target branch's tip: the remote's (fresh after the scratch fetch; shared by every worktree of the repo), else the local one
-export function intoSha(cfg, into, git = makeGit()) {
-  return firstRef(cfg.repo, [`refs/remotes/${cfg.remote}/${into}`, `refs/heads/${into}`], git);
-}
+export const intoSha = (cfg, into, git = makeGit()) => mainTip(cfg.repo, { main: into, remote: cfg.remote, git });
 /** the batch / update scratch worktree (detached): made on first use, and again once git has dropped its entry (Norn's own stood dead for a month: every git
  *  call in it failed). merge.scratch may be set by hand: a folder there that is no worktree is refused, never deleted */
 export function ensureScratch(cfg, git = makeGit()) {
@@ -171,7 +159,7 @@ export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acqu
   // changes into a lane worktree (its built extension would no longer match its source)
   if (row.native) return res('skip', `native-touching (${row.native_files.join(', ')}): its update is door work (the controller lands it)`);
   if (cfg.native?.length) {
-    const nre = cfg.native.map(globToRe), mainSha = mainShaOf(row.repo, { ...cfg, git });
+    const nre = cfg.native.map(globToRe), mainSha = mainTip(row.repo, { ...cfg, git });
     const nat = (git(row.repo, ['diff', '--name-only', `${row.tip}...${mainSha}`], { allowFail: true }) || '').split(/\r?\n/).filter(f => f && nre.some(re => re.test(f)));
     if (nat.length) return res('skip', `main brings native changes (${nat.slice(0, 3).join(', ')}${nat.length > 3 ? ', ...' : ''}): the update is door work (the controller lands it)`);
   }
@@ -183,14 +171,13 @@ export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acqu
   try {
     const gw = (args, o) => git(wt, args, o);
     gw(['fetch', '--quiet', R]);
-    // ENGINE-GIT (DEC-88): the pushed tip and main (mainShaOf's names: the remote main just fetched, else the local one) in one
+    // ENGINE-GIT (DEC-88): the pushed tip and main (mergewt.mjs mainNames: the remote main just fetched, else the local one) in one
     // for-each-ref. wt shares row.repo's refs when it is the branch's worktree or the scratch of the same repo; a scratch of another repo asks row.repo for main as before.
-    const mainNames = [`refs/remotes/${R}/${cfg.main}`, `refs/heads/${cfg.main}`];
-    const shared = !!where || pathKey(cfg.repo) === pathKey(row.repo);
-    const at = refsOf(wt, [`refs/remotes/${R}/${B}`, ...(shared ? mainNames : [])], git);
+    const mains = mainNames(cfg), shared = !!where || pathKey(cfg.repo) === pathKey(row.repo);
+    const at = refsOf(wt, [`refs/remotes/${R}/${B}`, ...(shared ? mains : [])], git);
     const remoteTip = at.get(`refs/remotes/${R}/${B}`) || '';
     if (!remoteTip) return res('skip', `${R}/${B} does not exist (not pushed)`);
-    const mainSha = shared ? first(at, mainNames) : mainShaOf(row.repo, { ...cfg, git });
+    const mainSha = shared ? firstOf(at, mains) : mainTip(row.repo, { ...cfg, git });
     if (where) {
       // one status for the changes (porcelain v2 entry lines, untracked off) and HEAD (its `# branch.oid` header)
       const st = (gw(['status', '--porcelain=v2', '--branch', '--untracked-files=no']) || '').split(/\r?\n/).filter(Boolean);

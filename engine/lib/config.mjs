@@ -146,11 +146,9 @@ export function loadProject(file, { home = homeDir(), meta = metaRoot() } = {}) 
   return { ...out, state: exp('${state}'), dev: exp('${dev}'), meta: fwd(meta), file: fwd(path.resolve(file)), project_dir: exp('${project_dir}') };
 }
 
-// machine.json slots that moved out (META-AGNOSTIC-EXEC: grok -> the project's executors.grok); `norn migrate` drops them
-export const MOVED_SLOTS = ['grok'];
 export function loadMachine(file, { home = homeDir(), meta = metaRoot() } = {}) {
   const { label, obj } = readJson(file);
-  const errs = validate(MACHINE_SCHEMA, obj).map(e => (MOVED_SLOTS.some(k => e === `$.${k} is not allowed`) ? `${e} - run \`norn migrate\`` : e));
+  const errs = validate(MACHINE_SCHEMA, obj);
   if (errs.length) throw new ConfigError(`${label}: ${errs.join('; ')}`);
   const exp = resolver({ home: fwd(obj.home || home), norn: fwd(meta) }, []);
   try { return walk(obj, exp); } catch (e) { throw new ConfigError(`${label}: ${e.message}`); }

@@ -244,7 +244,7 @@ const pickWords = o => [o.executor, o.agent, o.model, o.effort].filter(Boolean).
 const budgetOf = (flags, env) => { const bf = flags.budget || path.join(metaRoot(env), 'local', 'budget.json'); return fs.existsSync(bf) ? readJsonFile(bf) : {}; };
 // the repo's files are its tracked ones (a register source is a file of the repo, never a build output)
 function gitFiles(root) {
-  const r = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 });
+  const r = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 64 << 20 });
   if (r.status !== 0) throw new RunError(`git ls-files in ${fwd(root)} failed: ${(r.stderr || r.error?.message || '').trim().split('\n')[0]}`);
   return r.stdout.split('\0').filter(Boolean);
 }

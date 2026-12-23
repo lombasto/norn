@@ -211,7 +211,7 @@ test('a STATUS.md that refuses the write is said in tick.log: the pass goes on w
 test('a pass mends a record log that ends in half a line before anything reads it, and hands on one notice', () => {
   const { state, base } = limitBase('meta-tickmend-'), runs = path.join(state, 'runs.jsonl');
   fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'checkins' }));
-  record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'interactive', executor: 'fake', lane: 'x' } });
+  record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', executor: 'fake', lane: 'x' } });
   const whole = fs.readFileSync(runs, 'utf8');
   fs.appendFileSync(runs, '{"seq":2,"ki');
   const r = tick({ ...base, reason: 'schedule' });

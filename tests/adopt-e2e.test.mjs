@@ -1,21 +1,19 @@
 // META-ADOPT A5 (SPEC meta-adopt sec. 7, "the end-to-end test"): NEW and ADOPT walked end to end - `norn init` and the `norn adopt` verbs
-// (CLI), the guided chain in a terminal, the dashboard POST routes (A3) and the MCP setup profile (A4). The guide.test pattern: temp
-// HOME / USERPROFILE / CLAUDE_CONFIG_DIR / META_ROOT, a fake claude on PATH, the real git, the fake executor (its canned final = the
-// recorded read of the tidewatch sample); nothing real starts. The CLI under test is this working copy's engine/bin/norn.mjs.
-// `norn mcp --profile setup` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
-// reads: engine/lib/mcp.mjs
+// (CLI) and the guided chain in a terminal. The guide.test pattern: temp HOME / USERPROFILE / CLAUDE_CONFIG_DIR / META_ROOT, a fake
+// claude on PATH, the real git, the fake executor (its canned final = the recorded read of the tidewatch sample); nothing real starts.
+// The CLI under test is this working copy's engine/bin/norn.mjs, in child processes: the code it drives is declared, not imported (DEC-a-803)
+// reads: engine/bin/cmd/setup.mjs, engine/bin/cmd/run.mjs, engine/bin/cmd/planning.mjs, engine/lib/adopt.mjs, engine/lib/setup.mjs, engine/lib/profiles.mjs, engine/lib/lanenew.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
 import { which } from '../engine/lib/paths.mjs';
-import { loadMachine, loadProject } from '../engine/lib/config.mjs';
+import { loadProject } from '../engine/lib/config.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
-import { createDashboard } from '../engine/dash/server.mjs';
 
 test.before(rustReady);   // norn setup builds norn-hook and norn-code: a cold build runs here, never inside a step's time limit
 
@@ -45,7 +43,7 @@ function sandbox(extra = {}) {
   const ok = (args, o) => { const r = run(args, o); assert.equal(r.code, 0, `meta ${args.join(' ')}\n${r.all}`); return r; };
   const projectFile = name => path.join(d.home, '.norn', 'projects', name, 'project.json');
   const project = name => loadProject(projectFile(name), { meta: d.root });
-  return { ...d, env, run, ok, projectFile, project, machineFile: path.join(d.root, 'local', 'machine.json'), budgetFile: path.join(d.root, 'local', 'budget.json') };
+  return { ...d, env, run, ok, projectFile, project };
 }
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 /** NEW: a repo with one commit */
@@ -212,56 +210,3 @@ test('norn init in a terminal on a fresh machine: setup, project new and the cha
   assert.match(again.out, /setup: done before/); assert.match(again.out, /project quay: registered before/); assert.match(again.out, /ADP-1 is open: resuming/);
   assert.equal(showOf(sb, sb.projectFile('quay')).draft.n, 1);
 });
-
-// ---------- the dashboard POST routes (A3) ----------
-async function dash(sb) {
-  const machine = loadMachine(sb.machineFile, { meta: sb.root });
-  const platform = { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }), ask: async () => ({ result: '', usage: {} }) };
-  const app = createDashboard({ projects: [], machine, metaRoot: sb.root, env: sb.env, budgetFile: sb.budgetFile, platform, projectsDir: path.join(sb.t, 'cp'),
-    codexDir: path.join(sb.t, 'cx'), sessionsDir: path.join(sb.t, 'sessions'), artDir: path.join(sb.t, 'art') });
-  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
-  const url = `http://127.0.0.1:${app.server.address().port}`;
-  const get = async r => { const x = await fetch(url + r); const data = await x.json(); assert.ok(x.ok, `${r}: ${x.status} ${data.error}`); return data; };
-  const post = async (r, b) => {
-    const x = await fetch(url + r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token }, body: JSON.stringify(b) });
-    const data = await x.json(); assert.ok(x.ok, `${r}: ${x.status} ${data.error}`); return data;
-  };
-  const decide = async (project, part, verdict, extra = {}) => {
-    const P = (await get(`/api/adopt?project=${project}`)).proposal;
-    return post('/api/adopt/decide', { project, part, verdict, sha: P.parts.find(x => x.id === part).sha, ...extra });
-  };
-  return { get, post, decide, close: () => app.close() };
-}
-
-// ---------- the MCP setup profile (A4) ----------
-function mcp(sb) {
-  const p = spawn(process.execPath, [META, 'mcp', '--profile', 'setup', '--client', 'e2e'], { env: sb.env, stdio: ['pipe', 'pipe', 'pipe'] });
-  let buf = '', id = 0, stderr = '';
-  const waiting = new Map();
-  p.stdout.on('data', x => {
-    buf += x;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i); buf = buf.slice(i + 1);
-      if (!line.trim()) continue;
-      const m = JSON.parse(line);
-      if (m.method && m.id !== undefined) { p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'no' } }) + '\n'); continue; }
-      waiting.get(m.id)?.(m); waiting.delete(m.id);
-    }
-  });
-  p.stderr.on('data', x => { stderr += x; });
-  const call = (method, params = {}) => new Promise(res => {
-    const n = ++id, t = setTimeout(() => { waiting.delete(n); res({ error: { message: 'timeout ' + stderr } }); }, 60000);
-    waiting.set(n, m => { clearTimeout(t); res(m); });
-    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
-  });
-  const tool = async (name, args = {}) => {
-    const r = await call('tools/call', { name, arguments: args });
-    assert.ok(!r.error && !r.result.isError, `${name}: ${JSON.stringify(r.error || r.result.content)}`);
-    return r.result.structuredContent;
-  };
-  return {
-    init: () => call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } }).then(() => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')),
-    tool, close: () => new Promise(res => { p.on('exit', res); p.stdin.end(); }),
-  };
-}

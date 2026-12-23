@@ -1,5 +1,5 @@
 // Path to main (lane norn-lifecycle item 9, MAIL-20): the tick's step that takes a lane's finished work to a PR - its own module, as it
-// stages a MERGE through checkins.mjs, and lifecycle.mjs (read by lanes.mjs) must not import checkins (a K10 cycle through standing / agents).
+// stages a MERGE through checkins.mjs.
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
 // (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
 import fs from 'node:fs';
@@ -10,15 +10,16 @@ import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
-import { LIVE, endTs } from './lifecycle.mjs';
+import { endTs } from './lifecycle.mjs';
+import { LIVE } from './runchain.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
 import { landableRun, onRuledDone, droppedIn, deliverableConfig } from './deliverables.mjs';
 
 // Queued, withdrawn and filled entries never touch the worktree (a filled entry's run has its own record). Withdrawing or re-queuing
-// the next stage before a DONE run's push must not hide that run from tickPaths or followerPrs. Only claimed / running runs hold the path.
-/** pathRun(runs: the lane's work runs, oldest first) -> the run whose end the path to main judges, or null while one is claimed / running */
-const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued' && !BOOKKEEPING.includes(x.state)); return on.some(x => LIVE.includes(x.state)) ? null : on.at(-1) ?? null; };
+// the next stage before a DONE run's push must not hide that run from tickPaths or followerPrs. Only a running run holds the path.
+/** pathRun(runs: the lane's work runs, oldest first) -> the run whose end the path to main judges, or null while one is running */
+const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued' && !BOOKKEEPING.includes(x.state)); return on.some(x => x.state === 'running') ? null : on.at(-1) ?? null; };
 
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
 // work newer than the lane's last archive takes the path to main (push, path row, PR); an archive after the run's end is the lane's closing

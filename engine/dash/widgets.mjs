@@ -1,9 +1,10 @@
-// META-TEND (REPORT s.5.3): the shared chart widgets, built once - `meter` (one value against a max), `bars` (a ranked list, one horizontal bar each), `columns` (one
-// value over time, a column per point), `stack` (one bar split into its parts + a legend), `capStrip` (the Claude worker pool per
+// META-TEND (REPORT s.5.3): the shared chart widgets, built once - `meter` (one value against a max), `bars` (a ranked list, one horizontal bar each), `lines` (values
+// over days, a line per series), `stack` (one bar split into its parts + a legend), `capStrip` (the Claude worker pool per
 // project), `workersBox` / `workersList` / `listKey` (the header's Workers box), `ageBar` / `ageAxis` (a run's
 // time against its budget, on one shared axis), `timeChart` / `nornChart` (a zoomable time series; the <norn-chart>
 // element at the end) and `outliers` (a ranked top N + a log dot strip). Pure: data -> HTML on the palette's CSS variables (css/base.css
-// .wbars / .wcols / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
+// .wbars / .wlines / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
+import { LIVE } from '../lib/runchain.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fin = v => typeof v === 'number' && Number.isFinite(v);
 // built-ins by name; every configured (typed) executor - API or cli - is an own-account executor ('prov')
@@ -28,7 +29,7 @@ export function hoChip(h, self = null, { short = false } = {}) {
 }
 
 /**
- * fair-slots item 8c: the machine's Claude worker pool per project (capacity.mjs capacityView: { cap, rows: [{ project, reserved, using,
+ * fair-slots item 8c: the machine's Claude worker pool per project (routes/settings.mjs capacityOf: { cap, rows: [{ project, reserved, using,
  * queued, ceiling }] }) -> one line per project: a slot strip (one cell per slot of the cap: filled = in use, ringed = reserved and
  * free, faded = past the project's ceiling) and its numbers as text. Each line wraps under its name, so it fits a phone. mine = the
  * project the page shows (its name in bold).
@@ -242,8 +243,8 @@ const cut = s => (s.length > 12 ? s.slice(0, 11) + '…' : s);
 // the other projects that wait); a queue with none of them says no reason (it waits for the next fill, or for a condition of its own).
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const andList = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
-const extras = r => [...(r.helpers ? [`${r.helpers} helper${r.helpers === 1 ? '' : 's'} under them`] : []), ...(r.chat ? ['the chat'] : []), ...(r.checkin ? ['the check-in'] : [])];
-/** a project's running split: `5 workers, 1 merge, 1 Codex, 2 helpers under them, the chat` (kinds at 0 left out); with its max (header-agents
+const extras = r => [...(r.helpers ? [`${r.helpers} helper${r.helpers === 1 ? '' : 's'} under them`] : []), ...(r.checkin ? ['the check-in'] : [])];
+/** a project's running split: `5 workers, 1 merge, 1 Codex, 2 helpers under them` (kinds at 0 left out); with its max (header-agents
  *  S7: the row's n/max in words) the workers part always, `0 of 8 workers` */
 export const splitOf = (r, max = null) => [...(fin(max) ? [`${r.workers} of ${many(max, 'worker')}`] : r.workers ? [many(r.workers, 'worker')] : []), ...(r.merge ? [`${r.merge} merge`] : []), ...(r.codex ? [`${r.codex} Codex`] : []), ...(r.own ? [`${r.own} own-account`] : []), ...extras(r)].join(', ') || 'nothing running';
 /** why a project's queued work waits (n = headcount.norn), or null: held by a pause, at its max, the pool full, a reserve kept for another */
@@ -256,13 +257,13 @@ export function waitWhy(n, r) {
   const kept = (n.projects ?? []).filter(p => p.project !== r.project && p.queued > 0 && !p.held && !atMax(p)).map(p => [p.project, Math.min(Math.max(0, (p.reserve ?? 0) - p.workers), p.queued)]).filter(([, k]) => k > 0);
   return kept.length && cap - n.workers.n <= kept.reduce((a, [, k]) => a + k, 0) ? `a reserve kept for ${andList(kept.map(([p]) => p))}` : null;
 }
-/** a list row's words: `norn: 5 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max (2)` */
+/** a list row's words: `norn: 5 workers, 1 merge, 1 Codex, 2 helpers under them; 4 queued: at its max (2)` */
 export const rowWhy = (n, r) => { const y = waitWhy(n, r); return `${r.project}${r.pause ? ` (${PAUSED[r.pause]})` : ''}: ${splitOf(r, maxOf(n, r))}${r.queued ? `; ${r.queued} queued${y ? `: ${y}` : ''}` : ''}`; };
 const capW = x => `${x.n}${fin(x.cap) ? ` of ${x.cap}` : ''}`;
 /** Total's words: the whole computer, the own-account executors by name and cap, each waiting project's reason */
 export function totalWhy(n) {
   const rs = n.projects ?? [], sum = k => rs.reduce((a, r) => a + (r[k] ?? 0), 0), waits = rs.map(r => [r, waitWhy(n, r)]).filter(([, y]) => y);
-  const parts = [`${capW(n.workers)} workers`, `${capW(n.merge)} merge`, `${capW(n.codex)} Codex`, ...(n.own ?? []).map(x => `${x.name} ${capW(x)}`), ...extras({ helpers: sum('helpers'), chat: sum('chat'), checkin: sum('checkin') })];
+  const parts = [`${capW(n.workers)} workers`, `${capW(n.merge)} merge`, `${capW(n.codex)} Codex`, ...(n.own ?? []).map(x => `${x.name} ${capW(x)}`), ...extras({ helpers: sum('helpers'), checkin: sum('checkin') })];
   return `every project on this computer: ${parts.join(', ')}${n.queued ? `; ${n.queued} queued${waits.length ? `: ${waits.map(([r, y]) => `${r.project} ${r.queued} ${y}`).join(', ')}` : ''}` : ''}`;
 }
 const hm = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '?'; };
@@ -398,30 +399,14 @@ export function ageAxis(top) {
 }
 
 // UX review 6: every time chart says what it plots and over what - the y axis starts at a labelled 0 (the baseline) and its top is the
-// largest value with its unit; the x axis names the first and last point and the period (n points / n days); the title is visible text.
+// largest value with its unit; the x axis names the first and last day and the period (n days).
 const yAxis = (top, unit) => `<div class="wyax small mute" aria-hidden="true"><span>${esc(top)}${unit ? ` ${esc(unit)}` : ''}</span><span>0</span></div>`;
-const chartTitle = (title, unit) => (title ? `<div class="small wtitle">${esc(title)}${unit ? ` <span class="mute">(${esc(unit)})</span>` : ''}</div>` : '');
-
-/** points [{ label, value, cls? }] in time order -> one column each from a 0 baseline; the y axis 0 .. max (unit), the x axis first / last
- * label and the period (`per`: what one column is, e.g. 'day' -> "14 days") */
-export function columns(points, { fmt = String, title = '', id = '', unit = '', per = 'point', showTitle = false } = {}) {
-  const m = Math.max(0, ...points.map(p => (fin(p.value) ? p.value : 0)));
-  const aria = `${title}${unit ? ` (${unit})` : ''}: ${points.map(p => `${p.label} ${fmt(p.value)}`).join(', ')}`;
-  return `<div class="wcols"${id ? ` id="${esc(id)}"` : ''} role="img" aria-label="${esc(aria)}">${showTitle ? chartTitle(title, unit) : ''}<div class="wplot">${yAxis(fmt(m), unit)}<div class="wcolrow">${points.map(p => `<span class="wcol ${esc(p.cls ?? '')}" style="height:${w(p.value, m)}%" title="${esc(`${p.label}: ${fmt(p.value)}${unit ? ' ' + unit : ''}`)}"></span>`).join('')}</div></div>
-    <div class="wcolax small mute"><span>${esc(points[0]?.label ?? '')}</span><span>${esc(`${points.length} ${per}${points.length === 1 ? '' : 's'}`)}</span><span>${esc(points.at(-1)?.label ?? '')}</span></div></div>`;
-}
 
 /** parts [{ key, label, value }] -> one bar split by value + a legend; colour class seg-<key> */
 export function stack(parts, { fmt = String, id = '' } = {}) {
   const ps = parts.filter(p => fin(p.value) && p.value > 0), tot = ps.reduce((n, p) => n + p.value, 0) || 1;
   return `<div class="wstack"${id ? ` id="${esc(id)}"` : ''}><div class="insbar" role="img" aria-label="${esc(ps.map(p => `${p.label} ${fmt(p.value)}`).join(', '))}">${ps.map(p => `<span class="insseg seg-${esc(p.key)}" style="width:${(100 * p.value / tot).toFixed(2)}%" title="${esc(`${p.label} ${fmt(p.value)}`)}"></span>`).join('')}</div>
     <div class="small inslegend">${ps.map(p => `<span><i class="insdot seg-${esc(p.key)}"></i>${esc(p.label)} ${esc(fmt(p.value))}</span>`).join(' ')}</div></div>`;
-}
-
-/** cols [{ key, label, cards: [html], note?, more? }] -> a board: one column per state, its count in the header, the cards stacked (META-TEND P3: the ladder) */
-export function board(cols, { id = '', aria = '' } = {}) {
-  return `<div class="wboard"${id ? ` id="${esc(id)}"` : ''} role="list" aria-label="${esc(aria || cols.map(c => `${c.label} ${c.cards.length + (c.more || 0)}`).join(', '))}">${cols.map(c => `<section class="wbcol wb-${esc(c.key)}" role="listitem">
-    <h4>${esc(c.label)} <b>${c.cards.length + (c.more || 0)}</b></h4>${c.cards.length ? c.cards.map(x => `<div class="wbcard">${x}</div>`).join('') : `<p class="small mute">${esc(c.note ?? 'none')}</p>`}${c.more ? `<p class="small mute">+${c.more} more</p>` : ''}</section>`).join('')}</div>`;
 }
 
 /** series [{ key, label, points: [{ x (a day, YYYY-MM-DD), y }] }] over `days` (the x axis, in order) -> one SVG line per series + a
@@ -458,7 +443,7 @@ export function dodChips(ready, done, { evidence = false } = {}) {
 // META-DOD 3: a plan run's fresh-eyes review (agents.mjs node.critique): queued / running / reviewed ✓ (n findings) / review ✗ (its end)
 export function critiqueWord(c) {
   const n = c.findings, done = c.state === 'exited' && c.outcome === 'done';
-  return ['queued', 'running'].includes(c.state) ? ['warn', `review ${c.state}`] : done ? ['ok', `reviewed ✓ (${n ?? '?'} finding${n === 1 ? '' : 's'})`] : ['bad', `review ✗ (${c.outcome ?? c.state})`];
+  return LIVE.includes(c.state) ? ['warn', `review ${c.state}`] : done ? ['ok', `reviewed ✓ (${n ?? '?'} finding${n === 1 ? '' : 's'})`] : ['bad', `review ✗ (${c.outcome ?? c.state})`];
 }
 export function critiqueChip(c) {
   if (!c) return '';

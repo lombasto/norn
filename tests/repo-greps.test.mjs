@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { importsOf } from '../engine/lib/cisuite.mjs';
+import { settingsFor } from '../engine/lib/policy.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), ENGINE = path.join(REPO, 'engine');
 const imports = f => importsOf(f, fs.readFileSync(path.join(REPO, f), 'utf8'));
@@ -124,6 +125,21 @@ test('budgets.json decay has a reader in engine code: an engine module reads dec
   assert.ok(engine.length >= 1, 'an engine module reads budgets.json decay');
 });
 
+// the Settings page shows a row's readers as "Read by": 13 of them named scripts gone for months, 28 a skill nobody ships, 24 an agent file
+// nobody has. What an entry names is there: a file is tracked and outside tests/, a `norn <command>` is one Norn has; one of the two is named
+test('Settings readers: each file a row names is tracked outside tests/, each norn command it names is there', () => {
+  const tracked = execFileSync('git', ['-C', REPO, 'ls-files', '-z'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\0').filter(f => f && !f.startsWith('tests/'));
+  const CMD = path.join(ENGINE, 'bin', 'cmd'), src = fs.readdirSync(CMD).map(f => fs.readFileSync(path.join(CMD, f), 'utf8')).join('\n');
+  const commands = new Set([...src.matchAll(/^\s*'?([a-z-]+)'?: \{ run:/gm)].map(m => m[1])), rows = settingsFor({ providers: ['glm'], projects: ['demo'] }), bad = [];
+  for (const s of rows) for (const r of s.readers) {
+    const files = r.match(/[\w/-]+\.[a-z]\w*/g) ?? [], named = [...r.matchAll(/\bnorn ([a-z-]+)/g)].map(m => m[1]);
+    const gone = [...files.filter(f => !tracked.some(t => t === f || t.endsWith('/' + f))), ...named.filter(c => !commands.has(c)).map(c => 'norn ' + c)];
+    if (gone.length || !files.length && !named.length) bad.push(`${s.key}: ${r}: ${gone.length ? 'not there: ' + gone.join(', ') : 'names no file and no command'}`);
+  }
+  assert.ok(rows.length > 100 && commands.size > 50, 'the rows and the commands were read');
+  assert.deepEqual(bad, []);
+});
+
 // from tests/dash-shell-1123.test.mjs: every drawer closes with the icon button
 test('no text "Close" button is left in engine/dash: every drawer closes with closeBtn (the icon)', () => {
   const DASH = path.join(ENGINE, 'dash'), files = fs.readdirSync(DASH, { recursive: true }).filter(x => /\.(mjs|html)$/.test(x) && !String(x).startsWith('vendor'));
@@ -153,12 +169,12 @@ test('no engine file reads fed-cache.json or node.json (the files nothing writes
 });
 
 // from tests/tree-kill.test.mjs (RM-a-90): taskkill /T ends a reused pid's false children too
-test('no tree kill in engine/ or the tests helper spawns taskkill with /T: every one goes through the one walk (killtree.mjs)', () => {
+test('no tree kill in engine/ or tests/ spawns taskkill with /T: every one goes through the one walk (killtree.mjs), but the outside kill a test is about', () => {
   const files = [];
   const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(f); } else if (/\.(mjs|js|cjs)$/.test(e.name)) files.push(f); } };
-  walk(ENGINE); walk(path.join(REPO, 'tests', 'helpers'));
-  const hit = files.filter(f => /taskkill(\.exe)?['"]\s*,\s*\[[^\]]*['"][/-]T['"]/i.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO, f));
-  assert.deepEqual(hit, []);
+  walk(ENGINE); walk(path.join(REPO, 'tests'));
+  const hit = files.filter(f => /taskkill(\.exe)?['"]\s*,\s*\[[^\]]*['"][/-]T['"]/i.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO, f).split(path.sep).join('/'));
+  assert.deepEqual(hit, ['tests/outside-kills.test.mjs']);   // the shell it started itself, while node still holds it
 });
 
 // from tests/lanes-page.test.mjs (Stage LANES): its no-timer half stays there
@@ -213,6 +229,26 @@ test('atomic write: no module under engine/ renames a file by itself, but the on
   };
   const out = execFileSync('git', ['-C', REPO, 'grep', '-lE', '\\b(fs|fp|promises)\\.rename(Sync)?\\b', '--', 'engine/*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   assert.deepEqual(out.split('\n').filter(Boolean), Object.keys(NAMED));
+});
+
+// a git that hangs (a lock, a credential prompt, a network path) holds whoever started it: 15 places had no limit (Dec 2026), one run by every
+// tick, one by every run end's check. bounded.mjs refuses a call without one; a start beside it carries its own, or its file is named here
+test('git starts: every direct start of git under engine/ carries a time limit, but the ones in the files named here with their reason', () => {
+  const NAMED = {
+    'engine/bin/ci-suite.mjs': 'a test run\'s own pick: its CI job, or the person at the prompt, ends it',
+    'engine/lib/dashbench.mjs': 'the daily bench on a temp repo it made, in a process of its own that nothing waits for',
+    'engine/lib/smoke.mjs': 'the install check on temp clones, run by hand or in CI: a clone takes as long as it takes',
+  };
+  // the call's text up to the bracket that closes it, a bracket inside a string left out
+  const callAt = (t, i) => { let d = 0, q = null, j = t.indexOf('(', i); for (; j < t.length; j++) { const c = t[j]; if (q) { if (c === '\\') j++; else if (c === q) q = null; } else if ('\'"`'.includes(c)) q = c; else if ('([{'.includes(c)) d++; else if (')]}'.includes(c) && --d === 0) break; } return t.slice(i, j + 1); };
+  // a start under a name of its own (`git('git', [...])` of a promisified execFile, a local run) is one too: the array beside it says so
+  const START = /\b(?:(?:spawn|execFile)(?:Sync)?\('git'|\w+\('git',\s*\[)/g, bare = new Set(); let n = 0;
+  for (const f of execFileSync('git', ['-C', REPO, 'grep', '-lE', "\\b((spawn|execFile)(Sync)?\\('git'|[A-Za-z0-9_]+\\('git', *\\[)", '--', 'engine/*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean)) {
+    const t = fs.readFileSync(path.join(REPO, f), 'utf8');
+    for (const m of t.matchAll(START)) { n++; if (!/\btimeout\b/.test(callAt(t, m.index))) bare.add(f); }
+  }
+  assert.ok(n > 40, `the starts were read (${n})`);
+  assert.deepEqual([...bare], Object.keys(NAMED));
 });
 
 // filler-pid S1 (TRIAGE-P13 7b): CI 48405479608 read a requested filler dead, then alive one wait later - Windows had given its freed

@@ -22,15 +22,15 @@ import { executorsFor, withDefaults } from './policy.mjs';
 
 export const MAX_PER_PARENT_DEFAULT = 4;
 export const ASK_MAX_S = 540;
-export const HELPER_BUDGET_MIN = 10;
-export const MAX_LINES = 60;
+const HELPER_BUDGET_MIN = 10;
+const MAX_LINES = 60;
 const Q_CHARS = 120;
 // helper executors: the configured typed executors; fake only by name (tests / smoke). Claude-pool executors (claude, <project>-*,
 // fable) never, so a helper never spends the plan it is meant to save; the built-in Codex executors are not wired.
 
-// the run fold and a file's lines, shared with norn ask
+// the run fold (lifecycle.mjs reads it too), a file's lines
 export const runsOf = state => fold(readEvents(recordsFile(state, 'run'))).items;
-export const fileLines = f => { try { return fs.readFileSync(f, 'utf8').replace(/\s+$/, '').split(/\r?\n/); } catch { return []; } };
+const fileLines = f => { try { return fs.readFileSync(f, 'utf8').replace(/\s+$/, '').split(/\r?\n/); } catch { return []; /* no such file: no lines */ } };
 
 /**
  * Ranked helper executors for class `cls`: allowed by policy, enabled, key set (API types). A pinned `executor` (--executor) is the
@@ -51,7 +51,7 @@ export function pickExecutors({ policy, cls, providers = {}, env = process.env, 
 }
 
 /** The helper's mode: [name | null, access]. A cli entry: a named mode or an access level (default read-only); others: read-only. */
-export function helperMode(executor, entry, mode) {
+function helperMode(executor, entry, mode) {
   if (isCli(entry)) {
     try { const [n, m] = cliMode(entry, mode || 'read-only'); return [n, m.access]; } catch (e) { throw new RunError(`executor ${executor}: ${e.message}`); }
   }
@@ -59,15 +59,12 @@ export function helperMode(executor, entry, mode) {
   return [null, 'read-only'];
 }
 
-/**
- * The generated helper brief (with the answer contract). access: read-only (default) | no-tools | write (mode = its name). via: the
- * command that asks (norn ask's cold helper too); context: lines after the question (norn ask: the run, its NOTES and its tail).
- */
-export function helperBrief({ q, read = [], out, worktree, parent, cls, rules, access = 'read-only', mode, via = 'norn delegate', context = [] }) {
+/** The generated helper brief; the answer is the final message, saved to `out`. access: read-only (default) | no-tools | write (mode = its name). */
+export function helperBrief({ q, read = [], out, worktree, parent, cls, rules, access = 'read-only', mode }) {
   const write = access === 'write';
   const who = parent ? `parent ${parent}` : 'no parent run';
   return [
-    `# Helper ${write ? 'task' : 'question'} (${via}; ${who}; class ${cls}${mode ? `; mode ${mode}` : ''})`,
+    `# Helper ${write ? 'task' : 'question'} (norn delegate; ${who}; class ${cls}${mode ? `; mode ${mode}` : ''})`,
     '',
     ...(write ? [`You are a helper with the tools of mode ${mode}: change files only inside the worktree, never commit or push (your caller reviews every change), and name the exact commands you ran.`,
       `Worktree: ${worktree}`, ...(rules ? [`House rules (obey them): ${rules}`] : [])]
@@ -78,21 +75,20 @@ export function helperBrief({ q, read = [], out, worktree, parent, cls, rules, a
     `## ${write ? 'Task' : 'Question'}`,
     q,
     '',
-    ...context,
     ...(read.length ? ['## Read first', ...read.map(r => `- ${r}`), ''] : []),
-    ...answerContract(out),
+    '## Answer contract',
+    '- At most 40 lines. Every claim cites file:line (or log / NOTES / transcript line).',
+    '- "UNKNOWN" is allowed and preferred to a guess.',
+    `- Your final message IS the answer (saved to ${out}).`,
     '',
   ].join('\n');
 }
-/** The answer contract of every helper brief (delegate's and ask's): the answer is the final message, saved to `out`. */
-export const answerContract = out => ['## Answer contract', '- At most 40 lines. Every claim cites file:line (or log / NOTES / transcript line).',
-  '- "UNKNOWN" is allowed and preferred to a guess.', `- Your final message IS the answer (saved to ${out}).`];
 
 /**
  * Start a helper on each ranked executor in turn: start(ex, exe) -> a result, or null to skip ex. A full machine cap (RunRefused 4)
- * tries the next one, never queues; a pinned executor (--executor) throws it. None started: RunRefused 4 "<why> - <yourself>".
+ * tries the next one, never queues; a pinned executor (--executor) throws it. None started: RunRefused 4 "<why> - do it yourself".
  */
-export function startRanked({ candidates, providers, env, machine, pinned, none, yourself }, start) {
+export function startRanked({ candidates, providers, env, machine, pinned, none }, start) {
   let last = null;
   for (const ex of candidates) {
     const prov = providers[ex], exe = prov?.preset ? presetExe(prov, env) : prov ? typedExe(prov, machine) : undefined;
@@ -102,7 +98,7 @@ export function startRanked({ candidates, providers, env, machine, pinned, none,
       last = e;
     }
   }
-  throw new RunRefused(`${last ? last.message : none} - ${yourself}`, 4);
+  throw new RunRefused(`${last ? last.message : none} - do it yourself`, 4);
 }
 
 /**
@@ -154,7 +150,7 @@ export function delegateStart(o) {
   const text = helperBrief({ q: o.q, read: o.read || [], out, worktree, parent: parentId, cls, rules, access, mode: modes[candidates[0]][0] });
   fs.writeFileSync(brief, text);
   const budget = o.budget || {};
-  const pick = { candidates, providers, env: o.env || process.env, machine: o.machine, pinned: !!o.executor, none: `no ranked executor with ${access} access`, yourself: 'do it yourself' };
+  const pick = { candidates, providers, env: o.env || process.env, machine: o.machine, pinned: !!o.executor, none: `no ranked executor with ${access} access` };
   return startRanked(pick, (ex, exe) => {
     const prov = providers[ex], [mode, acc] = modes[ex];
     if (acc !== access) return null;   // a ranked fallback with another access would not match the written brief

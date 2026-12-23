@@ -720,7 +720,7 @@ function slopRuleData(g, by) {
 // `via` of an owner act: dashboard | talk | chat | cli (the owner's own terminal: norn lane new --task, META-OOTB F-1), or chat:<client> stamped by the meta MCP server from its launch args (H1).
 export const VIA_CLIENT_RE = /^chat:[a-z0-9][a-z0-9._-]{0,30}$/;
 const via = (v, allowed) => { if (!(typeof v === 'string' && VIA_CLIENT_RE.test(v))) oneOf(v, 'via', allowed); };
-// A migrated record keeps its legacy author (S2): the importer writes as role migration, data.legacy_by names who ruled.
+// A record role migration wrote names who ruled in data.legacy_by (norn adopt's imported lines; stored rows of the first import).
 export const authorOf = it => (it.by === 'migration' && it.data?.legacy_by) || it.by;
 const isOwnerRecord = it => it && (it.kind === 'directive' || (it.kind === 'question' && ['answered', 'applied'].includes(it.state))
   || (it.kind === 'decision' && OWNER.includes(authorOf(it))));
@@ -778,7 +778,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'rule') { oneOf(d.action, 'action', ['let-run', 'mail', 'stop']); str(d.why, 'why'); }
     return;
   }
-  if (kind === 'confirm') { str(d.file, 'file'); str(d.anchor, 'anchor'); if (!/^p[0-9a-f]{8}$/.test(d.anchor)) bad('anchor must be p<8 hex> (meta instructions suggest / the tab name it)'); str(d.why, 'why', { req: false }); }
+  if (kind === 'confirm') { str(d.file, 'file'); str(d.anchor, 'anchor'); if (!/^p[0-9a-f]{8}$/.test(d.anchor)) bad('anchor must be p<8 hex> (norn instructions suggest / the tab name it)'); str(d.why, 'why', { req: false }); }
   if (kind === 'question') {
     // an option: { key, text, cost?, added_by? } - added_by = the writer that added it to a question built from a source (origin)
     const opts = (v, name) => {
@@ -955,11 +955,11 @@ function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'run') {
     if ((ev === 'queue' || ev === 'start') && (d.requeue_of || d.replaces || d.from_queue)) checkStartupReservation(st.items, ev, d);
     if (ev === 'start' || ev === 'queue') oneOf(d.priority, 'priority', PRIORITIES, false);
-    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'agy', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
+    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'agy', 'cli', 'checkin', 'fake', 'provider', 'audit']);
     if ((ev === 'start' || ev === 'queue') && d.after !== undefined && !(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string'))))
       bad('after must be a list of {kind, id, state}');
     if ((ev === 'start' || ev === 'queue') && d.inputs !== undefined) list(d.inputs, 'inputs');
-    if (ev === 'end') { oneOf(d.outcome, 'outcome', ['done', 'stopped', 'handoff', 'no-result', 'crash', 'limit', 'auth', 'nudged', ...(target?.data?.kind === 'interactive' ? ['ended'] : []),...(by === 'migration' ? ['legacy'] : [])]); if (d.exit !== null && !Number.isInteger(d.exit)) fail('exit must be an integer or null'); }
+    if (ev === 'end') { oneOf(d.outcome, 'outcome', ['done', 'stopped', 'handoff', 'no-result', 'crash', 'limit', 'auth', 'nudged']); if (d.exit !== null && !Number.isInteger(d.exit)) fail('exit must be an integer or null'); }
     if (ev === 'review') list(d.refs, 'refs');
     if (ev === 'resume' && !d.next === !d.refused) bad('resume needs exactly one of next / refused');
     if (ev === 'fill') str(d.next, 'next');
@@ -1133,7 +1133,7 @@ function reviewerDecision(st, kind, ev, by, data, run, runOf) {
 }
 
 // Check one event against the state; returns the full envelope (without seq / ts). run / runOf: the writing run and its lookup (reviewerDecision).
-const liveRunForLane = (r, id, home) => r?.kind === 'run' && r.data?.lane && ['queued', 'claimed', 'running'].includes(r.state) && laneIdIn(r.data.lane, home) === id;
+const liveRunForLane = (r, id, home) => r?.kind === 'run' && r.data?.lane && LIVE.includes(r.state) && laneIdIn(r.data.lane, home) === id;
 /** What run r does to the record of its lane l: an archived lane reopens for any live run of it; a parked one once a stage runs that was asked for after
  *  the park (the first run of its chain: work from before the park goes on under it, a helper and a check-in do none of the lane's). 30 stages ran
  *  on 16 lanes that stayed "parked", and the tick archived 5 of them, parked and stopped, while their controller worked on (18 November to 17 December).
@@ -1183,7 +1183,7 @@ export const isoSec = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 let laneHeld = null;
 export const archiveReads = f => { laneHeld = f; };
 function archiveGuard(stateDir, lane, ev = {}, onMain = []) {
-  const live = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'claimed', 'running'].includes(r.state));
+  const live = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).find(r => r.kind === 'run' && r.data?.lane === lane && LIVE.includes(r.state));
   // RM-b-87 S9: every refusal names what lets the archive through
   if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state} - archive it once that run ends, or stop it first (norn stop ${live.id})`);
   // item 9 (MAIL-20): only the owner's explicit override archives a lane over work that is not on main

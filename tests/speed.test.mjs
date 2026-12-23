@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { speedInit, onSpeed, speedOf, runSpeed, workersDuring, workerSpans, cpuDuring, speedReport, formatSpeed, speedWords, isWorker, tickSpeed, READING_H } from '../engine/lib/speed.mjs';
-import { noteCpu, readCpu, cpuLogFile, noteCpuA, loadPath, sweptCpu } from '../engine/lib/cpu.mjs';
+import { noteCpu, readCpu, cpuLogFile, noteCpuA, loadPath, sweptCpu, cpuTotals, busyPct } from '../engine/lib/cpu.mjs';
 import { speedLine } from '../engine/dash/cells.mjs';
 import { record } from '../engine/lib/records.mjs';
 
@@ -97,6 +97,10 @@ test('dashboard samples share the machine log; the sweep sample expires after fi
   assert.equal(sweptCpu(root, { now: T0 + 300001, read }), null);
 });
 
+test('how busy the PC was between two looks: the share of all cores that was not idle, 0 when no time passed', () => {
+  assert.equal(busyPct({ idle: 100, all: 200 }, { idle: 125, all: 300 }), 75); assert.equal(busyPct({ idle: 5, all: 9 }, { idle: 5, all: 9 }), 0);
+  const t = cpuTotals(); assert.ok(t.all >= t.idle && t.all > 0, JSON.stringify(t));
+});
 test('cpu samples: noteCpu appends, readCpu reads a window, cpuDuring averages; the log keeps its newer half past 1 MB', () => {
   const t = mkTmp('norn-speed-cpu-'), file = path.join(t, 'local', 'cpu.jsonl');
   noteCpu(40, 'dash', { file, now: T0 }); noteCpu(60, 'fill', { file, now: T0 + 1000 }); noteCpu(NaN, 'dash', { file, now: T0 + 2000 });

@@ -20,6 +20,7 @@ import { landableRun } from './deliverables.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
 import { landedMerge } from './intents.mjs';
+import { LIVE } from './runchain.mjs';
 
 // Sappers DEC-99 (fault 5): a held lane (norn lane claim; the chat's MCP acts) is the controller's to gate and land - the merge queue
 // neither updates, batches nor lands its branch. laneHolds(stateDir, now) -> lane name -> its live hold | null (the lane records of every home)
@@ -99,7 +100,7 @@ export async function landPass(o) {
   const runs = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).filter(r => r.kind === 'run');
   let decs = null;   // the decision records, read once and only when a row asks landableRun (a ruling counting a stopped run done)
   const decisions = () => (decs ??= Object.values(loadShared(stateDir, 'decision').items).filter(d => d.kind === 'decision'));
-  const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && ['queued', 'running', 'claimed'].includes(r.state));
+  const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && LIVE.includes(r.state));
   git(cfg.repo, ['fetch', '--quiet', cfg.remote], { allowFail: true });
   for (const r of rows) {
     if (r.pr || r.branch_exists === false || !r.lane || !r.tip) continue;
@@ -108,7 +109,7 @@ export async function landPass(o) {
     if (r.gate === 'door') { out.skips[r.branch] = { tip: r.tip, kind: 'door', why: `native-touching (${(r.native_files || []).join(', ')}): the controller lands it (door work)` }; continue; }
     if (r.gate !== 'stage') continue;
     if (r.red) { out.skips[r.branch] = { tip: r.tip, kind: 'red', why: `red in the merge queue at ${s7(r.red)}: its fix stage merges main itself` }; continue; }
-    // Sappers fault 7: the tip lands only as the work of a DONE run - its own commits, a close-out started at them, or a ruling counting them done (deliverables.mjs landableRun); a lane with no ended run on record (a backfilled row) has no run to ask
+    // MAIL-a-357 fault 7: the tip lands only as the work of a DONE run - its own commits, a close-out started at them, or a ruling counting them done (deliverables.mjs landableRun); a lane with no ended run on record (a row no run made) has no run to ask
     const laneRuns = runs.filter(x => x.data?.lane === r.lane && isWork(x.data) && !isMergeRun(x.data)), landable = laneRuns.some(x => x.end?.head) ? landableRun(laneRuns, decisions()) : null;
     if (landable?.why) { skip(r, 'not-done', `not landed: ${landable.why}`); continue; }
     const last = loadLand(stateDir, r.id);

@@ -21,17 +21,17 @@ export const runLane = n => n.kind === 'checkin' ? 'check-in' : !n.lane ? dash
   : `<a class="lanelink" data-act="rid" data-rid="L:${esc(n.lane)}" href="?project=${encodeURIComponent(n.project ?? '')}&tab=lanes&show=${LANES_ALL}">${esc(n.lane)}</a>${n.stage ? ` · ${esc(n.stage)}` : ''}`;
 // the state chips: "need a look" is a status beside the primary one - a run that needs a look counts under both (runShowsOf)
 export const RUNS_STATES = [['running', 'running'], ['look', 'need a look'], ['queued', 'queued'], ['finished', 'finished'], ['failed', 'failed']];
-export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['helper', 'helper'], ['talk', 'talk']];
+export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['helper', 'helper']];
 export const RUNS_WINDOWS = [['2h', '2 h'], ['12h', '12 h'], ['24h', '24 h'], ['today', 'all today']];   // the server's RUN_WINDOWS
 const RUN_FAILED = ['crash', 'stopped', 'no-result', 'limit', 'auth'];   // an end outcome that did not finish the work
 // what became of a run that ended badly, by its closure (closure.mjs; a helper, a check-in or another home's run has none): a run that went on from it, a
 // ruling, its stopper's own word, its work landed or dropped. 198 of 202 "failed" runs had one (22 December); the outcome chip still says how it ended
 const settled = c => !!c && (['closed', 'dropped'].includes(c.state) || !['nothing', undefined].includes(c.followed?.kind));
 /** a tree root's (or a queue entry's) state: running / queued / failed (lost, killed or a failed outcome, and nothing came of it) / finished */
-export const runStateOf = n => n.state === 'queued' ? 'queued' : n.state === 'running' || n.state === 'alive' ? 'running'
+export const runStateOf = n => n.state === 'queued' ? 'queued' : n.state === 'running' ? 'running'
   : (n.state === 'lost' || n.state === 'killed' || RUN_FAILED.includes(n.outcome)) && !settled(n.closure) ? 'failed' : 'finished';
-/** its kind: a helper (norn delegate), a check-in, a talk session (an interactive run too), else a worker (any executor) */
-export const runKindOf = n => n.kind === 'helper' || n.role === 'helper' ? 'helper' : n.kind === 'checkin' ? 'checkin' : n.kind === 'talk' || n.kind === 'interactive' ? 'talk' : 'worker';
+/** its kind: a helper (norn delegate), a check-in, else a worker (any executor) */
+export const runKindOf = n => n.kind === 'helper' || n.role === 'helper' ? 'helper' : n.kind === 'checkin' ? 'checkin' : 'worker';
 const isoMs = x => { const v = Date.parse(x ?? ''); return Number.isFinite(v) ? v : null; };
 /**
  * A node's times in minutes: ran = start to end (start to now while running), ended = now minus its end (null while running),
@@ -149,8 +149,8 @@ const nowLine = n => { const g = n.progress, s = paceOf(n), why = (s === 'slow' 
 // the guard's chips; go = false in a row (a run-open row: a tap on the chip opens the run, the drawer's chip goes to Slop)
 const guardChips = (n, d, go = true) => `${(n.guard || []).map(g => `<span class="guard-chip" title="${esc(`${g.id}: ${g.why}`)}">${chip(g.state === 'ruled' ? 'idle' : g.cls === 'runaway' ? 'bad' : 'warn', `${g.cls}${g.action ? ': ' + g.action : ''}`)}</span>`).join('')}${guardChip(guardOn(d.guard, r => r.run === n.id), go ? { tab: 'slop' } : null)}`;
 // the row's run cell is the id; the agent cell names who runs it (the dwarf, else the kind word) and its agent file
-const agentCell = n => `<td class="ragent" data-label="agent">${runKindOf(n) === 'helper' ? '<span class="small mute">helper</span>' : n.kind === 'talk' ? '' : runWho(n.dwarf, n.kind_word)}${n.agent ? `<div class="small mono">${esc(n.agent)}</div>` : ''}</td>`;
-const who = n => n.kind === 'talk' ? `<span class="id">${esc(n.id)}</span>` : `<span class="id">${esc(n.id)}</span>${runKindOf(n) === 'helper' ? ' <span class="small mute">helper</span>' : runWho(n.dwarf, n.kind_word)}`;
+const agentCell = n => `<td class="ragent" data-label="agent">${runKindOf(n) === 'helper' ? '<span class="small mute">helper</span>' : runWho(n.dwarf, n.kind_word)}${n.agent ? `<div class="small mono">${esc(n.agent)}</div>` : ''}</td>`;
+const who = n => `<span class="id">${esc(n.id)}</span>${runKindOf(n) === 'helper' ? ' <span class="small mute">helper</span>' : runWho(n.dwarf, n.kind_word)}`;
 const kids = n => subsOf(n).length ? `<span class="small mute">${plural(subsOf(n).length, 'subagent')}</span>` : '';
 
 // ---------- the table ----------

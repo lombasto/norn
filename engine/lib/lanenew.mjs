@@ -29,7 +29,7 @@ function git(cwd, args) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 120000 });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || r.error?.message || '').trim() };
 }
-const gitA = (cwd, args) => new Promise(ok => execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 << 20 }, (e, out, err) =>
+const gitA = (cwd, args) => new Promise(ok => execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 16 << 20 }, (e, out, err) =>
   ok({ ok: !e, out: String(out || '').trim(), err: String(err || e?.message || '').trim() })));
 const fp = fs.promises;
 const SYNC_IO = { git, exists: f => fs.existsSync(f), mkdir: d => fs.mkdirSync(d, { recursive: true }), state: s => (fs.existsSync(s) ? loadState(s) : { items: {} }),

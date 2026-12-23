@@ -84,6 +84,15 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   assert.equal(fileUrl('kestrel', SHOT), `/api/file?project=kestrel&path=${encodeURIComponent(SHOT)}`);
 });
 
+test('homeEvents: a run the sweep closed 40 min after it was lost stands in the thread where it stopped, with what its end says; a lost check-in claims no later ledger line', () => {
+  const late = (id, kind, from, lost, end) => ({ id, kind: 'run', created: T(from), state: 'exited', data: { kind, lane: 'gen', stage: 'R1' }, end: { outcome: 'crash', outcome_source: 'sweep' },
+    history: [{ ev: 'start', ts: T(from) }, { ev: 'lost', ts: T(lost), data: { why: 'no heartbeat' } }, { ev: 'end', ts: T(end), data: { outcome: 'crash', why: 'lost: no heartbeat' } }] });
+  const other = { id: 'RUN-3', kind: 'run', created: T(1.5), state: 'running', data: { kind: 'checkin' }, history: [{ ev: 'start', ts: T(1.5) }] };
+  const ev = homeEvents({ runs: [late('RUN-1', 'worker', 1, 5, 45), late('RUN-2', 'checkin', 2, 6, 46), other], ledger: [{ kind: 'check-in', ts: T(30), headline: 'x', subs: [] }], needs: [{ type: 'question', id: 'Q-1', title: 'pick', created: T(8), options: [] }] });
+  assert.deepEqual(ev.map(e => [e.kind, e.ts]), [['run-start', T(1)], ['run-end', T(5)], ['question', T(8)], ['checkin', T(30)]]);
+  assert.deepEqual([ev[1].outcome, ev[1].why, ev[3].ckrun], ['crash', 'lost: no heartbeat', 'RUN-3']);
+});
+
 test('C2 renderThread on a fixture thread: every card kind, escaped text, shots through /api/file, filters hide by category, action cards disabled until C3', () => {
   const html = renderThread(FIX, { project: 'kestrel', now: Date.parse(T(60)) });
   for (const k of ['checkin', 'you', 'tool', 'controller', 'run-start', 'run-end', 'question', 'approval', 'done']) assert.match(html, new RegExp(`class="ev ev-${k}`), k);

@@ -1,6 +1,5 @@
 // DWARVES S1 (DWARVES.md 1.3, 1.5, 1.6): the crew store, who takes a worker run, the generated names (unique across the homes this
-// machine sees, never a canon character), the one-time rename of a dwarf hired before the names, `norn crew`. Temp dirs only; the fake
-// executor stands in for claude.
+// machine sees, never a canon character), `norn crew`. Temp dirs only; the fake executor stands in for claude.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -106,21 +105,19 @@ test('unique across homes: a hire never takes a name the other homes\' run copie
   assert.equal(homeSeed(d.state), 'b', 'a synced machine seeds with its home id');
 });
 
-test('the one-time rename: a dwarf hired before the names gets a drawn name, keeps its id and its runs; the runs show the new name', async () => {
+test('a hire whose process ended before its look gets one at the next crew write, once; a run shows its dwarf\'s name and newest look', async () => {
   const d = sandbox();
   fs.mkdirSync(path.dirname(crewFile(d.state)), { recursive: true });
-  fs.writeFileSync(crewFile(d.state), ['thorin', 'balin'].map((id, i) => JSON.stringify({ v: 1, seq: i + 1, at: '2026-11-20T00:00:00Z', id, kind: 'dwarf', ev: 'hire', by: 'launcher', data: {} })).join('\n') + '\n');
+  fs.writeFileSync(crewFile(d.state), hireAll(['thorin', 'balin']).map(([ev, id, data], i) => JSON.stringify({ v: 1, seq: i + 1, at: '2026-11-20T00:00:00Z', id, kind: 'dwarf', ev, by: 'launcher', data })).join('\n') + '\n');
   const run = record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', lane: 'x', dwarf: 'thorin' } });
-  assert.equal(dwarfOf(loadState(d.state).items[run.id]).name, 'thorin', 'not renamed yet: the id');
+  assert.deepEqual(dwarfOf(loadState(d.state).items[run.id]), { id: 'thorin', name: 'Thorin Testbeard' }, 'no look yet');
   withCrew(d.state, () => {}, { home: 'b' });
-  const evs = crewEvents(d.state), renames = evs.filter(e => e.ev === 'rename');
-  assert.deepEqual(renames.map(e => e.id), ['thorin', 'balin']);
-  for (const e of renames) { assert.deepEqual(Object.keys(e.data), ['name'], 'the new name only, no alias of the old'); assert.ok(!/thorin|balin/i.test(e.data.name)); }
-  const st = d.dwarves();
-  assert.equal(st.thorin.name, renames[0].data.name); assert.equal(st.thorin.named, true); assert.equal(st.thorin.state, 'active');
-  assert.deepEqual(dwarfOf(loadState(d.state).items[run.id]), { id: 'thorin', name: renames[0].data.name, look: st.thorin.look.config }, 'the old run shows the new name and the look it got once');
+  const evs = crewEvents(d.state), st = d.dwarves();
+  assert.deepEqual(evs.slice(2).map(e => [e.ev, e.id, e.data.act]), [['look', 'thorin', 'hire'], ['look', 'balin', 'hire']]);
+  assert.equal(st.thorin.state, 'active');
+  assert.deepEqual(dwarfOf(loadState(d.state).items[run.id]), { id: 'thorin', name: 'Thorin Testbeard', look: st.thorin.look.config }, 'the run shows the look its dwarf got');
   withCrew(d.state, () => {}, { home: 'b' });
-  assert.equal(crewEvents(d.state).length, evs.length, 'once: a named dwarf is not renamed again');
+  assert.equal(crewEvents(d.state).length, evs.length, 'once');
   // DWARVES S3b: the row carries the crew's newest look (a re-pick reaches every run the dwarf took), on the dashboard's async read too
   const picked = { ...st.thorin.look.config, headwear: st.thorin.look.config.headwear === 'crown' ? 'hood' : 'crown' };
   fs.appendFileSync(crewFile(d.state), JSON.stringify({ v: 1, seq: 99, at: '2026-11-21T00:00:00Z', id: 'thorin', kind: 'dwarf', ev: 'look', by: 'owner', data: { roll: st.thorin.look.roll, config: picked, prev: st.thorin.look, act: 'pick' } }) + '\n');
@@ -148,7 +145,6 @@ test('who takes a run: an active free dwarf, else a hire; a busy pinned dwarf wa
   assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'a' }), { dwarf: 'brak' });
   st = crew([...hireAll(['brak']), ['rename', 'brak', { name: 'Vondrak Torchgrip' }]]);
   assert.equal(st.dwarves.brak.name, 'Vondrak Torchgrip', 'the last name given');
-  assert.equal(crew([['hire', 'old']]).dwarves.old.named, false);
 });
 
 test('the pin: the pinned dwarf takes its lane\'s run and waits when busy; with reserved_help off it takes no other lane\'s run', () => {
@@ -205,7 +201,7 @@ test('a worker run\'s start event carries its dwarf and the dwarf\'s name; check
   const m = startRun(d.opts({ lane: 'c', stage: 'MERGE' }));
   await runEnded(d.state, m.run);
   assert.equal(d.item(m.run).data.dwarf, undefined, 'a MERGE run takes no dwarf');
-  for (const o of [{ kind: 'checkin' }, { kind: 'audit' }, { role: 'helper' }, { kind: 'interactive' }]) assert.equal(takesDwarf({ kind: 'worker', ...o }), false, JSON.stringify(o));
+  for (const o of [{ kind: 'checkin' }, { kind: 'audit' }, { role: 'helper' }]) assert.equal(takesDwarf({ kind: 'worker', ...o }), false, JSON.stringify(o));
   assert.equal(takesDwarf({ kind: 'worker', stage: 'S1' }), true);
   assert.equal(kindWord({ kind: 'checkin' }), 'check-in'); assert.equal(kindWord({ kind: 'worker', stage: 'MERGE' }), 'merge');
 });

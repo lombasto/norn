@@ -28,7 +28,7 @@ export const GATE_DEFAULTS = { checkin_gate: MACHINE_DEFAULTS.checkin_gate, chec
 export const gateFile = state => path.join(state, 'checkin-gate.json');
 const OWNER = ['owner', 'dashboard'];
 const ENDED = ['exited', 'lost', 'killed'];
-export const isWork = d => d.kind !== 'checkin' && d.kind !== 'interactive' && d.role !== 'helper';
+export const isWork = d => d.kind !== 'checkin' && d.role !== 'helper';
 const capsOf = B => Object.fromEntries(Object.entries(B || {}).filter(([k, v]) => k.startsWith('max_') && Number.isFinite(v)));
 
 export function readGate(state) {

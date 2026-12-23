@@ -117,7 +117,7 @@ export function controllerTodo(i, sts = null, stateDir = null, v = null) {
   const asks = lane => { const s = sts?.get(lane()); return !s || (MINE.includes(s.who) && s.state !== 'idle'); };   // the name is asked only with states to look in: no state dir is needed without them
   if (i.kind === 'question') return unanswered(i).length ? OWNER_WROTE : i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
   if (i.kind === 'lane' && i.state === 'parked') return asks(() => laneName(i.id, stateDir)) ? 'parked lane' : null;
-  if (i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive') return asks(() => i.data.lane ?? null) ? 'unreviewed run' : null;
+  if (i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review) return asks(() => i.data.lane ?? null) ? 'unreviewed run' : null;
   if (i.kind === 'run' && i.state === 'queued' && i.hold && !i.hold.cleared) return 'needs a ruling';   // META-AUTONOMY R1: the fill held it (norn requeue / stop / runs landed)
   return null;
 }
@@ -130,7 +130,7 @@ const COLLIDE_ACTIONS = ['list', 'show', 'wait', 'allow', 'narrow', 'part', 'und
 export const TOOLS = [
   { name: 'norn_boot', profiles: CK, description: 'Role pack (your instructions) plus a state digest. Call first in every session.',
     schema: obj({ role: S.str('', { enum: ['controller', 'checkin'] }) }, ['role']), run: boot },
-  // META-PLAN R1: the plan rides on norn_status (view plan) - the controller profile is capped at 16 tools (as META-GTP-ASK on norn_run_show)
+  // META-PLAN R1: the plan rides on norn_status (view plan) - the controller profile is capped at 16 tools
   // lane-collide S2a: the collide plan and the ledger ride on it too (norn_ledger became view ledger: the controller stays at 16 tools)
   { name: 'norn_status', profiles: ALL, description: 'STATUS.md of the project (budget, caps, records), at most 60 lines; view lanes = every open lane now; plan = what happens next; collide; ledger.',
     schema: obj({ project: S.str('project name (optional; this server serves one project)'),
@@ -157,9 +157,8 @@ export const TOOLS = [
   // RM-a-134: a stop says its intent (a permanent stop or a pause waiting on something); Norn records and says it, never acts on it
   { name: 'norn_stop', profiles: CK, description: 'Kill a running run (whole process tree) or withdraw a queued one, saying what is meant by it (intent) and optionally why.',
     schema: obj({ run: S.str('RUN-n'), intent: S.str(`what is meant by the stop, one of: ${INTENT_USAGE}. Norn records it and says it; it does not act on the condition`), why: S.str('free text beside the intent (required for the check-in)') }, ['run', 'intent']), run: stop },
-  { name: 'norn_run_show', profiles: ALL, description: 'One run: state, outcome, usage, log / NOTES tails. ask = a question to the ENDED run (norn ask; checkin + controller).',
-    schema: obj({ run: S.str('RUN-n'), log_tail: S.int(0, 200), notes_tail: S.int(0, 100), ask: S.str('question to the ENDED run: norn ask (fork of its session, else a cold helper)'),
-      executor: S.str('cold helper executor (ask)'), max_s: S.int(0, 540) }, ['run']), run: runShow },
+  { name: 'norn_run_show', profiles: ALL, description: 'One run: state, outcome, usage, log / NOTES tails.',
+    schema: obj({ run: S.str('RUN-n'), log_tail: S.int(0, 200), notes_tail: S.int(0, 100) }, ['run']), run: runShow },
   { name: 'norn_tick', profiles: CTL, description: 'Start one detached check-in tick now.',
     schema: obj({ reason: S.str() }, ['reason']), run: tickTool },
   { name: 'norn_pause', profiles: CTL, description: 'Pause (one of): a mode; runs to pause safely (they hand off, never auto-resumed); half (the pick, no act); resume RUN-n | all.',
@@ -400,17 +399,7 @@ function stop(a, ctx) {
   if (r.code) throw new ToolError(r.err || r.out, r.code);
   return { text: r.out, data: { run: a.run, state: 'killed' } };
 }
-// META-GTP-ASK (GT-PARITY-PLAN 2.6): the ask rides on norn_run_show - the controller profile is capped at 16 tools (tests/mcp.test.mjs)
-function askTool(a, ctx) {
-  if (!['checkin', ...CONTROLLERS].includes(ctx.profile)) bad(`ask is for the checkin / controller profiles, not ${ctx.profile}`);
-  const args = ['ask', a.run, '--q', a.ask, ...(a.executor ? ['--executor', a.executor] : []), ...(a.max_s !== undefined ? ['--max-s', String(a.max_s)] : [])];
-  const r = ctx.cliRun(args);
-  if (![0, 5].includes(r.code)) throw new ToolError(r.code === 4 ? `cap: ${r.out || r.err}` : (r.err || r.out), r.code);
-  const m = r.out.match(new RegExp(`^(${NID('RUN')}) asks \\S+: (fork|cold)`, 'm')) || [];
-  return { text: r.out, data: { run: a.run, ask_run: m[1] ?? null, mode: m[2] ?? null, code: r.code } };
-}
 function runShow(a, ctx) {
-  if (a.ask !== undefined) return askTool(a, ctx);
   const it = st(ctx).items[a.run];
   if (!it || it.kind !== 'run') bad(`${a.run} does not exist`);
   const end = it.end || {};

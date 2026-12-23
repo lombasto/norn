@@ -12,7 +12,6 @@ import { instructionsView } from '../engine/lib/instructions.mjs';
 import { repeats, onceTracked } from '../engine/lib/rules.mjs';
 import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { board } from '../engine/dash/widgets.mjs';
 import { rulesPart, docsList } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -165,11 +164,6 @@ test('Docs > Rules: every rule once, its home opens the reader at its line; the 
   const agents = v.rows.find(r => /AGENTS\.md$/.test(r.path));
   assert.ok(agents.rules.total >= 7 && agents.rules.prose >= 1);
   assert.match(html, new RegExp(`id="ins-row-${agents.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${agents.rules.total} rules`));
-  // the one board widget
-  const b = board([{ key: 'a', label: 'A', cards: ['<i>x</i>'] }, { key: 'b', label: 'B', cards: [], note: 'none' }], { id: 'bx' });
-  assert.match(b, /id="bx"/);
-  assert.match(b, /<h4>A <b>1<\/b><\/h4>/);
-  assert.match(b, /none/);
 });
 
 test('L-19: a corrupt rules.json throws and is not written back (the retired list is kept); a missing one is the first scan', () => {

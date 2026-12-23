@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +10,7 @@ import { providersOf, providerEnv, capsOfRun, PROVIDER_CLASSES } from '../engine
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { RunRefused, RunError } from '../engine/lib/runerrors.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { POLICY_DEFAULTS, applySettings, settingsView, settingsFor, split, generatedLines, allowedClasses, WORK_CLASSES } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, applySettings, settingsView, generatedLines, allowedClasses, WORK_CLASSES } from '../engine/lib/policy.mjs';
 import { spendSince } from '../engine/lib/usage.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
 import { settled } from './helpers/settled.mjs';

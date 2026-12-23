@@ -46,7 +46,7 @@ const { clean_min: CLEAN_MIN, near_end_min: NEAR_END_MIN } = POLICY_DEFAULTS.pau
 const pol = (p, k, d) => { const n = Number(p?.pause?.[k]); return Number.isFinite(n) && n >= 0 ? n : d; };
 export const cleanMin = p => pol(p, 'clean_min', CLEAN_MIN);
 export const nearEndMin = p => pol(p, 'near_end_min', NEAR_END_MIN);
-const isWork = r => r.kind === 'run' && !['checkin', 'interactive', 'audit'].includes(r.data.kind) && r.data.role !== 'helper';
+const isWork = r => r.kind === 'run' && !['checkin', 'audit'].includes(r.data.kind) && r.data.role !== 'helper';
 export const PAUSERS = ['owner', 'dashboard', 'controller'];   // who pauses and resumes (never a check-in or a worker)
 const pauser = (by, verb) => { if (!PAUSERS.includes(by)) throw new PauseError(`a ${by || 'caller with no role'} does not ${verb}: the owner or the controller does`); };
 export const PAUSE_SUBJECT = 'PAUSE: stop at a clean point and hand off';

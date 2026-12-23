@@ -229,7 +229,7 @@ export function stageWhere(s, { items = {}, R = { items: {} }, work = () => null
   if (s.state === 'later') { const it = R.items?.[s.ref]; return { ...s, horizon: it?.horizon ?? null, where: `on the roadmap as ${s.ref ?? '?'}${it?.horizon ? `, horizon ${it.horizon}` : ''}` }; }
   const r = items[linkTip(items, s.ref)];
   if (!r) return { ...s, where: `queued as ${s.ref ?? '?'}` };
-  const live = { queued: `queued as ${r.id}`, claimed: `starting (${r.id})`, running: `building (${r.id})` }[r.state], o = outcomeOf(r);
+  const live = { queued: `queued as ${r.id}`, running: `building (${r.id})` }[r.state], o = outcomeOf(r);
   if (live || !o) return { ...s, where: live ?? `${r.state} (${r.id})` };   // a withdrawn entry never ran
   const place = PLACE[work(r)?.where];
   return { ...s, where: place ? `${place} (${r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };

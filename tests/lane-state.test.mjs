@@ -670,6 +670,11 @@ test('lane-pr-wait: a Needs you row opens its Inbox row when the Inbox holds one
   assert.match(inbox, new RegExp(`^<button class="primary" data-act="cw-panel" data-id="${d}">Open Inbox</button>`), 'Open Inbox, on that row of the window\'s panel');
 });
 
+test('lane state 63a at a home whose id holds a digit: the questions its why names (Q-b2-n) are read like any other', () => {
+  const world = JSON.parse(JSON.stringify(laneFixture(SCENARIOS.find(s => s[0].startsWith('63a '))[1]).world).replace(/\b(Q|DEC|RM)-(?=\d)/g, '$1-b2-'));
+  assert.equal(laneState(laneSnap(world, 'x')).reason, 'Parked by the check-in, indefinitely: waits on the owner\'s Q-b2-1 and Q-b2-2; Q-b2-1 and Q-b2-2 are ruled (DEC-b2-1, DEC-b2-2)');
+});
+
 // S4a (PLAN 2.3 rules 3 to 5): a run's progress is its own. An ended run's count is the one its `norn done` wrote into its result and
 // its end record keeps; a queued run has none, whatever the lane's one notes file says (the 3 December row); the notes are never asked
 // for an ended run, so a later stage that rewrites them changes nothing of it
@@ -981,16 +986,6 @@ test('archiveHeld: a run not checked against git holds the archive; a caller\'s 
   assert.equal(held(b => { const r1 = done1(b); b.dlv('x', r1); }, ['wt/x']), 'RUN-1 (S1): awaits its merge');
 });
 
-// R6 row 1: no record event sets `claimed` in this fold (the fill's claim is a file); a store that holds one reads it as on its way to its start
-test('a claimed run reads as starting, never as held (R6 row 1)', () => {
-  const fx = laneFixture(b => { b.lane('x', { h: -1 }); const r1 = b.queue('x'); b.walk(r1, false, [CAP]); }), claim = w => ({ ...w, items: { ...w.items, 'RUN-1': { ...w.items['RUN-1'], state: 'claimed' } } });
-  const st = laneState(laneSnap(claim(fx.world), 'x'));
-  assert.deepEqual([st.state, st.reason, st.who, st.group, st.facts], ['starting', 'Queued: RUN-1 (stage S1), starting now: the fill claimed it', 'Norn', 'waiting', []]);
-  // a claimed merge of a done build is still the build's landing
-  const mg = laneFixture(b => { b.lane('x'); b.run('x', 'done'); b.queue('x', { stage: 'MERGE' }); }), sm = laneState(laneSnap({ ...mg.world, items: { ...mg.world.items, 'RUN-2': { ...mg.world.items['RUN-2'], state: 'claimed' } } }, 'x'));
-  assert.deepEqual([sm.state, sm.reason], ['landing', 'RUN-1 done (S1); its merge RUN-2 is starting']);
-});
-
 // R6 row 23: the reason and who moves it next, one line - the Lanes row and STATUS.md print this and nothing else
 test('stateLine joins the reason and who moves it next (R6 row 23)', () => {
   const line = (state, who) => stateLine({ state, who, reason: 'R' });
@@ -1050,6 +1045,21 @@ test('lane state 42: a planned stage only, by its first word, never to a lane of
   assert.deepEqual([st('d').state, st('d').reason], ['finished', 'Finished: dropped - DEC-a-840: S2 dropped, no second round']);
   for (const l of ['x', 'y']) assert.doesNotMatch(st(l).reason, /Awaiting queue assignment/);
   for (const l of ['x', 'y', 'z', 'w', 'd']) assert.doesNotMatch(st(l).reason, /stage S1 of|split the guard|wire the reader|claim allow/, 'a stage that ran on another lane, or a declared stage\'s whole line');
+});
+
+test('nothing runs or is queued and the controller has asked since the last run ended: an idle lane names that question and who answers it; a live run, an answer or a run since ends that', () => {
+  const rows = (more = () => {}) => { const fx = laneFixture(b => { for (const l of ['x', 'own', 'off', 'sits']) b.lane(l, { h: -72 }); b.lane('new', { h: -1 }); b.run('off', 'stopped', { why: 'red test', h: -40 });
+    for (const [l, n] of [['x', 7], ['own', 8]]) { const r = b.run(l, 'done', { h: -30 }), d = b.dlv(l, r, { h: -29.4 }); b.pr(d, n, -29.3); b.merged(d, n, -29.2); }
+    b.git(-1, {}); b.asks('replan', 'what runs next?', -20); b.question('own', 'which colour?', -18); b.withdraw(b.queue('off', { h: -15 }), 'not now', -14); b.checkin(-3, { lane: 'checkin' }); more(b); });
+    return Object.fromEntries(lanesState({ ...fx.world, roadmap: { x: [{ item: 'RM-1', stage: 'S2' }], new: [{ item: 'RM-1', stage: 'S3' }] } }).map(s => [s.lane, stateLine(s)])); };
+  const asked = '; nothing runs or is queued, and Q-1 is open - you or the controller moves it next', all = rows();
+  assert.equal(all.x, `Awaiting queue assignment by the controller: stage S2 of RM-1; S1 landed as PR #7 (RUN-2)${asked}`);
+  assert.equal(all.new, `Awaiting queue assignment by the controller: stage S3 of RM-1; no run yet${asked}`);
+  assert.match(all.off, /^RUN-1 .*red test.* - the controller moves it next$/, 'a stopped run is the controller\'s, whatever it has asked');
+  assert.match(all.sits, /start it, park it or archive it - the controller moves it next$/, 'so is a lane that sits');
+  assert.match(all.own, /S1 landed as PR #8 \(RUN-3\); [^;]*which colour[^;]* is open - you or the controller moves it next$/, 'its own question is what it waits for');
+  for (const [what, more] of [['a queued run', b => b.queue('off')], ['an answer', b => b.answer('Q-1', 'a')], ['a run since', b => b.run('off', 'stopped', { why: 'red test', h: -5 })]])
+    assert.match(rows(more).x, /S1 landed as PR #7 \(RUN-2\) - the controller moves it next$/, what);
 });
 
 test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30), the stage before "before that"', () => {

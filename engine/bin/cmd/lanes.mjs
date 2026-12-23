@@ -1,4 +1,4 @@
-// `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|dwarf|delegate|ask` command handlers.
+// `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|dwarf|delegate` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -16,7 +16,7 @@ import { readyWords } from '../../lib/queuewords.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
 import { prunePlan, pruneLines, PruneError } from '../../lib/buildprune.mjs';
 import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';
-import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl, followerPrs } from '../../lib/mergeland.mjs';
+import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdNow, followerPrs } from '../../lib/mergeland.mjs';
 import { tickPaths } from '../../lib/lanepaths.mjs';
 import { waitedMergeCli } from '../../lib/tick.mjs';
 import { metaCli } from '../../lib/checkins.mjs';
@@ -25,10 +25,8 @@ import { leaderWhy } from '../../lib/claims.mjs';
 import { fedOf } from '../../lib/claimsref.mjs';
 import { slopOn, syncPolicy } from '../../lib/policy.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../../lib/delegate.mjs';
-import { askStart, askWait } from '../../lib/ask.mjs';
-import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold, verdictRow } from '../../lib/deliverables.mjs';
+import { loadDeliverables, deliverablesView, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold, verdictRow } from '../../lib/deliverables.mjs';
 import { doneTipOf } from '../../lib/dlvmerge.mjs';
-import { readPrs } from '../../lib/prcache.mjs';
 import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
 import { laneWorld, lanesState, lanePathsFile, queueOfWalk, stateLine } from '../../lib/lanestate.mjs';
 import { openLanes, openLaneLines, roadItems } from '../../lib/status.mjs';
@@ -146,54 +144,10 @@ export function delegateCmd(argv, env, out, err) {
   }
 }
 
-// ---------- norn ask (GT-PARITY-PLAN sec. 2.6, GT-6 seance): a question to an ENDED run - a read-only fork of its session, else a cold helper ----------
-export const ASK_USAGE = 'norn ask RUN-n --q "<question>" | --q-file F [--max-s 540] [--cold] [--executor <typed executor>|fake (cold helper)] [--budget-min 10] [--project F] [--state D] [--locks D] [--machine F] [--budget F]';
-
-const ASK_FLAGS = ['q', 'q-file', 'executor', 'max-s', 'budget-min', 'project', 'state', 'locks', 'machine', 'budget', 'cold!'];
-
-export function askCmd(argv, env, out, err) {
-  try {
-    const flags = {}, pos = [];
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (!a.startsWith('--')) { pos.push(a); continue; }
-      const s = ASK_FLAGS.find(f => f.replace(/!$/, '') === a.slice(2));
-      if (!s) throw new RunError(`unknown flag ${a}`);
-      if (s.endsWith('!')) { flags[a.slice(2)] = true; continue; }
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      flags[a.slice(2)] = argv[++i];
-    }
-    if (pos.length !== 1) throw new RunError(pos.length ? `unexpected ${pos[1]}` : 'ask needs one RUN id');
-    const maxS = flags['max-s'] === undefined ? ASK_MAX_S : Number(flags['max-s']);
-    if (!(maxS >= 0)) throw new RunError('--max-s must be a number of seconds');
-    const { project, state, locks } = where(flags, env);
-    const root = metaRoot(env);
-    const mf = flags.machine || path.join(root, 'local', 'machine.json');
-    const machine = flags.machine || fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null;
-    const bf = flags.budget || path.join(root, 'local', 'budget.json');
-    const budget = flags.budget || fs.existsSync(bf) ? readJsonFile(bf) : {};
-    if (flags.q !== undefined && flags['q-file'] !== undefined) throw new RunError('--q and --q-file: give one');
-    if (flags['q-file'] !== undefined && !fs.existsSync(flags['q-file'])) throw new RunError(`--q-file not found: ${flags['q-file']}`);
-    const q = flags['q-file'] !== undefined ? fs.readFileSync(flags['q-file'], 'utf8') : flags.q;
-    const r = askStart({ state, locksDir: locks, env, run: pos[0], q, executor: flags.executor, cold: !!flags.cold, project, machine, budget,
-      gitLedger: ledgerConfig(machine, { metaRoot: root, machineFile: mf }), budgetMin: flags['budget-min'] === undefined ? undefined : Number(flags['budget-min']),
-      ...(env.META_HB_MS ? { hbMs: Number(env.META_HB_MS) } : {}) });
-    out(`${r.run} asks ${r.asked}: ${r.mode} (${r.why}) ${r.executor}`);
-    const w = askWait({ state, run: r.run, dir: r.dir, maxS });
-    for (const l of w.lines.slice(0, 59)) out(l);
-    return w.code;
-  } catch (e) {
-    if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, ASK_USAGE));
-    if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
-    throw e;
-  }
-}
-
 // ---------- norn deliverables (DELIVERABLES-SPEC 6): done work followed to main / the install, any harness ----------
-export const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] [--json] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
+export const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] [--json] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
 
-const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
+const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'executor', 'json!', 'all!', 'due!', 'resolve!', 'dry!'];
 
 export function deliverablesCmd(argv, env, out, err) {
   try {
@@ -217,6 +171,7 @@ export function deliverablesCmd(argv, env, out, err) {
     // RM-a-136: a park, refuse or drop is a deliverable nothing lands at its tip: a run held land-first on it (collide.mjs landWait) is judged
     // again in this fill, not when the next supervisor exit or tick fills (up to the whole land_wait_min)
     const refill = () => { for (const q of fillQueue(state)) out(fillWords(q)); };
+    const unarm = id => { const h = holdNow(state, id); if (h) out(`${h.url}: auto-merge off - ${h.why}`); return !!h; };
     if (!sub) {
       const v = deliverablesView({ stateDir: state, project });
       // --resolve (META-DLV-R2): the rows a check-in may dispatch a resolve run for - flagged, not native, open, none live
@@ -226,21 +181,12 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!rows.length) out(flags.resolve ? 'no deliverable to resolve' : flags.due ? 'no deliverable due' : 'nothing done-not-installed');
       return 0;
     }
-    if (sub === 'backfill') {
-      if (id) throw new RunError(`unexpected ${id}`);
-      const plan = backfillPlan({ stateDir: state, project });
-      if (flags.json) out(JSON.stringify(plan, null, 1)); else out(formatBackfill(plan));
-      if (!flags.apply) { if (!flags.json) out('DRY RUN - nothing written (--apply creates the "create" rows; --apply --all also the rows without DONE evidence)'); return 0; }
-      if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
-      for (const m of applyBackfill(state, plan, { by, all: !!flags.all, only: flags.only ? flags.only.split(',').map(s => s.trim()).filter(Boolean) : null })) out(`${m.id} ${m.branch}`);
-      return 0;
-    }
     if (sub === 'park' || sub === 'unpark') {
       if (!id) throw new RunError(`${sub} needs a DLV-n`);
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: sub === 'park' ? { why: flags.why } : {} }, { views: false });
       out(`${e.id} ${sub === 'park' ? 'parked' : 'open'}`);
-      if (sub === 'park') refill();
+      if (sub === 'park') { unarm(id); refill(); }
       return 0;
     }
     // A refusal holds until acceptance at a newer DONE tip. Accept names the tip reviewed (--tip); a newer DONE meanwhile refuses it (exit 3).
@@ -260,12 +206,8 @@ export function deliverablesCmd(argv, env, out, err) {
       if (was?.ev === 'refuse' && was.tip === tip) { out(`REFUSED: ${id} was refused at ${tip.slice(0, 9)} (${was.why}): it needs a newer DONE, then an accept of that tip`); return 3; }
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: { tip, ...(flags.why ? { why: flags.why } : {}) } }, { views: false });
       out(`${e.id} ${sub === 'accept' ? 'accepted' : 'refused'} at ${tip.slice(0, 9)}`);
-      const current = loadDeliverables(state)[id], hold = verdictHold(verdictRow(current));
-      const url = sub === 'refuse' && hold ? lastPrUrl(current) : null, pst = url ? readPrs(state)[url]?.state : null;
-      if (url && pst !== 'MERGED' && pst !== 'CLOSED') {   // critique P1: GitHub could merge it before the next tick: its auto-merge is taken back now
-        const h = holdAutoMerge(state, { dlv: id, url, gh: makeGh(), why: hold.why });
-        out(`${url}: auto-merge off - ${h.why}`);
-      } else if (hold) out(`${id} held: ${hold.why}`);
+      const hold = verdictHold(verdictRow(loadDeliverables(state)[id]));
+      if (hold && !(sub === 'refuse' && unarm(id))) out(`${id} held: ${hold.why}`);
       if (sub === 'refuse') refill();
       return 0;
     }
@@ -274,7 +216,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: 'drop', id, by, data: { why: flags.why } }, { views: false });
       out(`${e.id} dropped`);
-      refill();
+      unarm(id); refill();
       return 0;
     }
     if (sub === 'revert') {   // road-hardening S1: its merge was reverted on main (git ancestry cannot show it): a person's ruling, the commit checked
@@ -301,6 +243,7 @@ export function deliverablesCmd(argv, env, out, err) {
       }
       const e = record(state, { kind: 'deliverable', ev: 'supersede', id, by, data: { by: flags.by, why: flags.why } }, { views: false });
       out(`${e.id} superseded by ${e.data.by}`);
+      unarm(id);
       return 0;
     }
     if (sub === 'ask') {
@@ -746,7 +689,6 @@ export const COMMANDS = {
   'merge-brief': { run: mergeBriefCmd, usage: MERGE_USAGE, help: [['Plumbing', 30, 'norn merge-brief                 write the brief of one staged merge']] },
   'merge-land': { run: mergeLandCmd, usage: LAND_USAGE, help: [['Plumbing', 40, 'norn merge-land                  open the PR of a tested merge\'s lane branch(es) to main (never pushes main)']] },
   delegate: { run: delegateCmd, usage: DELEGATE_USAGE, help: [['Inside a run', 10, 'norn delegate                    hand a side question to a helper run']] },
-  ask: { run: askCmd, usage: ASK_USAGE, help: [['Inside a run', 20, 'norn ask                         ask a run (or a cold helper) a question']] },
   deliverables: { run: deliverablesCmd, usage: DLV_USAGE, help: [['Plan and land work', 180, 'norn deliverables                follow finished work to main and to an install']] },
   lane: { run: laneCmd, usage: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, help: [['Plan and land work', 10, 'norn lane                        a new lane: its worktree / branch (--task: an owner directive + its first brief)']] },
   mergeq: { run: mergeqCmd, usage: MQ_USAGE, help: [['Plan and land work', 190, 'norn mergeq                      the merge queue of finished branches']] },

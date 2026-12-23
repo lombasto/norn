@@ -6,7 +6,7 @@
 // whose last run is inside the quiet time or that a live claim holds, never a link, a folder git tracks a file in (any letter case) or
 // one whose real path leaves the worktree. Each removal is a line of <state>/buildprune.jsonl with the role that ran it (no default).
 // BP2: the tick runs the same plan once an hour (tickPrune) with one more guard, the lane's idle age (policy.build_prune.idle_hours).
-// BP3: a run of the lane not ended (lifecycle.mjs LIVE, whatever its heartbeat) keeps it; a pass the time cap cut starts the next one at
+// BP3: a run of the lane not ended (runchain.mjs LIVE, whatever its heartbeat) keeps it; a pass the time cap cut starts the next one at
 // the lane it did not reach (<state>/buildprune.next), wrapping around to the first.
 //   buildDirProblem(entry)                    -> why the entry is refused (it names the entry) | null
 //   prunePlan(p, { name, apply, by, states, idleHours, until, from }) -> { dirs, rows: [{ lane, entry, path, bytes, more, idle_h, act: goes|kept|removed|partly, why, code }], code, left, next }
@@ -15,12 +15,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, holdOf, holdWho, hhmm, laneId } from './records.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
-import { lanePolicy, LIVE } from './lifecycle.mjs';
+import { lanePolicy } from './lifecycle.mjs';
 import { pathKey, realPath, fwd } from './config.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { withDefaults } from './policy.mjs';
-import { endMs } from './runchain.mjs';
+import { LIVE, endMs } from './runchain.mjs';
 
 export class PruneError extends Error {}
 // the lane states whose folders may go; any other (busy, away, new, applying, one added later) keeps them: a new state is safe by default

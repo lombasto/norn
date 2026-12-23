@@ -12,11 +12,12 @@ import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, WORK_CLASSES } from '../../lib/policy.mjs';
 import { classOfRun } from '../../lib/workclass.mjs';
-import { endEv } from '../../lib/runchain.mjs';
+import { LIVE, endEv } from '../../lib/runchain.mjs';
 import { homeOf as homeIdOf } from '../../lib/records.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
 import { SHARE_KEY, RESERVE, shareOf } from '../../lib/share.mjs';
-import { executorExtra, capsOfRun } from '../../lib/executors.mjs';
+import { executorExtra } from '../../lib/executors.mjs';
+import { onClaudeCap } from '../../lib/capacity.mjs';
 import { loadCatalogue, loadCatalogueA, listNames, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../../lib/models.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../../lib/notify.mjs';
 import { statA, prime } from '../../lib/fsnap.mjs';
@@ -32,14 +33,13 @@ export default cx => {
   const cats = new Map(), catHome = p => path.dirname(path.resolve(p.state));
   const catalogueOf = async p => { const h = catHome(p), c = await loadCatalogueA(h); cats.set(h, c); return c; };
   const exExtra = p => ({ ...executorExtra(p), project: p, projects: cx.projects.map(x => x.name).sort(), catalogue: cats.get(catHome(p)) ?? loadCatalogue() });   // project: a typed executor's own model (a blank row's words)
-  // fair-slots item 8c: the Claude pool per registered project, counted as capacity.mjs capacityView counts it (using = a running,
-  // non-interactive run on the Claude cap with a fresh heartbeat; queued = a queued one on it) but on fs.promises: capacityView's
-  // existsSync / statSync would be sync reads in a GET (DEC-338, tests/dash-async-census)
-  const onClaudeCap = d => d.kind !== 'checkin' && capsOfRun(d).includes('max_claude_workers');
+  // fair-slots item 8c: the Claude pool per registered project (reserved, ceiling = its shares; using = its running
+  // runs on the Claude cap with a fresh heartbeat; queued = its queued ones on it), on fs.promises: no sync read in a GET (DEC-338,
+  // tests/dash-async-census)
   async function capacityOf() {
     const budget = JSON.parse((await readA(o.budgetFile, '{}')) || '{}'), now = Date.now();
     const rows = await Promise.all(cx.projects.map(async p => {
-      const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), live = rs.filter(r => r.state === 'running' && r.data.kind !== 'interactive' && onClaudeCap(r.data));
+      const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), live = rs.filter(r => r.state === 'running' && onClaudeCap(r.data));
       const beats = await Promise.all(live.map(r => statA(hbPath(p.state, r.id)).then(x => x?.mtimeMs ?? Date.parse(r.created))));
       return { project: p.name, reserved: sh.reserve, using: beats.filter(t => now - t <= STALE_MS).length, queued: rs.filter(r => r.state === 'queued' && onClaudeCap(r.data)).length, ceiling: sh.ceiling };
     }));
@@ -89,7 +89,7 @@ export default cx => {
   function ranByClass(p, fold, version) {
     const k = lastRan.get(fold); if (k?.version === version) return k.by;
     const pol = withDefaults(settingsState(p).view).policy, at = r => endEv(r)?.ts ?? r.updated;
-    const ended = runsOf(fold).filter(r => r.end && r.state !== 'running' && r.state !== 'queued').sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
+    const ended = runsOf(fold).filter(r => r.end && !LIVE.includes(r.state)).sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
     const by = Object.fromEntries(Object.keys(WORK_CLASSES).map(c => [c, ended.filter(r => classOfRun(r.data, pol).class === c).slice(0, RAN_N).map(r => r.end.model || r.data.model || null)]));
     lastRan.set(fold, { version, by }); return by;
   }

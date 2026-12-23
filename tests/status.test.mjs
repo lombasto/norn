@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
 import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekReset, modelReadings, readingWindow, accountSpend } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
+import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -39,15 +40,7 @@ function transcript(file, endAgoMin, tag = '', mtime = new Date()) {
   fs.writeFileSync(file, out.join('\n') + '\n{"type":"user","message":{"content":"no usage"}}\nnot json "usage"\n');
   fs.utimesSync(file, mtime, mtime);
 }
-function jsonAt(file, src, agoMin) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.copyFileSync(src, file);
-  const t = new Date(Date.now() - agoMin * 60000);
-  fs.utimesSync(file, t, t);
-}
 
-// fixed totals land inside 0.01 - deterministic, the transcripts are fixed data). 1e-9: float noise at the 0.01 edge
-const near = (a, b) => Math.abs(a - b) <= 0.01 + 1e-9;
 const grab = (txt, re) => { const m = txt.match(re); assert.ok(m, `no ${re} in\n${txt}`); return m; };
 const num = s => Number(s.replace(/,/g, ''));
 
@@ -188,6 +181,14 @@ test('CHECKIN rendering: generic prompt + project extra, every placeholder fille
   assert.match(txt, /^## 2i\. New work from the roadmap and the directives/m);
   assert.match(txt, /Directives with no action/); assert.match(txt, /horizon `now`/); assert.match(txt, /--queue/);
   assert.match(txt, /The critical path = .*policy\.critical_lanes/);
+});
+
+test('CHECKIN rendering: the context marks are policy.context.checkin (the row that holds the run), never fixed numbers nor the chat\'s row', () => {
+  const t = tmp('meta-ck-ctx-'), p = project(t);
+  const marks = context => fs.readFileSync(renderCheckin({ ...p, policy: { ...p.policy, context } }, {}), 'utf8').match(/^Your context: .*$/m)?.[0];
+  const c = POLICY_DEFAULTS.context.checkin;
+  assert.equal(marks({ controller: { no_new_step_k: 11, handoff_k: 22, hard_max_k: 33 } }), `Your context: start no new step past ~${c.no_new_step_k}k; hand off at ~${c.handoff_k}k; never past ~${c.hard_max_k}k.`);
+  assert.equal(marks({ checkin: { no_new_step_k: 41, handoff_k: 52, hard_max_k: 63 } }), 'Your context: start no new step past ~41k; hand off at ~52k; never past ~63k.');
 });
 
 test('tick: PAUSED exits first; dry tick launches the check-in as RUN kind checkin (FAKE claude); second tick sees it running', async () => {
@@ -596,7 +597,7 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
   assert.ok(text({ roadmap: [{ id: 'RM-4', status: 'building', links: ['lane:done'], stages: [] }] }).split('\r\n')
     .includes(`- done: Awaiting queue assignment by the controller: the next stage of RM-4; S1 done (${d}), no commit - the controller moves it next`));
   // no digest: the fill walk's rows are not read, and the queued lane says so
-  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn starts it by itself`));
+  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), nobody has looked at the queue yet - Norn starts it by itself`));
 });
 
 // an agent asked how a lane is doing had STATUS.md alone: as old as the last tick, and its lane lines stand below the lines norn_status shows

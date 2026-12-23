@@ -25,13 +25,12 @@
 import { normRepo } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
-import { endEv } from './runchain.mjs';
+import { LIVE, endEv } from './runchain.mjs';
 import { answerOf, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { intentWords } from './stopintent.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
-const LIVE = ['running', 'queued', 'claimed'];
 const CHECK_STALE_MS = 20 * 60000;
 // the calls of the two per-record helpers, read by tests/dash-hotloops.test.mjs: they stay linear in the records (dash-speed S1a)
 export const closureCounts = { key: 0, idNum: 0 };

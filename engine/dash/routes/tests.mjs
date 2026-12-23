@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { runSpeedA, isWorker } from '../../lib/speed.mjs';
-import { endEv } from '../../lib/runchain.mjs';
+import { runEnd } from '../../lib/runchain.mjs';
 import { lanePaths } from '../../lib/lanenew.mjs';
 import { existsA, prime } from '../../lib/fsnap.mjs';
 import { testsView, testsFiles, suiteOf, testsPart, runtimePart, RUNTIME_DAYS } from '../../lib/testscli.mjs';
@@ -55,7 +55,7 @@ export default cx => {
   // test-diet S1: the Run time view - the worker runs of the last RUNTIME_DAYS with their wall / test split (the Runs page's transcript
   // tail, speed.mjs runSpeedA), the machine's test-cache log and the project's policy.tests
   async function testsRuntime(p) {
-    const now = Date.now(), since = now - RUNTIME_DAYS * 86400e3, ended = r => (r.state === 'running' ? null : endEv(r)?.ts ?? r.updated);
+    const now = Date.now(), since = now - RUNTIME_DAYS * 86400e3, ended = r => (r.state === 'running' ? null : runEnd(r)?.ts ?? r.updated);
     const ws = runsOf(await stAsync(p)).filter(r => isWorker(r) && (r.state === 'running' || Date.parse(ended(r)) >= since));
     const { txFind, txRun } = cx.use('runs'); await txFind(ws);
     const runs = await Promise.all(ws.map(async r => { const s = await runSpeedA(txRun(r), { projectsDir, cache, now }).catch(() => null);

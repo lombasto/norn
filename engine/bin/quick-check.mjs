@@ -17,8 +17,8 @@ for (let i = 0; i < argv.length; i++) {
 if (!opt.base) { console.log('quick-check: --base <sha> is required'); process.exit(2); }
 // a parent `node --test`'s NODE_TEST_CONTEXT would make a child `node --test` report to it and exit 0 on a red: dropped
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT'));
-const run = (exe, args, cwd = '.') => { const r = spawnSync(exe, args, { cwd, env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); return { code: r.error ? -1 : r.status, out: `${r.stdout || ''}${r.stderr || ''}${r.error ? r.error.message : ''}` }; };
-const d = run('git', ['diff', '--name-only', '--diff-filter=ACMR', opt.base, 'HEAD']);
+const run = (exe, args, cwd = '.', o = {}) => { const r = spawnSync(exe, args, { cwd, env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...o }); return { code: r.error ? -1 : r.status, out: `${r.stdout || ''}${r.stderr || ''}${r.error ? r.error.message : ''}` }; };
+const d = run('git', ['diff', '--name-only', '--diff-filter=ACMR', opt.base, 'HEAD'], '.', { timeout: 60000 });
 if (d.code !== 0) { console.log(`quick-check: git diff ${opt.base} HEAD failed: ${d.out.trim()}`); process.exit(2); }
 const changed = d.out.split(/\r?\n/).filter(Boolean);
 const dir = opt.dir ? opt.dir.replace(/\\/g, '/').replace(/\/+$/, '') : '';

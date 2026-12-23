@@ -3,7 +3,8 @@
 import { renderMarkdown, renderUnits } from '../docs.mjs';
 import { esc, fin, int, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
 import { subMore, subviewPage } from '../subviews.mjs';
-import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules, PROPOSE_LIVE } from '../docparts.mjs';
+import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules } from '../docparts.mjs';
+import { LIVE } from '../../lib/runchain.mjs';
 import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
 import { SEV_CHIP, baseName } from '../cards.mjs';
 import { idChip, pageProse, proseLine } from '../prose.mjs';
@@ -72,7 +73,7 @@ function docsRules(d, want) {
   const P = d.rules;
   if (!P) return `<p class="small mute" id="docs-rules-none">${d.pending ? 'the first scan is running: the rules come with it' : 'The rule ledger is not scanned yet.'}</p>`;
   const show = RULE_SHOW.some(([k]) => k === want) ? want : 'all', xs = showRules(P.rules, show);
-  const live = Object.values(d.proposals || {}).find(x => PROPOSE_LIVE.includes(x.state))?.run ?? null;   // H6c: the one proposal in flight
+  const live = Object.values(d.proposals || {}).find(x => LIVE.includes(x.state))?.run ?? null;   // H6c: the one proposal in flight
   const chips = filterChips('Show rules', RULE_SHOW.map(([k, w]) => ({ act: 'docs-show', data: { show: k }, text: w, n: P.counts[k] ?? undefined, on: k === show, title: P.counts[k] === null ? NOT_MEASURED : undefined })));
   return `${draftCard(d.draft)}<div class="filters" id="docs-rule-show">${chips}</div>
    <div class="tablecard" id="docs-rules"><h3>Rules <span class="mute small">every rule once · its home opens the reader at its line · ${show === 'all' ? `${int(P.n)} rules` : `${int(xs.length)} ${esc(RULE_SHOW.find(([k]) => k === show)[1])}`}</span></h3>

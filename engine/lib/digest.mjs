@@ -43,7 +43,7 @@ import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
-import { endEv } from './runchain.mjs';
+import { LIVE, endEv, runEnd } from './runchain.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
@@ -56,7 +56,7 @@ import { predictTurns, splitLine, sizingThresholds } from './sizing.mjs';
 
 const H = 3600e3;
 export const WINDOW_H = 72;
-const NOT_WORK = ['checkin', 'talk', 'interactive', 'fake', 'audit'];
+const NOT_WORK = ['checkin', 'fake', 'audit'];
 const isWork = d => !NOT_WORK.includes(d.kind) && d.role !== 'helper' && !d.parent;
 const BAD_END = ['crash', 'no-result'];
 const isMain = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
@@ -104,15 +104,15 @@ function handled(r, { items, cited }) {
 function ended(runs, { now, facts, items, cited }) {
   const rows = [];
   for (const r of runs) {
-    const e = endEv(r);
-    if (!e || now - Date.parse(e.ts) > WINDOW_H * H) continue;
+    const e = endEv(r), at = runEnd(r)?.ts;   // what the last event says, and when the run stopped: a stage started after that took over
+    if (!e || now - Date.parse(at) > WINDOW_H * H) continue;
     const bad = r.state === 'lost' || r.state === 'killed' || (r.state === 'exited' && BAD_END.includes(e.data?.outcome));
     if (!bad || runOnMain(facts?.runs?.[r.id], r) || handled(r, { items, cited })) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
     const stage = r.data.stage ?? null;
-    const next = runs.find(x => x.id !== r.id && x.data.lane === r.data.lane && (x.data.stage ?? null) === stage && Date.parse(x.created) >= Date.parse(e.ts));
+    const next = runs.find(x => x.id !== r.id && x.data.lane === r.data.lane && (x.data.stage ?? null) === stage && Date.parse(x.created) >= Date.parse(at));
     if (next) continue;
     rows.push({ id: r.id, lane: r.data.lane ?? null, stage, state: r.state, outcome: e.data?.outcome ?? r.state, exit: e.data?.exit ?? null,
-      dirty: e.data?.dirty ?? null, external_term: e.data?.external_term ?? null, ended: e.ts, hours: age(now, e.ts),
+      dirty: e.data?.dirty ?? null, external_term: e.data?.external_term ?? null, ended: at, hours: age(now, at),
       worktree: fwd(r.data.worktree) || null, notes: r.data.notes ?? null });
   }
   return rows;
@@ -125,7 +125,7 @@ function questions(items, { now, byId, bare }) {
   // META-Q-RECONCILE R1: an open Q a later DEC on its lane may already answer (owner words / OWNER PICK / its evidence paths)
   const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));
   // item 8 (MAIL-9 c): the check-ins that started after the owner's answer and ended without applying it (RUN-61, RUN-68 on Q-1) - a miss
-  const checkins = items.filter(i => i.kind === 'run' && i.data?.kind === 'checkin' && !['queued', 'claimed', 'running'].includes(i.state));
+  const checkins = items.filter(i => i.kind === 'run' && i.data?.kind === 'checkin' && !LIVE.includes(i.state));
   // held-reply S1 (DIR-b-39): the owner's words on a Q whose lane is held - a check-in skips it, the holder replies
   const hr = new Map(heldReplies(byId, now, bare).map(x => [x.id, x]));
   const missed = q => { const at = q.history.findLast(h => h.ev === 'answer')?.ts; return at ? checkins.filter(r => r.created >= at).map(r => r.id) : []; };
@@ -347,7 +347,7 @@ export const digestIds = d => Object.fromEntries(Object.entries(d.sections).map(
 function driftRows(runs, { now, git, main }) {
   const rows = [];
   for (const r of runs) {
-    const e = endEv(r);
+    const e = runEnd(r);
     if (r.state !== 'exited' || !e || now - Date.parse(e.ts) > WINDOW_H * H || r.history.some(h => h.ev === 'review')) continue;
     const d = runDrift(r, { git, main });
     if (d?.hint) rows.push({ id: r.id, run: r.id, kind: 'drift', cls: 'drift', lane: r.data.lane ?? null, why: d.hint });

@@ -26,6 +26,10 @@ const writeCards = (state, cards) => { fs.mkdirSync(path.join(state, 'instructio
 test('askedBy: the card id in the text, data.card, or the same corrections after the id moved; an unrelated Enforce is not it', () => {
   const items = { 'DIR-22': { id: 'DIR-22', kind: 'directive', state: 'active', created: '2026-11-18T01:15:11Z', data: { text: DIR22 } } };
   assert.deepEqual(askedBy(card(), items), { id: 'DIR-22', state: 'active', at: '2026-11-18T01:15:11Z' }, 'the DIR-22 shape: same corrections, moved id');
+  // a synced project's ids carry a home letter, and a home's id may hold a digit (nid.mjs)
+  const text = DIR22.replace('DIR-8, DIR-11, DIR-20', 'DIR-b-8, DIR-b-11, DIR-b2-20'), home = { 'DIR-b-22': { id: 'DIR-b-22', kind: 'directive', state: 'active', created: 'x', data: { text } } };
+  assert.equal(askedBy(card(NEW_ID, ['DIR-b-8', 'DIR-b-11', 'DIR-b2-20', 'DIR-b-23']), home)?.id, 'DIR-b-22', 'the same with ids of a home');
+  assert.equal(askedBy(card(NEW_ID, ['DIR-a-8', 'DIR-a-11', 'DIR-b-20']), home), null, 'the same numbers at another home are other corrections');
   assert.equal(askedBy(card(NEW_ID, ['DIR-30', 'DIR-31', 'DIR-8']), items), null, 'one shared correction is another cluster');
   assert.equal(askedBy(card(), { 'DIR-5': { id: 'DIR-5', kind: 'directive', state: 'active', data: { text: 'said 3 times (DIR-8, DIR-11, DIR-20) but not an approval' } } }), null);
   assert.equal(askedBy(card(), { 'DIR-6': { id: 'DIR-6', kind: 'directive', state: 'revoked', created: 'x', data: { text: 'anything', card: NEW_ID } } })?.id, 'DIR-6', 'data.card');

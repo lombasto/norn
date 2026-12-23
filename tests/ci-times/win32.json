@@ -93,14 +93,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/ask.test.mjs",
-   "wall_ms": 18881,
-   "cases_ms": 17485,
-   "outside_ms": 1396,
-   "cases": 8,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/asks-owner-only.test.mjs",
    "wall_ms": 1415,
    "cases_ms": 82,
@@ -2906,14 +2898,6 @@
    "cases_ms": 40,
    "outside_ms": 1097,
    "cases": 12,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/tests-output-replay.test.mjs",
-   "wall_ms": 984,
-   "cases_ms": 35,
-   "outside_ms": 949,
-   "cases": 3,
    "phase": "parallel"
   },
   {

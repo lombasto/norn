@@ -18,7 +18,6 @@ Norn; renaming them is its own change (every caller, test and doc at once).
 | `META_JOB` | runs, the merge queue | set inside a run's job object: a child that must outlive the run breaks away |
 | `META_HB_MS` | `engine/bin/norn.mjs` | the supervisor heartbeat in ms (tests) |
 | `META_NO_TICK` | `engine/bin/norn.mjs` | no tick and no overlap check when a run ends (tests) |
-| `NORN_GIT_PROFILE` | `engine/lib/gitprof.mjs` | a file: every git child of a Norn process (and of its child processes) is counted with its verb, wall time and call site, one JSON line per process appended at exit (profiling; off by default) |
 | `NORN_CENSUS_NODE` | the `ci-suite --census` preload (`engine/lib/cisuite.mjs` CENSUS_PRELOAD) | a file: every node process of a test file appends its pid (the per-file `node_procs`); set by ci-suite per file |
 | `NORN_HANG_PROBE` | `tests/helpers/hangprobe.mjs` (a test file imports it) | a file: what holds the test file's process once its rows are done - at 5, 60 and 300 s after them its resources, handles (stdio as itself), Workers, `beforeExit` count, loop idle / active ms and libuv's loop row and handles; each `beforeExit` (first three, every hundredth); the Workers node's exit joins - paths cut; set by ci-suite per file, read into the HANG line at the per-file cap (over 1500 characters: the first line and the end); unset, the probe does nothing |
 | `NORN_HOOK_MAX_MS` | `engine/lib/mail.mjs` | the time limit in ms of the `mail check --inject` hook before its watchdog ends it (default 20000; tests) |

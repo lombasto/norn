@@ -21,8 +21,8 @@ const run = (file, args, env) => spawnSync(process.execPath, [file, ...args], { 
 const sha = buf => crypto.createHash('sha1').update(buf).digest('hex');
 function walk(d, out = []) { if (!fs.existsSync(d)) return out; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); out.push(p); if (e.isDirectory()) walk(p, out); } return out; }
 
-test('kindOf: hook and scope are the hook path; tick, dash; every other command is cli', () => {
-  assert.deepEqual([['hook', 'session'], ['scope', 'check'], ['tick'], ['dash'], ['rec', 'list'], []].map(kindOf), ['hook', 'hook', 'tick', 'dash', 'cli', 'cli']);
+test('kindOf: scope is the hook path; tick, dash; every other command is cli', () => {
+  assert.deepEqual([['scope', 'check'], ['tick'], ['dash'], ['rec', 'list'], []].map(kindOf), ['hook', 'tick', 'dash', 'cli', 'cli']);
 });
 
 test('a test\'s processes leave no line: the CLI started as tests start it, against a machine file that registers this repo', () => {

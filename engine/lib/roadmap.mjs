@@ -16,7 +16,7 @@ import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, revi
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { linkTip, chain } from './after.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
-import { endEv, endMs } from './runchain.mjs';
+import { LIVE, runEnd, runEndMs } from './runchain.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -104,11 +104,13 @@ export function linksOf(links = []) {
   for (const t of links) { const { kind, id } = parseLink(t); if (L[kind]) L[kind].push(id); }
   return L;
 }
-const QUEUED = ['queued', 'claimed'], NOT_STARTED = [...QUEUED, 'withdrawn', 'filled'];
-export const runTs = r => endMs(r) || Date.parse(r.created);
-const runWord = r => r.state === 'running' ? 'live' : QUEUED.includes(r.state) ? 'queued' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
+const NOT_STARTED = ['queued', 'withdrawn', 'filled'];
+/** when a run stopped, else when it was made. A crash the sweep closed days later stopped when it was lost: by the sweep's time it came after the run that finished the stage, and the stage read crash */
+export const runTs = r => runEndMs(r) || Date.parse(r.created);
+const runWord = r => r.state === 'running' ? 'live' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
+const SPOKEN = ['live', 'done', 'stopped', 'handoff'];   // a run that is at it, or whose worker said how the stage stands; the others fell over
 // one time-line stretch per started run (S2 view): its start event (else created) -> its end / lost / kill event (live: open), the run word
-const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : endEv(r)?.ts ?? null, state: runWord(r) });
+const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : runEnd(r)?.ts ?? null, state: runWord(r) });
 // stage-landed S1 (DIR-b-36): a run that ended without DONE (stopped / handoff / no-result: often only because a waiver or the push was the
 // controller's) whose work then reached main LANDED - its stage reads done. The world's facts, in order: its work is on main (branches.mjs
 // runOnMain: the scan's fact, W.scan, by any route, merge-credit MC1; no scan line: its end head on main, W.sha), else a deliverable of its lane
@@ -215,12 +217,13 @@ export function reach(node, W) {
     const lane = (W.dlvByLane[r.data?.lane] || []).filter(d => !d.dropped && d.record_state !== 'dropped');
     const rows = lane.filter(d => d.done_tip && r.end.head ? d.done_tip === r.end.head : d.run === r.id);
     const delivered = rows.filter(onMainOf);
+    // an earlier stage's tip has no row of its own once the branch moved on: its branch's deliverable stands for it until that merges, and that merge is its own then (a scan line
+    // is gone after 30 days: 45 shipped items of two projects read 'building' or 'built' by such a tip, and one was called stuck without a merge five weeks after it, 22 December)
+    const its = r.end.head ? lane.filter(d => d.done_tip && d.branch === r.end.branch) : [], after = d => d.merges.map(Date.parse).filter(x => x > end);
     const t = delivered.filter(d => !seen.has(d.id)).map(d => Date.parse(d.merged_at || d.merges.at(-1) || d.superseded?.at))
-      .concat(own ? [end + 1] : []).filter(x => x > end).sort((a, b) => a - b)[0];
+      .concat(own ? [end + 1] : [], g?.on_main === 'no' ? [] : its.filter(d => !seen.has(d.id)).flatMap(after)).filter(x => x > end).sort((a, b) => a - b)[0];
     if (t) byRun.add(t);
-    // an earlier stage's tip has no row of its own once the branch moved on: its deliverable stands for it until that merges (a scan line is gone
-    // after 30 days: 45 shipped items of two projects read 'building' or 'built' by such a tip, 22 December)
-    const pending = rows.length || (g?.on_main === 'no' && g.own > 0) || (r.end.head && lane.some(d => d.done_tip && d.branch === r.end.branch && !onMainOf(d) && !d.merges.some(t => Date.parse(t) > end)));
+    const pending = rows.length || (g?.on_main === 'no' && g.own > 0) || its.some(d => !onMainOf(d) && !after(d).length);
     if (!delivered.length && (rows.some(d => d.reverted) || (!own && pending))) open.add(r.id);
   }
   return { L, runs, branches, landed, open, merges: [...mergesOf(runs, branches, lane => !!W.dlvByLane[lane]), ...[...landed.values()].map(l => l.ts), ...byRun] };
@@ -234,13 +237,15 @@ export function reach(node, W) {
  */
 export function derive(node, W) {
   const { L, runs, branches, landed, open, merges } = reach(node, W), now = W.now;
-  const live = runs.filter(r => r.state === 'running'), queued = runs.filter(r => QUEUED.includes(r.state)), started = runs.filter(r => !QUEUED.includes(r.state));
+  const live = runs.filter(r => r.state === 'running'), queued = runs.filter(r => r.state === 'queued'), started = runs.filter(r => r.state !== 'queued');
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
     const key = stageOf(r), k = `${r.data?.lane || ''}/${key}`;
-    const s = sm.get(k) || { key, lane: r.data?.lane ?? null, runs: 0 };
-    s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
+    const s = sm.get(k) || { key, lane: r.data?.lane ?? null, runs: 0 }, was = W.items[s.run], state = runWord(r); s.runs++;
+    // one that fell over and added nothing says nothing against the DONE before it (RUN-140 crashed two seconds after RUN-138 had finished the stage, on the same commit)
+    if (s.state === 'done' && !SPOKEN.includes(state) && (madeCommit(r, W.own(r.id)) === false || (r.end?.head && r.end.head === was?.end?.head))) continue;
+    s.state = state; s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
   }
   const ran = [...sm.values()];
   for (const s of ran) { const l = landed.get(s.run); if (l) { s.state = 'done'; s.landed = l; } else if (s.state === 'done' && open.has(s.run)) s.on_main = false; }
@@ -351,7 +356,7 @@ export function unplacedOf(nodes, W) {
   const out = [], byLane = {};
   for (const r of W.runs) {
     if (r.data?.parent || !r.data?.lane || ['withdrawn', 'filled'].includes(r.state)) continue;   // a child run is its parent's work
-    if (r.state === 'running' || QUEUED.includes(r.state) || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
+    if (LIVE.includes(r.state) || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
   }
   for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l))
     out.push({ kind: 'lane', id: W.lane(l), why: `${plural(rs.length, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}` });

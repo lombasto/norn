@@ -2,7 +2,7 @@
 // main branch, <state>/mq/merge-<lane>-<key> (detached), merges the lane there, and opens the PR of the lane branch with
 // `norn merge-land` (mergeland.mjs: main only takes the owner-approved PR, Norn never pushes it). Up to policy.merge.parallel merges run at once
 // (default 2); the owner's checkout is never a merge's. This leaf module holds the paths, the
-// slot keys and the worktree's make / remove / sweep: git and path only (runs.mjs and mergebrief.mjs import it).
+// slot keys, main's tip and the worktree's make / remove / sweep: git and path only (runs.mjs, mergebrief.mjs and mergeq.mjs import it).
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeGit } from './dlvgit.mjs';
@@ -26,13 +26,19 @@ const isMergeWtName = n => /^merge-[\w.-]+$/.test(n);
 // lock keys (runs.lockPath), never files in the repo: the merge slots of a repo
 export const slotKey = (repo, i) => fwd(path.join(repo, `.norn-merge-slot-${i}`));
 
-// the commit of the first ref that exists
-function firstRef(repo, names, git) {
-  for (const n of names) { const s = git(repo, ['rev-parse', '--verify', '--quiet', n + '^{commit}'], { allowFail: true }); if (s?.trim()) return s.trim(); }
-  return null;
+/** these full ref names -> Map(name -> commit), in ONE for-each-ref (ENGINE-GIT, DEC-88; was a rev-parse each). Its patterns also match the refs below a name
+ * (refs/heads/a matches refs/heads/a/b): ask the map for the exact name */
+export const refsOf = (repo, names, git) => new Map((git(repo, ['for-each-ref', '--format=%(refname)%09%(objectname)', ...names], { allowFail: true }) || '')
+  .split(/\r?\n/).filter(Boolean).map(l => l.split('\t')));
+/** main's names in the order that counts: the remote's (what GitHub has; a checkout's local main may be stale), else the local one */
+export const mainNames = ({ main = 'main', remote = 'origin' } = {}) => [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`];
+/** the commit of the first of these names the map holds, or null */
+export const firstOf = (refs, names) => names.map(n => refs.get(n)).find(Boolean) ?? null;
+/** the tip main lands on: the commit of the first of mainNames there is, or null */
+export function mainTip(repo, { main, remote, git = makeGit() } = {}) {
+  const names = mainNames({ main, remote });
+  return firstOf(refsOf(repo, names, git), names);
 }
-/** the tip main lands on: the remote's main when the repo has that remote, else the local main */
-export const mainTip = (repo, { main = 'main', remote = 'origin', git = makeGit() } = {}) => firstRef(repo, [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`], git);
 
 /**
  * The merge worktree wt of repo, detached at main's tip: made when missing, kept when it is already a worktree (a HANDOFF's resume

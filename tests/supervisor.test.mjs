@@ -4,7 +4,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
@@ -320,7 +319,7 @@ test('K3 round 2: a run the supervisor starts itself (auto-resume) breaks away f
 
 // proc-hygiene (5): the census families under the sweep's evidence rules - parent gone (a reused pid counts as gone), no live run above,
 // older than 2 h - each with its evidence; a suspended-at-birth one says so
-test('proc-hygiene derelicts: orphaned watchers, git, scans, kill helpers, Claude shells, hooks; a live parent, a live run, youth or another program spare it', async () => {
+test('proc-hygiene derelicts: orphaned watchers, git, scans, kill helpers, Claude shells, hooks, job guards; a live parent, a live run, youth or another program spare it', async () => {
   const { derelicts, derelictLine } = await import('../engine/lib/strays.mjs');
   const now = Date.parse('2026-11-19T16:40:00Z'), h = n => now - n * 3600e3;
   const procs = [
@@ -332,18 +331,22 @@ test('proc-hygiene derelicts: orphaned watchers, git, scans, kill helpers, Claud
     { pid: 14, ppid: 996, name: 'getprocaddr64.exe', created: h(3), cmd: 'getprocaddr64 ExitProcess 143 5' },
     { pid: 15, ppid: 995, name: 'node.exe', created: h(20), cmd: '"C:/n/node.exe" "C:/norn/engine/bin/norn.mjs" mail check --inject --run RUN-1 --state "C:/s"' },
     { pid: 16, ppid: 994, name: 'bash.exe', created: h(4), cmd: 'bash -c -l source C:/h/.claude/shell-snapshots/snapshot-bash-1.sh' },
+    { pid: 17, ppid: 993, name: 'norn-jobguard-0123456789ab.exe', created: h(9), cmd: '"C:\\norn\\bin\\norn-jobguard-0123456789ab.exe" run 120000 - "git ls-tree HEAD"', threads: 1, cpu: 0 },   // the child of a bounded git call
+    { pid: 18, ppid: 992, name: 'meta-jobguard-0123456789ab.exe', created: h(9), cmd: 'C:\\norn\\meta-jobguard-0123456789ab.exe run 30000 C:\\r "git status"' },   // the same, the C# helper
     { pid: 20, ppid: 1, name: 'git.exe', created: h(9), cmd: 'git fetch' },   // parent alive
     { pid: 21, ppid: 999, name: 'git.exe', created: h(1), cmd: 'git status' },   // young
     { pid: 22, ppid: 999, name: 'grep.exe', created: h(9), cmd: 'grep foo' },   // not a watcher
     { pid: 23, ppid: 999, name: 'Code.exe', created: h(9), cmd: 'code' },   // not a family
+    { pid: 24, ppid: 999, name: 'meta-jobguard-0123456789ab.exe', created: h(9), cmd: 'C:\\norn\\meta-jobguard-0123456789ab.exe hold 31 meta-run-31-1' },   // holds a run's job
     { pid: 30, ppid: 31, name: 'tail.exe', created: h(9), cmd: 'tail -f x' },   // under a live run
     { pid: 31, ppid: 999, name: 'node.exe', created: h(9), cmd: 'supervisor.mjs' },
     { pid: 40, ppid: 41, name: 'git.exe', created: h(9), cmd: 'git log' },   // its parent pid now names a YOUNGER process: reused = gone
     { pid: 41, ppid: 1, name: 'notepad.exe', created: h(1), cmd: 'notepad' },
   ];
   const d = derelicts(procs, { live: new Set([31]), now, self: -1 });
-  assert.deepEqual(d.map(x => [x.pid, x.kind]), [[10, 'watcher'], [11, 'watcher'], [12, 'git'], [13, 'process-scan'], [14, 'kill-helper'], [15, 'mail-hook'], [16, 'shell'], [40, 'git']]);
+  assert.deepEqual(d.map(x => [x.pid, x.kind]), [[10, 'watcher'], [11, 'watcher'], [12, 'git'], [13, 'process-scan'], [14, 'kill-helper'], [15, 'mail-hook'], [16, 'shell'], [17, 'jobguard'], [18, 'jobguard'], [40, 'git']]);
   assert.match(derelictLine(d.find(x => x.pid === 12)), /^derelict git pid 12 git\.exe: parent 998 gone, no live run above it, 5\.0 h old, suspended at birth \(1 thread, no CPU\): stop it \(taskkill \/PID 12 \/F \| kill 12\)$/, 'the advice ends one process, never taskkill /T (RM-a-90)');
+  assert.match(derelictLine(d.find(x => x.pid === 17)), /^derelict jobguard pid 17 norn-jobguard-0123456789ab\.exe: parent 993 gone, .*, suspended at birth \(1 thread, no CPU\): stop it/);
   assert.doesNotMatch(d.find(x => x.pid === 10).evidence, /suspended/);
 });
 
@@ -445,7 +448,7 @@ test('S6 (n) a member left whose start is refused (its limit opened since the ti
   assert.ok(log.includes(`check-in on fake crash -> run again on fake ${next.id}`), log);
 });
 
-// CI-RED-18A9C0A R2 (ask.test cold, CI: "RUN-2 lost (heartbeat 5 s old)"): the supervisor's OS start-time probe (a PowerShell
+// CI-RED-18A9C0A R2 (a helper run on CI: "RUN-2 lost (heartbeat 5 s old)"): the supervisor's OS start-time probe (a PowerShell
 // spawn on Windows, 0.5-2.4 s on a slow runner) ran SYNC before its first beat - until it returned only the launcher's birth hb
 // existed and a 3 s staleMs sweep marked the healthy run lost. META_TEST_PROBE_DELAY_MS makes the probe slower than staleMs.
 // RM-a-116 (RUN-a-2741): a sweep from the run's start also timed the supervisor's own node start, seconds on a loaded machine. The fix is

@@ -1,14 +1,14 @@
 // Port of meta/dash/tests/policy.test.mjs onto the engine policy (machine budget vs project policy, design D11).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
 import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const budget=()=>({max_claude_workers:8,max_codex:5,max_astra:5,max_sol:5,usage_rate_cap_pct_per_h:0.43,reset:'2026-11-04T08:00 local',
   calib_time_utc:'2026-10-30T19:45:00Z',calib_pct:64,usd_per_pct:8.18,checkin_model:'claude-opus-5-5',checkin_effort:'medium',
   claude_model:'claude-opus-5-5',claude_effort:'medium',codex_astra_effort:'xhigh',codex_sol_effort:'medium',weekly_stop_pct:95});
-const policy=()=>({dispatch_window:{max:8,order:['x']},lanes:{}});
+const policy=()=>({lanes:{x:{note:'kept'}}});
 
 test('every setting has one home, help text, recommended value and cost line; scope = machine | project',()=>{
   const keys=new Set();
@@ -21,21 +21,21 @@ test('every setting has one home, help text, recommended value and cost line; sc
   const v=settingsView(merged(budget(),policy()),{quietFile:'/x/common-rules.txt'});
   assert.equal(v.find(s=>s.key==='policy.context.implementer.handoff_k').value,300,'defaults fill a missing policy block');
   assert.equal(v.find(s=>s.key==='weekly_stop_pct').value,95);
-  assert.equal(v.find(s=>s.key==='reserve_pct_for_doors').value,5,'machine default');
+  assert.equal(v.find(s=>s.key==='chat_hold_min').value,30,'machine default');
   assert.equal(v.find(s=>s.key==='policy.cadence.checkin_interval_min').home,'project.json policy.cadence.checkin_interval_min');
   assert.equal(v.find(s=>s.key==='max_codex').home,'machine budget.json max_codex');
   assert.equal(v.find(s=>s.key==='rules.quiet_gpu').home,'/x/common-rules.txt');
   assert.equal(v.find(s=>s.key==='rules.quiet_gpu').readonly,true,'the house rule line (QUIET / GPU lock) shown read-only');
   // D11: account-wide limits are machine scope, rules are project scope
   for(const k of ['max_claude_workers','max_codex','weekly_stop_pct','calib_pct','checkin_model','desired_burn_pct_per_h'])assert.equal(scopeOf(k),'machine',k);
-  for(const k of ['policy.speed_mode.A','policy.context.runner.handoff_k','policy.dispatch_window.max'])assert.equal(scopeOf(k),'project',k);
+  for(const k of ['policy.speed_mode.A','policy.context.runner.handoff_k','policy.pr.stuck_h'])assert.equal(scopeOf(k),'project',k);
 });
 
 test('applySettings validates (400) and changes only the named keys; split returns the two files',()=>{
   const b=merged(budget(),policy());
   const out=applySettings(b,{'policy.context.implementer.handoff_k':310,'max_sol':4,'policy.speed_mode.D':false,'policy.executors.review.executor':'kestrel-implementer'},{agents:['kestrel-implementer','kestrel-planner','kestrel-runner']});   // a project's own agents (META-OOTB F-2: extra.agents)
   assert.equal(out.policy.context.implementer.handoff_k,310);assert.equal(out.max_sol,4);assert.equal(out.policy.speed_mode.D,false);
-  assert.equal(out.policy.executors.review.executor,'kestrel-implementer');assert.equal(out.policy.dispatch_window.order[0],'x','untouched keys survive');
+  assert.equal(out.policy.executors.review.executor,'kestrel-implementer');assert.equal(out.policy.lanes.x.note,'kept','untouched keys survive');
   assert.equal(b.max_sol,5,'input not mutated');
   const s=split(out);assert.equal(s.budget.max_sol,4);assert.equal(s.budget.policy,undefined);assert.equal(s.policy.speed_mode.D,false);
   const bad=[{'nope':1},{'max_codex':99},{'policy.context.implementer.handoff_k':95,'policy.context.implementer.no_new_step_k':100},
@@ -44,11 +44,23 @@ test('applySettings validates (400) and changes only the named keys; split retur
   for(const c of bad)assert.throws(()=>applySettings(b,c),e=>e.status===400,JSON.stringify(c));
 });
 
+// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days, dispatch_window.max); a file of before that still holds one
+const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2,'policy.dispatch_window.max':8};
+test('a budget or project file that still holds a setting that went loads and saves: no row shows it, setting it is refused, the save keeps the rest',()=>{
+  const b=merged(budget(),policy());
+  for(const [k,v] of Object.entries(GONE)){const ps=k.split('.');let o=b;for(const p of ps.slice(0,-1))o=(o[p]??={});o[ps.at(-1)]=v;}
+  const rows=settingsView(b,{quietFile:'/x/common-rules.txt'}).map(s=>s.key),out=applySettings(b,{max_sol:4});
+  for(const [k,v] of Object.entries(GONE)){assert.ok(!rows.includes(k),k);assert.equal(getPath(out,k),v,k+' stays in its file');
+    assert.throws(()=>applySettings(b,{[k]:v}),e=>e.status===400&&/Unknown setting/.test(e.message),k);}
+  assert.equal(out.max_sol,4);assert.equal(out.weekly_stop_pct,95);
+  assert.doesNotMatch(Object.values(generatedLines(b)).join('\n'),/reserve/);
+});
+
 test('generated prompt lines come from the policy and rewrite only marked lines',()=>{
   const p=merged(budget(),structuredClone(POLICY_DEFAULTS));p.policy.context.implementer.handoff_k=310;p.policy.iteration.escalation_multiplier=3;
   const lines=generatedLines(p);
   assert.match(lines['context.implementer'],/past ~270k; at ~310k/);assert.match(lines['iteration'],/~3x its round estimate/);
-  assert.match(lines['checkin'],/weekly guard 95 %, reserve 5 % for doors, desired burn 0.4 %\/h/,'machine keys feed the check-in line');
+  assert.match(lines['checkin'],/weekly guard 95 %, desired burn 0.4 %\/h/,'machine keys feed the check-in line');
   const doc='keep 1\nHANDOFF: old ~90k ~110k <!-- policy:context.implementer -->\nkeep 2 <!-- policy:unknown -->\n';
   const r=rewriteMarked(doc,lines);
   assert.equal(r.text.split('\n')[0],'keep 1');assert.match(r.text.split('\n')[1],/~310k.*<!-- policy:context\.implementer -->$/);
@@ -150,7 +162,7 @@ test('dwarves S5b: policy.crew.memory - default off; a yes / no Settings row rig
 // RM-b-33 S1 (owner DIR-b-5): the header mood - its top end, three edges (% of the top) and the colour switch, one Settings sub (voice/mood)
 test('the mood settings save and read back: policy.voice.mood_top, the three edges, policy.voice.mood_colour; edges not strictly rising, or the top edge at or past 100, are refused',()=>{
   const keys=['policy.voice.mood_colour','policy.voice.mood_top','policy.voice.mood_uneasy','policy.voice.mood_angry','policy.voice.mood_furious'];
-  for(const k of keys){const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(k),'project');assert.ok(s.readers.includes('dashboard header'),k+' names its reader');}
+  for(const k of keys){const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(k),'project');assert.match(s.readers[0],/^dashboard header /,k+' names its reader');}
   const b=merged(budget(),policy()),view=settingsView(b,{quietFile:'/x/common-rules.txt'});
   assert.deepEqual(keys.map(k=>view.find(x=>x.key===k).value),[true,100,25,50,75],'the defaults fill a missing policy block');
   const r=applySettings(b,{'policy.voice.mood_top':40,'policy.voice.mood_uneasy':10,'policy.voice.mood_angry':30,'policy.voice.mood_furious':90,'policy.voice.mood_colour':false});
@@ -163,7 +175,7 @@ test('the mood settings save and read back: policy.voice.mood_top, the three edg
 
 // RM-b-33 S2: his header face follows the band - one switch beside the colour, in the same sub, read by the dashboard header
 test('policy.voice.mood_face saves and reads back, default on',()=>{
-  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_face');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.ok(s.readers.includes('dashboard header'));
+  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_face');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.match(s.readers[0],/^dashboard header /);
   assert.equal(POLICY_DEFAULTS.voice.mood_face,true);
   const b=merged(budget(),policy());assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
   const off=applySettings(b,{'policy.voice.mood_face':false});assert.equal(off.policy.voice.mood_face,false);
@@ -172,7 +184,7 @@ test('policy.voice.mood_face saves and reads back, default on',()=>{
 });
 // RM-b-33 S3: at the furious band his face yells in a short burst - one switch beside the face, in the same sub, read by the dashboard header
 test('policy.voice.mood_frenzy saves and reads back, default on',()=>{
-  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_frenzy');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.ok(s.readers.includes('dashboard header'));
+  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_frenzy');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.match(s.readers[0],/^dashboard header /);
   assert.equal(POLICY_DEFAULTS.voice.mood_frenzy,true);
   const b=merged(budget(),policy());assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
   const off=applySettings(b,{'policy.voice.mood_frenzy':false});assert.equal(off.policy.voice.mood_frenzy,false);
