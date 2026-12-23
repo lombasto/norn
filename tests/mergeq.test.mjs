@@ -4,7 +4,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, laneId } from '../engine/lib/records.mjs';
@@ -18,7 +17,7 @@ import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, pickBatch, merge
 import { mainTip } from '../engine/lib/mergewt.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
-import { tick, gateProbes } from '../engine/lib/tick.mjs';
+import { tick } from '../engine/lib/tick.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 import { waitForSync, supervisorAlive } from './helpers/wait.mjs';

@@ -12,7 +12,6 @@ import { rmSlim } from '../engine/dash/routes/roadmap.mjs';
 import { worstState } from '../engine/dash/cells.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
-import { decorate } from '../engine/dash/docs.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };

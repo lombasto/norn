@@ -4,13 +4,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { notify, NotifyError } from '../engine/lib/notify.mjs';
-import { validate, MACHINE_SCHEMA } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');

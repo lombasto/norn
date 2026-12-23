@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { SECTIONS, sectionOf, settingsFor, settingsView, applySettings, withDefaults, getPath, split } from '../engine/lib/policy.mjs';
+import { SECTIONS, sectionOf, settingsFor, settingsView, withDefaults, getPath } from '../engine/lib/policy.mjs';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
 import { matchText, searchText, levelCounts, setHead } from '../engine/dash/pages/settings.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';

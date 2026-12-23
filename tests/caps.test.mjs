@@ -9,8 +9,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ADAPTERS, capsOf, capsMatrix, formatCapsMatrix, chatExecutors } from '../engine/lib/harness/index.mjs';
 import { toolsWhy } from '../engine/lib/chat.mjs';
-import { CAP_KEYS, HOOKS, RESUME_STYLES } from '../engine/lib/harness/common.mjs';
-import os from 'node:os';
 import { loadPresets, expandPresets, presetExe } from '../engine/lib/presets.mjs';
 import { checkProject, loadProject } from '../engine/lib/config.mjs';
 import { main } from '../engine/bin/norn.mjs';

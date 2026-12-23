@@ -1,14 +1,12 @@
 // META-ONBOARD S2 (SPEC 3.1): prerequisite install hints - printed, never run. hint() is pure: platform + /etc/os-release text injected.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PREREQS, hint, linuxFamily, nodeOk } from '../engine/lib/prereqs.mjs';
+import { PREREQS, hint } from '../engine/lib/prereqs.mjs';
 import { discover } from '../engine/lib/paths.mjs';
 import * as H from '../engine/lib/harness/index.mjs';   // a namespace: row (b) reds on its own while the bar has no home there
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID="24.04"\n';
-const MINT = 'NAME="Linux Mint"\nID=linuxmint\nID_LIKE="ubuntu debian"\n';
 const FEDORA = 'NAME="Fedora Linux"\nID=fedora\nVERSION_ID=41\n';
-const ROCKY = 'NAME="Rocky Linux"\nID="rocky"\nID_LIKE="rhel centos fedora"\n';
 const ARCH = 'NAME="Arch Linux"\nID=arch\n';
 
 test('S9 (a) every PREREQS entry: required flag, why, a command per family and an https source; only node and git are required', () => {

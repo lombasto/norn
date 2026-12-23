@@ -5,13 +5,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseReset } from '../engine/lib/cost.mjs';
-import { loadProject } from '../engine/lib/config.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 
-import { HERE, ENGINE, FIX, SID, CSID, budget0, walkFiles, projectFile, fixture } from './helpers/dash-fixture.mjs';
+import { budget0, fixture } from './helpers/dash-fixture.mjs';
 import { GROK } from './helpers/command-matrix.mjs';
 import { loadTab, renderTab } from '../engine/dash/ui.mjs';
 import { renderStatus } from '../engine/dash/shell.mjs';

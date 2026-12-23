@@ -6,12 +6,11 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkProject, loadProject, loadMachine, ConfigError } from '../engine/lib/config.mjs';
-import { providerProblems, executorInfo, capsOfRun, capDefault, cliMode, providersOf, executorExtra, BUILTIN } from '../engine/lib/executors.mjs';
+import { checkProject, loadMachine, ConfigError } from '../engine/lib/config.mjs';
+import { providerProblems, executorInfo, capsOfRun, capDefault, cliMode, executorExtra, BUILTIN } from '../engine/lib/executors.mjs';
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { liveRuns } from '../engine/lib/capacity.mjs';
 import { stopRun } from '../engine/lib/stop.mjs';
@@ -24,7 +23,6 @@ import { settingsView, generatedLines } from '../engine/lib/policy.mjs';
 import { GROK } from './helpers/command-matrix.mjs';
 import { runEnded } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { jargonIn } from './helpers/jargon.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(HERE, '..');

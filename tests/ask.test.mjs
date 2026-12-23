@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +10,7 @@ import { stopOrphans } from '../engine/lib/stop.mjs';
 import { RunError, RunRefused } from '../engine/lib/runerrors.mjs';
 import { POLICY_DEFAULTS, SETTINGS } from '../engine/lib/policy.mjs';
 import { loadState } from '../engine/lib/records.mjs';
-import { askPlan, askStart, askWait, coldBrief, forkPrompt, transcriptTail, checkIsolation, hashFile, noforkFile, TAIL_LINES } from '../engine/lib/ask.mjs';
+import { askPlan, askStart, askWait, coldBrief, forkPrompt, checkIsolation, hashFile, noforkFile } from '../engine/lib/ask.mjs';
 import { helperBrief } from '../engine/lib/delegate.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';

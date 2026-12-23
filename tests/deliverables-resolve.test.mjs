@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record } from '../engine/lib/records.mjs';
@@ -11,7 +10,6 @@ import { scanRepo, makeGit } from '../engine/lib/dlvgit.mjs';
 import { deliverablesView, deliverableConfig, formatDeliverable, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import { parseReady } from '../engine/lib/ready.mjs';
 import { readyGate } from '../engine/lib/dod.mjs';
-import { renderDeliverable } from '../engine/dash/ui.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';

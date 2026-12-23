@@ -3,13 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { planMigration, runMigration, readSources, MigrationError, planRunBase, planRunModels } from '../engine/lib/migrate.mjs';
 import { loadState, readEvents, recordsFile, record } from '../engine/lib/records.mjs';
-import { renderQuestions } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +16,6 @@ const META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
 const NOW = new Date('2026-10-31T02:10:00Z');
 const tmp = () => mkTmp('meta-mig-');
 const src = () => readSources(FIX);
-const lines = f => fs.readFileSync(path.join(FIX, f), 'utf8').replace(/^\uFEFF/, '').split('\n');
 let cached = null;
 const migrated = () => {
   if (cached) return cached;

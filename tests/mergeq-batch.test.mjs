@@ -3,22 +3,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record, loadState } from '../engine/lib/records.mjs';
-import { renderMergeBrief, briefMarker } from '../engine/lib/mergebrief.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { briefMarker } from '../engine/lib/mergebrief.mjs';
 import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { lockPath } from '../engine/lib/wtlock.mjs';
-import { deliverablesView, askDeliverable, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mergeqRun, loadBatch, loadMq, setBatching, mqProbe, pickBatch, queueSkips } from '../engine/lib/mergeq.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
-import { makeGit } from '../engine/lib/dlvgit.mjs';
-import { tick, gateProbes } from '../engine/lib/tick.mjs';
+import { gateProbes } from '../engine/lib/tick.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
-import { waitForSync, supervisorAlive } from './helpers/wait.mjs';
 
 const tmp = p => mkTmp('meta-mq-' + p + '-');
 test.after(cleanTmp);
@@ -37,18 +33,6 @@ function cli(argv, env = {}) {
   const o = [], e = [];
   const code = main(argv, env, s => o.push(s), s => e.push(s));
   return { code, out: o.join('\n'), err: e.join('\n') };
-}
-const P = { name: 'norn', root: '/h/dev/sdd-codex', meta: '/h/dev/sdd-codex', deliverables: { main: 'main' }, policy: {} };
-const O = { lane: 'meta-vis', branch: 'feat/vis', worktree: '/h/dev/sdd-codex-vis', notes: '/h/r/meta-vis/MERGE-NOTES.md' };
-
-// a live run holding worktree wt: a running record + a fresh heartbeat + its lock (what the supervisor keeps)
-function liveRun(state, locks, { lane, worktree, stage = 'S3' }) {
-  const e = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, worktree: fwd(worktree), stage, brief: 'x' } }, { views: false });
-  fs.mkdirSync(path.join(state, 'hb'), { recursive: true });
-  fs.writeFileSync(path.join(state, 'hb', e.id + '.hb'), '{}');
-  fs.mkdirSync(locks, { recursive: true });
-  fs.writeFileSync(lockPath(locks, worktree), JSON.stringify({ run: e.id, pid: 1, ts: new Date().toISOString() }));
-  return e.id;
 }
 
 // ---------- piece 3: batch + bisect ----------

@@ -13,7 +13,6 @@ import { scan, importPlan, catalogueOf, AdoptError, draftFacts, proposalOf, adop
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
 const FIX = path.join(HERE, 'fixtures', 'adopt'), GOLD = path.join(HERE, 'golden', 'adopt');
 const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 /** a repo at <dir> with files { path: text } committed on main (none = an empty repo, no commit) */
@@ -43,10 +42,6 @@ function sample() {
   const load = () => loadProject(file, { meta: b });
   return { b, root, file, pdir, load, state: load().state };
 }
-const meta = (args, env = {}) => {
-  const r = spawnSync(process.execPath, [META, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_NO_TICK: '1', ...env } });
-  return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
-};
 const items = state => Object.values(loadRoadmap(state).items);
 
 // ---------- the scan ----------

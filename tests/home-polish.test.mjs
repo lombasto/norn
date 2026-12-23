@@ -10,7 +10,6 @@ import { homeEvents, renderThread, checkinFacts, checkinLine, checkinFull, pickP
 import { parseLedgerLine } from '../engine/dash/ledger.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { icon } from '../engine/dash/icons.mjs';
-import { record } from '../engine/lib/records.mjs';
 import { ENGINE, fixture } from './helpers/dash-fixture.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
