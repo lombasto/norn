@@ -460,14 +460,16 @@ export function laneState(s) {
 export const takenOver = (r, runs) => (([...LIVE, 'withdrawn'].includes(r.state) && r.data?.stage) ? workOf(runs).findLast(x => x.data?.lane === laneNameIn(r.data.lane, r.home) && x.data.stage === r.data.stage && ts(x.created) > ts(r.created)) ?? null : null);
 // a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2). First its work went on here: this home ran
 // the stage that waits there, or ran on the lane of that name after that home parked it (22 December: home a, paused for 10 days, read "1 run queued there -
-// home a moves it next" for four stages merged here a week before). Then a run live there; the lane's park; its work landed there (its newest
+// home a moves it next" for four stages merged here a week before); a run that still waits there would do that work twice once that home runs again, and only
+// that home can withdraw it. Then a run live there; the lane's park; its work landed there (its newest
 // merged deliverable, not reverted since: Old, as today's row has it), or - no copy says it - the scan has its branch on main (C1 round 2 F10, a/hand-landing);
 // else its newest run there. Only a run that waits, or work nobody says landed, is that home's to move; a line that rests on an old copy says its age
 function away(c) {
   const { s, l, now, park } = c, h = s.home, a = s.away ?? { runs: [], dlvs: [] }, there = a.runs.filter(x => x.state !== 'filled').sort((x, y) => ts(x.created) - ts(y.created)), last = there.at(-1) ?? null;
   const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
   const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), took = live.length ? null : (last && takenOver(last, s.mine)) ?? (park ? workOf(s.mine).findLast(x => ts(x.created) > ts(park.ts)) : null);
-  if (took) return c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}`, 'nobody', took.created, 'old');
+  if (took) { const twice = QUEUED.includes(last?.state) ? last.id : null;
+    return c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}${twice ? `; ${twice} still waits in home ${h}'s queue: withdraw it there before that home runs again` : ''}`, 'nobody', took.created, twice ? 'away' : 'old'); }
   const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayOf(s.copied)})` : '';
   if (live.length && !aged) c.until.push(s.copied + D);
   for (const st of ['running', ...QUEUED]) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
