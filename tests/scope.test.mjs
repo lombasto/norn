@@ -233,6 +233,15 @@ test('a pattern counts from the folder before it: "$TEMP"* is one beside the lan
     [null, 'rm -rf "$TEMP"/run-*', 'rm -rf "$TEMP"/{a,b}/x', 'rm -rf *.egg-info sub/*']]);
 });
 
+test('through a link that leads outside: what lies behind it is refused, the link itself and the folder that holds it pass (rm takes the link, never what is in it)', () => {
+  const { T, wt, other, run, ps } = shellWorld(), link = /goes through a link that leads outside .*: delete the link itself, with no slash behind it$/;
+  fs.mkdirSync(path.join(other, 'pkg')); fs.mkdirSync(path.join(T, 'copy'));
+  for (const d of [path.join(T, 'copy'), wt]) fs.symlinkSync(other, path.join(d, 'node_modules'), 'junction');
+  table(run, [[link, 'rm -rf "$TEMP/copy/node_modules/"', 'rm -rf "$TEMP"/copy/node_modules/*', 'rm -rf "$TEMP"/copy/*/', 'rm -rf "$TEMP"/copy/*/pkg', 'rm -rf "$TEMP/copy/node_modules/pkg"', 'cd "$TEMP/copy/node_modules" && rm -rf pkg', 'rm -rf node_modules/', 'rm -rf */pkg'],
+    [null, 'rm -rf "$TEMP/copy/node_modules"', 'rm -rf "$TEMP/copy"', 'rm -rf "$TEMP"/copy/*', 'rm -rf node_modules', 'rm -rf */dist']]);
+  table(ps, [[link, 'Remove-Item -Recurse "$env:TEMP/copy/node_modules/*"'], [null, 'Remove-Item -Recurse "$env:TEMP/copy/node_modules"']]);
+});
+
 test('a loop over names: refused, for nobody follows what its variable holds, and the refusal says to write the names out; a loop whose delete names no variable of it passes', () => {
   const loop = v => new RegExp(`\\(\\$${v} changes in a loop\\): write the names out, as in \`rm -rf dist build\`$`);
   table(shellWorld().run, [[loop('d'), 'for d in dist build; do rm -rf "$d"; done', 'for d in /x /y\ndo\nrm -rf "$d"\ndone'], [loop('i'), 'for i in 1 2; do rm -rf "$TEMP/run$i"; done'], [loop('TEMP'), 'for TEMP in / /x; do\nrm -rf "$TEMP"; done'],

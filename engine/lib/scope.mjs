@@ -257,17 +257,39 @@ function checkGh(a) {
   return null;
 }
 
-// A recursive delete passes where every path its word can stand for, from every folder the shell can stand in, is the run's own
+// A recursive delete passes where every path its word can stand for, from every folder the shell can stand in, is the run's own: as it is written, and on the disk
 const UP = /(^|[\\/])\.\.([\\/]|$)/;
-/** what is wrong with a recursive delete of one word: 'unknown' | 'outside'; null = nothing */
+/** is a path, as it is written, in one of the folders? Compared step by step upwards: only the disk can read a short name (LONGNA~1), and it follows a link on the way */
+const within = (p, own) => own.includes(norm(p)) || (path.dirname(p) !== p && within(path.dirname(p), own));
+/** where a path leads on the disk. Each step is taken there, as the system does it: `..` behind a link is the folder above the link's target */
+function onDisk(from, p) {
+  let d = path.isAbsolute(p) ? path.parse(path.resolve(p)).root : realPath(from);
+  for (const k of p.slice(path.parse(p).root.length).split(/[\\/]+/)) d = k === '..' ? path.dirname(d) : k === '' || k === '.' ? d : realPath(path.join(d, k));
+  return d;
+}
+/** does a pattern find anything outside the folders `own`? A link leads there: "$TEMP"/copy/*\/ goes into every folder. dir: where it begins; parts: the pattern, one per folder ('' = what is in it) */
+function strays(dir, [part, ...more], own) {
+  const out = !own.some(r => under(dir, r)), g = part.search(PATTERN), name = fold(plain(g < 0 ? part : part.slice(0, g)));
+  if (!part && !more.length) return out;
+  let found;
+  try { found = fs.readdirSync(dir, { withFileTypes: true }).filter(e => (g < 0 ? fold(e.name) === name : fold(e.name).startsWith(name))); } catch { return false; /* no folder there: it finds nothing */ }
+  return more.length ? found.some(e => strays(e.isSymbolicLink() ? norm(realPath(path.join(dir, e.name))) : `${dir}/${fold(e.name)}`, more, own)) : out && found.length > 0;
+}
+/** what is wrong with a recursive delete of one word: 'unknown' | 'outside' | 'link' (it goes through one that leads out); null = nothing */
 function fault(w, sh, c) {
-  const own = [c.worktree, ...c.free], paths = expand(w, sh)?.filter(Boolean).map(t => native(t, sh));   // an empty word deletes nothing
+  const own = [c.worktree, ...c.free], real = own.map(r => norm(realPath(r)));
+  const paths = expand(w, sh)?.filter(Boolean).map(t => native(t, sh));   // an empty word deletes nothing
   if (!paths || paths.includes(null)) return 'unknown';
   for (const t of paths) {
     // a pattern counts from the folder before it: "$TEMP"* is one in the folder above. `..` behind a pattern can lead anywhere
     const g = t.search(PATTERN), head = g < 0 ? t : t.slice(0, g).replace(/[^\\/]*$/, ''), rest = t.slice(head.length), dir = plain(head) || '.';
     if (UP.test(rest) || (!sh.cwd && !path.isAbsolute(dir))) return 'unknown';
-    for (const from of path.isAbsolute(dir) ? ['.'] : sh.cwd) if (!own.some(r => under(norm(path.resolve(from, dir)), r))) return 'outside';
+    const into = g >= 0 || /(^|[\\/])\.{0,2}$/.test(dir);   // what is in the folder goes; else the word itself, and of a link only the link
+    for (const from of path.isAbsolute(dir) ? ['.'] : sh.cwd) {
+      const abs = path.resolve(from, dir), at = norm(into ? onDisk(from, dir) : path.join(onDisk(from, path.dirname(dir)), path.basename(abs)));
+      if (!within(abs, own)) return 'outside';
+      if (!real.some(r => under(at, r)) || strays(at, rest.split(/[\\/]+/).filter(x => x !== '.'), real)) return 'link';
+    }
   }
   return null;
 }
@@ -282,6 +304,7 @@ function checkTarget(w, sh, c) {
     [sh.cwd?.length > 1 && passes({ cwd: sh.cwd.slice(-1) }), `: the cd before it may have failed, and the path then counts from another folder: join the two with &&, or write the path out, as in "${T}/name"`],
     [bad === 'unknown' && loop, `: Norn cannot tell where that is ($${loop} changes in a loop): write the names out, as in \`rm -rf dist build\``],
     [bad === 'unknown', `: Norn cannot tell where that is (an unknown variable or directory): write the path out, as in "${T}/name"`],
+    [bad === 'link', ` goes through a link that leads outside this run's working directories (${dirs}): delete the link itself, with no slash behind it`],
     [true, ` is outside this run's working directories (${dirs}): delete only inside those; ${T} is your lane's own folder`]].find(([is]) => is);
   return no('H-rm-outside', `rm -r ${text}${why}`);
 }
