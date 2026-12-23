@@ -6,7 +6,7 @@
 //                    with { routine, why }. STOPPED / HANDOFF / no-result / an unpushed head / a question by the run: a model.
 //   debounce       - run ends within policy.checkin.debounce_min wake ONE tick (at the oldest new end + the window).
 //   lane levels    - full (today) | on-end (its running / stall / idle facts never wake: a long design run is not re-reviewed
-//                    while it runs) | none (merge-line-only lanes: none of its run facts wake; forced ticks still read STATUS).
+//                    while it runs) | none (none of its run facts wake; forced ticks still read STATUS).
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
@@ -21,7 +21,7 @@ export const checkinPolicy = policy => ({ ...POLICY_DEFAULTS.checkin, ...(policy
 
 /** the check-in level of a lane: none | on-end | full (a lane in both lists = none, the narrower promise) */
 export const laneLevel = (cp, lane) => (laneMatch(cp.none_lanes, lane) ? 'none' : laneMatch(cp.on_end_lanes, lane) ? 'on-end' : 'full');
-export const isMergeRun = d => isMergeStage(d?.stage) || /(^|[-_])merge$|^mq$/i.test(String(d?.lane || ''));
+export const isMergeRun = d => isMergeStage(d?.stage) || /(^|[-_])merge$/i.test(String(d?.lane || ''));
 
 // ---------- routine ends ----------
 /** a ref is on the remote: the worktree's remote-tracking branch is at (or past) the head - local refs only, no fetch */
