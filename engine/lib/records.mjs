@@ -720,7 +720,7 @@ function slopRuleData(g, by) {
 // `via` of an owner act: dashboard | talk | chat | cli (the owner's own terminal: norn lane new --task, META-OOTB F-1), or chat:<client> stamped by the meta MCP server from its launch args (H1).
 export const VIA_CLIENT_RE = /^chat:[a-z0-9][a-z0-9._-]{0,30}$/;
 const via = (v, allowed) => { if (!(typeof v === 'string' && VIA_CLIENT_RE.test(v))) oneOf(v, 'via', allowed); };
-// A migrated record keeps its legacy author (S2): the importer writes as role migration, data.legacy_by names who ruled.
+// A record role migration wrote names who ruled in data.legacy_by (norn adopt's imported lines; stored rows of the first import).
 export const authorOf = it => (it.by === 'migration' && it.data?.legacy_by) || it.by;
 const isOwnerRecord = it => it && (it.kind === 'directive' || (it.kind === 'question' && ['answered', 'applied'].includes(it.state))
   || (it.kind === 'decision' && OWNER.includes(authorOf(it))));
@@ -959,7 +959,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if ((ev === 'start' || ev === 'queue') && d.after !== undefined && !(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string'))))
       bad('after must be a list of {kind, id, state}');
     if ((ev === 'start' || ev === 'queue') && d.inputs !== undefined) list(d.inputs, 'inputs');
-    if (ev === 'end') { oneOf(d.outcome, 'outcome', ['done', 'stopped', 'handoff', 'no-result', 'crash', 'limit', 'auth', 'nudged', ...(target?.data?.kind === 'interactive' ? ['ended'] : []),...(by === 'migration' ? ['legacy'] : [])]); if (d.exit !== null && !Number.isInteger(d.exit)) fail('exit must be an integer or null'); }
+    if (ev === 'end') { oneOf(d.outcome, 'outcome', ['done', 'stopped', 'handoff', 'no-result', 'crash', 'limit', 'auth', 'nudged', ...(target?.data?.kind === 'interactive' ? ['ended'] : [])]); if (d.exit !== null && !Number.isInteger(d.exit)) fail('exit must be an integer or null'); }
     if (ev === 'review') list(d.refs, 'refs');
     if (ev === 'resume' && !d.next === !d.refused) bad('resume needs exactly one of next / refused');
     if (ev === 'fill') str(d.next, 'next');

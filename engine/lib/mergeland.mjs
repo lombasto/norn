@@ -227,7 +227,7 @@ export function openPrs(o) {
     const risk = () => { if (!stateDir) return ''; try { return `Risk rank: ${codeRisk({ dir: riskDir, state: stateDir, base: `refs/remotes/${remote}/${main}`, head: tip }).line}.`; } catch (e) { return `Risk rank: n/a (${String(e.stderr || e.message).trim().split(/\r?\n/)[0]}).`; } };
     if (door) { let why; try { const d = door(branch, tip); why = doorWhy(d); slop = [sizeLine(sizeOfNumstat(git(wt, ['diff', '--numstat', '-z', '-M', `refs/remotes/${remote}/${main}...${tip}`]))), risk(), doorWarns(d)].filter(Boolean).join('\n\n'); } catch (e) { why = `slop check could not run: ${e.message.split(/\r?\n/)[0]}`; } if (why) return res('refused', why, { kind: 'slop' }); }
     const ahead = Number(git(wt, ['rev-list', '--count', `${head}..${tip}`], { allowFail: true }) || 0);   // merges of main only (the checks above)
-    let dlv = findDlv(dlvs, repo, branch, { live: true });   // RM-b-69, pr-title S1: a dropped or superseded one ended: its branch's PR is the live one's (else new work's)
+    let dlv = findDlv(dlvs, repo, branch);   // RM-b-69, pr-title S1: a dropped or superseded one ended: its branch's PR is the live one's (else new work's)
     const list = gh(['pr', 'list', '--repo', slug, '--head', branch, '--base', main, '--state', 'open', '--json', 'url,number,isDraft,autoMergeRequest,title']);
     if (list.code !== 0) return res('refused', `gh pr list failed: ${list.err.trim() || 'exit ' + list.code}`, { kind: 'failed' });
     let pr = (() => { try { return JSON.parse(list.out || '[]')[0] || null; } catch { return null; } })(), status = 'open';

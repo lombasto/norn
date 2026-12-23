@@ -54,7 +54,7 @@ export function writeInput(cmd, dir) {
 
 export const MODES = ['write', 'read-only', 'no-tools'];
 // capability flags (META-GTP-HARNESS; Gas Town internal/config/agents.go:20-110 SupportsForkSession / SupportsHooks / ResumeStyle /
-// NonInteractive): fork = the CLI can fork a session (gates a seance); hooks = 'settings' (lifecycle hooks from a settings file) |
+// NonInteractive): fork = the CLI can fork a session (Norn forks none); hooks = 'settings' (lifecycle hooks from a settings file) |
 // 'none'; resume_style = 'flag' (--resume <id>) | 'subcommand' (<exe> ... resume <id>) | 'none'; noninteractive = the flag or
 // subcommand that makes the CLI headless (null = the entry's own args say it). Each value is checked against the CLI's recorded
 // --help (tests/fixtures/help).

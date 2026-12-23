@@ -445,7 +445,7 @@ test('S6 (n) a member left whose start is refused (its limit opened since the ti
   assert.ok(log.includes(`check-in on fake crash -> run again on fake ${next.id}`), log);
 });
 
-// CI-RED-18A9C0A R2 (ask.test cold, CI: "RUN-2 lost (heartbeat 5 s old)"): the supervisor's OS start-time probe (a PowerShell
+// CI-RED-18A9C0A R2 (a helper run on CI: "RUN-2 lost (heartbeat 5 s old)"): the supervisor's OS start-time probe (a PowerShell
 // spawn on Windows, 0.5-2.4 s on a slow runner) ran SYNC before its first beat - until it returned only the launcher's birth hb
 // existed and a 3 s staleMs sweep marked the healthy run lost. META_TEST_PROBE_DELAY_MS makes the probe slower than staleMs.
 // RM-a-116 (RUN-a-2741): a sweep from the run's start also timed the supervisor's own node start, seconds on a loaded machine. The fix is

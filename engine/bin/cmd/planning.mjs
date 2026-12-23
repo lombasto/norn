@@ -16,7 +16,6 @@ import { gatherIntents, briefIntent, casesOf, actionsOf, caseAction, caseView, h
 import { landOutcome } from '../../lib/landing.mjs';
 import { proposalsOf, openStage, queueArgv, laterItem, pickDecision, renderProposals, PICKS } from '../../lib/proposals.mjs';
 import { scanAsks } from '../../lib/runasks.mjs';
-import { importLegacy, renderImport } from '../../lib/adopt.mjs';
 import { runsTotal, homeSessions } from '../../lib/cost.mjs';
 import { deliverableConfig } from '../../lib/deliverables.mjs';
 import { openDlvRuns } from '../../lib/dlvmerge.mjs';
@@ -465,9 +464,9 @@ export function proposalCmd(argv, env, out, err) {
 export const ROAD_USAGE = 'norn road show [RM-n] [--json] | list [--json] | next [--json] (the planned work in start order, the first startable marked) | audit [--json] (exit 1 while Unplaced is not empty) | add --title T (--theme RM-n | --kind theme) [--from DIR-n] [--after RM-n | --first] '
   + '[--horizon now|next|later] [--note N] [--links kind:id,..] [--stages "S1 a;<lane>/S2 b"] | edit RM-n [--title T] [--note N] [--horizon now|next|later|none] [--stages "a;<lane>/b"] [--caveat C|none] [--proof look|none] [--views "a,b"] '
   + '| verdict RM-n pass|fail --image <sheet> (a look item: the picture verdict the merge queue waits for) | move RM-n [--theme RM-n] [--after RM-n | --first] [--ref DEC-n|DIR-n] | link RM-n kind:id.. | unlink RM-n kind:id.. | drop RM-n --why W --ref DEC-n|DIR-n | reopen RM-n --why W '
-  + '| apply plan.json | import --legacy FILE [--sections 1,2,..|title,..] [--out plan.json] [--json] (a dry run: the plan of a hand-kept catalogue for review; exit 1 = no row placed)    [--project F | --state D] [--as role]    (links: dir: dec: q: lane: run: dlv: ep: branch: sha: doc:)';
+  + '| apply plan.json    [--project F | --state D] [--as role]    (links: dir: dec: q: lane: run: dlv: ep: branch: sha: doc:)';
 
-const ROAD_FLAGS = ['project', 'state', 'as', 'title', 'kind', 'theme', 'from', 'after', 'first!', 'horizon', 'note', 'links', 'stages', 'caveat', 'ref', 'why', 'json!', 'legacy', 'sections', 'out', 'proof', 'views', 'image'];
+const ROAD_FLAGS = ['project', 'state', 'as', 'title', 'kind', 'theme', 'from', 'after', 'first!', 'horizon', 'note', 'links', 'stages', 'caveat', 'ref', 'why', 'json!', 'proof', 'views', 'image'];
 
 // lanes-planned S5 (notes/lanes-planned/PLAN.md 5.3): the one start order, read where a check-in reads it (CHECKIN.md 2i): the rows
 // of plannedRows (engine/lib/planned.mjs), the one rule every reader of the planned work shares, so none disagrees on what starts first
@@ -505,15 +504,6 @@ export function roadCmd(argv, env, out, err) {
       const p = roadmapViewPath(state, P);
       if (writeRoadmapView(state, tr || tree(), p) === 'refused') err(`warning: ${p} was edited by hand - not rewritten (the roadmap view refuses hand edits; edit with norn road)`);
     };
-    // META-ROADMAP S4 (SPEC sec. 5): a hand-kept catalogue -> a plan for review; nothing is recorded (apply it with norn road apply)
-    if (sub === 'import') {
-      if (!flags.legacy) throw new RunError('import needs --legacy <file> (a hand-kept catalogue: the rows of its Status-column tables)');
-      if (id) throw new RunError(`unexpected ${id}`);
-      const plan = importLegacy(state, { project: P, file: flags.legacy, sections: (flags.sections || '').split(',').map(x => x.trim()).filter(Boolean) });
-      if (flags.out) fs.writeFileSync(flags.out, JSON.stringify(plan, null, 1) + '\n');
-      out(flags.json ? JSON.stringify(plan, null, 1) : renderImport(plan) + (flags.out ? `\n\nplan: ${flags.out} - review it, then: norn road apply ${flags.out} --as migration` : ''));
-      return plan.count ? 0 : 1;
-    }
     if (sub === 'next') { if (id) throw new RunError(`unexpected ${id}`); return roadNext(state, P, flags, tree, out); }
     if (['show', 'list', 'audit'].includes(sub)) {
       if (sub !== 'show' && id) throw new RunError(`unexpected ${id}`);

@@ -87,7 +87,7 @@ test('Save writes only the keys the owner changed: no defaults, no unchanged val
     g = (await f.get('/api/settings?project=kestrel')).data;
     assert.equal((await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: heavy(g), profile: { name: 'heavy', cost: 'balanced' } })).status, 200);
     const pol = JSON.parse(fs.readFileSync(f.pa.file, 'utf8')).policy;
-    for (const k of ['guard', 'speed_mode', 'voice', 'slop', 'delegate', 'ask', 'mail', 'instructions', 'launch', 'context', 'iteration'])
+    for (const k of ['guard', 'speed_mode', 'voice', 'slop', 'delegate', 'mail', 'instructions', 'launch', 'context', 'iteration'])
       assert.equal(pol[k], undefined, `policy.${k}: a default is never written out`);
     // what is written = the profile's keys whose value differs from the one in force (here the heavy fallbacks), nothing else
     const flat = (o, at = 'policy', r = {}) => { for (const [k, v] of Object.entries(o)) v && typeof v === 'object' && !Array.isArray(v) ? flat(v, `${at}.${k}`, r) : (r[`${at}.${k}`] = v); return r; };

@@ -120,7 +120,7 @@ test('a second stage\'s PR on a reused lane is titled with its own brief\'s head
 });
 
 // pr-title S1: lane ci-fix's PRs were titled by DLV-b-1 (superseded 25 Nov), the first of its branch, never by DLV-b-129, the live one: merge-land
-// reads the branch's live deliverable (deliverables.mjs findDlv live), as the launcher and the create guard do; a superseded one ended like a dropped one
+// reads the branch's live deliverable (deliverables.mjs findDlv), as the launcher and the create guard do; a superseded one ended like a dropped one
 const supersede = (b, id) => record(b.state, { kind: 'deliverable', ev: 'supersede', id, by: 'controller', data: { by: b.f.tip, why: 'landed as PR #8' } }, { views: false });
 test('a branch whose first deliverable is superseded and whose later one is live: the PR is titled by the live one\'s newest done, its body names the live one, and the `pr` event is on it', () => {
   const b = box();

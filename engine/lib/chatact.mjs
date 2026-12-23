@@ -104,13 +104,12 @@ export function reachRefusal(tool, a = {}) {
 }
 
 // ---------- tiers ----------
-const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve', 'norn_git', 'norn_read', 'norn_search']);
+const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_run_show', 'norn_show', 'norn_approve', 'norn_git', 'norn_read', 'norn_search']);
 // norn_order (controller-window H3): a picture / bench pair order queues a paid runner run, as norn_run does; its attach records a reply
 const ACT = new Set(['norn_answer', 'norn_directive', 'norn_question_add', 'norn_decision_add', 'norn_record_event', 'norn_run', 'norn_stop', 'norn_tick', 'norn_order']);
 /** The tier of a Norn tool call (norn_cli by its subcommand; a refused subcommand throws). Unknown = 3 (off). */
 export function tierOf(tool, a = {}, o = {}) {
   if (READ.has(tool)) return 0;   // norn_approve is the tap itself: it decides nothing, the owner does
-  if (tool === 'norn_run_show') return a.ask !== undefined ? 1 : 0;   // an ask is a paid run, as a check-in may start
   if (tool === 'norn_settings') return reachRefusal(tool, a) ? 3 : a.set && !a.dry_run ? 2 : 0;
   if (tool === 'norn_pause') return a.half ? 0 : 2;   // RM-37: pause half's pick only reads
   if (tool === 'norn_remind') return a.at !== undefined || a.in !== undefined || a.cancel !== undefined ? 1 : 0;   // H4: no arguments = the list
@@ -190,10 +189,10 @@ export function cliPlan(args, o = {}) {
   }
   if (c === 'deliverables') {
     const sub = s && !s.startsWith('-') ? s : null;
-    if (sub && sub !== 'backfill' && sub !== 'accept' && !DLV_ACT.includes(sub)) throw refuse(`deliverables ${sub}`);
+    if (sub && sub !== 'accept' && !DLV_ACT.includes(sub)) throw refuse(`deliverables ${sub}`);
     // hand-landing H1b: accept puts code on main - the owner's tap, and the card names the tip reviewed (critique P2: a newer DONE refuses it)
     if (sub === 'accept') { if (!/^[0-9a-f]{7,40}$/.test(flagOf(args, '--tip') ?? '')) throw new ActError('norn_cli: norn deliverables accept needs --tip <sha>: the tip you reviewed'); return { sub: 'deliverables accept', tier: 2, argv: args }; }
-    return { sub: 'deliverables', tier: !sub || (sub === 'backfill' && !has(args, '--apply')) ? 0 : 1, argv: args };
+    return { sub: 'deliverables', tier: sub ? 1 : 0, argv: args };
   }
   // controller-window H5: the readings (where the tokens went, the usage guard, a stage's size); guard watch / rule write, so they stay off
   if (c === 'usage' || c === 'size') return { sub: c, tier: 0, argv: args };

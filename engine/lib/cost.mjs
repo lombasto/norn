@@ -17,7 +17,7 @@ import { familyOf, meterCatalogue } from './usage.mjs';
 import { endMs } from './runchain.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
-// every model: the relative token-type weights the class cost (classcost.mjs) and the replay test (outreplay.mjs) rank by. No %-of-week
+// every model: the relative token-type weights the class cost (classcost.mjs) ranks by. No %-of-week
 // uses them: that is the priced spend (usd: each type x its model's list price, livecost.usageUsd). A write without the 5m / 1h split = 1 h.
 export const WEIGHTS = { cache_read: 1, cache_create_5m: 12.5, cache_create_1h: 20, input: 10, output: 50 };
 const TYPES = ['cache_read', 'cache_create', 'input', 'output'], SUMS = [...TYPES, 'thinking', 'weighted', 'usd'];

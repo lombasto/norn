@@ -1,9 +1,8 @@
-// `norn tests` - history | check | for | index | run | output-replay. Code only, no model. Writes <state>/tests/ only: git-history.json (tests vs code per day
+// `norn tests` - history | check | for | index | run | ci-sync. Code only, no model. Writes <state>/tests/ only: git-history.json (tests vs code per day
 //   over git: `history`, which the tick starts once a day), advisories.json (`check`: the merge-time copy-paste advisory of the changed
 //   test files) and cases.json + impact.json + times.json (`index`, testindex.mjs: the tick starts it when impact.json is not at HEAD).
 //   `for` answers from impact.json. testsView + testsPart read them (and the machine's per-case log) for the dash's Tests tab.
 // `run`: a run's node tests, through the machine's result cache (testcache.mjs) under policy.tests (testpolicy.mjs).
-// `output-replay` (outreplay.mjs): what trimming command logs would have saved on the project's recorded runs, and the gate; writes <state>/trim/replay.json.
 // `ci-sync` (ciwatch.mjs ciJunit): the junit artifact of the project's CI runs into the machine's case log, marked ci; the tick starts it.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,17 +19,14 @@ import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FIL
 import { graphAt } from './codegraph.mjs';
 import { testsPolicy, pickInRepo, policyWords, BROWSER_SKIP_ENV } from './testpolicy.mjs';
 import { isBrowserTest } from './cisuite.mjs';
-import { outputReplay, replayLines } from './outreplay.mjs';
-import { defaultProjectsDir } from './billing.mjs';
 import { ciJunit, junitMemoFile, CI_TTL_MS, JUNIT_ARTIFACT } from './ciwatch.mjs';
 
-export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [--page FILE [--base REF]] [-- node flags] | output-replay [--since YYYY-MM-DD] | ci-sync    '
+export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [--page FILE [--base REF]] [-- node flags] | ci-sync    '
   + '[--project P | --state D] [--repo DIR] [--json]   (check = the merge-time copy-paste advisory of the changed test files (node:test or pytest), exit 0; for = the test files that cover each FILE, from impact.json; '
   + 'index = cases.json, impact.json and times.json: every test case, what each test file reaches, the median time per file; '
   + 'run = node:test files (any FILE that imports node:test, in any repo) through the machine\'s result cache under policy.tests, --changed adds the files policy.tests.mode picks for the change, --page runs a browser test file the branch changed with its browser rows on (in a run under policy.tests.browser = ci: one file, once per run); exit 1 = a red; '
-  + 'output-replay = what trimming command logs would have saved on the project\'s recorded runs since a day (default 31 days back) and the S2 gate, into <state>/trim/replay.json; '
   + 'ci-sync = the junit of the project\'s completed CI runs (main and pull requests; the workflow\'s norn-junit artifact, docs/TESTING.md) into the machine\'s case log, 3 runs per call; exit 1 = gh failed)';
-const FLAGS = { history: ['points'], check: ['base'], for: [], index: [], run: ['changed!', 'page!', 'base'], 'output-replay': ['since'], 'ci-sync': [] };
+const FLAGS = { history: ['points'], check: ['base'], for: [], index: [], run: ['changed!', 'page!', 'base'], 'ci-sync': [] };
 const POSITIONAL = new Set(['for', 'run']);   // for: the files to look up; run: the test files
 const fwd = s => s.split('\\').join('/');
 const TEST_GLOB = /^tests\/[^/]+\.test\.mjs$/;
@@ -141,13 +137,6 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
   catch (e) { return fail(err, e.message, TESTS_USAGE); }
   let w;
   try { w = where(f); } catch (e) { err('error: ' + e.message); return 2; }
-  if (verb === 'output-replay') {   // reads the run logs + transcripts only: no repo, no test suite
-    if (f.since && !/^\d{4}-\d\d-\d\d$/.test(f.since)) { err('error: --since needs a day YYYY-MM-DD'); return 2; }
-    const r = outputReplay({ state: w.state, projectsDir: defaultProjectsDir(env), since: f.since });
-    writeJson(path.join(w.state, 'trim', 'replay.json'), r);
-    (f.json ? [JSON.stringify(r, null, 1)] : replayLines(r)).forEach(l => out(l));
-    return 0;
-  }
   if (verb === 'ci-sync') {   // GitHub through gh only: no repo checkout, no suite
     const p = w.project;
     if (!p?.ci?.repo) { err('error: tests ci-sync: the project has no `ci: {repo}` in project.json - no CI to read'); return 2; }

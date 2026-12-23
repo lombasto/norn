@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { record, loadState, readEvents, recordsFile, RecordError } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
-import { scan, importPlan, catalogueOf, AdoptError, draftFacts, proposalOf, adoptStart, adoptDecide, adoptApply, adoptApplyAsync, renderProposal, laneNameOf } from '../engine/lib/adopt.mjs';
+import { scan, importPlan, AdoptError, draftFacts, proposalOf, adoptStart, adoptDecide, adoptApply, adoptApplyAsync, renderProposal, laneNameOf } from '../engine/lib/adopt.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -90,33 +90,6 @@ for (const shape of ['checklist', 'ladder', 'todo']) {
     for (const t of got.themes) for (const it of t.items) assert.ok(!('status' in it), 'never a typed status');
   });
 }
-
-// ---------- the legacy catalogue mode (META-ROADMAP S4, SPEC sec. 5): `norn road import --legacy` on a fixture copy ----------
-const KNOWN = { ids: ['DIR-3', 'DEC-12', 'RUN-4', 'Q-2', 'DLV-1'], branches: ['feat/tide-cache', 'feat/storm-alerts', 'feat/offline-sync'],
-  shas: ['abc1234f0'], docs: { 'docs/map.md': 'docs/map.md', 'spec-STORM.md': 'plans/spec-STORM.md' }, lanes: { 'feat/storm-alerts': 'storm-alerts' } };
-test('catalogueOf golden: catalogue.md (numbered sections, Status-column tables only, links resolved, archive skipped)', () => {
-  const text = fs.readFileSync(path.join(FIX, 'catalogue.md'), 'utf8');
-  const got = catalogueOf(text, { file: 'ROADMAP.md', ...KNOWN });
-  const want = JSON.parse(fs.readFileSync(path.join(GOLD, 'catalogue.json'), 'utf8'));
-  assert.deepEqual(got, want);
-  assert.deepEqual(got.themes.map(t => [t.title, t.items.length]), [['Now', 2], ['Maps and look', 4], ['Platform', 1]],
-    'sec. 1b (no Status column), 8 (a list), 9 (bullets) and Superseded give no items; standing-rule bullets are prose');
-  const [tide, storm] = got.themes[0].items, [station, offline, , old] = got.themes[1].items, watch = got.themes[2].items[0];
-  assert.deepEqual([tide.title, tide.legacy.word, tide.legacy.line], ["TIDE CACHE", "SHIPPED", 14]);
-  assert.deepEqual(tide.links, ['dir:DIR-3', 'run:RUN-4', 'branch:feat/tide-cache', 'sha:abc1234f0']);
-  assert.deepEqual(storm.links, ['dec:DEC-12', 'branch:feat/storm-alerts', 'lane:storm-alerts', 'doc:plans/spec-STORM.md']);
-  assert.deepEqual([station.title, station.legacy.word], ['Station map', "SPEC'D"]);
-  assert.deepEqual([offline.legacy.word, offline.links], ['BUILT NOT WIRED', ['q:Q-2', 'dlv:DLV-1', 'branch:feat/offline-sync']]);
-  assert.deepEqual(old.dropped, { why: 'legacy row: DROPPED (DEC-12: replaced by the new one)', ref: 'DEC-12' });
-  assert.deepEqual([watch.legacy.word, watch.links, watch.unresolved], ['MERGED DEFAULT OFF', [], ['dir:DIR-9']], 'an unknown id is never linked; it is listed for the review');
-  assert.deepEqual(got.misses, [{ line: 30, theme: 'Maps and look', why: 'no item text' }]);
-  assert.equal(got.count, 7);
-  for (const t of got.themes) for (const it of t.items) { assert.ok(!('status' in it), 'never a typed status'); assert.ok(!it.horizon, 'a catalogue row carries no horizon'); }
-  const only = catalogueOf(text, { file: 'ROADMAP.md', sections: ['3', 'maps and look'], ...KNOWN });
-  assert.deepEqual(only.themes.map(t => t.title), ['Maps and look', 'Platform'], '--sections picks by number or title');
-  const one = catalogueOf('## 1. T\n| Item | Status |\n|---|---|\n| APP: offline maps (owner) | REQUESTED |\n| LAYERS = one per source - ruled | SPEC\'D |\n', {});
-  assert.deepEqual(one.themes[0].items.map(i => i.title), ['APP: offline maps', 'LAYERS = one per source'], 'a one-word head keeps its next clause');
-});
 
 // ---------- the record kind ----------
 test('proposal records: ADP-n in adopt.jsonl; one open per project; roles (a check-in creates + drafts, never decides / applies); loadState unchanged', () => {

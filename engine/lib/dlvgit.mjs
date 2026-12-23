@@ -54,10 +54,9 @@ export function globToRe(glob) {
   }
   return new RegExp('^' + re + '$');
 }
-const branchRe = globs => globs.map(globToRe);
 
 /**
- * scanRepo(repo, { main, remote, cache, git, native, installed, history }) -> { mainSha, refs, branches(globs), tipOf(branch), info(branch, fallbackTip, doneMs), onBase(commit, base),
+ * scanRepo(repo, { main, remote, cache, git, native, installed, history }) -> { mainSha, refs, tipOf(branch), info(branch, fallbackTip, doneMs), onBase(commit, base),
  *   rehearse(tip), rehearseMany(tips) (one merge-tree for every uncached tip; then rehearse() reads the cache), installed, history }
  * cache: a plain object (persisted by the caller), mutated in place. native: path globs (null = unknown). installed: commit ids.
  * history: commit-ish of EARLIER main lines (a repo whose main was restarted, e.g. moved to a new repo without its old history): a
@@ -220,11 +219,7 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
     }
     Object.assign(c.rehearse, got);
   };
-  const branches = globs => {
-    const res = branchRe(globs), pre = `refs/remotes/${remote}/`;
-    return [...refs.keys()].filter(k => k.startsWith(pre)).map(k => k.slice(pre.length)).filter(b => res.some(re => re.test(b))).sort();
-  };
-  return { mainSha, refs, branches, tipOf, info, onBase, present, isGone, rehearse, rehearseMany, installed: inst, history: hist };
+  return { mainSha, refs, tipOf, info, onBase, present, isGone, rehearse, rehearseMany, installed: inst, history: hist };
 }
 
 // keep the cache small: merged sets of the current main + installed / history bases, behind counts of the current main, native by live tips

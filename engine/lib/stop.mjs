@@ -42,7 +42,6 @@ function* orphanSteps(state, { by = 'launcher' } = {}) {
   const runs = runsOf(state), byId = Object.fromEntries(runs.map(r => [r.id, r])), stopped = [];
   for (const it of runs) {
     if (it.state !== 'running' || it.data.role !== 'helper' || !it.data.parent) continue;
-    if (it.data.via === 'ask') continue;   // norn ask: a helper of an ENDED run by design
     const p = byId[it.data.parent];
     if (p?.state === 'running') continue;
     const hb = readJson(hbPath(state, it.id)) || {}, why = `parent ${it.data.parent} ${p?.state ?? 'missing'}`;

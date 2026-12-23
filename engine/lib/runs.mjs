@@ -286,7 +286,6 @@ const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$
 // or a READ-ONLY helper with no parent run (META-AGNOSTIC-EXEC: a Claude subagent with no RUN id of its own)
 function helperLockCheck(o) {
   if (o.role === 'helper' && !o.parent && o.readonly === true) return;
-  if (o.role === 'helper' && o.via === 'ask' && o.readonly === true) return;   // norn ask: its parent has ENDED (holds no lock)
   if (o.role !== 'helper' || !o.parent || (o.readonly !== true && !o.mode)) throw new RunRefused('lock: false is only for a check-in, a read-only helper, or a named-mode helper under its parent run', 3);
   const cur = readJson(lockPath(o.locksDir, o.worktree));
   if (cur?.run !== o.parent) throw new RunRefused(`worktree ${o.worktree}: its lock names ${cur?.run ?? 'no run'}, not the parent ${o.parent}`, 3);

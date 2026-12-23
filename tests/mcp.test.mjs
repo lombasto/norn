@@ -386,23 +386,6 @@ test('settings get / dry-run / set through policy validation; ledger tail; check
   await c.close();
 });
 
-test('norn_run_show ask (META-GTP-ASK): checkin / controller ask an ENDED run (norn ask, a cold fake helper here); a worker is refused', async () => {
-  const s = path.join(tmp(), 'state'), wt = tmp(), brief = path.join(wt, 'brief.md');
-  fs.writeFileSync(brief, 'mode: done\n');
-  const m = server(['--state', s, '--profile', 'checkin']); await m.init();
-  assert.ok(!(await m.tool('norn_run', { lane: 'demo', brief, executor: 'fake', worktree: wt, notes: path.join(wt, 'NOTES.md') })).isError);
-  for (let i = 0; i < 100 && loadState(s).items['RUN-1'].state === 'running'; i++) await new Promise(res => setTimeout(res, 100));
-  const r = await m.tool('norn_run_show', { run: 'RUN-1', ask: 'why the X table?', executor: 'fake', max_s: 15 });
-  assert.ok(!r.isError, text(r));
-  assert.equal(r.structuredContent.code, 0); assert.match(r.structuredContent.ask_run, /^RUN-\d+$/); assert.equal(r.structuredContent.mode, 'cold');
-  assert.match(text(r), /work: done/);
-  await m.close();
-  const w = server(['--state', s, '--profile', 'worker'], { META_RUN_ID: 'RUN-1' }); await w.init();
-  const no = await w.tool('norn_run_show', { run: 'RUN-1', ask: 'x' });
-  assert.equal(no.isError, true); assert.equal(no.structuredContent.code, 2);
-  await w.close();
-});
-
 // ---------- META-ADOPT A4 (SPEC meta-adopt sec. 5 MCP): the machine-scoped setup profile ----------
 const SETUP_TOOLS = ['norn_adopt_apply', 'norn_adopt_decide', 'norn_adopt_scan', 'norn_adopt_show', 'norn_adopt_start', 'norn_setup_status'];
 const GIT_DIR = path.dirname(spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0]);

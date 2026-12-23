@@ -286,23 +286,6 @@ test('detached: the run outlives the launching process (launcher exits at once, 
   assert.equal((await d.ended(id)).end.outcome, 'done');
 });
 
-test('norn hook session: SessionStart -> RUN interactive with session id + transcript; SessionEnd -> exited ended; junk never fails', () => {
-  const d = sandbox();
-  const hook = input => spawnSync(process.execPath, [META, 'hook', 'session', '--state', d.state], { input, encoding: 'utf8' });
-  const start = { session_id: 'sess-1', transcript_path: '/t/sess-1.jsonl', cwd: d.wt, hook_event_name: 'SessionStart', source: 'startup' };
-  assert.equal(hook(JSON.stringify(start)).status, 0);
-  const [r] = d.runs();
-  assert.equal(r.state, 'running'); assert.equal(r.data.kind, 'interactive');
-  assert.equal(r.data.session_id, 'sess-1'); assert.equal(r.data.transcript, '/t/sess-1.jsonl'); assert.equal(r.data.worktree, d.wt);
-  assert.equal(hook(JSON.stringify({ ...start, source: 'resume' })).status, 0);
-  assert.equal(d.runs().length, 1, 'a resumed session with a running RUN is not registered twice');
-  assert.equal(hook(JSON.stringify({ session_id: 'sess-1', transcript_path: '/t/sess-1.jsonl', hook_event_name: 'SessionEnd', reason: 'exit' })).status, 0);
-  assert.equal(d.item(r.id).state, 'exited'); assert.equal(d.item(r.id).end.outcome, 'ended'); assert.equal(d.item(r.id).end.reason, 'exit');
-  const junk = hook('not json');
-  assert.equal(junk.status, 0); assert.match(junk.stderr, /norn hook/);
-  assert.equal(d.runs().length, 1);
-});
-
 test('stopRun refuses a run that is not running and an unknown id', () => {
   const d = sandbox();
   assert.throws(() => stopRun({ state: d.state, locksDir: d.locks, run: 'RUN-9', by: 'controller', intent: { kind: 'withdrawn' } }), /does not exist/);

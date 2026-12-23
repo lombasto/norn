@@ -29,8 +29,8 @@ export const USE = { v: 1, slot_min: 15, grace_ms: 60000, dash_interval_ms: 9000
   kinds: { cli: { every: 4, blocks: false }, hook: { every: 8, blocks: false }, tick: { every: 8, blocks: false }, supervisor: { every: 1, blocks: true }, dash: { every: 1, blocks: true },
     page: { every: 1, blocks: false } } };   // RM-a-95 S2: the dashboard page's posts (countBrowser): every post, no blocks (the page has none)
 export const useDir = state => path.join(state, 'code', 'use');
-export const kindOf = argv => (['hook', 'scope'].includes(argv[0]) ? 'hook' : argv[0] === 'tick' ? 'tick' : argv[0] === 'dash' ? 'dash' : 'cli');
-// the command's first word only: a second word can be free text (norn ask "<text>")
+export const kindOf = argv => (argv[0] === 'scope' ? 'hook' : argv[0] === 'tick' ? 'tick' : argv[0] === 'dash' ? 'dash' : 'cli');
+// the command's first word only: a later word can be a name, a path or free text
 const cmdOf = w => (typeof w === 'string' && /^[a-z][a-z-]*$/.test(w) ? w : '?');
 const under = (p, dir) => { const a = pathKey(p), b = pathKey(dir); return a === b || a.startsWith(b + '/'); };
 const require = createRequire(import.meta.url);   // node:inspector is loaded only by a counted process

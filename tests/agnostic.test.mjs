@@ -1,16 +1,13 @@
 // META-AGNOSTIC-EXEC (DIR-66, DEC-622): no Grok code - executors are DATA of three types (claude-compatible, openai-compatible,
 // cli); `norn delegate --mode` runs a cli executor's named modes as recorded helper runs (also with no RUN id of the caller's own).
 // Temp dirs + node as the "cli" only: no real executor, no paid provider is ever spawned.
-// `norn migrate` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
-// reads: engine/lib/migrate.mjs
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkProject, loadProject, loadMachine, ConfigError } from '../engine/lib/config.mjs';
+import { checkProject } from '../engine/lib/config.mjs';
 import { providerProblems, executorInfo, capsOfRun, capDefault, cliMode, providersOf, executorExtra, BUILTIN } from '../engine/lib/executors.mjs';
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { liveRuns } from '../engine/lib/capacity.mjs';
@@ -28,7 +25,6 @@ import { jargonIn } from './helpers/jargon.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(HERE, '..');
-const META = path.join(REPO, 'engine', 'bin', 'norn.mjs');
 const at = (args, f) => args[args.indexOf(f) + 1];
 const proj = executors => ({ schema: 1, name: 'demo', title: 'Demo', root: '/r', executors });
 const OA = { type: 'openai-compatible', base_url: 'https://openrouter.ai/api/v1', api_key_env: 'META_TEST_OA_KEY', model: 'openrouter/auto' };
@@ -205,7 +201,7 @@ test('delegate with no RUN id (a Claude subagent of an interactive session): --w
   stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
-// ---------- 6. round 2 (review RUN-1623): legacy grok caps, `norn migrate` of machine.json, wire_api ----------
+// ---------- 6. round 2 (review RUN-1623): legacy grok caps, wire_api ----------
 test('caps follow the EXECUTOR NAME of every non-built-in run: a live legacy kind-grok run + 3 cli runs -> the 5th grok run refused at cap 4', () => {
   assert.deepEqual(capsOfRun({ kind: 'grok', executor: 'grok' }), ['max_grok'], 'legacy grok run counts against max_grok');
   assert.deepEqual(capsOfRun({ kind: 'anything', executor: 'gone' }), ['max_gone'], 'unconfigured / any kind: by name');
@@ -222,25 +218,6 @@ test('caps follow the EXECUTOR NAME of every non-built-in run: a live legacy kin
   assert.throws(() => startRun({ state: d.state, locksDir: d.locks, lane: 'helper', model: 'fake', effort: 'high', worktree: d.wt, brief: b, notes: d.notes,
     executor: 'grok', provider: { ...GROK, runner: 'fake' }, exe: process.execPath, budget: {}, tick: null }),
   e => e instanceof RunRefused && /max_grok=4/.test(e.message));
-});
-
-test('machine.json: a leftover grok slot says "run `norn migrate`"; norn migrate drops it (backup kept, rest unchanged, valid), a second run is a no-op', () => {
-  const t = mkTmp('meta-mig-'), mf = path.join(t, 'local', 'machine.json');
-  fs.mkdirSync(path.dirname(mf));
-  const good = { schema: 1, home: '/h', claude: { exe: '/c', config_dir: '/h/.claude', projects_dir: '/h/.claude/projects' }, node: '/n',
-    scheduler: { kind: 'cron', name: 'meta', interval_min: 5 }, dash: { port: 0, bind: '127.0.0.1' }, projects: [] };
-  fs.writeFileSync(mf, JSON.stringify({ ...good, grok: { exe: '/h/.grok/bin/grok.exe', optional: true } }, null, 1) + '\n');
-  assert.throws(() => loadMachine(mf), e => e instanceof ConfigError && e.message.includes('$.grok is not allowed - run `norn migrate`'));
-  const run = (...a) => spawnSync(process.execPath, [META, 'migrate', ...a], { encoding: 'utf8', env: { ...process.env, META_ROOT: t } });
-  const dry = run('--dry-run');
-  assert.equal(dry.status, 0, dry.stderr); assert.match(dry.stdout, /grok/); assert.ok(JSON.parse(fs.readFileSync(mf, 'utf8')).grok, 'dry run writes nothing');
-  const r = run();
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /dropped grok .*executors\.grok\.exe/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(mf, 'utf8')), good);
-  assert.ok(JSON.parse(fs.readFileSync(mf + '.pre-migrate', 'utf8')).grok, 'backup of the old file');
-  assert.doesNotThrow(() => loadMachine(mf));
-  const again = run('--machine', mf);
-  assert.equal(again.status, 0, again.stderr); assert.match(again.stdout, /nothing to migrate/);
 });
 
 test('openai-compatible: wire_api "chat" refused - the installed codex-cli runs only "responses"', () => {

@@ -71,7 +71,6 @@ norn <command> --help shows its usage. norn help --all adds the in-run and plumb
 
 Inside a run:
   norn delegate                    hand a side question to a helper run
-  norn ask                         ask a run (or a cold helper) a question
   norn dwarf lesson                propose a lesson for your dwarf's memory (reviewed by the check-in before any run reads it)
   norn mail                        messages between runs, the check-in and the controller
   norn done                        end your run: write its result (done | stopped | handoff + its hand-off text)
@@ -88,10 +87,9 @@ Plumbing:
   norn mcp                         the stdio MCP server
   norn claim                       the multi-home work claims (list, allow a pair, release, take over a stale one)
   norn sync                        the multi-home sync (status, publish home/<id>, fetch the other homes' copies)
-  norn migrate                     bring local/machine.json (or an old meta dir) to the current shape
+  norn migrate                     bring stored data to the current shape, one flag per conversion (--places, --register, ..)
   norn register follow             the rule register follows a rule sentence that moved to another file
                                    (draft / propose <row>: a read-only run drafts the register or one row's guarantor, checked into ONE card)
-  norn hook                        the Claude Code session hook
   norn scope                       the PreToolUse hook: what a run may touch
   norn read-guard                  the chat's PreToolUse hook: no read of a key or token
   norn eval                        replay check-ins against a copy of a state dir
