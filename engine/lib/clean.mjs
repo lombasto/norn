@@ -19,7 +19,7 @@ import { ENGINE, loadMachine, metaRoot } from './config.mjs';
 import { ledgerConfig } from './ledger.mjs';
 import { withLock } from './records.mjs';
 import { testOwner } from './derelict.mjs';
-import { scratchRoot } from './scratch.mjs';
+import { lanesHome, scratchRoot } from './scratch.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { jsonLines, appendLines } from './jsonl.mjs';
@@ -77,11 +77,11 @@ function settle(x, step, { remove, size, ...r }, { apply, by, sized }) {
 
 // the GitHub CLI's cache folder, found as gh finds it
 const ghCache = ({ XDG_CACHE_HOME: xdg, LOCALAPPDATA: local } = process.env) => (xdg ? path.join(xdg, 'gh') : process.platform === 'win32' && local ? path.join(local, 'GitHub CLI') : path.join(os.homedir(), '.cache', 'gh'));
-// the stores of this machine beside the state root: the running engine, Norn's temp folder, the GitHub CLI's cache, the records' backup
+// the stores of this machine beside the state root: the running engine, Norn's temp folder and the one of all lanes, the GitHub CLI's cache, the records' backup
 function machineStores() {
   const meta = metaRoot(), f = path.join(meta, 'local', 'machine.json');
   let ledger = null; try { ledger = fs.existsSync(f) ? ledgerConfig(loadMachine(f, { meta }), { metaRoot: meta })?.dir ?? null : null; } catch { /* norn doctor says what is wrong with it: its logs wait */ }
-  return { engine: ENGINE, temp: scratchRoot(), gh: ghCache(), ledger };
+  return { engine: ENGINE, temp: scratchRoot(), lanes: lanesHome(), gh: ghCache(), ledger };
 }
 /**
  * One pass. o: { apply, by (the role that removes: no default), sized (what stays gets its size too, for a person who looks: the tick's passes, a look of theirs too, leave

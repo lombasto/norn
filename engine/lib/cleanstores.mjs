@@ -12,7 +12,7 @@ import { gitDirs, inGitRepo } from './gitfacts.mjs';
 import { removeDir } from './mergewt.mjs';
 import { withLock } from './records.mjs';
 import { listProcs } from './strays.mjs';
-import { MADE } from './scratch.mjs';
+import { MADE, goneState } from './scratch.mjs';
 import { dirSize, SIZE_MS } from './buildprune.mjs';
 import { rustDir } from './codeuse.mjs';
 import { CODE_STORE_SCHEMA, RUST_PARTS, LOCK, binOf, covOf, lockOf, srcOf, storeOf, targetOf } from './rustbin.mjs';
@@ -20,7 +20,7 @@ import { TOOL_SETS, lockHash } from './slop/toolset.mjs';
 
 const DAY = 864e5;
 /** what each step keeps: the newest trees, the days a thing nobody uses stays, a log's size, and the loose objects and packs git itself lives with (its gc.auto, gc.autoPackLimit) */
-export const KEEP = { trees: 40, fact_days: 7, build_days: 14, tool_days: 14, left_days: 1, ci_days: 7, log_mb: 5, loose: 6700, packs: 50 };
+export const KEEP = { trees: 40, fact_days: 7, build_days: 14, tool_days: 14, left_days: 1, lost_days: 14, ci_days: 7, log_mb: 5, loose: 6700, packs: 50 };
 
 const entries = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).map(e => ({ name: e.name, path: path.join(dir, e.name), dir: e.isDirectory(), file: e.isFile() })); } catch { return []; /* no such store on this machine */ } };
 // when a file was last written
@@ -104,16 +104,28 @@ export function* toolRows(x) {
   }
 }
 
+// a git worktree in the folder, of a repository outside it that is still there | undefined
+function treeIn(dir, top = pathKey(dir)) {
+  for (const e of entries(dir)) {
+    const t = e.dir ? treeIn(e.path, top) : null, repo = e.file && e.name === '.git' ? gitDirs(dir)?.common : null;
+    if (t || (repo && fs.existsSync(repo) && !pathKey(repo).startsWith(`${top}/`))) return t ?? dir;
+  }
+}
 /** <temp>/norn (scratch.mjs), where a person can have a clone or set work aside too: only what the engine made there, a folder of mkScratch or a git index file with a pid in its
- *  name, when nothing at any depth was written for KEEP.left_days and no process names it on its command line. Only for x.temp: a test's pass has none */
+ *  name, when nothing at any depth was written for KEEP.left_days and no process names it on its command line. And the lanes' temp folders of a state that is gone, KEEP.lost_days after the
+ *  last file in them: no pass of its own looks there (cleanwt.mjs laneTempRows). Only for x.temp and x.lanes: a test's pass has neither */
 export function* tempRows(x) {
-  const ours = e => (e.dir ? MADE : /-\d+-[0-9a-f]+\.index(?:\.lock)?$/).test(e.name);
-  const dead = x.temp ? entries(x.temp).filter(e => ours(e) && x.now() - usedAt(e.path, Infinity) > KEEP.left_days * DAY) : [];
-  if (!dead.length) return;
-  const procs = (x.procs ?? listProcs)();
+  const ours = e => (e.dir ? MADE : /-\d+-[0-9a-f]+\.index(?:\.lock)?$/).test(e.name), idle = (e, n) => x.now() - usedAt(e.path, Infinity) > n * DAY, of = dir => (dir ? entries(dir) : []);
+  const dead = of(x.temp).filter(e => ours(e) && idle(e, KEEP.left_days)), lost = of(x.lanes).filter(e => e.dir).map(e => ({ ...e, state: goneState(e.path) })).filter(e => e.state && idle(e, KEEP.lost_days));
+  if (!dead.length && !lost.length) return;
+  const procs = (x.procs ?? listProcs)(), free = e => !procs.some(p => p.cmd?.includes(e.name));   // by its own name: the temp folder has two spellings on Windows
   if (!procs.length) throw new Error('no list of the processes: nothing says which temp folders are in use');
-  const left = dead.filter(e => !procs.some(p => p.cmd?.includes(e.name)));   // by its own name: the temp folder has two spellings on Windows
+  const left = dead.filter(free);
   if (left.length) yield many(x.temp, left.map(e => e.path), 'temp folders of processes that are gone');
+  for (const e of lost.filter(free)) {
+    const tree = treeIn(e.path), gone = `temp folders of lanes whose state is gone: ${fwd(e.state)}`;
+    yield { path: fwd(e.path), ...(tree ? { why: `${gone}, with a git worktree in ${fwd(path.relative(e.path, tree))}`, risk: true } : { note: gone, remove: () => removeDir(e.path) }) };
+  }
 }
 
 /** the whole log of a CI run, a zip each: every `gh run view --log` leaves one in the GitHub CLI's own cache, and gh never takes one away (14 MB a day on one PC, most of it from
