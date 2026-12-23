@@ -39,7 +39,7 @@ export const STEPS = [
   { name: 'builds', rows: buildRows, every: DAY, machine: true },
   { name: 'tools', rows: toolRows, every: DAY, machine: true },
   { name: 'temp', rows: tempRows, every: DAY, machine: true },
-  { name: 'git', rows: gitRows, every: DAY },   // last: it can take minutes
+  { name: 'git', rows: gitRows, every: DAY },   // last: it can take hours
 ];
 
 // in a state: its last pass; in the state root: when a pass last took each of the machine's steps

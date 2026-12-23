@@ -137,7 +137,8 @@ export function* logRows(x) {
   }
 }
 
-const HOUSE_MIN = 30;   // a repository that had no housekeeping for 19 days took 5.5 min
+// hours: one that is cut keeps nothing of its work, and the next one begins from zero. 44,306 loose objects took 5.5 min. Under a day, because a lock that old is taken for a cut one's
+const HOUSE_H = 6;
 // did the owner switch git's own housekeeping off in the repository? `git maintenance run` does not ask. Norn's own switch (bounded.mjs noHousekeeping) comes in the
 // environment, so the question goes without that. No answer counts as off
 function switchedOff(x, repo) {
@@ -150,8 +151,9 @@ function switchedOff(x, repo) {
 export function* gitRows(x) {
   for (const { repo, common } of reposOf(x.p)) if (common && !switchedOff(x, repo)) yield* housekeeping(x, repo, path.join(common, 'objects'));
 }
-// first the lock of a housekeeping that was cut, which stops every later one, then loose objects and small packs into few packs, at git's own limits. What it drops is git's
-// rule: commits nothing has named for two weeks
+// first what one that was cut left: its lock, which stops every later one, and its half-written packs, which git from 2.54 on never removes. Then loose objects and small
+// packs into few packs, at git's own limits. What goes for good is git's rule: an object nothing names any more, once the object itself is two weeks old - so also the commits
+// of a branch that was deleted an hour ago
 function* housekeeping(x, repo, store) {
   const lock = path.join(store, 'maintenance.lock');
   if (fs.existsSync(lock)) {
@@ -159,12 +161,14 @@ function* housekeeping(x, repo, store) {
     if (n < KEEP.left_days) return;   // one is under way
     yield { path: fwd(lock), note: `the lock of a git housekeeping that was cut ${n} days ago: git has done none since`, size: () => ({ bytes: 0 }), remove: () => removeDir(lock) };
   }
+  const packs = path.join(store, 'pack'), half = entries(packs).filter(e => e.file && /^(?:tmp_|\.tmp-)/.test(e.name) && x.now() - at(e.path) > KEEP.left_days * DAY);
+  if (half.length) yield many(packs, half.map(e => e.path), 'half-written packs of a git that was cut');
   const count = () => Object.fromEntries((x.git(repo, ['count-objects', '-v'], { allowFail: true }) ?? '').split('\n').map(l => { const [k, v] = l.split(': '); return [k, Number(v)]; }));
   const due = c => c.count >= KEEP.loose || c.packs > KEEP.packs, c = count();
   if (!due(c)) return;
   const remove = () => {
-    const r = x.git(repo, ['maintenance', 'run', '--quiet'], { status: true, allowFail: true, timeout: HOUSE_MIN * 60000 });
-    if (!r) return `git was not done in ${HOUSE_MIN} min${removeDir(lock) ? ' and left its lock' : ''}`;
+    const r = x.git(repo, ['maintenance', 'run', '--quiet'], { status: true, allowFail: true, timeout: HOUSE_H * 3600e3 });
+    if (!r) return `git was not done in ${HOUSE_H} h${removeDir(lock) ? ' and left its lock' : ''}`;
     return r.code ? `git maintenance ended with ${r.code}: ${r.err.trim().split('\n')[0]}` : due(count()) ? 'git left them as they are' : null;
   };
   yield { path: fwd(store), n: c.count, note: `${c.count} loose objects, into packs (git maintenance run; there are ${c.packs})`, size: () => ({ bytes: c.size * 1024 }), remove };

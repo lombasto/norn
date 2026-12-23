@@ -117,20 +117,21 @@ test('the logs: one over 5 MB loses its older half from a line start, a smaller 
   assert.ok(whole.every(p => fs.statSync(p).size === big.length) && !old.some(has)); assert.deepEqual(f.pass('logs', { ledger }), {});
 });
 
-test('git\'s own housekeeping: the lock of one that was cut goes after a day, then git packs 6,700 loose objects, in the env of Norn\'s processes too; one under way is left alone; one cut at our limit leaves no lock', () => {
-  const f = world(), store = path.join(f.repo, '.git', 'objects'), lock = path.join(store, 'maintenance.lock'), G = 'repo/.git/objects', env = noHousekeeping({}), real = makeGit();
+test('git\'s own housekeeping: the lock and the half-written packs of one that was cut go after a day, then git packs 6,700 loose objects, in the env of Norn\'s processes too; one under way is left alone; one cut at our limit leaves no lock', () => {
+  const f = world(), store = path.join(f.repo, '.git', 'objects'), lock = path.join(store, 'maintenance.lock'), G = 'repo/.git/objects', env = noHousekeeping({}), real = makeGit(), pack = (n, days) => put(path.join(store, 'pack', n), days);
   fastRepo(f.repo, [1, 2].map(n => ({ ref: 'main', msg: `c${n}`, files: { 'a.mjs': `${n}\n` }, ...(n > 1 ? { from: 0 } : {}) })), { autocrlf: false });
   const n = () => Number(/^count: (\d+)/m.exec(real(f.repo, ['count-objects', '-v']))[1]), loose = n(); assert.ok(loose > 3);
   // the count is a big repository's until git has done its work: 6,700 real objects cost a minute
-  const git = ends => { let done = false; return Object.assign((repo, args, o) => { if (args[0] === 'maintenance') { assert.equal(o.timeout, 30 * 60000); done = ends !== 'nothing'; return ends === 'cut' ? (put(lock), null) : ends === 'nothing' ? { code: 0, out: '', err: '' } : real(repo, args, { ...o, env }); }
+  const git = ends => { let done = false; return Object.assign((repo, args, o) => { if (args[0] === 'maintenance') { assert.equal(o.timeout, 6 * 3600e3); done = ends !== 'nothing'; return ends === 'cut' ? (put(lock), null) : ends === 'nothing' ? { code: 0, out: '', err: '' } : real(repo, args, { ...o, env }); }
     return args[0] === 'count-objects' && !done ? 'count: 7000\nsize: 2048\nin-pack: 0\npacks: 3\n' : real(repo, args, o); }, { calls: 0 }); };
-  const goes = { [G]: '7000 loose objects, into packs (git maintenance run; there are 3)' };
+  const goes = { [G]: '7000 loose objects, into packs (git maintenance run; there are 3)' }, cut = { [`${G}/maintenance.lock`]: 'the lock of a git housekeeping that was cut 19 days ago: git has done none since', [`${G}/pack`]: 'half-written packs of a git that was cut: .tmp-12-pack-ab.pack, tmp_pack_Ab12cD' };
   assert.deepEqual(f.pass('git'), {}, 'nothing due');
+  const half = [pack('tmp_pack_Ab12cD', 2), pack('.tmp-12-pack-ab.pack', 2)], stays = [pack('tmp_pack_x9x9x9', 0.5), pack(`pack-${'a'.repeat(40)}.pack`, 90)];
   put(lock, 0.5); assert.deepEqual(f.pass('git', {}, { git: git() }), {}, 'one is under way');
-  stamp(lock, 19); assert.deepEqual(f.pass('git', {}, { git: git() }), { [`${G}/maintenance.lock`]: 'the lock of a git housekeeping that was cut 19 days ago: git has done none since', ...goes });
-  assert.deepEqual([has(lock), n()], [true, loose], 'a look changes nothing');
-  assert.deepEqual(f.pass('git', {}, { git: git('nothing'), apply: true }), { [`${G}/maintenance.lock`]: 'the lock of a git housekeeping that was cut 19 days ago: git has done none since', [G]: 'git left them as they are' });
-  assert.deepEqual([f.pass('git', {}, { git: git('cut'), apply: true }), has(lock)], [{ [G]: 'git was not done in 30 min' }, false]);
+  stamp(lock, 19); assert.deepEqual(f.pass('git', {}, { git: git() }), { ...cut, ...goes });
+  assert.deepEqual([has(lock), half.every(has), n()], [true, true, loose], 'a look changes nothing');
+  assert.deepEqual(f.pass('git', {}, { git: git('nothing'), apply: true }), { ...cut, [G]: 'git left them as they are' }); assert.deepEqual([half.some(has), stays.every(has)], [false, true]);
+  assert.deepEqual([f.pass('git', {}, { git: git('cut'), apply: true }), has(lock)], [{ [G]: 'git was not done in 6 h' }, false]);
   assert.deepEqual(f.pass('git', {}, { git: git(), apply: true }), goes); assert.equal(n(), 0);
   assert.match(real(f.repo, ['log', '--format=%s', 'main']), /^c2\nc1\n$/);
 });
