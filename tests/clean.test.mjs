@@ -299,13 +299,15 @@ test('one tick at a wrong date, a year ahead: the marks it leaves do not count o
 });
 
 test('policy.clean.worktree_days: 0 keeps every worktree and the doctor says so; the settings take whole days', () => {
-  const f = plain(), off = { ...f.p, policy: { clean: { worktree_days: 0 } } };
+  const f = plain(), set = v => ({ ...f.p, policy: { clean: { worktree_days: v } } });
   fs.mkdirSync(path.join(f.p.state, 'wt', 'old'), { recursive: true });
-  assert.deepEqual(cleanPass(off, { only: ['worktrees'], git: () => assert.fail('git was asked') }).rows, []);
-  assert.deepEqual(cleanDoctorLines(off), [{ level: 'ok', text: 'proj: clean-up: no pass yet (the tick starts it; norn clean --project proj looks)' }]);
-  tickClean(off, { ...f.at(0), steps: [step('a', [])] });
-  const kept = v => cleanDoctorLines({ ...f.p, policy: { clean: { worktree_days: v } } }, T0)[0].text.split('; ').slice(1);
-  for (const v of [0, '0', -1]) assert.deepEqual(kept(v), ['0 removed in 7 days (0 B)', `finished lanes keep their worktrees (policy.clean.worktree_days ${v})`]);   // project.json is written by hand too
+  assert.deepEqual(cleanDoctorLines(set(0)), [{ level: 'ok', text: 'proj: clean-up: no pass yet (the tick starts it; norn clean --project proj looks)' }]);
+  tickClean(set(0), { ...f.at(0), steps: [step('a', [])] });
+  const kept = v => cleanDoctorLines(set(v), T0)[0].text.split('; ').slice(1);
+  for (const v of [0, '0', -1]) {   // project.json is written by hand too
+    assert.deepEqual(cleanPass(set(v), { only: ['worktrees'], git: () => assert.fail('git was asked') }).rows, [], String(v));
+    assert.deepEqual(kept(v), ['0 removed in 7 days (0 B)', `finished lanes keep their worktrees (policy.clean.worktree_days ${v})`]);
+  }
   assert.deepEqual(kept(1), ['0 removed in 7 days (0 B)']);
   for (const v of [0, 1, 30]) assert.equal(applySettings({}, { 'policy.clean.worktree_days': v }).policy.clean.worktree_days, v);
   for (const v of [-1, 1.5, 'x']) assert.throws(() => applySettings({}, { 'policy.clean.worktree_days': v }), e => e.status === 400, String(v));
