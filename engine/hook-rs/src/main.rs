@@ -699,11 +699,13 @@ fn shell_may_act(cmd: &str, tests_free: bool) -> bool {
     let has = |w: &[&str]| toks.iter().any(|t| w.contains(t));
     let tests = !tests_free
         && (has(&["--test", "ci-suite", "pytest", "npm", "yarn", "pnpm"])
-            || (has(&["norn"]) && has(&["tests"]) && has(&["run"])));
+            || has(&["jest", "vitest", "ctest", "nextest"])
+            || (has(&["cargo", "go", "dotnet"]) && has(&["test"]))
+            || (has(&["norn"]) && (has(&["smoke"]) || (has(&["tests"]) && has(&["run"])))));
     tests
         || has(&["rm", "remove-item", "ri", "del", "erase", "rmdir", "rd"])
         || has(&["-delete", "robocopy", "rsync"]) // find -delete; the other two empty their target of what the source lacks
-        || has(&["kill", "taskkill", "stop-process", "spps"])
+        || has(&["kill", "taskkill", "stop-process", "spps", "pkill", "killall"])
         || (has(&["git"]) && has(&["push", "reset", "clean", "branch", "worktree"]))
         || (has(&["gh"]) && has(&["repo", "api"]))
 }
@@ -720,7 +722,7 @@ fn surely_allowed(p: &J, c: &Scope) -> bool {
     }
     let field = |k: &str| i.and_then(|i| i.get(k)).filter(|v| !v.nullish());
     match t {
-        "Bash" | "PowerShell" => match field("command") {
+        "Bash" | "PowerShell" | "Monitor" => match field("command") {
             None => true,
             Some(J::Str(cmd)) => !shell_may_act(cmd, c.tests_free),
             Some(_) => true,

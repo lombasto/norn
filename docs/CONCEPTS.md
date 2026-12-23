@@ -99,11 +99,12 @@ Norn does not take a folder apart in its place. It moves the whole folder aside 
 
 A git worktree somebody made in it is judged like a lane's worktree, and keeps the folder while it holds work. A program that still works in the folder keeps it whole. `norn clean` counts the folders in use and does not list them. `TMP`, and with it Git Bash's `/tmp`, stays the machine's: every Git Bash on the machine shares one `/tmp`, that of the first one started. What must outlive the lane goes in its NOTES folder.
 
-**`scope-guard`**: with `policy.dod.scope` on, a run deletes only what is its own. The scope hook reads each shell call before it runs, the way Git Bash or PowerShell will read it (`engine/lib/shelltext.mjs`): what the line's variables hold, where a `cd` leads, blocks, loops, functions, heredocs, an `eval` or a `bash -c` in it. Then it judges a recursive delete by the folder it really means. `find -delete`, `rsync --delete`, `robocopy /MIR` and cmd's `rd /s` count as one.
+**`scope-guard`**: with `policy.dod.scope` on, a run deletes only what is its own. The scope hook reads each shell call (Bash, PowerShell or Monitor) before it runs, the way its shell will read it (`engine/lib/shelltext.mjs`): what the line's variables hold, where a `cd` leads, blocks, loops, functions, heredocs, an `eval` or a `bash -c` in it. Then it judges a recursive delete by the folder it really means. `find -delete`, `rsync --delete`, `robocopy /MIR` and cmd's `rd /s` count as one.
 - It passes in the run's worktree, its added folders, its NOTES folder and its lane's temp folder. In the temp folder it must name what goes (`rm -rf "$TEMP/build"`), because another run of the lane may work there.
 - `git worktree remove` passes for the run's own worktree, and for one in those folders when the call gives its whole path.
-- What Norn cannot tell is refused: a variable the line does not set, the variable of a loop, a folder behind a `cd` that may have failed, a path through a link that leads outside. The refusal says how to write the call so that it passes.
-- A script or a program that the line starts is not read. The guard stops a mistake in a call. It is no lock.
+- What Norn cannot tell is refused: a variable the line does not set, a loop over what a command prints, a folder behind a `cd` that may have failed, a path through a link that leads outside. The refusal says how to write the call so that it passes.
+- In every run, with the guard off too, a kill by name (`taskkill /IM`, `pkill`, `Stop-Process -Name`) or of a process tree (`taskkill /T`) is refused: it can take Norn's supervisors, other runs and the owner's programs. A run ends one process by its pid.
+- A script or a program that the line starts is not read, nor a .NET call such as `[IO.Directory]::Delete`. The guard stops a mistake in a call. It is no lock.
 
 Once a day the pass also takes what Norn makes again when it is needed, what a killed process left, and what only grows:
 - **`graph`**: files of the code graph in an older format, its snapshots past the newest 40, and the facts no kept snapshot needs. A commit asked for later is read again.
