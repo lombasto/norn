@@ -24,12 +24,15 @@ jobs:
   # a filter skips stays pending and blocks the PR. --ci skips the rules flagged `machine` in their data (K14 reads the machine's
   # generated files; a runner has none). Waivers: the runner has no records, so the check honours slop-waivers.json at the merge base
   # (engine/lib/slop/rules/README.md "Waivers on CI"). Rules: the runner has no project folder, so the check (no --project) runs the
-  # project's published copy, slop-rules.json, read at the same merge base the --diff names (README "Rules on the PR job"). META_ROOT pins Norn's tool cache (<META_ROOT>/state/tools, tools.mjs): the check installs
-  # the locked tool set tools/lint (npm ci --ignore-scripts) once per lock, and actions/cache carries it to the next run. META_ROOT
+  # project's published copy, slop-rules.json, read at the same merge base the --diff names (README "Rules on the PR job"). META_ROOT pins Norn's tool cache (<META_ROOT>/state/tools, tools.mjs), where the check looks for
+  # the locked tool sets (tools/lint, tools/ast, tools/gitleaks) and installs one that is missing. ci.yml's rust job saves all three on main,
+  # keyed by their locks, and this job only restores them: a PR can read its own caches and main's, no other PR's, so a copy it saved served
+  # nobody else (298 of them filled 8.6 of the 10 GB GitHub keeps). META_ROOT
   # is set on the step because a job's env has no `runner` context and GitHub rejects the whole file for it (the PR check did not
   # run from 11-20 to this fix).
-  # Norn's Rust parts (slop: norn-code, the code graph the imports rules such as K10 read; smoke and tests: all three, the picked tests can
-  # hold the graph tests, slop-lang / slop-kinds, and the hook's): one step in each job, engine/bin/ci-rust.mjs,
+  # Norn's Rust parts, all three in every job, under the ONE cache key that ci.yml saves on main. Slop reads only norn-code (the code graph of
+  # the imports rules such as K10), but a key of its own, which no run on main saved, made it build norn-code in most runs; the picked tests
+  # can hold the graph tests, slop-lang / slop-kinds, and the hook's. One step in each job, engine/bin/ci-rust.mjs:
   # Norn's own build (rustbin.mjs ensurePart: cargo build --release --locked into the clone's store <.git>/norn/rust, the binary named
   # by its source hash) with the runner's cargo (ubuntu-latest ships rustup; the repo pins no toolchain). actions/cache carries the
   # store's bin/ keyed by the parts' sources (target/ left out, as sourceHash does), so a PR that does not touch Rust builds nothing;
@@ -45,17 +48,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/norn/state/tools
-          key: slop-tools-${{ runner.os }}-${{ hashFiles('tools/lint/package-lock.json') }}
+          key: slop-tools-${{ runner.os }}-${{ hashFiles('tools/lint/package-lock.json', 'tools/ast/package-lock.json', 'tools/gitleaks/lock.json') }}
       - uses: actions/cache@v4
         with:
           path: .git/norn/rust/bin
-          key: rust-code-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/code-rs/**', '!engine/code-rs/target/**') }}
-      - name: Norn's Rust parts (norn-code) - ensurePart, built only on a cache miss
+          key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}
+      - name: Norn's Rust parts (norn-hook, norn-code, norn-jobguard) - ensurePart, built only on a cache miss
         env:
-          PARTS: code
+          PARTS: hook code jobguard
         shell: bash
         run: |
           cargo --version

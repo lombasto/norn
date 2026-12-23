@@ -154,8 +154,8 @@ export function readCrew(state) {
   }
 }
 
-/** events -> { dwarves: { id: { id, name, named, state, hired, order, pins, look, prev_look, config, prev_config, of, memory, retired?, why? } } } (pure; named: a hire / rename gave the
- * name, else it is the id; look / prev_look: the newest `look` event's { roll, config } and the one before it, Back's target; null before the first;
+/** events -> { dwarves: { id: { id, name, state, hired, order, pins, look, prev_look, config, prev_config, of, memory, retired?, why? } } } (pure; name: the newest
+ * hire's or rename's; look / prev_look: the newest `look` event's { roll, config } and the one before it, Back's target; null before the first;
  * of: the dwarf a Fork made this one an apprentice of; memory: lessons.mjs dwarfMemory; config / prev_config: the newest `config` event's
  * config ({} = none) and the one it replaced, Restore's target (null: nothing to restore - no config yet, or a Fork's copy) */
 export function crewState(events) {
@@ -172,7 +172,7 @@ export function crewState(events) {
       if (h.ev === 'look') { prev = look; look = { roll: h.data.roll, config: h.data.config }; }
       if (h.ev === 'config') { config = configPart(h.data); prevConfig = h.data.prev ?? null; }
     }
-    dwarves[it.id] = { id: it.id, name: name ?? it.id, named: !!name, state: it.state, hired: it.created, order: it.history[0].seq, pins, look, prev_look: prev, config, prev_config: prevConfig,
+    dwarves[it.id] = { id: it.id, name: name ?? it.id, state: it.state, hired: it.created, order: it.history[0].seq, pins, look, prev_look: prev, config, prev_config: prevConfig,
       of: it.history[0].data?.of ?? null, memory: dwarfMemory(it.history),
       ...(retired ? { retired: retired.at, retired_seq: retired.seq, why } : {}) };
   }
@@ -301,8 +301,7 @@ function checkEvent(st, { ev, id, data }) {
  * writes are appended as it makes them, so the caller's own write (the run's start event) lands while the lock still holds. An unreadable
  * store throws before fn runs. hire draws a fresh name (drawName) and returns the new dwarf's id. o.home / o.seen: the seed's home and the
  * other homes' names (default homeSeed / seenNames).
- * A dwarf whose hire carries no name gets a drawn name here first, once: a rename event with { name } only; its id stays the key of its runs.
- * A hire rolls its look (hireLook against the active dwarves) into a `look` event; a dwarf from before the looks gets one here, once, the same way.
+ * A hire rolls its look (hireLook against the active dwarves) into a `look` event; a hire whose process ended between the two gets its look here.
  */
 export function withCrew(state, fn, { now = () => new Date(), home, seen } = {}) {
   const dir = crewDir(state), file = crewFile(state);
@@ -320,7 +319,6 @@ export function withCrew(state, fn, { now = () => new Date(), home, seen } = {})
     };
     let others = null;   // the other homes' names, read once, on the first draw
     const draw = () => freshName(state, events, st, others ??= seen ?? seenNames(state), home);
-    for (const d of Object.values(st.dwarves).filter(x => !x.named).sort((a, b) => a.order - b.order)) append('rename', d.id, 'launcher', { name: draw().name });
     const roll = (id, by) => append('look', id, by, { ...hireLook(id, Object.values(st.dwarves).filter(x => x.id !== id && x.state === 'active' && x.look).map(x => x.look.config)), prev: null, act: 'hire' });
     for (const d of Object.values(st.dwarves).filter(x => !x.look).sort((a, b) => a.order - b.order)) roll(d.id, 'launcher');
     const ctx = {

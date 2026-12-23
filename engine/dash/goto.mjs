@@ -4,7 +4,9 @@
 // the controller window's inbox panel for a question (X2d),
 // Code's &file=). null = nothing to open: blank text, or a name the box has no jump for (WVR lives in the CLI only), which the box shows
 // as "not found: <text>".
-const ID = /^(RUN|Q|DEC|DIR|RM|DLV|WVR|MAIL)-((?:[a-z]+-)?\d+)$/i;
+import { NID } from '../lib/nid.mjs';   // the browser gets it at /lib/nid.mjs (server.mjs)
+
+const ID = new RegExp(`^${NID('(RUN|Q|DEC|DIR|RM|DLV|WVR|MAIL)')}$`, 'i');
 // a file: a slash, or a name ending in one of the repo's file kinds
 const EXT = /\.(mjs|cjs|js|ts|json|jsonl|md|css|html|py|toml|ya?ml|txt|sh|ps1|cmd)$/i;
 
@@ -13,7 +15,7 @@ export function parseGoto(text) {
   const t = String(text ?? '').trim(); if (!t) return null;
   const m = ID.exec(t);
   if (m) {
-    const k = m[1].toUpperCase(), id = `${k}-${m[2].toLowerCase()}`;
+    const k = m[1].toUpperCase(), id = k + t.slice(k.length).toLowerCase();
     if (k === 'RUN') return { tab: 'runs', run: id };
     if (k === 'Q') return { panel: id };   // X2d: the controller window's inbox panel, on that question
     if (k === 'DEC' || k === 'DIR') return { tab: 'records', find: id };

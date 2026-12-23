@@ -84,10 +84,12 @@ export function areaInput({ graph, table, index, area, read, cap = SUMMARY.max_i
   return { ...x, over: true };
 }
 
-// git cat-file --batch: the files' text at commit in one process -> Map<repo path, text>
+// git cat-file --batch: the files' text at commit in one process -> Map<repo path, text> | null (git did not start, or was cut off at its
+// limit: what it had written by then would read as files with no header)
 function blobs(root, commit, files) {
-  const r = spawnSync('git', ['-C', root, 'cat-file', '--batch'], { input: files.map(f => `${commit}:${f}`).join('\n') + '\n', maxBuffer: 1 << 30, windowsHide: true });
-  const out = new Map(), b = r.stdout || Buffer.alloc(0);
+  const r = spawnSync('git', ['-C', root, 'cat-file', '--batch'], { input: files.map(f => `${commit}:${f}`).join('\n') + '\n', maxBuffer: 1 << 30, windowsHide: true, timeout: 60000 });
+  if (r.error) return null;
+  const out = new Map(), b = r.stdout;
   let i = 0;
   for (const f of files) {
     const nl = b.indexOf(10, i); if (nl < 0) break;
@@ -108,6 +110,7 @@ export function loadFacts({ state, repo }) {
   const s = files.length ? symbols({ state, repo, files, at: commit }) : { files: {} };
   if (s.ok === false) return { ok: false, why: `the exported names could not be read: ${s.why}` };
   const text = blobs(graph.root, commit, files);
+  if (!text) return { ok: false, why: `git did not give the files' text at ${commit.slice(0, 12)}` };
   return { graph, table: t.rows, index: readJsonS(path.join(state, 'code', 'index.json')), commit, read: { text: f => text.get(pre + f) ?? null, defs: f => s.files[pre + f]?.defs ?? null } };
 }
 

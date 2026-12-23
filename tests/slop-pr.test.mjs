@@ -76,8 +76,8 @@ test('the PR workflow\'s slop job: every pull request (no path filter: a require
   assert.match(y, /git merge-base "origin\/\$\{\{ github\.base_ref \}\}" HEAD/);
   assert.match(y, /node engine\/bin\/norn\.mjs slop check --ci --diff "\$base\.\.HEAD"/);
   assert.match(y, /META_ROOT: \$\{\{ runner\.temp \}\}\/norn/, 'the tool cache lives under META_ROOT: one path per runner');
-  // 92ee4b63: the cache holds the whole tool cache (the locked tool set tools/lint + npm's own cache), keyed by its lock file
-  assert.match(y, /actions\/cache@v4[\s\S]*path: \$\{\{ runner\.temp \}\}\/norn\/state\/tools\n[\s\S]*key: slop-tools-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('tools\/lint\/package-lock\.json'\) \}\}/);
+  // 92ee4b63: the cache holds the whole tool cache (the locked tool sets + npm's own cache), keyed by their lock files; read only, main saves it (tests/ci.test.mjs)
+  assert.match(y, /- uses: actions\/cache\/restore@v4\n +with:\n +path: \$\{\{ runner\.temp \}\}\/norn\/state\/tools\n +key: slop-tools-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('tools\/lint\/package-lock\.json', 'tools\/ast\/package-lock\.json', 'tools\/gitleaks\/lock\.json'\) \}\}/);
   const docs = fs.readFileSync(path.join(ROOT, 'engine', 'lib', 'slop', 'rules', 'README.md'), 'utf8');
   assert.match(docs, /## On a pull request[\s\S]*\.github\/workflows\/pr\.yml[\s\S]*required status/i);
   assert.match(docs, /`slop`/);

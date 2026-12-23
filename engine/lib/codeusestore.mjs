@@ -144,7 +144,7 @@ function foldLocked(o, { state, repo, now }) {
   const want = Object.entries(meta.paths).filter(([p, m]) => m.sha && m.contents[m.sha]?.defs === null && disk.get(p)?.sha === m.sha).map(([p]) => p);
   if (want.length && g().ok) {
     const gr = g(); let changed = null;
-    try { changed = new Set(execFileSync('git', ['-C', repo, 'diff', '--name-only', gr.stamp.commit], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean)); } catch { /* no git: no defs */ }
+    try { changed = new Set(execFileSync('git', ['-C', repo, 'diff', '--name-only', gr.stamp.commit], { encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean)); } catch { /* no git: no defs */ }
     const ask = changed ? want.filter(p => gr.files.has(p) && !changed.has(p)) : [];
     const r = ask.length ? symbols({ state, repo, files: ask, at: gr.stamp.commit }) : null;
     for (const p of ask) { const x = r?.files?.[p]; if (x?.defs) meta.paths[p].contents[meta.paths[p].sha].defs = x.defs.filter(d => FN_KINDS.includes(d.kind)).map(d => [d.name, d.line, d.end_line]); }

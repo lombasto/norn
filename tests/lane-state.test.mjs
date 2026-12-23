@@ -670,6 +670,11 @@ test('lane-pr-wait: a Needs you row opens its Inbox row when the Inbox holds one
   assert.match(inbox, new RegExp(`^<button class="primary" data-act="cw-panel" data-id="${d}">Open Inbox</button>`), 'Open Inbox, on that row of the window\'s panel');
 });
 
+test('lane state 63a at a home whose id holds a digit: the questions its why names (Q-b2-n) are read like any other', () => {
+  const world = JSON.parse(JSON.stringify(laneFixture(SCENARIOS.find(s => s[0].startsWith('63a '))[1]).world).replace(/\b(Q|DEC|RM)-(?=\d)/g, '$1-b2-'));
+  assert.equal(laneState(laneSnap(world, 'x')).reason, 'Parked by the check-in, indefinitely: waits on the owner\'s Q-b2-1 and Q-b2-2; Q-b2-1 and Q-b2-2 are ruled (DEC-b2-1, DEC-b2-2)');
+});
+
 // S4a (PLAN 2.3 rules 3 to 5): a run's progress is its own. An ended run's count is the one its `norn done` wrote into its result and
 // its end record keeps; a queued run has none, whatever the lane's one notes file says (the 3 December row); the notes are never asked
 // for an ended run, so a later stage that rewrites them changes nothing of it

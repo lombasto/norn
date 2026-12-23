@@ -57,12 +57,15 @@ test('a tree kill of the shell whose norn status asked for the fill leaves the s
   // a check-in's shell: the norn command, then the shell lives on (as `timeout 40` / a backgrounded task holds its tree)
   const line = `"${process.execPath}" "${META}" status --state "${d.state}" --budget "${budget}" --machine "${path.join(d.t, 'no-machine.json')}" --out "${path.join(d.t, 'STATUS.md')}" & ping -n 60 127.0.0.1 > nul`;
   const sh = spawn(line, { shell: true, env, stdio: 'ignore', windowsHide: true });
+  // only while node has not seen the shell end: after that its number may name another process (the likely end of a git push in the test file
+  // beside this one, exit 1 without a word at the moment of the clean-up below, 10 s after the shell had gone: CI 51071852344)
+  const treeKill = () => (sh.exitCode === null && sh.signalCode === null ? spawnSync('taskkill', ['/PID', String(sh.pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true }) : { stdout: '', stderr: 'the shell had ended by itself' });
   try {
     const first = await waitFor(() => d.runs().find(r => queued.includes(r.data.from_queue)), 30000, 10);   // the first start record
     const status = Number(first.data.launcher.for.split(':')[1]);
     // the tree being gone is the check, not taskkill's exit: /T kills the shell's conhost among its children, which ends the shell
     // before taskkill reaches it ("no running instance", exit 255 - CI 47333684887)
-    const k = spawnSync('taskkill', ['/PID', String(sh.pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true });
+    const k = treeKill();
     await waitFor(() => pidGone(sh.pid) && pidGone(status), 5000).catch(() => assert.fail(`the shell ${sh.pid} / norn status ${status} outlived its tree kill: ${k.stdout}${k.stderr}`));
     await sleep(2000);
     const started = d.runs().filter(x => queued.includes(x.data.from_queue));
@@ -79,7 +82,7 @@ test('a tree kill of the shell whose norn status asked for the fill leaves the s
       assert.equal(it.data.launcher.verb, 'fill');
       assert.match(it.data.launcher.for, /^status:\d+$/);
     }
-  } finally { spawnSync('taskkill', ['/PID', String(sh.pid), '/T', '/F'], { windowsHide: true }); }
+  } finally { treeKill(); }
 });
 
 test('the sweep names the launcher of a run lost with no end, and says it was gone by then', () => {

@@ -34,6 +34,7 @@ import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMer
 import { watchProbe } from './watch.mjs';
 import { MACHINE_DEFAULTS, capText, syncPolicy, withDefaults, checkinSeat } from './policy.mjs';
 import { profileOf, memoryOf, memoryEnv, knownAgents } from './launchpolicy.mjs';
+import { ctxLimits } from './ctxlimit.mjs';
 import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedModel, fallbackOf } from './launchargs.mjs';
 import { BUILTIN } from './executors.mjs';
 import { ledgerStep } from './ledger.mjs';
@@ -143,11 +144,14 @@ export function tickModels(p, state, { metaCmd = META_CMD, spawnFn, now = Date.n
 // rule STATUS lists a reading by), named as STATUS names it (fable -> Fable); none calibrated = the line as before
 const calibratedText = B => { const m = BUILT_IN.families.filter(f => Number.isFinite(B.model_calib?.[f]?.pct) && Number.isFinite(Date.parse(B.model_calib[f].time_utc ?? '')));
   return m.length ? ` (also each calibrated model: ${m.map(f => f.charAt(0).toUpperCase() + f.slice(1)).join(', ')})` : ''; };
-export function policyLine(B = {}) {
+/** The check-in's policy line: the machine budget's caps, and the project's critical lanes (policy.critical_lanes: CHECKIN.md sends
+ * Claude work to them, so the prompt names them) when `critical` is given. */
+export function policyLine(B = {}, critical = null) {
   const astra = B.max_astra ?? B.max_codex, sol = B.max_sol ?? B.max_codex;
   return `POLICY (from the machine budget): caps ${capText(B.max_claude_workers)} Claude / ${capText(B.max_codex)} Codex (${capText(astra)} codex-astra, ${capText(sol)} codex-sol), `
     + `1 writer per worktree; usage rate cap ${capText(B.usage_rate_cap_pct_per_h)} %/h${isApi(B) ? `; API billing: no weekly limit${usdCap(B) === null ? '' : `, daily cap $${usdCap(B)}`}` : B.weekly_stop_pct !== undefined ? `; weekly guard ${B.weekly_stop_pct} %${calibratedText(B)}` : ''}.`
-    + (floorOf(B) ? ` WORKER MINIMUM: every worker run (merges and helpers too) uses ${floorText(floorOf(B))}; never pass a lower --model / --effort (the launcher raises it anyway).` : '');
+    + (floorOf(B) ? ` WORKER MINIMUM: every worker run (merges and helpers too) uses ${floorText(floorOf(B))}; never pass a lower --model / --effort (the launcher raises it anyway).` : '')
+    + (critical ? ` policy.critical_lanes: ${critical.join(', ') || 'none'}.` : '');
 }
 
 // GAP-4: the launch line's valid values -> { executors, models, efforts } (the words CHECKIN.md shows; the test executor fake left out).
@@ -167,13 +171,14 @@ export function launchValues(p, budget = {}, { cat = catalogueOf(p.state), now =
 /** Fill engine/prompts/CHECKIN.md (or o.template: CHECKIN-MINOR.md) + the project's checkin_extra -> the text (usage-context S6: norn_boot and
  * `norn boot` read it without writing, so a boot never overwrites the file a starting check-in reads). */
 export function checkinText(p, { budgetFile, budget = {}, statusFile = path.join(p.state, 'STATUS.md'), metaRoot = path.join(ENGINE, '..'), template = CHECKIN_PROMPT, wake = '(not given)', cv = '' } = {}) {
+  const { no_new_step_k, handoff_k, hard_max_k } = ctxLimits(p.policy, 'checkin');   // policy.context.checkin: the row that holds this run (ctxlimit.mjs ctxRole)
   const v = {
     project: p.name, norn: `node "${fwd(META_CMD)}"`,
     meta_root: fwd(metaRoot), status: fwd(statusFile), budget: fwd(budgetFile || '(none)'),
-    ledger: fwd(p.ledger || '(none)'), briefs_dir: fwd(p.briefs_dir || p.root), policy: policyLine(budget),
+    ledger: fwd(p.ledger || '(none)'), briefs_dir: fwd(p.briefs_dir || p.root), policy: policyLine(budget, p.policy?.critical_lanes ?? []),
     agents: knownAgents({ claudeDir: process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), project: p }).join(', ') || 'none: leave --agent out',
     ...launchValues(p, budget),   // GAP-4: the values `norn run` takes, on the launch line (launchargs.mjs refuses any other)
-    rules: (p.rules_read_whole || []).map(fwd).join(', ') || '(none)', wake,
+    rules: (p.rules_read_whole || []).map(fwd).join(', ') || '(none)', wake, no_new_step_k, handoff_k, hard_max_k,
     paths: [['ROOT', p.root], ['STATE', p.state], ['BRIEFS', p.briefs_dir], ['LEDGER', p.ledger]].filter(([, x]) => x).map(([k, x]) => `${k}=${fwd(x)}`).join('  '),
   };
   const fill = (txt, src) => txt.replace(/\{\{(\w+)\}\}/g, (_, k) => { if (!(k in v)) throw new Error(`${src}: unknown placeholder {{${k}}}`); return v[k]; });
@@ -338,7 +343,7 @@ export function tick(o) {
     if (g.mended) r = { ...r, mended_notices: g.mended.map(x => ({ title: `${x.file} ended in half a line`, body: `A full disk or a power cut stopped a write: ${x.cut} bytes were cut off and kept in ${fwd(path.join(o.project.state, `${x.file}.torn`))}. What was being written then is not recorded.` })) };
     if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one per new stuck flag (class alert)
     if (g.merged?.length) r = { ...r, merge_notices: g.merged };   // one per merge this pass recorded (class merge)
-    // META-AUTH: the one owner notice of a login outage (authguard.mjs; the caller sends it: meta tick -> meta notify, class alert)
+    // META-AUTH: the one owner notice of a login outage (authguard.mjs; the caller sends it: norn tick -> norn notify, class alert)
     try {   // META-AUTH-VENDOR: a vendor-class notice counts the runs it holds
       const held = h => loginHolds(o.project.state, Object.values(fold(readEvents(recordsFile(o.project.state, 'run'))).items),
         { entryOf: x => o.project.executors?.[x], incident: () => null }).find(x => x.harness === h)?.runs.length ?? 0;

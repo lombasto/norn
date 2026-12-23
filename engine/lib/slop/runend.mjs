@@ -38,7 +38,7 @@ export function branchBase(repo, o = {}) {
 // merge base holds. copyAtMainA: the same for a dashboard GET, on an async git (no sync process on the loop)
 export const copyAt = (repo, rev) => gitRun(repo, ['show', `${rev}:${RULES_FILE}`], { ok: [0, 128] }) || null;
 export function copyAtMain(repo, o) { const tip = mainTip(repo, o); return tip ? copyAt(repo, tip) : null; }
-const gitA = (repo, args) => new Promise(res => execFile('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 << 20 }, (e, out) => res(e ? null : out)));
+const gitA = (repo, args) => new Promise(res => execFile('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 16 << 20 }, (e, out) => res(e ? null : out)));
 export async function copyAtMainA(repo, { main = 'main', remote = 'origin' } = {}) {
   for (const ref of [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`]) if ((await gitA(repo, ['rev-parse', '--verify', '--quiet', ref]))?.trim()) return (await gitA(repo, ['show', `${ref}:${RULES_FILE}`])) || null;
   return null;

@@ -76,6 +76,7 @@ const FAMILIES = [
   ['kill-helper', p => /^getprocaddr(32|64)(\.exe)?$/i.test(p.name)],   // Git for Windows' kill helper, left suspended by a killed bash
   ['shell', p => /^bash(\.exe)?$/i.test(p.name) && /shell-snapshots/.test(p.cmd)],   // a Claude Code Bash tool shell
   ['git', p => /^git(\.exe)?$/i.test(p.name)],
+  ['jobguard', p => /^(?:meta|norn)-jobguard-[0-9a-f]+\.exe$/i.test(p.name) && /\srun\s+\d+\s/.test(p.cmd)],   // the helper a bounded child runs under (bounded.mjs), so what a node killed mid-spawn leaves is this one, not git; its `hold` form keeps a run's job
   ['process-scan', p => /^powershell(\.exe)?$/i.test(p.name) && /Get-CimInstance Win32_Process/i.test(p.cmd)],   // Norn's own listProcs
   ['mail-hook', p => NODE.test(p.name) && /(?:meta|norn)\.mjs"?\s+mail check --inject/.test(p.cmd)],
 ];

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dupMatch, dupOf, dupPairs, dupMessage, wordsOf } from '../engine/lib/dupdirs.mjs';
+import { dupMatch, dupOf, dupPairs, dupMessage, refsOf, wordsOf } from '../engine/lib/dupdirs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
@@ -37,6 +37,11 @@ test('the two real pairs match; every unrelated pair (and each unrelated text ag
   assert.match(dupMatch(REAL['DIR-6'], { id: 'DIR-2', text: REAL['DIR-2'] }).why, /same roadmap item RM-12/);
   assert.match(dupMatch(REAL['DIR-7'], { id: 'DIR-4', text: REAL['DIR-4'] }).why, /names DIR-4/);
   assert.equal(dupMatch(REAL['DIR-6'], { id: 'DIR-4', text: REAL['DIR-4'] }), null, 'the two subjects are not one');
+  // the same pairs at a home of a synced project: its ids carry the home (nid.mjs), and RM-12 is not RM-b2-12
+  const home = s => s.replace(/\b(RM|DIR)-(?=\d)/g, '$1-b2-');
+  assert.match(dupMatch(home(REAL['DIR-6']), { id: 'DIR-b2-2', text: home(REAL['DIR-2']) }).why, /same roadmap item RM-b2-12\b/);
+  assert.match(dupMatch(home(REAL['DIR-7']), { id: 'DIR-b2-4', text: home(REAL['DIR-4']) }).why, /names DIR-b2-4\b/);
+  assert.deepEqual([refsOf('RM-12, DIR-3'), refsOf('RM-b2-12, DIR-b-3')], [{ rm: new Set(['RM-12']), dir: new Set(['DIR-3']) }, { rm: new Set(['RM-b2-12']), dir: new Set(['DIR-b-3']) }]);
   assert.equal(dupMatch(REAL['DIR-7'], { id: 'DIR-2', text: REAL['DIR-2'] }), null);
   const all = [...UNRELATED, ...Object.values(REAL)];
   for (const a of UNRELATED) for (const b of all) if (a !== b) {
@@ -44,7 +49,7 @@ test('the two real pairs match; every unrelated pair (and each unrelated text ag
     assert.equal(dupMatch(b, { id: 'DIR-99', text: a }), null, `${b} ~ ${a}`);
   }
   assert.equal(dupMatch('cap 2', { id: 'DIR-1', text: 'cap 4' }), null, 'a one-word restatement is below the shared-word floor');
-  assert.deepEqual([...wordsOf('Parse the input-file (RM-12) DIR-3')].sort(), ['file', 'input', 'parse']);
+  for (const ids of ['(RM-12) DIR-3', '(RM-west-12) DIR-b2-3']) assert.deepEqual([...wordsOf(`Parse the input-file ${ids}`)].sort(), ['file', 'input', 'parse'], ids);
 });
 
 test('dupOf picks the active directive it restates; never a done / superseded one or a Fix all directive (Norn\'s own)', () => {

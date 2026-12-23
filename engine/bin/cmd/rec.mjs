@@ -109,7 +109,7 @@ function publishWaiver(state, project, id, err) {
   const lane = Object.values(slopHolds(state)).find(h => h.blocks.some(b => b.fp === fp))?.lane ?? slopChecks(state).findLast(c => c.findings.some(f => f.fp === fp))?.lane;
   const wt = lane && loadState(state).items[laneId(lane, state)]?.data?.worktree, dir = wt || (project?.root ? projectHome(project) : null);
   if (!dir || !fs.existsSync(dir)) { err(`${id}: no checkout to write ${WAIVER_FILE} into (no lane holds the finding, no project): CI does not see this waiver`); return; }
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout.trim();
   if (!top) { err(`${id}: ${dir} is not a git checkout: ${WAIVER_FILE} not written`); return; }
   const r = writeWaiverFile(state, top, { add: w.state === 'active' ? id : null });
   if (r.changed) err(`${id}: ${r.file} rewritten; commit it with the branch (CI honours it once it is on the merge base)`);

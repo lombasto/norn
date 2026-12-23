@@ -20,7 +20,7 @@ export class NotifyError extends Error { constructor(msg, code = 2) { super(msg)
 export const PRIORITIES = ['low', 'default', 'high', 'urgent'];
 // NORN-WATCH notice policy: ask / merge / alert (kills, crashes) go out at once; fyi (rulings, other FYI - each naming its record
 // id) waits in <state>/notify-batch.jsonl and leaves as ONE digest notice once the oldest is batch_h old (project policy
-// notify.batch_h, default 3), on the next notice or `meta notify --flush`. No class = immediate, as before.
+// notify.batch_h, default 3), on the next notice or `norn notify --flush`. No class = immediate, as before.
 // META-GUARD R1: usage (a GRD alarm: runaway / over the hand-off line / tool spam) is batched like fyi - off for the owner's phone -
 // unless the caller passes push (policy guard.push): then one low-priority notice at once.
 export const CLASSES = ['ask', 'merge', 'alert', 'fyi', 'usage'];

@@ -590,8 +590,9 @@ const parkQ = c => (c.park?.data?.q ? c.s.questions.find(q => q.id === c.park.da
 // lane-pr-wait S2 (ctx-1m, 9 Dec: "waits on the owner's Q-b-135 ... and Q-b-136", both ruled on 5 Dec): a park with no data.q may name
 // its questions in its why only. The lane's questions it names (an id the lane has none of changes nothing), when every one is answered
 // or applied: "Q-1 and Q-2 are ruled (DEC-1, DEC-2)" - each one's ruling the record its apply cites, else the one its answer came from
+const Q_IDS = new RegExp(`\\b${NID('Q')}\\b`, 'g');
 const ruledOf = c => {
-  const ids = [...new Set(String(c.park.data?.why ?? '').match(/\bQ-(?:[a-z]-)?\d+\b/g) ?? [])], qs = ids.map(id => c.s.questions.find(q => q.id === id)).filter(Boolean);
+  const ids = [...new Set(String(c.park.data?.why ?? '').match(Q_IDS) ?? [])], qs = ids.map(id => c.s.questions.find(q => q.id === id)).filter(Boolean);
   if (!qs.length || !qs.every(q => ['answered', 'applied'].includes(q.state))) return null;
   const by = qs.map(q => lastEv(q, ['apply'])?.data?.refs?.find(x => RULING.test(x)) ?? lastEv(q, ['answer'])?.data?.from).filter(Boolean);
   return `${qs.length > 1 ? `${qs.slice(0, -1).map(q => q.id).join(', ')} and ${qs.at(-1).id} are` : `${qs[0].id} is`} ruled${by.length ? ` (${by.join(', ')})` : ''}`;

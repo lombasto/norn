@@ -12,7 +12,7 @@ import { symbols } from './codegraph.mjs';
 import { ageOf } from './codecard.mjs';
 
 export const SYMBOL_LIMITS = { lines: 400 };
-const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const norm = f => f.replace(/\\/g, '/').replace(/^\.\//, '');
 
 /** 'file::name' -> { file, name } (the first '::' splits: a Rust name keeps its own) */
