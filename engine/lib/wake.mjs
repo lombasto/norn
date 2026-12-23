@@ -130,7 +130,7 @@ export function wake(state, { kinds = WAKE_KINDS, by = 'controller', timeoutMin 
       for (const e of t.events) { const l = lineOf(e, want, id => loadState(state).items[id]); if (l) lines.push(l); }
     }
     if (want.has('prs') || want.has('main')) {
-      const st = ['branches.json', 'deliverables-pr.json', 'beat.json'].map(f => stamp(path.join(state, f))).join('|');
+      const st = [...['branches.json', 'deliverables-pr.json'].map(f => stamp(path.join(state, f))), readJson(path.join(state, 'beat.json'))?.sha].join('|');   // the beat writes its file every minute: its sha, never its time
       if (st !== snap.stamps.json) {
         snap.stamps.json = st;
         const prs = prsOf(state), mains = mainsOf(state), main = mains.find(x => !snap.main.includes(x));
