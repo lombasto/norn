@@ -52,6 +52,16 @@ test('2. a paused item with one old run is idle, not stuck: one round 12 days ag
   }
 });
 
+// the MERGE run's DONE says "its PR is open": counted as a merge it took the alarm back while the PR waited
+test('a MERGE run that ended DONE is a merge only for a lane no deliverable answers for', () => {
+  const m = run(5, 'done'); m.data.stage = 'MERGE';
+  const world = dlv => worldOf({ now: T0 + D, items: { [m.id]: m }, dlv, policy: { stuck: POL } }), item = { id: 'RM-7', kind: 'item', title: 'water picture', state: 'open', links: ['lane:water'], stages: [] };
+  const row = o => ({ id: 'DLV-1', lane: 'water', branch: 'norn/water', state: 'done', target: 'main', merges: [], prs: [{ number: 7, state: 'OPEN' }], done_utc: iso(T0), ...o });
+  assert.deepEqual(reach(item, world([row()])).merges, [], 'its PR waits');
+  assert.deepEqual(reach(item, world([row({ state: 'merged', merges: [iso(T0 + 9 * H)] })])).merges, [T0 + 9 * H], 'merged: at the merge, not at the run\'s end');
+  assert.deepEqual(reach(item, world([])).merges, [T0 + 6 * H], 'from before deliverables: the run\'s end is all there is');
+});
+
 const spin = () => [run(0, 'stopped'), run(24, 'stopped'), run(48, 'stopped'), run(72, 'stopped')];
 test('3. a real spin is stuck as today: rounds on day 0, 1, 2 and 3 with no merge fire as main does', () => {
   assert.deepEqual(stuckTimeline(spin(), [], POL, T0 + 3 * D + 2 * H).fires, [

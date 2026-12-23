@@ -221,7 +221,7 @@ export function reach(node, W) {
     const pending = rows.length || (g?.on_main === 'no' && g.own > 0) || (r.end.head && lane.some(d => d.done_tip && d.branch === r.end.branch && !onMainOf(d) && !d.merges.some(t => Date.parse(t) > end)));
     if (!delivered.length && (rows.some(d => d.reverted) || (!own && pending))) open.add(r.id);
   }
-  return { L, runs, branches, landed, open, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
+  return { L, runs, branches, landed, open, merges: [...mergesOf(runs, branches, lane => !!W.dlvByLane[lane]), ...[...landed.values()].map(l => l.ts), ...byRun] };
 }
 
 /**

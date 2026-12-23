@@ -38,7 +38,7 @@ const isRound = r => !isMergeRun(r.data) && r.data?.role !== 'helper' && String(
 export const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? null : String(s).replace(/(?:(?<=.)[- ]|(?<=\d))r\d+$/, ''); };
 
 /**
- * runs: the item's reached runs (fold items); merges: [ms] (a merged / installed deliverable's round end, a MERGE run ended done).
+ * runs: the item's reached runs (fold items); merges: [ms] (mergesOf, and what roadmap.mjs reach adds).
  * -> { fires [{ ts, threshold, value }] (every crossing, all episodes - the replay), episode { runs, first, row, reasons, fired } }.
  * A round = a started work run (not a merge run, not a helper, not an approach review). done breaks the stopped row; a stop on another stage key (stageKey) starts a new row of 1; handoff / lost / killed neither
  * count nor break. Each threshold fires once per episode (an episode ends at a merge) and stays fired until that merge.
@@ -92,9 +92,10 @@ export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
 
 /** the merges an item's reach shows: a branch's latched merges, every round's (land-reuse, DEC-b-56: a reused deliverable keeps them
  * after a newer DONE); a branch on main with none latched (git found it, or superseded) at its round's end, else when main got it
- * (DEC-a-808: a branch on main IS a merge of the episode); a MERGE run ended done */
-export const mergesOf = (runs, branches) => [...branches.flatMap(b => b.merges.length ? b.merges : b.on_main ? [b.ts ?? b.on_main_ts] : []),
-  ...runs.filter(r => isMergeRun(r.data) && r.state === 'exited' && r.end?.outcome === 'done').map(endOf)].filter(Boolean);
+ * (DEC-a-808: a branch on main IS a merge of the episode); a MERGE run that ended DONE only for a lane no deliverable answers for (answers: lane -> bool; the lanes from
+ * before deliverables, its DONE is all that is left of their merge): since then it opens the PR, and a PR that waits is no merge */
+export const mergesOf = (runs, branches, answers = () => false) => [...branches.flatMap(b => b.merges.length ? b.merges : b.on_main ? [b.ts ?? b.on_main_ts] : []),
+  ...runs.filter(r => isMergeRun(r.data) && r.state === 'exited' && r.end?.outcome === 'done' && !answers(r.data.lane)).map(endOf)].filter(Boolean);
 
 export const stuckWords = s => `${s.runs} runs, ${s.days} days, ${s.stopped_row} stopped in a row`;
 
