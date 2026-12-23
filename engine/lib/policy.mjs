@@ -431,6 +431,10 @@ const isCapRow=(k,pv)=>pv.some(n=>capKey(n)===k)&&!SETTINGS.some(s=>s.key===k);
 const rankRows=(pv,extra)=>rankNames(pv,extra).map(n=>S('ranks',`policy.allowed_classes.${n}`,`${n}: allowed work classes`,{type:'classes',options:ALL_CLASSES},
   `Work classes ${n} may be given (comma list; hover the field for the names). Class dropdowns offer only allowed executors.`,
   pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work; a class -> executor pairing outside this list is refused.',['norn delegate (delegate.mjs)','norn mcp (mcp.mjs: a dispatch by class)','the second voice (slop/voice.mjs)','a Settings save (policy.mjs)']));
+// the per-project rows above by the form of their keys: isSetting's callers have no project's extra at hand
+const PROJECT_ROW=new RegExp(`^(max_[a-z0-9_-]+|${SHARE_KEY}\\..+|policy\\.allowed_classes\\..+)$`);
+/** is `key` a setting: a row of SETTINGS, or one settingsFor adds for a project */
+export const isSetting=key=>SETTINGS.some(s=>s.key===key)||PROJECT_ROW.test(key);
 export const MACHINE_DEFAULTS={merge_workers:1,controller_executors:['claude'],chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium',
   beat_min:1};   // work-order W4 (owner question 2, option 1): the beat's cadence, min (sched/index.mjs schedJobs; 0 = no beat, the tick alone)
 // META-OOTB F-3: the starter caps `norn setup` writes when local/budget.json is absent = the default profile's budget

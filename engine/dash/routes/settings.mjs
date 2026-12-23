@@ -10,7 +10,7 @@ import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from 
 import { billingChoices } from '../../lib/billing.mjs';
 import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
-import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, WORK_CLASSES } from '../../lib/policy.mjs';
+import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, isSetting, WORK_CLASSES } from '../../lib/policy.mjs';
 import { classOfRun } from '../../lib/workclass.mjs';
 import { LIVE, endEv } from '../../lib/runchain.mjs';
 import { homeOf as homeIdOf } from '../../lib/records.mjs';
@@ -152,7 +152,8 @@ export default cx => {
     if (!d || !prof) v = { kind: d ? 'kept' : 'none', label: d?.data?.choice ?? null, at: d?.created ?? null, own: 0 };
     else {
       const view = withDefaults(s.view), differs = (k, x) => JSON.stringify(getPath(view, k)) !== JSON.stringify(x);
-      const own = new Set([...Object.entries(d.data.values ?? {}).filter(([k, x]) => differs(k, x)).map(([k]) => k), ...(d.data.own ?? [])]);
+      // isSetting: a profile saved under an older Norn may name a setting that is gone, and nobody can change that one here
+      const own = new Set([...Object.entries(d.data.values ?? {}).filter(([k, x]) => differs(k, x)).map(([k]) => k), ...(d.data.own ?? [])].filter(isSetting));
       v = { kind: 'profile', name: prof.name, label: prof.label, cost: d.data.cost ?? 'balanced', at: d.created, own: own.size };
     }
     nowOf.set(fold, { version: s.version, v });

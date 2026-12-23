@@ -59,6 +59,10 @@ test('the current profile shows at the top of Settings: saved / + own changes / 
     g = (await f.get('/api/settings?project=kestrel')).data;   // one of the profile's keys changed by hand afterwards
     assert.equal((await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: { max_claude_workers: 1 } })).status, 200);
     assert.match(line(await se(), 'set-profile-now'), /Heavy \(overnight\) \+ 1 of your own changes/);
+    // a save from before a setting went: its decision still holds the key among the profile's values and the owner's own - no change of his to count
+    record(f.pa.state, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'settings', question: 'caps profile', choice: 'Heavy (overnight) (balanced)', why: 'saved from Settings', profile: 'heavy', cost: 'balanced',
+      values: { max_claude_workers: 1, desired_burn_pct_per_h: 0.5, 'policy.fallbacks.codex_down': 'implementer' }, own: ['policy.speed_mode.B'] } });
+    assert.match(line(await se(), 'set-profile-now'), /Heavy \(overnight\), saved /);
   } finally { await f.done(); }
 });
 
