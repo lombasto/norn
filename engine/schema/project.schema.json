@@ -23,7 +23,7 @@
       "cwd": { "type": "string" }, "add_dirs": { "type": "array", "items": { "type": "string" } }, "interval_min": { "type": "integer", "minimum": 1 }, "max_quiet_min": { "type": "integer", "minimum": 1 }, "stall_idle_min": { "type": "integer", "minimum": 1 },
       "watch_lanes": { "type": "array", "items": { "type": "string" } } } },
     "lane_defaults": { "type": "object", "additionalProperties": false, "properties": {
-      "worktree": { "type": "string" }, "notes": { "type": "string" }, "push": { "type": "string" } } },
+      "worktree": { "type": "string" }, "notes": { "type": "string" } } },
     "executors": { "type": "object", "additionalProperties": { "type": "object", "properties": {
       "enabled": { "type": "boolean" }, "type": { "enum": ["claude-compatible", "openai-compatible", "cli"] }, "base_url": { "type": "string" }, "api_key_env": { "type": "string" },
       "small_model": { "type": "string" }, "runner": { "enum": ["claude", "fake"] }, "env": { "type": "object" }, "agent": { "type": "string" }, "model": { "type": "string" }, "effort": { "type": "string" },
