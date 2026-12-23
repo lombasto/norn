@@ -105,7 +105,7 @@ const UNDECIDED = new Map([
   ['tests/roadmap-links.test.mjs', 'reached by stem / graph: road add (roadmap.mjs stem)'],
   ['tests/roadmap.test.mjs', 'reached by stem / graph: road (roadmap.mjs stem)'],
   ['tests/run-result.test.mjs', 'reached by stem / graph: run, done (result.mjs imported; runs.mjs hub)'],
-  ['tests/runs.test.mjs', 'reached by stem / graph: run, stop, done, hook session (runs.mjs stem, a hub)'],
+  ['tests/runs.test.mjs', 'reached by stem / graph: run, stop, done (runs.mjs stem, a hub)'],
   ['tests/scope.test.mjs', 'reached by stem / graph: scope check (scope.mjs stem)'],
   ['tests/setup-keeps-keys.test.mjs', 'reached by stem / graph: setup, project add/remove (setup.mjs stem)'],
   ['tests/setup.test.mjs', 'reached by stem / graph: setup, doctor, project (setup.mjs stem)'],

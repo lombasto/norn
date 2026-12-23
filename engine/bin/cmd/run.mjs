@@ -1,8 +1,8 @@
-// `norn run|stop|requeue|hook|done|pause|resume|scope|mail|wait` command handlers.
+// `norn run|stop|requeue|done|pause|resume|scope|mail|wait` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { record, loadState, RecordError, roleAddr, homeOf, RUN_ID_RE, fold, readEvents, recordsFile } from '../../lib/records.mjs';
+import { loadState, RecordError, roleAddr, homeOf, RUN_ID_RE, fold, readEvents, recordsFile } from '../../lib/records.mjs';
 import { sleepMs } from '../../lib/views.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { ConfigError, loadMachine, metaRoot, expandLate, fwd } from '../../lib/config.mjs';
@@ -49,12 +49,11 @@ import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resum
 import { PAUSE_MODES, pauseFiles, readPause } from '../../lib/pausemode.mjs';
 import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNotes, briefMergeWt, itemFit, linkItem, roadView, fillOutside, fillIfQueued, readPrice, handoffOf, whole } from './shared.mjs';
 
-// ---------- S4: norn run / norn stop / norn hook session ----------
+// ---------- S4: norn run / norn stop ----------
 export const RUN_USAGE = {
   run: 'norn run --executor claude|codex-sol|codex-astra|agy|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--json (one dispatch result on stdout)] [--wait (wait up to 24 h including queue time; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--resume-of RUN-n (a hand-written resume: this run continues that run of the same lane, counted as its next resume)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker or usage cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0 unless --wait; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
   stop: `norn stop RUN-n --intent "<${INTENT_USAGE}>" --as owner|dashboard|controller|checkin [--why W (free text beside the intent; required for checkin)] [--project project.json | --state D] [--locks D]    (--intent: what is meant by the stop - Norn records and says it, it does not act on the condition; a queued run is withdrawn; a check-in withdraws only a QUEUED run - a kill stays owner / controller)`,
   requeue: 'norn requeue RUN-n [--after "<conditions as norn run --after> | none"] [--priority P0-P4] [--not-before ISO|none] --why W --as owner|dashboard|controller|checkin [--project project.json | --state D]    (a QUEUED run re-queued with new conditions or priority: same launch args, a flag left out keeps the old value (a MERGE / resolve stays at P1 or above); the old one withdrawn naming the new one; every queued run waiting on it rewired onto it; exit 3 = not queued)',
-  hook: 'norn hook session --state D | --project project.json    (Claude Code SessionStart / SessionEnd hook; payload on stdin; always exits 0)',
 };
 
 // SHIP-READY minor: a misused `norn run` says the short form, never the full option list with its record-id syntax
@@ -223,7 +222,6 @@ export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3, alive = runn
   const [cmd, ...rest] = argv;
   let json = false;
   try {
-    if (cmd === 'hook') return hookCmd(rest, env, err);
     const { flags, pos } = runFlags(cmd, rest);
     json = flags.json;
     if (flags['not-before'] !== undefined && cmd !== 'requeue') throw new RunError('--not-before is a norn requeue flag');
@@ -310,25 +308,6 @@ export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3, alive = runn
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
-}
-
-// Claude Code hook: SessionStart registers a RUN kind interactive, SessionEnd ends it. Never fails the session (exit 0).
-function hookCmd(argv, env, err) {
-  try {
-    if (argv[0] !== 'session') throw new RunError('hook needs: session');
-    const { flags } = runFlags('hook', argv.slice(1));
-    const { state } = where(flags, env);
-    const p = JSON.parse(fs.readFileSync(0, 'utf8'));
-    if (!p.session_id || !p.hook_event_name) throw new RunError('payload lacks session_id / hook_event_name');
-    const live = Object.values(loadState(state).items).find(i => i.kind === 'run' && i.state === 'running' && i.data.kind === 'interactive' && i.data.session_id === p.session_id);
-    if (p.hook_event_name === 'SessionStart' && !live) {
-      record(state, { kind: 'run', ev: 'start', by: 'launcher', data: Object.fromEntries(Object.entries({ kind: 'interactive', session_id: p.session_id,
-        transcript: p.transcript_path, worktree: p.cwd, source: p.source, model: p.model }).filter(([, v]) => v !== undefined && v !== null)) });
-    } else if (p.hook_event_name === 'SessionEnd' && live) {
-      record(state, { kind: 'run', ev: 'end', id: live.id, by: 'launcher', data: { exit: null, outcome: 'ended', ...(p.reason ? { reason: p.reason } : {}) } });
-    }
-  } catch (e) { err(`norn hook: ${e.message} (ignored)`); }
-  return 0;
 }
 
 // ---------- gap #3: norn done (a run's own result: the ONLY source of its outcome; NOTES are its free-form log) ----------
@@ -656,7 +635,6 @@ export const COMMANDS = {
   run: { run: whole('run', runCmd), usage: RUN_USAGE.run, help: [['Every day', 40, 'norn run                         start a worker run in a lane worktree']] },
   stop: { run: whole('stop', runCmd), usage: RUN_USAGE.stop, help: [['Every day', 50, 'norn stop                        stop a run (a queued run is withdrawn)']] },
   requeue: { run: whole('requeue', runCmd), usage: RUN_USAGE.requeue, help: [['Every day', 80, 'norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)']] },
-  hook: { run: whole('hook', runCmd), usage: RUN_USAGE.hook, help: [['Plumbing', 140, 'norn hook                        the Claude Code session hook']] },
   done: { run: doneCmd, usage: DONE_USAGE, help: [['Inside a run', 40, 'norn done                        end your run: write its result (done | stopped | handoff + its hand-off text)']] },
   pause: { run: (a, e, o, r) => pauseCmd(a, e, o, r), usage: PAUSE_USAGE, help: [['Every day', 60, 'norn pause                       pause check-ins / hold the queue / pause everything; pause a run safely (it hands off)']] },
   resume: { run: (a, e, o, r) => pauseCmd(a, e, o, r, { resume: true }), usage: RESUME_USAGE, help: [['Every day', 70, 'norn resume                      resume a paused hand-off (at the front), or --all: release the pause']] },
