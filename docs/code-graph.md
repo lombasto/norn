@@ -420,6 +420,8 @@ with no wrong definition and no wrong chosen call edge (tests/code-graph-grade.t
   so. `norn code history` (run by the tick when HEAD moves) indexes HEAD first, because its `fan_in` is `fans()`.
 - The clean-up (`norn clean`, step `graph`: CONCEPTS.md "What Norn removes from the disk") keeps the newest 40 snapshots, the ones `HEAD` and
   `index.json` name, and every fact a kept snapshot needs: `norn-code` answers a stored snapshot from its files' facts and fails without one.
+  An index run in the middle of that step can store a snapshot whose facts then go: the next query of that commit drops the snapshot and
+  indexes the commit again (codegraph.mjs `query`).
 
 ### The norn-code binary (rustbin.mjs)
 

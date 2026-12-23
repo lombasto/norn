@@ -64,6 +64,7 @@ const IO = {
   json: f => readJsonS(f),
   text: f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; /* no HEAD file: the store was never written - the caller says "not indexed" */ } },
   mtime: f => fs.statSync(f).mtimeMs,
+  drop: f => { try { fs.rmSync(f, { force: true }); } catch { /* a reader holds it: the ask that follows says what is wrong */ } },
 };
 const IO_A = {
   git: (dir, args) => new Promise(ok => execFile('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : out.trim()))),
@@ -79,6 +80,7 @@ const IO_A = {
   json: f => fs.promises.readFile(f, 'utf8').then(JSON.parse).catch(() => null),
   text: f => fs.promises.readFile(f, 'utf8').then(t => t.trim(), () => null),
   mtime: async f => (await fs.promises.stat(f)).mtimeMs,
+  drop: f => fs.promises.rm(f, { force: true }).catch(() => { /* as above */ }),
 };
 const drive = g => { let r = g.next(); while (!r.done) { const [op, ...a] = r.value; r = g.next(IO[op](...a)); } return r.value; };
 const driveA = async g => { let r = g.next(); while (!r.done) { const [op, ...a] = r.value; r = g.next(await IO_A[op](...a)); } return r.value; };
@@ -166,12 +168,17 @@ function* graphBody({ state = null, repo, at = 'HEAD', worktree = false, noIndex
   return graphOf(snap, stamp(commit, tree, (yield ['mtime', f])), root, prefix, indexed);
 }
 
-/** norn-code query <verb> <flag> [target] over the asked commit (indexed first when the store lacks it); lines: its stdin (a batch's
- *  files or hashes) -> { stamp, ...its answer } | { ok: false, why } */
+// norn-code's word for a stored snapshot whose facts are gone (a whole answer, or one file of a batch): an index run stored it while the clean-up's graph step took them
+// (cleanstores.mjs), or that step was cut between the two
+const LOST = /: its blob facts are not in the store$/, factless = r => [r, ...Object.values(r.files ?? {})].some(a => a.ok === false && LOST.test(a.why));
+/** norn-code query <verb> <flag> [target] over the asked commit (indexed first when the store lacks it, and again when a snapshot has lost its facts); lines: its
+ *  stdin (a batch's files or hashes) -> { stamp, ...its answer } | { ok: false, why } */
 function* query(q, { state = null, repo, at = 'HEAD', worktree = false }, extra = [], lines = null) {
   const w = yield* locate({ state, repo, at, worktree, noIndex: false });
   if (!w.ok) return w;
-  const r = yield ['code', ['query', ...q, ...extra, '--repo', w.root, '--state', w.st, ...(worktree ? ['--worktree'] : at === 'HEAD' ? [] : ['--at', w.commit])], lines];
+  const ask = ['code', ['query', ...q, ...extra, '--repo', w.root, '--state', w.st, ...(worktree ? ['--worktree'] : at === 'HEAD' ? [] : ['--at', w.commit])], lines];
+  let r = yield ask;
+  if (factless(r)) { yield ['drop', treeFile(w.store, w.tree)]; r = yield ask; }   // without its snapshot the commit is indexed again: only what is missing is parsed
   if (!r.ok) return r;
   const { ok, commit, tree, worktree: _w, changed, ...answer } = r;
   return { stamp: w.stamp(commit, tree, worktree ? Date.now() : (yield ['mtime', treeFile(w.store, tree)]), worktree ? { dirty: changed } : {}), ...answer };
