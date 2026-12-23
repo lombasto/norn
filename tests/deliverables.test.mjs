@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, globToRe, makeGit } from '../engine/lib/dlvgit.mjs';
-import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf, askDeliverable, closeLandedQuestions, landableRun, resolveDeliverable } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, onRunDone, deliversOf, askDeliverable, closeLandedQuestions, landableRun, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -200,7 +200,7 @@ test('git cost: a warm scan of every feat/* + fix/* ref is ONE git call; a main 
   for (let i = 0; i < 6; i++) { g(repo, 'checkout', '-q', '-b', `feat/n${i}`, 'main'); const s = commit(repo, `n${i}.txt`, String(i), `n${i}`); g(repo, 'update-ref', `refs/remotes/origin/feat/n${i}`, s); }
   g(repo, 'checkout', '-q', 'main');
   const cache = {};
-  const scan = () => { const git = makeGit(); const s = scanRepo(repo, { cache, git, native: ['**/*.rs'] }); for (const b of s.branches(['feat/*', 'fix/*'])) s.info(b); return git.calls; };
+  const scan = () => { const git = makeGit(); const s = scanRepo(repo, { cache, git, native: ['**/*.rs'] }); for (const b of ['feat/a', 'fix/b', ...Array.from({ length: 6 }, (_, i) => `feat/n${i}`)]) s.info(b); return git.calls; };
   const cold = scan();
   assert.ok(cold > 1, `cold scan calls ${cold}`);
   assert.equal(scan(), 1, 'warm = only the for-each-ref listing');
@@ -219,7 +219,7 @@ test('git cost: a cold scan of N unmerged branches is ONE git call; behind / ahe
     g(repo, 'checkout', '-q', 'main');
     commit(repo, `${pre}-main.txt`, 'm', 'main moves');
     const git = makeGit(), s = scanRepo(repo, { cache: {}, git });
-    const rows = s.branches([`feat/${pre}*`]).map(b => s.info(b));
+    const rows = Array.from({ length: n }, (_, i) => s.info(`feat/${pre}${i}`));
     return { calls: git.calls, rows };
   };
   const small = cold('s', 2), big = cold('k', 8);
@@ -232,64 +232,29 @@ test('git cost: a cold scan of N unmerged branches is ONE git call; behind / ahe
   }
 });
 
-// ---------- backfill (DELIVERABLES-SPEC 2): dry run first, a printed table; --apply writes; never touches a branch ----------
+// ---------- the launcher's record at a DONE exit (DELIVERABLES-SPEC 2) ----------
 
 function runDone(state, data, h = -30) {
   const s = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'codex-sol', ...data } }, { now: () => at(h - 1), views: false });
   record(state, { kind: 'run', ev: 'end', id: s.id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { now: () => at(h), views: false });
   return s.id;
 }
-// the git part (fixture + b merged + feat/c, feat/d + a worktree of feat/a) is one template too
+// the git part (fixture + b merged + a worktree of feat/a) is one template too
 function buildBackfill(root) {
   const repo = path.join(root, 'repo');
-  const { a, b } = fromTemplate('dlv-fixture', buildFixture, repo);
+  fromTemplate('dlv-fixture', buildFixture, repo);
   g(repo, 'merge', '-q', '--no-ff', '-m', 'merge b', 'fix/b');
-  g(repo, 'checkout', '-q', '-b', 'feat/c', 'main'); const c = commit(repo, 'c.py', 'c', 'feat(c): c'); g(repo, 'update-ref', 'refs/remotes/origin/feat/c', c);
-  g(repo, 'checkout', '-q', '-b', 'feat/d', 'main'); const d = commit(repo, 'd.py', 'd', 'feat(d): d'); g(repo, 'update-ref', 'refs/remotes/origin/feat/d', d);
-  g(repo, 'checkout', '-q', 'main');
   const wt = path.join(root, 'wt', 'a'); g(repo, 'worktree', 'add', '-q', wt, 'feat/a');
-  return { repo, a, b, c, d, wt };
+  return { repo, wt };
 }
 function backfillFixture() {
-  const { repo, a, b, c, d, wt } = fromTemplate('dlv-backfill', buildBackfill, tmp('bf'));
+  const { repo, wt } = fromTemplate('dlv-backfill', buildBackfill, tmp('bf'));
   const notesRoot = tmp('notes'), state = tmp('state'), doors = tmp('doors');
   const brief = path.join(notesRoot, 'brief-a.md'); fs.writeFileSync(brief, '# task A-1 - the native a layer\nbody\n');
-  fs.mkdirSync(path.join(notesRoot, 'd')); fs.writeFileSync(path.join(notesRoot, 'd', 'NOTES.md'), '# D lane\n## DONE\n');
-  const p = { ...project(repo, doors), state, lane_defaults: { notes: notesRoot.split(path.sep).join('/') + '/${lane}/NOTES.md' } };
+  const p = { ...project(repo, doors), state };
   const run = runDone(state, { lane: 'a', worktree: wt, brief, notes: path.join(notesRoot, 'a.md') });
-  return { repo, a, b, c, d, wt, state, p, run };
+  return { repo, wt, state, p, run };
 }
-
-test('backfill dry run: one row per unmerged origin feat/* fix/* branch + DONE runs, evidence named, nothing written', () => {
-  const f = backfillFixture();
-  const before = fs.readdirSync(f.state).sort();
-  const plan = backfillPlan({ stateDir: f.state, project: f.p, now: NOW });
-  assert.deepEqual(fs.readdirSync(f.state).filter(n => n !== 'deliverables-cache.json').sort(), before, 'a dry run writes no record');
-  assert.equal(plan.merged, 1, 'fix/b is on main');
-  const by = Object.fromEntries(plan.rows.map(r => [r.branch, r]));
-  assert.deepEqual(Object.keys(by).sort(), ['feat/a', 'feat/c', 'feat/d']);
-  assert.equal(by['feat/a'].evidence, f.run); assert.equal(by['feat/a'].lane, 'a'); assert.equal(by['feat/a'].delivers, 'task A-1 - the native a layer');
-  assert.equal(by['feat/a'].native, true); assert.equal(by['feat/a'].action, 'create');
-  assert.equal(by['feat/d'].evidence, null, 'a lane NOTES ending ## DONE is no evidence (gap #3)'); assert.equal(by['feat/d'].action, 'skip: no DONE evidence');
-  assert.equal(by['feat/c'].evidence, null); assert.equal(by['feat/c'].action, 'skip: no DONE evidence'); assert.equal(by['feat/c'].delivers, 'feat(c): c');
-  const table = formatBackfill(plan);
-  assert.match(table, /feat\/a .*create/); assert.match(table, /feat\/c .*skip: no DONE evidence/);
-  // branches are never touched
-  assert.equal(g(f.repo, 'rev-parse', 'refs/remotes/origin/feat/c'), f.c);
-});
-
-test('backfill --apply creates the evidenced rows (--all: every row); a second plan shows them as existing', () => {
-  const f = backfillFixture();
-  const made = applyBackfill(f.state, backfillPlan({ stateDir: f.state, project: f.p, now: NOW }), { by: 'controller', now: () => at(0) });
-  assert.deepEqual(made.map(m => m.branch).sort(), ['feat/a']);
-  const dl = Object.values(loadDeliverables(f.state));
-  assert.equal(dl.find(i => i.data.branch === 'feat/a').data.run, f.run);
-  assert.equal(dl.find(i => i.data.branch === 'feat/a').data.source, 'backfill');
-  const again = backfillPlan({ stateDir: f.state, project: f.p, now: NOW });
-  assert.match(again.rows.find(r => r.branch === 'feat/a').action, /^exists DLV-\d+$/);
-  const all = applyBackfill(f.state, again, { by: 'controller', all: true, now: () => at(0) });
-  assert.deepEqual(all.map(m => m.branch).sort(), ['feat/c', 'feat/d']);
-});
 
 test('the launcher records a deliverable at a DONE exit: one per repo + branch, a later DONE appends; main / helpers none', () => {
   const f = backfillFixture();
@@ -315,15 +280,13 @@ test('the launcher records a deliverable at a DONE exit: one per repo + branch, 
   assert.equal(onRunDone(f.state, runDone(f.state, { lane: 'a', worktree: path.join(f.wt, 'gone'), brief: 'x.md' }), {}), null, 'no git worktree: none');
 });
 
-test('a lane whose first run handed off and whose resume ended DONE gets its deliverable (launcher + backfill)', () => {
+test('a lane whose first run handed off and whose resume ended DONE gets its deliverable from the launcher', () => {
   const f = backfillFixture();
   const st = loadState(f.state).items[f.run];
   const first = record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', worktree: f.wt, brief: 'x.md' } }, { now: () => at(-40), views: false });
   record(f.state, { kind: 'run', ev: 'end', id: first.id, by: 'launcher', data: { exit: 0, outcome: 'handoff' } }, { now: () => at(-39), views: false });
   const resume = runDone(f.state, { lane: 'a', worktree: f.wt, brief: 'x.md', parent: first.id }, -3);
   assert.ok(st, 'the fixture run exists');
-  const plan = backfillPlan({ stateDir: f.state, project: f.p, now: NOW });
-  assert.equal(plan.rows.find(r => r.branch === 'feat/a').evidence, resume, 'the backfill takes the resume as the evidence');
   const r = onRunDone(f.state, resume, { now: () => at(-3) });
   assert.ok(r && r.id, 'the launcher records it');
   assert.equal(loadDeliverables(f.state)[r.id].data.branch, 'feat/a');
@@ -341,7 +304,7 @@ test('a no-commit DONE on a branch whose deliverable was dropped makes no new de
   assert.equal(n.ev, 'create'); assert.equal(n.data.tip, tip);
 });
 
-// ---------- CLI (DELIVERABLES-SPEC 6): norn deliverables [--json] | backfill [--apply] | park / unpark ----------
+// ---------- CLI (DELIVERABLES-SPEC 6): norn deliverables [--json] | park / unpark ----------
 import { main } from '../engine/bin/norn.mjs';
 function cli(argv) {
   const o = [], e = [];
@@ -354,20 +317,15 @@ function projectFile(p) {
   return f;
 }
 
-test('norn deliverables: list / --json / backfill dry run + --apply / park + unpark (state override keeps tests off live state)', () => {
+test('norn deliverables: list / --json / park + unpark (state override keeps tests off live state)', () => {
   const f = backfillFixture();
   const pf = projectFile(f.p), base = ['deliverables', '--project', pf, '--state', f.state];
-  const dry = cli([...base, 'backfill']);
-  assert.equal(dry.code, 0, dry.err);
-  assert.match(dry.out, /feat\/a .*create/);
-  assert.equal(Object.keys(loadDeliverables(f.state)).length, 0, 'dry run by default');
-  const ap = cli([...base, 'backfill', '--apply', '--as', 'controller']);
-  assert.equal(ap.code, 0, ap.err); assert.match(ap.out, /DLV-1/);
+  onRunDone(f.state, f.run, { now: () => at(-30) });
   const ls = cli(base);
   assert.equal(ls.code, 0, ls.err); assert.match(ls.out, /DLV-\d+ +done .*feat\/a/);
   const js = JSON.parse(cli([...base, '--json']).out);
-  assert.equal(js.rows.length, 1, 'feat/a only: a lane NOTES ending ## DONE is no evidence (gap #3)'); assert.ok(js.rows.every(r => r.state === 'done'));
-  const id = js.rows.find(r => r.branch === 'feat/a').id;
+  assert.deepEqual(js.rows.map(r => [r.branch, r.state]), [['feat/a', 'done']]);
+  const id = js.rows[0].id;
   assert.equal(cli([...base, 'park', id, '--why', 'owner: after the door', '--as', 'controller']).code, 0);
   const parked = JSON.parse(cli([...base, '--json']).out).rows.find(r => r.id === id);
   assert.equal(parked.record_state, 'parked'); assert.equal(parked.park.why, 'owner: after the door');
@@ -425,15 +383,6 @@ test('norn deliverables accept / refuse record the full done tip; a check-in may
   assert.doesNotMatch(a.out, /held/, 'the accept of the newer tip ends the refusal');
 });
 
-test('backfill --only: the named branches are created whatever their evidence (pre-record lanes the owner names DONE)', () => {
-  const f = backfillFixture();
-  const plan = backfillPlan({ stateDir: f.state, project: f.p, now: NOW });
-  assert.deepEqual(applyBackfill(f.state, plan, { by: 'controller', only: ['feat/c'], now: () => at(0) }).map(m => m.branch), ['feat/c']);
-  const pf = projectFile(f.p);
-  const r = cli(['deliverables', '--project', pf, '--state', f.state, 'backfill', '--apply', '--only', 'feat/a,feat/c', '--as', 'controller']);
-  assert.equal(r.code, 0, r.err); assert.match(r.out, /DLV-2 feat\/a/); assert.doesNotMatch(r.out, /DLV-3/);
-});
-
 // ---------- check-in rule (DELIVERABLES-SPEC 4): DONE > 24 h and not MERGED = ONE question per deliverable, never one per tick ----------
 
 test('a merge / batch / park question is withdrawn once its deliverable lands; an open one stays; a dry pass writes nothing', () => {
@@ -476,7 +425,7 @@ test('a merged deliverable with an earlier question shows no asked and its quest
   assert.equal(items['Q-2'].state, 'withdrawn'); assert.equal(items['Q-3'].state, 'open', 'a question about other work stays');
 });
 
-// no-shim S3d (DEC-b-493): a row without a lane (a backfill of a branch no run named, solve-shack DLV-25) reads no lane, never its
+// no-shim S3d (DEC-b-493): a row without a lane (an old record of a branch no run named) reads no lane, never its
 // branch's last segment: it asks no question (a question names its lane) and owns no lane's question, only one naming its id
 test('a deliverable row without a lane reads none: no question is asked for it, and a lane\'s question naming its branch is not its own', () => {
   const { repo, a } = fixture();

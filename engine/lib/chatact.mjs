@@ -190,10 +190,10 @@ export function cliPlan(args, o = {}) {
   }
   if (c === 'deliverables') {
     const sub = s && !s.startsWith('-') ? s : null;
-    if (sub && sub !== 'backfill' && sub !== 'accept' && !DLV_ACT.includes(sub)) throw refuse(`deliverables ${sub}`);
+    if (sub && sub !== 'accept' && !DLV_ACT.includes(sub)) throw refuse(`deliverables ${sub}`);
     // hand-landing H1b: accept puts code on main - the owner's tap, and the card names the tip reviewed (critique P2: a newer DONE refuses it)
     if (sub === 'accept') { if (!/^[0-9a-f]{7,40}$/.test(flagOf(args, '--tip') ?? '')) throw new ActError('norn_cli: norn deliverables accept needs --tip <sha>: the tip you reviewed'); return { sub: 'deliverables accept', tier: 2, argv: args }; }
-    return { sub: 'deliverables', tier: !sub || (sub === 'backfill' && !has(args, '--apply')) ? 0 : 1, argv: args };
+    return { sub: 'deliverables', tier: sub ? 1 : 0, argv: args };
   }
   // controller-window H5: the readings (where the tokens went, the usage guard, a stage's size); guard watch / rule write, so they stay off
   if (c === 'usage' || c === 'size') return { sub: c, tier: 0, argv: args };

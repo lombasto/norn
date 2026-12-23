@@ -12,7 +12,6 @@ import path from 'node:path';
 import { fold, readEvents, recordsFile, loadState, loadShared, record, RecordError, HELD_EXIT, withLock } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip, branchWorktree } from './dlvgit.mjs';
-import { pathKey } from './config.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
 import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, mergeNews, mergeWords, openedPrs, prWaits, rerunOf } from './dlvmerge.mjs';
@@ -26,7 +25,7 @@ import { lines, scratchObjects } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 import { endAt } from './runchain.mjs';
 
-export const DEFAULTS = { main: 'main', remote: 'origin', branches: ['feat/*', 'fix/*'], native: null, receipts: [],
+export const DEFAULTS = { main: 'main', remote: 'origin', native: null, receipts: [],
   receipt_keys: ['main_merge', 'main_pins_changelog', 'source_head'], receipt_re: '\\bmain\\s+([0-9a-f]{7,40})\\b',
   target: 'install', ask_after_h: 24, park_days: 7, resolve_behind: 100 };
 const DAY = 864e5;
@@ -268,7 +267,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   return { rows, install, mains, git: { calls: git.calls, ms: Date.now() - t0 } };
 }
 
-// ---------- backfill (DELIVERABLES-SPEC 2) + the launcher's record at a DONE exit ----------
+// ---------- the launcher's record at a DONE exit (DELIVERABLES-SPEC 2) ----------
 const NOT_DELIVERING = ['checkin', 'talk', 'interactive', 'fake', 'audit'];
 // a resume (--parent RUN-n: the lane's first run handed off) delivers like any worker - its DONE is often the lane's only one; a
 // helper (role helper, under a parent) never does. A parent alone used to exclude the run, so a lane finished by a resume never
@@ -284,101 +283,9 @@ function heading(file) {
     return m ? m[1].trim().slice(0, 160) : null;
   } catch { return null; }
 }
-// `git worktree list` of the project repo (one call) + per-path fallback for worktrees of other repos
-function worktrees(repo, git) {
-  const map = new Map();
-  const out = git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true }) || '';
-  let cur = null;
-  for (const l of out.split('\n')) {
-    if (l.startsWith('worktree ')) cur = pathKey(l.slice(9));
-    else if (l.startsWith('branch ') && cur) map.set(cur, { repo: fwd(repo), branch: l.slice(7).replace(/^refs\/heads\//, '') });
-  }
-  const seen = new Map();
-  return wt => {
-    if (!wt) return null;
-    const k = pathKey(wt);
-    if (map.has(k)) return map.get(k);
-    if (seen.has(k)) return seen.get(k);
-    let r = null;
-    if (fs.existsSync(wt)) {
-      const o = git(wt, ['rev-parse', '--abbrev-ref', 'HEAD', '--git-common-dir'], { allowFail: true });
-      if (o) {
-        const [branch, common] = o.trim().split(/\r?\n/);
-        const abs = path.resolve(wt, common);
-        r = { repo: fwd(path.basename(abs) === '.git' ? path.dirname(abs) : abs), branch };
-      }
-    }
-    seen.set(k, r);
-    return r;
-  };
-}
-// live: not ended without a later round (RM-b-69: a later DONE on a dropped - S3: or superseded - branch is new work, a fresh deliverable;
+// the live one: not ended without a later round (RM-b-69: a later DONE on a dropped - S3: or superseded - branch is new work, a fresh deliverable;
 // those two refuse a `done`, and the supervisor's "deliverable not recorded" lost the work). pr-title S1: merge-land (openPrs) reads the live one too
-export const findDlv = (items, repo, branch, { live = false } = {}) => Object.values(items).find(i => !(live && ['dropped', 'superseded'].includes(i.state)) && sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
-
-/** Dry run: { rows [{ repo, branch, tip, evidence RUN-n | null (a DONE run; a lane's NOTES are never evidence: gap #3), run, lane, delivers, done_utc, days, behind, ahead, native, action }], scanned, merged, install, git } */
-export function backfillPlan({ stateDir, project = {}, now = Date.now(), git = makeGit() } = {}) {
-  const t0 = Date.now();
-  const cfg = deliverableConfig(project);
-  const cache = readCache(stateDir), before = JSON.stringify(cache);
-  const install = lastInstall(cfg);
-  const scanner = repoScanner({ cfg, cache, git, install });
-  const st = loadState(stateDir);
-  const existing = loadDeliverables(stateDir);
-  const cand = new Map();
-  const key = (repo, b) => pathKey(repo) + '|' + b;
-  const own = scanner.get(cfg.repo);
-  if (own.s) for (const b of own.s.branches(cfg.branches)) cand.set(key(cfg.repo, b), { repo: cfg.repo, branch: b });
-  const wtOf = worktrees(cfg.repo, git);
-  for (const r of Object.values(st.items).filter(isDeliveringRun).sort((a, b) => runNum(a.id) - runNum(b.id))) {
-    const w = wtOf(r.data.worktree);
-    if (!w || isMainBranch(w.branch) || w.branch === cfg.main) continue;
-    const k = key(w.repo, w.branch);
-    cand.set(k, { ...(cand.get(k) || { repo: w.repo, branch: w.branch }), run: r.id, lane: r.data.lane ?? null, done_utc: endTs(r), brief: r.data.brief, notes: r.data.notes });
-  }
-  let merged = 0;
-  const rows = [];
-  for (const c of cand.values()) {
-    const sc = scanner.get(c.repo);
-    if (!sc.s) continue;
-    const i = sc.s.info(c.branch);
-    if (!i.tip) continue;
-    sc.tips.push(i.tip);
-    if (i.merged) { merged++; continue; }
-    const evidence = c.run || null, notes = c.notes || null, lane = c.lane ?? null;
-    let done = c.done_utc || null;
-    done ||= i.ref_date ? new Date(i.ref_date).toISOString() : null;
-    const ex = findDlv(existing, c.repo, c.branch);
-    rows.push({ repo: fwd(c.repo), branch: c.branch, tip: i.tip, evidence, run: c.run || null, lane, notes, delivers: heading(c.brief) || heading(notes) || i.subject || '',
-      done_utc: done, days: done ? +((now - Date.parse(done)) / DAY).toFixed(1) : null, behind: i.behind, ahead: i.ahead, native: i.native, native_files: i.native_files,
-      action: ex ? `exists ${ex.id}` : evidence ? 'create' : 'skip: no DONE evidence' });
-  }
-  scanner.finish();
-  writeCache(stateDir, cache, before);
-  rows.sort((a, b) => (b.days ?? 0) - (a.days ?? 0));
-  return { rows, scanned: cand.size, merged, install, git: { calls: git.calls, ms: Date.now() - t0 } };
-}
-
-/** --apply: create the `create` rows (all: the no-evidence rows too; only: exactly these branches). Returns [{ id, branch }]. */
-export function applyBackfill(stateDir, plan, { by = 'controller', all = false, only = null, now } = {}) {
-  const made = [];
-  for (const r of plan.rows) {
-    if (r.action.startsWith('exists')) continue;
-    if (only ? !only.includes(r.branch) : !(r.action === 'create' || (all && r.action.startsWith('skip: no DONE')))) continue;
-    const data = Object.fromEntries(Object.entries({ repo: r.repo, branch: r.branch, tip: r.tip, lane: r.lane, run: r.run, delivers: r.delivers || r.branch, done_utc: r.done_utc, source: 'backfill' })
-      .filter(([, v]) => v !== null && v !== undefined && v !== ''));
-    const e = record(stateDir, { kind: 'deliverable', ev: 'create', by, data }, { views: false, ...(now ? { now } : {}) });
-    made.push({ id: e.id, branch: r.branch });
-  }
-  return made;
-}
-
-const pad = (s, n) => { s = String(s ?? '-'); return s.length > n ? s.slice(0, n - 1) + '~' : s.padEnd(n); };
-export function formatBackfill(plan) {
-  const head = `${pad('branch', 34)} ${pad('evidence', 9)} ${pad('days', 6)} ${pad('behind', 6)} ${pad('ahead', 5)} ${pad('native', 6)} ${pad('action', 24)} delivers`;
-  const lines = plan.rows.map(r => `${pad(r.branch, 34)} ${pad(r.evidence, 9)} ${pad(r.days, 6)} ${pad(r.behind, 6)} ${pad(r.ahead, 5)} ${pad(r.native === null ? '?' : r.native ? 'yes' : 'no', 6)} ${pad(r.action, 24)} ${pad(r.delivers, 70).trimEnd()}`);
-  return [head, ...lines, `${plan.rows.length} not on main (${plan.rows.filter(r => r.action === 'create').length} to create, ${plan.rows.filter(r => r.action.startsWith('skip')).length} without DONE evidence, ${plan.rows.filter(r => r.action.startsWith('exists')).length} already tracked); ${plan.merged} already on main; ${plan.scanned} scanned; git ${plan.git.calls} calls ${plan.git.ms} ms`].join('\n');
-}
+export const findDlv = (items, repo, branch) => Object.values(items).find(i => !['dropped', 'superseded'].includes(i.state) && sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
 
 // DLV-b-109 (home b, 2026-11-27): read-only planner runs ended DONE on fresh lane worktrees; each HEAD was the commit its worktree was made
 // from, so its deliverable latched merged and the parked lanes archived as shipped. A HEAD on main (the local ref or its remote-tracking
@@ -452,7 +359,7 @@ function writeDone(stateDir, items, r, info, { ruling = null, now, git }) {
   if (!info || isMainBranch(info.branch) || nothingOffMain(r.data.worktree, info.tip, git)) return null;
   const opts = { views: false, ...(now ? { now } : {}) };
   const done_utc = endTs(r);
-  const dlvs = loadDeliverables(stateDir), ex = findDlv(dlvs, info.repo, info.branch, { live: true });
+  const dlvs = loadDeliverables(stateDir), ex = findDlv(dlvs, info.repo, info.branch);
   if (ruling && ex && doneTipOf(ex) === info.tip) return null;   // the tick asks every pass: one `done` per ruled tip
   // controller-window H1b (D8c, PR #584): a DONE that made no commit (HEAD still at its chain's start) on a branch whose deliverable was dropped
   // delivers nothing - DLV-b-206 was a notes-only run there, and the queue landed the dropped commits under it
@@ -550,6 +457,7 @@ export const rehearsalWord = r => !r.rehearsal ? '' : r.rehearsal.clean ? 'clean
 /** RM-b-69 S2: a row's PR in words: PR #n | PR #n closed | PR #n open (stuck); pr-ask S4: + draft | auto-merge on | auto-merge refused (<words>);
  *  look-pr S4: + auto-merge held (<the hold's why>) */
 export const prWords = pr => `PR #${pr.number ?? '?'}${pr.state === 'closed' ? ' closed' : `${pr.stuck ? ' open (stuck)' : ''}${pr.draft ? ' draft' : pr.auto ? ' auto-merge on' : pr.held ? ` auto-merge held (${pr.held})` : pr.refused ? ` auto-merge refused (${pr.refused})` : ''}`}`;
+const pad = (s, n) => { s = String(s ?? '-'); return s.length > n ? s.slice(0, n - 1) + '~' : s.padEnd(n); };
 // one listing line: id, state (superseded | dropped: ended, whatever git reads of its branch), age, behind main, native, branch, its PR, how it merged / why Norn cannot tell, why it is not merged (not when
 // that why is its open PR: the PR column already says so),
 // park / question, merge rehearsal, what it delivers
@@ -586,7 +494,7 @@ export function askDeliverable(stateDir, id, { project = {}, by = 'checkin', now
   const e = record(stateDir, { kind: 'question', ev: 'create', by, data }, { views: project.views || {}, ...(now ? { now } : {}) });
   return { id: e.id };
 }
-// a question names its lane (records.mjs); a row without one (a backfill of a branch no run named) is never asked, never given its branch's
+// a question names its lane (records.mjs); a row without one (an old record of a branch no run named) is never asked, never given its branch's
 // last segment as a lane (no-shim S3d, DEC-b-493): the owner rules it by hand (norn deliverables park | drop | supersede)
 const NO_LANE = id => `${id} has no lane: a question names its lane, so none is asked (rule it by hand)`;
 const title120 = s => s.length > 120 ? s.slice(0, 119) + '~' : s;

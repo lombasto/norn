@@ -26,7 +26,7 @@ import { fedOf } from '../../lib/claimsref.mjs';
 import { slopOn, syncPolicy } from '../../lib/policy.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../../lib/delegate.mjs';
 import { askStart, askWait } from '../../lib/ask.mjs';
-import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold, verdictRow } from '../../lib/deliverables.mjs';
+import { loadDeliverables, deliverablesView, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold, verdictRow } from '../../lib/deliverables.mjs';
 import { doneTipOf } from '../../lib/dlvmerge.mjs';
 import { readPrs } from '../../lib/prcache.mjs';
 import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
@@ -191,9 +191,9 @@ export function askCmd(argv, env, out, err) {
 }
 
 // ---------- norn deliverables (DELIVERABLES-SPEC 6): done work followed to main / the install, any harness ----------
-export const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] [--json] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
+export const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] [--json] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
 
-const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
+const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'executor', 'json!', 'all!', 'due!', 'resolve!', 'dry!'];
 
 export function deliverablesCmd(argv, env, out, err) {
   try {
@@ -224,15 +224,6 @@ export function deliverablesCmd(argv, env, out, err) {
       if (flags.json) { out(JSON.stringify({ rows, install: v.install, git: v.git }, null, 1)); return 0; }
       for (const r of rows) out(formatDeliverable(r));
       if (!rows.length) out(flags.resolve ? 'no deliverable to resolve' : flags.due ? 'no deliverable due' : 'nothing done-not-installed');
-      return 0;
-    }
-    if (sub === 'backfill') {
-      if (id) throw new RunError(`unexpected ${id}`);
-      const plan = backfillPlan({ stateDir: state, project });
-      if (flags.json) out(JSON.stringify(plan, null, 1)); else out(formatBackfill(plan));
-      if (!flags.apply) { if (!flags.json) out('DRY RUN - nothing written (--apply creates the "create" rows; --apply --all also the rows without DONE evidence)'); return 0; }
-      if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
-      for (const m of applyBackfill(state, plan, { by, all: !!flags.all, only: flags.only ? flags.only.split(',').map(s => s.trim()).filter(Boolean) : null })) out(`${m.id} ${m.branch}`);
       return 0;
     }
     if (sub === 'park' || sub === 'unpark') {
