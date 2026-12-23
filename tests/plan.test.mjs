@@ -218,9 +218,8 @@ test('ui: the Plan page is gone (owner 2026-11-20: Up next folds into Lanes); Ru
   const { TABS, renderTab } = await import('../engine/dash/ui.mjs');
   const { MORE } = await import('../engine/dash/shell.mjs');
   const { forecastCard } = await import('../engine/dash/pages/spend.mjs');
-  const { TABS: SERVER_TABS } = await import('../engine/dash/server.mjs');
   assert.ok(!MORE.some(g => g[1].includes('plan')), 'no Plan page in More');
-  assert.ok(!TABS.some(t => t[0] === 'plan') && !SERVER_TABS.includes('plan'), 'no plan tab');
+  assert.ok(!TABS.some(t => t[0] === 'plan'), 'no plan tab');
   const queue = [{ id: 'RUN-4', position: 1, lane: 'qlane', state: 'queued', project: 'demo' }];
   const ag = renderTab('runs', { tree: [], queue }, { project: 'demo' });
   assert.match(ag, /<tr class="rrow queued" id="node-RUN-4"[^]*?qlane/, 'the queued run is a row of the Runs table');

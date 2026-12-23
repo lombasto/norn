@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadTab, renderTab } from '../engine/dash/ui.mjs';
 import { spendGroup, forecastCard } from '../engine/dash/pages/spend.mjs';
-import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { fixture, SID, localReset } from './helpers/dash-fixture.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek } from '../engine/lib/usageweek.mjs';

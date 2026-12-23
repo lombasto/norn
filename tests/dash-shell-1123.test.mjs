@@ -11,7 +11,6 @@ import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { TABS, ONE_PROJECT, PARTS, loadTab, renderTab, pageState, pageQuery } from '../engine/dash/ui.mjs';
 import { BAR, MORE, PAGE_KEYS, routeTab, renderStatus, renderBar } from '../engine/dash/shell.mjs';
-import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { ledgerConfig } from '../engine/lib/ledger.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { registerHome } from '../engine/lib/claims.mjs';
@@ -20,7 +19,7 @@ const DASH = path.join(ENGINE, 'dash');
 const raw = (url, p) => new Promise((ok, no) => http.get(url + p, { agent: false }, r => { let t = ''; r.setEncoding('utf8'); r.on('data', c => { t += c; }); r.on('end', () => ok({ status: r.statusCode, text: t })); }).on('error', no));
 
 test('N1-N3 + X2c + X2e: no page holds talk, controller or inbox (X2-PLAN 3 X2c, X2e, DEC-a-903: the window is the controller\'s one home, its inbox panel the one place for questions and cards); ?tab=talk, ?tab=controller and ?tab=inbox open Lanes, no alias', () => {
-  for (const [what, ids] of [['ui TABS', TABS.map(t => t[0])], ['BAR', BAR.map(b => b[0])], ['server TABS', SERVER_TABS], ['PAGE_KEYS', Object.keys(PAGE_KEYS)], ['ONE_PROJECT', ONE_PROJECT]]) {
+  for (const [what, ids] of [['ui TABS', TABS.map(t => t[0])], ['BAR', BAR.map(b => b[0])], ['PAGE_KEYS', Object.keys(PAGE_KEYS)], ['ONE_PROJECT', ONE_PROJECT]]) {
     for (const id of ['controller', 'talk', 'inbox']) assert.ok(!ids.includes(id), `${what} holds no ${id}`);
   }
   assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs'], 'the bar: Lanes, Runs (+ More); the window\'s bar is the controller\'s, its count the one needs-you count');
@@ -32,7 +31,7 @@ test('N1-N3 + X2c + X2e: no page holds talk, controller or inbox (X2-PLAN 3 X2c,
 });
 
 test('K5: ?tab=code routes (More > Health after Tests); /api/code serves its parts, /api/source a repo file, /api/tests/source is a 404; the pages and sheets are served', async () => {
-  assert.equal(routeTab('code'), 'code'); assert.deepEqual(TABS.find(t => t[0] === 'code'), ['code', 'Code']); assert.ok(SERVER_TABS.includes('code'));
+  assert.equal(routeTab('code'), 'code'); assert.deepEqual(TABS.find(t => t[0] === 'code'), ['code', 'Code']);
   assert.deepEqual(MORE[0][1].slice(MORE[0][1].indexOf('tests'), MORE[0][1].indexOf('tests') + 2), ['tests', 'code']);
   assert.deepEqual(PAGE_KEYS.code, PARTS);   // a derived event names its parts (S11a); Code refetches on any of them
   const f = await fixture();

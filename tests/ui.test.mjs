@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
-import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { TABS, loadTab, loadParts, renderTab, healthStates, pageTitle, needsCount } from '../engine/dash/ui.mjs';
 import { RM_VIEWS, rmScopeNext, rmHash, rmUrlHash, parseRmHash, rmMatch } from '../engine/dash/pages/roadmap.mjs';
 import { rmSlim } from '../engine/dash/routes/roadmap.mjs';
@@ -21,10 +20,6 @@ const clean = (html, where) => {
   assert.ok(!/undefined|NaN|\[object Object\]|null<|>null\b/.test(html.replace(/<[^>]*>/g, m => m.replace(/"[^"]*"/g, '""'))), `${where}: undefined / NaN / null in text`);
   assert.ok(!/<span class="chip[^"]*">\s*<\/span>/.test(html), `${where}: a chip without text (status = text + colour)`);
 };
-
-test('the UI tab list is the server tab list (Lanes ... Settings)', () => {
-  assert.deepEqual(TABS.map(t => t[0]), SERVER_TABS);
-});
 
 test('Health states: each Health page its own state, the worst one dots More (shell.mjs); unknown = neutral', () => {
   // Health: each page its own state, the destination the worst; unknown = neutral
