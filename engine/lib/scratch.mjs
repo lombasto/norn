@@ -26,10 +26,12 @@ export const mkScratch = prefix => fs.mkdtempSync(path.join(scratchHome(), prefi
 
 // two installs on one machine can have a project of the same name: the state's path tells them apart
 const tag = s => createHash('sha1').update(process.platform === 'win32' ? s.toLowerCase() : s).digest('hex').slice(0, 6);
-/** where a state's lanes have their temp folders: <temp>/norn-lanes/<project>-<tag>. A state inside Norn's own folder is a test's: it has them in itself, so they go with it */
-export function lanesTemp(state) {
+/** where a state's lanes have their temp folders: <temp>/norn-lanes/<project>-<tag>. On macOS the short /tmp/norn-<uid>-lanes/<tag>: its temp folder alone has 56 characters,
+ *  and a unix socket's path may have 103 there. A state inside Norn's own folder is a test's: it has them in itself, so they go with it */
+export function lanesTemp(state, platform = process.platform) {
   const s = path.resolve(state), root = scratchRoot(), rel = path.relative(root, s);
-  return rel.startsWith('..') || path.isAbsolute(rel) ? path.join(`${root}-lanes`, `${path.basename(s)}-${tag(s)}`) : path.join(s, 'tmp');
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) return path.join(s, 'tmp');
+  return platform === 'darwin' ? path.join('/tmp', `${path.basename(root)}-lanes`, tag(s)) : path.join(`${root}-lanes`, `${path.basename(s)}-${tag(s)}`);
 }
 /** the temp folder of a run (its spec): its lane's. A check-in and a run of no lane have one of their own */
 export const runTemp = ({ state, lane, kind, run }) => path.join(lanesTemp(state), lane && kind !== 'checkin' ? lane : run);

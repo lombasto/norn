@@ -16,10 +16,11 @@ import { mkTmp } from './helpers/tmp.mjs';
 const NORN = path.resolve('engine/bin/norn.mjs');
 
 test('the folder: one a lane beside Norn\'s own in the machine\'s temp folder, two installs apart; a check-in and a run of no lane have one each; a test\'s state holds its own', () => {
-  const S = path.resolve('/x/norn/state/proj'), T = path.resolve('/y/norn/state/proj'), dir = lanesTemp(S), of = o => path.relative(dir, runTemp({ state: S, run: 'RUN-7', ...o }));
-  assert.equal(path.dirname(dir), `${scratchRoot()}-lanes`); assert.match(path.basename(dir), /^proj-[0-9a-f]{6}$/); assert.notEqual(lanesTemp(T), dir);
+  const S = path.resolve('/x/norn/state/proj'), T = path.resolve('/y/norn/state/proj'), dir = lanesTemp(S, 'linux'), of = o => path.relative(lanesTemp(S), runTemp({ state: S, run: 'RUN-7', ...o }));
+  assert.equal(path.dirname(dir), `${scratchRoot()}-lanes`); assert.match(path.basename(dir), /^proj-[0-9a-f]{6}$/); assert.notEqual(lanesTemp(T, 'linux'), dir);
+  assert.deepEqual([lanesTemp(S, 'win32'), lanesTemp(S, 'darwin')], [dir, path.join('/tmp', `${path.basename(scratchRoot())}-lanes`, dir.slice(-6))], 'on macOS in /tmp and without the project\'s name: a socket\'s path may have 103 characters there');
   assert.deepEqual([of({ lane: 'a', kind: 'worker' }), of({ lane: 'checkin', kind: 'checkin' }), of({ lane: null })], ['a', 'RUN-7', 'RUN-7']);
-  const own = mkTmp('run-temp-'); assert.equal(runTemp({ state: own, lane: 'a', run: 'RUN-7' }), path.join(own, 'tmp', 'a'));
+  const own = mkTmp('run-temp-'); assert.equal(runTemp({ state: own, lane: 'a', run: 'RUN-7' }), path.join(own, 'tmp', 'a')); assert.equal(lanesTemp(own, 'darwin'), path.join(own, 'tmp'));
 });
 
 test('in a run NORN_SCRATCH names Norn\'s own folder, for TEMP is the lane\'s; a child given a temp folder of its own (tempEnv) has Norn\'s in that one', () => {
