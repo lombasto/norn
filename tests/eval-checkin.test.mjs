@@ -375,3 +375,10 @@ test('the rendered check-in prompts (full and minor) hold the rate lift sentence
     assert.match(txt, /`- rate hold lifted: \.\.\.` line in STATUS is the owner's word[^\n]*RATE_OK=1[^\n]*near the cap[^\n]*a check-in never runs `norn rate lift`/, template ?? 'CHECKIN.md');
   }
 });
+
+// the prompt sends Claude work to "a lane in policy.critical_lanes": the line above it names them, and says so when there is none
+test('the rendered check-in prompt names the project\'s critical lanes', () => {
+  const state = mkTmp('norn-ck-critical-'), text = policy => checkinText({ name: 'p', root: state, state, policy });
+  assert.match(text({ critical_lanes: ['release', 'importer'] }), /^- POLICY .* policy\.critical_lanes: release, importer\. <!-- policy:checkin -->$/m);
+  assert.match(text(undefined), /^- POLICY .* policy\.critical_lanes: none\. <!-- policy:checkin -->$/m);
+});
