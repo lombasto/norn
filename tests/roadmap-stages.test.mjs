@@ -184,6 +184,18 @@ test('MC2 (j): no scan line, the branch went on to a later tip: open until that 
   assert.equal(at({ merges: [iso(NOW - DAY)] }).status, 'shipped', 'merged after this run, open again for a newer round');
   assert.equal(at({ merges: [iso(NOW - 4 * DAY)] }).status, 'built', 'a merge before this run ended is an earlier round');
 });
+// 23 December: an item whose work had merged on 18 November read 'building' and was called stuck without a merge four times since: the run that finished its
+// stage had no row of its own, and the next one crashed on that same commit two seconds later
+test('MC2 (k): the merge of a later tip is the merge of the run before it, and a run that fell over without adding anything leaves the stage done', () => {
+  const on = x => ({ ...x, end: { ...x.end, branch: 'norn/a' } }), fell = (outcome = 'crash', o = {}) => ended('RUN-2', 'S1', outcome, { start: 7, end: 6.9, head: HEAD, base: HEAD, ...o });
+  const at = (merged, last = fell(), stages = ['S1 x']) => mc2({ links: ['run:RUN-1', 'run:RUN-2'], stages, items: [on(done1('RUN-1', 'S1', 8, 7.1)), on(last)], scan: {}, dlv: [{ ...dlvDone, done_tip: BASE, merges: merged.map(d => iso(NOW - d * DAY)) }] });
+  const of = d => [d.status, d.stages[0].state, d.stages[0].run, d.stages[0].runs, d.stuck.flag?.why ?? null];
+  assert.deepEqual(of(at([6])), ['shipped', 'done', 'RUN-1', 2, null]);
+  assert.deepEqual(of(at([])), ['built', 'done', 'RUN-1', 2, ['3 days without a merge']], 'not merged: open, and the days count');
+  assert.deepEqual(of(at([6], fell(), ['S1 x', 'S2 y'])), ['building', 'done', 'RUN-1', 2, null], 'a stage is left to do: the merge ended the days all the same');
+  assert.deepEqual(of(at([6], fell('crash', { head: BASE }))).slice(0, 3), ['building', 'crash', 'RUN-2'], 'it did commit: what it left is not finished');
+  assert.deepEqual(of(at([6], fell('stopped'))).slice(0, 3), ['building', 'stopped', 'RUN-2'], 'a worker that stopped said that something is missing');
+});
 
 // stage-landed S1 round 2: a run that made no commit ends on the commit it started on - on main when its worktree sat there - so
 // "the end head is on main" alone would turn a stopped plan, a limit or a no-result into done. A stage lands only when it built something.
