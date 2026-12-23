@@ -783,19 +783,19 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
 // guard took the withdrawn queue entry RUN-2 for new work and kept the claim to the lease) and the reviewed git landings (the old
 // rule knew a stopped run's landing only by a `runs landed` ruling). Never freed as landed: a lane whose next stage is queued,
 // running or ended after an older landing (1, 9, 30), landed work beside uncommitted files (21), a reverted merge (18), work
-// dropped (19, 33), a run with no commit (47c), work no scan has read (17), a park or an owner question that stands over the
-// landing (44, 48c2, 48d), another home's lane (3, 37, 43) - the lease frees those that sit. A question the controller may rule
-// stands over no landing (48c3, 48c4)
+// dropped (19, 33), a run with no commit (47c), work no scan has read (17), a park that stands over the landing (44, 48d), another
+// home's lane (3, 37, 43) - the lease frees those that sit. An open question stands over no landing: its answer starts a new run,
+// which claims the lane again (48c2 the owner's, 48c3, 48c4 one the controller may rule)
 const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) landed as PR #9 (its branch was rewritten before the merge)', '6b idle: RUN-1 (S1) landed on main (stopped; DEC-b-9)',
   '8 finished: RUN-1 (S1) landed as PR #12', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (merge 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
   '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '48c idle: RUN-1 (S1) landed as PR #418',
-  '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
+  '48c2 waits-you: RUN-1 (S1) landed as PR #418', '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
   '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9'];
-test('lane claim: a claim is released as landed exactly where the state is idle or finished on a landing of its subject run (check 4, claims)', () => {
+test('lane claim: a claim is released as landed exactly where nothing is left but a next stage or an answer after a landing of its subject run (check 4, claims)', () => {
   const sts = SCENARIOS.map(([name, build, , lane = 'x']) => [name.split(' ')[0], laneState(laneSnap(laneFixture(build).world, lane))]);
   assert.deepEqual(sts.filter(([, st]) => claimFree(st)).map(([n, st]) => `${n} ${st.state}: ${claimFree(st)}`), FREED);
   for (const [n, st] of sts) if (claimFree(st)) {
-    assert.ok(['idle', 'finished'].includes(st.state) && !st.acts.includes('open-pr') && !st.acts.includes('resume'), `${n}: freed only when idle or finished, nothing left to open or resume`);
+    assert.ok(['idle', 'finished', 'waits-you'].includes(st.state) && !st.acts.includes('open-pr') && !st.acts.includes('resume'), `${n}: freed only with nothing left to open or resume`);
     assert.ok(claimFree(st).startsWith(`${st.run} `) || isMergeStage(st.stage), `${n}: the landing is the subject run's own (or the build's a merge subject lands)`);
   }
   // scenario 9 by name (claim-orphan): S1 landed as PR #5, S2's run stopped with commits off main - the claim is not released
