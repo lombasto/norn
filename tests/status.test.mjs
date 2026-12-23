@@ -597,7 +597,7 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
   assert.ok(text({ roadmap: [{ id: 'RM-4', status: 'building', links: ['lane:done'], stages: [] }] }).split('\r\n')
     .includes(`- done: Awaiting queue assignment by the controller: the next stage of RM-4; S1 done (${d}), no commit - the controller moves it next`));
   // no digest: the fill walk's rows are not read, and the queued lane says so
-  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn starts it by itself`));
+  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), nobody has looked at the queue yet - Norn starts it by itself`));
 });
 
 // an agent asked how a lane is doing had STATUS.md alone: as old as the last tick, and its lane lines stand below the lines norn_status shows

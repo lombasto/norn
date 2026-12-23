@@ -581,7 +581,7 @@ function queued(c) {
   }
   // no row yet of the next session: the walk is minutes old, and the hand-off goes on
   if (!row && ho?.step === 'queued') return c.out('starting', `Hand-off in progress - session ${ho.session} queued`, 'Norn', at);
-  if (!row) return c.out('held', LANE_WORDS.queued(r, s.queue ? 'not in the fill walk yet' : 'the fill walk is not read yet'), 'Norn', at);
+  if (!row) return c.out('held', LANE_WORDS.queued(r, s.queue ? 'queued after the last look at the queue' : 'nobody has looked at the queue yet'), 'Norn', at);
   if (row.ready) return c.out('starting', ho?.step === 'queued' ? `Hand-off in progress - session ${ho.session} queued` : LANE_WORDS.queued(r, 'starts at the next fill'), 'Norn', at);
   const h = queueHold(f, s.waits, now);
   c.F('hold', r, s.queue.at, 'queue', h.why);
