@@ -41,6 +41,7 @@ const DERIVED = /^(node_modules|target|\.venv|venv|__pycache__|\.pytest_cache|\.
 // what Norn's own engine leaves in a worktree of Norn itself
 const NORN_OWN = /^(state\/(tools|testcache|locks)|state\/[^/]+\/(code|slop)|local\/cpu\.jsonl|AGENTS\.md)(\/|$)/;
 
+const first = (xs, fn) => { for (const v of xs) { const r = fn(v); if (r) return r; } return null; };
 const some = xs => `${xs.slice(0, NAMED).join(', ')}${xs.length > NAMED ? ` and ${xs.length - NAMED} more` : ''}`;
 const ago = ms => (ms < 2 * DAY ? `${Math.floor(ms / HOUR)} h` : `${Math.floor(ms / DAY)} days`);
 const subdirs = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(dir, e.name)) : []);   // no link: that is somebody's own
@@ -115,6 +116,15 @@ function folderSays(x, wt, facts) {
   const st = head?.sha ? git(wt, STATUS, { allowFail: true }) : null, index = st === null ? null : git(wt, ['ls-files', '-v', '-s', '-z'], { allowFail: true });
   if (index === null) return { why: 'git status gave no answer' };
   const dirty = dirtyLines(st.split('\n').filter(l => l.trim()), args => git(wt, args, { allowFail: true })), { edits, subs } = hiddenIn(git, wt, index), empty = subs.filter(f => !fs.existsSync(path.join(wt, f, '.git')));
+  const inner = ({ rel, made }) => {
+    const at = path.join(wt, rel), ours = pathKey(gitDirs(at)?.common ?? at) === pathKey(head.common), why = ours ? folderSays(x, at, facts).why : repoSays(git, at, made);   // ours: one more worktree of this repository
+    return why && risk(`a repository in it, ${rel}: ${why}`);
+  };
+  // before the changes: git status shows a repository in a new folder as that folder, and whoever commits it saves a pointer to a commit nobody else has. ls-files names it, with a slash
+  const others = dirty.some(l => l.startsWith('??')) ? git(wt, ['ls-files', '--others', '--exclude-standard', '-z'], { allowFail: true }) : '';
+  if (others === null) return risk('git did not list its new files');
+  const nested = others.split('\0').filter(f => f.endsWith('/')).map(f => f.slice(0, -1)), held = first([...nested, ...subs.filter(f => !empty.includes(f))], rel => inner({ rel })) ?? (nested.length ? risk(`a repository in it, ${nested[0]}: git neither tracks nor ignores it`) : null);
+  if (held) return held;
   if (dirty.length) return risk(`uncommitted changes: ${some(dirty.map(l => l.slice(3)))}`);
   if (edits.length) return risk(`changes git was told not to look at: ${some(edits)}`);
   if (empty.length) return risk(`files in a submodule that was never set up: ${some(empty)}`);
@@ -126,11 +136,7 @@ function folderSays(x, wt, facts) {
   const own = onlyCopies(wt, { git, buildDirs: x.p.build_dirs });
   if (own === null) return { why: 'git did not list its ignored files' };
   if (own.files.length) return risk(`ignored files that may be the only copy: ${some(own.files)}`);
-  for (const { rel, made } of [...own.repos, ...subs.map(rel => ({ rel }))]) {
-    const at = path.join(wt, rel), ours = pathKey(gitDirs(at)?.common ?? at) === pathKey(head.common), why = ours ? folderSays(x, at, facts).why : repoSays(git, at, made);   // ours: one more worktree of this repository
-    if (why) return risk(`a repository in it, ${rel}: ${why}`);
-  }
-  return { why: subs.length ? `it has the submodule ${subs[0]}, and git moves no such worktree` : null };
+  return first(own.repos, inner) ?? { why: subs.length ? `it has the submodule ${subs[0]}, and git moves no such worktree` : null };
 }
 
 // when a folder was last written in (ms), no link followed

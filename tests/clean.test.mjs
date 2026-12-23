@@ -54,16 +54,20 @@ const CASES = {
   patched: [{ make: d => { clone(d, '.venv/src/lib'); commit(path.join(d, '.venv', 'src', 'lib'), 'fix.c'); } }, 'stays', /^a repository in it, \.venv\/src\/lib: commit [0-9a-f]{7,} is on no remote$/, RISK],
   inner: [{ make: d => { git(d, 'worktree', 'add', '-q', '-b', 'own/inner', path.join(d, 'target', 'wt'), 'main'); put(d, 'target/wt/new.txt'); } }, 'stays', 'a repository in it, target/wt: uncommitted changes: new.txt', RISK],
   'sub-file': [{ make: d => put(d, 'vendor/lib/new.c') }, 'stays', 'files in a submodule that was never set up: vendor/lib', RISK],
-  'sub-new': [{ make: d => { clone(d, 'vendor/lib'); put(d, 'vendor/lib/new.c'); } }, 'stays', 'uncommitted changes: vendor/lib', RISK],
+  'sub-new': [{ make: d => { clone(d, 'vendor/lib'); put(d, 'vendor/lib/new.c'); } }, 'stays', 'a repository in it, vendor/lib: uncommitted changes', RISK],
+  // git status says "?? new/" of both, and a commit of it would save two pointers
+  nested: [{ make: d => { clone(d, 'new/a'); clone(d, 'new/b'); commit(path.join(d, 'new', 'b'), 'fix.c'); put(d, 'new.txt'); } }, 'stays', /^a repository in it, new\/b: commit [0-9a-f]{7,} is on no remote$/, RISK],
+  fetched: [{ make: d => clone(d, 'new/a') }, 'stays', 'a repository in it, new/a: git neither tracks nor ignores it', RISK],
   'sub-same': [{ make: d => clone(d, 'vendor/lib') }, 'stays', 'it has the submodule vendor/lib, and git moves no such worktree'],
   merging: [{ after: d => fs.writeFileSync(git(d, 'rev-parse', '--git-path', 'MERGE_HEAD'), '0'.repeat(40) + '\n') }, 'stays', 'a merge or a rebase is under way in it (MERGE_HEAD)', RISK],
   locked: [{ after: d => git(d, 'worktree', 'lock', d) }, 'stays', 'locked by git worktree lock'],
   unlisted: [{ wt: false, make: d => put(d, 'x') }, 'stays', 'git lists no such worktree: nothing says whether its files are saved'],
   'no-answer': [{}, 'stays', 'git status gave no answer'],
+  'no-list': [{ make: d => put(d, 'new.txt') }, 'stays', 'git did not list its new files', RISK],
   unreadable: [{}, 'stays', 'cannot be read: EPERM C:/x', RISK],
 };
 const real = makeGit(), odd = (repo, args, o) => {
-  if (path.basename(repo) === 'no-answer' && args.includes('status')) return null;
+  if ((path.basename(repo) === 'no-answer' && args.includes('status')) || (path.basename(repo) === 'no-list' && args.includes('--others'))) return null;
   if (path.basename(repo) === 'unreadable' && args.includes('ls-files')) throw Object.assign(new Error('no'), { code: 'EPERM', syscall: 'scandir', path: 'C:\\x' });
   return real(repo, args, o);
 };
