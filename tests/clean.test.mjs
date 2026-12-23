@@ -1,17 +1,17 @@
-// The clean-up pass (engine/lib/clean.mjs) and its worktree step (cleanwt.mjs). Before 22 December 2026 only the tick's own archive removed a lane's
+// The clean-up pass (engine/lib/clean.mjs) and its two steps for finished lanes (cleanwt.mjs). Before 22 December 2026 only the tick's own archive removed a lane's
 // worktree: 99 finished lanes' folders stayed on one PC. One world of real worktrees, a case a folder: what goes, what stays and the words for it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { applySettings } from '../engine/lib/policy.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { acquireLock } from '../engine/lib/wtlock.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { cleanPass, tickClean, startClean, removals, cleanDoctorLines, cleanEnd, PASS_MS } from '../engine/lib/clean.mjs';
-import { worktreeRows } from '../engine/lib/cleanwt.mjs';
+import { worktreeRows, laneTempRows } from '../engine/lib/cleanwt.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
@@ -111,6 +111,32 @@ test('a finished lane\'s worktree goes a day after the archive, whoever archived
   assert.deepEqual([...new Set(log.map(x => x.by))], ['tick']); assert.deepEqual([one.end, one.branch, one.head], ['gone', 'norn/by-controller', git(f.repo, 'rev-parse', 'main')]);
   assert.deepEqual(log.filter(x => x.end === 'left').map(x => x.lane).sort(), ['by-owner', 'by-tick']);
   assert.equal(loadState(f.S).items['L:by-owner'].state, 'active');
+});
+
+test('a lane\'s temp folder goes a day after the lane, a check-in\'s a day after its end, one no record names after two weeks; a git worktree made in it is judged like any other', () => {
+  const S = mkTmp('clean-temp-', 'proj'), base = path.dirname(path.dirname(S)), repo = path.join(base, 'repo'), pf = path.join(base, 'project.json'), at = n => path.join(S, 'tmp', n);
+  fastRepo(repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }], { autocrlf: false }); fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(repo) }));
+  const rec = (ev, days) => record(S, ev, { views: false, now: () => new Date(T0 - days * DAY) });
+  const lane = (n, over = 2, ev = 'archive') => { rec({ kind: 'lane', ev: 'create', id: `L:${n}`, by: 'controller', data: { name: n } }, 9); if (over) rec({ kind: 'lane', ev, id: `L:${n}`, by: ev === 'archive' ? 'migration' : 'controller', data: { why: 'over' } }, over); put(at(n), 'copy/x.txt'); };
+  const run = (data, over) => { const id = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', worktree: fwd(repo), ...data } }, 5).id; if (over) rec({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, over); return id; };
+  for (const n of ['over', 'reopened', 'landed', 'changed']) lane(n);
+  lane('fresh', 0.25); lane('open', 0); lane('parked', 3, 'park'); const live = run({ lane: 'its-run' }); lane('its-run');
+  const checks = [run({ kind: 'checkin', lane: 'checkin' }, 2), run({ kind: 'checkin', lane: 'checkin' }, 0.5), run({ kind: 'checkin', lane: 'checkin' })]; for (const n of [...checks, 'old-name', 'new-name', '_gone-x-1']) put(at(n), 'x.txt');
+  age(at('old-name'), T0 - 15 * DAY); age(at('new-name'), T0 - 13 * DAY); link(repo, at('a-link'));
+  for (const n of ['landed', 'changed']) git(repo, 'worktree', 'add', '-q', '-b', `own/${n}`, path.join(at(n), 'copy', 'wt'), 'main'); put(path.join(at('changed'), 'copy', 'wt'), 'new.txt');
+  const says = { over: ['goes', 'lane over was archived 2 days ago'], reopened: ['goes', 'lane reopened was archived 2 days ago'], landed: ['goes', 'lane landed was archived 2 days ago'], changed: ['stays', 'the git worktree wt in it: uncommitted changes: new.txt'],
+    fresh: ['stays', 'lane fresh was archived less than 1 d ago'], open: ['stays', 'lane open is active'], parked: ['stays', 'lane parked is parked'], 'its-run': ['stays', `its run ${live} is running`],
+    [checks[0]]: ['goes', `its last run ${checks[0]} ended 2 days ago`], [checks[1]]: ['stays', `its last run ${checks[1]} ended less than 1 d ago`], [checks[2]]: ['stays', `its run ${checks[2]} is running`],
+    'old-name': ['goes', 'no lane or run has its name, and nothing was written in it for 15 days'], 'new-name': ['stays', 'no lane or run has its name, but it was written lately'], '_gone-x-1': ['goes', 'the rest of a removal that stopped'] };
+  const p = { ...loadProject(pf, { meta: fwd(base) }), policy: { clean: { worktree_days: 0 } } }, pass = (o = {}) => cleanPass(p, { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, ...o });   // 0 keeps the worktrees: the temp folders go all the same
+  const look = pass(); assert.deepEqual([look.errors, Object.fromEntries(look.rows.map(r => [path.basename(r.path), [r.act, r.why ?? r.note]]))], [[], says]); assert.deepEqual(look.rows.filter(r => r.risk).map(r => r.lane), ['changed']);
+  // between its row and its removal somebody opens one again; on Windows a program that works in one keeps it whole
+  const win = process.platform === 'win32', busy = win ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { cwd: path.join(at('over'), 'copy'), stdio: 'ignore', windowsHide: true }) : null;
+  const steps = [{ name: 'lane-temp', rows: function* (x) { for (const r of laneTempRows(x)) { if (r.lane === 'reopened') rec({ kind: 'lane', ev: 'unarchive', id: 'L:reopened', by: 'dashboard', data: {} }, 0); yield r; } } }];
+  const r = pass({ apply: true, by: 'owner', steps }), left = Object.fromEntries(r.rows.filter(x => x.act === 'left').map(x => [x.lane, x.why])); busy?.kill();
+  assert.equal(left.reopened, 'lane reopened is active'); if (win) assert.match(left.over, /^E[A-Z]+: a file in it is in use$/); assert.equal(Object.keys(left).length, win ? 2 : 1);
+  assert.deepEqual(fs.readdirSync(path.join(S, 'tmp')).sort(), [...Object.keys(says).filter(n => says[n][0] === 'stays'), 'reopened', ...(win ? ['over'] : []), 'a-link'].sort()); assert.ok(has(path.join(repo, 'a.txt')));
+  assert.equal(git(repo, 'worktree', 'list').split('\n').length, 2, 'the landed one is off git\'s list too'); assert.ok(has(path.join(at('changed'), 'copy', 'wt', 'new.txt')));
 });
 
 // steps of a test's own: rows with a note go, rows with a why stay; now() is the test's clock

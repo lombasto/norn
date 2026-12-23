@@ -31,6 +31,8 @@ import { isTest } from './testcmd.mjs';
 import { testsPolicy, testsFree, testsCheck, readTestRun, testFilesOf } from './testpolicy.mjs';
 import { specPolicy } from './ctxlimit.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
+import { realPath } from './config.mjs';
+import { machineTemp, runTemp } from './scratch.mjs';
 
 export const SCOPE_TOOLS = 'Bash|PowerShell|Edit|Write|NotebookEdit';
 /** a refusal stays in the Slop list this long: the Slop trend window (guardView days) */
@@ -40,7 +42,9 @@ const fwd = p => String(p).replace(/\\/g, '/');
 // a path's identity for every comparison here: Windows paths are case-insensitive (README.md and readme.md are one file), so BOTH
 // sides fold there - the run's paths (norm) and the brief's Scope entries (fold); POSIX keeps case (they are two files)
 const fold = s => WIN ? s.toLowerCase() : s;
-const norm = p => fold(fwd(path.resolve(p)).replace(/\/+$/, ''));
+// Windows hands out the temp folder with an 8.3 short name in it (C:/Users/LONGNA~1): the long form, so that both compare
+const long = p => (WIN && /~\d/.test(p) ? realPath(p) : p);
+const norm = p => fold(fwd(long(path.resolve(p))).replace(/\/+$/, ''));
 const under = (p, root) => p === root || p.startsWith(root + '/');
 // a check-in works in the main checkout and may push main; a MERGE stage opens a PR (norn merge-land) and a lane run never pushes main
 const mayPushMain = spec => spec.kind === 'checkin';
@@ -113,10 +117,10 @@ export function testsHook(p, policy, spec, { run = null, state = null, rule = ()
   return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, ran: tr?.ran, pages: tr?.pages, named, cwd: p.cwd || wt || '.' });
 }
 const isFileIn = (dir, w) => { try { return fs.statSync(path.resolve(dir, w)).isFile(); } catch { return false; /* the hook must answer whatever the disk says: a word it cannot stat (missing, EACCES) is no file the Tests line names */ } };
-/** the working directories a guarded run gets beyond its worktree and addDirs: the NOTES folder (its shots sit there too) */
-export const notesDir = spec => (spec.notes ? path.dirname(path.resolve(spec.notes)) : null);
-/** the folders a run may write: its worktree, addDirs and NOTES folder (RM-a-117: a brief inside one cannot widen the Done check's Scope) */
-export const ownDirs = spec => [spec.worktree, ...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])];
+// the folders a run may write beside its worktree: addDirs, the NOTES folder (its shots sit there too), its lane's temp folder
+const beside = spec => [...(spec.addDirs || []), ...(spec.notes ? [path.dirname(path.resolve(spec.notes))] : []), ...(spec.state && (spec.lane || spec.run) ? [runTemp(spec)] : [])];
+/** the folders a run may write (RM-a-117: a brief inside one cannot widen the Done check's Scope) */
+export const ownDirs = spec => [spec.worktree, ...beside(spec)];
 
 // RM-a-117 (RUN-a-2740): the hook reads the brief at every call and the Done check reads it again when it runs, so a brief widened
 // after the queue (a fix brief, a controller note's `Scope+:`) lets the worker write a file and the check counts it. Both read THIS
@@ -149,12 +153,12 @@ export function launchScope(o) {
 
 /** scopeRule of a run's spec: its base (the queued copy, else the launch Scope), its brief, its own folders */
 const ruleOf = spec => scopeRule(spec.dod?.ready?.scope ?? spec.launch_scope ?? null, spec.brief, ownDirs(spec));
-/** what one run may touch: { worktree, free (normalised: addDirs, NOTES folder), scope (scopeRule's, else the subdir, else []),
+/** what one run may touch: { worktree, free (normalised: the folders beside it), scope (scopeRule's, else the subdir, else []),
  *  added + why (entries added to the brief that do not count), pushMain, shown }; r: ruleOf(spec) when already read. A brief that
  *  cannot be read or lost its Scope: line throws: its Scope is unknown, never "no Scope" (scopeCheck refuses with the reason) */
 export function scopeOf(spec, r = ruleOf(spec)) {
   if (r.problem) throw Object.assign(new Error(r.problem), { path: spec.brief, code: r.code });
-  const free = [...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])].map(norm);
+  const free = beside(spec).map(norm);
   // a monorepo project's run (spec.subdir) whose brief names no Scope: stays inside the project's folder
   const own = r.scope.length ? r.scope : spec.subdir ? [spec.subdir] : [];
   return { worktree: norm(spec.worktree), free, scope: own, added: r.why ? r.added : [], why: r.why ?? null, pushMain: mayPushMain(spec), shown: ownDirs(spec).map(fwd) };
@@ -183,21 +187,21 @@ export function writeScopeFile(state, run, spec) {
 function expand(word, env) {
   let unknown = false;
   const v = String(word).replace(/^~(?=$|[\\/])/, () => os.homedir())
-    .replace(/\$env:([A-Za-z_][A-Za-z0-9_]*)|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (m, a, b, c) => {
+    .replace(/\$env:([A-Za-z_][A-Za-z0-9_]*)|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::\?[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (m, a, b, c) => {
       const k = a || b || c, x = env[k] ?? (WIN ? Object.entries(env).find(([n]) => n.toUpperCase() === k.toUpperCase())?.[1] : undefined);
       if (x === undefined || x === '') unknown = true;
       return x ?? '';
     });
   if (unknown || /[`$]/.test(v)) return null;
-  // Git Bash spellings on Windows: /c/x = C:/x, /tmp = the temp dir
-  if (WIN) { const d = v.match(/^\/([a-zA-Z])(\/.*)?$/); if (d) return `${d[1]}:${d[2] || '/'}`; if (/^\/tmp(\/|$)/.test(v)) return path.join(os.tmpdir(), v.slice(4)); }
+  // Git Bash spellings on Windows: /c/x = C:/x, /tmp = the machine's temp folder, whatever TEMP the run has
+  if (WIN) { const d = v.match(/^\/([a-zA-Z])(\/.*)?$/); if (d) return `${d[1]}:${d[2] || '/'}`; if (/^\/tmp(\/|$)/.test(v)) return path.join(machineTemp(), v.slice(4)); }
   return v;
 }
 const at = (cwd, word, env) => { const v = expand(word, env); if (v === null || cwd === null) return null; const g = v.search(/[*?[]/); return norm(path.resolve(cwd, g >= 0 ? v.slice(0, g) || '.' : v)); };
 
 // ---------- the file tools ----------
 function checkFile(file, cwd, c) {
-  const abs = path.resolve(cwd || c.worktree, file), p = norm(abs);
+  const abs = long(path.resolve(cwd || c.worktree, file)), p = norm(abs);
   if (c.free.some(r => under(p, r))) return null;
   if (!under(p, c.worktree)) return no('H-outside-worktree', `${fwd(file)} is outside this run's working directories (${c.shown.join(', ')}): write inside the worktree, or put the need in your NOTES`);
   const rel = fwd(abs).slice(c.worktree.length + 1);   // as written (the message); the match folds both sides
@@ -228,10 +232,34 @@ const WRAP = new Set(['sudo', 'command', 'nohup', 'time', 'exec', 'env', 'builti
 const SHELLS = /^(sh|bash|zsh|dash|powershell|pwsh)(\.exe)?$/i;
 const base = w => path.basename(fwd(w)).replace(/\.exe$/i, '').toLowerCase();
 
+// A variable the command sets itself (S="$TEMP/x"; rm -rf "$S"): 80 of the 149 deletes this hook refused on one PC named one.
+// It counts where the text sets it once, to a value that can be read. Set twice, by a loop, by read or from a command's output, nobody can tell what it holds, and what
+// the environment has under that name is no answer either: '' = cannot tell (expand).
+const SET = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/, DECL = /^(export|declare|typeset|local|readonly)$/;
+/** the variables a segment sets for the rest of the command, [name, value], when that is all it does; else null (FOO=1 cmd sets FOO for cmd alone) */
+function assigned(ws) {
+  const own = DECL.test(ws[0]) ? ws.slice(1).filter(w => !w.startsWith('-')) : ws, set = own.map(w => SET.exec(w));
+  return set.length && set.every(Boolean) ? set.map(m => [m[1], m[2]]) : null;
+}
+/** -> { env: the environment with every name the text sets blanked, once: the names it sets one time } */
+function ownVars(text, segs, env) {
+  const n = new Map(), add = (k, by) => n.set(k, (n.get(k) ?? 0) + by);
+  for (const m of text.matchAll(/(?<![\w$.:/\\-])([A-Za-z_]\w*)\+?=(?!=)/g)) add(m[1], 1);
+  for (const m of text.matchAll(/\b(?:for|select|printf\s+-v)\s+([A-Za-z_]\w*)/g)) add(m[1], 2);
+  for (const m of text.matchAll(/\b(?:read|mapfile|readarray|getopts|unset|let)\s([^;&|\n]*)/g)) for (const w of m[1].match(/[A-Za-z_]\w*/g) ?? []) add(w, 2);
+  for (const ws of segs) if (!assigned(ws)) for (const w of ws) { const m = SET.exec(w); if (!m) break; add(m[1], -1); }
+  return { env: { ...env, ...Object.fromEntries([...n].filter(([, t]) => t > 0).map(([k]) => [k, ''])) }, once: new Set([...n].filter(([, t]) => t === 1).map(([k]) => k)) };
+}
+// the two commands whose output is known: cygpath writes the same path in another form, mktemp makes its file in TMPDIR or where its template says
+const told = (cmd, env) => cmd.replace(/\$\(\s*cygpath(?:\s+-[a-z]+)*\s+"?([^"()`]+?)"?\s*\)/g, (_, p) => p)
+  .replace(/\$\(\s*mktemp(?:\s+-[dqu]+)*(?:\s+"?([^\s"()`-][^\s"()`]*)"?)?\s*\)/g, (_, t) => t ?? `${fwd(env.TMPDIR || '/tmp')}/mktemp.X`);
+
 /** one shell command line -> the first refusal { rule, why }, or null */
-function checkShell(cmd, cwd0, c, env, depth = 0) {
-  let cwd = cwd0 ? path.resolve(cwd0) : null;
-  for (let ws of segments(String(cmd))) {
+function checkShell(cmd, cwd0, c, env0, depth = 0) {
+  const text = told(String(cmd), env0), segs = segments(text), own = ownVars(text, segs, env0);
+  let cwd = cwd0 ? path.resolve(cwd0) : null, env = own.env;
+  for (let ws of segs) {
+    for (const [k, v] of assigned(ws) ?? []) if (own.once.has(k)) env = { ...env, [k]: expand(v, env) ?? '' };
     while (ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[0]) || WRAP.has(base(ws[0])))) ws = ws.slice(1);
     if (!ws.length) continue;
     const name = base(ws[0]);
@@ -243,7 +271,7 @@ function checkShell(cmd, cwd0, c, env, depth = 0) {
     }
     if (SHELLS.test(name) && depth < 4) {
       const i = ws.findIndex((x, k) => k > 0 && /^-(c|command)$/i.test(x));
-      if (i > 0 && ws[i + 1] !== undefined) { const r = checkShell(ws.slice(i + 1).join(' '), cwd, c, env, depth + 1); if (r) return r; }
+      if (i > 0 && ws[i + 1] !== undefined) { const r = checkShell(ws.slice(i + 1).join(' '), cwd, c, own.env, depth + 1); if (r) return r; }   // a shell of its own: it sees no variable of this one
       continue;
     }
     const r = name === 'git' ? checkGit(ws.slice(1), cwd, c, env) : name === 'gh' ? checkGh(ws.slice(1))
@@ -318,8 +346,8 @@ function checkRm(ws, cwd, c, env) {
   for (const t of targets) {
     for (const one of ps ? t.split(',') : [t]) {
       const p = at(cwd, one, env);
-      if (p === null) return no('H-rm-outside', `rm -r ${one}: Norn cannot tell where that is (an unknown variable or directory): write the path out`);
-      if (!ok.some(r => under(p, r))) return no('H-rm-outside', `rm -r ${one} is outside this run's working directories (${c.shown.join(', ')}): delete only inside your worktree`);
+      if (p === null) return no('H-rm-outside', `rm -r ${one}: Norn cannot tell where that is (an unknown variable or directory): write the path out, as in "$TEMP/name"`);
+      if (!ok.some(r => under(p, r))) return no('H-rm-outside', `rm -r ${one} is outside this run's working directories (${c.shown.join(', ')}): delete only inside those; $TEMP is your lane's own folder`);
     }
   }
   return null;

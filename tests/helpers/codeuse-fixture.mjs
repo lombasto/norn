@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tempEnv } from '../../engine/lib/scratch.mjs';
 import { mkTmp } from './tmp.mjs';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..').replace(/\\/g, '/');
@@ -24,7 +25,7 @@ export function useLayout({ repo = REPO, policy = {}, prefix = 'meta-cu-' } = {}
 /** the env of a process that counts: this one's without the test marks and run identity, META_ROOT = the layout, its temp elsewhere */
 export function countedEnv(L, extra = {}) {
   const e = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(META_|NODE_TEST_CONTEXT$)/i.test(k)));
-  return { ...e, META_ROOT: L.root, TEMP: L.tmp, TMP: L.tmp, TMPDIR: L.tmp, ...extra };
+  return { ...e, META_ROOT: L.root, ...tempEnv(L.tmp), ...extra };
 }
 
 /** every line of every spool file under <state>/code/use/spool, parsed */

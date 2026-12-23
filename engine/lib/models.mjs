@@ -10,9 +10,9 @@
 // pattern of an id line and of the default's) is asked too, as data: one source per preset in the file's `presets`, beside `sources`.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { atomicWrite } from './atomic.mjs';
+import { machineTemp } from './scratch.mjs';
 import { resolveShim, findExe } from './paths.mjs';
 import { loadPresets, presetEnv, presetSearch } from './presets.mjs';
 import { BUILT_IN, BUILTIN, MACHINE_FAMILIES, isTyped } from './executors.mjs';
@@ -91,7 +91,7 @@ function presetPart(live) {
 /** the default `run` of a refresh: the command spec spawned (an npm shim resolved), stdin written, 20 s at most -> { status, stdout, stderr, error } */
 export function runModels(spec) {
   const sp = resolveShim(spec.exe, spec.args);
-  const r = spawnSync(sp.exe, sp.args, { env: presetEnv(spec), input: spec.stdin ?? '', encoding: 'utf8', timeout: spec.timeout_ms ?? 20000, windowsHide: true, maxBuffer: 64 << 20, cwd: os.tmpdir() });
+  const r = spawnSync(sp.exe, sp.args, { env: presetEnv(spec), input: spec.stdin ?? '', encoding: 'utf8', timeout: spec.timeout_ms ?? 20000, windowsHide: true, maxBuffer: 64 << 20, cwd: machineTemp() });
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? r.error.code || r.error.message : null };
 }
 const firstLine = s => String(s ?? '').trim().split(/\r?\n/)[0].slice(0, 200);

@@ -90,6 +90,13 @@ The first pass on a project removes nothing. It sends one notice with the size, 
 
 The check-in's digest lists each worktree that holds such changes, commits or files as work at risk. A folder git no longer lists goes only when Norn itself had begun to remove it. A link under `<state>/wt` is left alone, and a link inside a removed folder is unlinked, never followed.
 
+**`lane-temp`**: a run does not work in the machine's temp folder. Its `TEMP` and `TMPDIR` name its lane's own folder, `<temp>/norn-lanes/<project>-<id>/<lane>`, which all runs of the lane share. A check-in has one of its own. The scope hook lets a run delete what is in it. The folder goes when no run of the lane is live and one of these holds:
+- its lane was archived `policy.clean.worktree_days` days ago, or one day ago when that setting is `0`
+- it is a check-in's, or belongs to a run of no recorded lane, and the last such run ended that long ago
+- no lane and no run has its name, and nothing was written in it for 14 days
+
+A git worktree somebody made in it is judged like a lane's worktree, and keeps the folder while it holds work. A program that still works in the folder keeps it whole. `TMP`, and with it Git Bash's `/tmp`, stays the machine's: every Git Bash on the machine shares one `/tmp`, that of the first one started. What must outlive the lane goes in its NOTES folder.
+
 Once a day the pass also takes what Norn makes again when it is needed, and what a killed process left:
 - **`graph`**: files of the code graph in an older format, its snapshots past the newest 40, and the facts no kept snapshot needs. A commit asked for later is read again.
 - **`partial`**: half-written files in the state folder, a day old or more.

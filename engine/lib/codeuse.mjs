@@ -12,13 +12,13 @@
 // an unchanged file is stat'ed, not read and hashed (shared with codetime.mjs sourceOf). Each is written whole through a rename (many
 // hook processes at once: the last writer wins, a lost entry costs one more read) and never throws: a cache error is a miss.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ENGINE, metaRoot, pathKey, fwd, loadMachine, loadProject } from './config.mjs';
 import { renameRetry } from './atomic.mjs';
+import { machineTemp } from './scratch.mjs';
 import { servedFile } from './dashserved.mjs';
 
 // every: one run in N is counted (its line has w: N); blocks: per-block counts beside the function counts. Set from S1's gate
@@ -49,7 +49,7 @@ const stamp = f => { const s = fs.statSync(f); return [s.mtimeMs, s.size]; };
 const fresh = files => { try { return files.every(([f, m, z]) => { const [m2, z2] = stamp(f); return m2 === m && z2 === z; }); } catch { return false; /* a file gone or an entry not of the shape: a miss, the rule runs */ } };
 
 /** the rule with its reason -> { home: { name, state, root, file } | null, why } */
-function homeWhy(env, argv, { tmp = os.tmpdir(), engine = ENGINE } = {}) {
+function homeWhy(env, argv, { tmp = machineTemp(), engine = ENGINE } = {}) {
   if (env.NODE_TEST_CONTEXT || env.META_TEST_OWNER) return { home: null, why: 'a test process' };
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
   if (under(root, tmp)) return { home: null, why: 'META_ROOT is under the temp folder' };

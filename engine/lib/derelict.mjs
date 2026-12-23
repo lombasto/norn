@@ -10,9 +10,9 @@
 //                   each kill with that evidence (<state>/derelicts.jsonl + tick.log). The listing and the kill are injectable.
 // derelictVerdict is pure (a process row + its facts -> { kill, why }): the proc-hygiene lane's sweep uses the same rule.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { listProcs } from './strays.mjs';
+import { machineTemp } from './scratch.mjs';
 import { runFacts, projectStates } from './runfacts.mjs';
 import { killTree } from './killtree.mjs';
 
@@ -42,8 +42,10 @@ const fwd = s => String(s ?? '').split('\\').join('/');
 const SEG = '[^/\\s"\'=;,]+', HOME = 'norn(?:-\\d+)?';   // scratch.mjs scratchRoot
 const TEST_DIR = new RegExp(`^${HOME}/(?:ci-${SEG}(?:/${SEG}(?:/${HOME}/${SEG})?)?|${SEG})`, 'i');
 const NOT_TEST = new RegExp(`^${HOME}/meta-jobguard-`, 'i');   // the cached job helper exe (bounded.mjs), not a test's dir
+// the machine's temp folder in both its spellings: Windows gives a process of the user's session the 8.3 one (LONGNA~1), and a command line can hold the long one
+const tempRoots = () => { const t = machineTemp(); try { return [...new Set([t, fs.realpathSync.native(t)])]; } catch { return [t]; /* a TEMP that is not there: nothing names it */ } };
 /** the scratch folder a command line names (the deepest of <tmp>/norn/X and, below a suite's X = ci-*, X/pN and X/pN/norn/Y), or null */
-export function testDirOf(cmd, tmpRoots = [os.tmpdir()], { win = process.platform === 'win32' } = {}) {
+export function testDirOf(cmd, tmpRoots = tempRoots(), { win = process.platform === 'win32' } = {}) {
   const c = fwd(cmd), lc = win ? c.toLowerCase() : c;
   let best = null;
   for (const r of tmpRoots) {
@@ -74,7 +76,7 @@ export function derelictVerdict(p, f) {
 
 /** the facts of every process row: [{ p, f }]. live: the pids of live runs (supervisor + executor, runfacts.mjs); self: this process
  * (it and its ancestors are never derelict) */
-export function derelictFacts(procs, { live = new Set(), now = Date.now(), tmpRoots = [os.tmpdir()], exists = fs.existsSync, self = process.pid, win } = {}) {
+export function derelictFacts(procs, { live = new Set(), now = Date.now(), tmpRoots = tempRoots(), exists = fs.existsSync, self = process.pid, win } = {}) {
   const byPid = new Map(procs.map(p => [p.pid, p]));
   const mine = new Set();
   for (let x = byPid.get(self), n = 0; x && n < 64 && !mine.has(x.pid); x = byPid.get(x.ppid), n++) mine.add(x.pid);
@@ -155,7 +157,7 @@ export function stopLoops(procs, { kill, max = LOOP_STOP_MAX, ...o } = {}) {
  * nothing: a test never sweeps the machine's real processes. live (default): the live runs of this state and every state beside it.
  */
 export function tickDerelicts(state, { list, kill = killTree, live, now = Date.now(), tmpRoots, everyMs = SWEEP_MS, env = process.env, loops = false, read } = {}) {
-  const rel = path.relative(os.tmpdir(), path.resolve(state)), inTmp = !rel.startsWith('..') && !path.isAbsolute(rel);
+  const rel = path.relative(machineTemp(), path.resolve(state)), inTmp = !rel.startsWith('..') && !path.isAbsolute(rel);
   if (!list && (testOwner(env) || inTmp)) return [];
   list ||= listProcs;
   const stamp = path.join(path.dirname(path.resolve(state)), 'locks', 'derelict-sweep.stamp');

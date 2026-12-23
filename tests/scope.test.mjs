@@ -16,6 +16,7 @@ import { guardRows } from '../engine/lib/guardview.mjs';
 import { binOf } from '../engine/lib/rustbin.mjs';
 import { fwd } from '../engine/lib/config.mjs';
 import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
+import { machineTemp, runTemp } from '../engine/lib/scratch.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
@@ -169,6 +170,21 @@ test('reset --hard / clean -fdx / branch and worktree deletes pass in the own wo
   assert.equal(checkTool(bash('rm -f ../other/one-file.txt', w.wt), c), null, 'a plain rm is not rm -r');
 });
 
+// 22 December 2026: 149 deletes refused on one PC, all but five of the runs' own scratch in the machine's temp folder, and 35.7 GB of it stayed. A run's TEMP is its lane's own folder
+// (run-temp.test.mjs), and a path in a variable the command sets itself can be read
+test('rm -rf in the lane\'s own temp folder passes, however the command names it; the machine\'s, the one above, another lane\'s and a value nobody can tell are refused', () => {
+  const w = world(), c = ctx(w), T = runTemp(w.spec), env = { TEMP: T, TMPDIR: T, HOME: w.root }, run = cmd => checkTool(bash(cmd, w.wt), c, env), ps = command => checkTool({ tool_name: 'PowerShell', tool_input: { command }, cwd: w.wt }, c, env);
+  assert.equal(checkTool({ tool_name: 'Write', tool_input: { file_path: path.join(T, 'a.txt') }, cwd: w.wt }, c, env), null, 'a file in it');
+  for (const cmd of ['rm -rf "$TEMP/x"', 'rm -rf $TMPDIR/x/*', 'rm -rf "${TEMP:?}/x" "${TMPDIR:?no temp folder}/y"', `rm -rf "${fwd(T)}/x"`, 'cd "$TEMP" && rm -rf x', 'bash -c \'rm -rf "$TEMP/x"\'',
+    'S="$TEMP/shots"; rm -rf "$S"; mkdir -p "$S"', 'export S=$TEMP/a && rm -rf $S/old', 'A=$TEMP/a\nB=$A/b\nrm -rf "$B"', 'S=$(cygpath -u "$TEMP/x"); rm -rf "$S"', 'D=$(mktemp -d); cd "$D" && ls; rm -rf "$D"', 'D=$(mktemp -d "$TEMP/run.XXXX") && rm -rf "$D"',
+    'S=$TEMP/x; if [ "$S" = "$TEMP/x" ]; then rm -rf "$S"; fi']) assert.equal(run(cmd), null, cmd);
+  assert.equal(ps('Remove-Item -Recurse -Force "$env:TEMP/x"'), null);
+  if (process.platform === 'win32') { const long = fs.realpathSync.native(w.root), t = path.join(long, path.relative(w.root, T)); for (const p of [t, `/${t[0].toLowerCase()}${fwd(t).slice(2)}`]) assert.equal(run(`rm -rf '${p}/x'`), null, p); }   // the long form, whatever form TEMP has
+  for (const cmd of ['rm -rf /tmp/x', `rm -rf "${fwd(machineTemp())}/x"`, 'rm -rf "$TEMP/.."', 'rm -rf "$TEMP/../other-lane/x"', 'cd "$TEMP/.." && rm -rf x', 'S=$TEMP; rm -rf "$S/../x"', 'TEMP=/x; rm -rf "$TEMP/y"', 'D=$(mktemp -d /tmp/x.XXXX); rm -rf "$D"']) refusedBy(run(cmd), /outside .*\$TEMP is your lane's own folder/);
+  for (const cmd of ['S=$TEMP/a; S=/x; rm -rf "$S"', 'S=$TEMP/a; S+=/../..; rm -rf "$S"', 'for d in /x /y; do\nrm -rf "$d"; done', 'for TEMP in / /x; do\nrm -rf "$TEMP"; done', 'read d < list; rm -rf "$d"', 'read -r TEMP; rm -rf "$TEMP/x"', 'd=$(ls | head -1); rm -rf "$d"',
+    'S=$TEMP/a; bash -c \'rm -rf "$S"\'', 'S=$TEMP/a rm -rf "$S"', 'S=$TEMP/a; unset S; rm -rf "$S/x"', 'rm -rf "$NORN_SCOPE_TEST_UNSET/x"', 'rm -rf "${S:-/x}"']) refusedBy(run(cmd), /cannot tell where that is .*as in "\$TEMP\/name"/);
+});
+
 test('gh: repo edit / visibility / delete are refused; other gh calls pass', () => {
   const w = world(), c = ctx(w);
   for (const cmd of ['gh repo edit --visibility public', 'gh repo delete me/x --yes', 'gh api -X PATCH repos/me/x -f visibility=public', 'gh api --method DELETE repos/me/x'])
@@ -177,7 +193,7 @@ test('gh: repo edit / visibility / delete are refused; other gh calls pass', () 
   assert.equal(checkTool(bash('gh api repos/me/x/pulls', w.wt), c), null);
 });
 
-test('the claude command of a guarded run: one --settings with the deny rules, the write block, the PreToolUse scope hook beside the mail hook; the NOTES folder is a working directory', () => {
+test('the claude command of a guarded run: one --settings with the deny rules, the write block, the PreToolUse scope hook beside the mail hook; the NOTES folder and the temp folder of its lane are working directories', () => {
   const w = world(), hook = scopeHookOf({ executor: 'claude', state: w.state });
   assert.equal(hook.command, fwd(binOf('hook')), 'the store binary of this engine\'s hook sources (rustbin.mjs)');
   assert.deepEqual([hook.type, hook.args[0], hook.args[1], hook.args[3], hook.args[5], hook.timeout], ['command', 'scope', '--state', '--node', '--norn', 30], 'the exec form: no shell');
@@ -194,8 +210,9 @@ test('the claude command of a guarded run: one --settings with the deny rules, t
   assert.deepEqual(set.hooks.PreToolUse[0].hooks, [hook]);
   assert.equal(set.hooks.PreToolUse[0].matcher, 'Bash|PowerShell|Edit|Write|NotebookEdit');
   assert.equal(hook.onFailure, 'block', 'the guard fails closed: a hook that cannot answer blocks the call');
-  const dirs = args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : []));
-  assert.deepEqual(dirs, [w.wt, w.extra, path.dirname(w.notes)]);
+  const dirsOf = args => args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])), own = [w.wt, w.extra, path.dirname(w.notes)], T = runTemp(w.spec);
+  assert.deepEqual(dirsOf(args), own, 'no temp folder of its own could be made: none is named');
+  fs.mkdirSync(T, { recursive: true }); assert.deepEqual(dirsOf(adapterFor('claude').command({ ...base, scope: scopeSettings(base, hook) }).args), [...own, T]);
   // a MERGE run opens a PR and gets the main rule like a lane run; only a check-in has none
   assert.ok(scopeSettings({ ...w.spec, stage: 'MERGE' }, hook).permissions.deny.includes('Bash(git push * main)'));
   assert.ok(!scopeSettings({ ...w.spec, kind: 'checkin' }, hook).permissions.deny.includes('Bash(git push * main)'));

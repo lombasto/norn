@@ -22,7 +22,7 @@ import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { jsonLines, appendLines } from './jsonl.mjs';
 import { dirSize, human } from './buildprune.mjs';
-import { worktreeRows } from './cleanwt.mjs';
+import { worktreeRows, laneTempRows } from './cleanwt.mjs';
 import { graphRows, buildRows, toolRows, tempRows, partialRows } from './cleanstores.mjs';
 
 export class CleanError extends Error {}
@@ -31,6 +31,7 @@ export const PASS_MS = 600000;   // the tick's pass takes nothing new past this;
 /** the steps in order. every: how often the tick's pass runs it (none = each pass); machine: the store belongs to every project of this machine, so one project's pass takes it for all */
 export const STEPS = [
   { name: 'worktrees', rows: worktreeRows },
+  { name: 'lane-temp', rows: laneTempRows },
   { name: 'graph', rows: graphRows, every: DAY },
   { name: 'partial', rows: partialRows, every: DAY },
   { name: 'builds', rows: buildRows, every: DAY, machine: true },

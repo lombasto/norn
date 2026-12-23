@@ -1,0 +1,44 @@
+// A run's temp folder is its lane's own (engine/lib/scratch.mjs runTemp, set by the supervisor): in the machine's the runs of one PC had left 35.7 GB, and the
+// guard refused their own deletes there. What the guard lets a run do in it: scope.test.mjs; when it goes: clean.test.mjs. FAKE executor, temp dirs only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { scratchRoot, machineTemp, tempEnv, lanesTemp, runTemp } from '../engine/lib/scratch.mjs';
+import { startRun } from '../engine/lib/runs.mjs';
+import { loadState } from '../engine/lib/records.mjs';
+import { settled } from './helpers/settled.mjs';
+import { waitFor, supervisorAlive } from './helpers/wait.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+test('the folder: one a lane beside Norn\'s own in the machine\'s temp folder, two installs apart; a check-in and a run of no lane have one each; a test\'s state holds its own', () => {
+  const S = path.resolve('/x/norn/state/proj'), T = path.resolve('/y/norn/state/proj'), dir = lanesTemp(S), of = o => path.relative(dir, runTemp({ state: S, run: 'RUN-7', ...o }));
+  assert.equal(path.dirname(dir), `${scratchRoot()}-lanes`); assert.match(path.basename(dir), /^proj-[0-9a-f]{6}$/); assert.notEqual(lanesTemp(T), dir);
+  assert.deepEqual([of({ lane: 'a', kind: 'worker' }), of({ lane: 'checkin', kind: 'checkin' }), of({ lane: null })], ['a', 'RUN-7', 'RUN-7']);
+  const own = mkTmp('run-temp-'); assert.equal(runTemp({ state: own, lane: 'a', run: 'RUN-7' }), path.join(own, 'tmp', 'a'));
+});
+
+test('in a run NORN_SCRATCH names Norn\'s own folder, for TEMP is the lane\'s; a child given a temp folder of its own (tempEnv) has Norn\'s in that one', () => {
+  const at = path.resolve('/m/norn'), before = process.env.NORN_SCRATCH;
+  try {
+    process.env.NORN_SCRATCH = at;
+    assert.deepEqual([scratchRoot(), machineTemp(), scratchRoot(path.resolve('/z'), null)], [at, path.dirname(at), path.resolve('/z/norn')]);
+    const dir = path.dirname(mkTmp('run-temp-')), said = spawnSync(process.execPath, ['-p', 'JSON.stringify([os.tmpdir(), process.env.NORN_SCRATCH ?? null])'], { env: { ...process.env, ...tempEnv(dir) }, encoding: 'utf8', windowsHide: true });
+    assert.deepEqual(JSON.parse(said.stdout), [dir, null]);
+  } finally { if (before === undefined) delete process.env.NORN_SCRATCH; else process.env.NORN_SCRATCH = before; }
+});
+
+test('a run has its lane\'s folder as TEMP and TMPDIR, made for it, and TMP as the machine has it; what the project\'s env says wins', async () => {
+  const S = mkTmp('run-temp-'), wt = path.join(path.dirname(S), 'wt'), brief = path.join(wt, 'brief.md'), NAMES = ['TEMP', 'TMP', 'TMPDIR', 'NORN_SCRATCH'];
+  fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(brief, `mode: done\nenv: ${NAMES.join(',')}\n`);
+  const saw = async (lane, o = {}) => {
+    const { run, log } = startRun({ state: S, locksDir: path.join(path.dirname(S), 'locks'), executor: 'fake', lane, worktree: wt, notes: path.join(wt, 'NOTES.md'), hbMs: 150, policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {}, brief, ...o });
+    await waitFor(() => settled(loadState(S).items[run]), { producer: supervisorAlive(S, () => loadState(S).items[run]), what: `${run} ended` });
+    const text = fs.readFileSync(log, 'utf8'); return NAMES.map(n => text.match(new RegExp(`^fake env ${n}=(.*?)\\r?$`, 'm'))?.[1]);
+  };
+  const own = fs.realpathSync.native(path.dirname(S)) + path.sep + ['kestrel', 'tmp', 'demo'].join(path.sep), tmp = process.env.TMP ?? '';
+  assert.deepEqual(await saw('demo'), [own, tmp, own, scratchRoot()]); assert.ok(fs.statSync(own).isDirectory());
+  assert.deepEqual(await saw('demo', { env: { TEMP: '${env:NORN_NO_SUCH}D:/mine', TMPDIR: null } }), ['D:/mine', tmp, '', scratchRoot()]);
+});

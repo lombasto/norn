@@ -1,4 +1,4 @@
-// The worktrees of finished lanes (the `worktrees` step of clean.mjs). Until 22 December 2026 only the tick's own archive removed one, in the same
+// The worktrees of finished lanes, and their temp folders (the `worktrees` and `lane-temp` steps of clean.mjs). Until 22 December 2026 only the tick's own archive removed one, in the same
 // breath: a lane archived by the controller, a check-in, the owner or the dashboard kept its folder for good (99 of the 101 leftovers on one PC, 22 to
 // 184 MB each), and a removal that stopped half-way was never taken up again. So this step starts at the folders under <state>/wt, whoever archived the lane.
 // A folder goes when all of this holds, the cheap questions first:
@@ -8,10 +8,12 @@
 //   its files    every ignored file sits under a name that is made again (DERIVED); git deletes the others with the worktree and says nothing
 // Work ruled dropped keeps its folder (CHECKIN.md 2j). Every other folder stays, with its why; `risk` marks one that holds work nobody else has: the
 // digest lists it (digest.mjs). A folder git no longer lists goes only when Norn itself had begun to remove it.
+// A temp folder (scratch.mjs runTemp) holds what a run may lose, so the records alone decide. One thing in it can be more: a git worktree somebody made there.
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, homeOf, homeOfId, laneNameIn } from './records.mjs';
-import { LIVE } from './runchain.mjs';
+import { LIVE, endMs } from './runchain.mjs';
+import { lanesTemp } from './scratch.mjs';
 import { pathKey, fwd } from './config.mjs';
 import { deliverableConfig, loadDeliverables } from './deliverables.mjs';
 import { mergeConfig } from './mergecfg.mjs';
@@ -25,6 +27,8 @@ import { acquireLock } from './wtlock.mjs';
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
 const NAMED = 5;        // a why names this many files, then counts
+const UNKNOWN_DAYS = 14;   // a temp folder no record names: this long after its newest file
+const GONE = '_gone-';   // a temp folder on its way out; no lane's name begins so (lanenew.mjs LANE_RE)
 // what a build, a test run or an install makes again
 const DERIVED = /^(node_modules|target|\.venv|venv|__pycache__|\.pytest_cache|\.ruff_cache|\.mypy_cache|\.hypothesis|\.tox|\.nox|dist|build|coverage|htmlcov|\.coverage|.+\.egg-info|.+\.py[co])$/i;
 // what Norn's own engine leaves in a worktree of Norn itself
@@ -101,14 +105,19 @@ function leftoverSays(x, wt, archive) {
   return newestIn(wt) > begun + HOUR ? { why: 'git lists no such worktree, and a file in it is newer than its removal', risk: true } : { why: null };
 }
 
+// the repo, git's rows of its worktrees and what is known of their commits
+function gitSays({ p, state, git }) {
+  const { repo, main } = deliverableConfig(p), raw = git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true });
+  if (raw === null) throw new Error('git worktree list gave no answer');   // an empty list would read as "git lists none of them"
+  const dlvs = Object.values(loadDeliverables(state));
+  return { repo, trees: worktreeList(raw), facts: { dropped: droppedTips(loadState(state).items, dlvs, readBranches(state)?.runs), merged: new Set(dlvs.filter(d => mergeLatch(d)?.merged).map(doneTipOf)), onMain: tip => landedTip(repo, tip, main, { git }) } };
+}
+
 /** the step: a row per folder under <state>/wt, judged just before it is handed out (clean.mjs has the row's shape). x: { p, state, root, policy, git, now, begun(path) -> ms | null } */
 export function* worktreeRows(x) {
   const { p, state, git } = x, dir = path.join(state, 'wt'), days = x.policy.clean.worktree_days;
   if (!days || !fs.existsSync(dir)) return;
-  const { repo, main } = deliverableConfig(p), raw = git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true });
-  if (raw === null) throw new Error('git worktree list gave no answer');   // an empty list would read as "git lists none of them"
-  const listed = new Map(worktreeList(raw).map(w => [pathKey(w.path), w])), hm = homeOf(state), own = new Set([p.root, repo, mergeConfig(p).scratch].filter(Boolean).map(pathKey));
-  const dlvs = Object.values(loadDeliverables(state)), facts = { dropped: droppedTips(loadState(state).items, dlvs, readBranches(state)?.runs), merged: new Set(dlvs.filter(d => mergeLatch(d)?.merged).map(doneTipOf)), onMain: tip => landedTip(repo, tip, main, { git }) };
+  const { repo, trees, facts } = gitSays(x), listed = new Map(trees.map(w => [pathKey(w.path), w])), hm = homeOf(state), own = new Set([p.root, repo, mergeConfig(p).scratch].filter(Boolean).map(pathKey));
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const wt = fwd(path.join(dir, e.name)), k = pathKey(wt), w = listed.get(k);
     if (!e.isDirectory() || own.has(k)) continue;   // a link is somebody's own; the project's checkout and its merge scratch are no lane's
@@ -119,6 +128,41 @@ export function* worktreeRows(x) {
         let lock;
         try { lock = acquireLock(path.join(x.root, 'locks'), wt, { run: 'clean' }); } catch (err) { return err.message; }   // a run takes this lock before it works there
         try { return recordsSay(x, hm, wt).why ?? (w ? removeWorktreeDir({ repo, wt, git, force: folder.force }) : removeDir(wt)); } finally { lock.release(); }
+      } };
+  }
+}
+
+// the records' word on the temp folder of the lane, or of the one run, called name: { lane, why it stays | null, inUse, note }
+function tempSays(x, hm, dir, name) {
+  const all = Object.values(loadState(x.state).items), t = x.now(), days = x.policy.clean.worktree_days || 1, stays = why => ({ lane: name, why, inUse: true });
+  const lane = all.find(i => i.kind === 'lane' && homeOfId(i.id, hm?.bare_home ?? null) === (hm?.id ?? null) && laneNameIn(i.id, hm?.id) === name);
+  const runs = all.filter(i => i.kind === 'run' && (i.id === name || i.data?.lane === name)), live = runs.find(r => LIVE.includes(r.state));
+  if (live) return stays(`its run ${live.id} is ${live.state}`);
+  if (lane && lane.state !== 'archived') return stays(`lane ${name} is ${lane.state}`);
+  if (!lane && !runs.length) {
+    const age = t - newestIn(dir);
+    return age >= UNKNOWN_DAYS * DAY ? { lane: null, why: null, note: `no lane or run has its name, and nothing was written in it for ${ago(age)}` } : stays('no lane or run has its name, but it was written lately');
+  }
+  const over = lane ? Date.parse(lane.history.findLast(h => h.ev === 'archive')?.ts ?? '') : Math.max(...runs.map(endMs)), said = lane ? `lane ${name} was archived` : `its last run ${runs.at(-1).id} ended`;
+  return t - over >= days * DAY ? { lane: lane ? name : null, why: null, note: `${said} ${ago(t - over)} ago` } : stays(`${said} less than ${days} d ago`);
+}
+/** the step: a row per temp folder of this state's lanes. It is renamed before it is deleted: a run that starts meanwhile gets a new one, and a file in use keeps it whole */
+export function* laneTempRows(x) {
+  const dir = lanesTemp(x.state);
+  if (!fs.existsSync(dir)) return;
+  const { repo, trees, facts } = gitSays(x), hm = homeOf(x.state);
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const own = path.join(dir, e.name), at = pathKey(own), rest = e.name.startsWith(GONE), said = rest ? { why: null, note: 'the rest of a removal that stopped' } : tempSays(x, hm, own, e.name);
+    const inside = said.why ? [] : trees.filter(w => pathKey(w.path).startsWith(at + '/')), kept = inside.map(w => [w, folderSays(x, w.path, w, facts)]).find(([, f]) => f.why);
+    yield { path: fwd(own), lane: said.lane ?? null, note: said.note, ...(said.inUse ? { inUse: true } : {}), why: kept ? `the git worktree ${path.basename(kept[0].path)} in it: ${kept[1].why}` : said.why, ...(kept?.[1].risk ? { risk: true } : {}),
+      remove: () => {
+        const now = rest ? null : tempSays(x, hm, own, e.name).why;
+        if (now) return now;
+        for (const w of inside) { const why = removeWorktreeDir({ repo, wt: w.path, git: x.git }); if (why) return `the git worktree ${path.basename(w.path)} in it: ${why}`; }
+        const out = rest ? own : path.join(dir, `${GONE}${e.name}-${process.pid}`);
+        if (!rest) try { fs.renameSync(own, out); } catch (err) { return `${err.code}: a file in it is in use`; }
+        return removeDir(out);
       } };
   }
 }
