@@ -10,6 +10,7 @@ import { scratchRoot, machineTemp, tempEnv, lanesTemp, runTemp, tempNames } from
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { dashCmd } from '../engine/bin/cmd/ops.mjs';
+import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
 import { settled } from './helpers/settled.mjs';
 import { waitFor, supervisorAlive } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -49,6 +50,10 @@ test('a run has its lane\'s folder as TEMP and TMPDIR, made for it, and TMP as t
   assert.deepEqual(await saw(S), [own, tmp, own, scratchRoot()]); assert.ok(fs.statSync(own).isDirectory());
   assert.deepEqual(await saw(S, { env: { TEMP: '${env:NORN_NO_SUCH}D:/mine', TMPDIR: null } }), ['D:/mine', tmp, '', scratchRoot()]);
   assert.deepEqual(tempNames({ state: S, lane: 'demo' }), [...new Set([own, path.join(S, 'tmp', 'demo')])], 'the other spelling after it, for --add-dir');
+});
+
+test('what a run is told of it: $env:TEMP in PowerShell, where a bare $TEMP is an unset variable and "$TEMP/x" lies at the root of the drive; and to delete names in it, not the folder', () => {
+  for (const said of ['`$TEMP`', '`$env:TEMP`', '`rm -rf "$TEMP/x"`', 'never the folder itself']) assert.ok(HEADLESS_CORE.includes(said), said);
 });
 
 test('where the long form has a blank TEMP keeps the given one: Windows hands out the 8.3 form then, and an unquoted $TEMP/x would be two words', async () => {
