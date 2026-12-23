@@ -11,7 +11,7 @@
 //   Reds and redo links are S2-era facts: a run whose start has no brief_stats predates them and reads "not recorded" for both.
 import { takesDwarf } from './crew.mjs';
 import { ctxRole } from './ctxlimit.mjs';
-import { endMs } from './runchain.mjs';
+import { runEndMs } from './runchain.mjs';
 
 export const RS = { a: 5, min: 8, runs: 10, lines: 2000, z: 1.96 };
 export const RS_BY = ['lane', 'config', 'dwarf'];
@@ -25,7 +25,7 @@ export const tokensOf = e => (e?.usage ? ['input_tokens', 'cache_creation_input_
   : typeof e?.tokens === 'number' ? e.tokens : null);
 export const usdOf = e => (typeof e?.cost_usd === 'number' ? e.cost_usd : null);
 const configOf = d => `${d.model || '-'}/${d.effort || '-'}${d.memory === 'off' ? ' memory off' : ''}`;
-const minutesOf = r => { const m = (endMs(r) - Date.parse(r.created)) / 60e3; return Number.isFinite(m) ? Math.round(m) : null; };
+const minutesOf = r => { const m = (runEndMs(r) - Date.parse(r.created)) / 60e3; return Number.isFinite(m) ? Math.round(m) : null; };
 const key = (project, id) => `${project ?? ''}|${id}`;
 
 /**

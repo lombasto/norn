@@ -374,7 +374,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     if (r.data?.lane) (runsOfLane.get(r.data.lane) || runsOfLane.set(r.data.lane, []).get(r.data.lane)).push(r);
     if (r.data?.worktree) { const k = keyOf(r.data.worktree); (runsOfWt.get(k) || runsOfWt.set(k, []).get(k)).push(r); }
   }
-  const isLive = r => !!r && (live.has(r.id) || r.state === 'queued' || r.state === 'claimed');
+  const isLive = r => !!r && (live.has(r.id) || r.state === 'queued');
   // the words of the live run among rs (a running one first): "RUN-7 is running" / "RUN-9 is queued"; null when none is live
   const liveOf = rs => { const xs = rs.filter(isLive); return xs.find(x => live.has(x.id)) || xs[0] || null; };
   const liveWords = rs => { const r = liveOf(rs); return r ? `${r.id} is ${live.has(r.id) ? 'running' : 'queued'}` : null; };

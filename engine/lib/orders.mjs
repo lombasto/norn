@@ -10,12 +10,14 @@ import { ENGINE, fwd, expandLate } from './config.mjs';
 import { ActError, insideRoots } from './chatact.mjs';
 import { loadState } from './records.mjs';
 import { quietFlag } from './tick.mjs';
+import { LIVE } from './runchain.mjs';
 import { jsonLines, appendLines } from './jsonl.mjs';
 
 export const ORDER_KINDS = { pictures: { template: 'ORDER-PICTURES.md', lane: 'shots' }, bench_pair: { template: 'ORDER-BENCH-PAIR.md', lane: 'pair' } };
 export const TIMEOUT_MIN = 30;   // a tool with no timeout_min: one run of its command may take this long (the deploy step's default)
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;   // what /api/file serves as a picture (routes/controller.mjs IMAGE)
 const KEY = /^[A-Za-z0-9_-]{1,40}$/;   // an option key names its pictures' folder
+const NOT_ENDED = [...LIVE, 'lost'];   // a lost run may come back, or its relaunch goes on for it on the order's lane: its outputs wait for that end
 export const ordersFile = state => path.join(state, 'orders.jsonl');
 
 /** the orders of a state dir, one per queued run: the queue line, plus { attached, images | numbers, units } once attached */
@@ -122,7 +124,7 @@ export function orderResult(state, run) {
   const o = readOrders(state).find(x => x.run === run);
   if (!o) throw new ActError(`${run} is no order (norn_order queued none by that id)`);
   if (o.attached) throw new ActError(`${run}: already attached (${o.attached})`);
-  const rs = Object.values(loadState(state).items).filter(i => i.kind === 'run' && i.data?.lane === o.lane), busy = rs.find(i => ['queued', 'running', 'lost'].includes(i.state));
+  const rs = Object.values(loadState(state).items).filter(i => i.kind === 'run' && i.data?.lane === o.lane), busy = rs.find(i => NOT_ENDED.includes(i.state));
   if (busy || !rs.some(i => ['exited', 'killed'].includes(i.state))) throw new ActError(`${run}: the order's run has not ended (${busy ? `${busy.id} is ${busy.state}` : `no run of lane ${o.lane} yet`}) - attach once it ends`);
   if (o.kind === 'bench_pair') return { order: o, ...pairOf(o) };
   const dir = path.posix.dirname(o.notes), images = Object.fromEntries(o.shots.map(s => [s.option, picturesIn(`${dir}/${s.option}`)]).filter(([, l]) => l.length));

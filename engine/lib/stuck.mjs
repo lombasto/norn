@@ -14,14 +14,14 @@ import { isMergeRun } from './checkins.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { loadState, authorOf, REVIEW_STAGE, dayOf } from './records.mjs';
 import { tokensOf, usdOf, ENDED, kTok } from './runstats.mjs';
-import { endMs } from './runchain.mjs';
+import { runEnd } from './runchain.mjs';
 
 const DAY = 864e5;
 const OWNER = ['owner', 'dashboard'];
 export const stuckPolicy = policy => ({ ...POLICY_DEFAULTS.stuck, ...(policy?.stuck || {}) });
 const ms = s => Date.parse(s ?? '') || null;
 const startOf = r => ms((r.history || []).find(x => x.ev === 'start')?.ts) ?? ms(r.created);
-const endOf = r => (r.state === 'exited' ? endMs(r) || null : null);
+const endOf = r => ms(runEnd(r)?.ts);
 const iso = t => new Date(t).toISOString();
 // stage-landed round 2: did a run commit? Its end head against the base it started on; null = either unknown (not proven either way).
 // run-own-commits S2 (RM-b-89): a run that merged origin/main first and committed nothing ends on a head other than its base (RUN-b-2555
@@ -31,7 +31,7 @@ const iso = t => new Date(t).toISOString();
 export const madeCommit = (r, own) => { const b = r.data?.base, h = r.end?.head; return b && h ? !(b.startsWith(h) || h.startsWith(b)) && own !== 0 : null; };
 // a run of the alarm's rounds: a started work run, not a merge run or its conflict's resolve, a helper or an approach review (#161: its stop counted its model as stuck)
 const isRound = r => !isMergeRun(r.data) && !isLandingStage(r.data?.stage) && r.data?.role !== 'helper' && String(r.data?.stage ?? '').toUpperCase() !== REVIEW_STAGE
-  && !['queued', 'claimed', 'withdrawn', 'filled'].includes(r.state);
+  && !['queued', 'withdrawn', 'filled'].includes(r.state);
 // DEC-b-534 item 1 (S5): the stopped row counts the stops of ONE problem. A lane that takes a different red each round (ci-fix: a stage
 // per CI run) stops on three problems, not one. The key is the stage, its round mark aside (CI-1-r2 / S1r2 / S1 r2 = CI-1 / S1); no stage = null.
 // road-match S2: a mark is -r<n> / ' r<n>' at the end, or r<n> straight after a digit - the r823 of the fix key fixci-pr823 names its PR

@@ -142,7 +142,7 @@ export async function runSpeedA(r, { projectsDir, cache = new Map(), now = Date.
 }
 
 // ---------- the machine's load ----------
-const QUEUED = ['queued', 'claimed', 'filled', 'withdrawn'];
+const QUEUED = ['queued', 'filled', 'withdrawn'];
 /** a worker run: a lane's worker session (no helper, no check-in, no queue entry) */
 export const isWorker = r => r?.kind === 'run' && r.data?.kind === 'worker' && r.data?.role !== 'helper' && !QUEUED.includes(r.state);
 /** the running intervals [from, to] of worker runs (to = now while running) */

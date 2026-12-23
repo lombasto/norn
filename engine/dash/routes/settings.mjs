@@ -12,7 +12,7 @@ import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, WORK_CLASSES } from '../../lib/policy.mjs';
 import { classOfRun } from '../../lib/workclass.mjs';
-import { endEv } from '../../lib/runchain.mjs';
+import { LIVE, endEv } from '../../lib/runchain.mjs';
 import { homeOf as homeIdOf } from '../../lib/records.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
 import { SHARE_KEY, RESERVE, shareOf } from '../../lib/share.mjs';
@@ -89,7 +89,7 @@ export default cx => {
   function ranByClass(p, fold, version) {
     const k = lastRan.get(fold); if (k?.version === version) return k.by;
     const pol = withDefaults(settingsState(p).view).policy, at = r => endEv(r)?.ts ?? r.updated;
-    const ended = runsOf(fold).filter(r => r.end && r.state !== 'running' && r.state !== 'queued').sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
+    const ended = runsOf(fold).filter(r => r.end && !LIVE.includes(r.state)).sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
     const by = Object.fromEntries(Object.keys(WORK_CLASSES).map(c => [c, ended.filter(r => classOfRun(r.data, pol).class === c).slice(0, RAN_N).map(r => r.end.model || r.data.model || null)]));
     lastRan.set(fold, { version, by }); return by;
   }

@@ -4,7 +4,7 @@
 import { loadState, fold, readEvents, recordsFile } from './records.mjs';
 import { condText } from './queuewords.mjs';
 import { NID, idNum } from './nid.mjs';
-import { CONTINUES } from './runchain.mjs';
+import { CONTINUES, LIVE } from './runchain.mjs';
 import { deciding, relaunchable } from './handoffs.mjs';
 import fs from 'node:fs';
 import { makeGit, landAsk, landedTip } from './dlvgit.mjs';
@@ -61,7 +61,7 @@ export function checkRefs(stateDir, after = [], inputs = []) {
 // its re-queue (withdraw.next, norn requeue), its resume (resume.next: a HANDOFF's auto-resume, a lost run's relaunch, a nudge) - else the
 // newest run that names it as the run it continues (runchain.mjs CONTINUES, the one list of those fields - a hand resume with --parent after a refused
 // auto-resume, a limit re-queue, a fallback, a resume whose forward event was never written), followed to the end.
-const LIVE = ['queued', 'running', 'claimed'];   // claimed: a node runs it (META-GTP-FED)
+
 // RUN-n -> the newest run naming it, built once per records map (a fold is a new object on every change; buildPlan follows every run of a
 // group): a helper / check-in naming it as parent is its work, not its continuation
 const BACK_IX = new WeakMap();
@@ -80,8 +80,7 @@ export function chain(runs, r, seen = new Set()) {
     if (LIVE.includes(r.state) || (r.state === 'exited' && r.end?.outcome === 'done')) break;
     let n = null;
     if (r.state === 'filled' && r.fill?.next) {
-      n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
-      if (!n && r.fill.node) { out.push({ ...r, id: r.fill.next, state: 'exited', end: { outcome: r.fill.outcome ?? 'crash', head: r.fill.head }, node: r.fill.node }); break; }
+      n = runs[r.fill.next];
     } else if (r.state === 'withdrawn' && r.withdraw?.next) n = runs[r.withdraw.next];
     else if (r.resume?.next) n = runs[r.resume.next];
     r = n ?? backOf(runs, r);

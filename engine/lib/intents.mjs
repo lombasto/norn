@@ -16,7 +16,7 @@ import { wontLand } from './dlvmerge.mjs';
 import { fixesMain } from './usageguard.mjs';
 import { mainRed } from './prcache.mjs';
 import { gitOut, gitDirs, shaOf, mergeBase, diffNames, countOf, isAncestorOf, worktreeFacts, lines, memo } from './gitfacts.mjs';
-import { endMs } from './runchain.mjs';
+import { LIVE, endMs } from './runchain.mjs';
 
 const have = p => !!p && fs.existsSync(p);
 /** the files a worktree changes against its merge-base with origin/main (SPEC 3.6 touched; [] without a worktree or origin/main).
@@ -152,7 +152,6 @@ export function stackPairs(repo, intents, ref) {
   }
 }
 
-const LIVE = { running: 'running', queued: 'queued', claimed: 'queued' };
 const tsOf = r => Date.parse(r.history?.[0]?.ts ?? r.created ?? 0) || 0;
 // a run's end is its end event (end / lost / kill), never the next check-in's `review` minutes after it: RUN-b-2408 ended 22:32:18, its
 // DLV merged 22:33:50, the review came 22:42:35, so the merge read as older than the "end" and lane dash-speed was a side for three days.
@@ -188,7 +187,7 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
   // only this home's work is a live side (a record of another home is its copy: that home judges it; lifecycle laneRules, #252)
   const mine = x => !home || homeOfId(x.id, home) === home;
   const all = Object.values(runs).filter(r => r.kind === 'run' && r.data?.lane && mine(r)).sort((a, b) => idNum(a.id) - idNum(b.id));
-  for (const r of all) if (LIVE[r.state]) out.push(intentOf(r, LIVE[r.state]));
+  for (const r of all) if (LIVE.includes(r.state)) out.push(intentOf(r, r.state));
   // an open deliverable not on main: the lane's DONE work, its own intent beside the lane's queued stages (a running run on its branch carries its DLV id);
   // wont_land (RM-a-136): parked or refused at its done tip, nothing lands it, so collide.mjs's land-first wait holds no run for it
   for (const x of Object.values(dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && x.data?.lane && mine(x))) {
@@ -208,7 +207,7 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
   for (const x of Object.values(dlvs)) for (const e of x.kind === 'deliverable' && x.data?.lane ? x.history || [] : []) if (e.ev === 'merged')
     mergedAt.set(x.data.lane, Math.max(mergedAt.get(x.data.lane) ?? 0, Date.parse(e.ts) || 0));
   for (const [lane, r] of last) {
-    if (laneHas(lane) || LIVE[r.state] || now - endOf(r) > recent_days * 864e5 || !ref || (mergedAt.get(lane) ?? -1) >= endOf(r)) continue;
+    if (laneHas(lane) || LIVE.includes(r.state) || now - endOf(r) > recent_days * 864e5 || !ref || (mergedAt.get(lane) ?? -1) >= endOf(r)) continue;
     const g = treeFacts(r.data.worktree, ref, ttlMs, true);   // the count first: a lane 0 commits ahead is dropped, so it is not diffed
     // commits ahead that change no file against main (merges of main, a commit main holds under another id, a commit and its revert):
     // nothing of the branch can land, so it is no paused work (lane dash-speed)

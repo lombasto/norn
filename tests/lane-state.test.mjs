@@ -985,16 +985,6 @@ test('archiveHeld: a run not checked against git holds the archive; a caller\'s 
   assert.equal(held(b => { const r1 = done1(b); b.dlv('x', r1); }, ['wt/x']), 'RUN-1 (S1): awaits its merge');
 });
 
-// R6 row 1: no record event sets `claimed` in this fold (the fill's claim is a file); a store that holds one reads it as on its way to its start
-test('a claimed run reads as starting, never as held (R6 row 1)', () => {
-  const fx = laneFixture(b => { b.lane('x', { h: -1 }); const r1 = b.queue('x'); b.walk(r1, false, [CAP]); }), claim = w => ({ ...w, items: { ...w.items, 'RUN-1': { ...w.items['RUN-1'], state: 'claimed' } } });
-  const st = laneState(laneSnap(claim(fx.world), 'x'));
-  assert.deepEqual([st.state, st.reason, st.who, st.group, st.facts], ['starting', 'Queued: RUN-1 (stage S1), starting now: the fill claimed it', 'Norn', 'waiting', []]);
-  // a claimed merge of a done build is still the build's landing
-  const mg = laneFixture(b => { b.lane('x'); b.run('x', 'done'); b.queue('x', { stage: 'MERGE' }); }), sm = laneState(laneSnap({ ...mg.world, items: { ...mg.world.items, 'RUN-2': { ...mg.world.items['RUN-2'], state: 'claimed' } } }, 'x'));
-  assert.deepEqual([sm.state, sm.reason], ['landing', 'RUN-1 done (S1); its merge RUN-2 is starting']);
-});
-
 // R6 row 23: the reason and who moves it next, one line - the Lanes row and STATUS.md print this and nothing else
 test('stateLine joins the reason and who moves it next (R6 row 23)', () => {
   const line = (state, who) => stateLine({ state, who, reason: 'R' });

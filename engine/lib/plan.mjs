@@ -8,7 +8,7 @@
 import path from 'node:path';
 import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, PRIORITIES } from './records.mjs';
 import { NID, idNum } from './nid.mjs';
-import { namedBy } from './runchain.mjs';
+import { LIVE, namedBy } from './runchain.mjs';
 import { readiness } from './runs.mjs';
 import { queueOf } from './queueorder.mjs';
 import { follow, linkTip } from './after.mjs';
@@ -192,7 +192,6 @@ export function forecastOf({ reading = null, api = null, budget = {}, now = Date
 
 // ---------- the plan ----------
 const SHAPE = { done: 'check', merged: 'check', running: 'play', ready: 'ring', waiting: 'ring', offered: 'ring', held: 'pause', ruling: '!', stopped: 'stop', withdrawn: 'stop' };
-const LIVE = ['queued', 'running', 'claimed'];
 /**
  * buildPlan({ project, runs: run items (fold), ready: the fill walk's rows (runs.readiness), reading (liveusage.mjs usageReading | null),
  *   api (billing.mjs spendDay | null: API billing's last 24 h), budget,
@@ -282,7 +281,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
       const f = follow(map, r), e = est(f.data ?? r.data), name = label({ ...r.data, id });
       if (f.state === 'exited') v = f.end?.outcome === 'done' ? endTs(f) : no('f', id, `${name} ended ${f.end?.outcome ?? 'without a marker'}`);
       else if (e.min === null) v = no('f', id, `${name} has no time history or budget`);
-      else if (['running', 'claimed'].includes(f.state)) v = Math.max(now, (evTs(f, 'start') ?? Date.parse(f.created)) + e.min * MIN);
+      else if (f.state === 'running') v = Math.max(now, (evTs(f, 'start') ?? Date.parse(f.created)) + e.min * MIN);
       else if (f.state === 'queued') {
         const s = startOf(f.id);
         v = s === null ? no('f', id, why.get(`s${f.id}`) ?? `${name} has no start estimate`) : s + e.min * MIN;
@@ -367,7 +366,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
     const ids = groups.get(k).map(m => m.id);
     let status, word;
     if (r.state === 'withdrawn') { status = 'withdrawn'; word = 'withdrawn'; }
-    else if (['running', 'claimed'].includes(f.state)) { status = 'running'; word = 'running'; }
+    else if (f.state === 'running') { status = 'running'; word = 'running'; }
     else if (f.state === 'queued') { status = qStatus(f.id); word = status === 'ready' ? 'ready to start' : (rowOf.get(f.id)?.terms || []).map(words)[0] ?? 'waiting'; if (status === 'ready') status = 'waiting'; }
     else if (f.state === 'exited' && f.end?.outcome === 'done') { status = 'done'; word = landWords(r.data.lane) ?? (ids.some(unmetMerge) ? 'done, not merged yet' : 'done'); }
     else { status = 'stopped'; word = f.state === 'exited' ? `ended ${f.end?.outcome ?? '?'}` : f.state; }
@@ -421,7 +420,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
     if (row.ready) return 'starts next';
     return words(row.terms.find(t => t.startsWith('merge slots full')) || row.terms[0]);   // GAP-6: a merge waits for a merge slot first
   };
-  const live = runs.filter(r => ['running', 'claimed'].includes(r.state) && isMergeStage(r.data.stage));
+  const live = runs.filter(r => r.state === 'running' && isMergeStage(r.data.stage));
   const qm = queued.filter(q => isMergeStage(q.stage)), used = new Set();
   const landing = live.map(r => ({ kind: 'run', id: r.id, label: label({ ...r.data, id: r.id }), word: 'merging now' }));
   for (const d of merges?.rows || []) {

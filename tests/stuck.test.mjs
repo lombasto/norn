@@ -36,6 +36,13 @@ test('fold: the third stopped round in a row fires stopped_rounds at its end; a 
   assert.deepEqual(s.reasons.map(x => x.why), ['check failed at h0', 'check failed at h4', 'check failed at h6'], 'the last three stop reasons');
 });
 
+test('fold: a run Norn stopped (lost, then the sweep\'s late end) counts at its stop, not at the sweep: the row, its order and the alarm\'s time', () => {
+  const late = (h, back) => { const r = run(h, 'stopped'); r.end.outcome_source = 'sweep'; r.history = [r.history[0], { ev: 'lost', ts: iso(T0 + (h + 1) * H) }, { ev: 'end', ts: iso(T0 + back * H) }]; return r; };
+  const rs = [late(0, 9), run(2, 'stopped'), run(4, 'stopped')], s = stuckOf(rs, [], POL, T0 + 10 * H);
+  assert.deepEqual(stuckTimeline(rs, [], POL, T0 + 10 * H).fires, [{ ts: iso(T0 + 5 * H), threshold: 'stopped_rounds', value: 3 }], 'the third stop, 4 h before the sweep wrote the first one\'s end');
+  assert.deepEqual(s.reasons.map(x => [x.run, x.ts]), rs.map((r, i) => [r.id, iso(T0 + (2 * i + 1) * H)]), 'the stops in their order');
+});
+
 // S5 (DEC-b-534 item 1): the row counts the stops of one problem - one stage key, its round mark aside
 const at = (h, stage) => run(h, 'stopped', { data: { stage } });
 test('S5: three stops on three different stages do not fire stopped_rounds; the row is 1', () => {

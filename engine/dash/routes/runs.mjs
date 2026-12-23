@@ -37,6 +37,7 @@ import { snap, newSnap, readText, existsS, statS, prime } from '../../lib/fsnap.
 import { guardChips } from '../../lib/guard.mjs';
 import { runCounts, countsLine } from '../../lib/runcount.mjs';
 import { GUARD_WORDS } from '../../lib/checkinguards.mjs';
+import { LIVE } from '../../lib/runchain.mjs';
 import { withRefusals } from '../../lib/scope.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../../lib/pause.mjs';
 import { runLine, wordable } from '../../lib/savings.mjs';
@@ -132,10 +133,10 @@ export default cx => {
     await primeBriefs(p, [...names]);   // the lane card's driver reads the lanes' briefs: on fs.promises first
     const rows = new Map(names.size ? withDriver(p, rowsOf(p, { all: true, pick: (_l, name) => names.has(name) })).map(l => [l.name, l]) : []);
     // RM-46 S3: the other homes' runs from their read-only copies - running, queued, or ended inside the window; no feed, no actions
-    const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)) && !takenOver(r, runs))   // a stage this home took over waits nowhere
+    const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (LIVE.includes(r.state) ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)) && !takenOver(r, runs))   // a stage this home took over waits nowhere
       .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
-        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), ...(r.state === 'queued' ? { queued: r.created } : { started: r.created }), ended: r.state === 'running' || r.state === 'queued' ? null : endedAt(r) ?? r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
+        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), ...(r.state === 'queued' ? { queued: r.created } : { started: r.created }), ended: LIVE.includes(r.state) ? null : endedAt(r) ?? r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
     // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle.
     // runs-size S2b: a part's ended rows carry no speed (endedRow; GET /api/run says it): a part folds its running runs only
@@ -298,7 +299,7 @@ export default cx => {
         const part = url.searchParams.get('part'); if (part !== null && !RUN_PARTS.includes(part)) throw fail(400, `part must be one of ${RUN_PARTS.join(', ')}`);
         const ps = pick(url, { all: true }), win = windowMs(w); await warmed(ps);
         // OVERVIEW-TRUTH (6): the window's runs counted by the one rule (runcount.mjs): bookkeeping apart, hand-off chains as one piece
-        const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'claimed', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
+        const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => LIVE.includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
         // usage-context S1b: a run's $ is the runs table's (its session in the home's account cache), so this line and the Spend page agree
         const usd = inWin.length ? await cx.use('spend').usdOfRuns(ps) : () => 0;
         const rc = runCounts(inWin, usd), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };

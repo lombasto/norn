@@ -8,6 +8,7 @@ import { HINT_FIX, TIGHTEN_FIX, hintSlopId } from './instructions.mjs';
 import { ADVICE_FIX } from './advice.mjs';
 import { lintersView } from './slop/linters.mjs';
 import { placeOf } from './advisory.mjs';
+import { LIVE } from './runchain.mjs';
 
 /** [type, label, the tab that owns it] in display order */
 export const GUARD_TYPES = [['code', 'code', 'runs'], ['tests', 'tests', 'tests'], ['instructions', 'instruction files', 'context'],
@@ -113,14 +114,15 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
 // owner 11-24: a refusal asks for a decision (widen the Scope and resume, or leave it) that can change something only while its run may
 // still work, or while it is its lane's last run and that work has not landed. A lane that moved on (a later run) or landed (merged,
 // shipped) and a withdrawn run leave history: the run's drawer keeps it (scope.mjs refusalFeed), the rows and every count do not.
-// A refusal of a run this state does not hold stays open: nothing says it can no longer matter.
-const LIVE = ['queued', 'running', 'lost'], NOT_RUN = ['withdrawn', 'filled'], runNo = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
+// A refusal of a run this state does not hold stays open: nothing says it can no longer matter. A lost run may still work: the sweep
+// records `lost` for a beat that came late (`alive` follows), or Norn relaunches it.
+const MAY_WORK = [...LIVE, 'lost'], NOT_RUN = ['withdrawn', 'filled'], runNo = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
 const later = (a, b) => String(a.created).localeCompare(String(b.created)) || runNo(a.id) - runNo(b.id);
 /** openRefusals(refusals, runs (run items), { landed (lane, run) -> bool }) -> the refusals still open (pure) */
 export function openRefusals(refusals, runs, { landed = () => false } = {}) {
   const by = new Map(runs.map(r => [r.id, r])), last = new Map();
   for (const r of runs) { const l = r.data?.lane; if (l && !NOT_RUN.includes(r.state) && (!last.has(l) || later(r, last.get(l)) > 0)) last.set(l, r); }
-  return refusals.filter(x => { const r = by.get(x.run), l = r?.data?.lane; return !r || LIVE.includes(r.state) || (!!l && last.get(l) === r && !landed(l, r)); });
+  return refusals.filter(x => { const r = by.get(x.run), l = r?.data?.lane; return !r || MAY_WORK.includes(r.state) || (!!l && last.get(l) === r && !landed(l, r)); });
 }
 
 /** the order rows are read in (and the one best action is picked from): warn level first (a low row never outranks a warning, new or

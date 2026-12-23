@@ -16,7 +16,7 @@ import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, revi
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { linkTip, chain } from './after.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
-import { endEv, endMs } from './runchain.mjs';
+import { LIVE, endMs, runEnd } from './runchain.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -104,11 +104,11 @@ export function linksOf(links = []) {
   for (const t of links) { const { kind, id } = parseLink(t); if (L[kind]) L[kind].push(id); }
   return L;
 }
-const QUEUED = ['queued', 'claimed'], NOT_STARTED = [...QUEUED, 'withdrawn', 'filled'];
+const NOT_STARTED = ['queued', 'withdrawn', 'filled'];
 export const runTs = r => endMs(r) || Date.parse(r.created);
-const runWord = r => r.state === 'running' ? 'live' : QUEUED.includes(r.state) ? 'queued' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
+const runWord = r => r.state === 'running' ? 'live' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
 // one time-line stretch per started run (S2 view): its start event (else created) -> its end / lost / kill event (live: open), the run word
-const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : endEv(r)?.ts ?? null, state: runWord(r) });
+const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : runEnd(r)?.ts ?? null, state: runWord(r) });
 // stage-landed S1 (DIR-b-36): a run that ended without DONE (stopped / handoff / no-result: often only because a waiver or the push was the
 // controller's) whose work then reached main LANDED - its stage reads done. The world's facts, in order: its work is on main (branches.mjs
 // runOnMain: the scan's fact, W.scan, by any route, merge-credit MC1; no scan line: its end head on main, W.sha), else a deliverable of its lane
@@ -234,7 +234,7 @@ export function reach(node, W) {
  */
 export function derive(node, W) {
   const { L, runs, branches, landed, open, merges } = reach(node, W), now = W.now;
-  const live = runs.filter(r => r.state === 'running'), queued = runs.filter(r => QUEUED.includes(r.state)), started = runs.filter(r => !QUEUED.includes(r.state));
+  const live = runs.filter(r => r.state === 'running'), queued = runs.filter(r => r.state === 'queued'), started = runs.filter(r => r.state !== 'queued');
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
@@ -351,7 +351,7 @@ export function unplacedOf(nodes, W) {
   const out = [], byLane = {};
   for (const r of W.runs) {
     if (r.data?.parent || !r.data?.lane || ['withdrawn', 'filled'].includes(r.state)) continue;   // a child run is its parent's work
-    if (r.state === 'running' || QUEUED.includes(r.state) || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
+    if (LIVE.includes(r.state) || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
   }
   for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l))
     out.push({ kind: 'lane', id: W.lane(l), why: `${plural(rs.length, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}` });

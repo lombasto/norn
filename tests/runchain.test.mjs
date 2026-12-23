@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, RecordError, readEvents, recordsFile } from '../engine/lib/records.mjs';
-import { endEv, endMs } from '../engine/lib/runchain.mjs';
+import { endEv, endMs, runEnd } from '../engine/lib/runchain.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-runchain-');
@@ -100,6 +100,15 @@ test('endEv: a run ended with the last of end, lost and kill; back alive after l
   assert.deepEqual([of(['end', 5], ['review', 9]), of(['kill', 5], ['drop', 9]), of(['lost', 5]), of(['lost', 5], ['end', 9])], [['end', T(5)], ['kill', T(5)], ['lost', T(5)], ['end', T(9)]]);
   assert.deepEqual([of(), of(['lost', 5], ['alive', 7]), of(['lost', 5], ['alive', 7], ['end', 20])], [null, null, ['end', T(20)]]);
   assert.deepEqual([endEv(undefined), endEv({}), endMs(r(['queue', 0])), endMs(r(['start', 0], ['kill', 5]))], [null, null, NaN, Date.parse(T(5))]);
+});
+
+// four runs of 18 to 20 November were lost and got the sweep's crash end up to 44 h later: the digest, the run's page and the thread each gave that hour as its end
+test('runEnd: a run the sweep closed stopped when it was recorded lost; its own late end, and every other reading, is endEv\'s', () => {
+  const T = m => new Date(Date.parse('2026-12-22T10:00:00Z') + m * 60000).toISOString(), r = (end, ...evs) => ({ history: [['start', 0], ...evs].map(([ev, m]) => ({ ev, ts: T(m) })), end });
+  const of = (end, ...evs) => { const h = runEnd(r(end, ...evs)); return h && [h.ev, h.ts]; }, sweep = { outcome: 'crash', outcome_source: 'sweep' }, own = { outcome: 'done', outcome_source: 'result' };
+  assert.deepEqual([of(sweep, ['lost', 5], ['end', 2662]), of(sweep, ['lost', 5], ['alive', 7], ['lost', 20], ['end', 90])], [['lost', T(5)], ['lost', T(20)]]);
+  assert.deepEqual([of(own, ['lost', 5], ['end', 9]), of(sweep, ['end', 9]), of(own, ['end', 9], ['review', 12])], [['end', T(9)], ['end', T(9)], ['end', T(9)]], 'the run\'s own end after a lost record, and an end with nothing before it, stand');
+  assert.deepEqual([of(undefined, ['lost', 5]), of(undefined, ['kill', 5], ['drop', 9]), of(undefined), of(undefined, ['lost', 5], ['alive', 7]), runEnd(undefined), runEnd({})], [['lost', T(5)], ['kill', T(5)], null, null, null, null]);
 });
 
 test('a lost run still takes mail (it may come back)', () => {

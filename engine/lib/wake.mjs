@@ -69,21 +69,23 @@ function tail(f, from) {
     return { events, end: from + cut + 1 };
   } finally { fs.closeSync(fd); }
 }
+/** a run event's line, or null when it leaves the run's state as it was. run(id) = the run's folded record: only a start and a queue event carry the lane and the
+ *  stage, so 32 of the 61 lines a controller got on 21 December were "run RUN-n exited (done)", and it had to ask what that was */
+function runEventLine(e, run) {
+  const d = e.data || {}, refused = e.ev === 'resume' && d.refused, to = refused ? 'is not resumed' : e.to ?? KINDS.run.events[e.ev]?.to;
+  if (!to) return null;
+  const r = run(e.id), { lane, stage } = r?.data ?? d, next = ['fill', 'withdraw'].includes(e.ev) ? d.next : e.ev === 'end' ? r?.resume?.next : null;
+  return `run ${e.id} ${to}${d.outcome ? ` (${d.outcome})` : ''}${lane ? ` lane ${lane}${stage ? ' ' + stage : ''}` : ''}${d.resume_of ? `, resumes ${d.resume_of}` : ''}${next ? `, goes on as ${next}` : ''}${refused ? `: ${clip(d.refused)}` : ''}`;
+}
 const QWORD = { create: 'opened', reopen: 'reopened', answer: 'answered', withdraw: 'withdrawn', supersede: 'superseded' };
-/** one event's line for the asked kinds, or null. run(id) = the run's folded record: only a start and a queue event carry the lane and the stage, so 32
- *  of the 61 lines a controller got on 21 December were "run RUN-n exited (done)", and it had to ask what that was */
-function lineOf(e, kinds, run) {
-  if (e.kind === 'run' && kinds.has('runs')) {
-    const d = e.data || {}, refused = e.ev === 'resume' && d.refused, to = refused ? 'is not resumed' : e.to ?? KINDS.run.events[e.ev]?.to;
-    if (!to) return null;
-    const r = run(e.id), { lane, stage } = r?.data ?? d, next = ['fill', 'withdraw'].includes(e.ev) ? d.next : e.ev === 'end' ? r?.resume?.next : null;
-    return `run ${e.id} ${to}${d.outcome ? ` (${d.outcome})` : ''}${lane ? ` lane ${lane}${stage ? ' ' + stage : ''}` : ''}${d.resume_of ? `, resumes ${d.resume_of}` : ''}${next ? `, goes on as ${next}` : ''}${refused ? `: ${clip(d.refused)}` : ''}`;
-  }
-  if (e.kind !== 'question') return null;
+/** a question event's line for the asked kinds, or null: the owner's words in its thread are the kind owner, its opening and what became of it the kind questions */
+function questionLine(e, kinds) {
   if (e.ev === 'say' && kinds.has('owner')) return `owner wrote in ${e.id}: ${clip(e.data?.text)}`;
   if (QWORD[e.ev] && kinds.has('questions')) return `question ${e.id} ${QWORD[e.ev]}${e.ev === 'create' && e.data?.title ? `: ${clip(e.data.title)}` : ''}${e.data?.choice ? ` (${e.data.choice})` : ''}`;
   return null;
 }
+/** one event's line for the asked kinds, or null */
+const lineOf = (e, kinds, run) => (e.kind === 'run' && kinds.has('runs') ? runEventLine(e, run) : e.kind === 'question' ? questionLine(e, kinds) : null);
 /** the PRs as Norn last saw them: { url: { n, state, head, sha } } - branches.json's list (open and recent) over deliverables-pr.json's answers, but a
  *  merge either holds stays one: the list is the older of the two after a merge, and the controller was told of 36 merges 16 min late at the median */
 function prsOf(state) {

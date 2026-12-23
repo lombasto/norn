@@ -206,7 +206,7 @@ test('stalledPlans: an active lane with a planner DONE and no run past stallH = 
   assert.deepEqual(stalls(state, 10), [], 'not yet past stallH');
 });
 
-test('stalledPlans: no row while a run is queued, claimed or running on the lane, the lane is parked, archived or held, the stage is picked or launched', () => {
+test('stalledPlans: no row while a run is queued or running on the lane, the lane is parked, archived or held, the stage is picked or launched', () => {
   const busy = fixture(); lane(busy.state);
   record(busy.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'sizing', stage: 'x', worktree: busy.wt, brief: path.join(busy.state, 'x.md') } });
   assert.deepEqual(stalls(busy.state, 30), [], 'queued');

@@ -8,7 +8,7 @@ import { idNum } from './nid.mjs';
 export const BOOKKEEPING = ['withdrawn', 'filled'];          // queue entries, never a session of their own
 export const UNFINISHED = ['stopped', 'lost', 'crash', 'no-result'];
 /** a run's outcome word: its end outcome, or lost / killed / running / queued from its state; an exit with no outcome = no-result */
-export const outcomeOf = r => r.state === 'exited' ? r.end?.outcome ?? 'no-result' : r.state === 'claimed' ? 'queued' : r.state;
+export const outcomeOf = r => r.state === 'exited' ? r.end?.outcome ?? 'no-result' : r.state;
 // why a queue entry was withdrawn, in a few classes (the record's why; none = 'no reason recorded', which code now refuses)
 export function withdrawClass(r) {
   const why = String(r.withdraw?.why ?? r.history?.findLast?.(h => h.ev === 'withdraw')?.data?.why ?? '').trim();

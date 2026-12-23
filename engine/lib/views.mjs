@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { condText, evalAll, readyWords } from './queuewords.mjs';
 import { idNum as num } from './nid.mjs';
-import { endEv } from './runchain.mjs';
+import { runEnd } from './runchain.mjs';
 import { threadLines } from './qthread.mjs';
 import { qShown, asksOwner } from './qshown.mjs';
 import { ordersOver } from './inforce.mjs';
@@ -91,7 +91,7 @@ export function renderQueue(st, { evalAfter = null, ready = null } = {}) {
   const words = r => { const x = R?.get(r.id); return x ? '; ' + readyWords(x) : ''; };
   const pe = r => [r.data.priority, r.data.epic].filter(Boolean).join(' ');
   // when it ended, never its last event: a review hours later moved a run to the top of the list as if it had ended then
-  const endedAt = r => (r.state === 'withdrawn' ? r.history.findLast(h => h.ev === 'withdraw') : endEv(r))?.ts ?? r.updated;
+  const endedAt = r => (r.state === 'withdrawn' ? r.history.findLast(h => h.ev === 'withdraw') : runEnd(r))?.ts ?? r.updated;
   const ends = runs.filter(r => ['exited', 'lost', 'killed', 'withdrawn'].includes(r.state)).sort((a, b) => Date.parse(endedAt(b)) - Date.parse(endedAt(a)) || num(b.id) - num(a.id)).slice(0, 10);
   const trig = r => {
     const after = r.data.after || [];

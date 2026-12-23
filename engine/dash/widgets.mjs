@@ -4,6 +4,7 @@
 // time against its budget, on one shared axis), `timeChart` / `nornChart` (a zoomable time series; the <norn-chart>
 // element at the end) and `outliers` (a ranked top N + a log dot strip). Pure: data -> HTML on the palette's CSS variables (css/base.css
 // .wbars / .wlines / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
+import { LIVE } from '../lib/runchain.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fin = v => typeof v === 'number' && Number.isFinite(v);
 // built-ins by name; every configured (typed) executor - API or cli - is an own-account executor ('prov')
@@ -442,7 +443,7 @@ export function dodChips(ready, done, { evidence = false } = {}) {
 // META-DOD 3: a plan run's fresh-eyes review (agents.mjs node.critique): queued / running / reviewed ✓ (n findings) / review ✗ (its end)
 export function critiqueWord(c) {
   const n = c.findings, done = c.state === 'exited' && c.outcome === 'done';
-  return ['queued', 'running'].includes(c.state) ? ['warn', `review ${c.state}`] : done ? ['ok', `reviewed ✓ (${n ?? '?'} finding${n === 1 ? '' : 's'})`] : ['bad', `review ✗ (${c.outcome ?? c.state})`];
+  return LIVE.includes(c.state) ? ['warn', `review ${c.state}`] : done ? ['ok', `reviewed ✓ (${n ?? '?'} finding${n === 1 ? '' : 's'})`] : ['bad', `review ✗ (${c.outcome ?? c.state})`];
 }
 export function critiqueChip(c) {
   if (!c) return '';
