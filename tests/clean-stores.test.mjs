@@ -56,18 +56,18 @@ test('the code graph: a folder of an older format goes whole, a snapshot past th
   assert.deepEqual(f.pass('graph'), {});
 });
 
-test('the Rust builds: a binary goes 14 days after a newer one of its part, never the engine\'s own nor one with counts nobody read; a build folder when nothing was built in it that long', () => {
+test('the Rust builds: one of norn-code goes 14 days after a newer one, never the engine\'s own nor one with counts nobody read; the hook\'s and the jobguard\'s stay for the runs that began with them; a build folder goes when nothing was built in it that long', () => {
   const f = world(), engine = path.join(f.base, 'norn', 'engine'), st = storeOf(engine), exe = process.platform === 'win32' ? '.exe' : '', name = (p, c, cov = '') => `norn-${p}-${c.repeat(12)}${cov}${exe}`;
-  const bin = (n, days) => put(path.join(st, 'bin', n), days);
-  bin(name('code', 'a'), 20); bin(name('code', 'b'), 90); bin(name('hook', 'c'), 3); bin(name('hook', 'd'), 90);   // the newer one: 20 and 3 days old
-  put(path.join(engine, 'jobguard-rs', 'Cargo.toml'), 90, '[package]'); const own = bin(path.basename(binOf('jobguard', { src: path.join(engine, 'jobguard-rs'), store: st })), 90); bin(name('jobguard', 'e'), 20);
+  const bin = (n, days) => put(path.join(st, 'bin', n), days), bins = () => fs.readdirSync(path.join(st, 'bin')).sort();
+  put(path.join(engine, 'code-rs', 'Cargo.toml'), 90, '[package]'); bin(path.basename(binOf('code', { src: path.join(engine, 'code-rs'), store: st })), 95);
+  bin(name('code', 'a'), 20); bin(name('code', 'b'), 90); for (const p of ['hook', 'jobguard']) { bin(name(p, 'c'), 20); bin(name(p, 'd'), 90); }   // the newer one: 20 days old
   bin(name('code', '1', '-cov'), 20); bin(name('code', '2', '-cov'), 90); bin(name('code', '3', '-cov'), 95); put(path.join(rustDir(f.S, 'code'), `${'3'.repeat(12)}-7-8.profraw`)); put(path.join(st, 'bin', 'notes.txt'), 90);
   dir(path.join(st, 'target', 'code'), 15, 'release/deps/x.o'); dir(path.join(st, 'target', 'hook'), 15, 'release/deps/x.o'); put(path.join(st, 'target', 'hook', 'release', 'new.o'), 1); dir(path.join(engine, 'code-rs', 'target'), 40);
   assert.deepEqual(f.pass('builds'), {}, 'no engine named: nothing is looked at');
-  const at = 'norn/.norn/rust', idle = n => `cargo's build folder, last used ${n} days ago`;
-  assert.deepEqual(f.pass('builds', { engine }), { [`${at}/target/code`]: idle(15), 'norn/engine/code-rs/target': idle(40), [`${at}/bin`]: `builds of older sources, a newer one 14 days old or more: ${name('code', '2', '-cov')}, ${name('code', 'b')}` });
+  const at = 'norn/.norn/rust', idle = n => `cargo's build folder, last used ${n} days ago`, old = [name('code', '2', '-cov'), name('code', 'b')], stay = bins().filter(n => !old.includes(n));
+  assert.deepEqual(f.pass('builds', { engine }), { [`${at}/target/code`]: idle(15), 'norn/engine/code-rs/target': idle(40), [`${at}/bin`]: `builds of older sources, a newer one 14 days old or more: ${old.join(', ')}` });
   f.pass('builds', { engine }, { apply: true });
-  assert.deepEqual(fs.readdirSync(path.join(st, 'bin')).sort(), [name('code', 'a'), name('hook', 'c'), name('hook', 'd'), path.basename(own), name('jobguard', 'e'), name('code', '1', '-cov'), name('code', '3', '-cov'), 'notes.txt'].sort());
+  assert.deepEqual(bins(), stay); assert.equal(stay.length, 9);
   assert.deepEqual([path.join(st, 'target', 'code'), path.join(st, 'target', 'hook'), path.join(engine, 'code-rs', 'target')].map(has), [false, true, false]);
 });
 

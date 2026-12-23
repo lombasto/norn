@@ -66,24 +66,25 @@ export function* graphRows(x) {
 }
 
 /**
- * The Rust helpers' store (rustbin.mjs): a binary goes KEEP.build_days after a newer one of its part was built - a run keeps the one it started with - but never this
- * engine's own, and never a counting one whose counts nobody has read yet; cargo's build folders go when nothing was built in them that long (a part then builds from
- * scratch: 4 min for norn-code). Only for x.engine, the running engine: a test's pass has none.
+ * The Rust helpers' store (rustbin.mjs): a build of norn-code goes KEEP.build_days after a newer one was built, but never this engine's own, and never a counting one whose
+ * counts nobody has read yet. The builds of norn-hook and norn-jobguard stay (0.3 and 0.13 MB each, norn-code 8): a run has the hook's path in its settings for as long as it
+ * lives and every tool call of it is refused once that file is gone, and its supervisor keeps the jobguard's path the same way. cargo's build folders go when nothing was built
+ * in them that long (a part then builds from scratch: 4 min for norn-code). Only for x.engine, the running engine: a test's pass has none.
  */
 export function* buildRows(x) {
   if (!x.engine) return;
-  const st = storeOf(x.engine), bin = path.join(st, 'bin'), now = x.now(), idle = ms => now - ms >= KEEP.build_days * DAY, dead = [];
+  const st = storeOf(x.engine), bin = path.join(st, 'bin'), src = srcOf('code', x.engine), now = x.now(), idle = ms => now - ms >= KEEP.build_days * DAY;
   const target = (dir, remove = () => removeDir(dir)) => { const ms = usedAt(dir); return idle(ms) ? [{ path: fwd(dir), note: `cargo's build folder, last used ${days(now - ms)} days ago`, remove }] : []; };
-  const counts = (p, sha) => entries(x.root).some(s => s.dir && entries(rustDir(s.path, p)).some(e => e.name.startsWith(`${sha}-`)));
   for (const p of Object.keys(RUST_PARTS)) {
-    const src = srcOf(p, x.engine), mine = [binOf(p, { src, store: st }), covOf(p, { src, store: st })].map(f => path.basename(f));
-    for (const cov of [false, true]) {
-      const named = new RegExp(`^${RUST_PARTS[p].bin}-([0-9a-f]{12})${cov ? '-cov' : ''}(?:\\.exe)?$`), bins = entries(bin).filter(e => named.test(e.name)).map(e => ({ ...e, ms: at(e.path) })).sort((a, b) => b.ms - a.ms);
-      dead.push(...bins.filter((b, i) => i && idle(bins[i - 1].ms) && !mine.includes(b.name) && !(cov && counts(p, named.exec(b.name)[1]))));
-      yield* target(targetOf(p, st, cov), () => withLock(lockOf(p, st, cov), () => removeDir(targetOf(p, st, cov)), { ...LOCK, timeoutMs: 5000 }));   // a build holds it
-    }
-    yield* target(path.join(src, 'target'));   // a cargo run by hand in the crate
+    for (const cov of [false, true]) yield* target(targetOf(p, st, cov), () => withLock(lockOf(p, st, cov), () => removeDir(targetOf(p, st, cov)), { ...LOCK, timeoutMs: 5000 }));   // a build holds it
+    yield* target(path.join(srcOf(p, x.engine), 'target'));   // a cargo run by hand in the crate
   }
+  const unread = sha => entries(x.root).some(s => s.dir && entries(rustDir(s.path, 'code')).some(e => e.name.startsWith(`${sha}-`)));
+  const dead = [false, true].flatMap(cov => {
+    const named = new RegExp(`^${RUST_PARTS.code.bin}-([0-9a-f]{12})${cov ? '-cov' : ''}(?:\\.exe)?$`), own = path.basename((cov ? covOf : binOf)('code', { src, store: st }));
+    const bins = entries(bin).filter(e => named.test(e.name)).map(e => ({ ...e, ms: at(e.path) })).sort((a, b) => b.ms - a.ms);
+    return bins.filter((b, i) => i && idle(bins[i - 1].ms) && b.name !== own && !(cov && unread(named.exec(b.name)[1])));
+  });
   if (dead.length) yield many(bin, dead.map(b => b.path), `builds of older sources, a newer one ${KEEP.build_days} days old or more`);
 }
 
