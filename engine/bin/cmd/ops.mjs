@@ -22,7 +22,7 @@ import { refreshBranches, markRefresh, projectBranches, branchLines, deleteBranc
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../../lib/closure.mjs';
 import { renderDigest } from '../../lib/views.mjs';
 import { bootText } from '../../lib/mcp.mjs';
-import { tick } from '../../lib/tick.mjs';
+import { tick, tickLog } from '../../lib/tick.mjs';
 import { beat } from '../../lib/beat.mjs';
 import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } from '../../lib/policy.mjs';
 import { adapterFor, schedState, liveName, schedApply, schedJobs } from '../../lib/sched/index.mjs';
@@ -127,8 +127,7 @@ export function s5Cmd(argv, env, out, err) {
       }
       let code = 0;
       const flushes = [];
-      for (const f of files) {
-        const proj = { ...loadProject(f, { meta: m.root }), ...(flags.project && flags.state ? { state: flags.state } : {}) };   // --state wins, as where()
+      const pass = proj => {
         // NORN-WATCH S5 notice policy: a due FYI batch (oldest >= notify.batch_h) leaves on the tick too; its failure never fails the tick
         flushes.push(import('../../lib/notify.mjs').then(({ flushNotices, batchHours }) => flushNotices({ state: proj.state, batchH: batchHours(proj), machine: m.machine, env }))
           .then(x => { if (x.sent) out(`tick ${proj.name}: notify: FYI digest of ${x.count} sent`); }, e => err(`tick ${proj.name}: notify flush failed: ${e.message}`)));
@@ -146,7 +145,18 @@ export function s5Cmd(argv, env, out, err) {
         for (const n of r.merge_notices || []) say('merge', n, 'merge');   // one per merge this pass recorded
         // META-GUARD R1: one "usage" notice per new GRD alarm - batched into the FYI digest unless policy guard.push
         for (const g of r.guard || []) say(`usage ${g.id}`, { title: `${g.run} ${g.cls}`, body: `${g.id}${g.lane ? ' ' + g.lane : ''}: ${g.why}` }, 'usage', !!r.guard_push);
-        code = Math.max(code, r.code);
+        return r.code;
+      };
+      // each project on its own, as the beat's: one whose project.json does not load, or whose pass threw, is said and the others still get their tick
+      // (it ended them all: every project after it kept an old status). The exit code tells it
+      for (const f of files) {
+        let proj = null, n;
+        try { n = pass(proj = { ...loadProject(f, { meta: m.root }), ...(flags.project && flags.state ? { state: flags.state } : {}) }); }   // --state wins, as where()
+        catch (e) {
+          if (proj) tickLog(proj.state, `tick ${proj.name}: ended early: ${e.message}`);
+          err(`tick ${proj?.name ?? f}: ${e instanceof ConfigError ? e.message : e.stack}`); n = e instanceof ConfigError ? 2 : 1;
+        }
+        code = Math.max(code, n);
       }
       return Promise.all(flushes).then(() => code);
     }

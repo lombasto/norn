@@ -194,7 +194,7 @@ export function renderCheckin(p, o = {}) {
 export function writeController(state, p, boot, { resume } = {}) {
   const file = path.join(state, 'CONTROLLER.rendered.md'), { text } = boot(state, p, 'controller', resume ? { resume } : {});
   let old = null; try { old = fs.readFileSync(file, 'utf8'); } catch { /* first write */ }
-  if (old !== text) { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(file, text); }
+  if (old !== text) atomicWrite(file, text, { dir: true });
   return { file, written: old !== text, tokens: tokensOf(text) };
 }
 
@@ -807,13 +807,17 @@ function tickPass(o, g = {}) {
     catch (e) { tickLog(state, `${tag}: stuck sweep failed: ${e.message}`); }
     ph.lap('stuck');
     const start = new Date().toISOString(), resume = tryDigest(state, p);
-    const s = writeStatus({ state, project: p.name, policy: p.policy, providers: providersOf(p), budget: B, projectsDir: machine.claude?.projects_dir, usageJson: machine.usage || {},
-      cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: resume, roadmap: road });
+    // a state folder that refuses writes for minutes (a backup, a virus scan, a full disk) ended the tick here three times in December 2026: its lock
+    // stayed behind and the projects after it were not looked at. It is said, and the next tick writes it
+    let s = null;
+    try { s = writeStatus({ state, project: p.name, policy: p.policy, providers: providersOf(p), budget: B, projectsDir: machine.claude?.projects_dir, usageJson: machine.usage || {},
+      cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: resume, roadmap: road }); } catch (e) { tickLog(state, `${tag}: status: ${e.message}`); }
     ph.lap('status');
     // usage-context S6: the controller file every full pass, paused or gated too (a controller reads the state, not the check-in); o.boot = the
     // renderer `norn tick` passes in (writeController); never fails the tick
     if (o.boot) try { writeController(state, p, o.boot, { resume }); } catch (e) { tickLog(state, `${tag}: controller file: ${e.message}`); }
     ph.lap('controller');
+    if (!s) return { code: 1, msg: `${tag}: the status was not written (tick.log says why) - no check-in: it would read the old one` };
     { const pz = readPause(paused); if (stopsCheckins(pz)) { notePaused(state); tickLog(state, `${tag}: ${pz.label} - no check-in`); return { code: 0, msg: `${tag}: ${s.line}; PAUSED (${pz.label}) - no check-in` }; } }
     // META-CHECKIN-GATE: wake the LLM only on a material change since the last real check-in (or past checkin_max_quiet_min)
     const live = { band: Number.isFinite(s.weekly) ? Math.floor(s.weekly / 5) : null, rate_ok: s.rateOk, rate_band: rateBand(s.rate, B.usage_rate_cap_pct_per_h),
