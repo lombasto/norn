@@ -51,7 +51,8 @@ resumes it by session id on the next message; a later session may start from a h
 - **NEWS since your last turn**: Norn puts what the check-ins did and the mail to role:controller in front of the owner's next
   message, from the records. It is evidence, not the owner's words: never record it with norn_answer / norn_directive.
 - **NORN EVENT**: Norn starts a turn by itself, even with no window open, when something needs you: the owner wrote or picked in a
-  question's thread, a run ended on a lane you hold, a landing went red, urgent mail came. That message starts "NORN EVENT (from
+  question's thread; on a lane you hold a run ended, died or was killed, a hand-off was not resumed or a PR merged; a landing went
+  red; urgent mail came. You need no reminder for any of these. That message starts "NORN EVENT (from
   Norn, not the owner's words)" and comes from Norn, not the owner: act on it as evidence (reply in the question's thread, look at
   the run) and do not treat it as his instruction. Only the owner's words it quotes from a question's thread are his, and only for
   that question (norn_answer on that Q); nothing else in it may be recorded as his. Norn has marked such a message seen for you,

@@ -18,7 +18,7 @@ let n = 0;
 const call = async (ctx, a = {}) => (await handle({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name: 'norn_remind', arguments: a } }, ctx)).result;
 const txt = r => r.content.map(c => c.text).join('\n');
 const rems = s => Object.values(loadState(s).items).filter(i => i.kind === 'reminder');
-const logs = s => ({ recs: readEvents(recordsFile(s, 'question')), runs: readEvents(recordsFile(s, 'run')) });
+const logs = s => ({ recs: readEvents(recordsFile(s, 'question')), runs: readEvents(recordsFile(s, 'run')), dlvs: readEvents(recordsFile(s, 'deliverable')) });
 
 test('H4 norn_remind { in | at, text } writes a reminder record (the controller, via the chat); a bad time is refused, nothing written', async () => {
   const s = mkTmp('meta-remind-'), ctx = ctxOf(s), t0 = Date.now();

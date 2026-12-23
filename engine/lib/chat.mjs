@@ -879,7 +879,7 @@ export async function createChat(o) {
     catch { return false; /* the config cannot be read now (a bad Settings value): no takeover is planned here - the next send reports it */ } })();
   // E1: the wake's own look at the logs - wmark = the cursor it has read to (in memory: the NEWS cursor moves only with a turn), wsizes = the
   // logs' sizes then (an unchanged poll reads nothing), woke = the wakes of the last hour (from the thread: the cap holds across restarts)
-  const logs = ['question', 'run', 'mail'].map(k => recordsFile(p.state, k)), logNames = new Set(logs.map(f => path.basename(f)));
+  const logs = ['question', 'run', 'deliverable', 'mail'].map(k => recordsFile(p.state, k)), logNames = new Set(logs.map(f => path.basename(f)));
   const woke = readThread(p.state).items.filter(l => l.kind === 'event' && l.woke).map(l => Date.parse(l.ts));
   let wmark = null, wsizes = '', wlook = null, wjoin = null, wwatch = null;
 

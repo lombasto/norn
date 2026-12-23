@@ -169,11 +169,52 @@ test('E1 the turn can be counted before the seen mark: the mark comes once the q
   } finally { fs.rmSync(lock, { force: true }); await chat.close(); }
 });
 
-test('E1 the classes: the chat\'s own writes and heartbeats are never news; no cursor = nothing is news', () => {
+test('E1 the classes: the chat\'s own writes are never news; no cursor = nothing is news', () => {
   const recs = [{ seq: 5, kind: 'question', ev: 'reply', id: 'Q-1', by: 'controller', data: { text: 'x', via: 'chat:chat' } }];
-  const runs = [{ seq: 3, kind: 'run', ev: 'alive', id: 'RUN-1', by: 'launcher', data: {} }];
-  assert.deepEqual(eventsSince(null, { recs, runs }).events, []);
-  assert.deepEqual(eventsSince({ seq: 0, runs_seq: 0 }, { recs, runs }).events, []);
+  const runs = [{ seq: 3, kind: 'run', ev: 'start', id: 'RUN-1', by: 'launcher', data: { kind: 'worker', lane: 'x' } }], l = { recs, runs, dlvs: [] };
+  assert.deepEqual(eventsSince(null, l).events, []);
+  assert.deepEqual(eventsSince({ seq: 0, runs_seq: 0, dlv_seq: 0 }, l).events, []);
+});
+
+// 21 December, one project: 13 PRs merged, none was told to the chat (80 events in all), and its "I'll tell you when it merged" was kept by a clock. A lost run was told nothing,
+// a hand-off that went on read as an end. Lane mine is held by the chat, lane other is not
+test('what becomes of a run and its work: the merge, a death and a hand-off nothing resumes wake the chat on a lane it holds, and ride along on any other', () => {
+  const T = i => `2026-12-21T15:${String(i).padStart(2, '0')}:00Z`;
+  let n = 0; const ev = (id, ev, data = {}, o = {}) => ({ seq: ++n, ts: T(n), kind: 'run', id, ev, by: 'launcher', data, ...o });
+  const start = (id, lane, stage) => ev(id, 'start', { kind: 'worker', executor: 'claude', lane, stage });
+  const runs = ['mine', 'other'].flatMap((lane, i) => { const id = k => `RUN-${i * 10 + k}`; return [
+    start(id(1), lane, 'S4'), ev(id(1), 'end', { outcome: 'handoff' }), start(id(2), lane, 'S4'), ev(id(1), 'resume', { next: id(2) }), ev(id(2), 'end', { outcome: 'done' }),   // goes on by itself, then DONE
+    start(id(3), lane, 'MERGE'), ev(id(3), 'end', { outcome: 'done' }),                                       // it opens the PR
+    start(id(4), lane, 'S5'), ev(id(4), 'lost', { why: 'gone' }, { by: 'status' }), ev(id(4), 'end', { outcome: 'crash' }),   // dead; the sweep's own end of it later
+    start(id(5), lane, 'S5'), ev(id(5), 'end', { outcome: 'handoff' }), ev(id(5), 'resume', { refused: 'cap 6/6' }),
+    start(id(6), lane, 'S5'), ev(id(6), 'kill', { why: 'wrong brief' }, { by: 'controller' }), start(id(7), lane, 'S5'), ev(id(7), 'kill', { why: 'not now' }, { by: 'owner' })]; });
+  n = 0; const dlvs = ['mine', 'other'].flatMap((lane, i) => { const id = `DLV-${i + 1}`, d = (e, data) => ({ seq: ++n, ts: T(20 + n), kind: 'deliverable', id, ev: e, by: 'launcher', data }), pr = 345 + i;
+    return [d('create', { lane, branch: lane, repo: 'C:/r', run: `RUN-${i * 10 + 2}`, delivers: 'x' }), d('done', { run: `RUN-${i * 10 + 3}` }), d('pr', { number: pr, run: `RUN-${i * 10 + 3}` }), d('merged', { how: 'pr', pr, merged_at: T(50 + i) })]; });
+  const l = { recs: [], runs, dlvs, held: new Set(['mine']) }, { events, cursor } = eventsSince({ seq: 0, runs_seq: 0, dlv_seq: 0 }, l), of = cls => events.filter(e => e.cls === cls).map(e => e.line);
+  assert.deepEqual(of('wake'), ['- RUN-2 ended DONE (lane mine), a lane you hold', '- RUN-3 ended DONE (lane mine), a lane you hold: it opened PR #345', '- RUN-4 is lost (lane mine), a lane you hold: its process is gone',
+    '- RUN-5 is not resumed (lane mine), a lane you hold: cap 6/6', '- RUN-6 was killed by the controller (lane mine), a lane you hold: wrong brief', '- PR #345 merged: lane mine, S4, a lane you hold']);
+  assert.deepEqual(of('ride'), ['- RUN-1 handed off (lane mine), a lane you hold: it goes on as RUN-2', '- RUN-5 handed off (lane mine), a lane you hold', '- RUN-7 was killed by the owner (lane mine), a lane you hold: not now',
+    '- RUN-11 handed off (lane other): it goes on as RUN-12', '- RUN-12 ended DONE (lane other)', '- RUN-13 ended DONE (lane other): it opened PR #346', '- RUN-14 is lost (lane other): its process is gone',
+    '- RUN-15 handed off (lane other)', '- RUN-15 is not resumed (lane other): cap 6/6', '- RUN-16 was killed by the controller (lane other): wrong brief', '- RUN-17 was killed by the owner (lane other): not now', '- PR #346 merged: lane other, S4']);
+  assert.deepEqual(eventsSince(cursor, l).events, [], 'told once');
+  assert.deepEqual(eventsSince({ seq: 0, runs_seq: cursor.runs_seq }, l).events, [], 'a cursor written before the chat read this log: its first look, the old merges are no news');
+  // a run that only stalled: lost, then heard of again, and its real end still counts
+  n = 0; const back = [start('RUN-1', 'mine', 'S1'), ev('RUN-1', 'lost', {}, { by: 'status' }), ev('RUN-1', 'alive'), ev('RUN-1', 'end', { outcome: 'crash' })];
+  assert.deepEqual(eventsSince({ seq: 0, runs_seq: 2, dlv_seq: 0 }, { ...l, runs: back, dlvs: [] }).events.map(e => [e.cls, e.line]), [['ride', '- RUN-1 runs after all (lane mine), a lane you hold: it had only stalled'], ['wake', '- RUN-1 ended CRASH (lane mine), a lane you hold']]);
+});
+
+test('a merge on a lane the chat holds starts a turn that names the PR and its stage, as it is recorded', async () => {
+  const p = proj();
+  record(p.state, { kind: 'lane', ev: 'claim', id: 'L:water', by: 'controller', data: { until: iso(Date.now() + 30 * MIN), why: 'the chat works on it', via: 'chat:chat' } });
+  const run = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'water', stage: 'S2' } }, { run: null }).id;
+  record(p.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { outcome: 'done', exit: 0 } }, { run: null });
+  const d = record(p.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/water', lane: 'water', tip: 'a'.repeat(40), run, delivers: 'x' } }).id, chat = await fakeChat(p);
+  try {
+    await sleep(300);
+    record(p.state, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: iso(Date.now()) } });
+    await until(() => turns(p) === 1, 15000, 'the wake turn');
+    assert.match(lines(p).filter(l => l.kind === 'text').at(-1).text, /^heard NORN EVENT [^]*PR #7 merged: lane water, S2, a lane you hold/);
+  } finally { await chat.close(); }
 });
 
 // E1b: the dashboard's chat reads the cap from the Settings row on every wake (chatConfig), not from the project it was made with
