@@ -253,7 +253,7 @@ export function queueSkips(q, { updates = [], land = null, picked = null, skips 
 
 /** the live MERGE run testing a row's branch (its lane's, or one whose merge brief names the branch / lane), or null */
 export function mergingRun(stateDir, row) {
-  const mark = r => { try { return briefMarker(fs.readFileSync(r.data.brief, 'utf8')); } catch { return null; } };
+  const mark = r => { try { return briefMarker(fs.readFileSync(r.data.brief, 'utf8')); } catch { return null; /* its brief is gone: the lane alone tells */ } };
   return liveIn(stateDir).find(r => isMergeStage(r.data.stage)
     && ((row.lane && r.data.lane === row.lane) || (m => m && (m.branch === row.branch || (row.lane && m.lane === row.lane)))(mark(r))))?.id ?? null;
 }
@@ -304,7 +304,7 @@ export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, a
 }
 
 // RM-b-20 S3: a gate that runs pytest leaves its per-case times in the machine's case log. pytest reads PYTEST_ADDOPTS (any interpreter,
-// any wrapper), so runGate appends `--junitxml=<os temp>/norn-junit-*/junit.xml -o junit_family=xunit1` to it - never a repo file, never
+// any wrapper), so runGate appends `--junitxml=<temp>/norn/norn-junit-*/junit.xml -o junit_family=xunit1` to it - never a repo file, never
 // a rewritten command - and after exit reads the file (junit.mjs) into cases.jsonl (testcache.mjs appendCases), then removes the folder.
 // A command that is not pytest writes no file: no row, no line. A junit option already there gets nothing (DEC-b-138, RM-b-76: pytest
 // takes the last one, so Norn's would override the project's own, or an outer gate's; one line says which): on the gate command, or in

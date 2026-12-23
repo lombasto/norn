@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { atomicWrite } from './atomic.mjs';
+import { writeJson } from './atomic.mjs';
 import { discover, resolveShim, which } from './paths.mjs';
 import { PREREQS, hint, nodeOk } from './prereqs.mjs';
 import { loadState } from './records.mjs';
@@ -47,7 +47,6 @@ export const shaBuf = b => crypto.createHash('sha256').update(b).digest('hex');
 const sha = f => shaBuf(fs.readFileSync(f));
 const machineFile = meta => path.join(meta, 'local', 'machine.json');
 const manifestFile = meta => path.join(meta, 'local', 'install-manifest.json');
-const writeJson = (f, o) => atomicWrite(f, JSON.stringify(o, null, 1) + '\n', { dir: true });
 const readManifest = meta => (fs.existsSync(manifestFile(meta)) ? JSON.parse(fs.readFileSync(manifestFile(meta), 'utf8')) : { schema: 1, entries: [] });
 // FOLLOWUP R1: a target can be managed by several projects (the generic role agents share ~/.claude/agents/<role>.md): the entry's
 // `projects` lists them all (`project` = the last writer; an old entry without `projects` is managed by `project` alone)

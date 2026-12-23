@@ -1,6 +1,6 @@
 // RM-a-58 decision-links: lib/declinks.mjs over a synthetic repo + records - each in-force DEC / active DIR linked to the paths it governs
 // from stated paths (--paths), else the files its named runs changed (--on-runs), else its lane's landings on main within the window;
-// stale = a governed path changed on main after it by a commit that is not its own source, and no ruling about a run whose lane landed since;
+// stale: a governed path changed on main after it by a commit that is not its own source, and it is no ruling about a run whose lane landed since;
 // a lane's landing is read from its branch in every form a branch has (home, project, both); `norn code why` lists a file's records
 // (newest first, capped); the digest lists decisions gone stale in its window. Sandbox only (mkTmp), synthetic names.
 import test from 'node:test';
@@ -198,7 +198,7 @@ test('norn code why prints a landings row as inferred, the others as STALE / cur
   const rows = outs.pop().split('\n').slice(1);
   assert.equal(rows.length, 2); for (const l of rows) assert.match(l, /\blandings \(\w+\)  inferred  /);
   assert.equal(await codeCmd(['why', 'engine/a.mjs', '--repo', W.repo], o), 0);
-  const [, late, first] = outs.pop().split('\n'); assert.match(late, /\bruns \(\S+\)  STALE: changed in /); assert.match(first, new RegExp(`\\bruns \\(\\S+\\)  landed in ${W.sha.alpha.slice(0, 12)}  `));
+  const [, late, first] = outs.pop().split('\n'); assert.match(late, /\bruns \(\S+\) {2}STALE: changed in /); assert.match(first, new RegExp(`\\bruns \\(\\S+\\)  landed in ${W.sha.alpha.slice(0, 12)}  `));
   assert.equal(await codeCmd(['why', 'engine/b.mjs', '--repo', W.repo, '--json'], o), 0);
   assert.deepEqual(JSON.parse(outs.pop()).rows.map(x => x.status), ['inferred', 'inferred']);
   assert.equal(await codeCmd(['links', '--repo', W.repo], o), 0); assert.match(outs.pop(), /^code links: 5 of 7 records linked \(stated 1, runs 2, landings 2\)/);

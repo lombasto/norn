@@ -257,7 +257,7 @@ export const speedReadingFile = stateRoot => path.join(stateRoot, 'speed-reading
 export function writeSpeedReading(stateRoot, rep) {
   const f = speedReadingFile(stateRoot);
   const reading = { v: 1, at: rep.now, hours: rep.hours, projects: rep.projects, verdict: rep.verdict, groups: rep.groups.map(g => ({ workers: g.workers, runs: g.runs, shares: g.shares })) };
-  try { atomicWrite(f, JSON.stringify(reading) + '\n', { dir: true }); return f; } catch { return null; }
+  try { atomicWrite(f, JSON.stringify(reading) + '\n', { dir: true }); return f; } catch { return null; /* STATUS goes on with the last one */ }
 }
 // the reading's ages (h): due = the tick starts a new one; stale = STATUS shows it without its verdict (a missed day or two is no gap yet)
 export const READING_H = { due: 24, stale: 48 };

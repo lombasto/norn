@@ -3,7 +3,7 @@
 // (data.legacy_text + data.source = FILE:line[-line]); any line or key the rules below do not map FAILS the whole import.
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWrite } from './atomic.mjs';
+import { atomicWrite, writeJson } from './atomic.mjs';
 import { mkScratch } from './scratch.mjs';
 import { record, loadState, refreshViews, recordsFile } from './records.mjs';
 import { placeOf } from './advisory.mjs';
@@ -261,8 +261,6 @@ export function planMigration(s, { now = () => new Date(), project = 'legacy' } 
 }
 
 // ---------- run ----------
-const writeJson = (f, o) => atomicWrite(f, JSON.stringify(o, null, 1) + '\n', { dir: true });
-
 /**
  * Import into an EMPTY state dir. opts: { state, budgetOut, projectOut, project (the legacy runs' project; CLI default: the state dir name), views (paths), now, dryRun }.
  * dryRun imports into a temp dir (so every record() check runs), returns the same report, and deletes it.

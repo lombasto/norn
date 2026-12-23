@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 
 /** the objects of a text of JSON lines; a line that does not parse is left out */
-export const jsonLines = text => String(text ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+export const jsonLines = text => String(text ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; /* half a line, or no JSON: left out */ } }).filter(Boolean);
 
 /** does the file end in a line break? An empty or a missing one does */
 export function endsWhole(file) {
@@ -25,7 +25,7 @@ export async function appendLinesAsync(file, rows) { if (rows.length) await fs.p
 export function mendTail(file) {
   if (endsWhole(file)) return 0;
   const raw = fs.readFileSync(file), at = raw.lastIndexOf(10) + 1, tail = raw.subarray(at);
-  let line = true; try { JSON.parse(tail.toString('utf8')); } catch { line = false; }
+  let line = true; try { JSON.parse(tail.toString('utf8')); } catch { line = false; /* half a line: it is cut off below */ }
   if (line) { fs.appendFileSync(file, '\n'); return 0; }
   fs.appendFileSync(`${file}.torn`, Buffer.concat([tail, Buffer.from('\n')]));
   fs.truncateSync(file, at);

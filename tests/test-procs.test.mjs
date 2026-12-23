@@ -34,7 +34,7 @@ test('a test that holds a supervisor + fake executor and has no teardown of its 
 // what its kills did. A temp dir mkTmp made that is kept holds reap.json: the listing's size, the processes it named, each kill's tree and
 // what still named a dir after the kills - a leftover's red names which of the scan or the kill missed it.
 const madeIn = dir => { try { return fs.readdirSync(scratchRoot(dir)).filter(d => d.startsWith('meta-tpx-')).map(d => path.join(scratchRoot(dir), d)); } catch { return []; /* the file made none */ } };
-const reapsIn = dir => madeIn(dir).map(d => { try { return fs.readFileSync(path.join(d, 'reap.json'), 'utf8').trim(); } catch { return `${path.basename(d)}: no reap.json`; } }).join('\n') || 'no meta-tpx- dir';
+const reapsIn = dir => madeIn(dir).map(d => { try { return fs.readFileSync(path.join(d, 'reap.json'), 'utf8').trim(); } catch { return `${path.basename(d)}: no reap.json`; /* the row below says which file lacks it */ } }).join('\n') || 'no meta-tpx- dir';
 test('the exit reap of a file under NORN_KEEP_TMP=1 leaves reap.json in each temp dir it made: what its scan listed and named, what each kill took, what was left', () => {
   const dir = mkTmp('meta-tp-reap-');
   const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: { ...tempEnv(dir), NORN_KEEP_TMP: '1' }, windowsHide: true });

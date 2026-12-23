@@ -12,7 +12,6 @@ import { runsViewOf } from '../engine/dash/pages/runs.mjs';
 import { LANE_SHOW } from '../engine/dash/pages/lanes.mjs';
 import { closureCell, progDetail } from '../engine/dash/cells.mjs';
 import { MARKS } from '../engine/lib/closure.mjs';
-import { stateLine } from '../engine/lib/lanestate.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 const B = 'a'.repeat(40), H = 'b'.repeat(40);

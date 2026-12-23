@@ -36,7 +36,9 @@ export function atomicWrite(f, text, { dir = false } = {}) {
   try { fs.writeFileSync(t, text); } catch (e) { drop(t); throw e; }
   renameRetry(t, f);
 }
-/** its twin on fs.promises (META-DASH-ASYNC R1: a sync write blocks every request behind it) */
+/** f = an object as JSON a person can read too, its folder made when missing */
+export const writeJson = (f, o) => atomicWrite(f, JSON.stringify(o, null, 1) + '\n', { dir: true });
+/** atomicWrite's twin on fs.promises (META-DASH-ASYNC R1: a sync write blocks every request behind it) */
 export async function atomicWriteAsync(f, text, { dir = false } = {}) {
   if (dir) await fs.promises.mkdir(path.dirname(f), { recursive: true });
   const t = tmpOf(f);

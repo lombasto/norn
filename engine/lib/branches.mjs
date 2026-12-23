@@ -113,7 +113,7 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     G(['rev-parse', '--show-toplevel']), G(['remote', 'get-url', remote])]);
   const github = githubRepo(url?.trim());
   if (github && gh && (memo.pr_main !== mainSha || !(now - (memo.pr_ts ?? -Infinity) < prTtlMs && now >= (memo.pr_ts ?? 0)))) {
-    const list = async state => { try { const xs = JSON.parse(await gh(['pr', 'list', '--repo', github, '--state', state, '--limit', String(PR_LIST), '--json', 'number,state,headRefName,headRefOid,url'], repo)); return Array.isArray(xs) ? xs : null; } catch { return null; } };
+    const list = async state => { try { const xs = JSON.parse(await gh(['pr', 'list', '--repo', github, '--state', state, '--limit', String(PR_LIST), '--json', 'number,state,headRefName,headRefOid,url'], repo)); return Array.isArray(xs) ? xs : null; } catch { return null; /* gh gave no answer: the last lists stay */ } };
     // the newest whatever their state, and every open one once there are more than that: an older PR may still be open (one repo's #53 was the one
     // open PR and in no list). One that fell out of the newest and is not open keeps its last answer
     const newest = await list('all'), open = newest?.length === PR_LIST ? await list('open') : [];

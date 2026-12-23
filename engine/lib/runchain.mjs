@@ -16,8 +16,10 @@ export const LIVE = ['queued', 'running', 'claimed'];
 const ENDS = ['end', 'lost', 'kill'];
 /** the event that ended run r | null: it runs (also again: `alive` after `lost`, a late beat came back), or never ran */
 export const endEv = r => { const h = r?.history?.findLast(x => ENDS.includes(x.ev) || x.ev === 'alive'); return h && h.ev !== 'alive' ? h : null; };
-/** its time in ms | NaN */
-export const endMs = r => Date.parse(endEv(r)?.ts ?? '');
+/** its time as the log has it | null */
+export const endAt = r => endEv(r)?.ts ?? null;
+/** the same in ms | NaN */
+export const endMs = r => Date.parse(endAt(r) ?? '');
 // parent has two meanings: a helper / check-in names the run that started it (its work, not a continuation); a run beside a parent that
 // is still live is its child (it may mail it, records.mjs mailGuard), not its resume
 const helperish = r => r?.data?.role === 'helper' || r?.data?.kind === 'checkin';

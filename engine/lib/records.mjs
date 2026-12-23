@@ -353,7 +353,7 @@ const lockOf = file => file.replace(/\.jsonl$/, '.lock');
 const heldLocks = new Set();   // the lock files this process holds now (withLock is not re-entrant)
 const inFlight = (file, raw) => raw !== '' && !raw.endsWith('\n') && file.endsWith('.jsonl') && !heldLocks.has(lockOf(file));
 /** a full disk or a power cut left a record log's last line half written: it ends at a whole line again (jsonl.mjs mendTail; the bytes stay in <log>.torn), under its lock.
- *  Until then every reader and writer refuses the log, and no project starts a run: the caps count the runs of all of them. -> [{ file, cut }] of the logs that lost a line */
+ *  Every reader and writer refuses a log that ends in half a line, and then no project starts a run: the caps count the runs of all of them. -> [{ file, cut }] of the logs that lost a line */
 export function mendLogs(stateDir) {
   const out = [];
   for (const file of new Set(Object.keys(KINDS).map(k => recordsFile(stateDir, k)))) {
