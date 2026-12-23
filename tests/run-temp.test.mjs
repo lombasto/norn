@@ -37,7 +37,7 @@ test('the folder: one a lane beside Norn\'s own in the machine\'s temp folder, t
   assert.equal(path.dirname(dir), `${scratchRoot()}-lanes`); assert.match(path.basename(dir), /^proj-[0-9a-f]{6}$/); assert.notEqual(lanesTemp(T, 'linux'), dir);
   assert.deepEqual([lanesTemp(S, 'win32'), lanesTemp(S, 'darwin')], [dir, path.join('/tmp', `${path.basename(scratchRoot())}-lanes`, dir.slice(-6))], 'on macOS in /tmp and without the project\'s name: a socket\'s path may have 103 characters there');
   assert.deepEqual([of({ lane: 'a', kind: 'worker' }), of({ lane: 'checkin', kind: 'checkin' }), of({ lane: null })], ['a', 'RUN-7', 'RUN-7']);
-  const own = mkTmp('run-temp-'); assert.equal(pathKey(runTemp({ state: own, lane: 'a', run: 'RUN-7' })), pathKey(path.join(own, 'tmp', 'a'))); assert.equal(lanesTemp(own, 'darwin'), path.join(own, 'tmp'));
+  const own = mkTmp('run-temp-'); assert.equal(pathKey(runTemp({ state: own, lane: 'a', run: 'RUN-7' })), pathKey(path.join(own, 'tmp', 'a'))); for (const s of [own, realPath(own)]) assert.equal(lanesTemp(s, 'darwin'), path.join(s, 'tmp'), 'by its other name too');
 });
 
 test('in a run NORN_SCRATCH names Norn\'s own folder, for TEMP is the lane\'s; a child given a temp folder of its own (tempEnv) has Norn\'s in that one', () => {

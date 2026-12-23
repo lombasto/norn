@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { realPath } from './config.mjs';
+import { pathKey, realPath } from './config.mjs';
 
 /** the folder's path (it may not exist yet). In a run NORN_SCRATCH names it, for TEMP is the lane's there. POSIX: /tmp is one folder for every user of the machine,
  *  so the user's id is in the name */
@@ -31,14 +31,19 @@ export function scratchHome() {
 /** a new folder of the caller's own, <temp>/norn/<prefix>XXXXXX */
 export const mkScratch = prefix => fs.mkdtempSync(path.join(scratchHome(), prefix));
 
+// p is in dir, by their real paths: a run's TEMP has the real path of a folder that the machine's TEMP can name in another way
+const inside = (p, dir) => pathKey(p).startsWith(pathKey(dir) + '/');
+// all lanes' temp folders. On macOS in the short /tmp: its temp folder alone has 56 characters, and a unix socket's path may have 103 there
+const lanesHome = (platform = process.platform) => path.join(platform === 'darwin' ? '/tmp' : machineTemp(), `${path.basename(scratchRoot())}-lanes`);
+/** p is in the machine's temp folder or in a lane's */
+export const inTemp = p => inside(p, machineTemp()) || inside(p, lanesHome());
 // two installs on one machine can have a project of the same name: the state's path tells them apart
 const tag = s => createHash('sha1').update(process.platform === 'win32' ? s.toLowerCase() : s).digest('hex').slice(0, 6);
-/** where a state's lanes have their temp folders: <temp>/norn-lanes/<project>-<tag>. On macOS the short /tmp/norn-<uid>-lanes/<tag>: its temp folder alone has 56 characters,
- *  and a unix socket's path may have 103 there. A state inside Norn's own folder is a test's: it has them in itself, so they go with it */
+/** where a state's lanes have their temp folders: <temp>/norn-lanes/<project>-<tag>, on macOS /tmp/norn-<uid>-lanes/<tag>. A state inside Norn's own folder is a test's: it has them
+ *  in itself, so they go with it */
 export function lanesTemp(state, platform = process.platform) {
-  const s = path.resolve(state), root = scratchRoot(), rel = path.relative(root, s);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel)) return path.join(s, 'tmp');
-  return platform === 'darwin' ? path.join('/tmp', `${path.basename(root)}-lanes`, tag(s)) : path.join(`${root}-lanes`, `${path.basename(s)}-${tag(s)}`);
+  const s = path.resolve(state);
+  return inside(s, scratchRoot()) ? path.join(s, 'tmp') : path.join(lanesHome(platform), platform === 'darwin' ? tag(s) : `${path.basename(s)}-${tag(s)}`);
 }
 /** the temp folder of a run (its spec): its lane's; a check-in and a run of no lane have one of their own. -> its spellings, the one to use first: the real path, for Windows can hand out
  *  an 8.3 form and a Mac's /tmp is a link; where that has a blank the given one, for an unquoted $TEMP/x would be two words. Claude Code compares the texts, so its --add-dir gets both */
