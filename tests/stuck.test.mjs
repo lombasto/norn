@@ -154,17 +154,27 @@ function sandbox() {
 }
 const flagged = (over = {}) => ({ id: 'RM-7', title: 'water picture', links: ['lane:water'],
   stuck: { runs: 3, days: 2, stopped_row: 3, reasons: [{ run: 'RUN-1', ts: iso(T0), why: 'a' }, { run: 'RUN-2', ts: iso(T0), why: 'b' }, { run: 'RUN-3', ts: iso(T0), why: 'c' }],
-    rounds: [{ executor: 'claude', model: 'm-a' }], flag: { ts: iso(T0 + 5 * H), why: ['3 stopped in a row'] }, ...over } });
+    rounds: [{ executor: 'claude', model: 'm-a' }], last: iso(T0 + 4 * H), flag: { ts: iso(T0 + 5 * H), why: ['3 stopped in a row'] }, ...over } });
 
-test('tick sweep: a new flag = ONE notice (stuck.json noticed); the same flag again = none; a cleared flag leaves stuck.json', () => {
+test('tick sweep: a new flag = ONE notice (stuck.json noticed); the same flag again = none; a cleared flag is no flag', () => {
   const { state } = sandbox();
   const a = stuckSweep(state, [flagged()], { project: 'demo' });
   assert.equal(a.notices.length, 1); assert.match(a.notices[0].title, /RM-7 stuck - 3 stopped in a row/); assert.match(a.notices[0].body, /norn stuck brief RM-7/);
   assert.deepEqual(readStuck(state)['RM-7'].lanes, ['water']);
   assert.equal(stuckSweep(state, [flagged()], { project: 'demo' }).notices.length, 0, 'one notice per flag');
-  assert.equal(stuckSweep(state, [flagged({ flag: { ts: iso(T0 + 99 * H), why: ['8 rounds without a merge'] } })]).notices.length, 1, 'a new flag after a reset notices again');
+  assert.equal(stuckSweep(state, [flagged({ last: iso(T0 + 98 * H), flag: { ts: iso(T0 + 99 * H), why: ['8 rounds without a merge'] } })]).notices.length, 1, 'a new flag after a reset notices again');
   stuckSweep(state, [flagged({ flag: null })]);
   assert.deepEqual(readStuck(state), {}, 'a merged round clears it');
+});
+
+test('a flag that clears and comes back over the same rounds is told once; a round started since makes it new', () => {
+  const { state } = sandbox(), told = o => stuckSweep(state, [flagged(o)]).notices.length, at = h => ({ ts: iso(T0 + h * H), why: ['3 days without a merge'] });
+  assert.equal(told(), 1);
+  assert.equal(told({ flag: null }), 0); assert.deepEqual([readStuck(state), stuckProbe(state)()], [{}, []], 'no flag while it is clear');
+  assert.equal(told(), 0, 'back as it was');
+  assert.deepEqual([told({ flag: null }), told({ flag: at(80) })], [0, 0], 'another time or rule, the same rounds');
+  assert.deepEqual(stuckProbe(state)(), ['stuck:RM-7'], 'it is a flag all the same');
+  assert.deepEqual([told({ flag: null }), told({ last: iso(T0 + 85 * H), flag: at(90) })], [0, 1], 'a round since: told');
 });
 
 test('gate: an open flag is the fact stuck:RM-n; the wake text carries the last three stop reasons side by side', () => {

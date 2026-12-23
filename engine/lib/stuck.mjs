@@ -94,12 +94,12 @@ export function stuckTimeline(runs, merges, pol, now = Date.now(), { own = () =>
   return { fires, episode: ep, lastMerge };
 }
 
-/** the item's stuck fold at now (own: as stuckTimeline): { runs (its rounds), days, stopped_row, first, last_merge, reasons (last 3 stops), rounds, cost (costOf every run of the episode), flag { ts, why } | null } */
+/** the item's stuck fold at now (own: as stuckTimeline): { runs (its rounds), days, stopped_row, first, last (its last round's start), last_merge, reasons (last 3 stops), rounds, cost (costOf every run of the episode), flag { ts, why } | null } */
 export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
   const { episode: ep, lastMerge } = stuckTimeline(runs, merges, pol, now, { own });
   const fired = Object.entries(ep?.fired || {}).sort((a, b) => a[1] - b[1]);
   const words = { stopped_rounds: `${ep?.row} stopped in a row`, runs_without_merge: `${ep?.runs} rounds without a merge`, days_without_merge: `${pol.days_without_merge} days without a merge` };
-  return { runs: ep?.runs ?? 0, days: ep?.first ? Math.floor((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null,
+  return { runs: ep?.runs ?? 0, days: ep?.first ? Math.floor((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null, last: ep?.last ? iso(ep.last) : null,
     last_merge: lastMerge ? iso(lastMerge) : null, reasons: (ep?.reasons || []).slice(-3), rounds: ep?.rounds || [], cost: costOf(ep?.started || []),
     flag: !past && fired.length ? { ts: iso(fired[0][1]), why: fired.map(([k]) => words[k]) } : null };
 }
@@ -146,20 +146,23 @@ const earlierLines = ds => ds.flatMap(d => [`${d.id}, ${String(d.created).slice(
 
 // ---------- the tick: stuck.json, the one notice per flag, the gate fact ----------
 export const stuckFile = state => path.join(state, 'stuck.json');
-export const readStuck = state => { try { return JSON.parse(fs.readFileSync(stuckFile(state), 'utf8')); } catch { return {}; } };
+const rowsOf = state => { try { return JSON.parse(fs.readFileSync(stuckFile(state), 'utf8')); } catch { return {}; } };
+/** the flags now (a cleared one's row is the sweep's own memory of what was told) */
+export const readStuck = state => Object.fromEntries(Object.entries(rowsOf(state)).filter(([, x]) => !x.cleared));
 const reviewedClause = x => (x.review ? `; reviewed before: ${x.review}` : '');
 const costClause = x => (x.cost ? `; ${x.cost}` : '');   // S4a: stuck.json keeps the words (the wake reads them, not the tree)
 
-/** tree items -> the flags now (stuck.json rewritten; a cleared flag leaves) + one notice per NEW flag [{ title, body }] */
+/** tree items -> the flags now (stuck.json rewritten) + one notice per NEW flag [{ title, body }]. A flag that cleared and came back over the same rounds is
+ * not new (a merge seen late, git not read for a tick, a rule changed): seven of the 78 alarms from 18 November to 23 December repeated an earlier one word for word */
 export function stuckSweep(state, items, { project = null } = {}) {
-  const prev = readStuck(state), next = {}, notices = [];
+  const prev = rowsOf(state), next = {}, notices = [];
   for (const n of items) {
-    const s = n.stuck;
-    if (!s?.flag) continue;
+    const s = n.stuck, was = prev[n.id];
+    if (!s?.flag) { if (was) next[n.id] = { ts: was.ts, last: was.last, noticed: was.noticed, cleared: true }; continue; }
     const lanes = (n.links || []).filter(t => t.startsWith('lane:')).map(t => t.slice(5));
     const rv = (n.reviews || []).filter(r => Date.parse(r.ts) < Date.parse(s.flag.ts)).at(-1);   // S3b: reviewed before this flag
-    next[n.id] = { ts: s.flag.ts, why: s.flag.why, title: n.title, lanes, reasons: s.reasons, rounds: s.rounds, words: stuckWords(s), ...(s.cost?.runs ? { cost: episodeCost(s.cost) } : {}), ...(rv ? { review: reviewWords(rv) } : {}),
-      noticed: prev[n.id]?.ts === s.flag.ts ? prev[n.id].noticed : null };
+    next[n.id] = { ts: s.flag.ts, last: s.last, why: s.flag.why, title: n.title, lanes, reasons: s.reasons, rounds: s.rounds, words: stuckWords(s), ...(s.cost?.runs ? { cost: episodeCost(s.cost) } : {}), ...(rv ? { review: reviewWords(rv) } : {}),
+      noticed: was && (was.ts === s.flag.ts || !(s.last > (was.last ?? ''))) ? was.noticed : null };
     if (!next[n.id].noticed) {
       next[n.id].noticed = new Date().toISOString();
       notices.push({ title: `Norn${project ? ' ' + project : ''}: ${n.id} stuck - ${s.flag.why.join(', ')}`,
