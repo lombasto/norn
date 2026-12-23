@@ -10,7 +10,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
-import { readEvents, recordsFile, fold, record, homeOf, roleAddrIn, RUN_ID_RE } from './records.mjs';
+import { readEvents, recordsFile, fold, record, loadState, homeOf, roleAddrIn, RUN_ID_RE } from './records.mjs';
 import { endOf, isWork } from './gate.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { POLICY_DEFAULTS, laneMatch } from './policy.mjs';
@@ -61,19 +61,26 @@ export function stageArgs(p, r, rt, cp) {
   return { brief, run, out };
 }
 // With --json the result is the whole stdout. Only out (for display) joins stdout and stderr: warnings may name other runs.
-export const metaCli = (metaCmd, env = process.env) => args => {
-  const r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout: 60000, windowsHide: true, env });
-  return { code: r.status ?? 1, stdout: r.stdout || '', out: `${r.stdout || ''}${r.stderr || ''}`.trim() };
+// A start takes minutes on a loaded machine (its git checks, up to 1 s each): cut off at 60 s, 8 merge starts in 5 days left no reason behind
+// ("stuck - norn run --queue exit 1:") and one a run nobody ran. ms: a caller's own limit; a child cut off says so first
+export const CLI_MS = 60000, RUN_CLI_MS = 5 * 60000;
+export const metaCli = (metaCmd, env = process.env, { ms = null } = {}) => args => {
+  const timeout = ms ?? (args[0] === 'run' ? RUN_CLI_MS : CLI_MS), r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout, windowsHide: true, env });
+  const late = r.error?.code === 'ETIMEDOUT' ? `norn ${args[0]} had no answer after ${Math.round(timeout / 1000)} s: stopped\n` : '';
+  return { code: r.status ?? 1, stdout: r.stdout || '', out: `${late}${r.stdout || ''}${r.stderr || ''}`.trim() };
 };
 
-// norn run or deliverables resolve. A missing or malformed result proves neither a dispatch nor a refusal.
-export function dispatchRun(cli, args) {
+// norn run or deliverables resolve. A missing or malformed result proves neither a dispatch nor a refusal (its child was cut off or killed after it wrote the
+// record): the log of state says - the run of that lane and stage recorded since the call. 8 of 9 plan stages that read "refused" had been queued or started
+export function dispatchRun(cli, args, { state = null } = {}) {
+  const since = Math.floor(Date.now() / 1000) * 1000, arg = f => (args.includes(f) ? args[args.indexOf(f) + 1] : null);   // a record's time is in whole seconds
   const { code, stdout, out } = cli([...args, '--json']);
   let x;
   try { x = JSON.parse(stdout); } catch { /* no JSON result: keep the child's diagnostics below */ }
   if (code === 0 && (x?.status === 'queued' || x?.status === 'started') && typeof x.run === 'string' && RUN_ID_RE.test(x.run)) return { code, run: x.run };
   if (code !== 0 && x?.status === 'refused' && x.code === code && x.reason) return { code, reason: x.reason, out: `REFUSED: ${x.reason.text}` };
-  return { code, out };
+  const made = !x && state && arg('--lane') ? Object.values(loadState(state).items).findLast(r => r.kind === 'run' && r.data?.lane === arg('--lane') && r.data.stage === (arg('--stage') ?? undefined) && Date.parse(r.created) >= since) : null;
+  return made ? { code: 0, run: made.id } : { code, out };
 }
 
 /**
@@ -85,10 +92,10 @@ export function handleRoutineEnds(state, p, o = {}) {
   const cp = checkinPolicy(p.policy);
   if (!cp.routine.length) return [];
   const runEvs = readEvents(recordsFile(state, 'run')), recEvs = readEvents(recordsFile(state, 'question')), mailEvs = readEvents(recordsFile(state, 'mail'));
-  const out = [];
+  const out = [], home = homeOf(state)?.id;   // read once: it was read for each run of the log, 3,469 reads a tick
   for (const r of Object.values(fold(runEvs).items)) {
     if (r.kind !== 'run') continue;
-    const rt = routineOf(r, { cp, recEvs, mailEvs, pushed: o.pushed || pushedHead, home: homeOf(state)?.id });
+    const rt = routineOf(r, { cp, recEvs, mailEvs, pushed: o.pushed || pushedHead, home });
     if (!rt) continue;
     const data = { refs: [r.id], routine: rt.kind, why: rt.why };
     if (rt.action === 'stage') data.why += p.merge?.gate?.fast ? ' (the fast merge-queue gate batches its deliverable: meta mergeq)'

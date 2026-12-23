@@ -137,7 +137,7 @@ function tokensView(p, ctx, u) {
        <div class="mute">each token at its model's list price for its type (input, output, cache read, 5-min / 1-h cache write)${fin(t.claude.usd) ? ` · the runs Norn started: ${$usd(t.claude.usd)}` : ''}</div></div>
      <span class="mute small">counted</span><div class="small mute">${plural(p.cost.runs, 'run')} in ${p.cost.ms.toFixed(1)} ms · ${mTok(p.cost.bytesRead)} bytes of session files read</div></div></section>`;
 }
-// META-GUARD R1 item 2: where the week's tokens went - per lane + stage, how the runs ended, merged, tokens per merged branch
+// META-GUARD R1 item 2: where the week's tokens went - per lane + stage, how the runs ended, the merges their work landed in, tokens per merge
 function stageCard(w) {
   if (!w || w.error) return w?.error ? `<div class="tablecard" id="spend-stage"><h3>Lane and stage</h3><div class="small mute">${esc(w.error)}</div></div>` : '';
   const body = (w.rows || []).map(r => `<tr><td><b>${esc(r.lane)}</b></td><td>${esc(r.stage)}</td><td class="mono">${r.runs}${r.running ? ' ' + chip('running', r.running + ' live') : ''}</td>
@@ -145,9 +145,9 @@ function stageCard(w) {
     <td class="mono">${pcA(r.pct)}</td><td class="small">${r.outcomes.done} done · ${r.outcomes.stopped} stopped · ${r.outcomes.handoff} handoff</td><td class="mono">${r.merged}</td>
     <td class="mono small">${r.per_merged ? `${mTok(r.per_merged.cache_read)} cache read · ${mTok(r.per_merged.output)} out${fin(r.per_merged.pct) ? ' · ' + pcA(r.per_merged.pct) : ''}` : dash}</td></tr>`).join('')
     || '<tr><td colspan="11" class="mute">No runs in the window.</td></tr>';
-  return `<div class="tablecard" id="spend-stage"><h3>Lane and stage <span class="mute small">${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · ${plural(w.totals.runs, 'run')} · ${fin(w.totals.pct) ? pcA(w.totals.pct) + ' of the week' : '% of the week not known'} · ${w.totals.merged} merged into main</span></h3>
+  return `<div class="tablecard" id="spend-stage"><h3>Lane and stage <span class="mute small">${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · ${plural(w.totals.runs, 'run')} · ${fin(w.totals.pct) ? pcA(w.totals.pct) + ' of the week' : '% of the week not known'} · ${plural(w.totals.merged, 'merge')} into main</span></h3>
    ${w.counts ? `<p class="small" id="spend-counts" style="padding:0 12px">${esc(w.counts.text)}</p>` : ''}
-   <table><thead><tr><th>lane</th><th>stage</th><th>runs</th><th>input</th><th>cache write</th><th>cache read</th><th>output</th><th>~% of week</th><th>how the runs ended</th><th>merged</th><th>tokens per merged branch</th></tr></thead><tbody>${body}</tbody></table></div>`;
+   <table><thead><tr><th>lane</th><th>stage</th><th>runs</th><th>input</th><th>cache write</th><th>cache read</th><th>output</th><th>~% of week</th><th>how the runs ended</th><th>merges</th><th>tokens per merge</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 // META-TEND P2 (REPORT 4.3): what each kind of work costs - per FINISHED task (a stage that reached DONE; its resumes, hand-offs and
 // fix rounds counted in), by kind of work, by model, and the full class x executor x model x effort grid; the week's Fable runs (Q4).

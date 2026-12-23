@@ -146,7 +146,7 @@ test('lanes: no lane without a LANE record; archived only with all', () => {
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'idle' } });
   const now = Date.now(), v = laneRows(laneWorld(state, { now, live: { 'RUN-3': { hb_age_ms: 10 * 60000, late: null, talked: true } } }));
   assert.deepEqual(v.map(l => l.name).sort(), ['gen', 'idle', 'parkd', 'render']);
-  assert.deepEqual(Object.fromEntries(v.map(l => [l.name, l.st.state])), { gen: 'stopped', idle: 'failed', parkd: 'parked', render: 'new' }, 'a stale beat with no evidence of life (runs.hbLate) is lost');
+  assert.deepEqual(Object.fromEntries(v.map(l => [l.name, l.st.state])), { gen: 'handoff', idle: 'running', parkd: 'parked', render: 'new' }, 'a refused hand-off waits for the controller; a run whose heartbeat is silent runs until the sweep has judged it lost');
   const all = laneRows(laneWorld(state, { now }), { all: true });
   assert.ok(all.some(l => l.name === 'gone'));
   assert.ok(!all.some(l => l.name === 'phantom'));

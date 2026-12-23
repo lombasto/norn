@@ -8,7 +8,7 @@
 // <state>/code/warn/<RUN>.txt: its first line `<mode> <group>`, then one `shown <file>` per line shown. warnsOf reads that record.
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { tokensOf } from './tokens.mjs';
 
 // the one place for the thresholds: a file is in the table when `dependents` or more files import it, or it had `fixes` or more fix

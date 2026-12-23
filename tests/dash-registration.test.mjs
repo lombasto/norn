@@ -47,11 +47,11 @@ test('each stream source refreshes its consumers even when it also refreshes the
     ['rec', 'runs', 'lanes runs spend slop tests records dwarves roadmap settings adopt'],
     ['rec', 'records', 'lanes runs spend slop tests context records dwarves roadmap settings adopt'],
     ['rec', 'adopt', 'adopt'], ['rec', 'waivers', 'slop'],
-    ['rec', 'deliverables', 'lanes dwarves roadmap'], ['rec', 'mail', 'lanes runs records'], ['rec', 'collide', 'lanes'],
+    ['rec', 'deliverables', 'lanes runs dwarves roadmap'], ['rec', 'mail', 'lanes runs records'], ['rec', 'collide', 'lanes'],
     ['derived', 'ledger', parts + ' records ledger'], ['derived', 'docs', parts + ' docs'], ['derived', 'ins', parts + ' docs'],
     ['derived', 'dlv', parts + ' lanes'], ['derived', 'branches', parts + ' lanes'],
     ['derived', 'reading', parts], ['derived', 'live', parts], ['derived', 'account', parts],
-    ['derived', 'roadmap', parts + ' lanes roadmap'], ['derived', 'plan', parts + ' lanes'], ['derived', 'guard', parts], ['state', '', 'settings'],
+    ['derived', 'roadmap', parts + ' lanes roadmap'], ['derived', 'plan', parts + ' lanes'], ['derived', 'lanes', parts + ' lanes'], ['derived', 'guard', parts], ['state', '', 'lanes settings'],
   ]) {
     const why = keysOf(event, { file: key + '.jsonl', parts: [key] });
     for (const tab of Object.keys(PAGES)) assert.equal(refetchFor(tab, why).page, pages.split(' ').includes(tab), `${event} ${key}: ${tab}`);

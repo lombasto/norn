@@ -14,7 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { atomicWriteAsync, withDefaults } from './policy.mjs';
+import { atomicWriteAsync } from './atomic.mjs';
+import { withDefaults } from './policy.mjs';
 import { tokensOf } from './tokens.mjs';
 import { areaOf, areaTableAt } from './codemapgraph.mjs';
 import { headerOf, langOf, topNames } from './codemeaning.mjs';
@@ -148,7 +149,7 @@ async function readStore(state) {
   const j = JSON.parse(t);   // a broken file throws: a write must not replace what it cannot read
   return j?.v === SUMMARY.v && j.areas && typeof j.areas === 'object' ? j : empty();   // another version: written again, not read
 }
-async function saveStore(state, st) { await fs.promises.mkdir(path.dirname(summaryFile(state)), { recursive: true }); await atomicWriteAsync(summaryFile(state), JSON.stringify(st, null, 1)); }
+const saveStore = (state, st) => atomicWriteAsync(summaryFile(state), JSON.stringify(st, null, 1), { dir: true });
 
 /** a stored entry against its input's hash now -> 'missing' | 'fresh' | 'stale' | 'pinned' | 'pinned-stale' (readSummaries' states) */
 export const stateOf = (e, h) => !e || (!e.text && !e.pinned) ? 'missing' : e.pinned ? (e.pinned.hash === h ? 'pinned' : 'pinned-stale') : e.hash === h ? 'fresh' : 'stale';
@@ -213,7 +214,7 @@ export function nextArea({ inputs, store, tried, now }) {
 async function markTried(state, area, why, now) {   // null why: written, the mark goes
   let t; try { t = JSON.parse(await fs.promises.readFile(triedFile(state), 'utf8')); } catch { t = {}; /* none or broken: a fresh list of marks (they only delay the tick) */ }
   if (why) t[area] = { at: new Date(now).toISOString(), why }; else if (t[area]) delete t[area]; else return;
-  await fs.promises.mkdir(path.dirname(triedFile(state)), { recursive: true }); await atomicWriteAsync(triedFile(state), JSON.stringify(t, null, 1));
+  await atomicWriteAsync(triedFile(state), JSON.stringify(t, null, 1), { dir: true });
 }
 
 /** the route of a summary: the second voice's (voiceRoute), at the policy table's `summary` class in place of its first (review) row */

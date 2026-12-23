@@ -219,6 +219,9 @@ export function createDashboard(o) {
   const inflight = new Set(), track = pr => { const d = () => inflight.delete(pr); inflight.add(pr); pr.then(d, d); return pr; };
   const kids = new Set(), shut = () => Promise.reject(fail(503, 'The dashboard is closing'));
   const kid = (exe, args, opt) => (closing ? shut() : gated(projectArg(args), () => (closing ? shut() : run(exe, args, { ...opt, kids }))));   // closing again: it may have waited out a write
+  // a refresher's child that failed is asked again by itself (nothing it reads need change for that): ttl after it ended (at), then twice as
+  // long each time in a row (fails), at most every 5 min
+  const retryDue = (at, fails, ttl) => Date.now() - at >= Math.min(ttl * 2 ** Math.min(fails - 1, 10), 300e3);
   const PKEY = '\u0000progress:', pview = f => ({ get: () => cache.get(PKEY + f), set: (_f, v) => cache.set(PKEY + f, v) });
   // W9D1 (PLAN-W9 3.4): the route modules, built before any timer starts, so one that stops the start leaves nothing running. cx is what
   // the core hands each: a service declared further down is reached through a call (built now, it would be read before its line), the
@@ -231,7 +234,7 @@ export function createDashboard(o) {
     token, boot, get remote() { return remote; }, get pairing() { return pairing; }, get remoteRaw() { return remoteRaw; }, setRemote, listenPort: () => server.address()?.port, kids, statSig: f => statSig(f), pollStore: p => pollStore(p), hooks: (k, ...a) => hooks(k, ...a), primeFor: ps => primeFor(ps), timingView: () => timingView(),   // files, remote, stream, speed
     get syncL() { return syncL; }, startSyncLoop: m => startSyncLoop(m),   // Settings > Sync starts the loop after a join applied
     get closing() { return closing; }, cliEnv, hoOf, plain, STREAM_MAX,   // the scan starts no worker once closing; the chat's env, hand-offs and stream cap
-    asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
+    asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p), retryDue };
   const { mods, routeOf } = routeModules(o.routes ?? ROUTES, cx), hooks = (k, ...a) => mods.filter(m => m[k]).map(m => m[k](...a));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
@@ -289,12 +292,11 @@ export function createDashboard(o) {
   // pause, the paused hand-offs; the modes and their one-line effects (the header's pause menu)
   const pauseOfP = p => { for (const f of pausedFiles(p)) { const raw = readText(f); if (raw !== null) return parsePause(raw, f); } return null; };
   const pauseView = ps => {
-    const p = ps.find(x => pauseOfP(x)) ?? null, pz = p ? pauseOfP(p) : null, runs = ps.flatMap(x => runsOf(st(x)).filter(r => r.state === 'queued' || pauseState(r)).map(r => ({ ...r, project: x.name })));   // strip-speed S1: only the runs it counts are copied (every run was 16 ms of each /api/strip)
-    const row = r => ({ run: r.id, lane: r.data.lane ?? null, project: r.project, stage: r.data.stage ?? null });
+    const p = ps.find(x => pauseOfP(x)) ?? null, pz = p ? pauseOfP(p) : null, runs = ps.flatMap(x => runsOf(st(x)).map(r => [r.state === 'queued' ? 'queued' : pauseState(r, st(x).items), { run: r.id, lane: r.data.lane ?? null, project: x.name, stage: r.data.stage ?? null }]));
+    const of = k => runs.filter(([s]) => s === k).map(([, r]) => r);
     return { pause: pz ? { ...pz, project: p.name, says: PAUSE_MODES[pz.mode].says, checkins: stopsCheckins(pz) } : null,
       modes: Object.entries(PAUSE_MODES).map(([mode, m]) => ({ mode, ...m })),
-      waiting: { held: holdsStarts(pz) ? runs.filter(r => r.state === 'queued').length : 0, asked: runs.filter(r => pauseState(r) === 'asked').map(row),
-        handoffs: runs.filter(r => pauseState(r) === 'handoff').map(row) } };
+      waiting: { held: holdsStarts(pz) ? of('queued').length : 0, asked: of('asked'), handoffs: of('handoff') } };
   };
 
   // ---------- budget (machine) + policy (project) ----------
@@ -315,8 +317,8 @@ export function createDashboard(o) {
   // bytes (lib/slop/store.mjs): a GET stats it. dash-speed S13 read it whole on each change - every few answers on a live machine
   const refusedOf = p => keep('refused ' + p.state, [refusalsFile(p.state)], rows => rows.filter(r => r && Date.parse(r.at) >= 0));   // every refusal, oldest first
   // dash-speed S5 (PLAN.md 2.2): no GET and no stream kick starts a process. ONE machine-wide refresher, at boot and every o.refreshMs
-  // (1 s), starts every child: per project the origin's repo once, the deliverables every deliverablesTtlMs; the roadmap and the plan once a page asked (rmDue;
-  // the plan on a records change or a git move - branches.json, the repo's ref files: their mtime - at most every planTtlMs), and the
+  // (1 s), starts every child: per project the origin's repo once, the deliverables every deliverablesTtlMs; the roadmap and the plan once a page asked (rmDue,
+  // planDue: on a records change, a git move - branches.json, the repo's ref files: their mtime - or, the plan, a pause), and the
   // instruction scan's worker once asked. It runs in its own snapshot, flagged, so a test can tell its starts from a request's.
   const gitSig = async p => (await Promise.all([branchesFile(p.state), ...(p.root ? ['refs/heads', 'refs/remotes/origin', 'packed-refs'].map(f => path.join(p.root, '.git', f)) : [])].map(f => statA(f).then(s => s?.mtimeMs ?? '-')))).join('|');
   // S13: one step per loop turn. A start blocks the loop for its spawn (40-100 ms each on Windows) and the boot run made two per
@@ -327,7 +329,7 @@ export function createDashboard(o) {
     speed.step('agents', () => cx.use('runs').sampleAgents());
     await speed.step('spend', () => cx.use('spend').refreshSpend()); if (closing) return;   // once per turn, not per project: the kept spend is machine-wide
     for (const p of [...projects]) for (const [name, step] of [['deliverables', () => cx.use('lanes').refreshDlv(p)], ...mods.filter(m => m.refresh).map(m => [path.basename(m.file, '.mjs'), () => m.refresh(p)]),
-      ['plan', async () => { const { plans, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); }]]) { if (closing) return; speed.step(`${name} ${p.name}`, step); await turn(); }
+      ['plan', async () => { const { plans, planDue, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = (await Promise.all([rmSig(p), gitSig(p), ...pausedFiles(p).map(statSig)])).join('#'); if (planDue(c, basis)) refreshPlan(p, c, basis); }]]) { if (closing) return; speed.step(`${name} ${p.name}`, step); await turn(); }
   }
   const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => track(asRefresher(refresh)).catch(() => { /* a step threw: the next tick runs them again */ });
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();

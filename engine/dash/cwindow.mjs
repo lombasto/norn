@@ -18,7 +18,7 @@
 // panel left, the conversation right, grown to the left so the conversation stays put); docked, the panel opens over the page beside the
 // dock; on a phone it is the sheet's Inbox tab. Four views (Needs you, Now, Orders, Resolved: the house limit), each drawn by the inbox's
 // own code (o.inbox(view) -> HTML: pages/inbox.mjs inboxPanel, the question card), read when the panel shows, on a view change and on
-// inboxPoke() (index.html: a records line on the state stream). X2e: no page draws the cards, so the panel draws every view on every
+// inboxPoke() (index.html: a records line on the state stream; for Now, whatever the Lanes page reads again on). X2e: no page draws the cards, so the panel draws every view on every
 // page (one id per card). question(id) opens the window on a question (a #q=Q-n link: questionOf).
 // X2a (X2-PLAN 3, RM-a-104): the window feeds itself. Shown with a project (or its project changed) it reads its project's feed
 // (o.home: GET /api/home) and on feedPoke() (index.html: a stream event with a key of FEED_KEYS), one read out at a time (pokes meanwhile
@@ -64,7 +64,7 @@ import { icon } from './icons.mjs';
 import { esc } from './cells.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
 /** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
-export const FEED_KEYS = ['records', 'runs', 'state'];
+export const FEED_KEYS = ['records', 'runs', 'deliverables', 'state'];
 const VIEWS = [['needs', 'Needs you', 'bell'], ['now', 'Now', 'play'], ['orders', 'Orders', 'orders'], ['resolved', 'Resolved', 'done']];
 /** a link's hash -> the question id it opens the window on (#q=Q-n, a home's Q-b-n too), else null */
 export const questionOf = h => /^#q=(Q-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/.exec(h ?? '')?.[1] ?? null;
@@ -335,8 +335,8 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
      *  opens with its panel on Needs you, the id marked (a question answered since: Resolved) */
     question(id = null) { const was = pOn; qOn = id || null; qGo = !!qOn; if (qOn) inbox.dataset.q = qOn; else delete inbox.dataset.q; view = 'needs'; s.panel = true; pane = 'inbox'; save();
       if (shown().mode === 'minimized') set(s.open, false); else place(); if (was) fill(); },
-    /** what the panel shows may have changed (a records line on the state stream, an answer sent): read it again if it is shown */
-    inboxPoke() { if (pOn) fill(); },
+    /** what the panel shows may have changed (a records line on the state stream, an answer sent): read it again if it is shown; v: only the view v may have */
+    inboxPoke(v = null) { if (pOn && (!v || v === view)) fill(); },
     /** X2a: the feed may have changed (a stream event with a key of FEED_KEYS): read it again if the window hosts the conversation */
     feedPoke() { if (hosting) feed(); },
     /** X2a: the "/" menu again (index.html: the box emptied by a send) */

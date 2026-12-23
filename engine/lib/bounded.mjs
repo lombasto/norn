@@ -1,15 +1,15 @@
 // The bounded child and the jobguard helper it runs under, split out of jobguard.mjs (git-perf S1) so the git modules (dlvgit,
 // gitfacts, claimsref, overlap, ...) import a leaf: jobguard.mjs reaches strays -> records, and every module importing it joined that
 // import cycle. The helper is C# (jobguard.cs) compiled on first use with the csc.exe of .NET Framework 4 (every Windows 10 / 11; no
-// native npm build), cached as <tmp>/meta-jobguard-<source sha>.exe. No csc / compile failure = null: callers go on unguarded.
+// native npm build), cached as <temp>/norn/meta-jobguard-<source sha>.exe. No csc / compile failure = null: callers go on unguarded.
 // Its `run` verb (the bounded child) has a native twin, norn-jobguard (engine/jobguard-rs, a Rust part: ~17 ms less per call, RM-26
 // S6B), same contract; boundedSync / boundedAsync take it when it is built (runExe), else the C# helper (a machine without cargo).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { scratchHome, scratchRoot } from './scratch.mjs';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'jobguard.cs');
 const CSC = ['Framework64', 'Framework'].map(f => path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', f, 'v4.0.30319', 'csc.exe'));
@@ -32,14 +32,14 @@ function jobguardSettle(p, ok) {
 }
 
 /** the helper's path when it is already compiled (never compiles), else null: kills.mjs lists processes with it, without a stall */
-export function jobguardCached({ platform = process.platform, dir = os.tmpdir(), csc = CSC } = {}) {
+export function jobguardCached({ platform = process.platform, dir = scratchRoot(), csc = CSC } = {}) {
   const p = jobguardPlan({ platform, dir, csc });
   return p && !p.c ? p.exe : null;
 }
 
 /** the compiled helper's path (compiled once per source version), or null off Windows / without csc. Blocks while it compiles:
  * a process with a heartbeat (the supervisor) uses jobguardExeAsync */
-export function jobguardExe({ platform = process.platform, dir = os.tmpdir(), csc = CSC } = {}) {
+export function jobguardExe({ platform = process.platform, dir = scratchHome(), csc = CSC } = {}) {
   const p = jobguardPlan({ platform, dir, csc });
   if (!p?.c) return p?.exe ?? null;
   const r = spawnSync(p.c, CSC_ARGS(p.tmp), { encoding: 'utf8', windowsHide: true, timeout: 60000 });
@@ -48,7 +48,7 @@ export function jobguardExe({ platform = process.platform, dir = os.tmpdir(), cs
 
 /** jobguardExe without blocking the event loop (CI-RED-D5B3788: a first-use compile in a fresh TEMP stopped the supervisor's
  * heartbeat for the whole csc run - seconds under load - and a sweep marked the live run lost). Resolves the path or null. */
-export function jobguardExeAsync({ platform = process.platform, dir = os.tmpdir(), csc = CSC, timeoutMs = 60000 } = {}) {
+export function jobguardExeAsync({ platform = process.platform, dir = scratchHome(), csc = CSC, timeoutMs = 60000 } = {}) {
   const p = jobguardPlan({ platform, dir, csc });
   if (!p?.c) return Promise.resolve(p?.exe ?? null);
   return new Promise(res => {

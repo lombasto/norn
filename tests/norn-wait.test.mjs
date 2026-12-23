@@ -54,17 +54,45 @@ test('each kind wakes it, from the state file alone; an event of a kind not aske
   assert.equal((await w).why, 'timeout', 'a run event does not wake a questions-only waiter');
 });
 
+// 22 December: 36 merges reached a waiting controller 16 min late at the median - the beat had latched them within 2 min, but the wait read the scan's list
+test('a merge is told as the beat knows it: from GitHub\'s answer and the beat\'s main, not from the older branch scan; the scan that catches up says nothing new', async () => {
+  const s = tmp(), url = 'https://github.com/o/r/pull/4', cache = state => writeJson(path.join(s, 'deliverables-pr.json'), { [url]: { state } }), beat = sha => writeJson(path.join(s, 'beat.json'), { sha });
+  branches(s, { prs: [pr(4)] }); cache('OPEN'); beat('a'.repeat(40));
+  const o = fast({ kinds: ['prs', 'main'], timeoutMin: 0.1 }), w = wake(s, o);
+  await later(30, () => { cache('MERGED'); beat('b'.repeat(40)); });
+  let lines = (await w).lines;
+  if (lines.length < 2) lines = [...lines, ...(await wake(s, o)).lines];   // the two files are two writes: a waiter may return between them
+  assert.deepEqual(lines, ['pr #4 open -> merged (norn/a/x4)', 'main moved aaaaaaa -> bbbbbbb']);
+  branches(s, { main: 'b'.repeat(40), prs: [pr(4, 'merged')] });
+  assert.equal((await wake(s, fast({ kinds: ['prs', 'main'], timeoutMin: 0 }))).why, 'timeout', 'told once');
+});
+
 test('queued mail and events since the last return are told at once: the next waiter starts at the cursor, nothing is lost between calls', async () => {
   const s = tmp(), r = startRun(s);
   let got = await wake(s, fast({ kinds: ['runs'], timeoutMin: 0 }));
   assert.equal(got.why, 'timeout', 'the first waiter starts at the end of the logs (no replay of history)');
   rec(s, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } });   // while nobody waits
   got = await wake(s, fast({ kinds: ['runs'] }));
-  assert.equal(got.why, 'events'); assert.deepEqual(got.lines, ['run RUN-1 exited (done)']);
+  assert.equal(got.why, 'events'); assert.deepEqual(got.lines, ['run RUN-1 exited (done) lane demo']);
   assert.equal((await wake(s, fast({ kinds: ['runs'], timeoutMin: 0 }))).why, 'timeout', 'told once');
   mailCtl(s, r, 'queued');
   got = await wake(s, fast({ kinds: ['mail'], timeoutMin: 0 }));
   assert.equal(got.why, 'events'); assert.match(got.lines[0], /^MAIL-1 from RUN-1: queued/);
+});
+
+// 21 December: 32 of a controller's 61 lines were "run RUN-n exited (done)", and it asked four other commands what had moved
+test('a run\'s line names its lane and stage at every event; a hand-off says as which run it goes on, or that it is not resumed', async () => {
+  const s = tmp(), run = (ev, data, id, by = 'launcher') => rec(s, { kind: 'run', ev, by, id, data }).id, spec = { kind: 'fake', lane: 'gen', stage: 'S2' };
+  const a = run('start', spec), told = async () => (await wake(s, fast({ kinds: ['runs'], timeoutMin: 0 }))).lines;
+  await told();   // the cursor
+  run('end', { exit: 0, outcome: 'handoff' }, a); const q = run('queue', { ...spec, resume_of: a }); run('resume', { next: q }, a);
+  assert.deepEqual(await told(), [`run ${a} exited (handoff) lane gen S2, goes on as ${q}`, `run ${q} queued lane gen S2, resumes ${a}`]);
+  const b = run('start', { ...spec, resume_of: a }); run('fill', { next: b }, q);
+  assert.deepEqual(await told(), [`run ${b} running lane gen S2, resumes ${a}`, `run ${q} filled lane gen S2, resumes ${a}, goes on as ${b}`].map((l, i) => (i ? `run ${q} filled lane gen S2, goes on as ${b}` : l)));
+  run('end', { exit: 0, outcome: 'handoff' }, b); run('resume', { refused: 'cap 4 reached' }, b);
+  assert.deepEqual(await told(), [`run ${b} exited (handoff) lane gen S2`, `run ${b} is not resumed lane gen S2: cap 4 reached`]);
+  const c = run('start', { kind: 'fake', lane: 'gen' }); run('kill', { why: 'x' }, c, 'controller');
+  assert.deepEqual(await told(), [`run ${c} running lane gen`, `run ${c} killed lane gen`]);
 });
 
 test('the timeout: nothing asked for happens -> why timeout after timeoutMin; the cap ends it first whatever timeoutMin says', async () => {

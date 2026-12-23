@@ -9,13 +9,14 @@ import path from 'node:path';
 import { memo } from '../../lib/livestate.mjs';
 import { homeOf as homeIdOf, laneId, copyItems, copyItemsAsync } from '../../lib/records.mjs';
 import { hbPath, hbLate, STALE_MS } from '../../lib/heartbeat.mjs';
+import { authFile, readAuth } from '../../lib/authguard.mjs';
 import { sweptCpu } from '../../lib/cpu.mjs';
 import { intentWords } from '../../lib/stopintent.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
-import { lanesState, laneNeedsOf, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
+import { lanesState, lanesLapse, laneNeedsOf, workOn, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
 import { lanePolicy } from '../../lib/lifecycle.mjs';
 import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
@@ -136,8 +137,10 @@ export default cx => {
         for (const r of dl?.val?.rows ?? []) if (r.pr) rows[r.id] = { ...rows[r.id], install: r.target === 'install', installed: r.state === 'installed' };
         return { rows }; }),
       // the fill walk's rows, asked for only while a lane has a queued run (planOf notes that a page wants the plan; the refresher runs it)
-      queue: pl?.upnext ? keepW(p, 'queue', plans.get(p.name).at, () => ({ at: new Date(plans.get(p.name).at).toISOString(), rows: Object.fromEntries(pl.upnext.filter(u => u.terms).map(u => [u.id, { ready: u.ready, terms: u.terms }])) })) : null,
+      queue: pl?.upnext ? keepW(p, 'queue', plans.get(p.name).at, () => queueOfWalk(plans.get(p.name).at, pl.upnext)) : null,
       roadmap: tree && !tree.error ? keepW(p, 'roadmap', tree, () => roadmapLeft(itemsOf(tree), home?.id ?? null)) : null,
+      // a login episode the probe reclassed: without it a run that ended on a vendor outage read "no login needed" while one was
+      auth: keepW(p, 'auth', readText(authFile(p.state)), () => readAuth(p.state)),
       paths: readJsonS(lanePathsFile(p.state)), probe: readJsonS(laneRulesFile(p.state)),
       notes: keepW(p, 'notes', JSON.stringify(notes), () => notes), briefs: keepW(p, 'briefs', JSON.stringify(briefs), () => briefs) };
     kept?.set(p.state, w); return w;
@@ -147,7 +150,7 @@ export default cx => {
   // cross-home conflicts, the open collision cases of collide.json (RM-a-50 S3), the subject run's Pause / pausing / Resume (RM-37).
   // o: laneRows' { all, pick }
   function rowsOf(p, o = {}) {
-    const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {}, s = st(p), pz = l => pauseState(s.items[l.run]), co = collideOf(p, pol);
+    const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {}, s = st(p), pz = l => pauseState(s.items[l.run], s.items), co = collideOf(p, pol);
     return laneRows(worldOf(p), { ...o, fixes: fixFacts(p.state) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(co.has(l.name) && l.state !== 'archived' ? { collide: co.get(l.name) } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
   }
   // RM-a-50 S3: lane -> its open collision cases, one per row of the tick's collide.json on each of its two lanes (side: 'lane' the later
@@ -246,13 +249,13 @@ export default cx => {
   async function laneDetail(p, lane) {
     const items = st(p).items;
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
-    const s = lanesState(worldOf(p), { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
+    const world = worldOf(p), s = lanesState(world, { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
     const [sv] = await Promise.all([s.group === 'away' ? null : cx.use('spend').savedOf(p), primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
     const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const notes = notesFile.map(readText).find(t => t !== null) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
-    return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, rows: dl }),
+    return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, work: workOn(world) }),
       asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
@@ -282,14 +285,15 @@ export default cx => {
   }
   // DELIVERABLES-SPEC 3: `norn deliverables --json --all` in a child process (git never blocks a poll), per project, run by the
   // refresher (at boot, then every o.deliverablesTtlMs, 60 s) and served from its cache. The child keeps its own git cache in the state
-  // dir. Never waits on git: before the first answer it returns { rows: [], pending: true } (the stream's derived event re-renders).
+  // dir. Never waits on git: before the first answer it returns { rows: [], pending: true } (the stream's derived event re-renders). A read
+  // that failed keeps the last rows beside its error: none of them read as if no deliverable had a PR.
   const dlv = new Map();
   function refreshDlv(p) {
     let c = dlv.get(p.name);
     if (!c) { c = { at: 0, val: null, busy: null }; dlv.set(p.name, c); }
     if (!c.busy && Date.now() - c.at > (o.deliverablesTtlMs ?? 60000)) {
       c.busy = (p.file ? kid(process.execPath, [META_CLI, 'deliverables', '--json', '--all', '--project', p.file, '--state', p.state], { timeout: 120000 }).then(s => JSON.parse(s)) : Promise.resolve({ rows: [] }))
-        .catch(e => ({ rows: [], error: 'deliverables: ' + String(e.message).slice(0, 300) }))
+        .catch(e => ({ rows: c.val?.rows ?? [], error: 'deliverables: ' + String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, rows: (v.rows || []).map(r => ({ ...r, project: p.name })) }; c.sig = dlvHash(c.val.rows, c.val.error, Math.floor(Date.now() / 3600e3)); c.at = Date.now(); c.busy = null; return c.val; });
     }
   }
@@ -297,15 +301,32 @@ export default cx => {
   const backlogOf = ps => backlogOfParts(ps.map(p => ({ name: p.name, d: deliverablesOf(p), max: backlogMax(policyOf(p).policy) })));
   // META-PLAN R1: the plan = `norn plan --json` in a child process (the fill walk samples the CPU for 1 s and asks git: never on a
   // poll), per project once a page asked, run by the refresher; before the first answer { pending: true }. R2: with the dashboard's
-  // own budget file, so the Plan's weekly stop is the one every other tab shows (one source)
-  const plans = new Map();
-  const planOf = p => { let c = plans.get(p.name); if (!c) { c = { at: 0, val: null, busy: null, basis: null }; plans.set(p.name, c); }   // the refresher's next tick runs it
+  // own budget file, so the Plan's weekly stop is the one every other tab shows (one source). at: when its last good answer came, tried: when
+  // its last child ended (fails: how many failed in a row), asked: the last request that showed it, due: ask now (none yet, a requeue)
+  const plans = new Map(), PLAN_OLD_MS = 300e3;
+  const planOf = p => { let c = plans.get(p.name); if (!c) { c = { at: 0, tried: 0, fails: 0, asked: 0, due: true, val: null, busy: null, basis: null }; plans.set(p.name, c); }   // the refresher's next tick runs it
+    c.asked = Date.now();
     return c.val ? { ...c.val, pending: false } : { project: p.name, pending: true }; };
+  /** the refresher's test (basis: the records', git's and the pause files' sigs now): when due; after a failure by the clock alone (cx.retryDue);
+   *  on a new basis at most every planTtlMs; and while a page shows it every 5 min - what a queued run waits for (the usage guard, a login,
+   *  a free slot) goes by with no record */
+  const planDue = (c, basis) => { const now = Date.now(), ttl = o.planTtlMs ?? 30000;
+    return !c.busy && (c.due || (c.fails ? cx.retryDue(c.tried, c.fails, ttl) : now - c.tried > ttl && (c.basis !== basis || (now - c.at > PLAN_OLD_MS && now - c.asked < PLAN_OLD_MS)))); };
   function refreshPlan(p, c, basis) {
-    c.basis = basis;
+    c.basis = basis; c.due = false;
     c.busy = kid(process.execPath, [META_CLI, 'plan', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state, ...(o.budgetFile ? ['--budget', o.budgetFile] : [])], { timeout: 120000 }).then(s => JSON.parse(s))
-        .catch(e => ({ error: String(e.message).slice(0, 300) }))
-        .then(v => { c.val = { ...v, project: p.name }; c.at = Date.now(); c.busy = null; c.hash = planHash(v, Math.floor(Date.now() / 3600e3)); return c.val; });
+        .then(v => { c.at = Date.now(); c.fails = 0; return v; }, e => { const why = String(e.message).slice(0, 300); c.fails++; return c.val && !c.val.error ? { ...c.val, failed: why } : { error: why }; })
+        .then(v => { c.val = { ...v, project: p.name }; c.tried = Date.now(); c.busy = null; c.hash = planHash(v, Math.floor(Date.now() / 3600e3)); return c.val; });
+  }
+  // a lane's state changes by the clock too - a time rule of its answer comes (a hold ends, a hand-off got no next session), a running run goes
+  // silent - and no file says so: the page kept the old words until some record came. The stream's part lanes = the last such moment (told at
+  // most once a minute: a late beat's line counts seconds) and the silent runs, by the kept fold and one stat per running run
+  const lapsed = new Map();   // p.name -> { at, told }
+  async function clockSig(p) {
+    const s = cx.stCached(p), now = Date.now(), at = lanesLapse(s.items, now), l = lapsed.get(p.name);
+    if (at > (l?.at ?? 0) && now - (l?.told ?? 0) >= 60e3) lapsed.set(p.name, { at, told: now });
+    const silent = await Promise.all(runsOf(s).filter(r => r.state === 'running').map(async r => (now - await fs.promises.stat(hbPath(p.state, r.id)).then(x => x.mtimeMs, () => Date.parse(r.created)) > STALE_MS ? r.id : null)));
+    return [lapsed.get(p.name)?.at ?? 0, ...silent.filter(Boolean)].join(' ');
   }
   return {
     routes: {
@@ -356,7 +377,7 @@ export default cx => {
     },
     // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
     prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state), collideFile(p.state)], stats: [briefsDirOf(p)] }),
-    sig: p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-' }),   // the deliverables' and the plan's content hashes: the stream's `derived` parts dlv, plan
-    share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, refreshPlan },
+    sig: async p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-', lanes: await clockSig(p) }),   // the stream's `derived` parts dlv, plan (their content hashes) and lanes
+    share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, planDue, refreshPlan },
   };
 };

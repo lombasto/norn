@@ -9,6 +9,7 @@ import { laneNameIn } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { runWord } from './map.mjs';
 import { lanesState, stateLine, factWords } from './lanestate.mjs';
+import { endMs } from './runchain.mjs';
 
 // fair-slots item 3 + owner 2026-11-23: the priority of the lane's subject run (data.priority; none = the fill's default P2, said so);
 // live = queued, claimed or running: only then can it be changed; no run = null
@@ -68,10 +69,10 @@ function stripsOf(items, now) {
     for (const r of rs.sort((a, b) => runNum(a.id) - runNum(b.id))) { const k = r.data.stage ?? ''; (stages.get(k) ?? stages.set(k, []).get(k)).push(r); }
     return [lane, [...stages.values()].sort((a, b) => runNum(a.at(-1).id) - runNum(b.at(-1).id)).flatMap(st => { let rounds = 0; const round = new Map();
       return st.map((r, i) => {
-        const [cls, word] = QUEUED.includes(r.state) ? ['idle', 'queued'] : runWord(r), e = r.history.findLast(h => h.ev === 'end')?.ts, p = ids.get(r.data.resume_of);
+        const [cls, word] = QUEUED.includes(r.state) ? ['idle', 'queued'] : runWord(r), e = endMs(r), p = ids.get(r.data.resume_of);
         const link = !i || STANDING.includes(r.data.kind) ? null : p?.end?.outcome === 'handoff' ? 'handoff' : 'round';
         round.set(r.id, link === 'handoff' ? round.get(p.id) ?? rounds : ++rounds);
-        return { id: r.id, ...doerOf(r), cls, word, stage: r.data.stage ?? null, min: QUEUED.includes(r.state) ? null : Math.max(0, Math.round(((e ? Date.parse(e) : now) - Date.parse(r.created)) / 60000)),
+        return { id: r.id, ...doerOf(r), cls, word, stage: r.data.stage ?? null, min: QUEUED.includes(r.state) ? null : Math.max(0, Math.round(((e || now) - Date.parse(r.created)) / 60000)),
           link, of: link === 'handoff' ? p.id : link ? st[0].id : null, round: round.get(r.id), helpers: helpers[r.id] ?? 0, by: r.history.find(h => h.ev === 'start' || h.ev === 'queue')?.run ?? null }; }); })]; }));
 }
 // a lane's open question (the strip's "!" bead): the newest open question that names the lane

@@ -13,7 +13,8 @@ import { landedOf, dlvMerged } from '../engine/lib/dlvmerge.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
-import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone, formatDeliverable } from '../engine/lib/deliverables.mjs';
+import { renderDeliverable } from '../engine/dash/ui.mjs';
 import { dlvCopyRow } from '../engine/lib/roadmap.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
 import { claimFree } from '../engine/lib/tick.mjs';
@@ -73,6 +74,21 @@ test('rm26: a superseded deliverable whose PR merged long ago ships, is supersed
   const repo = mkTmp('lt-rm26-repo-'); g(repo, 'init', '-q', '-b', 'main'); write(repo, 'a', 'a'); commitAll(repo, 'init');
   const rows = deliverablesView({ stateDir: state, project: { name: 't', root: repo, deliverables: { target: 'main' } }, now: NOW }).rows;
   assert.equal(rows[0].prs[0].state, 'merged');
+  // 22 December: 43 landed ones read "PR #28 open (stuck)" and nine superseded ones "cannot tell if merged"
+  assert.deepEqual([rows[0].pr.state, rows[0].pr.stuck], ['merged', false], 'nobody asked GitHub about it: it merged with its deliverable, it is not stuck');
+  assert.match(formatDeliverable(rows[0]), /^\S+ superseded .*PR #28 \| superseded by 3a55f8fc8: its branch merged on main as PR #28/);
+  const html = renderDeliverable({ ...rows[0], state: 'unknown' }, { now: NOW });
+  assert.match(html, /superseded<\/span>[^]*by <span class="mono">3a55f8fc8<\/span>: its branch merged on main/); assert.doesNotMatch(html, /cannot tell<|deliverables ask|deliverables park/);
+});
+
+test('a merged deliverable whose PR GitHub was never asked about: the PR merged with it, not open for days', () => {
+  const state = mkTmp('lt-asked-'), repo = mkTmp('lt-asked-repo-'); g(repo, 'init', '-q', '-b', 'main'); write(repo, 'a', 'a'); commitAll(repo, 'init');
+  const d = dlv(state, 'x', { repo: repo.replace(/\\/g, '/') }, -200); prEv(state, d, 24, -199);
+  const row = () => deliverablesView({ stateDir: state, project: { name: 't', root: repo, deliverables: { target: 'main' } }, now: NOW }).rows[0];
+  assert.deepEqual([row().pr.state, row().pr.stuck], ['open', true], 'not merged, open past policy.pr.stuck_h');
+  mergedEv(state, d, 24, -190);
+  assert.deepEqual([row().state, row().pr.state, row().pr.stuck], ['merged', 'merged', false]);
+  assert.match(formatDeliverable(row()), /merged .*PR #24/); assert.doesNotMatch(formatDeliverable(row()), /open|stuck/);
 });
 
 test('solve-shack model-tab-residual-trail: parked "archive refused" with DLV-24 merged -> asks nothing until the scan, Finished on the landing, archives', () => {
@@ -97,9 +113,9 @@ test('solve-shack model-tab-residual-trail: parked "archive refused" with DLV-24
 });
 
 // The lane's answer is its newest run's: the earlier landing (PR #5) is the run before, never the lane's state. The stopped run's commits
-// on main by git alone wait for the check-in's review (DEC-99); reviewed with a ruling the lane is Finished - and, its work landed by no
-// deliverable, it waits for your Archive: the tick archives it never
-test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier work landed waits for the review of that run, then for your Archive', () => {
+// on main by git alone wait for the check-in's review (DEC-99); reviewed with a ruling the lane is Finished, and the tick archives it after
+// its archive days, landed by a deliverable or not
+test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier work landed waits for the review of that run, then for its archive days', () => {
   const state = mkTmp('lt-review-');
   lane(state, 'p1'); const b = run(state, 'p1', -28, 'done'); const s = run(state, 'p1', -2, 'stopped');
   const d = dlv(state, 'p1', { run: b }); prEv(state, d, 5, -24); mergedEv(state, d, 5, -20);
@@ -108,9 +124,11 @@ test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier wo
   assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), [], 'unreviewed: not archived');
   assert.equal(loadState(state).items['L:p1'].state, 'active');
   rec(state, { kind: 'run', ev: 'review', id: s, by: 'checkin', data: { refs: ['DEC-99'] } }, -1);
-  assert.deepEqual(stateOf(state, 'p1'), ['finished', `Finished: ${s} landed on main (stopped; DEC-99)`, 'you', ['archive']]);
-  assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), [], 'reviewed: Finished, no rule of the tick - your Archive');
+  assert.deepEqual(stateOf(state, 'p1'), ['finished', `Finished: ${s} landed on main (stopped; DEC-99)`, 'Norn', ['archive']]);
+  assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), [], 'reviewed: Finished, and its 7 days run from that run\'s end');
   assert.equal(loadState(state).items['L:p1'].state, 'active');
+  assert.deepEqual(tickLanes(state, { now: NOW + 7 * 24 * H, git: noGit }).map(x => [x.id, x.rule, x.refused ?? null]), [['L:p1', 'finished', null]], 'its days are over: the tick archives it');
+  assert.equal(loadState(state).items['L:p1'].state, 'archived');
 });
 
 test('a deliverable copy: another home\'s merged DLV is merged and at its target, never DONE-not-merged', () => {
@@ -122,17 +140,20 @@ test('a deliverable copy: another home\'s merged DLV is merged and at its target
   const redone = dlvCopyRow(copy([{ ev: 'merged', ts: 't', data: { how: 'pr', pr: 7 } }, { ev: 'done', ts: 't2', data: {} }]));
   assert.equal(redone.state, 'done', 'a DONE after the merge = new work, not merged');
   assert.equal(mergeBacklog([m]).n, 0, 'a merged copy is not in the done-not-merged count');
+  assert.equal(dlvCopyRow(copy([]), Date.parse('2026-11-22T10:00:00Z')).days, 3, 'its age from its DONE, as this home\'s own rows');
+  const sup = dlvCopyRow(copy([{ ev: 'supersede', ts: 't', data: { by: 'DLV-b-7', why: 'home b landed it' } }], 'superseded'));
+  assert.deepEqual([sup.superseded, sup.at_target], [{ by: 'DLV-b-7', why: 'home b landed it', at: 't' }, true]);
 });
 
-// LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of the
-// check-in is the check-in's to lift, so it asks. A lane with no run and no deliverable has no delivery fact, whatever the scan says of
+// LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of a
+// check-in is the controller's to lift, so it asks. A lane with no run and no deliverable has no delivery fact, whatever the scan says of
 // its branches: the lane hooks of 20 November asked nothing of no-branch and on-main once the scan had read them, the owner's answer
 // names the delivery fact
-test('needs you: a parked lane with shipped work asks nothing; no branch left, nothing off main or unlanded work is the check-in\'s, so each asks', () => {
+test('needs you: a parked lane with shipped work asks nothing; no branch left, nothing off main or unlanded work is the controller\'s, so each asks', () => {
   const state = mkTmp('lt-needs-'), names = ['shipped-one', 'no-branch', 'on-main', 'has-branch'];
   for (const n of names) { lane(state, n); park(state, n, 'deferred'); }
   const d = dlv(state, 'shipped-one', { run: run(state, 'shipped-one', -25, 'done') }); mergedEv(state, d, 30); dlv(state, 'has-branch');
-  const ask = n => [stateOf(state, n)[2], todo(state, `L:${n}`)], each = [['Norn', null], ...names.slice(1).map(() => ['the check-in', 'parked lane'])];
+  const ask = n => [stateOf(state, n)[2], todo(state, `L:${n}`)], each = [['Norn', null], ...names.slice(1).map(() => ['the controller', 'parked lane'])];
   assert.deepEqual(names.map(ask), each, 'no branch scan yet: the shipped lane asks nothing, as on 20 November ([false, true, true, true])');
   fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date(NOW).toISOString(), refs: [{ name: 'norn/has-branch', merged: false }, { name: 'norn/on-main', merged: true }] }));
   assert.deepEqual(names.map(ask), each, 'the scan read: a branch is no delivery fact - no-branch and on-main still ask');
@@ -156,8 +177,8 @@ const project = repo => ({ name: 't', root: repo, deliverables: { target: 'main'
 
 // An earlier DONE landed, but a STOPPED stage can leave work without recording another deliverable or path. The lane's answer is that
 // stopped run's (the landing is the run before), from the scan read after its end - written here as the scan finds the repo: its commit
-// not on main (commit, branch-only), its worktree with an uncommitted file (dirty), nothing (clean). The tick archives none of them (no
-// deliverable landed the stopped run's work: no rule of the tick); the guard refuses work main lacks with the state's reason.
+// not on main (commit, branch-only), its worktree with an uncommitted file (dirty), nothing (clean). The tick archives none of them (the
+// clean one is Finished, its archive days run from the stopped run's end); the guard refuses work main lacks with the state's reason.
 const OFF1 = '1 commit not on main: no pull request, no run - open a pull request, or drop them';
 for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-work A: stopped after a landed delivery, ${work}`, () => {
   const { repo, tip } = repoWith('norn/next'), state = mkTmp('lt-next-');
@@ -171,11 +192,11 @@ for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-
   const off = ['commit', 'branch-only'].includes(work);
   scan(state, -1.2, { [s]: off ? { own: 1, on_main: 'no', how: null, took: null, reachable: true } : { own: 0, on_main: 'none', how: null, took: null, reachable: null } }, work === 'branch-only' ? [] : [{ path: repo, dirty: work === 'dirty' ? 1 : 0, ...(work === 'dirty' ? { files: ['wip'] } : {}) }]);
   const out = tickLanes(state, { now: NOW, project: project(repo) });
-  assert.deepEqual(out, [], 'the tick archives none: the stopped run\'s work has no deliverable');
+  assert.deepEqual(out, [], 'the tick archives none: work main lacks, or the stopped run ended 1.5 h ago');
   // the claim release reads the same answer (tick.mjs claimFree): the older landing (PR #51) is the run before, so it frees nothing
   assert.equal(claimFree(lanesState(laneWorld(state, { now: NOW })).find(x => x.lane === 'next')), null, 'no claim released as landed: the lane\'s answer is its stopped run\'s');
   if (work === 'clean') {
-    assert.deepEqual(stateOf(state, 'next'), ['finished', `Finished: ${s} made no commit (stopped; DEC-99)`, 'you', ['archive']], 'A2: no work left to land: Finished, your Archive');
+    assert.deepEqual(stateOf(state, 'next'), ['finished', `Finished: ${s} made no commit (stopped; DEC-99)`, 'Norn', ['archive']], 'A2: no work left to land: Finished, archived after its days');
     rec(state, { kind: 'lane', ev: 'archive', id: 'L:next', by: 'checkin', data: { why: 'nothing left' } }, -0.5);
     assert.equal(loadState(state).items['L:next'].state, 'archived');
   } else {
@@ -266,7 +287,7 @@ test('dlv-latch: a DONE run with no commit off main records no deliverable and i
   assert.deepEqual(loadDeliverables(state), {}, 'no deliverable record');
   park(state, 'plan', 'plan done, the build is held by its predecessor');
   // the records alone (no deliverable, no scan): the lane is its park, never a landing - no rule of the tick, no archive act
-  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in, indefinitely: plan done, the build is held by its predecessor', 'the check-in', []], 'a parked lane, nothing landed');
+  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in, indefinitely: plan done, the build is held by its predecessor', 'the controller', []], 'a parked lane, nothing landed');
   write(wt, 'b.txt', 'b'); const tip = commitAll(wt, 'feat: b');
   const r2 = run(state, 'plan', -3, 'done', { worktree: wt, brief: 'x.md' }), d = onRunDone(state, r2, { now: at(-2) });
   assert.equal(d.ev, 'create', 'one commit off main: a deliverable, as today');

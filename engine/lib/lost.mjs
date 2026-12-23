@@ -6,6 +6,7 @@ import { runsOf, tryRecord, drop } from './runrecords.mjs';
 import { STALE_MS, hbPath, bootMs, pidGone, hbLate } from './heartbeat.mjs';
 import { readJson, bootPath, runLog, bootEvidence, endEvidence } from './runfacts.mjs';
 import { sampleResources, loadPath } from './cpu.mjs';
+import { DEAD_CAUSES, relaunchable } from './handoffs.mjs';
 
 // ---------- lost sweep ----------
 export const hbAge = (state, it, now) => {
@@ -14,8 +15,7 @@ export const hbAge = (state, it, now) => {
   return { age: now - t, has: fs.existsSync(f) };
 };
 const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: a run within a minute of the boot is judged by its heartbeat
-// the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
-export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
+const UNBORN_MS = 30e3;       // the launcher writes the supervisor's pid into the first beat as soon as it spawned it
 // a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
 function dropEmptyBoot(state, it) {
   const log = runLog(state, it);
@@ -55,8 +55,13 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     const { age, has } = hbAge(state, it, t);
     const hb = has ? readJson(hbPath(state, it.id)) : null;
     let cause, why;
+    const ln = it.data.launcher, lg = Number.isInteger(ln?.pid) ? gone(ln.pid) : undefined;   // outside-kills S1: gone by this sweep (a live pid may be a reuse)
+    // the first beat, written by the launcher, still names no supervisor: none was spawned (RUN-1542 of one project: its launcher was cut off 4 s after the
+    // start record, and "stale" - maybe a stall - kept it from its relaunch)
+    const unborn = hb?.supervisor_pid === null && hb.pid == null;
     if (Date.parse(it.created) < bt - BOOT_SLACK_MS) { cause = 'boot'; why = `machine rebooted at ${new Date(bt).toISOString().slice(0, 19)}Z after the run started`; }
     else if (hb && gone(hb.supervisor_pid)) { cause = 'gone'; why = `supervisor pid ${hb.supervisor_pid} gone without an end record`; }
+    else if (unborn && (age > staleMs || (lg && age > UNBORN_MS))) { cause = 'no-start'; why = `no supervisor ${Math.round(age / 1000)} s after its start record: the run never started`; }
     else if (age <= staleMs || (has && hbLate(state, it, { now: t, staleMs, gone, age, cpu: sample }))) continue;   // late, not lost (hbLate: output advanced, or a busy CPU)
     // a stall (not a death) also goes stale - the supervisor may live on; the record names the cause
     else if (has) { cause = 'stale'; why = `heartbeat ${Math.round(age / 1000)} s old`; }
@@ -69,17 +74,12 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     why += said?.text ?? '';   // supervisor-trace S1: what node said on the way down
     // RM-a-90: a supervisor gone with no word from node was killed from outside (a tree kill of a reused parent pid): external, as an exit 143
     const external = cause === 'gone' && !said?.output;
-    const ln = it.data.launcher, lg = Number.isInteger(ln?.pid) ? gone(ln.pid) : undefined;   // outside-kills S1: gone by this sweep (a live pid may be a reuse)
     if (lg) why += `; its launcher pid ${ln.pid} (${ln.verb ?? '?'}) gone too`;
     if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started,
       launcher: ln ? { ...ln, gone: lg } : undefined, died_with_launcher: external && lg ? true : undefined }) })) lost.push(it.id);
   }
   return lost;
 }
-export const LOST_RESUME_MAX_AGE_MS = 24 * 3600e3;   // an older dead run is the check-in's (its worktree has moved on)
-// a lost run relaunchLost still has to judge (a check-in is the tick's own; a helper belongs to its parent)
-export const relaunchable = (it, now) => it.state === 'lost' && !it.review && DEAD_CAUSES.includes(it.lost?.cause) && !it.history.some(h => h.ev === 'resume')
-  && it.data.kind !== 'checkin' && it.data.role !== 'helper' && now - Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) <= LOST_RESUME_MAX_AGE_MS;
 // lost only says the beat stopped: once its supervisor and executor pids are gone and relaunchLost had its say, the sweep writes the
 // one end (crash, the lost why; Norn's own stop: stopped) and drops its heartbeat -> [ids ended]
 export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {

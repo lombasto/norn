@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { providerProblems } from './executors.mjs';
 import { expandPresets } from './presets.mjs';
 import { readText } from './fsnap.mjs';
@@ -47,6 +48,9 @@ export const pathKey = p => keyOfReal(realPath(p));
 /** pathKey on fs.promises */
 export const pathKeyA = async p => keyOfReal(await realPathA(p));
 export const metaRoot = (env = process.env) => fwd(env.META_ROOT || path.resolve(ENGINE, '..'));
+/** the state folder whose machine-wide stores (locks, testcache, tools) the calling process shares: its run's (META_RUN_STATE's parent: a
+ *  worker on the engine of its own worktree would make a second set there, 162 MB of checker tools in each of 13), else <metaRoot>/state */
+export const stateRootOf = (env = process.env) => (env.META_RUN_STATE ? path.dirname(path.resolve(env.META_RUN_STATE)) : path.join(metaRoot(env), 'state'));
 export const homeDir = () => fwd(os.homedir());
 const BUILTINS = ['home', 'norn', 'state', 'name', 'root', 'lane', 'project_dir'];
 const LATE = ['lane'];
@@ -200,17 +204,15 @@ const nextMachine = (text, edit) => {   // the stored text (null: no file) -> th
 const machineText = next => JSON.stringify(next, null, 1) + '\n';
 export function updateMachine(file, edit) {
   const next = nextMachine(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null, edit);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, machineText(next)); fs.renameSync(tmp, file);
+  atomicWrite(file, machineText(next), { dir: true });
   return next;
 }
-// one async write at a time: two share the tmp name, and each must read what the one before it wrote
+// one async write at a time: each must read what the one before it wrote
 let machineQ = Promise.resolve();
 export function updateMachineAsync(file, edit) {
   const p = machineQ.then(async () => {
     const next = nextMachine(await fs.promises.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; }), edit);
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`; await fs.promises.writeFile(tmp, machineText(next)); await fs.promises.rename(tmp, file);
+    await atomicWriteAsync(file, machineText(next), { dir: true });
     return next;
   });
   machineQ = p.catch(() => { /* the caller of this write gets its error from p; the next write still runs */ });

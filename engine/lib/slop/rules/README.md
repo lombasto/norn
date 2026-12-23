@@ -84,11 +84,11 @@ R2 (`refs`) excludes changelogs (`**/CHANGELOG*.md`): a changelog line naming a 
 
 A rule file never loads code: the engine writes the ESLint config from the rule's data and the merge base's `eslint.config.mjs`
 (plain data, core rules only), with inline config comments off. ESLint is the locked tool set in `tools/lint`, installed by
-`npm ci --ignore-scripts` into `<meta root>/state/tools/lint/<lock hash>`; a tool that cannot install or run is a BLOCK "could not run".
+`npm ci --ignore-scripts` into `<state root>/tools/lint/<lock hash>`; a tool that cannot install or run is a BLOCK "could not run".
 The merge base side lints only the files with a head-side finding: a base finding only counts against a head one of its file, and
 the core rules read one file at a time.
 The `ast` rules run on the locked ast-grep set in `tools/ast` (`@ast-grep/cli`, installed the same way into
-`<meta root>/state/tools/ast/<lock hash>`): ONE scan per side over every `ast` rule, the platform binary run directly. ast-grep could
+`<state root>/tools/ast/<lock hash>`): ONE scan per side over every `ast` rule, the platform binary run directly. ast-grep could
 not run when it exits other than 0 (8: a rule that does not parse), prints an `ERROR:` line on stderr or prints a line that is not
 JSON: each `ast` rule is then one BLOCK "could not run".
 ruff and clippy are the project's own tools, never pinned here: ruff runs as `uv run --no-sync --project <the config's folder in the
@@ -154,7 +154,7 @@ and its fixture.
 A sarif rule may name a scanner Norn runs itself (`scan`, one of `SCANNERS` in `engine/lib/slop/tools.mjs`) instead of `source: log`;
 exactly one of the two. LS (BLOCK) names `gitleaks` (MIT): `tools/gitleaks/manifest.json` pins the version and `lock.json` the release
 archive of each OS with its sha256 (from the release's checksums file). On first use the archive is downloaded, its sha256 checked
-before it is opened, and the binary extracted into `<meta root>/state/tools/gitleaks/<lock hash>/<platform>-<arch>/`; never a
+before it is opened, and the binary extracted into `<state root>/tools/gitleaks/<lock hash>/<platform>-<arch>/`; never a
 worktree, never imported. No pin for the OS, no network, a wrong checksum or a scanner that exits non-zero is LS's "could not run".
 
 - **Only the branch's added lines** are scanned (`git diff -U0` merge base..head; every other line of a touched file blanked, so lines

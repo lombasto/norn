@@ -120,7 +120,7 @@ function rmRow(i, ctx, win, compact) {
   const f = ctx.rm || {}, hit = f.item === i.id ? ' hit' : '';
   const par = i.depth ? `<span class="rmpar mute small" title="nested item">${'&#8250; '.repeat(i.depth)}</span>` : '';
   const head = rmHead(i, ctx, par, compact);
-  const why = `<span class="mute">${rmLine(i.why, ctx)}${compact && i.last ? ' · ' + rmAgo(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.stuck?.runs ? ` · ${i.stuck.runs} runs, ${i.stuck.days} days, ${i.stuck.stopped_row} stopped in a row` : ''}${i.cost?.runs ? ` · ${rmCost(i)}` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
+  const why = `<span class="mute">${rmLine(i.why, ctx)}${compact && i.last ? ' · ' + rmAgo(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.stuck?.runs ? ` · ${i.stuck.runs} rounds, ${i.stuck.days} days, ${i.stuck.stopped_row} stopped in a row` : ''}${i.cost?.runs ? ` · ${rmCost(i)}` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
   const body = compact ? `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>`
     : `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>${rmStages(i)}${(i.flags?.drift || []).length || (i.flags?.gone || []).length ? `<div class="rmdrift">${(i.flags.drift || []).map(d => `<div>Drift: ${rmLine(d, ctx)}</div>`).join('')}${(i.flags.gone || []).map(g => `<div>Link gone: ${rmLine(g, ctx)}</div>`).join('')}</div>` : ''}`;
   return `<div class="rmi${compact ? ' c' : ''} ph-${esc(i.phase)}${hit}" id="rm-${rmDom(ctx, i.id)}" data-rm-row>${head}${rmTime(i, win)}${body}</div>`;   // desktop: the time line in its own column; phone: under the title
@@ -162,7 +162,7 @@ function rmTop(d, ctx) {
     <label class="small"><input type="checkbox" data-rmf="live"${f.live ? ' checked' : ''}> live only</label><label class="small"><input type="checkbox" data-rmf="drift"${f.drift ? ' checked' : ''}> drift only</label>
     ${rmFiltered(f) ? `<span class="small mute">showing ${shown} of ${items.length}</span><button type="button" data-act="rm-clear">show all</button>` : ''}</div>
   ${rmLegend()}
-  <div class="small mute rmsrc">${esc(d.title || d.project)} · ${c.items || 0} items in ${(d.themes || []).length} themes · derived ${esc(fmtTime(d.generated, ctx.now))}${d.error ? ` · <span class="chip bad">error</span> ${esc(d.error)}` : ''}</div>`;
+  <div class="small mute rmsrc">${esc(d.title || d.project)} · ${c.items || 0} items in ${(d.themes || []).length} themes · derived ${esc(fmtTime(d.generated, ctx.now))}${d.error ? ` · <span class="chip bad">error</span> ${esc(d.error)}` : d.failed ? ` · <span class="chip warn">not refreshed since</span> ${esc(d.failed)}` : ''}</div>`;
 }
 const rmThemeOf = (d, id) => (d.themes || []).find(t => rmFlat(t.children || []).some(i => i.id === id))?.id ?? null;
 function rmAudit(d, ctx) {
@@ -295,7 +295,7 @@ export function renderRmEditor(d, id, ctx = {}) {
 // edit needs one project's records and its page token flow). An open root is that project's tree in the tree form (no view switch,
 // no filters, no audit, no edit button); its DOM ids and a deep link (#rm-<project>.RM-n, which opens its root) carry the project.
 function rmProj(t, ctx) {
-  const name = t.project, f = ctx.rm || {}, c = t.counts || {}, err = t.error ? `<span class="chip bad">error</span> <span class="small">${esc(t.error)}</span>` : '';
+  const name = t.project, f = ctx.rm || {}, c = t.counts || {}, err = t.error ? `<span class="chip bad">error</span> <span class="small">${esc(t.error)}</span>` : t.failed ? `<span class="chip warn">not refreshed since ${esc(fmtTime(t.generated, ctx.now))}</span> <span class="small">${esc(t.failed)}</span>` : '';
   const go = `<button type="button" class="rmopen" data-act="rm-project" data-rm-project="${esc(name)}">Open ${esc(name)}</button>`;
   if (!(t.themes || []).length) return `<div class="rmproj none" id="rmp-${esc(name)}"><b>${esc(name)}</b> ${err || '<span class="mute small">no roadmap yet</span>'}${go}</div>`;
   const deep = f.proj === name && f.item, sub = { ...ctx, project: name, rmPid: name, rm: deep ? { item: f.item } : {} };

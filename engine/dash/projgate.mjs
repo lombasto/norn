@@ -4,7 +4,7 @@
 // its GETs read it async. So per project file (its gate, made by its first write or child): one write at a time, none renames while
 // such a child or read runs, and none starts while a write waits or runs. A save waits out a running child (seconds) instead of failing.
 import path from 'node:path';
-import { atomicWriteAsync } from '../lib/policy.mjs';
+import { atomicWriteAsync } from '../lib/atomic.mjs';
 
 const GATES = new Map(), gkey = f => { const a = path.resolve(f); return process.platform === 'win32' ? a.toLowerCase() : a; };
 const gateOf = f => { const k = gkey(f); let g = GATES.get(k); if (!g) GATES.set(k, g = { users: new Set(), write: null }); return g; };

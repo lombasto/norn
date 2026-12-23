@@ -83,11 +83,13 @@ test('a clean deliverable lands with no Claude run: merged in a merge worktree, 
   const mainBefore = g(f.origin, 'rev-parse', 'main');
   const r = await pass(f, x);
   assert.deepEqual(r.land.landed, ['DLV-1'], r.why);
-  assert.match(r.why, /DLV-1 LANDED by code: PR https:\/\/github\.com\/o\/r\/pull\/41 \(gate green\)/);
+  assert.match(r.why, /DLV-1: PR opened by code: https:\/\/github\.com\/o\/r\/pull\/41 \(gate green\)/);
   const log = fs.readFileSync(path.join(f.state, 'mq', 'land', 'DLV-1-gate.log'), 'utf8');
   assert.match(log, /GREEN syntax engine\/a\.mjs/); assert.match(log, /GREEN syntax tests\/a\.test\.mjs/); assert.match(log, /GREEN test tests\/a\.test\.mjs/);
   assert.equal(x.prs.get('feat/a').number, 41);
-  assert.deepEqual(x.calls.map(c => c[0]), ['notify'], 'no norn run: the only CLI call is the merge notice');
+  // the PR is open and nothing is on main: an FYI that names the record, never a notice of a landing (its merge has its own: beat.test.mjs)
+  assert.deepEqual(x.calls.map(c => c.slice(0, 6)), [['notify', '--class', 'fyi', '--title', 'PR opened: feat/a', '--body']], 'no norn run: the only CLI call');
+  assert.match(x.calls[0][6], /^DLV-1 \(a\): it merges clean on main [0-9a-f]{7}, gate green: https:\/\/github\.com\/o\/r\/pull\/41$/);
   assert.equal(loadState(f.state).items[q].state, 'withdrawn');
   assert.deepEqual(runIds(f).map(i => i.id), [q], 'no run started');
   assert.equal(loadDeliverables(f.state)['DLV-1'].history.findLast(h => h.ev === 'pr').data.url, 'https://github.com/o/r/pull/41');
@@ -300,7 +302,7 @@ test('a quick check of 0 checks with merge.gate.cmd set: the declared gate runs 
     assert.match(fs.readFileSync(path.join(f.state, 'mq', 'land', 'DLV-1-declared-gate.log'), 'utf8'), /the declared gate ran/);
     assert.deepEqual(r.land.landed, landed, r.why);
     if (code) { assert.equal(r.land.skips['feat/r'].kind, 'gate'); assert.equal(r.land.fallback[0].kind, 'red'); assert.equal(x.prs.size, 0); }
-    else assert.match(r.why, /DLV-1 LANDED by code: PR .* \(gate green\)/);
+    else assert.match(r.why, /DLV-1: PR opened by code: .* \(gate green\)/);
   }
 });
 

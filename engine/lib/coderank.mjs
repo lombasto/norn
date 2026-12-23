@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { projectHome } from './monorepo.mjs';
 import { useAt, homesText } from './codeusestore.mjs';
 import { timeAt } from './codetimestore.mjs';
@@ -193,7 +193,7 @@ export function rankCmd(argv, { out, err, where, now = Date.now(), compute = nul
     else { const i = rankInputs({ state: w.state, repo, now }); R = i.ok ? rank(i) : i; }
   } catch (e) { err(`error: code rank: ${String(e.stderr || e.message).trim()}`); return 2; }
   if (R.ok === false) { err(`code rank: ${R.why}`); return 3; }
-  if (f.write) { fs.mkdirSync(path.join(w.state, 'code'), { recursive: true }); atomicWrite(path.join(w.state, 'code', RANK_FILE), JSON.stringify(R)); }
+  if (f.write) atomicWrite(path.join(w.state, 'code', RANK_FILE), JSON.stringify(R), { dir: true });
   const shown = R.rows.filter(x => (f.reading ? x.readings.includes(f.reading) : x.readings.length)).slice(0, f.top ? Number(f.top) : TOP);
   if (f.json) { out(JSON.stringify({ ...R, rows: shown })); return 0; }
   out(rankHead(R));

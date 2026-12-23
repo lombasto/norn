@@ -10,6 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { atomicWrite } from './atomic.mjs';
 import { listProcs } from './strays.mjs';
 import { writeReceipts } from './kills.mjs';
 
@@ -21,12 +22,7 @@ export const dashFile = root => path.join(root, 'local', 'dash.json');
 export function readDash(root) {
   try { const r = JSON.parse(fs.readFileSync(dashFile(root), 'utf8')); return Number.isInteger(r?.pid) ? r : null; } catch { return null; }
 }
-export function writeDash(root, rec) {
-  fs.mkdirSync(path.dirname(dashFile(root)), { recursive: true });
-  const tmp = dashFile(root) + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(rec, null, 2) + '\n');
-  fs.renameSync(tmp, dashFile(root));
-}
+export function writeDash(root, rec) { atomicWrite(dashFile(root), JSON.stringify(rec, null, 2) + '\n', { dir: true }); }
 /** removes the record only while it still names pid (a newer dashboard's record stays) */
 export function clearDash(root, pid) { if (readDash(root)?.pid === pid) try { fs.rmSync(dashFile(root), { force: true }); } catch { /* best effort */ } }
 

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
 import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekReset, modelReadings, readingWindow, accountSpend } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
+import { main } from '../engine/bin/norn.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { STALE_MS } from '../engine/lib/heartbeat.mjs';
@@ -99,8 +100,8 @@ test('status strip: stored provider harnesses do not add to Codex or agy counts'
   const f = await fixture();
   try {
     startPools(f.pb.state);
-    const { running } = (await f.get(`/api/strip?project=${f.pb.name}`)).data;
-    assert.deepEqual([running.codex.n, running.agy.n], [1, 1]);
+    const { norn } = (await f.get(`/api/strip?project=${f.pb.name}`)).data.headcount, row = norn.projects.find(p => p.project === f.pb.name), own = Object.fromEntries(norn.own.map(x => [x.name, x.n]));
+    assert.deepEqual([row.codex, row.own, own.agy, own.acme, own.beta], [1, 3, 1, 1, 1]);
   } finally { await f.done(); }
 });
 
@@ -132,6 +133,9 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   const fresh = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'v', worktree: t, brief: path.join(p.state, 'briefs', 'v.md'), log: path.join(p.state, 'logs', 'v.log'), notes: path.join(t, 'none.md') } });
   fs.mkdirSync(path.join(p.state, 'hb'), { recursive: true }); fs.writeFileSync(path.join(p.state, 'hb', fresh.id + '.hb'), '{}');
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'x'.repeat(200) + '\nsecond line', via: 'cli' } });
+  record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gone' } }); record(p.state, { kind: 'lane', ev: 'archive', id: 'L:gone', by: 'controller', data: { why: 'landed' } });
+  record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'ran out long ago', via: 'cli', expires_utc: '2026-01-01T00:00:00Z' } });
+  record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'for a lane that is archived', via: 'cli', scope: ['gone'] } });
   const s2 = buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 3 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') });
   assert.match(s2.text, new RegExp(`^- ${old.id} w exited/done\\r?$`, 'm'));
   assert.doesNotMatch(s2.text, new RegExp(`\\*\\*${old.id}\\*\\*`));
@@ -139,6 +143,8 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   assert.match(s2.text, /^  - log logs\/v\.log\r?$/m);
   assert.doesNotMatch(s2.text, /no NOTES/);
   assert.match(s2.text, new RegExp(`^- DIR-\\d+ active: ${'x'.repeat(80)}\\r?$`, 'm'));
+  assert.match(s2.text, /^- directives in force: 1 \(listed under ## Records; [^)]*\); 2 more are over, /m, 'one ran out, one was given to a lane that is archived');
+  assert.doesNotMatch(s2.text, /ran out long ago|for a lane that is archived/, 'what binds nobody is not listed as binding');
 });
 
 test('STATUS prints the speed reading\'s verdict with its age under the workers line; no reading, no line', () => {
@@ -579,16 +585,36 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
   const text = r => buildStatus({ state, project: 'p', budget: {}, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(state, 'uc.json'), digest, ...r }).text;
   const lines = text({ roadmap: [] }).split('\r\n'), at = lines.indexOf('## Lanes (is it running; if not, why, and who moves it next)');
   assert.ok(at > 0, 'the section is there');
-  assert.deepEqual(lines.slice(at + 1, at + 4).sort(), [
-    `- done: Finished: S1 done (${d}), no commit - Norn archives it by itself`,   // DEC-b-328: a done run with no commit ages out
-    `- held: Queued: ${q} (stage S2), held by the usage rate cap - Norn resumes it by itself`,
+  // the days left and the day are lanestate.mjs's (lane-state.test.mjs's rows): this test runs on the real clock, over a midnight too
+  assert.deepEqual(lines.slice(at + 1, at + 4).map(l => l.replace(/ in \d days \(\d+ \w+\)$/, ' in n days (its day)')).sort(), [
+    `- done: Finished: S1 done (${d}), no commit - Norn archives it in n days (its day)`,   // DEC-b-328: a done run with no commit ages out
+    `- held: Queued: ${q} (stage S2), held by the usage rate cap - Norn starts it by itself`,
     `- stop: ${s} stopped: budget review; it made no commit; waits for the controller's ruling - the controller moves it next`]);
   assert.equal(lines[at + 4], '', 'the archived lane has no line');
   // an open roadmap item linked to the lane (roadmapLeft): its next stage waits for the controller, never Finished
   assert.ok(text({ roadmap: [{ id: 'RM-4', status: 'building', links: ['lane:done'], stages: [] }] }).split('\r\n')
     .includes(`- done: Awaiting queue assignment by the controller: the next stage of RM-4; S1 done (${d}), no commit - the controller moves it next`));
   // no digest: the fill walk's rows are not read, and the queued lane says so
-  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn resumes it by itself`));
+  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn starts it by itself`));
+});
+
+// an agent asked how a lane is doing had STATUS.md alone: as old as the last tick, and its lane lines stand below the lines norn_status shows
+test('norn lane list: the lines of STATUS.md\'s ## Lanes read now, an archived lane has none; --json has their parts; a lane name is refused', () => {
+  const t = tmp('meta-lane-list-'), state = path.join(t, 'state', 'p');
+  fs.mkdirSync(state, { recursive: true });
+  const cli = (...a) => { const out = [], err = []; const code = main(['lane', 'list', ...a, '--state', state], { META_ROOT: t, META_NO_TICK: '1' }, s => out.push(s), s => err.push(s)); return { code, out: out.join('\n'), err: err.join('\n') }; };
+  assert.deepEqual(cli(), { code: 0, out: '- (no open lane)', err: '' });
+  const lane = name => record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name } }).id;
+  lane('fresh'); lane('stop'); record(state, { kind: 'lane', ev: 'archive', id: lane('gone'), by: 'tick', data: { why: 'test' } });
+  const s = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'stop', stage: 'S1', worktree: t, brief: 'b', base: 'a'.repeat(40) } }).id;
+  record(state, { kind: 'run', ev: 'end', id: s, by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'budget review' } });
+  const md = buildStatus({ state, project: 'p', budget: {}, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(state, 'uc.json'), roadmap: [] }).text.split('\r\n');
+  const at = md.indexOf('## Lanes (is it running; if not, why, and who moves it next)'), got = cli();
+  assert.deepEqual([got.code, got.out.split('\n')], [0, md.slice(at + 1, at + 3)]); assert.equal(md[at + 3], '');
+  assert.deepEqual(JSON.parse(cli('--json').out).lanes.map(l => [l.lane, l.state, l.run, l.stage, l.who, `- ${l.lane}: ${l.line}`]).sort(), [
+    ['fresh', 'new', null, null, 'the controller', '- fresh: No run yet - the controller moves it next'],
+    ['stop', 'stopped', s, 'S1', 'the controller', got.out.split('\n').find(l => l.startsWith('- stop: '))]]);
+  const bad = cli('stop'); assert.equal(bad.code, 2); assert.match(bad.err, /error: unexpected stop$/);
 });
 
 // usage-priced S1 (DEC-a-879) item 4: the one-time budget migration cacheR_per_pct -> usd_per_pct = the stored ratio x the $ per cache read

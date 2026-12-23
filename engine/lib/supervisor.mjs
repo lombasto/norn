@@ -52,7 +52,7 @@ import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
 import { slopCounts, endFilePath } from './runfacts.mjs';
-import { removeMergeWorktree } from './mergewt.mjs';
+import { removeWorktreeDir } from './mergewt.mjs';
 import { pauseOf } from './pause.mjs';
 import { readPause, holdsStarts } from './pausemode.mjs';
 import { ctxRole, ctxLimits, ctxLevel, transcriptCtx, specPolicy, orderDue } from './ctxlimit.mjs';
@@ -419,15 +419,22 @@ function fillAfterExit() {
   try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e) { logLine(`queue fill failed: ${e.message}`); }
 }
 
-function postEndEffects(outcome) {
-  try { const v = refreshRoadView(state, spec.refill?.project_file ? loadProject(spec.refill.project_file, spec.refill.meta ? { meta: spec.refill.meta } : {}) : {}); if (v !== 'fresh') logLine(`roadmap view ${v}`); }
-  catch (e) { logLine(`roadmap view not rendered: ${e.message}`); }
+// the end's own records, which its follow-up and the next reader need: the deliverable, the run's questions, the adoption's draft
+function postEndRecords(outcome) {
   if (outcome === 'done') { try { const d = onRunDone(state, run); if (d) logLine(`deliverable ${d.id} ${d.ev}`); } catch (e) { logLine(`deliverable not recorded: ${e.message}`); } }
   if (spec.notes && spec.role !== 'helper' && spec.kind !== 'checkin') { try { for (const q of postRunAsks(state, run)) logLine(q.id ? `asked the owner: ${q.id} ${q.title}` : `ask not posted: ${q.title} (${q.refused})`); } catch (e) { logLine(`owner asks not posted: ${e.message}`); } }
   if (spec.adopt && !killedByMeta()) {
     try { const a = ingestRead(state, spec, { capped }); logLine(`adopt ${a.id}: ${a.ev}${a.ev === 'retry' ? ' ' + a.run : ''}${a.why ? ` (${a.why})` : ''}`); }
     catch (e) { logLine(`adopt draft not ingested: ${e.message}`); }
   }
+}
+
+// what others read later: the roadmap view, the ledger push, the other home's sync - git and network, a minute and more on a loaded machine.
+// After the follow-up: they ran before it, so a hand-off's next session waited for them (norn: 23 s at the median, 231 s at worst) and the
+// lane read "stopped" meanwhile
+function postEndPublish(outcome) {
+  try { const v = refreshRoadView(state, spec.refill?.project_file ? loadProject(spec.refill.project_file, spec.refill.meta ? { meta: spec.refill.meta } : {}) : {}); if (v !== 'fresh') logLine(`roadmap view ${v}`); }
+  catch (e) { logLine(`roadmap view not rendered: ${e.message}`); }
   if (spec.git_ledger) { try { const n = ledgerStep(spec.git_ledger, `run end ${run} (${outcome})`); if (n) logLine(n); } catch (e) { logLine(`ledger: failed: ${e.message}`); } }
   if (spec.git_ledger) { const n = syncStep(spec.git_ledger, `run end ${run}`); if (n) logLine(n); }
 }
@@ -444,6 +451,7 @@ function followupPlan({ kind, role, tick, policy }, data, { limit, auth }, slopO
     resume, done, tick: policy?.trigger_on_exit !== false && tick };
 }
 
+/** what the lane does next, first of all: the re-queue, the resume or the landing, then the freed slot's fill -> the tick's command when one is due (after the publish) */
 function postEndFollowup(data, cls, slopOpen, exitMs) {
   const retrySeat = spec.kind === 'checkin' && spec.seats_left?.length && (data.outcome !== 'done' || !(read(spec.final) || '').trim());
   const plan = followupPlan(spec, data, cls, slopOpen, retrySeat);
@@ -457,7 +465,7 @@ function postEndFollowup(data, cls, slopOpen, exitMs) {
     dropMergeWt(data.outcome);
   }
   fillAfterExit();
-  if (!resumed && plan.tick) detach('tick', plan.tick);
+  return !resumed && plan.tick ? plan.tick : null;
 }
 
 // controller-window H1b (D6, W5 GAP 2): a step whose words belong in the run log (a missed landing is read there). A detached step has no stdio
@@ -510,12 +518,14 @@ async function finish(code, signal, error) {
   noteStartupCrash(data, cls, exitMs, logExit);
   const outcome = checked.outcome;
   const recorded = persistEnd(data);
-  if (recorded) postEndEffects(outcome);
+  if (recorded) postEndRecords(outcome);
   stopBeat();
   if (recorded) {
     releaseRun();
     try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
-    postEndFollowup(data, cls, checked.slopOpen, exitMs);
+    const tick = postEndFollowup(data, cls, checked.slopOpen, exitMs);
+    postEndPublish(outcome);
+    if (tick) detach('tick', tick);
   } else {
     // A stop owns cleanup after a kill, but a supervisor that outlived the kill still fills the freed slot.
     if (!killedByMeta()) { releaseRun(); dropMergeWt(outcome); }
@@ -529,8 +539,8 @@ async function finish(code, signal, error) {
 // fresh one); a HANDOFF keeps it for its resume (the start-time sweep collects it after a day). A norn stop leaves it to that sweep.
 function dropMergeWt(outcome) {
   if (!spec.merge_wt || !spec.merge_repo || outcome === 'handoff') return;
-  try { logLine(`merge worktree ${spec.merge_wt}: ${removeMergeWorktree({ repo: spec.merge_repo, wt: spec.merge_wt }) ? 'removed' : 'NOT removed (the next merge start sweeps it)'}`); }
-  catch (e) { logLine(`merge worktree not removed: ${e.message}`); }
+  const why = removeWorktreeDir({ repo: spec.merge_repo, wt: spec.merge_wt, force: true });
+  logLine(`merge worktree ${spec.merge_wt}: ${why ? `NOT removed (${why}; the next merge start sweeps it)` : 'removed'}`);
 }
 
 function killedByMeta() {

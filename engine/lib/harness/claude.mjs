@@ -1,6 +1,5 @@
 // Harness adapter: Claude Code CLI (`claude -p`), also the path of every claude-compatible provider (GLM, Kimi, ...).
 // Command lines are byte-same with the pre-H2 runs.mjs switch (tests/golden/commands/matrix.json).
-import fs from 'node:fs';
 import path from 'node:path';
 import { readdirS, readdirA, existsS, existsA } from '../fsnap.mjs';
 import { prompt, modeOf, readText, EMPTY, jsonObject, detectExe, HEADLESS_CORE, HEADLESS_HOOK_MAIL, feedFiles, logLine, oneLine, argSummary, located, promptArg, slimInput, clip, cut } from './common.mjs';

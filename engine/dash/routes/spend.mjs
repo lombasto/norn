@@ -12,6 +12,7 @@ import { primeUsage, accountUsage, weekStart, sessionUsageA, usageOfRun, pricedF
 import { weekReset } from '../../lib/status.mjs';
 import { liveOf } from '../../lib/liveusage.mjs';
 import { classCost } from '../../lib/classcost.mjs';
+import { mergeRoundsOf } from '../../lib/deliverables.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../../lib/advice.mjs';
 import { usagePool } from '../../lib/usageweek.mjs';
 import { modelInfo, BUILT_IN } from '../../lib/models.mjs';
@@ -73,7 +74,6 @@ export default cx => {
     const age = acct.data ? Date.now() - Date.parse(acct.data.at) : Infinity;
     if (!acct.running && age > ACCOUNT_REFRESH_MS && o.accountRefresh !== false) accountRefresh();
   }
-  const dlvFacts = p => (cx.use('lanes').deliverablesOf(p).rows || []).map(r => ({ id: r.id, runs: [r.run, ...(r.runs || [])].filter(Boolean), merged_at: ['merged', 'installed'].includes(r.state) ? 'merged' : null }));
   // dash-speed S6: the codex runs' measures on fs.promises (the log, the rollout walk, its tail) before a sync roll-up reads them. Every
   // reader of costTail (usageView, classesFor's callers) primes first: a live run's primed measure is as fresh as the last prime
   // usage-context S1b: and the account cache's sessions (an ended Claude run's $), read on fs.promises here so classesFor stays sync
@@ -83,7 +83,7 @@ export default cx => {
   const usdOfRuns = async ps => { await primeCost(ps); const sessions = acctSessions; return r => r.state === 'running' ? 0 : usageOfRun(r, { sessions, projectsDir, codexDir, cache: costTail, memo: costMemo }).tokens?.usd ?? 0; };
   function classesFor(p, now, since) {   // its caller primes (primeCost)
     const pol = policyOf(p).policy;
-    return classCost([{ project: p.name, items: runsOf(stCached(p)), dlvs: dlvFacts(p), policy: { executors: pol.executors, critical_lanes: pol.critical_lanes } }],
+    return classCost([{ project: p.name, items: runsOf(stCached(p)), dlvs: mergeRoundsOf(p.state), policy: { executors: pol.executors, critical_lanes: pol.critical_lanes } }],
       { now, since: since ?? now - 7 * 86400000, projectsDir, codexDir, cache: costTail, memo: costMemo, sessions: acctSessions });
   }
   // the open advice of a project = advise() over its class table and its effective settings; a decided card (a decision
@@ -143,7 +143,7 @@ export default cx => {
     adviceData ??= await loadAdviceDataAsync();
     const B = policyOf(p), now = Date.now(), resetAt = await resetOf(B, now), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
     const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
-    const r = await pool.ask({ project: p.name, state: p.state, root: p.root, items: runsOf(fold), dlvs: dlvFacts(p), policy: pick(B.policy, ['executors', 'critical_lanes']) },
+    const r = await pool.ask({ project: p.name, state: p.state, root: p.root, items: runsOf(fold), dlvs: mergeRoundsOf(p.state), policy: pick(B.policy, ['executors', 'critical_lanes']) },
       { now, days, resetAt, usdPerPct: B.usd_per_pct ?? null, since, account, accountFile: accountCacheFile, projectsDir, codexDir });
     let advice; try { advice = r.classes.error ? { error: r.classes.error } : adviceFor(p, r.classes, now); } catch (e) { advice = err(e); }
     const { now: _n, rows, week, classes, ...rest } = r, out = week.outside;
@@ -155,22 +155,21 @@ export default cx => {
     const priced = from !== null && lo < from ? { from: new Date(from).toISOString(), before: runsOf(fold).filter(x => Date.parse(x.created) >= lo && beforePriceWindow(x, from)).length } : null;
     return { ...rest, priced, now: new Date(now).toISOString(), rows: costRows(rows), week: weekOf(week), classes: classesOf(classes), advice };
   }
-  // the deliverables rows the merged counts came from (null: not read yet): a change, or a tick, is summed again behind the kept answer.
+  // the merged counts come from the deliverables' rounds: a change of them, or a tick, is summed again behind the kept answer.
   // spend-fix S1 (CI 48083115899): the fold and the account entries decide a wait - since usage-context S1b every ended Claude run is priced
   // from its session in the account cache, so figures kept from older entries (the boot's ask, summed before the first refresh landed:
   // runs $ 0) are another runs $ than norn usage's on the same cache
-  const dlOf = p => { const d = cx.use('lanes').deliverablesOf(p); return d.pending ? null : d.rows; };
   /** one project's kept figures: { v, cached } - waits only for a fold or account entries it has not summed */
   async function usagePart(p, days) {
     const k = p.name + '|' + days, fold = stCached(p), c = kept.get(k), same = c?.fold === fold && c.sig === (acct.sig ?? '-');
     if (same && c.v) {
-      if (!c.run && (c.dl !== dlOf(p) || Date.now() - c.at >= USAGE_TICK_MS)) usageAsk(k, p, days, fold, c.v).catch(() => { /* the kept figures stand: asked again at the next view */ });
+      if (!c.run && (c.dl !== mergeRoundsOf(p.state) || Date.now() - c.at >= USAGE_TICK_MS)) usageAsk(k, p, days, fold, c.v).catch(() => { /* the kept figures stand: asked again at the next view */ });
       return { v: c.v, cached: true };
     }
     return { v: await (same && c.run ? c.run : usageAsk(k, p, days, fold, null)), cached: false };
   }
   function usageAsk(k, p, days, fold, v) {
-    const c = { fold, sig: acct.sig ?? '-', dl: dlOf(p), at: 0, v, run: null };
+    const c = { fold, sig: acct.sig ?? '-', dl: mergeRoundsOf(p.state), at: 0, v, run: null };
     c.run = figures(p, days, fold).then(x => { Object.assign(c, { v: x, at: Date.now(), run: null }); return x; }, e => { if (kept.get(k) === c) kept.delete(k); throw e; });
     kept.set(k, c); return c.run;
   }

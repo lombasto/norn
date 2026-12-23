@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { atomicWrite } from './atomic.mjs';
 import { asksOwner } from './qshown.mjs';
 import { unanswered } from './qthread.mjs';
 import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, pickRefusal, holdOf, laneId, laneName } from './records.mjs';
@@ -131,9 +132,9 @@ export const TOOLS = [
     schema: obj({ role: S.str('', { enum: ['controller', 'checkin'] }) }, ['role']), run: boot },
   // META-PLAN R1: the plan rides on norn_status (view plan) - the controller profile is capped at 16 tools (as META-GTP-ASK on norn_run_show)
   // lane-collide S2a: the collide plan and the ledger ride on it too (norn_ledger became view ledger: the controller stays at 16 tools)
-  { name: 'norn_status', profiles: ALL, description: 'STATUS.md of the project (budget, caps, records), at most 60 lines; view plan = what happens next; collide; ledger (tail).',
+  { name: 'norn_status', profiles: ALL, description: 'STATUS.md of the project (budget, caps, records), at most 60 lines; view lanes = every open lane now; plan = what happens next; collide; ledger.',
     schema: obj({ project: S.str('project name (optional; this server serves one project)'),
-      view: S.str('status (default) | plan: up next, chains, landing next, usage forecast | instructions: the files that steer agents, ~tokens, cost today, hints (read-only) | collide: the open lanes and their collisions, each with the pick of SloppaChoppa | ledger: its last lines (checkin / controller)', { enum: ['status', 'plan', 'instructions', 'collide', 'ledger'] }),
+      view: S.str('status (default) | lanes: each open lane, what it does or waits for and who moves it next, read now | plan: up next, chains, landing next, usage forecast | instructions: the files that steer agents, ~tokens, cost today, hints (read-only) | collide: the open lanes and their collisions, each with the pick of SloppaChoppa | ledger: its last lines (checkin / controller)', { enum: ['status', 'lanes', 'plan', 'instructions', 'collide', 'ledger'] }),
       tail: S.int(1, 40) }), run: status },
   { name: 'norn_inbox', profiles: CK, description: `Items for the controller to act on (${OWNER_WROTE}; open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.`,
     schema: obj({ project: S.str(), since_seq: S.int(0), since_runs_seq: S.int(0) }), run: inbox },
@@ -296,6 +297,12 @@ function boot({ role }, ctx) {
 }
 function status(a, ctx) {
   if (a.project && a.project !== ctx.project?.name) bad(`this server serves ${ctx.project?.name ?? 'no named project'}, not ${a.project}`);
+  if (a.view === 'lanes') {   // STATUS.md's lane lines stand below the 60 lines this tool shows, and are as old as the last tick
+    const p = ctx.cliRun(['lane', 'list', '--json']);
+    if (p.code) throw new ToolError(p.err || p.out, p.code);
+    const { lanes } = JSON.parse(p.out);
+    return { text: lanes.map(l => `- ${l.lane}: ${l.line}`).join('\n') || 'no open lane', data: { lanes } };
+  }
   if (a.view === 'plan') {
     const p = ctx.cliRun(['plan', '--json']);
     if (p.code) throw new ToolError(p.err || p.out, p.code);
@@ -429,7 +436,7 @@ function pause(a, ctx) {
     if (a.runs) { const r = pauseRuns(ctx.state, a.runs, { by, why: a.why }); return { text: r.map(x => (x.error ? `${x.run}: ${x.error}` : `PAUSE ${x.run}: order ${x.mail} sent`)).join('\n'), data: { runs: r } }; }
     if (a.resume === 'all') {
       const r = resumeAll(ctx.state, { by });
-      return { text: `${r.cleared ? 'RELEASED ' + r.cleared.label : 'no pause to release'}${r.still ? `; still paused: ${r.still.label} (${r.still.file})` : ''}; ${r.resumed.length} paused hand-off(s) queued`, data: r };
+      return { text: `${r.cleared ? 'RELEASED ' + r.cleared.label : 'no pause to release'}${r.still ? `; still paused: ${r.still.label} (${r.still.file})` : ''}; ${r.resumed.filter(x => x.next).length} paused hand-off(s) queued${r.resumed.filter(x => x.error).map(x => `; ${x.run}: ${x.error}`).join('')}`, data: r };
     }
     const r = resumeRun(ctx.state, { run: a.resume, by });
     return { text: `RESUME ${r.run} queued as ${r.next}`, data: { ...r, pause: readPause(pauseFiles(ctx.state)) } };
@@ -461,8 +468,8 @@ function settings(a, ctx) {
   if (a.dry_run) return { text: `dry run: ${a.set.key} ${JSON.stringify(diff[0].from)} -> ${JSON.stringify(diff[0].to)}${more}`, data: { diff, written: [] } };
   // the same writes as the dashboard's /api/settings: machine budget vs project policy, then the marked lines in policy targets
   const parts = split(onlyChanged(view, changes, updated)), written = [];   // META-PROFILE-BUG R1: the changed key only
-  const atomic = (f, s) => { const t = f + '.tmp-' + process.pid; fs.writeFileSync(t, s); fs.renameSync(t, f); written.push(f); };
-  if (JSON.stringify(parts.budget) !== JSON.stringify(budget)) { fs.mkdirSync(path.dirname(budgetFile(ctx)), { recursive: true }); atomic(budgetFile(ctx), JSON.stringify({ ...budget, ...parts.budget }, null, 2) + '\n'); }
+  const atomic = (f, s, o) => { atomicWrite(f, s, o); written.push(f); };
+  if (JSON.stringify(parts.budget) !== JSON.stringify(budget)) atomic(budgetFile(ctx), JSON.stringify({ ...budget, ...parts.budget }, null, 2) + '\n', { dir: true });
   if (JSON.stringify(parts.policy) !== JSON.stringify(proj.policy ?? {})) atomic(p.file, JSON.stringify({ ...proj, policy: parts.policy }, null, 2) + '\n');
   const lines = generatedLines(updated, extra);
   for (const f of p.policy_targets || []) {

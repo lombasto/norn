@@ -24,9 +24,12 @@ export const RUNS_STATES = [['running', 'running'], ['look', 'need a look'], ['q
 export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['helper', 'helper'], ['talk', 'talk']];
 export const RUNS_WINDOWS = [['2h', '2 h'], ['12h', '12 h'], ['24h', '24 h'], ['today', 'all today']];   // the server's RUN_WINDOWS
 const RUN_FAILED = ['crash', 'stopped', 'no-result', 'limit', 'auth'];   // an end outcome that did not finish the work
-/** a tree root's (or a queue entry's) state: running / queued / failed (lost, killed or a failed outcome) / finished */
+// what became of a run that ended badly, by its closure (closure.mjs; a helper, a check-in or another home's run has none): a run that went on from it, a
+// ruling, its stopper's own word, its work landed or dropped. 198 of 202 "failed" runs had one (22 December); the outcome chip still says how it ended
+const settled = c => !!c && (['closed', 'dropped'].includes(c.state) || !['nothing', undefined].includes(c.followed?.kind));
+/** a tree root's (or a queue entry's) state: running / queued / failed (lost, killed or a failed outcome, and nothing came of it) / finished */
 export const runStateOf = n => n.state === 'queued' ? 'queued' : n.state === 'running' || n.state === 'alive' ? 'running'
-  : n.state === 'lost' || n.state === 'killed' || RUN_FAILED.includes(n.outcome) ? 'failed' : 'finished';
+  : (n.state === 'lost' || n.state === 'killed' || RUN_FAILED.includes(n.outcome)) && !settled(n.closure) ? 'failed' : 'finished';
 /** its kind: a helper (norn delegate), a check-in, a talk session (an interactive run too), else a worker (any executor) */
 export const runKindOf = n => n.kind === 'helper' || n.role === 'helper' ? 'helper' : n.kind === 'checkin' ? 'checkin' : n.kind === 'talk' || n.kind === 'interactive' ? 'talk' : 'worker';
 const isoMs = x => { const v = Date.parse(x ?? ''); return Number.isFinite(v) ? v : null; };
@@ -227,7 +230,7 @@ const itemLi = i => `<li class="it-${esc(i.state)}"><span class="small mute">${e
 const ON_MAIN = { yes: 'on main', no: 'not on main', gone: 'on no branch', none: 'on main', unknown: 'not checked against git' };
 const ownWords = (o, now) => o.n == null ? ON_MAIN[o.on_main] ?? o.on_main : o.n === 0 ? 'none of its own'
   : `${plural(o.n, 'commit')}, ${ON_MAIN[o.on_main] ?? o.on_main}${o.took?.pr ? `, taken by PR #${o.took.pr}` : o.took?.sha ? `, taken by ${o.took.sha.slice(0, 8)}` : ''}${o.took?.at ? ` ${fmtTime(o.took.at, now)}` : ''}`;
-const branchWords = b => `${b.name} · ${b.exists ? `+${b.ahead ?? '?'} / -${b.behind ?? '?'}` : 'gone'}${b.pr ? ` · PR #${b.pr.number} (${b.pr.state})` : ''}`;
+const branchWords = b => `${b.name} · ${b.exists ? `+${b.ahead ?? '?'} / -${b.behind ?? '?'}` : 'gone'}${b.pr ? ` · PR #${b.pr.number} (${b.pr.state ?? 'state not read'})` : ''}`;
 const wtWords = w => `${w.path} · ${!w.exists ? 'gone' : w.dirty == null ? 'not checked' : w.dirty ? plural(w.dirty, 'uncommitted file') : 'clean'}${w.live ? ` · used by ${w.live}` : ''}`;
 // runs-size S2b: the row's closure is cut to what the closed row paints (work, reviewed, followed); own commits, branch, worktree and the
 // check time come from the loaded details only (dc, runDoc) - while they load or failed to, S2a's line stands where they go

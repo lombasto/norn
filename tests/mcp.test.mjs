@@ -101,7 +101,7 @@ test('norn_status view plan: listed in every profile, read-only plan text + the 
   for (const prof of ['controller', 'checkin', 'worker']) {
     const m = server(['--state', s, '--profile', prof]); await m.init();
     const st = (await m.call('tools/list')).result.tools.find(t => t.name === 'norn_status');
-    assert.deepEqual(st.inputSchema.properties.view.enum, ['status', 'plan', 'instructions', 'collide', 'ledger'], prof);
+    assert.deepEqual(st.inputSchema.properties.view.enum, ['status', 'lanes', 'plan', 'instructions', 'collide', 'ledger'], prof);
     await m.close();
   }
   const m = server(['--state', s, '--profile', 'controller']); await m.init();
@@ -111,6 +111,18 @@ test('norn_status view plan: listed in every profile, read-only plan text + the 
   assert.match(r.content[0].text, /Up next\n  nothing is waiting to start/);
   assert.match(r.content[0].text, /Forecast\n  usage not measured yet/);
   assert.deepEqual(r.structuredContent.plan.upnext, []);
+});
+// STATUS.md is as old as the last tick and its lane lines stand below the 60 lines view status shows: a chat asked "how is lane X doing" had no view that says
+test('norn_status view lanes: each open lane in one line, read now, in every profile', async () => {
+  const s = tmp();
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'water' } });
+  for (const prof of ['controller', 'worker']) {
+    const m = server(['--state', s, '--profile', prof]); await m.init();
+    const r = await m.tool('norn_status', { view: 'lanes' });
+    await m.close();
+    assert.ok(!r.isError, JSON.stringify(r)); assert.equal(r.content[0].text, '- water: No run yet - the controller moves it next', prof);
+    assert.deepEqual(r.structuredContent.lanes.map(l => [l.lane, l.state]), [['water', 'new']]);
+  }
 });
 
 test('role refusal: a checkin or worker environment cannot start the controller profile; a worker cannot start checkin', () => {

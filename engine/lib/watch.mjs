@@ -4,8 +4,8 @@
 // an end the last check-in saw does not re-wake. Other states = the machine's registered projects, as sibling state dirs.
 import path from 'node:path';
 import { fold, readEvents, recordsFile } from './records.mjs';
+import { endEv } from './runchain.mjs';
 
-const ENDS = ['end', 'lost', 'kill'];
 const globRe = g => new RegExp('^' + String(g).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
 
 /** p: loaded project (name, state, checkin.watch_lanes); machine: { projects: [{ name }] }. Returns a gate probe or null. */
@@ -18,7 +18,7 @@ export function watchProbe(p, machine = {}) {
     let items;
     try { items = Object.values(fold(readEvents(recordsFile(path.join(path.dirname(path.resolve(p.state)), name), 'run'))).items); } catch { return []; }
     return items.filter(r => lanes.some(re => re.test(r.data?.lane || ''))).flatMap(r => {
-      const h = r.history.find(x => ENDS.includes(x.ev));
+      const h = endEv(r);
       return h ? [{ fact: `xend:${name}:${r.id}:${h.ev}`, ms: Date.parse(h.ts) }] : [];
     });
   });

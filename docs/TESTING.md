@@ -222,7 +222,7 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   (before the `package-init` leaf rule: 829 / 1238 / 1432, the same 746 hits). `light_per` 2 or 3 for pytest raised the light hits to
   19 % / 22 % but the light set's median from 6 to 11 / 13, so it stays 1.
 - **Per-test time (pytest).** Norn never runs pytest on its own for times: the merge queue's batch gate and the Done check's jobs
-  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<OS temp>/norn-junit-*/junit.xml -o junit_family=xunit1` to the child's
+  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<temp>/norn/norn-junit-*/junit.xml -o junit_family=xunit1` to the child's
   `PYTEST_ADDOPTS` (after any value already set, which stays as it is), read the file after exit with engine/lib/junit.mjs (one row
   per node id: the params of a parametrized test summed, a skipped case left out) into the machine's case log `cases.jsonl` with the
   run's state, and remove the folder. Nothing is written in the repo and the command is not rewritten. Not assumed: that the command
@@ -255,7 +255,7 @@ carries `file`; xunit2 has no `file` and gives no row). In the workflow, two add
 
 - `norn tests ci-sync --project P` (the tick starts it every 10 minutes for a project with `ci`; engine/lib/ciwatch.mjs `ciJunit`)
   lists the workflow's last 30 runs, reads each completed run of main or of a pull request once, newest first, at most 3 per call
-  (a first sync of a long history spreads over ticks), with `gh run download <run> --name norn-junit` into an OS temp folder it then
+  (a first sync of a long history spreads over ticks), with `gh run download <run> --name norn-junit` into a folder under `<temp>/norn` it then
   removes (never a repo). A run without the artifact (never uploaded, or deleted by GitHub after its retention time) is remembered and
   skipped. Its memory: `<state>/tests/ci-junit.json`.
 - The rows go into the machine's case log `cases.jsonl` (engine/lib/testcache.mjs `appendCases`) with the project's state and

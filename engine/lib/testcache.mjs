@@ -32,23 +32,25 @@
 // only when its first row is past LOG_DAYS + 1 days (at most once a day, not 21 MB at every start), through a temp file and a rename.
 // <dir> is machine-wide: <the state root>/testcache, beside the gate lock (every project and run of the machine shares it).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { atomicWrite } from './atomic.mjs';
+import { mkScratch } from './scratch.mjs';
 import { importsOf, suiteEnv, readsOf, readsMatch } from './cisuite.mjs';
 import { boundedSync } from './bounded.mjs';
 import { holderGone } from './gatelock.mjs';
-import { metaRoot, fwd } from './config.mjs';
+import { stateRootOf, fwd } from './config.mjs';
 import { testCounts } from './progress.mjs';
 import { readText, readJsonS as readJson } from './fsnap.mjs';
+import { jsonLines } from './jsonl.mjs';
 
 export const RESULT_TTL_MS = 24 * 3600e3, LOG_DAYS = 7, WAIT_POLL_MS = 1000, FILE_CAP_MS = 600e3;
-/** the cache folder of a project state dir (<state root>/testcache), and of the calling process (its run's state, else META_ROOT's) */
+/** the cache folder of a project state dir (<state root>/testcache), and of the calling process */
 export const cacheDirOf = state => path.join(path.dirname(path.resolve(state)), 'testcache');
-export const cacheDir = (env = process.env) => (env.META_RUN_STATE ? cacheDirOf(env.META_RUN_STATE) : path.join(metaRoot(env), 'state', 'testcache'));
+export const cacheDir = (env = process.env) => path.join(stateRootOf(env), 'testcache');
 export const logFile = dir => path.join(dir, 'log.jsonl'), casesFile = dir => path.join(dir, 'cases.jsonl');
 /** the one writer of the case log: rows [{ file, id, ms, ok }] of one run -> cases.jsonl lines { at, run, state, file, id, ms, ok, ci } (runCached's
  *  node cases; runGate's and the CI runs' pytest cases read by junit.mjs). state: the run's state folder name | null; ci: null (this machine)
@@ -227,7 +229,7 @@ export function recordedReads(dir, tests, now = Date.now()) {
   }
   return out;
 }
-function writeResult(dir, key, r) { const f = resFile(dir, key), t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(r)); fs.renameSync(t, f); }
+const writeResult = (dir, key, r) => atomicWrite(resFile(dir, key), JSON.stringify(r));
 /** take the key's run lock -> { held, release } | { held: false, holder } (a stale lock is taken over) */
 function takeLock(dir, key, me, { alive, start } = {}) {
   const f = lockFile(dir, key);
@@ -243,7 +245,6 @@ function takeLock(dir, key, me, { alive, start } = {}) {
   return { held: false, holder: readJson(f) };
 }
 const logRow = (dir, row, io) => appendLog(logFile(dir), JSON.stringify(row) + '\n', io);
-const jsonLines = t => String(t ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 /** the log rows (oldest first); since = ms */
 export const cacheLog = (dir, { since = 0 } = {}) => jsonLines(readText(logFile(dir))).filter(r => Date.parse(r.at) >= since);
 /** the per-case rows (oldest first); since = ms */
@@ -273,20 +274,20 @@ function headAt(f) {
   const fd = fs.openSync(f, 'r'), b = Buffer.alloc(4096);
   try { return Date.parse(JSON.parse(b.toString('utf8', 0, fs.readSync(fd, b, 0, 4096, 0)).split('\n')[0]).at); } catch { return NaN; /* not one whole JSON row: rewrite */ } finally { fs.closeSync(fd); }
 }
-/** rewrite log f with rows(since) once it passes floor bytes and its first row is a day past LOG_DAYS: a temp file renamed onto it */
-function pruneLog(f, floor, rows, now, rename) {
-  const t = `${f}.${process.pid}.tmp`, since = now - LOG_DAYS * 86400e3;
+/** rewrite log f with rows(since) once it passes floor bytes and its first row is a day past LOG_DAYS */
+function pruneLog(f, floor, rows, now) {
+  const since = now - LOG_DAYS * 86400e3;
   try {
     if (fs.statSync(f).size <= floor || headAt(f) >= since - 86400e3) return;
-    fs.writeFileSync(t, rows(since).map(r => JSON.stringify(r) + '\n').join('')); rename(t, f);
-  } catch { fs.rmSync(t, { force: true }); /* no log yet, or the write or rename failed (a backup or scan program holds it): the old log stays whole, a later start tries again */ }
+    atomicWrite(f, rows(since).map(r => JSON.stringify(r) + '\n').join(''));
+  } catch { /* no log yet, or a backup or scan program holds it: the old log stays whole, a later start tries again */ }
 }
-/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB). rename: tests */
-export function prune(dir, now = Date.now(), { rename = fs.renameSync } = {}) {
+/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
+export function prune(dir, now = Date.now()) {
   let names = []; try { names = fs.readdirSync(dir); } catch { return; /* no cache folder yet: nothing to prune, the first run makes it */ }
   for (const n of names.filter(n => /^[0-9a-f]{40}\.json$/.test(n))) { const r = readJson(path.join(dir, n)); if (!r || now - Date.parse(r.at) > RESULT_TTL_MS) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* another run removed it first: the next file goes on */ } } }
-  pruneLog(logFile(dir), 256 * 1024, since => cacheLog(dir, { since }), now, rename);
-  pruneLog(casesFile(dir), 4 * 1024 * 1024, since => caseLog(dir, { since }), now, rename);
+  pruneLog(logFile(dir), 256 * 1024, since => cacheLog(dir, { since }), now);
+  pruneLog(casesFile(dir), 4 * 1024 * 1024, since => caseLog(dir, { since }), now);
 }
 
 // ---------- one file ----------
@@ -324,7 +325,7 @@ export async function runCached(file, o) {
     const l = waited && Date.now() - t0 > capMs ? { held: true, release: () => {} } : takeLock(dir, key, me, o);   // waited past the cap: run it here
     if (!l.held && !l.holder) l.release = () => {};   // no lock to take (an fs error): run it unguarded rather than never
     if (l.held || !l.holder) {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-tests-root-'));
+      const root = mkScratch('tests-root-');
       try {
         const caseOut = path.join(root, 'cases.jsonl'), recDir = path.join(root, 'readrec'), cenv = { ...suiteEnv(env), META_ROOT: root, ...childEnv };
         fs.mkdirSync(recDir);

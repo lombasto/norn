@@ -82,18 +82,15 @@ test('keyed refetch: a pulse refreshes the strip only; a rec refetches the open 
 test('the status strip: running (never the machine sum of the caps), usage vs guard and hourly cap, the next check-in, the needs count; "…" until its data comes', () => {
   const none = renderStatus(null, { look: 'classic' });
   assert.match(none, /id="status-strip"/); assert.equal((none.match(/…/g) || []).length, 4);
-  const s = { needs_you: 2, running: { claude: { n: 1, cap: 2 }, codex: { n: 1, cap: 5 } }, usage: { weeklyUsed: 40, weeklyStopPct: 95, rate: 0.2, cap: 0.43, guard: 'ok' },
-    checkin: { next: '2030-01-10T12:30:00.000Z', every_min: 30 }, strip: { landed_today: 3, last_landed: null, running: 2, parked: 1, questions: 2, queued: 4 } };
+  const s = { needs_you: 2, running: 2, usage: { weeklyUsed: 40, weeklyStopPct: 95, rate: 0.2, cap: 0.43, guard: 'ok' },
+    checkin: { next: '2030-01-10T12:30:00.000Z', every_min: 30 }, strip: { landed_today: 3, running: 2, parked: 1, questions: 2, queued: 4 } };
   const txt = h => h.replace(/<[^>]+>/g, '');
   const c = txt(renderStatus(s, { look: 'classic', project: 'p', now: Date.parse('2030-01-10T12:00:00.000Z') }));
   assert.match(c, /2 running/); assert.doesNotMatch(c, /running \/ 7/, 'never claude cap + codex cap (dash-owner-1123 s.9)'); assert.match(c, /40\.0 % of 95 %/); assert.match(c, /0\.20 %\/h of 0\.43/); assert.match(c, /next check-in/); assert.match(c, /2 need you/);
   assert.ok(!/Urd|Verdandi|Skuld/.test(c), 'classic: plain labels');
   const n = txt(renderStatus(s, { look: 'norn', project: 'p', now: Date.parse('2030-01-10T12:00:00.000Z') }));
   assert.match(n, /Urd[^]*Verdandi[^]*Skuld/); assert.match(n, /2 running/); assert.doesNotMatch(n, /running \/ 7/); assert.match(n, /2 need you/);
-  // merge-slot: the merge slot is its own pool beside the lane workers - since header-agents S6 (SPEC F7) the header's Workers box
-  // shows it and the strip keeps n running only
-  const m = txt(renderStatus({ ...s, running: { ...s.running, merge: { n: 1, cap: 1 } } }, { look: 'classic', project: 'p', now: Date.parse('2030-01-10T12:00:00.000Z') }));
-  assert.match(m, /2 running/); assert.doesNotMatch(m, /merge/, 'SPEC F7: the strip no longer repeats the merge slot');
+  // merge-slot: the merge slot is its own pool beside the lane workers - since header-agents S6 (SPEC F7) the header's Workers box shows it
   const p = { project: 'p', workers: 2, merge: 1, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null };
   const w = workersBox({ at: '2030-01-10T12:00:00.000Z', norn: { workers: { n: 2, cap: 8 }, merge: { n: 1, cap: 1 }, codex: { n: 0, cap: 1 }, own: [], queued: 0, held: 0, projects: [p] },
     homes: [], unsynced: [], outside: null }, { project: 'p', order: ['p'] });

@@ -3,13 +3,15 @@
 // the lanes / Codex process probes become runs.jsonl + heartbeats of every project (D7, D11); a `## Records` block is added (3.6).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
-import { laneWorld, lanesState, roadmapLeft, stateLine } from './lanestate.mjs';
+import { laneWorld, lanesState, queueOfWalk, roadmapLeft, stateLine } from './lanestate.mjs';
 import { lanePolicy } from './lifecycle.mjs';
 import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
+import { ordersInForce, ordersOver } from './inforce.mjs';
 import { liveRuns } from './capacity.mjs';
 import { sweepLost } from './lost.mjs';
 import { STALE_MS } from './heartbeat.mjs';
@@ -26,6 +28,7 @@ import { readPause, PAUSE_MODES, pauseFiles } from './pausemode.mjs';
 import { readLift, liftOn } from './ratelift.mjs';
 import { speedReadingLine } from './speed.mjs';
 import { usageWeek } from './usageweek.mjs';
+import { endEv } from './runchain.mjs';
 
 const pad = n => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -180,7 +183,7 @@ function runLines(items, state, now, lastCk) {
 // one run: a single line when it is settled (ended before the last tick and reviewed), else the full entry with NOTES and log
 function runLine(r, lastCk, rel) {
   const d = r.data, last = r.history.at(-1);
-  const end = r.history.find(h => ['end', 'lost', 'kill'].includes(h.ev)), ed = end?.data || {};
+  const end = endEv(r), ed = end?.data || {};
   const isNew = end && Date.parse(end.ts) > lastCk.getTime() ? 'NEW ' : '';
   const unrev = ['exited', 'lost', 'killed'].includes(r.state) && !r.review;   // the Records block's "unreviewed"
   if (r.state !== 'running' && !isNew && !unrev) return [`- ${r.id} ${dash(d.lane)} ${r.state}/${ed.outcome ?? r.state}`];
@@ -202,13 +205,13 @@ function runLine(r, lastCk, rel) {
  *      CI runner booted minutes ago records every running run of the fixture lost to a reboot) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
-function steeringLines(B, pz, dirs, state, now) {
+function steeringLines(B, pz, dirs, over, state, now) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   const L = ['## Steering (BUDGET; future dispatch only)'];
   L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}${B.max_agy !== undefined ? `; max_agy=${cs(B.max_agy)}` : ''}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
   L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}${B.agy_model || B.agy_effort || B.max_agy !== undefined ? `; agy_model=${B.agy_model || BUILT_IN.defaults.agy}; agy_effort=${B.agy_effort || 'high'}` : ''}`);
   L.push(`- pause: ${pz ? `${pz.label}${pz.by ? ` by ${pz.by}` : ''}${pz.at ? ` since ${pz.at.slice(0, 16)}Z` : ''}${pz.why ? ` (${pz.why})` : ''} - ${PAUSE_MODES[pz.mode].says}` : 'none'}`);
-  L.push(`- directive count: ${dirs.length} active (listed under ## Records; below DECISION-RULES stops and owner-only asks)`);
+  L.push(`- directives in force: ${dirs.length} (listed under ## Records; below DECISION-RULES stops and owner-only asks)${over ? `; ${over} more are over, their expiry passed or their lanes archived: not listed, they bind nobody` : ''}`);
   const lanes = Object.entries(B.lanes || {});
   if (lanes.length) for (const [k, v] of lanes) L.push(`- lane override ${k}: executor=${ps(v.executor)}; effort=${v.effort || '(executor default)'}`);
   else L.push('- lane overrides: none (auto)');
@@ -219,7 +222,7 @@ function steeringLines(B, pz, dirs, state, now) {
 
 function runCountsSection(o, B, items, now, lastCk, staleMs) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
-  const live = liveRuns(o.state, { staleMs }).filter(r => r.data.kind !== 'checkin');
+  const missed = [], live = liveRuns(o.state, { staleMs, skip: s => missed.push(path.basename(s)) }).filter(r => r.data.kind !== 'checkin');
   const alive = live.filter(r => r.data.executor === 'claude' || r.data.executor === 'fake').length;
   const cx = live.filter(r => runPool(r.data) === 'codex');
   const sol = cx.filter(r => r.data.executor === 'codex-sol').length, astra = cx.filter(r => r.data.executor === 'codex-astra').length;
@@ -228,6 +231,7 @@ function runCountsSection(o, B, items, now, lastCk, staleMs) {
   const L = [`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`,
     ...runLines(items, o.state, now, lastCk),
     `- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`,
+    ...missed.map(p => `- not counted: the runs of ${p} - its run log does not read (its tick.log says where), and no project starts a run until it does`),
     // tool-wait S1: what the workers wait on, as the last `norn speed` read it (its reading at the state root; no transcript read here)
     ...[speedReadingLine(o.stateRoot ?? path.dirname(path.resolve(o.state)), now.getTime())].filter(Boolean),
     `- codex exec runs: ${cx.length} / cap ${cs(B.max_codex)}`,
@@ -308,11 +312,11 @@ export function buildStatus(o) {
   const paused = o.paused || pauseFiles(o.state), lastTickF = path.join(o.state, 'last-tick.txt');
   const lastCk = fs.existsSync(lastTickF) ? new Date(fs.readFileSync(lastTickF, 'utf8').trim()) : new Date(now.getTime() - 12 * 3600000);
   sweepLost(o.state, { staleMs, by: 'status', ...o.sweep });
-  const st = loadState(o.state), items = Object.values(st.items), dirs = items.filter(i => i.kind === 'directive' && i.state === 'active');
+  const st = loadState(o.state), items = Object.values(st.items), dirs = ordersInForce(items, now.getTime());
   const pz = readPause(paused);
   const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
   if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), name: o.project, ...o.ci }), '');
-  L.push(...steeringLines(B, pz, dirs, o.state, now), '');
+  L.push(...steeringLines(B, pz, dirs, ordersOver(items, now.getTime()).size, o.state, now), '');
   const rc = runCountsSection(o, B, items, now, lastCk, staleMs);
   L.push(...rc.lines, '');
   L.push(...recordLines(st, items, dirs, o.state, now), '');
@@ -327,42 +331,37 @@ export function buildStatus(o) {
 function writeReading(stateRoot, reading) {
   const f = readingFile(stateRoot);
   try { if (Date.parse(JSON.parse(fs.readFileSync(f, 'utf8')).at) > Date.parse(reading.at)) return; } catch { /* none yet / torn: write */ }
-  fs.mkdirSync(stateRoot, { recursive: true });
-  const tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(reading) + '\n');
-  fs.renameSync(tmp, f);
+  atomicWrite(f, JSON.stringify(reading) + '\n', { dir: true });
 }
 
-// one line a lane of this home that is not archived: lanestate.mjs stateLine, the words the Lanes row says, over the state dir's files,
-// the digest's queued rows (the fill walk's ready / terms; none without a digest), the PAUSED file buildStatus read and the derived roadmap
-// items (another home's lane reads 'away': that home's STATUS lists it) and the project's lane rules (o.policy: the project's policy). L-21: a log the world cannot read (a torn deliverables log) is
+/** the open lanes of this home, each with its state (lanestate.mjs): the rows of STATUS.md and of `norn lane list`. Another home's lane reads 'away':
+ *  that home lists it. queue = the fill walk's rows (queueOfWalk; null = not read), roadmap = roadItems below, policy = the project's; pause = the
+ *  PAUSED file a caller read already */
+export function openLanes(state, { now, policy, queue = null, roadmap = null, ...read }) {
+  const left = roadmap ? { roadmap: roadmapLeft(roadmap, homeOf(state)?.id ?? null) } : {};
+  return lanesState(laneWorld(state, { ...read, now, queue, policy: lanePolicy(policy), ...left })).filter(st => st.state !== 'away');
+}
+/** they as lines, the words the Lanes page's rows say */
+export const openLaneLines = rows => (rows.length ? rows.map(st => `- ${st.lane}: ${stateLine(st)}`) : ['- (no open lane)']);
+// STATUS.md's: the queued rows are the digest's (none without a digest). L-21: a log the world cannot read (a torn deliverables log) is
 // one line that says so, as the Digest says its own - STATUS.md is still written (the check-in reads its RATE_OK), and no lane line is
 // guessed from the logs that did parse
 function laneLines(o, pause) {
-  const dg = o.digest && !o.digest.error ? o.digest : null, home = homeOf(o.state)?.id ?? null;
-  const queue = dg ? { at: dg.at, rows: Object.fromEntries((dg.sections?.queued || []).filter(r => r.terms).map(r => [r.id, { ready: r.ready, terms: r.terms }])) } : null;
-  let rows;
-  try { rows = lanesState(laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, policy: lanePolicy(o.policy), ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) })).filter(st => st.state !== 'away'); }
+  const dg = o.digest && !o.digest.error ? o.digest : null, queue = dg ? queueOfWalk(dg.at, dg.sections?.queued || []) : null;
+  try { return openLaneLines(openLanes(o.state, { now: (o.now || new Date()).getTime(), policy: o.policy, queue, roadmap: o.roadmap, pause })); }
   catch (e) { return [`- could not be built: ${e.message}`]; }
-  return rows.length ? rows.map(st => `- ${st.lane}: ${stateLine(st)}`) : ['- (no open lane)'];
 }
 /** the derived roadmap items a lane line reads (roadmap.mjs itemsOf(buildTree), git): [] when the project has none, null when it could not be built */
 export function roadItems(state, project = {}) {
   try { return Object.keys(loadRoadmap(state).items).length ? itemsOf(buildTree({ stateDir: state, project })) : []; } catch { return null; }
 }
 
-/** write STATUS.md (UTF-8, no BOM, CRLF as status.ps1) atomically; returns the buildStatus result + out path */
+/** write STATUS.md (UTF-8, no BOM, CRLF as status.ps1); returns the buildStatus result + out path */
 export function writeStatus(o, out = path.join(o.state, 'STATUS.md')) {
   const s = buildStatus(o);
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  const tmp = `${out}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, s.text);
-  fs.renameSync(tmp, out);
+  atomicWrite(out, s.text, { dir: true });
   writeReading(o.stateRoot ?? path.dirname(path.resolve(o.state)), s.reading);
-  if (o.digest && !o.digest.error) {   // <state>/DIGEST.md: the generated view of the same digest
-    const df = path.join(o.state, 'DIGEST.md'), dt = `${df}.${process.pid}.tmp`;
-    fs.writeFileSync(dt, '<!-- GENERATED by norn digest (NORN-WATCH S1) from the records + git; never edit -->\n' + renderDigest(o.digest));
-    fs.renameSync(dt, df);
-  }
+  // <state>/DIGEST.md: the generated view of the same digest
+  if (o.digest && !o.digest.error) atomicWrite(path.join(o.state, 'DIGEST.md'), '<!-- GENERATED by norn digest (NORN-WATCH S1) from the records + git; never edit -->\n' + renderDigest(o.digest));
   return { ...s, out, line: `status -> ${out} (rate ${s.rate === null ? 'n/a' : Math.round(s.rate * 100) / 100 + ' %/h'}, claude alive ${s.alive}, codex ${s.codex})` };
 }

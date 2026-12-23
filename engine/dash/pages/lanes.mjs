@@ -197,7 +197,7 @@ function story(l, ctx) {
   const brief = (det?.driver?.sources || []).find(s => s.kind === 'brief'), unread = d === null ? 'loading ...' : 'not loaded';   // lanes-size S1: the driver and the output come with the details
   const asked = brief ? `${laneSrcLink(brief)} ${esc(brief.title)}` : `<span class="mute">${det ? 'no brief' : unread}</span>`;
   // the owner's case (slop-waiver-b9): a lane with no run says why in words, never a bare "no runs"
-  const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.st.group === 'away' ? `<span class="mute">no run here: it runs at home ${esc(l.home)}</span>`
+  const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.st.group === 'away' ? `<span class="mute">no run here: a lane of home ${esc(l.home)}</span>`
     : prs.length ? '<span>no run: committed by hand</span>' : `<span class="mute">${det ? 'nothing built yet' : 'no run'}</span>`;
   const dv = trackOf(l), mine = dv && prs.find(p => p.number === dv.pr), more = prs.filter(p => p !== mine);
   const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(det?.output),
@@ -239,8 +239,8 @@ function upLine(up, now) {
   return words.length ? `<div class="lane-up small mute">${words.map(esc).join(' · ')}</div>` : '';
 }
 function row(l, ctx, up = null) {
-  const k = laneKey(l.project, l.name), open = ctx.laneOpen?.has(k), why = ctx.laneRefused?.[k], tok = tileToken(l), late = /heartbeat late/.test(l.st.reason);
-  const word = `${groupWord(l.st.group)}${late ? ', heartbeat late' : ''}`;
+  const k = laneKey(l.project, l.name), open = ctx.laneOpen?.has(k), why = ctx.laneRefused?.[k], tok = tileToken(l), late = /heartbeat late|no heartbeat/.exec(l.st.reason)?.[0];
+  const word = `${groupWord(l.st.group)}${late ? `, ${late}` : ''}`;
   return `<article class="lrow b-${esc(l.st.group)}" id="lane-${esc(l.name)}" data-type="${esc(l.lane_type?.type ?? '')}">
     <span class="ltile t-${tok}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${shape(tok)}</span>
     <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${rmHead(l)}${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${collideChips(l.collide)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>
@@ -376,7 +376,7 @@ function branchesPart(d, ctx, sub) {
     r.pr_new ? `<a class="btn ghost" href="${esc(r.pr_new)}" target="_blank" rel="noopener" title="GitHub's new pull request page for this branch">Open PR</a>` : '',
     r.acts?.includes('adopt') ? `<button class="ghost" data-act="br-adopt" ${P(r)} data-branch="${esc(r.name)}" title="a LANE record for this branch (Undo archives it)">Adopt into a lane</button>` : ''].filter(Boolean).join(' ');
   const wt = r => !r.worktree ? dash : `<span class="mono small brpath" title="${esc(r.worktree.path)}">${esc(r.worktree.path.split('/').slice(-2).join('/'))}</span> ${r.worktree.missing ? chip('bad', 'missing') : r.worktree.dirty ? chip('warn', `${r.worktree.dirty} uncommitted`) : r.worktree.dirty === 0 ? chip('ok', 'clean') : ''}${r.worktree.primary ? ' ' + chip('idle', 'main checkout') : ''}`;
-  const pr = r => !r.pr ? dash : r.pr.url ? `<a href="${esc(r.pr.url)}" target="_blank" rel="noopener">#${esc(r.pr.number ?? '?')}</a> ${chip(r.pr.state === 'open' ? 'needs' : r.pr.state === 'merged' ? 'done' : 'idle', r.pr.state)}` : chip('idle', r.pr.state);
+  const pr = r => !r.pr ? dash : r.pr.url ? `<a href="${esc(r.pr.url)}" target="_blank" rel="noopener">#${esc(r.pr.number ?? '?')}</a> ${chip(r.pr.state === 'open' ? 'needs' : r.pr.state === 'merged' ? 'done' : 'idle', r.pr.state ?? 'state not read')}` : chip('idle', r.pr.state ?? 'state not read');
   const dlv = r => (r.dlv ? `<div class="small"><span class="id">${esc(r.dlv.id)}</span>${r.dlv.via !== 'branch' ? ` <span class="mute">tracked as ${esc(r.dlv.branch)}</span>` : ''}</div>` : '');
   const run = r => (r.run ? `<div class="small"><span class="id">${esc(r.run.id)}</span> <span class="mute">${esc(r.run.outcome ? String(r.run.outcome).toUpperCase() : r.run.state)}</span></div>` : '');
   const tr = r => `<tr id="br-${esc(r.project)}-${esc(r.name.replace(/[^\w.-]/g, '_'))}" data-state="${esc(r.state)}"><td data-label="branch" class="brname"><b>${projTag(ctx, r.project)}${esc(r.name)}</b>${r.subject ? `<div class="small mute brsubj">${esc(r.subject)}</div>` : ''}${dlv(r)}</td>

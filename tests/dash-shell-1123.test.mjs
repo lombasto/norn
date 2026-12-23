@@ -102,7 +102,7 @@ test('H5: POST /api/sync/name names a home on the claims ref; /api/strip then ca
 });
 
 test('W1-W4: the strip shows the page project\'s n running, never the machine sum; its cap, reserve and merge slot are the Workers box\'s (header-agents S6)', async () => {
-  const s = { projects: ['kestrel'], running: { claude: { n: 3, cap: 8 }, merge: { n: 1, cap: 1, reserved: true }, codex: { n: 0, cap: 2 } }, usage: {}, checkin: {}, needs_you: 0, strip: { parked: 2, queued: 0 } };
+  const s = { projects: ['kestrel'], running: 3, usage: {}, checkin: {}, needs_you: 0, strip: { parked: 2, queued: 0 } };
   for (const look of ['classic', 'norn']) {
     const html = renderStatus(s, { project: 'kestrel', now: 0, look });
     assert.match(html, /kestrel: <b>3 running<\/b><\/a>/, `${look}: n running, nothing after it`);
@@ -116,9 +116,8 @@ test('W1-W4: the strip shows the page project\'s n running, never the machine su
     const b = JSON.parse(fs.readFileSync(f.budgetFile, 'utf8'));
     fs.writeFileSync(f.budgetFile, JSON.stringify({ ...b, project_workers: { kestrel: { reserve_claude_workers: 2 } } }));
     const d = (await f.get('/api/strip?project=kestrel')).data;
-    assert.ok(!('share' in d.running) && !('pool' in d), 'the old share / pool payload is gone');
+    assert.ok(Number.isInteger(d.running) && !('pool' in d), 'n running is one number: the pools and their caps are the head count\'s');
     assert.equal(d.headcount.norn.projects.find(p => p.project === 'kestrel').reserve, 2, 'the reserve is in headcount, where the Workers box reads it');
-    assert.equal(d.running.merge.reserved, true);
   } finally { await f.done(); }
   const idx = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');   // header-agents S5: the Workers box replaced the picker and the pool line
   assert.match(idx, /paintWorkers\(\); setHomeNames/); assert.doesNotMatch(idx, /id="project"|id="pool"|#project|#pool|poolLine/);

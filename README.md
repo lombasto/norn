@@ -64,6 +64,7 @@ a second machine.
 |---|---|
 | `norn dash` | the dashboard (`--background`: detached, no window; `restart`) |
 | `norn lane new <name> --task "<what to do>"` | a new lane: its worktree, branch and first brief |
+| `norn lane list` | every open lane: what it does or waits for, and who moves it next |
 | `norn run --executor <name> --lane L --brief F` | start an agent in a lane (`--queue` / `--after` to queue it) |
 | `norn runs`, `norn stop RUN-n --intent "<what is meant>"` | list the runs; stop one, saying what is meant (`withdrawn`, `paused-until ...`, `blocked-on ...`, `superseded-by RUN-m`, `discarded-by DEC-n`); a queued run is withdrawn |
 | `norn plan` | what starts next and when, what lands next, the usage forecast |

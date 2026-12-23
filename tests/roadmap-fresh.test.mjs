@@ -38,6 +38,21 @@ test('refreshRoadView: a linked run that ends re-renders the view (no longer liv
   assert.equal(refreshRoadView(s), 'fresh');
 });
 
+// one project, 21 December: RM-86 read "built, DLV-102 DONE, not on main (0 d)" in ROADMAP.md for a day after its merge - a merge ends no run
+test('refreshRoadView: a deliverable that lands re-renders the view, one that is only DONE does not', () => {
+  const s = mkTmp('meta-rmfresh-land-'), d = (ev, data, id) => record(s, { kind: 'deliverable', ev, id, by: 'launcher', data }, { views: false }).id, view = roadmapViewPath(s);
+  const r = start(s, 'alpha'), th = item(s, 'create', { title: 'Theme', kind: 'theme' }).id;
+  record(s, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { views: false });
+  item(s, 'create', { title: 'Alpha work', kind: 'item', parent: th, links: ['lane:alpha'], stages: ['S1 a'] });
+  assert.equal(refreshRoadView(s), 'written');
+  const id = d('create', { repo: 'C:/r', branch: 'norn/alpha', lane: 'alpha', delivers: 'alpha', run: r });
+  assert.equal(refreshRoadView(s), 'fresh');
+  d('merged', { how: 'pr', pr: 7, merged_at: new Date().toISOString() }, id);
+  assert.equal(refreshRoadView(s), 'written');
+  assert.match(fs.readFileSync(view, 'utf8'), /\| shipped \| RM-2 Alpha work/);
+  assert.equal(refreshRoadView(s), 'fresh');
+});
+
 const sandbox = () => {
   const t = mkTmp('meta-rmfresh-cli-'), state = path.join(t, 'state', 'demo'), locks = path.join(t, 'state', 'locks'), wt = path.join(t, 'wt');
   for (const d of [state, locks, wt]) fs.mkdirSync(d, { recursive: true });

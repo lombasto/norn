@@ -8,6 +8,7 @@
 // NOTES, which are the worker's free-form log, never a control channel. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 
 export const RESULT_OUTCOMES = ['done', 'stopped', 'handoff'];
 export const NO_RESULT = 'no-result';
@@ -55,13 +56,12 @@ export function makeResult({ run, outcome = 'done', why, summary, handoff, look,
   return { record, handoff: h || null };
 }
 
-const writeAtomic = (f, text) => { const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, text); fs.renameSync(t, f); };
 /** write a run's result into its directory (dir = resultDir): HANDOFF.md first, then result.json (atomic). Returns the record. */
 export function writeResult(dir, fields) {
   const { record, handoff } = makeResult(fields);
   fs.mkdirSync(dir, { recursive: true });
-  if (handoff) writeAtomic(path.join(dir, HANDOFF_FILE), handoff.endsWith('\n') ? handoff : handoff + '\n');
-  writeAtomic(path.join(dir, 'result.json'), JSON.stringify(record) + '\n');
+  if (handoff) atomicWrite(path.join(dir, HANDOFF_FILE), handoff.endsWith('\n') ? handoff : handoff + '\n');
+  atomicWrite(path.join(dir, 'result.json'), JSON.stringify(record) + '\n');
   return record;
 }
 

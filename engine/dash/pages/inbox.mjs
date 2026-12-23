@@ -119,7 +119,7 @@ function cards(items, ctx) {
 }
 
 // controller-window I1 (PLAN 3.6): the inbox panel of the controller window (cwindow.mjs), one view at a time: Needs you (the open
-// questions and the cards that wait on a tap, d: GET /api/inbox), Now (the runs running or queued) and Orders (today's rulings, the standing
+// questions and the cards that wait on a tap, d: GET /api/inbox), Now (what runs, is queued or is on its way to main) and Orders (today's rulings, the standing
 // orders; X2c: under Now the executors out of quota), drawn by home.mjs's rows (d: GET /api/home side), Resolved (d: GET /api/inbox). The cards
 // are this page's own (question, cards, resolved), so an answer in the panel is the same act with the same marks as on the page
 // B3 (LOOK F23): a standing order the controller wrote down verbatim starts "Owner 12-02 ~7:35 PM CST, Norn chat, verbatim: '...'", and the
@@ -135,7 +135,7 @@ export function inboxPanel(view, d, ctx) {
   if (view === 'resolved') { const rs = items.filter(i => i.type === 'resolved'); return rs.length ? rs.map(r => resolved(r, ctx)).join('') : '<p class="cw-none small mute">Nothing resolved yet.</p>'; }
   // X2d: under all projects the panel lists every project's questions; Now and Orders are one project's (GET /api/home)
   if ((view === 'now' || view === 'orders') && ctx.project === 'all') return '<p class="cw-none small mute">Now and Orders are one project\'s: choose a project in the header.</p>';
-  if (view === 'now') return sideBox('Now', nowRows(d)) + quotaBox(d);
+  if (view === 'now') return sideBox('Now', nowRows(d, ctx)) + quotaBox(d);
   if (view === 'orders') return sideBox('Ruled for you today', ruledRows(d)) + sideBox('Your standing orders', orderRows({ ...d, orders: (d.orders || []).map(o => ({ ...o, text: orderWords(o.text) })) }));
   throw new Error(`no panel view ${view}`);
 }

@@ -8,10 +8,10 @@
 // usage: node engine/bin/dash-prof.mjs "<route, e.g. /api/lanes?project=norn>" [n = 3] [--root <the machine's Norn root: META_ROOT>] [--prof-dir <dir>]
 //   [--out <file: the last body>]. --root: a lane's worktree is not the root whose local/machine.json lists the projects
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import inspector from 'node:inspector';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { mkScratch } from '../lib/scratch.mjs';
 
 const argv = process.argv.slice(2), opt = k => { const i = argv.indexOf(k); return i < 0 ? null : argv.splice(i, 2)[1]; };
 const profDir = opt('--prof-dir'), out = opt('--out'), root0 = opt('--root'), [route = '/api/lanes', nArg = '3'] = argv, n = Number(nArg);
@@ -46,7 +46,7 @@ const { createDashboard } = await import('../dash/server.mjs');
 const root = root0 ? path.resolve(root0) : metaRoot(), machine = loadMachine(path.join(root, 'local', 'machine.json'), { meta: root });
 const projects = machine.projects.map(p => loadProject(p.config, { home: machine.home, meta: root }));
 // the logs folder: a temp copy of the budget file, so the second dashboard's metaRoot (budgetFile/..) is not the live one
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-dash-prof-')), bf = path.join(tmp, 'local', 'budget.json');
+const tmp = mkScratch('dash-prof-'), bf = path.join(tmp, 'local', 'budget.json');
 fs.mkdirSync(path.dirname(bf), { recursive: true });
 try { fs.copyFileSync(path.join(root, 'local', 'budget.json'), bf); } catch { fs.writeFileSync(bf, '{}\n'); }
 console.log(`projects: ${projects.map(p => p.name).join(', ')}`);

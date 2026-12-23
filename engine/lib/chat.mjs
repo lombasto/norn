@@ -66,6 +66,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
+import { atomicWriteAsync } from './atomic.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
@@ -256,9 +257,9 @@ function hubFile(name) {
       return kept.get(k);
     },
     save(state, what) {
-      const f = at(state), tmp = `${f}.${process.pid}.tmp`;
+      const f = at(state);
       it.writes = it.writes.then(async () => {
-        try { await fs.promises.writeFile(tmp, JSON.stringify(it.of(state), null, 2) + '\n'); await fs.promises.rename(tmp, f); }
+        try { await atomicWriteAsync(f, JSON.stringify(it.of(state), null, 2) + '\n'); }
         catch (e) { process.emitWarning(`${what} was not written to ${f} (${e.message}): it holds in memory until the dashboard restarts`); }   // a failed write changes no seat
       });
     } };
@@ -879,7 +880,7 @@ export async function createChat(o) {
     catch { return false; /* the config cannot be read now (a bad Settings value): no takeover is planned here - the next send reports it */ } })();
   // E1: the wake's own look at the logs - wmark = the cursor it has read to (in memory: the NEWS cursor moves only with a turn), wsizes = the
   // logs' sizes then (an unchanged poll reads nothing), woke = the wakes of the last hour (from the thread: the cap holds across restarts)
-  const logs = ['question', 'run', 'mail'].map(k => recordsFile(p.state, k)), logNames = new Set(logs.map(f => path.basename(f)));
+  const logs = ['question', 'run', 'deliverable', 'mail'].map(k => recordsFile(p.state, k)), logNames = new Set(logs.map(f => path.basename(f)));
   const woke = readThread(p.state).items.filter(l => l.kind === 'event' && l.woke).map(l => Date.parse(l.ts));
   let wmark = null, wsizes = '', wlook = null, wjoin = null, wwatch = null;
 

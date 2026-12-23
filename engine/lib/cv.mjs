@@ -1,15 +1,15 @@
 // META-GTP-CV (GT-PARITY-PLAN 2.8; Gas Town buildCVSummary, internal/cmd/polecat_identity.go:710-783, and `gt costs`,
 // internal/cmd/costs.go:48-93, cited): the worker track record per ROUTING KEY (executor, model (runKey: version + window), effort, agent) - the thing a
 // check-in routes on; persona names add nothing (a name is per run, never a routing choice). Derived only: the run records,
-// the deliverables (merged via git) and cost.mjs (usageOfRun + costRollup's calibration); no new records, no second accounting
+// the deliverables' merge events and cost.mjs (usageOfRun + costRollup's calibration); no new records, no second accounting
 // path - the window's runs and plan % must equal costRollup's for the same window (`check`).
 import path from 'node:path';
 import { usageOfRun, costRollup, homeSessions, pricedFrom, PRE_WINDOW } from './cost.mjs';
 import { runKey } from './models.mjs';
 import { loadState } from './records.mjs';
-import { loadDeliverables, deliverablesView, deliverableConfig } from './deliverables.mjs';
+import { mergeRoundsOf } from './deliverables.mjs';
 import { writeGuarded } from './views.mjs';
-import { makeGit } from './dlvgit.mjs';
+import { endMs } from './runchain.mjs';
 
 const DAY = 86400000;
 export const CV_WINDOWS = [7, 30];
@@ -29,7 +29,6 @@ const FIELDS = {
 };
 const keyOf = (r, by) => (by === 'key' ? ['executor', 'model', 'effort', 'agent'] : [by]).reduce((k, f) => ({ ...k, [f]: FIELDS[f](r) }), {});
 export const keyText = k => Object.values(k).join(' / ');
-const endTs = r => { const h = (r.history || []).findLast(x => x.ev === 'end' || x.ev === 'kill' || x.ev === 'lost'); return h ? Date.parse(h.ts) : NaN; };
 function outcomeOf(r) {
   if (r.state === 'killed') return 'killed';
   if (r.state !== 'exited') return 'other';
@@ -53,7 +52,7 @@ function usdOf(r, u, executors) {
 }
 
 /**
- * One window. parts: [{ project, items (fold items; runs are kind 'run'), dlvs: dlvFacts(...) rows, executors (project.json executors), state (its
+ * One window. parts: [{ project, items (fold items; runs are kind 'run'), dlvs: mergeRounds(...) rows, executors (project.json executors), state (its
  * state dir: the home's account cache, cost.mjs homeSessions; none = ended Claude runs unpriced) }];
  * o: { now, days, by (key | executor | model | agent | lane), usdPerPct, projectsDir, codexDir, cache, memo }. plan % = a Claude run's
  * list-price $ (its tokens x its model's price per type, cost.mjs) / the budget's usd_per_pct (usage-priced S1).
@@ -82,8 +81,8 @@ export function cvWindow(parts, o = {}) {
     for (const m of runs) {
       if (m.data?.stage !== 'MERGE' || m.state !== 'exited' || m.end?.outcome !== 'stopped' || !REVERTED.test(m.end?.why || '')) continue;
       const t = Date.parse(m.created);
-      const last = runs.filter(r => r !== m && r.data?.lane === m.data.lane && r.data?.stage !== 'MERGE' && r.end?.outcome === 'done' && endTs(r) <= t)
-        .sort((a, b) => endTs(b) - endTs(a))[0];
+      const last = runs.filter(r => r !== m && r.data?.lane === m.data.lane && r.data?.stage !== 'MERGE' && r.end?.outcome === 'done' && endMs(r) <= t)
+        .sort((a, b) => endMs(b) - endMs(a))[0];
       if (last) reverted.set(last.id, (reverted.get(last.id) || 0) + 1);
     }
     for (const r of runs) {
@@ -107,7 +106,7 @@ export function cvWindow(parts, o = {}) {
       g.ended++;
       const out = outcomeOf(r);
       g.n[out]++;
-      const e = endTs(r), wall = (e - c) / 60000;
+      const e = endMs(r), wall = (e - c) / 60000;
       if (Number.isFinite(wall)) { g.walls.push(wall); if (r.data?.budget_min > 0) g.ratios.push(wall / r.data.budget_min); }
       if (out === 'done') {
         if (u.tokens) { g.doneCr += u.tokens.cache_read; g.doneN++; }
@@ -134,28 +133,6 @@ export function cv(parts, o = {}) {
   const memo = o.memo || new Map(), cache = o.cache || new Map(), now = o.now ?? Date.now();
   const windows = (o.days ? [o.days] : CV_WINDOWS).map(days => cvWindow(parts, { ...o, now, days, memo, cache }));
   return { now: new Date(now).toISOString(), by: o.by ?? 'key', projects: parts.map(p => p.project), windows };
-}
-
-/**
- * The deliverable facts CV needs: { id, runs (the create run + every done event's run), merged_at (ISO) | null }. rows = the
- * deliverablesView rows (state merged / installed from git); merged_at = the commit time of the oldest first-parent commit of
- * main that descends from the tip (the merge, or the next commit after a fast-forward), else the tip's own time (tip = main).
- */
-export function dlvFacts(dlvItems, rows, { main = 'main', git }) {
-  const byId = new Map(rows.map(r => [r.id, r]));
-  return dlvItems.map(it => {
-    const runs = [...new Set([it.data?.run, ...(it.history || []).map(h => h.data?.run)].filter(Boolean))];
-    const r = byId.get(it.id);
-    let merged_at = null;
-    const tip = r?.done_tip || r?.tip;
-    if (r && (r.state === 'merged' || r.state === 'installed') && !r.superseded && tip) {
-      const repo = r.repo || it.data?.repo;
-      const lines = (git(repo, ['log', '--first-parent', '--ancestry-path', '--format=%cI', `${tip}..${main}`], { allowFail: true }) || '').trim().split(/\r?\n/).filter(Boolean);
-      const t = lines.length ? lines.at(-1) : (git(repo, ['log', '-1', '--format=%cI', tip], { allowFail: true }) || '').trim();
-      merged_at = Number.isFinite(Date.parse(t)) ? new Date(Date.parse(t)).toISOString() : null;
-    }
-    return { id: it.id, runs, merged_at };
-  });
 }
 
 // ---------- text: `norn cv`, views/CV.md, the check-in pack ----------
@@ -202,12 +179,9 @@ export function cvPack(c, { top = 5, max = 600 } = {}) {
 }
 
 // ---------- loading + the view file ----------
-/** One project's CV input from its state dir: the run items, the deliverable facts (git: merged + landing time), the executors. */
-export function cvPart(project = {}, { state = project.state, git = makeGit(), dlvs = true } = {}) {
-  const items = Object.values(loadState(state).items);
-  const dl = dlvs ? Object.values(loadDeliverables(state)) : [];
-  const facts = dl.length ? dlvFacts(dl, deliverablesView({ stateDir: state, project, git }).rows, { main: deliverableConfig(project).main, git }) : [];
-  return { project: project.name || path.basename(path.resolve(state)), items, dlvs: facts, executors: project.executors || {}, state };
+/** One project's CV input from its state dir: the run items, the rounds of its deliverables (which runs each merge landed, and when), the executors. */
+export function cvPart(project = {}, { state = project.state } = {}) {
+  return { project: project.name || path.basename(path.resolve(state)), items: Object.values(loadState(state).items), dlvs: mergeRoundsOf(state), executors: project.executors || {}, state };
 }
 
 /** Write <stateDir>/views/CV.md (or file) like every view: a hand edit (text whose hash is not the last written) is refused.
@@ -218,10 +192,10 @@ export function writeCvView(stateDir, text, file = null) {
   return res;
 }
 
-/** The check-in pack's CV table of one project (7 d; no deliverables, so no git on the tick path); '' when no run started in 7 d or on error. */
+/** The check-in pack's CV table of one project (7 d); '' when no run started in 7 d or on error. */
 export function checkinCv(project, { budget = {}, projectsDir, codexDir, now } = {}) {
   try {
-    const c = cv([cvPart(project, { dlvs: false })], { days: 7, now, usdPerPct: budget.usd_per_pct ?? null, projectsDir, codexDir });
+    const c = cv([cvPart(project)], { days: 7, now, usdPerPct: budget.usd_per_pct ?? null, projectsDir, codexDir });
     return c.windows[0].rows.length ? cvPack(c) : '';
   } catch { return ''; }
 }

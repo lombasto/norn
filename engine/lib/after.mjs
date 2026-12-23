@@ -5,28 +5,11 @@ import { loadState, fold, readEvents, recordsFile } from './records.mjs';
 import { condText } from './queuewords.mjs';
 import { NID, idNum } from './nid.mjs';
 import { CONTINUES } from './runchain.mjs';
+import { deciding, relaunchable } from './handoffs.mjs';
 import fs from 'node:fs';
-import { makeGit, workOnMain } from './dlvgit.mjs';
+import { makeGit, landAsk, landedTip } from './dlvgit.mjs';
 import { dlvMerged, lastEv } from './dlvmerge.mjs';
-import { gitDirs, refSha, memo } from './gitfacts.mjs';
-
-// git-perf S1: the landing rule (workOnMain, dlvMerged) asks ~16 git questions, and a queued run waiting on RUN-x:merged / dlv:DLV-n
-// asked them again in every walk. The answer is memoized (gitfacts memo: per process and in <common>/norn-memo.json) under every
-// input it reads - the head, main's and origin main's shas, the extra key (a DLV's branch shas and history) - so any move asks again.
-// null = the refs cannot be read from files (no checkout, reftable): not memoized.
-// after-memo S1: only a real yes / no is memoized. A "no" that rests on a git call with no answer (a timeout, a kill: git.failed moved)
-// is "not known yet" - not met, not gone - and asked again at the next evaluation; memoized, one slow git on a loaded machine held a
-// queued run until main next moved.
-function landKey(repo, main, extra) {
-  const d = gitDirs(repo);
-  if (!d) return null;
-  const m = refSha(d.common, `refs/heads/${main}`), o = refSha(d.common, `refs/remotes/origin/${main}`);
-  return m === undefined || o === undefined ? null : { common: d.common, key: `${main} ${m} ${o} ${extra}` };
-}
-const landed = git => (repo, main, extra, fn) => {
-  const known = () => { const f = git.failed, v = fn(); return v || git.failed === f ? v : undefined; }, k = landKey(repo, main, extra);   // undefined: not memoized
-  return !!(k ? memo(k.common, `land ${k.key}`, known) : known());
-};
+import { gitDirs, refSha } from './gitfacts.mjs';
 
 // kind -> { prefix, default state, allowed states }
 export const AFTER_KINDS = {
@@ -112,12 +95,13 @@ export function follow(runs, r, seen) { return chain(runs, r, seen).at(-1) ?? r;
 export const linkTip = (runs, id) => (runs?.[id] ? follow(runs, runs[id]).id : id);
 
 /**
- * makeEval(stateDir, { git, items }) -> cond => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /
- * superseded, run killed / lost / withdrawn / ended not DONE, DLV dropped, DIR revoked / superseded). Records are read once per evaluator.
+ * makeEval(stateDir, { git, items }) -> (cond, self) => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /
+ * superseded, run killed / lost / withdrawn / ended not DONE, DLV dropped, DIR revoked / superseded). self: the queued run that waits, never the run its
+ * own condition waits for: a stage queued again after the run it replaces waited for itself for 66 min, "waits for RUN-b-3271 to finish" (16 December). Records are read once per evaluator.
  * The real git's landing answers are memoized (landKey); an injected one (a test's) is asked every time.
  */
 export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
-  const ask = git.real ? landed(git) : (repo, main, extra, fn) => fn();
+  const ask = landAsk(git);
   let dlv = null;
   const recs = () => (items ??= loadState(stateDir).items);
   const dlvs = () => (dlv ??= fold(readEvents(recordsFile(stateDir, 'deliverable'))).items);
@@ -140,9 +124,9 @@ export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
     const repo = [d?.data.repo, r.data.worktree].find(p => p && fs.existsSync(p));
     if (!repo) return { met: false, gone: `${r.id}: no repo to check (DLV / worktree gone)` };
     const main = d?.data.main || 'main';
-    return { met: ask(repo, main, `wom ${head}`, () => workOnMain(repo, head, main, { git })) || (!!d && dlvLanded(d)), gone: null };
+    return { met: landedTip(repo, head, main, { git }) || (!!d && dlvLanded(d)), gone: null };
   };
-  return c => {
+  return (c, self = null) => {
     if (c.kind === 'dlv') {
       const d = dlvs()[c.id];
       if (!d) return { met: false, gone: `${c.id} does not exist` };
@@ -161,9 +145,11 @@ export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
       return { met: it.state === 'done', gone: null };
     }
     // run (META-AUTONOMY R1: the run FAMILY - fills, resumes, re-queues, then the newest later run of the same lane + stage)
-    const seen = new Set();
+    const seen = new Set(self ? [self] : []);
     let r = follow(all, it, seen);
-    const live = x => LIVE.includes(x.state);
+    // a run that just handed off goes on as soon as its supervisor starts the next session, a dead one at Norn's next tick: live, never "ended handoff"
+    // or "lost", which asked for a ruling (RUN-b-1408 was held 6 min for one behind a run Norn relaunched by itself)
+    const live = x => LIVE.includes(x.state) || deciding(x) || relaunchable(x);
     const landed = () => [...seen].some(id => all[id]?.landed);   // a check-in's ruling "counted merged" (norn runs landed)
     if (landed()) return { met: true, gone: null };
     if (live(r)) return { met: false, gone: null };

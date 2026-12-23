@@ -130,7 +130,14 @@ test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / d
   const R = { items: { 'RM-40': { id: 'RM-40', horizon: 'next' } } };
   assert.equal(stageWhere({ key: 'S1', state: 'queue', ref: 'RUN-5' }, { items }).where, 'queued as RUN-5');
   assert.equal(stageWhere({ key: 'S2', state: 'launched', ref: 'RUN-6' }, { items }).where, 'built (RUN-6)');
-  assert.equal(stageWhere({ key: 'S2', state: 'launched', ref: 'RUN-6' }, { items, rows: [{ lane: 'a-s2', state: 'merged', run: 'RUN-6' }] }).where, 'merged (RUN-6)');
+  assert.equal(stageWhere({ key: 'S2', state: 'launched', ref: 'RUN-6' }, { items, work: () => ({ where: 'landed' }) }).where, 'merged (RUN-6)');
+  assert.equal(stageWhere({ key: 'S2', state: 'launched', ref: 'RUN-6' }, { items, work: () => ({ where: 'dlv' }) }).where, 'built (RUN-6)', 'its merge is still to come');
+  // 22 December: a stage names its queue entry, which the fill ends as "filled" and starts under a new id: 21 of 64 stages read "RUN-n ended null" with their
+  // work on main. Followed to the run it became, a stopped run's landed work reads merged too, and an entry taken out of the queue says so
+  const run = (id, state, more = {}) => ({ id, kind: 'run', state, data: { lane: 'a' }, history: more.end ? [{ ev: 'end', ts: 'x' }] : [], ...more });
+  const q = { 'RUN-1': run('RUN-1', 'filled', { fill: { next: 'RUN-2' } }), 'RUN-2': run('RUN-2', 'exited', { end: { outcome: 'handoff' }, resume: { next: 'RUN-3' } }), 'RUN-3': run('RUN-3', 'exited', { end: { outcome: 'stopped' } }), 'RUN-4': run('RUN-4', 'withdrawn') };
+  const of = (ref, place) => stageWhere({ key: 'S1', state: 'queue', ref }, { items: q, work: r => (r.id === 'RUN-3' ? { where: place } : null) }).where;
+  assert.deepEqual([of('RUN-1', 'landed'), of('RUN-1', 'review'), of('RUN-1', 'off'), of('RUN-4')], ['merged (RUN-3)', 'on main, not reviewed yet (RUN-3)', 'RUN-3 ended stopped', 'withdrawn (RUN-4)']);
   assert.equal(stageWhere({ key: 'S3', state: 'later', ref: 'RM-40' }, { R }).where, 'on the roadmap as RM-40, horizon next');
   assert.equal(stageWhere({ key: 'S4', state: 'drop' }).where, 'dropped');
   const rows = [{ id: 'DLV-1', lane: 'a', branch: 'norn/a', state: 'merged', prs: [{ number: 12, state: 'merged', merged_at: 't' }, { number: 9, state: 'closed' }] }, { id: 'DLV-2', lane: 'a', branch: 'norn/ci-fix', state: 'done', prs: [{ number: 14, url: 'u', state: 'open' }] }, { id: 'DLV-3', lane: 'b', prs: [{ number: 1 }] }];

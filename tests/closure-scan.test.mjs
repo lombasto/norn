@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { scanRuns, refreshBranches, readBranches, gitA, runsToScan } from '../engine/lib/branches.mjs';
+import { scanRuns, refreshBranches, readBranches, gitA, runsToScan, leftHeads } from '../engine/lib/branches.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { runClosure } from '../engine/lib/closure.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -90,6 +90,38 @@ test('refreshBranches writes the runs section from the records (ended runs of th
   const old = { ...f.runs[4], updated: '2026-09-01T00:00:00Z', data: { lane: 'o' } };
   assert.deepEqual(runsToScan({ [old.id]: old }, { now: Date.parse('2026-11-30T00:00:00Z') }), []);
   assert.equal(runsToScan({ [old.id]: old, 'L:o': { id: 'L:o', kind: 'lane', state: 'active', data: { name: 'o' } } }, { now: Date.parse('2026-11-30T00:00:00Z') }).length, 1);
+});
+
+// a scan line lives 30 days: RM-b-82's stopped stage S3 (its run only took main) would have read done from the day its line went
+test('refreshBranches: a run that leaves the window without a commit of its own stays named in `none`, one that made commits does not', async () => {
+  const f = setup(), state = path.join(f.root, 'state'), DAY = 864e5, now = Date.now();
+  fs.mkdirSync(state);
+  const project = { name: 'p', root: f.repo, state, file: path.join(f.root, 'project.json'), deliverables: { repo: f.repo } }, r1 = f.runs[0];
+  // RUN-1 made commits; RUN-2 only took main into its branch (its head moved, a merge commit is none of its own); RUN-3 ended where it started
+  g(f.repo, 'checkout', '-q', '-b', 'norn/m', r1.data.base); execFileSync('git', ['-C', f.repo, 'merge', '-q', '--no-ff', '-m', 'merge: main into norn/m', 'main'], { env: GENV, stdio: 'ignore', windowsHide: true });
+  const took = g(f.repo, 'rev-parse', 'HEAD'); g(f.repo, 'checkout', '-q', 'main');
+  for (const [base, head] of [[r1.data.base, r1.end.head], [r1.data.base, took], [f.main, f.main]]) {
+    const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'x', base } }).id;
+    record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'stopped', head } });
+  }
+  const scan = async t => { await refreshBranches(project, { gh: null, now: t }); const b = readBranches(state); return [Object.keys(b.runs), b.none]; };
+  await scan(now);
+  const own = readBranches(state).runs;
+  assert.deepEqual(['RUN-1', 'RUN-2', 'RUN-3'].map(id => own[id].own), [2, 0, 0]);
+  assert.deepEqual((await scan(now + DAY))[1], [], 'in the window: its line says it');
+  assert.deepEqual(await scan(now + 31 * DAY), [[], ['RUN-2']], 'past it: only the answer the record alone gets wrong');
+  assert.deepEqual(await scan(now + 32 * DAY), [[], ['RUN-2']], 'and it stays');
+});
+
+// 22 December: 36 runs killed or swept with no end commit read "not checked against git yet" for good, and their lanes could not be archived
+test('leftHeads: a run stopped from outside left the start commit of the next run in its worktree, else that worktree\'s head; scanRuns judges it by that commit and says so', async () => {
+  const f = setup(), r = (id, state, base, { wt = 'C:\\wt\\x', head } = {}) => ({ id, kind: 'run', state, updated: new Date().toISOString(), data: { lane: 'x', worktree: wt, base }, ...(head ? { end: { outcome: 'done', head } } : {}), history: [] });
+  const its = Object.fromEntries([r('RUN-9', 'killed', 'a1'), r('RUN-10', 'exited', 'b1', { head: 'c1' }), r('RUN-11', 'lost', 'c1'), r('RUN-12', 'running', 'd1', { wt: 'C:/wt/y' }), r('RUN-13', 'killed', 'e1', { wt: 'C:/wt/gone' })].map(x => [x.id, x]));
+  assert.deepEqual(leftHeads(its, [{ path: 'C:/wt/x', head: 'f1' }, { path: 'c:/wt/y', head: 'f2' }]), { 'RUN-9': 'b1', 'RUN-11': 'f1' }, 'RUN-10 has its own end commit, RUN-12 runs, nobody can say for RUN-13');
+  const [a] = f.runs, killed = { ...a, id: 'RUN-20', state: 'killed', end: undefined }, silent = { ...killed, id: 'RUN-21' };
+  const got = await scanRuns(f.repo, [killed, silent], { git: gitA, main_sha: f.main, left: { 'RUN-20': a.end.head } });
+  assert.deepEqual([got['RUN-20'].own, got['RUN-20'].on_main, got['RUN-20'].left], [2, 'yes', a.end.head]);
+  assert.deepEqual([got['RUN-21'].on_main, 'left' in got['RUN-21']], ['unknown', false]);
 });
 
 test('a run start records its worktree HEAD as data.base; no git worktree = no base', async () => {

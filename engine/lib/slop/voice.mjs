@@ -3,10 +3,10 @@
 // policy.slop.voice_reader chose: by default the author's own family at another model of the policy table, never another vendor. The input is capped and ranked (sec. 5 budget); every finding must quote an added line
 // verbatim or it is dropped (no invented findings), so its fingerprint (rule + file + quote) keeps new-only and waivers unchanged.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { mkScratch } from '../scratch.mjs';
 import { norm } from './scan.mjs';
 import { classExecutor } from '../critique.mjs';
 import { resolveShim } from '../paths.mjs';
@@ -239,7 +239,7 @@ export function voiceCall(route, dir) {
 
 /** one call on a route, in its mode: the prompt on stdin (and in the brief file) -> the answer text. Throws on a failed call. */
 export function askVoice(route, prompt, { env = process.env } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slop-voice-'));
+  const dir = mkScratch('voice-');
   try {
     const { cmd, cwd, brief, final } = voiceCall(route, dir);
     fs.writeFileSync(brief, prompt);

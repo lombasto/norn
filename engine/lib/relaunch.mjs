@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { startRun, resumeSpec, queueRun } from './runs.mjs';
 import { record } from './records.mjs';
 import { runsOf, tryRecord, drop } from './runrecords.mjs';
-import { relaunchable } from './lost.mjs';
+import { relaunchable } from './handoffs.mjs';
 import { readRunSpec } from './runfacts.mjs';
 import { RunRefused } from './runerrors.mjs';
 import { releaseLock } from './wtlock.mjs';

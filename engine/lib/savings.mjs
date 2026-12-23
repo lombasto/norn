@@ -23,9 +23,10 @@ import { subFiles } from './agents.mjs';
 import { usageUsd } from './livecost.mjs';
 import { unitKey } from './classcost.mjs';
 import { runCounts, outcomeOf, BOOKKEEPING } from './runcount.mjs';
+import { endMs } from './runchain.mjs';
 import { readEvents, loadState } from './records.mjs';
 import { weekStart, parseReset } from './cost.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 
 // SAVINGS.md 3.2, the 47 compactions recorded on this machine: before = 203k minimum, 570k median, 967k a full window (no idle gap)
 export const A_POINTS = [200000, 570000, 967000];
@@ -62,11 +63,10 @@ function callsOf(file, from, to, cache) {
   return t.e.map((x, i) => ({ t: x[0], cr: x[1], inp: x[2], cw: x[3], out: x[4], model: x[5] || null, cw5: x[6] ?? 0, ctx: x[1] + x[2] + x[3], tools: tools.get(i) ?? [], tok: tok.get(i) ?? 0 }))
     .filter(c => c.ctx > 0 && c.t >= from && c.t <= to).sort((a, b) => a.t - b.t);
 }
-const endedAt = r => Date.parse(r.history?.findLast?.(h => /^(end|kill|lost)$/.test(h.ev))?.ts ?? r.updated);
 /** an ended run (fold item) -> { calls, sub, usd } | null (no transcript); o: { projectsDir, cache } */
 export function callsOfRun(r, o = {}) {
   const file = runTranscript(r, o); if (!file) return null;
-  const from = Date.parse(r.created) - 5000, to = endedAt(r) + 120000, calls = callsOf(file, from, to, o.cache);
+  const from = Date.parse(r.created) - 5000, to = (endMs(r) || Date.parse(r.updated)) + 120000, calls = callsOf(file, from, to, o.cache);
   if (!calls) return null;
   const sub = subFiles(file).flatMap(f => callsOf(f, from, to, o.cache) ?? []);
   return { calls, sub, usd: callsUsd(calls) + callsUsd(sub) };
@@ -218,7 +218,7 @@ const HOUR = 3600000, MONDAY = Date.parse('1970-01-05T00:00:00Z');   // no plan 
  * -> the week row it wrote, or null (none due, or already written)
  */
 export function storeSavings(state, s, o = {}) {
-  fs.mkdirSync(state, { recursive: true }); atomicWrite(savingsFile(state), JSON.stringify(s));
+  atomicWrite(savingsFile(state), JSON.stringify(s), { dir: true });
   const now = Date.parse(s.now), r = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? ''), end = weekStart(Number.isFinite(r) ? r : MONDAY, now), to = new Date(end).toISOString();
   if (now - end > DAY) return null;
   let lines = ''; try { lines = fs.readFileSync(weeksFile(state), 'utf8'); } catch { /* no week written yet */ }

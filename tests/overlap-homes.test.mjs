@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { refreshOverlap, projectOverlap, readOverlap, overlapFile, overlapRows } from '../engine/lib/overlap.mjs';
+import { refreshOverlap, projectOverlap, readOverlap, overlapFile, overlapRows, deliverableLanes } from '../engine/lib/overlap.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_TERMINAL_PROMPT: '0' };
@@ -77,7 +77,10 @@ test('cross-home conflict: projectOverlap checks a synced project\'s open delive
   record(f.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { outcome: 'done', exit: 0 } });
   const after = digest(f.state, project, { dlv: [], ready: [], evalAfter: () => ({ met: true }) }).sections.overlap ?? [];
   assert.deepEqual(after.map(r => r.lane), ['held'], 'the ended lane leaves; the open deliverable stays');
-  assert.ok(dlv);
+  // its record stays `open` after the merge: 304 landed lanes were compared again by every tick
+  assert.deepEqual(deliverableLanes(f.state, new Set()).map(x => x.lane), ['held']);
+  record(f.state, { kind: 'deliverable', ev: 'merged', id: dlv, by: 'launcher', data: { how: 'pr', pr: 7 } });
+  assert.deepEqual(deliverableLanes(f.state, new Set()), [], 'merged: compared with nothing');
 });
 
 test('cross-home conflict: a solo project (no home.json) runs no merge-tree and has no conflict rows', () => {

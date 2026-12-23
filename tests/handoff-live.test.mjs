@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { handoffOf, handoffWords } from '../engine/lib/handoffs.mjs';
+import { handoffOf, handoffWords, HANDOFF_WAIT_MS } from '../engine/lib/handoffs.mjs';
 import { renderTab, loadTab, loadParts } from '../engine/dash/ui.mjs';
 import { renderFeedHead } from '../engine/dash/cells.mjs';
 import { hoChip } from '../engine/dash/widgets.mjs';
@@ -37,7 +37,11 @@ test('handoffOf: pending while the session closes, the supervisor decides, the n
   // it exited HANDOFF, no resume verdict yet: pending for at most waitMs
   end(S, a); I = items(S);
   assert.equal(handoffOf(I[a], I).step, 'ending');
-  assert.equal(handoffOf(I[a], I, { now: Date.parse(I[a].updated) + 3 * 60000 }), null, 'a supervisor that never decided: plain HANDOFF after 2 min');
+  assert.equal(handoffOf(I[a], I).text, 'hand-off in progress - session 2 next');
+  assert.equal(handoffOf(I[a], I, { now: Date.parse(I[a].updated) + HANDOFF_WAIT_MS }).step, 'ending', 'a slow supervisor still decides');
+  assert.equal(handoffOf(I[a], I, { now: Date.parse(I[a].updated) + HANDOFF_WAIT_MS + 1 }), null, 'a supervisor that never decided: the hand-off is no longer in progress');
+  const t = Date.parse(I[a].updated) + 30 * 60000, read = { ...I[a], updated: new Date(t).toISOString(), history: [...I[a].history, { ev: 'review', by: 'checkin', ts: new Date(t).toISOString(), data: { refs: [] } }] };
+  assert.equal(handoffOf(read, { ...I, [a]: read }, { now: t + 1000 }), null, 'a review 30 min after it does not open the wait again');
   // the resume is queued (a cap slot), then starts
   const q = record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'relay', resume_of: a, resumes: 1 } }).id;
   resume(S, a, { next: q, count: 1, max: 2 }); I = items(S);
@@ -55,6 +59,19 @@ test('handoffOf: pending while the session closes, the supervisor decides, the n
   // the chain ended: its tip's own state says how
   end(S2, y, 'done');
   assert.equal(handoffOf(items(S2)[x], items(S2), talking), null, 'ended');
+});
+
+// one project, to 22 December: 52 of its 57 resumes waited in the queue and started under an id of their own; "session n starting" was said of none of them
+test('handoffOf: a resume that waited in the queue runs under an id of its own, filled or queued again: one hand-off from every run of it; another run that names the same hand-off is none', () => {
+  const S = mkTmp('meta-ho-'), a = start(S); end(S, a);
+  const queue = () => record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'relay', resume_of: a, resumes: 1 } }).id;
+  const q = queue(), again = queue(), on = (ev, id, data) => record(S, { kind: 'run', ev, id, by: 'launcher', data });
+  resume(S, a, { next: q, count: 1, max: 2 }); on('withdraw', q, { next: again, why: 'queued again' });
+  const said = (id, o) => { const I = items(S), h = handoffOf(I[id], I, o); return h && [h.step ?? h.phase, h.session, h.run, h.from]; };
+  for (const id of [a, q, again]) assert.deepEqual(said(id), ['queued', 2, again, a], id);
+  const b = start(S, { resume_of: a, resumes: 1, from_queue: again }); on('fill', again, { next: b });
+  for (const id of [a, q, again, b]) assert.deepEqual([said(id, { talked: () => false }), said(id)], [['starting', 2, b, a], ['resumed', 2, b, a]], id);
+  assert.equal(said(start(S, { resume_of: a, resumes: 1 }), { talked: () => false }), null, 'a second run on the same hand-off is not the session it went on as');
 });
 
 test('handoffOf: a refused resume and a slop / Done-check resume are no hand-off in progress', () => {

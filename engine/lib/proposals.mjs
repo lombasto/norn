@@ -15,6 +15,7 @@ import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
 import { laneId, laneIdIn, heldLanes } from './records.mjs';
 import { dispatchRun } from './checkins.mjs';
 import { linkTip } from './after.mjs';
+import { endAt } from './runchain.mjs';
 
 export const PICKS = ['queue', 'later', 'drop'];
 const BRIEF_RE = /^brief-(S\d+)\.md$/i;
@@ -56,7 +57,6 @@ function picksOf(all, ids) {
   return m;
 }
 
-const endOf = r => r.history?.findLast(h => ['end', 'kill', 'lost'].includes(h.ev))?.ts ?? null;
 /** every planner DONE with its proposal -> [{ run, lane, executor, worktree, notes, dir, item, summary [lines], plans [paths], ended,
  *  stages [{ key, brief, title, state open | queue | later | drop | launched, dec?, ref? }], open (count) }], newest first.
  *  One per notes folder: a refresh planner rewrites the same briefs, so the newest planner run of the folder is the proposal and the
@@ -65,7 +65,7 @@ export function proposalsOf(items, R, { read = readText, list = listOr, all = fa
   const xs = Object.values(items), out = [], byDir = new Map();
   for (const r of xs.filter(x => isPlannerDone(x) && x.data.notes)) { const k = fwd(path.dirname(r.data.notes)).toLowerCase(); (byDir.get(k) ?? byDir.set(k, []).get(k)).push(r); }
   for (const rs of byDir.values()) {
-    rs.sort((a, b) => String(endOf(b)).localeCompare(String(endOf(a))) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true }));
+    rs.sort((a, b) => String(endAt(b)).localeCompare(String(endAt(a))) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true }));
     const r = rs[0], dir = path.dirname(r.data.notes), files = list(dir), briefs = files.filter(f => BRIEF_RE.test(f)).sort((a, b) => stageNum(a.match(BRIEF_RE)[1]) - stageNum(b.match(BRIEF_RE)[1]));
     if (!briefs.length) continue;
     const notes = read(r.data.notes) ?? '', picks = picksOf(xs, rs.map(x => x.id));
@@ -79,7 +79,7 @@ export function proposalsOf(items, R, { read = readText, list = listOr, all = fa
     const open = stages.filter(s => s.state === 'open').length;
     if (!open && !all) continue;
     out.push({ run: r.id, lane: r.data.lane ?? null, executor: r.data.executor ?? null, worktree: r.data.worktree ?? null, notes: fwd(r.data.notes), dir: fwd(dir),
-      item: itemOf(R, r, items), summary: summaryOf(notes), plans, ended: endOf(r) ?? r.updated, stages, open });
+      item: itemOf(R, r, items), summary: summaryOf(notes), plans, ended: endAt(r) ?? r.updated, stages, open });
   }
   return out.sort((a, b) => String(b.ended).localeCompare(String(a.ended)));
 }
@@ -123,7 +123,7 @@ export function tickProposals(state, items, R, { cli = null, loc = ['--state', s
     const s = p.stages.find(x => x.state === 'open');
     if (!s || !p.lane || items[laneId(p.lane, state)]?.state !== 'active' || held.has(laneId(p.lane, state)) || busy(p.lane) || xs.some(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, s.brief))) continue;
     if (dry || !cli) { out.push({ lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `would queue ${s.key} (dry)` }); continue; }
-    const r = dispatchRun(cli, [...queueArgv(p, s), ...loc]);
+    const r = dispatchRun(cli, [...queueArgv(p, s), ...loc], { state });
     out.push(r.run ? { lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `${r.run} launches ${path.basename(s.brief)} (plan of ${p.run})` }
       : { lane: p.lane, run: p.run, stage: s.key, act: 'refused', note: `norn run --queue exit ${r.code}: ${r.out.split('\n')[0].slice(0, 160)}` });
   }
@@ -149,7 +149,7 @@ export function stalledPlans(state, items, R, { now = Date.now(), stallH = stall
     if (!s || L?.state !== 'active' || held.has(L.id)) continue;
     const runs = xs.filter(i => i.kind === 'run' && i.data?.lane === p.lane);
     if (runs.some(i => LIVE.includes(i.state))) continue;
-    const last = newest(runs.filter(endOf).map(i => ({ run: i.id, at: endOf(i) }))) ?? { run: p.run, at: p.ended };
+    const last = newest(runs.filter(endAt).map(i => ({ run: i.id, at: endAt(i) }))) ?? { run: p.run, at: p.ended };
     const w = newest(xs.filter(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, s.brief))
       .map(i => { const h = [...i.history].reverse().find(x => x.ev === 'withdraw'); return { run: i.id, why: h?.data?.why ?? null, at: h?.ts ?? i.updated }; }));
     const since = w && String(w.at) > String(last.at) ? w.at : last.at, age = now - Date.parse(since);

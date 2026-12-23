@@ -22,7 +22,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite, withDefaults } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
+import { withDefaults } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
 import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
 import { TOKENS_V, readTokens } from './tokens.mjs';
@@ -141,7 +142,7 @@ function linksCmd(verb, f, w, repo, { out, err, now = Date.now() }) {
   const y = whyOf(ix, f.file, now);
   if (f.json) { out(JSON.stringify(y)); return 0; }
   out([`code why ${y.file}: ${y.matched} records at ${y.sha} (${how})${y.matched > y.rows.length ? `, newest ${y.rows.length} shown` : ''}`,
-    ...y.rows.map(x => `  ${x.id}  ${x.age_d} d  ${x.source}${x.from.length ? ` (${x.from.join(', ')})` : ''}  ${x.status === 'stale' ? `STALE: changed in ${x.stale.sha} ${x.stale.at}` : x.status}  ${x.title}`)].join('\n'));
+    ...y.rows.map(x => `  ${x.id}  ${x.age_d} d  ${x.source}${x.from.length ? ` (${x.from.join(', ')})` : ''}  ${x.status === 'stale' ? `STALE: changed in ${x.stale.sha} ${x.stale.at}` : x.status === 'landed' ? `landed in ${x.landed}` : x.status}  ${x.title}`)].join('\n'));
   return 0;
 }
 

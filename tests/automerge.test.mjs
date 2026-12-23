@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { openPrs, openProjectPrs, prLine, autoMerge, autoMergeOpen } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, fold, readEvents, recordsFile } from '../engine/lib/records.mjs';
-import { deliverablesView, formatDeliverable, askDeliverable, AUTO_FILE } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, formatDeliverable, askDeliverable, latchMerged, prRows, AUTO_FILE } from '../engine/lib/deliverables.mjs';
 import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -67,6 +67,18 @@ const tries = state => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), '
 const heldRow = (state, project, dlv, re) => { const r = deliverablesView({ stateDir: state, project }).rows.find(x => x.id === dlv), line = formatDeliverable(r);
   assert.match(r.pr.held ?? '', re); assert.equal(r.pr.refused, null); assert.match(line, /PR #\d+ auto-merge held \(/); assert.doesNotMatch(line, /refused/); };
 const land = (b, gh, o = {}) => openPrs({ repo: b.f.repo, wt: b.wt, branches: ['feat/a'], stateDir: b.state, git: b.git, gh, ...o })[0];
+
+// the lane read "PR #41: state not read from GitHub yet" until the next tick asked, 7 to 8 min for each PR Norn itself had just opened
+test('a PR merge-land opened is open at once, its checks unknown, and the next pass asks GitHub for them', () => {
+  const b = box(), fg = fakeGh({ head: b.f.tip }), asked = []; land(b, fg.gh);
+  const row = () => { const r = prRows(b.state)[b.dlv]; return [r.number, r.state, r.checks]; };
+  assert.deepEqual(row(), [41, 'open', null]);
+  const view = args => { asked.push(args[2]); return { code: 0, out: JSON.stringify({ state: 'OPEN', headRefOid: b.f.tip, isDraft: false, mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ __typename: 'CheckRun', name: 'ci', status: 'IN_PROGRESS' }] }), err: '' }; };
+  latchMerged(b.state, { project: b.P, git: b.git, gh: view });
+  assert.deepEqual([asked, row()], [[URL41], [41, 'open', 'pending']], 'asked within the ten minutes an open answer is kept');
+  latchMerged(b.state, { project: b.P, git: b.git, gh: view });
+  assert.equal(asked.length, 1, 'GitHub\'s own answer is kept as before');
+});
 
 // A merge into the base makes GitHub compute the other PRs' merge states again. Move the answer on each PR read, never on a rules read.
 function greenGh(answer) {
@@ -262,14 +274,18 @@ test('the tick turns auto-merge on for a ready PR without it (a draft marked rea
   // an answer from before this stage (no draft field) is not acted on: it is asked again first
   fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN' } }));
   assert.deepEqual(tick(), []); assert.equal(fg.merges().length, 3);
+  // merged, and its PR never asked again since: the record and the kept answer both still say open, and git was asked for it at every tick
+  record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'git', tip: 'h9' } }, { views: false });
+  cache({ head: 'h9' });
+  assert.deepEqual(tick({ git: () => assert.fail('a merged deliverable: nothing to ask') }), []); assert.equal(fg.merges().length, 3);
 });
 
-// the lane's words for its open PR (merges when its checks pass, or waits for your approval) are tests/lane-state.test.mjs's rows
-test('the words of an open PR by auto-merge state: merges when its checks pass, draft, awaiting approval', () => {
-  const row = pr => ({ id: 'DLV-2', state: 'done', record_state: 'open', lane: 'a', branch: 'norn/a', pr: { url: 'u', number: 9, state: 'open', ...pr } });
-  assert.deepEqual(whyNotMerged(row({ auto: true })), { kind: 'pr', text: 'PR #9 open: merges when its checks pass', warn: false, url: 'u' });
-  assert.equal(whyNotMerged(row({ draft: true })).text, 'PR #9 open (draft), awaiting approval');
-  assert.equal(whyNotMerged(row({})).text, 'PR #9 open, awaiting approval');
+// every word of an open PR, for the lane row and the drawer alike: tests/lane-state.test.mjs (57 to 57g), tests/overview-truth.test.mjs
+test('the words of an open PR by auto-merge state: merges when its checks pass, a draft, yours to approve with the policy off', () => {
+  const row = pr => ({ id: 'DLV-2', state: 'done', record_state: 'open', lane: 'a', branch: 'norn/a', pr: { url: 'u', number: 9, state: 'open', at: '2026-12-22T10:00:00Z', ...pr } });
+  assert.deepEqual(whyNotMerged(row({ auto: true })), { kind: 'pr', text: 'PR #9 merges when its checks pass', warn: false, url: 'u' });
+  assert.equal(whyNotMerged(row({ draft: true })).text, 'PR #9 is a draft: Norn merges it once it is marked ready');
+  assert.equal(whyNotMerged(row({}), { merges: false }).text, 'PR #9 open, awaits your approval');
 });
 
 test('a stuck PR with auto-merge on: its question says the checks have not passed; the young open one is refused in the words of auto-merge', () => {
@@ -277,7 +293,7 @@ test('a stuck PR with auto-merge on: its question says the checks have not passe
   record(b.state, { kind: 'deliverable', ev: 'pr', id: b.dlv, by: 'launcher', data: { url, number: 50, repo: 'o/r', head: 'feat/a', base: 'main', merge: 'abc' } }, { views: false });
   fs.writeFileSync(path.join(b.state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: true, head: b.f.tip } }));
   const project = { ...b.P, policy: { pr: { stuck_h: 1 } } };
-  assert.match(askDeliverable(b.state, b.dlv, { project }).refused, /PR #50 is open: it merges on GitHub when its checks pass/);
+  assert.match(askDeliverable(b.state, b.dlv, { project }).refused, /PR #50 merges when its checks pass/);
   const a = askDeliverable(b.state, b.dlv, { project, nowMs: Date.now() + 2 * 3600e3 });
   assert.ok(a.id, JSON.stringify(a));
   const q = fold(readEvents(recordsFile(b.state, 'question'))).items[a.id];

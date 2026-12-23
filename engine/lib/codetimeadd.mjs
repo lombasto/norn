@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TIME, timeDir, compactProfile, parseProfile } from './codetime.mjs';
 import { slotFile } from './codeuse.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { graphAt, symbols } from './codegraph.mjs';
 import { projectHome } from './monorepo.mjs';
 import { servedFile } from './dashserved.mjs';

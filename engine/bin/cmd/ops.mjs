@@ -22,7 +22,7 @@ import { refreshBranches, markRefresh, projectBranches, branchLines, deleteBranc
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../../lib/closure.mjs';
 import { renderDigest } from '../../lib/views.mjs';
 import { bootText } from '../../lib/mcp.mjs';
-import { tick } from '../../lib/tick.mjs';
+import { tick, tickLog } from '../../lib/tick.mjs';
 import { beat } from '../../lib/beat.mjs';
 import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } from '../../lib/policy.mjs';
 import { adapterFor, schedState, liveName, schedApply, schedJobs } from '../../lib/sched/index.mjs';
@@ -31,6 +31,8 @@ import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, liveNow } from '../../lib/liveusage.mjs';
 import { deliverableConfig, loadDeliverables } from '../../lib/deliverables.mjs';
 import { fixFacts } from '../../lib/prcache.mjs';
+import { readiness } from '../../lib/runs.mjs';
+import { firstReason } from '../../lib/waitwords.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
@@ -43,7 +45,7 @@ export const S5_USAGE = {
   fill: 'norn fill [--project <name | project.json> | --state D] [--for <verb>:<pid>]    (fill the queue of every project on this machine now, in this process, and log its starts to <state>/fill.log. status, requeue, resume and run --after start it detached and return at once, so a kill of those commands cannot reach the runs it starts)',
   tick: 'norn tick [--project <name | project.json>] [--reason R] [--at ISO] [--dry] [--machine F] [--budget F]    (no --project = every project in machine.json; --dry = FAKE claude; --at = wait until that time: the debounce tick)',
   beat: 'norn beat [--project <name | project.json>] [--machine F]    (work-order W4: what the scheduler runs every beat_min min - per project one git ls-remote of main; main moved: fetch it, latch the merged PRs, fill once. No --project = every project in machine.json)',
-  runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s 4th column is the closure state (closure.mjs); --json carries the closure object',
+  runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s columns: id, state, outcome (queued: its place and what it waits for), closure state (closure.mjs), lane, stage, executor, notes; --json carries the closure object',
   overlap: 'norn overlap [--project <name | project.json>] [--state D] [--force]    (GAP-12: fetch origin (at most every 10 min; --force now) and list each running lane overlaps with the remote branches and open PRs (gh, GitHub); policy.overlap.enabled false = off)',
   branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
   boot: 'norn boot --role controller|checkin [--project <name | project.json> | --state D]    (usage-context S6: the norn_boot text - the role pack + the state digest - for a session off the MCP; the tick keeps the controller one in <state>/CONTROLLER.rendered.md; read-only)',
@@ -72,6 +74,9 @@ export function s5Cmd(argv, env, out, err) {
   try {
     const { flags, pos } = s5Flags(rest);
     const m = machineOf(flags, env);
+    // one notice of a pass, sent beside it: a failed send is said and never fails the pass. Only a batched one reads the batch hours: a bad value there stops no alert
+    const tell = (proj, pass, what, { title, body }, cls = 'alert', push = false) => import('../../lib/notify.mjs').then(({ notify, batchHours }) => notify({ title, body, cls, push, machine: m.machine, state: proj.state, env, ...(cls === 'usage' ? { batchH: batchHours(proj) } : {}) }))
+      .then(x => out(`${pass} ${proj.name}: notify: ${what} notice ${x.batched ? 'batched' : x.sent ? 'sent' : 'recorded'}`), e => err(`${pass} ${proj.name}: notify (${what}) failed: ${e.message}`));
     if (cmd === 'sched') {
       if (!m.machine) throw new RunError('no machine.json: run norn setup first');
       const sc = { ...m.machine.scheduler, name: liveName(m.machine.scheduler.name, m.root) }, a = adapterFor(sc.kind);
@@ -99,11 +104,11 @@ export function s5Cmd(argv, env, out, err) {
       const files = flags.project ? [pickProject(flags, env)] : (m.machine?.projects || []).map(p => p.config), projects = [];
       if (!files.length) throw new RunError('no project: pass --project <project.json> or register one (norn project add)');
       for (const f of files) try { projects.push(loadProject(f, { meta: m.root })); } catch (e) { err(`beat ${f}: ${e.message}`); }
-      const r = beat(projects);
+      const r = beat(projects), sent = r.rows.flatMap((x, i) => (x.notices ?? []).map(n => tell(projects[i], 'beat', 'merge', n, 'merge')));
       for (const x of r.rows) out(`beat ${x.project}: ${x.act}${x.act === 'moved' ? ` ${String(x.from ?? '-').slice(0, 9)}..${x.to.slice(0, 9)}, latched ${x.latched.join(' ') || '-'}` : ''}${x.why ? ` - ${x.why}` : ''}`);
       for (const f of r.filled) out(fillWords(f, ''));
       if (r.filled.length) for (const p of projects) roadView(p.state, p, err);   // issue #87: a run the fill started shows in the roadmap view
-      return 0;
+      return Promise.all(sent).then(() => 0);
     }
     if (cmd === 'tick') {
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
@@ -122,8 +127,7 @@ export function s5Cmd(argv, env, out, err) {
       }
       let code = 0;
       const flushes = [];
-      for (const f of files) {
-        const proj = { ...loadProject(f, { meta: m.root }), ...(flags.project && flags.state ? { state: flags.state } : {}) };   // --state wins, as where()
+      const pass = proj => {
         // NORN-WATCH S5 notice policy: a due FYI batch (oldest >= notify.batch_h) leaves on the tick too; its failure never fails the tick
         flushes.push(import('../../lib/notify.mjs').then(({ flushNotices, batchHours }) => flushNotices({ state: proj.state, batchH: batchHours(proj), machine: m.machine, env }))
           .then(x => { if (x.sent) out(`tick ${proj.name}: notify: FYI digest of ${x.count} sent`); }, e => err(`tick ${proj.name}: notify flush failed: ${e.message}`)));
@@ -131,28 +135,29 @@ export function s5Cmd(argv, env, out, err) {
           budget: m.budget, budgetFile: m.budgetFile, reason: flags.reason || 'manual', dry: !!flags.dry, ledger: ledgerConfig(m.machine, { metaRoot: m.root, machineFile: m.mf }), boot: bootText, ...(env.META_HB_MS ? { hbMs: Number(env.META_HB_MS) } : {}) });
         (r.code ? err : out)(r.msg);
         if (!flags.dry) roadView(proj.state, proj, err);   // issue #87: a run the sweep ended / a fill started shows in the roadmap view
-        if (r.notice) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: r.notice.title, body: r.notice.body, cls: 'alert', machine: m.machine, state: proj.state, env }))   // META-AUTH: once per outage
-          .then(x => out(`tick ${proj.name}: notify: ${r.notice.cls === 'vendor' ? 'vendor outage' : 'login'} notice ${x.sent ? 'sent' : 'recorded'}`), e => err(`tick ${proj.name}: notify (login) failed: ${e.message}`)));
-        // GAP-1: ONE notice per hold of all queued work (holds.mjs: hold.json notified) - the owner must act, so class alert
-        if (r.hold_notice) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: r.hold_notice.title, body: r.hold_notice.body, cls: 'alert', machine: m.machine, state: proj.state, env }))
-          .then(x => out(`tick ${proj.name}: notify: hold notice ${x.sent ? 'sent' : 'recorded'}`), e => err(`tick ${proj.name}: notify (hold) failed: ${e.message}`)));
-        // RM-37: ONE notice per run asked to pause that reached no clean point within policy.pause.clean_min (pause.mjs), class alert
-        if (r.pause_notice) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: r.pause_notice.title, body: r.pause_notice.body, cls: 'alert', machine: m.machine, state: proj.state, env }))
-          .then(x => out(`tick ${proj.name}: notify: pause notice ${x.sent ? 'sent' : 'recorded'}`), e => err(`tick ${proj.name}: notify (pause) failed: ${e.message}`)));
-        // META-CATCH S1: ONE notice per sweep that handled dead runs ("machine rebooted at T: n runs lost, m relaunched"), class alert
-        if (r.lost_notice) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: r.lost_notice.title, body: r.lost_notice.body, cls: 'alert', machine: m.machine, state: proj.state, env }))
-          .then(x => out(`tick ${proj.name}: notify: lost-runs notice ${x.sent ? 'sent' : 'recorded'}`), e => err(`tick ${proj.name}: notify (lost runs) failed: ${e.message}`)));
-        // HOME-MAIL S3: ONE notice per broken sync rule (sync.mjs syncAlerts: a stale heartbeat, our mail unacked there) + S2's urgent arrivals, class alert
-        for (const n of r.sync_notices || []) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: n.title, body: n.body, cls: 'alert', machine: m.machine, state: proj.state, env }))
-          .then(x => out(`tick ${proj.name}: notify: sync notice ${x.sent ? 'sent' : 'recorded'}`), e => err(`tick ${proj.name}: notify (sync) failed: ${e.message}`)));
-        // META-CATCH S1: ONE notice per new stuck flag (stuck.mjs: stuck.json noticed), class alert
-        for (const n of r.stuck_notices || []) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: n.title, body: n.body, cls: 'alert', machine: m.machine, state: proj.state, env }))
-          .then(x => out(`tick ${proj.name}: notify: stuck notice ${x.sent ? 'sent' : 'recorded'}`), e => err(`tick ${proj.name}: notify (stuck) failed: ${e.message}`)));
+        const say = (what, n, cls, push) => flushes.push(tell(proj, 'tick', what, n, cls, push));
+        if (r.notice) say(r.notice.cls === 'vendor' ? 'vendor outage' : 'login', r.notice);   // META-AUTH: once per outage
+        if (r.hold_notice) say('hold', r.hold_notice);      // GAP-1: ONE per hold of all queued work (holds.mjs: hold.json notified) - the owner must act
+        if (r.pause_notice) say('pause', r.pause_notice);   // RM-37: ONE per run asked to pause that reached no clean point within policy.pause.clean_min (pause.mjs)
+        if (r.lost_notice) say('lost-runs', r.lost_notice); // META-CATCH S1: ONE per sweep that handled dead runs ("machine rebooted at T: n runs lost, m relaunched")
+        for (const n of r.sync_notices || []) say('sync', n);     // HOME-MAIL S3: ONE per broken sync rule (sync.mjs syncAlerts: a stale heartbeat, our mail unacked there) + S2's urgent arrivals
+        for (const n of r.mended_notices || []) say('log', n);     // ONE per record log a full disk or a power cut tore (records.mjs mendLogs)
+        for (const n of r.stuck_notices || []) say('stuck', n);   // META-CATCH S1: ONE per new stuck flag (stuck.mjs: stuck.json noticed)
+        for (const n of r.merge_notices || []) say('merge', n, 'merge');   // one per merge this pass recorded
         // META-GUARD R1: one "usage" notice per new GRD alarm - batched into the FYI digest unless policy guard.push
-        for (const g of r.guard || []) flushes.push(import('../../lib/notify.mjs').then(({ notify, batchHours }) => notify({ title: `${g.run} ${g.cls}`, body: `${g.id}${g.lane ? ' ' + g.lane : ''}: ${g.why}`,
-          cls: 'usage', push: !!r.guard_push, batchH: batchHours(proj), machine: m.machine, state: proj.state, env }))
-          .then(x => out(`tick ${proj.name}: notify: usage ${g.id} ${x.batched ? 'batched' : x.sent ? 'sent' : 'recorded'}`), e => err(`tick ${proj.name}: notify (usage) failed: ${e.message}`)));
-        code = Math.max(code, r.code);
+        for (const g of r.guard || []) say(`usage ${g.id}`, { title: `${g.run} ${g.cls}`, body: `${g.id}${g.lane ? ' ' + g.lane : ''}: ${g.why}` }, 'usage', !!r.guard_push);
+        return r.code;
+      };
+      // each project on its own, as the beat's: one whose project.json does not load, or whose pass threw, is said and the others still get their tick
+      // (it ended them all: every project after it kept an old status). The exit code tells it
+      for (const f of files) {
+        let proj = null, n;
+        try { n = pass(proj = { ...loadProject(f, { meta: m.root }), ...(flags.project && flags.state ? { state: flags.state } : {}) }); }   // --state wins, as where()
+        catch (e) {
+          if (proj) tickLog(proj.state, `tick ${proj.name}: ended early: ${e.message}`);
+          err(`tick ${proj?.name ?? f}: ${e instanceof ConfigError ? e.message : e.stack}`); n = e instanceof ConfigError ? 2 : 1;
+        }
+        code = Math.max(code, n);
       }
       return Promise.all(flushes).then(() => code);
     }
@@ -218,7 +223,8 @@ export function s5Cmd(argv, env, out, err) {
         return 0;
       };
       if (flags.refresh) markRefresh(state);   // the start mark the tick reads (branches.mjs tickBranches): the CLI writes it, not the dashboard
-      return flags.refresh ? refreshBranches(p).then(c => { if (c.error) err(`branches ${project.name}: ${c.error}`); return show(); }) : show();
+      // the beat starts this scan at every move of main: a merge shows in the roadmap view with it, not at the next run's end
+      return flags.refresh ? refreshBranches(p).then(c => { if (c.error) err(`branches ${project.name}: ${c.error}`); roadView(state, project, err); return show(); }) : show();
     }
     if (cmd === 'boot') {   // usage-context S6: the norn_boot text for a session off the MCP (mcp.mjs bootText: no heartbeat, nothing written)
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
@@ -277,8 +283,11 @@ export function s5Cmd(argv, env, out, err) {
     const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
     if (flags.json) out(JSON.stringify(items.map(({ history: _history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));
     const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, fixFacts(state)).map(q => [q.id, q]));
-    const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} not_before ${pos1[i.id].not_before ?? '-'}` : i.end?.outcome ?? '-';
-    if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
+    // what a queued run waits for, in the lane row's words: the first unmet term of the fill's own walk. The column said "not_before -", whatever held it
+    const walk = new Map(!flags.json && items.some(i => !i.home && i.state === 'queued') ? readiness(state).map(r => [r.id, r]) : []);
+    const label = id => { const s = st0.items[id]?.data?.stage; return s ? `${id} (${s})` : id; }, waitsFor = i => { const f = firstReason(walk.get(i.id), { label }); return !f ? 'starting' : `${f.text}${f.more ? ` (+${f.more} more: norn ready)` : ''}`; };
+    const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} ${waitsFor(i)}` : i.end?.outcome ?? '-';
+    if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.stage ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, S5_USAGE[cmd]));

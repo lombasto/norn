@@ -272,6 +272,17 @@ test('notice class "usage": batched into the FYI digest by default (off for the 
   assert.notEqual(p.batched, true);
 });
 
+// the ended runs are read as a live run's peers only: with none live each tick read all their transcripts (3.6 GB over two projects) for no answer
+test('with no live run no transcript is read, and the alarms of the ended ones close', () => {
+  const { st, ids, o } = fixture(), p = { name: 'x', policy: {} }, scan = () => { const cache = new Map(); return [guardWatch(st, p, { ...o, cache }), cache.size]; };
+  const [first, read] = scan();
+  assert.ok(first.raised.length > 0); assert.ok(read > 0, 'live runs: their transcripts are read');
+  for (const id of Object.values(ids)) record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0 } });
+  const [s, none] = scan();
+  assert.equal(none, 0); assert.deepEqual(s.scan.runs, []); assert.deepEqual(s.scan.policy, GUARD_DEFAULTS);
+  assert.equal(s.closed.length, first.raised.length, 'every alarm of a run that ended closes');
+});
+
 test('L-20: a records error is an error - the scan and the watch throw; no alarm is closed as "run gone" or raised again', () => {
   const { st, o } = fixture(), p = { name: 'x', policy: {} };
   const open = guardWatch(st, p, o).raised.length, guards = () => Object.values(fold(readEvents(recordsFile(st, 'guard'))).items).filter(g => g.state === 'open').length;

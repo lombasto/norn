@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BROWSERS, findBrowser, browserArgs, browserEnv, allowedUrl, checkSteps, shot, parseShotArgs, ShotError, killProfileProcs, removeProfile, closeBrowser, launchBrowser, waitDevToolsPort } from '../engine/lib/shot.mjs';
 import { renderMergeBrief } from '../engine/lib/mergebrief.mjs';
 import { jobguardExe } from '../engine/lib/bounded.mjs';
+import { scratchRoot } from '../engine/lib/scratch.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 after(cleanTmp);
@@ -121,10 +122,11 @@ test('shot: norn shot on the command line drives the fake browser and leaves no 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^shot .*d\.png$/m);
   assert.ok(fs.existsSync(out));
-  // the jobguard helper is a cache of the temp dir by design (bounded.mjs: <tmp>/meta-jobguard-<sha>.exe, compiled by the cleanup's
-  // process listing, strays.listProcs -> boundedSync); norn-kills.jsonl is the browser kill's receipt (killTree receipts every Norn
-  // kill, DEC-1088, to <tmp> when there is no run state); everything else is the browser's
-  assert.deepEqual(fs.readdirSync(prof).filter(f => !/^(meta-jobguard-[0-9a-f]{12}\.exe|norn-kills\.jsonl)$/.test(f)), [], 'temp profile removed');
+  // the jobguard helper is a cache of the scratch folder by design (bounded.mjs: meta-jobguard-<sha>.exe, compiled by the cleanup's
+  // process listing, strays.listProcs -> boundedSync); kills.jsonl is the browser kill's receipt (killTree receipts every Norn
+  // kill, DEC-1088, there when there is no run state); everything else is the browser's
+  assert.deepEqual(fs.readdirSync(prof), [path.basename(scratchRoot(prof))], 'all of it in the one scratch folder');
+  assert.deepEqual(fs.readdirSync(scratchRoot(prof)).filter(f => !/^(meta-jobguard-[0-9a-f]{12}\.exe|kills\.jsonl)$/.test(f)), [], 'temp profile removed');
   const start = readLog(logf)[0];
   assert.ok(start.argv.includes('--window-size=800,600'));
   assert.ok(!alive(start.pid) && !alive(start.child));
@@ -139,7 +141,7 @@ test('shot: a launcher that hands the browser to a detached child and exits 0 (E
   } finally { delete process.env.FAKE_BROWSER_LOG; delete process.env.FAKE_BROWSER_HANDOFF; }
   const start = readLog(logf)[0];
   assert.ok(!alive(start.pid) && !alive(start.child), 'the handed-off browser and its child are gone');
-  assert.deepEqual(fs.readdirSync(tmp).filter(x => x.startsWith('meta-shot-')), [], 'temp profile removed');
+  assert.deepEqual(fs.readdirSync(tmp).filter(x => x.startsWith('shot-')), [], 'temp profile removed');
 });
 
 test('shot: killProfileProcs takes the profile processes AND their descendants (a browser child need not name the profile; Linux has no kill-on-close job)', async () => {

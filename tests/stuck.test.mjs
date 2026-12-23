@@ -91,6 +91,18 @@ test('fold: runs_without_merge fires at the n-th start, days_without_merge at th
   assert.equal(stuckOf(slow, [], POL, T0 + 73 * H).flag.why[0], '3 days without a merge');
 });
 
+// one project's RM-82 was called stuck at 05:39 on 16 December (8 runs, 0 stopped) with its pull request open since 04:42 and merged at 06:30: the 8 were
+// 6 rounds, two of which had handed off once; of the 8 such alarms since 3 December 6 were of that kind
+test('fold: the sessions of a round count once - a hand-off, a re-queue after a limit, a fallback model; a resume by hand and the next stage are new rounds; a resolve run is none', () => {
+  const stage = (h, s, ...more) => { const a = run(h, 'handoff', { data: { stage: s } }), b = run(h + 2, 'limit', { data: { stage: s, resume_of: a.id } }), c = run(h + 4, 'done', { data: { stage: s, requeue_of: b.id, ...more[0] } }); return [a, b, c]; };
+  const three = [...stage(0, 'S1'), ...stage(6, 'S2'), ...stage(12, 'S3')], s = stuckOf(three, [], { ...POL, days_without_merge: 0 }, T0 + 30 * H);
+  assert.deepEqual([three.length, s.runs, s.flag, s.cost.runs], [9, 3, null, 9], 'nine runs, three rounds: no alarm; the cost is every run\'s');
+  assert.deepEqual(stuckTimeline(Array.from({ length: 8 }, (_, i) => stage(i * 6, `S${i}`)).flat(), [], { ...POL, days_without_merge: 0 }, T0 + 60 * H).fires, [{ ts: iso(T0 + 42 * H), threshold: 'runs_without_merge', value: 8 }], 'eight stages with no merge: at the start of the eighth');
+  const a = run(0, 'stopped'), more = [run(2, 'done', { data: { parent: a.id } }), run(4, 'done', { data: { stage: 'S2', fallback_of: 'RUN-0' } }), run(6, 'done', { data: { stage: 'S2', resume_of: 'RUN-0' } }), run(8, 'done', { data: { stage: 'resolve' } })];
+  assert.equal(stuckOf([a, ...more], [], POL, T0 + 10 * H).runs, 3, 'the stop, its resume by hand, and one round of two sessions whose first run is not reached');
+  assert.equal(stuckOf(stage(0, 'S1'), [T0 + 3 * H], POL, T0 + 10 * H).runs, 1, 'a merge between two sessions: the round is one of the new episode');
+});
+
 test('fold: a merge resets the episode (no flag after it until a threshold is crossed again); a merge run and a past item never flag', () => {
   const rs = [run(0, 'stopped'), run(2, 'stopped'), run(4, 'stopped'), run(8, 'stopped')];
   const merged = stuckOf(rs, [T0 + 6 * H], POL, T0 + 10 * H);
@@ -101,7 +113,7 @@ test('fold: a merge resets the episode (no flag after it until a threshold is cr
   assert.equal(stuckOf(rs, [], POL, T0 + 10 * H, { past: true }).flag, null);
 });
 
-test('roadmap: derive carries the fold (policy.stuck from the world) and road show prints "n runs, d days, k stopped in a row"', () => {
+test('roadmap: derive carries the fold (policy.stuck from the world) and road show prints "n rounds, d days, k stopped in a row"', () => {
   const rs = [run(0, 'stopped'), run(2, 'stopped'), run(4, 'stopped')];
   const items = Object.fromEntries(rs.map(r => [r.id, r]));
   const node = { id: 'RM-7', kind: 'item', title: 'water picture', state: 'open', links: ['lane:water'], stages: [] };
@@ -109,7 +121,7 @@ test('roadmap: derive carries the fold (policy.stuck from the world) and road sh
   const d = derive(node, W);
   assert.equal(d.stuck.flag.ts, iso(T0 + 5 * H));
   const lines = renderItem({ ...node, ...d, flags: { claimed: null, drift: [], idle: null, gone: [] }, children: [] });
-  assert.ok(lines.some(l => /3 runs, 2 days, 3 stopped in a row - STUCK since 2030-01-06T13:00Z: 3 stopped in a row/.test(l)), lines.join('\n'));
+  assert.ok(lines.some(l => /3 rounds, 2 days, 3 stopped in a row - STUCK since 2030-01-06T13:00Z: 3 stopped in a row/.test(l)), lines.join('\n'));
   const off = derive(node, worldOf({ now: T0 + 50 * H, items, policy: { stuck: { stopped_rounds: 0, runs_without_merge: 0, days_without_merge: 0 } } }));
   assert.equal(off.stuck.flag, null, 'every threshold 0 = no flag');
 });
@@ -143,7 +155,7 @@ test('tick sweep: a new flag = ONE notice (stuck.json noticed); the same flag ag
   assert.equal(a.notices.length, 1); assert.match(a.notices[0].title, /RM-7 stuck - 3 stopped in a row/); assert.match(a.notices[0].body, /norn stuck brief RM-7/);
   assert.deepEqual(readStuck(state)['RM-7'].lanes, ['water']);
   assert.equal(stuckSweep(state, [flagged()], { project: 'demo' }).notices.length, 0, 'one notice per flag');
-  assert.equal(stuckSweep(state, [flagged({ flag: { ts: iso(T0 + 99 * H), why: ['8 runs without a merge'] } })]).notices.length, 1, 'a new flag after a reset notices again');
+  assert.equal(stuckSweep(state, [flagged({ flag: { ts: iso(T0 + 99 * H), why: ['8 rounds without a merge'] } })]).notices.length, 1, 'a new flag after a reset notices again');
   stuckSweep(state, [flagged({ flag: null })]);
   assert.deepEqual(readStuck(state), {}, 'a merged round clears it');
 });
@@ -154,7 +166,7 @@ test('gate: an open flag is the fact stuck:RM-n; the wake text carries the last 
   stuckSweep(state, [flagged()]);
   assert.deepEqual(stuckProbe(state)(), ['stuck:RM-7']);
   const w = stuckWake(state, 'changed: stuck:RM-7');
-  assert.match(w, /RM-7 stuck \(3 stopped in a row; 3 runs, 2 days, 3 stopped in a row\); last stops:\n {2}RUN-1 .*: a\n {2}RUN-2 .*: b\n {2}RUN-3 .*: c/);
+  assert.match(w, /RM-7 stuck \(3 stopped in a row; 3 rounds, 2 days, 3 stopped in a row\); last stops:\n {2}RUN-1 .*: a\n {2}RUN-2 .*: b\n {2}RUN-3 .*: c/);
   assert.equal(stuckWake(state, 'changed: run:RUN-9'), '', 'no stuck fact in the wake = no lines');
 });
 
@@ -267,12 +279,12 @@ test('S4a: the stuck notice, the wake text and the review brief\'s first line ca
   const rs = [priced(0, 'stopped', 2, { usage: use(5e5) }), priced(2, 'stopped', 1.25, { usage: use(1e5) }), run(4, 'stopped')];
   const node = { id: 'RM-7', kind: 'item', title: 'water picture', state: 'open', links: ['lane:water'], stages: [] };
   const W = worldOf({ now: T0 + 10 * H, items: Object.fromEntries(rs.map(r => [r.id, r])), policy: { stuck: POL } }), n = { ...node, ...derive(node, W) };
-  const clause = 'since the last merge 3 ended rounds, 1.2M tokens, $3';
+  const clause = 'since the last merge 3 ended runs, 1.2M tokens, $3';
   const { state } = sandbox(), { notices } = stuckSweep(state, [n]);
-  assert.ok(notices[0].body.startsWith(`RM-7 water picture: 3 runs, 0 days, 3 stopped in a row; ${clause}. Further rounds`), notices[0].body);
+  assert.ok(notices[0].body.startsWith(`RM-7 water picture: 3 rounds, 0 days, 3 stopped in a row; ${clause}. Further rounds`), notices[0].body);
   assert.equal(readStuck(state)['RM-7'].cost, clause);
   const w = stuckWake(state, 'changed: stuck:RM-7');
-  assert.ok(w.includes(`RM-7 stuck (3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; ${clause}); last stops`), w);
+  assert.ok(w.includes(`RM-7 stuck (3 stopped in a row; 3 rounds, 0 days, 3 stopped in a row; ${clause}); last stops`), w);
   const b = reviewBrief('RM-7', n, reach(node, W).runs).split('\n');
-  assert.equal(b[2], `RM-7 water picture is stuck: 3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; ${clause}; last merge never.`);
+  assert.equal(b[2], `RM-7 water picture is stuck: 3 stopped in a row; 3 rounds, 0 days, 3 stopped in a row; ${clause}; last merge never.`);
 });

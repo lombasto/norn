@@ -19,6 +19,7 @@ import { scanAsks } from '../../lib/runasks.mjs';
 import { importLegacy, renderImport } from '../../lib/adopt.mjs';
 import { runsTotal, homeSessions } from '../../lib/cost.mjs';
 import { deliverableConfig } from '../../lib/deliverables.mjs';
+import { openDlvRuns } from '../../lib/dlvmerge.mjs';
 import { foldFacts, applyFold, undoFold, lanePolicy } from '../../lib/lifecycle.mjs';
 import { lanesState, laneWorld, roadmapLeft } from '../../lib/lanestate.mjs';
 import { plannedRows } from '../../lib/planned.mjs';
@@ -107,9 +108,8 @@ export function collideCmd(argv, env, out, err) {
     // every pair of open runs once, from the later side (a tie: the later lane name); the caveats that name a dead run; the free items
     const pairs = g.intents.flatMap(x => collisions(x, g.intents, ctx).filter(h => { const o = otherOf(g.intents, h); return ahead(o, x) || (!ahead(x, o) && x.lane > o.lane); })
       .map(h => ({ lane: x.lane, run: x.run ?? null, stage: x.stage ?? null, ...h, me: x })));
-    const openDlvRuns = new Set(Object.values(g.dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state)).flatMap(x => (x.history || []).map(e => e.data?.run).filter(Boolean)));
     const hbAge = id => { try { return now - fs.statSync(hbPath(state, id)).mtimeMs; } catch { return null; } };   // missing heartbeat file: treated as no live heartbeat
-    const stale = staleCaveats(ctx.items, { runs: g.runs, hbAge, openDlvRuns, staleMs: STALE_MS }, ctx.policy);
+    const stale = staleCaveats(ctx.items, { runs: g.runs, hbAge, openDlvRuns: openDlvRuns(g.dlvs), staleMs: STALE_MS }, ctx.policy);
     const held = new Set(g.intents.flatMap(x => x.items)), free = itemsOf(buildTree({ stateDir: state, project: P, now })).filter(n => n.phase !== 'past' && !n.live?.length && !n.queued?.length && !held.has(n.id));
     if (flags.json) { out(JSON.stringify({ intents: g.intents, hits: pairs.map(({ me: _m, ...h }) => h), stale, free: free.map(n => ({ id: n.id, title: n.title })) }, null, 1)); return 0; }
     const by = s => g.intents.filter(x => x.state === s).length, counts = ['running', 'queued', 'unlanded'].map(s => by(s) && `${by(s)} ${s}`).filter(Boolean);

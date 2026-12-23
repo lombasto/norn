@@ -12,6 +12,8 @@ import { fwd } from './config.mjs';
 import { idNum as num } from './nid.mjs';
 import { laneIndex } from './laneindex.mjs';
 import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
+import { endEv, endMs } from './runchain.mjs';
+import { linkTip } from './after.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -43,11 +45,10 @@ export async function walkOutputs(dir, { fsp = fs.promises } = {}) {
   return out;
 }
 const startOf = r => Date.parse(r.created ?? '');
-const endAt = r => { const h = (r.history || []).findLast(x => ['end', 'lost', 'kill'].includes(x.ev)); return h ? Date.parse(h.ts) : Infinity; };
 /** the run that wrote a file at mtime: the newest of the lane's runs whose window [start, end + 2 min] holds it; null = none */
 export function writerOf(mtime, runs) {
   const t = Date.parse(mtime);
-  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => startOf(r) - 60e3 <= t && t <= endAt(r) + 120e3)?.id ?? null;
+  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
 }
 /** the lane's runs (helpers aside), newest first, from a loadState fold's items; ix = laneIndex(items) (laneindex.mjs), passed by a caller
  *  that reads many lanes, else built here - the same for every reader below */
@@ -202,7 +203,6 @@ export function cutoffOf(log) {
 }
 
 // ---------- one lane, assembled (the dash's Lanes row and its details) ----------
-const endEv = r => (r?.history || []).findLast(h => ['end', 'lost', 'kill'].includes(h.ev)) ?? null;
 /** a run's outcome once it ended: its end's outcome (done, stopped, handoff, no-result, crash ...), lost or killed; null = not ended */
 export const outcomeOf = r => { const e = endEv(r); return !e ? null : e.ev === 'end' ? r.end?.outcome ?? 'done' : e.ev === 'lost' ? 'lost' : 'killed'; };
 /** the owner questions on the lane, newest first: [{ id, title, state, open, ask (posted from the notes), origin, answer { choice, text, by, at } }] */
@@ -218,19 +218,25 @@ export function lanePrs(rows, lane) {
   return rows.filter(r => r.lane === lane).flatMap(r => (r.prs ?? []).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
     .sort((a, b) => (b.number ?? 0) - (a.number ?? 0));
 }
-/** where a proposed stage is now: waiting for the pick, queued / building / built as RUN-n, merged, on the roadmap as RM-n (horizon), dropped */
-export function stageWhere(s, { items = {}, R = { items: {} }, rows = [] } = {}) {
+// where a stage's work is once its run ended, by the lane rule's place (lanestate.mjs workOn); another place = built, or how the run ended
+const PLACE = { landed: 'merged', review: 'on main, not reviewed yet', dropped: 'dropped', none: 'done, no commit', reverted: 'reverted on main' };
+/** where a proposed stage is now: waiting for the pick, queued / building / built as RUN-n, merged, on the roadmap as RM-n (horizon), dropped. The run is the
+ *  one its queue entry became (linkTip): the entry itself never ends, and 21 of 64 stages read "RUN-n ended null" (22 December). work(run) =
+ *  the lane rule's answer for it: the newest deliverable of the lane spoke for every older run here, and a stopped run whose commits landed never read merged */
+export function stageWhere(s, { items = {}, R = { items: {} }, work = () => null } = {}) {
   if (s.state === 'open') return { ...s, where: 'waiting for your pick' };
   if (s.state === 'drop') return { ...s, where: 'dropped' };
   if (s.state === 'later') { const it = R.items?.[s.ref]; return { ...s, horizon: it?.horizon ?? null, where: `on the roadmap as ${s.ref ?? '?'}${it?.horizon ? `, horizon ${it.horizon}` : ''}` }; }
-  const r = items[s.ref];
+  const r = items[linkTip(items, s.ref)];
   if (!r) return { ...s, where: `queued as ${s.ref ?? '?'}` };
-  const o = outcomeOf(r), lane = r.data?.lane, merged = o === 'done' && rows.some(d => d.lane === lane && d.state !== 'done' && d.run && num(d.run) >= num(r.id));
-  return { ...s, where: r.state === 'queued' ? `queued as ${r.id}` : r.state === 'running' ? `building (${r.id})` : merged ? `merged (${r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
+  const live = { queued: `queued as ${r.id}`, claimed: `starting (${r.id})`, running: `building (${r.id})` }[r.state], o = outcomeOf(r);
+  if (live || !o) return { ...s, where: live ?? `${r.state} (${r.id})` };   // a withdrawn entry never ran
+  const place = PLACE[work(r)?.where];
+  return { ...s, where: place ? `${place} (${r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
 }
 /** the plan's decision: the 'Decide: <lane> plan' card's stages with who picked each and when (the decision records) and where each is now */
-export function lanePlan(prop, { items = {}, R = { items: {} }, rows = [] } = {}) {
+export function lanePlan(prop, { items = {}, R = { items: {} }, work } = {}) {
   if (!prop) return null;
   return { run: prop.run, title: `Decide: ${prop.lane} plan`, item: prop.item ?? null, plans: prop.plans || [], open: prop.open,
-    stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, rows }), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
+    stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, work }), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
 }

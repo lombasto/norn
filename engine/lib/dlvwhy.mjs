@@ -4,6 +4,7 @@
 import { isLandingStage } from './usageguard.mjs';
 import { idNum } from './nid.mjs';
 import { mqWhyOf } from './mqwhy.mjs';
+import { prWaits } from './dlvmerge.mjs';
 
 const LIVE = ['running', 'queued', 'claimed'];
 // the STOPPED line a merge worker wrote to its notes (MERGE-NOTES.md), else the outcome's why
@@ -11,11 +12,9 @@ export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.
 
 /**
  * row (a deliverablesView row) -> { kind, text, warn, run?, url?, position? } | null (null: not DONE, landed, parked, superseded or dropped).
- *   pr       PR #n open, awaiting approval (a PR merge-land opened; the tick latches it merged); RM-b-69 S2: PR #n closed without a merge
- *            (warn; + its question once the tick asked the owner: reopen, park or drop); pr-ask S4 (DEC-a-706): with GitHub auto-merge on,
- *            PR #n open: merges when its checks pass (nothing waits on the owner); refused: its words and "merge it on GitHub" (warn); a draft says so;
- *            look-pr S2: the merge queue's look skip at this tip (auto-merge off) - PR #n open: waits for the look verdict (<its why>), skip 'look';
- *            look-pr S4: held by Norn with no look skip (merge.review = controller) - PR #n open: waits for <the hold's why> (else auto-merge held (<its why>))
+ *   pr       what its PR waits for, in the lane row's words (dlvmerge.mjs prWaits), with the check Norn waits for; warn: closed (+ its question once the tick asked the
+ *            owner: reopen, park or drop), checks red, or left to you by GitHub's refusal;
+ *            look-pr S2: the merge queue's look skip at this tip (auto-merge off) - PR #n open: waits for the look verdict (<its why>), skip 'look'
  *   merging  merging now as RUN-n (a landing run of the lane is running)
  *   queued   merge queued as RUN-n (#k) (k = its place in the fill order), and the merge queue's skip that queued it
  *   mq       the merge queue's (or a follower's PR step's) skip at this tip, in words: not pushed, slop BLOCK, a conflict or red
@@ -24,21 +23,18 @@ export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.
  *   build    waits for build RUN-n on the same lane (a build run of the lane is live: the DONE is not its last word yet)
  *   outside  not a Norn lane: branch made outside Norn - land it by hand, or adopt it (no LANE record, no run of Norn's made it)
  *   none     no merge queued (warn)
- * o: { items (loadState items), queue (queueorder.mjs queueOf rows: position), readNotes (file) -> text | null, mq (mqwhy.mjs loadMqWhy) }
+ * o: { items (loadState items), queue (queueorder.mjs queueOf rows: position), readNotes (file) -> text | null, mq (mqwhy.mjs loadMqWhy), merges (Norn merges an open PR itself:
+ *  policy.pr.auto_merge) }
  */
-// pr-ask S4 (DEC-a-706): an open PR by its GitHub auto-merge - on: GitHub merges it when its checks pass; refused: the owner merges it (warn).
-// look-pr S2: a look item's PR waits for the controller's look verdict, not the owner - its look skip (m) wins over refused (the tick took
-// the arm back because of that hold) and over "awaiting approval". look-pr S4: a hold with no look skip (merge.review = controller) says
-// what it waits for, in the hold's own words ("waits for the controller's verdict at <tip>"; a hold that waits for no verdict, a refused
-// tip's, reads as the held auto-merge it is): nothing for the owner to do
-const openPr = (p, m) => { const n = `PR #${p.number ?? '?'}`, d = p.draft ? ' (draft)' : '';
-  if (!p.auto && m?.kind === 'look') return { kind: 'pr', skip: 'look', text: `${n} open${d}: waits for the look verdict (${m.why})`, warn: false, url: p.url };
-  if (!p.auto && p.held) return { kind: 'pr', text: `${n} open${d}: ${/^waits for /.test(p.held) ? p.held : `auto-merge held (${p.held})`}`, warn: false, url: p.url };
-  return { kind: 'pr', text: p.auto ? `${n} open: merges when its checks pass` : p.refused ? `${n} open: auto-merge refused (${p.refused}) - merge it on GitHub` : `${n} open${d}, awaiting approval`, warn: !p.auto && !!p.refused, url: p.url }; };
-export function whyNotMerged(row, { items = {}, queue = [], readNotes = () => null, mq = {}, fill = {} } = {}) {
+// look-pr S2: a look item's PR waits for the controller's look verdict - its look skip (m) wins over the refusal (the tick took the arm back because of that hold) and over the rest
+function openPr(p, m, merges, asked) {
+  const n = `PR #${p.number ?? '?'}`, w = prWaits(p, merges);
+  if (!p.auto && p.state !== 'closed' && m?.kind === 'look') return { kind: 'pr', skip: 'look', text: `${n} open${p.draft ? ' (draft)' : ''}: waits for the look verdict (${m.why})`, warn: false, url: p.url };
+  return { kind: 'pr', text: `${n}${w.what}${p.state === 'closed' && asked ? ` (asked ${asked})` : w.who === 'norn' && p.wait ? ` (${p.wait})` : ''}`, warn: p.state === 'closed' || w.ask === 'merge' || / checks red\b/.test(w.what), url: p.url };
+}
+export function whyNotMerged(row, { items = {}, queue = [], readNotes = () => null, mq = {}, fill = {}, merges = true } = {}) {
   if (!row || row.state !== 'done' || row.superseded || row.dropped || row.record_state === 'parked') return null;
-  if (row.pr?.url && row.pr.state === 'closed') return { kind: 'pr', text: `PR #${row.pr.number ?? '?'} closed without a merge${row.asked ? ` (asked ${row.asked})` : ''}`, warn: true, url: row.pr.url };
-  if (row.pr?.url) return openPr(row.pr, mqWhyOf(mq, row));
+  if (row.pr?.url) return openPr(row.pr, mqWhyOf(mq, row), merges, row.asked);
   const all = Object.values(items), lane = row.lane;
   const runs = lane ? all.filter(r => r.kind === 'run' && r.data?.lane === lane && r.data?.kind !== 'checkin').sort((a, b) => idNum(b.id) - idNum(a.id)) : [];
   const done = Date.parse(row.done_utc ?? '') || 0;

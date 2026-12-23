@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { borda, codeIndex } from './codeindex.mjs';
 import { graphAt } from './codegraph.mjs';
 
@@ -152,7 +152,7 @@ export function checkLine(check, k) {
 
 const fileOf = state => path.join(state, 'code', SIGNALS_FILE);
 /** stores the signals beside the index */
-export function writeSignals(state, sig) { fs.mkdirSync(path.join(state, 'code'), { recursive: true }); atomicWrite(fileOf(state), JSON.stringify(sig)); }
+export function writeSignals(state, sig) { atomicWrite(fileOf(state), JSON.stringify(sig), { dir: true }); }
 /** THE reader (docs/code-signals.md): state = the project's state folder -> the stored signals | null (none written yet) */
 export function readSignals(state) {
   let s;

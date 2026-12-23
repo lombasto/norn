@@ -4,18 +4,20 @@
 //     - min(retries*50, 300) + dlv_hours; retries = its resolve / fix rounds, dlv_hours = the DLV's age since DONE. lane-collide S1b (SPEC 4A.1, landing the holder early): + min(waiters*100, 300),
 //     waiters = the queued runs a collision holds on the DLV's lane (<state>/collide-holds.json; derived each pass, so it ends with the wait).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
+import { mkScratch } from './scratch.mjs';
 import { fold, readEvents, recordsFile, noteRed } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables, afterHold, droppedIn } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
-import { makeGit, globToRe } from './dlvgit.mjs';
+import { makeGit, globToRe, branchWorktree } from './dlvgit.mjs';
+import { ensureMergeWorktree } from './mergewt.mjs';
 import { pathKey } from './config.mjs';
 import { laneWriter } from './runs.mjs';
-import { liveRuns } from './capacity.mjs';
+import { liveIn } from './capacity.mjs';
 import { readCollideHolds } from './runio.mjs';
 import { acquireLock } from './wtlock.mjs';
 import { killTree } from './killtree.mjs';
@@ -125,16 +127,6 @@ export function formatMq(r) {
 }
 
 // ---------- 2. auto-UPDATE (not rebase; GitHub merge queue "update branch" / Gas Town done_rebase.go:28-46 aborts on conflict) ----------
-// the worktree that has a branch checked out: { path } | { inMain } | null (checked out nowhere)
-export function branchWorktree(repo, branch, git = makeGit()) {
-  const out = git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true }) || '';
-  let cur = null;
-  for (const l of out.split(/\r?\n/)) {
-    if (l.startsWith('worktree ')) cur = fwd(l.slice(9));
-    else if (l === 'branch refs/heads/' + branch && cur) return pathKey(cur) === pathKey(repo) ? { inMain: true } : { path: cur };
-  }
-  return null;
-}
 // the commit of the first of these full ref names that exists: ONE for-each-ref for all of them (ENGINE-GIT, DEC-88; was a rev-parse
 // each). for-each-ref patterns also match the refs below a name (refs/heads/a matches refs/heads/a/b): only exact names count.
 const refsOf = (repo, names, git) => new Map((git(repo, ['for-each-ref', '--format=%(refname)%09%(objectname)', ...names], { allowFail: true }) || '')
@@ -149,10 +141,12 @@ export function mainShaOf(repo, { main = 'main', remote = 'origin', git = makeGi
 export function intoSha(cfg, into, git = makeGit()) {
   return firstRef(cfg.repo, [`refs/remotes/${cfg.remote}/${into}`, `refs/heads/${into}`], git);
 }
-// the batch / update scratch worktree (detached), made on first use
+/** the batch / update scratch worktree (detached): made on first use, and again once git has dropped its entry (Norn's own stood dead for a month: every git
+ *  call in it failed). merge.scratch may be set by hand: a folder there that is no worktree is refused, never deleted */
 export function ensureScratch(cfg, git = makeGit()) {
-  if (!fs.existsSync(cfg.scratch)) git(cfg.repo, ['worktree', 'add', '--detach', cfg.scratch, mainShaOf(cfg.repo, { ...cfg, git })]);
-  return cfg.scratch;
+  const { repo, scratch: wt, main, remote } = cfg;
+  if (fs.existsSync(wt) && fs.readdirSync(wt).length && !fs.lstatSync(path.join(wt, '.git'), { throwIfNoEntry: false })?.isFile()) throw new Error(`merge.scratch ${wt} is a folder with files and no worktree: move it, or set another path`);
+  return ensureMergeWorktree({ repo, wt, main, remote, git }).wt;
 }
 
 /**
@@ -259,8 +253,8 @@ export function queueSkips(q, { updates = [], land = null, picked = null, skips 
 
 /** the live MERGE run testing a row's branch (its lane's, or one whose merge brief names the branch / lane), or null */
 export function mergingRun(stateDir, row) {
-  const here = path.resolve(stateDir), mark = r => { try { return briefMarker(fs.readFileSync(r.data.brief, 'utf8')); } catch { return null; } };
-  return liveRuns(stateDir).find(r => r.state_dir === here && isMergeStage(r.data.stage)
+  const mark = r => { try { return briefMarker(fs.readFileSync(r.data.brief, 'utf8')); } catch { return null; /* its brief is gone: the lane alone tells */ } };
+  return liveIn(stateDir).find(r => isMergeStage(r.data.stage)
     && ((row.lane && r.data.lane === row.lane) || (m => m && (m.branch === row.branch || (row.lane && m.lane === row.lane)))(mark(r))))?.id ?? null;
 }
 /** one update pass over the queue (score order): autoUpdate per row; the rows of a fresh view. Returns [{ id, branch, action, why }] */
@@ -274,7 +268,7 @@ export function updatePass({ stateDir, project = {}, locksDir, git = makeGit(), 
 // gates stay door work. State: <state>/mq/state.json { n, unpinned, red {DLV-n: sha}, batching {off, why, at} } + batch-<n>.json.
 export const mqDir = stateDir => path.join(stateDir, 'mq');
 const readJ = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
-const writeJ = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(o, null, 1)); fs.renameSync(t, f); };
+const writeJ = (f, o) => atomicWrite(f, JSON.stringify(o, null, 1), { dir: true });
 export const mqStateFile = stateDir => path.join(mqDir(stateDir), 'state.json');
 export const loadMq = stateDir => ({ n: 0, unpinned: 0, red: {}, batching: { off: false }, ...readJ(mqStateFile(stateDir), {}) });
 export const batchFile = (stateDir, n) => path.join(mqDir(stateDir), `batch-${n}.json`);
@@ -310,7 +304,7 @@ export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, a
 }
 
 // RM-b-20 S3: a gate that runs pytest leaves its per-case times in the machine's case log. pytest reads PYTEST_ADDOPTS (any interpreter,
-// any wrapper), so runGate appends `--junitxml=<os temp>/norn-junit-*/junit.xml -o junit_family=xunit1` to it - never a repo file, never
+// any wrapper), so runGate appends `--junitxml=<temp>/norn/norn-junit-*/junit.xml -o junit_family=xunit1` to it - never a repo file, never
 // a rewritten command - and after exit reads the file (junit.mjs) into cases.jsonl (testcache.mjs appendCases), then removes the folder.
 // A command that is not pytest writes no file: no row, no line. A junit option already there gets nothing (DEC-b-138, RM-b-76: pytest
 // takes the last one, so Norn's would override the project's own, or an outer gate's; one line says which): on the gate command, or in
@@ -320,7 +314,7 @@ function gateJunit(gate, addopts, say) {
   if (own.test(String(gate.cmd))) { say('the gate command passes its own --junitxml: Norn adds no junit of its own, so no pytest case times from this run'); return null; }
   if (own.test(addopts ?? '')) { say('the environment\'s PYTEST_ADDOPTS already holds a junit option, and it wins: Norn adds no junit of its own, so no pytest case times from this run'); return null; }
   let tmp;
-  try { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-junit-')); } catch (e) { say(`no temp folder for the pytest junit (${e.message}): no pytest case times from this run`); return null; }
+  try { tmp = mkScratch('junit-'); } catch (e) { say(`no temp folder for the pytest junit (${e.message}): no pytest case times from this run`); return null; }
   const file = fwd(path.join(tmp, 'junit.xml'));
   return { addopts: `${addopts ? `${addopts} ` : ''}--junitxml="${file}" -o junit_family=xunit1`, harvest({ dir, state, home, run = null, cwd }) {
     try {

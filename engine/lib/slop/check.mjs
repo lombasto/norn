@@ -4,11 +4,11 @@
 // carried through git's rename detection, and a head finding is new only when the base had fewer of that fingerprint.
 // The check is pure on git: it returns ONE result object; host.mjs is the one writer (holds, reports, waivers applied).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkScratch } from '../scratch.mjs';
 import { globToRe } from '../dlvgit.mjs';
 import { runTool, PARSE, SCANNERS } from './tools.mjs';
 import { norm, lineAt, lineText, isReason, prefix } from './scan.mjs';
@@ -21,8 +21,9 @@ import { readText, readdirS, existsS, prime } from '../fsnap.mjs';
 import { waiverFile, rulesCopyFile, parseRulesCopy, renderRulesCopy, RULES_FILE, isObj } from './waivers.mjs';
 import { placeOf } from '../advisory.mjs';
 import { compileHookRule, hookRulesDir } from '../scope.mjs';
-import { atomicWrite } from '../policy.mjs';
+import { atomicWrite } from '../atomic.mjs';
 import { loadProject } from '../config.mjs';
+import { worktreeList } from '../gitfacts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const RULES_DIR = path.join(HERE, 'rules');
@@ -91,7 +92,7 @@ export function installHookRule(projectDir, rule, { mode = rule?.mode } = {}) {
   const j = { ...rule, mode };
   try { compileHookRule(j, id); } catch (e) { throw new Error(e.fixture ? `${id}: the fixture fails: ${e.fixture}` : `${id}: ${e.message}`, { cause: e }); }
   const file = path.join(hookRulesDir(projectDir), `${id}.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true }); atomicWrite(file, JSON.stringify(j, null, 2) + '\n');
+  atomicWrite(file, JSON.stringify(j, null, 2) + '\n', { dir: true });
   return { id, file: file.split(path.sep).join('/'), mode };
 }
 /** read every rule file effectiveRules / explainOf will read into the request snapshot, on fs.promises (the dash Guard) */
@@ -252,7 +253,7 @@ export function overridePlan(projectDir, id, change = {}, { seen = {}, rule = nu
 export function fixtureFault(rule) {
   if (rule.tool || rule.kind === 'model' || rule.machine || rule.fixture.hit.signals) return null;
   const run = fx => {
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-slopfx-')), g = (...a) => gitRun(repo, ['-c', 'user.name=norn', '-c', 'user.email=norn@localhost', '-c', 'core.autocrlf=false', ...a]);
+    const repo = mkScratch('slop-fx-'), g = (...a) => gitRun(repo, ['-c', 'user.name=norn', '-c', 'user.email=norn@localhost', '-c', 'core.autocrlf=false', ...a]);
     const put = files => { for (const [f, t] of Object.entries(files || {})) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), t); } };
     try {
       g('init', '-q', '-b', 'main'); put(fx.base); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'base'); g('checkout', '-q', '-b', 'fx');
@@ -324,7 +325,7 @@ export function diffRead(repo, base, head, { numstat = false } = {}) {
 function repoPath(repo) {
   const norm = p => { let r; try { r = fs.realpathSync.native(p); } catch { r = path.resolve(p); } return r.replace(/\\/g, '/').replace(/\/+$/, ''); };   // a short (8.3) or linked spelling
   const ci = s => (process.platform === 'win32' ? s.toLowerCase() : s);
-  const roots = gitRun(repo, ['worktree', 'list', '--porcelain']).split('\n').filter(l => l.startsWith('worktree ')).map(l => ci(norm(l.slice(9))) + '/');
+  const roots = worktreeList(gitRun(repo, ['worktree', 'list', '--porcelain'])).map(w => ci(norm(w.path)) + '/');
   return src => { if (!path.isAbsolute(src)) return src; const k = norm(src), r = roots.find(x => ci(k).startsWith(x)); return r ? k.slice(r.length) : null; };   // a relative source is a repo path
 }
 const treeFiles = (repo, rev) => gitRun(repo, ['ls-tree', '-r', '-z', '--name-only', rev]).split('\0').filter(Boolean);

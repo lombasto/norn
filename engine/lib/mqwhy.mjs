@@ -6,6 +6,7 @@
 // the tip it was written for: a moved branch reads nothing until the next pass judges it again.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 
 const mqWhyFile = state => path.join(state, 'mq', 'why.json');
 export const loadMqWhy = state => { try { return JSON.parse(fs.readFileSync(mqWhyFile(state), 'utf8')); } catch { return {}; } };
@@ -21,8 +22,7 @@ export function noteMqWhy(state, edits, { by = 'mergeq', now = Date.now() } = {}
   if (!state || !keys.length) return;
   const cur = loadMqWhy(state), at = new Date(now).toISOString();
   for (const b of keys) { if (edits[b]) cur[b] = { tip: edits[b].tip ?? null, kind: edits[b].kind, why: edits[b].why, by, at }; else delete cur[b]; }
-  const f = mqWhyFile(state), t = `${f}.${process.pid}.tmp`;
-  try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(t, JSON.stringify(cur, null, 1)); fs.renameSync(t, f); } catch { /* the next pass writes it */ }
+  try { atomicWrite(mqWhyFile(state), JSON.stringify(cur, null, 1), { dir: true }); } catch { /* the next pass writes it */ }
 }
 /** the skip of a deliverables row (branch + tip) | null */
 export const mqWhyOf = (map, row) => { const e = row?.branch ? map?.[row.branch] : null; return e && (!e.tip || !row.tip || e.tip === row.tip) ? e : null; };
@@ -35,6 +35,5 @@ export const loadFillWhy = state => { try { return JSON.parse(fs.readFileSync(fi
 /** rows: the fill walk's rows (runs.mjs readiness); isLanding: stage -> bool */
 export function noteFillWhy(state, rows, isLanding, { now = Date.now() } = {}) {
   const at = new Date(now).toISOString(), cur = Object.fromEntries(rows.filter(r => isLanding(r.stage) && !r.ready && r.terms.length).map(r => [r.id, { why: r.terms.join('; '), at }]));
-  const f = fillWhyFile(state), t = `${f}.${process.pid}.tmp`;
-  try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(t, JSON.stringify(cur, null, 1)); fs.renameSync(t, f); } catch { /* the next pass writes it */ }
+  try { atomicWrite(fillWhyFile(state), JSON.stringify(cur, null, 1), { dir: true }); } catch { /* the next pass writes it */ }
 }

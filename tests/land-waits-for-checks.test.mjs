@@ -30,7 +30,8 @@ function rig(policy = {}) {
   const tick = gh => autoMergeOpen(state, { project: { policy }, gh, git: () => ({ code: 0 }) });   // both synthetic heads contain H
   const tries = () => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), 'utf8'))[URL];
   const row = () => deliverablesView({ stateDir: state, project: { policy } }).rows.find(x => x.id === id);
-  return { state, id, tick, tries, row };
+  const why = () => whyNotMerged({ id, state: 'done', record_state: 'open', lane: 'x', branch: 'norn/x', pr: row().pr }).text;   // no repo is behind the rig: the row itself cannot tell
+  return { state, id, tick, tries, row, why };
 }
 const never = c => assert.ok(c.every(a => !a.includes('--admin') && !(a[1] === 'merge' && !a.includes('--auto') && !a.includes('--disable-auto'))), 'never --admin, never a direct merge');
 
@@ -40,6 +41,7 @@ test('a required check pending: no `gh pr merge` (PR #88 again); the next tick a
   assert.deepEqual(fg.calls.map(c => c.slice(0, 2)), [['api', 'graphql'], ['api', 'repos/o/r/rules/branches/main']], "the PR (with its rollup's commit) and its base branch rules read");
   assert.equal(r.tries().wait, `waits for required check ${WIN} (IN_PROGRESS)`); assert.equal(r.tries().why, null);
   assert.equal(r.row().pr.refused, null, 'a wait is no refusal on the row');
+  assert.match(r.why(), /^PR #88\b.* \(waits for required check tests \(Windows, py3\.13\) \(IN_PROGRESS\)\)$/, 'the drawer names the check it waits for');
   o.rollup = [run(LIN, 'SUCCESS'), run(WIN, null, 'QUEUED')];
   assert.deepEqual(r.tick(fg.gh), []); assert.equal(fg.merges().length, 0, 'asked again on the next tick (same head, same state): still waits');
   o.rollup = [run(LIN, 'SUCCESS'), run(WIN, 'SUCCESS')];
@@ -56,7 +58,7 @@ test('a required check failed: not merged, the why recorded on the deliverable; 
   assert.deepEqual(r.tick(fg.gh).map(x => [x.auto, x.why]), [['refused', why]]); assert.equal(fg.merges().length, 0);
   assert.equal(r.tries().why, why); assert.equal(r.tries().on, false);
   assert.equal(r.row().pr.refused, why);
-  assert.match(whyNotMerged({ id: r.id, state: 'done', record_state: 'open', lane: 'x', branch: 'norn/x', pr: r.row().pr }).text,/PR #88 open: auto-merge refused \(required check tests \(Windows, py3\.13\) concluded FAILURE: not merged\)/);
+  assert.equal(r.why(), 'PR #88: checks red, the controller queues its fix run');
   const n = fg.calls.length;
   assert.deepEqual(r.tick(fg.gh), []); assert.equal(fg.calls.length, n, 'the same head within the hour: no gh call');
   // a skipped run is no SUCCESS either (a cancelled one only waits: round 3 below)
@@ -64,6 +66,21 @@ test('a required check failed: not merged, the why recorded on the deliverable; 
   fs.writeFileSync(path.join(r.state, 'deliverables-pr.json'), JSON.stringify({ [URL]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: o.head } }));
   assert.equal(r.tick(fg.gh)[0].why, `required check ${WIN} concluded SKIPPED: not merged`); assert.equal(fg.merges().length, 0);
   assert.equal(r.tries().head, o.head);
+  never(fg.calls);
+});
+
+// PR #349, 21 December: its failed check run again, GitHub's answer already "pending", the row read "refused (... concluded FAILURE)" for 28 min and named the controller
+test('a failed check run again on the same head: no refusal once GitHub answers so, and Norn asks again at the next pass, not in an hour', () => {
+  const r = rig(), o = { head: H, required: [WIN], rollup: [run(WIN, 'FAILURE')] }, fg = fakeGh(o);
+  const says = (checks, s) => fs.writeFileSync(path.join(r.state, 'deliverables-pr.json'), JSON.stringify({ [URL]: { at: new Date(Date.parse(r.tries().at) + s * 1000).toISOString(), state: 'OPEN', draft: false, auto: false, head: H, checks } }));
+  assert.equal(r.tick(fg.gh)[0].auto, 'refused');
+  says('pending', -30); assert.match(r.why(), /checks red/, 'an answer from before the refusal says nothing against it');
+  says('red', 30); assert.match(r.why(), /checks red/); assert.deepEqual(r.tick(fg.gh), []);
+  const n = fg.calls.length;
+  says('pending', 60); assert.deepEqual([r.row().pr.refused, r.why()], [null, 'PR #88: checks running, merges when they pass']);
+  o.rollup = [run(WIN, null, 'IN_PROGRESS')]; assert.deepEqual(r.tick(fg.gh), []);
+  assert.ok(fg.calls.length > n, 'asked within the hour'); assert.equal(r.tries().wait, `waits for required check ${WIN} (IN_PROGRESS)`); assert.equal(fg.merges().length, 0);
+  o.rollup = [run(WIN, 'SUCCESS')]; assert.deepEqual(r.tick(fg.gh).map(x => x.auto), ['on']); assert.equal(fg.merges().length, 1);
   never(fg.calls);
 });
 

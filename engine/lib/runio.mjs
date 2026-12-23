@@ -1,15 +1,14 @@
-// Run step I/O for queue, stop and re-queue. The launcher shares the atomic file writer and collide hold updates.
+// Run step I/O for queue, stop and re-queue. The launcher shares the JSON file writer and collide hold updates.
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, recordAsync } from './records.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
 import { releaseLock, releaseLockAsync } from './wtlock.mjs';
-import { renameRetry, renameRetryAsync } from './policy.mjs';
+import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { readJson } from './runfacts.mjs';
 
-export const writeAtomic = (f, obj) => { const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(obj)); renameRetry(t, f); };
-// the dash server's writeAtomic (dash-speed S7): the same tmp + rename, its Windows rename retries on a timer
-async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; await fs.promises.writeFile(t, JSON.stringify(obj)); await renameRetryAsync(t, f); }
+export const writeAtomic = (f, obj) => atomicWrite(f, JSON.stringify(obj));
+const writeAtomicAsync = (f, obj) => atomicWriteAsync(f, JSON.stringify(obj));   // the dash server's (dash-speed S7)
 
 /** <state>/collide-holds.json: { RUN-n (the queued run held): { cols, holders: [lanes], since, why } } - mergeq.mjs's waiters, tick.mjs's P0 */
 export const collideHoldsFile = state => path.join(state, 'collide-holds.json');

@@ -30,7 +30,8 @@ import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, format
 import { doneTipOf } from '../../lib/dlvmerge.mjs';
 import { readPrs } from '../../lib/prcache.mjs';
 import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
-import { laneWorld, lanesState, lanePathsFile } from '../../lib/lanestate.mjs';
+import { laneWorld, lanesState, lanePathsFile, queueOfWalk, stateLine } from '../../lib/lanestate.mjs';
+import { openLanes, openLaneLines, roadItems } from '../../lib/status.mjs';
 import { makeGit } from '../../lib/dlvgit.mjs';
 import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching, tickMergeq, mergeqOn } from '../../lib/mergeq.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
@@ -319,11 +320,11 @@ export function deliverablesCmd(argv, env, out, err) {
       const qs = closeLandedQuestions(state, { project, dry });
       for (const c of qs) out(`${c.q} withdrawn - ${c.why}`);
       const ls = tickLanes(state, { project, dry });
-      for (const x of ls) out(x.act === 'unarchive' ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}${dry ? '' : `; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}`}) - ${x.why}`);
-      // another home's lane whose work is on main by what this machine holds reads so in its state (lanestate.mjs away: landed there, or its branch on main - the Old group)
+      for (const x of ls) out(x.act ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}${dry ? '' : `; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}`}) - ${x.why}`);
+      // another home's lane that is over by what this machine holds reads so in its state (lanestate.mjs away: landed there, its branch on main, or taken over here - the Old group)
       const away = lanesState(laneWorld(state, { policy: lanePolicy(project.policy) })).filter(s => s.state === 'away' && s.group === 'old');
       for (const s of away) out(`L:${s.lane} (home ${s.home}: read-only here - for home ${s.home}) ${s.reason}`);
-      out(`${dry ? 'DRY RUN - nothing written: ' : ''}${done.length} deliverable change(s), ${qs.length} question(s) withdrawn, ${ls.filter(x => !x.refused && x.act !== 'unarchive').length} lane(s) archived, ${ls.filter(x => x.act === 'unarchive').length} reopened${ls.some(x => x.refused) ? `, ${ls.filter(x => x.refused).length} refused` : ''}${away.length ? `; ${away.length} other-home lane(s) listed` : ''}`);
+      out(`${dry ? 'DRY RUN - nothing written: ' : ''}${done.length} deliverable change(s), ${qs.length} question(s) withdrawn, ${ls.filter(x => !x.refused && !x.act).length} lane(s) archived, ${ls.filter(x => x.act).length} reopened${ls.some(x => x.refused) ? `, ${ls.filter(x => x.refused).length} refused` : ''}${away.length ? `; ${away.length} other-home lane(s) listed` : ''}`);
       return 0;
     }
     if (sub === 'resolve') {   // META-DLV-R2: a ready resolve brief, dispatched through the normal `norn run` path (--queue)
@@ -348,11 +349,12 @@ export function deliverablesCmd(argv, env, out, err) {
 // ---------- META-OOTB F-1: norn lane new <name> [--task "<text>"] (the lane + its worktree / branch; with a task the owner directive + brief) ----------
 const LANE_LAND_USAGE = 'norn lane land <name> --project <project.json> [--state <dir>]    (work-order W5: the supervisor runs it, detached, after a DONE end - the tick\'s path to main for that lane now: its push, then its PR step)';
 const LANE_PRUNE_USAGE = 'norn lane prune [<name>] [--apply] [--json] [--as <role>] --project <project.json>    (buildprune: the build_dirs folders of project.json in idle lane worktrees, with their sizes; --apply removes them)';
-export const LANE_USAGE = 'norn lane new <name> [--task "<what the lane should do>"] [--as owner|controller|checkin] --project <project.json>    (creates the LANE record, its worktree on branch norn/<name>; --task also records an owner directive and writes the lane\'s first brief)\n       ' + LANE_LAND_USAGE + '\n       ' + LANE_PRUNE_USAGE;
+const LANE_LIST_USAGE = 'norn lane list [--json] (--project <project.json> | --state <dir>)    (every open lane of this home: what it does or waits for and who moves it next, read now - the words of the Lanes page)';
+export const LANE_USAGE = 'norn lane new <name> [--task "<what the lane should do>"] [--as owner|controller|checkin] --project <project.json>    (creates the LANE record, its worktree on branch norn/<name>; --task also records an owner directive and writes the lane\'s first brief)\n       ' + LANE_LIST_USAGE + '\n       ' + LANE_LAND_USAGE + '\n       ' + LANE_PRUNE_USAGE;
 
 export const LANE_HOLD_USAGE = 'norn lane claim <name> [--min 30] [--why W] | norn lane release <name> [--why W]    [--as controller|owner] (--project <project.json> | --state <dir>)    (META-CONTROLLER C4: a hold - check-ins skip the lane until it expires or is released; their writes on it exit 5)';
 
-const LANE_FLAGS = { new: ['task', 'project', 'as'], claim: ['project', 'state', 'as', 'min', 'why', 'via'], release: ['project', 'state', 'as', 'why', 'via'], land: ['project', 'state'], prune: ['project', 'as', 'apply!', 'json!'] };
+const LANE_FLAGS = { new: ['task', 'project', 'as'], list: ['project', 'state', 'json!'], claim: ['project', 'state', 'as', 'min', 'why', 'via'], release: ['project', 'state', 'as', 'why', 'via'], land: ['project', 'state'], prune: ['project', 'as', 'apply!', 'json!'] };
 
 export function laneCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {}, pos = [], allowed = LANE_FLAGS[sub] || LANE_FLAGS.new, usage = ['claim', 'release'].includes(sub) ? LANE_HOLD_USAGE : LANE_USAGE;
@@ -363,6 +365,7 @@ export function laneCmd(argv, env, out, err) {
     if (!allowed.includes(a.slice(2)) || i + 1 >= rest.length) return fail(err, i + 1 >= rest.length && allowed.includes(a.slice(2)) ? `${a} needs a value` : `unknown flag ${a}`, usage);
     f[a.slice(2)] = rest[++i];
   }
+  if (sub === 'list') return laneListCmd(pos, f, env, out, err);
   if (sub === 'claim' || sub === 'release') return laneHold(sub, pos, f, env, out, err);
   if (sub === 'land') return laneLandCmd(pos, f, env, out, err);
   if (sub === 'prune') return lanePruneCmd(pos, f, env, out, err);
@@ -380,6 +383,22 @@ export function laneCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof LaneError || e instanceof ConfigError || e instanceof RecordError) { err('error: ' + e.message); return e.code || 2; }
+    throw e;
+  }
+}
+
+// the lanes' lines as STATUS.md has them, read now: that file is as old as the last tick, and an agent asked "how is lane X doing" had no command to
+// read one with (`norn status` writes the file; norn_status showed its first 60 lines, the lanes stand below them). Reads the files and git, writes nothing
+function laneListCmd(pos, f, env, out, err) {
+  if (pos.length) return fail(err, `unexpected ${pos[0]}`, LANE_USAGE);
+  try {
+    const { project, state } = where(f, env), now = Date.now();
+    const rows = openLanes(state, { now, policy: project?.policy, queue: queueOfWalk(now, readiness(state, { now })), roadmap: roadItems(state, project ?? {}) });
+    if (f.json) out(JSON.stringify({ lanes: rows.map(st => ({ lane: st.lane, state: st.state, run: st.run, stage: st.stage, who: st.who, since: st.since, line: stateLine(st) })) }, null, 1));
+    else for (const l of openLaneLines(rows)) out(l);
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError) return fail(err, e.message, e instanceof RunError && LANE_USAGE);
     throw e;
   }
 }
@@ -487,7 +506,7 @@ export function mergeqCmd(argv, env, out, err) {
       return mergeqRun({ stateDir: state, project, locksDir: flags.locks, cli }).then(r => {
         if (flags.json) { out(JSON.stringify(r, null, 1)); return 0; }
         for (const u of r.updates) if (u.action !== 'skip') out(`${u.id} ${u.branch} update ${u.action}: ${u.why}`);
-        for (const id of r.land?.landed || []) out(`LANDED ${id}`);
+        for (const id of r.land?.landed || []) out(`PR OPENED ${id}`);
         for (const f of r.land?.fallback || []) out(`${f.stage} ${f.id} (${f.kind}): ${f.queued || 'not queued'}`);
         out(`mergeq: ${r.why}`);
         if (r.batch?.dispatch && r.batch.status === 'green') out(`MERGE: norn ${r.batch.dispatch.join(' ')}`);

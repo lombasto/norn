@@ -114,7 +114,7 @@ test('lane-outputs item 6: every PR of a deliverable, newest first, with the Git
   const id = mkDlv(state, { repo, branch: 'fix/b', delivers: 'docs b', done_utc: at(-30).toISOString() }).id;
   for (const n of [4, 7]) record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: `https://github.com/o/r/pull/${n}`, number: n, repo: 'o/r', head: 'fix/b', base: 'main' } }, { now: () => at(-1), views: false });
   const prs = () => deliverablesView({ stateDir: state, project: p, now: NOW }).rows[0].prs.map(x => [x.number, x.state, x.merged_at]);
-  assert.deepEqual(prs(), [[7, 'open', null], [4, 'open', null]], 'no GitHub answer: open');
+  assert.deepEqual(prs(), [[7, 'open', null], [4, 'ended', null]], 'no GitHub answer: the last is open, one with a later PR of its branch is over');
   const asked = [], ans = { 'https://github.com/o/r/pull/4': { state: 'CLOSED', closedAt: '2026-11-02T00:00:00Z' }, 'https://github.com/o/r/pull/7': { state: 'OPEN', reviewDecision: 'APPROVED' } };
   const gh = args => { asked.push(args[2]); return { code: 0, out: JSON.stringify(ans[args[2]]) }; };
   latchMerged(state, { project: p, gh, nowMs: NOW });
@@ -126,6 +126,11 @@ test('lane-outputs item 6: every PR of a deliverable, newest first, with the Git
   latchMerged(state, { project: p, gh, nowMs: NOW + 11 * 60e3 });
   assert.deepEqual(asked, ['https://github.com/o/r/pull/7']);
   assert.deepEqual(prs(), [[7, 'merged', at(-0.5).toISOString()], [4, 'closed', null]]);
+  // the answers are gone and a next round has its own PR: the merged event still names #7
+  const ev = (e, data, h) => record(state, { kind: 'deliverable', ev: e, id, by: 'launcher', data }, { now: () => at(h), views: false });
+  ev('merged', { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7' }, -0.4); ev('done', { run: 'RUN-9', tip: 'b'.repeat(40) }, -0.3); ev('pr', { url: 'https://github.com/o/r/pull/9', number: 9 }, -0.2);
+  fs.rmSync(path.join(state, 'deliverables-pr.json'));
+  assert.deepEqual(prs(), [[9, 'open', null], [7, 'merged', null], [4, 'ended', null]]);
 });
 
 test('land-reuse (DEC-b-56): a PR merged or closed before a newer DONE is history, not the row\'s PR: the row is landable and why_not claims no open PR', () => {

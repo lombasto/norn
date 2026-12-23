@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ENGINE, metaRoot, pathKey, fwd, loadMachine, loadProject } from './config.mjs';
-import { renameRetry } from './policy.mjs';
+import { renameRetry } from './atomic.mjs';
 import { servedFile } from './dashserved.mjs';
 
 // every: one run in N is counted (its line has w: N); blocks: per-block counts beside the function counts. Set from S1's gate

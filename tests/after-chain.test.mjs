@@ -100,6 +100,20 @@ test('Sappers RUN-1202 / RUN-1211 as home a found it: Y DONE, its DLV with no me
   assert.deepEqual(afterTerms(d.row(dep)), []);
 });
 
+// 22 December: git started once per run whose worktree is gone, to say so (14 s of every tick of one project). No git on the PATH here: a call that
+// started one would count as failed
+test('makeGit answers for a folder that is gone without starting git', () => {
+  const keep = process.env.PATH, git = makeGit(), gone = path.join(mkTmp('meta-gonewt-'), 'wt');
+  process.env.PATH = '';
+  try {
+    assert.equal(git(gone, ['rev-parse', 'HEAD'], { allowFail: true }), null);
+    assert.deepEqual(git(gone, ['merge-tree'], { status: true }), { code: 128, out: '', err: '' });
+    assert.throws(() => git(gone, ['rev-parse', 'HEAD']), /git rev-parse: no folder/);
+    assert.equal(git.failed, 0, 'an answer, not a git that never started');
+    git(path.dirname(gone), ['rev-parse', 'HEAD'], { allowFail: true }); assert.equal(git.failed, 1, 'the folder that is there is asked');
+  } finally { process.env.PATH = keep; }
+});
+
 // after-memo S1: one slow git on a loaded machine (a timeout: no exit code) once read as "not merged" and was memoized until main moved
 test('a landing check whose git call fails is not memoized: the next evaluation asks again and sees merged', () => {
   const d = sandbox(), g = repo(d);
@@ -132,6 +146,28 @@ test('RUN-1091 shape: X filled as Y, Y ended HANDOFF, continued as Z (resume.nex
   g.land('feat/x');
   assert.deepEqual(d.ev(x), { met: true, gone: null });
   assert.deepEqual(afterTerms(d.row(dep)), []);
+});
+
+test('RUN-1091 shape, before the next session is started: a hand-off its supervisor still decides on is waited for, one it refused is gone', () => {
+  const d = sandbox(); repo(d);
+  const { q: x, id: y } = d.filled({ lane: 'x', stage: 'S1' }, { outcome: 'handoff' });
+  const dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), priority: 'P0', after: parseAfter(`run:${x}:merged`) });
+  assert.deepEqual(d.ev(x), { met: false, gone: null });
+  assert.deepEqual(afterTerms(d.row(dep)), [`after run:${x}:merged unmet`], 'never "needs a ruling" between two sessions');
+  d.rec('resume', { refused: 'cap 2/2', count: 2, max: 2 }, y);
+  assert.deepEqual(d.ev(x), { met: false, gone: `${x} (via ${y}) ended handoff` });
+});
+
+// RUN-b-1408 (22 December) was held 6 min for a ruling behind a run whose supervisor had died and which Norn relaunched by itself
+test('a dead run Norn relaunches by itself holds its gate like one that runs; its relaunch refused, or a stall that may live on: gone', () => {
+  const d = sandbox(); repo(d);
+  const { q: x, id: y } = d.filled({ lane: 'x', stage: 'S1' }, { outcome: null }), { q: s, id: t } = d.filled({ lane: 'z', stage: 'S1' }, { outcome: null });
+  d.rec('lost', { cause: 'gone', why: 'supervisor pid 7 gone without an end record' }, y); d.rec('lost', { cause: 'stale', why: 'heartbeat 201 s old' }, t);
+  const dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), priority: 'P0', after: parseAfter(`run:${x}:merged`) });
+  assert.deepEqual([d.ev(x), d.ev(s)], [{ met: false, gone: null }, { met: false, gone: `${s} (via ${t}) lost` }]);
+  assert.deepEqual(afterTerms(d.row(dep)), [`after run:${x}:merged unmet`], 'never "needs a ruling" while the relaunch is due');
+  d.rec('resume', { refused: 'cap 2/2', count: 2, max: 2 }, y);
+  assert.deepEqual(d.ev(x), { met: false, gone: `${x} (via ${y}) lost` });
 });
 
 test('RUN-1091 shape, continued by hand: the hand-off\'s auto-resume refused, the continuation named it (--parent / resume_of) with no stage - met through the back link', () => {
@@ -170,6 +206,19 @@ test('RUN-823 / RUN-672 shape: after X:merged + W:merged, X filled as Y (merged)
   assert.deepEqual(evalAll(d.item(dep).data.after, makeEval(d.state)), { met: true, gone: [], conds: [
     { cond: `run:${x}:merged`, met: true, gone: null }, { cond: `run:${w}:merged`, met: true, gone: null }] });
   assert.deepEqual(afterTerms(d.row(dep)), []);
+});
+
+// RUN-b-3274 (16 December): queued after run:RUN-b-3271:done, its own stage's stopped run - the newest later run of that lane and stage was itself
+test('a stage queued again behind the run it replaces never waits for itself: the condition needs a ruling; another dependant follows the stage to the new run', () => {
+  const d = sandbox();
+  const a = d.ran({ lane: 'x', stage: 'S1', outcome: 'stopped' }), cond = `run:${a}:done`;
+  const again = d.q({ lane: 'x', stage: 'S1', after: parseAfter(cond) }), dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), after: parseAfter(cond) });
+  assert.deepEqual(makeEval(d.state)(parseAfter(cond)[0], again), { met: false, gone: `${a} ended stopped` });
+  assert.deepEqual(d.ev(a, 'done'), { met: false, gone: null }, 'asked by anyone else: the stage goes on as the queued run');
+  assert.match(afterTerms(d.row(again)).join(), /needs a ruling.* ended stopped/);
+  assert.deepEqual(afterTerms(d.row(dep)), [`after ${cond} unmet`]);
+  const said = id => digest(d.state, {}, {}).sections.queued.find(r => r.id === id).after;
+  assert.deepEqual([said(again)[0].gone, said(dep)[0].gone], [`${a} ended stopped`, null], 'the digest asks it the same way');
 });
 
 test('chains behind them (A5c..A10): c after b:merged after a:merged, each one filled under a new id - each link lets go as the one before lands', () => {

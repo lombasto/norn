@@ -1,7 +1,9 @@
 // OVERVIEW-TRUTH (6): how runs are counted, one rule for every page (Runs, Usage, any stats). Owner report 2026-11-19: "119 finished,
 // 65 withdrawn, 27 handoffs" read as churn, yet the 65 withdrawn cost $0 (none ever started) and 101 'filled' records were queue entries
 // that became runs. So: queue bookkeeping (withdrawn before start, filled) is counted apart from real runs; a hand-off chain (resume_of)
-// is ONE piece of work with N sessions; 'unfinished' = stopped + lost + crash + no-result, with what they cost. Pure over fold run items.
+// is ONE piece of work with N sessions; 'unfinished' = stopped + lost + crash + no-result, with what they cost - and how many of them went on
+// in a later session (22 December: 66 of 140 "unfinished" runs of norn were finished since, which the line did not say). Pure over fold run items.
+import { idNum } from './nid.mjs';
 
 export const BOOKKEEPING = ['withdrawn', 'filled'];          // queue entries, never a session of their own
 export const UNFINISHED = ['stopped', 'lost', 'crash', 'no-result'];
@@ -20,7 +22,7 @@ export function withdrawClass(r) {
 /**
  * runs (fold run items), usd (run -> its list $: the caller's measure, usage-context S1b - the runs table's, so the line and the table never
  * disagree; the CLI's end.cost_usd left out the subagents) -> { runs (real sessions), usd, work: { pieces, sessions, chained (pieces of more than one session) },
- *   outcomes { word: n }, unfinished: { n, usd, by: { stopped|lost|crash|no-result: { n, usd } } },
+ *   outcomes { word: n }, unfinished: { n, usd, on (of n: resumed, or their lane's stage ran again later), by: { stopped|lost|crash|no-result: { n, usd } } },
  *   bookkeeping: { withdrawn, filled, why: { class: n } } }
  */
 export function runCounts(runs, usd) {
@@ -28,23 +30,25 @@ export function runCounts(runs, usd) {
   const root = r => { let x = r; for (const seen = new Set(); x.data?.resume_of && byId.has(x.data.resume_of) && !seen.has(x.id);) { seen.add(x.id); x = byId.get(x.data.resume_of); } return x.id; };
   const pieces = new Map();
   for (const r of real) { const k = root(r); pieces.set(k, (pieces.get(k) ?? 0) + 1); }
-  const outcomes = {}, by = Object.fromEntries(UNFINISHED.map(k => [k, { n: 0, usd: 0 }]));
-  for (const r of real) { const o = outcomeOf(r); outcomes[o] = (outcomes[o] ?? 0) + 1; if (by[o]) { by[o].n++; by[o].usd += usd(r); } }
+  const stageOf = r => (r.data?.lane && r.data.role !== 'helper' ? `${r.data.lane} ${r.data.stage ?? ''}` : null), last = new Map();   // a lane's stage -> its newest real run
+  for (const r of real) { const k = stageOf(r); if (k && idNum(r.id) > (last.get(k) ?? 0)) last.set(k, idNum(r.id)); }
+  const outcomes = {}, by = Object.fromEntries(UNFINISHED.map(k => [k, { n: 0, usd: 0 }])); let on = 0;
+  for (const r of real) { const o = outcomeOf(r); outcomes[o] = (outcomes[o] ?? 0) + 1; if (by[o]) { by[o].n++; by[o].usd += usd(r); if (r.resume?.next || last.get(stageOf(r)) > idNum(r.id)) on++; } }
   const why = {};
   for (const r of all.filter(r => r.state === 'withdrawn')) { const c = withdrawClass(r); why[c] = (why[c] ?? 0) + 1; }
   const un = Object.values(by);
   return { runs: real.length, usd: real.reduce((a, r) => a + usd(r), 0),
     work: { pieces: pieces.size, sessions: real.length, chained: [...pieces.values()].filter(n => n > 1).length },
-    outcomes, unfinished: { n: un.reduce((a, x) => a + x.n, 0), usd: un.reduce((a, x) => a + x.usd, 0), by },
+    outcomes, unfinished: { n: un.reduce((a, x) => a + x.n, 0), usd: un.reduce((a, x) => a + x.usd, 0), on, by },
     bookkeeping: { withdrawn: all.filter(r => r.state === 'withdrawn').length, filled: all.filter(r => r.state === 'filled').length, why } };
 }
 
 const $ = v => `$${(Number(v) || 0).toFixed(2)}`;
-/** the one line every page shows: "N runs as K pieces of work (H continued by hand-off) · unfinished U ($x: ...) · queue bookkeeping apart: ..." */
+/** the one line every page shows: "N runs as K pieces of work (H continued by hand-off) · unfinished U ($x: ...; M went on in a later run) · queue bookkeeping apart: ..." */
 export function countsLine(c) {
   const parts = UNFINISHED.filter(k => c.unfinished.by[k].n).map(k => `${c.unfinished.by[k].n} ${k}`);
   const bk = c.bookkeeping, why = Object.entries(bk.why).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(', ');
   return [`${c.runs} run${c.runs === 1 ? '' : 's'} as ${c.work.pieces} piece${c.work.pieces === 1 ? '' : 's'} of work${c.work.chained ? ` (${c.work.chained} continued by hand-off)` : ''}`,
-    `unfinished ${c.unfinished.n} (${$(c.unfinished.usd)}${parts.length ? `: ${parts.join(', ')}` : ''})`,
+    `unfinished ${c.unfinished.n} (${$(c.unfinished.usd)}${parts.length ? `: ${parts.join(', ')}` : ''}${c.unfinished.on ? `; ${c.unfinished.on} went on in a later run` : ''})`,
     `queue bookkeeping, not runs: ${bk.withdrawn} withdrawn before start${why ? ` (${why})` : ''}, ${bk.filled} filled`].join(' · ');
 }

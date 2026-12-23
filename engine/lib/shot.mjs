@@ -5,10 +5,10 @@
 // another origin failed, and the browser's own process tree killed on exit. DevTools protocol over node's built-in WebSocket:
 // no npm dependency.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 // CI-49163383816: a teardown lists with the compiled helper's procs (0.3 s calm); PowerShell CIM took 2.6 s calm, 8-11 s with three teardowns at once on two starved cores
+import { scratchHome } from './scratch.mjs';
 import { procList } from './jobguard.mjs';
 import { writeReceipts } from './kills.mjs';
 import { killTree as killPidTree } from './killtree.mjs';
@@ -235,8 +235,8 @@ export async function closeBrowser(child, profile, { dir = profile, platform = p
 /** CI 44335427788: on a fresh ubuntu runner the FIRST browser launch is slow (the first browser test of a file 25-36 s, later ones
  * 8-10 s; two cold launches at once passed waitDevToolsPort's 30 s). One launch to the DevTools port and down, before the tests:
  * the one-time cost is paid off any test's clock and measured. { ms, stderr (the browser's own, timestamped lines), error } */
-export async function warmBrowser({ browser, tmp = os.tmpdir(), platform = process.platform }) {
-  const profile = fs.mkdtempSync(path.join(tmp, 'meta-shot-')), t0 = Date.now(), child = launchBrowser({ browser, profile, platform });
+export async function warmBrowser({ browser, tmp = scratchHome(), platform = process.platform }) {
+  const profile = fs.mkdtempSync(path.join(tmp, 'shot-')), t0 = Date.now(), child = launchBrowser({ browser, profile, platform });
   let error = null;
   try { await waitDevToolsPort({ browser, profile, child }); } catch (e) { error = e.message; }
   const ms = Date.now() - t0, stderr = stderrTail(profile);
@@ -247,7 +247,7 @@ export async function warmBrowser({ browser, tmp = os.tmpdir(), platform = proce
 const CLICKABLE = 'button,a,[role=button],[role=tab],summary,label,input[type=submit]';
 /**
  * Take the shot(s). o: { url, out, size [w,h], phone, theme dark|light, steps [], browser { kind, exe, prefix? }, log (line =>),
- * timeoutMs, tmp (the parent of the temp profile; default the OS temp dir), onProfile (dir => before deletion; tests / the proof read it) }. Returns { shots, blocked, logs }.
+ * timeoutMs, tmp (the parent of the temp profile; default Norn's scratch folder), onProfile (dir => before deletion; tests / the proof read it) }. Returns { shots, blocked, logs }.
  */
 export async function shot(o) {
   const log = o.log || (() => {});
@@ -258,7 +258,7 @@ export async function shot(o) {
   const size = o.phone ? PHONE : (o.size || [1440, 900]);
   const br = o.browser || findBrowser();
   if (!br) throw new ShotError('no Edge / Chrome / Chromium found (pass --browser <exe>)', 1);
-  const profile = fs.mkdtempSync(path.join(o.tmp || os.tmpdir(), 'meta-shot-'));
+  const profile = fs.mkdtempSync(path.join(o.tmp || scratchHome(), 'shot-'));
   const platform = o.platform || process.platform;
   const child = launchBrowser({ browser: br, profile, size, hosts: origin ? [target.hostname] : [], platform });
   const onExit = () => { try { if (platform === 'win32') killPidTree(child.pid, { killer: `shot pid ${process.pid}`, reason: 'shot process exit: its browser' }); else process.kill(-child.pid, 'SIGKILL'); } catch { /* the browser group is already gone: nothing left to kill, the exit goes on */ } };

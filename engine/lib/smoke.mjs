@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkScratch } from './scratch.mjs';
 import { loadState } from './records.mjs';
 import { RUST_PARTS, ensurePart, binOf, srcOf, storeOf } from './rustbin.mjs';
 
@@ -51,7 +52,7 @@ export function sandboxEnv({ home, bin, cfg, root }, base = process.env) {
 
 /** o: { out, err, keep, update (re-record the goldens into this repo) } -> exit code */
 export async function smoke({ out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), keep = false, update = false } = {}) {
-  const t0 = Date.now(), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-smoke-'));
+  const t0 = Date.now(), tmp = mkScratch('smoke-');
   const secs = () => ((Date.now() - t0) / 1000).toFixed(1);
   const ok = (step, detail) => out(`ok ${step} - ${detail} (${secs()} s)`);
   const M = path.join(tmp, 'meta'), home = path.join(tmp, 'home'), bin = path.join(tmp, 'bin'), cfg = path.join(tmp, 'claude');
@@ -175,8 +176,8 @@ export async function smoke({ out = s => process.stdout.write(s + '\n'), err = s
     const get = async p => { const r = await fetch(url + p); if (r.status !== 200) throw new SmokeError(`GET ${p} -> ${r.status}`); return r.json(); };
     const sp = await get('api/strip?project=example'), ag = await get('api/agents?project=example');
     if (!JSON.stringify(ag).includes(`"${holder}"`)) throw new SmokeError(`/api/agents lacks ${holder}: ${JSON.stringify(ag).slice(0, 300)}`);
-    if (!(sp.running?.claude?.n >= 1)) throw new SmokeError(`/api/strip running.claude.n = ${sp.running?.claude?.n}, want >= 1`);
-    ok('dashboard', `${url} /api/strip (running ${sp.running.claude.n}) + /api/agents contain ${holder}`);
+    if (!(sp.running >= 1)) throw new SmokeError(`/api/strip running = ${sp.running}, want >= 1`);
+    ok('dashboard', `${url} /api/strip (running ${sp.running}) + /api/agents contain ${holder}`);
     must(['stop', holder, '--as', 'owner', '--intent', 'withdrawn', '--project', PJ]);
     holder = null;
 

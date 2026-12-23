@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { remoteUrl } from './remote.mjs';
 import { NID } from './nid.mjs';
+import { jsonLines, appendLinesAsync } from './jsonl.mjs';
 
 export class NotifyError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 
@@ -83,7 +84,7 @@ export function ntfyServer(s = 'https://ntfy.sh') {
 /** Send one alert through machine.notify and record it. Returns { backend, sent, ok, status? }; throws NotifyError (2 = config /
  * usage, nothing recorded unless the backend was tried; 1 = the backend refused / failed, recorded ok: false). */
 export async function notify(o) {
-  const { title, body, cls, machine, state, now = () => new Date(), batchH = 3 } = o;
+  const { title, body, cls, machine, state, now = () => new Date() } = o;
   if (cls !== undefined && !CLASSES.includes(cls)) throw new NotifyError(`--class must be ${CLASSES.join('|')}`);
   const batched = cls === 'fyi' || (cls === 'usage' && !o.push);
   if (o.file !== undefined && batched) throw new NotifyError('--file goes with an immediate notice (ask|merge|alert), not a batched fyi');
@@ -98,7 +99,7 @@ export async function notify(o) {
   if (!state) throw new NotifyError('no state dir: every send is recorded (pass --project / --state)');
   await fs.promises.mkdir(state, { recursive: true });
   const ts = now().toISOString();
-  await fs.promises.appendFile(path.join(state, 'notify-batch.jsonl'), JSON.stringify({ ts, title, body }) + '\n');
+  await appendLinesAsync(path.join(state, 'notify-batch.jsonl'), [{ ts, title, body }]);
   await fs.promises.appendFile(path.join(state, 'notify.jsonl'), JSON.stringify({ ts, backend: machine?.notify?.backend ?? 'none', title, body, priority: 'low', class: cls, batched: true, sent: false, ok: true }) + '\n');
   const f = await flushNotices({ ...o, force: false });
   return f.sent ? { ...f.result, batched: true, flushed: f.count } : { backend: machine?.notify?.backend ?? 'none', sent: false, ok: true, batched: true };
@@ -109,7 +110,7 @@ export async function notify(o) {
 export async function flushNotices({ state, batchH = 3, force = false, now = () => new Date(), ...rest }) {
   if (!state) throw new NotifyError('no state dir: every send is recorded (pass --project / --state)');
   const file = path.join(state, 'notify-batch.jsonl');
-  const read = f => fs.promises.readFile(f, 'utf8').then(t => t.split('\n').filter(Boolean).map(l => JSON.parse(l)), e => { if (e.code === 'ENOENT') return []; throw e; });
+  const read = f => fs.promises.readFile(f, 'utf8').then(jsonLines, e => { if (e.code === 'ENOENT') return []; throw e; });
   const rows = await read(file);
   if (!rows.length) return { sent: false, count: 0 };
   if (!force && now() - new Date(rows[0].ts) < batchH * 3600e3) return { sent: false, count: rows.length };

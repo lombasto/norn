@@ -3,9 +3,9 @@
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
 // (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
 import fs from 'node:fs';
-import { loadState, loadShared, readEvents, recordsFile, fold, laneName, holdOf, holdWho, hhmm } from './records.mjs';
+import { loadState, loadShared, readEvents, recordsFile, fold, laneNameIn, homeOf, holdOf, holdWho, hhmm } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
-import { makeGit, workOnMain } from './dlvgit.mjs';
+import { makeGit, landedTip } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
@@ -77,7 +77,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
   const paths = lane ? Object.fromEntries(Object.entries(before).filter(([k]) => k !== lane)) : {}, out = [], decisions = Object.values(st.items).filter(i => i.kind === 'decision');
   // by name from the one after the last lane reached, so a walk the limit stops does not spend every tick on the same first lanes
-  const byName = Object.values(st.items).filter(l => l.kind === 'lane' && (!lane || laneName(l.id, state) === lane)).map(l => [laneName(l.id, state), l]).sort(([a], [b]) => a.localeCompare(b));
+  const home = homeOf(state)?.id, byName = Object.values(st.items).filter(l => l.kind === 'lane').map(l => [laneNameIn(l.id, home), l]).filter(([n]) => !lane || n === lane).sort(([a], [b]) => a.localeCompare(b));
   const k = was?.cursor == null || lane ? -1 : byName.findIndex(([n]) => n.localeCompare(was.cursor) > 0), walk = k > 0 ? [...byName.slice(k), ...byName.slice(0, k)] : byName;
   // tick-limit S3: a branch tip from the ref files (gitfacts.mjs refSha), once per branch a walk - M1 counted 129 `rev-parse` a tick in at()
   // (about 55 s under the tick lock). A repo the files cannot tell (reftable, no checkout) asks git; no such ref is null
@@ -104,7 +104,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const count = git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true }), ahead = Number(count?.trim() || 0);
     // tick-limit M1: a tip with no commit past main had no row, so every tick counted it again (82 lanes, 55 s): on-main carries it at that
     // tip. Only on git's answer - a count that failed is no fact
-    if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); else if (count != null) set({ state: 'on-main', sha: tip.slice(0, 7) }); continue; }
+    if (!ahead || landedTip(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); else if (count != null) set({ state: 'on-main', sha: tip.slice(0, 7) }); continue; }
     const drop = pathDrop(gate, dlvs, dropped);
     if (drop) { set({ state: 'dropped', why: drop }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));
@@ -141,7 +141,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     if (dry || !cli || !p.file || !wt) { stuck(!wt ? `its worktree ${r.data.worktree ?? '(none)'} is gone` : 'nothing could queue one here (no meta CLI / project file)'); continue; }
     const a = stageArgs(p, r, { branch, sha: tip }, cp), b = cli(a.brief);
     if (b.code !== 0) { stuck(`merge-brief exit ${b.code}: ${b.out.split('\n')[0].slice(0, 160)}`); continue; }
-    const q = dispatchRun(cli, [...a.run, '--priority', 'P1']);
+    const q = dispatchRun(cli, [...a.run, '--priority', 'P1'], { state });
     if (!q.run) { stuck(`norn run --queue exit ${q.code}: ${q.out.split('\n')[0].slice(0, 160)}`); continue; }
     set({ state: 'staged', merge: q.run, risk });
     out.push({ id: l.id, act: 'staged', note: `${ahead} commit(s) of ${r.id} on ${branch} not on main -> MERGE ${q.run} (P1)` });

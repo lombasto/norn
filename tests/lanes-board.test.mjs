@@ -62,6 +62,14 @@ test('the run strip: oldest left, at most 6, each bead says what it continues (a
   assert.equal(l.runs.at(-1).by, null, 'started by hand, not by a check-in');
 });
 
+test('the run strip: a killed or lost run\'s minutes stop where it ended, a running one\'s go on', () => {
+  const s = mkTmp('lanes-board-'), at = min => ({ now: () => new Date(Date.now() - min * 60000) }), rec = (ev, id, min, data) => record(s, { kind: 'run', ev, ...(id ? { id } : {}), by: ev === 'kill' ? 'controller' : 'launcher', data }, at(min)).id;
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } }, at(200));
+  const go = min => rec('start', null, min, { kind: 'worker', executor: 'claude', lane: 'reef' }), k = go(180), l = (rec('kill', k, 150, { why: 'w', intent: { kind: 'withdrawn' } }), go(120)); rec('lost', l, 100, { cause: 'gone', why: 'supervisor gone' }); go(30);
+  const min = rowsOf(s).find(x => x.name === 'reef').runs.map(r => r.min);
+  assert.deepEqual(min.slice(0, 2), [30, 20]); assert.ok(min[2] >= 30, `${min[2]}`);
+});
+
 test('dash-speed S13: pick builds rows only for the lanes it takes, the same rows as the unpicked view filtered', () => {
   const s = mkTmp('lanes-board-');
   for (const n of ['reef', 'kelp', 'tide']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
@@ -165,6 +173,8 @@ test('the page: the now line prints row.line, the run before under it only when 
   assert.match(a, /<div class="lnow small" title="Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-1 \(S1\): done, landed as PR #8<\/div>/);
   assert.match(words(a), /Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it/);
   assert.match(a, /aria-label="Running, heartbeat late"/);
+  const quiet = ROW('q', { group: 'running', state: 'running', run: 'RUN-4', reason: 'RUN-4 running stage S1 (claude opus high) - no heartbeat for 7 min; Norn\'s sweep judges it at the next tick' });
+  assert.match(rowHtml(lanes({ lanes: [quiet] }, ctx()), 'q'), /aria-label="Running, no heartbeat"/);
   assert.match(words(b), /Queued: RUN-3 \(stage S2\), waits for a free slot - Norn resumes it by itself/);
   assert.doesNotMatch(b, /class="lfact/, 'no run before: no second line'); assert.doesNotMatch(b, /heartbeat late/);
 });
@@ -184,7 +194,7 @@ test('the page: an open row\'s story counts the open rulings from its ask facts 
   const away = ROW('b', { group: 'away', state: 'away', reason: 'At home b: no run of it known here' }, { home: 'b' });
   const h = lanes({ lanes: [asks, away] }, ctx({ laneOpen: new Set(['p:a', 'p:b']) }));
   assert.match(rowHtml(h, 'a'), /2 open rulings/);
-  assert.match(rowHtml(h, 'b'), /no run here: it runs at home b/); assert.match(rowHtml(h, 'b'), /At home b: no run of it known here/, 'the facts line says st.reason');
+  assert.match(rowHtml(h, 'b'), /no run here: a lane of home b/); assert.match(rowHtml(h, 'b'), /At home b: no run of it known here/, 'the facts line says st.reason');
 });
 
 // savings S3b (SAVINGS.md 7.2): the lane's savings line (GET /api/lane saved, worded by the route) inside the story's Cost line, under the $ figure

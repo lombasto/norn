@@ -11,15 +11,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { isMergeRun } from './checkins.mjs';
+import { isLandingStage } from './usageguard.mjs';
 import { loadState, authorOf, REVIEW_STAGE, dayOf } from './records.mjs';
 import { tokensOf, usdOf, ENDED, kTok } from './runstats.mjs';
+import { endMs } from './runchain.mjs';
 
 const DAY = 864e5;
 const OWNER = ['owner', 'dashboard'];
 export const stuckPolicy = policy => ({ ...POLICY_DEFAULTS.stuck, ...(policy?.stuck || {}) });
 const ms = s => Date.parse(s ?? '') || null;
 const startOf = r => ms((r.history || []).find(x => x.ev === 'start')?.ts) ?? ms(r.created);
-const endOf = r => (r.state === 'exited' ? ms([...(r.history || [])].reverse().find(x => x.ev === 'end')?.ts) : null);
+const endOf = r => (r.state === 'exited' ? endMs(r) || null : null);
 const iso = t => new Date(t).toISOString();
 // stage-landed round 2: did a run commit? Its end head against the base it started on; null = either unknown (not proven either way).
 // run-own-commits S2 (RM-b-89): a run that merged origin/main first and committed nothing ends on a head other than its base (RUN-b-2555
@@ -27,8 +29,8 @@ const iso = t => new Date(t).toISOString();
 // commits (branches.json runs[RUN-n].own, gitfacts ownRevs); 0 = none of its own. No line in the scan (null / undefined): the record alone.
 // -> true | false | null; the one rule of the road (landed stages, S6 merge times) and of DEC-b-354's rounds below
 export const madeCommit = (r, own) => { const b = r.data?.base, h = r.end?.head; return b && h ? !(b.startsWith(h) || h.startsWith(b)) && own !== 0 : null; };
-// a round of the alarm: a started work run, not a merge run, a helper or an approach review (#161: its stop counted its model as stuck)
-const isRound = r => !isMergeRun(r.data) && r.data?.role !== 'helper' && String(r.data?.stage ?? '').toUpperCase() !== REVIEW_STAGE
+// a run of the alarm's rounds: a started work run, not a merge run or its conflict's resolve, a helper or an approach review (#161: its stop counted its model as stuck)
+const isRound = r => !isMergeRun(r.data) && !isLandingStage(r.data?.stage) && r.data?.role !== 'helper' && String(r.data?.stage ?? '').toUpperCase() !== REVIEW_STAGE
   && !['queued', 'claimed', 'withdrawn', 'filled'].includes(r.state);
 // DEC-b-534 item 1 (S5): the stopped row counts the stops of ONE problem. A lane that takes a different red each round (ci-fix: a stage
 // per CI run) stops on three problems, not one. The key is the stage, its round mark aside (CI-1-r2 / S1r2 / S1 r2 = CI-1 / S1); no stage = null.
@@ -36,10 +38,21 @@ const isRound = r => !isMergeRun(r.data) && r.data?.role !== 'helper' && String(
 // (read as a mark, 24 fix keys of different PRs were one key fixci-p); fixci-pr789-r2 = fixci-pr789. The road fold reads it too (one rule)
 export const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? null : String(s).replace(/(?:(?<=.)[- ]|(?<=\d))r\d+$/, ''); };
 
+// a round's sessions: the next one of a hand-off, and a run queued again after a limit, a login or a crash, or started on a fallback model, go on with the
+// same round. A run a person resumed (parent) is a new one. Six of the eight "8 runs without a merge" alarms from 3 to 21 December counted
+// sessions (a stage that hands off twice was three), and further rounds of a healthy item were refused until an approach review
+const SAME_ROUND = ['resume_of', 'requeue_of', 'fallback_of'];
+/** firstOf(byId, r) -> the id of the run r's round began with (a run the item does not reach still names it) */
+function firstOf(byId, r) {
+  let id = r.id;
+  for (const seen = new Set(); !seen.has(id); ) { seen.add(id); id = SAME_ROUND.map(k => (id === r.id ? r : byId.get(id))?.data?.[k]).find(Boolean) ?? id; }
+  return id;
+}
+
 /**
- * runs: the item's reached runs (fold items); merges: [ms] (a merged / installed deliverable's round end, a MERGE run ended done).
+ * runs: the item's reached runs (fold items); merges: [ms] (mergesOf, and what roadmap.mjs reach adds).
  * -> { fires [{ ts, threshold, value }] (every crossing, all episodes - the replay), episode { runs, first, row, reasons, fired } }.
- * A round = a started work run (not a merge run, not a helper, not an approach review). done breaks the stopped row; a stop on another stage key (stageKey) starts a new row of 1; handoff / lost / killed neither
+ * A round = a started work run (not a merge run, not a helper, not an approach review) with the sessions that go on with it (firstOf). done breaks the stopped row; a stop on another stage key (stageKey) starts a new row of 1; handoff / lost / killed neither
  * count nor break. Each threshold fires once per episode (an episode ends at a merge) and stays fired until that merge.
  * DEC-a-808: time alone never makes an item stuck - days_without_merge fires at t only while the episode is alive (a round of it
  * started less than d days before t); one old round and nothing since is idle (roadmap D4), not stuck.
@@ -55,7 +68,7 @@ export function stuckTimeline(runs, merges, pol, now = Date.now(), { own = () =>
     .filter(e => e.t).sort((a, b) => a.t - b.t || a.k - b.k);
   const fires = [];
   let ep = null, lastMerge = null;
-  const fresh = () => ({ runs: 0, first: null, last: null, row: 0, key: null, reasons: [], rounds: [], started: [], fired: {} });
+  const byId = new Map(runs.map(r => [r.id, r])), fresh = () => ({ runs: 0, first: null, last: null, row: 0, key: null, reasons: [], rounds: [], started: [], counted: new Set(), fired: {} });
   const fire = (t, threshold, value) => { if (ep.fired[threshold]) return; ep.fired[threshold] = t; fires.push({ ts: iso(t), threshold, value }); };
   // alive on [last, last + d): first + d reached with a later round already started, or a round started after first + d (at its start)
   const days = t => { const d = Number(pol.days_without_merge); if (d > 0 && ep?.first && ep.last > ep.first && ep.first + d * DAY <= t) fire(Math.max(ep.first + d * DAY, ep.last), 'days_without_merge', d); };
@@ -64,7 +77,9 @@ export function stuckTimeline(runs, merges, pol, now = Date.now(), { own = () =>
     if (e.k === 0) { ep = null; lastMerge = e.t; continue; }
     ep ||= fresh();
     if (e.k === 1) {
-      ep.runs++; ep.first ??= e.t; ep.last = e.t; ep.started.push(e.r);
+      ep.first ??= e.t; ep.last = e.t; ep.started.push(e.r);
+      const first = firstOf(byId, e.r); if (ep.counted.has(first)) continue;   // one more session of a round that counts already
+      ep.counted.add(first); ep.runs++;
       if (Number(pol.runs_without_merge) > 0 && ep.runs === Number(pol.runs_without_merge)) fire(e.t, 'runs_without_merge', ep.runs);
       continue;
     }
@@ -79,11 +94,11 @@ export function stuckTimeline(runs, merges, pol, now = Date.now(), { own = () =>
   return { fires, episode: ep, lastMerge };
 }
 
-/** the item's stuck fold at now (own: as stuckTimeline): { runs, days, stopped_row, first, last_merge, reasons (last 3 stops), rounds, cost (costOf the episode's rounds), flag { ts, why } | null } */
+/** the item's stuck fold at now (own: as stuckTimeline): { runs (its rounds), days, stopped_row, first, last_merge, reasons (last 3 stops), rounds, cost (costOf every run of the episode), flag { ts, why } | null } */
 export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
   const { episode: ep, lastMerge } = stuckTimeline(runs, merges, pol, now, { own });
   const fired = Object.entries(ep?.fired || {}).sort((a, b) => a[1] - b[1]);
-  const words = { stopped_rounds: `${ep?.row} stopped in a row`, runs_without_merge: `${ep?.runs} runs without a merge`, days_without_merge: `${pol.days_without_merge} days without a merge` };
+  const words = { stopped_rounds: `${ep?.row} stopped in a row`, runs_without_merge: `${ep?.runs} rounds without a merge`, days_without_merge: `${pol.days_without_merge} days without a merge` };
   return { runs: ep?.runs ?? 0, days: ep?.first ? Math.floor((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null,
     last_merge: lastMerge ? iso(lastMerge) : null, reasons: (ep?.reasons || []).slice(-3), rounds: ep?.rounds || [], cost: costOf(ep?.started || []),
     flag: !past && fired.length ? { ts: iso(fired[0][1]), why: fired.map(([k]) => words[k]) } : null };
@@ -91,11 +106,12 @@ export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
 
 /** the merges an item's reach shows: a branch's latched merges, every round's (land-reuse, DEC-b-56: a reused deliverable keeps them
  * after a newer DONE); a branch on main with none latched (git found it, or superseded) at its round's end, else when main got it
- * (DEC-a-808: a branch on main IS a merge of the episode); a MERGE run ended done */
-export const mergesOf = (runs, branches) => [...branches.flatMap(b => b.merges.length ? b.merges : b.on_main ? [b.ts ?? b.on_main_ts] : []),
-  ...runs.filter(r => isMergeRun(r.data) && r.state === 'exited' && r.end?.outcome === 'done').map(endOf)].filter(Boolean);
+ * (DEC-a-808: a branch on main IS a merge of the episode); a MERGE run that ended DONE only for a lane no deliverable answers for (answers: lane -> bool; the lanes from
+ * before deliverables, its DONE is all that is left of their merge): since then it opens the PR, and a PR that waits is no merge */
+export const mergesOf = (runs, branches, answers = () => false) => [...branches.flatMap(b => b.merges.length ? b.merges : b.on_main ? [b.ts ?? b.on_main_ts] : []),
+  ...runs.filter(r => isMergeRun(r.data) && r.state === 'exited' && r.end?.outcome === 'done' && !answers(r.data.lane)).map(endOf)].filter(Boolean);
 
-export const stuckWords = s => `${s.runs} runs, ${s.days} days, ${s.stopped_row} stopped in a row`;
+export const stuckWords = s => `${s.runs} rounds, ${s.days} days, ${s.stopped_row} stopped in a row`;
 
 // S4a (RM-37, DEC-b-395 'show'): what the runs cost, from their end records. Ended runs only: a live run's figure is in its transcript,
 // which a tree build never reads. A run with no figure counts in runs and not in usd_runs / token_runs ("not recorded", never 0).
@@ -107,7 +123,7 @@ const usdWords = c => (c.usd_runs ? `$${c.usd.toFixed(0)}` : '$?');
 export const costLine = (c, s) => (c?.runs ? `cost: ${usdWords(c)} over ${c.runs} run${c.runs === 1 ? '' : 's'}${c.runs > c.usd_runs ? ` (${c.runs - c.usd_runs} not priced)` : ''}`
   + (s?.runs ? `; since the last merge ${usdWords(s)} over ${s.runs}` : '') : null);
 /** the episode's rounds, tokens and $ in a clause (the notice, the wake, the brief); null = no round of it ended */
-export const episodeCost = c => (c?.runs ? `since the last merge ${c.runs} ended round${c.runs === 1 ? '' : 's'}, ${kTok(c.token_runs ? c.tokens : null)} tokens, ${usdWords(c)}` : null);
+export const episodeCost = c => (c?.runs ? `since the last merge ${c.runs} ended run${c.runs === 1 ? '' : 's'}, ${kTok(c.token_runs ? c.tokens : null)} tokens, ${usdWords(c)}` : null);
 const reasonLines = s => s.reasons.map(x => `  ${x.run} (${x.ts.slice(0, 16)}Z): ${x.why || '(no why)'}`);
 
 // S3b (RM-37, DEC-b-394 'carry'): the item carries its approach reviews; nothing new is recorded. One fold per world (worldOf), not

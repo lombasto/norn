@@ -82,11 +82,33 @@ test('main unchanged: one ls-remote, no fetch, no gh call, no fill; main moved: 
   assert.notEqual(g(s.root, 'rev-parse', 'refs/remotes/origin/main'), before, 'origin/main fetched');
   assert.equal(s.gh, 1, 'the open PR asked although its cache entry is fresh');
   assert.ok(s.merged(), 'the merge latched'); assert.deepEqual(m.rows[0].latched, [s.dlv]);
+  // the merge's own notice: 652 of the 761 "landed" notices of both projects came before the merge, when the PR opened, and none at it (1 to 22 December)
+  assert.deepEqual(m.rows[0].notices, [{ title: 'PR #7 merged: lane x', body: `${s.dlv} is on main: ${URL7}` }]);
+  assert.deepEqual(first.rows[0].notices, [], 'an open PR: no notice of a merge');
   assert.equal(s.fills, 1, 'one fill');
   const next = s.item(s.q).fill?.next;
   assert.ok(next, 'the run waiting on dlv:..:merged started');
   assert.match(fs.readFileSync(path.join(s.state, 'tick.log'), 'utf8'), new RegExp(`beat demo: main [0-9a-f]{9}\\.\\.[0-9a-f]{9}: latched ${s.dlv}; queue: ${s.q} -> STARTED ${next}`));
   await waitFor(() => settled(s.item(next)));
+});
+
+// the tick starts its scan before it merges, so branches.json learned of every merge a tick late (15 min at the median, 22 December)
+test('main moved: the branch scan starts too, once; main where it was: no scan', () => {
+  const s = sandbox(), scans = [], spawnFn = (cmd, args) => { scans.push(args.join(' ')); return { unref() {}, on() {} }; };
+  s.project.file = path.join(s.t, 'project.json');
+  const run = () => beat([s.project], { git: s.git, gh: s.ghFn, fill: s.fill, spawnFn });
+  assert.equal(run().rows[0].act, 'moved'); assert.equal(scans.length, 1); assert.match(scans[0], /branches --refresh --project /);
+  assert.equal(run().rows[0].act, 'unchanged'); assert.equal(scans.length, 1);
+});
+
+// it asked origin for `main` whatever project.json said: a project with another main or remote never saw a merge before its next tick
+test('main and the remote are the ones project.json names', () => {
+  const state = path.join(mkTmp('meta-beatmain-'), 'state', 'demo'), asked = [];
+  fs.mkdirSync(state, { recursive: true });
+  const git = (repo, args) => { asked.push(args.join(' ')); return args[0] === 'ls-remote' ? `${'a'.repeat(40)}\trefs/heads/trunk\n` : ''; };
+  const r = beat([{ name: 'demo', root: 'C:/r', state, deliverables: { main: 'trunk', remote: 'up' } }], { git, gh: () => ({ code: 1, out: '', err: '' }), fill: () => [] });
+  assert.equal(r.rows[0].act, 'moved', r.rows[0].why);
+  assert.deepEqual(asked, ['ls-remote up refs/heads/trunk', 'fetch --quiet up +refs/heads/trunk:refs/remotes/up/trunk']);
 });
 
 test('paused (everything): nothing - no ls-remote, no gh call, no fill', () => {

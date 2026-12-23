@@ -1,7 +1,9 @@
 // Gap #5: a directive that restates an ACTIVE one. Every check-in re-reads both and the digest lists both, so a restatement is
 // caught when it is written (norn rec add directive, the dashboard's directive POST, the chat's norn_directive: refused unless
 // --new / new: true) and an existing pair is a digest row the check-in folds (supersede the older by the newer).
-// Pure: no I/O. Norn's own directives (Fix all: data.fixall, and the dashboard's card taps, which never call this) are never matched.
+// Pure: no I/O. Norn's own directives (Fix all: data.fixall, and the dashboard's card taps, which never call this) are never matched, nor
+// is one that is over (inforce.mjs).
+import { ordersInForce } from './inforce.mjs';
 
 // words that carry no subject; a word of one or two letters is dropped too
 const STOP = new Set(('the and for with from that this these those then than into onto over under while when what which who whom whose '
@@ -58,19 +60,18 @@ function matchOf({ words: wa, refs: ra }, { words: wb, refs: rb }, bId) {
 }
 
 const firstLine = t => String(t || '').split('\n')[0].trim().slice(0, 200);
-// an active directive the owner (or a chat for the owner) wrote; Norn's own (Fix all) never counts
-const isOwnerActive = i => i && i.kind === 'directive' && i.state === 'active' && !i.data?.fixall;
+// the directives in force the owner (or a chat for the owner) wrote; Norn's own (Fix all) never counts
+const ownersOf = (items, now) => ordersInForce(items, now).filter(i => !i.data?.fixall);
 const idNum = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
 
 /**
- * dupOf(items, text) -> { id, line, score, why } of the active directive `text` most likely restates, or null.
+ * dupOf(items, text) -> { id, line, score, why } of the directive in force `text` most likely restates, or null.
  * items = the folded records ({ id: item } or a list). The best score wins; ties go to the newest.
  */
-export function dupOf(items, text) {
+export function dupOf(items, text, now = Date.now()) {
   let best = null;
   const t = tokensOf(text);
-  for (const i of Object.values(items || {})) {
-    if (!isOwnerActive(i)) continue;
+  for (const i of ownersOf(items, now)) {
     const m = matchOf(t, tokensOf(i.data.text), i.id);
     if (m && (!best || m.score > best.score || (m.score === best.score && idNum(i.id) > idNum(best.id)))) best = { id: i.id, line: firstLine(i.data.text), ...m };
   }
@@ -83,14 +84,14 @@ export const dupMessage = (d, flag = '--new') => `looks like a duplicate of ${d.
   + `or pass ${flag} to create anyway`;
 
 /**
- * The digest's pairs: every two active owner directives where the newer looks like a restatement of the older, oldest pair first.
+ * The digest's pairs: every two owner directives in force where the newer looks like a restatement of the older, oldest pair first.
  * A pair the owner kept on purpose (the newer was created with --new against the older: data.distinct_from) is not listed.
- * tok(item) = the directive's tokens (tokensOf its text; recordweight.mjs passes the ones it keeps per record version). Every active
+ * tok(item) = the directive's tokens (tokensOf its text; recordweight.mjs passes the ones it keeps per record version). Every such
  * directive is tokenised up front, a lone one too, so a record without data (a test fold, a half-written create) has no words, never a throw.
  * -> [{ id: 'DIR-2~DIR-6', older, newer, why, line }]
  */
-export function dupPairs(items, tok = i => tokensOf(i.data?.text)) {
-  const dirs = Object.values(items || {}).filter(isOwnerActive).sort((a, b) => idNum(a.id) - idNum(b.id));
+export function dupPairs(items, tok = i => tokensOf(i.data?.text), now = Date.now()) {
+  const dirs = ownersOf(items, now).sort((a, b) => idNum(a.id) - idNum(b.id));
   const rows = [], T = new Map(dirs.map(d => [d.id, tok(d)]));
   for (let j = 1; j < dirs.length; j++) for (let i = 0; i < j; i++) {
     const older = dirs[i], newer = dirs[j];

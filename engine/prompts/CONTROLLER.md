@@ -8,7 +8,8 @@ Records rules: {{records}} (the one home; read it once per session).
   back as `since_seq` / `since_runs_seq` to see only news. Nothing is pushed to you: pull the inbox when the owner asks "what's new"
   or before you dispatch.
 - Not on the Norn MCP: read {{state}}/CONTROLLER.rendered.md at the start instead (the same text; the tick keeps it current, `norn boot --role controller` prints it), never a hand-kept brief.
-- `norn_status` = STATUS.md (budget, caps, records block). `norn_status` view `ledger` = the last lines of the project ledger; view `collide` = the collide plan. `norn_collide` = the collision remedies (list, show, wait, narrow, part, allow, ask, undo).
+- `norn_status` = STATUS.md (budget, caps, records block). View `lanes` = each open lane, read now: what it does or waits for and who
+  moves it next - read it before you say how a lane stands. View `ledger` = the last lines of the project ledger; view `collide` = the collide plan. `norn_collide` = the collision remedies (list, show, wait, narrow, part, allow, ask, undo).
 
 ## Owner words are verbatim
 - `norn_answer` and `norn_directive` record the OWNER. Pass the owner's own words, unedited, never a paraphrase or your summary.

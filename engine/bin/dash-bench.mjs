@@ -15,6 +15,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkScratch } from '../lib/scratch.mjs';
 import { buildFixture, prRepo, benchFile, median } from '../lib/dashbench.mjs';
 import { loadMachine, loadProject, metaRoot } from '../lib/config.mjs';
 import { loadState } from '../lib/records.mjs';
@@ -82,12 +83,12 @@ async function main() {
   if (low) try { os.setPriority(LOW); } catch { /* as above */ }
   const sha = nornVersion().sha ?? null, file = benchFile(meta), temp = [], rows = [];
   try {
-    const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-bench-')); temp.push(fx);
+    const fx = mkScratch('bench-'); temp.push(fx);
     buildFixture(fx, { seed, scale });
     const { file: src } = prRepo(path.join(fx, 'repo-bench'), { branches: Math.max(6, Math.round(60 * scale)) });
     for (const x of await bench(fx, routes('bench', src), low)) rows.push({ at, run: at, kind: 'fixture', seed, scale, sha, ...x });
     if (flag('--copy')) {
-      const cd = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-bench-copy-')); temp.push(cd);
+      const cd = mkScratch('bench-copy-'); temp.push(cd);
       for (const p of copyState(meta, cd)) {
         for (const x of await bench(cd, routes(p.name), low)) rows.push({ at, run: at, kind: 'copy', project: p.name, sha, ...x });
         const st = loadState(path.join(cd, 'state', p.name)), items = Object.values(st.items);

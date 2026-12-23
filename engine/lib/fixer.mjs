@@ -6,13 +6,14 @@
 // finding: drafted, or skipped and why. A run takes at most policy.fixer.batch findings; a Send approves ceil(n / batch) runs, never
 // more (decision.data.runs; a decision without it approved ONE run). Node built-ins only.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { mkScratch, scratchRoot } from './scratch.mjs';
 import { parseAudit } from './audit.mjs';
 import { readJsonS, readText as snapText } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
-import { atomicWrite } from './policy.mjs';
+import { endEv } from './runchain.mjs';
+import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
 import { loadRegister, registerFile, rowLine, uncovered, sentences, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
@@ -233,7 +234,7 @@ export function fixDeclines(items, { readNotes = readText, readBrief = readRunBr
     const sigs = readSigs(r) || {};
     for (const s of findingStatus(readNotes(r.data.notes), briefIds(readBrief(r)))) {
       if (s.state === 'drafted') out.delete(s.id);
-      else if (s.state === 'skipped' && s.why && sigs[s.id]) out.set(s.id, { run: r.id, why: s.why, sig: sigs[s.id], at: r.end.at ?? r.updated ?? r.created });
+      else if (s.state === 'skipped' && s.why && sigs[s.id]) out.set(s.id, { run: r.id, why: s.why, sig: sigs[s.id], at: endEv(r)?.ts ?? r.updated });
     }
   }
   return out;
@@ -262,13 +263,10 @@ export const fixerRows = (rows, ids) => {
     why: r.why ?? r.title ?? null, action: r.action ?? null, ...(typeof r.patch === 'string' ? { patch: r.patch } : {}) }));
 };
 /** write the findings file of directive id (keepFindings' file; a curation writes its one row at the Send: it is no guard row). On
- *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it). Written
- *  to a temp name and renamed: the fixer's tick and a second writer (a GET's keepFindings) never see it half written */
+ *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it) */
 export async function writeFindings(state, id, rows) {
-  const f = findingsFile(state, id), tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  await fs.promises.mkdir(path.dirname(f), { recursive: true });
-  await fs.promises.writeFile(tmp, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }));
-  await fs.promises.rename(tmp, f);
+  const f = findingsFile(state, id);
+  await atomicWriteAsync(f, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }), { dir: true });
   return f;
 }
 /** write the findings file of every active fixall directive that has none yet (the dash's guard view calls it); -> the ids written */
@@ -342,7 +340,7 @@ export function fixCards(items, { batch = 40, readNotes = readText, readBrief = 
       const at = f => (path.isAbsolute(f) || /^[A-Za-z]:[\\/]/.test(f) ? f : root ? path.join(root, f) : f);   // a hunk's file: the brief lists it relative to the root
       const res = fixResult(r.data.notes ? readNotes(r.data.notes) : '', ids, { rows, readFile: f => readFile(at(f)) });
       for (const h of res.hunks) { if (!files.has(h.file)) files.set(h.file, []); files.get(h.file).push({ id: h.id, line: h.line, patch: h.patch, applies: h.applies, why: h.why }); }
-      out.push({ run: r.id, directive: d.id, dec: d.data.fixall, curate: rows.find(x => isCurate(x.id))?.file ?? null, created: r.end?.at ?? r.updated ?? r.created, outcome: r.end?.outcome ?? null, notes: r.data.notes ?? null,
+      out.push({ run: r.id, directive: d.id, dec: d.data.fixall, curate: rows.find(x => isCurate(x.id))?.file ?? null, created: endEv(r)?.ts ?? r.updated, outcome: r.end?.outcome ?? null, notes: r.data.notes ?? null,
         state: res.failed ? 'failed' : res.declined ? 'declined' : 'ready', fail: res.fail, files: [...files].map(([file, hunks]) => ({ file, hunks, n: hunks.filter(h => h.applies).length })),
         n: res.hunks.filter(h => h.applies).length, bad: res.hunks.filter(h => !h.applies).length, open: res.open, status: res.status, ids,
         left: plan.left.filter(x => !ids.includes(x)).length, more: plan.next || plan.live ? 0 : plan.more });
@@ -358,13 +356,11 @@ export const verdictIds = card => {
   return { ids: card.ids.filter(x => !open.includes(x)), open };
 };
 
-/** the text of a verdict's directive (the audit accept path: the check-in applies the hunks; Norn edits nothing), or null */
-export function verdictText(card, { choice, skip = [], close = null }) {
+/** the text of a verdict's directive (the audit accept path: the check-in applies the hunks; Norn edits nothing), or null = nothing to apply */
+export function verdictText(card, { choice, skip = [] }) {
   const files = card.files.filter(f => !skip.includes(f.file)).map(f => ({ ...f, hunks: f.hunks.filter(h => h.applies !== false) })).filter(f => f.hunks.length);
   const n = files.reduce((a, f) => a + f.hunks.length, 0), bad = card.files.flatMap(f => f.hunks.filter(h => h.applies === false).map(h => `${f.file}:${h.line}`));
-  const closing = close ? ` Then close ${card.directive} (every finding applied, skipped or discarded): \`norn rec done ${card.directive} --refs ${close}\`.` : '';
-  if (choice === 'apply' && n) return `Apply the fixer hunks of ${card.run} (Fix all ${card.directive}, ${card.dec}): ${n} hunk(s) in ${files.map(f => f.file).join(', ')}. The diffs are the \`### file:line\` blocks of ${fwd(card.notes)}${skip.length ? `; leave ${skip.join(', ')} as it is` : ''}${bad.length ? `; leave the block(s) that do not apply (${bad.join(', ')})` : ''}. Apply the ${n} as written, one commit; edit nothing else. The next scan drops the fixed findings.${closing}`;
-  return close ? closing.trim() : null;
+  return choice !== 'apply' || !n ? null : `Apply the fixer hunks of ${card.run} (Fix all ${card.directive}, ${card.dec}): ${n} hunk(s) in ${files.map(f => f.file).join(', ')}. The diffs are the \`### file:line\` blocks of ${fwd(card.notes)}${skip.length ? `; leave ${skip.join(', ')} as it is` : ''}${bad.length ? `; leave the block(s) that do not apply (${bad.join(', ')})` : ''}. Apply the ${n} as written, one commit; edit nothing else. The next scan drops the fixed findings.`;
 }
 
 // ---------- doc-findings-view H6 (PLAN-HOMES s.2 "Who creates rows", s.4 "How a guarantor is proposed"): proposals ----------
@@ -382,7 +378,7 @@ const firstFault = f => { try { f(); return null; } catch (e) { return e.message
 // gives for it (never retyped here: a new check in scope.mjs shows up in the brief by itself); `mode` is Install's, so it is left out
 function hookSchema(on) {
   const probe = { id: 'PH-probe', on, mode: 'on', say: 's', rule: 'D-probe', explain: 'e', needles: ['probe'], ...{ command: { program: 'probe', args: 'probe' }, path: { paths: ['probe/**'] }, content: { pattern: 'probe' } }[on], fixture: { hit: [{}], miss: [{}] } };
-  const seen = new Set(), out = [`- \`id\`: ${firstFault(() => installHookRule(os.tmpdir(), { id: 'probe' }))}; it is also the file's name`];
+  const seen = new Set(), out = [`- \`id\`: ${firstFault(() => installHookRule(scratchRoot(), { id: 'probe' }))}; it is also the file's name`];
   for (const k of Object.keys(probe).filter(x => !['id', 'mode'].includes(x))) { const m = firstFault(() => compileHookRule(omit(probe, k), 'PH-probe')); if (m && !seen.has(m)) { seen.add(m); out.push(`- \`${k}\`: ${m}`); } }
   return out;
 }
@@ -439,7 +435,7 @@ export function guarantorBrief({ project, row, places = [], breaks = null, root 
 
 /** a rule file in a temp project folder, the slop check's own load: -> the first fault or null */
 function slopFault(rule) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-guarantor-'));
+  const dir = mkScratch('guarantor-');
   try { const f = path.join(dir, 'rules', 'slop', `${rule.id}.json`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(rule)); return firstFault(() => effectiveRules({ projectDir: dir })); }
   finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
@@ -454,7 +450,7 @@ function slopFixture(rule) {
 }
 /** the hook rule's check, as Install will run it (check.mjs installHookRule, in a temp folder that is removed): its message or null */
 function hookFault(rule) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-guarantor-'));
+  const dir = mkScratch('guarantor-');
   try { return firstFault(() => installHookRule(dir, rule, { mode: 'watch' })); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 /** the check of a proposed rule by code (no replay): -> null (it loads and its fixture passes) | why not. Install runs it again. */
@@ -507,7 +503,7 @@ export const proposalFile = (state, row) => path.join(proposalsDir(state), `${St
 /** keep a checked answer that is a card (a failed one is dropped: no card) -> the file or null */
 export function keepProposal(state, a) {
   if (a.state !== 'card') return null;
-  const f = proposalFile(state, a.row.id); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...a }, null, 2) + '\n'); return f;
+  const f = proposalFile(state, a.row.id); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...a }, null, 2) + '\n', { dir: true }); return f;
 }
 /** the kept proposals with their card words, newest first */
 export function proposalCards(state) {
@@ -541,7 +537,7 @@ export function installGuarantor(projectDir, a, { mode = 'watch', dry = false } 
   if (gk === 'hook') written.push(installHookRule(projectDir, a.rule, { mode }).file);
   else {
     const f = path.join(projectDir, 'rules', 'slop', `${a.rule.id}.json`);
-    fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n'); written.push(fwd(f));
+    atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n', { dir: true }); written.push(fwd(f));
     if (!ov.same) { atomicWrite(ov.file, ov.after); written.push(ov.file); }
     if (ov.copy?.changed) { atomicWrite(ov.copy.file, ov.copy.after); written.push(ov.copy.file); }   // slop-rules-ui S4: the published copy, the new P- rule in it
   }
@@ -653,7 +649,7 @@ export function openDrafts(state, project) {
   return (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(n => /^register-.*\.draft\.json$/.test(n)).sort().map(n => ({ file: path.join(dir, n), d: readJsonS(path.join(dir, n)) })).filter(x => open(x.d));
 }
 export const draftAnswered = d => `${Object.keys(d.answers || {}).length} of ${d.draft.batches.length} answered`;
-export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n'); return f; }
+export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n', { dir: true }); return f; }
 /** the register draft's ONE card: { at, rows (n), prose, dropped, sample (the first rows) } | null */
 export function registerDraftCard(state) {
   const d = readJsonS(registerDraftFile(state));
@@ -671,7 +667,7 @@ export function applyRegisterDraft(projectDir, d, { dry = false } = {}) {
   for (const w of d.rows) { src(w.source, w.side); const { side, ...row } = w; reg.rows.push(row); }
   let n = 0;
   for (const [s, qs] of Object.entries(d.prose || {})) { src(s, d.sides?.[s] ?? 'repo'); const p = (reg.prose[s] ||= []); for (const q of qs) if (!p.includes(q)) { p.push(q); n++; } }
-  fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(reg, null, 2) + '\n');
+  atomicWrite(f, JSON.stringify(reg, null, 2) + '\n', { dir: true });
   try { loadRegister(projectDir); } catch (e) { if (was === null) fs.rmSync(f, { force: true }); else atomicWrite(f, was); throw new Error(`the draft does not load as a register (${e.message}): nothing written`, { cause: e }); }
   return { added: d.rows.length, prose: n, file: fwd(f) };
 }

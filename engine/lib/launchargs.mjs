@@ -28,6 +28,7 @@ import { POLICY_DEFAULTS } from './policy.mjs';
 import { LANE_RE } from './lanenew.mjs';
 import { loadState } from './records.mjs';
 import { expandLate } from './config.mjs';
+import { worktreeList } from './gitfacts.mjs';
 
 export const STAGE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
 // the budget keys that name a Claude model (Settings: policy.mjs)
@@ -108,7 +109,7 @@ export function launchRoots(project, state) {
   const items = (() => { try { return Object.values(loadState(state).items); } catch { return []; } })();
   const recs = items.filter(i => i.kind === 'lane' || i.kind === 'run');
   const git = project?.root ? spawnSync('git', ['-C', project.root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true, timeout: 10000 }) : null;
-  const wts = git?.status === 0 ? git.stdout.split(/\r?\n/).filter(l => l.startsWith('worktree ')).map(l => l.slice(9)) : [];
+  const wts = git?.status === 0 ? worktreeList(git.stdout).map(w => w.path) : [];
   return uniq([project?.root, state, project?.state, project?.briefs_dir, templateRoot(project?.lane_defaults?.worktree, project?.root), templateRoot(project?.lane_defaults?.notes, project?.root),
     ...recs.flatMap(i => [i.data.worktree, i.data.notes && path.dirname(String(i.data.notes))]), ...wts]).map(r => path.resolve(r));
 }

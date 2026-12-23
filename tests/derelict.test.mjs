@@ -12,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { TEST_OWNER, testOwner, testOwnerValue, ownerGoneWhy, testDirOf, derelictVerdict, derelictFacts, sweepDerelicts, tickDerelicts, DERELICTS_FILE, orphanLoops, orphanLoopLine, stopLoops, LOOP_MIN, LOOP_STOP_MAX } from '../engine/lib/derelict.mjs';
+import { scratchRoot } from '../engine/lib/scratch.mjs';
 import { tick } from '../engine/lib/tick.mjs';
-import { mkTmp, cleanTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
+import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -39,41 +40,42 @@ test('the test owner: tests/helpers/tmp.mjs names this process (pid + start); ow
   assert.match(ownerGoneWhy(o, { alive: true, start: 1_000_000 + 10 * 60e3 }), /the pid now names a process started/, 'pid reuse');
 });
 
-test('testDirOf: the deepest test temp dir a command line names (ci-suite-X[/parallel-n[/meta-Y]] or meta-Y), never the jobguard exe, never outside the temp root', () => {
+test('testDirOf: the deepest scratch folder a command line names (norn/X; below a suite norn/ci-X/pN/norn/Y), never the jobguard exe, never another program\'s folder', () => {
   const win = { win: true };
-  assert.equal(testDirOf(String.raw`node C:\Work\Temp\ci-suite-Jb1Xo1\parallel-4\meta-tp-abc\state\kestrel\runs\RUN-1.spec.json`, [TMP], win),
-    `C:/Work/Temp/ci-suite-Jb1Xo1/parallel-4/meta-tp-abc`);
-  assert.equal(testDirOf(String.raw`"C:\Program Files\msedge.exe" --headless=new --user-data-dir=c:\work\temp\meta-shot-XjdDP8 --x`, [TMP], win), 'c:/work/temp/meta-shot-XjdDP8');
-  assert.equal(testDirOf(String.raw`node.exe -e "setInterval(() => {}, 1e6)" C:\Work\Temp\meta-leak-q1`, [TMP], win), `${TMP}/meta-leak-q1`);
-  assert.equal(testDirOf(String.raw`node x.mjs C:\Work\Temp\ci-suite-a1\parallel-7 --y`, [TMP], win), `${TMP}/ci-suite-a1/parallel-7`);
-  assert.equal(testDirOf(String.raw`C:\Work\Temp\meta-jobguard-0123456789ab.exe hold 12 meta-run-12-1`, [TMP], win), null, 'the job helper exe');
+  assert.equal(testDirOf(String.raw`node C:\Work\Temp\norn\ci-Jb1Xo1\p4\norn\meta-tp-abc\state\kestrel\runs\RUN-1.spec.json`, [TMP], win),
+    `C:/Work/Temp/norn/ci-Jb1Xo1/p4/norn/meta-tp-abc`);
+  assert.equal(testDirOf(String.raw`"C:\Program Files\msedge.exe" --headless=new --user-data-dir=c:\work\temp\norn\shot-XjdDP8 --x`, [TMP], win), 'c:/work/temp/norn/shot-XjdDP8');
+  assert.equal(testDirOf(String.raw`node.exe -e "setInterval(() => {}, 1e6)" C:\Work\Temp\norn\meta-leak-q1`, [TMP], win), `${TMP}/norn/meta-leak-q1`);
+  assert.equal(testDirOf(String.raw`node x.mjs C:\Work\Temp\norn\ci-a1\p7 --y`, [TMP], win), `${TMP}/norn/ci-a1/p7`);
+  assert.equal(testDirOf(String.raw`C:\Work\Temp\norn\meta-jobguard-0123456789ab.exe hold 12 meta-run-12-1`, [TMP], win), null, 'the job helper exe');
   assert.equal(testDirOf('node --test tests/livecost.test.mjs', [TMP], win), null);
-  assert.equal(testDirOf(String.raw`node D:\work\meta-tp-x\a.mjs`, [TMP], win), null, 'a meta-* dir outside the temp root');
-  assert.equal(testDirOf('node /tmp/meta-agn-p7poxu/state/x', ['/tmp'], { win: false }), '/tmp/meta-agn-p7poxu');
-  assert.equal(testDirOf('node /tmp/META-agn-p7poxu/x', ['/TMP'], { win: false }), null, 'POSIX paths are case-sensitive');
+  assert.equal(testDirOf(String.raw`node D:\work\norn\meta-tp-x\a.mjs`, [TMP], win), null, 'a norn folder outside the temp root');
+  assert.equal(testDirOf(String.raw`node C:\Work\Temp\meta-tp-x\a.mjs`, [TMP], win), null, 'a folder of the temp root that is not Norn\'s');
+  assert.equal(testDirOf('node /tmp/norn-1000/meta-agn-p7poxu/state/x', ['/tmp'], { win: false }), '/tmp/norn-1000/meta-agn-p7poxu');
+  assert.equal(testDirOf('node /tmp/norn-1000/meta-agn-p7poxu/x', ['/TMP'], { win: false }), null, 'POSIX paths are case-sensitive');
 });
 
 // the 2026-11-19 evidence (item 6), as a process list: what the rule kills and what it keeps, and why
 const P = (pid, ppid, name, hours, cmd) => ({ pid, ppid, name, created: h(hours), cmd });
 const EVIDENCE = [
   P(1, 0, 'System', 200, ''),
-  P(43596, 9001, 'node.exe', 23, String.raw`node.exe engine\lib\supervisor.mjs C:\Work\Temp\ci-suite-Jb1Xo1\parallel-4\meta-tp-q\state\kestrel\runs\RUN-1.spec.json`),
-  P(64056, 43596, 'node.exe', 23, String.raw`node.exe engine\bin\fake-executor.mjs --brief C:\Work\Temp\ci-suite-Jb1Xo1\parallel-4\meta-tp-q\b.md`),
-  P(56356, 9002, 'node.exe', 22, String.raw`node.exe engine\lib\supervisor.mjs C:\Work\Temp\meta-agn-p7poxu\state\kestrel\runs\RUN-2.spec.json`),
-  P(30220, 12068, 'msedge.exe', 22, String.raw`msedge.exe --headless=new --user-data-dir=C:\Work\Temp\meta-shot-XjdDP8`),
+  P(43596, 9001, 'node.exe', 23, String.raw`node.exe engine\lib\supervisor.mjs C:\Work\Temp\norn\ci-Jb1Xo1\p4\norn\meta-tp-q\state\kestrel\runs\RUN-1.spec.json`),
+  P(64056, 43596, 'node.exe', 23, String.raw`node.exe engine\bin\fake-executor.mjs --brief C:\Work\Temp\norn\ci-Jb1Xo1\p4\norn\meta-tp-q\b.md`),
+  P(56356, 9002, 'node.exe', 22, String.raw`node.exe engine\lib\supervisor.mjs C:\Work\Temp\norn\meta-agn-p7poxu\state\kestrel\runs\RUN-2.spec.json`),
+  P(30220, 12068, 'msedge.exe', 22, String.raw`msedge.exe --headless=new --user-data-dir=C:\Work\Temp\norn\shot-XjdDP8`),
   P(12068, 9003, 'node.exe', 22, 'node.exe --test guard-dash.test.mjs'),
-  P(39280, 9004, 'node.exe', 23, String.raw`node.exe -e "setInterval(() => {}, 1e6)" C:\Work\Temp\meta-leak-z9`),
-  P(500, 1, 'node.exe', 0.5, String.raw`node.exe supervisor.mjs C:\Work\Temp\meta-young-a\runs\RUN-1.spec.json`),   // young
-  P(600, 601, 'node.exe', 5, String.raw`node.exe supervisor.mjs C:\Work\Temp\meta-alive-b\runs\RUN-1.spec.json`),     // parent lives, dir there
+  P(39280, 9004, 'node.exe', 23, String.raw`node.exe -e "setInterval(() => {}, 1e6)" C:\Work\Temp\norn\meta-leak-z9`),
+  P(500, 1, 'node.exe', 0.5, String.raw`node.exe supervisor.mjs C:\Work\Temp\norn\meta-young-a\runs\RUN-1.spec.json`),   // young
+  P(600, 601, 'node.exe', 5, String.raw`node.exe supervisor.mjs C:\Work\Temp\norn\meta-alive-b\runs\RUN-1.spec.json`),     // parent lives, dir there
   P(601, 1, 'node.exe', 6, 'node.exe --test x.test.mjs'),
-  P(700, 701, 'node.exe', 5, String.raw`node.exe x.mjs C:\Work\Temp\meta-run-c\x`),       // under a live run
+  P(700, 701, 'node.exe', 5, String.raw`node.exe x.mjs C:\Work\Temp\norn\meta-run-c\x`),       // under a live run
   P(701, 9005, 'node.exe', 6, 'node.exe supervisor.mjs D:/norn/state/norn/runs/RUN-9.spec.json'),
-  P(800, 802, 'node.exe', 5, String.raw`node.exe x.mjs C:\Work\Temp\meta-reuse-d\x`),      // its parent pid now names a younger process
+  P(800, 802, 'node.exe', 5, String.raw`node.exe x.mjs C:\Work\Temp\norn\meta-reuse-d\x`),      // its parent pid now names a younger process
   P(802, 1, 'node.exe', 1, 'node.exe unrelated.mjs'),
-  P(900, 901, 'node.exe', 5, String.raw`node.exe x.mjs C:\Work\Temp\meta-gone-e\x`),       // parent lives, dir deleted
+  P(900, 901, 'node.exe', 5, String.raw`node.exe x.mjs C:\Work\Temp\norn\meta-gone-e\x`),       // parent lives, dir deleted
   P(901, 1, 'node.exe', 6, 'node.exe holder.mjs'),
 ];
-const EXISTS = new Set([`${TMP}/meta-alive-b`, `${TMP}/meta-run-c`, `${TMP}/meta-reuse-d`, `${TMP}/meta-young-a`].map(d => d.toLowerCase()));
+const EXISTS = new Set(['meta-alive-b', 'meta-run-c', 'meta-reuse-d', 'meta-young-a'].map(d => `${TMP}/norn/${d}`.toLowerCase()));
 const factsOpts = { live: new Set([701]), now: NOW, tmpRoots: [TMP], exists: d => EXISTS.has(d.toLowerCase()), self: 4242, win: true };
 
 test('derelictVerdict (pure, the rule the proc-hygiene sweep shares): kill only with a test dir + no live owner + older than 2 h + (dead parent or deleted dir)', () => {
@@ -100,12 +102,12 @@ test('derelictFacts + sweepDerelicts on the 11-19 evidence: the orphaned supervi
   assert.deepEqual(rows.map(r => r.pid).sort((a, b) => a - b), [30220, 39280, 43596, 56356, 64056, 800, 900].sort((a, b) => a - b));
   assert.deepEqual(killed.sort((a, b) => a - b), rows.map(r => r.pid).sort((a, b) => a - b));
   const r = rows.find(x => x.pid === 43596);
-  assert.equal(r.dir, `${TMP}/ci-suite-Jb1Xo1/parallel-4/meta-tp-q`);
+  assert.equal(r.dir, `${TMP}/norn/ci-Jb1Xo1/p4/norn/meta-tp-q`);
   assert.match(r.why, /^parent 9001 gone; .*meta-tp-q deleted; no live run owns it; 23\.0 h old$/);
   assert.equal(r.created, new Date(h(23)).toISOString());
-  assert.match(rows.find(x => x.pid === 900).why, /^C:\/Work\/Temp\/meta-gone-e deleted; no live run owns it; 5\.0 h old$/);
+  assert.match(rows.find(x => x.pid === 900).why, /^C:\/Work\/Temp\/norn\/meta-gone-e deleted; no live run owns it; 5\.0 h old$/);
   // the sweeper itself (and its ancestors) is never derelict
-  const self = sweepDerelicts([P(77, 76, 'node.exe', 9, `node.exe tick ${TMP}/meta-me-f`)], { ...factsOpts, self: 77, kill: () => assert.fail('killed itself') });
+  const self = sweepDerelicts([P(77, 76, 'node.exe', 9, `node.exe tick ${TMP}/norn/meta-me-f`)], { ...factsOpts, self: 77, kill: () => assert.fail('killed itself') });
   assert.deepEqual(self, []);
   // a kill that throws is recorded as not killed
   const bad = sweepDerelicts([EVIDENCE[6]], { ...factsOpts, kill: () => { throw new Error('access denied'); } });
@@ -139,7 +141,7 @@ test('tick: the dry tick sweeps with the injected listing and logs each kill in 
   const killed = [];
   const r = tick({ project: p, machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...budget, calib_time_utc: new Date().toISOString() },
     budgetFile: path.join(t, 'budget.json'), reason: 'test', dry: true, hbMs: 100, staleMs: 3000, fakeMs: 100,
-    listProcs: () => [{ pid: 39280, ppid: 9004, name: 'node.exe', created: Date.now() - 23 * 3600e3, cmd: `node.exe -e x ${path.join(SYSTEM_TMP, `meta-leak-gone${process.pid}`)}` },
+    listProcs: () => [{ pid: 39280, ppid: 9004, name: 'node.exe', created: Date.now() - 23 * 3600e3, cmd: `node.exe -e x ${path.join(scratchRoot(), `meta-leak-gone${process.pid}`)}` },
       { pid: 39281, ppid: 9005, name: 'bash.exe', created: Date.now() - 3 * 3600e3, cmd: 'bash -c "while true; do norn runs; sleep 45; done"' }], killProc: pid => killed.push(pid) });
   assert.equal(r.code, 0, r.msg);
   assert.deepEqual(killed, [39280, 39281]);

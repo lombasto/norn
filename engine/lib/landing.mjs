@@ -11,7 +11,7 @@ import { makeGit } from './dlvgit.mjs';
 import { laneWriter, permanent } from './runs.mjs';
 import { acquireLock } from './wtlock.mjs';
 import { isLandingStage } from './usageguard.mjs';
-import { mergeWtPath, slotKey, mergeParallel, ensureMergeWorktree, removeMergeWorktree } from './mergewt.mjs';
+import { mergeWtPath, slotKey, mergeParallel, ensureMergeWorktree, removeWorktreeDir } from './mergewt.mjs';
 import { renderMergeBrief, suiteMode } from './mergebrief.mjs';
 import { openProjectPrs, fwd, s7 } from './mergeland.mjs';
 import { checkinPolicy, isMergeRun, dispatchRun } from './checkins.mjs';
@@ -149,7 +149,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
     try { wlock = acquireLock(locksDir, wt, { run: tag }); } catch (e) { return { why: `${r.id}: merge worktree ${fwd(wt)}: ${e.message}`, skip: { kind: 'busy', why: `merge worktree ${fwd(wt)}: ${e.message}` } }; }
     // the queued MERGE of the lane would merge the same work: withdrawn (a failure below queues the MERGE again, with the failure)
     for (const q of queuedMerges.filter(x => x.state === 'queued')) { try { record(stateDir, { kind: 'run', ev: 'withdraw', id: q.id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why: `mergeq lands ${r.id} mechanically` } }); } catch { /* started or gone meanwhile */ } }
-    removeMergeWorktree({ repo: cfg.repo, wt, git, waitMs: 1000 });
+    removeWorktreeDir({ repo: cfg.repo, wt, git, waitMs: 1000, force: true });
     ensureMergeWorktree({ repo: cfg.repo, wt, main: cfg.main, remote: cfg.remote, git });
     const msg = `merge: ${r.branch} (${r.lane}) [mergeq land ${r.id}]`;
     const m = git(wt, ['merge', '--no-ff', '--no-edit', '-m', msg, r.tip], { status: true });
@@ -182,13 +182,14 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
       return fail({ kind: slop ? 'slop' : 'pr', what: slop ? 'Slop block' : 'PR refused', why: pr?.why || 'merge-land returned nothing' }, !gate.skip);
     }
     saveLand(stateDir, r.id, { tip: r.tip, at: ts, status: 'landed', pr: pr.url, gate: gate.skip ? gate.skip : gateText(ran), log: g?.log ?? null });
-    cli?.(['notify', '--class', 'merge', '--title', `landed ${r.branch}`, '--body', `${r.id} (${r.lane}) merged clean on ${cfg.main} ${s7(base)}, gate ${gate.skip ? 'skipped' : 'green'}: PR ${pr.url}`, '--project', fwd(project.file)]);
-    return { landed: true, gated: !gate.skip, why: `${r.id} LANDED by code: PR ${pr.url} (gate ${gate.skip ? 'skipped' : 'green'})` };
+    // the PR is open, nothing is on main yet: an FYI. The merge has its own notice, at the merge (deliverables.mjs mergeNotices)
+    cli?.(['notify', '--class', 'fyi', '--title', `PR opened: ${r.branch}`, '--body', `${r.id} (${r.lane}): it merges clean on ${cfg.main} ${s7(base)}, gate ${gate.skip ? 'skipped' : 'green'}: ${pr.url}`, '--project', fwd(project.file)]);
+    return { landed: true, gated: !gate.skip, why: `${r.id}: PR opened by code: ${pr.url} (gate ${gate.skip ? 'skipped' : 'green'})` };
   } finally {
     clearInterval(hb);
     try {
       if (wlock) {   // the slot alone never grants ownership of this lane/tip
-        try { removeMergeWorktree({ repo: cfg.repo, wt, git, waitMs: 5000 }); }
+        try { removeWorktreeDir({ repo: cfg.repo, wt, git, waitMs: 5000, force: true }); }
         finally { wlock.release(); }
       }
     } finally { slot.release(); }
@@ -207,7 +208,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
     fs.writeFileSync(brief, text);
     const cp = checkinPolicy(project.policy);
     let q = dispatchRun(cli, ['run', '--queue', '--project', fwd(project.file), '--lane', r.lane, '--stage', 'MERGE', '--brief', brief, '--executor', 'claude',
-      ...(cp.merge_agent ? ['--agent', cp.merge_agent] : []), '--model', cp.merge_model, '--effort', cp.merge_effort, '--as', 'launcher']);
+      ...(cp.merge_agent ? ['--agent', cp.merge_agent] : []), '--model', cp.merge_model, '--effort', cp.merge_effort, '--as', 'launcher'], { state: stateDir });
     // merge-slot: a home that is not the merge leader never queues a MERGE (it could never start) - its conflicting branch gets the resolve
     // run (merge main into the lane branch, fix, push; the tick then opens its PR); a red check or a slop block there has none
     if (q.reason?.kind === 'leader' && permanent(q.reason)) { stage = 'resolve'; q = dispatchRun(cli, ['deliverables', 'resolve', r.id, '--project', fwd(project.file), '--as', 'launcher']); }

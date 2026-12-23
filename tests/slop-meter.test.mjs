@@ -106,7 +106,7 @@ test('the server: /api/strip and the Slop summary read the meter from the daily 
 });
 
 test('the strip field and the Slop gauge show the meter', () => {
-  const html = renderStatus({ running: {}, usage: {}, checkin: {}, needs_you: 0, slop: { score: 37.4, band: 'Weedy', delta: 2.2 } }, { look: 'classic', project: 'p' });
+  const html = renderStatus({ running: 0, usage: {}, checkin: {}, needs_you: 0, slop: { score: 37.4, band: 'Weedy', delta: 2.2 } }, { look: 'classic', project: 'p' });
   assert.match(html.replace(/<[^>]+>/g, ''), /slop 37 Weedy ↑2/);
   assert.match(html, /id="strip-slop"[^>]*>|data-tab="slop" id="strip-slop"/);
   const page = slopPage({ sub: 'fix', meter: { score: 37.4, band: 'Weedy', delta: -3, bands: cfg.bands, groups: { Structure: 61, Noise: 9 }, trend: [{ day: '2026-11-19', score: 40 }, { day: '2026-11-20', score: 37.4 }],

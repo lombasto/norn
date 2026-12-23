@@ -14,6 +14,7 @@ import { crewState, crewActAsync, projectOf, CrewError, LOOK_LAYERS, DWARF_ROLES
 import { EFFORT_ORDER } from '../../lib/floor.mjs';
 import { loadedLessons, openSnapshot, lessonRef, sinceLesson, FAULT_KINDS, MEMORY_CAP } from '../../lib/lessons.mjs';
 import { readEventsAsync, crewFile } from '../../lib/records.mjs';
+import { mergeRoundsOf } from '../../lib/deliverables.mjs';
 import { runRows, groupStats, statWords, STATS, ENDED } from '../../lib/runstats.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
@@ -52,17 +53,17 @@ export default cx => {
   // a question a run asked, a merge, a refusal list. The refresher's step does the same between GETs once the page was asked
   // (o.dwarvesWantMs, 15 min), so a GET mostly finds it built.
   let kept = { ins: [], v: null }, box = { sig: null, refused: [], v: null }, asked = 0;
-  // every project's runs, questions, merged deliverables and refusals (runstats' src), the running dwarves and the lanes a pin can name
+  // every project's runs, questions, merged rounds (deliverables.jsonl, a log of its own) and refusals (runstats' src), the running dwarves and the lanes a pin can name
   async function gather() {
-    const ps = cx.projects, ins = (await Promise.all(ps.map(p => Promise.all([stAsync(p), refusedOf(p)])))).flat();
+    const ps = cx.projects, ins = (await Promise.all(ps.map(async p => { const got = await Promise.all([stAsync(p), refusedOf(p)]); return [...got, mergeRoundsOf(p.state)]; }))).flat();
     if (same(ins, kept.ins)) return kept.v;
-    const got = { runs: [], questions: [], merged: [] }, busy = {}, lanes = [], sig = [], refused = ins.filter((_, i) => i % 2);
+    const got = { runs: [], questions: [], merged: [] }, busy = {}, lanes = [], sig = [], refused = ins.filter((_, i) => i % 3 === 1);
     ps.forEach((p, n) => { const pre = projectOf(p.state);
-      for (const i of Object.values(ins[2 * n].items)) {
+      for (const x of ins[3 * n + 2]) if (x.merged_at) for (const run of x.runs) { got.merged.push({ project: p.name, run }); sig.push(`${p.name}|${run}+`); }
+      for (const i of Object.values(ins[3 * n].items)) {
         if (i.kind === 'run') { got.runs.push([p, i]); if (i.state === 'running' && i.data?.dwarf) busy[i.data.dwarf] = { run: i.id, project: p.name, lane: i.data.lane ?? null };
           if (ENDED.includes(i.state)) sig.push(`${p.name}|${i.id}|${i.state}|${i.history?.length}|${i.data?.dwarf_name}`); else if (i.data?.redo_of) sig.push(`${p.name}|${i.id}>${i.data.redo_of}`); }
         else if (i.kind === 'question') { got.questions.push([p, i]); if (i.data?.ask?.run) sig.push(`${p.name}|${i.id}?`); }
-        else if (i.kind === 'deliverable' && i.data?.run && (i.history || []).some(h => h.ev === 'merged')) { got.merged.push({ project: p.name, run: i.data.run }); sig.push(`${p.name}|${i.data.run}+`); }
         else if (i.kind === 'lane' && i.state !== 'archived') lanes.push(`${pre}/${i.data?.name ?? i.id.replace(/^L:/, '')}`);
       }
     });

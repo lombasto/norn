@@ -24,20 +24,23 @@ import { firstReason } from './waitwords.mjs';
 import { STALE_MS, hbPath } from './heartbeat.mjs';
 import { intentWords, untilWords } from './stopintent.mjs';
 import { says as plural } from './collide.mjs';
-import { handoffOf } from './handoffs.mjs';
+import { handoffOf, deciding, sessionOf, relaunchable, HANDOFF_WAIT_MS, LOST_RESUME_MAX_AGE_MS } from './handoffs.mjs';
 import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
-import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
+import { holdsStarts, stopsTick, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
 import { loadDeliverables, prRows } from './deliverables.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
-import { nextStage } from './planned.mjs';
+import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
-import { idNum } from './nid.mjs';
+import { NID, idNum } from './nid.mjs';
+import { answerOf, mergeLatch, mergeRounds, landedRuns, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
+import { follow as tipOf } from './after.mjs';
+import { CONTINUES, endEv, endMs } from './runchain.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
@@ -54,7 +57,7 @@ const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or 
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
 // a run's end is its `end` event; when the sweep wrote that end for a run already recorded lost or killed, the earlier event is when it
 // stopped (RUN-b-1438: lost 17:43Z, the sweep's crash end 18:06Z). A lost run whose own end came later ended then (RUN-b-1471)
-const endOf = r => (r.end?.outcome_source === 'sweep' ? lastEv(r, ['lost', 'kill']) : null)?.ts ?? lastEv(r, ['end', 'lost', 'kill'])?.ts ?? r.updated;
+const endOf = r => (r.end?.outcome_source === 'sweep' ? lastEv(r, ['lost', 'kill']) : null)?.ts ?? endEv(r)?.ts ?? r.updated;
 // a why is one line of at most 100 characters: the row has one line, a record's why may be a paragraph (lane-words)
 const short = (s, n = 100) => { const t = String(s).split(/\r?\n/)[0].replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
 const whyOf = why => short(why ?? 'no reason given');
@@ -73,7 +76,7 @@ export const LANE_WORDS = {
   unqueued: (next, what) => `Awaiting queue assignment by the controller: ${next}; ${what}`,
   idle: what => `Idle: ${what}`,
   finished: what => `Finished: ${what}`,
-  group: { archived: 'archived', away: 'away', running: 'running', failed: 'stopped', paused: 'waiting', landing: 'land', held: 'waiting', starting: 'waiting',
+  group: { archived: 'archived', away: 'away', running: 'running', failed: 'stopped', paused: 'waiting', landing: 'land', held: 'waiting', starting: 'waiting', handoff: 'waiting',
     'waits-you': 'needs', applying: 'parked', parked: 'parked', blocked: 'waiting', stopped: 'stopped', 'off-main': 'stopped', idle: 'waiting', finished: 'today', new: 'waiting' },
 };
 // a run is named with its stage when it has one; one with none by its id alone - no bracket, no "stage" word (C1 F3: "(stage no stage)")
@@ -82,17 +85,30 @@ const did = (r, verb, tail = '') => (r.data?.stage ? `${r.data.stage} ${verb} ($
 const whoRan = r => [r.data?.executor, r.data?.model, r.data?.effort].filter(Boolean).join(' ');
 // who set a pause or a park, as the owner reads it (DEC-b-224: the owner is "you"; the controller is not a person; Norn acts automatically)
 const BY = { owner: 'you', dashboard: 'you', controller: 'the controller', chat: 'the controller', checkin: 'the check-in', tick: 'Norn automatically', launcher: 'Norn automatically' };
-const byWho = by => (by == null ? 'no one named' : BY[by] ?? by), mover = who => (who === 'Norn automatically' ? 'Norn' : who);
-// the roadmap's first entry left for the lane (roadmapLeft: { item, stage }), as the stage it waits to queue; only an item that names
-// no stage is named itself (DEC-b-224 (1): "with the stage it waits to queue")
-const nextOf = left => `${left[0].stage ? `stage ${left[0].stage}${left[0].item ? ` of ${left[0].item}` : ''}` : `the next stage of ${left[0].item}`}${left.length > 1 ? ` (+ ${left.length - 1} more)` : ''}`;
+// mover: who lifts what `who` set. A check-in is over once it wrote its park or stop: the controller's to-do (mcp.mjs controllerTodo) and the digest's lane rows hold it
+const byWho = by => (by == null ? 'no one named' : BY[by] ?? by), byNorn = who => (who === 'Norn automatically' ? 'Norn' : who), mover = who => (who === 'the check-in' ? 'the controller' : byNorn(who));
+// what the roadmap leaves the lane (roadmapLeft: { item, stage } per stage), as what it waits to queue; only an item that names no stage is named itself (DEC-b-224 (1):
+// "with the stage it waits to queue"). Of several, which one starts next is the controller's pick: the first declared was said, and another one ran in 7 of 12 cases (22 December)
+const nextOf = left => {
+  const { item } = left[0], ks = left.filter(x => x.item === item).map(x => x.stage), more = new Set(left.map(x => x.item)).size - 1, of = item ? ` of ${item}` : '';
+  return `${ks[0] == null ? `the next stage${of}` : ks.length === 1 ? `stage ${ks[0]}${of}` : `one of the ${ks.length} stages left${of} (${ks.slice(0, 3).join(', ')}${ks.length > 3 ? ', ...' : ''})`}${more ? ` (+ ${plural(more, 'more item')})` : ''}`;
+};
+// whose move an open question is: yours alone when it is marked owner_only; the controller's while it has no options to pick from (runasks.mjs
+// shapeWaits); any other is in your Inbox and a check-in may rule it (DIR-47), so it is either's. "the lane asks the controller" stood over all
+// 76 such questions answered since 8 December, and you answered every one (22 December)
+const asksYou = (q, now) => !!q.data?.owner_only && !shapeWaits(q, now), whoAnswers = (q, now) => (shapeWaits(q, now) ? 'the controller' : q.data?.owner_only ? 'you' : 'you or the controller');
 // the queue's first hold (f: waitwords firstReason of the walk's row) in the row's words, and who clears it: a hold whose fix is your
 // answer, or a login, waits for you. DEC-b-224: a slot wait reads "waits for a free slot" (the machine's CPU / memory gate, code busy,
 // is one too), another lane's "waits for lane y's claim on <files>"; #407's words for the usage guard
+// waits (waitsOf): what the ids in its terms are now. A stage that waits for a merge nobody makes - parked by hand, or refused - says so and names
+// who lets it go: it read "waits for RUN-1916 to merge - Norn resumes it by itself" for 226 min in 8 cases (17 to 21 December). A question is
+// yours only while it is open: answered, the check-in applies it
 const SLOTS = ['kept', 'ceiling', 'reserved', 'share', 'cap', 'busy'];
-function queueHold(f) {
-  const q = /^waits for your answer \((\S+)\)/.exec(f.text)?.[1], lane = f.code === 'collide' && /^collide: \w+(?: \(([^)]*)\))?.*\blane (\S+)/.exec(f.term);
-  if (/\banswer\b/.test(f.fix ?? '')) return { why: q ? `waits for your answer to ${q}` : f.text, who: 'you' };
+function queueHold(f, waits, now) {
+  const [, id, state] = (['after', 'order'].includes(f.code) && /\b(?:run|dlv|q):(\S+?):(\w+)\b/.exec(f.term)) || [], on = waits[id] ?? {}, lane = f.code === 'collide' && /^collide: \w+(?: \(([^)]*)\))?.*\blane (\S+)/.exec(f.term);
+  if (on.kept && state === 'merged') return { why: `${f.text}; ${on.kept.words}`, who: on.kept.who };
+  if (on.q?.state === 'open') return { why: `waits for ${asksYou(on.q, now) ? 'your' : 'the'} answer to ${id}`, who: whoAnswers(on.q, now) };
+  if (on.q) return state === 'applied' && on.q.state === 'answered' ? { why: `waits for the check-in to apply your answer to ${id}`, who: 'the check-in' } : { why: `${id} is ${on.q.state}: it starts at the next fill`, who: 'Norn' };   // answered since the walk
   if (f.code === 'login') return { why: f.text, who: 'you' };
   if (['ruling', 'refused', 'unknown'].includes(f.code)) return { why: f.text, who: 'the controller' };
   if (SLOTS.includes(f.code)) return { why: 'waits for a free slot', who: 'Norn' };
@@ -105,22 +121,31 @@ function queueHold(f) {
 // one pass over the records: each lane's record, its runs and deliverables (oldest first), its questions, the worktrees by path.
 // lanesState asks it once per world: a filter of every record per lane was lanes x records
 function indexOf(world) {
-  const here = world.home?.id ?? null, ix = { here, lanes: new Map(), runs: new Map(), qs: new Map(), dlvs: new Map(), wts: new Map(), away: new Map(), refs: new Map((world.git?.branches || []).map(b => [b.name, b])) };
-  const put = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }, rulings = [];
+  const here = world.home?.id ?? null, ix = { here, lanes: new Map(), runs: new Map(), qs: new Map(), dlvs: new Map(), wts: new Map(), away: new Map(), next: new Map(), copied: new Map(), refs: new Map((world.git?.branches || []).map(b => [b.name, b])) };
+  const put = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }, rulings = [], live = [];
   for (const i of Object.values(world.items || {})) {
     laneStateCounts.scans++;
     if (i.kind === 'lane') ix.lanes.set(laneNameIn(i.id, here), i);
-    else if (i.kind === 'run' && i.data?.lane) put(ix.runs, i.data.lane, i);
+    else if (i.kind === 'run' && i.data?.lane) { put(ix.runs, i.data.lane, i); if (LIVE.includes(i.state) && i.data.role !== 'helper' && i.data.kind !== 'checkin') live.push(i); }
     else if (i.kind === 'question' && i.data?.lane) put(ix.qs, i.data.lane, i);
     else if (i.kind === 'decision' || i.kind === 'directive') rulings.push(i);
   }
   ix.cited = actedOn(rulings);   // the runs a decision or a directive names: acted on, whatever their review says (closure.mjs)
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
   for (const m of [ix.runs, ix.dlvs]) for (const a of m.values()) a.sort((x, y) => idNum(x.id) - idNum(y.id));
+  // a stage that goes on in another lane: each live run by the runs it continues (carries: the work itself) or waits for (its gates and
+  // inputs, a deliverable by the run that made it) - each as the run it is now (after.mjs follow)
+  const run = id => (id && world.items[id]?.kind === 'run' ? tipOf(world.items, world.items[id]).id : null), made = id => world.dlvs?.[id]?.history.findLast(h => ['create', 'done'].includes(h.ev) && h.data?.run)?.data.run;
+  for (const x of live) {
+    const from = new Set(CONTINUES.map(k => world.items[x.data[k]]).filter(p => p?.kind === 'run' && p.data?.lane !== x.data.lane).map(p => p.id)), after = x.data.after ?? [];
+    const gates = new Set([...after.filter(g => g.kind === 'run').map(g => run(g.id)), ...[...after.filter(g => g.kind === 'dlv').map(g => g.id), ...(x.data.inputs ?? [])].map(d => run(made(d)))].filter(id => id && !from.has(id) && world.items[id].data?.lane !== x.data.lane));
+    for (const [ids, carries] of [[from, true], [gates, false]]) for (const id of ids) put(ix.next, id, { run: x, carries });
+  }
   for (const w of world.git?.worktrees || []) ix.wts.set(key(w.path), w);
   // the other homes' copies by lane (records.mjs copyItems has put each one's lane in this home's form: a/x)
-  for (const a of Object.values(world.away || {})) for (const k of ['runs', 'dlvs']) for (const x of a[k] || []) {
+  for (const [h, a] of Object.entries(world.away || {})) for (const k of ['runs', 'dlvs']) for (const x of a[k] || []) {
     laneStateCounts.scans++;
+    ix.copied.set(h, Math.max(ix.copied.get(h) ?? 0, ts(x.updated)));   // the newest record of that home this machine holds
     if (x.data?.lane) (ix.away.get(x.data.lane) ?? ix.away.set(x.data.lane, { runs: [], dlvs: [] }).get(x.data.lane))[k].push(x);
   }
   return ix;
@@ -132,8 +157,28 @@ const prOf = (world, n) => {
   const m = d ? lastEv(d, ['merged']) : null, rv = d ? lastEv(d, ['revert']) : null;
   return { merged: m?.data?.pr === n && !(rv && ts(rv.ts) > ts(m.ts)) ? m.ts : null };
 };
+// a deliverable nothing merges now - parked by hand with a reason (DELIVERABLES-SPEC 5), or refused by the controller at its done tip (dlvmerge.mjs
+// wontLand) -> { words, who (moves it), at, parked } | null; n = its PR's number. Dropped work is no landing to wait for
+function keptOf(d, n = null) {
+  const no = wontLand(d);
+  if (!no || no.kind === 'dropped') return null;
+  const parked = no.kind === 'parked', e = lastEv(d, [parked ? 'park' : 'refuse']), by = byWho(e.by);
+  return { words: LANE_WORDS.set(`${n == null ? 'its merge' : `PR #${n}`} is ${no.kind}`, by, parked ? 'it is unparked' : 'a newer done commit is accepted', whyOf(no.why)), who: parked ? mover(by) : 'the controller', at: e.ts, parked };
+}
+const WAIT_IDS = new RegExp(`\\b(?:${['RUN', 'DLV', 'Q'].map(NID).join('|')})\\b`, 'g');
+// what the lane's queued runs wait for, by each id their walk rows name -> { id: { run: the run it is now (after.mjs follow: a queue entry starts under a new
+// id, a hand-off goes on in another), kept: why nothing merges its work (keptOf), q: the question } }
+function waitsOf(world, ix, runs) {
+  const out = {};
+  for (const r of runs) if (QUEUED.includes(r.state)) for (const t of world.queue?.rows?.[r.id]?.terms ?? []) for (const id of t.match(WAIT_IDS) ?? []) if (!out[id]) {
+    const i = world.items[id], run = i?.kind === 'run' ? tipOf(world.items, i) : null, a = run?.end?.outcome === 'done' ? answerOf(run, ix.dlvs.get(run.data?.lane) ?? []) : null, d = world.dlvs?.[id] ?? null;
+    out[id] = { run, q: i?.kind === 'question' ? i : null, kept: a && !a.merged ? keptOf(a.d, a.pr.n) : d && !mergeLatch(d)?.merged ? keptOf(d, lastEv(d, ['pr'])?.data?.number) : null };
+  }
+  return out;
+}
 /** world (PLAN 2.1), lane name -> the one lane's slice: its record, runs oldest first, deliverables, the git / queue / live facts of its
- *  runs, the PR rows of its deliverables, its questions, another home's copies of its runs and deliverables (away), the tick's archive
+ *  runs, the PR rows of its deliverables, its questions, another home's copies of its runs and deliverables (away; mine: this home's runs on the lane
+ *  of the same name; copied: that home's newest record here), the tick's archive
  *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none), the auth episodes (world.auth: authguard.mjs
  *  readAuth - LC2: an open one words a run that ended auth); a source the caller did not read stays null.
  *  ix: the world's index, when the caller asks for many lanes */
@@ -151,21 +196,31 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     for (const id of [i?.run, i?.q]) if (id && world.items?.[id]) refs[id] = world.items[id];
     if (i?.pr != null) refs[`PR #${i.pr}`] = prOf(world, i.pr);
   }
-  return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs,
+  return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs, next: Object.fromEntries(ids.filter(id => ix.next.has(id)).map(id => [id, ix.next.get(id)])),
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [],
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
-    queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
+    queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waitsOf(world, ix, runs),
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
-    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
+    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, mine: home === here ? [] : ix.runs.get(laneNameIn(lane, home)) ?? [], copied: ix.copied.get(home) ?? null, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {}, auth: world.auth ?? null };
 }
 
-// 2.2: the work runs - no helper, no check-in, no queue bookkeeping; the subject = the newest live one followed to the tip of its
-// hand-off chain, else the newest one. The chain stops at bookkeeping: a resume withdrawn before it started, or a filled queue entry,
-// is never the subject (C1 F11)
+// 2.2: the work runs - no helper, no check-in, no queue bookkeeping; the subject = what the lane does now: the run that runs (the newest of
+// two), else the one that just handed off (its supervisor starts the next session: handoffs.mjs deciding), else the one the fill claimed,
+// else the queued one that starts next, else the newest run, followed to the tip of its hand-off chain.
+// The newest live run by id was the subject: a stage queued behind the running one hid it (jobctl-now, 21 December: "Queued: RUN-2030" for
+// the 31 min RUN-2027 ran). The chain stops at bookkeeping: a resume withdrawn before it started, or a filled queue entry, is never the
+// subject (C1 F11)
 const workOf = runs => runs.filter(r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin' && !BOOKKEEPING.includes(r.state));
-function subjectOf(work, byId) {
-  const live = work.filter(r => LIVE.includes(r.state)).at(-1), s = live ?? work.at(-1) ?? null;
+// the queued run that starts next: none that waits for another live run of the lane (its after: names it, or the run it went on as: after.mjs
+// follow), then the walk's order (its rows' position), else the oldest
+function startsNext(queued, live, byId, rows) {
+  const behind = x => (x.data?.after ?? []).some(c => c.kind === 'run' && live.some(y => y !== x && y.id === tipOf(byId, byId[c.id])?.id)), free = queued.filter(x => !behind(x)), at = x => rows[x.id]?.position ?? Infinity;
+  return (free.length ? free : queued).sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)))[0] ?? null;   // a stable sort: the oldest first where the walk says nothing
+}
+function subjectOf(work, byId, rows = {}, now = Date.now()) {
+  const live = work.filter(r => LIVE.includes(r.state)), of = state => live.filter(r => r.state === state);
+  const s = of('running').at(-1) ?? work.findLast(r => deciding(r, now)) ?? of('claimed').at(-1) ?? startsNext(of('queued'), live, byId, rows) ?? work.at(-1) ?? null;
   let tip = s;
   for (const seen = new Set(); tip?.end?.outcome === 'handoff' && byId[tip.resume?.next] && !BOOKKEEPING.includes(byId[tip.resume.next].state) && !seen.has(tip.id); seen.add(tip.id)) tip = byId[tip.resume.next];
   return tip;
@@ -183,50 +238,43 @@ function whereOf(r, s) {
   const from = (key, src) => (where, what, at, o = {}) => ({ where, what, key, src, at, since: at, ...o }), rec = from('work', 'records'), dlv = from('delivery', 'records');
   if (r.drop) return rec('dropped', `dropped - ${whyOf(r.drop.why)}${branch ? ` (kept on branch ${branch})` : ''}`, lastEv(r, ['drop']).ts, { tone: 'muted' });
   if (r.landed) return rec('landed', 'landed on main', lastEv(r, ['landed']).ts, { tone: 'green', tail: `; ruled: ${whyOf(r.landed.why)}` });
-  // the deliverable that answers for r is the one whose create / done names r, else the one that names the nearest later run (r's
-  // commits went out under that done) - never a newer deliverable over the one that names r (C1 F5, capacity-ux: RUN-b-633 is DLV-b-7's,
-  // superseded, and read "landed as PR #284" from DLV-b-108). It answers from that event on (claim-orphan's guard, here once) and only up
-  // to the next stage's done after a merge: a PR opened before r's done, or merged for a later stage, is another stage's
-  let d = null, di = -1;
-  for (const x of s.dlvs) {
-    const i = x.history.findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));
-    if (i >= 0 && (!d || idNum(x.history[i].data.run) <= idNum(d.history[di].data.run))) { d = x; di = i; }
-  }
-  if (d) {
-    const rest = d.history.slice(di + 1), mi = rest.findIndex(h => h.ev === 'merged'), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut);
-    const m = after.findLast(h => h.ev === 'merged'), rv = after.findLast(h => h.ev === 'revert'), pr = after.findLast(h => h.ev === 'pr'), n = m?.data?.pr ?? pr?.data?.number ?? null;
-    const sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7), sup = d.state === 'superseded' ? lastEv(d, ['supersede']) : null;
+  // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
+  const a = answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
+  if (a) {
+    const { d, merged: m, reverted: rv } = a, sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7);
     // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
     // says whether the project installs and the install has this work (the deliverables child's receipts): the track's fourth pip
-    const row = s.dlv_rows?.rows[d.id] ?? null, url = m?.data?.url ?? pr?.data?.url ?? null;
-    const track = step => ({ track: { step, pr: n, url: /^https:\/\//.test(url ?? '') ? url : null, install: !!row?.install } });
-    if (m && rv && ts(rv.ts) > ts(m.ts)) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
+    const row = s.dlv_rows?.rows[d.id] ?? null;
+    // no PR since r's done, yet the deliverable's row names an open one: opened before it (the next stage ended while the lane's PR waited, or a run
+    // opened it before its own done), it takes r along. "awaits its merge" stood there for 179 of 1,004 done runs, 20 to 29 min each (22 December)
+    const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : a.pr;
+    const track = (step, p = { n, url }) => ({ track: { step, pr: p.n, url: /^https:\/\//.test(p.url ?? '') ? p.url : null, install: !!row?.install } });
+    // its own PR merged once the next stage had ended: no event names that merge, GitHub's answer does (deliverables.mjs prRows late)
+    const late = a.opened ? row?.late?.[a.opened.url] : null;
+    if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
+    if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
-    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
-    if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(lastEv(d, ['drop'])?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, lastEv(d, ['drop']).ts, { tone: 'muted', ...track('dropped') });
+    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
+    if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(a.dropped?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('dropped') });
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it
-    if (sup) return dlv('dropped', `superseded by ${sup.data?.by ?? 'other work'}: ${whyOf(sup.data?.why)}`, sup.ts, { tone: 'muted', ...track('superseded') });
-    // parked: the owner parked this deliverable with a reason (DELIVERABLES-SPEC 5) - still not on main, and no hold on the lane's archive
-    const parked = d.state === 'parked';
-    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
-    // the fact's time is when GitHub gave the answer (the tick's ask), never when a reader rebuilt its rows: an answer read 5 min after
-    // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; fix = the controller's (it queues the fix run, which
-    // goes first: usageguard.mjs isPrFix); read = no answer, so no one is named to move it
-    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
-    if (!row?.state) return gh(`PR #${n}: state not read from GitHub yet`, 'read');
-    if (row.auto || row.approved) return gh(`PR #${n} merges when its checks pass`);
-    // lane-pr-wait (code-heat's PR #749 read "Waits for you" while Norn waited on its rerun): with policy.pr.auto_merge on Norn merges
-    // the PR itself once its checks pass (mergeland.mjs autoMergeOpen, the tick), so it is yours only where Norn will not - the policy
-    // off, GitHub refused Norn's ask, a draft (Norn leaves drafts alone). The checks word is the tick's answer (prcache.mjs checksWord)
-    // look-pr S4: held by Norn for the controller's or the look verdict (deliverables.mjs autoOf): the controller moves it, not you
-    if (row.held) return gh(`PR #${n} open: auto-merge held (${row.held})`);
-    if (!s.auto_merge || row.refused || row.draft) return gh(`PR #${n} open, awaits your approval`, 'approve');
-    return row.checks === 'red' ? gh(`PR #${n}: checks red, the controller queues its fix run`, 'fix') : row.checks === 'pending' ? gh(`PR #${n}: checks running, merges when they pass`)
-      : row.checks === 'green' ? gh(`PR #${n}: checks green, Norn merges it on its next tick`) : gh(`PR #${n} merges when its checks pass`);
+    if (d.state === 'superseded') return dlv('dropped', `superseded by ${a.dropped?.data?.by ?? 'other work'}: ${whyOf(a.dropped?.data?.why)}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('superseded') });
+    // held back, parked or refused: still not on main, and Norn merges neither. It read "awaits its merge - Norn" for 1,621 min over 108 parks.
+    // A park alone holds nothing of the lane's archive (archiveHeld)
+    const kept = keptOf(d, n);
+    if (kept) return dlv('dlv', kept.words, kept.at, { tone: 'amber', parked: kept.parked, mover: kept.who, ...track(n == null ? 'done' : 'pr') });
+    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
+    // what the open PR waits for and who moves it (dlvmerge.mjs prWaits). The fact's time is when GitHub gave the answer (the tick's ask), never when a reader
+    // rebuilt its rows: an answer read 5 min after the PR merged is as old as it is (C3 3.1, PR #501)
+    const p = prWaits(row, s.auto_merge);
+    return { where: 'pr', pr: n, what: `PR #${n}${p.what}`, mover: { norn: 'Norn', controller: 'the controller', you: 'you' }[p.who] ?? 'unknown', ask: p.ask, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', ...track('pr') };
   }
   // git answers only for the run it scanned, after that run ended (g is null before that)
   const git = (where, what, o = {}) => ({ where, what, key: 'work', src: 'git', at, since: end, ...o });
+  // the run's own end speaks until a scan has read it (dlvmerge.mjs ownSays): nothing changed = nothing to land; else its delivery is on its way
+  const own1 = g ? null : ownSays(r, s.now);
+  if (own1 === 'none') return rec('none', 'no commit', end, { tone: 'green' });
+  if (own1 === 'due') return dlv('dlv', 'its delivery is being recorded', end, { tone: 'blue', until: ts(end) + DELIVERY_MS });
   if (!g) return git('unchecked', `not checked against git yet (${gitAge(s, end)})`, { tone: 'amber' });
   // a run is ruled when its review cites a decision or a directive, or acted at all - it cites more than the run and its reviewer, or a
   // decision / directive names the run (closure.mjs reviewKind, the one copy); the ruling's id is said where there is one
@@ -250,7 +298,11 @@ function whereOf(r, s) {
   const dis = ['no', 'gone'].includes(g.on_main) ? stopOf(r) : null;
   if (dis?.data?.intent?.kind === 'discarded') return rec('dropped', `dropped - ${intentWords(dis.data.intent)} (${plural(own, 'commit')} off main${g.on_main === 'no' && branch ? `, kept on branch ${branch}` : ''})`, dis.ts, { tone: 'muted' });
   if (g.on_main === 'gone') return git('gone', `${plural(own, 'commit')} on no branch (reset or deleted)`, { tone: 'red' });
+  if (g.on_main === 'no' && r.end?.outcome === 'handoff') return git('off', `${plural(own, 'commit')} on its branch, not on main yet: its next session goes on from them`, { tone: 'amber', next: true });
   if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
+  // no scan will ever answer for a run whose start or end commit no record holds: the controller rules on it, nobody waits for a scan
+  const lacks = !r.data?.base ? 'start' : !r.end?.head && !g.left ? 'end' : null;
+  if (lacks) return git('unchecked', `its ${lacks} commit is not on record, so git cannot tell: norn runs drop or landed rules it`, { tone: 'amber', never: true });
   return git('unchecked', 'not checked against git yet (git could not tell)', { tone: 'amber' });
 }
 // S4b: "dirty" names the files and the scan that saw them - the scan keeps the first names per worktree (branches.mjs DIRTY_NAMES),
@@ -259,8 +311,18 @@ const dirtyWords = (wt, name, at) => `${plural(wt.dirty, 'uncommitted file')} in
 /** 2.5 rules 3 and 4 alone: where a run's work is by the records (a ruling on the run, the deliverable that answers for it), no scan
  *  asked - lanepaths.mjs tickPaths reads it for the work it must never push (where: dropped) */
 export const workByRecords = (r, dlvs) => whereOf(r, { dlvs, git: null, dlv_rows: null });
+/** run -> where its work is, over the world its lane's state reads (a plan's stage rows: laneout.mjs stageWhere) */
+export const workOn = world => { const ix = indexOf(world); return r => whereOf(r, laneSnap(world, r.data?.lane, ix)); };
 // a where as the reason's full line (its stage and run named), and as a fact's words (the fact carries its run)
 const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tail ?? '') : w.where === 'none' ? `${did(r, 'done')}, no commit` : w.what);
+/** the same of a landed lane, by the work the merge brought (dlvmerge.mjs landedRuns: the merge's round, without the runs that only carried it to main), the last three runs of it by
+ *  name: "resolve landed as PR #352 (RUN-2072)" stood for stage B2 on 19 of 93 archived lanes (November and December) */
+function landedLine(c, r, w) {
+  if (!w.round) return fullOf(r, w);
+  const ids = mergeRounds(w.round.d).find(x => x.seq === w.round.seq)?.runs ?? [], of = landedRuns(ids.includes(r.id) ? ids : [...ids, r.id], id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
+  const last = of.slice(-3), names = xs => [...new Set(xs.map(x => x.data.stage))], more = names(of).length - names(last).length;
+  return last.length ? `${names(last).join(', ')}${more ? ` and ${more} earlier` : ''} ${w.what} (${last.map(x => x.id).join(', ')}${w.tail ?? ''})` : fullOf(r, w);
+}
 const shortOf = w => `${w.what}${w.tail ? ` (${w.tail.replace(/^[;,] /, '')})` : ''}`;
 // 2.3 rule 7 (DEC-b-224 (3)): a run's end word comes from the reason its record holds - who paused or stopped it and why, from its
 // `pause`, `kill` or `lost` event - never the sweep's "crash" or a bare "lost" over a recorded reason (C1 F9 RUN-b-1471, F15 RUN-b-1438).
@@ -293,7 +355,7 @@ function metOf(i, s) {
 // RUN-7 (audit) ends - the audit goes first". Never a bare "killed": to the owner it read as work discarded. A record older than S4b
 // has no intent and says so, never a guessed one
 function stopSays(ev, s) {
-  const i = ev.data?.intent, why = ev.data?.why ? short(stamp(ev.data.why)) : null, who = `stopped by ${mover(byWho(ev.by))}`;
+  const i = ev.data?.intent, why = ev.data?.why ? short(stamp(ev.data.why)) : null, who = `stopped by ${byNorn(byWho(ev.by))}`;
   return i ? `${who}: ${intentSays(i, s)}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `${who}${why ? `: ${why}` : ''} (no intent recorded)`;
 }
 // a withdrawn queue entry's intent and why, as what follows "RUN-n withdrawn:" - "for good - fixed by #424", "superseded by RUN-9 (S2)"
@@ -310,7 +372,7 @@ function endSays(r, s) {
   return `${outcomeWord(r)}${r.end?.why ? `: ${short(r.end.why)}` : ''}`;
 }
 // what follows a run that was stopped, from its record: its requeue, or nothing
-const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : 'nothing queued: the controller decides');
+const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : `${r.resume?.refused ? `not relaunched (${whyOf(r.resume.refused)})` : 'nothing queued'}: the controller decides`);
 const endWord = (r, s) => (r.end?.outcome === 'done' ? 'done,' : `${endSays(r, s)};`);
 
 // 2.3 rules 3 to 5 (S4a): a run's progress is its own. An ended run's is its record's - the count `norn done` wrote into its result and
@@ -328,35 +390,35 @@ function progressOf(c, x) {
 }
 
 // the facts beside the state, each named as what it is (2.3 rules 1-2): a withdrawn run newer than the subject (never the subject, 2.2;
-// with no subject the reason says it, noRun), the lane's other queued runs (C1 6.9, dash-speed: S13 running, S5 queued since 17:52Z),
+// with no subject the reason says it, noRun), the lane's other live runs (C1 6.9, dash-speed: S13 running, S5 queued since 17:52Z),
 // the stage before (one, muted; the build a merge subject lands is its own work, not a stage before), the lane record's park when a run
 // or its work is the state (2.5 rule 2; who and how long, DEC-b-224 (3)), the lane's open questions
 function beside(c) {
   const { s, r, work, build, park } = c, wd = r ? s.runs.findLast(x => x.state === 'withdrawn' && idNum(x.id) > idNum(r.id)) : null, we = wd ? lastEv(wd, ['withdraw']) : null;
   if (wd) c.F('withdrawn', wd, we?.ts ?? wd.updated, 'records', wdSays(we, s), 'muted');
-  for (const x of work) if (r && x.id !== r.id && QUEUED.includes(x.state)) c.F('queued', x, x.created, 'records', `since ${hhmm(x.created)}`, 'muted');
+  for (const x of work) if (r && x.id !== r.id && LIVE.includes(x.state)) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F(on ? 'running' : 'queued', x, at, 'records', `since ${hhmm(at)}`, 'muted'); }
   const bf = r ? work.findLast(x => x.id !== r.id && x.id !== build?.id && !LIVE.includes(x.state) && x.data?.stage !== r.data?.stage) : null;
   if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
+  for (const { run: x } of c.next) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F('next', x, at, 'records', `in lane ${x.data.lane}, ${x.state} since ${hhmm(at)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why))}`, 'muted');
-  // only a question marked owner_only is yours alone: a check-in rules any other (DIR-47), so it asks the controller (and an unshaped one, AS4)
-  for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${q.data?.owner_only && !shapeWaits(q, s.now) ? 'you' : 'the controller'} ${q.id} "${q.data?.title ?? ''}"`);
+  for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${whoAnswers(q, s.now)} ${q.id} "${q.data?.title ?? ''}"`);
 }
 
 /** a fact's words as a page prints them: a fact of another run than the subject's leads with its run, and its stage when it has one
  *  (2.3 rule 2), so no cell of an older run reads as the row's own; no page prints fact.words of another run without it */
 const runOf = f => `${f.run}${f.stage ? ` (${f.stage})` : ''}`;
-export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : f.key === 'queued' ? `also queued: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
+export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : ['running', 'queued'].includes(f.key) ? `also ${f.key}: ${runOf(f)} ${f.words}` : f.key === 'next' ? `next: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
 /** PLAN 2.5 rule 9, the tick's reading of a lane's answer: it archives the lane now only when `acts` holds archive (finished on probes
  *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
  *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
 export const tickArchives = (st, now) => st.acts.includes('archive') && st.facts.some(f => f.key === 'rule' && !f.after && !(ts(f.due) > now));
-/** who moves the lane next, as words ('' = nobody: it runs; unknown: an answer not read yet decides it); a paused lane says who resumes it, a finished one Norn's rule archives says
- *  so; a run stopped until another run ends or a PR merges (S4b) waits for that - who is then the run or the PR; a park Norn has (its
- *  work on main, LANE-TRUTH) asks no one */
-const MOVES = { Norn: 'Norn resumes it by itself', 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' };
-export const whoWords = st => (['nobody', 'unknown'].includes(st.who) ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
-  : st.state === 'parked' && st.who === 'Norn' ? 'it asks no one'
-  : st.state === 'paused' && st.who !== 'Norn' ? `${st.who} resume${st.who === 'you' ? '' : 's'} it` : MOVES[st.who] ?? `${st.who} moves it next`);
+/** who moves the lane next, as words ('' = nobody: it runs, or the reason names Norn's act already; unknown: an answer not read yet decides it); a paused lane says who
+ *  resumes it, one Norn's rule archives says when (the rule fact's day); a run stopped until another run ends or a PR merges (S4b) waits for that - who is then the run or
+ *  the PR; a park Norn has (its work on main, LANE-TRUTH) asks no one. Norn's act is the state's: "awaits its merge - Norn resumes it by itself" named the wrong one */
+const MOVES = { 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' }, NORN = { landing: 'merges', held: 'starts', starting: 'starts' };
+const nornMoves = st => { const rule = st.facts?.find(f => f.key === 'rule'); return st.state === 'parked' ? 'it asks no one' : rule ? rule.words.replace(/^the lane archives/, 'Norn archives it') : st.state === 'finished' ? 'Norn archives it by itself' : /\bNorn \w+s\b/.test(st.reason) ? '' : `Norn ${NORN[st.state] ?? 'resumes'} it by itself`; };
+export const whoWords = st => (['nobody', 'unknown'].includes(st.who) ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.who === 'Norn' ? nornMoves(st)
+  : st.state === 'paused' ? `${st.who} resume${st.who === 'you' ? '' : 's'} it` : MOVES[st.who] ?? `${st.who} moves it next`);
 /** a lane state as one line: the reason, then who moves it next - the Lanes row and STATUS.md print this (lane-words' line) */
 export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason} - ${w}` : st.reason; };
 
@@ -368,9 +430,10 @@ export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason
  *  the next moment a time rule can change the answer | null */
 export function laneState(s) {
   laneStateCounts.calls++;
-  const { now, record: l } = s, byId = Object.fromEntries(s.runs.map(r => [r.id, r])), work = workOf(s.runs), r = subjectOf(work, byId);
+  const { now, record: l } = s, byId = Object.fromEntries(s.runs.map(r => [r.id, r])), work = workOf(s.runs), r = subjectOf(work, byId, s.queue?.rows, now);
   const c = { s, now, l, r, work, byId, facts: [], rest: [], probed: [], until: [], acts: [], parkSaid: false,
     build: r && isMergeStage(r.data?.stage) ? work.findLast(x => !isMergeStage(x.data?.stage)) ?? null : null, park: l?.state === 'parked' ? lastEv(l, ['park']) : null };
+  c.next = r && !LIVE.includes(r.state) ? [...new Map([r, c.build].flatMap(x => s.next[x?.id] ?? []).map(n => [n.run.id, n])).values()] : [];
   c.F = (key, run, at, src, words, tone = null, more = null) => { c.facts.push({ key, run: run?.id ?? null, stage: run?.data?.stage ?? null, at: at ?? null, src, words, tone, ...more }); };
   // a source the state rests on, with its time: a probe (git, GitHub) is as old as its read; a record is read whole at every world build
   c.read = (at, src) => { c.rest.push(at); if (src === 'git' || src === 'github') c.probed.push(at); };
@@ -382,36 +445,59 @@ export function laneState(s) {
     // before its MERGE run's end, and the lane read Finished, "you", with no Archive)
     if (state === 'finished' && c.probed.every(t => ts(t) >= ts(endOf(r)))) c.acts.push('archive');
     if (s.questions.some(q => q.state === 'open')) c.acts.push('answer');
-    return { lane: s.lane, home: s.home, state, reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: s.needs.length && state !== 'archived' ? 'needs' : group,
+    // under Needs you the line says what is asked, whatever else it says: "Finished: ... - Norn archives it" and "waits for a free slot" stood there with no word of the lane's question,
+    // which only a fact beside it named (4,110 of the sampled minutes, one project, 17 to 22 December). A running lane's line is its run's
+    const needs = s.needs.length > 0 && state !== 'archived', ask = needs && !['running', 'away'].includes(state) && !s.needs.some(id => reason.includes(id)) ? s.questions.findLast(q => q.state === 'open' && s.needs.includes(q.id)) : null;
+    return { lane: s.lane, home: s.home, state, reason: ask ? `${reason}; ${ask.id} "${ask.data?.title ?? ''}" is open` : reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: needs ? 'needs' : group,
       since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? new Date(Math.min(...due)).toISOString() : null };
   };
   if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', `Archived ${a.ts.slice(0, 10)} by ${a.by}: ${whyOf(a.data?.why)}`, 'nobody', a.ts); }
   return !r ? noRun(c) : r.state === 'running' ? running(c) : QUEUED.includes(r.state) ? queued(c) : ended(c);
 }
 
-// a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2) - a run live there,
-// or its work landed there (its newest merged deliverable, not reverted since: Old, as today's row has it), or - no copy says it - the
-// scan has its branch on main (C1 round 2 F10, a/hand-landing), else nothing of it is known
+/** this home's run that took over the stage of run r of another home (a copy: records.mjs copyItems, its lane as a/x), which waits there or was withdrawn:
+ *  the newest work run of the same stage on the lane of the same name, created after it (runs: this home's, oldest first) | null */
+export const takenOver = (r, runs) => (([...LIVE, 'withdrawn'].includes(r.state) && r.data?.stage) ? workOf(runs).findLast(x => x.data?.lane === laneNameIn(r.data.lane, r.home) && x.data.stage === r.data.stage && ts(x.created) > ts(r.created)) ?? null : null);
+// a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2). First its work went on here: this home ran
+// the stage that waits there, or ran on the lane of that name after that home parked it (22 December: home a, paused for 10 days, read "1 run queued there -
+// home a moves it next" for four stages merged here a week before); a run that still waits there would do that work twice once that home runs again, and only
+// that home can withdraw it. Then a run live there; the lane's park; its work landed there (its newest
+// merged deliverable, not reverted since: Old, as today's row has it), or - no copy says it - the scan has its branch on main (C1 round 2 F10, a/hand-landing);
+// else its newest run there. Only a run that waits, or work nobody says landed, is that home's to move; a line that rests on an old copy says its age
 function away(c) {
-  const { s, l } = c, a = s.away ?? { runs: [], dlvs: [] }, said = (what, since = l?.created, group = undefined) => c.out('away', `At home ${s.home}: ${what}`, `home ${s.home}`, since, group);
-  for (const st of ['running', ...QUEUED]) { const n = a.runs.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there`, n.at(-1).created); }
+  const { s, l, now, park } = c, h = s.home, a = s.away ?? { runs: [], dlvs: [] }, there = a.runs.filter(x => x.state !== 'filled').sort((x, y) => ts(x.created) - ts(y.created)), last = there.at(-1) ?? null;
+  const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
+  const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), took = live.length ? null : (last && takenOver(last, s.mine)) ?? (park ? workOf(s.mine).findLast(x => ts(x.created) > ts(park.ts)) : null);
+  if (took) { const twice = QUEUED.includes(last?.state) ? last.id : null;
+    return c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}${twice ? `; ${twice} still waits in home ${h}'s queue: withdraw it there before that home runs again` : ''}`, 'nobody', took.created, twice ? 'away' : 'old'); }
+  const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayOf(s.copied)})` : '';
+  if (live.length && !aged) c.until.push(s.copied + D);
+  for (const st of ['running', ...QUEUED]) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
+  if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why)), park.ts);
   const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = a.dlvs.map(merged).findLast(Boolean), sha = String(m?.data?.merge_commit ?? '').slice(0, 7);
-  if (m) return said(m.data?.pr != null ? `landed there as PR #${m.data.pr}` : `landed there on main${sha ? ` (merge ${sha})` : ''}`, m.ts, 'old');
+  if (m) return said(m.data?.pr != null ? `landed there as PR #${m.data.pr}` : `landed there on main${sha ? ` (merge ${sha})` : ''}`, m.ts, { group: 'old' });
   // a reverted deliverable is off main though git ancestry still reads its branch merged (road-hardening S5)
-  const b = a.dlvs.some(x => lastEv(x, ['revert'])) ? null : s.git?.branches.find(x => x.merged), last = (b?.local ?? b?.remote)?.last;
-  return b ? said(`its branch ${b.name} is on main`, last ? new Date(last).toISOString() : s.git.at, 'old') : said('no run of it known here');
+  const b = a.dlvs.some(x => lastEv(x, ['revert'])) ? null : s.git?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
+  if (b) return said(`its branch ${b.name} is on main`, tip ? new Date(tip).toISOString() : s.git.at, { group: 'old' });
+  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayOf(endMs(last) || last.updated)}`, last.updated, home) : said('no run of it known here', undefined, home);
 }
 
+// the tick's rule in words: when it archives the lane - by the calendar the date is read on ("in 1 day (21 Dec)" stood there on 21 December) - and the next moment these words change
+const archivesOn = (now, due) => { const left = Math.floor(due / D) - Math.floor(now / D); return `the lane archives ${due <= now ? 'at the next tick' : left > 0 ? `in ${plural(left, 'day')} (${dayOf(due)})` : `today at ${hhmm(new Date(due).toISOString())}`}`; };
+const rollOver = (now, due) => Math.min((Math.floor(now / D) + 1) * D, due);
 // no run of `work` at all: another home's lane, a parked lane (by its park, PLAN 2.4 row 11 before row 16), a check-in's orphan, a lane whose runs were all withdrawn before they started (the
 // reason names the newest and its why - C1 F8, worker-mcp-servers RUN-b-1446), a new lane, a lane idle by its rule
 function noRun(c) {
   const { s, l, now } = c, wd = s.runs.findLast(x => x.state === 'withdrawn'), we = wd ? lastEv(wd, ['withdraw']) : null, from = we?.ts ?? l?.created, age = now - ts(from);
   if (s.home !== s.here) return away(c);
   if (c.park) return byPark(c);
+  // a day to start its first run: workers-box-colors was archived 15 min after its check-in made it, and its first run was dispatched 9 min later (5 December)
   if (!s.runs.length && s.maker?.data?.kind === 'checkin' && s.maker.state !== 'running') {
-    c.F('rule', null, l.created, 'records', 'the lane archives at the next tick: its check-in dispatched nothing');
+    const due = ts(l.created) + D;
+    c.F('rule', null, l.created, 'records', archivesOn(now, due), null, { due: new Date(due).toISOString() });
+    if (due > now) c.until.push(rollOver(now, due));
     c.acts.push('archive');
-    return c.out('new', 'No run: its check-in dispatched nothing - archives at the next tick', 'Norn', l.created);
+    return c.out('new', 'No run: its check-in dispatched nothing', 'Norn', l.created);
   }
   const gone = wd ? `${wd.id} withdrawn: ${wdSays(we, s)}` : null, next = nextKnown(s);
   // the words count whole hours: the answer changes at the rule's hour, then once an hour
@@ -419,6 +505,12 @@ function noRun(c) {
   c.until.push(ts(from) + Math.max(s.idle_h, Math.floor(age / H) + 1) * H);
   if (age > s.idle_h * H) return c.out('new', gone ? `No run: ${gone}` : `Idle: no run for ${Math.floor(age / H)} h - start it, park it or archive it`, 'the controller', from, 'old');
   return c.out('new', next ? LANE_WORDS.unqueued(next, gone ?? 'no run yet') : gone ? `No run: ${gone}` : 'No run yet', 'the controller', from);
+}
+// the lane's open question that decides - the newest that is yours, else the newest - with how many more there are; a brief written and not queued is
+// the next stage (nextKnown), no question
+function openAsk(c) {
+  const qs = c.s.questions.filter(q => q.state === 'open' && q.data?.ask?.kind !== 'not-queued'), q = qs.findLast(x => asksYou(x, c.now)) ?? qs.at(-1);
+  return q ? { q, yours: asksYou(q, c.now), words: `${q.id} "${q.data?.title ?? ''}"${qs.length > 1 ? ` (+ ${qs.length - 1} more)` : ''}` } : null;
 }
 // the next stage known for the lane, as the stage it waits to queue: a brief its run wrote and nobody queued (an open question of ask
 // kind not-queued: laneout.mjs ownerAsks, posted by runasks.mjs), else the roadmap's first entry left; null = none known
@@ -431,39 +523,44 @@ function nextKnown(s) {
 // since = its start event, never a queue entry's or an earlier round's
 function running(c) {
   const { s, r, now, byId } = c, lv = s.live[r.id] ?? {}, age = lv.hb_age_ms ?? 0, since = lastEv(r, ['start'])?.ts ?? r.created, pz = r.pause ? lastEv(r, ['pause']) : null;
-  // the sweep's evidence (runs.hbLate: CPU, or output moving) is what tells a late beat from a dead run; the lost line counts minutes
-  if (!pz && age > STALE_MS && !lv.late) { c.until.push(now + MIN); return c.out('failed', `${r.id} lost: no heartbeat for ${Math.round(age / MIN)} min`, 'the controller', r.updated); }
-  if (!pz) c.until.push(lv.late ? now + 1 : now - age + STALE_MS);   // a late line counts seconds; a fresh beat is stale at this moment if none follows
+  // the sweep's evidence (runs.hbLate: CPU, or output moving) is what tells a late beat from a silent one. A silent run is no lost one before the sweep has judged it
+  // at the tick: "lost: no heartbeat for 2 min - the controller moves it next" stood over runs of which 15 of 19 beat again (one project, December), while the Runs page
+  // and the header said running. Its line counts the minutes
+  const silent = !pz && age > STALE_MS && !lv.late;
+  if (!pz) c.until.push(silent ? now + MIN : lv.late ? now + 1 : now - age + STALE_MS);   // a late line counts seconds; a fresh beat is stale at this moment if none follows
   progressOf(c, r);
   // a run asked to pause (pause.mjs: it hands off at a clean point, and that hand-off is never auto-resumed) says who, how long, why and
   // what follows (DEC-b-224 (3), C1 F9) - also once its beat goes quiet over the hand-off: the sweep's `lost` is the record's word, not ours
   if (pz) { const who = byWho(pz.by);
     return c.out('running', LANE_WORDS.set('Paused', who, pauseUntil(pz, r, who, s), whyOf(pz.data?.why), `${r.id} hands off, then resumes at the front`), 'nobody', since); }
-  const late = lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
+  const late = silent ? ` - no heartbeat for ${Math.round(age / MIN)} min; Norn's sweep judges it at the next tick` : lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
   const ho = handoffOf(r, byId, { talked: () => lv.talked ?? true, now });
   return c.out('running', ho?.step === 'starting' ? `Hand-off in progress - session ${ho.session} starting${late}` : `${r.id} running${r.data?.stage ? ` stage ${r.data.stage}` : ''} (${whoRan(r)})${late}`, 'nobody', since);
 }
 
-// a queued subject: paused by a person, the merge of a done build, claimed by the fill, held by the fill walk's first reason, or ready.
-// Among the lane's queued runs the one the fill walk has a row for gives the lane its hold (lane-words): the subject's own row, else
-// the newest other queued run's, said as that run's ("behind RUN-n: ...") - the subject stays the newest live run (2.2)
+// what the PAUSED file holds (then: what follows its end); one that names no one says so, and whoever set it resumes it
+function heldByPause(c, then, at) {
+  const { pause } = c.s, who = pause?.by == null ? null : byWho(pause.by);
+  c.acts.push('resume');
+  return c.out('paused', LANE_WORDS.set(who ? 'Paused' : 'Paused (the PAUSED file names no one)', who, `${who === 'you' ? 'you resume' : 'resumed'} (norn resume)`, whyOf(pause?.why), then), who ? mover(who) : 'whoever set the PAUSED file', pause?.at ?? at);
+}
+// a queued subject (the run that starts next: 2.2): paused by a person, the merge of a done build, claimed by the fill, held by the fill
+// walk's first reason, or ready
 function queued(c) {
-  const { s, r, now, byId, build, work } = c, at = r.created, claimed = r.state === 'claimed', rows = s.queue?.rows ?? {};
-  const hr = rows[r.id] ? r : work.findLast(x => x.state === 'queued' && rows[x.id]) ?? r, row = rows[hr.id] ?? null, f = row && !row.ready ? firstReason(row) : null, behind = hr === r ? '' : `behind ${hr.id}: `;
-  // a PAUSED file holds every start: read by the caller, or said by the walk's row (its first reason `paused`) when the file was not.
-  // One that names no one says so, and whoever set it resumes it
+  const { s, r, now, byId, build } = c, at = r.created, claimed = r.state === 'claimed', row = s.queue?.rows[r.id] ?? null, label = id => { const t = s.waits[id]?.run; return t ? `${t.id}${tag(t)}${t.data?.lane && t.data.lane !== s.lane ? ` of lane ${t.data.lane}` : ''}` : id; }, f = row && !row.ready ? firstReason(row, { label }) : null;
+  // a PAUSED file holds every start: read by the caller, or said by the walk's row (its first reason `paused`) when the file was not
   if (!claimed && (holdsStarts(s.pause) || f?.code === 'paused')) {
-    const who = s.pause?.by == null ? null : byWho(s.pause.by);
-    c.acts.push('resume');
     c.F('hold', null, s.pause?.at ?? s.queue?.at ?? null, 'queue', `the lane's queued run waits behind the PAUSED file${s.pause ? ` (mode ${s.pause.mode})` : ''}`);
-    return c.out('paused', LANE_WORDS.set(who ? 'Paused' : 'Paused (the PAUSED file names no one)', who, `${who === 'you' ? 'you resume' : 'resumed'} (norn resume)`, whyOf(s.pause?.why), `then ${r.id}${tag(r, 'stage ')} starts at a fill`),
-      who ? mover(who) : 'whoever set the PAUSED file', s.pause?.at ?? at);
+    return heldByPause(c, `then ${r.id}${tag(r, 'stage ')} starts at a fill`, at);
   }
   if (build?.end?.outcome === 'done') {
     const w = whereOf(build, s);
     progressOf(c, build);
-    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
-    return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is ${claimed ? 'starting' : 'queued'}`, 'Norn', at);
+    if (w.until) c.until.push(w.until);
+    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}), ...(w.parked ? { parked: true } : {}) });
+    // parked by hand, or refused: nothing merges it, whatever is queued for it, and whoever holds it moves it
+    const kept = !claimed && w.where === 'dlv' && w.mover ? w : null;
+    return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is ${claimed ? 'starting' : 'queued'}${kept ? `; ${kept.what}` : ''}`, kept?.mover ?? 'Norn', at);
   }
   // a run the fill claimed is on its way to its start: never held, whatever the walk's last row said of it
   if (claimed) return c.out('starting', LANE_WORDS.queued(r, 'starting now: the fill claimed it'), 'Norn', at);
@@ -478,11 +575,13 @@ function queued(c) {
     c.F('hold', r, lastEv(prev, ['end'])?.ts, 'records', why);
     return c.out('held', LANE_WORDS.queued(r, why), vendor ? 'Norn' : 'you', at);
   }
+  // no row yet of the next session: the walk is minutes old, and the hand-off goes on
+  if (!row && ho?.step === 'queued') return c.out('starting', `Hand-off in progress - session ${ho.session} queued`, 'Norn', at);
   if (!row) return c.out('held', LANE_WORDS.queued(r, s.queue ? 'not in the fill walk yet' : 'the fill walk is not read yet'), 'Norn', at);
-  if (row.ready) return c.out('starting', ho?.step === 'queued' ? `Hand-off in progress - session ${ho.session} queued` : LANE_WORDS.queued(r, `${behind}starts at the next fill`), 'Norn', at);
-  const h = queueHold(f);
-  c.F('hold', r, s.queue.at, 'queue', `${behind}${h.why}`);
-  return c.out('held', LANE_WORDS.queued(r, `${behind}${h.why}`), h.who, at);
+  if (row.ready) return c.out('starting', ho?.step === 'queued' ? `Hand-off in progress - session ${ho.session} queued` : LANE_WORDS.queued(r, 'starts at the next fill'), 'Norn', at);
+  const h = queueHold(f, s.waits, now);
+  c.F('hold', r, s.queue.at, 'queue', h.why);
+  return c.out('held', LANE_WORDS.queued(r, h.why), h.who, at);
 }
 
 // the lane's park as the state (PLAN 2.4 row 11): on its question still open, on your answer the next check-in applies, else Parked with
@@ -523,15 +622,19 @@ function ended(c) {
   // S4b: the intent of whoever stopped it from outside - waits: paused or blocked; closes: superseded, withdrawn or discarded
   const pq = parkQ(c), sv = stopOf(r), it = sv?.data?.intent ?? null, waits = ['paused', 'blocked'].includes(it?.kind), closes = !!it && !waits;
   progressOf(c, wr);
-  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
+  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}), ...(w.parked ? { parked: true } : {}) });
   c.read(w.at, w.src);
+  if (w.until) c.until.push(w.until);
+  // the next session is on its way, whatever the lane's record or a question says: the hand-off is said, never the stop it looks like
+  const ho = handoffOf(r, c.byId, { now });
+  if (ho?.step === 'ending') { c.until.push(endMs(r) + HANDOFF_WAIT_MS + 1); return c.out('starting', `Hand-off in progress - session ${ho.session} next`, 'Norn', at, 'running'); }
   if (['open', 'answered'].includes(pq?.state)) return byPark(c);
   // a park set after the work reached main stands (C1 round 2 F16, rate-override: reviewed, then parked to wait for lane-words); a
   // landing after the park still finishes the lane (scenarios 7 and 8)
   if (SETTLED.includes(w.where) && !(park && ts(park.ts) > ts(at))) return settled(c, w, at, wr);
-  // only a question marked owner_only waits for you: any other open question is a fact beside the run's own state (the controller's)
-  const oq = s.questions.filter(q => q.state === 'open' && q.data?.owner_only && !shapeWaits(q, s.now)).at(-1), red = r.end?.dod?.ok === false, pz = r.resume?.next ? null : pausedOf(r);
-  if (oq) return c.out('waits-you', `Waits for you: ${oq.id} "${oq.data.title}"`, 'you', oq.created);
+  // only a question marked owner_only waits for you alone: any other open question is a fact beside the run's own state
+  const ask = openAsk(c), red = r.end?.dod?.ok === false, pz = r.resume?.next ? null : pausedOf(r);
+  if (ask?.yours) return c.out('waits-you', `Waits for you: ${ask.words}`, 'you', ask.q.created);
   if (park) return byPark(c);
   // a run a person paused waits, it did not fail (DEC-b-224 (3), C1 F9): who, how long, why, and what follows - its hand-off is never
   // auto-resumed (pause.mjs: norn resume RUN-n queues it at the front); recorded lost before the hand-off was, nothing can resume from it
@@ -541,34 +644,43 @@ function ended(c) {
     return c.out('paused', LANE_WORDS.set(`${r.id} paused`, by, lost ? null : pauseUntil(pz, r, by, s), whyOf(pz.data?.why),
       lost ? `its hand-off was not recorded (its heartbeat stopped at ${hhmm(lost.ts)}); ${follow(r)}` : `nothing queued: it resumes${file ? ` from ${file}` : ''} at the front`), lost ? 'the controller' : mover(by), at);
   }
+  // its work goes on in another lane: that run moves it, whatever word this one ended on
+  const on = done ? null : c.next.find(n => n.carries)?.run;
+  if (on) return c.out('idle', LANE_WORDS.idle(`${head}; its work goes on in lane ${on.data.lane} (${on.id})`), on.id, at);
+  // a hand-off with no next session: Norn refused to start one (its limit, the policy, the usage guard), or no supervisor decided. The
+  // stage waits for the controller to queue it - no failure, and nothing to open a pull request for or to drop
+  if (o === 'handoff' && !r.resume?.next) {
+    if (!r.resume) c.acts.push('resume');
+    return c.out('handoff', LANE_WORDS.unqueued(`session ${sessionOf(r) + 1}${r.data?.stage ? ` of ${r.data.stage}` : ''}`, r.resume ? `${r.id} handed off, not resumed by itself (${short(r.resume.refused)})` : `${r.id} handed off at ${hhmm(endOf(r))} and nothing started it (norn resume ${r.id})`), 'the controller', at);
+  }
   // stopped from outside: the record's own reason and what follows (C1 F15) - never "crash" for a run Norn stopped. S4b: the state
   // follows the intent. paused and blocked wait for what clears them (waiting). superseded, withdrawn and discarded are no failure and
   // the stop asks nothing: where the run's work is decides below, as for a run that ended by itself. No intent - a record older than
   // S4b, or a death the sweep found - is failed, and the controller decides
   if (waits) return waiting(c, sv, it, w, at);
+  // died (its supervisor gone, a reboot): Norn's next tick relaunches it, or its verdict says why not - "nothing queued: the controller decides" was said
+  // of 8 such runs for up to 14 min each. Under Pause everything the tick ends before it looks
+  if (relaunchable(r, now) && stopsTick(s.pause)) return heldByPause(c, `then Norn relaunches ${r.id} (${endSays(r, s)}), or says why not`, at);
+  if (relaunchable(r, now)) { c.until.push(endMs(r) + LOST_RESUME_MAX_AGE_MS + 1); return c.out('starting', `${r.id} ${endSays(r, s)}; Norn relaunches it at its next tick, or says why not`, 'Norn', at); }
   if (!closes && (['lost', 'killed'].includes(r.state) || r.end?.outcome_source === 'sweep')) return c.out('failed', `${r.id} ${endSays(r, s)}${w.nothing ? `; ${w.what}` : ''}; ${follow(r)}`, 'the controller', at);
   // PLAN 2.4 row 4 (C1 F12): a login only you can renew; a vendor outage clears by itself (authguard.mjs: the held runs resume)
   if (o === 'auth') return authClassOf(r, s.auth) === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
-  // a PR GitHub has not answered for may wait for you or merge by itself: who moves it is unknown, and the line names no one (C3 3)
-  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, { read: 'unknown', fix: 'the controller' }[w.need] ?? 'Norn', at);
-  // a lane held (norn lane claim) for a check: its holder moves it next (MAIL-b-388, solve-shack view3d-wgpu-plan S4)
-  const hold = holdOf(l, now);
-  if (done && w.where === 'dlv' && hold) {
-    const words = `held by ${holdWho(hold)} until ${hhmm(hold.until)}${hold.why ? ` (${hold.why})` : ''}`;
-    c.until.push(ts(hold.until));
-    c.F('hold', null, hold.ts, 'records', `the lane is ${words}`);
-    return c.out('landing', `${head}: awaits its merge - ${words}`, holdWho(hold), hold.ts);
+  // its way to main, moved by whom its own answer names (you; the controller; Norn; unknown: a PR GitHub has not answered for may wait for you or merge by itself, C3 3). A lane
+  // held (norn lane claim) for a check says so: its holder moves a merge nobody else holds (MAIL-b-388); an open PR merges under the hold
+  if (done && ['pr', 'dlv'].includes(w.where)) {
+    const hold = holdOf(l, now), words = hold ? `held by ${holdWho(hold)} until ${hhmm(hold.until)}${hold.why ? ` (${hold.why})` : ''}` : null;
+    if (hold) { c.until.push(ts(hold.until)); c.F('hold', null, hold.ts, 'records', `the lane is ${words}`); }
+    if (w.ask) return c.out('waits-you', `Waits for you: ${w.ask} PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at);
+    return c.out('landing', `${head}: ${w.what}${hold ? ` - ${w.mover ? 'the lane is ' : ''}${words}` : ''}`, w.mover ?? (hold ? holdWho(hold) : 'Norn'), w.where === 'dlv' && w.mover ? w.at : hold && !w.mover ? hold.ts : at);
   }
-  if (done && w.where === 'dlv') return c.out('landing', `${head}: awaits its merge`, 'Norn', at);
   if (w.where === 'reverted') return c.out('off-main', `${head}: ${w.what}`, 'the controller', at, 'land');
   if (w.where === 'off') c.acts.push('open-pr');
   if (['off', 'gone'].includes(w.where)) return c.out('off-main', `${head}; ${w.what}`, 'the controller', at, done ? 'land' : 'stopped');
   // not read by a scan yet: "not checked", never "nothing lost" (2.5 rule 8) - also of a run stopped for good
-  if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done ? did(wr, 'done') : head}; ${w.what}`), 'Norn (the next scan)', at);
+  if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done ? did(wr, 'done') : head}; ${w.what}`), w.never ? 'the controller' : 'Norn (the next scan)', at);
   // S4b: stopped for good before it did anything - no commit and a clean worktree, both read after its end: nothing is off main
   if (closes && w.nothing) return settled(c, w, at, wr);
-  if (o === 'handoff' && !r.resume) c.acts.push('resume');
   return c.out('stopped', `${head}; ${w.what}`, 'the controller', at);
 }
 
@@ -588,7 +700,7 @@ function waiting(c, sv, it, w, at) {
 // needs evidence for every piece - no uncommitted file (git read after the end), the roadmap read and no stage left, nothing live, every
 // other ended run of `work` closed or dropped by the same rules - and the first piece missing is named, the lane staying idle
 function settled(c, w, at, wr) {
-  const { s, l, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : fullOf(wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
+  const { s, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : landedLine(c, wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
   const dirty = scanned ? s.git.worktrees.find(x => key(x.path) === key(wt) && x.dirty > 0) : null, idle = (what, who = 'the controller') => c.out('idle', what, who, at);
   if (dirty && !s.runs.some(x => LIVE.includes(x.state) && x.data?.worktree === wt)) {
     const words = `${dirtyWords(dirty, wt, s.git.at)}, no run uses it`;
@@ -596,30 +708,32 @@ function settled(c, w, at, wr) {
     c.read(s.git.at, 'git');
     return c.out('off-main', `${full}; ${words}`, 'the controller', at, 'stopped');
   }
+  // an open question keeps the lane, whatever became of its work: the answer may name the next stage, and a finished lane is archived. files-view read
+  // "Finished: S11e landed ... - Norn archives it by itself" for 34.6 h under three open questions; the next stage ran once they were answered (20 December)
+  const ask = openAsk(c);
+  if (ask?.yours) return c.out('waits-you', `Waits for you: ${ask.words}; ${full}`, 'you', ask.q.created);
   // a dropped work is finished whatever the roadmap says: the ruling closed the lane's part (lane-words; C1 round 2 R4.1, stuck-rule).
   // Else a next stage known - a brief written and not queued, or the roadmap's - keeps the lane idle, and so does a roadmap not read
   const next = w.where === 'dropped' ? null : nextKnown(s);
-  if (next) return idle(LANE_WORDS.unqueued(next, full));
-  if (w.where !== 'dropped' && s.roadmap === null) return idle(LANE_WORDS.idle(`${full}; next stage unknown (the roadmap is not read yet)`));
+  if (next) return idle(LANE_WORDS.unqueued(next, `${full}${ask ? `; ${ask.words} is open` : ''}`));
+  if (ask) return idle(LANE_WORDS.idle(`${full}; ${ask.words} is open`), whoAnswers(ask.q, now));
+  const on = c.next[0]?.run;
+  if (w.where !== 'dropped' && s.roadmap === null) return on ? idle(LANE_WORDS.idle(`${full}; the next stage is in lane ${on.data.lane} (${on.id})`), on.id) : idle(LANE_WORDS.idle(`${full}; next stage unknown (the roadmap is not read yet)`));
   if (!scanned) return idle(LANE_WORDS.idle(`${full}; its worktree is not checked yet (${gitAge(s, end)})`), 'Norn (the next scan)');
   c.read(s.git.at, 'git');
   const live = s.runs.find(x => LIVE.includes(x.state));
   if (live) return idle(LANE_WORDS.idle(`${full}; ${live.id} (${live.data?.role ?? live.data?.kind ?? 'run'}) is ${live.state}`), 'nobody');
   // an older run stopped before it did anything left nothing off main: it is closed (S4b)
   for (const x of work) if (x.id !== r.id && x.id !== wr.id) { const wx = whereOf(x, s); if (!SETTLED.includes(wx.where) && !wx.nothing) return idle(LANE_WORDS.idle(`${full}; ${x.id}${tag(x)} is not closed: ${wx.what}`)); }
-  // finished. The rule fact is the tick's rule for work a deliverable landed (lifecycle.mjs tickLanes acts on it; C1 F7): a parked lane, or one
-  // whose last run ended without DONE, archives at the next tick; a done lane ages out archive_days after its run's end - the fact says
-  // that day and carries it (due), and the answer changes when the day count drops. A done run that made no commit ages out the same
-  // way (Q-b-128 a, DEC-b-328: nothing is left to land, as before S3a). A dropped lane, one landed with no deliverable, or a policy with
-  // no archive days has no rule: it waits for your Archive
-  const aged = r.end?.outcome === 'done' && l?.state !== 'parked', due = ts(end) + s.archive_days * D, left = Math.ceil((due - now) / D);
-  const rule = (w.by === 'dlv' || (w.where === 'none' && wr.end?.outcome === 'done')) && (!aged || s.archive_days > 0);
+  // finished. The rule fact is the tick's rule (lifecycle.mjs tickLanes acts on it; C1 F7), one for every finished lane: it archives archive_days after its run's end - the fact says that day
+  // and carries it (due), and the answer changes when the day count drops. A parked lane went at the next tick, its worktree with it: 7 of 10 such archives were taken back. A dropped lane, and one
+  // landed with no deliverable, had no rule: "you move it next" stood in a group nobody opens for up to 168 h (22 December). A policy with no archive days leaves them to your Archive
+  const due = ts(end) + s.archive_days * D, rule = s.archive_days > 0;
   // DEC-99 (Sappers RUN-87): a run that ended without DONE is the check-in's to review before the tick archives its lane - the archive
-  // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review
-  const review = rule && r.end?.outcome !== 'done' && !r.review;
-  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : aged && left > 0 ? `the lane archives in ${plural(left, 'day')} (${dayOf(due)})` : 'the lane archives at the next tick', null,
-    review ? { after: 'review' } : aged ? { due: new Date(due).toISOString() } : null);
-  if (rule && aged && left > 0) c.until.push(due - (left - 1) * D);
+  // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review. A ruling on the run (dropped, landed), or a stop for good, says no resume comes
+  const review = rule && r.end?.outcome !== 'done' && !r.review && !r.drop && !r.landed && w.where !== 'dropped' && !w.nothing;
+  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : archivesOn(now, due), null, review ? { after: 'review' } : { due: new Date(due).toISOString() });
+  if (rule && !review && due > now) c.until.push(rollOver(now, due));
   c.until.push(ts(at) + D);
   return c.out('finished', LANE_WORDS.finished(full), review ? 'the check-in' : rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
 }
@@ -648,7 +762,7 @@ export function archiveHeld(s, onMain = []) {
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
 // words read (late or not, talked, stale or not), never by its ages: a heartbeat ticking recomputes nothing
 const MEMO = new WeakMap();
-const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
+const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.auth, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
   JSON.stringify([w.pause ?? null, w.needs ?? null, Object.entries(w.live || {}).map(([id, v]) => [id, !!v.late, v.talked ?? null, (v.hb_age_ms ?? 0) > STALE_MS])])];
 /** world -> one laneState per lane record, in the records' order (an archived lane only with all: its state is one line, asked for
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:
@@ -664,24 +778,24 @@ export function lanesState(world, { all = false } = {}) {
   return rows;
 }
 
+/** the last moment an answer kept for these records (a fold's items) ran out by the clock, ms (0 = none did): no file changes then, so an open
+ *  page is told by this (routes/lanes.mjs) */
+export const lanesLapse = (items, now) => Math.max(0, ...Object.values(MEMO.get(items) ?? {}).map(m => m.until).filter(t => t <= now));
+
 // ---------- the one reader ----------
+/** the fill walk's rows as world.queue, { at, rows: { RUN-n: { ready, terms, position } } }: from the walk itself, the digest's queued rows or
+ *  the plan's Up next - each a list in fill order, which is the position; a row with no terms was not walked and says nothing */
+export const queueOfWalk = (at, rows) => ({ at: new Date(at).toISOString(), rows: Object.fromEntries(rows.map((r, i) => [r.id, r.terms && { ready: r.ready, terms: r.terms, position: i + 1 }]).filter(([, r]) => r)) });
 /** the derived roadmap items (roadmap.mjs itemsOf(buildTree): [{ id, links, status, stages }]) -> world.roadmap, { lane: [{ item, stage }] }:
- *  what is left to queue on each linked lane ([] = nothing). Only a stage of state `planned` (declared, no run yet) is work left: a stage
- *  that ran and did not land is its own lane's state (C1 round 2 R4: stuck-rule was handed a/meta-catch's stopped S1, speed-inbox
- *  dash-speed's S13 in hand-off). An open item's next stage (planned.mjs nextStage, the one rule the Planned rows read too: its first
- *  planned stage by its first word, as roadmap.mjs matches a run to it, not the declared line) is left for a linked lane none of its stages ran on, and for the one lane that ran them when no other lane ran
- *  one; an item whose stages ran on several lanes leaves it to none of those (RM-b-87: the newest run's lane - stage-model, before it
- *  merge-only-branch - is no owner of S1; the records name none, a lane named on a declared stage would). Its known cost: such a lane
- *  reads Finished between stages (dash-speed, RM-b-82). An item that names no stage leaves itself (stage null) to a lane with no run.
- *  For a caller that built the tree - it asks git, so laneWorld does not */
+ *  what is left to queue on each lane ([] = nothing, for a linked lane too). Only a stage of state `planned` (declared, no run yet) is work left: a
+ *  stage that ran and did not land is its own lane's state (C1 round 2 R4: stuck-rule was handed a/meta-catch's stopped S1, speed-inbox
+ *  dash-speed's S13 in hand-off). Whose a stage is: planned.mjs stageLanes, the one rule the Planned rows read too. For a caller that built
+ *  the tree - it asks git, so laneWorld does not */
 export function roadmapLeft(items, here = null) {
-  const out = {}, name = x => laneNameIn(`L:${x}`, here);
+  const out = {};
   for (const i of items || []) {
-    const ran = new Set((i.stages || []).filter(x => x.lane && x.run).map(x => name(x.lane))), stage = nextStage(i).key, open = !['shipped', 'dropped'].includes(i.status);
-    for (const x of i.links || []) if (String(x).startsWith('lane:')) {
-      const l = name(String(x).slice(5)), a = out[l] ??= [];
-      if (open && (ran.has(l) ? stage !== null && ran.size === 1 : true)) a.push({ item: i.id, stage });
-    }
+    for (const l of linkedLanes(i, here)) out[l] ??= [];
+    for (const [l, stages] of stageLanes(i, here)) for (const stage of stages) (out[l] ??= []).push({ item: i.id, stage });
   }
   return out;
 }

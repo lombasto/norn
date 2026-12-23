@@ -23,7 +23,7 @@ test('readers of stop syntax, run errors, CPU, beats and locks do not import the
     'engine/lib/branches.mjs', 'engine/lib/status.mjs', 'engine/lib/headcount.mjs', 'engine/lib/homecaps.mjs',
     'engine/lib/runstats.mjs', 'engine/dash/routes/shell.mjs', 'tests/heartbeat.test.mjs',
     'engine/lib/agents.mjs', 'engine/lib/deliverables.mjs', 'engine/lib/lanes.mjs', 'engine/lib/beat.mjs', 'engine/dash/routes/runs.mjs',
-    'engine/bin/cmd/planning.mjs', 'engine/bin/cmd/shared.mjs', 'engine/bin/cmd/ops.mjs', 'tests/collide.test.mjs',
+    'engine/bin/cmd/planning.mjs', 'engine/bin/cmd/shared.mjs', 'tests/collide.test.mjs',
     'engine/lib/kills.mjs', 'engine/dash/routes/controller.mjs', 'tests/deadruns.test.mjs', 'tests/tree-kill.test.mjs',
     'tests/kill-receipts.test.mjs', 'tests/overview-truth.test.mjs',
     'engine/dash/server.mjs', 'engine/dash/routes/lanes.mjs', 'engine/bin/cmd/deploy.mjs', 'engine/bin/cmd/setup.mjs', 'engine/bin/cmd/sync.mjs',
@@ -193,6 +193,26 @@ test('stat-dirty: every `status --porcelain` under engine/lib passes its lines t
   const grep = (...a) => execFileSync('git', ['-C', REPO, 'grep', '-l', ...a, '--', 'engine/lib'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean);
   const onRule = new Set(grep('-E', '\\b(sizeOnly|dirtyLines|dirtyLinesAsync)\\('));
   assert.deepEqual(grep('-F', "'status', '--porcelain").filter(f => !onRule.has(f)), Object.keys(NAMED));
+});
+
+// a bare "write a temp file, rename it" loses the write when a backup or a dashboard read holds the file for a moment, and once ended three
+// whole ticks at STATUS.md (Dec 2026): a file is replaced by atomicWrite, or the rename is named here with what it is instead
+test('atomic write: no module under engine/ renames a file by itself, but the ones named here with their reason', () => {
+  const NAMED = {
+    'engine/lib/atomic.mjs': 'the one home of it',
+    'engine/lib/bounded.mjs': 'a compiled helper: a racer that put one there first is as good',
+    'engine/lib/codetimestore.mjs': 'a claim: whoever moves the file first owns it',
+    'engine/lib/codeusecli.mjs': 'a claim, and its way back',
+    'engine/lib/codeusestore.mjs': 'a claim',
+    'engine/lib/heartbeat.mjs': 'a beat is worth no wait: a refused rename touches the file, the next beat writes it',
+    'engine/lib/ledger.mjs': 'a git object under its own hash: one that is there already is the same bytes',
+    'engine/lib/notify.mjs': 'a claim: one sender takes the batch',
+    'engine/lib/rustbin.mjs': 'a built program under its own hash: a copy in use counts as stored',
+    'engine/lib/slop/tools.mjs': 'an installed tool folder: another check that put it there first is as good',
+    'engine/lib/views.mjs': 'the generated views: a target an editor holds is set aside, not waited for alone',
+  };
+  const out = execFileSync('git', ['-C', REPO, 'grep', '-lE', '\\b(fs|fp|promises)\\.rename(Sync)?\\b', '--', 'engine/*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  assert.deepEqual(out.split('\n').filter(Boolean), Object.keys(NAMED));
 });
 
 // filler-pid S1 (TRIAGE-P13 7b): CI 48405479608 read a requested filler dead, then alive one wait later - Windows had given its freed

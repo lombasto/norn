@@ -6,9 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeGit } from './dlvgit.mjs';
-import { pathKey } from './config.mjs';
+import { worktreeList } from './gitfacts.mjs';
+import { pathKey, fwd } from './config.mjs';
 
-const fwd = p => String(p).replace(/\\/g, '/');
 export const MERGE_PARALLEL_DEFAULT = 2;
 
 /** policy.merge.parallel: how many MERGE runs of the project may work at once (each in its own merge worktree), 1-16 */
@@ -49,18 +49,33 @@ export function ensureMergeWorktree({ repo, wt, main = 'main', remote = 'origin'
   return { wt, made: true, base };
 }
 
-/** remove one merge worktree (any state: a merge in progress is aborted with it); never throws. Returns true when it is gone. */
-// Windows frees a folder some time after the last process in it died (a reaped tree, a virus scan): the delete is retried up to waitMs
-export function removeMergeWorktree({ repo, wt, git = makeGit(), waitMs = 15000 }) {
-  git(repo, ['worktree', 'remove', '--force', '--force', wt], { allowFail: true });
+/** delete a folder, or say what keeps it: null (gone) | why. No link is followed. Windows frees a folder some time after the last process in it died (a
+ *  reaped tree, a virus scan): tried again up to waitMs. Never throws */
+export function removeDir(dir, { waitMs = 15000 } = {}) {
   const end = Date.now() + waitMs;
   for (;;) {
-    try { fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a locked file: retried */ }
-    if (!fs.existsSync(wt) || Date.now() >= end) break;
+    let why = null;
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { why = `${e.code ?? 'error'}: ${fwd(e.path ?? dir)} is in use or cannot be deleted`; }
+    if (!fs.existsSync(dir)) return null;
+    if (Date.now() >= end) return why ?? `${fwd(dir)} is still there`;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
   }
+}
+/**
+ * Remove the worktree wt of repo - git's entry and the whole folder - or say what keeps it: null (gone) | why. Never throws.
+ * Once git's own check has passed it drops its entry whatever becomes of the folder, and then no list shows the rest (one held 766 MB): it stops at a
+ * junction in an ignored folder (exit 0), at a path over 260 characters without core.longpaths, at a file in use. removeDir goes on from there.
+ * force: whatever the worktree holds goes with it, a merge in progress too. Without it git's refusal (a changed or an untracked file, a lock) keeps
+ * the folder whole, and a folder git does not list is not touched.
+ */
+export function removeWorktreeDir({ repo, wt, git = makeGit(), waitMs, force = false }) {
+  const listed = () => worktreeList(git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true })).some(w => pathKey(w.path) === pathKey(wt));
+  if (!force && !listed()) return 'git lists no such worktree';
+  const r = git(repo, ['-c', 'core.longpaths=true', 'worktree', 'remove', ...(force ? ['--force', '--force'] : []), wt], { status: true, allowFail: true });
+  if (!force && r?.code !== 0 && listed()) return String(r?.err || 'git worktree remove gave no answer').trim().split(/\r?\n/)[0].replace(/^fatal: /, '');
+  const why = removeDir(wt, { waitMs });
   git(repo, ['worktree', 'prune'], { allowFail: true });
-  return !fs.existsSync(wt);
+  return why;
 }
 
 /** the merge worktrees left in <state>/mq: [path] */
@@ -73,6 +88,6 @@ export function mergeWorktrees(state) {
 /** remove every merge worktree of <state>/mq that `keep` (a Set of pathKey) does not name. Returns the removed paths. */
 export function sweepMergeWorktrees({ state, repo, keep = new Set(), git = makeGit() }) {
   const out = [];
-  for (const wt of mergeWorktrees(state)) if (!keep.has(pathKey(wt)) && removeMergeWorktree({ repo, wt, git, waitMs: 1000 })) out.push(wt);
+  for (const wt of mergeWorktrees(state)) if (!keep.has(pathKey(wt)) && !removeWorktreeDir({ repo, wt, git, waitMs: 1000, force: true })) out.push(wt);
   return out;
 }

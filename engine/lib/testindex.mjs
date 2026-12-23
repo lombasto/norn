@@ -16,8 +16,8 @@
 //                Every test row's basis is 'inferred' (static: imports, not a coverage run).
 //   times.json   { files: [{ file, ms }] } - the median of each file's last 5 `ran` rows in the machine's cache log (testpolicy: fastest-first):
 //                this machine's runs only; a CI runner's times (ciwatch.mjs ciJunit) are case-log rows marked ci, never read here.
-import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { depsOf, readsFiles } from './testcache.mjs';
 import { IMPACT_FILE, TIMES_FILE, classify } from './testtimes.mjs';
 import { RUNNERS } from './testimpact.mjs';
@@ -137,8 +137,7 @@ export function buildIndex({ ix, tests, code = [], log = [], sha = null, now = D
     ...(graph ? { graph: gp ? { ...gp.graph, ...(gp.partial.length ? { partial: gp.partial } : {}) } : { na: graph.na } } : {}) };
   return { cases: { at, sha, files: { ...files, ...(gp?.files ?? {}) }, cases: [...cases, ...(gp?.cases ?? [])] }, impact, times: { at, sha, ...timesOf(log, tests) } };
 }
-/** write the index into <state>/tests/ (each file atomically) */
+/** write the index into <state>/tests/ */
 export function writeIndex(dir, idx) {
-  fs.mkdirSync(dir, { recursive: true });
-  for (const [name, v] of [[CASES_FILE, idx.cases], [IMPACT_FILE, idx.impact], [TIMES_FILE, idx.times]]) { const f = path.join(dir, name), t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(v)); fs.renameSync(t, f); }
+  for (const [name, v] of [[CASES_FILE, idx.cases], [IMPACT_FILE, idx.impact], [TIMES_FILE, idx.times]]) atomicWrite(path.join(dir, name), JSON.stringify(v), { dir: true });
 }

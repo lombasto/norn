@@ -22,5 +22,5 @@ Branches (each its own merge commit in the tip and its own PR):
    - exit 0 `PR OPENED <url>` / `PR ALREADY OPEN <url>` (one line per branch): done.
    - exit 3 `NOT OPENED <branch>: <why>` (some branch has no PR; the others keep theirs): `{{norn}} done --outcome stopped --why "<its words>"`.
    GitHub merges the PR when its checks pass (auto-merge; off or refused: the owner merges it); never merge or push {{main}} yourself.
-5. Notify the owner (`{{norn}} notify --class merge --title "PRs {{batch}}: {{count}} branches" --body "<one PR url per branch>, {{suite_ran}} + smoke green"`{{shot_flag}}).
+5. Notify the owner (`{{norn}} notify --class merge --title "PRs opened: {{batch}}, {{count}} branches" --body "<one PR url per branch>, {{suite_ran}} + smoke green"`{{shot_flag}}).
    Write NOTES: the PR urls, the tested tip, the merge-land lines, the gate log, smoke result, shots paths; end with `{{norn}} done`.

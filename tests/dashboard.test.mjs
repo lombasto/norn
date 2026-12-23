@@ -94,7 +94,7 @@ test('each tab has a data endpoint from records / runs / transcripts', async () 
     assert.equal(wd.ctx, 4 + 33810 + 31513); assert.equal(wd.children[0].agentType, 'kestrel-implementer'); assert.equal(wd.ctx_limit, 300000);
     assert.equal(c.model, 'gpt-5.4'); assert.equal(c.tokens, 60559); assert.equal(c.tokens_src, 'live');
     const o = (await f.get('/api/strip')).data;
-    assert.equal(o.needs_you, 1); assert.equal(o.running.codex.n, 1); assert.equal(o.running.codex.cap, 5);
+    assert.equal(o.needs_you, 1); assert.equal(o.running, 1, 'the Codex run');
     assert.equal(o.usage.source, 'live'); assert.equal(o.usage.weeklyUsed, 96); assert.equal(o.usage.guard, 'STOP'); assert.equal(o.usage.estimate.weekly, 60);
     const r = (await f.get('/api/records')).data;
     assert.equal(r.decisions[0].id, 'DEC-1'); assert.equal(r.directives[0].history, undefined, 'a row is the list part');

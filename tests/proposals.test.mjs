@@ -125,6 +125,17 @@ test('tickProposals: the queued run of a home (QUEUED RUN-b-2) reads as queued, 
   assert.equal(x.act, 'queued'); assert.match(x.note, /^RUN-b-2 launches brief-S1\.md/);
 });
 
+// norn, 2 and 3 December: 9 plan stages read "refused - norn run --queue exit 1:"; 8 of them had been queued or started, their child cut off after it wrote the record
+test('tickProposals: a start whose answer never came is read from the log: the run it recorded, else the words the child left', () => {
+  const { state } = fixture(), late = { code: 1, stdout: '', out: 'norn run had no answer after 300 s: stopped' };
+  if (!loadState(state).items['L:sizing']) record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } });
+  const tick = cli => tickProposals(state, loadState(state).items, loadRoadmap(state), { cli })[0];
+  assert.deepEqual([tick(() => late).act, tick(() => late).note], ['refused', 'norn run --queue exit 1: norn run had no answer after 300 s: stopped'], 'nothing recorded since the call (the planner run of the lane is older, and has no such stage)');
+  let made = null;
+  const got = tick(args => { const at = f => args[args.indexOf(f) + 1]; made = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: at('--lane'), stage: at('--stage'), brief: at('--brief') } }).id; return late; });
+  assert.equal(got.act, 'queued'); assert.ok(got.note.startsWith(`${made} launches `), got.note);
+});
+
 test('tickProposals: an active idle lane gets its first open stage queued (no card); then one at a time; a parked lane or a dry tick queues nothing', () => {
   const { state, notesDir, wt } = fixture();
   if (!loadState(state).items['L:sizing']) record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } });

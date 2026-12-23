@@ -10,16 +10,16 @@
 // SloppaChoppa 2 S4 (SPEC 4.1 a) the branch's size line (net lines by area from its merge base with main, tests apart), and RM-a-68 its
 // one-line risk rank (coderisk.mjs: where it stands against the last 100 landings).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { ownRevs, dirtyLines } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
-import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
-import { sameRepo } from './dlvmerge.mjs';
-import { record, loadState, laneName } from './records.mjs';
+import { loadDeliverables, readAutoTries, noteAutoTry, noteOpenPr, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
+import { sameRepo, rerunOf, mergeLatch } from './dlvmerge.mjs';
+import { record, loadState, laneNameIn, homeOf } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { sleepMs } from './views.mjs';
 import { readSync, writeSync } from './claims.mjs';
@@ -237,7 +237,7 @@ export function openPrs(o) {
       const title = deliversOf(dlv) || branch;
       const body = [`Lane branch \`${branch}\`${dlv ? ` (${dlv.id}${dlv.data.lane ? `, lane ${dlv.data.lane}` : ''})` : ''}.`,
         `Norn tested it merged on ${main}: merge ${s7(head)}${run ? `, run ${run}` : ''}.`, ahead ? `The branch is ${ahead} commit(s) past that merge: merges of ${main} only.` : '', slop].filter(Boolean).join('\n\n');
-      const bf = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'norn-pr-')), 'body.md');
+      const bf = path.join(mkScratch('pr-'), 'body.md');
       fs.writeFileSync(bf, body + '\n');
       const c = gh(['pr', 'create', '--repo', slug, '--base', main, '--head', branch, '--title', title, '--body-file', bf]);
       fs.rmSync(path.dirname(bf), { recursive: true, force: true });
@@ -249,6 +249,7 @@ export function openPrs(o) {
     }
     if (dlv && stateDir && dlv.history.findLast?.(h => h.ev === 'pr')?.data?.url !== pr.url)
       record(stateDir, { kind: 'deliverable', ev: 'pr', id: dlv.id, by: 'launcher', data: { url: pr.url, number: pr.number, repo: slug, head: branch, base: main, merge: head, ...(run ? { run } : {}) } }, { views: false });
+    if (dlv && stateDir) noteOpenPr(stateDir, pr, tip);
     // pr-ask S4: merged once its required checks passed (autoMerge); a wait or a refusal never fails merge-land (the PR is open either way) and is kept for this head.
     const vh = prHold(dlv, tip, { review, look, git, repo, main: `refs/remotes/${remote}/${main}` });
     // land-waits round 2: GitHub's auto-merge armed by Norn's own last ask is taken back first (takeBackArm); one a person armed is left on
@@ -279,7 +280,7 @@ export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) 
  * (latchMerged, deliverables-pr.json) is OPEN with the draft / auto-merge fields, no draft (a draft is the author's "not yet": one marked ready
  * later is taken then), no auto-merge yet, and not asked for its head yet: autoMerge. b86-gaps S1: a refusal (AUTO_FILE) is asked again on
  * a new head, by merge-land, on the same head once GitHub can merge it now (MERGEABLE_NOW, a state the try was not made at: with the repository's
- * auto-merge setting off, the same `--auto` ask merges a clean PR), or AUTO_RETRY_MS after it. land-waits-for-checks: a PR that waits for its
+ * auto-merge setting off, the same `--auto` ask merges a clean PR), once its failed check was run again (rerunOf), or AUTO_RETRY_MS after it. land-waits-for-checks: a PR that waits for its
  * required checks (autoMerge's wait) is asked again every pass, so it merges on the first tick after they passed; the waits are not returned
  * (nothing happened). Policy off or a dry tick: nothing.
  * A PR missing the DONE tip or held by a refusal (or no accept under policy.merge.review = controller)
@@ -292,13 +293,14 @@ export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) 
  * -> [{ dlv, url, auto: on | refused | held (taken back: the verdict's hold, or Norn's own arm), why }]
  */
 const AUTO_RETRY_MS = 60 * 60e3;   // the repository's auto-merge setting may have changed: one `gh pr merge` per refused PR per hour at most
-const askAgain = (t, c, now) => !t || t.held || t.head !== c.head || !!t.wait || (!t.on && ((MERGEABLE_NOW.includes(c.merge_state) && c.merge_state !== t.merge_state) || now - Date.parse(t.at) > AUTO_RETRY_MS));
+const askAgain = (t, c, now) => !t || t.held || t.head !== c.head || !!t.wait || (!t.on && (rerunOf(c, t) || (MERGEABLE_NOW.includes(c.merge_state) && c.merge_state !== t.merge_state) || now - Date.parse(t.at) > AUTO_RETRY_MS));
 export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), git = makeGit(), dry = false, pause } = {}) {
   if (dry) return [];
   const on = autoMergeOn(project.policy), { review, main, remote } = mergeConfig(project), cache = readPrs(stateDir), tries = readAutoTries(stateDir), waitMin = checkWaitMin(project.policy), out = [];
   const look = lookInputs(stateDir);
   for (const it of Object.values(loadDeliverables(stateDir))) {
-    const url = it.state === 'open' ? lastPrUrl(it) : null, c = url ? cache[url] : null, t = tries[url];
+    // a merged one keeps its state `open`, and a PR nobody asked again since its merge keeps `OPEN` in the cache: git was asked for six of them in every tick
+    const url = it.state === 'open' && !mergeLatch(it)?.merged ? lastPrUrl(it) : null, c = url ? cache[url] : null, t = tries[url];
     if (!c || c.state !== 'OPEN') continue;
     const vh = prHold(it, c.head, { review, look, git, main: `refs/remotes/${remote}/${main}` });
     if (vh) {
@@ -341,9 +343,11 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
   // the lane's worktree HEAD is its tested merge (SPEC F21), so it is also the tip a ruling must name
   const at = x => { const branch = x.end?.branch || x.data.branch, wt = x.data.worktree && fs.existsSync(x.data.worktree) ? x.data.worktree : null;
     return { branch, wt, tip: branch && branch !== main && wt ? git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim() : null }; };
+  const home = homeOf(state)?.id;
   for (const l of Object.values(items)) {
-    if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
-    const name = laneName(l.id, state), gate = pathGate(l, runs.filter(r => r.data.lane === name), decisions, at);   // lanepaths.mjs: archived lanes, a ruled stopped run
+    const name = l.kind === 'lane' ? laneNameIn(l.id, home) : null;
+    if (!name || (lane && name !== lane)) continue;
+    const gate = pathGate(l, runs.filter(r => r.data.lane === name), decisions, at);   // lanepaths.mjs: archived lanes, a ruled stopped run
     if (!gate?.tip) continue;
     const { run: r, branch, wt, tip, ruling } = gate, was = memo[branch], ruled = ruling ? { ruling } : {};
     if (was?.tip === tip && was.status !== 'refused') continue;

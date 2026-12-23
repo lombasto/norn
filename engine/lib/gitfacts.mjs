@@ -12,8 +12,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { atomicWrite } from './atomic.mjs';
+import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
-import { pathKey } from './config.mjs';
+import { pathKey, fwd } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
 
 // the run's own git in its worktree, 5 s: args -> stdout | null (a non-zero exit, a timeout, no git); gitEvidence's and runDiff's
@@ -46,11 +48,34 @@ export function repoFacts(root, sub = '') {
 }
 /** the non-empty trimmed lines of a git output */
 export const lines = s => String(s ?? '').split('\n').map(x => x.trim()).filter(Boolean);
+/** the rows of `git worktree list --porcelain`, the main checkout first: [{ path (forward slashes), head, branch (no refs/heads/) | null, bare, locked, prunable }] */
+export function worktreeList(raw) {
+  const out = [];
+  let cur = null;
+  for (const l of lines(raw)) {
+    if (l.startsWith('worktree ')) { cur = { path: fwd(l.slice(9)), head: null, branch: null, bare: false, locked: false, prunable: false }; out.push(cur); }
+    else if (!cur) continue;
+    else if (l.startsWith('HEAD ')) cur.head = l.slice(5);
+    else if (l.startsWith('branch ')) cur.branch = l.slice(7).replace(/^refs\/heads\//, '');
+    else for (const k of ['bare', 'locked', 'prunable']) if (l === k || l.startsWith(k + ' ')) cur[k] = true;
+  }
+  return out;
+}
 
 /** git in cwd, bounded: stdout (trimmed; trim: false keeps a status's leading ` M`) | null (a non-zero exit, a timeout, no git) */
 export function gitOut(cwd, args, { timeout = GIT_MS, input, trim = true } = {}) {
   const r = boundedSync('git', ['-C', cwd, ...args], { timeout, input, maxBuffer: 64 << 20 });
   return r.status === 0 ? (s => (trim ? s.trim() : s))(String(r.stdout ?? '')) : null;
+}
+
+/**
+ * scratchObjects(repo) -> { env, done() }: for the git calls whose objects nobody keeps - a trial merge stores its tree and every file with its conflict
+ * marks, the squash check a commit. env has them written into a throw-away folder and the repo's own objects only read; done() removes it. Written into
+ * the repo they stayed until git's own clean-up: 102 MB of such files and 10,000 such commits lay in one PC's two repos (22 December 2026).
+ */
+export function scratchObjects(repo) {
+  const dir = mkScratch('objects-'), d = gitDirs(repo), own = d ? path.join(d.common, 'objects') : path.resolve(repo, gitOut(repo, ['rev-parse', '--git-path', 'objects']) ?? '.git/objects');
+  return { env: { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: own }, done: () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a file of it is held: the folder stays in Norn's temp folder (scratch.mjs) */ } } };
 }
 
 // the path a status line asks about (v1 ` M <path>`, v2 `1 .M N... <modes> <shas> <path>`, unquoted) | undefined; the diff that asks
@@ -148,8 +173,7 @@ export function saveMemos() {
     for (const k of m.dirty) cur[k] = m.data[k];
     const keys = Object.keys(cur);
     if (keys.length > MEMO_MAX) for (const k of keys.sort((a, b) => (cur[a].at ?? 0) - (cur[b].at ?? 0)).slice(0, keys.length - MEMO_MAX)) delete cur[k];
-    const t = `${m.file}.${process.pid}.tmp`;
-    try { fs.writeFileSync(t, JSON.stringify(cur)); fs.renameSync(t, m.file); } catch { try { fs.unlinkSync(t); } catch { /* no temp file left: the memo file stays as it was, the next exit writes again */ } }
+    try { atomicWrite(m.file, JSON.stringify(cur)); } catch { /* the memo file stays as it was, the next exit writes again */ }
     m.dirty.clear();
   }
 }

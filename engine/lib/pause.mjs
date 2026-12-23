@@ -6,6 +6,7 @@
 // released, the paused hand-offs queued, merges first.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
 import { queueRun } from './runs.mjs';
 import { fillAll } from './fill.mjs';
@@ -14,8 +15,11 @@ import { stopIntent } from './stopintent.mjs';
 import { sendMail } from './mail.mjs';
 import { isMergeStage, isLandingStage } from './usageguard.mjs';
 import { HANDOFF_CONTENT } from './result.mjs';
-import { POLICY_DEFAULTS, renameRetry } from './policy.mjs';
+import { POLICY_DEFAULTS } from './policy.mjs';
 import { MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
+import { endEv } from './runchain.mjs';
+import { idNum } from './nid.mjs';
+import { stageKey } from './stuck.mjs';
 
 export class PauseError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -26,10 +30,8 @@ const runsOf = state => fold(readEvents(recordsFile(state, 'run'))).items;
 export function setPause(state, { mode, by, why, now = new Date() }) {
   if (!MODE_NAMES.includes(mode)) throw new PauseError(`mode must be one of ${MODE_NAMES.join(' | ')} (got ${JSON.stringify(mode)})`);
   pauser(by, 'pause');
-  fs.mkdirSync(state, { recursive: true });
-  const f = path.join(state, 'PAUSED'), t = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(t, JSON.stringify({ mode, by, ...(why ? { why: String(why).slice(0, 300) } : {}), at: now.toISOString() }) + '\n');
-  renameRetry(t, f);
+  const f = path.join(state, 'PAUSED');
+  atomicWrite(f, JSON.stringify({ mode, by, ...(why ? { why: String(why).slice(0, 300) } : {}), at: now.toISOString() }) + '\n', { dir: true });
   return readPause([f]);
 }
 /** clear this project's own pause -> the pause still in force (the machine-level file), or null */
@@ -75,13 +77,22 @@ export function pauseRun(state, { run, by, why, until = null }) {
   record(state, { kind: 'run', ev: 'pause', id: run, by, data: { mail: m.id, intent, ...(why ? { why: String(why).slice(0, 300) } : {}) } });
   return { run, mail: m.id };
 }
+// has its lane gone on without paused hand-off r? A later work run of it started that lands nothing and is no fix round of a stage before r's (that one goes on beside a paused stage).
+// No `resume` names such a run: norn's pause menu listed three hand-offs of 18 to 32 days whose stages were done since, their worktrees gone, and each Resume all of the project failed on
+// the first of them (22 December). items: the fold's
+const stageOf = x => String(stageKey(x) ?? '').replace(/-fix\w*$/i, '');
+function wentOn(r, items) {
+  const lane = Object.values(items).filter(x => x.kind === 'run' && x.id !== r.id && x.data.lane === r.data.lane), was = new Set(lane.filter(x => idNum(x.id) < idNum(r.id)).map(stageOf));
+  return lane.some(x => isWork(x) && !isLandingStage(x.data.stage) && x.history.some(h => h.ev === 'start' && h.seq > endEv(r).seq) && (stageOf(x) === stageOf(r) || !was.has(stageOf(x))));
+}
 /** a run's pause row state (the Runs / Lanes row actions): running = a work run that can be paused, asked = its order is out,
- *  handoff = a paused hand-off not yet resumed; null = no pause action */
-export const pauseState = r => r?.kind !== 'run' ? null : r.state === 'running' && isWork(r) ? (r.pause ? 'asked' : 'running')
-  : r.state === 'exited' && r.end?.paused && !r.resume?.next ? 'handoff' : null;
-/** the paused hand-offs not yet resumed, merges first, then oldest first */
+ *  handoff = a paused hand-off that waits to be resumed (not once its lane went on without it); null = no pause action. items: the fold's */
+export const pauseState = (r, items) => r?.kind !== 'run' ? null : r.state === 'running' && isWork(r) ? (r.pause ? 'asked' : 'running')
+  : r.state === 'exited' && r.end?.paused && !r.resume?.next && !wentOn(r, items) ? 'handoff' : null;
+/** the paused hand-offs that wait to be resumed, merges first, then oldest first */
 export function pausedHandoffs(state) {
-  return Object.values(runsOf(state)).filter(r => pauseState(r) === 'handoff')
+  const items = runsOf(state);
+  return Object.values(items).filter(r => pauseState(r, items) === 'handoff')
     .sort((a, b) => (isMergeStage(b.data.stage) - isMergeStage(a.data.stage)) || runOrder(a, b));
 }
 /** queue the resume of paused hand-off RUN-n at the front (P0, or the owner's priority) -> { run, next } */
@@ -133,10 +144,11 @@ export function pickHalf(state, { n, nearEnd = NEAR_END_MIN, now = Date.now() } 
 export const pauseRuns = (state, runs, { by, why = 'pause half', until = null }) => runs.map(run => { try { return pauseRun(state, { run, by, why, until }); } catch (e) { if (e instanceof PauseError || e instanceof RecordError) return { run, error: e.message }; throw e; } });
 
 // ---------- (4) resume all ----------
-/** release this project's pause and queue every paused hand-off (merges first), then fill -> { cleared, still, resumed, started } */
+/** release this project's pause and queue every paused hand-off (merges first), then fill -> { cleared, still, resumed: [{ run, next } | { run, error }], started }.
+ *  One that cannot start (its worktree is gone) is its own row's error: it stopped the others and the fill after the pause was released already */
 export function resumeAll(state, { by }) {
   pauser(by, 'resume');
   const was = readPause([path.join(state, 'PAUSED')]), still = clearPause(state);
-  const resumed = pausedHandoffs(state).map(r => { try { return resumeRun(state, { run: r.id, by, priority: isMergeStage(r.data.stage) ? 'P0' : 'P1' }); } catch (e) { if (e instanceof PauseError) return { run: r.id, error: e.message }; throw e; } });
+  const resumed = pausedHandoffs(state).map(r => { try { return resumeRun(state, { run: r.id, by, priority: isMergeStage(r.data.stage) ? 'P0' : 'P1' }); } catch (e) { return { run: r.id, error: e.message }; } });
   return { cleared: was, still, resumed, started: fillAll(state) };
 }

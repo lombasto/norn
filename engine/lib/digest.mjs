@@ -1,6 +1,6 @@
 // NORN-WATCH S1 (DIR-83, DEC-684; NORN-WATCH-SPEC.md sec. 3): the resume digest. LEVEL-triggered:
 // every row comes from STATE on every call (DONE and not merged, a crash with no successor, an open Q, a directive nothing cites)
-// and leaves only when the target state is reached - never because someone reviewed or read it. Read-only: writes no record.
+// and leaves only when the target state is reached - never because someone read it; a bad end also leaves once a ruling answers it. Read-only: writes no record.
 // Sections: finished (not on main; and a possible partial revert of a merged deliverable the tick found, road-hardening S2), queued (+ after / inputs, evaluated by S4), questions, ended (no clean successor), directives,
 // ci (META-CIWATCH: the project's main CI is red - the run, its sha, its failing tests; leaves when a LATER main run is green),
 // overlap (GAP-12: a running lane's changed files overlap a remote branch or open PR; leaves when the lane stops or the overlap goes),
@@ -16,7 +16,7 @@ import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneNam
 import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { makeGit } from './dlvgit.mjs';
-import { makeEval } from './after.mjs';
+import { makeEval, follow } from './after.mjs';
 import { condText } from './queuewords.mjs';
 import { readiness } from './runs.mjs';
 import { projectCi } from './ciwatch.mjs';
@@ -32,16 +32,19 @@ import { slopOn } from './policy.mjs';
 import { adviceDigestRow } from './advice.mjs';
 import { critiqueRows } from './critique.mjs';
 import { dupPairs } from './dupdirs.mjs';
+import { ordersInForce } from './inforce.mjs';
 import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mjs';
 import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
-import { laneWorld, lanesState } from './lanestate.mjs';
+import { laneWorld, lanesState, stopOf } from './lanestate.mjs';
 import { readSync } from './claims.mjs';
 import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
+import { endEv } from './runchain.mjs';
+import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
@@ -54,7 +57,6 @@ const H = 3600e3;
 export const WINDOW_H = 72;
 const NOT_WORK = ['checkin', 'talk', 'interactive', 'fake', 'audit'];
 const isWork = d => !NOT_WORK.includes(d.kind) && d.role !== 'helper' && !d.parent;
-const endOf = r => r.history.find(h => ['end', 'lost', 'kill'].includes(h.ev)) || null;
 const BAD_END = ['crash', 'no-result'];
 const isMain = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
 const age = (now, ts) => +((now - Date.parse(ts)) / H).toFixed(1);
@@ -70,32 +72,41 @@ function finished(runs, dlvRows, { now, git, facts, cited }) {
   }
   const covered = new Set(dlvRows.map(d => d.run).filter(Boolean));
   for (const r of runs) {
-    const e = endOf(r);
+    const e = endEv(r);
     if (!e || e.ev !== 'end' || e.data?.outcome !== 'done' || now - Date.parse(e.ts) > WINDOW_H * H) continue;
     const rk = reviewKind(r, cited);
     if (rk === 'acted' || covered.has(r.id)) continue;
+    // merge-credit MC1: the scan's one answer (branches.mjs runOnMain), whoever landed it; no commit of its own leaves nothing off main. The
+    // scan judges the run's own commits, not a branch's name: a MERGE run has none and no branch once its merge worktree is gone (29 landed
+    // merges of one project stood here as "not on main", 22 December) - nor before its first scan, some minutes after its end
+    const g = facts?.runs?.[r.id];
+    if (runOnMain(g, r) || g?.on_main === 'none' || (!g && isMergeRun(r.data))) continue;
     const wt = r.data.worktree;
     // S5: the branch + head recorded at the end win; the worktree's CURRENT branch (wrong once it is reused) is the fallback
-    const out = e.data?.branch ? null : wt ? git(wt, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true }) : null;
+    const out = e.data?.branch || !wt ? null : git(wt, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });
     const branch = e.data?.branch || (out ? out.trim() : null);
     if (branch && isMain(branch)) continue;                                  // committed on main itself
     if (branch && dlvRows.some(d => d.branch === branch && d.state !== 'done')) continue;
-    // merge-credit MC1: the scan's one answer (branches.mjs runOnMain), whoever landed it; no commit of its own leaves nothing off main
-    const g = facts?.runs?.[r.id];
-    if (branch && (runOnMain(g, r) || g?.on_main === 'none')) continue;
     rows.push({ id: r.id, kind: 'run', lane: r.data.lane ?? null, stage: r.data.stage ?? null, branch, worktree: fwd(wt) || null,
       review: rk, ended: e.ts, hours: age(now, e.ts), why: branch ? 'DONE, branch not on main' : 'DONE, worktree gone or unreadable: branch unknown' });
   }
   return rows;
 }
 
-function ended(runs, { now, facts }) {
+// a bad end already dealt with: acted on (its review, a ruling that names it: closure.mjs reviewKind, as finished reads it), dropped or ruled landed, gone on
+// under another id (after.mjs follow), or stopped for good or for other work by its stopper's own word. 29 of 52 bad ends of norn stood here up to 72 h
+// after that, and each check-in explained them once more
+function handled(r, { items, cited }) {
+  const it = stopOf(r)?.data?.intent;
+  return reviewKind(r, cited) === 'acted' || !!r.drop || !!r.landed || ['superseded', 'withdrawn', 'discarded'].includes(it?.kind) || follow(items, r, new Set()).id !== r.id;
+}
+function ended(runs, { now, facts, items, cited }) {
   const rows = [];
   for (const r of runs) {
-    const e = endOf(r);
+    const e = endEv(r);
     if (!e || now - Date.parse(e.ts) > WINDOW_H * H) continue;
     const bad = r.state === 'lost' || r.state === 'killed' || (r.state === 'exited' && BAD_END.includes(e.data?.outcome));
-    if (!bad || runOnMain(facts?.runs?.[r.id], r)) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
+    if (!bad || runOnMain(facts?.runs?.[r.id], r) || handled(r, { items, cited })) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
     const stage = r.data.stage ?? null;
     const next = runs.find(x => x.id !== r.id && x.data.lane === r.data.lane && (x.data.stage ?? null) === stage && Date.parse(x.created) >= Date.parse(e.ts));
     if (next) continue;
@@ -125,7 +136,7 @@ function questions(items, { now, byId, bare }) {
 
 function directives(items, { now }) {
   const cites = items.filter(i => i.kind === 'decision' || i.kind === 'run').map(i => JSON.stringify([i.data, i.history.map(h => h.data)]));
-  return items.filter(i => i.kind === 'directive' && i.state === 'active' && now - Date.parse(i.created) <= WINDOW_H * H)
+  return ordersInForce(items, now).filter(i => now - Date.parse(i.created) <= WINDOW_H * H)
     .filter(i => { const re = new RegExp(`\\b${i.id}(?!\\d)`); return !cites.some(t => re.test(t)); })
     .map(i => ({ id: i.id, text: String(i.data.text || '').split('\n')[0].slice(0, 200), hours: age(now, i.created) }));
 }
@@ -135,7 +146,7 @@ function directives(items, { now }) {
 function queued(runs, { evalAfter, ready }) {
   const R = new Map(ready.map((r, i) => [r.id, { ...r, order: i }]));
   return runs.filter(r => r.state === 'queued').sort((a, b) => (R.get(a.id)?.order ?? 1e9) - (R.get(b.id)?.order ?? 1e9)).map(r => ({ id: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, not_before: r.data.not_before ?? null,
-    after: (r.data.after || []).map(c => { const v = evalAfter(c); return { cond: condText(c), met: v.met, gone: v.gone }; }), inputs: r.data.inputs || [],
+    after: (r.data.after || []).map(c => { const v = evalAfter(c, r.id); return { cond: condText(c), met: v.met, gone: v.gone }; }), inputs: r.data.inputs || [],
     ...(R.has(r.id) ? { ready: R.get(r.id).ready, terms: R.get(r.id).terms } : {}) }));
 }
 
@@ -157,12 +168,12 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const runs = items.filter(i => i.kind === 'run' && isWork(i.data));
   let dlvRows = dlv;
   if (!dlvRows) dlvRows = deliverablesView({ stateDir, project, now, git }).rows;   // a git failure is an unknown row there, never a throw
-  const main = deliverableConfig(project).main, facts = readBranches(stateDir);
+  const main = deliverableConfig(project).main, facts = readBranches(stateDir), cited = actedOn(items);
   const sections = {
-    finished: [...finished(runs, dlvRows, { now, git, facts, cited: actedOn(items) })],
+    finished: [...finished(runs, dlvRows, { now, git, facts, cited })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),
     questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home }),
-    ended: ended(runs, { now, facts }),
+    ended: ended(runs, { now, facts, items: st.items, cited }),
     directives: directives(items, { now }),
     ci: ciRed({ ...project, state: stateDir }, { now, st }),
   };
@@ -209,8 +220,8 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // META-DOD 3: the plan reviews with findings (or no clean end) the check-in has not reviewed yet - the builds they hold wait for it
   const cr = critiqueRows(st.items);
   if (cr.length) sections.critique = cr;
-  // gap #5: two active directives where the newer restates the older - the check-in folds them (supersede the older by the newer)
-  const dd = dupPairs(st.items);
+  // gap #5: two directives in force where the newer restates the older - the check-in folds them (supersede the older by the newer)
+  const dd = dupPairs(st.items, undefined, now);
   if (dd.length) sections.dupdirs = dd;
   // GAP-12: a running lane whose changed files overlap a remote branch / open PR (overlap.mjs; the tick and a lane start refresh the
   // cache, the digest only reads it) - the check-in decides: carry on, rebase onto it, or ask the owner
@@ -237,8 +248,8 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   if (co.length) sections.collisions = co;
   // RM-a-58: the decisions gone stale in the window (a governed path changed on main after them), newest first, capped - from the index
   // `norn code links` / the tick stored; the decision itself is never changed by this. Only while any.
-  const lx = readLinks(stateDir), sd = lx ? staleRows(lx, now, { window_h: WINDOW_H }) : [];
-  if (sd.length) sections.stale_decisions = sd;
+  const lx = readLinks(stateDir), sd = lx ? staleRows(lx, now, { window_h: WINDOW_H }) : { rows: [] };
+  if (sd.rows.length) sections.stale_decisions = sd.rows;
   // HOME-MAIL S2 (REPORT 3.2): the controller's mail waits for a reader - a row per mail until its ack (a check-in takes it past 15 min)
   const ml = controllerMail(stateDir, { now });
   if (ml.length) sections.mail = ml.map(m => ({ ...m, to: roleAddr('controller', stateDir) }));
@@ -251,7 +262,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const spl = splitRows(st.items, project?.policy);
   if (spl.length) sections.split = spl;
   const counts = Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v.length]));
-  return { project: project?.name ?? null, at: new Date(now).toISOString(), window_h: WINDOW_H, sections, counts };
+  return { project: project?.name ?? null, at: new Date(now).toISOString(), window_h: WINDOW_H, sections, counts, more: { stale_decisions: sd.more ?? 0 } };   // more = the rows a section's own cap leaves out
 }
 
 // the split? rows of the queued runs of a stage (no stage: nothing to split, as at launch; one state fold shared by every prediction; the class
@@ -318,7 +329,7 @@ export const digestIds = d => Object.fromEntries(Object.entries(d.sections).map(
 function driftRows(runs, { now, git, main }) {
   const rows = [];
   for (const r of runs) {
-    const e = endOf(r);
+    const e = endEv(r);
     if (r.state !== 'exited' || !e || now - Date.parse(e.ts) > WINDOW_H * H || r.history.some(h => h.ev === 'review')) continue;
     const d = runDrift(r, { git, main });
     if (d?.hint) rows.push({ id: r.id, run: r.id, kind: 'drift', cls: 'drift', lane: r.data.lane ?? null, why: d.hint });

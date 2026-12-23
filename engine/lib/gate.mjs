@@ -15,12 +15,14 @@
 // checkin_max_quiet_min -> forced. Later slices add event types here (deliverable aged, executor-agnostic check-ins).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { readEvents, recordsFile, fold } from './records.mjs';
-import { loadMail, boxOf, stored, controllerMail, CHECKIN_TAKE_MIN } from './mail.mjs';
+import { loadMail, boxOf, forBox, controllerMail, CHECKIN_TAKE_MIN } from './mail.mjs';
 import { MACHINE_DEFAULTS } from './policy.mjs';
 import { findTranscript } from './harness/claude.mjs';
 import { unanswered, seenFresh } from './qthread.mjs';
 import { subFiles } from './agents.mjs';
+import { endEv } from './runchain.mjs';
 
 export const GATE_DEFAULTS = { checkin_gate: MACHINE_DEFAULTS.checkin_gate, checkin_max_quiet_min: MACHINE_DEFAULTS.checkin_max_quiet_min, checkin_quiet_max_min: MACHINE_DEFAULTS.checkin_quiet_max_min };
 export const gateFile = state => path.join(state, 'checkin-gate.json');
@@ -32,12 +34,7 @@ const capsOf = B => Object.fromEntries(Object.entries(B || {}).filter(([k, v]) =
 export function readGate(state) {
   try { return JSON.parse(fs.readFileSync(gateFile(state), 'utf8')); } catch { return null; }
 }
-function writeGate(state, g) {
-  fs.mkdirSync(state, { recursive: true });
-  const f = gateFile(state), tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(g, null, 1));
-  fs.renameSync(tmp, f);
-}
+function writeGate(state, g) { atomicWrite(gateFile(state), JSON.stringify(g, null, 1), { dir: true }); }
 const keep = g => ({ skips: g?.skips || 0, skips_by_day: g?.skips_by_day || {}, ...(g?.paused_at ? { paused_at: g.paused_at } : {}) });
 /** the check-in `run` (started at `start`) is the new baseline; live = { band, rate_ok, quiet } it was launched under; forced / quiet_n = the
  * gate verdict it ran on (piece 3 backoff: a woken check-in stores quiet_n 0); mail = the verdict's mailFacts (open mail only: small) */
@@ -137,7 +134,7 @@ const diff = (a, b) => [...[...b].filter(x => !a.has(x)).map(x => '+' + x), ...[
 const loadEvents = state => ({ rec: readEvents(recordsFile(state, 'question')), run: readEvents(recordsFile(state, 'run')), dlv: readEvents(recordsFile(state, 'deliverable')) });
 // what check-in `run` saw: everything up to its start + its own actions while it was alive (a worker it dispatched inherits
 // META_RUN_ID, so that worker's later end / resume events carry the check-in's id too: those are news, not its own action)
-export const endOf = (runEvs, run) => { const it = fold(runEvs).items[run]; const h = it?.history.find(x => ['end', 'lost', 'kill'].includes(x.ev)); return h ? Date.parse(h.ts) : Infinity; };
+export const endOf = (runEvs, run) => { const h = endEv(fold(runEvs).items[run]); return h ? Date.parse(h.ts) : Infinity; };
 const seenBy = (evs, run, startMs, endMs) => evs.filter(e => { const t = Date.parse(e.ts); return t <= startMs || (e.run === run && t <= endMs); });
 const SUPERVISOR_EVS = ['end', 'resume', 'lost'];
 /**
@@ -218,8 +215,8 @@ export const bookkeepingIds = runEvs => new Set(Object.values(fold(runEvs).items
  * takeMin old (CHECKIN.md sec. 1: a MAJOR check-in takes it - with no controller session it would wait for an unrelated wake)
  */
 export function mailFacts(state, { now = Date.now(), takeMin = CHECKIN_TAKE_MIN } = {}) {
-  const box = boxOf(state, { to: 'role:checkin' });
-  const F = Object.values(loadMail(state)).filter(m => m.state !== 'acked' && box.has(stored(state, m))).map(m => `mail:${m.id}`);
+  const mine = forBox(state, boxOf(state, { to: 'role:checkin' }));
+  const F = Object.values(loadMail(state)).filter(m => m.state !== 'acked' && mine(m)).map(m => `mail:${m.id}`);
   for (const m of controllerMail(state, { now })) if (m.age_min >= takeMin) F.push(`cmail:${m.id}`);
   return F.sort();
 }

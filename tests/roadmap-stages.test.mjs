@@ -35,6 +35,13 @@ test('every branch on main, a declared stage never ran: building, the why names 
   assert.deepEqual(d.progress, { done: 3, total: 4 }, 'the stages and the branch at its target, as for any item');
 });
 
+// a run started without --item is on no link; the declared row names its lane and stage, and that is the same run
+test('a declared <lane>/<stage> finds the run of exactly that lane and stage with no link: not another lane\'s, nor one from before the item', () => {
+  const at = (id, lane, stage, o) => run(id, lane, { stage, ...o }), st = (...items) => derive(node([], ['notes/D1 the notes moved']), W({ items })).stages.map(s => [s.key, s.state, s.run ?? null]);
+  assert.deepEqual(st(at('RUN-1', 'notes', 'd1')), [['d1', 'done', 'RUN-1']]);
+  assert.deepEqual(st(at('RUN-1', 'other', 'D1'), at('RUN-2', 'notes', 'D2'), at('RUN-3', 'notes', 'D1', { start: 20, end: 19 })), [['D1 the notes moved', 'planned', null]]);
+});
+
 test('the newest run ended badly: row 10 keeps its words for that case', () => {
   const bad = run('RUN-3', 'a', { stage: 'S2', outcome: 'stopped', start: 1, end: 0.5 });
   const d = derive(node(['lane:a', 'branch:feat/a'], ['S1 plan', 'S2 build', 'S3 measure']), W({ items: [S1, bad] }));
@@ -166,6 +173,16 @@ test('MC2 (h): road show ends an open stage line ", not on main"; the json row c
 test('MC2 (i): an open item is present, and the stuck fold at its defaults raises no flag for its one DONE run', () => {
   const d = mc2({ items: [done1('RUN-1', 'S1', 5, 4)] });
   assert.deepEqual([d.status, d.phase, d.stuck.flag], ['built', 'present', null]);
+});
+
+// 22 December: 45 items whose work had merged weeks before read 'building' or 'built': the scan keeps a run's line for 30 days, and after that an
+// earlier stage's tip counted as open for as long as its branch had a deliverable at a later tip
+test('MC2 (j): no scan line, the branch went on to a later tip: open until that deliverable merges, shipped from then on', () => {
+  const r = done1(), items = [{ ...r, end: { ...r.end, branch: 'norn/a' } }], at = o => mc2({ items, scan: {}, dlv: [{ ...dlvDone, done_tip: BASE, ...o }] });
+  assert.deepEqual(rsw(at({})), [11, 'built', 'all 1 stage DONE; RUN-1 (a) not on main']);
+  assert.deepEqual(rsw(at({ state: 'merged', merges: [iso(NOW - DAY)] })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
+  assert.equal(at({ merges: [iso(NOW - DAY)] }).status, 'shipped', 'merged after this run, open again for a newer round');
+  assert.equal(at({ merges: [iso(NOW - 4 * DAY)] }).status, 'built', 'a merge before this run ended is an earlier round');
 });
 
 // stage-landed S1 round 2: a run that made no commit ends on the commit it started on - on main when its worktree sat there - so

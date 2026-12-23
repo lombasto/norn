@@ -2,36 +2,43 @@
 // native-touching paths. Read-only git, batched: a warm scan is ONE `for-each-ref`; everything else is cached by commit ids
 // (merged sets by main sha, behind counts by tip + main, native paths by tip). Node built-ins only; no records import.
 import { boundedSync } from './bounded.mjs';
-import { ownRevs } from './gitfacts.mjs';
+import { ownRevs, gitDirs, refSha, memo, scratchObjects, worktreeList } from './gitfacts.mjs';
+import { pathKey } from './config.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 // proc-hygiene: every call is bounded (GIT_TIMEOUT_MS) and its timeout kills the whole tree (bounded.mjs boundedSync), never a lone
 // git.exe orphaned under Git's cmd launcher
 export const GIT_TIMEOUT_MS = 120000;
-// exec wrapper that counts calls (the cost gate); null on a non-zero exit when allowFail; status: { code, out } whatever the exit
+// exec wrapper that counts calls (the cost gate); null on a non-zero exit when allowFail; status: { code, out, err } whatever the exit
 // (merge-tree exits 1 on a conflict with its answer on stdout); env: extra variables for this call; input: stdin for this call.
 // failed counts the calls that gave no answer at all (no exit code: a timeout, a kill, git did not start): a caller whose "no" rests
 // on one cannot tell it from a real no (after.mjs keeps such a landing answer out of the memo)
 export function makeGit(exec = null) {
   const run = exec || ((repo, args, env, input) => {
+    // a folder that is gone (a worktree removed since) gets git's own answer without its process: 29 such calls took 14 s of every tick of one project
+    if (!fs.existsSync(repo)) throw Object.assign(new Error(`git ${args[0]}: no folder ${repo}`), { status: 128, stdout: '', stderr: '' });
     const r = boundedSync('git', ['-C', repo, ...args], { timeout: GIT_TIMEOUT_MS, input, maxBuffer: 64 << 20, ...(env ? { env: { ...process.env, ...env } } : {}) });
     if (r.error || r.status !== 0) throw Object.assign(r.error || new Error(`git ${args[0]} exited ${r.status}: ${String(r.stderr || '').trim().slice(0, 200)}`), { status: r.status, stdout: r.stdout, stderr: r.stderr });
     return r.stdout;
   });
   const git = (repo, args, { allowFail = false, status = false, env = null, input = undefined } = {}) => {
     git.calls++;
-    try { const out = input === undefined ? run(repo, args, env) : run(repo, args, env, input); return status ? { code: 0, out } : out; } catch (e) {
+    try { const out = input === undefined ? run(repo, args, env) : run(repo, args, env, input); return status ? { code: 0, out, err: '' } : out; } catch (e) {
       if (typeof e.status !== 'number') git.failed++;
-      if (status && typeof e.status === 'number') return { code: e.status, out: String(e.stdout ?? '') };
+      if (status && typeof e.status === 'number') return { code: e.status, out: String(e.stdout ?? ''), err: String(e.stderr ?? '') };
       if (allowFail) return null;
       throw e;
     }
   };
   git.calls = 0; git.failed = 0;
-  git.real = !exec;   // real git: an answer about commit ids may be memoized (after.mjs landKey); an injected exec is asked every time
+  git.real = !exec;   // real git: an answer about commit ids may be memoized (landAsk); an injected exec is asked every time
   return git;
+}
+
+/** the worktree that has a branch checked out: { path } | { inMain: true } (the main checkout) | null (checked out nowhere) */
+export function branchWorktree(repo, branch, git = makeGit()) {
+  const w = worktreeList(git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true })).find(x => x.branch === branch);
+  return !w ? null : pathKey(w.path) === pathKey(repo) ? { inMain: true } : { path: w.path };
 }
 
 // repo-relative path globs: ** = any number of directories, * = inside one segment, ? = one character
@@ -180,14 +187,8 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
     return r;
   };
   // merge rehearsal (META-DLV-R2): `git merge-tree --write-tree main <tip>` -> { clean, files (the conflicting paths) } | null (git
-  // failed). Cached by the (tip, main) pair. Its tree / blob objects go to a throw-away object dir (the repo's objects are only read
-  // through GIT_ALTERNATE_OBJECT_DIRECTORIES), so the rehearsal leaves the repo's object store as it was.
-  // -z: the conflicting paths come NUL-separated and unquoted (the real path, also for names core.quotePath would quote).
-  const odb = () => (c.odb ||= path.resolve(repo, git(repo, ['rev-parse', '--git-path', 'objects']).trim()));
-  const scratchEnv = fn => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-dlv-mt-'));
-    try { return fn({ GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: odb() }); } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
-  };
+  // failed). Cached by the (tip, main) pair. -z: the conflicting paths come NUL-separated and unquoted (the real path, also for names core.quotePath would quote).
+  const scratchEnv = fn => { const s = scratchObjects(repo); try { return fn(s.env); } finally { s.done(); } };
   const rehearse = tip => {
     if (!tip || !mainSha) return null;
     const k = `${tip}:${mainSha}`;
@@ -271,7 +272,7 @@ export function refTip(repo, branch, { remote = 'origin', git = makeGit() } = {}
  * count an older round's merge).
  */
 // rule 5: head has no own commit past main (gitfacts ownRevs), only merge commits, each with exactly the tree git's merge of its two parents gives (no conflict, no edit)
-function onlyCleanMerges(repo, head, base, git) {
+function onlyCleanMerges(repo, head, base, git, env) {
   const own = git(repo, ['rev-list', '--count', ...ownRevs(head, base)], { allowFail: true });
   if (own === null || Number(own.trim()) !== 0) return false;
   const merges = String(git(repo, ['rev-list', '--merges', '--parents', `${base}..${head}`], { allowFail: true }) ?? '').split('\n').filter(Boolean);
@@ -279,19 +280,25 @@ function onlyCleanMerges(repo, head, base, git) {
   return merges.every(l => {
     const [m, ...ps] = l.trim().split(/\s+/);
     if (ps.length !== 2) return false;   // an octopus: not judged
-    const r = git(repo, ['merge-tree', '--write-tree', ps[0], ps[1]], { status: true });
+    const r = git(repo, ['merge-tree', '--write-tree', ps[0], ps[1]], { status: true, env });
     return r.code === 0 && r.out.split('\n')[0].trim() === git(repo, ['rev-parse', `${m}^{tree}`], { allowFail: true })?.trim();
   });
 }
 
 export function workOnMain(repo, head, main = 'main', { git = makeGit() } = {}) {
+  const bases = [main, `refs/remotes/origin/${main}`];
+  if (bases.some(b => isAncestor(repo, head, b, git))) return true;
+  const s = scratchObjects(repo);
+  try { return sameWork(repo, head, bases, git, s.env); } finally { s.done(); }
+}
+// rules 2 to 5
+function sameWork(repo, head, bases, git, env) {
   const lines = out => String(out ?? '').split('\n').map(l => l.trim()).filter(Boolean);
   // git-perf S1: the two bases mostly share their merge-base: a tree id and the squash commit of one (tree, merge-base) are asked once
   const seen = new Map(), once = (k, fn) => { if (!seen.has(k)) seen.set(k, fn()); return seen.get(k); };
   const treeOf = rev => once(`tree ${rev}`, () => git(repo, ['rev-parse', `${rev}^{tree}`], { allowFail: true })?.trim());
-  for (const base of [main, `refs/remotes/origin/${main}`]) {
-    if (isAncestor(repo, head, base, git)) return true;
-    if (onlyCleanMerges(repo, head, base, git)) return true;
+  for (const base of bases) {
+    if (onlyCleanMerges(repo, head, base, git, env)) return true;
     const mb = git(repo, ['merge-base', base, head], { allowFail: true })?.trim();
     if (!mb) continue;
     const tree = treeOf(head);
@@ -299,12 +306,33 @@ export function workOnMain(repo, head, main = 'main', { git = makeGit() } = {}) 
     const own = lines(git(repo, ['cherry', base, head, mb], { allowFail: true }));
     if (own.length && own.every(l => l.startsWith('-'))) return true;
     const synth = tree && once(`synth ${mb}`, () => git(repo, ['commit-tree', tree, '-p', mb, '-m', 'norn: the branch as one patch (squash check)'], { allowFail: true,
-      env: { GIT_AUTHOR_NAME: 'norn', GIT_AUTHOR_EMAIL: 'norn@localhost', GIT_COMMITTER_NAME: 'norn', GIT_COMMITTER_EMAIL: 'norn@localhost' } })?.trim());
-    const sq = synth ? lines(git(repo, ['cherry', base, synth, mb], { allowFail: true })) : [];
+      env: { ...env, GIT_AUTHOR_NAME: 'norn', GIT_AUTHOR_EMAIL: 'norn@localhost', GIT_COMMITTER_NAME: 'norn', GIT_COMMITTER_EMAIL: 'norn@localhost' } })?.trim());
+    const sq = synth ? lines(git(repo, ['cherry', base, synth, mb], { allowFail: true, env })) : [];
     if (sq.length === 1 && sq[0].startsWith('-')) return true;
   }
   return false;
 }
+
+// git-perf S1: the landing rule (workOnMain, dlvmerge.mjs dlvMerged) asks ~16 git questions, and a queued run waiting on RUN-x:merged / dlv:DLV-n
+// asked them again in every walk, the tick for every quiet lane. The answer is memoized (gitfacts memo: per process and in <common>/norn-memo.json)
+// under every input it reads - the head, main's and origin main's shas, the extra key (a DLV's branch shas and history) - so any move asks again.
+// null = the refs cannot be read from files (no checkout, reftable): not memoized.
+// after-memo S1: only a real yes / no is memoized. A "no" that rests on a git call with no answer (a timeout, a kill: git.failed moved)
+// is "not known yet" - not met, not gone - and asked again at the next evaluation; memoized, one slow git on a loaded machine held a
+// queued run until main next moved.
+function landKey(repo, main, extra) {
+  const d = gitDirs(repo);
+  if (!d) return null;
+  const m = refSha(d.common, `refs/heads/${main}`), o = refSha(d.common, `refs/remotes/origin/${main}`);
+  return m === undefined || o === undefined ? null : { common: d.common, key: `${main} ${m} ${o} ${extra}` };
+}
+/** git -> ask(repo, main, extra, fn): fn's landing answer, remembered. A stand-in for git (tests) is asked every time */
+export const landAsk = git => (git.real ? (repo, main, extra, fn) => {
+  const known = () => { const f = git.failed, v = fn(); return v || git.failed === f ? v : undefined; }, k = landKey(repo, main, extra);   // undefined: not memoized
+  return !!(k ? memo(k.common, `land ${k.key}`, known) : known());
+} : (repo, main, extra, fn) => !!fn());
+/** workOnMain, remembered */
+export const landedTip = (repo, tip, main, { git }) => landAsk(git)(repo, main, `wom ${tip}`, () => workOnMain(repo, tip, main, { git }));
 
 /**
  * DLV-MERGED-TRUTH: is the deliverable's own CHANGE on main, whatever happened to its commits? For a landing git's rules above cannot

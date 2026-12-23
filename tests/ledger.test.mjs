@@ -12,7 +12,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 
 const FAKE_TOPIC = 'fake-topic-Zq81xY2';
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
-const lg = (cfg, ...a) => { const r = spawnSync('git', a, { env: { ...process.env, GIT_DIR: cfg.dir }, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+const lg = (cfg, ...a) => { const r = spawnSync('git', a, { env: { ...process.env, GIT_DIR: cfg.dir }, encoding: 'utf8', maxBuffer: 64 << 20 }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
 
 export function ledgerTree() {
   const t = mkTmp('meta-ledger-');
@@ -53,6 +53,34 @@ test('ledger whitelist: state text records / runs / views / generated .md / gate
   assert.ok(rel.includes('reviews/lane/NOTES.md') && rel.includes('reviews/lane/shot.png'));
   assert.ok(!rel.some(f => /\/(logs|hb)\/|\.lock$|-cache\.json$|tick\.log$|RUN-1\.log$|\/local\/|\/\.git\/|huge\.png|locks\/|scratch|clone\//.test(f)), rel.join('\n'));
   assert.deepEqual(big, ['reviews/lane/huge.png']);
+});
+
+// left out over the limit, runs.jsonl stayed in the tree as it was the day it crossed it: a restore gave a run log 16 days old and said nothing
+test('ledger: a state log over the limit goes in whole, then once an hour; another file that grows past it leaves the tree; what every tick rewrites makes no commit alone', () => {
+  const { st, rev, cfg } = ledgerTree(), log = path.join(st, 'runs.jsonl'), row = '{"r":1}\n', now = Date.now(), o = { push: false, gc: false }, show = f => lg(cfg, 'show', `${cfg.branch}:${f}`);
+  const RUNS = 'sdd-codex/state/p/runs.jsonl', big = row.repeat(Math.ceil((BIG_BYTES + 1) / row.length));
+  w(path.join(rev, 'lane', 'table.csv'), 'small\n');
+  assert.ok(commitLedger(cfg, 'one', { ...o, now }).sha);
+  fs.writeFileSync(log, big); fs.writeFileSync(path.join(rev, 'lane', 'table.csv'), Buffer.alloc(BIG_BYTES + 1, 65));
+  const two = commitLedger(cfg, 'two', { ...o, now });
+  assert.deepEqual([two.changed, two.removed, two.big], [1, 1, ['reviews/lane/huge.png', 'reviews/lane/table.csv']]);
+  assert.equal(show(RUNS).length, big.trim().length);
+  assert.ok(!lg(cfg, 'ls-tree', '-r', '--name-only', cfg.branch).includes('table.csv'), 'no old copy that reads as the current one');
+
+  fs.appendFileSync(log, '{"r":2}\n');
+  assert.equal(commitLedger(cfg, 'soon', { ...o, now: now + 60e3 }).noop, true);
+  const s = ledgerStatus(cfg); assert.deepEqual([s.pending, s.later], [0, [RUNS]]);
+  fs.appendFileSync(path.join(st, 'records.jsonl'), '{"b":2}\n');
+  assert.equal(commitLedger(cfg, 'another log', { ...o, now: now + 120e3 }).changed, 1);
+  assert.ok(!show(RUNS).endsWith('{"r":2}'), 'still the copy of the last hour');
+  assert.equal(commitLedger(cfg, 'later', { ...o, now: now + 3601e3 }).changed, 1);
+  assert.ok(show(RUNS).endsWith('{"r":2}'));
+
+  fs.writeFileSync(path.join(st, 'STATUS.md'), 's2'); fs.writeFileSync(path.join(st, 'checkin-gate.json'), '{"n":2}');
+  assert.equal(commitLedger(cfg, 'only the tick\'s own pages', { ...o, now: now + 3700e3 }).noop, true);
+  fs.appendFileSync(path.join(st, 'records.jsonl'), '{"b":3}\n');
+  assert.equal(commitLedger(cfg, 'with a record', { ...o, now: now + 3800e3 }).changed, 3);
+  assert.equal(show('sdd-codex/state/p/STATUS.md'), 's2');
 });
 
 test('savings-weeks.jsonl is backed up, savings.json is not', () => {
@@ -115,9 +143,11 @@ test('ledger lock: a held lock (one writer) fails the commit with "lock busy", n
   assert.match(r.error, /lock busy/);
 });
 
-test('ledger status / log / restore: restore checks out a sha into a scratch dir and refuses a live state path or a non-empty dir', () => {
+test('ledger status / log / restore: restore checks out a sha into a scratch dir, byte for byte, and refuses a live state path or a non-empty dir', () => {
   const { st, cfg, t } = ledgerTree();
   const a = commitLedger(cfg, 'one');
+  lg(cfg, 'config', 'core.autocrlf', 'true');   // as Git for Windows is set up
+
   fs.appendFileSync(path.join(st, 'records.jsonl'), 'x\n');
   const s = ledgerStatus(cfg);
   assert.equal(s.head, a.sha); assert.equal(s.pending, 1); assert.ok(s.tracked > 10);
@@ -195,6 +225,21 @@ test('ledger at the run end: the supervisor commits after the `end` record (spec
   const recs = lg(cfg, 'show', `${cfg.branch}:sdd-codex/state/q/runs.jsonl`);
   assert.ok(recs.split('\n').some(l => l.includes(`"${id}"`) && l.includes('"end"')));
   assert.ok(loadState(state).items[id].history.some(h => h.ev === 'end'));
+});
+
+test('ledger at a hand-off: the next session is started first, the push comes after it (supervisor.mjs postEndPublish)', async () => {
+  const { startRun } = await import('../engine/lib/runs.mjs');
+  const { loadState } = await import('../engine/lib/records.mjs');
+  const { cfg, meta, t } = ledgerTree();
+  const state = path.join(meta, 'state', 'q'), wt = path.join(t, 'wt'); fs.mkdirSync(wt); fs.mkdirSync(state);
+  const brief = path.join(t, 'brief.md'); fs.writeFileSync(brief, 'mode: handoff-once\n');
+  const id = startRun({ state, locksDir: path.join(meta, 'state', 'locks'), executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(t, 'NOTES.md'), hbMs: 150, staleMs: 3000,
+    policy: { auto_resume_max: 1, trigger_on_exit: false }, budget: {}, brief, git_ledger: cfg }).run;
+  const log = loadState(state).items[id].data.log, t0 = performance.now();
+  let text = '';
+  while (performance.now() - t0 < 30000 && !/ ledger: /.test(text)) { await new Promise(r => setTimeout(r, 100)); text = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''; }
+  const resumed = text.search(/ auto-resume -> /), pushed = text.search(/ ledger: /);
+  assert.ok(resumed >= 0 && pushed > resumed, `the resume before the push:\n${text}`);
 });
 
 test('norn ledger status | log | restore: off without the slot; restore into a scratch dir, refused over the live state', () => {

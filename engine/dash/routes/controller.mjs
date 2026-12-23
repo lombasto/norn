@@ -13,6 +13,10 @@ import { stopRunAsync } from '../../lib/stop.mjs';
 import { realPath } from '../../lib/config.mjs';
 import { dwarfOf, doerOf } from '../../lib/crew.mjs';
 import { limitLines, openLimits, limitKey } from '../../lib/limitgate.mjs';
+import { mergeRoundsOf, openedBy } from '../../lib/deliverables.mjs';
+import { mergeNews } from '../../lib/dlvmerge.mjs';
+import { lanesState, stateLine } from '../../lib/lanestate.mjs';
+import { ordersInForce } from '../../lib/inforce.mjs';
 import { readAuth, loginCommand } from '../../lib/authguard.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { readdirA } from '../../lib/fsnap.mjs';
@@ -22,7 +26,7 @@ import { BUILTIN, typedExe, isCli, providerEnv } from '../../lib/executors.mjs';
 import { presetExe } from '../../lib/presets.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
-const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh'], NOW_ORDER = ['running', 'starting', 'landing', 'queued'], ORDERS_MAX = 8;
 const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
 const onWord = (x, ct, mark) => !!x && isCli(x) && ct === 'off' && !mark;   // any-controller S8b: a cli entry that sits on its claim of off (no mark yet)
 // S10a: the gate fields of seat c (entry x) - its family's limit entry of lim (openLimits), else its family's login episode of auth (readAuth) whose
@@ -168,7 +172,8 @@ export default cx => {
     const s = st(p), runs = runsOf(s), lines = readThread(p.state).items, seg = threadState(lines).seg;
     // a card with no created time sits in the thread at its record's last event
     const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
-    const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), ledger: await ledgerOf(p), needs });
+    const merges = mergeNews(mergeRoundsOf(p.state), id => s.items[id]?.data?.stage);
+    const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), merges, opened: openedBy(p.state), ledger: await ledgerOf(p), needs });
     // home-speed S1: each dwarf of the thread once (its rows carry the id): name and look, as crew.mjs dwarfOf gives them
     const byId = new Map(runs.map(r => [r.id, r])), dwarves = {};
     for (const e of events) if (e.dwarf && !dwarves[e.dwarf]) dwarves[e.dwarf] = dwarfOf(byId.get(e.run));
@@ -189,20 +194,25 @@ export default cx => {
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, alias, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, ctx_est: !!usageLine?.est, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
-    // the Now column: its running runs' minutes, context and hand-off step from the runs page's light reader (home-speed S2: no lane rows,
+    // the Now view: its running runs' minutes, context and hand-off step from the runs page's light reader (home-speed S2: no lane rows,
     // no closure context; the whole Runs tree was a fifth of a warm answer and most of the first one)
     const nodes = await cx.use('runs').nowOf(p), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
+    // + what waits for its turn and what is on its way to main, in its lane's own line (the answer the strip and the Lanes page keep: nothing is computed twice). Runs alone read "no run is
+    // running or queued" for 174 of the 386 min of a gated task (one project, 21 December) while its stages waited for their checks, and "queued" whatever a stage waited for
+    const lanes = new Map(lanesState(cx.use('lanes').worldOf(p)).filter(x => ['starting', 'held', 'landing'].includes(x.state)).map(x => [x.run, x]));
     // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
-    const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
-      .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
-      .sort((a, b) => (a.state === 'running' ? 0 : 1) - (b.state === 'running' ? 0 : 1));
+    const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || lanes.has(r.id) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
+      .map(r => { const n = nodes.get(r.id) ?? {}, l = lanes.get(r.id), at = l?.state === 'held' ? 'queued' : l?.state ?? (['running', 'queued'].includes(r.state) ? r.state : 'starting');
+        return { run: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, ...doerOf(r), state: at, line: l ? stateLine(l) : null, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
+      .sort((a, b) => NOW_ORDER.indexOf(a.state) - NOW_ORDER.indexOf(b.state));
     const { usage, spendDayOf } = cx.use('shell'), u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
+    const orders = ordersInForce(items, Date.now()).filter(i => !i.data?.fixall).sort(byNew);   // the owner's own standing orders: a Fix all is the engine's
     const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null, models: u.models }, interval_min: m.policy?.cadence?.checkin_interval_min ?? null,
       checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota
       waiting: needs.map(n => ({ id: n.id, type: n.type, title: n.title ?? n.id, created: n.created ?? null })),
       ruled: items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew).slice(0, 6)
         .map(d => ({ id: d.id, text: d.data.question ? `${d.data.question}: ${d.data.choice ?? ''}` : d.data.choice ?? d.data.text ?? '', created: d.created, state: d.state })),
-      orders: items.filter(i => i.kind === 'directive' && i.state === 'active').sort(byNew).slice(0, 8).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })) };
+      orders: orders.slice(0, ORDERS_MAX).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })), orders_more: Math.max(0, orders.length - ORDERS_MAX) };
     return { project: p.name, now: iso(), events, dwarves, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
   }
   // GET /api/file?project=&path=: an image the dashboard draws, served only from the roots norn_show may show (chatact.showDirs: the

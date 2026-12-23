@@ -232,7 +232,7 @@ test('discovery, MCP install, launch args, policy settings, agentsTree, cost and
 test('dashboard UI: agy chip, status strip, spend view, live activity tools, outside sessions and policy line', () => {
   assert.equal(exClass('agy'), 'agy');
   assert.match(exChip('agy', 'gemini-4-neon', 'high'), /class="chip agy".*agy gemini-4-neon · high/);
-  assert.match(renderStatus({ running: { claude: { n: 1 }, codex: { n: 0 }, agy: { n: 2 } }, usage: {}, checkin: {} }, { look: 'classic', project: 'p' }), /3 running/);
+  assert.match(renderStatus({ running: 3, usage: {}, checkin: {} }, { look: 'classic', project: 'p' }), /3 running/);
 
   const rows = [
     { lane: 'l1', stage: 'S1', executor: 'agy', day: '2026-12-04', family: 'agy', runs: 2, running: 1, tokens: 24000, cache_read: null, cache_create: null, input: null, output: null, weighted: null, pct: null },

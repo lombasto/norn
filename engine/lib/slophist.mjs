@@ -9,6 +9,7 @@
 // Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWriteAsync } from './atomic.mjs';
 
 const DAY = 86400000, KEEP = 5000;
 export const histFile = state => path.join(state, 'advisory', 'closed.json');
@@ -51,11 +52,7 @@ export async function slopHist(state, rows, { types, now = Date.now(), step = tr
   if (!step) return histTypes(h0, now);
   const { h, dirty } = stepHist(h0, rows, { types, now });
   if (dirty) {
-    try {
-      await fs.promises.mkdir(path.dirname(f), { recursive: true });
-      const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-      await fs.promises.writeFile(tmp, JSON.stringify(h)); await fs.promises.rename(tmp, f);
-    } catch { /* read-only state: this answer counts from memory, nothing is kept */ }
+    try { await atomicWriteAsync(f, JSON.stringify(h), { dir: true }); } catch { /* read-only state: this answer counts from memory, nothing is kept */ }
   }
   return histTypes(h, now);
 }

@@ -10,9 +10,11 @@ import { findRollout, findRolloutA, parseCodexLog } from './harness/codex.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
 import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { claudeTranscript, hasClaudeUsage, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
+import { endMs } from './runchain.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
 // every model: the relative token-type weights the class cost (classcost.mjs) and the replay test (outreplay.mjs) rank by. No %-of-week
@@ -144,7 +146,7 @@ export const PRE_WINDOW = 'before the price window';
 function ofSession(r, sessions) {
   if (!sessions) return { ...NONE('claude'), why: 'no account cache' };
   if (beforePriceWindow(r, pricedFrom(sessions))) return { ...NONE('claude'), why: PRE_WINDOW };
-  const e = sessions.get(runSession(r)), end = endTs(r);
+  const e = sessions.get(runSession(r)), end = endMs(r);
   if (!e) return { ...NONE('claude'), why: 'no transcript left' };
   const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(e, null, { since: Date.parse(r.created), until: Number.isFinite(end) ? end + 1 : Infinity });
   return { family: 'claude', src: 'session', tokens: t, total: sum4(t) };
@@ -175,14 +177,13 @@ export function parseReset(value) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return null;
   const t = Date.parse(s); return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
-const endTs = r => { const h = (r.history || []).findLast?.(x => x.ev === 'end' || x.ev === 'kill' || x.ev === 'lost'); return h ? Date.parse(h.ts) : NaN; };
 
 /** lane-collide S3 (SPEC 4A.6 resolve_tokens, duplicate_tokens): the totals of a set of runs (records fold items) -> { runs, tokens (usageOfRun
  *  totals: a Claude transcript with its subagents), min (start to end; a running run to o.now), unmeasured (no measure: counted, never guessed) } */
 export function runsTotal(runs, o = {}) {
   const t = { runs: 0, tokens: 0, min: 0, unmeasured: 0 }, now = o.now ?? Date.now();
   for (const r of runs) {
-    const u = usageOfRun(r, o), s = Date.parse(r.history?.find(h => h.ev === 'start')?.ts ?? r.created), e = r.state === 'running' ? now : endTs(r);
+    const u = usageOfRun(r, o), s = Date.parse(r.history?.find(h => h.ev === 'start')?.ts ?? r.created), e = r.state === 'running' ? now : endMs(r);
     t.runs++; if (u.total === null) t.unmeasured++; else t.tokens += u.total;
     if (Number.isFinite(s) && Number.isFinite(e)) t.min += Math.max(0, e - s) / 60000;
   }
@@ -222,7 +223,7 @@ export function costRollup(items, o = {}) {
     if (u.tokens) add(x, u.tokens);
     if (d.kind === 'checkin' && u.tokens) {
       ck.ticks++; add(ck.sum, u.tokens);
-      const e = endTs(r); if (Number.isFinite(e)) ck.dur.push((e - c) / 1000);
+      const e = endMs(r); if (Number.isFinite(e)) ck.dur.push((e - c) / 1000);
       if (c >= now - DAY) { ck.last24h.ticks++; add(ck.last24h, u.tokens); }
     }
   }
@@ -349,10 +350,7 @@ export function refreshAccountUsage(o) {
     files[f] = prune(x);
   }
   const ms = Number(process.hrtime.bigint() - t0) / 1e6, at = new Date(now).toISOString();
-  fs.mkdirSync(path.dirname(o.cacheFile), { recursive: true });
-  const tmpF = o.cacheFile + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmpF, JSON.stringify({ version: ACCOUNT_V, provider: 'claude', projectsDir: path.resolve(o.projectsDir), at, scan_ms: ms, bytes_read: bytesRead, files }));
-  fs.renameSync(tmpF, o.cacheFile);
+  atomicWrite(o.cacheFile, JSON.stringify({ version: ACCOUNT_V, provider: 'claude', projectsDir: path.resolve(o.projectsDir), at, scan_ms: ms, bytes_read: bytesRead, files }), { dir: true });
   const res = { files: list.length, bytesRead, rescanned, opened, ms, at };
   if (o.entries) res.entries = Object.values(files).flatMap(x => x.e);   // for the dash worker: read without parsing the cache
   return res;

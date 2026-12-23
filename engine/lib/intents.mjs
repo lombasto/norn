@@ -16,6 +16,7 @@ import { wontLand } from './dlvmerge.mjs';
 import { fixesMain } from './usageguard.mjs';
 import { mainRed } from './prcache.mjs';
 import { gitOut, gitDirs, shaOf, mergeBase, diffNames, countOf, isAncestorOf, worktreeFacts, lines, memo } from './gitfacts.mjs';
+import { endMs } from './runchain.mjs';
 
 const have = p => !!p && fs.existsSync(p);
 /** the files a worktree changes against its merge-base with origin/main (SPEC 3.6 touched; [] without a worktree or origin/main).
@@ -155,8 +156,7 @@ const LIVE = { running: 'running', queued: 'queued', claimed: 'queued' };
 const tsOf = r => Date.parse(r.history?.[0]?.ts ?? r.created ?? 0) || 0;
 // a run's end is its end event (end / lost / kill), never the next check-in's `review` minutes after it: RUN-b-2408 ended 22:32:18, its
 // DLV merged 22:33:50, the review came 22:42:35, so the merge read as older than the "end" and lane dash-speed was a side for three days.
-// agents.mjs endedAt is this reading; it is not imported because agents.mjs reaches intents.mjs through its imports (a cycle)
-const endOf = r => Date.parse(r.history?.findLast(h => ['end', 'lost', 'kill'].includes(h.ev))?.ts ?? 0) || 0;
+const endOf = r => endMs(r) || 0;
 /** work-order W1: a run's family - the runs it replaced (norn requeue: data.replaces), oldest first, then the run itself. runs: { id: item } */
 export function familyOf(runs, r) {
   const out = [r.id], seen = new Set(out);

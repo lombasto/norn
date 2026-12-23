@@ -1,6 +1,7 @@
 // `norn instructions|audit|critique|fix|guard|models|context|size|cv|usage|runstats|tokens|speed` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
+import { mkScratch } from '../../lib/scratch.mjs';
 import { record, loadState, RecordError, RUN_ID_RE } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { storedFindings } from '../../lib/advisory.mjs';
@@ -27,7 +28,8 @@ import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchp
 import { setupOf, keepUsed, setupLines, setupDecision } from '../../lib/ctxsetup.mjs';
 import { insViewFile } from '../../lib/ctxitems.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../../lib/models.mjs';
-import { atomicWrite, withDefaults } from '../../lib/policy.mjs';
+import { atomicWrite } from '../../lib/atomic.mjs';
+import { withDefaults } from '../../lib/policy.mjs';
 import { cvPart, renderWindow, CV_BY } from '../../lib/cv.mjs';
 import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../../lib/tokens.mjs';
 import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileReads, GUARD_ACTIONS, SOURCES_METHOD, FILES_METHOD, M as mTok } from '../../lib/guard.mjs';
@@ -46,7 +48,7 @@ import { speedReport, formatSpeed, writeSpeedReading } from '../../lib/speed.mjs
 import { fail } from '../../lib/clierr.mjs';
 import { runStats, formatRunStats, RS_BY } from '../../lib/runstats.mjs';
 import { refusals, HOOK_RULES, hookRules } from '../../lib/scope.mjs';
-import { loadDeliverables } from '../../lib/deliverables.mjs';
+import { mergeRoundsOf } from '../../lib/deliverables.mjs';
 import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, spendSources, cvOf, readPrice, handoffOf } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
@@ -322,7 +324,7 @@ function draftStart(c) {
 function draftBatch({ w, flags, env, out }, f, d, k) {
   const items = d.draft.batches[k], brief = f.replace(/\.draft\.json$/, `-${k + 1}.brief.md`);
   const text = registerBrief({ project: d.project, items, known: d.known, taken: d.draft.taken, run: k + 1, runs: d.draft.runs, floor: d.floor });
-  fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(d) + '\n');
+  atomicWrite(f, JSON.stringify(d) + '\n', { dir: true });
   const { r, o, notes } = launchReadOnly({ w, flags, env, stage: REGISTER_STAGE, brief, text, job: { kind: 'register', draft: fwd(f), batch: k }, floor: d.floor });
   out(flags.json ? JSON.stringify({ run: r.run, queued: !!r.queued, draft: fwd(f), batch: k + 1, runs: d.draft.runs }) : started(r, `register draft of ${d.project}: run ${k + 1} of ${d.draft.runs}, ${items.length} sentence(s) of ${items[0].source}`, o, notes));
   return 0;
@@ -504,7 +506,7 @@ export function runstatsCmd(argv, env, out, err) {
       const name = project?.name ?? path.basename(path.resolve(state));
       for (const i of Object.values(loadState(state).items)) if (i.kind === 'run' || i.kind === 'question') src[i.kind === 'run' ? 'runs' : 'questions'].push({ ...i, project: name });
       for (const r of refusals(state)) src.refusals.push({ ...r, project: name });
-      for (const d of Object.values(loadDeliverables(state))) if (d.merged && d.data.run) src.merged.push({ project: name, run: d.data.run });
+      for (const x of mergeRoundsOf(state)) if (x.merged_at) for (const run of x.runs) src.merged.push({ project: name, run });
     }
     const v = runStats(src, { by, since });
     out(flags.json ? JSON.stringify(v, null, 1) : formatRunStats(v));
@@ -719,7 +721,7 @@ export function contextCmd(argv, env, out, err) {
     const w = where(flags, env), home = path.dirname(path.resolve(w.state)), { machine } = machineOf(flags, env);
     const exe = flags.exe ? path.resolve(flags.exe) : machine?.claude?.exe;
     if (!exe || !fs.existsSync(exe)) throw new RunError(`no Claude Code CLI to probe (${exe || 'machine.json names no claude.exe'}): pass --exe`);
-    const cwd = path.resolve(flags.cwd || w.project?.root || process.cwd()), emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-probe-'));
+    const cwd = path.resolve(flags.cwd || w.project?.root || process.cwd()), emptyDir = mkScratch('context-');
     try {
       const r = contextProbe(home, { exe, cwd, emptyDir, claudeDir: machine?.claude?.config_dir });
       if (flags.json) out(JSON.stringify(r, null, 1)); else { for (const l of probeTable(r)) out(l); out(`written ${fwd(probeFile(home))}`); }

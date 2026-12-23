@@ -180,6 +180,16 @@ test('a hand-off resume with a queued run ahead joins the queue, never refused a
 });
 
 // RM-37: a pause HOLDS a hand-off resume (queued, ahead of new work), never refuses it - it starts on release (it sat for ever before)
+test('a launch that fails after its start record ends that run with the reason, frees its worktree and leaves no heartbeat', async () => {
+  const d = sandbox(), spec = path.join(d.state, 'runs', 'RUN-1.spec.json');
+  fs.mkdirSync(spec, { recursive: true });   // the spec cannot be written: a folder has its name
+  assert.throws(() => startRun(d.opts({ brief: d.brief('mode: done\n') })));
+  const r = d.item('RUN-1');
+  assert.deepEqual([r.state, r.end.outcome, fs.existsSync(hbPath(d.state, 'RUN-1'))], ['exited', 'no-result', false]); assert.match(r.end.refused, /RUN-1\.spec\.json/);
+  const next = startRun(d.opts({ brief: d.brief('mode: done\n') })).run;
+  assert.equal((await d.ended(next)).end.outcome, 'done', 'the worktree is free for the next start');
+});
+
 test('PAUSED holds a hand-off resume queued, never refuses it: it starts once the pause is released', async () => {
   const p = sandbox();
   const paused = path.join(p.t, 'PAUSED'), gate = path.join(p.t, 'go');

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { liveRuns } from '../engine/lib/capacity.mjs';
+import { liveIn, liveRuns } from '../engine/lib/capacity.mjs';
 import { sweepLost } from '../engine/lib/lost.mjs';
 import { hbWriter, hbPath, hbLate } from '../engine/lib/heartbeat.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
@@ -84,6 +84,21 @@ test('a Node reader holding the .hb open: the beat still lands (in place on Wind
   assert.equal(hbWriter(f, { log: s => logs.push(s) })({ n: 2 }), 'rename', 'the handle closed: the rename works again');
 });
 
+// two projects without home letters number their runs alike: the branch rows, the merge step and the lane's writer read RUN-1 of the other project as their own
+test('live runs: liveIn is one project\'s, liveRuns every project\'s; a log that does not read stops the count, and a page that says so goes on without it', () => {
+  const d = sandbox(), other = path.join(path.dirname(d.state), 'other'), id = d.start({ lane: 'a' });
+  record(other, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'b' } }); fs.mkdirSync(path.join(other, 'hb'), { recursive: true }); fs.writeFileSync(hbPath(other, id), '{}');
+  d.hb(id, {});
+  assert.deepEqual(liveIn(d.state).map(r => [r.id, r.data.lane]), [[id, 'a']]);
+  assert.deepEqual(liveRuns(d.state).map(r => [r.id, r.data.lane, path.basename(r.state_dir)]).sort(), [[id, 'a', 'demo'], [id, 'b', 'other']]);
+  fs.writeFileSync(path.join(other, 'runs.jsonl'), 'x\n');
+  const missed = [];
+  assert.throws(() => liveRuns(d.state), /integrity error/);
+  assert.deepEqual([liveRuns(d.state, { skip: s => missed.push(path.basename(s)) }).map(r => r.data.lane), missed], [['a'], ['other']]);
+  fs.writeFileSync(path.join(d.state, 'runs.jsonl'), 'x\n');
+  assert.throws(() => liveRuns(d.state, { skip: () => {} }), /integrity error/, 'its own log is never skipped');
+});
+
 test('second signal: a stale .hb with a live supervisor and an advancing log or transcript reads "heartbeat late" and is never swept lost', () => {
   const d = sandbox(), logOf = n => path.join(d.state, 'logs', `demo-${n}.log`);
   const a = d.start({ log: logOf('a') }), b = d.start({ log: logOf('b') }), c = d.start({ log: logOf('c') }), e = d.start({ log: logOf('e'), session_id: 'sid-e' });
@@ -98,7 +113,7 @@ test('second signal: a stale .hb with a live supervisor and an advancing log or 
   const lane = id => laneRows({ now: Date.now(), items: { 'L:demo': { kind: 'lane', id: 'L:demo', state: 'active', data: {}, history: [], created: st.items[id].created, updated: st.items[id].created }, [id]: st.items[id] },
     live: { [id]: { hb_age_ms: 300e3, late: hbLate(d.state, st.items[id]), talked: true } } })[0].st;
   assert.equal(lane(a).state, 'running'); assert.match(lane(a).reason, /^RUN-\d+ running .* - heartbeat late \(300 s, output \d+ s ago\)$/);
-  assert.equal(lane(b).state, 'failed'); assert.match(lane(b).reason, /lost: no heartbeat for 5 min/);
+  assert.equal(lane(b).state, 'running'); assert.match(lane(b).reason, / - no heartbeat for 5 min; Norn's sweep judges it at the next tick$/, 'no record says it ended: the row names what is missing, the sweep below judges');
   assert.deepEqual(liveRuns(d.state).map(r => r.id).sort(), [a, e].sort(), 'a late run still counts as live (caps, the lane writer gate)');
   assert.deepEqual(sweepLost(d.state, { load: () => 0 }).sort(), [b, c].sort(), "the fixture's CPU is idle: never the machine's (a busy runner makes b late)");
   assert.equal(d.item(a).state, 'running'); assert.equal(d.item(e).state, 'running');

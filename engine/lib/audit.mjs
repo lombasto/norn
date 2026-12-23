@@ -7,9 +7,9 @@
 // written rule (P3), a steering file past its budget or grown by a third since the last audit. Watch after apply: the next runs
 // after an accepted hunk are watched for the failure it might cause. Stop rule (REPORT 6): the triggers stay manual unless the
 // first two audits each yielded 3+ accepted hunks. Node built-ins only.
-import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonS, readText as readTextS } from './fsnap.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf, placeText } from './advisory.mjs';
 import { BUILT_IN } from './models.mjs';
@@ -48,11 +48,7 @@ export function auditStamp(p, rows, { machine = null, now = Date.now(), run = nu
   return { at: new Date(now).toISOString(), run, models: policyModels(p.policy), harness: machine?.claude?.version ?? null,
     sizes: Object.fromEntries(rows.filter(r => r.exists).map(r => [fwd(r.path).toLowerCase(), r.tokens])) };
 }
-export function writeStamp(state, stamp) {
-  const f = path.join(auditsDir(state), 'stamp.json');
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(stamp, null, 1)); fs.renameSync(tmp, f);
-}
+export function writeStamp(state, stamp) { atomicWrite(path.join(auditsDir(state), 'stamp.json'), JSON.stringify(stamp, null, 1), { dir: true }); }
 // dash-speed S11f (RM-b-82): what the audit cards read, once per fold (a write folds a new items object, so the WeakMap never answers from
 // before it): notes (each audit run's report) and key (the audit runs and the audit lane's decisions, by version), so the dash's GET
 // prime and the Inbox walk every item once per fold, and the Inbox keeps its cards while the key and the notes' stats stay. auditWalks

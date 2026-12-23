@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, RecordError, readEvents, recordsFile } from '../engine/lib/records.mjs';
+import { endEv, endMs } from '../engine/lib/runchain.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-runchain-');
@@ -89,6 +90,16 @@ test('a mail to an ended run is accepted while a queued or running run continues
   refused(() => send(s, r0), /ended \(handoff\) and no run continues it/);
   refused(() => send(s, q), /ended \(filled\) and no run continues it/);
   refused(() => send(s, r), /ended \(done\) and no run continues it/);
+});
+
+// some twenty modules each read a run's end: those that took the first of these events, or `end` alone, printed "outcome=undefined", let a killed run's
+// minutes grow with the clock or left it out of the digest
+test('endEv: a run ended with the last of end, lost and kill; back alive after lost, or never ended, it has none', () => {
+  const T = m => new Date(Date.parse('2026-12-22T10:00:00Z') + m * 60000).toISOString(), r = (...evs) => ({ history: evs.map(([ev, m]) => ({ ev, ts: T(m) })) });
+  const of = (...evs) => { const h = endEv(r(['start', 0], ...evs)); return h && [h.ev, h.ts]; };
+  assert.deepEqual([of(['end', 5], ['review', 9]), of(['kill', 5], ['drop', 9]), of(['lost', 5]), of(['lost', 5], ['end', 9])], [['end', T(5)], ['kill', T(5)], ['lost', T(5)], ['end', T(9)]]);
+  assert.deepEqual([of(), of(['lost', 5], ['alive', 7]), of(['lost', 5], ['alive', 7], ['end', 20])], [null, null, ['end', T(20)]]);
+  assert.deepEqual([endEv(undefined), endEv({}), endMs(r(['queue', 0])), endMs(r(['start', 0], ['kill', 5]))], [null, null, NaN, Date.parse(T(5))]);
 });
 
 test('a lost run still takes mail (it may come back)', () => {

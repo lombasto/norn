@@ -440,6 +440,9 @@ test('I1 the panel: four views; on a desktop beside the conversation (960 px), d
   for (const [name, v] of [['Now', 'now'], ['Orders', 'orders'], ['Resolved', 'resolved']]) { viewBtn(h.cw, name).fire('click'); await flush(); assert.equal(loads.at(-1), v); assert.equal(viewBtn(h.cw, name).getAttribute('aria-pressed'), 'true'); }
   // a fresh read (index.html: a records line on the state stream) repaints the view shown, only while the panel is shown
   const n = loads.length; h.cw.inboxPoke(); await flush(); assert.equal(loads.length, n + 1); assert.equal(loads.at(-1), 'resolved');
+  // Now holds the lanes' lines, which change with no record of their own (a pull request's checks, the queue): a poke of its own, nothing to another view
+  h.cw.inboxPoke('now'); await flush(); assert.equal(loads.length, n + 1); viewBtn(h.cw, 'Now').fire('click'); await flush(); h.cw.inboxPoke('now'); await flush(); assert.deepEqual(loads.slice(n + 1), ['now', 'now']);
+  viewBtn(h.cw, 'Resolved').fire('click'); await flush(); loads.splice(n + 1);
   h.cw.set('minimized'); h.cw.inboxPoke(); await flush(); assert.equal(loads.length, n + 1, 'minimized: nothing read');
   // docked: the window keeps its 460 px column, the panel opens over the page beside it
   h.cw.set('docked'); assert.equal(h.dock(), DOCK_W + 'px', 'the page narrower by the dock only'); assert.equal(panelOf(h.cw).hidden, false);
@@ -460,7 +463,7 @@ const FEED = { events: [
   { key: 'c4', ts: '2026-12-07T10:00:00.000Z', cat: 'chat', kind: 'you', text: 'hello' },
   { key: 'rRUN-b-1', ts: '2026-12-07T10:01:00.000Z', cat: 'run', kind: 'run-start', run: 'RUN-b-1' },
   { key: 'l3', ts: '2026-12-07T10:02:00.000Z', cat: 'checkin', kind: 'checkin', line: null },
-  { key: 'rRUN-b-2', ts: '2026-12-07T10:03:00.000Z', cat: 'merge', kind: 'run-start', run: 'RUN-b-2', stage: 'MERGE' }],
+  { key: 'mDLV-b-2#1', ts: '2026-12-07T10:03:00.000Z', cat: 'merge', kind: 'merged', dlv: 'DLV-b-2', lane: 'x', stages: ['S1'], pr: 7 }],
   status: { busy: false, norn_commands: { status: 'what runs now' }, commands: [] }, needs_you: 2, approvals: 1 };
 const spyView = () => { const v = { sides: [], statuses: [], filters: [], backs: 0 }; return Object.assign(v, { side: e => v.sides.push(e), status: s => v.statuses.push(s), filter: f => v.filters.push(f), back: () => { v.backs++; } }); };
 const filterBtn = (cw, f) => cw.el.find(c => c.dataset.cwf === f);
@@ -485,7 +488,7 @@ test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the wi
   // the index: the window reads GET /api/home for its project and hands it to the one chatView
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /home: p => get\(`\/api\/home\?project=\$\{encodeURIComponent\(p\)\}`\)/, 'the window\'s read'); assert.match(html, /view: chatView/, 'the conversation\'s own side / status / filter');
-  assert.match(html, /FEED_KEYS\.includes\(x\)/, 'poked on the feed\'s keys'); assert.deepEqual(FEED_KEYS, ['records', 'runs', 'state']); assert.match(html, /cwin\.feedPoke\(\)/);
+  assert.match(html, /FEED_KEYS\.includes\(x\)/, 'poked on the feed\'s keys'); assert.deepEqual(FEED_KEYS, ['records', 'runs', 'deliverables', 'state']); assert.match(html, /cwin\.feedPoke\(\)/);
 });
 
 test('X2a the window\'s filter `runs` hides the chat rows and is kept over a reload', () => {
@@ -688,6 +691,7 @@ test('X2d the act cw-panel opens the panel on Needs you, on a question or a card
 test('X2d a reply record lands in its open thread in the panel at once; a run beat reads the answerer\'s heartbeat while a reply is on its way there', () => {
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), on = html.slice(html.indexOf("for (const k of ['rec', 'pulse'"), html.indexOf("es.addEventListener('chat'"));
   assert.match(on, /if \(k === 'rec'\) \{ recLand\(d\.records, C\); cwin\.inboxPoke\(\); \}/, 'every records line: lands in its thread in the panel, then the panel reads again');
+  assert.match(on, /else if \(k === 'derived' && refetchFor\('lanes', keysOf\(k, d\)\)\.page\) cwin\.inboxPoke\('now'\);/, 'the Now rows are the lanes\' lines: read again when the Lanes page is');
   assert.doesNotMatch(on, /S\.tab === 'inbox'/, 'on every page');
   assert.match(on, /k === 'pulse' && document\.querySelector\('#cwin \.cw-inbox:not\(\[hidden\]\) \.qlive'\)/, 'the heartbeat: a reply on its way in the shown panel (X2e: no page draws one)');
   const acts = fs.readFileSync(path.join(DASH, 'pages', 'inbox-acts.mjs'), 'utf8'), land = acts.slice(acts.indexOf('export function recLand'), acts.indexOf('export function livePaint'));

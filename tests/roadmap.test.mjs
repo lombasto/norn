@@ -407,6 +407,42 @@ test('S6B-2 checkLinks: a sha link being added goes into the first batch (a real
   assert.throws(() => checkLinks(s, ['sha:' + R.tree], { project: R.project }), e => e instanceof RoadmapError && /does not exist: sha:/.test(e.message), 'a tree is no commit');
 });
 
+// 22 December: a run the scan had no line for cost two git children, a DONE one too (from January on some 500 runs of project norn: the tree did not
+// end within its time limit), and the ids of the one batch stood on the command line, which takes about 800 of them on Windows: the call then
+// failed and every one of them read "not on main"
+/** a repo of 900 commits in one line, main at the 450th -> { repo, shas, project } */
+const longRepo = () => {
+  const repo = mkTmp('meta-road-long-'), marks = path.join(mkTmp('meta-road-marks-'), 'm'), git = (a, input) => assert.equal(spawnSync('git', ['-C', repo, ...a], { input, windowsHide: true }).status, 0, a[0]);
+  git(['init', '-q', '-b', 'main']);
+  git(['fast-import', '--quiet', '--export-marks=' + marks], Array.from({ length: 900 }, (_, i) => `commit refs/heads/side\nmark :${i + 1}\ncommitter t <t@t> ${1700000000 + i} +0000\ndata 1\nx\nM 100644 inline f\ndata ${String(i).length}\n${i}\n`).join('\n') + '\nreset refs/heads/main\nfrom :450\n\n');
+  const by = new Map(fs.readFileSync(marks, 'utf8').trim().split('\n').map(l => l.slice(1).split(' '))), shas = Array.from({ length: 900 }, (_, i) => by.get(String(i + 1)));
+  return { repo, shas, project: { root: repo, deliverables: { repo, target: 'main' } } };
+};
+/** the git of world(), each call's subcommand noted */
+const noted = () => { const real = makeGit(), calls = []; return { calls, git: Object.assign((r, a, o) => { calls.push(a[0]); return real(r, a, o); }, { calls: 0, failed: 0, real: true }) }; };
+/** runs as raw event lines (the fold reads them), one lane and stage each: [{ lane, base, head, outcome }] -> RUN-1.. */
+const runLines = (s, rows) => fs.writeFileSync(path.join(s, 'runs.jsonl'), rows.flatMap((r, i) => { const id = `RUN-${i + 1}`, ts = '2026-10-01T00:00:00Z';
+  return [{ ev: 'start', to: 'running', data: { kind: 'worker', executor: 'claude', lane: r.lane, stage: 'S1', base: r.base } }, { ev: 'end', to: 'exited', data: { exit: 0, outcome: r.outcome, head: r.head } }].map((e, k) => JSON.stringify({ v: 1, seq: i * 2 + k + 1, ts, id, kind: 'run', by: 'launcher', run: null, ...e })); }).join('\n') + '\n');
+
+test('the heads of 899 stopped runs the scan has no line for are one question to git, whatever its length; a DONE run is no question', () => {
+  const R = longRepo(), s = mkTmp('meta-rm-'), t = rec(s, 'create', { title: 'T', kind: 'theme' }).id, n = noted();
+  const id = rec(s, 'create', { title: 'a', kind: 'item', parent: t, links: R.shas.slice(1).map((_, i) => `lane:l${i}`) }).id;
+  runLines(s, R.shas.slice(1).map((head, i) => ({ lane: `l${i}`, base: R.shas[i], head, outcome: 'stopped' })));
+  const states = derive(loadRoadmap(s).items[id], world({ stateDir: s, project: R.project, git: n.git })).stages.map(x => x.state);
+  assert.deepEqual([states.length, states.filter(x => x === 'done').length, states.filter(x => x === 'stopped').length], [899, 449, 450]);
+  assert.deepEqual([n.calls.filter(c => c === 'rev-list').length, n.calls.filter(c => c === 'cat-file').length], [1, 1], n.calls.slice(0, 20).join(' '));
+  runLines(s, R.shas.slice(1).map((head, i) => ({ lane: `l${i}`, base: R.shas[i], head, outcome: 'done' })));
+  const d = noted(); assert.equal(derive(loadRoadmap(s).items[id], world({ stateDir: s, project: R.project, git: d.git })).stages.filter(x => x.state === 'done').length, 899);
+  assert.deepEqual(d.calls.filter(c => c === 'rev-list' || c === 'cat-file'), [], 'nothing about a DONE run is asked');
+});
+
+test('a stopped run past the scan\'s window: its head on main reads done, unless the scan had found no commit of its own (branches.json none)', () => {
+  const R = longRepo(), s = mkTmp('meta-rm-'), t = rec(s, 'create', { title: 'T', kind: 'theme' }).id, id = rec(s, 'create', { title: 'a', kind: 'item', parent: t, links: ['lane:x'] }).id;
+  runLines(s, [{ lane: 'x', base: R.shas[0], head: R.shas[9], outcome: 'stopped' }]);
+  const state = b => { fs.writeFileSync(path.join(s, 'branches.json'), JSON.stringify(b)); return derive(loadRoadmap(s).items[id], world({ stateDir: s, project: R.project })).stages[0].state; };
+  assert.equal(state({ runs: {} }), 'done'); assert.equal(state({ runs: {}, none: ['RUN-1'] }), 'stopped');
+});
+
 // ---------- piece 5: norn road (SPEC sec. 3) ----------
 test('norn road add | edit | move | link | unlink | drop | reopen | list | show; roles; refused links; the view follows every edit', () => {
   const s = seedState();

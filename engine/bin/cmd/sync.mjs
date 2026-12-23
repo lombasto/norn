@@ -230,7 +230,7 @@ export function ledgerCmd(argv, env, out, err) {
       out(`ledger ${s.dir} (work tree ${s.root}) branch ${s.branch} remote ${s.remote ? 'set' : 'none'}`);
       if (!s.exists) { out('no repo yet: the first tick pass creates it'); return 0; }
       out(s.head ? `head ${s.head.slice(0, 10)} ${s.date} ${s.subject}` : 'head none (no commit yet)');
-      out(`tracked ${s.tracked} pending ${s.pending}${s.big.length ? ` skipped > 5 MB: ${s.big.join(', ')}` : ''}`);
+      out(`tracked ${s.tracked} pending ${s.pending}${s.later.length ? ` over 5 MB, written once an hour: ${s.later.join(', ')}` : ''}${s.big.length ? ` skipped > 5 MB: ${s.big.join(', ')}` : ''}`);
       return 0;
     }
     if (sub === 'log') { for (const l of ledgerLog(cfg, f.n === undefined ? 20 : Number(f.n))) out(l); return 0; }

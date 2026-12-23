@@ -9,10 +9,9 @@ import { billingOf, spendDay, usdCap } from '../../lib/billing.mjs';
 import { weekReset } from '../../lib/status.mjs';
 import { nextReset } from '../../lib/cost.mjs';
 import { liveOf, usageReading, readingFile } from '../../lib/liveusage.mjs';
-import { isLandingStage } from '../../lib/usageguard.mjs';
-import { mergeWorkers } from '../../lib/capacity.mjs';
+import { landedSince } from '../../lib/deliverables.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
-import { lanesState } from '../../lib/lanestate.mjs';
+import { lanesState, takenOver } from '../../lib/lanestate.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { alertLimits } from '../../lib/sync.mjs';
 import { headcount as countHeads, kindOf } from '../../lib/headcount.mjs';
@@ -21,7 +20,6 @@ import { homeOf as homeIdOf, copyItems, copyFile, HOME_RE } from '../../lib/reco
 import { memo, heldEntry } from '../../lib/livestate.mjs';
 import { SHARE_KEY, CEILING, shareOf } from '../../lib/share.mjs';
 import { parsePause } from '../../lib/pausemode.mjs';
-import { runPool } from '../../lib/executors.mjs';
 import { prime, statA, readdirA } from '../../lib/fsnap.mjs';
 import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
@@ -60,8 +58,8 @@ export default cx => {
       weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(weekReset(m, live).iso),
       guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
   }
-  // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed (a MERGE run that ended done, or a run ruled landed: norn
-  // runs landed), Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the next check-in (the last check-in's
+  // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed today (deliverables.mjs landedSince),
+  // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the next check-in (the last check-in's
   // start + the cadence; null = not known). lane-state S5: running and parked are counted from the lanes' states (laneCounts over
   // lanesState, the kept answer the Lanes rows read: no row is built) - the lane records' own "parked" counted a lane
   // that runs or has landed since, and the old Overview counted its table's runs where the strip counted lanes
@@ -70,49 +68,41 @@ export default cx => {
   const itemCounts = new WeakMap(), evTs = (i, ev) => { for (let k = i.history.length - 1; k >= 0; k--) if (i.history[k].ev === ev) return i.history[k].ts ?? null; return null; };
   function countsOf(p) {
     const s = st(p); let c = itemCounts.get(s); if (c) return c;
-    c = { questions: 0, queued: 0, landed: [], ck: null };
+    c = { questions: 0, queued: 0, ck: null };
     for (const i of Object.values(s.items)) {
       if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
       else if (i.kind === 'run') {
         if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!c.ck || t > c.ck)) c.ck = t; continue; }
         if (i.state === 'queued' && i.data.role !== 'helper') c.queued++;
-        const ts = i.landed ? evTs(i, 'landed') : String(i.data.stage ?? '').toUpperCase() === 'MERGE' && i.end?.outcome === 'done' ? evTs(i, 'end') : null;
-        if (ts) c.landed.push({ run: i.id, lane: i.data.lane ?? null, project: p.name, ts });
       }
     }
     itemCounts.set(s, c); return c;
   }
   function stripOf(ps, m) {
     const day = new Date(); day.setHours(0, 0, 0, 0);
-    const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), landed = cs.flatMap(c => c.landed), n = { ...laneCounts(ps.flatMap(p => lanesState(worldOf(p)))), questions: 0, queued: 0 };
+    const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), ws = ps.map(worldOf), n = { ...laneCounts(ws.flatMap(w => lanesState(w))), questions: 0, queued: 0 };
     let ck = null;
     for (const c of cs) { n.questions += c.questions; n.queued += c.queued; if (c.ck && (!ck || c.ck > ck)) ck = c.ck; }
-    landed.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
     const every = m.policy?.cadence?.checkin_interval_min ?? null;
-    return { landed_today: landed.filter(l => Date.parse(l.ts) >= day.getTime()).length, last_landed: landed[0] ?? null, ...n,
+    return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), day.getTime()), 0), ...n,
       checkin: { every_min: every, next: Number.isFinite(every) && ck ? new Date(Date.parse(ck) + every * 60000).toISOString() : null } };
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
   // run tree: it took 40-60 s on a big project), the needs-you count (terms.mjs), usage vs the guard and the hourly cap, the next
   // check-in, the pause; + the first-run box and the setup gaps the landing shows.
-  // merge-slot: the Claude pool as the fill splits it - the merges in the merge slots (budget.merge_workers) apart from the lane workers
-  const claudePool = (stages, m) => { const merge = Math.min(stages.filter(isLandingStage).length, mergeWorkers(m));
-    return { claude: { n: stages.length - merge, cap: m.max_claude_workers ?? null }, merge: { n: merge, cap: mergeWorkers(m), reserved: mergeWorkers(m) > 0 } }; };
   // dash-owner-1123 s.6: the homes' names (sync.mjs's cache)
   // strip-speed S1: the ledger config once per dashboard (machine is fixed in cx; ledgerConfig asks the OS for the host name, a slow
   // syscall on Windows, and the strip asked it three times an answer)
   let ledger0; const ledgerOf = () => (ledger0 === undefined ? (ledger0 = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null) : ledger0);
   const homeNamesOf = async () => { const cfg = ledgerOf(); if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; /* a torn or bad cache (sync rewrites it): no names, each home shows its id until the next fetch */ } };
   async function statusStrip(ps) {
-    const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
-    const codexR = r => runPool(r.data) === 'codex', agyR = r => runPool(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
+    // n running: every run the Runs page lists as running, whatever executor or slot it takes (the caps are the head count's) - a check-in and a helper are not
+    const m = policyOf(ps[0]), running = ps.reduce((n, p) => n + runsOf(st(p)).filter(r => r.state === 'running' && r.data.kind !== 'checkin' && r.data.role !== 'helper').length, 0);
     let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
     const strip = stripOf(ps, m), names = await homeNamesOf();   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
-    return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
-      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
-      home_names: names,
+    return { now: iso(), projects: ps.map(p => p.name), needs_you: needs, running, home_names: names,
       model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(names), reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
@@ -142,7 +132,7 @@ export default cx => {
     const budget = (await js(o.budgetFile)) ?? {}, cfg = ledgerOf(), away = new Map(); let self = null;
     const newer = (a, b) => (!a || Date.parse(b ?? '') > Date.parse(a) ? b ?? a : a);
     const rows = await Promise.all(cx.projects.map(async p => {
-      const w = atWork(await stAsync(p)), rs = w.runs, sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
+      const fold = await stAsync(p), w = atWork(fold), rs = w.runs, sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
       const beats = Object.fromEntries(await Promise.all(rs.filter(r => r.state === 'running').map(async r => [r.id, (await statA(hbPath(p.state, r.id)))?.mtimeMs ?? null])));
       const pauses = await Promise.all(pausedFiles(p).map(async f => [f, await readA(f, null)])), pz = pauses.find(([, raw]) => raw !== null);
       if (synced) {
@@ -154,7 +144,7 @@ export default cx => {
           const h = away.get(id) ?? away.set(id, { home: id, name: names[id] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(id);
           h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
           if (caps) h.caps[p.name] = caps;
-          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id).map(r => ({ ...r, project: p.name })));
+          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id && !takenOver(r, runsOf(fold))).map(r => ({ ...r, project: p.name })));
         }
       }
       return { name: p.name, runs: rs, executors: w.executors, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced, deploy: await deployFactA(p, p.state) };

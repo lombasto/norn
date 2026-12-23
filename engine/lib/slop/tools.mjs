@@ -1,17 +1,17 @@
 // META-SLOP-A + SloppaChoppa 2 S1b (SPEC 3.3 Q1 A): the pinned tools of the rules. Each is a LOCKED tool set in the repo's
 // tools/<set>/ (lint: ESLint; ast: ast-grep, slop-langs SPEC 3.4) (package.json + package-lock.json, a hash for every package), installed with `npm ci --ignore-scripts` once per lock
-// into Norn's own cache (<meta root>/state/tools/<set>/<lock hash>; never a worktree, never imported by the engine) and run from
+// into Norn's own cache (<state root>/tools/<set>/<lock hash>, config.mjs stateRootOf; never imported by the engine) and run from
 // there. The main test suite reads RECORDED tool output (each rule's fixture); `norn slop fixtures` runs the real tools on them.
 // RM-a-69: a pinned SCANNER is a release binary per OS (tools/<set>/manifest.json + lock.json, a sha256 per archive), installed the same
 // way by binHome and run by Norn on the branch's added lines (LS: gitleaks); its SARIF goes to the lint kind's tool sarif.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { mkScratch } from '../scratch.mjs';
 import { which, resolveShim } from '../paths.mjs';
-import { metaRoot } from '../config.mjs';
+import { stateRootOf } from '../config.mjs';
 import { gen } from '../setup.mjs';
 import { askVoice } from './voice.mjs';
 import { RUFF } from './lang/py.mjs';
@@ -36,7 +36,7 @@ export function eslintConfig({ rules = {}, repo = false }) {
 }
 // RM-26 S6: a command rule's argv runs in this process, not as a node CLI child per check; `norn gen --check` (K14) is the one slop command
 const COMMANDS = { gen: (args, o) => gen({ check: args.includes('--check'), ...o }) };
-export const toolCache = (env = process.env) => path.join(metaRoot(env), 'state', 'tools');
+export const toolCache = (env = process.env) => path.join(stateRootOf(env), 'tools');
 // DEC-a-810: a test process installs no tool from the network (the test runners and tests/helpers/tmp.mjs set it; two tests own a real
 // install: tests/slop-secrets the scanner, tests/code-graph-grade the grade set). The install step throws at once, naming the rule:
 // a fixture that reaches one is a red on every machine.
@@ -130,7 +130,7 @@ function addedLines(dir, base, head) {
  */
 function scanRun(rule, side, { dir, texts, env, download }) {
   if (side === 'base') return NO_RESULTS;
-  const added = addedLines(dir, rule.base, rule.head), bin = binHome(SCANNERS[rule.scan].set, env, download), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-scan-'));
+  const added = addedLines(dir, rule.base, rule.head), bin = binHome(SCANNERS[rule.scan].set, env, download), tmp = mkScratch('scan-');
   try {
     let n = 0;
     for (const [f, text] of texts) {

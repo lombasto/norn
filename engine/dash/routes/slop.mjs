@@ -26,7 +26,7 @@ import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop
 import { copyAtMainA } from '../../lib/slop/runend.mjs';
 import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
-import { atomicWriteAsync } from '../../lib/policy.mjs';
+import { atomicWriteAsync } from '../../lib/atomic.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
 import { GUARD_PARTS, unknownPart, guardSummary, guardPart, guardHead, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
@@ -75,7 +75,7 @@ export default cx => {
     const meter = !slop ? null : part('meter', () => meterView(p), null);
     const targets = !slop ? null : part('targets', () => pageTargets(p.state), null);   // RM-a-65: what `norn code targets` stored, for To fix
     const refused = !slop ? [] : await partA('scope', async () => { const all = await refusedOf(p), since = Date.now() - REFUSAL_DAYS * 86400000;
-      const on = new Set(lanesState(cx.use('lanes').worldOf(p)).filter(s => ['idle', 'finished'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
+      const on = new Set(lanesState(cx.use('lanes').worldOf(p)).filter(s => ['idle', 'finished', 'waits-you'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
       return openRefusals(all.filter(r => Date.parse(r.at) >= since), runsOf(st(p)), { landed: l => on.has(l) }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
     // RM-27: a SloppaChoppa row carries its rule's what / why / fix and the waiver path (the same text norn slop check prints)
     const told = new Map(holds.flatMap(h => h.blocks.map(b => ['S-' + b.fp, { ...explainOf(b.rule, p.project_dir), waiver: waiverCmd(b) }])));
@@ -184,8 +184,9 @@ export default cx => {
         const closes = d.state === 'active' && (d.data.findings || []).every(x => done.has(x));
         const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall-result', directive: c.directive, run: c.run, ids: took, ...(open.length ? { open } : {}), choice, skipped_files: skip,
           question: `Fixer result ${c.run} (${c.directive}): ${c.n} hunk(s) in ${c.files.length} file(s)`, why: choice === 'apply' ? `The owner applies ${kept} hunk(s)${skip.length ? `; skipped: ${skip.join(', ')}` : ''}.` : c.state === 'declined' ? 'The fixer declined every finding with a reason: nothing to apply. Each decline stands on its finding (Slop page: accept it or re-scope).' : 'The owner discards the drafts: nothing changes.' } });
-        const text = verdictText(c, { choice, skip, close: closes ? r.id : null });
+        const text = verdictText(c, { choice, skip });
         const x = text ? await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: text.slice(0, 4000), via: 'dashboard' } }) : null;
+        if (closes) await rec(p, { kind: 'directive', ev: 'done', id: d.id, by: 'dashboard', data: { refs: [r.id] } });   // every finding has its verdict: closed here, not by a sentence that asks a check-in to
         return { ...r, directive: x?.id ?? null, closes };
       },
       'POST /api/fixdecline': async ({ data }) => { const p = cx.projectOf(data);   // a declined finding's owner tap: accept the decline (the finding closes) or re-scope it (a new fix sentence: offered again)

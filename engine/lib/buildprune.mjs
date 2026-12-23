@@ -20,6 +20,7 @@ import { pathKey, realPath, fwd } from './config.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { withDefaults } from './policy.mjs';
+import { endMs } from './runchain.mjs';
 
 export class PruneError extends Error {}
 // the lane states whose folders may go; any other (busy, away, new, applying, one added later) keeps them: a new state is safe by default
@@ -56,7 +57,7 @@ export function dirSize(dir, deadline = Date.now() + SIZE_MS, io = fs) {
 
 // the newest start or end event of the lane's runs, else its lane record's created; null = neither known. The quiet time and the tick's
 // idle age both read it
-const lastActive = (l, runs) => { const t = runs.flatMap(r => (r.history ?? []).filter(h => h.ev === 'start' || h.ev === 'end').map(h => Date.parse(h.ts))).filter(Number.isFinite); return t.length ? Math.max(...t) : l?.created ? Date.parse(l.created) : null; };
+const lastActive = (l, runs) => { const t = runs.flatMap(r => [endMs(r), Date.parse(r.history?.findLast(h => h.ev === 'start')?.ts ?? '')]).filter(Number.isFinite); return t.length ? Math.max(...t) : l?.created ? Date.parse(l.created) : null; };
 // why the lane's folders stay | null (wt: its worktree's path key). idleHours null: the hand command (no age rule); a number: the tick's
 // rule, the age checked last (every check here is cheap: no git, no walk)
 function laneWhy(own, l, wt, st, now, last, idleHours, runs) {
@@ -67,7 +68,7 @@ function laneWhy(own, l, wt, st, now, last, idleHours, runs) {
   if (g.isDirectory()) return "a repository's own checkout, not a lane worktree";   // a linked worktree's .git is a file
   if (!st) return 'its state is not known';
   if (!ELIGIBLE.includes(st.state)) return `the lane is ${st.state}: ${st.reason}`;
-  const r = runs.find(x => LIVE.includes(x.state));   // whatever the state reads: a running run with a stale heartbeat reads failed
+  const r = runs.find(x => LIVE.includes(x.state));   // whatever the lane's state reads
   if (r) return `its run ${r.id} has not ended (${r.state})`;
   if (last !== null && now - last < QUIET_MIN * 60000) return `its last run ended ${Math.floor((now - last) / 60000)} min ago (a hand-off, a resume or a landing may follow)`;
   const h = holdOf(l, now);

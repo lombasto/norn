@@ -25,7 +25,7 @@ import { projectStates, readJson, bootPath, briefStats, scopeFiles, redoOf } fro
 import { sampleResources } from './cpu.mjs';
 import { sweepLost } from './lost.mjs';
 import { runsOf, drop } from './runrecords.mjs';
-import { liveRuns, onClaudeCap, mergeWorkers, inMergeSlot, capFull } from './capacity.mjs';
+import { liveIn, liveRuns, onClaudeCap, mergeWorkers, inMergeSlot, capFull } from './capacity.mjs';
 import { DEFAULT_PRIORITY, fillOrder, queueOf, runOrder } from './queueorder.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
@@ -263,8 +263,7 @@ export function laneWriter({ state, locksDir, lane, worktree, staleMs = STALE_MS
     if (held && !(Date.now() - Date.parse(held.ts) > staleMs)) return `the lane worktree ${fwd(worktree)} holds live run ${held.run ?? '(a writer)'}`;
   }
   if (!lane || !state) return null;
-  const here = path.resolve(state);
-  const live = liveRuns(state, { staleMs }).find(r => r.state_dir === here && r.data.lane === lane && r.data.kind !== 'checkin' && !isMergeStage(r.data.stage));
+  const live = liveIn(state, { staleMs }).find(r => r.data.lane === lane && r.data.kind !== 'checkin' && !isMergeStage(r.data.stage));
   return live ? `lane ${lane} has live run ${live.id} in ${live.data.worktree ?? '?'}` : null;
 }
 
@@ -413,8 +412,7 @@ export function heldRefusal(state, lane, caller, now = Date.now()) {
 // check-in's run. A fill of a queued run is the launcher's, not the check-in's.
 export function busyDoor(o) {
   if (o.caller !== 'checkin' || o.fromQueue) return;
-  const here = path.resolve(o.state);
-  const runs = [...liveRuns(o.state, { staleMs: o.staleMs ?? STALE_MS }).filter(r => r.state_dir === here), ...runsOf(o.state).filter(r => r.state === 'queued')];
+  const runs = [...liveIn(o.state, { staleMs: o.staleMs ?? STALE_MS }), ...runsOf(o.state).filter(r => r.state === 'queued')];
   // after-chain S1: a condition on a run that went on under another id (filled, handed off, re-queued) chains behind the run it is now
   const items = o.after?.some(c => c.kind === 'run') ? fold(readEvents(recordsFile(o.state, 'run'))).items : null, tip = c => (c.kind === 'run' && items?.[c.id] ? { ...c, id: follow(items, items[c.id]).id } : c);
   const why = busyRefusal({ lane: o.lane, worktree: o.worktree, stage: o.stage, after: o.after?.map(tip) }, runs);
@@ -672,6 +670,7 @@ function checkRetryTree(o, lock) {
 }
 
 function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
+  let unborn = null;   // the run on record as started while no supervisor runs it yet: a launch that fails there ends it below
   let lock = o.lock === false ? { file: null, files: [], refresh() {}, release() {} } : acquireTrees(o.locksDir, writeTrees(o), { run: 'pending', staleMs });
   try {
     if (isMergeWtSpec(o) && o.lock !== false) lock = handleOf([...lock.hs, acquireSlot(o, { run: 'pending', staleMs })]);
@@ -692,7 +691,7 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
     const facts = boxFacts(o, info);
     checkRetryTree(o, lock);
     const mem = {}, ev = withDwarf(o, info, staleMs, (dw, s) => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(s, info), base: startBase(s), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(s), ctx_marks: ctxMarks(s), warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
-    const run = ev.id;
+    const run = unborn = ev.id;
     o = withMemory(mem.o, mem.block, !!ad.appendsSystem, () => mem.o.promptText ?? runPrompt(mem.o));   // the dwarf's memory and prompt additions: the headless line, else the prompt's head
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
@@ -709,15 +708,20 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
     const away = job ? spawnOutside(process.execPath, [SUPERVISOR, specFile], { cwd: o.worktree, strict: true }) : null;
     if (job && !away?.pid) {
       const why = `independent run refused: it cannot leave run job ${job} (${away?.refused ?? 'no jobguard spawn'}) - started inside, that run's reap would kill it`;
-      record(o.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: null, outcome: 'no-result', outcome_source: 'none', refused: why } });
-      fs.rmSync(hbPath(o.state, run), { force: true });
       throw new RunError(why);
     }
     const pid = away ? away.pid : startSupervisor(specFile, { cwd: o.worktree, boot: bootPath(log) });
+    unborn = null;
     if (pid && !readJson(hbPath(o.state, run))?.supervisor_pid) writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: pid, ts: new Date().toISOString() });
     lock.refresh({ pid });
     return { run, pid, log, final, session_id, ...(warnings.length ? { warnings } : {}), ...(o.limitFallback ? { fallback: o.limitFallback } : {}), ...(col?.lines?.length ? { collide: col.lines } : {}), spawned: away ? 'breakaway' : 'plain' };
-  } catch (e) { lock.release(); throw e; }
+  } catch (e) {
+    if (unborn) try {
+      record(o.state, { kind: 'run', ev: 'end', id: unborn, by: 'launcher', data: { exit: null, outcome: 'no-result', outcome_source: 'none', refused: e.message } });
+      fs.rmSync(hbPath(o.state, unborn), { force: true });
+    } catch { /* the log refused it: the sweep finds a run with no supervisor (lost.mjs, no-start) */ }
+    lock.release(); throw e;
+  }
 }
 
 export function startRun({ fromQueue: _prior, ...o }) {
@@ -918,7 +922,7 @@ const claudeLive = (state, staleMs, pending, me, budget) => {
 // and a MERGE this home may start (leaderRefusal)
 function waitingLanding(state, queue, now, ev = () => makeEval(state)) {
   let E = null;
-  return queue.filter(q => isLandingStage(q.stage) && !(q.not_before && Date.parse(q.not_before) > now) && !(q.after.length && !evalAll(q.after, (E ??= ev())).conds.every(c => c.met))
+  return queue.filter(q => isLandingStage(q.stage) && !(q.not_before && Date.parse(q.not_before) > now) && !(q.after.length && !evalAll(q.after, (E ??= ev()), q.id).conds.every(c => c.met))
     && (!isMergeStage(q.stage) || leaderRefusal({ ...(readJson(queueSpecPath(state, q.id)) || {}), now }) === null));
 }
 /**
@@ -933,7 +937,7 @@ function ringCheck(state, queue, ev, { write = false, items } = {}) {
   const recs = { ...(items ?? fold(readEvents(recordsFile(state, 'run'))).items), ...fold(readEvents(recordsFile(state, 'deliverable'))).items };
   for (const q of queue) {
     for (const holder of H[q.id]?.holders || []) edges.push({ run: q.id, lane: q.lane, holder });
-    if (q.after.length) evalAll(q.after, ev()).conds.forEach((c, i) => { const holder = !c.met && ['run', 'dlv'].includes(q.after[i].kind) ? recs[q.after[i].id]?.data?.lane : null; if (holder) edges.push({ run: q.id, lane: q.lane, holder, hand: true }); });
+    if (q.after.length) evalAll(q.after, ev(), q.id).conds.forEach((c, i) => { const holder = !c.met && ['run', 'dlv'].includes(q.after[i].kind) ? recs[q.after[i].id]?.data?.lane : null; if (holder) edges.push({ run: q.id, lane: q.lane, holder, hand: true }); });
   }
   if (!edges.length) return out;
   const cases = casesOf(state), { live, kept } = ringReleases(cases), r = ringsOf(edges, queue.map(q => q.id), new Set([...kept, ...Object.entries(live).flatMap(([run, l]) => Object.keys(l).map(x => `${run}>${x}`))]));
@@ -972,7 +976,7 @@ export function walkQueue(state, { now = Date.now(), act = null, resources = sam
       act?.withdraw(q.id, r.text);
     };
     if (q.after.length) {   // NORN-WATCH S4: an unmet trigger waits without blocking FIFO (like not_before)
-      const a = evalAll(q.after, (E ??= makeEval(state)));
+      const a = evalAll(q.after, (E ??= makeEval(state)), q.id);
       // META-AUTONOMY R1 cause 4: never a silent withdraw - a condition that can no longer be met (after the run family's fills /
       // resumes / re-queues / same lane + stage successors, after.mjs) HOLDS the run as "needs a ruling" for the check-in to repair
       const rw = ring.ruling.get(q.id);   // work-order W2: a ring of hand-written conditions waits for a person, like a condition that cannot be met

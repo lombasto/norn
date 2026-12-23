@@ -10,6 +10,7 @@ import { listProcs } from '../../engine/lib/strays.mjs';
 import { killTree } from '../../engine/lib/killtree.mjs';
 import { CALLER_ENV } from '../../engine/lib/cisuite.mjs';
 import { TEST_OWNER, testOwnerValue } from '../../engine/lib/derelict.mjs';
+import { mkScratch } from '../../engine/lib/scratch.mjs';
 
 // MAIL-33: the suite is hermetic however it is started. `node --test` run straight from a Norn worker inherits the worker's
 // META_RUN_ID / META_RUN_STATE / META_JOB / ...: 4 tests in cli / digest / delegate went red and mail.test hung. Every spawning test
@@ -29,7 +30,9 @@ process.env[TEST_OWNER] = testOwnerValue();
 // When the test process exits - however its tests ended, thrown or not, after every after() hook - each process whose command line
 // names one of its mkTmp dirs is killed with its tree. 11-13: 22 supervisor + fake-executor pairs a run of delegate / agnostic left
 // behind lived 23-28 h. ci-suite fails a file that still leaves one (the hard check behind this teardown).
-const made = [], ever = [];
+// 2026-12-22: the folders themselves stayed, 110,000 of them (22 GB) on one PC. The exit now removes each one too, whether its test cleaned up or
+// not. NORN_KEEP_TMP=1 keeps them all (to look into a red); so does a process the reap could not end, for its own folder.
+const made = [], ever = [], keep = process.env.NORN_KEEP_TMP === '1';
 // A jobguard hold names no test dir, only its exe and its supervisor's pid: a supervisor killed while its hold was starting leaves the
 // hold alive, and one whose held pid is gone or reused (a process born after the hold) is reaped; a live run's hold never is.
 const HOLD = /meta-jobguard-[0-9a-f]+\.exe"?\s+hold\s+(\d+)\s/i;
@@ -44,28 +47,33 @@ export function orphanHolds(procs = listProcs(), self = process.pid) {
   }).map(({ pid, ppid, name, created, cmd }) => ({ pid, ppid, name, created, cmd }));
 }
 /** kill every process (and its tree) whose command line names a dir mkTmp made in this process, and every jobguard hold whose
- *  supervisor is gone (a supervisor killed while its hold started: the hold names no mkTmp dir); -> the killed [{ pid, name, cmd }] */
-export function reapTmp() {
+ *  supervisor is gone (a supervisor killed while its hold started: the hold names no mkTmp dir), then remove the dirs; a kept one holds
+ *  the reap's evidence (reap.json) -> the killed [{ pid, name, cmd }] */
+function reapTmp() {
   const procs = listProcs(), left = [...procsNaming(ever, procs), ...orphanHolds(procs)];
   const kills = left.map(p => ({ pid: p.pid, tree: killTree(p.pid).map(r => r.pid) }));
-  // CI 46549603300: a leftover's red could not tell a scan that missed it from a kill that did not take - each dir keeps the evidence
+  // CI 46549603300: a leftover's red could not tell a scan that missed it from a kill that did not take - its dir keeps the evidence
   // CI 47194064991: a killed process the listing still caught mid-exit is not left (testprocs.mjs aliveNaming: doomed)
   const after = left.length ? aliveNaming(ever) : [];
   const rec = JSON.stringify({ at: new Date().toISOString(), pid: process.pid, listed: procs.length, named: left.map(({ pid, ppid, cmd }) => ({ pid, ppid, cmd })),
     kills, left: after.map(({ pid, ppid, cmd }) => ({ pid, ppid, cmd })) });
-  for (const b of ever) if (fs.existsSync(b)) { try { fs.writeFileSync(path.join(b, 'reap.json'), rec + '\n'); } catch { /* a dir going away: the reap goes on */ } }
+  for (const b of ever) {
+    if (!fs.existsSync(b)) continue;
+    try { if (keep || procsNaming([b], after).length) fs.writeFileSync(path.join(b, 'reap.json'), rec + '\n'); else fs.rmSync(b, { recursive: true, force: true, maxRetries: 3 }); }
+    catch { /* a file of it still held (a process just killed, a scanner): what is left stays in Norn's temp folder (engine/lib/scratch.mjs) */ }
+  }
   return left;
 }
 process.on('exit', () => { if (ever.length) reapTmp(); });
 /** a fresh private dir <mkdtemp(prefix)>/state/<project>, safe to use as a state dir (its only sibling-to-be is the test's own) */
 export function mkTmp(prefix = 'meta-t-', project = 'kestrel') {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const base = mkScratch(prefix);
   made.push(base); ever.push(base);
   const d = path.join(base, 'state', project);
   fs.mkdirSync(d, { recursive: true });
   return d;
 }
-/** remove every dir mkTmp made in this process (for a test.after) */
-export function cleanTmp() { for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); }
+/** remove every dir mkTmp made in this process (for a test.after); one still held (a browser on its way out, a scanner) is no red: the exit's reap removes it */
+export function cleanTmp() { for (const d of made.splice(0)) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still held: reapTmp's */ } }
 /** the system temp dir as a PATH only (e.g. a path_map prefix); never make a dir in it - use mkTmp */
 export const SYSTEM_TMP = os.tmpdir();

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { projectHome } from './monorepo.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { USE, useDir, slotFile, rustDir, rustProfile, RUST_PROFILE_NAME } from './codeuse.mjs';
 import { parseLcov, rebaseCrate } from './codeuselcov.mjs';
 import { RUST_PARTS, covOf, buildOf, ensurePart, llvmTools } from './rustbin.mjs';

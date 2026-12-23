@@ -2,9 +2,11 @@
 // rule of a deliverable record (landedOf), and the verdict facts at its done tip (doneTipOf, verdictOf, wontLand: intents.mjs reads them,
 // and runs.mjs imports intents.mjs). Kept apart from deliverables.mjs
 // so after.mjs (`--after dlv:`) and records.mjs (the lane archive guard) use the same rule without an import cycle: this module
-// imports git helpers and path spelling only, never the records.
+// imports git helpers, path spelling and the run's end time (runchain.mjs, a leaf) only, never the records.
 import { scanRepo, makeGit, pruneCache, workOnMain, contentOnMain, goneTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
+import { idNum } from './nid.mjs';
+import { endMs } from './runchain.mjs';
 
 export const fwd = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
 export const sameRepo = (a, b) => pathKey(a) === pathKey(b);   // the same repo in any spelling (8.3 short name, link, case)
@@ -108,6 +110,103 @@ export function landedOf(it) {
   const m = mergeLatch(it)?.merged?.data;
   return !m ? null : { how: m.how ?? 'git', pr: m.pr ?? null, words: m.pr ? `PR #${m.pr}` : m.how === 'ruling' ? 'ruled merged' : 'on main' };
 }
+
+/** The deliverable that answers for run r, from the records alone: the one whose create / done names r, else the one that names the nearest later run
+ * of its lane (r's commits went out under that done) - never a newer deliverable over the one that names r (C1 F5, capacity-ux: RUN-b-633 is
+ * DLV-b-7's, superseded, and read "landed as PR #284" from DLV-b-108). It answers from that event on (claim-orphan's guard, here once) and only
+ * up to the next stage's done after a merge: a PR opened before r's done, or merged for a later stage, is another stage's.
+ * gone: git has r's commits on no branch (reset, or rewritten before the merge). A later run's deliverable then answers only when a later run of
+ * r's own stage ended done (runs: the lane's) - another stage's merge does not carry commits somebody threw away; a ruling on it (dropped,
+ * superseded) stands for them all.
+ * A MERGE run is named by no create / done but by the `pr` event of the PR it opened: that deliverable is its own. The nearest later run's answered, the next stage's: 56 of the 65
+ * merge runs of one project that opened a PR showed another one, or none (22 December).
+ * The lane rows (lanestate.mjs whereOf) and the Runs page (closure.mjs runClosure) both ask here: each had its own reading, and 446 of 2,180 runs
+ * read "landed" on one page and "not checked against git yet" on the other (22 December).
+ * -> { d, own: it names r itself, merged, reverted (events | null; reverted: after that merge; a merge the owner ruled still open is none), pr: { n, url } (nulls: none),
+ *  opened: { n, url } of the PR opened for r's own round, before the next stage's done | null, dropped: 'drop' | 'supersede' event | null } | null */
+export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
+  let d = null, di = -1;
+  for (const x of dlvs) {
+    const i = (x.history ?? []).findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));
+    if (i >= 0 && (!d || idNum(x.history[i].data.run) <= idNum(d.history[di].data.run))) { d = x; di = i; }
+  }
+  const opened = x => (x.history ?? []).findIndex(h => h.ev === 'pr' && h.data?.run === r.id), byPr = d?.history[di].data.run === r.id ? null : dlvs.findLast(x => opened(x) >= 0);
+  if (byPr) { d = byPr; di = opened(d) - 1; }
+  if (!d) return null;
+  const own = !!byPr || d.history[di].data.run === r.id, dropped = { dropped: lastEv(d, ['drop']), superseded: lastEv(d, ['supersede']) }[d.state] ?? null;
+  if (gone && !own && !dropped && !runs.some(x => idNum(x.id) > idNum(r.id) && x.data?.stage === r.data?.stage && x.end?.outcome === 'done')) return null;
+  const rest = d.history.slice(di + 1), stands = (h, i) => h.ev === 'merged' && rest.slice(i + 1).find(x => ['merged', 'done', 'still_open'].includes(x.ev))?.ev !== 'still_open';
+  const mi = rest.findIndex(stands), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut), nx = after.findIndex(h => h.ev === 'done');
+  const last = ev => after.findLast(h => h.ev === ev) ?? null, merged = after.findLast(stands) ?? null, rv = last('revert'), pr = last('pr'), first = (nx < 0 ? after : after.slice(0, nx)).findLast(h => h.ev === 'pr')?.data;
+  return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, pr: { n: merged?.data?.pr ?? pr?.data?.number ?? null, url: merged?.data?.url ?? pr?.data?.url ?? null },
+    opened: first?.url ? { n: first.number ?? null, url: first.url } : null, dropped };
+}
+
+/** a deliverable's rounds, as the statistics count them: each merge with the runs whose work it landed (named by its create / done since the merge before it), then the
+ *  round still open. One deliverable lives through a lane's stages and is merged once a stage. The Dwarves page credited none of its runs, norn runstats the first and the
+ *  Spend page the last DONE one: "7 % landed" stood where 95 % of the DONE runs were merged (22 December). A revert or a still-open ruling takes the last merge back.
+ *  -> [{ id: 'DLV-n#1', runs, merged_at (ISO) | null: not merged, dlv, lane, and of its `merged` event (null: none): seq, pr, url }] */
+export function mergeRounds(it) {
+  const out = []; let runs = [];
+  const close = h => { const d = h?.data; out.push({ id: `${it.id}#${out.length + 1}`, runs, merged_at: h ? d?.merged_at ?? h.ts : null, dlv: it.id, lane: it.data?.lane ?? null, seq: h?.seq ?? null, pr: d?.pr ?? null, url: d?.url ?? null }); runs = []; };
+  for (const h of it.history ?? []) {
+    if (['create', 'done'].includes(h.ev) && h.data?.run) { if (!runs.includes(h.data.run)) runs.push(h.data.run); }
+    else if (h.ev === 'merged') close(h);
+    else if (['revert', 'still_open'].includes(h.ev) && !runs.length && out.length) runs = out.pop().runs;
+  }
+  if (runs.length) close(null);
+  return out;
+}
+// a run that only brings a branch to main - a merge, a resolve, the fix of its PR's red checks: what a merge landed is the work of its round's other runs. Alone in its round it is the
+// work (THE fix lane's own builds, a branch made by hand)
+const CARRIES = /^merge|^resolve$|(?:fix-?(?:ci|main)|(?:ci|main)-?fix)/i;
+/** a merged round's runs whose work it landed; stageOf: run id -> its stage */
+export const landedRuns = (runs, stageOf) => { const own = runs.filter(id => !CARRIES.test(stageOf(id) ?? '')); return own.length ? own : runs; };
+/** the runs a deliverable that is not merged yet names in its events: their work is not over (collide.mjs dead). A merged one keeps its state `open` */
+export const openDlvRuns = dlvs => new Set(Object.values(dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !mergeLatch(x)?.merged).flatMap(x => (x.history || []).map(e => e.data?.run).filter(Boolean)));
+/** the merges of a project's rounds (deliverables.mjs mergeRoundsOf) as people are told of them, by the one event that is a merge: the window's feed (home.mjs homeEvents), the chat's
+ *  news (chatevents.mjs) and the notices. All three told a landing at the end of the MERGE run, which only opens the PR: 186 of 197 notices of one project came before the merge, by 28 min
+ *  at the median, and the merge itself was told nowhere (1 to 22 December) -> [{ id, seq, dlv, lane, at (ISO), pr, url, stages }] */
+export const mergeNews = (rounds, stageOf) => rounds.filter(r => r.merged_at).map(({ id, seq, dlv, lane, merged_at, pr, url, runs }) => ({ id, seq, dlv, lane, at: merged_at, pr, url, stages: [...new Set(landedRuns(runs, stageOf).map(stageOf).filter(Boolean))] }));
+/** run id -> the number of the PR that run opened (its deliverable's `pr` event names it): what a MERGE run that ended DONE did */
+export const openedPrs = dlvs => new Map(dlvs.flatMap(it => (it.history ?? []).filter(h => h.ev === 'pr' && h.data?.run && h.data.number).map(h => [h.data.run, h.data.number])));
+/** one of them in words: "PR #345 merged: lane model-true, S4" */
+export const mergeWords = m => `${m.pr ? `PR #${m.pr}` : m.dlv} merged${m.lane ? `: lane ${m.lane}` : ''}${m.stages.length ? `, ${m.stages.join(', ')}` : ''}`;
+
+// who answers a refused merge ask: a setting at GitHub, or a check that never reports, is yours (mergeland.mjs absentWait); a check that failed is the controller's fix run; about any
+// other (GitHub not reached, the head moved, the branch behind) Norn asks again by itself, within the hour or at the next push (mergeland.mjs askAgain)
+const FAILED_CHECK = /^required check .* concluded /, refusalOf = why => (/left open for a person|\bnot (?:allowed|enabled|configured)\b/i.test(why) ? 'you' : FAILED_CHECK.test(why) ? 'controller' : 'norn');
+/** the failed check Norn's ask t was refused for was run again: GitHub's answer c, newer than the ask, has no red check. The refusal is over, and Norn asks again. PR #349 read "refused
+ *  (... concluded FAILURE)" for the 28 min of its rerun (21 December); 38 of the 73 PRs refused that way since 8 December merged on the same commit */
+export const rerunOf = (c, t) => FAILED_CHECK.test(t?.why ?? '') && Date.parse(c?.at) > Date.parse(t.at) && ['pending', 'green'].includes(c.checks);
+/** what a deliverable's PR waits for, and who moves it: the one rule of the lane row (lanestate.mjs whereOf) and of the "not merged" line (dlvwhy.mjs whyNotMerged). Each had its own: a
+ *  PR Norn itself waited on read "awaiting approval" in the drawer; a draft, and a refusal Norn asks again about, "Waits for you: approve PR #n" on the lane (22 December).
+ *  p: GitHub's answer and Norn's last ask (deliverables.mjs lastPr), at null = GitHub has not answered yet; merges: Norn merges it itself (policy.pr.auto_merge)
+ *  -> { what (it follows "PR #n"), who: 'norn' (it, or GitHub, merges it) | 'controller' | 'you' | null (nobody can say), ask: your part of it ('approve' | 'merge') | null } */
+export function prWaits(p, merges = true) {
+  const says = (what, who = 'norn', ask = null) => ({ what, who, ask }), no = p?.refused ? refusalOf(p.refused) : null;
+  if (!p?.at) return says(': state not read from GitHub yet', null);
+  if (p.state === 'closed') return says(' closed without a merge: reopen, park or drop it', 'controller');
+  // a red check comes first, whoever would merge. GitHub refuses Norn's ask for it as well, and that refusal read "Waits for you: approve PR #921" over a red check for 12.4 h (14 December)
+  if (p.checks === 'red' || no === 'controller') return says(': checks red, the controller queues its fix run', 'controller');
+  if (p.auto || p.state === 'approved') return says(' merges when its checks pass');
+  // look-pr S4: held by Norn for the controller's or the look verdict (deliverables.mjs autoOf): the controller moves it, not you
+  if (p.held) return says(` open: ${/^waits for /.test(p.held) ? p.held : `auto-merge held (${p.held})`}`, 'controller');
+  // a draft is its author's "not yet", and Norn leaves it alone: the controller opened it, looks at it and marks it ready
+  if (p.draft) return says(` is a draft: ${merges ? 'Norn merges it' : 'it waits for your approval'} once it is marked ready`, 'controller');
+  if (!merges) return says(' open, awaits your approval', 'you', 'approve');
+  if (no === 'you') return says(` open: auto-merge refused (${p.refused}) - merge it on GitHub`, 'you', 'merge');
+  if (no) return says(` open: GitHub refused the merge (${p.refused}), Norn asks again within the hour`);
+  return says(p.checks === 'pending' ? ': checks running, merges when they pass' : p.checks === 'green' ? ': checks green, Norn merges it on its next tick' : ' merges when its checks pass');
+}
+
+export const DELIVERY_MS = 5 * 60000;
+/** what a DONE run's own end says of its work while no deliverable and no scan answers for it (supervisor.mjs own_diff: the files it changed against its base):
+ *  'none' - it changed nothing, so there is nothing to land; 'due' - its supervisor records its delivery now (10 to 12 s after the end at the median, 166 s at
+ *  worst; no run of 366 that changed a file went without one) | null: it says nothing. "not checked against git yet" stood there until the next scan, up to 45 min.
+ *  A merge commit changes no file of its own: a resolve run's end counts 0 files at a new head, and it is delivered like any other */
+export const ownSays = (r, now) => { const e = r.end?.outcome === 'done' ? r.end : null, n = e?.own_diff?.files, moved = !!e?.head && !!r.data?.base && e.head !== r.data.base;
+  return n === 0 && !moved ? 'none' : n >= 0 && now - endMs(r) < DELIVERY_MS ? 'due' : null; };
 
 const noScan = tip =>({ tip, exists: null, merged: false, installed: false, behind: null, ahead: null, native: null, native_files: [], ref_date: null, subject: null });
 

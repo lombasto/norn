@@ -89,6 +89,33 @@ test('`norn tick` with no --project ticks every registered project (kestrel + no
   for (const n of ['kestrel', 'norn']) { assert.equal(loadState(path.join(t, 'state', n)).items['RUN-1'].data.kind, 'checkin'); exited(path.join(t, 'state', n), 'RUN-1'); }
 });
 
+// one project's error ended the tick of every project after it: their status stayed old until somebody read the scheduler's exit code
+test('`norn tick`: a project that does not load and one whose log is torn are said, and the next one gets its tick; the exit code tells it', () => {
+  const t = tmp('meta-nornbad-');
+  const pj = (name, more = {}) => {
+    const root = path.join(t, 'root-' + name); fs.mkdirSync(root, { recursive: true });
+    const f = path.join(t, `${name}.project.json`);
+    fs.writeFileSync(f, JSON.stringify({ schema: 1, name, title: name, root: fwd(root), ledger: '${root}/progress.md', briefs_dir: '${root}', checkin: { cwd: '${root}' }, ...more }));
+    return { name, config: fwd(f) };
+  };
+  const projects = [pj('odd', { no_such_key: 1 }), pj('torn'), pj('good')];
+  fs.mkdirSync(path.join(t, 'local'));
+  fs.writeFileSync(path.join(t, 'local', 'budget.json'), JSON.stringify(readBudget()));
+  fs.writeFileSync(path.join(t, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwd(t), node: fwd(process.execPath),
+    claude: { exe: fwd(process.execPath), config_dir: fwd(path.join(t, 'cfg')), projects_dir: fwd(path.join(t, 'cfg', 'projects')) }, codex: null, git: { exe: fwd(process.execPath) },
+    scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects }));
+  for (const n of ['torn', 'good']) { fs.mkdirSync(path.join(t, 'state', n), { recursive: true }); fs.writeFileSync(path.join(t, 'state', n, 'PAUSED'), JSON.stringify({ mode: 'checkins' })); }
+  fs.writeFileSync(path.join(t, 'state', 'torn', 'runs.jsonl'), '{ torn\n');
+  const r = spawnSync(process.execPath, [META, 'tick', '--dry', '--reason', 'test'], { env: { ...process.env, META_ROOT: t, META_HB_MS: '150' }, encoding: 'utf8' });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /^tick .*odd\.project\.json: .*no_such_key/m);
+  assert.match(r.stderr, /^tick torn: .*runs\.jsonl/m);
+  assert.match(fs.readFileSync(path.join(t, 'state', 'torn', 'tick.log'), 'utf8'), /tick torn: ended early: .*runs\.jsonl/);
+  assert.match(r.stdout, /^tick good \(test\): status -> /m);
+  assert.ok(fs.existsSync(path.join(t, 'state', 'good', 'STATUS.md')));
+  for (const n of ['torn', 'good']) assert.ok(!fs.existsSync(path.join(t, 'state', n, 'tick.lock')), `${n}: its lock is let go`);
+});
+
 test('checkin.max_quiet_min overrides the machine checkin_max_quiet_min for that project only', () => {
   const B = { checkin_max_quiet_min: 60, max_claude_workers: 2 };
   assert.equal(projectBudget({ checkin: { max_quiet_min: 360 } }, B).checkin_max_quiet_min, 360);

@@ -12,7 +12,7 @@ import { fillQueue } from '../engine/lib/fill.mjs';
 import { stopRun } from '../engine/lib/stop.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { loadMail } from '../engine/lib/mail.mjs';
-import { setPause, clearPause, pauseRun, resumeRun, pickHalf, resumeAll, lateNotice, PauseError, PAUSE_SUBJECT, pauseOrder } from '../engine/lib/pause.mjs';
+import { setPause, clearPause, pauseRun, resumeRun, pickHalf, resumeAll, pausedHandoffs, lateNotice, PauseError, PAUSE_SUBJECT, pauseOrder } from '../engine/lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../engine/lib/pausemode.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -190,16 +190,36 @@ test('pause half: newest first, never a MERGE, never a run within near_end of it
   assert.equal(cli.status, 0, cli.stderr); assert.match(cli.stdout, new RegExp(`confirm: norn pause ${f} ${e} --why "pause half"`));
 });
 
+// a run started on a lane; with outcome: ended, the hand-off paused by order
+const started = (d, lane, o = {}) => record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', executor: 'fake', lane, worktree: d.wtOf(lane), brief: 'b', ...o } }).id;
+const pausedHand = d => (lane, o = {}, worktree = d.wtOf(lane)) => {
+  const id = started(d, lane, o), dir = path.join(d.state, 'runs');
+  record(d.state, { kind: 'run', ev: 'pause', id, by: 'owner', data: { mail: 'MAIL-1' } });
+  record(d.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'handoff', paused: { mail: 'MAIL-1' } } });
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, id + '.spec.json'), JSON.stringify(d.opts({ brief: d.brief('mode: done\n'), lane, worktree, ...(o.stage ? { stage: o.stage } : {}) })));
+  return id;
+};
+// 22 December: norn's menu listed three hand-offs of 18 to 32 days whose stages were done since; Resume all released the pause, failed on the first of them and queued nothing
+test('resume all: a paused hand-off its lane went on without is no longer one, and one that cannot start is its own error: the rest are queued and the fill runs', async () => {
+  const d = sandbox(), ended = pausedHand(d), list = () => pausedHandoffs(d.state).map(r => r.id), end = id => record(d.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+  const redone = ended('redone', { stage: 'S1' }), on = ended('on', { stage: 'S3a' });
+  end(started(d, 'waits', { stage: 'S0' })); const waits = ended('waits', { stage: 'S1' });
+  assert.deepEqual(list(), [redone, on, waits]);
+  end(started(d, 'waits', { stage: 'S0-fixci' })); end(started(d, 'waits', { stage: 'MERGE' })); end(started(d, 'waits', { kind: 'audit', stage: 'S9' }));
+  assert.deepEqual(list(), [redone, on, waits], 'the merge, a fix round of the stage before and an audit go on beside a paused stage');
+  end(started(d, 'redone', { stage: 'S1' })); started(d, 'on', { stage: 'S3b' });
+  assert.deepEqual(list(), [waits], 'the stage was redone; the lane went on to the next stage');
+  const lost = ended('lost', { stage: 'S1' }, path.join(d.state, 'no-such-worktree'));
+  setPause(d.state, { mode: 'queue', by: 'owner' });
+  const r = resumeAll(d.state, { by: 'owner' });
+  assert.equal(r.cleared.label, 'Hold the queue');
+  assert.deepEqual(r.resumed.map(x => [x.run, !!x.next, /worktree not found/.test(x.error ?? '')]), [[waits, true, false], [lost, false, true]]);
+  assert.equal(r.started.length, 1, 'the fill ran');
+  await d.ended(r.started[0].next);
+});
+
 test('resume all: the pause released, every paused hand-off queued (merges first, ahead of new work), then the fill starts them', async () => {
-  const d = sandbox();
-  const spec = (id, o) => { fs.mkdirSync(path.join(d.state, 'runs'), { recursive: true }); fs.writeFileSync(path.join(d.state, 'runs', id + '.spec.json'), JSON.stringify(d.opts({ brief: d.brief('mode: done\n'), ...o }))); };
-  const ended = (lane, o = {}) => {
-    const id = record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', executor: 'fake', lane, worktree: d.wtOf(lane), brief: 'b', ...o } }).id;
-    record(d.state, { kind: 'run', ev: 'pause', id, by: 'owner', data: { mail: 'MAIL-1' } });
-    record(d.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'handoff', paused: { mail: 'MAIL-1' } } });
-    spec(id, { lane, worktree: d.wtOf(lane), ...(o.stage ? { stage: o.stage } : {}) });
-    return id;
-  };
+  const d = sandbox(), ended = pausedHand(d);
   const w = ended('work'), mg = ended('merge', { stage: 'MERGE' });
   setPause(d.state, { mode: 'queue', by: 'owner' });
   const r = resumeAll(d.state, { by: 'owner' });

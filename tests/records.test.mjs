@@ -50,6 +50,26 @@ test('lane-live-work B extra async: concurrent dispatches reopen once; no role c
   for (const by of ['owner', 'controller', 'checkin', 'tick']) assert.throws(() => rec(dir, { kind: 'lane', ev: 'archive', id, by, data: { override: 'keep the live lane active' } }), /cannot be archived.*queued/);
 });
 
+// 22 December: 30 stages had run on 16 lanes that stayed "parked" - the tick then archived 5 of them, "parked and stopped", while their controller worked on
+test('a stage asked for after the park unparks its lane as it starts; work from before the park, a helper, a check-in and a queued stage do not', () => {
+  const dir = tmp(), run = (ev, data) => rec(dir, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', ...data } }).id, lane = () => loadState(dir).items['L:gen'];
+  rec(dir, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gen' } });
+  const old = run('start', { stage: 'S1' }), early = run('queue', { stage: 'S2' });
+  rec(dir, { kind: 'lane', ev: 'park', id: 'L:gen', by: 'controller', data: { why: 'look first' } });
+  for (const d of [{ stage: 'S1', resume_of: old }, { stage: 'S2', from_queue: early }, { role: 'helper', parent: old }, { kind: 'checkin' }]) { run('start', d); assert.equal(lane().state, 'parked', JSON.stringify(d)); }
+  const q = run('queue', { stage: 'S3' }); assert.equal(lane().state, 'parked', 'its start lifts the park, not its place in the queue');
+  const r = run('start', { stage: 'S3', from_queue: q }), un = lane().history.at(-1);
+  assert.deepEqual([lane().state, un.ev, un.by, un.data.run], ['active', 'unpark', 'launcher', r]);
+  // parked again while it runs: that park is newer than the stage, so it stands
+  rec(dir, { kind: 'lane', ev: 'park', id: 'L:gen', by: 'controller', data: { why: 'stop after this' } });
+  assert.deepEqual(tickLanes(dir, { now: now().getTime(), roadmap: [] }), []); assert.equal(lane().state, 'parked');
+  assert.throws(() => rec(dir, { kind: 'lane', ev: 'unpark', id: 'L:gen', by: 'launcher', data: { run: r } }), /launcher may unpark only for a running stage of the lane that was asked for after the park/);
+  // a start whose own write of it was cut off: the tick writes it
+  const late = run('queue', { stage: 'S4' }), f = recordsFile(dir, 'run'), at = now().toISOString();
+  fs.appendFileSync(f, JSON.stringify({ v: 1, seq: 900, ts: at, id: 'RUN-900', kind: 'run', ev: 'start', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'S4', from_queue: late } }) + '\n');
+  assert.deepEqual(tickLanes(dir, { now: now().getTime(), roadmap: [] }).map(x => [x.id, x.act, x.run]), [['L:gen', 'unpark', 'RUN-900']]); assert.equal(lane().state, 'active');
+});
+
 // The design's role table (META-GENERAL-DESIGN 3.4), written out independently of the implementation.
 // O = owner-acting roles (owner + dashboard, the owner's buttons); migration (S2 importer) may replay every event.
 const O = ['owner', 'dashboard'], C = ['controller'], K = ['checkin'], L = ['launcher'], S = ['status'];
@@ -57,8 +77,8 @@ const SPEC = {
   question: { create: [...C, ...K, ...L],   // lane-outputs: the launcher posts a run's owner asks (runasks.mjs)
     answer: O, apply: [...C, ...K], supersede: [...C, ...K], withdraw: [...C, ...K], reopen: O },
   decision: { create: [...C, ...K, ...O], overrule: O, supersede: [...C, ...K] },
-  directive: { create: O, done: [...C, ...K], supersede: [...C, ...K, ...O], revoke: O },
-  lane: { create: [...O, ...C, ...K], park: [...C, ...K], unpark: [...C, ...K], done: [...C, ...K], archive: [...O, ...C, ...K, 'tick'], unarchive: [...O, ...C, ...L] },   // launcher unarchives only for this lane's live run
+  directive: { create: O, done: [...C, ...K, ...O], supersede: [...C, ...K, ...O], revoke: O },
+  lane: { create: [...O, ...C, ...K], park: [...C, ...K], unpark: [...C, ...K], done: [...C, ...K], archive: [...O, ...C, ...K, 'tick'], unarchive: [...O, ...C, ...L] },   // launcher unarchives only for this lane's live run, and unparks only for a stage asked for after the park (below)
   run: { start: L, end: L, lost: [...L, ...S], kill: [...O, ...C], review: [...K, ...C, ...L] },   // META-CHECKIN-DIET R1: the launcher reviews a routine end (checkins.mjs)
 };
 

@@ -2,10 +2,9 @@
 // sits. What a lane is doing, why, and whether Norn archives it is ONE answer, lanestate.mjs laneState (RM-a-87 S3a: the rules that
 // lived here as laneRules - orphan, idle, stopped, archive, shipped, dropped - are its states, its rule fact and its acts). This module
 // acts on that answer and reads nothing of its own:
-//   tickLanes   archives the lanes lanestate.mjs tickArchives names: finished with a rule fact due (work a deliverable landed: a done
-//               lane policy.done_lanes.archive_days after its end, a parked one or one whose run ended without DONE at the next tick,
-//               once that run was reviewed - Sappers RUN-87, DEC-99), or a check-in's orphan (solve-shack docs-fixer-2). A lane whose
-//               work was dropped, landed with no deliverable or made no commit waits for the owner's Archive. Unlanded branch commits
+//   tickLanes   archives the lanes lanestate.mjs tickArchives names: finished with a rule fact due (policy.done_lanes.archive_days after its
+//               last run's end, whatever became of its work - on main, dropped, none made; one whose run ended without DONE once that
+//               run was reviewed or ruled - Sappers RUN-87, DEC-99), or a check-in's orphan (docs-fixer-2). Unlanded branch commits
 //               or a dirty worktree refuse every tick archive (its git probes); a clean landed worktree goes with the lane.
 //   lanesProbe  the gate's wake for a lane the controller moves next (stopped, failed, off main, idle by its rule); the digest's lane
 //               rows are the same lanes (digest.mjs).
@@ -16,9 +15,9 @@
 //            the fold is pending and foldPass (the tick) applies it when that run ends. No branch, worktree, source file or run is touched.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, homeOfId, RecordError, laneId } from './records.mjs';
+import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, homeOfId, RecordError, laneId, reopens } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
-import { makeGit, workOnMain } from './dlvgit.mjs';
+import { makeGit, landedTip } from './dlvgit.mjs';
 import { lastEv } from './dlvmerge.mjs';
 import { queueRun, queueSpecPath, duplicateOf } from './runs.mjs';
 import { RunRefused } from './runerrors.mjs';
@@ -27,14 +26,15 @@ import { foldedText, foldedSources } from './collide.mjs';
 import { notesDirOf } from './laneout.mjs';
 import { briefObjective } from './purpose.mjs';
 import { loadRoadmap, setLink, buildTree, itemsOf } from './roadmap.mjs';
-import { gitOut, lines, gitDirs, refSha, dirtyLines } from './gitfacts.mjs';
+import { gitOut, lines, gitDirs, refSha, headOf, dirtyLines } from './gitfacts.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
-import { fwd } from './config.mjs';
+import { fwd, pathKey } from './config.mjs';
 import { CI_FIX_LANE } from './usageguard.mjs';
 import { autoMergeOn } from './policy.mjs';
-import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
+import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, stopOf, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
+import { readBranches } from './branches.mjs';
 
 export const LIVE = ['queued', 'claimed', 'running'];
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
@@ -45,11 +45,13 @@ export const lanePolicy = (policy = {}) => ({ idleH: Number.isFinite(policy?.idl
   archiveDays: Number.isFinite(policy?.done_lanes?.archive_days) ? policy.done_lanes.archive_days : ARCHIVE_DAYS, autoMerge: autoMergeOn(policy) });
 
 const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');   // a broken log throws: the tick must not act on a guess
-// the states the controller moves next with nothing queued or running: its run stopped, failed or left work off main, or the lane sat
-// with no run past its hours (lanestate.mjs noRun: state new in the Old group). An idle lane that waits for its next stage is not one
-const ACT_ON = ['stopped', 'failed', 'off-main'];
+// the states the controller moves next with nothing queued or running: its run stopped, failed, left work off main or handed off with no
+// next session (refused, or never decided), or the lane sat with no run past its hours (lanestate.mjs noRun: state new in the Old group), or its pull request
+// waits for them - checks red, auto-merge held for their verdict, closed, a draft: PR #921 stood red for 12 h and no row said so (14 December).
+// An idle lane that waits for its next stage is not one, nor a landing they parked or hold themselves
+const ACT_ON = ['stopped', 'failed', 'off-main', 'handoff'], landingToMove = s => s.state === 'landing' && !s.facts.some(f => f.parked || f.key === 'hold');
 /** the lanes of this home the check-in must act on this pass, from lanesState rows: [{ id, lane, rule (the state), run, why (the state's line) }] */
-export const lanesToActOn = (rows, items, home = null) => rows.filter(s => s.home === home && s.who === 'the controller' && (ACT_ON.includes(s.state) || (s.state === 'new' && s.group === 'old')))
+export const lanesToActOn = (rows, items, home = null) => rows.filter(s => s.home === home && s.who === 'the controller' && (ACT_ON.includes(s.state) || (s.state === 'new' && s.group === 'old') || landingToMove(s)))
   .flatMap(s => { const l = Object.values(items).find(i => i.kind === 'lane' && laneNameIn(i.id, home) === s.lane); return l ? [{ id: l.id, lane: s.lane, rule: s.state, run: s.run, why: stateLine(s) }] : []; });
 /** the gate probe: a lane finding the check-in must act on (lanesToActOn over the facts the gate folded at that time; no file is read:
  * the scan, the roadmap and the queue are not asked, so a state that needs one reads "not checked" and wakes nothing) = `lanes:<state>:L:x`, a MAJOR wake once */
@@ -62,13 +64,14 @@ export const lanesProbe = (policy, home = null) => ({ at, items, runs }) => {
  * The tick's step (PLAN 2.5 rule 9): it archives the lanes whose one answer says so - lanestate.mjs tickArchives over lanesState of the
  * world this state dir holds (the records, the deliverables, the scan in branches.json; the roadmap's stages left: the caller's, else
  * built here - the tree asks git) - each a lane archive event by role tick with { why (the state's reason), rule (the
- * state), worktree: removed | kept, at_risk? }. Archived lanes with live runs reopen as launcher, naming the run. Its own git probes
+ * state), worktree: removed | kept, at_risk? }. A lane its live run reopens (records.mjs reopens: archived, or parked before that stage was asked for) and whose
+ * start could not write it reopens here as launcher, naming the run. Its own git probes
  * stay the guard before the act: a worktree at risk or a branch tip main lacks refuses the archive, named in its out.
  * o: { now (ms), git, project (deliverables main, policy), dry, roadmap (lanestate.mjs roadmapLeft, when the caller built the tree; null = its
  * tree did not build), stop ((lanes reached, lanes in the walk) -> true: past the tick's limit, tick.mjs phaseClock past) }.
  * tick-limit S2: the probe walks its lanes by name from the one after the last it reached (lane-rules.json cursor) and stops where stop
  * says so: a lane not reached keeps its last unlanded entry, and a due lane not reached is archived by the next call.
- * -> [{ id, rule, why, worktree?, at_risk?, act?: unarchive, run? } | { id, rule, refused (the guard that held it and what lets it through) }]
+ * -> [{ id, rule, why, worktree?, at_risk?, act?: unarchive | unpark, run? } | { id, rule, refused (the guard that held it and what lets it through) }]
  */
 export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit(), dry = false, roadmap, stop = () => false } = {}) {
   const st = loadState(state), main = project.deliverables?.main || 'main', dlvs = deliverables(state);
@@ -79,26 +82,30 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   }
   // RM-b-69 S3: the last tip of every dropped deliverable -> its id: a clean worktree or a branch at one holds dropped work, kept, not at risk
   const dropTips = new Map(dlvs.filter(d => d.state === 'dropped').map(d => [lastEv(d, ['done'])?.data?.tip || d.data?.tip, d.id]).filter(([t]) => t));
-  // run-closure S3: the tip-bound drop rulings too - a run's (`norn runs drop`: its end commit) and a branch's (`norn branches drop`: its tip)
+  // run-closure S3: the tip-bound drop rulings too - a run's (`norn runs drop`, or a stop as discarded by a ruling: its end commit, else the one the scan found it left) and a
+  // branch's (`norn branches drop`: its tip)
+  const scan = readBranches(state)?.runs ?? {}, droppedRun = r => r.drop || stopOf(r)?.data?.intent?.kind === 'discarded';
   for (const i of Object.values(st.items)) {
-    if (i.kind === 'run' && i.drop && i.end?.head && !dropTips.has(i.end.head)) dropTips.set(i.end.head, i.id);
+    const tip = i.kind === 'run' && droppedRun(i) ? i.end?.head ?? scan[i.id]?.left : null;
+    if (tip && !dropTips.has(tip)) dropTips.set(tip, i.id);
     if (i.kind === 'decision' && i.state === 'in-force' && i.data?.drop?.tip && !dropTips.has(i.data.drop.tip)) dropTips.set(i.data.drop.tip, i.id);
   }
   // M1: a lane's worktree HEAD and its branch are mostly the same tip, asked of main twice (once per checkout): one answer per tip a call
-  const onMain = (dir, tip) => { if (!mains.has(tip)) mains.set(tip, workOnMain(dir, tip, main, { git })); return mains.get(tip); };
+  const onMain = (dir, tip) => { if (!mains.has(tip)) mains.set(tip, landedTip(dir, tip, main, { git })); return mains.get(tip); };
+  // by the folder, not its spelling: a lane names its worktree C:/... and its runs C:\..., and git was asked for both
   const verdict = wt => {
-    if (!verdicts.has(wt)) verdicts.set(wt, worktreeVerdict(wt, { git, dropTips, onMain }));
-    return verdicts.get(wt);
+    const k = wt && pathKey(wt);
+    if (!verdicts.has(k)) verdicts.set(k, worktreeVerdict(wt, { git, dropTips, onMain }));
+    return verdicts.get(k);
   };
   const lanes = new Map(Object.values(st.items).filter(l => l.kind === 'lane' && (!home || homeOfId(l.id) === home)).map(l => [laneNameIn(l.id, home), l]));
   const liveOf = name => (runsByLane.get(name) || []).find(r => LIVE.includes(r.state));
   for (const [name, l] of lanes) {
-    const live = liveOf(name);
-    if (l.state === 'archived' && live) {
-      const why = `${live.id} is ${live.state}: a lane with live work stays active`;
-      if (!dry) record(state, { kind: 'lane', ev: 'unarchive', id: l.id, by: 'launcher', data: { run: live.id, why } }, { views: project.views || {}, now: () => new Date(now), run: live.id });
-      out.push({ id: l.id, rule: 'live', act: 'unarchive', why, run: live.id });
-    }
+    const live = (runsByLane.get(name) || []).find(r => LIVE.includes(r.state) && reopens(l, r, st.items, home)), act = live && reopens(l, live, st.items, home);
+    if (!act) continue;
+    const why = act === 'unpark' ? `${live.id} runs a stage asked for after the park` : `${live.id} is ${live.state}: a lane with live work stays active`;
+    if (!dry) record(state, { kind: 'lane', ev: act, id: l.id, by: 'launcher', data: { run: live.id, why } }, { views: project.views || {}, now: () => new Date(now), run: live.id });
+    out.push({ id: l.id, rule: 'live', act, why, run: live.id });
   }
   const world = laneWorld(state, { now, policy: lanePolicy(project.policy), ...(roadmap === undefined ? {} : { roadmap }) });
   const mine = w => lanesState(w).filter(s => lanes.has(s.lane) && s.home === home);
@@ -114,8 +121,9 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   };
   const heldWords = why => `work not on main (${why}) - commit it and land it on main, or rule it dropped (norn runs drop / norn branches drop); the next tick archives it then`;
   // Ask the answer first, probe git only where it can contradict it: a lane the tick archives now, and every lane with no live run
-  // whose answer reads as on main or dropped (a green or muted work / delivery fact) - but one whose archive day is still ahead
-  const ahead = s => s.facts.some(f => f.key === 'rule' && ts(f.due) > now), said = s => s.facts.some(f => ['work', 'delivery'].includes(f.key) && ['green', 'muted'].includes(f.tone));
+  // whose answer reads as on main or dropped (a green or muted work / delivery fact) - but one whose archive day is still ahead, where
+  // a deliverable's merge says so or no commit was made. A ruling's word, or a scan's, is probed each round: the claim's release reads it
+  const ahead = s => s.facts.some(f => f.key === 'rule' && ts(f.due) > now) && !s.facts.some(f => f.key === 'work' && ['landed', 'dropped'].includes(f.where)), said = s => s.facts.some(f => ['work', 'delivery'].includes(f.key) && ['green', 'muted'].includes(f.tone));
   // tick-limit S2: by name from the one after the last lane reached, so a walk the limit stops does not spend every tick on the same first lanes
   const was = readJsonS(laneRulesFile(state)), byName = rows.filter(s => due.includes(s) || (!ahead(s) && !liveOf(s.lane) && said(s))).sort((a, b) => a.lane.localeCompare(b.lane));
   const k = was?.cursor == null ? -1 : byName.findIndex(s => s.lane.localeCompare(was.cursor) > 0), walk = k > 0 ? [...byName.slice(k), ...byName.slice(0, k)] : byName;
@@ -165,7 +173,7 @@ function worktreeVerdict(wt, { git, dropTips = new Map(), onMain }) {
   // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no uncommitted change: it kept a lane from its archive
   const st = git(wt, ['status', '--porcelain'], { allowFail: true });
   const dirty = st == null ? null : dirtyLines(String(st).split('\n').filter(s => s.trim()), args => git(wt, args, { allowFail: true })).length;
-  const head = git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim();
+  const head = headOf(wt)?.sha;
   if (dirty === 0 && dropTips.has(head)) return { worktree: 'kept', kept: `${wt}: holds the work of ${dropTips.get(head)} dropped - never deleted by the tick` };
   const why = dirty === null ? 'not a git worktree' : dirty ? 'uncommitted changes' : !head || !onMain(wt, head) ? 'commits not on main' : null;
   return why ? { worktree: 'kept', at_risk: `${wt}: ${why}` } : { worktree: 'removed' };

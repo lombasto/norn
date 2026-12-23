@@ -51,7 +51,7 @@ export default cx => {
   const rm = new Map(), slims = new WeakMap();
   const rmOut = t => { let s = slims.get(t); if (!s) slims.set(t, s = rmSlimTree(t)); return s; };   // a tree is slimmed once, not per GET
   const rmOwn = sig => sig?.split('|')[RECORD_FILES.indexOf('roadmap')];   // the item records' own file in a sig
-  const rmEntry = p => { let c = rm.get(p.name); if (!c) { c = { sig: null, at: 0, val: null, busy: null, want: null, git: null }; c.first = new Promise(r => { c.land = r; }); rm.set(p.name, c); } return c; };
+  const rmEntry = p => { let c = rm.get(p.name); if (!c) { c = { sig: null, at: 0, val: null, busy: null, want: null, git: null, fails: 0 }; c.first = new Promise(r => { c.land = r; }); rm.set(p.name, c); } return c; };
   // lane-state S2a (R4.7): every project's tree is wanted from the start - a lane's next stage is the roadmap's (worldOf), and until the
   // first tree is in a landed lane reads idle, "the roadmap is not read yet"; asked for by the first Lanes GET that was minutes of it
   for (const p of cx.projects) rmEntry(p);
@@ -61,11 +61,14 @@ export default cx => {
     if (!c.val) return c.busy ?? c.first;
     return c.busy && rmOwn(c.want) !== rmOwn(c.sig) ? c.busy : c.val;
   }
-  /** the refresher's test (s, g: the sigs now): an item append at once; another records change once the last build is done (the
-   *  last tree serves meanwhile); a git move at most every deliverablesTtlMs */
+  /** the refresher's test (s, g: the sigs now): an item append at once; after a failed build by the clock alone (cx.retryDue: it was not asked again
+   *  until a record or git changed); another records change once the last build is done (the last tree serves meanwhile); a git move at most
+   *  every deliverablesTtlMs */
   function rmDue(c, s, g) {
+    const ttl = o.deliverablesTtlMs ?? 60000;
     if (rmOwn(s) !== rmOwn(c.busy ? c.want : c.sig)) return true;
-    return !c.busy && (s !== c.sig || (g !== c.git && Date.now() - c.at >= (o.deliverablesTtlMs ?? 60000)));
+    if (c.fails) return !c.busy && cx.retryDue(c.at, c.fails, ttl);
+    return !c.busy && (s !== c.sig || (g !== c.git && Date.now() - c.at >= ttl));
   }
   const sigsOf = p => Promise.all([rmSig(p), gitSig(p)]);
   /** a build on the sigs s, g taken just before (sync from here: c.busy is set when it returns, so a GET right after awaits it) */
@@ -74,8 +77,10 @@ export default cx => {
     if (c.busy && c.want === s) return c.busy;
     c.want = s;
     c.busy = (c.busy || Promise.resolve()).then(() => kid(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
-        // CI-49230098898: a parse error (a cut-off stdout) is the build's error row too: a rejected c.busy served every later GET
-        .then(out => JSON.parse(out)).catch(e => ({ project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: 'roadmap: ' + String(e.message).slice(0, 300) }))
+        // CI-49230098898: a parse error (a cut-off stdout) is a failed build too: a rejected c.busy served every later GET. A failed one keeps the last
+        // tree and says so (failed: why) - an empty tree in its place read "next stage unknown" on every landed lane; with none in yet, the error row
+        .then(out => { const t = JSON.parse(out); c.fails = 0; return t; }).catch(e => { const why = 'roadmap: ' + String(e.message).slice(0, 300); c.fails++;
+          return c.val && !c.val.error ? { ...c.val, failed: why } : { project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: why }; })
         .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = treeHash(rmOut(c.val), Math.floor(Date.now() / 3600e3)); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
     return c.busy;
   }
@@ -123,7 +128,7 @@ export default cx => {
     try { r = await recordAsync(p.state, { kind: 'item', id, by: 'dashboard', ...ev }, { views: false }); }
     catch (e) { if (e instanceof RecordError) throw fail(e.code === 2 ? 400 : 409, e.message); throw e; }
     const tree = await rmBuild(p, ...await sigsOf(p));
-    if (tree && !tree.error) await writeRoadmapViewAsync(p.state, tree, roadmapViewPath(p.state, p));   // a hand-edited view stays refused (norn road warns)
+    if (tree && !tree.error && !tree.failed) await writeRoadmapViewAsync(p.state, tree, roadmapViewPath(p.state, p));   // a hand-edited view stays refused (norn road warns)
     return { ok: true, id: r.id, seq: r.seq, tree: rmOut(tree), row: rmNode(tree, r.id) };   // row: the drawer's node in full, as part=row
   }
 
