@@ -20,13 +20,13 @@ import { ghSlug } from './mergeland.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { fwd, updateMachine } from './config.mjs';
 import { worktreeList } from './gitfacts.mjs';
+import { LIVE } from './runchain.mjs';
 
 const PREFIXES = Object.values(KINDS).map(k => k.prefix).filter(p => p.endsWith('-')).map(p => p.slice(0, -1));
 /** SPEC 6 step 4: a bare numeric id token of every numeric kind in KINDS (the lane's L: is a name, not a number) */
 export const ID_RE = new RegExp(`\\b(${PREFIXES.join('|')})-(\\d+)\\b`);
 const FILE_ID = new RegExp(`^(${PREFIXES.join('|')})-(\\d+)(?!\\w)`);   // a file / dir keyed by id: RUN-12.spec.json, RUN-12-dod-gate.log, RUN-12/
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const LIVE = ['running', 'queued'];   // a run that may still write
 // state subdirs whose entries are never renamed: other homes' copies (S1c), the claims bookkeeping, generated views
 const NO_RENAME = new Set(['homes', 'sync', 'views', '.git', 'node_modules']);
 const LOG_FILES = [...new Set(Object.values(KINDS).map(k => k.file))].map(f => f + '.jsonl');
@@ -178,7 +178,7 @@ export function syncCut(o) {
   catch { return done({ refused: ['cannot read or parse machine.json for the cut'] }); }
   if (mine && mine !== home) refused.push(`this machine is home ${mine} (machine.json ledger.home_id), not ${home}`);
   if (!o.pausing && !fs.existsSync(path.join(state, 'PAUSED'))) refused.push(`${project.name} is not paused: norn pause --project ${project.name} first`);
-  for (const r of Object.values(fold(readEvents(recordsFile(state, 'run'))).items)) if (LIVE.includes(r.state)) refused.push(`${r.id} is ${r.state}: let it end or withdraw it`);
+  for (const r of Object.values(fold(readEvents(recordsFile(state, 'run'))).items)) if (LIVE.includes(r.state)) refused.push(`${r.id} is ${r.state}: let it end or withdraw it`);   // it may still write
   const fe = fedOf(cfg);
   if (!fe) return done({ refused: [...refused, 'the cut needs the ledger with a remote (machine.json ledger.remote): the backup point and the claims branch'] });
   const root = project.root, origin = g(root, ['remote', 'get-url', 'origin']);

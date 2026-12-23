@@ -4,12 +4,11 @@
 // helpers (stripsOf, sortLanes). Pure over the caller's world.
 import { queueOf, DEFAULT_PRIORITY } from './queueorder.mjs';
 import { doerOf } from './crew.mjs';
-import { LIVE } from './lifecycle.mjs';
 import { laneNameIn } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { runWord } from './map.mjs';
 import { lanesState, stateLine, factWords } from './lanestate.mjs';
-import { endMs } from './runchain.mjs';
+import { LIVE, endMs } from './runchain.mjs';
 
 // fair-slots item 3 + owner 2026-11-23: the priority of the lane's subject run (data.priority; none = the fill's default P2, said so);
 // live = queued or running: only then can it be changed; no run = null

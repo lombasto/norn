@@ -15,7 +15,7 @@ import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
 import { laneId, laneIdIn, heldLanes } from './records.mjs';
 import { dispatchRun } from './checkins.mjs';
 import { linkTip } from './after.mjs';
-import { endAt } from './runchain.mjs';
+import { LIVE, endAt } from './runchain.mjs';
 
 export const PICKS = ['queue', 'later', 'drop'];
 const BRIEF_RE = /^brief-(S\d+)\.md$/i;
@@ -117,7 +117,7 @@ export const queueArgv = (p, s) => ['run', '--queue', '--executor', p.executor |
  * -> [{ lane, run, stage, act: queued | refused, note }]
  */
 export function tickProposals(state, items, R, { cli = null, loc = ['--state', state], dry = false, ...o } = {}) {
-  const xs = Object.values(items), out = [], busy = lane => xs.some(i => i.kind === 'run' && i.data?.lane === lane && ['queued', 'running'].includes(i.state));
+  const xs = Object.values(items), out = [], busy = lane => xs.some(i => i.kind === 'run' && i.data?.lane === lane && LIVE.includes(i.state));
   const held = new Set(heldLanes(items).map(h => h.id));
   for (const p of proposalsOf(items, R, o)) {
     const s = p.stages.find(x => x.state === 'open');
@@ -132,7 +132,7 @@ export function tickProposals(state, items, R, { cli = null, loc = ['--state', s
 
 /** policy.plans.stall_hours: an open plan stage nobody queued this long stalls (default 24) */
 export const stallHours = policy => (Number.isFinite(policy?.plans?.stall_hours) ? policy.plans.stall_hours : 24);
-const LIVE = ['queued', 'running'], H = 3600e3, newest = xs => xs.sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] ?? null;
+const H = 3600e3, newest = xs => xs.sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] ?? null;
 
 /**
  * stalled-plan S1 (DEC-a-679, NOTES R1): the first open stage of each proposal whose lane is active, not held by the controller, has

@@ -42,7 +42,7 @@ import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
-import { endEv } from './runchain.mjs';
+import { LIVE, endEv } from './runchain.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
@@ -124,7 +124,7 @@ function questions(items, { now, byId, bare }) {
   // META-Q-RECONCILE R1: an open Q a later DEC on its lane may already answer (owner words / OWNER PICK / its evidence paths)
   const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));
   // item 8 (MAIL-9 c): the check-ins that started after the owner's answer and ended without applying it (RUN-61, RUN-68 on Q-1) - a miss
-  const checkins = items.filter(i => i.kind === 'run' && i.data?.kind === 'checkin' && !['queued', 'running'].includes(i.state));
+  const checkins = items.filter(i => i.kind === 'run' && i.data?.kind === 'checkin' && !LIVE.includes(i.state));
   // held-reply S1 (DIR-b-39): the owner's words on a Q whose lane is held - a check-in skips it, the holder replies
   const hr = new Map(heldReplies(byId, now, bare).map(x => [x.id, x]));
   const missed = q => { const at = q.history.findLast(h => h.ev === 'answer')?.ts; return at ? checkins.filter(r => r.created >= at).map(r => r.id) : []; };

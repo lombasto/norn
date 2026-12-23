@@ -18,6 +18,7 @@
 // work-order W7: absorbedOf - a closed case records which side absorbed the other (the one that landed last) and how.
 import { globsIntersect, inScope } from './ready.mjs';
 import { follow, successorOf } from './after.mjs';
+import { LIVE } from './runchain.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { NID } from './nid.mjs';
 
@@ -227,7 +228,6 @@ export function recommend(h, me, o, policy) {
 }
 
 // ---------- stale: the proof of death (SPEC 4A.1) and the caveat check ----------
-const LIVE = ['running', 'queued'];
 const ENDED = ['exited', 'lost', 'killed', 'withdrawn', 'filled'];
 /**
  * dead(id, { runs: loadState items, hbAge: id -> ms | null, openDlvRuns: Set of run ids, staleMs }) -> null (alive, or unknown) |

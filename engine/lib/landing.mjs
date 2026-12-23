@@ -20,6 +20,7 @@ import { landableRun } from './deliverables.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
 import { landedMerge } from './intents.mjs';
+import { LIVE } from './runchain.mjs';
 
 // Sappers DEC-99 (fault 5): a held lane (norn lane claim; the chat's MCP acts) is the controller's to gate and land - the merge queue
 // neither updates, batches nor lands its branch. laneHolds(stateDir, now) -> lane name -> its live hold | null (the lane records of every home)
@@ -99,7 +100,7 @@ export async function landPass(o) {
   const runs = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).filter(r => r.kind === 'run');
   let decs = null;   // the decision records, read once and only when a row asks landableRun (a ruling counting a stopped run done)
   const decisions = () => (decs ??= Object.values(loadShared(stateDir, 'decision').items).filter(d => d.kind === 'decision'));
-  const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && ['queued', 'running'].includes(r.state));
+  const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && LIVE.includes(r.state));
   git(cfg.repo, ['fetch', '--quiet', cfg.remote], { allowFail: true });
   for (const r of rows) {
     if (r.pr || r.branch_exists === false || !r.lane || !r.tip) continue;

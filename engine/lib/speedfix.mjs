@@ -5,13 +5,13 @@
 // lane whose brief says "loop over 7" cannot end (PLAN.md option B). Pure, no I/O but the digest's one read of the breach log: the
 // dashboard's speed routes (routes/speed.mjs) queue and waive, the watcher (speedwatch.mjs) and the digest fold the log here.
 import fs from 'node:fs';
+import { LIVE } from './runchain.mjs';
 
 export const SPEED_FIX_LANE = 'speed-fix';
 /** THE switch of the auto-queue (Q-b-157, decided DEC-b-396: at once, the owner's ruling of 1 Dec, DEC-b-183). Off, the Inbox row's
  *  "Queue a fix lane" stays as the one way (the stage's kill number: 2 lanes ending done with their budget still over in 7 days) */
 export const AUTO_QUEUE = true;
 export const WAIVE_DAYS = 7;
-const LIVE = ['queued', 'running'];
 
 /** the breach log's text (<META_ROOT>/local/dash-speed.jsonl) -> { open: Map(budget -> row + worst, under_since, last_still, last_over (ms)),
  *  waived: Map(budget -> until ms) }. An open row's value is its worst so far; a still row says the value now, the worst and since when

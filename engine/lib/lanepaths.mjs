@@ -1,5 +1,5 @@
 // Path to main (lane norn-lifecycle item 9, MAIL-20): the tick's step that takes a lane's finished work to a PR - its own module, as it
-// stages a MERGE through checkins.mjs, and lifecycle.mjs (read by lanes.mjs) must not import checkins (a K10 cycle through standing / agents).
+// stages a MERGE through checkins.mjs.
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
 // (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
 import fs from 'node:fs';
@@ -10,7 +10,8 @@ import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
-import { LIVE, endTs } from './lifecycle.mjs';
+import { endTs } from './lifecycle.mjs';
+import { LIVE } from './runchain.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
 import { landableRun, onRuledDone, droppedIn, deliverableConfig } from './deliverables.mjs';

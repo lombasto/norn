@@ -16,7 +16,7 @@ import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, revi
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { linkTip, chain } from './after.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
-import { endEv, endMs } from './runchain.mjs';
+import { LIVE, endEv, endMs } from './runchain.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -351,7 +351,7 @@ export function unplacedOf(nodes, W) {
   const out = [], byLane = {};
   for (const r of W.runs) {
     if (r.data?.parent || !r.data?.lane || ['withdrawn', 'filled'].includes(r.state)) continue;   // a child run is its parent's work
-    if (r.state === 'running' || r.state === 'queued' || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
+    if (LIVE.includes(r.state) || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
   }
   for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l))
     out.push({ kind: 'lane', id: W.lane(l), why: `${plural(rs.length, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}` });

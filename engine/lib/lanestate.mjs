@@ -40,9 +40,9 @@ import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, 
 import { NID, idNum } from './nid.mjs';
 import { answerOf, mergeLatch, mergeRounds, landedRuns, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
-import { CONTINUES, endEv, endMs } from './runchain.mjs';
+import { CONTINUES, LIVE, endEv, endMs } from './runchain.mjs';
 
-const LIVE = ['queued', 'running'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
+const BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
 // the lane rules' defaults (lifecycle.mjs lanePolicy reads a project's): idle after IDLE_H hours with no run, a done lane archived ARCHIVE_DAYS after its end
 export const IDLE_H = 6, ARCHIVE_DAYS = 7;

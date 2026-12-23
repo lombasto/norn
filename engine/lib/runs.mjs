@@ -10,6 +10,7 @@ import { SYNC_IO, readCollideHolds, writeHolds, writeAtomic } from './runio.mjs'
 import { normWt, lockPath, acquireLock } from './wtlock.mjs';
 import { HB_MS, STALE_MS, hbPath } from './heartbeat.mjs';
 import { idNum } from './nid.mjs';
+import { LIVE } from './runchain.mjs';
 import { RunRefused, RunError, reason } from './runerrors.mjs';
 import { record, readEvents, fold, recordsFile, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, loadState, PRIORITIES } from './records.mjs';
 import { newSnap, snap } from './fsnap.mjs';
@@ -152,7 +153,7 @@ function acquireSlot(o, opts) {
 // MAIL-10 (RUN-134 swept mid-suite): a lost run may only be stalled (a stale heartbeat), so it keeps its merge worktree too; and a
 // run that may still work keeps the merge worktree its brief names, whatever worktree its record names.
 export const MERGE_WT_KEEP_MS = 24 * 3600e3;
-const MAY_WORK = ['queued', 'running', 'lost'];
+const MAY_WORK = [...LIVE, 'lost'];
 export function mergeWtInUse(state, now = Date.now()) {
   const keep = new Set(), last = new Map();
   for (const r of runsOf(state)) {
@@ -763,7 +764,7 @@ export function duplicateOf(o) { return o.state ? duplicateIn(runsOf(o.state), o
 export function duplicateIn(runs, o) {
   if (!o.lane || !o.stage || o.kind === 'checkin' || o.role === 'helper') return null;
   const mine = new Set(CONTINUES.map(k => o[k]).filter(Boolean));
-  return runs.find(r => ['queued', 'running'].includes(r.state) && !mine.has(r.id) && r.data.kind !== 'checkin' && r.data.role !== 'helper'
+  return runs.find(r => LIVE.includes(r.state) && !mine.has(r.id) && r.data.kind !== 'checkin' && r.data.role !== 'helper'
     && r.data.lane === o.lane && r.data.stage === o.stage && (r.data.round ?? null) === (o.round ?? null)) ?? null;
 }
 function duplicateCheck(o) {

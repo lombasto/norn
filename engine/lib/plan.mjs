@@ -8,7 +8,7 @@
 import path from 'node:path';
 import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, PRIORITIES } from './records.mjs';
 import { NID, idNum } from './nid.mjs';
-import { namedBy } from './runchain.mjs';
+import { LIVE, namedBy } from './runchain.mjs';
 import { readiness } from './runs.mjs';
 import { queueOf } from './queueorder.mjs';
 import { follow, linkTip } from './after.mjs';
@@ -195,7 +195,6 @@ export function forecastOf({ reading = null, api = null, budget = {}, now = Date
 
 // ---------- the plan ----------
 const SHAPE = { done: 'check', merged: 'check', running: 'play', ready: 'ring', waiting: 'ring', offered: 'ring', held: 'pause', ruling: '!', stopped: 'stop', withdrawn: 'stop' };
-const LIVE = ['queued', 'running'];
 /**
  * buildPlan({ project, runs: run items (fold), ready: the fill walk's rows (runs.readiness), reading (liveusage.mjs usageReading | null),
  *   api (billing.mjs spendDay | null: API billing's last 24 h), budget,

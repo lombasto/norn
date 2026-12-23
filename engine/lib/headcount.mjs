@@ -8,6 +8,7 @@ import { capsOfRun, capKey, runPool } from './executors.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { mergeWorkers } from './capacity.mjs';
 import { MODE_NAMES, holdsStarts } from './pausemode.mjs';
+import { LIVE } from './runchain.mjs';
 
 /** a cap as a number, or null (unset or not an integer = no cap); homecaps.mjs publishes with it */
 export const cap = v => (Number.isInteger(v) ? v : null);
@@ -92,7 +93,7 @@ export function headcount({ now = Date.now(), staleMs, budget, projects = [], ho
     const caps = obj(h.caps) ? h.caps : {}, row = n => ({ project: n, running: zero(), queued: 0, max: maxOf(caps[n]), runs: [] });
     const running = zero(), per = new Map((h.projects ?? []).map(n => [n, row(n)])); let queued = 0;
     for (const r of h.runs ?? []) {
-      const k = kindOf(r.data); if (!queues(k) || (r.state !== 'running' && r.state !== 'queued')) continue;
+      const k = kindOf(r.data); if (!queues(k) || !LIVE.includes(r.state)) continue;
       const name = r.project ?? null; if (!per.has(name)) per.set(name, row(name));
       const p = per.get(name); p.runs.push(laneOf(r, k));
       if (r.state === 'queued') { queued++; p.queued++; } else { running[k]++; p.running[k]++; }

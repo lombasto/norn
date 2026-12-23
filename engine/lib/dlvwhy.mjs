@@ -5,8 +5,8 @@ import { isLandingStage } from './usageguard.mjs';
 import { idNum } from './nid.mjs';
 import { mqWhyOf } from './mqwhy.mjs';
 import { prWaits } from './dlvmerge.mjs';
+import { LIVE } from './runchain.mjs';
 
-const LIVE = ['running', 'queued'];
 // the STOPPED line a merge worker wrote to its notes (MERGE-NOTES.md), else the outcome's why
 export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.trim()).filter(l => /\bSTOPPED\b/.test(l)).pop()?.replace(/^[#>*\-\s]+/, '').replace(/^STOPPED\s*[:\-]?\s*/, '') || null;
 

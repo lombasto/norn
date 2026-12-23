@@ -29,6 +29,7 @@ import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal, openLimits } from './limitgate.mjs';
 import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords, mendLogs } from './records.mjs';
 import { idNum } from './nid.mjs';
+import { LIVE } from './runchain.mjs';
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
@@ -437,7 +438,7 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
   const freeWhy = c => {
     if (['done', 'archived'].includes(items[laneId(c.lane, state)]?.state)) return runOf(c.lane) ? null : '';
     const rs = runsOf(c.lane);
-    if (!rs.length || rs.some(r => ['running', 'queued'].includes(r.state))) return null;   // a claim before its first run record: not judged
+    if (!rs.length || rs.some(r => LIVE.includes(r.state))) return null;   // a claim before its first run record: not judged
     const st = stOf(c.lane), s = st && !(world.probe?.unlanded || []).includes(c.lane) ? claimFree(st) : null;
     if (s) return s;
     const last = Math.max(...rs.map(r => Date.parse(r.history.at(-1)?.ts ?? '') || 0));
@@ -594,7 +595,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
       // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no work at risk; untrimmed, so a first ` M` keeps its blank
       const st = there ? gitOut(wt, ['status', '--porcelain'], { trim: false }) : null;
       const dirty = there ? st == null || dirtyLines(st.split('\n').filter(s => s.trim()), args => gitOut(wt, args)).length > 0 : null;
-      if (laneAlive({ live: rs.some(r => ['running', 'queued'].includes(r.state)), open: open.has(c.lane), dirty, tipAt }, now, p.policy?.collide)) continue;
+      if (laneAlive({ live: rs.some(r => LIVE.includes(r.state)), open: open.has(c.lane), dirty, tipAt }, now, p.policy?.collide)) continue;
       let r = null;
       try { r = releaseWork(f, c); } catch { /* offline: the next pass */ }
       if (!(r?.ok || r?.gone)) continue;
@@ -615,11 +616,10 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
 }
 
 // ---------- lane-collide S3 (SPEC 4A.6): the outcome loop ----------
-const LIVE_RUN = ['running', 'queued'];
 const HOLD_ACTS = ['hold', 'after', 'wait'];
 const msOf = t => Date.parse(t ?? '');
 const startOf = r => msOf(r.history?.find(h => h.ev === 'start')?.ts ?? r.created);
-const endedAt = r => (LIVE_RUN.includes(r.state) ? Infinity : msOf(r.history?.at(-1)?.ts));
+const endedAt = r => (LIVE.includes(r.state) ? Infinity : msOf(r.history?.at(-1)?.ts));
 const mergedEv = x => { const h = [...(x.history || [])].reverse().find(e => ['merged', 'done', 'create'].includes(e.ev)); return h?.ev === 'merged' ? h : null; };
 const tipOf = x => mergedEv(x)?.data?.tip ?? x.history?.filter(e => e.data?.tip).at(-1)?.data.tip ?? x.data?.tip ?? null;
 /** one side of a case: { lane, runs, dlv (the lane's newest deliverable of the case), settled, how: merged | archived | ended, merged_at, tip }.
@@ -627,7 +627,7 @@ const tipOf = x => mergedEv(x)?.data?.tip ?? x.history?.filter(e => e.data?.tip)
  *  lane record never settles a live side (a lane name used again after its archive kept closing and reopening the case every tick) */
 function sideOf(lane, opened, { runs, dlvs, items, state, lanes }) {
   const rs = runs.filter(r => r.data?.lane === lane), ds = dlvs.filter(x => x.data?.lane === lane && ((['open', 'parked'].includes(x.state) && !mergedEv(x)) || msOf(x.updated) >= opened));
-  const live = rs.some(r => LIVE_RUN.includes(r.state)), open = ds.some(x => ['open', 'parked'].includes(x.state) && !mergedEv(x)), archived = items[laneId(lane, state)]?.state === 'archived';
+  const live = rs.some(r => LIVE.includes(r.state)), open = ds.some(x => ['open', 'parked'].includes(x.state) && !mergedEv(x)), archived = items[laneId(lane, state)]?.state === 'archived';
   const m = ds.filter(mergedEv).sort((x, y) => msOf(mergedEv(x).data?.merged_at ?? mergedEv(x).ts) - msOf(mergedEv(y).data?.merged_at ?? mergedEv(y).ts)).at(-1), dlv = m ?? ds.at(-1) ?? null;
   return { lane, runs: rs, dlv, settled: !live && !open && !lanes?.has(lane), how: m ? 'merged' : archived ? 'archived' : 'ended', merged_at: m ? msOf(mergedEv(m).data?.merged_at ?? mergedEv(m).ts) : null, tip: dlv ? tipOf(dlv) : null };
 }

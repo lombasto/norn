@@ -10,6 +10,7 @@
 // classes i-v themselves - recorded check-ins rule class iii asks routinely - except an owner_only Q).
 // work-order W6: a third door, for every caller - a main fix (usageguard.mjs fixesMain) chained behind another lane's run or deliverable.
 import { isMergeStage, CI_FIX_LANE } from './usageguard.mjs';
+import { LIVE } from './runchain.mjs';
 
 export const BUSY_EXIT = 6, OWNER_ONLY_EXIT = 2;   // guard B keeps NORN-WATCH S3's exit 2 (tests/owner-ask pin it)
 export const GUARD_WORDS = { busy: 'lane busy', 'owner-only': 'owner-only ask' };
@@ -24,7 +25,7 @@ const wtKey = w => String(w || '').replace(/\\/g, '/').replace(/\/+$/, '').toLow
 export function busyRefusal(spec, runs) {
   if (isMergeStage(spec.stage)) return null;
   const wt = wtKey(spec.worktree);
-  const mine = (runs || []).filter(r => ['running', 'queued'].includes(r.state) && !NON_WRITER.has(r.data?.kind) && r.data?.role !== 'helper'
+  const mine = (runs || []).filter(r => LIVE.includes(r.state) && !NON_WRITER.has(r.data?.kind) && r.data?.role !== 'helper'
     && (wt ? wtKey(r.data?.worktree) === wt : r.data?.lane === spec.lane));
   const live = mine.filter(r => r.state === 'running');
   if (!live.length) return null;

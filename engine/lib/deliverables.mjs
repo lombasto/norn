@@ -24,7 +24,7 @@ import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { lines, scratchObjects } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
-import { endAt } from './runchain.mjs';
+import { LIVE, endAt } from './runchain.mjs';
 
 export const DEFAULTS = { main: 'main', remote: 'origin', branches: ['feat/*', 'fix/*'], native: null, receipts: [],
   receipt_keys: ['main_merge', 'main_pins_changelog', 'source_head'], receipt_re: '\\bmain\\s+([0-9a-f]{7,40})\\b',
@@ -926,7 +926,7 @@ const resolveDir = stateDir => path.join(stateDir, 'resolve');
 // the live (running / queued) resolve run of a deliverable: its brief sits at <state>/resolve/DLV-n-*.md
 export function liveResolve(stateDir, id) {
   const pre = fwd(path.join(resolveDir(stateDir), id + '-')).toLowerCase();
-  return Object.values(loadState(stateDir).items).find(i => i.kind === 'run' && ['running', 'queued'].includes(i.state) && fwd(i.data?.brief).toLowerCase().startsWith(pre)) || null;
+  return Object.values(loadState(stateDir).items).find(i => i.kind === 'run' && LIVE.includes(i.state) && fwd(i.data?.brief).toLowerCase().startsWith(pre)) || null;
 }
 // the branch's worktree: a linked worktree that has it checked out, else a new sibling of the repo (made at dispatch)
 function resolveWorktree(repo, branch, lane, git) {

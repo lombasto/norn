@@ -1133,7 +1133,7 @@ function reviewerDecision(st, kind, ev, by, data, run, runOf) {
 }
 
 // Check one event against the state; returns the full envelope (without seq / ts). run / runOf: the writing run and its lookup (reviewerDecision).
-const liveRunForLane = (r, id, home) => r?.kind === 'run' && r.data?.lane && ['queued', 'running'].includes(r.state) && laneIdIn(r.data.lane, home) === id;
+const liveRunForLane = (r, id, home) => r?.kind === 'run' && r.data?.lane && LIVE.includes(r.state) && laneIdIn(r.data.lane, home) === id;
 /** What run r does to the record of its lane l: an archived lane reopens for any live run of it; a parked one once a stage runs that was asked for after
  *  the park (the first run of its chain: work from before the park goes on under it, a helper and a check-in do none of the lane's). 30 stages ran
  *  on 16 lanes that stayed "parked", and the tick archived 5 of them, parked and stopped, while their controller worked on (18 November to 17 December).
@@ -1183,7 +1183,7 @@ export const isoSec = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 let laneHeld = null;
 export const archiveReads = f => { laneHeld = f; };
 function archiveGuard(stateDir, lane, ev = {}, onMain = []) {
-  const live = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'running'].includes(r.state));
+  const live = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).find(r => r.kind === 'run' && r.data?.lane === lane && LIVE.includes(r.state));
   // RM-b-87 S9: every refusal names what lets the archive through
   if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state} - archive it once that run ends, or stop it first (norn stop ${live.id})`);
   // item 9 (MAIL-20): only the owner's explicit override archives a lane over work that is not on main

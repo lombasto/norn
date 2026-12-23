@@ -16,7 +16,7 @@ import { wontLand } from './dlvmerge.mjs';
 import { fixesMain } from './usageguard.mjs';
 import { mainRed } from './prcache.mjs';
 import { gitOut, gitDirs, shaOf, mergeBase, diffNames, countOf, isAncestorOf, worktreeFacts, lines, memo } from './gitfacts.mjs';
-import { endMs } from './runchain.mjs';
+import { LIVE, endMs } from './runchain.mjs';
 
 const have = p => !!p && fs.existsSync(p);
 /** the files a worktree changes against its merge-base with origin/main (SPEC 3.6 touched; [] without a worktree or origin/main).
@@ -152,7 +152,6 @@ export function stackPairs(repo, intents, ref) {
   }
 }
 
-const LIVE = ['queued', 'running'];
 const tsOf = r => Date.parse(r.history?.[0]?.ts ?? r.created ?? 0) || 0;
 // a run's end is its end event (end / lost / kill), never the next check-in's `review` minutes after it: RUN-b-2408 ended 22:32:18, its
 // DLV merged 22:33:50, the review came 22:42:35, so the merge read as older than the "end" and lane dash-speed was a side for three days.

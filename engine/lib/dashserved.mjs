@@ -16,7 +16,7 @@ export const SERVED = {
     'picview.mjs'],   // pictures-view S3: the picture viewer
   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier); the id rule docs / home / prose build their id patterns from (cli-faults S4)
   lib: ['testcmd.mjs', 'nid.mjs',
-    'runchain.mjs',   // when a run ended (home.mjs's thread)
+    'runchain.mjs',   // when a run ended (home.mjs's thread), its live states (widgets.mjs, docparts.mjs, pages/docs.mjs)
     'pictext.mjs'],   // pictures-view S5: the pictures a text names and the reasons' words (home.mjs, pics.mjs)
   // the Norn look (META-VISUAL-B): its modules + stylesheet; art files only by the asset map (routes/files.mjs, the owner's drop-in folder, no repo file)
   norn: ['palette.mjs', 'pixel.mjs', 'assets.mjs', 'motion.mjs', 'look.mjs', 'norn.css',

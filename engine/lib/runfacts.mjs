@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { fwd } from './config.mjs';
 import { loadState } from './records.mjs';
 import { idNum } from './nid.mjs';
+import { LIVE } from './runchain.mjs';
 import { norm } from './strays.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { findTranscript } from './harness/claude.mjs';
@@ -34,7 +35,7 @@ export function runFacts(stateDirs) {
   for (const s of stateDirs) {
     for (const p of hbPids(s)) live.add(p);
     const runs = runsIn(s), busy = new Set(runs.filter(r => r.state === 'running').map(r => norm(r.data.worktree)));
-    for (const r of runs) if (r.data.worktree && !['running', 'queued'].includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
+    for (const r of runs) if (r.data.worktree && !LIVE.includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
   }
   return { live, ended };
 }
