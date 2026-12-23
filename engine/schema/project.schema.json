@@ -35,7 +35,6 @@
       "properties": { "tab": { "type": "string" }, "path": { "type": "string" } } } },
     "policy_targets": { "type": "array", "items": { "type": "string" } },
     "install": { "type": "object", "additionalProperties": false, "properties": { "agents": { "type": "string" }, "skills": { "type": "string" }, "roles": { "type": "string" }, "harness_global": { "type": "string" }, "resume_hook": { "type": "string" } } },
-    "transcript_roots": { "type": "array", "items": { "type": "string" } },
     "build_dirs": { "type": "array", "items": { "type": "string" }, "$comment": "buildprune: folders relative to a lane worktree's root that norn lane prune removes from idle lanes; each entry checked in buildprune.mjs buildDirProblem" },
     "deliverables": { "type": "object", "additionalProperties": false, "properties": {
       "repo": { "type": "string" }, "main": { "type": "string" }, "remote": { "type": "string" },
