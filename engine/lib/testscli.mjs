@@ -346,7 +346,7 @@ export function testsView(state, suite = null) {
 // SPEC dash-owner-1123 s.1: per-case times come from the machine's case log (testcache cases.jsonl), this project's rows only (a run's
 // state folder is the project's; a hand run has none) and only the ids its cases.json knows. A row with `ci` ran on a CI runner
 // (ciwatch.mjs ciJunit): another machine's speed, so every number is this machine's or the runner's, never one median of both.
-export const CASE_DAYS = 7, SUITE_SORTS = ['slowest', 'ci', 'longest', 'file', 'newest'], CI_TOP = 15;
+export const CASE_DAYS = 7, CI_TOP = 15;
 const caseRows = (state, ids, since = 0) => { const me = path.basename(path.resolve(state)); return caseLog(cacheDirOf(state), { since }).filter(r => (!r.state || r.state === me) && (!ids || ids.has(r.id))); };
 const local = rs => rs.filter(r => !r.ci), onCi = rs => rs.filter(r => r.ci);
 /** a case's CI rows (oldest first) -> { runs, last (ms of the newest), ok (its result), at, run (its GitHub run id), median } | null */
@@ -378,7 +378,7 @@ const SORT = { slowest: (a, b) => (b.median ?? -1) - (a.median ?? -1) || (b.ci?.
   newest: (a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')) };
 /**
  * one sub-view's part of the Tests tab -> its data. o: { picked: { files, lane, lanes } (impact: the server resolves a lane's changed
- * files), merges: the merge queue's batches (costs: per merge gate time + what it ran), limit / sort / q (suite: the cap, SUITE_SORTS, a
+ * files), merges: the merge queue's batches (costs: per merge gate time + what it ran), limit / sort / q (suite: the cap, a key of SORT, a
  * name or file filter), case (the case part's id), alerts (case: the open test alerts; one whose title starts with the id is its own) }.
  * Suite = the case list (the summary's git charts at its head): per case this machine's last / median / runs and `ci` (ciOf: the runner's),
  * `none` = the one line saying why no case has a time; case = one case's detail, its runs here and in CI apart; runtime = this machine's
