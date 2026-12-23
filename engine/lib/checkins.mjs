@@ -16,7 +16,6 @@ import { isMergeStage } from './usageguard.mjs';
 import { POLICY_DEFAULTS, laneMatch } from './policy.mjs';
 
 export const ROUTINE_KINDS = ['merge_done', 'worker_done_stage'];   // = the policy.checkin.routine row's options
-export const LEVELS = ['none', 'on-end', 'full'];
 // the defaults live in policy.mjs (the Settings rows): merge_done only reviews; worker_done_stage acts only on auto_stage lanes (none by default)
 export const checkinPolicy = policy => ({ ...POLICY_DEFAULTS.checkin, ...(policy?.checkin || {}) });
 
