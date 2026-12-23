@@ -108,8 +108,8 @@ export function binHome(set, env = process.env, download) {
 const NO_RESULTS = JSON.stringify({ version: '2.1.0', runs: [] });
 /** the added lines of each file of a diff (git diff -U0 base head) -> Map(head path -> Set(line numbers)) */
 function addedLines(dir, base, head) {
-  const out = spawnSync('git', ['-c', 'core.quotepath=off', 'diff', '-U0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '-M', base, head], { cwd: dir, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28 });
-  if (out.status !== 0) throw new Error(`git diff ${base.slice(0, 12)} ${head.slice(0, 12)}: ${String(out.stderr).trim()}`);
+  const out = spawnSync('git', ['-c', 'core.quotepath=off', 'diff', '-U0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '-M', base, head], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 1 << 28 });
+  if (out.status !== 0) throw new Error(`git diff ${base.slice(0, 12)} ${head.slice(0, 12)}: ${String(out.stderr || out.error?.message || '').trim()}`);
   const by = new Map();
   let cur = null;
   for (const l of out.stdout.split('\n')) {

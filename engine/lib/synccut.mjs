@@ -32,7 +32,7 @@ const NO_RENAME = new Set(['homes', 'sync', 'views', '.git', 'node_modules']);
 const LOG_FILES = [...new Set(Object.values(KINDS).map(k => k.file))].map(f => f + '.jsonl');
 const esc = s => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 function g(cwd, args) {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || r.error?.message || '').trim() };
 }
 const sha = (cwd, ref) => { const r = g(cwd, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]); return r.ok ? r.out : null; };

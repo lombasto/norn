@@ -78,7 +78,7 @@ export default cx => {
   }
   /** the refresher's step: a project's repo at boot, then once a page asked it in the window */
   const refreshKept = p => { if (!booted.has(p.name)) return bootKept(p); const L = dirs.get(p.name); if (L && Date.now() - entry(L).asked < (cx.o.ledgerWantMs ?? 900000)) return gitPart(L); };
-  const gitA = (dir, args, input) => new Promise(res => { const c = execFile('git', args, { env: { ...process.env, GIT_DIR: dir }, encoding: 'buffer', windowsHide: true, maxBuffer: 32 << 20 }, (e, out) => res(e ? null : out)); if (input !== undefined) c.stdin.end(input); });
+  const gitA = (dir, args, input) => new Promise(res => { const c = execFile('git', args, { env: { ...process.env, GIT_DIR: dir }, encoding: 'buffer', windowsHide: true, timeout: 60000, maxBuffer: 32 << 20 }, (e, out) => res(e ? null : out)); if (input !== undefined) c.stdin.end(input); });
   // cat-file --batch output -> [body string | null] in the order asked ("<sha> <type> <size>\n<body>\n" or "<name> missing\n")
   function batchBodies(buf) {
     const out = []; let i = 0;

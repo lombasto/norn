@@ -14,7 +14,7 @@ export const RISK_NUMBERS = Object.freeze([
   { key: 'lines', label: 'lines changed' }, { key: 'files', label: 'files changed' }, { key: 'fixes', label: 'fixes 365 d of its files', fix: true },
   { key: 'fix_first', label: 'top fix-first rank', fix: true }, { key: 'companions', label: 'companions left out' }]);
 
-const git = (dir, args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+const git = (dir, args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
 // numstat lines -> { path: lines } (a binary file's '-' counts 0 lines)
 const numstat = lines => { const m = {}; for (const l of lines) { const x = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(l); if (x) m[x[3]] = (m[x[3]] ?? 0) + (Number(x[1]) || 0) + (Number(x[2]) || 0); } return m; };
 

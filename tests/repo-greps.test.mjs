@@ -231,6 +231,25 @@ test('atomic write: no module under engine/ renames a file by itself, but the on
   assert.deepEqual(out.split('\n').filter(Boolean), Object.keys(NAMED));
 });
 
+// a git that hangs (a lock, a credential prompt, a network path) holds whoever started it: 15 places had no limit (Dec 2026), one run by every
+// tick, one by every run end's check. bounded.mjs refuses a call without one; a start beside it carries its own, or its file is named here
+test('git starts: every direct start of git under engine/ carries a time limit, but the ones in the files named here with their reason', () => {
+  const NAMED = {
+    'engine/bin/ci-suite.mjs': 'a test run\'s own pick: its CI job, or the person at the prompt, ends it',
+    'engine/lib/dashbench.mjs': 'the daily bench on a temp repo it made, in a process of its own that nothing waits for',
+    'engine/lib/smoke.mjs': 'the install check on temp clones, run by hand or in CI: a clone takes as long as it takes',
+  };
+  // the call's text up to the bracket that closes it, a bracket inside a string left out
+  const callAt = (t, i) => { let d = 0, q = null, j = t.indexOf('(', i); for (; j < t.length; j++) { const c = t[j]; if (q) { if (c === '\\') j++; else if (c === q) q = null; } else if ('\'"`'.includes(c)) q = c; else if ('([{'.includes(c)) d++; else if (')]}'.includes(c) && --d === 0) break; } return t.slice(i, j + 1); };
+  const START = /\b(?:spawn|execFile)(?:Sync)?\('git'/g, bare = new Set(); let n = 0;
+  for (const f of execFileSync('git', ['-C', REPO, 'grep', '-lE', "\\b(spawn|execFile)(Sync)?\\('git'", '--', 'engine/*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean)) {
+    const t = fs.readFileSync(path.join(REPO, f), 'utf8');
+    for (const m of t.matchAll(START)) { n++; if (!/\btimeout\b/.test(callAt(t, m.index))) bare.add(f); }
+  }
+  assert.ok(n > 40, `the starts were read (${n})`);
+  assert.deepEqual([...bare], Object.keys(NAMED));
+});
+
 // filler-pid S1 (TRIAGE-P13 7b): CI 48405479608 read a requested filler dead, then alive one wait later - Windows had given its freed
 // pid to another process. A filler is kept as a process (pid + start time) by the one keeper, so no rig reads the bare pid itself.
 test('no test keeps a requested filler by its pid alone: only tests/helpers/fillers.mjs reads the pid out of \'norn fill pid N\'', () => {
