@@ -194,6 +194,9 @@ test('derive rows 10-14: runs not all DONE = building; all DONE and no branch = 
   const h = runRec('RUN-9', 'a', { outcome: 'handoff', stage: 'S1', start: 3, end: 2.5 }), h2 = runRec('RUN-10', 'a', { stage: 'S1', start: 2.4, end: 2 });
   assert.deepEqual(st(node(['lane:a']), W({ items: [h, h2] })), [11, 'shipped', 'past']);
   assert.deepEqual(st(node(['lane:a']), W({ items: [h, h2], install: true })), [11, 'built', 'present']);
+  // a run lost before its successor started, closed by the sweep after that one's DONE: the DONE is the stage's last word
+  const lost = runRec('RUN-15', 'a', { outcome: 'crash', stage: 'S1', start: 3, end: 1 }); lost.end.outcome_source = 'sweep'; lost.history.splice(1, 0, { ev: 'lost', ts: iso(NOW - 2.5 * DAY), data: {} });
+  assert.deepEqual(derive(node(['lane:a']), W({ items: [lost, h2] })).stages.map(s => [s.key, s.state, s.run]), [['S1', 'done', 'RUN-10']]);
   assert.deepEqual(st(node(['sha:abc1234']), W({ shas: { abc1234: true } })), [12, 'shipped', 'past']);
   assert.deepEqual(st(node(['sha:abc1234']), W({ shas: { abc1234: false } })).slice(1), ['idea', 'future'], 'a sha not on main is no evidence');
   assert.deepEqual(st(node([], { horizon: 'later' }), W()), [13, 'planned', 'future']);

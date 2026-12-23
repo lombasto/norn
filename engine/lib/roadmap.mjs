@@ -16,7 +16,7 @@ import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, revi
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { linkTip, chain } from './after.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
-import { LIVE, endMs, runEnd } from './runchain.mjs';
+import { LIVE, runEnd, runEndMs } from './runchain.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -105,7 +105,8 @@ export function linksOf(links = []) {
   return L;
 }
 const NOT_STARTED = ['queued', 'withdrawn', 'filled'];
-export const runTs = r => endMs(r) || Date.parse(r.created);
+/** when a run stopped, else when it was made. A crash the sweep closed days later stopped when it was lost: by the sweep's time it came after the run that finished the stage, and the stage read crash */
+export const runTs = r => runEndMs(r) || Date.parse(r.created);
 const runWord = r => r.state === 'running' ? 'live' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
 // one time-line stretch per started run (S2 view): its start event (else created) -> its end / lost / kill event (live: open), the run word
 const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : runEnd(r)?.ts ?? null, state: runWord(r) });
