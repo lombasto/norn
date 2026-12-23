@@ -22,7 +22,7 @@ import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './queueorder.mjs';
 import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { lines } from './gitfacts.mjs';
+import { lines, scratchObjects } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 import { endEv } from './runchain.mjs';
 
@@ -489,15 +489,18 @@ export function aheadOf(stateDir, lane, { items = loadDeliverables(stateDir), cw
  *  answer), after: [{ dlv, lane, files }] }. Only work that shares a changed file is merged, and its conflict counts on the files both sides
  *  changed since main: a file only main changed is main's conflict (the worker's to merge), not a reason to wait for the other lane */
 export function landCheck(cwd, tip, { git = makeGit(), ref = trackRef(), ahead = [] } = {}) {
-  const merge = (a, b) => { const r = git(cwd, ['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b], { status: true, allowFail: true }); return r?.code === 0 ? [] : r?.code === 1 ? [...new Set(lines(r.out).slice(1))] : null; };
+  const s = scratchObjects(cwd);
+  const merge = (a, b) => { const r = git(cwd, ['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b], { status: true, allowFail: true, env: s.env }); return r?.code === 0 ? [] : r?.code === 1 ? [...new Set(lines(r.out).slice(1))] : null; };
   const own = t => new Set(lines(git(cwd, ['diff', '--name-only', '--no-renames', `${ref}...${t}`], { allowFail: true })));
-  const mine = own(tip), after = [];
-  for (const o of ahead) {
-    const theirs = own(o.tip), shared = [...mine].filter(f => theirs.has(f));
-    const files = shared.length ? (merge(tip, o.tip) || []).filter(f => mine.has(f) && theirs.has(f)) : [];
-    if (files.length) after.push({ dlv: o.dlv, lane: o.lane, files: files.sort() });
-  }
-  return { main: merge(ref, tip), after };
+  try {
+    const mine = own(tip), after = [];
+    for (const o of ahead) {
+      const theirs = own(o.tip), shared = [...mine].filter(f => theirs.has(f));
+      const files = shared.length ? (merge(tip, o.tip) || []).filter(f => mine.has(f) && theirs.has(f)) : [];
+      if (files.length) after.push({ dlv: o.dlv, lane: o.lane, files: files.sort() });
+    }
+    return { main: merge(ref, tip), after };
+  } finally { s.done(); }
 }
 /** onRunDone's automatic after of a lane's new DONE tip | undefined (none, or git could not tell: a deliverable is never lost to this check) */
 function landAfter(stateDir, lane, cwd, tip, git) {

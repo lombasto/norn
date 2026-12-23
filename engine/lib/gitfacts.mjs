@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { atomicWrite } from './atomic.mjs';
+import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { pathKey } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
@@ -52,6 +53,16 @@ export const lines = s => String(s ?? '').split('\n').map(x => x.trim()).filter(
 export function gitOut(cwd, args, { timeout = GIT_MS, input, trim = true } = {}) {
   const r = boundedSync('git', ['-C', cwd, ...args], { timeout, input, maxBuffer: 64 << 20 });
   return r.status === 0 ? (s => (trim ? s.trim() : s))(String(r.stdout ?? '')) : null;
+}
+
+/**
+ * scratchObjects(repo) -> { env, done() }: for the git calls whose objects nobody keeps - a trial merge stores its tree and every file with its conflict
+ * marks, the squash check a commit. env has them written into a throw-away folder and the repo's own objects only read; done() removes it. Written into
+ * the repo they stayed until git's own clean-up: 102 MB of such files and 10,000 such commits lay in one PC's two repos (22 December 2026).
+ */
+export function scratchObjects(repo) {
+  const dir = mkScratch('objects-'), d = gitDirs(repo), own = d ? path.join(d.common, 'objects') : path.resolve(repo, gitOut(repo, ['rev-parse', '--git-path', 'objects']) ?? '.git/objects');
+  return { env: { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: own }, done: () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a file of it is held: the tick's tidy takes the folder */ } } };
 }
 
 // the path a status line asks about (v1 ` M <path>`, v2 `1 .M N... <modes> <shas> <path>`, unquoted) | undefined; the diff that asks

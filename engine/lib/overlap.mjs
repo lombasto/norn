@@ -23,7 +23,7 @@ import { loadState, homeOf, fold, readEvents, recordsFile } from './records.mjs'
 import { deliverableConfig } from './deliverables.mjs';
 import { mergeLatch } from './dlvmerge.mjs';
 import { boundedSync } from './bounded.mjs';
-import { headOf, worktreeFacts } from './gitfacts.mjs';
+import { headOf, worktreeFacts, scratchObjects } from './gitfacts.mjs';
 
 export const OVERLAP_TTL_MS = 10 * 60000;
 const MAX_FILES = 8;   // files named per overlap row (the count is always whole)
@@ -36,7 +36,8 @@ const lines = s => String(s ?? '').split(/\r?\n/).map(l => l.trim()).filter(Bool
 const fresh = (now, ts, ttl) => now - ts >= 0 && now - ts < ttl;
 // (own tip, their tip, cwd) -> { conflict, files } | null (git failed: no answer, no row)
 const mergeTreeCli = (a, b, cwd) => {
-  const r = boundedSync('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b], { cwd, timeout: 60000, maxBuffer: 64 << 20 });
+  const s = scratchObjects(cwd);
+  let r; try { r = boundedSync('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b], { cwd, timeout: 60000, maxBuffer: 64 << 20, env: { ...process.env, ...s.env } }); } finally { s.done(); }
   return r.status === 0 ? { conflict: false, files: [] } : r.status === 1 ? { conflict: true, files: [...new Set(lines(r.stdout).slice(1))] } : null;
 };
 const HOME_REF = /^norn\/([a-z][a-z0-9]{0,7})\/./;   // a home's lane branch (SPEC 3.2): norn/<home>/<lane>
@@ -166,21 +167,19 @@ export function refreshOverlap({ root, main = 'main', lanes = [], cacheFile, now
 // a failed write throws: a cache that silently stops updating shows stale overlaps with no word in the tick log
 function save(f, c) { atomicWrite(f, JSON.stringify(c), { dir: true }); }
 
-/** refresh for a loaded project (its repo + main as the deliverables see them, p.state, p.policy); null when off or no repo. Never throws:
- * tick.mjs calls it outside a logged step, so a throw would end the whole pass. */
+/** refresh for a loaded project (its repo + main as the deliverables see them, p.state, p.policy); null when off or no repo. git or gh with no answer
+ * is in the cache's own words; a log that does not read or a cache that cannot be written throws (tick.mjs logs it, norn overlap prints it) */
 export function projectOverlap(p, { now = Date.now(), force = false, git, gh } = {}) {
   if (!p?.state || !overlapOn(p.policy)) return null;
-  try {
-    const { repo, main } = deliverableConfig(p);
-    if (!repo) return null;
-    const home = homeOf(p.state)?.id ?? null, lanes = runningLanes(loadState(p.state));
-    if (home) lanes.push(...deliverableLanes(p.state, new Set(lanes.map(l => l.lane))));   // S6b: a synced project also checks its open deliverables for cross-home conflicts
-    if (!lanes.length) { const c = readOverlap(p.state); if (Object.keys(c.lanes || {}).length) save(overlapFile(p.state), { ...c, lanes: {} }); return { ...c, lanes: {} }; }   // nothing runs: no fetch
-    // git-perf S1: the same lanes refreshed within the TTL are not asked again (a lane start passes force)
-    const sig = lanes.map(l => `${l.lane} ${l.run} ${l.worktree || l.branch}`).sort().join('\n'), old = readOverlap(p.state);
-    if (!force && old.sig === sig && fresh(now, old.refresh_ts ?? -Infinity, OVERLAP_TTL_MS)) return old;
-    return refreshOverlap({ root: repo, main, lanes, cacheFile: overlapFile(p.state), now, force, home, sig, ...(git ? { git } : {}), ...(gh ? { gh } : {}) });
-  } catch { return null; }
+  const { repo, main } = deliverableConfig(p);
+  if (!repo) return null;
+  const home = homeOf(p.state)?.id ?? null, lanes = runningLanes(loadState(p.state));
+  if (home) lanes.push(...deliverableLanes(p.state, new Set(lanes.map(l => l.lane))));   // S6b: a synced project also checks its open deliverables for cross-home conflicts
+  if (!lanes.length) { const c = readOverlap(p.state); if (Object.keys(c.lanes || {}).length) save(overlapFile(p.state), { ...c, lanes: {} }); return { ...c, lanes: {} }; }   // nothing runs: no fetch
+  // git-perf S1: the same lanes refreshed within the TTL are not asked again (a lane start passes force)
+  const sig = lanes.map(l => `${l.lane} ${l.run} ${l.worktree || l.branch}`).sort().join('\n'), old = readOverlap(p.state);
+  if (!force && old.sig === sig && fresh(now, old.refresh_ts ?? -Infinity, OVERLAP_TTL_MS)) return old;
+  return refreshOverlap({ root: repo, main, lanes, cacheFile: overlapFile(p.state), now, force, home, sig, ...(git ? { git } : {}), ...(gh ? { gh } : {}) });
 }
 
 /** merge-tree of two lanes of ONE home, for the tip pairs the tick found sharing changed files -> { 'tipA tipB' (sorted): { conflict,

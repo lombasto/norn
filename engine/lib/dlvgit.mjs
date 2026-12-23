@@ -1,11 +1,9 @@
 // Git facts for deliverables (the Norn project's design/DELIVERABLES-SPEC.md 1): branch tips, merged / installed sets, commits behind main,
 // native-touching paths. Read-only git, batched: a warm scan is ONE `for-each-ref`; everything else is cached by commit ids
 // (merged sets by main sha, behind counts by tip + main, native paths by tip). Node built-ins only; no records import.
-import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
-import { ownRevs, gitDirs, refSha, memo } from './gitfacts.mjs';
+import { ownRevs, gitDirs, refSha, memo, scratchObjects } from './gitfacts.mjs';
 import fs from 'node:fs';
-import path from 'node:path';
 
 // proc-hygiene: every call is bounded (GIT_TIMEOUT_MS) and its timeout kills the whole tree (bounded.mjs boundedSync), never a lone
 // git.exe orphaned under Git's cmd launcher
@@ -182,14 +180,8 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
     return r;
   };
   // merge rehearsal (META-DLV-R2): `git merge-tree --write-tree main <tip>` -> { clean, files (the conflicting paths) } | null (git
-  // failed). Cached by the (tip, main) pair. Its tree / blob objects go to a throw-away object dir (the repo's objects are only read
-  // through GIT_ALTERNATE_OBJECT_DIRECTORIES), so the rehearsal leaves the repo's object store as it was.
-  // -z: the conflicting paths come NUL-separated and unquoted (the real path, also for names core.quotePath would quote).
-  const odb = () => (c.odb ||= path.resolve(repo, git(repo, ['rev-parse', '--git-path', 'objects']).trim()));
-  const scratchEnv = fn => {
-    const scratch = mkScratch('merge-tree-');
-    try { return fn({ GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: odb() }); } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
-  };
+  // failed). Cached by the (tip, main) pair. -z: the conflicting paths come NUL-separated and unquoted (the real path, also for names core.quotePath would quote).
+  const scratchEnv = fn => { const s = scratchObjects(repo); try { return fn(s.env); } finally { s.done(); } };
   const rehearse = tip => {
     if (!tip || !mainSha) return null;
     const k = `${tip}:${mainSha}`;
@@ -273,7 +265,7 @@ export function refTip(repo, branch, { remote = 'origin', git = makeGit() } = {}
  * count an older round's merge).
  */
 // rule 5: head has no own commit past main (gitfacts ownRevs), only merge commits, each with exactly the tree git's merge of its two parents gives (no conflict, no edit)
-function onlyCleanMerges(repo, head, base, git) {
+function onlyCleanMerges(repo, head, base, git, env) {
   const own = git(repo, ['rev-list', '--count', ...ownRevs(head, base)], { allowFail: true });
   if (own === null || Number(own.trim()) !== 0) return false;
   const merges = String(git(repo, ['rev-list', '--merges', '--parents', `${base}..${head}`], { allowFail: true }) ?? '').split('\n').filter(Boolean);
@@ -281,19 +273,25 @@ function onlyCleanMerges(repo, head, base, git) {
   return merges.every(l => {
     const [m, ...ps] = l.trim().split(/\s+/);
     if (ps.length !== 2) return false;   // an octopus: not judged
-    const r = git(repo, ['merge-tree', '--write-tree', ps[0], ps[1]], { status: true });
+    const r = git(repo, ['merge-tree', '--write-tree', ps[0], ps[1]], { status: true, env });
     return r.code === 0 && r.out.split('\n')[0].trim() === git(repo, ['rev-parse', `${m}^{tree}`], { allowFail: true })?.trim();
   });
 }
 
 export function workOnMain(repo, head, main = 'main', { git = makeGit() } = {}) {
+  const bases = [main, `refs/remotes/origin/${main}`];
+  if (bases.some(b => isAncestor(repo, head, b, git))) return true;
+  const s = scratchObjects(repo);
+  try { return sameWork(repo, head, bases, git, s.env); } finally { s.done(); }
+}
+// rules 2 to 5
+function sameWork(repo, head, bases, git, env) {
   const lines = out => String(out ?? '').split('\n').map(l => l.trim()).filter(Boolean);
   // git-perf S1: the two bases mostly share their merge-base: a tree id and the squash commit of one (tree, merge-base) are asked once
   const seen = new Map(), once = (k, fn) => { if (!seen.has(k)) seen.set(k, fn()); return seen.get(k); };
   const treeOf = rev => once(`tree ${rev}`, () => git(repo, ['rev-parse', `${rev}^{tree}`], { allowFail: true })?.trim());
-  for (const base of [main, `refs/remotes/origin/${main}`]) {
-    if (isAncestor(repo, head, base, git)) return true;
-    if (onlyCleanMerges(repo, head, base, git)) return true;
+  for (const base of bases) {
+    if (onlyCleanMerges(repo, head, base, git, env)) return true;
     const mb = git(repo, ['merge-base', base, head], { allowFail: true })?.trim();
     if (!mb) continue;
     const tree = treeOf(head);
@@ -301,8 +299,8 @@ export function workOnMain(repo, head, main = 'main', { git = makeGit() } = {}) 
     const own = lines(git(repo, ['cherry', base, head, mb], { allowFail: true }));
     if (own.length && own.every(l => l.startsWith('-'))) return true;
     const synth = tree && once(`synth ${mb}`, () => git(repo, ['commit-tree', tree, '-p', mb, '-m', 'norn: the branch as one patch (squash check)'], { allowFail: true,
-      env: { GIT_AUTHOR_NAME: 'norn', GIT_AUTHOR_EMAIL: 'norn@localhost', GIT_COMMITTER_NAME: 'norn', GIT_COMMITTER_EMAIL: 'norn@localhost' } })?.trim());
-    const sq = synth ? lines(git(repo, ['cherry', base, synth, mb], { allowFail: true })) : [];
+      env: { ...env, GIT_AUTHOR_NAME: 'norn', GIT_AUTHOR_EMAIL: 'norn@localhost', GIT_COMMITTER_NAME: 'norn', GIT_COMMITTER_EMAIL: 'norn@localhost' } })?.trim());
+    const sq = synth ? lines(git(repo, ['cherry', base, synth, mb], { allowFail: true, env })) : [];
     if (sq.length === 1 && sq[0].startsWith('-')) return true;
   }
   return false;

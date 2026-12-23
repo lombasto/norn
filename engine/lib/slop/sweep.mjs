@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gitRun } from './check.mjs';
+import { scratchObjects } from '../gitfacts.mjs';
 import { mainRef } from './loc.mjs';
 import { loadState, homeOf } from '../records.mjs';
 import { pathKey } from '../config.mjs';
@@ -20,7 +21,8 @@ const fwd = pathKey;   // a worktree's identity in any spelling (8.3 short name,
 /** one branch against main: { kind: merged | empty | real, conflicts } */
 export function classify(repo, main, mainTree, tip) {
   if (isAncestor(repo, tip, main)) return { kind: 'merged', conflicts: false };
-  const r = spawnSync('git', ['merge-tree', '--write-tree', '--no-messages', main, tip], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+  const s = scratchObjects(repo);
+  let r; try { r = spawnSync('git', ['merge-tree', '--write-tree', '--no-messages', main, tip], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, ...s.env } }); } finally { s.done(); }
   if (r.status !== 0 && r.status !== 1) throw new Error(`git merge-tree ${main} ${tip}: ${String(r.stderr).trim()}`);
   if (r.status === 1) return { kind: 'real', conflicts: true };
   return { kind: r.stdout.trim() === mainTree ? 'empty' : 'real', conflicts: false };

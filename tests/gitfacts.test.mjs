@@ -9,6 +9,11 @@ import { execFileSync } from 'node:child_process';
 import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts, isAncestorOf, sizeOnly, dirtyLines, dirtyLinesAsync, gitOut } from '../engine/lib/gitfacts.mjs';
 import * as gf from '../engine/lib/gitfacts.mjs';
 import { pathKey } from '../engine/lib/config.mjs';
+import { workOnMain } from '../engine/lib/dlvgit.mjs';
+import { laneConflicts } from '../engine/lib/overlap.mjs';
+import { landCheck } from '../engine/lib/deliverables.mjs';
+import { scanBranches } from '../engine/lib/branches.mjs';
+import { classify } from '../engine/lib/slop/sweep.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
@@ -43,6 +48,23 @@ test('headOf / shaOf read HEAD and refs from the files: loose, packed-refs, a li
   g(s.wt, 'checkout', '-q', '--detach', 'HEAD~1');
   assert.deepEqual([headOf(s.wt).branch, headOf(s.wt).sha], ['HEAD', s.m], 'detached: as `rev-parse --abbrev-ref HEAD`');
   assert.equal(headOf(mkTmp('meta-gf-none-')), null, 'no checkout');
+});
+
+// a trial merge stores its tree and every file with conflict marks, the squash check a commit: 102 MB of such files and 10,000 such commits lay in one PC's two repos
+test('no trial merge and no squash check leaves an object in the repo', async () => {
+  const { repo } = setup(), objects = () => fs.readdirSync(path.join(repo, '.git', 'objects'), { recursive: true }).length, on = (b, from) => g(repo, 'checkout', '-q', '-b', b, from);
+  on('one', 'main~1'); const one = commit(repo, 'c.txt', 'one\n', 'one');
+  on('two', 'main~1'); const two = commit(repo, 'c.txt', 'two\n', 'two');
+  on('squashed', 'main'); commit(repo, 'd.txt', '1\n', 'd1'); const squashed = commit(repo, 'd.txt', '1\n2\n', 'd2');
+  on('merges', 'main~1'); g(repo, 'merge', '-q', '--no-ff', '-m', 'merge: main into merges', 'main'); const merges = g(repo, 'rev-parse', 'HEAD');
+  g(repo, 'checkout', '-q', 'main'); g(repo, 'merge', '-q', '--squash', 'squashed'); g(repo, 'commit', '-q', '-m', 'squashed (#1)'); commit(repo, 'a.txt', 'next\n', 'next');
+  const n = objects(), state = mkTmp('meta-gf-state-');
+  assert.deepEqual([squashed, merges, one].map(t => workOnMain(repo, t)), [true, true, false]);
+  assert.deepEqual(Object.values(laneConflicts(state, repo, [[one, two]], { now: 1 })), [{ ts: 1, conflict: true, files: ['c.txt'] }]);
+  assert.deepEqual(landCheck(repo, two, { ref: 'main', ahead: [{ dlv: 'DLV-1', lane: 'one', tip: one }] }), { main: [], after: [{ dlv: 'DLV-1', lane: 'one', files: ['c.txt'] }] });
+  assert.equal((await scanBranches(repo, { gh: null })).refs.find(r => r.name === 'merges').how, 'merge commits only, main unchanged');
+  assert.deepEqual(classify(repo, 'one', g(repo, 'rev-parse', 'one^{tree}'), two), { kind: 'real', conflicts: true });
+  assert.equal(objects(), n);
 });
 
 test('mergeBase is memoized by sha in <common>/norn-memo.json; worktreeFacts reuses the touched list inside its TTL only', () => {

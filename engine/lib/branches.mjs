@@ -15,7 +15,7 @@ import { boundedAsync } from './bounded.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeGit, workOnMain } from './dlvgit.mjs';
-import { ownRevs, dirtyLinesAsync } from './gitfacts.mjs';
+import { ownRevs, dirtyLinesAsync, scratchObjects } from './gitfacts.mjs';
 import { loadState, record, laneNameIn, homeOf } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { liveIn } from './capacity.mjs';
@@ -81,7 +81,7 @@ export const branchSlug = b => String(b || '').replace(/^(norn|feat|feature|fix|
 // owner's hand cleanup of 190 refs took over 10 min one call after another
 const POOL = 4;
 // each child bounded (jobguard): a timeout or a killed parent leaves no git.exe behind (git-perf S1: doctor's suspended leaks)
-const run = (exe, timeout) => (args, cwd) => boundedAsync(exe, args, { cwd, timeout }).then(r => (r.status === 0 ? String(r.stdout) : null));
+const run = (exe, timeout) => (args, cwd, env = null) => boundedAsync(exe, args, { cwd, timeout, ...(env ? { env: { ...process.env, ...env } } : {}) }).then(r => (r.status === 0 ? String(r.stdout) : null));
 export const gitA = run('git', 120000);
 const ghA = run('gh', 30000);
 async function pool(xs, fn, n = POOL) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (i < xs.length) { const x = xs[i++]; await fn(x); } })); }
@@ -114,7 +114,7 @@ function worktreeList(raw) {
 export async function scanBranches(repo, { main = 'main', remote = 'origin', git = gitA, gh = ghA, memo = {}, now = Date.now(), prTtlMs = BRANCHES_TTL_MS, progress = () => {} } = {}) {
   const t0 = Date.now();
   let calls = 0;
-  const G = (args, cwd = repo) => { calls++; return git(args, cwd); };
+  const G = (args, cwd = repo, env = null) => { calls++; return git(args, cwd, env); };
   memo.merged ||= {}; memo.not ||= {};
   const sha = async r => (await G(['rev-parse', '--verify', '--quiet', r]))?.trim() || null;
   const [lm, rm] = await Promise.all([sha(`refs/heads/${main}`), sha(`refs/remotes/${remote}/${main}`)]);
@@ -163,14 +163,15 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   // RM-b-87 S11: cherry leaves merge commits out, so a tip whose only commits ahead are merges (the merge queue's "merge: main into <lane>")
   // answers EMPTY. It is merged only when merging it into main changes nothing (main's own tree); an evil merge carrying a change of its
   // own gives another tree, and a conflict fails merge-tree (null): both stay unmerged
-  const noChange = async s => (await G(['merge-tree', '--write-tree', mainRef, s]))?.split('\n')[0].trim() === (mainTree ??= (await G(['rev-parse', `${mainRef}^{tree}`]))?.trim() || '-');
+  let trial = null;
+  const noChange = async s => (await G(['merge-tree', '--write-tree', mainRef, s], repo, (trial ??= scratchObjects(repo)).env))?.split('\n')[0].trim() === (mainTree ??= (await G(['rev-parse', `${mainRef}^{tree}`]))?.trim() || '-');
   await pool(ask, async s => {
     const out = await G(['cherry', mainRef, s]), own = lines(out);
     const h = out === null ? null : own.length ? (own.every(l => l.startsWith('-')) ? 'patches on main' : null) : (await noChange(s)) ? 'merge commits only, main unchanged' : null;
     if (h) memo.merged[s] = h; else if (out !== null) memo.not[s] = mainSha;
     how.set(s, h);
     progress();
-  });
+  }).finally(() => trial?.done());
   const refs = rows.map(r => {
     const tip = r.local || r.remote, ab = r.ab[tip.sha] || {}, hs = [r.local, r.remote].filter(Boolean).map(x => how.get(x.sha) ?? null);
     return { name: r.name, local: r.local, remote: r.remote, ahead: ab.ahead ?? null, behind: ab.behind ?? null, merged: hs.every(Boolean), how: hs.find(Boolean) ?? null };
