@@ -97,6 +97,7 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
     pay('Bash', { command: 'node --test tests/' }, w.wt), pay('Bash', { command: 'bash -c "gh repo delete me/x"' }, w.wt),
     ...['kill 4711', 'for p in 1 2; do kill $p; done', 'taskkill //PID 4711 //T //F', 'taskkill //PID 4711 //F', 'find .. -name x -delete'].map(command => pay('Bash', { command }, w.wt)),
     ...['Stop-Process -Id 4711', 'taskkill /PID 4711 /T'].map(command => pay('PowerShell', { command }, w.wt)),
+    ...['pkill -f server.mjs', 'killall node'].map(command => pay('Bash', { command }, w.wt)), pay('Monitor', { command: 'rm -rf ../other' }, w.wt),
     pay('Edit', { file_path: sub('README.md') }, w.wt), pay('Write', { file_path: path.join(w.root, 'stray.txt') }, w.wt), pay('Edit', { file_path: '../x/../Wt/tests/a/b.mjs' }, w.wt),
   ];
   for (const p of judged) {
@@ -106,7 +107,8 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   }
   assert.match(hook('scope', w.state, { input: judged[0] }).stdout, /"permissionDecision":"deny".*force/);
   const stops = judged.filter(p => /kill|Stop-Process/.test(p)).map(p => (nodeSays(w.state, p) ? 'refused' : 'passes'));
-  assert.deepEqual(stops, ['refused', 'refused', 'refused', 'passes', 'passes', 'refused'], 'a tree kill is refused, the end of one process is not');
+  const tree = process.platform === 'win32' ? 'refused' : 'passes';   // Git Bash's kill <pid>; elsewhere it ends that one process
+  assert.deepEqual(stops, [tree, tree, 'refused', 'passes', 'passes', 'refused', 'refused', 'refused'], 'a tree kill and one by name are refused, the end of one process is not');
   // the scope file holds long names and norn-hook compares text: a file named by its 8.3 short name is Node's to judge, and Node knows the folder
   if (w.given !== w.root) {
     const p = pay('Edit', { file_path: path.join(w.given, 'Wt', 'engine', 'lib', 'x.mjs') }, w.wt);
@@ -126,13 +128,14 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   // (policy.tests light, a budget) a test command goes to Node, `norn tests run` included
   const test = pay('Bash', { command: 'node --test tests/a.test.mjs' }, w.wt), nt = pay('Bash', { command: 'norn tests run --changed' }, w.wt);
   assert.equal(JSON.parse(fs.readFileSync(scopeFile(w.state, 'RUN-1'), 'utf8')).tests_free, false);
-  for (const p of [test, nt]) assert.equal(hook('scope', w.state, { input: p, node: NO_NODE }).status, 1, `Node judges: ${p}`);
+  const others = ['npx vitest run', 'npx jest a', 'cargo test -p a', 'cargo nextest run', 'go test ./...', 'dotnet test', 'ctest', 'norn smoke'].map(command => pay('Bash', { command }, w.wt));
+  for (const p of [test, nt, ...others]) assert.equal(hook('scope', w.state, { input: p, node: NO_NODE }).status, 1, `Node judges: ${p}`);
   silent(hook('scope', w.state, { input: pay('Bash', { command: 'meta tests run --changed' }, w.wt), node: NO_NODE }), 'no-shim S3b: the retired name `meta` is no test run');
   const free = path.join(w.root, 'free.json');
   fs.writeFileSync(free, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: w.root.replace(/\\/g, '/'), policy: { tests: { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' } } }));
   const spec = JSON.parse(fs.readFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), 'utf8'));
   writeScopeFile(w.state, 'RUN-1', { ...spec, ctx_from: free });
-  for (const p of [test, nt]) silent(hook('scope', w.state, { input: p, node: NO_NODE }), p);
+  for (const p of [test, nt, ...others]) silent(hook('scope', w.state, { input: p, node: NO_NODE }), p);
   assert.equal(hook('scope', w.state, { input: judged[0], node: NO_NODE }).status, 1, 'the other checks stay');
 });
 

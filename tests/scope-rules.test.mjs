@@ -101,7 +101,7 @@ test('commandsOf: a PowerShell line in every layout PowerShell takes: its escape
     // blocks in every layout
     ['if ($a) { b } elseif (c) { d } else { e }; foreach ($x in f) { g }; try { h } catch { i } finally { j }', '$a / b / ($a) / c / d / (c) / e / f / g / ($x in f) / h / i / j'],
     ['do { k } while (l); switch (m) { 1 { n } default { o } }; p', 'k / l / m / n / o / 1 default / (m) / p / n / o'], ['if(a){b}else{c}\ntry{d}catch{e}; f', 'a / b / (a) / c / d / e / f'],
-    ['if (a)\n{\nb\n}\nelse\n{ c }\nd', 'a / b / (a) / c / d'], ['while (a) { b } c', 'a / b / (a) / c'], ['do { a } until (b) c', 'a / b / c'], ['for ($i = 0; $i -lt 3; $i++) { a } b', '0 / $i -lt 3 / 3 / $i++ / a / ($) / b'],
+    ['if (a)\n{\nb\n}\nelse\n{ c }\nd', 'a / b / (a) / c / d'], ['while (a) { b } c', 'a / b / (a) / c'], ['do { a } until (b) c', 'a / b / c'], ['for ($i = 0; $i -lt 3; $i++) { a } b', '0 / $i -lt 3 / $i++ / a / ($) / b'],
     ['foreach ($x in a b) { c } d', 'a b / c / ($x in a b) / d'], ['foreach\n($x\nin a) { b } c', 'a / b / ($x in a) / c'], [':o while (a) { b } c', 'a / b / (a) / c'],
     ['try { a } catch [System.Exception], [X] { b } c', 'a / b / [System.Exception], [X] / c'], ['switch -regex (a) { b { c } } d', 'a / c / b / (a) / d / c'], ['$x = if (a) { b } c', 'a / b / c'],
     ['trap { a } b', 'a / trap / b / a'], ['class K { [int] m() { a } } b', 'a / [int] m ($) / class K / b / a / [int] m ($) / a'], ['data { a } b', 'a / data / b / a'],
@@ -147,10 +147,10 @@ test('a command rule: git stash in any segment and behind any wrapper is refused
     const r = w.check(bash(c));
     assert.equal(r.deny, 'Norn refused this Bash call: git stash is refused (CLAUDE.md, Git).', c);
   }
-  assert.match(w.check(bash('git stash', 'PowerShell')).deny ?? '', /^Norn refused this PowerShell call/);
+  for (const tool of ['PowerShell', 'Monitor']) assert.match(w.check(bash('git stash', tool)).deny ?? '', new RegExp(`^Norn refused this ${tool} call`));
   for (const c of ['git status', 'git log --grep stash', 'echo git stash', 'grep -n stash a.mjs', 'git commit -m "no stash here"']) assert.equal(w.check(bash(c)).deny, null, c);
   const rs = refusals(w.state);
-  assert.equal(rs.length, 9);
+  assert.equal(rs.length, 10);
   for (const r of rs) { assert.equal(r.rule, 'PH-no-stash'); assert.equal(r.watch, undefined); assert.equal(r.lane, 'demo'); }
 });
 
@@ -214,7 +214,7 @@ test('a bad rule file fails closed: every call the earlier links pass is refused
   }
   // a built-in refusal comes first; no rules folder at all = no rules
   const w = world({ 'PH-torn.json': '{ torn' });
-  assert.match(w.check(bash('kill 4242')).deny ?? '', /Git Bash kill/);
+  assert.match(w.check(bash('taskkill //PID 4242 //T')).deny ?? '', /taskkill \/T ends/);
   assert.equal(refusals(w.state).at(-1).rule, 'H-tree-kill');
   assert.deepEqual(hookRules(path.join(w.root, 'nowhere')), []);
   assert.deepEqual(hookRules(null), []);
@@ -224,7 +224,7 @@ test('a bad rule file fails closed: every call the earlier links pass is refused
 
 test('every refusal row carries a rule: a built-in HOOK_RULES id or the PH- file id', () => {
   const w = world({ 'PH-no-stash.json': STASH, 'PH-no-lock.json': LOCK }, { dod: { scope: 'on' } });
-  for (const p of [bash('git stash'), bash('git push --force'), bash('kill 4242'), bash('node --test tests/a.test.mjs'), file('Write', 'a.lock')]) w.check(p);
+  for (const p of [bash('git stash'), bash('git push --force'), bash('pkill node'), bash('node --test tests/a.test.mjs'), file('Write', 'a.lock')]) w.check(p);
   const rs = refusals(w.state);
   assert.deepEqual(rs.map(r => r.rule), ['PH-no-stash', 'H-push-force', 'H-tree-kill', 'H-tests-direct', 'PH-no-lock']);
   for (const r of rs) assert.ok(HOOK_RULES[r.rule] || /^PH-/.test(r.rule), r.rule);
