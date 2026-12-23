@@ -349,9 +349,9 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 .legend{display:flex;gap:14px;flex-wrap:wrap;margin:6px 0 12px}
 .filters{display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap}
 input[type=search]{background:var(--panel);width:260px}
-/* RM-39: a run's progress line on its row; the lane card opens under the lane name on hover / focus (never over the row's buttons: it
+/* RM-39: the lane card opens under the lane name on hover / focus (never over the row's buttons: it
    is as wide as the name's column allows, left-aligned) and is a bottom sheet on a phone */
-.prog{margin-top:3px;max-width:46ch;overflow-wrap:anywhere}.lhov{position:relative;display:inline-block;max-width:100%}.lname{font:inherit;color:inherit;padding:0;text-align:left}
+.lhov{position:relative;display:inline-block;max-width:100%}.lname{font:inherit;color:inherit;padding:0;text-align:left}
 .lcard{display:none;position:absolute;left:0;top:100%;z-index:20;width:min(440px,60vw);max-height:70vh;overflow:auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px var(--shadow);padding:8px 10px;font-weight:normal;white-space:normal;text-align:left}
 .lhov:hover>.lcard,.lhov:focus-within>.lcard{display:block}.lhov.shut>.lcard{display:none}.lcard>div{margin-top:3px}.prog-items{margin:4px 0;padding-left:18px}.prog-items li{overflow-wrap:anywhere}.prog-done>span:first-child{color:var(--ok)}.prog-alarm{margin-top:4px;border-left:3px solid var(--line);padding-left:6px}
 @media (max-width:700px){.lcard{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-height:60vh;border-radius:12px 12px 0 0}}
