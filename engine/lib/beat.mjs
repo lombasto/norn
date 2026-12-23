@@ -1,5 +1,5 @@
 // `norn beat` (work-order W4, PLAN-work-order 5.2 item 3): the light pass the scheduler runs every machine budget `beat_min` minutes
-// beside the tick (sched/index.mjs schedJobs). Per project: one `git ls-remote origin refs/heads/main`; only when main's sha differs
+// beside the tick (sched/index.mjs schedJobs). Per project: one `git ls-remote` of its main branch; only when main's sha differs
 // from the one the last beat kept (<state>/beat.json) does it fetch main, latch the merged PRs (latchMerged fresh: past the PR cache,
 // whose 10 min would hide the merge that moved main), start the branch scan (detached) and, once for the machine, fill. Nothing else: the
 // tick keeps the upkeep. A merge is then acted on about a minute after it lands instead of at the next tick (6 to 7 min of upkeep every
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
 import { fillAll, fillWords } from './fill.mjs';
 import { spawnRefresh } from './branches.mjs';
-import { latchMerged, mergeNotices } from './deliverables.mjs';
+import { latchMerged, mergeNotices, deliverableConfig } from './deliverables.mjs';
 import { makeGh } from './mergeland.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { pauseFiles, readPause, stopsTick } from './pausemode.mjs';
@@ -26,15 +26,17 @@ const short = s => (s ? s.slice(0, 9) : '-');
 const realGit = () => { const g = makeGit(); return (repo, args) => g(repo, args, { allowFail: true }); };
 const cpuMs = c => Math.round((c.user + c.system) / 1000);
 
-// one project: paused -> nothing; main's sha as origin has it; moved -> fetch main into its remote-tracking ref (`after dlv` and the
-// merge checks read refs/remotes/origin/main), latch, scan. The sha is kept only once fetched and latched: a failed pass is tried again.
+// one project: paused -> nothing; main's sha as the remote has it (deliverables.main / remote of project.json, as the merge checks read them); moved ->
+// fetch main into its remote-tracking ref (`after dlv` and the merge checks read it), latch, scan. The sha is kept only once fetched and latched: a failed
+// pass is tried again.
 function probe(p, row, { git, gh, spawnFn }) {
   if (stopsTick(readPause(pauseFiles(p.state)))) { row.act = 'paused'; return; }
-  const c0 = process.cpuUsage(), b = readBeat(p.state), sha = String(git(p.root, ['ls-remote', 'origin', 'refs/heads/main']) ?? '').split(/\s/)[0];
+  const { main, remote } = deliverableConfig(p);
+  const c0 = process.cpuUsage(), b = readBeat(p.state), sha = String(git(p.root, ['ls-remote', remote, `refs/heads/${main}`]) ?? '').split(/\s/)[0];
   if (!/^[0-9a-f]{40}$/.test(sha)) row.act = 'offline';
   else if (sha !== b.sha) {
     Object.assign(row, { act: 'moved', from: b.sha ?? null, to: sha });
-    if (git(p.root, ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main']) === null) Object.assign(row, { act: 'offline', why: 'git fetch origin main failed' });
+    if (git(p.root, ['fetch', '--quiet', remote, `+refs/heads/${main}:refs/remotes/${remote}/${main}`]) === null) Object.assign(row, { act: 'offline', why: `git fetch ${remote} ${main} failed` });
     else {
       const changes = latchMerged(p.state, { project: p, gh, fresh: true });
       for (const c of changes) if (['refused', 'error', 'question not asked'].includes(c.ev)) tickLog(p.state, `beat ${p.name}: ${c.dlv} ${c.ev} - ${c.why}`);

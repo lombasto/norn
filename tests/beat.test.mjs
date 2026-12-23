@@ -101,6 +101,16 @@ test('main moved: the branch scan starts too, once; main where it was: no scan',
   assert.equal(run().rows[0].act, 'unchanged'); assert.equal(scans.length, 1);
 });
 
+// it asked origin for `main` whatever project.json said: a project with another main or remote never saw a merge before its next tick
+test('main and the remote are the ones project.json names', () => {
+  const state = path.join(mkTmp('meta-beatmain-'), 'state', 'demo'), asked = [];
+  fs.mkdirSync(state, { recursive: true });
+  const git = (repo, args) => { asked.push(args.join(' ')); return args[0] === 'ls-remote' ? `${'a'.repeat(40)}\trefs/heads/trunk\n` : ''; };
+  const r = beat([{ name: 'demo', root: 'C:/r', state, deliverables: { main: 'trunk', remote: 'up' } }], { git, gh: () => ({ code: 1, out: '', err: '' }), fill: () => [] });
+  assert.equal(r.rows[0].act, 'moved', r.rows[0].why);
+  assert.deepEqual(asked, ['ls-remote up refs/heads/trunk', 'fetch --quiet up +refs/heads/trunk:refs/remotes/up/trunk']);
+});
+
 test('paused (everything): nothing - no ls-remote, no gh call, no fill', () => {
   const s = sandbox();
   s.beat(); s.merge(); s.says = 'MERGED'; s.reset();
