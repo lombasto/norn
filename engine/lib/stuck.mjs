@@ -146,7 +146,7 @@ const earlierLines = ds => ds.flatMap(d => [`${d.id}, ${String(d.created).slice(
 
 // ---------- the tick: stuck.json, the one notice per flag, the gate fact ----------
 export const stuckFile = state => path.join(state, 'stuck.json');
-const rowsOf = state => { try { return JSON.parse(fs.readFileSync(stuckFile(state), 'utf8')); } catch { return {}; } };
+const rowsOf = state => { try { return JSON.parse(fs.readFileSync(stuckFile(state), 'utf8')); } catch { return {}; /* no flag yet, or a torn file: the next sweep writes it whole */ } };
 /** the flags now (a cleared one's row is the sweep's own memory of what was told) */
 export const readStuck = state => Object.fromEntries(Object.entries(rowsOf(state)).filter(([, x]) => !x.cleared));
 const reviewedClause = x => (x.review ? `; reviewed before: ${x.review}` : '');
