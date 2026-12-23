@@ -1,7 +1,7 @@
 // S8 + META-GTP-CI 3 CI workflow lint (no actionlint on this machine; Node built-ins only): `norn smoke` runs on Windows and ubuntu on
 // a push to main, also on macOS nightly and on demand. A lane branch push must start no hosted run (spending is owner-only).
 // META-PR-FAST (RM-29): a pull request runs only pr.yml's fast check; the full suite runs on a push to main and nightly (ci.yml).
-// reads: .github/workflows/*
+// reads: .github/workflows/*, engine/bin/ci-rust.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,6 +13,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflows = path.join(REPO, '.github', 'workflows');
 const WF = n => fs.readFileSync(path.join(workflows, n), 'utf8');
+const CI_RUST = 'node engine/bin/ci-rust.mjs';   // every job's Rust step: Norn's own part build (rustbin ensurePart)
 
 // top-level block of a 2-space YAML file: the lines under `key:` until the next unindented key
 function block(text, key) {
@@ -184,9 +185,9 @@ test('ci.yml: each Rust part is built once per job through ensurePart, and norn-
     assert.ok(b > c && b < at, `${n}: the build step runs after the cache restore, before the suite`);
     assert.deepEqual(j.slice(b + 1, b + 5), ['env:', parts, 'shell: bash', 'run: |'], n);
     const e = j.findIndex((l, k) => k > b && l.startsWith('- ')), body = j.slice(b + 5, e < 0 ? undefined : e);
-    assert.ok(body.includes('import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";') && body.some(l => /ensurePart\(p, /.test(l)) && body.some(l => l.includes('process.exit(1)')), `${n}: Norn's part build; a part that cannot be had fails the step`);
+    assert.ok(body.includes(CI_RUST), `${n}: Norn's part build`);
     const tgt = body.indexOf('export CARGO_TARGET_DIR="$(node --input-type=module -e \'import { targetOf } from "./engine/lib/rustbin.mjs"; console.log(targetOf("code"))\')"');
-    if (n === 'rust') assert.ok(tgt > 0 && body.slice(tgt + 1).join('\n') === ['cd engine/code-rs', 'cargo test --locked', 'cargo fmt --check', 'cargo clippy --locked --all-targets -- -D warnings'].join('\n'), 'the cargo checks in ensurePart\'s target dir');
+    if (n === 'rust') assert.ok(tgt > body.indexOf(CI_RUST) && body.slice(tgt + 1).join('\n') === ['cd engine/code-rs', 'cargo test --locked', 'cargo fmt --check', 'cargo clippy --locked --all-targets -- -D warnings'].join('\n'), 'the cargo checks in ensurePart\'s target dir');
     else assert.ok(tgt < 0 && !body.some(l => /^cargo (test|fmt|clippy)/.test(l)), 'a shard runs no cargo check: the gate runs once per OS');
   }
   assert.ok(!s.some(l => /cargo build/.test(l)), 'no second way to build');
@@ -301,9 +302,34 @@ test('pr.yml: slop, smoke and the test shards build their Rust parts through ens
     assert.ok(b > c && b < at, `${n}: the build step runs after the cache restore, before the check`);
     assert.deepEqual(s.slice(b + 1, b + 5), ['env:', `PARTS: ${parts.join(' ')}`, 'shell: bash', 'run: |'], n);
     const body = s.slice(b + 5, at);
-    assert.ok(body.some(l => l === 'import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";') && body.some(l => /ensurePart\(p, /.test(l)), `${n}: Norn's part build`);
-    assert.ok(body.some(l => l.includes('process.exit(1)')), `${n}: a part that cannot be had fails the step`);
+    assert.ok(body.includes(CI_RUST), `${n}: Norn's part build`);
   }
+});
+
+// The step calls a file of the repository, so its job has checked it out and set up Node first, on every OS; no workflow holds a build of its own.
+test('every workflow: a job that runs ci-rust.mjs has the repository and Node before it; no other part build', () => {
+  const at = [];
+  for (const f of fs.readdirSync(workflows)) for (const l of block(WF(f), 'jobs')) {
+    assert.doesNotMatch(l, /ensurePart\(/, `${f}: a second copy of the build`);
+    const n = /^ {2}([\w-]+):$/.exec(l)?.[1], j = n ? jobLines(WF(f), n) : [], b = j.indexOf(CI_RUST);
+    if (b < 0) continue;
+    at.push(`${f} ${n}`);
+    const checkout = j.indexOf('- uses: actions/checkout@v4'), node = j.indexOf('- uses: actions/setup-node@v4');
+    assert.ok(checkout >= 0 && checkout < node && node < b, `${f} ${n}: the checkout, then Node, then the build`);
+  }
+  assert.deepEqual(at, ['ci.yml rust', 'ci.yml shard', 'nightly.yml node26', 'pr.yml slop', 'pr.yml smoke', 'pr.yml shard', 'pr.yml windows', 'pr.yml node26']);
+});
+// what the script says and how it ends, beside a stand-in for rustbin.mjs (a real part's build and its reasons: rustbin.test.mjs)
+test('ci-rust.mjs: a line per part, built or cached; the first part that cannot be had ends the step with its reason; PARTS that names none is an error', () => {
+  const t = mkTmp('norn-ci-rust-'), run = (root, PARTS) => spawnSync(process.execPath, [path.join(root, 'engine', 'bin', 'ci-rust.mjs')], { encoding: 'utf8', windowsHide: true, env: { ...process.env, PARTS } });
+  assert.equal(run(REPO, ' ').status, 2, 'beside the real rustbin.mjs, which exports what it imports');
+  for (const d of ['bin', 'lib']) fs.mkdirSync(path.join(t, 'engine', d), { recursive: true });
+  fs.copyFileSync(path.join(REPO, 'engine', 'bin', 'ci-rust.mjs'), path.join(t, 'engine', 'bin', 'ci-rust.mjs'));
+  fs.writeFileSync(path.join(t, 'engine', 'lib', 'rustbin.mjs'), `export const binOf = p => 'store/' + p;
+export const ensurePart = (p, { err, start }) => { if (p === 'gone') { err('cargo said no'); return { ok: false, why: 'gone cannot build' }; } if (p === 'new') start(); return { ok: true, built: p === 'new' }; };\n`);
+  const ok = run(t, 'new old'), bad = run(t, 'old gone new');
+  assert.equal(ok.status, 0, ok.stderr); assert.match(ok.stdout, /^building new\nnew: store\/new built in \d+\.\d s\nold: store\/old cached in \d+\.\d s\n$/);
+  assert.equal(bad.status, 1); assert.match(bad.stderr, /cargo said no\ngone cannot build\n/); assert.match(bad.stdout, /^old: [^\n]+\n$/, 'no part after it');
 });
 
 // A workflow-level env (indent 0) or job-level env (indent 4) offers only github, needs, strategy, matrix, vars, secrets and inputs:
@@ -357,7 +383,7 @@ test('nightly.yml: a node26 job runs the whole suite on Node 26 under the read r
   const key = WF('ci.yml').split(/\r?\n/).map(l => l.trim()).find(l => l.startsWith('key: rust-hook-code-jobguard-'));
   const c = j.indexOf('path: .git/norn/rust/bin'), b = j.findIndex(l => l.startsWith("- name: Norn's Rust parts"));
   assert.ok(c > n && j[c - 2] === '- uses: actions/cache@v4' && j[c + 1] === key, 'the Rust bin cache, ci.yml shard\'s key');
-  assert.ok(b > c && j.slice(b + 1, b + 5).join('|') === 'env:|PARTS: hook code jobguard|shell: bash|run: |' && j.includes('import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";'), 'ensurePart after the cache');
+  assert.ok(b > c && j.slice(b + 1, b + 5).join('|') === 'env:|PARTS: hook code jobguard|shell: bash|run: |' && j.indexOf(CI_RUST) > b, 'ensurePart after the cache');
   const sb = j.indexOf('- name: configure the browsers\' SUID sandbox helper (Linux)'), s = j.indexOf('- name: suite on Node 26 under the read recorder (fails only on a red not in tests/KNOWN-REDS.txt)');
   assert.ok(sb > b && s > sb, 'the SUID sandbox step, then the suite');
   const step = j.slice(s + 1), body = step.slice(step.indexOf('run: |') + 1);
