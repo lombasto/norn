@@ -56,7 +56,7 @@ const git = promisify(execFile);
 /** the file's text in the blob at sha | null (no repo, or git cannot show it) */
 async function blobAt(repo, sha, file) {
   if (!repo) return null;
-  try { return (await git('git', ['-C', repo, 'show', `${sha}:./${file}`], { encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true })).stdout; } catch { return null; /* gone from git: no header */ }
+  try { return (await git('git', ['-C', repo, 'show', `${sha}:./${file}`], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 60000, windowsHide: true })).stdout; } catch { return null; /* gone from git, or no answer in a minute: no header */ }
 }
 /** the names of the defs no other def encloses, exported (a method or an impl block is its type's), deduped, in source order; codesummary.mjs reads them too */
 export const topNames = defs => [...new Set(defs.filter(d => d.exported && d.kind !== 'method' && d.kind !== 'impl' && !defs.some(o => o !== d && o.line <= d.line && d.end_line <= o.end_line && (o.line < d.line || o.end_line > d.end_line))).map(d => d.name))];

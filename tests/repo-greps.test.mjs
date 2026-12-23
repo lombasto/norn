@@ -241,8 +241,9 @@ test('git starts: every direct start of git under engine/ carries a time limit, 
   };
   // the call's text up to the bracket that closes it, a bracket inside a string left out
   const callAt = (t, i) => { let d = 0, q = null, j = t.indexOf('(', i); for (; j < t.length; j++) { const c = t[j]; if (q) { if (c === '\\') j++; else if (c === q) q = null; } else if ('\'"`'.includes(c)) q = c; else if ('([{'.includes(c)) d++; else if (')]}'.includes(c) && --d === 0) break; } return t.slice(i, j + 1); };
-  const START = /\b(?:spawn|execFile)(?:Sync)?\('git'/g, bare = new Set(); let n = 0;
-  for (const f of execFileSync('git', ['-C', REPO, 'grep', '-lE', "\\b(spawn|execFile)(Sync)?\\('git'", '--', 'engine/*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean)) {
+  // a start under a name of its own (`git('git', [...])` of a promisified execFile, a local run) is one too: the array beside it says so
+  const START = /\b(?:(?:spawn|execFile)(?:Sync)?\('git'|\w+\('git',\s*\[)/g, bare = new Set(); let n = 0;
+  for (const f of execFileSync('git', ['-C', REPO, 'grep', '-lE', "\\b((spawn|execFile)(Sync)?\\('git'|[A-Za-z0-9_]+\\('git', *\\[)", '--', 'engine/*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean)) {
     const t = fs.readFileSync(path.join(REPO, f), 'utf8');
     for (const m of t.matchAll(START)) { n++; if (!/\btimeout\b/.test(callAt(t, m.index))) bare.add(f); }
   }
