@@ -1,7 +1,7 @@
 // Port of meta/dash/tests/policy.test.mjs onto the engine policy (machine budget vs project policy, design D11).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
 import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -21,7 +21,7 @@ test('every setting has one home, help text, recommended value and cost line; sc
   const v=settingsView(merged(budget(),policy()),{quietFile:'/x/common-rules.txt'});
   assert.equal(v.find(s=>s.key==='policy.context.implementer.handoff_k').value,300,'defaults fill a missing policy block');
   assert.equal(v.find(s=>s.key==='weekly_stop_pct').value,95);
-  assert.equal(v.find(s=>s.key==='reserve_pct_for_doors').value,5,'machine default');
+  assert.equal(v.find(s=>s.key==='chat_hold_min').value,30,'machine default');
   assert.equal(v.find(s=>s.key==='policy.cadence.checkin_interval_min').home,'project.json policy.cadence.checkin_interval_min');
   assert.equal(v.find(s=>s.key==='max_codex').home,'machine budget.json max_codex');
   assert.equal(v.find(s=>s.key==='rules.quiet_gpu').home,'/x/common-rules.txt');
@@ -44,11 +44,23 @@ test('applySettings validates (400) and changes only the named keys; split retur
   for(const c of bad)assert.throws(()=>applySettings(b,c),e=>e.status===400,JSON.stringify(c));
 });
 
+// settings that did nothing went with their rows (reserve_pct_for_doors: owner Q-b-20); a file of before that still holds one
+const GONE={reserve_pct_for_doors:5};
+test('a budget or project file that still holds a setting that went loads and saves: no row shows it, setting it is refused, the save keeps the rest',()=>{
+  const b=merged(budget(),policy());
+  for(const [k,v] of Object.entries(GONE)){const ps=k.split('.');let o=b;for(const p of ps.slice(0,-1))o=(o[p]??={});o[ps.at(-1)]=v;}
+  const rows=settingsView(b,{quietFile:'/x/common-rules.txt'}).map(s=>s.key),out=applySettings(b,{max_sol:4});
+  for(const [k,v] of Object.entries(GONE)){assert.ok(!rows.includes(k),k);assert.equal(getPath(out,k),v,k+' stays in its file');
+    assert.throws(()=>applySettings(b,{[k]:v}),e=>e.status===400&&/Unknown setting/.test(e.message),k);}
+  assert.equal(out.max_sol,4);assert.equal(out.weekly_stop_pct,95);
+  assert.doesNotMatch(Object.values(generatedLines(b)).join('\n'),/reserve/);
+});
+
 test('generated prompt lines come from the policy and rewrite only marked lines',()=>{
   const p=merged(budget(),structuredClone(POLICY_DEFAULTS));p.policy.context.implementer.handoff_k=310;p.policy.iteration.escalation_multiplier=3;
   const lines=generatedLines(p);
   assert.match(lines['context.implementer'],/past ~270k; at ~310k/);assert.match(lines['iteration'],/~3x its round estimate/);
-  assert.match(lines['checkin'],/weekly guard 95 %, reserve 5 % for doors, desired burn 0.4 %\/h/,'machine keys feed the check-in line');
+  assert.match(lines['checkin'],/weekly guard 95 %, desired burn 0.4 %\/h/,'machine keys feed the check-in line');
   const doc='keep 1\nHANDOFF: old ~90k ~110k <!-- policy:context.implementer -->\nkeep 2 <!-- policy:unknown -->\n';
   const r=rewriteMarked(doc,lines);
   assert.equal(r.text.split('\n')[0],'keep 1');assert.match(r.text.split('\n')[1],/~310k.*<!-- policy:context\.implementer -->$/);
