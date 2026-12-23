@@ -97,9 +97,9 @@ test('solve-shack model-tab-residual-trail: parked "archive refused" with DLV-24
 });
 
 // The lane's answer is its newest run's: the earlier landing (PR #5) is the run before, never the lane's state. The stopped run's commits
-// on main by git alone wait for the check-in's review (DEC-99); reviewed with a ruling the lane is Finished - and, its work landed by no
-// deliverable, it waits for your Archive: the tick archives it never
-test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier work landed waits for the review of that run, then for your Archive', () => {
+// on main by git alone wait for the check-in's review (DEC-99); reviewed with a ruling the lane is Finished, and the tick archives it after
+// its archive days, landed by a deliverable or not
+test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier work landed waits for the review of that run, then for its archive days', () => {
   const state = mkTmp('lt-review-');
   lane(state, 'p1'); const b = run(state, 'p1', -28, 'done'); const s = run(state, 'p1', -2, 'stopped');
   const d = dlv(state, 'p1', { run: b }); prEv(state, d, 5, -24); mergedEv(state, d, 5, -20);
@@ -108,9 +108,11 @@ test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier wo
   assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), [], 'unreviewed: not archived');
   assert.equal(loadState(state).items['L:p1'].state, 'active');
   rec(state, { kind: 'run', ev: 'review', id: s, by: 'checkin', data: { refs: ['DEC-99'] } }, -1);
-  assert.deepEqual(stateOf(state, 'p1'), ['finished', `Finished: ${s} landed on main (stopped; DEC-99)`, 'you', ['archive']]);
-  assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), [], 'reviewed: Finished, no rule of the tick - your Archive');
+  assert.deepEqual(stateOf(state, 'p1'), ['finished', `Finished: ${s} landed on main (stopped; DEC-99)`, 'Norn', ['archive']]);
+  assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), [], 'reviewed: Finished, and its 7 days run from that run\'s end');
   assert.equal(loadState(state).items['L:p1'].state, 'active');
+  assert.deepEqual(tickLanes(state, { now: NOW + 7 * 24 * H, git: noGit }).map(x => [x.id, x.rule, x.refused ?? null]), [['L:p1', 'finished', null]], 'its days are over: the tick archives it');
+  assert.equal(loadState(state).items['L:p1'].state, 'archived');
 });
 
 test('a deliverable copy: another home\'s merged DLV is merged and at its target, never DONE-not-merged', () => {
@@ -156,8 +158,8 @@ const project = repo => ({ name: 't', root: repo, deliverables: { target: 'main'
 
 // An earlier DONE landed, but a STOPPED stage can leave work without recording another deliverable or path. The lane's answer is that
 // stopped run's (the landing is the run before), from the scan read after its end - written here as the scan finds the repo: its commit
-// not on main (commit, branch-only), its worktree with an uncommitted file (dirty), nothing (clean). The tick archives none of them (no
-// deliverable landed the stopped run's work: no rule of the tick); the guard refuses work main lacks with the state's reason.
+// not on main (commit, branch-only), its worktree with an uncommitted file (dirty), nothing (clean). The tick archives none of them (the
+// clean one is Finished, its archive days run from the stopped run's end); the guard refuses work main lacks with the state's reason.
 const OFF1 = '1 commit not on main: no pull request, no run - open a pull request, or drop them';
 for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-work A: stopped after a landed delivery, ${work}`, () => {
   const { repo, tip } = repoWith('norn/next'), state = mkTmp('lt-next-');
@@ -171,11 +173,11 @@ for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-
   const off = ['commit', 'branch-only'].includes(work);
   scan(state, -1.2, { [s]: off ? { own: 1, on_main: 'no', how: null, took: null, reachable: true } : { own: 0, on_main: 'none', how: null, took: null, reachable: null } }, work === 'branch-only' ? [] : [{ path: repo, dirty: work === 'dirty' ? 1 : 0, ...(work === 'dirty' ? { files: ['wip'] } : {}) }]);
   const out = tickLanes(state, { now: NOW, project: project(repo) });
-  assert.deepEqual(out, [], 'the tick archives none: the stopped run\'s work has no deliverable');
+  assert.deepEqual(out, [], 'the tick archives none: work main lacks, or the stopped run ended 1.5 h ago');
   // the claim release reads the same answer (tick.mjs claimFree): the older landing (PR #51) is the run before, so it frees nothing
   assert.equal(claimFree(lanesState(laneWorld(state, { now: NOW })).find(x => x.lane === 'next')), null, 'no claim released as landed: the lane\'s answer is its stopped run\'s');
   if (work === 'clean') {
-    assert.deepEqual(stateOf(state, 'next'), ['finished', `Finished: ${s} made no commit (stopped; DEC-99)`, 'you', ['archive']], 'A2: no work left to land: Finished, your Archive');
+    assert.deepEqual(stateOf(state, 'next'), ['finished', `Finished: ${s} made no commit (stopped; DEC-99)`, 'Norn', ['archive']], 'A2: no work left to land: Finished, archived after its days');
     rec(state, { kind: 'lane', ev: 'archive', id: 'L:next', by: 'checkin', data: { why: 'nothing left' } }, -0.5);
     assert.equal(loadState(state).items['L:next'].state, 'archived');
   } else {

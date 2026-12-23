@@ -97,9 +97,9 @@ test('norn branches --unclosed lists work nothing carries, worst first; a queued
   assert.ok(unclosed().some(r => r.name === 'hand/d'), 'the tip moved: the ruling no longer applies');
 });
 
-// RM-a-87 S3a: the tick no longer archives dropped work (PLAN 2.4 row 15: Finished, who you) - the lane waits for the owner's Archive,
-// which the guard lets through on that same answer; the branch ahead of main and its worktree stay, nothing of the dropped work is lost
-test('tickLanes: a stopped lane whose run was ruled dropped reads Finished for your Archive, its branch ahead of main kept (critique P2)', () => {
+// Dropped work is finished work: the lane reads Finished and the tick archives it after its archive days, or you do before - the guard lets
+// that through on the same answer. The branch ahead of main and its worktree stay: nothing of the dropped work is lost
+test('tickLanes: a stopped lane whose run was ruled dropped reads Finished and is archived after its days, its branch ahead of main kept (critique P2)', () => {
   const s = sandbox(), { repo } = s, wt = path.join(s.root, 'wt-x');
   g(repo, 'worktree', 'add', '-q', '-b', 'norn/x', wt, 'main');
   const base = g(wt, 'rev-parse', 'HEAD'), head = commit(wt, 'x.txt', 'x work');
@@ -114,9 +114,10 @@ test('tickLanes: a stopped lane whose run was ruled dropped reads Finished for y
   // the scan after the run's end: finished needs its worktree read clean (2.5 rule 8)
   assert.equal(s.cli(['branches', '--refresh', '--project', s.pf]).code, 0);
   const st = laneState(laneSnap(laneWorld(s.state), 'x'));
-  assert.deepEqual([st.state, st.reason, st.who, st.acts], ['finished', 'Finished: dropped - kill criterion (kept on branch norn/x)', 'you', ['archive']]);
-  assert.ok(!st.facts.some(f => f.key === 'rule'), 'no rule fact: the tick never archives dropped work');
-  assert.deepEqual(tickLanes(s.state, { project }), [], 'dropped: the tick leaves it to your Archive');
+  assert.deepEqual([st.state, st.reason, st.who, st.acts], ['finished', 'Finished: dropped - kill criterion (kept on branch norn/x)', 'Norn', ['archive']]);
+  assert.match(st.facts.find(f => f.key === 'rule')?.words ?? '', /^the lane archives in 7 days /);
+  assert.deepEqual(tickLanes(s.state, { project }), [], 'dropped just now: its archive days are ahead');
+  assert.deepEqual(tickLanes(s.state, { project, now: Date.now() + 8 * 864e5, dry: true }).map(x => [x.id, x.rule, x.refused ?? null]), [['L:x', 'finished', null]], 'its days over: the tick archives it, the dropped commits no reason to refuse');
   assert.equal(s.item('L:x').state, 'active');
   record(s.state, { kind: 'lane', ev: 'archive', id: 'L:x', by: 'owner', data: { why: 'dropped work, kept on its branch' } }, { views: false });
   assert.equal(s.item('L:x').state, 'archived', 'the guard reads the same answer: the owner\'s Archive passes with no override');
