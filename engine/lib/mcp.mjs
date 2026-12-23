@@ -809,9 +809,9 @@ async function approveTool(a, ctx) {
 }
 // what the card of a tier-2 `norn <command>` says it does (chatact.mjs cliPlan: these four, beside the ones cardOf words itself)
 const CLI_CARD = { collide: 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.',
-  deploy: "Runs the project's deploy command on main's tip.",
+  deploy: "Runs the project's deploy command for main's tip, or for the commit the command names.",
   instructions: 'Applies the suggested change to the instruction file.',
-  mergeq: 'One pass of the merge queue: it merges main into the idle branches behind it, then opens pull requests for finished branches. GitHub merges those when their checks pass.' };
+  mergeq: 'One pass of the merge queue: it merges main into the idle branches behind it, then opens pull requests for finished branches; a conflict, a red check or a slop block queues a MERGE run instead. GitHub merges a pull request when its checks pass, unless policy.pr.auto_merge is off.' };
 // what a tier-2 card says (a Settings change shows its diff first: a dry run)
 function cardOf(t, a, ctx) {
   const who = ctx.project?.name ?? 'the project';
