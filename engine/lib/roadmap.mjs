@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { record, readEvents, recordsFile, loadState, loadShared, homeOf, laneIdIn, laneNameIn, homeOfId, copyItems } from './records.mjs';
 import { ordersInForce } from './inforce.mjs';
-import { deliverablesView, deliverableConfig, lastInstall, mergeTimes, deliversOf } from './deliverables.mjs';
+import { deliverablesView, deliverableConfig, lastInstall, mergeTimes, deliversOf, loadDeliverables } from './deliverables.mjs';
 import { scanRepo, makeGit } from './dlvgit.mjs';
 import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
@@ -623,13 +623,16 @@ export const roadmapViewPath = (stateDir, project = {}) => path.resolve(project?
 export const writeRoadmapView = (stateDir, tree, file = roadmapViewPath(stateDir)) =>
   writeGuarded(path.join(stateDir, 'views', 'roadmap-hashes.json'), file, renderRoadmapView(tree));
 // issue #87: the view derives a run's word ("1 run live: RUN-x") at render time, so a linked run's state change (start / end / requeue /
-// kill) renders it again. The signature = each item-linked run's state; the last rendered one sits beside the view's hashes, so an
-// unchanged call costs two folds and no git. -> written | unchanged | refused | fresh (nothing linked changed: no render)
+// kill) renders it again. The signature = each item-linked run's state + how many deliverables have landed (a merge ends no run: RM-86 read "not on
+// main" for a day after its own); the last rendered one sits beside the view's hashes, so an
+// unchanged call costs two folds and no git. -> written | unchanged | refused | fresh (nothing linked changed, or no roadmap: no render)
 const RUNSIG_FILE = 'roadmap-runs.json';
 export function refreshRoadView(stateDir, project = {}) {
-  const ids = new Set(Object.values(loadRoadmap(stateDir).items).flatMap(it => it.links.filter(l => l.startsWith('run:')).map(l => l.slice(4))));
+  const road = Object.values(loadRoadmap(stateDir).items), ids = new Set(road.flatMap(it => it.links.filter(l => l.startsWith('run:')).map(l => l.slice(4))));
+  if (!road.length) return 'fresh';
   // look-pr S5: a filled run's state never changes again - the run it became (linkTip) signs for it
-  const runs = loadState(stateDir).items, sig = [...ids].sort().map(id => { const t = linkTip(runs, id); return `${id}=${runs[id]?.state ?? 'gone'}${t !== id ? `>${t}=${runs[t]?.state ?? 'gone'}` : ''}`; }).join(' ');
+  const runs = loadState(stateDir).items, sig = [`landed=${Object.values(loadDeliverables(stateDir)).filter(landedOf).length}`,
+    ...[...ids].sort().map(id => { const t = linkTip(runs, id); return `${id}=${runs[id]?.state ?? 'gone'}${t !== id ? `>${t}=${runs[t]?.state ?? 'gone'}` : ''}`; })].join(' ');
   const f = path.join(stateDir, 'views', RUNSIG_FILE);
   let last = ''; try { last = JSON.parse(fs.readFileSync(f, 'utf8')).sig ?? ''; } catch { /* never rendered here */ }
   if (sig === last) return 'fresh';

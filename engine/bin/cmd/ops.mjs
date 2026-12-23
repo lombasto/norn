@@ -212,7 +212,8 @@ export function s5Cmd(argv, env, out, err) {
         return 0;
       };
       if (flags.refresh) markRefresh(state);   // the start mark the tick reads (branches.mjs tickBranches): the CLI writes it, not the dashboard
-      return flags.refresh ? refreshBranches(p).then(c => { if (c.error) err(`branches ${project.name}: ${c.error}`); return show(); }) : show();
+      // the beat starts this scan at every move of main: a merge shows in the roadmap view with it, not at the next run's end
+      return flags.refresh ? refreshBranches(p).then(c => { if (c.error) err(`branches ${project.name}: ${c.error}`); roadView(state, project, err); return show(); }) : show();
     }
     if (cmd === 'boot') {   // usage-context S6: the norn_boot text for a session off the MCP (mcp.mjs bootText: no heartbeat, nothing written)
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
