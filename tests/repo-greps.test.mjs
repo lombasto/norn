@@ -224,3 +224,10 @@ test('no test keeps a requested filler by its pid alone: only tests/helpers/fill
   const hit = files.filter(f => fs.readFileSync(f, 'utf8').includes(needle)).map(f => path.relative(REPO, f).split(path.sep).join('/'));
   assert.deepEqual(hit, ['tests/helpers/fillers.mjs']);
 });
+
+// the clean-up tells a folder Norn made in its temp folder by mkdtemp's naming, a dash and six characters (cleanstores.mjs tempRows): one without the dash would stay for good
+test('temp folders: the prefix given to mkTmp or mkScratch ends in a dash', () => {
+  const files = execFileSync('git', ['-C', REPO, 'grep', '-lE', 'mk(Tmp|Scratch)\\(', '--', '*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean);
+  const bad = files.flatMap(f => [...fs.readFileSync(path.join(REPO, f), 'utf8').matchAll(/\bmk(?:Tmp|Scratch)\((['"`])([^'"`]*)\1/g)].filter(m => !m[2].endsWith('-')).map(m => `${f}: ${m[2]}`));
+  assert.deepEqual(bad, []);
+});

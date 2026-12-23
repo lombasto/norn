@@ -24,7 +24,7 @@ const read = f => fs.readFileSync(f, 'utf8');
 const sessionFiles = state => { try { return fs.readdirSync(sessionsDir(state)).sort(); } catch { return []; /* the run wrote no sessions folder: the asserts then name what is missing */ } };
 
 test('(1) norn code time run -- help writes one .cpuprofile that parses and one .top.json, and prints the tops and the path', () => {
-  const state = mkTmp('ctr-help');
+  const state = mkTmp('ctr-help-');
   const r = spawnSync(process.execPath, [NORN, 'code', 'time', 'run', '--state', state, '--', 'help'], { encoding: 'utf8', windowsHide: true, timeout: 120000 });
   assert.equal(r.status, 0, r.stderr);
   const names = sessionFiles(state);
@@ -48,7 +48,7 @@ test('(1) norn code time run -- help writes one .cpuprofile that parses and one 
 });
 
 test('(2) the spinning function comes first, the line inside its loop among the top lines; (3) the marker argument is in no written byte', () => {
-  const state = mkTmp('ctr-spin');
+  const state = mkTmp('ctr-spin-');
   const r = runSession({ argv: ['spin', MARK], state, entry: SELF, env: { ...process.env, CR: 'spin' }, stdio: 'pipe' });
   assert.equal(r.code, 0, r.why);
   const [fn] = r.top.fns, src = read(SELF).split('\n'), loop = src.findIndex(l => l.startsWith('function spinHot')) + 1;
@@ -62,7 +62,7 @@ test('(2) the spinning function comes first, the line inside its loop among the 
 });
 
 test('(4) the eleventh session removes the oldest', () => {
-  const dir = sessionsDir(mkTmp('ctr-prune'));
+  const dir = sessionsDir(mkTmp('ctr-prune-'));
   fs.mkdirSync(dir, { recursive: true });
   const name = i => `20261203-1200${String(i).padStart(2, '0')}-help`;
   for (let i = 0; i < 11; i++) { fs.writeFileSync(path.join(dir, name(i) + '.cpuprofile'), '{}'); fs.writeFileSync(path.join(dir, name(i) + '.top.json'), '{}'); }
@@ -81,7 +81,7 @@ test('(5) a session run writes no use line and no time line where a plain run of
   assert.equal(plain.status, 0, plain.stderr);
   assert.ok(spoolLines(L.state).length > 0, 'the plain run is counted: the layout passes the rule');
   fs.rmSync(path.join(L.state, 'code'), { recursive: true, force: true });
-  const r = runSession({ argv: ['help'], state: mkTmp('ctr-rule-out'), env, stdio: 'pipe' });
+  const r = runSession({ argv: ['help'], state: mkTmp('ctr-rule-out-'), env, stdio: 'pipe' });
   assert.equal(r.code, 0, r.why);
   assert.equal(spoolLines(L.state).length, 0, 'no use line');
   assert.ok(!fs.existsSync(path.join(L.state, 'code', 'time', 'spool')), 'no time line');

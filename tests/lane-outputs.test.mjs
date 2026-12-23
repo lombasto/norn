@@ -40,7 +40,7 @@ test('groupOf: images anywhere, brief-*.md at the top = stage briefs, other top-
 });
 
 test('walkOutputs + groupOutputs: every file with size, time and the run whose window holds its time; groups in order, the plan before NOTES', async () => {
-  const dir = path.join(mkTmp('laneout'), 'notes', 'audit');
+  const dir = path.join(mkTmp('laneout-'), 'notes', 'audit');
   for (const [f, t] of [['NOTES.md', 'n'], ['AUDIT.md', 'plan'], ['brief-S2.md', 'b2'], ['brief-S1.md', 'b1'], ['shots/a.png', 'png'], ['data/raw.csv', '1,2']]) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t);
   }
@@ -146,7 +146,7 @@ test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / d
 
 // ---------- the asks reach the Inbox ----------
 function laneState({ notes = NOTES, outcome = 'done', end = true } = {}) {
-  const root = mkTmp('runasks'), state = path.join(root, 'state'), dir = path.join(state, 'notes', 'audit');
+  const root = mkTmp('runasks-'), state = path.join(root, 'state'), dir = path.join(state, 'notes', 'audit');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'brief-S1.md'), '# audit / S1: outputs list\n');
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'audit', stage: 'plan', agent: 'planner', brief: path.join(state, 'b.md'), notes: path.join(dir, 'NOTES.md') } });
