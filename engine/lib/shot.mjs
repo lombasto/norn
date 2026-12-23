@@ -55,8 +55,11 @@ export function findBrowser({ platform = process.platform, env = process.env, ex
 /** the kind of a browser named by --browser: edge by its file name, else chrome-family flags */
 export const kindOf = exe => /msedge|microsoft[ -]edge/i.test(path.basename(exe)) ? 'edge' : 'chrome';
 
-// Edge's own sign-in features (names from msedge.dll 157): msImplicitSignin signs a new profile in with the Windows account
-export const EDGE_SIGNIN_FEATURES = ['msImplicitSignin', 'msSeamlessWebToBrowserSignIn', 'msEnableWebToBrowserSignIn', 'msEnableAADWebToBrowserSignIn', 'msQuickAuthToBrowserSignIn'];
+// Edge's own sign-in features (names from msedge.dll 157 and 159): msImplicitSignin signs a new profile in with the Windows account. The
+// two OneAuthWAM ones ask Windows for that account in private and guest mode too: 2 to 4 s after the start its token lay in the temp
+// profile (Edge 159, measured), and either of the two left on is enough for that
+export const EDGE_SIGNIN_FEATURES = ['msImplicitSignin', 'msSeamlessWebToBrowserSignIn', 'msEnableWebToBrowserSignIn', 'msEnableAADWebToBrowserSignIn', 'msQuickAuthToBrowserSignIn',
+  'msOneAuthWAM', 'msForceOneAuthWAM'];
 
 /** the browser command line (golden-tested per OS row). hosts: the hostnames that may resolve besides 127.0.0.1. mouse: the page says
  * it has a fine hovering pointer - a headless browser on a CI box without one matches (hover:none), so a test of a hover-only rule asks

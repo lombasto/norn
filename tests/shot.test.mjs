@@ -27,7 +27,7 @@ const GOLDEN = {
 const COMMON = ['--headless=new', '--user-data-dir=/tmp/p', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'];
 const TAIL = ['--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions', '--disable-background-networking',
   '--disable-component-update', '--disable-default-apps', '--metrics-recording-only', '--no-pings'];
-const EDGE_OFF = '--disable-features=msImplicitSignin,msSeamlessWebToBrowserSignIn,msEnableWebToBrowserSignIn,msEnableAADWebToBrowserSignIn,msQuickAuthToBrowserSignIn';
+const EDGE_OFF = '--disable-features=msImplicitSignin,msSeamlessWebToBrowserSignIn,msEnableWebToBrowserSignIn,msEnableAADWebToBrowserSignIn,msQuickAuthToBrowserSignIn,msOneAuthWAM,msForceOneAuthWAM';
 
 test('shot: every OS row is found by its own path, and the edge / chrome command lines are golden', () => {
   for (const [os, g] of Object.entries(GOLDEN)) {
