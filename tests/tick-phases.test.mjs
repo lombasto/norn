@@ -172,6 +172,26 @@ for (const [mode, calls] of [['normal', UPKEEP], ['paused', ''], ['dry', 'mergeq
   });
 }
 
+// "landed" was told when the PR opened, and nothing at the merge: the pass that records a merge hands its caller the notice (ops.mjs sends it), once
+test('a pass that records a merge hands on one notice of it, the next pass none', () => {
+  const { state, base } = limitBase('meta-tickmerged-'), url = 'https://github.com/o/r/pull/7', tip = 'a'.repeat(40);
+  fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'checkins' }));   // no check-in at the end of the pass
+  const rec = e => record(state, e, { views: false });
+  rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } });
+  const run = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', lane: 'x', stage: 'S1', executor: 'fake', model: 'm' } }).id;
+  rec({ kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', head: tip } });
+  const dlv = rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: base.project.root, branch: 'norn/x', tip, lane: 'x', run } }).id;
+  rec({ kind: 'deliverable', ev: 'pr', id: dlv, by: 'launcher', data: { url, number: 7 } });
+  let answer = { state: 'OPEN', headRefOid: tip };
+  const pass = () => tick({ ...base, project: { ...base.project, policy: { pr: { auto_merge: false } } }, dry: false, reason: 'schedule', code: false, models: false, savings: false, mergeq: false, fix: false, slop: false, overlap: false, listProcs: () => [],
+    spawnSpeed: () => ({ pid: 7 }), spawnBranches: () => ({ pid: 7 }), gh: () => ({ code: 0, out: JSON.stringify(answer), err: '' }) });
+  assert.equal(pass().merge_notices, undefined, 'its PR is open: nothing is on main');
+  answer = { state: 'MERGED', headRefOid: tip, mergedAt: new Date().toISOString(), mergeCommit: { oid: 'b'.repeat(40) } };
+  fs.rmSync(path.join(state, 'deliverables-pr.json'), { force: true });   // the kept answer is younger than ten minutes: not asked again before
+  assert.deepEqual(pass().merge_notices, [{ title: 'PR #7 merged: lane x, S1', body: `${dlv} is on main: ${url}` }]);
+  assert.equal(pass().merge_notices, undefined, 'told once');
+});
+
 test("takeLock's held line names the holder's pid, reason and since when", () => {
   const { state, base } = limitBase('meta-ticklockwho-'), ts = new Date(Date.now() - 3 * 60000 - 5000).toISOString();
   fs.writeFileSync(path.join(state, 'tick.lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), ts, start: 0, reason: 'schedule' }));

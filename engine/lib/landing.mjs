@@ -182,8 +182,9 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
       return fail({ kind: slop ? 'slop' : 'pr', what: slop ? 'Slop block' : 'PR refused', why: pr?.why || 'merge-land returned nothing' }, !gate.skip);
     }
     saveLand(stateDir, r.id, { tip: r.tip, at: ts, status: 'landed', pr: pr.url, gate: gate.skip ? gate.skip : gateText(ran), log: g?.log ?? null });
-    cli?.(['notify', '--class', 'merge', '--title', `landed ${r.branch}`, '--body', `${r.id} (${r.lane}) merged clean on ${cfg.main} ${s7(base)}, gate ${gate.skip ? 'skipped' : 'green'}: PR ${pr.url}`, '--project', fwd(project.file)]);
-    return { landed: true, gated: !gate.skip, why: `${r.id} LANDED by code: PR ${pr.url} (gate ${gate.skip ? 'skipped' : 'green'})` };
+    // the PR is open, nothing is on main yet: an FYI. The merge has its own notice, at the merge (deliverables.mjs mergeNotices)
+    cli?.(['notify', '--class', 'fyi', '--title', `PR opened: ${r.branch}`, '--body', `${r.id} (${r.lane}): it merges clean on ${cfg.main} ${s7(base)}, gate ${gate.skip ? 'skipped' : 'green'}: ${pr.url}`, '--project', fwd(project.file)]);
+    return { landed: true, gated: !gate.skip, why: `${r.id}: PR opened by code: ${pr.url} (gate ${gate.skip ? 'skipped' : 'green'})` };
   } finally {
     clearInterval(hb);
     try {

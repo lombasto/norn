@@ -799,6 +799,16 @@ export function revertRows(stateDir, now = Date.now()) {
   return Object.values(readCache(stateDir)).flatMap(c => c?.reverts?.rows || []).filter(w => rowFresh(w, now) && items[w.dlv] && mergeLatch(items[w.dlv])?.merged);
 }
 
+/** the notices of the merges latchMerged just recorded (its rows; the tick and the beat pass theirs, the caller sends them: class merge), said when the work is on main and not when its PR
+ *  opened. Not your own ruling, and not a merge older than a day: a latch after an outage, or the first pass over an old repo, is no news -> [{ title, body }] */
+export function mergeNotices(stateDir, rows, { now = Date.now() } = {}) {
+  const done = [...new Set(rows.filter(r => r.ev === 'merged').map(r => r.dlv))];
+  if (!done.length) return [];
+  const all = loadDeliverables(stateDir), runs = loadState(stateDir).items;
+  return done.filter(id => mergeLatch(all[id])?.merged?.data?.how !== 'ruling').map(id => mergeNews(mergeRounds(all[id]), run => runs[run]?.data?.stage).at(-1))
+    .filter(m => m && now - Date.parse(m.at) < DAY).map(m => ({ title: mergeWords(m), body: `${m.dlv} is on main${m.url ? `: ${m.url}` : ''}` }));
+}
+
 /**
  * latchMerged(stateDir, { project, git, gh ((args) -> { code, out, err }) | null = no PR step, now (() => Date), nowMs, dry, fresh, record }) ->
  * [{ dlv, ev, why }] (written unless dry; refusals and errors only when new). The page polls never call this; they read what it wrote (deliverablesView).

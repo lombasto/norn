@@ -40,7 +40,7 @@ import { syncStep, tickFetch, syncAlerts, alertLimits, lastFetch } from './sync.
 import { tickMergeq, mqProbe, spawnDetached, mergeqOn } from './mergeq.mjs';
 import { followerPrs, makeGh, autoMergeOpen } from './mergeland.mjs';
 import { tickFix } from './fixer.mjs';
-import { closeLandedQuestions, askPrQuestions, latchMerged, deliverableConfig } from './deliverables.mjs';
+import { closeLandedQuestions, askPrQuestions, latchMerged, mergeNotices, deliverableConfig } from './deliverables.mjs';
 import { sweepAsks, applyRulings } from './runasks.mjs';
 import { tickSlop } from './slop/daily.mjs';
 import { refreshDue, notOfferedNow, BUILT_IN } from './models.mjs';
@@ -331,6 +331,7 @@ export function tick(o) {
     if (g.raised?.length) r = { ...r, guard: g.raised, guard_push: g.push };
     if (g.lost) r = { ...r, lost_notice: g.lost };
     if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one notice per new stuck flag (the caller sends them, class alert)   // META-CATCH S1: one notice per sweep that handled dead runs (the caller sends it, class alert)   // META-GUARD R1: the caller sends them (class usage)
+    if (g.merged?.length) r = { ...r, merge_notices: g.merged };   // one per merge this pass recorded (the caller sends them, class merge)
     // META-AUTH: the one owner notice of a login outage (authguard.mjs; the caller sends it: meta tick -> meta notify, class alert)
     try {   // META-AUTH-VENDOR: a vendor-class notice counts the runs it holds
       const held = h => loginHolds(o.project.state, Object.values(fold(readEvents(recordsFile(o.project.state, 'run'))).items),
@@ -747,7 +748,7 @@ function tickPass(o, g = {}) {
     job('overlap', { run: () => { projectOverlap(p); } });
     // DLV-MERGED-TRUTH: each recorded PR asked on GitHub, every merge latched, the 'cannot tell' rulings asked / applied - before the
     // stale questions and the digest read the deliverables (never fails the tick; the first tick after a deploy re-judges them all)
-    if (!o.dry) try { for (const c of latchMerged(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${c.dlv} ${c.ev} - ${c.why}`); } catch (e) { tickLog(state, `${tag}: merge latch: ${e.message}`); }
+    if (!o.dry) try { const got = latchMerged(state, { project: p, gh: o.gh || makeGh() }); for (const c of got) tickLog(state, `${tag}: ${c.dlv} ${c.ev} - ${c.why}`); g.merged = mergeNotices(state, got, { now: nowMs }); } catch (e) { tickLog(state, `${tag}: merge latch: ${e.message}`); }
     ph.lap('latch');
     // controller-window H2: a landing on a project with deploy.when = landing starts its deploy step - main's tip as last fetched, once per
     // commit, a detached `norn deploy --exec` (deploy.mjs; a dry tick only with o.spawnDeploy; never fails the tick)

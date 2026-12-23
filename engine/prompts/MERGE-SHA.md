@@ -23,5 +23,5 @@ push {{main}} by hand, never rewrite {{main}}, never loosen a test. A conflict y
    - exit 0 `PR OPENED <url>` / `PR ALREADY OPEN <url>` (one line per branch): done.
    - exit 3 `NOT OPENED <branch>: <why>`: `{{norn}} done --outcome stopped --why "<its words>"`.
    GitHub merges the PR when its checks pass (auto-merge; off or refused: the owner merges it); never merge or push {{main}} yourself.
-7. Notify the owner (`{{norn}} notify --class merge --title "PR {{branch}}" --body "<PR url>, {{sha_short}} tested, {{suite_ran}} + smoke green"`{{shot_flag}}).
+7. Notify the owner (`{{norn}} notify --class merge --title "PR opened: {{branch}}" --body "<PR url>, {{sha_short}} tested, {{suite_ran}} + smoke green"`{{shot_flag}}).
    Write NOTES: the PR url, the tested merge sha, the merge-land line, {{suite_ran}} counts + named reds, smoke result, shots paths; end with `{{norn}} done`.

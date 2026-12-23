@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fillAll, fillWords } from './fill.mjs';
 import { spawnRefresh } from './branches.mjs';
-import { latchMerged } from './deliverables.mjs';
+import { latchMerged, mergeNotices } from './deliverables.mjs';
 import { makeGh } from './mergeland.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { pauseFiles, readPause, stopsTick } from './pausemode.mjs';
@@ -38,6 +38,7 @@ function probe(p, row, { git, gh, spawnFn }) {
       const changes = latchMerged(p.state, { project: p, gh, fresh: true });
       for (const c of changes) if (['refused', 'error', 'question not asked'].includes(c.ev)) tickLog(p.state, `beat ${p.name}: ${c.dlv} ${c.ev} - ${c.why}`);
       row.latched = changes.filter(x => x.ev === 'merged').map(x => x.dlv);
+      row.notices = mergeNotices(p.state, changes);
       if (p.file) row.scan = spawnRefresh(p, p.state, { spawnFn });
     }
   }
@@ -46,7 +47,7 @@ function probe(p, row, { git, gh, spawnFn }) {
 
 /**
  * beat(projects [{ name, root, state, file, views? }], { git ((repo, args) -> stdout | null), gh, fill ((state) -> fillAll rows), spawnFn (the scan's) }) ->
- * { rows: [{ project, act: paused | unchanged | moved | offline | error, from?, to?, latched?, scan?, why? }], filled: fillAll rows }
+ * { rows: [{ project, act: paused | unchanged | moved | offline | error, from?, to?, latched?, notices? (deliverables.mjs mergeNotices: the caller sends them), scan?, why? }], filled: fillAll rows }
  */
 export function beat(projects, { git = realGit(), gh = makeGh(), fill = s => fillAll(s), spawnFn } = {}) {
   const rows = projects.map(p => ({ project: p.name, act: 'unchanged' }));

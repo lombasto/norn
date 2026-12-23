@@ -82,6 +82,9 @@ test('main unchanged: one ls-remote, no fetch, no gh call, no fill; main moved: 
   assert.notEqual(g(s.root, 'rev-parse', 'refs/remotes/origin/main'), before, 'origin/main fetched');
   assert.equal(s.gh, 1, 'the open PR asked although its cache entry is fresh');
   assert.ok(s.merged(), 'the merge latched'); assert.deepEqual(m.rows[0].latched, [s.dlv]);
+  // the merge's own notice: 652 of the 761 "landed" notices of both projects came before the merge, when the PR opened, and none at it (1 to 22 December)
+  assert.deepEqual(m.rows[0].notices, [{ title: 'PR #7 merged: lane x', body: `${s.dlv} is on main: ${URL7}` }]);
+  assert.deepEqual(first.rows[0].notices, [], 'an open PR: no notice of a merge');
   assert.equal(s.fills, 1, 'one fill');
   const next = s.item(s.q).fill?.next;
   assert.ok(next, 'the run waiting on dlv:..:merged started');
