@@ -2909,14 +2909,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/tests-output-replay.test.mjs",
-   "wall_ms": 984,
-   "cases_ms": 35,
-   "outside_ms": 949,
-   "cases": 3,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/tests-page.test.mjs",
    "wall_ms": 299,
    "cases_ms": 35,
