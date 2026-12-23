@@ -279,8 +279,6 @@ test('landGate: the quick check, never the full suite; a pytest merge gate lends
   assert.match(landGate(P({ policy: { merge: { suite: 'skip' } } }), { base, cfg: mergeConfig(P()) }).skip, /merge\.suite = skip/);
 });
 
-// Sappers fault 7 (MAIL-a-357): on a Rust repo quick-check.mjs counted 0 checks and the landing read that as green (PR #11 landed a
-// red commit). 0 checks is no check: the project's declared merge.gate.cmd runs instead, and with none the controller lands it.
 // DIR-24: read at the start of a pass, so a typo in Settings moves nothing
 test('a policy.merge.suite Norn does not know stops the pass before a branch moves; its lock is given back', async () => {
   const f = fixture([['feat/a', { 'engine/a.mjs': 'export const a = 1;\n' }]], { mainEdit: ['other.txt', 'x\n'] }), x = { ...fakeCli(), ...fakeGh() };
@@ -292,6 +290,8 @@ test('a policy.merge.suite Norn does not know stops the pass before a branch mov
   assert.deepEqual((await pass(f, x)).updates.map(u => [u.branch, u.action]), [['feat/a', 'updated']], 'a mode it knows: the behind branch is updated');
 });
 
+// Sappers fault 7 (MAIL-a-357): on a Rust repo quick-check.mjs counted 0 checks and the landing read that as green (PR #11 landed a
+// red commit). 0 checks is no check: the project's declared merge.gate.cmd runs instead, and with none the controller lands it.
 test('a quick check of 0 checks and no merge.gate.cmd: skipped as no-check, nothing landed, no MERGE queued', async () => {
   const f = fixture([['feat/r', { 'src/lib.rs': 'pub fn r() {}\n' }]]), x = { ...fakeCli(), ...fakeGh() };
   const r = await pass(f, x);

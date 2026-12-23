@@ -166,7 +166,7 @@ test('S2: a PR closed without a merge is due at once - ONE reopen / park / drop 
   assert.equal(r.due, true, 'closed: due at once');
   assert.deepEqual([r.why_not.text, r.why_not.warn], ['PR #7 closed without a merge: reopen, park or drop it', true]);
   const q0 = mq(s);
-  assert.deepEqual(q0.rows.map(x => x.id), [], 'never picked, updated or batched again');
+  assert.deepEqual(q0.rows.map(x => x.id), [], 'never updated or landed again');
   assert.deepEqual(q0.held.map(h => [h.id, h.why]), [[s.id, 'PR #7 closed without a merge: the owner is asked']]);
   const a = askPr(s);
   assert.equal(a.length, 1); assert.equal(a[0].dlv, s.id); assert.match(a[0].q, /^Q-\d+$/);

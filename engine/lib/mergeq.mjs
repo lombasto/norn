@@ -240,10 +240,10 @@ const readJ = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
 
 /** run the gate cmd in cwd (shell; in cwd/<gate.dir> when the gate has a dir), its output to log; the env drops VIRTUAL_ENV and every META_* (a suite must not see live state), then adds gate.env.
  * heavy (default): a project gate takes the machine gate lock first (gatelock.mjs, in locksDir; fair-slots 5a) - its wait lines go to
- * the log, its children run under it (META_GATE_HELD); heavy false = a brief's own test command, no lock. state: the timeout kill's record. acquire: tests.
+ * the log, its children run under it (META_GATE_HELD); heavy false = a brief's own test command, no lock. acquire: tests.
  * cases { dir (the machine's test cache), state (the project state dir | null), home (the checkout's project folder), run }: record the
  * pytest cases the gate runs in the case log (RM-b-20 S3, gateJunit). Without it the gate runs exactly as it always did. */
-export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, acquire = acquireGate, cases = null }) {
+export async function runGate(gate, { cwd, log, heavy = true, locksDir, acquire = acquireGate, cases = null }) {
   cwd = inDir(cwd, gate.dir);
   fs.mkdirSync(path.dirname(log), { recursive: true });
   fs.writeFileSync(log, '');
@@ -258,7 +258,7 @@ export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, a
     const env = { ...base, ...(junit ? { PYTEST_ADDOPTS: junit.addopts } : {}), ...lock?.env };
     let child, timedOut = false, done = false;
     const end = (code, extra = {}) => { if (done) return; done = true; clearTimeout(timer); lock?.release(); try { fs.closeSync(fd); } catch { /* already closed: resolve the gate's result all the same */ } junit?.harvest({ ...cases, cwd }); resolve({ ok: code === 0 && !timedOut, code, ms: Date.now() - t0, timedOut, log: fwd(log), ...extra }); };
-    const timer = setTimeout(() => { timedOut = true; killTree(child?.pid, { state, killer: `merge gate pid ${process.pid}`, reason: `gate past ${gate.timeout_min ?? 30} min: ${gate.cmd} (log ${fwd(log)})` }); }, (gate.timeout_min ?? 30) * 60e3);
+    const timer = setTimeout(() => { timedOut = true; killTree(child?.pid, { killer: `merge gate pid ${process.pid}`, reason: `gate past ${gate.timeout_min ?? 30} min: ${gate.cmd} (log ${fwd(log)})` }); }, (gate.timeout_min ?? 30) * 60e3);
     try { child = spawn(gate.cmd, { cwd, shell: true, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', fd, fd], env }); }
     catch (e) { end(-1, { error: e.message }); return; }
     child.on('error', e => end(-1, { error: e.message }));

@@ -34,13 +34,13 @@ No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; 
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests, but for ONE browser test file your branch changed, once: `norn tests run --page <file>` | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
 | **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite). The PR check runs Node 24; a picked file whose rows run only on Node 26 (engine/lib/ciShards.mjs `NODE26_TESTS`: codetime's `TIMED` rows) also runs on its `node26` leg, on Node 26 (DEC-b-553) | GitHub runner | each PR |
-| **B: main** | The full suite in shards, Rust checks and smoke (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main, nightly and on dispatch |
+| **M: main** | The full suite in shards, Rust checks and smoke (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main, nightly and on dispatch |
 | **H: heavy** | Timing and speed checks (tests/heavy/*.test.mjs, outside the main suite's `tests/*.test.mjs`: dash-loop-delay, the S7 event-loop ceiling), 390 px browser walks, load tests (.github/workflows/nightly.yml); its `node26` job runs the whole suite on Node 26 with the read recorder's `--import` in NODE_OPTIONS, as `norn tests run` does on a machine, so a Node-version red shows in CI first (RM-a-91) | alone on the runner | nightly |
 
 The owner makes the PR check's `slop` job a required status (Settings > Rules > Rulesets: "Require status checks to pass", check
 `slop`); only that repository setting lets it hold a merge. engine/lib/slop/rules/README.md ("On a pull request") has the details.
 
-The B tier's times (RM-26 S0): each ci.yml run uploads the artifact `ci-times-<os>` (the join's `--json`), one row per test file with
+The M tier's times (RM-26 S0): each ci.yml run uploads the artifact `ci-times-<os>` (the join's `--json`), one row per test file with
 `wall_ms`, `cases_ms` (its top-level cases), `outside_ms` (the rest: start, imports, teardown) and `cases`. A dispatch is its own
 concurrency group, and nothing cancels a running suite, so a baseline finishes. `gh workflow run ci.yml -f census=true` adds
 `git_procs` and `node_procs` per file (ci-suite `--census`: git trace2 files and a node `--require` preload). The census costs time,

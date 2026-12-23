@@ -82,7 +82,7 @@ test('off: norn merge-brief and the merge queue do not check; on again, the door
   let r = mb({ slop: { enabled: false } });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(!fs.existsSync(path.join(state, 'slop', 'checks.jsonl')), 'off: nothing was checked');
-  assert.equal(q({}), null, 'on, never checked: the queue shows the head unchecked (its pick runs the check)');
+  assert.equal(q({}), null, 'on, never checked: the queue shows the head unchecked (the landing\'s door checks it)');
   r = mb({});
   assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stdout, /REFUSED: merge-brief feat\/x: 1 open slop BLOCK/);
   assert.equal(q({ slop: { enabled: false } }), 0, 'off: no hold in the queue');

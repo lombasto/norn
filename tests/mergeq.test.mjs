@@ -1,4 +1,4 @@
-// The merge queue (after Gas Town's refinery: batch.go / score.go / engineer.go, done_rebase.go - cited, not ported): staged merges
+// The merge queue (after Gas Town's refinery: score.go, done_rebase.go - cited, not ported): staged merges
 // (--sha), the supersede event, the MR score queue, auto-update. The landing by code: landing.test.mjs.
 // Every git case runs on temp repos; no live state.
 import test from 'node:test';
@@ -205,7 +205,7 @@ function qState(f) {
 }
 const qProject = repo => ({ name: 't', root: repo, deliverables: { native: ['**/*.rs'], receipts: [] } });
 
-// main's tip (the remote ref first, then the local one) is ONE git spawn wherever it lives: every pass and every door asks for it
+// main's tip (the remote ref first, then the local one) is ONE git spawn wherever it lives: each merge worktree starts from it
 test('git cost: mainTip is one git call (remote, local or missing); the answer is the remote tip first, exact names only', () => {
   const f = qRepo();
   g(f.repo, 'branch', 'int/x', 'main~1');                              // local only

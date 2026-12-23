@@ -346,7 +346,7 @@ function noRunWhy(state, rowsSeen) {
   if (got.length) return `no run recorded for an indexed test: ${got.length} CI run(s) gave ${got.reduce((n, r) => n + (r.rows || 0), 0)} case rows, none with an id of cases.json (${rowsSeen ? 'their file paths differ from the project folder\'s' : 'pruned from the case log'})`;
   if (runs.length) return `no run recorded: this project's suite runs in GitHub CI and its workflow uploads no junit artifact (${runs.length} run(s) read, none with a ${JUNIT_ARTIFACT} artifact: docs/TESTING.md, Test times from CI)`;
   if (m?.error) return `no run recorded: no test of this project ran on this machine, and reading its CI failed: ${m.error}`;
-  return 'no run recorded: no test of this project ran on this machine (norn tests run, a merge gate) and no CI run was read (project.json has no ci, or norn tests ci-sync has not run yet)';
+  return 'no run recorded: no test of this project ran on this machine (norn tests run, the Done check) and no CI run was read (project.json has no ci, or norn tests ci-sync has not run yet)';
 }
 /** the last CI run of main among this project's rows (a pull request's run is not main) -> { run, sha, branch, at, cases, ms, fails,
  *  slow: [{ id, label, file, ms, ok }], files: [{ file, ms, cases }] } (CI_TOP each, slowest first) | null */
