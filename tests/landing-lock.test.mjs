@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { landPass } from '../engine/lib/landing.mjs';
-import { acquireLock, lockPath, normWt, releaseLock, releaseLockAsync } from '../engine/lib/wtlock.mjs';
+import { acquireLock, lockPath, normWt, refreshLock, releaseLock, releaseLockAsync } from '../engine/lib/wtlock.mjs';
 import { mergeWtPath, slotKey } from '../engine/lib/mergewt.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -22,6 +22,27 @@ function fixture() {
   const pass = gateRunner => landPass({ stateDir, project: { root: repo }, locksDir, rows: [row], cfg: { repo, remote: 'origin', main: 'main' }, git, gateRunner });
   return { wt, locksDir, removals, pass, slot: lockPath(locksDir, slotKey(repo, 0)) };
 }
+
+// judged by its text alone a lock a full disk left empty or half written was held "by (being written) pid ?" for good: its worktree, or a merge slot, was lost
+test('a lock that does not parse is refused while it may still be being written, falls to the next taker after the stale limit, and is written again by its own run', () => {
+  const { wt, locksDir } = fixture(), file = lockPath(locksDir, wt), aged = s => fs.utimesSync(file, new Date(Date.now() - s * 1000), new Date(Date.now() - s * 1000));
+  fs.mkdirSync(locksDir, { recursive: true });
+  for (const text of ['', '{"run":"RUN-1","pi', '{"run":"RUN-1"}']) {
+    fs.writeFileSync(file, text);
+    assert.throws(() => acquireLock(locksDir, wt, { run: 'RUN-2' }), /is held by /, 'fresh');
+    aged(300);
+    const h = acquireLock(locksDir, wt, { run: 'RUN-2' });
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).run, 'RUN-2', JSON.stringify(text)); h.release();
+  }
+  fs.writeFileSync(file, '{"ru');
+  assert.equal(refreshLock(file, 'RUN-1'), false, 'it may be another taker\'s, being written now');
+  aged(20);
+  assert.equal(refreshLock(file, 'RUN-1', { pid: 7 }), true, 'nobody writes a lock for 20 s: it is its run\'s own');
+  assert.deepEqual((({ run, pid }) => [run, pid])(JSON.parse(fs.readFileSync(file, 'utf8'))), ['RUN-1', 7]);
+  assert.throws(() => acquireLock(locksDir, wt, { run: 'RUN-2' }), /is held by RUN-1/, 'a live run keeps its worktree');
+  fs.unlinkSync(file);
+  assert.equal(refreshLock(file, 'RUN-1'), false); assert.equal(fs.existsSync(file), false, 'a lock that is gone is not made again');
+});
 
 test('both releases respect a lock handed to another run on the same normalized tree', async () => {
   const { wt, locksDir } = fixture();

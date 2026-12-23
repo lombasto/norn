@@ -15,10 +15,15 @@ export const lockPath = (locksDir, wt) => path.join(locksDir, crypto.createHash(
 // locks after its .hb, on the beat's thread; writeAtomic's rename retry (40 x 25 ms) onto a lock file held open held each next .hb back
 // ~1.3 s, past the stale limit on a loaded runner. CI-48214747934: its 4 x 25 ms retry still did - 390-690 ms on a loaded box (every
 // wait oversleeps): the lock is a beatWrite (one rename try, then in place). A torn read meanwhile is safe: acquireLock refuses a lock
-// that does not parse, refreshLock skips that one refresh
+// that does not parse, refreshLock skips that one refresh.
+// A full disk leaves a lock torn for good: its age is then the file's own (a lock being written is milliseconds old). Its run, which refreshes it every few
+// seconds, writes it again after TORN_MS; nobody's falls to the next taker after staleMs. Judged by its text alone it held its worktree, or one of the merge
+// slots, until somebody deleted the file
+const TORN_MS = 10000, writtenAt = file => { try { return fs.statSync(file).mtimeMs; } catch { return Date.now(); /* gone: the next try sees it */ } };
+const lockTs = (file, cur) => { const t = Date.parse(cur?.ts); return Number.isFinite(t) ? t : writtenAt(file); };
 export function refreshLock(file, run, extra = {}) {
   if (!file) return false;
-  const cur = readJson(file);
+  const cur = readJson(file) ?? (Date.now() - writtenAt(file) > TORN_MS ? { run, pid: process.pid } : null);
   if (!cur || cur.run !== run) return false;
   beatWrite(file, JSON.stringify({ ...cur, run, ...extra, ts: new Date().toISOString() }));
   return true;
@@ -46,8 +51,7 @@ export function acquireLock(locksDir, wt, { run, pid = process.pid, staleMs = ST
     } catch (e) {
       if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
       const cur = readJson(file);
-      const ts = cur ? Date.parse(cur.ts) : NaN;
-      if (!cur || !(Date.now() - ts > staleMs)) throw RunRefused.from(reason('tree', `worktree ${wt} is held by ${cur?.run ?? '(being written)'} pid ${cur?.pid ?? '?'}`, { tree: wt, ...(cur?.run ? { run: cur.run } : {}) }), 3);
+      if (!(Date.now() - lockTs(file, cur) > staleMs)) throw RunRefused.from(reason('tree', `worktree ${wt} is held by ${cur?.run ?? '(being written)'} pid ${cur?.pid ?? '?'}`, { tree: wt, ...(cur?.run ? { run: cur.run } : {}) }), 3);
       try { fs.unlinkSync(file); } catch { /* another breaker: retry acquisition */ }
     }
   }
