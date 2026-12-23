@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tickDeploy, runDeploy, readDeploys, deployFact, startDeploy, deployFile } from '../engine/lib/deploy.mjs';
+import { tickDeploy, runDeploy, readDeploys, deployFactA, startDeploy, deployFile } from '../engine/lib/deploy.mjs';
 import { loadMail } from '../engine/lib/mail.mjs';
 import { tierOf, drain } from '../engine/lib/chatact.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
@@ -96,7 +96,7 @@ test('a project with no deploy key deploys nothing and the strip says nothing', 
   assert.equal(calls.length, 0);
   assert.equal(readDeploys(s).length, 0, 'nothing recorded');
   await assert.rejects(runDeploy(p, s, 'x'), /no deploy step/);
-  assert.equal(deployFact(p, s), null);
+  assert.equal(await deployFactA(p, s), null);
   // the strip: the fact only on a project with the step
   const now = Date.parse('2026-12-07T12:00:00Z'), h = headcount({ now, staleMs: 60e3, budget: {}, projects: [
     { name: 'shipped', runs: [], deploy: { commit: B, result: 'ok', at: '2026-12-07T09:55:00Z' } },
@@ -109,10 +109,11 @@ test('a project with no deploy key deploys nothing and the strip says nothing', 
   assert.doesNotMatch(workersBox(h, { project: 'plain', order, now }), /deploy/);
   // the fact from the records: the newest finished deploy of a project with the step
   const d = mkTmp('meta-deploy-'), pd = projectOf(d, { cmd: node(''), when: 'order' });
-  assert.equal(deployFact(pd, d), null, 'no deploy yet: nothing to say');
+  assert.equal(await deployFactA(pd, d), null, 'no deploy yet: nothing to say');
   const q = startDeploy(pd, d, { commit: B, by: 'order', metaCmd: 'norn.mjs', spawnFn: spawns([]) });
   await runDeploy(pd, d, q.id);
-  assert.deepEqual([deployFact(pd, d).commit, deployFact(pd, d).result], [B, 'ok']);
+  const fact = await deployFactA(pd, d);
+  assert.deepEqual([fact.commit, fact.result], [B, 'ok']);
 });
 
 test('project.json validates the deploy key: cmd and when required, no default command', () => {
