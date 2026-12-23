@@ -259,6 +259,14 @@ test('work at risk: a step that fails or is cut keeps its own last list, for the
   pass(2, () => [risk('c', 'new.txt')], () => []); assert.deepEqual(says(), [['c', 'new.txt']]);
 });
 
+test('git\'s housekeeping can take hours: the pass that comes back from it does not write over what a later one found', () => {
+  const f = plain(), old = path.join(f.p.state, 'wt'), day = T0 - DAY; let t = T0, risk = 'new.txt'; fs.mkdirSync(old);
+  const file = path.join(f.p.state, 'clean.json'), wts = { name: 'worktrees', rows: () => [{ path: old, why: risk, risk: true }] }; fs.writeFileSync(file, JSON.stringify({ at: new Date(day).toISOString(), first: new Date(day).toISOString() }));
+  const git = step('git', [{ remove: () => { t += H; risk = 'later.txt'; tickClean(f.p, { steps: [wts], now: () => t }); t += 2 * H; return null; } }], { every: DAY });
+  tickClean(f.p, { steps: [wts, git], now: () => t });
+  assert.deepEqual([f.last().at, heldWork(f.p.state).map(h => h.why)], [new Date(T0 + H).toISOString(), ['later.txt']]);
+});
+
 test('one tick at a wrong date, a year ahead: the marks it leaves do not count once the clock is right again, and what it told is told again a day before the removals', () => {
   for (const machine of [false, true]) for (const [wrong, told, gone] of [[0, [0, 1], [25, 49]], [5, [0], [5, 24, 48]], [48, [0], [24, 48, 49]]]) {   // the hour of that tick: the first look, in the day after it, after the removals began
     const f = plain(), was = { told: [], gone: [] }; let there = true;

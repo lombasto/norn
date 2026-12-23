@@ -128,8 +128,9 @@ export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = pat
   const goes = sum(r.rows.filter(x => x.act === 'goes')), ended = machine => (looks ? {} : Object.fromEntries(steps.filter(s => !s.machine === !machine && r.ran.includes(s.name)).map(s => [s.name, at])));
   // what a step holds back is what its last whole run said of it
   const held = [...(last.held ?? []).filter(h => !r.ran.includes(h.step)), ...r.rows.filter(x => x.risk && r.ran.includes(x.step)).map(x => ({ step: x.step, path: x.path, lane: x.lane ?? null, why: x.why }))];
+  const cur = readJsonS(cleanFile(p.state))?.at, later = cur > at && within(now(), cur, Infinity);   // git can take hours: what a pass that began later has found stands
   let kept = false; try {
-    atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : goes.n ? at : null, ms: now() - t0, cut: r.cut, errors: r.errors, held, ran: { ...last.ran, ...ended(false) } }, null, 1) + '\n'); kept = true;
+    if (!later) atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : goes.n ? at : null, ms: now() - t0, cut: r.cut, errors: r.errors, held, ran: { ...last.ran, ...ended(false) } }, null, 1) + '\n'); kept = !later;
     const done = ended(true); if (Object.keys(done).length) marks(root, m => ({ ran: { ...m.ran, ...done } }));
   } catch (e) { r.errors.push(`clean.json: ${e.message}`); }   // the work is done all the same: what has no mark is done again
   return { ...r, notice: kept && !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
