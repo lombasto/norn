@@ -8,7 +8,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 const budget=()=>({max_claude_workers:8,max_codex:5,max_astra:5,max_sol:5,usage_rate_cap_pct_per_h:0.43,reset:'2026-11-04T08:00 local',
   calib_time_utc:'2026-10-30T19:45:00Z',calib_pct:64,usd_per_pct:8.18,checkin_model:'claude-opus-5-5',checkin_effort:'medium',
   claude_model:'claude-opus-5-5',claude_effort:'medium',codex_astra_effort:'xhigh',codex_sol_effort:'medium',weekly_stop_pct:95});
-const policy=()=>({dispatch_window:{max:8,order:['x']},lanes:{}});
+const policy=()=>({lanes:{x:{note:'kept'}}});
 
 test('every setting has one home, help text, recommended value and cost line; scope = machine | project',()=>{
   const keys=new Set();
@@ -28,14 +28,14 @@ test('every setting has one home, help text, recommended value and cost line; sc
   assert.equal(v.find(s=>s.key==='rules.quiet_gpu').readonly,true,'the house rule line (QUIET / GPU lock) shown read-only');
   // D11: account-wide limits are machine scope, rules are project scope
   for(const k of ['max_claude_workers','max_codex','weekly_stop_pct','calib_pct','checkin_model','desired_burn_pct_per_h'])assert.equal(scopeOf(k),'machine',k);
-  for(const k of ['policy.speed_mode.A','policy.context.runner.handoff_k','policy.dispatch_window.max'])assert.equal(scopeOf(k),'project',k);
+  for(const k of ['policy.speed_mode.A','policy.context.runner.handoff_k','policy.pr.stuck_h'])assert.equal(scopeOf(k),'project',k);
 });
 
 test('applySettings validates (400) and changes only the named keys; split returns the two files',()=>{
   const b=merged(budget(),policy());
   const out=applySettings(b,{'policy.context.implementer.handoff_k':310,'max_sol':4,'policy.speed_mode.D':false,'policy.executors.review.executor':'kestrel-implementer'},{agents:['kestrel-implementer','kestrel-planner','kestrel-runner']});   // a project's own agents (META-OOTB F-2: extra.agents)
   assert.equal(out.policy.context.implementer.handoff_k,310);assert.equal(out.max_sol,4);assert.equal(out.policy.speed_mode.D,false);
-  assert.equal(out.policy.executors.review.executor,'kestrel-implementer');assert.equal(out.policy.dispatch_window.order[0],'x','untouched keys survive');
+  assert.equal(out.policy.executors.review.executor,'kestrel-implementer');assert.equal(out.policy.lanes.x.note,'kept','untouched keys survive');
   assert.equal(b.max_sol,5,'input not mutated');
   const s=split(out);assert.equal(s.budget.max_sol,4);assert.equal(s.budget.policy,undefined);assert.equal(s.policy.speed_mode.D,false);
   const bad=[{'nope':1},{'max_codex':99},{'policy.context.implementer.handoff_k':95,'policy.context.implementer.no_new_step_k':100},
@@ -44,8 +44,8 @@ test('applySettings validates (400) and changes only the named keys; split retur
   for(const c of bad)assert.throws(()=>applySettings(b,c),e=>e.status===400,JSON.stringify(c));
 });
 
-// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days); a file of before that still holds one
-const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2};
+// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days, dispatch_window.max); a file of before that still holds one
+const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2,'policy.dispatch_window.max':8};
 test('a budget or project file that still holds a setting that went loads and saves: no row shows it, setting it is refused, the save keeps the rest',()=>{
   const b=merged(budget(),policy());
   for(const [k,v] of Object.entries(GONE)){const ps=k.split('.');let o=b;for(const p of ps.slice(0,-1))o=(o[p]??={});o[ps.at(-1)]=v;}

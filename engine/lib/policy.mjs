@@ -151,7 +151,6 @@ const CHECKIN='CHECKIN.md (check-in prompt, generated line policy:checkin)';
 export const SETTINGS=[
   S('agents','max_claude_workers','Max Claude workers',int(0,12),'Claude worker lanes the check-in may keep alive at once.','8 overnight, 2-3 by day','Each worker burns weekly usage in parallel; more = faster stages, faster to the guard.',['worker.ps1 (refuses past the cap)',CHECKIN]),
   S('agents','merge_workers','Merge workers',int(0,4),'Claude slots on top of Max Claude workers that only a merge or resolve run may take (any project on this machine, oldest first), so finished work never waits behind lanes. The CPU gate never holds a merge in this slot; the memory gate does. A merge may also take a normal slot when one is free. 0 = no merge slot.','1','A merge slot runs one more worker at once while a merge lands (short runs).',['the queue fill (runs.mjs)','norn ready','the status strip']),
-  S('agents','policy.dispatch_window.max','Overnight Claude slot max',int(0,12),'Workers allowed during the overnight slot window.','8','Same as above, only inside the overnight window.',[CHECKIN]),
   S('agents','max_codex','Max Codex total',int(0,8),'All concurrent Codex runs (codex-astra + codex-sol).','5','Codex has its own plan limits; more runs = more merge work for the controller.',[CHECKIN]),
   S('agents','max_astra','Max codex-astra runs',int(0,8),'Runs of codex-astra (the deeper, slower Codex model) inside the Codex total.','5','Its xhigh runs are slow and heavy on the Codex plan.',[CHECKIN]),
   S('agents','max_sol','Max codex-sol runs',int(0,8),'Runs of codex-sol (the faster, cheaper Codex model) inside the Codex total.','5','Cheap; mainly costs merge attention.',[CHECKIN]),
@@ -360,7 +359,7 @@ export const SECTION_RULES=[
   [/^(billing|api_usd_per_day|desired_burn_pct_per_h|usage_rate_cap_pct_per_h|weekly_stop_pct|reset)$/,'workers/usage'],
   [/^(calib_pct|calib_time_utc|model_calib\.[a-z0-9_-]+\.(?:pct|time_utc))$/,'workers/calibration'],
   [/^(usd_per_pct|policy\.agents\.max_lane_writers)$/,'advanced/danger'],
-  [/^(max_claude_workers|merge_workers|policy.dispatch_window.max|policy.fill.merge_reserve|policy.merge.(?:backlog_max|review)|policy.pr.(?:stuck_h|auto_merge|check_wait_min)|policy.crew.(?:reserved_help|memory))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers; hand-landing: the controller's review before landing sits beside auto-merge
+  [/^(max_claude_workers|merge_workers|policy.fill.merge_reserve|policy.merge.(?:backlog_max|review)|policy.pr.(?:stuck_h|auto_merge|check_wait_min)|policy.crew.(?:reserved_help|memory))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers; hand-landing: the controller's review before landing sits beside auto-merge
   [/^project_workers\./,'workers/capacity'],
   [/^max_(codex|astra|sol)$/,'workers/codex'],
   [/^max_agy$/,'workers/antigravity'],
