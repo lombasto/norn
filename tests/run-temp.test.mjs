@@ -23,11 +23,11 @@ test('the folder: one a lane beside Norn\'s own in the machine\'s temp folder, t
 });
 
 test('in a run NORN_SCRATCH names Norn\'s own folder, for TEMP is the lane\'s; a child given a temp folder of its own (tempEnv) has Norn\'s in that one', () => {
-  const at = path.resolve('/m/norn'), before = process.env.NORN_SCRATCH;
+  const dir = path.dirname(mkTmp('run-temp-')), at = path.join(dir, 'norn'), before = process.env.NORN_SCRATCH;
   try {
     process.env.NORN_SCRATCH = at;
-    assert.deepEqual([scratchRoot(), machineTemp(), scratchRoot(path.resolve('/z'), null)], [at, path.dirname(at), path.resolve('/z/norn')]);
-    const dir = path.dirname(mkTmp('run-temp-')), said = spawnSync(process.execPath, ['-p', 'JSON.stringify([os.tmpdir(), process.env.NORN_SCRATCH ?? null])'], { env: { ...process.env, ...tempEnv(dir) }, encoding: 'utf8', windowsHide: true });
+    assert.deepEqual([scratchRoot(), machineTemp(), scratchRoot(path.resolve('/z'), null)], [at, dir, path.resolve('/z/norn')]);
+    const said = spawnSync(process.execPath, ['-p', 'JSON.stringify([process.env.TMPDIR, process.env.NORN_SCRATCH ?? null])'], { env: { ...process.env, ...tempEnv(dir) }, encoding: 'utf8', windowsHide: true });
     assert.deepEqual(JSON.parse(said.stdout), [dir, null]);
   } finally { if (before === undefined) delete process.env.NORN_SCRATCH; else process.env.NORN_SCRATCH = before; }
 });

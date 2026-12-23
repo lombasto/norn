@@ -26,8 +26,8 @@ test('tmpdir guard: no test file calls os.tmpdir() itself - every temp dir comes
 });
 
 // 2026-12-22: Norn's leftovers filled a PC's temp folder (22 GB) under names nothing could tell from another program's. What the engine
-// makes there it makes through scratch.mjs, in the one folder the tick tidies; the other files on this list only compare or name the path
+// makes there it makes through scratch.mjs, in the one folder the tick tidies; scope.mjs only names a path there
 test('tmpdir guard: the engine makes its temp folders and files through scratch.mjs alone', () => {
   const uses = walk(ENGINE).filter(f => /tmpdir\s*\(/.test(fs.readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, ''))).map(f => path.relative(ENGINE, f).split(path.sep).join('/'));
-  assert.deepEqual(uses.sort(), ['lib/codeuse.mjs', 'lib/derelict.mjs', 'lib/models.mjs', 'lib/scope.mjs', 'lib/scratch.mjs'], 'use mkScratch() or scratchHome() from engine/lib/scratch.mjs');
+  assert.deepEqual(uses.sort(), ['lib/scope.mjs', 'lib/scratch.mjs'], 'use mkScratch() or scratchHome() from engine/lib/scratch.mjs');
 });
