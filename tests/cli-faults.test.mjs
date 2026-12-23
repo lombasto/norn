@@ -1,9 +1,9 @@
 // cli-faults S1 (MAIL-a-619, MAIL-b-428): norn requeue re-points every waiter of the old id (each run condition kind) and keeps every
 // --after given (norn run --queue too); norn collide allow takes a home-prefixed case id (COL-b-n).
 // cli-faults S2 (RM-a-130, RM-a-135): a chat collide act takes COL-b-n too; an fyi notice takes a home-prefixed record id (Q-a-12).
-// cli-faults S3 (RM-a-130, RM-a-135): a brief heading, a plan review, a record's weight, a legacy roadmap row and K22's cite each take one too.
+// cli-faults S3 (RM-a-130, RM-a-135): a brief heading, a plan review, a record's weight and K22's cite each take one too.
 // reads: engine/lib/after.mjs, engine/lib/collide.mjs, engine/lib/intents.mjs, engine/lib/chatact.mjs, engine/lib/notify.mjs, engine/lib/critique.mjs,
-// engine/lib/recordweight.mjs, engine/lib/adopt.mjs, engine/lib/slop/rules/K22.json
+// engine/lib/recordweight.mjs, engine/lib/slop/rules/K22.json
 // cli-faults S4 (RM-a-130, RM-a-135): NID in the browser-safe lib/nid.mjs; the Docs cue, a chat line, prose, the Records note index
 // and the instructions lint, stated dates and paragraph cites take DIR-a-12 / DEC-b-5 too. reads: engine/lib/nid.mjs, engine/dash/docs.mjs,
 // engine/dash/home.mjs, engine/dash/prose.mjs, engine/dash/server.mjs, engine/lib/instructions.mjs
@@ -22,7 +22,6 @@ import { cliPlan } from '../engine/lib/chatact.mjs';
 import { notify } from '../engine/lib/notify.mjs';
 import { critiquePrompt } from '../engine/lib/critique.mjs';
 import { recordWeights } from '../engine/lib/recordweight.mjs';
-import { catalogueOf } from '../engine/lib/adopt.mjs';
 import { loadRules, patterns } from '../engine/lib/slop/check.mjs';
 import { decorate } from '../engine/dash/docs.mjs';
 import { renderThread } from '../engine/dash/home.mjs';
@@ -122,13 +121,6 @@ test('a record that cites a home-prefixed directive (DIR-a-5) weighs it', () => 
   const items = { 'DIR-a-5': { id: 'DIR-a-5', kind: 'directive', state: 'active', created: '2026-12-01T00:00:00Z' },
     'Q-b-2': { id: 'Q-b-2', kind: 'question', data: { body: 'under DIR-a-5' } } };
   assert.equal(recordWeights(items)['DIR-a-5'].cited.records, 1);
-});
-
-test('a legacy roadmap row links and drops by a home-prefixed id (DEC-b-3, RUN-a-9)', () => {
-  const text = '## 1 Theme\n\n| Item | Status |\n|---|---|\n| Thing | dropped, see DEC-b-3 and RUN-a-9 |\n';
-  const it = catalogueOf(text, { ids: ['DEC-b-3', 'RUN-a-9'] }).themes[0].items[0];
-  assert.deepEqual(it.links, ['dec:DEC-b-3', 'run:RUN-a-9']);
-  assert.equal(it.dropped?.ref, 'DEC-b-3');
 });
 
 test('K22 passes a line citing an open home-prefixed item (RM-a-130); its cite id is NID in JSON', () => {

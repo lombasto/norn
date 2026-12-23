@@ -1,7 +1,6 @@
 // META-ADOPT A1 (meta-adopt SPEC sec. 2-6): starting a project, or adopting an existing repo.
 //   scan(root)              -> FACTS: what the engine knows about a repo for free (git + tracked files only, read-only, no model)
 //   importPlan(text, o)     -> a `norn road apply` plan from a hand-kept planning file (adopt's scan reads one with it)
-//   catalogueOf(text, o)    -> the plan from a hand-kept catalogue: the rows of its Status-column tables (importLegacy: `norn road import --legacy`)
 // Only tracked files are read (git ls-tree / git show <branch>:path): an untracked or ignored file (.env, node_modules) is never opened.
 // The engine names no project: every project fact comes from the repo or project.json.
 import path from 'node:path';
@@ -11,8 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, readEvents, recordsFile, fold, loadState, withLock, withLockAsync, idPrefix } from './records.mjs';
 import { plainRead } from './livestate.mjs';
-import { NID } from './nid.mjs';
-import { loadRoadmap, world, goneLinks, planEvents, checkLinks, buildTree, writeRoadmapView, writeRoadmapViewAsync, roadmapViewPath } from './roadmap.mjs';
+import { loadRoadmap, planEvents, checkLinks, buildTree, writeRoadmapView, writeRoadmapViewAsync, roadmapViewPath } from './roadmap.mjs';
 import { laneSteps, LANE_IO } from './lanenew.mjs';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { writeBudget, writeBudgetAsync, withDefaults } from './policy.mjs';
@@ -208,158 +206,6 @@ export function importPlan(text, o = {}) {
     }
   });
   return { themes: themes.filter(t => t.items.length), count };
-}
-
-// ---------- the legacy catalogue mode (META-ROADMAP S4, SPEC sec. 5: `norn road import --legacy`) ----------
-// A long-kept catalogue: "## N. Title" sections, each with tables whose header names a Status column. Only those table rows are
-// items (bullets, numbered lists and dated notes are prose; a table with no Status column is an inventory, not items). A section
-// whose title starts with an archive word is skipped unless o.sections names it. Links are only what resolves (o.ids, o.branches,
-// o.shas, o.docs, o.lanes: lists, maps or functions); what does not resolve is listed per item as `unresolved` for the review.
-const ARCHIVE = /^(superseded|archive|archived|old\b|history)/i;
-const LINK_OF = { DIR: 'dir', DEC: 'dec', Q: 'q', RUN: 'run', DLV: 'dlv', EP: 'ep' };
-// a row's record ids, a home's too (DEC-b-3: NID); the drop ref is a directive or decision
-const idsRe = ps => new RegExp(`(?<![\\w-])(?:${ps.map(NID).join('|')})(?![\\w-])`, 'g');
-const LINK_ID = idsRe(Object.keys(LINK_OF)), REF_ID = idsRe(['DIR', 'DEC']);
-const BRANCH_PREFIXES = ['feat', 'feature', 'fix', 'bugfix', 'hotfix', 'release'];
-const resolver = v => (typeof v === 'function' ? v : Array.isArray(v) ? (x => (v.includes(x) ? x : null)) : v ? (x => v[x] ?? null) : (() => null));
-const cleanCell = s => String(s).replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
-/** a row's typed word: at the cell start, else the first ladder word written in capitals in the cell's first 160 chars */
-const ladderWord = cell => {
-  const w = wordOf(cell);
-  if (w) return w.word;
-  const m = new RegExp(`(?<![A-Za-z])(${WORDS.map(x => x.replace(/'/g, "['’]")).join('|')})(?![A-Za-z])`).exec(cell.slice(0, 160));
-  return m ? m[1].replace('’', "'") : null;
-};
-/** a short title: the item cell up to its first " (", ": ", " - ", " = ", "; " (when that leaves 4+ chars; a one-word head before
- *  ": " / " = " keeps the next clause: "LIGHTING = one path"), at most 78 chars */
-const SEPS = [' (', ': ', ' - ', ' = ', '; '];
-const cutAt = (t, from) => SEPS.map(s => [t.indexOf(s, from), s]).filter(([i]) => i >= from).sort((a, b) => a[0] - b[0])[0];
-const shortTitle = cell => {
-  let t = cell;
-  const c = cutAt(t, 4);
-  if (c) {
-    const [i, s] = c, head = t.slice(0, i), more = !/\s/.test(head) && (s === ': ' || s === ' = ') ? cutAt(t, i + s.length + 1) : null;
-    t = more ? t.slice(0, more[0]) : c && !/\s/.test(head) && (s === ': ' || s === ' = ') ? t : head;
-  }
-  return t.length > 78 ? t.slice(0, 75).replace(/\s+\S*$/, '') + ' ...' : t;
-};
-const sectionKey = h => { const m = /^(\d+[a-z]?)[.)]?\s+(.*)$/i.exec(h); return m ? { num: m[1].toLowerCase(), title: m[2] } : { num: null, title: h }; };
-
-export function catalogueOf(text, o) {
-  const file = o.file || 'ROADMAP.md';
-  const ids = resolver(o.ids), branch = resolver(o.branches), sha = resolver(o.shas), doc = resolver(o.docs), lane = resolver(o.lanes);
-  const known = Array.isArray(o.branches) ? o.branches : o.knownBranches || [];
-  const prefixes = [...new Set([...BRANCH_PREFIXES, ...known.filter(b => b.includes('/')).map(b => b.split('/')[0])])];
-  const BR = new RegExp(`(?<![\\w/.-])(?:${prefixes.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\/[A-Za-z0-9][\\w.\\/-]*[A-Za-z0-9]`, 'g');
-  const want = (o.sections || []).map(s => String(s).trim().toLowerCase()).filter(Boolean);
-  const themes = [], misses = [], lines = String(text).replace(/\r\n/g, '\n').split('\n');
-  let theme = null, cols = null, count = 0;
-  const linksOf = (raw, statusCell) => {
-    const links = [], unresolved = [], add = (t, ok) => { const L = ok ? links : unresolved; if (!links.includes(t) && !unresolved.includes(t)) L.push(t); };
-    for (const m of raw.matchAll(LINK_ID)) add(`${LINK_OF[m[0].split('-')[0]]}:${m[0]}`, !!ids(m[0]));
-    for (const m of raw.matchAll(BR)) {
-      const b = m[0].replace(/[.]+$/, ''), ok = !!branch(b);
-      add('branch:' + b, ok);
-      const l = ok ? lane(b) : null;
-      if (l) add('lane:' + l, true);
-    }
-    for (const m of raw.matchAll(/(?<![\w-])[0-9a-f]{7,40}(?![\w-])/g)) if (/\d/.test(m[0]) && /[a-f]/.test(m[0]) && sha(m[0])) add('sha:' + m[0], true);
-    for (const m of raw.matchAll(/(?<![\w.\/-])(?:[\w.-]+\/)*[\w.-]+\.md(?![\w-])/g)) { const p = doc(m[0]); add('doc:' + (p || m[0]), !!p); }
-    const ref = [...statusCell.matchAll(REF_ID), ...raw.matchAll(REF_ID)].map(m => m[0]).find(id => ids(id));
-    return { links, unresolved, ref };
-  };
-  lines.forEach((l, i) => {
-    const h = /^(#{2,4})\s+(.*)$/.exec(l);
-    if (h) {
-      cols = null;
-      if (h[1] !== '##') return;   // a ### sub-heading stays in its section
-      const { num, title } = sectionKey(h[2].trim());
-      const short = shortTitle(title.replace(/\s+\(.*$/, '').trim()) || title;
-      const take = want.length ? want.includes(num ?? '\u0000') || want.some(w => short.toLowerCase() === w || title.toLowerCase().startsWith(w)) : !ARCHIVE.test(title);
-      theme = take ? { title: short, ...(short !== title ? { note: title.slice(0, 4000) } : {}), items: [] } : null;
-      if (theme) themes.push(theme);
-      return;
-    }
-    const row = /^\s*\|(.*)\|\s*$/.exec(l);
-    if (!row) { cols = null; return; }   // a table ends at the first line that is not a row
-    const cells = row[1].split('|').map(c => c.trim());
-    if (/^[\s|:-]+$/.test(row[1])) return;   // the header separator
-    const next = lines[i + 1] || '';
-    if (/^\s*\|[\s|:-]+\|\s*$/.test(next)) {   // a header row
-      const si = cells.findIndex(c => /^status$/i.test(cleanCell(c)));
-      cols = si < 0 ? { status: -1 } : { status: si, title: cells.findIndex((c, j) => j !== si) };
-      return;
-    }
-    if (!theme || !cols || cols.status < 0) return;
-    const titleCell = cleanCell(cells[cols.title] ?? ''), statusCell = cleanCell(cells[cols.status] ?? '');
-    if (!titleCell) { misses.push({ line: i + 1, theme: theme.title, why: 'no item text' }); return; }
-    const word = ladderWord(statusCell);
-    const { links, unresolved, ref } = linksOf(l, statusCell);
-    const title = shortTitle(titleCell);
-    const note = [titleCell !== title ? titleCell : '', statusCell ? 'Status: ' + statusCell : '',
-      ...cells.filter((c, j) => j !== cols.title && j !== cols.status && cleanCell(c) && cleanCell(c) !== '-').map(cleanCell)].filter(Boolean).join('\n');
-    theme.items.push({ title: title.slice(0, 200), ...(note ? { note: note.slice(0, 4000) } : {}), links,
-      ...(unresolved.length ? { unresolved } : {}), legacy: { word: word || null, text: l.trim().slice(0, 2000), line: i + 1, file },
-      ...(word === 'DROPPED' && ref ? { dropped: { why: ('legacy row: ' + statusCell).slice(0, 300), ref } } : {}) });
-    count++;
-  });
-  return { themes: themes.filter(t => t.items.length), count, misses };
-}
-
-/**
- * `norn road import --legacy <file>` (IO): the catalogue plan of a project's hand-kept file, every link resolved the way `norn road
- * apply` checks it (roadmap goneLinks over the state, the deliverables and the project's repo); docs found under the project root,
- * beside the file or beside the root. Each item that shares work (lane / branch / run / DLV / epic) with an existing open item names it in `overlaps`
- * (the review merges or keeps both). A dry run: writes no record.
- */
-export function importLegacy(stateDir, { project = {}, file, sections = [], git } = {}) {
-  const text = fs.readFileSync(file, 'utf8');
-  const W = world({ stateDir, project, ...(git ? { git } : {}) });
-  const ok = term => !goneLinks([term], W).length;
-  let refs = [];
-  if (W.repo) {
-    const r = spawnSync('git', ['-C', W.repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 1 << 26 });
-    refs = [...new Set(String(r.stdout || '').split(/\r?\n/).map(s => s.trim().replace(/^origin\//, '')).filter(s => s && !/HEAD$/.test(s)))];
-  }
-  // a doc is looked up under the root, beside the file, then beside the root (notes kept in sibling dirs of the checkout)
-  const root = project.root ? path.resolve(project.root) : null, here = path.dirname(path.resolve(file));
-  const docOf = tok => {
-    for (const base of [root, here, root && path.dirname(root)].filter(Boolean)) {
-      const p = path.resolve(base, tok);
-      if (!fs.existsSync(p)) continue;
-      const rel = root ? path.relative(root, p) : null;
-      return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : p).replace(/\\/g, '/');
-    }
-    return null;
-  };
-  const laneOf = b => {
-    const s = b.split('/').pop();
-    if (ok('lane:' + s)) return s;
-    return (W.dlvByBranch[b] || []).map(d => d.lane).find(Boolean) || null;
-  };
-  const plan = catalogueOf(text, { file: path.basename(file), sections, ids: id => ok(`${LINK_OF[id.split('-')[0]]}:${id}`),
-    branches: b => ok('branch:' + b), shas: x => ok('sha:' + x), docs: docOf, lanes: laneOf, knownBranches: refs });
-  const R = loadRoadmap(stateDir), WORK = /^(lane|branch|run|dlv|ep):/;
-  const open = Object.values(R.items).filter(i => i.state === 'open' && i.kind === 'item');
-  for (const t of plan.themes) for (const it of t.items) {
-    const hits = open.filter(i => i.links.some(x => WORK.test(x) && it.links.includes(x))).map(i => i.id);
-    if (hits.length) it.overlaps = hits;
-  }
-  return plan;
-}
-
-/** the review summary `norn road import --legacy` prints (one line per item: line, word, title, links, unresolved, overlaps) */
-export function renderImport(plan) {
-  const rows = plan.count + plan.misses.length, pct = rows ? Math.round((plan.count / rows) * 1000) / 10 : 0;
-  const out = [`placed ${plan.count} of ${rows} rows (${pct} %); ${plan.themes.length} theme${plan.themes.length === 1 ? '' : 's'}; ${plan.misses.length} not placed`];
-  for (const t of plan.themes) {
-    out.push('', `## ${t.title} (${t.items.length})`);
-    for (const it of t.items) out.push(`L${it.legacy.line}  ${(it.legacy.word || '-').padEnd(18)}  ${it.title}  links: ${it.links.join(', ') || '-'}`
-      + (it.unresolved?.length ? `; unresolved: ${it.unresolved.join(', ')}` : '') + (it.overlaps?.length ? `; overlaps: ${it.overlaps.join(', ')}` : '')
-      + (it.dropped ? `; drop (${it.dropped.ref})` : ''));
-  }
-  if (plan.misses.length) out.push('', ...plan.misses.map(m => `not placed: L${m.line} (${m.theme}): ${m.why}`));
-  return out.join('\n');
 }
 
 // ---------- the draft: six parts (SPEC sec. 2) ----------
