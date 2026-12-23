@@ -118,8 +118,9 @@ export function testsHook(p, policy, spec, { run = null, state = null, rule = ()
   return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, ran: tr?.ran, pages: tr?.pages, named, cwd: p.cwd || wt || '.' });
 }
 const isFileIn = (dir, w) => { try { return fs.statSync(path.resolve(dir, w)).isFile(); } catch { return false; /* the hook must answer whatever the disk says: a word it cannot stat (missing, EACCES) is no file the Tests line names */ } };
+const tempOf = spec => (spec.state && (spec.lane || spec.run) ? runTemp(spec) : null);
 // the folders a run may write beside its worktree: addDirs, the NOTES folder (its shots sit there too), its lane's temp folder
-const beside = spec => [...(spec.addDirs || []), ...(spec.notes ? [path.dirname(path.resolve(spec.notes))] : []), ...(spec.state && (spec.lane || spec.run) ? [runTemp(spec)] : [])];
+const beside = spec => [...(spec.addDirs || []), ...(spec.notes ? [path.dirname(path.resolve(spec.notes))] : []), tempOf(spec)].filter(Boolean);
 /** the folders a run may write (RM-a-117: a brief inside one cannot widen the Done check's Scope) */
 export const ownDirs = spec => [spec.worktree, ...beside(spec)];
 
@@ -154,7 +155,7 @@ export function launchScope(o) {
 
 /** scopeRule of a run's spec: its base (the queued copy, else the launch Scope), its brief, its own folders */
 const ruleOf = spec => scopeRule(spec.dod?.ready?.scope ?? spec.launch_scope ?? null, spec.brief, ownDirs(spec));
-/** what one run may touch: { worktree, free (normalised: the folders beside it), scope (scopeRule's, else the subdir, else []),
+/** what one run may touch: { worktree, free (normalised: the folders beside it), temp (of them, its lane's temp folder), scope (scopeRule's, else the subdir, else []),
  *  added + why (entries added to the brief that do not count), pushMain, shown }; r: ruleOf(spec) when already read. A brief that
  *  cannot be read or lost its Scope: line throws: its Scope is unknown, never "no Scope" (scopeCheck refuses with the reason) */
 export function scopeOf(spec, r = ruleOf(spec)) {
@@ -162,7 +163,7 @@ export function scopeOf(spec, r = ruleOf(spec)) {
   const free = beside(spec).map(norm);
   // a monorepo project's run (spec.subdir) whose brief names no Scope: stays inside the project's folder
   const own = r.scope.length ? r.scope : spec.subdir ? [spec.subdir] : [];
-  return { worktree: norm(spec.worktree), free, scope: own, added: r.why ? r.added : [], why: r.why ?? null, pushMain: mayPushMain(spec), shown: ownDirs(spec).map(fwd) };
+  return { worktree: norm(spec.worktree), free, temp: tempOf(spec) && norm(tempOf(spec)), scope: own, added: r.why ? r.added : [], why: r.why ?? null, pushMain: mayPushMain(spec), shown: ownDirs(spec).map(fwd) };
 }
 
 // hook-fast S1: what norn-hook needs to pass a call without Node (<state>/runs/<run>.scope.json, written at launch beside the spec):
@@ -275,9 +276,9 @@ function strays(dir, [part, ...more], own) {
   try { found = fs.readdirSync(dir, { withFileTypes: true }).filter(e => (g < 0 ? fold(e.name) === name : fold(e.name).startsWith(name))); } catch { return false; /* no folder there: it finds nothing */ }
   return more.length ? found.some(e => strays(e.isSymbolicLink() ? norm(realPath(path.join(dir, e.name))) : `${dir}/${fold(e.name)}`, more, own)) : out && found.length > 0;
 }
-/** what is wrong with a recursive delete of one word: 'unknown' | 'outside' | 'link' (it goes through one that leads out); null = nothing */
+/** what is wrong with a recursive delete of one word: 'unknown' | 'outside' | 'link' (it goes through one that leads out) | 'whole' (all of the lane's temp folder); null = nothing */
 function fault(w, sh, c) {
-  const own = [c.worktree, ...c.free], real = own.map(r => norm(realPath(r)));
+  const own = [c.worktree, ...c.free], real = own.map(r => norm(realPath(r))), temp = c.temp && norm(realPath(c.temp));
   const paths = expand(w, sh)?.filter(Boolean).map(t => native(t, sh));   // an empty word deletes nothing
   if (!paths || paths.includes(null)) return 'unknown';
   for (const t of paths) {
@@ -287,6 +288,7 @@ function fault(w, sh, c) {
     const into = g >= 0 || /(^|[\\/])\.{0,2}$/.test(dir);   // what is in the folder goes; else the word itself, and of a link only the link
     for (const from of path.isAbsolute(dir) ? ['.'] : sh.cwd) {
       const abs = path.resolve(from, dir), at = norm(into ? onDisk(from, dir) : path.join(onDisk(from, path.dirname(dir)), path.basename(abs)));
+      if (at === temp && !/[\p{L}\p{N}]/u.test(plain(rest).replace(/\[[^\]]*\]/g, ''))) return 'whole';
       if (!within(abs, own)) return 'outside';
       if (!real.some(r => under(at, r)) || strays(at, rest.split(/[\\/]+/).filter(x => x !== '.'), real)) return 'link';
     }
@@ -304,6 +306,7 @@ function checkTarget(w, sh, c) {
     [sh.cwd?.length > 1 && passes({ cwd: sh.cwd.slice(-1) }), `: the cd before it may have failed, and the path then counts from another folder: join the two with &&, or write the path out, as in "${T}/name"`],
     [bad === 'unknown' && loop, `: Norn cannot tell where that is ($${loop} changes in a loop): write the names out, as in \`rm -rf dist build\``],
     [bad === 'unknown', `: Norn cannot tell where that is (an unknown variable or directory): write the path out, as in "${T}/name"`],
+    [bad === 'whole', ` is all of your lane's temp folder, and another run of the lane may work in it: delete there by name, as in "${T}/name"`],
     [bad === 'link', ` goes through a link that leads outside this run's working directories (${dirs}): delete the link itself, with no slash behind it`],
     [true, ` is outside this run's working directories (${dirs}): delete only inside those; ${T} is your lane's own folder`]].find(([is]) => is);
   return no('H-rm-outside', `rm -r ${text}${why}`);

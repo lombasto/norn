@@ -194,6 +194,13 @@ test('rm -rf in the lane\'s own temp folder passes, however the command names it
     'S=$TEMP/a; bash -c \'rm -rf "$S"\'', 'S=$TEMP/a rm -rf "$S"', 'S=$TEMP/a; unset S; rm -rf "$S/x"', 'rm -rf "$NORN_SCOPE_TEST_UNSET/x"', 'rm -rf "${S:-/x}"']) refusedBy(run(cmd), /cannot tell where that is .*as in "\$TEMP\/name"/);
 });
 
+test('all of the lane\'s temp folder is no target, however it is written: another run of the lane may work in it, so a run deletes there by name', () => {
+  const { T, run, ps } = shellWorld(), whole = T => new RegExp(`is all of your lane's temp folder, and another run of the lane may work in it: delete there by name, as in "\\$${T}/name"$`);
+  table(run, [[whole('TEMP'), 'rm -rf "$TEMP"', 'rm -rf "$TEMP/"', 'rm -rf "$TEMP"/*', 'rm -rf "$TEMP"/x/..', 'cd "$TEMP" && rm -rf ./*', 'cd "$TEMP"; rm -rf *', 'X=; rm -rf "$TEMP/$X"', `rm -rf "${fwd(T)}"`],
+    [null, 'rm -rf "$TEMP"/x*', 'cd "$TEMP" && rm -rf a b']]);
+  table(ps, [[whole('env:TEMP'), 'Remove-Item -Recurse -Force $env:TEMP', 'Remove-Item -Recurse "$env:TEMP/*"']]);
+});
+
 // PowerShell has no $TEMP: "$TEMP/x" is /x there, at the root of the drive
 test('PowerShell: only $env:NAME is the environment; a bare name, one the text sets, an expression and a drive that is no folder are refused, and the refusal names $env:TEMP', () => {
   const { run, ps } = shellWorld();
