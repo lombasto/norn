@@ -176,7 +176,8 @@ function* housekeeping(x, repo, store) {
   const remove = () => {
     const r = x.git(repo, ['maintenance', 'run', '--quiet'], { status: true, allowFail: true, timeout: HOUSE_H * 3600e3 });
     if (!r) return `git was not done in ${HOUSE_H} h${removeDir(lock) ? ' and left its lock' : ''}`;
-    return r.code ? `git maintenance ended with ${r.code}: ${r.err.trim().split('\n')[0]}` : due(count()) ? 'git left the objects as they are' : null;
+    const left = count();   // still many is no failure: what nothing names stays loose for a while
+    return r.code ? `git maintenance ended with ${r.code}: ${r.err.trim().split('\n')[0]}` : due(left) && left.count >= c.count && left.packs >= c.packs ? 'git left the objects as they are' : null;
   };
   yield { path: fwd(store), n: c.count + c.packs, note: `${c.count} loose objects and ${c.packs} packs, into few packs (git maintenance run)`, size: () => ({ bytes: c.size * 1024 }), remove };
 }

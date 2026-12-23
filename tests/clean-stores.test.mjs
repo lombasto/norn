@@ -131,8 +131,8 @@ test('git\'s own housekeeping: the lock and the half-written packs of one that w
   fastRepo(f.repo, [1, 2].map(n => ({ ref: 'main', msg: `c${n}`, files: { 'a.mjs': `${n}\n` }, ...(n > 1 ? { from: 0 } : {}) })), { autocrlf: false });
   const n = () => Number(/^count: (\d+)/m.exec(real(f.repo, ['count-objects', '-v']))[1]), loose = n(); assert.ok(loose > 3);
   // the count is a big repository's until git has done its work: 6,700 real objects cost a minute
-  const git = ends => { let done = false; return Object.assign((repo, args, o) => { if (args[0] === 'maintenance') { assert.equal(o.timeout, 6 * 3600e3); done = ends !== 'nothing'; return ends === 'cut' ? (put(lock), null) : ends === 'nothing' ? { code: 0, out: '', err: '' } : real(repo, args, { ...o, env }); }
-    return args[0] === 'count-objects' && !done ? 'count: 7000\nsize: 2048\nin-pack: 0\npacks: 3\n' : real(repo, args, o); }, { calls: 0 }); };
+  const git = ends => { let done = false; return Object.assign((repo, args, o) => { if (args[0] === 'maintenance') { assert.equal(o.timeout, 6 * 3600e3); done = ends !== 'nothing'; return ends === 'cut' ? (put(lock), null) : ends ? { code: 0, out: '', err: '' } : real(repo, args, { ...o, env }); }
+    return args[0] === 'count-objects' && (!done || ends === 'some') ? `count: ${done ? 6900 : 7000}\nsize: 2048\nin-pack: 0\npacks: ${done ? 4 : 3}\n` : real(repo, args, o); }, { calls: 0 }); };
   const goes = { [G]: '7000 loose objects and 3 packs, into few packs (git maintenance run)' }, cut = { [`${G}/maintenance.lock`]: 'the lock of a git housekeeping that was cut 19 days ago: git has done none since', [`${G}/pack`]: 'half-written packs of a git that was cut: .tmp-12-pack-ab.pack, tmp_pack_Ab12cD' };
   assert.deepEqual(f.pass('git'), {}, 'nothing due');
   const half = [pack('tmp_pack_Ab12cD', 2), pack('.tmp-12-pack-ab.pack', 2)], stays = [pack('tmp_pack_x9x9x9', 0.5), pack(`pack-${'a'.repeat(40)}.pack`, 90)];
@@ -141,6 +141,7 @@ test('git\'s own housekeeping: the lock and the half-written packs of one that w
   assert.deepEqual([has(lock), half.every(has), n()], [true, true, loose], 'a look changes nothing');
   assert.deepEqual(f.pass('git', {}, { git: git('nothing'), apply: true }), { ...cut, [G]: 'git left the objects as they are' }); assert.deepEqual([half.some(has), stays.every(has)], [false, true]);
   assert.deepEqual([f.pass('git', {}, { git: git('cut'), apply: true }), has(lock)], [{ [G]: 'git was not done in 6 h' }, false]);
+  assert.deepEqual(f.pass('git', {}, { git: git('some'), apply: true }), goes, 'packed what is named: what nothing names stays loose, over the limit too');
   assert.deepEqual(f.pass('git', {}, { git: git(), apply: true }), goes); assert.equal(n(), 0);
   assert.match(real(f.repo, ['log', '--format=%s', 'main']), /^c2\nc1\n$/);
   // due by its packs alone: they count, and the first notice names no size, which would be 0
