@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
+import { runs, shell } from '../engine/lib/shelltext.mjs';
 import { HOOK_RULES, hookRules, ruleHook, commandsOf, scopeCheck, refusals, writeScopeFile, scopeFile, refusalFeed } from '../engine/lib/scope.mjs';
 
 const bash = (command, tool = 'Bash') => ({ tool_name: tool, tool_input: { command } });
@@ -38,6 +39,19 @@ test('commandsOf: every command of a line - segments, env and the WRAP words str
   assert.deepEqual(heads('bash -c "cd x && git stash"'), ['cd x', 'git stash']);
   assert.deepEqual(heads('cmd /c git stash list'), ['git stash list']);
   assert.deepEqual(heads('powershell -Command "git stash"'), ['git stash']);
+});
+
+test('the walk of a line ends whatever its functions, traps, aliases and loops come back to, and what stands in them is still seen', () => {
+  const MOST = 20_000, cwd = mkTmp('scope-walk-');
+  const walk = (text, ps = false) => { const it = runs(text, shell({ cwd, ps })), seen = new Set(); let n = 0; for (let x = it.next(); !x.done && n < MOST; x = it.next()) { n++; seen.add(x.value.name); } return { n, seen }; };
+  const many = `f() { ${'f; '.repeat(20)}}; f`, loops = 'abcde'.split('').reduce((inner, k) => `for ${k} in 1 2; do ( ${inner} ); cd x; done`, 'rm y');
+  for (const c of ['f() { trap f EXIT; rm y; }; f', 'f() { alias x=f; rm y; }; f', 'f() { g() ( f; rm y; ); }; f', `x='trap "$y" EXIT; rm y'; y='trap "$x" EXIT'; trap "$x" EXIT`, `${many}; g() { rm y; }; g`, loops]) {
+    const { n, seen } = walk(c);
+    assert.ok(n < MOST, `${n} commands: ${c}`);
+    assert.ok(seen.has('rm'), c);
+  }
+  assert.ok(walk('function f { trap { f }; Remove-Item y }; f', true).seen.has('remove-item'));
+  for (const c of ['function name\\', 'name\\']) for (const ps of [false, true]) assert.ok(walk(c, ps).n < 3, c);   // a text that ends in a sign that wants one more
 });
 
 test('a command rule: git stash in any segment and behind any wrapper is refused with its say and recorded with its rule; look-alikes pass', () => {
