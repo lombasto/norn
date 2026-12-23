@@ -370,10 +370,10 @@ export const hasInstallTarget = project => deliverableConfig(project || {}).targ
  * home's: no git from here, only what its record says - LANE-TRUTH: landed by the one rule (dlvmerge.mjs landedOf: a merge that home
  * latched, or superseded) = merged and at its target; else done (the Inbox listed 133 of home a's merged DLVs as DONE, not merged).
  * RM-b-69: a dropped one = done, at its end (ended, not landed), with its why. road-hardening S1: a reverted one = done, with its revert. */
-export const dlvCopyRow = it => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null, rv = revertOf(it), done = lastEv(it, ['done', 'create']); return { id: it.id, home: it.home, readonly: true, record_state: it.state,
+export const dlvCopyRow = (it, now = Date.now()) => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null, su = it.state === 'superseded' ? lastEv(it, ['supersede']) : null, rv = revertOf(it), done = lastEv(it, ['done', 'create']), done_utc = done?.data?.done_utc ?? done?.ts ?? it.created; return { id: it.id, home: it.home, readonly: true, record_state: it.state,
   state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l || !!dr, ...(dr ? { dropped: { why: dr.data.why, by: dr.by, at: dr.ts } } : {}), ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
-  ...(it.state === 'superseded' ? { superseded: true } : {}), ...(rv ? { reverted: rv } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: done?.data?.run ?? null,
-  delivers: deliversOf(it) ?? '', done_utc: done?.data?.done_utc ?? done?.ts ?? it.created, merges: mergeTimes(it) }; };
+  ...(su ? { superseded: { by: su.data.by, why: su.data.why, at: su.ts } } : {}), ...(rv ? { reverted: rv } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: done?.data?.run ?? null,
+  delivers: deliversOf(it) ?? '', done_utc, days: +((now - Date.parse(done_utc)) / DAY).toFixed(1), merges: mergeTimes(it) }; };
 // road-hardening S3: a project's D4 idle thresholds (policy.roadmap, read as stuckPolicy reads policy.stuck) -> worldOf's idle part
 const idleOf = policy => { const r = { ...POLICY_DEFAULTS.roadmap, ...(policy?.roadmap || {}) }; return { days: r.idle_days, now: r.idle_now_days }; };
 /** worldOf() filled from the state dir, the deliverables view and git (the engine's scanRepo; branch / sha facts asked lazily) */
@@ -447,7 +447,7 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
     return shaMemo[x];
   };
   const docs = p => fs.existsSync(path.isAbsolute(p) ? p : path.join(project.root || path.dirname(path.resolve(stateDir)), p));
-  rows = [...rows, ...copyItems(stateDir, 'deliverable').map(dlvCopyRow)];
+  rows = [...rows, ...copyItems(stateDir, 'deliverable').map(it => dlvCopyRow(it, now))];
   const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, own, scan: runFact, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
   W.repo = cfg.repo || null;
   return W;

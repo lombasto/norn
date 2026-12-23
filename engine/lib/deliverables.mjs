@@ -228,9 +228,10 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const supEv = it.state === 'superseded' ? lastEv(it, ['supersede']) : null;
     // RM-b-69: dropped = terminal too, but ENDED, not landed: at its end (out of the default list), never due / resolved / rehearsed / merged
     const dropEv = it.state === 'dropped' ? lastEv(it, ['drop']) : null, dropped = dropEv ? { why: dropEv.data.why, by: dropEv.by, at: dropEv.ts } : null, ended = !!(supEv || dropEv);
-    // the PR norn merge-land opened (lastPr), since = merge-land's record of it, stuck = open past policy.pr.stuck_h
-    const lp = lastPr(it, prCache, tries)?.pr;
-    const pr = lp ? { ...lp, stuck: ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
+    // the PR norn merge-land opened (lastPr), since = merge-land's record of it, stuck = open past policy.pr.stuck_h. Of a landed deliverable a PR GitHub
+    // was never asked about merged with it (prsOf's rule), and an ended one waits for no PR: 43 rows read "merged ... PR open (stuck)", 22 December
+    const lp = lastPr(it, prCache, tries)?.pr, landed = !!(m || supEv);
+    const pr = lp ? { ...lp, state: landed && !lp.at ? 'merged' : lp.state, stuck: !landed && !ended && ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
     const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
@@ -547,14 +548,15 @@ export const rehearsalWord = r => !r.rehearsal ? '' : r.rehearsal.clean ? 'clean
 /** RM-b-69 S2: a row's PR in words: PR #n | PR #n closed | PR #n open (stuck); pr-ask S4: + draft | auto-merge on | auto-merge refused (<words>);
  *  look-pr S4: + auto-merge held (<the hold's why>) */
 export const prWords = pr => `PR #${pr.number ?? '?'}${pr.state === 'closed' ? ' closed' : `${pr.stuck ? ' open (stuck)' : ''}${pr.draft ? ' draft' : pr.auto ? ' auto-merge on' : pr.held ? ` auto-merge held (${pr.held})` : pr.refused ? ` auto-merge refused (${pr.refused})` : ''}`}`;
-// one listing line: id, state, age, behind main, native, branch, its PR, how it merged / why Norn cannot tell, why it is not merged (not when
+// one listing line: id, state (superseded | dropped: ended, whatever git reads of its branch), age, behind main, native, branch, its PR, how it merged / why Norn cannot tell, why it is not merged (not when
 // that why is its open PR: the PR column already says so),
 // park / question, merge rehearsal, what it delivers
 export function formatDeliverable(r) {
-  const how = r.state === 'unknown' ? `${r.state_word}${r.ruling ? ` (ruling ${r.ruling})` : ''}` : r.merged_how === 'equivalent' || r.merged_how === 'ruling' ? `merged (${r.merged_how})` : '';
+  const over = r.superseded ? 'superseded' : r.dropped ? 'dropped' : null;
+  const how = over ? '' : r.state === 'unknown' ? `${r.state_word}${r.ruling ? ` (ruling ${r.ruling})` : ''}` : r.merged_how === 'equivalent' || r.merged_how === 'ruling' ? `merged (${r.merged_how})` : '';
   const flag = [how, r.why_not?.kind === 'pr' ? '' : r.why_not?.text, r.superseded ? `superseded by ${r.superseded.by}: ${r.superseded.why}` : r.dropped ? `dropped: ${r.dropped.why}` : r.park ? `parked ${Math.floor(r.park.days)}d${r.park.expired ? ' (expired)' : ''}: ${r.park.why}` : r.asked ? `asked ${r.asked}` : r.due ? 'DUE' : ''].filter(Boolean).join(' | ');
   const mt = rehearsalWord(r);
-  return [r.id, pad(r.state, 9), pad(`${r.days}d`, 7), pad(r.behind === null ? '' : `-${r.behind}`, 6), pad(r.native === null ? '?' : r.native ? 'native' : '', 6),
+  return [r.id, pad(over ?? r.state, 10), pad(`${r.days}d`, 7), pad(r.behind === null ? '' : `-${r.behind}`, 6), pad(r.native === null ? '?' : r.native ? 'native' : '', 6),
     pad(r.branch, 34), r.pr ? `${prWords(r.pr)} |` : '', flag ? flag + ' |' : '', mt ? mt + ' |' : '', pad(r.delivers, 80).trimEnd()].join(' ').replace(/ +\| ?$/, '');
 }
 

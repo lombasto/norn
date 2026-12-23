@@ -13,7 +13,8 @@ import { landedOf, dlvMerged } from '../engine/lib/dlvmerge.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
-import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone, formatDeliverable } from '../engine/lib/deliverables.mjs';
+import { renderDeliverable } from '../engine/dash/ui.mjs';
 import { dlvCopyRow } from '../engine/lib/roadmap.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
 import { claimFree } from '../engine/lib/tick.mjs';
@@ -73,6 +74,21 @@ test('rm26: a superseded deliverable whose PR merged long ago ships, is supersed
   const repo = mkTmp('lt-rm26-repo-'); g(repo, 'init', '-q', '-b', 'main'); write(repo, 'a', 'a'); commitAll(repo, 'init');
   const rows = deliverablesView({ stateDir: state, project: { name: 't', root: repo, deliverables: { target: 'main' } }, now: NOW }).rows;
   assert.equal(rows[0].prs[0].state, 'merged');
+  // 22 December: 43 landed ones read "PR #28 open (stuck)" and nine superseded ones "cannot tell if merged"
+  assert.deepEqual([rows[0].pr.state, rows[0].pr.stuck], ['merged', false], 'nobody asked GitHub about it: it merged with its deliverable, it is not stuck');
+  assert.match(formatDeliverable(rows[0]), /^\S+ superseded .*PR #28 \| superseded by 3a55f8fc8: its branch merged on main as PR #28/);
+  const html = renderDeliverable({ ...rows[0], state: 'unknown' }, { now: NOW });
+  assert.match(html, /superseded<\/span>[^]*by <span class="mono">3a55f8fc8<\/span>: its branch merged on main/); assert.doesNotMatch(html, /cannot tell<|deliverables ask|deliverables park/);
+});
+
+test('a merged deliverable whose PR GitHub was never asked about: the PR merged with it, not open for days', () => {
+  const state = mkTmp('lt-asked-'), repo = mkTmp('lt-asked-repo-'); g(repo, 'init', '-q', '-b', 'main'); write(repo, 'a', 'a'); commitAll(repo, 'init');
+  const d = dlv(state, 'x', { repo: repo.replace(/\\/g, '/') }, -200); prEv(state, d, 24, -199);
+  const row = () => deliverablesView({ stateDir: state, project: { name: 't', root: repo, deliverables: { target: 'main' } }, now: NOW }).rows[0];
+  assert.deepEqual([row().pr.state, row().pr.stuck], ['open', true], 'not merged, open past policy.pr.stuck_h');
+  mergedEv(state, d, 24, -190);
+  assert.deepEqual([row().state, row().pr.state, row().pr.stuck], ['merged', 'merged', false]);
+  assert.match(formatDeliverable(row()), /merged .*PR #24/); assert.doesNotMatch(formatDeliverable(row()), /open|stuck/);
 });
 
 test('solve-shack model-tab-residual-trail: parked "archive refused" with DLV-24 merged -> asks nothing until the scan, Finished on the landing, archives', () => {
@@ -124,6 +140,9 @@ test('a deliverable copy: another home\'s merged DLV is merged and at its target
   const redone = dlvCopyRow(copy([{ ev: 'merged', ts: 't', data: { how: 'pr', pr: 7 } }, { ev: 'done', ts: 't2', data: {} }]));
   assert.equal(redone.state, 'done', 'a DONE after the merge = new work, not merged');
   assert.equal(mergeBacklog([m]).n, 0, 'a merged copy is not in the done-not-merged count');
+  assert.equal(dlvCopyRow(copy([]), Date.parse('2026-11-22T10:00:00Z')).days, 3, 'its age from its DONE, as this home\'s own rows');
+  const sup = dlvCopyRow(copy([{ ev: 'supersede', ts: 't', data: { by: 'DLV-b-7', why: 'home b landed it' } }], 'superseded'));
+  assert.deepEqual([sup.superseded, sup.at_target], [{ by: 'DLV-b-7', why: 'home b landed it', at: 't' }, true]);
 });
 
 // LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of a
