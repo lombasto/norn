@@ -28,8 +28,10 @@ export function qualify(to, h) {
   if (/^lane:[^/]+$/.test(t)) return `lane:${h}/${t.slice(5)}`;
   return t;
 }
-/** the address a stored mail is for, as this home reads it (a bare address keeps its bare_home meaning) */
-export const stored = (state, m) => qualify(m.data.to, homeOf(state)?.bare_home ?? null);
+/** the address a stored mail is for, as this home reads it (home: records.mjs homeOf; a bare address keeps its bare_home meaning) */
+const addressOf = (m, home) => qualify(m.data.to, home?.bare_home ?? null);
+/** m => is it for one of box's addresses. The home file is read once a list: read for each mail it was 1,600 reads a tick */
+export const forBox = (state, box) => { const home = homeOf(state); return m => box.has(addressOf(m, home)); };
 const byId = (a, b) => num(a.id) - num(b.id);
 
 /**
@@ -91,8 +93,8 @@ export function flagRecipients(state, to) {
 }
 /** a queued mail waits in run's mailbox: the supervisor's beat raises the flag for mail no sender flagged (another home's, synced in) */
 export function mailWaiting(state, run) {
-  const box = boxOf(state, { run });
-  return Object.values(loadMail(state)).some(m => m.state === 'queued' && box.has(stored(state, m)));
+  const mine = forBox(state, boxOf(state, { run }));
+  return Object.values(loadMail(state)).some(m => m.state === 'queued' && mine(m));
 }
 
 /** the addresses a reader takes mail for: a run's mailbox (records.mailboxOf), or one address (the controller's role:controller) */
@@ -116,8 +118,8 @@ export function checkMail(state, o) { return runSteps(checkSteps(state, o), { re
 /** dash-speed S7: checkMail for the dashboard's chat send - each deliver through recordAsync (a busy records lock waits on a timer) */
 export const checkMailAsync = (state, o) => runStepsAsync(checkSteps(state, o), { record: recordAsync });
 function* checkSteps(state, { by, run = null, to, via, before = Infinity, now = Date.now() }) {
-  const box = boxOf(state, { run, to });
-  const got = [], queued = Object.values(loadMail(state)).filter(x => x.state === 'queued' && box.has(stored(state, x))).sort(byId);
+  const mine = forBox(state, boxOf(state, { run, to }));
+  const got = [], queued = Object.values(loadMail(state)).filter(x => x.state === 'queued' && mine(x)).sort(byId);
   got.left = queued.filter(m => !(Date.parse(m.created) < before)).map(m => ({ id: m.id, age_min: ageMin(m, now) }));
   for (const m of queued.filter(x => Date.parse(x.created) < before)) {
     try { yield ['record', state, { kind: 'mail', ev: 'deliver', id: m.id, by, data: drop({ run, via }) }, { run }]; }
@@ -148,7 +150,7 @@ export function ackMails(state, { by, run = null, ids, out, err }) {
 // homes/<h>/seen.json): "sent" (not held there yet) or "at <h>", each with when <h> last polled; no receipt (a home on an older version) =
 // "unknown". Any other mail - local, received, or taken by its reader (delivered / acked) - is where its state says.
 function whereOf(state, home, m, seenOf) {
-  const dest = home ? addrHome(stored(state, m), home.bare_home) : null;
+  const dest = home ? addrHome(addressOf(m, home), home.bare_home) : null;
   if (m.state !== 'queued' || !dest || dest === home.id || homeOfId(m.id, home.bare_home) !== home.id) return m.state;
   const seen = seenOf(dest);
   if (!seen) return `sent, ${dest} unknown`;
@@ -160,7 +162,7 @@ function whereOf(state, home, m, seenOf) {
 export function listMail(state, { to, open, now = Date.now() } = {}) {
   const home = homeOf(state), want = to ? qualify(to, home?.id) : null, seen = new Map();
   const seenOf = h => { if (!seen.has(h)) seen.set(h, readJsonS(path.join(state, 'homes', h, 'seen.json'))); return seen.get(h); };
-  return Object.values(loadMail(state)).filter(m => (!want || stored(state, m) === want) && (!open || m.state !== 'acked')).sort(byId)
+  return Object.values(loadMail(state)).filter(m => (!want || addressOf(m, home) === want) && (!open || m.state !== 'acked')).sort(byId)
     .map(m => ({ id: m.id, state: m.state, from: m.data.from, to: m.data.to, subject: m.data.subject, urgent: !!m.data.urgent, created: m.created,
       ...(m.deliver?.run ? { delivered_to: m.deliver.run } : {}), ...(m.nudge ? { nudged: m.nudge.run } : {}),
       body: bodyOf(m), where: whereOf(state, home, m, seenOf), age_min: ageMin(m, now) }));
@@ -171,8 +173,8 @@ const ageMin = (m, now) => Math.max(0, Math.floor((now - Date.parse(m.created)) 
 export const CHECKIN_TAKE_MIN = 15;   // policy mail.checkin_take_min (DEC-a-581): a check-in takes controller mail older than this
 /** the digest's rows: each mail for this home's controller not acked yet, oldest first: { id, state, from, subject, urgent, age_min } */
 export function controllerMail(state, { now = Date.now() } = {}) {
-  const box = boxOf(state, { to: 'role:controller' });
-  return Object.values(loadMail(state)).filter(m => m.state !== 'acked' && box.has(stored(state, m))).sort(byId)
+  const mine = forBox(state, boxOf(state, { to: 'role:controller' }));
+  return Object.values(loadMail(state)).filter(m => m.state !== 'acked' && mine(m)).sort(byId)
     .map(m => ({ id: m.id, state: m.state, from: m.data.from, subject: m.data.subject, urgent: !!m.data.urgent, age_min: ageMin(m, now) }));
 }
 // <state>/mail/noticed.json = the ids of the urgent arrivals already told to the owner; holds only mail still queued (a taken one never
@@ -185,8 +187,8 @@ const noticedFile = state => path.join(state, 'mail', 'noticed.json');
 export function arrivalNotices(state) {
   const home = homeOf(state);
   if (!home) return [];
-  const box = boxOf(state, { to: 'role:controller' }), had = readJsonS(noticedFile(state)) || [];
-  const urgent = Object.values(loadMail(state)).filter(m => m.state === 'queued' && m.data.urgent === true && box.has(stored(state, m)) && homeOfId(m.id, home.bare_home) !== home.id).sort(byId);
+  const mine = forBox(state, boxOf(state, { to: 'role:controller' })), had = readJsonS(noticedFile(state)) || [];
+  const urgent = Object.values(loadMail(state)).filter(m => m.state === 'queued' && m.data.urgent === true && mine(m) && homeOfId(m.id, home.bare_home) !== home.id).sort(byId);
   const fresh = urgent.filter(m => !had.includes(m.id)), keep = urgent.map(m => m.id);
   if (JSON.stringify(keep) !== JSON.stringify(had)) { fs.mkdirSync(path.dirname(noticedFile(state)), { recursive: true }); fs.writeFileSync(noticedFile(state), JSON.stringify(keep)); }
   return fresh.map(m => ({ id: m.id, title: `URGENT mail ${m.id} for ${roleAddr('controller', state)} from ${m.data.from}`,

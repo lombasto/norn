@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
 import { readEvents, recordsFile, fold } from './records.mjs';
-import { loadMail, boxOf, stored, controllerMail, CHECKIN_TAKE_MIN } from './mail.mjs';
+import { loadMail, boxOf, forBox, controllerMail, CHECKIN_TAKE_MIN } from './mail.mjs';
 import { MACHINE_DEFAULTS } from './policy.mjs';
 import { findTranscript } from './harness/claude.mjs';
 import { unanswered, seenFresh } from './qthread.mjs';
@@ -215,8 +215,8 @@ export const bookkeepingIds = runEvs => new Set(Object.values(fold(runEvs).items
  * takeMin old (CHECKIN.md sec. 1: a MAJOR check-in takes it - with no controller session it would wait for an unrelated wake)
  */
 export function mailFacts(state, { now = Date.now(), takeMin = CHECKIN_TAKE_MIN } = {}) {
-  const box = boxOf(state, { to: 'role:checkin' });
-  const F = Object.values(loadMail(state)).filter(m => m.state !== 'acked' && box.has(stored(state, m))).map(m => `mail:${m.id}`);
+  const mine = forBox(state, boxOf(state, { to: 'role:checkin' }));
+  const F = Object.values(loadMail(state)).filter(m => m.state !== 'acked' && mine(m)).map(m => `mail:${m.id}`);
   for (const m of controllerMail(state, { now })) if (m.age_min >= takeMin) F.push(`cmail:${m.id}`);
   return F.sort();
 }

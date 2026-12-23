@@ -3,7 +3,7 @@
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
 // (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
 import fs from 'node:fs';
-import { loadState, loadShared, readEvents, recordsFile, fold, laneName, holdOf, holdWho, hhmm } from './records.mjs';
+import { loadState, loadShared, readEvents, recordsFile, fold, laneNameIn, homeOf, holdOf, holdWho, hhmm } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
@@ -77,7 +77,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
   const paths = lane ? Object.fromEntries(Object.entries(before).filter(([k]) => k !== lane)) : {}, out = [], decisions = Object.values(st.items).filter(i => i.kind === 'decision');
   // by name from the one after the last lane reached, so a walk the limit stops does not spend every tick on the same first lanes
-  const byName = Object.values(st.items).filter(l => l.kind === 'lane' && (!lane || laneName(l.id, state) === lane)).map(l => [laneName(l.id, state), l]).sort(([a], [b]) => a.localeCompare(b));
+  const home = homeOf(state)?.id, byName = Object.values(st.items).filter(l => l.kind === 'lane').map(l => [laneNameIn(l.id, home), l]).filter(([n]) => !lane || n === lane).sort(([a], [b]) => a.localeCompare(b));
   const k = was?.cursor == null || lane ? -1 : byName.findIndex(([n]) => n.localeCompare(was.cursor) > 0), walk = k > 0 ? [...byName.slice(k), ...byName.slice(0, k)] : byName;
   // tick-limit S3: a branch tip from the ref files (gitfacts.mjs refSha), once per branch a walk - M1 counted 129 `rev-parse` a tick in at()
   // (about 55 s under the tick lock). A repo the files cannot tell (reftable, no checkout) asks git; no such ref is null

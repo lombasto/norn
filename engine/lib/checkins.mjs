@@ -92,10 +92,10 @@ export function handleRoutineEnds(state, p, o = {}) {
   const cp = checkinPolicy(p.policy);
   if (!cp.routine.length) return [];
   const runEvs = readEvents(recordsFile(state, 'run')), recEvs = readEvents(recordsFile(state, 'question')), mailEvs = readEvents(recordsFile(state, 'mail'));
-  const out = [];
+  const out = [], home = homeOf(state)?.id;   // read once: it was read for each run of the log, 3,469 reads a tick
   for (const r of Object.values(fold(runEvs).items)) {
     if (r.kind !== 'run') continue;
-    const rt = routineOf(r, { cp, recEvs, mailEvs, pushed: o.pushed || pushedHead, home: homeOf(state)?.id });
+    const rt = routineOf(r, { cp, recEvs, mailEvs, pushed: o.pushed || pushedHead, home });
     if (!rt) continue;
     const data = { refs: [r.id], routine: rt.kind, why: rt.why };
     if (rt.action === 'stage') data.why += p.merge?.gate?.fast ? ' (the fast merge-queue gate batches its deliverable: meta mergeq)'
