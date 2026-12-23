@@ -109,7 +109,8 @@ function chatTurns(file) {
   }
   return c.turns;
 }
-/** the Claude transcripts root when none is given (every caller that has machine.json claude.projects_dir passes it) */
+/** the Claude transcripts root when none is given (every caller that has machine.json claude.projects_dir passes it). A test that starts `norn status` or a tick names a CLAUDE_CONFIG_DIR of its own:
+ *  with the machine's it read all of its owner's transcripts and left a cache of up to 38 MB */
 export const defaultProjectsDir = (env = process.env) => path.join(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || '', '.claude'), 'projects');
 const projectDirs = stateRoot => { try { return fs.readdirSync(stateRoot, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => ({ project: d.name, dir: path.join(stateRoot, d.name) })); } catch { return []; } };
 /** one project's spend rows: ended + live runs ({ id, lane, at, usd, live }) and chat turns ({ at, usd }); a live row's `at` = its transcript's last write */

@@ -235,7 +235,7 @@ test('norn tick / norn status CLI on a project (dry), norn runs --unreviewed + r
   const root = path.join(t, 'root'); fs.mkdirSync(root);
   const pj = path.join(t, 'project.json');
   fs.writeFileSync(pj, JSON.stringify({ schema: 1, name: 'demo', title: 'demo', root: root.replace(/\\/g, '/'), ledger: '${root}/progress.md', briefs_dir: '${root}', checkin: { cwd: '${root}' } }));
-  const env = { ...process.env, META_ROOT: t, META_HB_MS: '150' };
+  const env = { ...process.env, META_ROOT: t, META_HB_MS: '150', CLAUDE_CONFIG_DIR: path.join(t, 'claude') };
   // usage-priced S1: a budget still holding the old cache-read key loses it on the first tick (the one-time migration step)
   const bf = path.join(t, 'local', 'budget.json');
   fs.mkdirSync(path.join(t, 'local')); fs.writeFileSync(bf, JSON.stringify({ ...readBudget(), cacheR_per_pct: 4e7 }));
@@ -243,6 +243,7 @@ test('norn tick / norn status CLI on a project (dry), norn runs --unreviewed + r
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^status -> .*STATUS\.md \(rate [\d.]+ %\/h, claude alive 0, codex 0\)/);
   r = spawnSync(process.execPath, [META, 'tick', '--project', pj, '--dry', '--reason', 'cli'], { env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /check-in RUN-1/);
+  for (const f of fs.readdirSync(t, { recursive: true }).filter(f => path.basename(f) === 'usage-cache.json')) assert.ok(fs.statSync(path.join(t, f)).size < 1000, `${f}: no transcript of the machine's owner is read`);
   assert.match(r.stdout, /^tick: .*budget\.json: dropped cacheR_per_pct 40000000 \(usd_per_pct 8\.18 already set\)/m);
   assert.deepEqual(JSON.parse(fs.readFileSync(bf, 'utf8')), readBudget(), 'the old key gone, the rest as it was');
   const state = path.join(t, 'state', 'demo');
