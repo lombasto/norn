@@ -2,7 +2,7 @@
 // Command lines are byte-same with the pre-H2 runs.mjs switch (tests/golden/commands/matrix.json).
 import path from 'node:path';
 import { readdirS, readdirA, existsS, existsA } from '../fsnap.mjs';
-import { runTemp } from '../scratch.mjs';
+import { runTemp, tempNames } from '../scratch.mjs';
 import { prompt, modeOf, readText, EMPTY, jsonObject, detectExe, HEADLESS_CORE, HEADLESS_HOOK_MAIL, feedFiles, logLine, oneLine, argSummary, located, promptArg, slimInput, clip, cut } from './common.mjs';
 // a read-only helper (norn delegate, design sec. 3): no project agent file, no shell / edit / subagent tools, no MCP servers
 export const CLAUDE_RO_NOPE = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'Agent'];
@@ -27,7 +27,7 @@ function command(o) {
     '-p', ...p.arg, ...(o.agent && !ro ? ['--agent', o.agent] : []),
     ...tools, '--model', o.model, '--effort', o.effort, ...(o.resumeSid ? ['--resume', o.resumeSid] : ['--session-id', o.session_id]),
     '--permission-mode', 'bypassPermissions', ...(remote ? ['--remote-control', `${o.project || 'norn'}-${o.lane}`] : []), '--output-format', 'json',
-    ...(o.headless ? ['--append-system-prompt', o.headless] : []), ...[o.worktree, ...(o.addDirs || []), ...(o.scope && o.notes ? [path.dirname(path.resolve(o.notes))] : []), ...(o.scope && o.resultDir ? [o.resultDir] : []), ...(o.scope && o.state && existsS(runTemp(o)) ? [runTemp(o)] : [])].flatMap(d => ['--add-dir', d]),
+    ...(o.headless ? ['--append-system-prompt', o.headless] : []), ...[o.worktree, ...(o.addDirs || []), ...(o.scope && o.notes ? [path.dirname(path.resolve(o.notes))] : []), ...(o.scope && o.resultDir ? [o.resultDir] : []), ...(o.scope && o.state && existsS(runTemp(o)) ? tempNames(o) : [])].flatMap(d => ['--add-dir', d]),
     '--settings', JSON.stringify(runSettings(o)),
     ...extra] };
 }

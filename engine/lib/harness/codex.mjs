@@ -1,7 +1,8 @@
 // Harness adapter: Codex CLI (`codex exec`, brief on stdin, final message to -o, banner + "tokens used" in the log).
-// Command lines are byte-same with the pre-H2 runs.mjs switch (tests/golden/commands/matrix.json).
+// tests/golden/commands/matrix.json pins its command lines.
 import path from 'node:path';
 import { readdirS, readdirA } from '../fsnap.mjs';
+import { scratchRoot } from '../scratch.mjs';
 import { briefInput, modeOf, readText, readHeadA, detectExe, HEADLESS_CORE, HEADLESS_MAIL, feedFiles, logLine, oneLine, argSummary, located, jsonObject, plainText } from './common.mjs';
 
 const caps = { modes: ['write', 'read-only'], resume: true, mcp: 'flag', output: 'log', usage: 'tokens', skills: 'agents',
@@ -21,12 +22,11 @@ function providerArgs(o) {
  *  sandbox 'off' (the project's executors.<name>.sandbox): a writing run gets no OS sandbox (danger-full-access), as a claude
  *  run has none: it may then launch a browser and write the repo's shared index; Norn's scope hook still bounds it */
 function command(o) {
-  // gap #3: the run's result directory is writable in the sandbox (`norn done` writes the outcome there)
-  const mode = modeOf(o, 'codex', caps), roots = [...(o.writable_roots || []), ...(o.resultDir ? [String(o.resultDir).split('\\').join('/')] : [])];
-  const sandbox = mode === 'read-only' ? ['-s', 'read-only'] : o.sandbox === 'off' ? ['-s', 'danger-full-access'] : ['-s', 'workspace-write',
-    ...(roots.length ? ['-c', `sandbox_workspace_write.writable_roots=[${roots.map(r => `'${r}'`).join(',')}]`] : []),
-    '-c', 'sandbox_workspace_write.network_access=true'];
-  // per-run MCP attach: -c overrides of [mcp_servers.<name>] (a JSON string / array is valid TOML for these values)
+  // beside the worktree and the lane's temp folder a run's own commands write in two places: its result directory (`norn done`) and Norn's scratch folder (`norn tests run`, the slop check)
+  const mode = modeOf(o, 'codex', caps), roots = [...(o.writable_roots || []), ...(o.resultDir ? [o.resultDir] : []), scratchRoot()];
+  const sandbox = mode === 'read-only' ? ['-s', 'read-only'] : o.sandbox === 'off' ? ['-s', 'danger-full-access']
+    : ['-s', 'workspace-write', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`, '-c', 'sandbox_workspace_write.network_access=true'];
+  // per-run MCP attach: -c overrides of [mcp_servers.<name>]; a JSON string / array is valid TOML, here and above
   const mcp = o.mcp ? ['-c', `mcp_servers.${o.mcp.name}.command=${JSON.stringify(o.mcp.command)}`, '-c', `mcp_servers.${o.mcp.name}.args=${JSON.stringify(o.mcp.args || [])}`] : [];
   const { brief, fields } = briefInput(o, true);
   return { exe: o.exe, stdin: brief, ...fields, stdout: 'log', parse: 'codex', args: [

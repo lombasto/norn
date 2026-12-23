@@ -341,7 +341,7 @@ export async function runCached(file, o) {
         const state = env.META_RUN_STATE ? path.basename(path.resolve(env.META_RUN_STATE)) : null;
         appendCases(dir, cases.map(c => ({ file: f, id: c.id, ms: c.ms, ok: c.ok })), { at: res.at, run, state, append: o.append, pause: o.pause });
         return done({ how: 'ran', ok: res.ok, ms: r.ms, saved_ms: 0, by: run, counts: res.counts, at: res.at, ...(r.timedOut ? { timed_out: true } : {}), ...(res.ok ? {} : { tail: r.text.slice(-8000), red: redOf(cases) }) });
-      } finally { l.release(); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a process the test left behind works in it: the verdict stands, the clean-up pass takes the folder (cleanstores.mjs tempRows) */ } }
+      } finally { l.release(); if (env.NORN_KEEP_TMP !== '1') try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a process the test left behind works in it: the verdict stands, the clean-up pass takes the folder (cleanstores.mjs tempRows) */ } }
     }
     if (!waited && l.holder) say(`${f}: already running in ${l.holder.run ?? `pid ${l.holder.pid}`} on the same content since ${l.holder.at} - waiting for its result instead of a second copy`);
     waited = true;

@@ -199,7 +199,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   landed elsewhere, is obsolete or a duplicate - cite why in the ledger line. Never archive a stopped lane whose work did not land
   without the owner's word.
 - A `work at risk` row: an archived lane's worktree kept (uncommitted changes, commits not on main, or an ignored file that is nowhere
-  else) - name it in the ledger line.
+  else). It ends with the act that settles it: do that THIS pass, or name the row in the ledger line.
+- A `clean-up` row says when the first removals begin (`META clean` lists them): nothing to do, name it in the ledger line for the owner.
 - Finished work reaches a PR by code: when a lane's last work run ended DONE with commits not on main, the tick pushes them and queues
   its MERGE stage (P1) itself - do not stage it again. An `off-main` row is where that chain broke (a dirty worktree with unpushed
   commits, a refused push or merge-brief, a merge step that ended without landing it): act on it THIS pass - fix the cause and stage

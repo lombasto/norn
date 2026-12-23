@@ -121,7 +121,10 @@ test('fold (an empty lane, the check-in): FOLDED-<B>.md holds the brief and note
   assert.match(lines[0], new RegExp(`Lane web-runs was folded into this lane \\(${col}\\)\\. Read FOLDED-web-runs\\.md first\\.`));
   assert.deepEqual(foldLines(f.state, 'web-runs'), []);
   refused(f.norn(['undo', col, '--as', 'checkin', '--why', 'x']), /unarchive.*controller's or the owner's/);
-  assert.equal(f.lane$('web-runs').state, 'archived', 'a refused undo changes nothing');
+  git(f.home, 'worktree', 'remove', runs.wt);   // the clean-up takes an archived lane's worktree a day later (cleanwt.mjs)
+  refused(f.norn(['undo', col, '--as', 'controller', '--why', 'x']), /lane web-runs has no worktree any more .*norn lane new web-runs/);
+  assert.deepEqual([f.lane$('web-runs').state, f.items()[moved[0].id].state], ['archived', 'queued'], 'a refused undo changes nothing: the moved run stays queued on the kept lane');
+  git(f.home, 'worktree', 'add', '-q', runs.wt, 'norn/web-runs');   // as `norn lane new` makes it
   ok(f.norn(['undo', col, '--as', 'controller', '--why', 'two lanes after all']), /lane web-runs is back/);
   assert.equal(f.lane$('web-runs').state, 'active');
   assert.equal(f.items()[moved[0].id].state, 'withdrawn', 'the re-queued run that had not started is withdrawn');

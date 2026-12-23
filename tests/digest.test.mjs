@@ -349,6 +349,26 @@ function planFixture() {
   return { state, run: p.id };
 }
 
+test('digest sec 13: a worktree the clean-up kept for work that is nowhere else names the act that ends it, by its reason, never a removal; a lane reopened since the pass has no row', () => {
+  const state = path.join(tmp('meta-dgrisk-'), 'state', 'demo'), S = state.replace(/\\/g, '/'), drop = 'the branch or rule it dropped: norn branches drop <branch> --why W', only = 'ignored files that may be the only copy: own/NOTES.md';
+  const CASES = {
+    ignored: [only, `move them into ${S}/notes/ignored: the next clean-up then removes the folder`],
+    changed: ['uncommitted changes: a.txt', `commit them, then merge ${drop}`],
+    ahead: ['commits not on main: branch norn/ahead at abc1234', `merge ${drop}`],
+    temp: ['the git worktree tree in it: uncommitted changes: a.txt', `commit them, then merge ${drop}`],
+    midway: ['a merge or a rebase is under way in it (MERGE_HEAD)', 'look at it: norn clean --project demo'],
+    nested: ['a repository in it, vendor/lib: uncommitted changes', 'look at it: norn clean --project demo'],   // its branches are not the project's
+    back: ['uncommitted changes: a.txt'],
+  };
+  const lane = (ev, n, data = {}) => record(state, { kind: 'lane', ev, id: `L:${n}`, by: 'controller', data }, { now: at(0), run: null });
+  for (const n of Object.keys(CASES)) { lane('create', n, { name: n }); lane('archive', n, { why: 'over' }); }
+  lane('unarchive', 'back');
+  fs.writeFileSync(path.join(state, 'clean.json'), JSON.stringify({ held: [...Object.entries(CASES).map(([n, [why]]) => ({ path: S, lane: n, why })), { path: S, lane: null, why: only }] }));
+  const said = Object.fromEntries(dg(state).sections.lanes.filter(r => r.rule === 'at-risk').map(r => [r.id, r.why]));
+  assert.deepEqual(said, { ...Object.fromEntries(Object.entries(CASES).filter(([, c]) => c[1]).map(([n, [why, act]]) => [`L:${n}`, `work at risk: ${S}: ${why} - ${act}`])),
+    [S]: `work at risk: ${S}: ${only} - move them into a lane's NOTES folder: the next clean-up then removes the folder` });
+});
+
 test('digest sec 16: a stalled plan stage is a row (run, stage, lane, held-by, the command); no stall, no section', () => {
   const { state, run } = planFixture();
   assert.equal(dg(state, { min: 10 + 10 * 60 }).sections.stalled, undefined, 'not yet stalled: no section');

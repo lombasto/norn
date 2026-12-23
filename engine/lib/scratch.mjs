@@ -7,12 +7,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { pathKey, realPath } from './config.mjs';
 
 /** the folder's path (it may not exist yet). In a run NORN_SCRATCH names it, for TEMP is the lane's there. POSIX: /tmp is one folder for every user of the machine,
  *  so the user's id is in the name */
 export const scratchRoot = (tmp = null, uid = process.getuid?.()) => (tmp === null && process.env.NORN_SCRATCH) || path.join(tmp ?? os.tmpdir(), uid == null ? 'norn' : `norn-${uid}`);
 /** the machine's temp folder, asked in a run too */
 export const machineTemp = () => path.dirname(scratchRoot());
+/** env back to the machine's temp folder, as if it came from no run: for a process that outlives the run it was started in (a supervisor, the dashboard), whose folder goes with its lane */
+export function leaveRunTemp(env = process.env) {
+  if (!env.NORN_SCRATCH) return;
+  env.TEMP = env.TMPDIR = path.dirname(env.NORN_SCRATCH);
+  delete env.NORN_SCRATCH;
+}
 /** the variables that give a child process dir as its temp folder, with Norn's own folder in it (a test file, a suite's file) */
 export const tempEnv = dir => ({ TEMP: dir, TMP: dir, TMPDIR: dir, NORN_SCRATCH: undefined });
 /** the folder, made when it is missing */
@@ -24,12 +31,25 @@ export function scratchHome() {
 /** a new folder of the caller's own, <temp>/norn/<prefix>XXXXXX */
 export const mkScratch = prefix => fs.mkdtempSync(path.join(scratchHome(), prefix));
 
+// p is in dir, by their real paths: a run's TEMP has the real path of a folder that the machine's TEMP can name in another way
+const inside = (p, dir) => pathKey(p).startsWith(pathKey(dir) + '/');
+// all lanes' temp folders. On macOS in the short /tmp: its temp folder alone has 56 characters, and a unix socket's path may have 103 there
+const lanesHome = (platform = process.platform) => path.join(platform === 'darwin' ? '/tmp' : machineTemp(), `${path.basename(scratchRoot())}-lanes`);
+/** p is in the machine's temp folder or in a lane's */
+export const inTemp = p => inside(p, machineTemp()) || inside(p, lanesHome());
 // two installs on one machine can have a project of the same name: the state's path tells them apart
 const tag = s => createHash('sha1').update(process.platform === 'win32' ? s.toLowerCase() : s).digest('hex').slice(0, 6);
-/** where a state's lanes have their temp folders: <temp>/norn-lanes/<project>-<tag>. A state inside Norn's own folder is a test's: it has them in itself, so they go with it */
-export function lanesTemp(state) {
-  const s = path.resolve(state), root = scratchRoot(), rel = path.relative(root, s);
-  return rel.startsWith('..') || path.isAbsolute(rel) ? path.join(`${root}-lanes`, `${path.basename(s)}-${tag(s)}`) : path.join(s, 'tmp');
+/** where a state's lanes have their temp folders: <temp>/norn-lanes/<project>-<tag>, on macOS /tmp/norn-<uid>-lanes/<tag>. A state inside Norn's own folder is a test's: it has them
+ *  in itself, so they go with it */
+export function lanesTemp(state, platform = process.platform) {
+  const s = path.resolve(state);
+  return inside(s, scratchRoot()) ? path.join(s, 'tmp') : path.join(lanesHome(platform), platform === 'darwin' ? tag(s) : `${path.basename(s)}-${tag(s)}`);
 }
-/** the temp folder of a run (its spec): its lane's. A check-in and a run of no lane have one of their own */
-export const runTemp = ({ state, lane, kind, run }) => path.join(lanesTemp(state), lane && kind !== 'checkin' ? lane : run);
+/** the temp folder of a run (its spec): its lane's; a check-in and a run of no lane have one of their own. -> its spellings, the one to use first: the real path, for Windows can hand out
+ *  an 8.3 form and a Mac's /tmp is a link; where that has a blank the given one, for an unquoted $TEMP/x would be two words. Claude Code compares the texts, so its --add-dir gets both */
+export function tempNames({ state, lane, kind, run }) {
+  const given = path.join(lanesTemp(state), lane && kind !== 'checkin' ? lane : run), real = realPath(given);
+  return [...new Set(/\s/.test(real) ? [given, real] : [real, given])];
+}
+/** that folder as the run's TEMP names it and the guard goes by it */
+export const runTemp = spec => tempNames(spec)[0];

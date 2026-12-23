@@ -213,7 +213,7 @@ test('the claude command of a guarded run: one --settings with the deny rules, t
   assert.equal(hook.onFailure, 'block', 'the guard fails closed: a hook that cannot answer blocks the call');
   const dirsOf = args => args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])), own = [w.wt, w.extra, path.dirname(w.notes)], T = runTemp(w.spec);
   assert.deepEqual(dirsOf(args), own, 'no temp folder of its own could be made: none is named');
-  fs.mkdirSync(T, { recursive: true }); assert.deepEqual(dirsOf(adapterFor('claude').command({ ...base, scope: scopeSettings(base, hook) }).args), [...own, T]);
+  fs.mkdirSync(T, { recursive: true }); assert.deepEqual(dirsOf(adapterFor('claude').command({ ...base, scope: scopeSettings(base, hook) }).args), [...own, ...new Set([T, path.join(w.state, 'tmp', 'demo')])], 'in both spellings: Claude Code compares the texts');
   // a MERGE run opens a PR and gets the main rule like a lane run; only a check-in has none
   assert.ok(scopeSettings({ ...w.spec, stage: 'MERGE' }, hook).permissions.deny.includes('Bash(git push * main)'));
   assert.ok(!scopeSettings({ ...w.spec, kind: 'checkin' }, hook).permissions.deny.includes('Bash(git push * main)'));

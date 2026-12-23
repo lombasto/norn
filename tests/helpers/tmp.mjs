@@ -1,16 +1,15 @@
 // META-GTP-CI TMPDIR-1 (DEC-60): every temp dir a test makes is <its own mkdtemp>/state/<project>. liveRuns lists the runs of every
-// SIBLING state dir (account-wide, D11): a dir straight in os.tmpdir() used as a state dir makes every liveRuns / capFull / status /
+// SIBLING state dir (account-wide, D11): a dir straight in the system temp folder used as a state dir makes every liveRuns / capFull / status /
 // tick call walk the runner's whole temp dir, which self-hosted runners never clean (CI 16.5 min vs 4, locks past STALE_MS).
-// tests/tmpdir-guard.test.mjs fails on any other os.tmpdir() call under tests/.
+// tests/tmpdir-guard.test.mjs fails on a file under tests/ that asks the system for that folder.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { procsNaming, aliveNaming } from '../../engine/lib/testprocs.mjs';
 import { listProcs } from '../../engine/lib/strays.mjs';
 import { killTree } from '../../engine/lib/killtree.mjs';
 import { CALLER_ENV } from '../../engine/lib/cisuite.mjs';
 import { TEST_OWNER, testOwnerValue } from '../../engine/lib/derelict.mjs';
-import { mkScratch } from '../../engine/lib/scratch.mjs';
+import { machineTemp, mkScratch } from '../../engine/lib/scratch.mjs';
 
 // MAIL-33: the suite is hermetic however it is started. `node --test` run straight from a Norn worker inherits the worker's
 // META_RUN_ID / META_RUN_STATE / META_JOB / ...: 4 tests in cli / digest / delegate went red and mail.test hung. Every spawning test
@@ -73,7 +72,7 @@ export function mkTmp(prefix = 'meta-t-', project = 'kestrel') {
   fs.mkdirSync(d, { recursive: true });
   return d;
 }
-/** remove every dir mkTmp made in this process (for a test.after); one still held (a browser on its way out, a scanner) is no red: the exit's reap removes it */
-export function cleanTmp() { for (const d of made.splice(0)) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still held: reapTmp's */ } }
-/** the system temp dir as a PATH only (e.g. a path_map prefix); never make a dir in it - use mkTmp */
-export const SYSTEM_TMP = os.tmpdir();
+/** remove every dir mkTmp made in this process (for a test.after), unless they are kept; one still held (a browser on its way out, a scanner) is no red: the exit's reap removes it */
+export function cleanTmp() { if (!keep) for (const d of made.splice(0)) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still held: reapTmp's */ } }
+/** the machine's temp folder, in a run too, as a PATH only (e.g. a path_map prefix); never make a dir in it - use mkTmp */
+export const SYSTEM_TMP = machineTemp();

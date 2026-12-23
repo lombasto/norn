@@ -70,11 +70,11 @@ test('command lines: claude gets --session-id + agent / model / effort; codex re
   assert.equal(c.stdout, 'final'); assert.equal(c.parse, 'claude');
   const r = buildCommand({ ...base, executor: 'claude', exe: '/x/claude', agent: 'a', model: 'm', effort: 'e', session_id: 'u', resumes: 2, handoffFile: '/s/results/RUN-1/HANDOFF.md' });
   assert.match(r.args[r.args.indexOf('-p') + 1], /AUTO-RESUME \(2\) after the previous agent's hand-off: read its hand-off \/s\/results\/RUN-1\/HANDOFF\.md first/);
-  const x = buildCommand({ ...base, executor: 'codex-sol', exe: '/x/codex', model: 'gpt-6.1-sol', effort: 'medium', writable_roots: ['/r/.git', '/notes'] });
+  const x = buildCommand({ ...base, executor: 'codex-sol', exe: '/x/codex', model: 'gpt-6.1-sol', effort: 'medium', writable_roots: ['/r/.git', "/o'brien/notes"] });
   assert.deepEqual(x.args.slice(0, 3), ['exec', '--skip-git-repo-check', '--disable']);
   assert.equal(x.args[x.args.indexOf('-m') + 1], 'gpt-6.1-sol');
   assert.ok(x.args.includes('model_reasoning_effort="medium"'));
-  assert.ok(x.args.includes(`sandbox_workspace_write.writable_roots=['/r/.git','/notes']`));
+  assert.ok(x.args.some(a => a.startsWith('sandbox_workspace_write.writable_roots=["/r/.git","/o\'brien/notes",')), 'in double quotes: Codex refuses its whole config over an apostrophe in a single-quoted path');
   assert.equal(x.args[x.args.indexOf('-o') + 1], '/s/f.json'); assert.equal(x.args.at(-1), '-');
   assert.equal(x.stdin, '/b/brief.md'); assert.equal(x.stdout, 'log'); assert.equal(x.parse, 'codex');
   const g = buildCommand({ ...base, executor: 'grok', provider: GROK, exe: '/x/grok', model: 'grok-4.7', effort: 'high' });

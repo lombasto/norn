@@ -878,6 +878,7 @@ for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${n
   const card = dash.cardOf(row, null);
   assert.deepEqual([card.state, card.line], [st.state, line], 'the lane card carries the state id and the one line of the row');
   assert.ok(laneCard(card, 'x').includes(`<div class="small lc-line">${esc(line)}</div>`), 'and the Runs page\'s lane cell prints that line');
+  if (card.last) assert.ok(laneCard(card, 'x').includes(`<div class="small mute">${esc(card.last)}`), 'and the run before it in the row\'s own words, which begin "before that"');
   assert.deepEqual(dash.laneCounts(lanesState(fx.world, { all: true }).filter(s => s.lane === lane)), { running: +(want.state === 'running'), parked: +(want.group === 'parked') }, 'the strip counts the lane where the table\'s row puts it');
   // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's; the boot is before every
   // run - a CI runner boots minutes before the job, after the fixture's 3 December runs). The digest's queued rows carry the fixture's

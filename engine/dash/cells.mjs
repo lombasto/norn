@@ -110,7 +110,7 @@ export function laneCard(c, label, g) {
     <div><b>${esc(c.lane)}</b> ${c.type ? chip('idle', c.type) : ''}</div>${c.line ? `<div class="small lc-line">${esc(c.line)}</div>` : ''}
     <div class="small">${c.objective ? `${esc(c.objective)}${src}` : chip('warn', c.finding ?? 'no recorded driver')}</div>${c.output ? `<div class="small mute">${esc(c.output)}</div>` : ''}
     ${g ? `<div class="small"><b>${esc(c.stage ?? '')}</b>: ${esc(g.line)}</div>${progDetail(g)}` : ''}
-    ${c.last || c.next ? `<div class="small mute">${esc([c.last ? `last: ${c.last}` : null, c.next ? `next: ${c.next}` : null].filter(Boolean).join(' · '))}</div>` : ''}</div></span>`;
+    ${c.last || c.next ? `<div class="small mute">${esc([c.last, c.next ? `next: ${c.next}` : null].filter(Boolean).join(' · '))}</div>` : ''}</div></span>`;
 }
 // MERGE-FIRST (4): "done, not merged: N (oldest Xh)" - the finished work not on its way to main yet (Lanes, Plan); over
 // policy.merge.backlog_max it warns: the check-in lands work before it starts new lanes
