@@ -9,7 +9,7 @@ import { workersBox, workersList, waitWhy, rowWhy, totalWhy, footWords, outsideW
 import { dashCss } from './helpers/dash-css.mjs';
 
 const AT = '2026-12-01T18:10:00.000Z', NOW = Date.parse(AT), ago = m => new Date(Date.parse(AT) - m * 60e3).toISOString();
-const row = (project, x = {}) => ({ project, workers: 0, merge: 0, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0, ...x });
+const row = (project, x = {}) => ({ project, workers: 0, merge: 0, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, helpers: 0, ...x });
 const ZERO = { workers: 0, merge: 0, codex: 0, own: 0 };
 const home = (id, x = {}) => ({ home: id, name: null, running: { ...ZERO, workers: 1 }, queued: 0, by_project: [], polled_at: ago(2), fetched_at: null, fetch_error: null, stale: false, caps: null, ...x });
 const hc = (projects, x = {}) => {
@@ -18,7 +18,7 @@ const hc = (projects, x = {}) => {
     homes: x.homes ?? [], unsynced: [], outside: 'outside' in x ? x.outside : { claude: 2, codex: 0 } };
 };
 // the look-check fixture: busy, hemline paused with 3 held, prism at its max with 4 queued
-const BUSY = [row('hemline', { pause: 'queue', queued: 3, held: 3 }), row('prism', { workers: 2, ceiling: 2, merge: 1, codex: 1, helpers: 2, chat: 1, queued: 4 }), row('sappers', { workers: 3 })];
+const BUSY = [row('hemline', { pause: 'queue', queued: 3, held: 3 }), row('prism', { workers: 2, ceiling: 2, merge: 1, codex: 1, helpers: 2, queued: 4 }), row('sappers', { workers: 3 })];
 const ORDER = BUSY.map(r => r.project);
 const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const optOf = (html, name) => html.match(new RegExp(`<div class="lr[^"]*" role="option"[^>]*data-pick="${name}"[\\s\\S]*?(?=<div class="lr|</div><div class="wnote|</div><div class="wsyncl|</div><div class="wsum)`))[0];
@@ -46,8 +46,8 @@ test('the reasons, in the fill\'s order: held by a pause, at its max, the pool f
 test('each project row\'s tooltip says its split by kind and why its work waits, in words', () => {
   const h = hc(BUSY), list = workersList(h, { project: 'prism', order: ORDER });
   // header-agents S7: the workers part says the row's n/max in words (its own max, else the machine cap), also at 0
-  assert.equal(rowWhy(h.norn, h.norn.projects[1]), 'prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max (2)');
-  assert.match(optOf(list, 'prism'), /title="prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max \(2\)"/);
+  assert.equal(rowWhy(h.norn, h.norn.projects[1]), 'prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them; 4 queued: at its max (2)');
+  assert.match(optOf(list, 'prism'), /title="prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them; 4 queued: at its max \(2\)"/);
   assert.match(optOf(list, 'hemline'), /title="hemline \(queue held\): 0 of 8 workers; 3 queued: held by a pause"/);
   assert.match(optOf(list, 'sappers'), /title="sappers: 3 of 8 workers"/);
   const nocap = hc(BUSY, { cap: null });
@@ -58,13 +58,13 @@ test('each project row\'s tooltip says its split by kind and why its work waits,
 
 test('Total\'s tooltip: the whole computer, own-account executors by name and cap, each waiting project\'s reason', () => {
   const h = hc(BUSY, { own: [{ name: 'grok', n: 1, cap: 2 }, { name: 'kimi', n: 0, cap: null }] });
-  assert.equal(totalWhy(h.norn), 'every project on this computer: 5 of 8 workers, 1 of 1 merge, 1 of 2 Codex, grok 1 of 2, kimi 0, 2 helpers under them, the chat; 7 queued: hemline 3 held by a pause, prism 4 at its max (2)');
+  assert.equal(totalWhy(h.norn), 'every project on this computer: 5 of 8 workers, 1 of 1 merge, 1 of 2 Codex, grok 1 of 2, kimi 0, 2 helpers under them; 7 queued: hemline 3 held by a pause, prism 4 at its max (2)');
   assert.match(optOf(workersList(h, { order: ORDER }), 'all'), /title="Total: every project on this computer: 5 of 8 workers[^"]*grok 1 of 2[^"]*"/);
 });
 
 test('the phone sheet shows the same words as visible text under each row with queued work (no hover there; a tap picks)', () => {
   const h = hc(BUSY), list = workersList(h, { project: 'prism', order: ORDER });
-  assert.match(optOf(list, 'prism'), /<span class="wwhy">prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max \(2\)<\/span>/);
+  assert.match(optOf(list, 'prism'), /<span class="wwhy">prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them; 4 queued: at its max \(2\)<\/span>/);
   assert.match(optOf(list, 'hemline'), /<span class="wwhy">hemline \(queue held\): 0 of 8 workers; 3 queued: held by a pause<\/span>/);
   assert.doesNotMatch(optOf(list, 'sappers'), /wwhy/, 'nothing queued: no line');
   const css = dashCss(), phone = css.slice(css.indexOf('header-agents S5: the Workers box takes a header row of its own'));

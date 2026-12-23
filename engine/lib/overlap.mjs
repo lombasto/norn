@@ -61,7 +61,7 @@ export function runningLanes(st) {
   const out = new Map();
   for (const r of Object.values(st.items)) {
     const d = r.data || {};
-    if (r.kind !== 'run' || r.state !== 'running' || !d.lane || !d.worktree || d.role === 'helper' || d.parent || ['checkin', 'audit', 'talk'].includes(d.kind)) continue;
+    if (r.kind !== 'run' || r.state !== 'running' || !d.lane || !d.worktree || d.role === 'helper' || d.parent || ['checkin', 'audit'].includes(d.kind)) continue;
     out.set(d.lane, { lane: d.lane, run: r.id, worktree: d.worktree });
   }
   return [...out.values()];

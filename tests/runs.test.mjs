@@ -95,10 +95,10 @@ test('worktree lock: second writer refused (code 3) naming the holder; a stale l
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).run, 'RUN-4');
 });
 
-test('stale heartbeat -> lost (role status); fresh heartbeat and interactive runs untouched', () => {
+test('stale heartbeat -> lost (role status); a fresh heartbeat is untouched, a run without one is lost once it is older than the threshold', () => {
   const d = sandbox();
   const start = data => record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', lane: 'demo', ...data } }).id;
-  const a = start({}), b = start({}), c = start({ kind: 'interactive' }), e = start({});
+  const a = start({}), b = start({}), e = start({});
   fs.mkdirSync(path.join(d.state, 'hb'), { recursive: true });
   for (const id of [a, b]) fs.writeFileSync(hbPath(d.state, id), '{}');
   const old = new Date(Date.now() - 300000);
@@ -106,9 +106,7 @@ test('stale heartbeat -> lost (role status); fresh heartbeat and interactive run
   const lost = sweepLost(d.state, { staleMs: 120000, by: 'status', now: () => new Date(Date.now() + 1000) });
   assert.deepEqual(lost.sort(), [a].sort());
   assert.equal(d.item(a).state, 'lost'); assert.match(d.item(a).lost.why, /heartbeat/);
-  assert.equal(d.item(b).state, 'running'); assert.equal(d.item(c).state, 'running');
-  // no heartbeat file at all: lost once the run is older than the threshold
-  assert.equal(d.item(e).state, 'running');
+  assert.equal(d.item(b).state, 'running'); assert.equal(d.item(e).state, 'running');
   assert.deepEqual(sweepLost(d.state, { staleMs: 120000, by: 'status', now: () => new Date(Date.now() + 200000) }).sort(), [b, e].sort());
 });
 

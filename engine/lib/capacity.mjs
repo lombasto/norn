@@ -14,8 +14,8 @@ import { MACHINE_DEFAULTS } from './policy.mjs';
 // built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
 const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
 
-/** a project's running, non-interactive runs with a fresh (or late: hbLate) heartbeat */
-export const liveIn = (state, { staleMs = STALE_MS, now = Date.now() } = {}) => runsOf(state).filter(it => it.state === 'running' && it.data.kind !== 'interactive'
+/** a project's running runs with a fresh (or late: hbLate) heartbeat */
+export const liveIn = (state, { staleMs = STALE_MS, now = Date.now() } = {}) => runsOf(state).filter(it => it.state === 'running'
   && (hbAge(state, it, now).age <= staleMs || hbLate(state, it, { now, staleMs, cpu: sweptCpu(state, { now }) })));
 /** the live runs of every sibling state dir with runs.jsonl, each with its state_dir (account-wide, D11). A log that does not read throws: no run starts on a count that misses some.
  *  skip (state dir, error): a page's count goes on without that other project and says so */
@@ -27,7 +27,7 @@ export const liveRuns = (state, { skip = null, ...o } = {}) => projectStates(sta
 function capRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
   const live = liveRuns(state, { staleMs, now }), seen = new Set(live.map(r => `${r.state_dir}|${r.id}`));   // run ids repeat across projects
   for (const s of projectStates(state)) for (const it of runsOf(s)) {
-    if (seen.has(`${s}|${it.id}`) || ['interactive', 'checkin'].includes(it.data.kind) || !(it.state === 'running' || (it.state === 'lost' && it.lost?.cause === 'stale'))) continue;
+    if (seen.has(`${s}|${it.id}`) || it.data.kind === 'checkin' || !(it.state === 'running' || (it.state === 'lost' && it.lost?.cause === 'stale'))) continue;
     const hb = readJson(hbPath(s, it.id));
     if ([hb?.supervisor_pid, hb?.pid, it.lost?.supervisor_pid].some(p => Number.isInteger(p) && p > 0 && !pidGone(p))) live.push({ ...it, state_dir: s });
   }

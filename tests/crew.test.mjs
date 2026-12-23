@@ -201,7 +201,7 @@ test('a worker run\'s start event carries its dwarf and the dwarf\'s name; check
   const m = startRun(d.opts({ lane: 'c', stage: 'MERGE' }));
   await runEnded(d.state, m.run);
   assert.equal(d.item(m.run).data.dwarf, undefined, 'a MERGE run takes no dwarf');
-  for (const o of [{ kind: 'checkin' }, { kind: 'audit' }, { role: 'helper' }, { kind: 'interactive' }]) assert.equal(takesDwarf({ kind: 'worker', ...o }), false, JSON.stringify(o));
+  for (const o of [{ kind: 'checkin' }, { kind: 'audit' }, { role: 'helper' }]) assert.equal(takesDwarf({ kind: 'worker', ...o }), false, JSON.stringify(o));
   assert.equal(takesDwarf({ kind: 'worker', stage: 'S1' }), true);
   assert.equal(kindWord({ kind: 'checkin' }), 'check-in'); assert.equal(kindWord({ kind: 'worker', stage: 'MERGE' }), 'merge');
 });

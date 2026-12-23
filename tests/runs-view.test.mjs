@@ -81,13 +81,12 @@ test('runsOrder: running (newest start first), then queued (longest waiting firs
     { id: 'RUN-5', state: 'running', started: m(5) },
     { id: 'RUN-6', state: 'lost', started: m(40), ended: m(30) },
     { id: 'RUN-7', state: 'queued', queued: m(20) },
-    { id: 'talk:ask', kind: 'talk', state: 'alive', started: m(30) },
   ];
-  assert.deepEqual(runsOrder(roots).map(n => n.id), ['RUN-5', 'talk:ask', 'RUN-2', 'RUN-7', 'RUN-4', 'RUN-3', 'RUN-6', 'RUN-1']);
+  assert.deepEqual(runsOrder(roots).map(n => n.id), ['RUN-5', 'RUN-2', 'RUN-7', 'RUN-4', 'RUN-3', 'RUN-6', 'RUN-1']);
   assert.deepEqual(runTimes(roots[3], now), { ran_min: null, ended_min: null, queued_min: 5 }, 'a queued run: how long it has waited');
   const html = renderTab('runs', { tree: roots.filter(n => n.state !== 'queued').map(n => ({ ...n, children: [] })), queue: [{ id: 'RUN-7', state: 'queued', lane: 'q', kind: 'worker', queued: m(20) }] }, { now, projects: [] });
   const ids = [...html.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]);
-  assert.deepEqual(ids, ['RUN-5', 'talk:ask', 'RUN-2', 'RUN-7', 'RUN-3', 'RUN-6', 'RUN-1'], 'the page renders that order; the queue is in the tree');
+  assert.deepEqual(ids, ['RUN-5', 'RUN-2', 'RUN-7', 'RUN-3', 'RUN-6', 'RUN-1'], 'the page renders that order; the queue is in the tree');
   assert.match(rowOf(html, 'RUN-7'), /waited 20 min/, 'a queued row: how long it has waited');
   assert.doesNotMatch(html, /id="node-RUN-7"[^>]*data-act="run-open"/, 'a queued run has no feed yet');
 });
@@ -99,10 +98,9 @@ test('the filters: state, kind, project and lane; the view round-trips through t
     { id: 'RUN-3', state: 'exited', outcome: 'done', kind: 'helper', lane: 'gen', project: 'other' },
     { id: 'RUN-4', state: 'queued', kind: 'codex', lane: 'render', project: 'other' },
     { id: 'RUN-5', state: 'killed', kind: 'worker', lane: 'Seabed-2', project: 'other' },
-    { id: 'talk:ask', state: 'stopped', kind: 'talk', project: 'kestrel' },
   ];
-  assert.deepEqual(roots.map(runStateOf), ['running', 'failed', 'finished', 'queued', 'failed', 'finished']);
-  assert.deepEqual(roots.map(runKindOf), ['worker', 'checkin', 'helper', 'worker', 'worker', 'talk']);
+  assert.deepEqual(roots.map(runStateOf), ['running', 'failed', 'finished', 'queued', 'failed']);
+  assert.deepEqual(roots.map(runKindOf), ['worker', 'checkin', 'helper', 'worker', 'worker']);
   const v0 = runsViewOf(new URLSearchParams(''));
   assert.equal(runsViewQs(v0), '', 'the default view adds nothing to the URL');
   assert.deepEqual(runsFilter(roots, v0).map(n => n.id), roots.map(n => n.id), 'by default every root shows');
@@ -114,9 +112,9 @@ test('the filters: state, kind, project and lane; the view round-trips through t
   assert.deepEqual(ids('lane=seabed'), ['RUN-1', 'RUN-5'], 'the lane box matches part of the lane, any case');
   assert.deepEqual(ids('state=failed&kind=worker&proj=other'), ['RUN-5']);
   assert.deepEqual(ids('state='), [], 'every state chip off shows nothing');
-  const v = runsViewOf(new URLSearchParams('state=running,failed&kind=worker,talk&proj=other&lane=sea bed&window=12h'));
+  const v = runsViewOf(new URLSearchParams('state=running,failed&kind=worker,helper&proj=other&lane=sea bed&window=12h'));
   const back = runsViewOf(new URLSearchParams(runsViewQs(v).slice(1)));
-  assert.deepEqual([[...back.state], [...back.kind], [...back.proj], back.lane, back.window], [['running', 'failed'], ['worker', 'talk'], ['other'], 'sea bed', '12h']);
+  assert.deepEqual([[...back.state], [...back.kind], [...back.proj], back.lane, back.window], [['running', 'failed'], ['worker', 'helper'], ['other'], 'sea bed', '12h']);
   assert.equal(runsViewOf(new URLSearchParams('window=3d&state=bogus')).window, '2h', 'an unknown window falls to the default');
   // the page: the chips carry their counts and pressed state; a filter that hides everything says so
   const html = renderTab('runs', { tree: roots.filter(n => n.state !== 'queued').map(n => ({ ...n, children: [] })), queue: [{ ...roots[3] }] }, { now: Date.now(), project: 'all', runsView: runsViewOf(new URLSearchParams('state=failed&window=24h')) });

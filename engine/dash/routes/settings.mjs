@@ -33,13 +33,13 @@ export default cx => {
   const cats = new Map(), catHome = p => path.dirname(path.resolve(p.state));
   const catalogueOf = async p => { const h = catHome(p), c = await loadCatalogueA(h); cats.set(h, c); return c; };
   const exExtra = p => ({ ...executorExtra(p), project: p, projects: cx.projects.map(x => x.name).sort(), catalogue: cats.get(catHome(p)) ?? loadCatalogue() });   // project: a typed executor's own model (a blank row's words)
-  // fair-slots item 8c: the Claude pool per registered project (reserved, ceiling = its shares; using = its running, non-interactive
+  // fair-slots item 8c: the Claude pool per registered project (reserved, ceiling = its shares; using = its running
   // runs on the Claude cap with a fresh heartbeat; queued = its queued ones on it), on fs.promises: no sync read in a GET (DEC-338,
   // tests/dash-async-census)
   async function capacityOf() {
     const budget = JSON.parse((await readA(o.budgetFile, '{}')) || '{}'), now = Date.now();
     const rows = await Promise.all(cx.projects.map(async p => {
-      const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), live = rs.filter(r => r.state === 'running' && r.data.kind !== 'interactive' && onClaudeCap(r.data));
+      const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), live = rs.filter(r => r.state === 'running' && onClaudeCap(r.data));
       const beats = await Promise.all(live.map(r => statA(hbPath(p.state, r.id)).then(x => x?.mtimeMs ?? Date.parse(r.created))));
       return { project: p.name, reserved: sh.reserve, using: beats.filter(t => now - t <= STALE_MS).length, queued: rs.filter(r => r.state === 'queued' && onClaudeCap(r.data)).length, ceiling: sh.ceiling };
     }));

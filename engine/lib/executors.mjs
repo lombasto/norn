@@ -38,8 +38,6 @@ export const hasClaudeUsage = u => Number.isFinite(u?.input_tokens) || Number.is
 export function runHarness(d, end) {
   if (!d) return null;
   if (d.harness) return d.harness;
-  // A stored interactive run (a Claude session that registered itself; nothing writes one since 2026-12) names no executor.
-  if (d.kind === 'interactive' && !d.executor && d.session_id) return 'claude';
   if (d.kind === CLI_KIND) return TYPED[CLI_TYPE].harness;
   if (d.kind === PROVIDER_KIND) {
     if (end?.codex_session || Number.isFinite(end?.usage?.tokens)) return 'codex';

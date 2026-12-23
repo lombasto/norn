@@ -39,7 +39,7 @@ test('start to exit, not queue age or end checks; the two inclusive boundaries a
 
 test('a sessionless other adapter qualifies; preallocation, continuations and non-worker jobs do not', () => {
   assert.equal(decide({ executor: 'codex-sol', kind: 'codex' }).verdict, 'eligible');
-  for (const kind of ['checkin', 'audit', 'talk', 'interactive']) assert.equal(decide({ kind }), null, kind);
+  for (const kind of ['checkin', 'audit']) assert.equal(decide({ kind }), null, kind);
   for (const spec of [{ stage: 'MERGE' }, { role: 'helper' }, { stage: '' }, { lock: false }, { brief: '' }, { worktree: '' },
     ...['resumeSid', 'session_id', 'parent', 'resumeOf', 'resumes', 'fallbackOf', 'limitFallback', 'requeueOf', 'nudge', 'slopOf', 'dodOf', 'critique', 'adopt'].map(k => ({ [k]: 1 }))])
     assert.equal(decide(spec), null, JSON.stringify(spec));

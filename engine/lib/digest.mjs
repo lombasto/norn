@@ -55,7 +55,7 @@ import { predictTurns, splitLine, sizingThresholds } from './sizing.mjs';
 
 const H = 3600e3;
 export const WINDOW_H = 72;
-const NOT_WORK = ['checkin', 'talk', 'interactive', 'fake', 'audit'];
+const NOT_WORK = ['checkin', 'fake', 'audit'];
 const isWork = d => !NOT_WORK.includes(d.kind) && d.role !== 'helper' && !d.parent;
 const BAD_END = ['crash', 'no-result'];
 const isMain = b => !b || b === 'HEAD' || b === 'main' || b === 'master';

@@ -74,8 +74,8 @@ test('GET /api/settings: the Claude pool per project - a running worker with a f
       fs.mkdirSync(path.dirname(hb), { recursive: true }); fs.writeFileSync(hb, '{}'); fs.utimesSync(hb, t, t);
     };
     run(f.pa, 'start'); run(f.pa, 'start'); run(f.pa, 'queue'); run(f.pb, 'queue');
-    // an interactive session, a check-in, a worker past its heartbeat and a queued run of another vendor; the fixture's codex RUN-2 runs too
-    run(f.pa, 'start', { kind: 'interactive' }); run(f.pa, 'start', { kind: 'checkin' }); run(f.pa, 'start', {}, 2 * STALE_MS); run(f.pa, 'queue', { kind: 'codex', executor: 'codex-sol' });
+    // a check-in, a worker past its heartbeat and a queued run of another vendor; the fixture's codex RUN-2 runs too
+    run(f.pa, 'start', { kind: 'checkin' }); run(f.pa, 'start', {}, 2 * STALE_MS); run(f.pa, 'queue', { kind: 'codex', executor: 'codex-sol' });
     const { cap, rows } = (await f.get('/api/settings?project=kestrel')).data.capacity;
     assert.equal(cap, 3);
     assert.deepEqual(rows.map(r => [r.project, r.reserved, r.using, r.queued, r.ceiling]), [['kestrel', 1, 2, 1, 3], ['other', 1, 0, 1, 3]]);

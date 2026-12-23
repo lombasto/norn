@@ -454,7 +454,7 @@ const noCaller = ({ caller: _c, ...o }) => o;
 // claimDoor (every dispatch path passes startRun): a synced project's writing lane run claims its work - an overlap refuses (exit 3)
 // or holds it queued (ClaimHeld); a MERGE stage is the merge leader's (leaderDoor), never claimed
 export class ClaimHeld extends RunRefused { constructor(msg, home) { super(msg, 3, reason('claim', msg, home ? { home } : undefined)); this.home = home; } }
-const claimExempt = o => !o.lane || ['checkin', 'audit', 'talk', 'interactive'].includes(o.kind) || o.role === 'helper' || !!o.critique || isMergeStage(o.stage) || !writeTrees(o).length;
+const claimExempt = o => !o.lane || ['checkin', 'audit'].includes(o.kind) || o.role === 'helper' || !!o.critique || isMergeStage(o.stage) || !writeTrees(o).length;
 /** a queued run a claim holds: <state>/sync/claim-holds.json (the digest's "held by <home>"); why null = it no longer waits on a claim */
 export const noteClaimHold = (state, run, e) => updateSync(state, 'holds', h => { const { [run]: _x, ...rest } = h; return e ? { ...rest, [run]: { why: e.message, home: e.home ?? null } } : rest; });
 /** a MERGE stage of a synced project starts only on its merge leader (local: no network) - else the why, null = it may */
@@ -513,9 +513,9 @@ function claimTerm(o, cache) {
 // the run queued - a direct start is queued, a fill's stays queued - and the walk's collideTerm re-judges it on every pass (level-
 // triggered: nothing stored decides). Every other hit warns: one `collide:` line each, the hits on the start record, the worker's prompt
 // line (5.4). Each hit that holds or warns opens its case (COL-n), so a prevented collision is counted. Only a lane run of a project
-// (its project.json) is judged; exempt: check-ins, audits, talks, helpers, resumes (the run they continue was judged at its start).
+// (its project.json) is judged; exempt: check-ins, audits, helpers, resumes (the run they continue was judged at its start).
 export class CollideHeld extends RunRefused { constructor(msg, lanes) { super(msg, 3, reason('collide', msg, { lanes })); } }
-const collideExempt = o => !o.lane || !o.state || !!o.resumeOf || ['checkin', 'audit', 'talk', 'interactive'].includes(o.kind) || o.role === 'helper';
+const collideExempt = o => !o.lane || !o.state || !!o.resumeOf || ['checkin', 'audit'].includes(o.kind) || o.role === 'helper';
 /** judge launch spec o now -> null (exempt, no project, policy.collide off) | { me, hits, held, warns, g, cases }. queued: the id of
  *  the queued run the fill judges; tracked: false = no `git ls-files` (the walk: the scopes grade only warns); cache: one gather per walk;
  *  ttlMs: a lane's touched files per unchanged tip (SPEC 4.2 cost: cached per tip; fresh, 8 live lanes cost the start about 700 ms).

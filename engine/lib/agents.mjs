@@ -276,7 +276,7 @@ function attachHarness(node, r, o, cache, now) {
   else if (fam === 'agy') attachAgy(node, r, d, end, cache);
   else if (fam === 'cli') node.tokens = '-';
   else if (claudeTranscript(fam)) attachClaude(node, d, end, o, cache, now);
-  if (d.kind !== 'interactive' && fam && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
+  if (fam && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
   if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
   if (node.tokens === null && end.usage && claudeTranscript(fam)) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
 }
@@ -294,8 +294,8 @@ function nestHelpers(roots) {
 }
 
 /**
- * Agents tree (design 6): one root per RUN (running, or ended within o.window ms, default 2 h) + one root per talk session.
- * o: { projectsDir, codexDir, cache (Map, kept by the server), now, window, part ('live' | 'history' | none: RUN_PARTS), policy (the project's: each run's context lines), sessions [{name, model, effort, alive, context}] }
+ * Agents tree (design 6): one root per RUN (running, or ended within o.window ms, default 2 h).
+ * o: { projectsDir, codexDir, cache (Map, kept by the server), now, window, part ('live' | 'history' | none: RUN_PARTS), policy (the project's: each run's context lines) }
  */
 export function agentsTree(runs, o = {}) {
   const now = o.now ?? Date.now(), cache = o.cache || new Map();
@@ -308,7 +308,5 @@ export function agentsTree(runs, o = {}) {
     roots.push(node);
   }
   nestHelpers(roots);
-  for (const s of o.part === 'history' ? [] : o.sessions || []) roots.push({ id: `talk:${s.name}`, kind: 'talk', executor: 'claude', lane: null, model: s.model ?? null,
-    effort: s.effort ?? null, state: s.alive ? 'alive' : 'stopped', started: s.created ?? null, ctx: s.context ?? null, children: [] });
   return roots;
 }

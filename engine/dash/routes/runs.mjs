@@ -202,7 +202,7 @@ export default cx => {
     'started', 'ended', 'acts', 'handoff', 'guard', 'pause', 'lane_acts', 'look', 'look_more', 'home', 'readonly', 'role'];   // role: another home's helper (runKindOf)
   const PROG = ['line', 'done', 'total', 'items', 'alarms'], PACE = ['budget_min', 'handoffs', 'words'], CLOSURE = ['state', 'mark', 'words', 'reviewed', 'followed'], BRANCH = ['exists', 'ahead', 'behind'], CHILD = ['id', 'kind', 'state'];
   const keep = (x, ks) => Object.fromEntries(ks.filter(k => k in x).map(k => [k, x[k]]));
-  const liveRow = n => ['running', 'queued', 'alive'].includes(n.state);   // alive: a talk session that runs
+  const liveRow = n => LIVE.includes(n.state);
   function endedRow(n) {
     const g = n.progress, c = n.closure;
     return { ...keep(n, ROW), ...(n.children ? { children: n.children.map(k => keep(k, CHILD)) } : {}),   // a helper child of an ended root ended too
@@ -270,7 +270,7 @@ export default cx => {
         return { run: r.id, ...doerOf(r), project: p.name, lane: d.lane ?? null, kind: d.kind ?? null, role: d.role ?? null, executor: d.executor ?? null,
           model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, started: r.created,
           elapsed_min: Math.max(0, Math.round((t1 - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null, ctx, ctx_peak: peak ?? null,
-          ...(d.kind === 'interactive' ? { ctx_limit: null, ctx_hard: null } : (({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy()))), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
+          ...(({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy())), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
       }),
     };
   }

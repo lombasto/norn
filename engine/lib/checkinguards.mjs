@@ -14,7 +14,7 @@ import { LIVE } from './runchain.mjs';
 
 export const BUSY_EXIT = 6, OWNER_ONLY_EXIT = 2;   // guard B keeps NORN-WATCH S3's exit 2 (tests/owner-ask pin it)
 export const GUARD_WORDS = { busy: 'lane busy', 'owner-only': 'owner-only ask' };
-const NON_WRITER = new Set(['checkin', 'delegate', 'interactive']);
+const NON_WRITER = new Set(['checkin', 'delegate']);
 const wtKey = w => String(w || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
 /**

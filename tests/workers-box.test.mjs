@@ -7,7 +7,7 @@ import { workersBox, workersList, listKey, listOpts, homesOf, syncedArea, ageSho
 import { dashCss } from './helpers/dash-css.mjs';
 
 const AT = '2026-12-01T12:00:00.000Z', NOW = Date.parse(AT), ago = m => new Date(Date.parse(AT) - m * 60e3).toISOString();
-const row = (project, x = {}) => ({ project, workers: 0, merge: 0, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 1, ceiling: null, checkin: 0, chat: 0, helpers: 0, ...x });
+const row = (project, x = {}) => ({ project, workers: 0, merge: 0, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 1, ceiling: null, checkin: 0, helpers: 0, ...x });
 const ZERO = { workers: 0, merge: 0, codex: 0, own: 0 };
 const homeB = (x = {}) => ({ home: 'b', name: 'laptop', running: { ...ZERO, workers: 2 }, queued: 1, by_project: [], polled_at: ago(42), fetched_at: null, fetch_error: null, stale: true, caps: null, ...x });
 const hc = (projects, x = {}) => {

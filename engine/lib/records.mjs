@@ -955,11 +955,11 @@ function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'run') {
     if ((ev === 'queue' || ev === 'start') && (d.requeue_of || d.replaces || d.from_queue)) checkStartupReservation(st.items, ev, d);
     if (ev === 'start' || ev === 'queue') oneOf(d.priority, 'priority', PRIORITIES, false);
-    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'agy', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
+    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'agy', 'cli', 'checkin', 'fake', 'provider', 'audit']);
     if ((ev === 'start' || ev === 'queue') && d.after !== undefined && !(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string'))))
       bad('after must be a list of {kind, id, state}');
     if ((ev === 'start' || ev === 'queue') && d.inputs !== undefined) list(d.inputs, 'inputs');
-    if (ev === 'end') { oneOf(d.outcome, 'outcome', ['done', 'stopped', 'handoff', 'no-result', 'crash', 'limit', 'auth', 'nudged', ...(target?.data?.kind === 'interactive' ? ['ended'] : [])]); if (d.exit !== null && !Number.isInteger(d.exit)) fail('exit must be an integer or null'); }
+    if (ev === 'end') { oneOf(d.outcome, 'outcome', ['done', 'stopped', 'handoff', 'no-result', 'crash', 'limit', 'auth', 'nudged']); if (d.exit !== null && !Number.isInteger(d.exit)) fail('exit must be an integer or null'); }
     if (ev === 'review') list(d.refs, 'refs');
     if (ev === 'resume' && !d.next === !d.refused) bad('resume needs exactly one of next / refused');
     if (ev === 'fill') str(d.next, 'next');

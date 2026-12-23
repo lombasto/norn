@@ -274,7 +274,7 @@ export function s5Cmd(argv, env, out, err) {
     if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
     const st0 = loadState(state);
     const items = Object.values(st0.items).filter(i => i.kind === 'run' && (!flags.lane || i.data.lane === flags.lane)
-      && (!flags.unreviewed || (['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive')));
+      && (!flags.unreviewed || (['exited', 'lost', 'killed'].includes(i.state) && !i.review)));
     // RM-46 S3: --homes adds the other homes' runs from their copies (read-only: never queued here, never reviewed here); lane = this home's form (b/x)
     if (flags.homes) items.push(...copyItems(state, 'run').filter(i => !flags.lane || i.data.lane === flags.lane));
     // run-closure S3: each ended run's closure (closure.mjs) from the records and branches.json - no git here

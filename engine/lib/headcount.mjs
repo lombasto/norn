@@ -19,19 +19,18 @@ const onClaude = d => capsOfRun(d).includes('max_claude_workers');
 // the budget's cap keys that are no executor of their own: the two pools and the built-in executors' sub-caps (max_sol, max_astra)
 const POOL_KEYS = new Set(['max_claude_workers', 'max_codex', 'max_sol', 'max_astra']);
 /**
- * the kind a run's data counts as: 'chat' (the Controller session), 'checkin', 'codex', 'merge' (a landing stage sits in a merge slot,
+ * the kind a run's data counts as: 'checkin', 'codex', 'merge' (a landing stage sits in a merge slot,
  * capacity.mjs inMergeSlot), 'workers' (the Claude worker cap), 'own' (any other executor: its own account, its own cap max_<name>), or
  * null (no executor: on no cap). A helper counts as its kind (it holds that slot); rows tell it apart by data.role.
  */
 export function kindOf(d) {
   if (!d) return null;
-  if (d.kind === 'interactive') return 'chat';
   if (d.kind === 'checkin') return 'checkin';
   if (runPool(d) === 'codex') return 'codex';
   if (onClaude(d)) return isLandingStage(d.stage) ? 'merge' : 'workers';
   return d.executor ? 'own' : null;
 }
-const queues = k => AGENT.includes(k);   // a queued check-in or chat is no queued agent
+const queues = k => AGENT.includes(k);   // a queued check-in is no queued agent
 // another home's published caps (homecaps.mjs effectiveCaps, one per synced project; the caller reads its copies) as the numbers the
 // table needs, else null: the machine caps are the newest file's (a budget changed since wrote that one last)
 const obj = c => c && typeof c === 'object' && !Array.isArray(c);
@@ -62,7 +61,7 @@ function outsideOf(s) {
  * stale = that heartbeat older than the limit, or the last fetch failed (an unknown heartbeat - an older Norn there - is not stale).
  */
 function countProject(p, { now, staleMs, total, own }) {
-  const by = { ...zero(), checkin: 0, chat: 0 }, byModel = new Map(); let queued = 0, helpers = 0;
+  const by = { ...zero(), checkin: 0 }, byModel = new Map(); let queued = 0, helpers = 0;
   for (const x of p.executors ?? []) if (!own.has(x)) own.set(x, 0);
   for (const r of p.runs ?? []) {
     const k = kindOf(r.data); if (!k) continue;
@@ -79,7 +78,7 @@ function countProject(p, { now, staleMs, total, own }) {
   const models = [...byModel.values()].sort((a, b) => a.executor.localeCompare(b.executor) || String(a.model ?? '').localeCompare(String(b.model ?? '')));
   const pause = MODE_NAMES.includes(p.pause) ? p.pause : null;   // S5: the header marks a paused project whatever its queue holds
   return { project: p.name, workers: by.workers, merge: by.merge, codex: by.codex, own: by.own, queued, held: holdsStarts({ mode: pause }) ? queued : 0, pause,
-    reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, chat: by.chat, helpers, models };
+    reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, helpers, models };
 }
 
 // controller-window H2: the newest finished deploy (deploy.mjs deployFactA) rides on the row, only for a project with the step

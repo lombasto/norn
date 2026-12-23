@@ -20,7 +20,6 @@ const kestrel = {
     run('r3', 'running', { lane: 'c', stage: 'MERGE' }),                       // landing stage: merge
     run('r4', 'running', { lane: 'd', executor: 'codex-sol', kind: 'codex' }), // codex
     run('r5', 'running', { kind: 'checkin' }),                                 // check-in
-    run('r6', 'running', { kind: 'interactive' }),                             // the chat
     run('r7', 'queued', { lane: 'e' }),                                        // queued claude
     run('r8', 'queued', { lane: 'f', executor: 'codex-astra', kind: 'codex' }),// queued codex
     run('r9', 'ended', { lane: 'g' }),                                         // ended: nowhere
@@ -28,7 +27,7 @@ const kestrel = {
     run('r11', 'running', { lane: 'helper', role: 'helper', parent: 'r1' }),   // a helper: in a worker slot, and told apart
     run('r12', 'queued', { kind: 'checkin' }),                                 // a queued check-in is no queued agent
   ],
-  beats: { r1: NOW - 10e3, r2: NOW - STALE_MS - 1, r3: NOW - 5e3, r4: NOW - 1e3, r5: NOW - 2e3, r6: NOW, r10: NOW, r11: NOW },
+  beats: { r1: NOW - 10e3, r2: NOW - STALE_MS - 1, r3: NOW - 5e3, r4: NOW - 1e3, r5: NOW - 2e3, r10: NOW, r11: NOW },
 };
 const other = {
   name: 'other', share: null, pause: 'queue', synced: false,
@@ -41,8 +40,7 @@ const homes = [
     { ...run('c1', 'running', { lane: 'b/x' }, ago(STALE_MS + 60 * MIN)), project: 'kestrel' },             // old: still counted (DEC-a-747)
     { ...run('c2', 'running', { lane: 'b/y', executor: 'codex-sol', kind: 'codex' }, ago(3 * MIN)), project: 'norn' },
     { ...run('c3', 'ended', { lane: 'b/z' }), project: 'norn' },
-    { ...run('c4', 'queued', { lane: 'b/q' }), project: 'norn' },
-    { ...run('c5', 'running', { kind: 'interactive' }), project: 'norn' }] },                              // a chat there is no agent at work
+    { ...run('c4', 'queued', { lane: 'b/q' }), project: 'norn' }] },
   { home: 'c', name: null, polled_at: null, heartbeat_min: 15, projects: [], runs: [] },
 ];
 const budget = { max_claude_workers: 4, merge_workers: 2, max_codex: 1, max_sol: 1, max_grok: 2, max_kimi: 3 };
@@ -56,10 +54,10 @@ test('kindOf: stored provider harnesses leave the run on its own account', () =>
   ['own', 'own', 'own', 'codex', 'workers']);
 });
 
-test('kindOf: the engine\'s own split - chat, check-in, Codex, merge (a landing stage), workers, own (any other executor), nothing', () => {
-  assert.deepEqual([{ kind: 'interactive' }, { kind: 'checkin', executor: 'claude' }, { kind: 'codex', executor: 'codex-sol' }, { kind: 'worker', executor: 'claude', stage: 'MERGE' },
+test('kindOf: the engine\'s own split - check-in, Codex, merge (a landing stage), workers, own (any other executor), nothing', () => {
+  assert.deepEqual([{ kind: 'checkin', executor: 'claude' }, { kind: 'codex', executor: 'codex-sol' }, { kind: 'worker', executor: 'claude', stage: 'MERGE' },
     { kind: 'worker', executor: 'claude' }, { kind: 'fake', executor: 'fake' }, { kind: 'worker', executor: 'grok' }, { kind: 'worker' }, null].map(kindOf),
-  ['chat', 'checkin', 'codex', 'merge', 'workers', 'workers', 'own', null, null]);
+  ['checkin', 'codex', 'merge', 'workers', 'workers', 'own', null, null]);
 });
 
 test('this home: every project counted, n of cap per kind, own-account executors by name, queued and held, one row per project', () => {
@@ -71,9 +69,9 @@ test('this home: every project counted, n of cap per kind, own-account executors
   assert.equal(x.norn.queued, 4);
   assert.equal(x.norn.held, 2, 'the queued runs of the project a pause holds');
   assert.deepEqual(x.norn.projects, [
-    { project: 'kestrel', workers: 2, merge: 1, codex: 1, own: 1, queued: 2, held: 0, pause: null, reserve: 1, ceiling: 3, checkin: 1, chat: 1, helpers: 1,
+    { project: 'kestrel', workers: 2, merge: 1, codex: 1, own: 1, queued: 2, held: 0, pause: null, reserve: 1, ceiling: 3, checkin: 1, helpers: 1,
       models: [{ executor: 'claude', model: null, n: 3 }, { executor: 'codex-sol', model: null, n: 1 }, { executor: 'grok', model: null, n: 1 }] },
-    { project: 'other', workers: 1, merge: 1, codex: 0, own: 0, queued: 2, held: 2, pause: 'queue', reserve: null, ceiling: null, checkin: 0, chat: 0, helpers: 0,
+    { project: 'other', workers: 1, merge: 1, codex: 0, own: 0, queued: 2, held: 2, pause: 'queue', reserve: null, ceiling: null, checkin: 0, helpers: 0,
       models: [{ executor: 'claude', model: null, n: 2 }] }]);
   assert.deepEqual(x.unsynced, ['other'], "the projects whose other-home work is not known");
 });

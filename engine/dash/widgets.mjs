@@ -243,8 +243,8 @@ const cut = s => (s.length > 12 ? s.slice(0, 11) + '…' : s);
 // the other projects that wait); a queue with none of them says no reason (it waits for the next fill, or for a condition of its own).
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const andList = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
-const extras = r => [...(r.helpers ? [`${r.helpers} helper${r.helpers === 1 ? '' : 's'} under them`] : []), ...(r.chat ? ['the chat'] : []), ...(r.checkin ? ['the check-in'] : [])];
-/** a project's running split: `5 workers, 1 merge, 1 Codex, 2 helpers under them, the chat` (kinds at 0 left out); with its max (header-agents
+const extras = r => [...(r.helpers ? [`${r.helpers} helper${r.helpers === 1 ? '' : 's'} under them`] : []), ...(r.checkin ? ['the check-in'] : [])];
+/** a project's running split: `5 workers, 1 merge, 1 Codex, 2 helpers under them` (kinds at 0 left out); with its max (header-agents
  *  S7: the row's n/max in words) the workers part always, `0 of 8 workers` */
 export const splitOf = (r, max = null) => [...(fin(max) ? [`${r.workers} of ${many(max, 'worker')}`] : r.workers ? [many(r.workers, 'worker')] : []), ...(r.merge ? [`${r.merge} merge`] : []), ...(r.codex ? [`${r.codex} Codex`] : []), ...(r.own ? [`${r.own} own-account`] : []), ...extras(r)].join(', ') || 'nothing running';
 /** why a project's queued work waits (n = headcount.norn), or null: held by a pause, at its max, the pool full, a reserve kept for another */
@@ -257,13 +257,13 @@ export function waitWhy(n, r) {
   const kept = (n.projects ?? []).filter(p => p.project !== r.project && p.queued > 0 && !p.held && !atMax(p)).map(p => [p.project, Math.min(Math.max(0, (p.reserve ?? 0) - p.workers), p.queued)]).filter(([, k]) => k > 0);
   return kept.length && cap - n.workers.n <= kept.reduce((a, [, k]) => a + k, 0) ? `a reserve kept for ${andList(kept.map(([p]) => p))}` : null;
 }
-/** a list row's words: `norn: 5 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max (2)` */
+/** a list row's words: `norn: 5 workers, 1 merge, 1 Codex, 2 helpers under them; 4 queued: at its max (2)` */
 export const rowWhy = (n, r) => { const y = waitWhy(n, r); return `${r.project}${r.pause ? ` (${PAUSED[r.pause]})` : ''}: ${splitOf(r, maxOf(n, r))}${r.queued ? `; ${r.queued} queued${y ? `: ${y}` : ''}` : ''}`; };
 const capW = x => `${x.n}${fin(x.cap) ? ` of ${x.cap}` : ''}`;
 /** Total's words: the whole computer, the own-account executors by name and cap, each waiting project's reason */
 export function totalWhy(n) {
   const rs = n.projects ?? [], sum = k => rs.reduce((a, r) => a + (r[k] ?? 0), 0), waits = rs.map(r => [r, waitWhy(n, r)]).filter(([, y]) => y);
-  const parts = [`${capW(n.workers)} workers`, `${capW(n.merge)} merge`, `${capW(n.codex)} Codex`, ...(n.own ?? []).map(x => `${x.name} ${capW(x)}`), ...extras({ helpers: sum('helpers'), chat: sum('chat'), checkin: sum('checkin') })];
+  const parts = [`${capW(n.workers)} workers`, `${capW(n.merge)} merge`, `${capW(n.codex)} Codex`, ...(n.own ?? []).map(x => `${x.name} ${capW(x)}`), ...extras({ helpers: sum('helpers'), checkin: sum('checkin') })];
   return `every project on this computer: ${parts.join(', ')}${n.queued ? `; ${n.queued} queued${waits.length ? `: ${waits.map(([r, y]) => `${r.project} ${r.queued} ${y}`).join(', ')}` : ''}` : ''}`;
 }
 const hm = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '?'; };

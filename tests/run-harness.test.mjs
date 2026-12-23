@@ -66,12 +66,6 @@ test('saved harness: codex-custom stays a CLI, never a Claude session or Codex b
   for (const state of ['running', 'exited']) assert.equal(usageOfRun({ ...run, state }).family, 'cli');
 });
 
-test('a stored interactive run is a Claude session without an executor', () => {
-  const data = { kind: 'interactive', session_id: 'sid' };
-  assert.equal(runHarness(data), 'claude');
-  assert.equal(usageOfRun({ state: 'exited', data }).family, 'claude');
-});
-
 test('saved harness: old providers need adapter evidence; a reused name cannot combine their costs', () => {
   const data = Object.freeze({ kind: 'provider', executor: 'acme' }), created = new Date().toISOString();
   const old = { kind: 'run', id: 'RUN-1', data, state: 'exited', created, end: {} };

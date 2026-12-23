@@ -110,20 +110,15 @@ test('agentsTree: one root per RUN (running + ended < 2 h), children = subagents
   assert.equal(g.model, 'grok-4');
 });
 
-test('agentsTree: talk sessions become roots; codex without a rollout falls back to the end tokens', () => {
+test('agentsTree: codex without a rollout falls back to the end tokens', () => {
   const d = fixtureDirs();
   const state = path.join(d.root, 'state');
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'codex', executor: 'codex-astra', lane: 'x', model: 'gpt-5.4' } });
   record(state, { kind: 'run', ev: 'end', id: 'RUN-1', by: 'launcher', data: { exit: 0, outcome: 'done', tokens: 408480, codex_session: 'gone' } });
   const runs = Object.values(loadState(state).items).filter(i => i.kind === 'run');
-  const tree = agentsTree(runs, { projectsDir: d.projects, codexDir: d.codex, now: Date.now(),
-    sessions: [{ name: 'ask', model: 'claude-sonnet', effort: 'low', alive: true, context: 1234 }] });
+  const tree = agentsTree(runs, { projectsDir: d.projects, codexDir: d.codex, now: Date.now() });
   assert.equal(tree[0].tokens, 408480);
   assert.equal(tree[0].tokens_src, 'end');
-  const t = tree.find(r => r.kind === 'talk');
-  assert.equal(t.id, 'talk:ask');
-  assert.equal(t.ctx, 1234);
-  assert.equal(t.state, 'alive');
 });
 
 // ---------- lanes (design 5) ----------

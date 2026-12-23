@@ -22,7 +22,7 @@ export class CrewError extends Error {
 }
 
 // ---------- the crew (DWARVES.md 1.3): a lane's worker run takes a dwarf; Norn's own steps and helpers take none ----------
-export const takesDwarf = o => !['checkin', 'audit', 'interactive'].includes(o.kind) && o.role !== 'helper' && !isMergeStage(o.stage);
+export const takesDwarf = o => !['checkin', 'audit'].includes(o.kind) && o.role !== 'helper' && !isMergeStage(o.stage);
 
 // ---------- the names (1.6): original, dwarvish in feel (Norse / Scots / Old English parts), never a character of a book or a game ----------
 // a given name is a head + a tail ("Brak" + "dun"); a surname is mostly a clan compound (stone, iron, forge ... + -beard, -fist, -delve ...),
@@ -88,7 +88,7 @@ export const dwarfDisplay = d => (d?.dwarf ? d.dwarf_name ?? d.dwarf : null);
  * look: the stored look config (dwarf_look, records.mjs loadState) the page draws as the icon - none on another home's run, so no icon */
 export const dwarfOf = r => (r?.data?.dwarf ? { id: r.data.dwarf, name: dwarfDisplay(r.data), ...(r.data.dwarf_look ? { look: r.data.dwarf_look } : {}) } : null);
 /** the kind word a page shows for a run with no dwarf (3.3): Norn's own steps by their kind, a run from before the crew as 'worker' */
-export const kindWord = d => (d?.kind === 'checkin' ? 'check-in' : d?.kind === 'audit' ? 'audit' : d?.kind === 'interactive' ? 'session' : d?.role === 'helper' ? 'helper'
+export const kindWord = d => (d?.kind === 'checkin' ? 'check-in' : d?.kind === 'audit' ? 'audit' : d?.role === 'helper' ? 'helper'
   : String(d?.stage ?? '').toUpperCase() === 'MERGE' ? 'merge' : 'worker');
 /** the page fields of a run's doer: { dwarf: { id, name } | null, kind_word: null | the kind word when it has no dwarf } */
 export const doerOf = r => { const dwarf = dwarfOf(r); return { dwarf, kind_word: dwarf ? null : kindWord(r?.data) }; };

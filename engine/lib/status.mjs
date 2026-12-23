@@ -176,7 +176,7 @@ const byModel = bf => { const e = Object.entries(bf).filter(([, v]) => v > 0).so
 function runLines(items, state, now, lastCk) {
   const rel = p => { if (!p) return '-'; const r = path.relative(state, p); return (r.startsWith('..') || path.isAbsolute(r) ? p : r).replace(/\\/g, '/'); };
   const cut = now.getTime() - 12 * 3600000;
-  const mine = items.filter(i => i.kind === 'run' && i.data.kind !== 'interactive' && i.data.role !== 'helper' && (i.state === 'running' || Date.parse(i.updated) >= cut));
+  const mine = items.filter(i => i.kind === 'run' && i.data.role !== 'helper' && (i.state === 'running' || Date.parse(i.updated) >= cut));
   return mine.length ? mine.sort((a, b) => a.created.localeCompare(b.created)).flatMap(r => runLine(r, lastCk, rel)) : ['- (none)'];
 }
 
@@ -250,7 +250,7 @@ function recordLines(st, items, dirs, state, now) {
     ...heldReplies(st.items, now.getTime(), homeOf(state)?.bare_home).map(heldReplyLine),
     ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),
     ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.history.at(-1).data.why ?? ''}`),
-    ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive' && i.data.role !== 'helper')
+    ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.role !== 'helper')
       .map(i => `- ${i.id} ${i.state} unreviewed ${i.data.lane ?? '-'} ${i.end?.outcome ?? i.state}`),
   ];
   return ['## Records', ...(recs.length ? recs : ['- (nothing open)'])];

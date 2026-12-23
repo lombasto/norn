@@ -88,7 +88,7 @@ export function workOf(o, home, project, { ttlMs = 0 } = {}) {
 // ---------- the intent of a brief ----------
 const LANDING = /^(merge\d*|resolve)$/i;
 /** the role of a run for the judge: work | landing | review | helper | none (writes nothing) */
-export const roleOf = d => (['checkin', 'audit', 'talk', 'interactive'].includes(d.kind) ? 'none' : d.role === 'helper' ? 'helper'
+export const roleOf = d => (['checkin', 'audit'].includes(d.kind) ? 'none' : d.role === 'helper' ? 'helper'
   : LANDING.test(String(d.stage ?? '')) ? 'landing' : d.critique || /REVIEW/i.test(String(d.stage ?? '')) ? 'review' : 'work');
 const heading = text => String(text ?? '').split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? '';
 const ids = (s, re) => [...new Set(String(s ?? '').match(re) || [])];
