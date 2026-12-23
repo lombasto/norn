@@ -13,7 +13,8 @@ function fixture() {
   const repo = mkTmp('landing-lock-'), locksDir = path.join(repo, 'locks'), stateDir = path.join(repo, 'state');
   const row = { lane: 'a', branch: 'feat/a', tip: 'a'.repeat(40), gate: 'stage', id: 'DLV-1' };
   const wt = mergeWtPath(stateDir, row.lane, row.tip), removals = [];
-  const git = (_, args) => {
+  const git = (_, all) => {
+    const args = all[0] === '-c' ? all.slice(2) : all;
     if (args[0] === 'rev-parse') return args.at(-1).endsWith('/feat/a') ? row.tip : 'b'.repeat(40);
     if (args[0] === 'merge') return { code: 0 };
     if (args[0] === 'worktree' && args[1] === 'remove') removals.push(args.at(-1));
