@@ -7,27 +7,9 @@ import { NID, idNum } from './nid.mjs';
 import { CONTINUES } from './runchain.mjs';
 import { deciding, relaunchable } from './handoffs.mjs';
 import fs from 'node:fs';
-import { makeGit, workOnMain } from './dlvgit.mjs';
+import { makeGit, landAsk, landedTip } from './dlvgit.mjs';
 import { dlvMerged, lastEv } from './dlvmerge.mjs';
-import { gitDirs, refSha, memo } from './gitfacts.mjs';
-
-// git-perf S1: the landing rule (workOnMain, dlvMerged) asks ~16 git questions, and a queued run waiting on RUN-x:merged / dlv:DLV-n
-// asked them again in every walk. The answer is memoized (gitfacts memo: per process and in <common>/norn-memo.json) under every
-// input it reads - the head, main's and origin main's shas, the extra key (a DLV's branch shas and history) - so any move asks again.
-// null = the refs cannot be read from files (no checkout, reftable): not memoized.
-// after-memo S1: only a real yes / no is memoized. A "no" that rests on a git call with no answer (a timeout, a kill: git.failed moved)
-// is "not known yet" - not met, not gone - and asked again at the next evaluation; memoized, one slow git on a loaded machine held a
-// queued run until main next moved.
-function landKey(repo, main, extra) {
-  const d = gitDirs(repo);
-  if (!d) return null;
-  const m = refSha(d.common, `refs/heads/${main}`), o = refSha(d.common, `refs/remotes/origin/${main}`);
-  return m === undefined || o === undefined ? null : { common: d.common, key: `${main} ${m} ${o} ${extra}` };
-}
-const landed = git => (repo, main, extra, fn) => {
-  const known = () => { const f = git.failed, v = fn(); return v || git.failed === f ? v : undefined; }, k = landKey(repo, main, extra);   // undefined: not memoized
-  return !!(k ? memo(k.common, `land ${k.key}`, known) : known());
-};
+import { gitDirs, refSha } from './gitfacts.mjs';
 
 // kind -> { prefix, default state, allowed states }
 export const AFTER_KINDS = {
@@ -119,7 +101,7 @@ export const linkTip = (runs, id) => (runs?.[id] ? follow(runs, runs[id]).id : i
  * The real git's landing answers are memoized (landKey); an injected one (a test's) is asked every time.
  */
 export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
-  const ask = git.real ? landed(git) : (repo, main, extra, fn) => fn();
+  const ask = landAsk(git);
   let dlv = null;
   const recs = () => (items ??= loadState(stateDir).items);
   const dlvs = () => (dlv ??= fold(readEvents(recordsFile(stateDir, 'deliverable'))).items);
@@ -142,7 +124,7 @@ export function makeEval(stateDir, { git = makeGit(), items = null } = {}) {
     const repo = [d?.data.repo, r.data.worktree].find(p => p && fs.existsSync(p));
     if (!repo) return { met: false, gone: `${r.id}: no repo to check (DLV / worktree gone)` };
     const main = d?.data.main || 'main';
-    return { met: ask(repo, main, `wom ${head}`, () => workOnMain(repo, head, main, { git })) || (!!d && dlvLanded(d)), gone: null };
+    return { met: landedTip(repo, head, main, { git }) || (!!d && dlvLanded(d)), gone: null };
   };
   return (c, self = null) => {
     if (c.kind === 'dlv') {

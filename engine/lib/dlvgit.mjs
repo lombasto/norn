@@ -3,7 +3,7 @@
 // (merged sets by main sha, behind counts by tip + main, native paths by tip). Node built-ins only; no records import.
 import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
-import { ownRevs } from './gitfacts.mjs';
+import { ownRevs, gitDirs, refSha, memo } from './gitfacts.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -32,7 +32,7 @@ export function makeGit(exec = null) {
     }
   };
   git.calls = 0; git.failed = 0;
-  git.real = !exec;   // real git: an answer about commit ids may be memoized (after.mjs landKey); an injected exec is asked every time
+  git.real = !exec;   // real git: an answer about commit ids may be memoized (landAsk); an injected exec is asked every time
   return git;
 }
 
@@ -307,6 +307,27 @@ export function workOnMain(repo, head, main = 'main', { git = makeGit() } = {}) 
   }
   return false;
 }
+
+// git-perf S1: the landing rule (workOnMain, dlvmerge.mjs dlvMerged) asks ~16 git questions, and a queued run waiting on RUN-x:merged / dlv:DLV-n
+// asked them again in every walk, the tick for every quiet lane. The answer is memoized (gitfacts memo: per process and in <common>/norn-memo.json)
+// under every input it reads - the head, main's and origin main's shas, the extra key (a DLV's branch shas and history) - so any move asks again.
+// null = the refs cannot be read from files (no checkout, reftable): not memoized.
+// after-memo S1: only a real yes / no is memoized. A "no" that rests on a git call with no answer (a timeout, a kill: git.failed moved)
+// is "not known yet" - not met, not gone - and asked again at the next evaluation; memoized, one slow git on a loaded machine held a
+// queued run until main next moved.
+function landKey(repo, main, extra) {
+  const d = gitDirs(repo);
+  if (!d) return null;
+  const m = refSha(d.common, `refs/heads/${main}`), o = refSha(d.common, `refs/remotes/origin/${main}`);
+  return m === undefined || o === undefined ? null : { common: d.common, key: `${main} ${m} ${o} ${extra}` };
+}
+/** git -> ask(repo, main, extra, fn): fn's landing answer, remembered. A stand-in for git (tests) is asked every time */
+export const landAsk = git => (git.real ? (repo, main, extra, fn) => {
+  const known = () => { const f = git.failed, v = fn(); return v || git.failed === f ? v : undefined; }, k = landKey(repo, main, extra);   // undefined: not memoized
+  return !!(k ? memo(k.common, `land ${k.key}`, known) : known());
+} : (repo, main, extra, fn) => !!fn());
+/** workOnMain, remembered */
+export const landedTip = (repo, tip, main, { git }) => landAsk(git)(repo, main, `wom ${tip}`, () => workOnMain(repo, tip, main, { git }));
 
 /**
  * DLV-MERGED-TRUTH: is the deliverable's own CHANGE on main, whatever happened to its commits? For a landing git's rules above cannot

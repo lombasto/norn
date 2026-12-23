@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { loadState, loadShared, readEvents, recordsFile, fold, laneNameIn, homeOf, holdOf, holdWho, hhmm } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
-import { makeGit, workOnMain } from './dlvgit.mjs';
+import { makeGit, landedTip } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
@@ -104,7 +104,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const count = git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true }), ahead = Number(count?.trim() || 0);
     // tick-limit M1: a tip with no commit past main had no row, so every tick counted it again (82 lanes, 55 s): on-main carries it at that
     // tip. Only on git's answer - a count that failed is no fact
-    if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); else if (count != null) set({ state: 'on-main', sha: tip.slice(0, 7) }); continue; }
+    if (!ahead || landedTip(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); else if (count != null) set({ state: 'on-main', sha: tip.slice(0, 7) }); continue; }
     const drop = pathDrop(gate, dlvs, dropped);
     if (drop) { set({ state: 'dropped', why: drop }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));

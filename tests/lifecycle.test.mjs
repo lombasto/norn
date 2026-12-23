@@ -439,11 +439,15 @@ function branchRepo(t, { on = [], off = [] } = {}) {
   return { repo, state, tips };
 }
 // per lane of branchRepo a worker run ended stopped, its work ruled landed and reviewed - Finished, its archive day ahead, by a ruling's word alone: probed every walk
-function probedLanes(t, { on = [], off = [] } = {}) {
+// data: a lane's runs, one per start data given
+function probedLanes(t, { on = [], off = [], data = {} } = {}) {
   const { repo, state, tips } = branchRepo(t, { on, off });
   for (const n of [...on, ...off]) {
-    lane(state, n, T0); const id = start(state, n, T0 + H); end(state, id, T0 + 2 * H, 'stopped', 'x');
-    rec(state, { kind: 'run', ev: 'landed', id, by: 'checkin', data: { why: 'DEC-9' } }); rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } });
+    lane(state, n, T0);
+    for (const x of data[n] ?? [{}]) {
+      const id = start(state, n, T0 + H, x); end(state, id, T0 + 2 * H, 'stopped', 'x');
+      rec(state, { kind: 'run', ev: 'landed', id, by: 'checkin', data: { why: 'DEC-9' } }); rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } });
+    }
   }
   scan(state, T0 + 2 * H + 60e3);
   return { state, repo, tips, project: { root: repo }, now: T0 + 3 * H, file: () => JSON.parse(fs.readFileSync(laneRulesFile(state), 'utf8')) };
@@ -475,6 +479,20 @@ test('stop after the first probed lane: lane-rules.json keeps the unlanded entry
   assert.deepEqual(stop.calls, [[0, 3], [1, 3]], 'checked at the top of each lane: stopped after 1 of 3');
   assert.equal(asked(git, r.tips.b), false, 'b is not reached');
   assert.deepEqual(r.file().unlanded, ['b'], 'b\'s entry is the last file\'s: its claim is not released');
+});
+
+// one project's walk asked git 39 questions for 7 lanes at every tick: each worktree twice (C:/... on one run, C:\\... on the next), and whether a tip landed although main stood still
+test('the walk reads a worktree once whatever its spelling, and asks whether a tip landed again only once main moved', () => {
+  const t = mkTmp('lc-once-'), wt = path.join(t, 'wt-b'), r = probedLanes(t, { on: ['a'], off: ['b'], data: { b: [{ worktree: wt }, { worktree: `${wt.split(path.sep).join('/')}/` }] } });
+  const g = (...a) => execFileSync('git', ['-C', r.repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { windowsHide: true, stdio: 'pipe' });
+  g('worktree', 'add', '-q', wt, 'norn/b');
+  const git = Object.assign(counted(makeGit()), { real: true }), asks = () => { git.calls.length = 0; tickLanes(r.state, { now: r.now, project: r.project, git }); return git.calls.map(([, a]) => a[0]); };
+  const first = asks();
+  assert.equal(first.filter(a => a === 'status').length, 1, first.join(' ')); assert.ok(first.includes('merge-base'), first.join(' '));
+  assert.deepEqual(asks(), ['status'], 'only what can have changed: the folder');
+  assert.deepEqual(r.file().unlanded, ['b']);
+  g('commit', '-q', '--allow-empty', '-m', 'next');
+  assert.ok(asks().includes('merge-base'), 'main moved: asked again');
 });
 
 test('the next call starts after the last lane reached', () => {

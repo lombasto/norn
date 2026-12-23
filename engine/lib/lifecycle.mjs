@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, homeOfId, RecordError, laneId, reopens } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
-import { makeGit, workOnMain } from './dlvgit.mjs';
+import { makeGit, landedTip } from './dlvgit.mjs';
 import { lastEv } from './dlvmerge.mjs';
 import { queueRun, queueSpecPath, duplicateOf } from './runs.mjs';
 import { RunRefused } from './runerrors.mjs';
@@ -26,11 +26,11 @@ import { foldedText, foldedSources } from './collide.mjs';
 import { notesDirOf } from './laneout.mjs';
 import { briefObjective } from './purpose.mjs';
 import { loadRoadmap, setLink, buildTree, itemsOf } from './roadmap.mjs';
-import { gitOut, lines, gitDirs, refSha, dirtyLines } from './gitfacts.mjs';
+import { gitOut, lines, gitDirs, refSha, headOf, dirtyLines } from './gitfacts.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
-import { fwd } from './config.mjs';
+import { fwd, pathKey } from './config.mjs';
 import { CI_FIX_LANE } from './usageguard.mjs';
 import { autoMergeOn } from './policy.mjs';
 import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, stopOf, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
@@ -91,10 +91,12 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
     if (i.kind === 'decision' && i.state === 'in-force' && i.data?.drop?.tip && !dropTips.has(i.data.drop.tip)) dropTips.set(i.data.drop.tip, i.id);
   }
   // M1: a lane's worktree HEAD and its branch are mostly the same tip, asked of main twice (once per checkout): one answer per tip a call
-  const onMain = (dir, tip) => { if (!mains.has(tip)) mains.set(tip, workOnMain(dir, tip, main, { git })); return mains.get(tip); };
+  const onMain = (dir, tip) => { if (!mains.has(tip)) mains.set(tip, landedTip(dir, tip, main, { git })); return mains.get(tip); };
+  // by the folder, not its spelling: a lane names its worktree C:/... and its runs C:\..., and git was asked for both
   const verdict = wt => {
-    if (!verdicts.has(wt)) verdicts.set(wt, worktreeVerdict(wt, { git, dropTips, onMain }));
-    return verdicts.get(wt);
+    const k = wt && pathKey(wt);
+    if (!verdicts.has(k)) verdicts.set(k, worktreeVerdict(wt, { git, dropTips, onMain }));
+    return verdicts.get(k);
   };
   const lanes = new Map(Object.values(st.items).filter(l => l.kind === 'lane' && (!home || homeOfId(l.id) === home)).map(l => [laneNameIn(l.id, home), l]));
   const liveOf = name => (runsByLane.get(name) || []).find(r => LIVE.includes(r.state));
@@ -171,7 +173,7 @@ function worktreeVerdict(wt, { git, dropTips = new Map(), onMain }) {
   // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no uncommitted change: it kept a lane from its archive
   const st = git(wt, ['status', '--porcelain'], { allowFail: true });
   const dirty = st == null ? null : dirtyLines(String(st).split('\n').filter(s => s.trim()), args => git(wt, args, { allowFail: true })).length;
-  const head = git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim();
+  const head = headOf(wt)?.sha;
   if (dirty === 0 && dropTips.has(head)) return { worktree: 'kept', kept: `${wt}: holds the work of ${dropTips.get(head)} dropped - never deleted by the tick` };
   const why = dirty === null ? 'not a git worktree' : dirty ? 'uncommitted changes' : !head || !onMain(wt, head) ? 'commits not on main' : null;
   return why ? { worktree: 'kept', at_risk: `${wt}: ${why}` } : { worktree: 'removed' };
