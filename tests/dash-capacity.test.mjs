@@ -2,6 +2,7 @@
 // one screen, a save that overflows the machine cap is refused with the overflow named, each capacity change is a decision record with
 // an Undo (the before-values written back through the same save path), and the Lanes page shows the Claude pool per project (8c).
 // Sandbox only: the shared dash fixture (temp dirs, two projects kestrel + other, max_claude_workers 2) and a private headless browser.
+// reads: engine/dash/routes/settings.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

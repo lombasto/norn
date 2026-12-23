@@ -2,7 +2,7 @@
 // (CLI) and the guided chain in a terminal. The guide.test pattern: temp HOME / USERPROFILE / CLAUDE_CONFIG_DIR / META_ROOT, a fake
 // claude on PATH, the real git, the fake executor (its canned final = the recorded read of the tidewatch sample); nothing real starts.
 // The CLI under test is this working copy's engine/bin/norn.mjs, in child processes: the code it drives is declared, not imported (DEC-a-803)
-// reads: engine/bin/cmd/setup.mjs, engine/lib/adopt.mjs, engine/lib/setup.mjs, engine/lib/profiles.mjs
+// reads: engine/bin/cmd/setup.mjs, engine/bin/cmd/run.mjs, engine/bin/cmd/planning.mjs, engine/lib/adopt.mjs, engine/lib/setup.mjs, engine/lib/profiles.mjs, engine/lib/lanenew.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

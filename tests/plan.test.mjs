@@ -1,4 +1,5 @@
 // META-PLAN R1 (norn DIR-13): engine/lib/plan.mjs - the Plan tab's model (Up next, Chains, Landing next, Forecast), pure over fixtures
+// reads: engine/bin/cmd/lanes.mjs
 process.env.TZ = 'UTC';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
