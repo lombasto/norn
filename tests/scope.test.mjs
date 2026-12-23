@@ -179,7 +179,7 @@ test('reset --hard / clean -fdx / branch and worktree deletes pass in the own wo
   refusedBy(checkTool(bash(`git worktree remove --force "${w.other}"`, w.wt), c), /worktree/);
   assert.equal(checkTool(bash(`git worktree remove "${w.wt}"`, w.wt), c), null);
   const T = runTemp(w.spec), tree = (cmd, cwd = w.wt) => checkTool(bash(cmd, cwd), c, { TEMP: T, TMPDIR: T });
-  for (const cmd of ['git worktree remove --force "$TEMP/base"', 'git -C . worktree remove "$TEMP"/s1/base', 'T=$TEMP/base; git worktree add -q "$T" HEAD && git worktree remove --force "$T"', 'git worktree remove --force "$(cygpath -m "$TEMP")/base"']) assert.equal(tree(cmd), null, `${cmd}: a run made it, in its own folder`);
+  for (const cmd of ['git worktree remove --force "$TEMP/base"', 'git -C . worktree remove "$TEMP"/s1/base', 'T=$TEMP/base; git worktree add -q "$T" HEAD && git worktree remove --force "$T"', 'T=$(mktemp -d) && git worktree add -q "$T/a" HEAD && ls "$T/a"; git worktree remove --force "$T/a"', 'git worktree remove --force "$(cygpath -m "$TEMP")/base"']) assert.equal(tree(cmd), null, `${cmd}: a run made it, in its own folder`);
   for (const cmd of ['cd "$TEMP" && git worktree remove base', 'git worktree remove base', 'git worktree remove "$TEMP"', 'git worktree remove "$TEMP/../other-lane/base"', 'git worktree remove "$NORN_SCOPE_TEST_UNSET/base"', 'git worktree remove'])
     refusedBy(tree(cmd), /nor the whole path of one in its own folders, as "\$TEMP\/name" is/);   // `base` is any worktree whose path ends in /base
   refusedBy(checkTool(bash(`rm -rf "${w.other}"`, w.wt), c), /rm -r/);
@@ -296,7 +296,8 @@ test('through a link that leads outside: what lies behind it is refused, the lin
   fs.mkdirSync(path.join(other, 'pkg')); fs.mkdirSync(path.join(T, 'copy'));
   for (const d of [path.join(T, 'copy'), wt]) fs.symlinkSync(other, path.join(d, 'node_modules'), 'junction');
   table(run, [[link, 'rm -rf "$TEMP/copy/node_modules/"', 'rm -rf "$TEMP"/copy/node_modules/*', 'rm -rf "$TEMP"/copy/*/', 'rm -rf "$TEMP"/copy/*/pkg', 'rm -rf "$TEMP/copy/node_modules/pkg"', 'cd "$TEMP/copy/node_modules" && rm -rf pkg', 'rm -rf node_modules/', 'rm -rf */pkg', 'rm -rf node_modules/x*', 'rm -rf "$TEMP"/copy/node_mod*/pkg', 'rm -rf node_modules/pkg/../pkg'],
-    [null, 'rm -rf "$TEMP/copy/node_modules"', 'rm -rf "$TEMP/copy"', 'rm -rf "$TEMP"/copy/*', 'rm -rf node_modules', 'rm -rf */dist', 'rm -rf ./node_modules', 'rm -rf node_*', 'rm -rf "$TEMP"/copy/none/x*']]);
+    [null, 'rm -rf "$TEMP/copy/node_modules"', 'rm -rf "$TEMP/copy"', 'rm -rf "$TEMP"/copy/*', 'rm -rf node_modules', 'rm -rf */dist', 'rm -rf ./node_modules', 'rm -rf node_*', 'rm -rf "$TEMP"/copy/none/x*'],
+    [/ is outside this run's worktree /, 'git -C node_modules clean -fdx', 'cd node_modules && git reset --hard']]);
   table(ps, [[link, 'Remove-Item -Recurse "$env:TEMP/copy/node_modules/*"'], [null, 'Remove-Item -Recurse "$env:TEMP/copy/node_modules"']]);
 });
 
@@ -378,7 +379,8 @@ test('what a run writes every day passes, and the same form that reaches outside
     // a function is read with the words of each call
     [null, `${fresh}fresh "$TEMP/a"; fresh "$TEMP/b"`, `${all}rm -rf dist`, 'retry() { for i in 1 2 3; do "$@" && return 0; sleep 2; done; }; retry git push origin feat/demo', 'g() { git -c user.name=t "$@"; }; g commit -qm x', 'DRY=echo; $DRY rm -rf /x'],
     [OUTSIDE, `${fresh}fresh "$TEMP/a"; fresh /x`, `${all}rm -rf /x`, '[ -n "$V" ] && DRY=echo; $DRY rm -rf /x'], [UNKNOWN, 'f() { shift; rm -rf "$1"; }; f a /x', 'f() { set -- /x; rm -rf "$1"; }; f a'],
-    [/rewrites the remote branch/, 'retry() { "$@" || "$@"; }; retry git push --force origin feat/demo', 'F=--force; git push $F origin feat/demo'], [/git reset --hard in \S+ is outside /, 'g() { git -C /y "$@"; }; g reset --hard']]);
+    [/rewrites the remote branch/, 'retry() { "$@" || "$@"; }; retry git push --force origin feat/demo', 'F=--force; git push $F origin feat/demo', 'S=push; git $S --force origin feat/demo', 'A="push --force origin feat/demo"; git $A'],
+    [/git reset --hard in \S+ is outside /, 'A="-C /y reset --hard"; git $A', 'g() { git -C /y "$@"; }; g reset --hard']]);
   table(ps, [[null, `${del} "$PWD/dist"`, `$d = "$env:TEMP/x-$PID"; ${del} $d`, `$d = "$env:TEMP/a"; Compress-Archive "$d/*" "$d.zip"; ${del} $d, "$d.zip"`, `$d = "$env:TEMP/a"; git commit -q -m "docs: name the variable"; ${del} $d`, `cd /x; ${del} "$env:TEMP/a" -ErrorAction SilentlyContinue`, `cd /x; ${del} "$env:TEMP/a" -EA 0`,
       'powershell -NoProfile "Get-ChildItem ."', 'powershell -NoProfile -File ./build.ps1'],
     [PS_OUTSIDE, `${del} -ErrorAction SilentlyContinue /x`, `powershell -NoProfile "${del} /x"`, `powershell -ExecutionPolicy Bypass ${del} /x`], [MOVED, `Set-Location -ErrorAction Stop /x; ${del} build`], [PS_UNKNOWN, `$d = "$env:TEMP/a"; Set-Item 'variable:d' /x; ${del} $d`]]);
