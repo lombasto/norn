@@ -18,7 +18,7 @@ import { makeGit, workOnMain } from './dlvgit.mjs';
 import { ownRevs, dirtyLinesAsync } from './gitfacts.mjs';
 import { loadState, record, laneNameIn, homeOf } from './records.mjs';
 import { idNum } from './nid.mjs';
-import { liveRuns } from './capacity.mjs';
+import { liveIn } from './capacity.mjs';
 import { deliverableConfig, loadDeliverables, deliverablesView } from './deliverables.mjs';
 import { githubRepo } from './overlap.mjs';
 import { pathKey, pathKeyA } from './config.mjs';
@@ -481,7 +481,7 @@ export const prUrl = (github, main, branch) => `https://github.com/${github}/com
 /** the view of one loaded project: its cache + its records now */
 export function projectBranches(p, { now = Date.now(), items = null, live = null } = {}) {
   const st = items ? { items } : loadState(p.state);
-  return branchesView({ facts: readBranches(p.state), items: st.items, live: live ?? new Set(liveRuns(p.state).map(r => r.id)), dlvs: Object.values(loadDeliverables(p.state)), project: p.name, home: homeOf(p.state)?.id, now });
+  return branchesView({ facts: readBranches(p.state), items: st.items, live: live ?? new Set(liveIn(p.state).map(r => r.id)), dlvs: Object.values(loadDeliverables(p.state)), project: p.name, home: homeOf(p.state)?.id, now });
 }
 
 // ---------- the owner's actions (a click on the page; each returns what its Undo needs) ----------

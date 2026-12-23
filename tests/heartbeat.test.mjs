@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { liveRuns } from '../engine/lib/capacity.mjs';
+import { liveIn, liveRuns } from '../engine/lib/capacity.mjs';
 import { sweepLost } from '../engine/lib/lost.mjs';
 import { hbWriter, hbPath, hbLate } from '../engine/lib/heartbeat.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
@@ -82,6 +82,21 @@ test('a Node reader holding the .hb open: the beat still lands (in place on Wind
   try { assert.equal(hbWriter(f, { log: s => logs.push(s) })({ n: 1 }), process.platform === 'win32' ? 'in place' : 'rename'); } finally { fs.closeSync(fd); }
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).n, 1);
   assert.equal(hbWriter(f, { log: s => logs.push(s) })({ n: 2 }), 'rename', 'the handle closed: the rename works again');
+});
+
+// two projects without home letters number their runs alike: the branch rows, the merge step and the lane's writer read RUN-1 of the other project as their own
+test('live runs: liveIn is one project\'s, liveRuns every project\'s; a log that does not read stops the count, and a page that says so goes on without it', () => {
+  const d = sandbox(), other = path.join(path.dirname(d.state), 'other'), id = d.start({ lane: 'a' });
+  record(other, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'b' } }); fs.mkdirSync(path.join(other, 'hb'), { recursive: true }); fs.writeFileSync(hbPath(other, id), '{}');
+  d.hb(id, {});
+  assert.deepEqual(liveIn(d.state).map(r => [r.id, r.data.lane]), [[id, 'a']]);
+  assert.deepEqual(liveRuns(d.state).map(r => [r.id, r.data.lane, path.basename(r.state_dir)]).sort(), [[id, 'a', 'demo'], [id, 'b', 'other']]);
+  fs.writeFileSync(path.join(other, 'runs.jsonl'), 'x\n');
+  const missed = [];
+  assert.throws(() => liveRuns(d.state), /integrity error/);
+  assert.deepEqual([liveRuns(d.state, { skip: s => missed.push(path.basename(s)) }).map(r => r.data.lane), missed], [['a'], ['other']]);
+  fs.writeFileSync(path.join(d.state, 'runs.jsonl'), 'x\n');
+  assert.throws(() => liveRuns(d.state, { skip: () => {} }), /integrity error/, 'its own log is never skipped');
 });
 
 test('second signal: a stale .hb with a live supervisor and an advancing log or transcript reads "heartbeat late" and is never swept lost', () => {

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { atomicWrite } from './atomic.mjs';
 import { startRun, readiness, touchedOf } from './runs.mjs';
-import { liveRuns } from './capacity.mjs';
+import { liveIn } from './capacity.mjs';
 import { fillAll, fillWords } from './fill.mjs';
 import { fillOrder } from './queueorder.mjs';
 import { stopOrphans } from './stop.mjs';
@@ -742,7 +742,7 @@ function tickPass(o, g = {}) {
     if (!ph.skip('prs') && leader && !leader.leader && !o.dry && mergeqOn(p)) try { for (const x of followerPrs(p, state, { gh: o.gh })) tickLog(state, `${tag}: ${x.lane}: ${x.status === 'refused' ? `NOT OPENED ${x.branch}: ${x.why}` : `PR ${x.url} (${x.status})`}`); } catch (e) { tickLog(state, `${tag}: PRs: ${e.message}`); }
     ph.lap('prs');
     startMaintenance(o, job);
-    const running = liveRuns(state, { staleMs }).find(r => r.state_dir === path.resolve(state) && r.data.kind === 'checkin');
+    const running = liveIn(state, { staleMs }).find(r => r.data.kind === 'checkin');
     if (running) return { code: 0, msg: `${tag}: check-in ${running.id} running - exit` };
     const B = projectBudget(p, o.budget || {}), machine = o.machine || {}, cp = checkinPolicy(p.policy), nowMs = o.now ? o.now().getTime() : Date.now();
     // META-CHECKIN-DIET R1: routine ends (policy.checkin.routine) are handled here by code, each a launcher review record - no model

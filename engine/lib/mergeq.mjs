@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { makeGit, globToRe } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { laneWriter } from './runs.mjs';
-import { liveRuns } from './capacity.mjs';
+import { liveIn } from './capacity.mjs';
 import { readCollideHolds } from './runio.mjs';
 import { acquireLock } from './wtlock.mjs';
 import { killTree } from './killtree.mjs';
@@ -260,8 +260,8 @@ export function queueSkips(q, { updates = [], land = null, picked = null, skips 
 
 /** the live MERGE run testing a row's branch (its lane's, or one whose merge brief names the branch / lane), or null */
 export function mergingRun(stateDir, row) {
-  const here = path.resolve(stateDir), mark = r => { try { return briefMarker(fs.readFileSync(r.data.brief, 'utf8')); } catch { return null; } };
-  return liveRuns(stateDir).find(r => r.state_dir === here && isMergeStage(r.data.stage)
+  const mark = r => { try { return briefMarker(fs.readFileSync(r.data.brief, 'utf8')); } catch { return null; } };
+  return liveIn(stateDir).find(r => isMergeStage(r.data.stage)
     && ((row.lane && r.data.lane === row.lane) || (m => m && (m.branch === row.branch || (row.lane && m.lane === row.lane)))(mark(r))))?.id ?? null;
 }
 /** one update pass over the queue (score order): autoUpdate per row; the rows of a fresh view. Returns [{ id, branch, action, why }] */

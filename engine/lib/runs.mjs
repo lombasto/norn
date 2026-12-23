@@ -25,7 +25,7 @@ import { projectStates, readJson, bootPath, briefStats, scopeFiles, redoOf } fro
 import { sampleResources } from './cpu.mjs';
 import { sweepLost } from './lost.mjs';
 import { runsOf, drop } from './runrecords.mjs';
-import { liveRuns, onClaudeCap, mergeWorkers, inMergeSlot, capFull } from './capacity.mjs';
+import { liveIn, liveRuns, onClaudeCap, mergeWorkers, inMergeSlot, capFull } from './capacity.mjs';
 import { DEFAULT_PRIORITY, fillOrder, queueOf, runOrder } from './queueorder.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
@@ -263,8 +263,7 @@ export function laneWriter({ state, locksDir, lane, worktree, staleMs = STALE_MS
     if (held && !(Date.now() - Date.parse(held.ts) > staleMs)) return `the lane worktree ${fwd(worktree)} holds live run ${held.run ?? '(a writer)'}`;
   }
   if (!lane || !state) return null;
-  const here = path.resolve(state);
-  const live = liveRuns(state, { staleMs }).find(r => r.state_dir === here && r.data.lane === lane && r.data.kind !== 'checkin' && !isMergeStage(r.data.stage));
+  const live = liveIn(state, { staleMs }).find(r => r.data.lane === lane && r.data.kind !== 'checkin' && !isMergeStage(r.data.stage));
   return live ? `lane ${lane} has live run ${live.id} in ${live.data.worktree ?? '?'}` : null;
 }
 
@@ -413,8 +412,7 @@ export function heldRefusal(state, lane, caller, now = Date.now()) {
 // check-in's run. A fill of a queued run is the launcher's, not the check-in's.
 export function busyDoor(o) {
   if (o.caller !== 'checkin' || o.fromQueue) return;
-  const here = path.resolve(o.state);
-  const runs = [...liveRuns(o.state, { staleMs: o.staleMs ?? STALE_MS }).filter(r => r.state_dir === here), ...runsOf(o.state).filter(r => r.state === 'queued')];
+  const runs = [...liveIn(o.state, { staleMs: o.staleMs ?? STALE_MS }), ...runsOf(o.state).filter(r => r.state === 'queued')];
   // after-chain S1: a condition on a run that went on under another id (filled, handed off, re-queued) chains behind the run it is now
   const items = o.after?.some(c => c.kind === 'run') ? fold(readEvents(recordsFile(o.state, 'run'))).items : null, tip = c => (c.kind === 'run' && items?.[c.id] ? { ...c, id: follow(items, items[c.id]).id } : c);
   const why = busyRefusal({ lane: o.lane, worktree: o.worktree, stage: o.stage, after: o.after?.map(tip) }, runs);

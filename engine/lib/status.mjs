@@ -222,7 +222,7 @@ function steeringLines(B, pz, dirs, over, state, now) {
 
 function runCountsSection(o, B, items, now, lastCk, staleMs) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
-  const live = liveRuns(o.state, { staleMs }).filter(r => r.data.kind !== 'checkin');
+  const missed = [], live = liveRuns(o.state, { staleMs, skip: s => missed.push(path.basename(s)) }).filter(r => r.data.kind !== 'checkin');
   const alive = live.filter(r => r.data.executor === 'claude' || r.data.executor === 'fake').length;
   const cx = live.filter(r => runPool(r.data) === 'codex');
   const sol = cx.filter(r => r.data.executor === 'codex-sol').length, astra = cx.filter(r => r.data.executor === 'codex-astra').length;
@@ -231,6 +231,7 @@ function runCountsSection(o, B, items, now, lastCk, staleMs) {
   const L = [`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`,
     ...runLines(items, o.state, now, lastCk),
     `- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`,
+    ...missed.map(p => `- not counted: the runs of ${p} - its run log does not read (its tick.log says where), and no project starts a run until it does`),
     // tool-wait S1: what the workers wait on, as the last `norn speed` read it (its reading at the state root; no transcript read here)
     ...[speedReadingLine(o.stateRoot ?? path.dirname(path.resolve(o.state)), now.getTime())].filter(Boolean),
     `- codex exec runs: ${cx.length} / cap ${cs(B.max_codex)}`,

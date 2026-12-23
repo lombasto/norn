@@ -15,12 +15,14 @@ import { MACHINE_DEFAULTS } from './policy.mjs';
 // built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
 const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
 
-// running, non-interactive runs with a fresh (or late: hbLate) heartbeat in every sibling state dir with runs.jsonl (account-wide, D11)
-export function liveRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
-  const live = [];
-  for (const s of projectStates(state)) for (const it of runsOf(s)) if (it.state === 'running' && it.data.kind !== 'interactive' && (hbAge(s, it, now).age <= staleMs || hbLate(s, it, { now, staleMs, cpu: sweptCpu(s, { now }) }))) live.push({ ...it, state_dir: s });
-  return live;
-}
+/** a project's running, non-interactive runs with a fresh (or late: hbLate) heartbeat */
+export const liveIn = (state, { staleMs = STALE_MS, now = Date.now() } = {}) => runsOf(state).filter(it => it.state === 'running' && it.data.kind !== 'interactive'
+  && (hbAge(state, it, now).age <= staleMs || hbLate(state, it, { now, staleMs, cpu: sweptCpu(state, { now }) })));
+/** the live runs of every sibling state dir with runs.jsonl, each with its state_dir (account-wide, D11). A log that does not read throws: no run starts on a count that misses some.
+ *  skip (state dir, error): a page's count goes on without that other project and says so */
+export const liveRuns = (state, { skip = null, ...o } = {}) => projectStates(state).flatMap(s => {
+  try { return liveIn(s, o).map(it => ({ ...it, state_dir: s })); } catch (e) { if (!skip || s === path.resolve(state)) throw e; skip(s, e); return []; }
+});
 // the worker caps' count: liveRuns plus every running or stale-swept lost worker whose beat went quiet while a pid of it still lives
 // (endLost's rule) - its claude may still run, and under-dispatch beats over-dispatch (MAIL-b-34)
 function capRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
