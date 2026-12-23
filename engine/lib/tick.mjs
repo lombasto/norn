@@ -462,7 +462,7 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
     for (const [k, lane] of Object.entries(r?.removed ?? {})) { out.allows.push(k); event('released', k, `allow ended: lane ${home}/${lane} is ${ended.get(lane)}`); }
   }
   if ([...Object.values(own), ...(led ? [led] : [])].some(c => !(now - c.confirmed_ms < pol.renew_s * 1000))) {
-    const rn = renewWork(f, { ...Object.fromEntries(Object.entries(own).map(([k, c]) => { const r = runOf(c.lane); return [k, { nonce: c.nonce, run: r?.id, touched: r ? touchedOf(r.data.worktree) : undefined }]; })), ...(led ? { [lk]: { nonce: led.nonce } } : {}) }, { now });
+    const rn = renewWork(f, { ...Object.fromEntries(Object.entries(own).map(([k, c]) => { const r = runOf(c.lane); return [k, { nonce: c.nonce, run: r?.id, touched: r ? touchedOf(r.data.worktree) : undefined }]; })), ...(led ? { [lk]: { nonce: led.nonce } } : {}) }, { now, fetched: !out.offline });   // listClaims fetched above
     if (rn.ok) {
       if (led && rn.renewed[lk]) led = { ...led, n: rn.renewed[lk], confirmed_ms: now };
       if (led && rn.gone.includes(lk)) {   // an old leader that comes back: its claim is gone, so its MERGE runs stop

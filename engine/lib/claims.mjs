@@ -50,9 +50,10 @@ const netErr = e => e instanceof ClaimsError && ['fetch', 'push'].includes(e.ope
 const UNREACHABLE = 'claim: ledger unreachable', BUSY = 'claims branch busy (3 rejected rounds); the next fill pass tries again';
 
 // up to ROUNDS CAS rounds under the caller's lock. step(claims) -> a result (done, no push) | { edits, msg, ok, landed(claims) }.
-// A push that fails on the wire is an unclear end like a rejection: fetch, and landed() decides.
+// A push that fails on the wire is an unclear end like a rejection: fetch, and landed() decides. o.fetched: the caller fetched just now (the push
+// compares and swaps: what changed since is a rejection)
 function rounds(f, step, o) {
-  let fetched = false;
+  let fetched = !!o.fetched;
   for (let i = 0; i < ROUNDS; i++) {
     if (!fetched) fetchRefs(f);
     fetched = false;
@@ -175,7 +176,7 @@ export function dropAllows(f, { project, home, lanes, why = 'lane ended' }, o = 
 
 // ---------- S2b (SPEC 4.5): renew, the observer's stale clock, take over ----------
 /**
- * renewWork(f, own = { key: { nonce, run?, touched? } }, o = { now }) -> { ok, renewed: { key: n }, gone: [keys], drift: [{ key, hit, why }] }
+ * renewWork(f, own = { key: { nonce, run?, touched? } }, o = { now, fetched }) -> { ok, renewed: { key: n }, gone: [keys], drift: [{ key, hit, why }] }
  * | { offline, why } | { queued, busy, why }. ONE CAS commit bumps n (+ renewed_at, run, touched) of every own claim still ours; a file that
  * is gone or carries another nonce was taken over (gone). New overlap found through touched is drift: a digest row, never a refusal.
  */
