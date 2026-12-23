@@ -80,8 +80,7 @@ export function chain(runs, r, seen = new Set()) {
     if (LIVE.includes(r.state) || (r.state === 'exited' && r.end?.outcome === 'done')) break;
     let n = null;
     if (r.state === 'filled' && r.fill?.next) {
-      n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
-      if (!n && r.fill.node) { out.push({ ...r, id: r.fill.next, state: 'exited', end: { outcome: r.fill.outcome ?? 'crash', head: r.fill.head }, node: r.fill.node }); break; }
+      n = runs[r.fill.next];
     } else if (r.state === 'withdrawn' && r.withdraw?.next) n = runs[r.withdraw.next];
     else if (r.resume?.next) n = runs[r.resume.next];
     r = n ?? backOf(runs, r);
