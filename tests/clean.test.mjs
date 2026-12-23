@@ -13,7 +13,7 @@ import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { acquireLock } from '../engine/lib/wtlock.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
-import { cleanPass, tickClean, startClean, removals, cleanDoctorLines, cleanEnd, PASS_MS } from '../engine/lib/clean.mjs';
+import { cleanPass, tickClean, startClean, removals, heldWork, cleanDoctorLines, cleanEnd, PASS_MS } from '../engine/lib/clean.mjs';
 import { worktreeRows, laneTempRows } from '../engine/lib/cleanwt.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -205,11 +205,11 @@ test('a lane\'s folder on a drive that is not plugged in keeps git\'s entry; it 
 const step = (name, rows, o = {}) => ({ name, rows: () => rows.map(r => ({ path: `C:/x/${name}`, note: 'old', why: null, size: () => ({ bytes: 1024 }), remove: () => null, ...r })), ...o });
 const plain = () => { const S = mkTmp('clean-tick-', 'proj'), base = path.dirname(path.dirname(S)); return { p: { name: 'proj', state: S, root: base, file: path.join(base, 'project.json'), policy: {} }, last: () => JSON.parse(fs.readFileSync(path.join(S, 'clean.json'), 'utf8')), at: ms => ({ now: () => T0 + ms }) }; };
 
-test('the tick\'s pass: an hour apart, a daily step once a day, only a look in the day after the first one, whoever starts it, nothing new past the limit; a step that fails leaves the others', () => {
+test('the tick\'s pass: an hour apart, a daily step once a day, only a look in the day after the first one, whoever starts it, nothing new past the limit; a step that fails leaves the others and is due again in an hour', () => {
   const f = plain(), spawned = [], spawnFn = (exe, args) => { spawned.push(args.slice(1)); return { pid: 7 }; }, start = ms => startClean(f.p, f.p.state, { spawnFn, now: T0 + ms });
   // nothing to remove yet: nobody is told, so the day does not start, and the next hour looks again
   const none = tickClean(f.p, { steps: [step('hourly', [{ why: 'in use' }])], ...f.at(-H) }); assert.deepEqual([none.notice, f.last().first, start(-H), start(0)], [null, null, 'clean: started pid 7', 'clean: started pid 7']); spawned.length = 0; fs.rmSync(path.join(f.p.state, 'clean.started'));
-  const hourly = step('hourly', [{}]), daily = step('daily', [{ n: 3 }], { every: DAY }), bad = { name: 'bad', rows: () => { throw new Error('no answer'); } }, steps = [hourly, bad, daily];
+  const hourly = step('hourly', [{}]), daily = step('daily', [{ n: 3 }], { every: DAY }), bad = { name: 'bad', every: DAY, rows: () => { throw new Error('no answer'); } }, steps = [hourly, bad, daily];
   assert.equal(start(0), 'clean: started pid 7'); assert.deepEqual(spawned, [['clean', '--due', '--project', f.p.file, '--state', f.p.state]]);
   assert.equal(start(H - 1), null, 'one an hour'); assert.equal(startClean({ ...f.p, file: null }, f.p.state, { spawnFn, now: T0 + 9 * H }), null, 'no project file to name');
   const one = tickClean(f.p, { steps, ...f.at(0) });
@@ -242,16 +242,33 @@ test('the day before the first removals: norn doctor and the digest say when the
   cleanPass(f.p, { steps, now: () => T0 }); assert.deepEqual(sized, ['goes', 'goes', 'kept'], 'norn clean, by hand, sizes what stays too');
 });
 
+test('a full disk: the pass goes on without its marks, to the machine\'s stores too, and says why it could not keep them; a first look that cannot be kept tells nobody', t => {
+  const f = plain(), late = plain(), gone = [], steps = [['worktrees'], ['graph', { every: DAY }], ['temp', { every: DAY, machine: true }], ['git', { every: DAY }]].map(([n, o]) => step(n, [{ remove: () => { gone.push(n); return null; } }], o));
+  tickClean(f.p, { steps, ...f.at(0) });
+  for (const k of ['writeFileSync', 'appendFileSync']) t.mock.method(fs, k, () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); });
+  const r = tickClean(f.p, { steps, ...f.at(DAY) }), look = tickClean(late.p, { steps, ...late.at(0) }); t.mock.restoreAll();
+  assert.deepEqual([gone, r.errors], [['worktrees', 'graph', 'temp', 'git'], ['clean.json: ENOSPC: no space left on device, write']]);
+  assert.deepEqual([look.rows.length, look.notice, has(path.join(late.p.state, 'clean.json'))], [4, null, false]);
+});
+
+test('work at risk: a step that fails or is cut keeps its own last list, for the digest', () => {
+  const f = plain(), at = n => path.join(f.p.state, n), says = () => heldWork(f.p.state).map(h => [path.basename(h.path), h.why]); for (const n of ['a', 'b', 'c']) fs.mkdirSync(at(n));
+  const risk = (n, why) => ({ path: at(n), why, risk: true }), pass = (h, one, two) => tickClean(f.p, { steps: [{ name: 'one', rows: one }, { name: 'two', rows: two }], ...f.at(h * H) });
+  pass(0, () => [risk('a', 'new.txt')], () => [risk('b', 'old.txt')]); assert.deepEqual(says(), [['a', 'new.txt'], ['b', 'old.txt']]);
+  pass(1, function* () { yield risk('c', 'half a list'); throw new Error('no answer'); }, () => []); assert.deepEqual(says(), [['a', 'new.txt']]);
+  pass(2, () => [risk('c', 'new.txt')], () => []); assert.deepEqual(says(), [['c', 'new.txt']]);
+});
+
 test('one tick at a wrong date, a year ahead: the marks it leaves do not count once the clock is right again, and what it told is told again a day before the removals', () => {
-  for (const [wrong, told, gone] of [[0, [0, 1], [25, 49]], [5, [0], [5, 24, 48]], [48, [0], [24, 48, 49]]]) {   // the hour of that tick: the first look, in the day after it, after the removals began
+  for (const machine of [false, true]) for (const [wrong, told, gone] of [[0, [0, 1], [25, 49]], [5, [0], [5, 24, 48]], [48, [0], [24, 48, 49]]]) {   // the hour of that tick: the first look, in the day after it, after the removals began
     const f = plain(), was = { told: [], gone: [] }; let there = true;
-    const steps = [{ name: 'daily', every: DAY, rows: () => (there ? [{ path: 'C:/x/old', note: 'old', why: null, size: () => ({ bytes: 1 }), remove: () => { there = false; return null; } }] : []) }];
+    const steps = [{ name: 'daily', every: DAY, machine, rows: () => (there ? [{ path: 'C:/x/old', note: 'old', why: null, size: () => ({ bytes: 1 }), remove: () => { there = false; return null; } }] : []) }];
     for (const h of [0, 1, 5, 6, 23, 24, 25, 48, 49]) {
       const now = T0 + h * H + (h === wrong ? 365 * DAY : 0); if (h === wrong + 1 || h === 48) there = true;   // something to remove again
       if (!startClean(f.p, f.p.state, { spawnFn: () => ({ pid: 7 }), now })) continue;
       const r = tickClean(f.p, { steps, now: () => now }); if (r.notice) was.told.push(h); if (r.rows.some(x => x.act === 'gone')) was.gone.push(h);
     }
-    assert.deepEqual(was, { told, gone }, `wrong at hour ${wrong}`);
+    assert.deepEqual(was, { told, gone }, `wrong at hour ${wrong}, a step of the ${machine ? 'machine' : 'project'}`);
   }
 });
 

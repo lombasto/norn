@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { STEPS, cleanPass, tickClean, cleanEnd, removals } from '../engine/lib/clean.mjs';
+import { STEPS, PASS_MS, cleanPass, tickClean, cleanEnd, removals } from '../engine/lib/clean.mjs';
 import { KEEP } from '../engine/lib/cleanstores.mjs';
 import { CODE_STORE_SCHEMA, binOf, storeOf } from '../engine/lib/rustbin.mjs';
 import { rustDir } from '../engine/lib/codeuse.mjs';
@@ -17,7 +17,7 @@ import { noHousekeeping } from '../engine/lib/bounded.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
 
-const DAY = 864e5, T0 = Date.now(), has = fs.existsSync, fwd = p => p.split(path.sep).join('/');
+const H = 3600e3, DAY = 24 * H, T0 = Date.now(), has = fs.existsSync, fwd = p => p.split(path.sep).join('/');
 const stamp = (f, days) => { const t = new Date(T0 - days * DAY); fs.utimesSync(f, t, t); };
 const put = (f, days = 0, text = 'x') => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); stamp(f, days); return f; };
 // a folder with one file, all of it that old
@@ -153,11 +153,19 @@ test('git\'s own housekeeping: a repository whose owner switched it off is left 
   f.p.deliverables = { repo: fwd(second) }; assert.deepEqual(f.pass('git', {}, { git: git(own) }), { 'repo/.git/objects': row, 'second/.git/objects': row });
 });
 
-test('a step of the machine\'s stores is one project\'s a day, on the look before the first removals too; a pass in a test knows neither the machine\'s engine nor its temp folder', () => {
+test('a step of the machine\'s stores is one project\'s a day, once it is done; the pass that takes it has it for an hour, so one that is cut, fails, is killed or only looks leaves it to the next; a pass in a test knows neither the machine\'s engine nor its temp folder', () => {
   const a = world(), known = []; cleanPass(a.p, { steps: [{ name: 'x', rows: x => { known.push(x.engine, x.temp); return []; } }] }); assert.deepEqual(known, [undefined, undefined]);
   const S = path.join(a.root, 'other'), b = { ...a.p, name: 'other', state: S }, ran = []; fs.mkdirSync(S);
-  const steps = [{ name: 'shared', every: DAY, machine: true, rows: x => { ran.push(x.p.name); return [{ path: 'C:/x', note: 'old', why: null, size: () => ({ bytes: 1 }), remove: () => null }]; } }];
-  const tick = (p, days) => tickClean(p, { steps, now: () => T0 + days * DAY }).rows.map(r => r.act);
-  assert.deepEqual([tick(a.p, 0), tick(b, 0), tick(b, 0.9), tick(b, 1), tick(a.p, 1.5), tick(a.p, 2)], [['goes'], [], [], ['goes'], [], ['gone']], 'the other project was not told yet: a look');
-  assert.deepEqual(ran, ['proj', 'other', 'proj']);
+  let t = 0, ends = null; const steps = [{ name: 'shared', every: DAY, machine: true, rows: function* (x) {
+    ran.push(x.p.name); if (ends === 'fails') throw new Error('no answer'); if (ends === 'cut') t += PASS_MS;
+    yield { path: 'C:/x', note: 'old', why: null, size: () => ({ bytes: 1 }), remove: () => null };
+  } }];
+  const tick = (p, hour, how = null) => { t = T0 + hour * H; ends = how; const r = tickClean(p, { steps, now: () => t }); return [...r.rows.map(x => x.act), ...r.errors, ...(r.cut ? ['cut'] : [])]; };
+  assert.deepEqual([tick(a.p, 0), tick(b, 0.5), tick(b, 1), tick(b, 24), tick(a.p, 24.5), tick(a.p, 25)], [['goes'], [], ['goes'], ['goes'], [], ['gone']], 'the first looks, an hour each; the other project may remove a day after its own');
+  assert.deepEqual([tick(b, 25.5), tick(a.p, 48), tick(b, 49)], [[], [], ['gone']], 'done: the day is over 24 hours later');
+  assert.deepEqual([tick(a.p, 73, 'cut'), tick(b, 73.9), tick(b, 74, 'fails'), tick(a.p, 74.9), tick(a.p, 75), tick(b, 76)], [['cut'], [], ['shared: no answer'], [], ['gone'], []]);
+  assert.deepEqual(ran, ['proj', 'other', 'other', 'proj', 'other', 'proj', 'other', 'proj']);
+  // a pass that was killed in the step: only its start is there
+  const marks = path.join(a.root, 'clean.json'), left = JSON.parse(fs.readFileSync(marks, 'utf8')); fs.writeFileSync(marks, JSON.stringify({ ...left, begun: { shared: new Date(T0 + 99 * H).toISOString() } }));
+  assert.deepEqual([tick(b, 99.9), tick(b, 100)], [[], ['gone']]);
 });

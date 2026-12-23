@@ -42,7 +42,7 @@ export const STEPS = [
   { name: 'git', rows: gitRows, every: DAY },   // last: it can take hours
 ];
 
-// in a state: its last pass; in the state root: when a pass last took each of the machine's steps
+// in a state: its last pass; in the state root: the machine's steps (marks)
 const cleanFile = dir => path.join(dir, 'clean.json'), logFile = state => path.join(state, 'clean.jsonl'), markFile = state => path.join(state, 'clean.started');
 const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; /* not written yet */ } }, iso = ms => new Date(ms).toISOString();
 // is it less than span after that time? One that is missing, cannot be read or lies in the future (a clock that was wrong for a moment) does not count
@@ -90,14 +90,14 @@ export function cleanPass(p, { apply = false, by = null, sized = !apply, only = 
   const x = { p, state: p.state, root, policy: withDefaults({ policy: p.policy || {} }).policy, git, now, begun: f => open.get(f) ?? null, ...machine }, rows = [], errors = [], ran = [];
   let cut = null;
   for (const s of steps) {
-    if (!(only ? only.includes(s.name) : due(s))) continue;
     try {
+      if (!(only ? only.includes(s.name) : due(s))) continue;
       for (const r of s.rows(x)) {
         if (now() >= until) { cut = s.name; break; }
         const row = settle(x, s.name, r, { apply, by, sized });
         rows.push(row); say(row);
       }
-    } catch (e) { errors.push(`${s.name}: ${e.message}`); }   // one step that fails leaves the others to run
+    } catch (e) { errors.push(`${s.name}: ${e.message}`); continue; }   // one step that fails leaves the others to run, and is due again
     if (cut) break;
     ran.push(s.name);
   }
@@ -105,14 +105,17 @@ export function cleanPass(p, { apply = false, by = null, sized = !apply, only = 
 }
 
 const sum = rows => ({ n: rows.reduce((a, r) => a + (r.n ?? 1), 0), bytes: rows.reduce((a, r) => a + (r.bytes ?? 0), 0), more: rows.some(r => r.more) });
-// a step of the machine's stores: due for the first project's pass that asks, which takes it for the day - the others skip it, on a first look too (its size is told once)
+// the machine's steps, in the state root: { begun: { step: when a pass took it }, ran: { step: when one did it to its end } }. edit(them) -> what changes | null
+const marks = (root, edit) => withLock(path.join(root, 'clean.lock'), () => {
+  const m = { begun: {}, ran: {}, ...readJsonS(cleanFile(root)) }, next = edit(m);
+  if (next) atomicWrite(cleanFile(root), JSON.stringify({ ...m, ...next }) + '\n');
+  return !!next;
+});
+// a step of the machine's stores: the project's pass that asks first has it for an hour, and the day is marked when it is done (tickClean), so one that is cut, fails or is killed
+// is due again then. On a full disk it is taken without the mark: that is when the space is needed most
 function takes(root, s, t) {
-  return withLock(path.join(root, 'clean.lock'), () => {
-    const ran = readJsonS(cleanFile(root))?.ran ?? {};
-    if (within(t, ran[s.name], s.every)) return false;
-    atomicWrite(cleanFile(root), JSON.stringify({ ran: { ...ran, [s.name]: iso(t) } }) + '\n');
-    return true;
-  });
+  try { return marks(root, m => (within(t, m.ran[s.name], s.every) || within(t, m.begun[s.name], HOUR) ? null : { begun: { ...m.begun, [s.name]: iso(t) } })); }
+  catch (e) { if (e.code === 'ENOSPC') return true; throw e; }
 }
 /**
  * The tick's pass, in its own process: the steps that are due, with the time limit. The first look that finds something to remove tells it (notice). Until that is a day old
@@ -122,10 +125,14 @@ export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = pat
   const t0 = now(), at = iso(t0), last = readJsonS(cleanFile(p.state)) ?? {}, told = within(t0, last.first, Infinity), looks = !told || within(t0, last.first, DAY);
   const due = s => !s.every || (s.machine ? takes(root, s, t0) : !within(t0, last.ran?.[s.name], s.every));
   const r = cleanPass(p, { ...o, now, steps, root, apply: !looks, sized: false, by: 'tick', until: t0 + PASS_MS, due });
-  const goes = sum(r.rows.filter(x => x.act === 'goes')), held = r.rows.filter(x => x.risk).map(x => ({ path: x.path, lane: x.lane ?? null, why: x.why }));
-  atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : goes.n ? at : null, ms: now() - t0, cut: r.cut, errors: r.errors, held: r.ran.includes('worktrees') ? held : last.held ?? [],
-    ran: { ...last.ran, ...(looks ? {} : Object.fromEntries(r.ran.filter(n => !steps.find(s => s.name === n).machine).map(n => [n, at]))) } }, null, 1) + '\n');
-  return { ...r, notice: !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
+  const goes = sum(r.rows.filter(x => x.act === 'goes')), ended = machine => (looks ? {} : Object.fromEntries(steps.filter(s => !s.machine === !machine && r.ran.includes(s.name)).map(s => [s.name, at])));
+  // what a step holds back is what its last whole run said of it
+  const held = [...(last.held ?? []).filter(h => !r.ran.includes(h.step)), ...r.rows.filter(x => x.risk && r.ran.includes(x.step)).map(x => ({ step: x.step, path: x.path, lane: x.lane ?? null, why: x.why }))];
+  let kept = false; try {
+    atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : goes.n ? at : null, ms: now() - t0, cut: r.cut, errors: r.errors, held, ran: { ...last.ran, ...ended(false) } }, null, 1) + '\n'); kept = true;
+    const done = ended(true); if (Object.keys(done).length) marks(root, m => ({ ran: { ...m.ran, ...done } }));
+  } catch (e) { r.errors.push(`clean.json: ${e.message}`); }   // the work is done all the same: what has no mark is done again
+  return { ...r, notice: kept && !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
     body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
 }
 
