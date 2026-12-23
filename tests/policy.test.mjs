@@ -44,8 +44,8 @@ test('applySettings validates (400) and changes only the named keys; split retur
   for(const c of bad)assert.throws(()=>applySettings(b,c),e=>e.status===400,JSON.stringify(c));
 });
 
-// settings that did nothing went with their rows (reserve_pct_for_doors: owner Q-b-20); a file of before that still holds one
-const GONE={reserve_pct_for_doors:5};
+// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days); a file of before that still holds one
+const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2};
 test('a budget or project file that still holds a setting that went loads and saves: no row shows it, setting it is refused, the save keeps the rest',()=>{
   const b=merged(budget(),policy());
   for(const [k,v] of Object.entries(GONE)){const ps=k.split('.');let o=b;for(const p of ps.slice(0,-1))o=(o[p]??={});o[ps.at(-1)]=v;}
