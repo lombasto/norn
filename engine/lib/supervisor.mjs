@@ -48,7 +48,7 @@ import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
 import { ownDirs } from './scope.mjs';
-import { leaveRunTemp, runTemp, scratchHome } from './scratch.mjs';
+import { leaveRunTemp, makeRunTemp, scratchHome } from './scratch.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
@@ -177,10 +177,9 @@ const setEnv = (k, v) => { for (const old of Object.keys(env)) if (old.toUpperCa
 // TEMP is the lane's own folder (scratch.mjs). TMP stays the machine's: Git Bash puts /tmp where the first shell alive on the machine has its TMP, so with one per
 // lane a file in /tmp would be gone at the next command, once another lane's shell had ended (measured)
 try {
-  const own = runTemp(spec);
-  fs.mkdirSync(own, { recursive: true, mode: 0o700 });
+  const home = scratchHome(), own = makeRunTemp(spec);   // both or neither: with TEMP alone the guard takes the lane's folder for the machine's. home is made here, for Codex's sandbox leaves out a writable root that is not there
   for (const k of ['TEMP', 'TMPDIR']) setEnv(k, own);
-  setEnv('NORN_SCRATCH', scratchHome());   // made here: Codex's sandbox leaves out a writable root that is not there
+  setEnv('NORN_SCRATCH', home);
 } catch (e) { logLine(`no temp folder of its own (${e.message}): the run has the machine's`); }
 // executor env from the project: null deletes; "${env:NAME}" expands from this process (e.g. PATH prepends)
 for (const [k, v] of Object.entries(spec.env || {})) setEnv(k, v === null ? null : String(v).replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, n) => process.env[n] ?? ''));

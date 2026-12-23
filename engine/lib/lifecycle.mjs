@@ -243,7 +243,7 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
   const B = f.lane, K = f.into, mine = laneWork(f.runs, B), since_run = Math.max(0, ...Object.keys(f.runs).map(runNum).filter(Number.isFinite));
   const specs = f.queued.map(r => { try { return { r, spec: JSON.parse(fs.readFileSync(queueSpecPath(state, r.id), 'utf8')) }; } catch { return { r, spec: null }; } });
   for (const { r, spec } of specs) {
-    if (!spec) throw new RunRefused(`${r.id} (lane ${B}): its queue spec is missing - withdraw it first (norn stop ${r.id})`, 3);
+    if (!spec) throw new RunRefused(`${r.id} (lane ${B}): its queue spec is missing - withdraw it first (norn stop ${r.id} --intent withdrawn --as controller)`, 3);
     if (!f.keepWt) throw new RunRefused(`lane ${K} has no worktree on record: ${r.id} cannot be queued there - start ${K} once, or fold the other way`, 3);
     const dup = duplicateOf({ ...spec, state, lane: K, worktree: f.keepWt, replaces: r.id });
     if (dup) throw new RunRefused(`lane ${K} already has ${dup.id} ${dup.state} for stage ${spec.stage}: ${r.id} cannot move there - withdraw one first`, 3);
@@ -288,20 +288,19 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
 export function undoFold(state, a, { col, by }) {
   const lid = laneId(a.lane, state), now = loadState(state).items[lid]?.state, archived = a.lane_after === 'archived' && now === 'archived', runs = runsOf(state), out = [];
   if (archived && !['controller', 'owner', 'dashboard'].includes(by)) throw new RunRefused(`lane ${a.lane} was archived by the fold: to unarchive it is the controller's or the owner's (as today) - norn collide undo ${col} --as controller`, 3);
-  // what the moved runs need on their old lane is looked at before the first record: withdrawn here and refused there, a stage would be queued on neither. The clean-up takes an archived
-  // lane's worktree (cleanwt.mjs); a merge run makes its own at its start
+  // what the moved runs need on their old lane is looked at before the first record. The clean-up takes an archived lane's worktree (cleanwt.mjs); a merge run makes its own at its start
   const specs = new Map((a.moved || []).filter(m => runs[m.to]?.state === 'queued').map(m => [m.to, readJsonS(queueSpecPath(state, m.from))]));
   for (const [to, spec] of specs) {
-    if (!spec) throw new RunRefused(`the queue spec ${to} was moved from is missing - withdraw it first (norn stop ${to})`, 3);
-    if (!spec.merge_wt && !fs.existsSync(spec.worktree)) throw new RunRefused(`lane ${a.lane} has no worktree any more (${fwd(spec.worktree)}): make it with norn lane new ${a.lane}, then undo the fold again`, 3);
+    if (!spec) throw new RunRefused(`the queue spec ${to} was moved from is missing - withdraw it first (norn stop ${to} --intent withdrawn --as controller)`, 3);
+    if (!spec.merge_wt && !fs.existsSync(spec.worktree)) throw new RunRefused(`lane ${a.lane} has no worktree any more: make it (git worktree add ${fwd(spec.worktree)} ${a.branch ?? '<its branch>'}), then undo the fold again`, 3);
   }
   if (archived) record(state, { kind: 'lane', ev: 'unarchive', id: lid, by, data: { why: `fold undone (${col})` } });
   if (a.lane_after === 'parked' && now === 'parked') record(state, { kind: 'lane', ev: 'unpark', id: lid, by: ckRole(by), data: { why: `fold undone (${col})` } });
   for (const m of a.moved || []) {
     if (!specs.has(m.to)) { out.push(`${m.to} (from ${m.from}) is ${runs[m.to]?.state ?? 'gone'} on lane ${a.into}: it stays`); continue; }
-    record(state, { kind: 'run', ev: 'withdraw', id: m.to, by, data: { intent: { kind: 'withdrawn' }, why: `fold undone (${col})` } });
-    const { replaces: _x, ...spec } = specs.get(m.to);
-    out.push(`${m.from} queued again on lane ${a.lane} as ${queueRun({ ...spec, state, replaces: m.to }).run}`);
+    const { replaces: _x, ...spec } = specs.get(m.to), next = queueRun({ ...spec, state, replaces: m.to }).run;   // first: refused after the withdraw, the stage would be queued on neither lane
+    record(state, { kind: 'run', ev: 'withdraw', id: m.to, by, data: { intent: { kind: 'superseded', run: next }, why: `fold undone (${col})`, next } });
+    out.push(`${m.from} queued again on lane ${a.lane} as ${next}`);
   }
   const R = loadRoadmap(state);
   for (const id of a.linked || []) if (R.items[id]?.links.includes(`lane:${a.into}`)) setLink(state, id, `lane:${a.into}`, false, by);

@@ -50,7 +50,7 @@ import { branchesView, readBranches, runOnMain } from './branches.mjs';
 import { heldWork, cleanBegins } from './clean.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
-import { metaRoot } from './config.mjs';
+import { metaRoot, pathKey } from './config.mjs';
 import { openBreaches, breachWords } from './speedfix.mjs';
 import { predictTurns, splitLine, sizingThresholds } from './sizing.mjs';
 
@@ -290,12 +290,15 @@ const unclosedRows = (stateDir, st, project, now) => {
 // an archived lane's worktree the last clean-up pass kept for work that is nowhere else (cleanwt.mjs), while it exists and its lane is still archived, with the act its reason asks for.
 // Never its removal: git deletes an ignored file with the worktree and says nothing (9 November 2026: two lanes' reports). What a repository inside it holds is somebody's to look at:
 // its branches are not the project's
-const DROP = 'the branch or rule it dropped: norn branches drop <branch> --why W';
+const DROP = 'or rule it dropped: norn branches drop <branch> --why W';
+// the lane's NOTES folder, or its place in the state: a run can have its notes in the very worktree that is to go
+const notesFor = (h, stateDir, items) => { const d = notesDirOf(stateDir, h.lane, items); return fwd(pathKey(d).startsWith(`${pathKey(h.path)}/`) ? path.join(stateDir, 'notes', h.lane) : d); };
 const riskAct = (h, stateDir, items, project) => {
-  const says = h.why.replace(/^the git worktree .+? in it: /, ''), notes = h.lane ? fwd(notesDirOf(stateDir, h.lane, items)) : 'a lane\'s NOTES folder';   // a temp folder's why begins so
-  if (says.startsWith('ignored files that may be the only copy')) return `move them into ${notes}: the next clean-up then removes the folder`;
-  if (says.startsWith('uncommitted changes')) return `commit them, then merge ${DROP}`;
-  return says.startsWith('commits not on main') ? `merge ${DROP}` : `look at it: norn clean --project ${project?.name ?? path.basename(stateDir)}`;
+  const says = h.why.replace(/^the git worktree .+? in it: /, ''), none = /^commits not on main: no branch at (\S+)/.exec(says);   // a temp folder's why begins so
+  if (says.startsWith('ignored files that may be the only copy')) return `move them into ${h.lane ? notesFor(h, stateDir, items) : 'a lane\'s NOTES folder'}: the next clean-up then removes the folder`;
+  if (none) return `give them a branch (git branch <branch> ${none[1]}), then merge it ${DROP}`;
+  if (says.startsWith('uncommitted changes')) return `commit them, then merge the branch ${DROP}`;
+  return says.startsWith('commits not on main') ? `merge the branch ${DROP}` : `look at it: norn clean --project ${project?.name ?? path.basename(stateDir)}`;
 };
 const atRisk = (stateDir, items, project) => heldWork(stateDir).flatMap(h => {
   const id = h.lane ? laneId(h.lane, stateDir) : h.path;

@@ -14,7 +14,8 @@ import { rustDir } from '../engine/lib/codeuse.mjs';
 import { TOOL_SETS, lockHash } from '../engine/lib/slop/toolset.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { noHousekeeping } from '../engine/lib/bounded.mjs';
-import { mkScratch } from '../engine/lib/scratch.mjs';
+import { mkScratch, makeRunTemp } from '../engine/lib/scratch.mjs';
+import { realPath } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
 
@@ -98,6 +99,21 @@ test('Norn\'s temp folder: a folder the engine made there goes when nothing in i
   assert.deepEqual(f.pass('temp', { temp, procs }), { 'tmp/norn': says });
   f.pass('temp', { temp, procs }, { apply: true });
   assert.deepEqual(fs.readdirSync(temp).sort(), [...stays, 'kills.jsonl', 'home.index'].sort()); assert.equal(removals(f.S)[0].note, says);
+});
+
+test('the lanes\' temp folders of a state that is gone go 14 days after the last file in them; those of a state that is there, on a drive that is not or that nothing names stay, and so does one with a git worktree in it', () => {
+  const f = world(), lanes = path.join(f.base, 'tmp', 'norn-lanes'), at = n => path.join(lanes, n), old = path.join(realPath(f.base), 'old', 'state');
+  // as a run makes them, each in the place it has on a machine: a test's state holds its own
+  const made = (n, state, days) => { const own = makeRunTemp({ state, lane: 'one', run: 'RUN-1' }); put(path.join(own, 'copy.bin')); fs.mkdirSync(lanes, { recursive: true }); fs.renameSync(path.dirname(own), at(n)); for (const x of ['one/copy.bin', 'one', 'state.path', '.']) stamp(path.join(at(n), x), days); };
+  for (const [n, days] of [['moved-1', 20], ['late-1', 9], ['used-1', 20], ['tree-1', 20]]) made(n, path.join(old, n), days);
+  made('here-1', f.S, 20); dir(at('by-hand'), 20); fs.rmSync(old, { recursive: true });
+  dir(at('drive-1'), 20, 'one/copy.bin'); put(path.join(at('drive-1'), 'state.path'), 20, `${[...'QRSTUVWXYZ'].find(d => !has(`${d}:\\`))}:\\norn\\state\\proj`); stamp(at('drive-1'), 20);   // on a drive that is not there now
+  put(path.join(at('moved-1'), 'one', 'clone', '.git', 'HEAD')); put(path.join(at('moved-1'), 'one', 'of-it', '.git'), 0, 'gitdir: ../clone/.git\n');   // a worktree of a clone that goes with it
+  fastRepo(f.repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }]); assert.equal(spawnSync('git', ['-C', f.repo, 'worktree', 'add', '-q', '--detach', path.join(at('tree-1'), 'one', 'wt')], { windowsHide: true }).status, 0);
+  for (const n of ['moved-1', 'tree-1']) { for (const x of fs.readdirSync(at(n), { recursive: true })) stamp(path.join(at(n), x), 20); stamp(at(n), 20); }
+  const procs = () => [{ pid: 1, cmd: 'node C:\\TEMP~1\\norn-lanes\\used-1\\one\\serve.mjs' }], gone = n => `temp folders of lanes whose state is gone: ${fwd(path.join(old, n))}`;
+  assert.deepEqual(f.pass('temp', { lanes, procs }), { 'tmp/norn-lanes/moved-1': gone('moved-1'), 'tmp/norn-lanes/tree-1': `${gone('tree-1')}, with a git worktree in one/wt` });
+  f.pass('temp', { lanes, procs }, { apply: true }); assert.deepEqual(fs.readdirSync(lanes).sort(), ['by-hand', 'drive-1', 'here-1', 'late-1', 'tree-1', 'used-1']);
 });
 
 test('the CI logs the GitHub CLI keeps for good go after a week; a newer one and everything else in its folder stay', () => {

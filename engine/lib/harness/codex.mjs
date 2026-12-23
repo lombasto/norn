@@ -22,7 +22,8 @@ function providerArgs(o) {
  *  sandbox 'off' (the project's executors.<name>.sandbox): a writing run gets no OS sandbox (danger-full-access), as a claude
  *  run has none: it may then launch a browser and write the repo's shared index; Norn's scope hook still bounds it */
 function command(o) {
-  // beside the worktree and the lane's temp folder a run's own commands write in two places: its result directory (`norn done`) and Norn's scratch folder (`norn tests run`, the slop check)
+  // a run's own commands write beside the worktree and the lane's temp folder too: in its result directory (`norn done`), in Norn's scratch folder (`norn tests run`, the slop check), and in
+  // the state and the repository's .git, which the project names in its writable_roots
   const mode = modeOf(o, 'codex', caps), roots = [...(o.writable_roots || []), ...(o.resultDir ? [o.resultDir] : []), scratchRoot()];
   const sandbox = mode === 'read-only' ? ['-s', 'read-only'] : o.sandbox === 'off' ? ['-s', 'danger-full-access']
     : ['-s', 'workspace-write', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`, '-c', 'sandbox_workspace_write.network_access=true'];

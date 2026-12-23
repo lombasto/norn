@@ -36,22 +36,36 @@ export const MADE = /--[A-Za-z0-9]{6}$/;
 // p is in dir, by their real paths: a run's TEMP has the real path of a folder that the machine's TEMP can name in another way
 const inside = (p, dir) => pathKey(p).startsWith(pathKey(dir) + '/');
 // all lanes' temp folders. On macOS in the short /tmp: its temp folder alone has 56 characters, and a unix socket's path may have 103 there
-const lanesHome = (platform = process.platform) => path.join(platform === 'darwin' ? '/tmp' : machineTemp(), `${path.basename(scratchRoot())}-lanes`);
+export const lanesHome = (platform = process.platform) => path.join(platform === 'darwin' ? '/tmp' : machineTemp(), `${path.basename(scratchRoot())}-lanes`);
 /** p is in the machine's temp folder or in a lane's */
-export const inTemp = p => inside(p, machineTemp()) || inside(p, lanesHome());
-// two installs on one machine can have a project of the same name: the state's path tells them apart
+export const inTemp = (p, platform) => inside(p, machineTemp()) || inside(p, lanesHome(platform));
+// two installs on one machine can have a project of the same name: the state's path tells them apart, the real one, for a link or an 8.3 name in it is no other install
 const tag = s => createHash('sha1').update(process.platform === 'win32' ? s.toLowerCase() : s).digest('hex').slice(0, 6);
 /** where a state's lanes have their temp folders: <temp>/norn-lanes/<project>-<tag>, on macOS /tmp/norn-<uid>-lanes/<tag>. A state inside Norn's own folder is a test's: it has them
  *  in itself, so they go with it */
 export function lanesTemp(state, platform = process.platform) {
-  const s = path.resolve(state);
-  return inside(s, scratchRoot()) ? path.join(s, 'tmp') : path.join(lanesHome(platform), platform === 'darwin' ? tag(s) : `${path.basename(s)}-${tag(s)}`);
+  const s = path.resolve(state), real = realPath(s);
+  return inside(s, scratchRoot()) ? path.join(s, 'tmp') : path.join(lanesHome(platform), platform === 'darwin' ? tag(real) : `${path.basename(real)}-${tag(real)}`);
 }
 /** the temp folder of a run (its spec): its lane's; a check-in and a run of no lane have one of their own. -> its spellings, the one to use first: the real path, for Windows can hand out
- *  an 8.3 form and a Mac's /tmp is a link; where that has a blank the given one, for an unquoted $TEMP/x would be two words. Claude Code compares the texts, so its --add-dir gets both */
+ *  an 8.3 form and a Mac's /tmp is a link; where that has a blank the given one, for an unquoted $TEMP/x would be two words. Claude Code compares the texts, so its --add-dir gets both.
+ *  Only the links above the folder are followed: one in its place would make what it points to the run's own */
 export function tempNames({ state, lane, kind, run }) {
-  const given = path.join(lanesTemp(state), lane && kind !== 'checkin' ? lane : run), real = realPath(given);
+  const dir = lanesTemp(state), name = lane && kind !== 'checkin' ? lane : run, given = path.join(dir, name), real = path.join(realPath(dir), name);
   return [...new Set(/\s/.test(real) ? [given, real] : [real, given])];
 }
 /** that folder as the run's TEMP names it and the guard goes by it */
 export const runTemp = spec => tempNames(spec)[0];
+const STATE_FILE = 'state.path';
+/** that folder, made, and beside it a file with the state's path */
+export function makeRunTemp(spec) {
+  const own = runTemp(spec);
+  fs.mkdirSync(own, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(path.dirname(own), STATE_FILE), realPath(spec.state));
+  return own;
+}
+/** the state's path when dir holds the temp folders of a state that is gone, while its drive is there | null: its install was moved (norn relocate) or removed, and no pass of its own looks there */
+export function goneState(dir) {
+  let state; try { state = fs.readFileSync(path.join(dir, STATE_FILE), 'utf8'); } catch { return null; /* no run made it: nothing says whose it is */ }
+  return path.isAbsolute(state) && !fs.existsSync(state) && fs.existsSync(path.parse(state).root) ? state : null;
+}

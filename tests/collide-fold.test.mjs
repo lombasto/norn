@@ -11,10 +11,10 @@ import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { record, loadState, laneId, readEvents, readEventsAsync } from '../engine/lib/records.mjs';
-import { casesOf, actionsOf, foldLines } from '../engine/lib/intents.mjs';
+import { casesOf, actionsOf, foldLines, foldsOf } from '../engine/lib/intents.mjs';
 import { foldedSources, foldRefusal, pairKey } from '../engine/lib/collide.mjs';
-import { foldPass } from '../engine/lib/lifecycle.mjs';
-import { startRun } from '../engine/lib/runs.mjs';
+import { foldPass, undoFold } from '../engine/lib/lifecycle.mjs';
+import { startRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { settled } from './helpers/settled.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { pauseFiles } from '../engine/lib/pausemode.mjs';
@@ -121,13 +121,22 @@ test('fold (an empty lane, the check-in): FOLDED-<B>.md holds the brief and note
   assert.match(lines[0], new RegExp(`Lane web-runs was folded into this lane \\(${col}\\)\\. Read FOLDED-web-runs\\.md first\\.`));
   assert.deepEqual(foldLines(f.state, 'web-runs'), []);
   refused(f.norn(['undo', col, '--as', 'checkin', '--why', 'x']), /unarchive.*controller's or the owner's/);
-  git(f.home, 'worktree', 'remove', runs.wt);   // the clean-up takes an archived lane's worktree a day later (cleanwt.mjs)
-  refused(f.norn(['undo', col, '--as', 'controller', '--why', 'x']), /lane web-runs has no worktree any more .*norn lane new web-runs/);
+  const spec = queueSpecPath(f.state, runs.queued); fs.renameSync(spec, `${spec}.away`);
+  refused(f.norn(['undo', col, '--as', 'controller', '--why', 'x']), new RegExp(`the queue spec ${moved[0].id} was moved from is missing - withdraw it first \\(norn stop ${moved[0].id} --intent withdrawn --as controller\\)`));
+  fs.renameSync(`${spec}.away`, spec); git(f.home, 'worktree', 'remove', runs.wt);   // the clean-up takes an archived lane's worktree a day later (cleanwt.mjs)
+  refused(f.norn(['undo', col, '--as', 'controller', '--why', 'x']), new RegExp(`lane web-runs has no worktree any more: make it \\(git worktree add ${runs.wt} norn/web-runs\\), then`));
   assert.deepEqual([f.lane$('web-runs').state, f.items()[moved[0].id].state], ['archived', 'queued'], 'a refused undo changes nothing: the moved run stays queued on the kept lane');
-  git(f.home, 'worktree', 'add', '-q', runs.wt, 'norn/web-runs');   // as `norn lane new` makes it
+  const asMerge = `${f.state}-merge`, kept = queueSpecPath(asMerge, runs.queued); fs.cpSync(f.state, asMerge, { recursive: true });
+  fs.writeFileSync(kept, JSON.stringify({ ...JSON.parse(fs.readFileSync(kept, 'utf8')), merge_wt: runs.wt, merge_repo: f.home }));
+  const undo = () => undoFold(asMerge, foldsOf(casesOf(asMerge)).find(x => x.col === col), { col, by: 'controller' });
+  fs.renameSync(runs.brief, `${runs.brief}.away`); assert.throws(undo, /brief not found/);
+  assert.equal(loadState(asMerge).items[moved[0].id].state, 'queued', 'refused at the queueing: the stage is still queued on the kept lane'); fs.renameSync(`${runs.brief}.away`, runs.brief);
+  assert.match(undo()[0], /queued again on lane web-runs/, 'a merge run needs no worktree here: it makes its own at its start');
+  git(f.home, 'worktree', 'add', '-q', runs.wt, 'norn/web-runs');
   ok(f.norn(['undo', col, '--as', 'controller', '--why', 'two lanes after all']), /lane web-runs is back/);
   assert.equal(f.lane$('web-runs').state, 'active');
   assert.equal(f.items()[moved[0].id].state, 'withdrawn', 'the re-queued run that had not started is withdrawn');
+  assert.deepEqual(f.items()[moved[0].id].withdraw.next, f.onLane('web-runs', 'queued')[0].id, 'and names the one that has its stage now');
   assert.deepEqual(f.onLane('web-runs', 'queued').map(r => [r.data.stage, fwd(r.data.brief)]), [['R2', fwd(runs.brief)]], 'its own run is queued again');
   assert.deepEqual(loadRoadmap(f.state).items[it].links, ['lane:web-runs']);
   assert.deepEqual(foldLines(f.state, 'web-nav'), [], 'the prompt line goes');
