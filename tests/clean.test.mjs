@@ -314,7 +314,7 @@ test('policy.clean.worktree_days: 0 keeps every worktree and the doctor says so;
 test('norn clean: a look by default, --apply with a role removes and logs who, a flag it does not take is refused; it needs no --project where one is registered', () => {
   const S = mkTmp('clean-cmd-', 'proj'), base = path.dirname(path.dirname(S)), pf = path.join(base, 'project.json'), wt = path.join(S, 'wt', 'old'), T = ms => ({ views: false, now: () => new Date(T0 - ms) });
   fastRepo(path.join(base, 'repo'), [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }], { autocrlf: false }); git(path.join(base, 'repo'), 'worktree', 'add', '-q', '-b', 'norn/old', wt, 'main');
-  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(path.join(base, 'repo')) }));
+  fs.utimesSync(path.join(wt, '.git'), new Date(T0 - 9 * DAY), new Date(T0 - 9 * DAY)); fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(path.join(base, 'repo')) }));
   for (const [ev, by, data] of [['create', 'controller', { name: 'old' }], ['archive', 'controller', { why: 'over' }]]) record(S, { kind: 'lane', ev, id: 'L:old', by, data }, T(3 * DAY));
   const bare = (...a) => { const o = [], e = []; const code = main(['clean', ...a], { ...process.env, META_ROLE: undefined, META_PROJECT: undefined, META_STATE: undefined, META_ROOT: fwd(base) }, x => o.push(x), x => e.push(x)); return { code, out: o.join('\n'), err: e.join('\n') }; };
   const norn = (...a) => bare(...a, '--project', pf), look = norn();
