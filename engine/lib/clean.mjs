@@ -9,6 +9,7 @@
 // <state>/clean.jsonl has a line BEFORE each removal and one after it: what a pass was at when it was killed stands there, and branch + head bring a worktree
 // back (git worktree add <path> <branch>). <state>/clean.json is the last pass, for norn doctor and the digest.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,7 @@ import { atomicWrite } from './atomic.mjs';
 import { jsonLines, appendLines } from './jsonl.mjs';
 import { dirSize, human } from './buildprune.mjs';
 import { worktreeRows, laneTempRows } from './cleanwt.mjs';
-import { graphRows, partialRows, logRows, buildRows, toolRows, tempRows, gitRows } from './cleanstores.mjs';
+import { graphRows, partialRows, logRows, buildRows, toolRows, tempRows, ciLogRows, gitRows } from './cleanstores.mjs';
 
 export class CleanError extends Error {}
 const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -39,6 +40,7 @@ export const STEPS = [
   { name: 'builds', rows: buildRows, every: DAY, machine: true },
   { name: 'tools', rows: toolRows, every: DAY, machine: true },
   { name: 'temp', rows: tempRows, every: DAY, machine: true },
+  { name: 'ci-logs', rows: ciLogRows, every: DAY, machine: true },
   { name: 'git', rows: gitRows, every: DAY },   // last: it can take hours
 ];
 
@@ -71,11 +73,13 @@ function settle(x, step, { remove, size, ...r }, { apply, by, sized }) {
   return { ...row, act: left ? 'left' : 'gone', ...(left ? { why: left } : {}) };
 }
 
-// the stores of this machine beside the state root: the running engine, Norn's temp folder, the records' backup
+// the GitHub CLI's cache folder, found as gh finds it
+const ghCache = ({ XDG_CACHE_HOME: xdg, LOCALAPPDATA: local } = process.env) => (xdg ? path.join(xdg, 'gh') : process.platform === 'win32' && local ? path.join(local, 'GitHub CLI') : path.join(os.homedir(), '.cache', 'gh'));
+// the stores of this machine beside the state root: the running engine, Norn's temp folder, the GitHub CLI's cache, the records' backup
 function machineStores() {
   const meta = metaRoot(), f = path.join(meta, 'local', 'machine.json');
   let ledger = null; try { ledger = fs.existsSync(f) ? ledgerConfig(loadMachine(f, { meta }), { metaRoot: meta })?.dir ?? null : null; } catch { /* norn doctor says what is wrong with it: its logs wait */ }
-  return { engine: ENGINE, temp: scratchRoot(), ledger };
+  return { engine: ENGINE, temp: scratchRoot(), gh: ghCache(), ledger };
 }
 /**
  * One pass. o: { apply, by (the role that removes: no default), sized (what stays gets its size too, for a person who looks: the tick's passes, a look of theirs too, leave

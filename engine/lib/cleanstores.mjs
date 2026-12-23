@@ -1,4 +1,4 @@
-// The files Norn makes again when somebody asks for them, what a killed process left behind, and what only grows (clean.mjs steps graph, partial, logs, builds, tools, temp, git).
+// The files Norn makes again when somebody asks for them, what a killed process left behind, and what only grows (clean.mjs steps graph, partial, logs, builds, tools, temp, ci-logs, git).
 // Each store had a writer and nobody who ended its data: on one PC (22 December 2026) 4.5 GB of code-graph files in formats no engine reads any more,
 // 26 builds of three Rust helpers, 21 GB of test folders. A step hands out only what goes; a day (or KEEP's days) apart from any live use.
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ import { TOOL_SETS, lockHash } from './slop/toolset.mjs';
 
 const DAY = 864e5;
 /** what each step keeps: the newest trees, the days a thing nobody uses stays, a log's size, and the loose objects and packs git itself lives with (its gc.auto, gc.autoPackLimit) */
-export const KEEP = { trees: 40, fact_days: 7, build_days: 14, tool_days: 14, left_days: 1, log_mb: 5, loose: 6700, packs: 50 };
+export const KEEP = { trees: 40, fact_days: 7, build_days: 14, tool_days: 14, left_days: 1, ci_days: 7, log_mb: 5, loose: 6700, packs: 50 };
 
 const entries = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).map(e => ({ name: e.name, path: path.join(dir, e.name), dir: e.isDirectory(), file: e.isFile() })); } catch { return []; /* no such store on this machine */ } };
 // when a file was last written
@@ -115,6 +115,13 @@ export function* tempRows(x) {
   if (!procs.length) return;   // no listing: nothing says which of them is in use
   const left = dead.filter(e => !procs.some(p => p.cmd?.includes(e.name)));   // by its own name: the temp folder has two spellings on Windows
   if (left.length) yield many(x.temp, left.map(e => e.path), 'temp folders of processes that are gone');
+}
+
+/** the whole log of a CI run, a zip each: every `gh run view --log` leaves one in the GitHub CLI's own cache, and gh never takes one away (14 MB a day on one PC, most of it from
+ *  Norn's runs and check-ins). gh downloads a log again when it is asked for it. No other name in that folder is touched. x.gh: that folder - a test's pass has none */
+export function* ciLogRows(x) {
+  const old = x.gh ? entries(x.gh).filter(e => e.file && /^run-log-\d+-\d+\.zip$/.test(e.name) && x.now() - at(e.path) > KEEP.ci_days * DAY) : [];
+  if (old.length) yield many(x.gh, old.map(e => e.path), `CI logs the GitHub CLI downloaded more than ${KEEP.ci_days} days ago`, old.length);
 }
 
 /** the half of a file its writer was killed on, in the state but for the lanes' own folders. Its name has the writer's pid (atomic.mjs: <file>.<pid>.<hex>.tmp); a .tmp without one is somebody's file */

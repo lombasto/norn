@@ -96,6 +96,15 @@ test('Norn\'s temp folder: a folder of mkdtemp\'s naming goes when nothing in it
   assert.deepEqual(fs.readdirSync(temp).sort(), [...stays, 'kills.jsonl'].sort()); assert.equal(removals(f.S)[0].note, says);
 });
 
+test('the CI logs the GitHub CLI keeps for good go after a week; a newer one and everything else in its folder stay', () => {
+  const f = world(), gh = path.join(f.base, 'gh'), log = (n, days) => put(path.join(gh, `run-log-${n}-1789324241.zip`), days), old = [log(1, 8), log(2, 30)];
+  const stay = [log(3, 6), put(path.join(gh, 'device-id'), 90), put(path.join(gh, 'run-log-4.zip'), 90), put(path.join(gh, '3d', 'run-log-5-6.zip'), 90)];
+  assert.deepEqual([f.pass('ci-logs'), f.pass('ci-logs', { gh: path.join(f.base, 'none') })], [{}, {}], 'no folder named, or none there');
+  assert.deepEqual(f.pass('ci-logs', { gh }), { gh: 'CI logs the GitHub CLI downloaded more than 7 days ago: 2' });
+  f.pass('ci-logs', { gh }, { apply: true });
+  assert.deepEqual([old.some(has), stay.every(has)], [false, true]);
+});
+
 test('half-written files: the temp file of a writer that was killed goes after a day; the lanes\' folders, the graph\'s store and a clone in the state are not looked into', () => {
   const f = world(), at = (...n) => path.join(f.S, ...n);
   const goes = [put(at('branches.json.12.ab12cd.tmp'), 2), put(at('homes', 'a', 'runs.jsonl.tmp-1734'), 2)];
