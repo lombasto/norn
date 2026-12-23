@@ -1,6 +1,6 @@
 // A run's temp folder is its lane's own (engine/lib/scratch.mjs runTemp, set by the supervisor): in the machine's the runs of one PC had left 35.7 GB, and the
 // guard refused their own deletes there. What the guard lets a run do in it: scope.test.mjs; when it goes: clean.test.mjs. FAKE executor, temp dirs only.
-// reads: engine/bin/cmd/run.mjs, engine/lib/supervisor.mjs, engine/lib/bounded.mjs, engine/bin/cmd/ops.mjs
+// reads: engine/bin/cmd/run.mjs, engine/lib/supervisor.mjs, engine/lib/bounded.mjs, engine/bin/cmd/ops.mjs, CLAUDE.md
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -54,6 +54,7 @@ test('a run has its lane\'s folder as TEMP and TMPDIR, made for it, and TMP as t
 
 test('what a run is told of it: $env:TEMP in PowerShell, where a bare $TEMP is an unset variable and "$TEMP/x" lies at the root of the drive; and to delete names in it, not the folder', () => {
   for (const said of ['`$TEMP`', '`$env:TEMP`', '`rm -rf "$TEMP/x"`', 'never the folder itself']) assert.ok(HEADLESS_CORE.includes(said), said);
+  assert.doesNotMatch(fs.readFileSync('CLAUDE.md', 'utf8'), /set work aside[^.]*TEMP/, 'the repository\'s rule sets no work aside there: a day after the lane is archived the folder is gone');
 });
 
 test('where the long form has a blank TEMP keeps the given one: Windows hands out the 8.3 form then, and an unquoted $TEMP/x would be two words', async () => {
