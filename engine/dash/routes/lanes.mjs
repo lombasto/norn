@@ -16,7 +16,7 @@ import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
-import { lanesState, lanesLapse, laneNeedsOf, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
+import { lanesState, lanesLapse, laneNeedsOf, workOn, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
 import { lanePolicy } from '../../lib/lifecycle.mjs';
 import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
@@ -249,13 +249,13 @@ export default cx => {
   async function laneDetail(p, lane) {
     const items = st(p).items;
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
-    const s = lanesState(worldOf(p), { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
+    const world = worldOf(p), s = lanesState(world, { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
     const [sv] = await Promise.all([s.group === 'away' ? null : cx.use('spend').savedOf(p), primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
     const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const notes = notesFile.map(readText).find(t => t !== null) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
-    return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, rows: dl }),
+    return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, work: workOn(world) }),
       asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }

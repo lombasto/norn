@@ -311,6 +311,8 @@ const dirtyWords = (wt, name, at) => `${plural(wt.dirty, 'uncommitted file')} in
 /** 2.5 rules 3 and 4 alone: where a run's work is by the records (a ruling on the run, the deliverable that answers for it), no scan
  *  asked - lanepaths.mjs tickPaths reads it for the work it must never push (where: dropped) */
 export const workByRecords = (r, dlvs) => whereOf(r, { dlvs, git: null, dlv_rows: null });
+/** run -> where its work is, over the world its lane's state reads (a plan's stage rows: laneout.mjs stageWhere) */
+export const workOn = world => { const ix = indexOf(world); return r => whereOf(r, laneSnap(world, r.data?.lane, ix)); };
 // a where as the reason's full line (its stage and run named), and as a fact's words (the fact carries its run)
 const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tail ?? '') : w.where === 'none' ? `${did(r, 'done')}, no commit` : w.what);
 /** the same of a landed lane, by the work the merge brought (dlvmerge.mjs landedRuns: the merge's round, without the runs that only carried it to main), the last three runs of it by
