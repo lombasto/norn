@@ -16,7 +16,6 @@ import { pathKey } from '../config.mjs';
 
 export const IDLE_DAYS = 7;
 const D = 86400e3;
-const fwd = pathKey;   // a worktree's identity in any spelling (8.3 short name, link, case): run records vs git's list (CI-RED-7E52345)
 
 /** one branch against main: { kind: merged | empty | real, conflicts } */
 export function classify(repo, main, mainTree, tip) {
@@ -30,9 +29,10 @@ export function classify(repo, main, mainTree, tip) {
 const related = (repo, a, b) => spawnSync('git', ['merge-base', a, b], { cwd: repo, windowsHide: true, timeout: 120000 }).status === 0;
 const isAncestor = (repo, a, b) => { try { gitRun(repo, ['merge-base', '--is-ancestor', a, b]); return true; } catch { return false; } };
 
+// by pathKey: a run's record and git's list spell one folder in two ways (8.3 short name, link, case; CI-RED-7E52345)
 function liveWorktrees(state) {
   if (!state) return new Set();
-  return new Set(Object.values(loadState(state).items).filter(i => i.kind === 'run' && ['running', 'queued'].includes(i.state) && i.data.worktree).map(i => fwd(i.data.worktree)));
+  return new Set(Object.values(loadState(state).items).filter(i => i.kind === 'run' && ['running', 'queued'].includes(i.state) && i.data.worktree).map(i => pathKey(i.data.worktree)));
 }
 
 // Gap #7: a monorepo project (own = { name, subdir }) sweeps only its own part of the shared repo: its lane branches
@@ -64,7 +64,7 @@ export function sweep(repo, { state = null, now = Date.now(), main = 'main', rem
   }
   const live = liveWorktrees(state), dead = [], at_risk = [];
   for (const w of worktreeList(gitRun(repo, ['worktree', 'list', '--porcelain'])).slice(1)) {   // the first is the main checkout
-    if (w.prunable || !fs.existsSync(w.path) || live.has(w.path) || otherLane(pfx, w.branch)) continue;
+    if (w.prunable || !fs.existsSync(w.path) || live.has(pathKey(w.path)) || otherLane(pfx, w.branch)) continue;
     // a monorepo project: only the changes in its own folder put the worktree at risk; a clean one is its own only on its branch
     const st = gitRun(w.path, ['status', '--porcelain', ...(own ? ['--', `:(top)${own.subdir}`] : [])]).split('\n').filter(Boolean);
     if (own && !st.length && !kinds.has(w.branch)) continue;
