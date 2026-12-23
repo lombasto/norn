@@ -558,6 +558,8 @@ export const SCENARIOS = [
   // 22 December: a run whose supervisor is gone is relaunched by the next tick; until then it is no failure and asks nobody. Refused, it is the controller's
   ['60c a run whose supervisor process is gone, 3 min ago', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, 'its supervisor (pid 77) is gone', -0.05, 'gone'); },
     row('starting', 'RUN-1 lost: its supervisor (pid 77) is gone; Norn relaunches it at its next tick, or says why not', 'Norn', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]])],
+  ['60c2 the same while you paused everything: the tick does not look', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, 'its supervisor (pid 77) is gone', -0.05, 'gone'); b.pause('owner', 'release freeze', 'all'); },
+    row('paused', 'Paused by you until you resume (norn resume): release freeze; then Norn relaunches RUN-1 (lost: its supervisor (pid 77) is gone), or says why not', 'you', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]], ['resume'])],
   ['60d the same, its relaunch refused', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, 'its supervisor (pid 77) is gone', -0.05, 'gone'); b.refuse(r1, 'the weekly guard holds starts', -0.03); },
     row('failed', 'RUN-1 lost: its supervisor (pid 77) is gone; not relaunched (the weekly guard holds starts): the controller decides', 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
   ['61 S1 landed, S2 stopped with no commit, not reviewed', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 5); b.merged(d, 5); const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'tests red', h: -2 });

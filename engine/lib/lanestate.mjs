@@ -26,7 +26,7 @@ import { intentWords, untilWords } from './stopintent.mjs';
 import { says as plural } from './collide.mjs';
 import { handoffOf, deciding, sessionOf, relaunchable, HANDOFF_WAIT_MS, LOST_RESUME_MAX_AGE_MS } from './handoffs.mjs';
 import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
-import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
+import { holdsStarts, stopsTick, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
 import { loadDeliverables, prRows } from './deliverables.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
@@ -538,18 +538,20 @@ function running(c) {
   return c.out('running', ho?.step === 'starting' ? `Hand-off in progress - session ${ho.session} starting${late}` : `${r.id} running${r.data?.stage ? ` stage ${r.data.stage}` : ''} (${whoRan(r)})${late}`, 'nobody', since);
 }
 
+// what the PAUSED file holds (then: what follows its end); one that names no one says so, and whoever set it resumes it
+function heldByPause(c, then, at) {
+  const { pause } = c.s, who = pause?.by == null ? null : byWho(pause.by);
+  c.acts.push('resume');
+  return c.out('paused', LANE_WORDS.set(who ? 'Paused' : 'Paused (the PAUSED file names no one)', who, `${who === 'you' ? 'you resume' : 'resumed'} (norn resume)`, whyOf(pause?.why), then), who ? mover(who) : 'whoever set the PAUSED file', pause?.at ?? at);
+}
 // a queued subject (the run that starts next: 2.2): paused by a person, the merge of a done build, claimed by the fill, held by the fill
 // walk's first reason, or ready
 function queued(c) {
   const { s, r, now, byId, build } = c, at = r.created, claimed = r.state === 'claimed', row = s.queue?.rows[r.id] ?? null, label = id => { const t = s.waits[id]?.run; return t ? `${t.id}${tag(t)}${t.data?.lane && t.data.lane !== s.lane ? ` of lane ${t.data.lane}` : ''}` : id; }, f = row && !row.ready ? firstReason(row, { label }) : null;
-  // a PAUSED file holds every start: read by the caller, or said by the walk's row (its first reason `paused`) when the file was not.
-  // One that names no one says so, and whoever set it resumes it
+  // a PAUSED file holds every start: read by the caller, or said by the walk's row (its first reason `paused`) when the file was not
   if (!claimed && (holdsStarts(s.pause) || f?.code === 'paused')) {
-    const who = s.pause?.by == null ? null : byWho(s.pause.by);
-    c.acts.push('resume');
     c.F('hold', null, s.pause?.at ?? s.queue?.at ?? null, 'queue', `the lane's queued run waits behind the PAUSED file${s.pause ? ` (mode ${s.pause.mode})` : ''}`);
-    return c.out('paused', LANE_WORDS.set(who ? 'Paused' : 'Paused (the PAUSED file names no one)', who, `${who === 'you' ? 'you resume' : 'resumed'} (norn resume)`, whyOf(s.pause?.why), `then ${r.id}${tag(r, 'stage ')} starts at a fill`),
-      who ? mover(who) : 'whoever set the PAUSED file', s.pause?.at ?? at);
+    return heldByPause(c, `then ${r.id}${tag(r, 'stage ')} starts at a fill`, at);
   }
   if (build?.end?.outcome === 'done') {
     const w = whereOf(build, s);
@@ -657,7 +659,8 @@ function ended(c) {
   // S4b, or a death the sweep found - is failed, and the controller decides
   if (waits) return waiting(c, sv, it, w, at);
   // died (its supervisor gone, a reboot): Norn's next tick relaunches it, or its verdict says why not - "nothing queued: the controller decides" was said
-  // of 8 such runs for up to 14 min each
+  // of 8 such runs for up to 14 min each. Under Pause everything the tick ends before it looks
+  if (relaunchable(r, now) && stopsTick(s.pause)) return heldByPause(c, `then Norn relaunches ${r.id} (${endSays(r, s)}), or says why not`, at);
   if (relaunchable(r, now)) { c.until.push(endMs(r) + LOST_RESUME_MAX_AGE_MS + 1); return c.out('starting', `${r.id} ${endSays(r, s)}; Norn relaunches it at its next tick, or says why not`, 'Norn', at); }
   if (!closes && (['lost', 'killed'].includes(r.state) || r.end?.outcome_source === 'sweep')) return c.out('failed', `${r.id} ${endSays(r, s)}${w.nothing ? `; ${w.what}` : ''}; ${follow(r)}`, 'the controller', at);
   // PLAN 2.4 row 4 (C1 F12): a login only you can renew; a vendor outage clears by itself (authguard.mjs: the held runs resume)
