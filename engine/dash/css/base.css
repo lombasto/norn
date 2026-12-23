@@ -418,16 +418,15 @@ button.reset{padding:2px 8px}
 .doctoc .toc1{color:var(--ink);font-weight:600}.doctoc .toc3{padding-left:18px;font-size:12px}
 .md{padding:18px 26px;line-height:1.6;max-width:1100px;overflow-wrap:break-word}
 /* Docs = the one reader - the file list beside the reader (a phone: the list, a tap -> the reader with Back) */
-.dochead{margin:0 0 8px}.dochead b{font-size:18px;margin-right:6px}.docsplit{display:grid;grid-template-columns:290px minmax(0,1fr);gap:16px;align-items:start}
+.docsplit{display:grid;grid-template-columns:290px minmax(0,1fr);gap:16px;align-items:start}
 .doclist{position:sticky;top:58px;max-height:calc(100vh - 80px);overflow:auto;padding:8px}.docgrp{margin:0 0 8px}.docgrp h4{display:flex;justify-content:space-between;margin:6px 6px 2px;color:var(--mute);font-weight:600}
 .docgrp ul{list-style:none;margin:0;padding:0}.docfile{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:4px 6px;color:var(--ink);cursor:pointer;min-height:30px}
 .docfile:hover{background:var(--soft)}.docfile.sel{background:var(--soft);font-weight:700;box-shadow:inset 3px 0 0 var(--accent)}.docfile .dfname{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}.docfile .dftk{white-space:nowrap}.docfile .chip{white-space:nowrap}
 .docmem{margin:2px 6px 6px;padding:6px;border:1px solid var(--line);border-radius:8px}.docback{display:none}.dochd{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:0 0 6px}.dochd .dfname{font-size:17px}.dochd .inspath{overflow-wrap:anywhere}
-.docpara{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.docpara.hasfind{grid-template-columns:minmax(0,1fr) minmax(200px,300px);background:var(--soft);border-radius:6px;padding:4px 6px}
 #doc-file-findings{padding:8px 12px;margin:0 0 8px}#doc-file-findings .insfind{margin:4px 0}
 .docsrc{padding:6px 0;overflow-x:auto}.docsrc table{border-collapse:collapse;width:100%}.docsrc td{vertical-align:top;padding:0 8px;border:0}.docsrc .ln{text-align:right;user-select:none;width:1%;font-size:12px}.docsrc .lt code{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;background:none}.docsrc tr.focus{outline:2px solid var(--accent)}.docsrc td:last-child{width:30%}
 @media (max-width:700px){.docsplit{grid-template-columns:minmax(0,1fr)}.doclist{position:static;max-height:none}.docsplit:not(.picked) .docread{display:none}.docsplit.picked .doclist{display:none}.docback{display:inline-block}
-.docfile{min-height:40px}.docpara.hasfind{grid-template-columns:minmax(0,1fr)}.docsrc td:last-child{width:auto}.docsrc tr{display:grid;grid-template-columns:auto minmax(0,1fr)}}
+.docfile{min-height:40px}.docsrc td:last-child{width:auto}.docsrc tr{display:grid;grid-template-columns:auto minmax(0,1fr)}}
 .md h1,.md h2,.md h3,.md h4{line-height:1.25;margin:1.3em 0 .5em;scroll-margin-top:64px}.md>:first-child{margin-top:0}
 .md h1{font-size:24px}.md h2{font-size:19px;padding-bottom:4px;border-bottom:1px solid var(--line);display:block;text-transform:none;letter-spacing:0;color:var(--ink)}.md h3{font-size:16px}.md h4{font-size:14px}
 .md h2.mk,.md h3.mk{padding:4px 10px;border-radius:6px;border:0}.md .mk-done{background:var(--ok-bg);color:var(--ok)}.md .mk-stopped{background:var(--bad-bg);color:var(--bad)}.md .mk-handoff{background:var(--warn-bg);color:var(--warn)}
