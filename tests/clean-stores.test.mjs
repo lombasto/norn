@@ -34,25 +34,26 @@ function world() {
   return { S, root, base, repo, p, pass };
 }
 
-test('the code graph: a folder of an older format goes whole, a snapshot past the newest 40 unless something names it, a fact only when no kept snapshot holds its file', () => {
-  const f = world(), v = `v${CODE_STORE_SCHEMA}`, store = path.join(f.S, 'code', 'graph'), other = path.join(f.repo, '.git', 'norn', 'code', 'graph');
+test('the code graph: a folder of an older format goes whole, a snapshot past the newest 40 unless something names it, a fact only when no kept snapshot holds its file, in the root or in the repository deliverables.repo names', () => {
+  const f = world(), v = `v${CODE_STORE_SCHEMA}`, second = path.join(f.base, 'second'), store = path.join(f.S, 'code', 'graph'), stores = [store, ...[f.repo, second].map(r => path.join(r, '.git', 'norn', 'code', 'graph'))];
   fastRepo(f.repo, [1, 2, 3].map(n => ({ ref: 'main', msg: `c${n}`, files: { 'a.mjs': `${n}\n`, 'b.mjs': 'b\n' }, ...(n > 1 ? { from: n - 2 } : {}) })), { autocrlf: false });
-  const rev = x => { const r = spawnSync('git', ['-C', f.repo, 'rev-parse', x], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  fastRepo(second, [{ ref: 'main', msg: 'c1', files: { 's.mjs': 's\n' } }], { autocrlf: false }); f.p.deliverables = { repo: fwd(second) };   // the slop check indexes it into the same store
+  const rev = (x, repo = f.repo) => { const r = spawnSync('git', ['-C', repo, 'rev-parse', x], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const tree = c => rev(`${c}^{tree}`), snap = (id, days) => put(path.join(store, 'trees', v, `${id}.json`), days), fact = (id, days) => put(path.join(store, 'blobs', v, 'js', id.slice(0, 2), `${id}.json`), days);
   const [one, two, three] = ['main~2', 'main~1', 'main'], hex = n => String(n).padStart(40, 'e');
   put(path.join(store, 'HEAD'), 0, rev(two) + '\n'); put(path.join(store, 'commits.json'), 0, JSON.stringify([{ commit: rev(two), tree: tree(two) }]));
-  const s = { one: snap(tree(one), 30), two: snap(tree(two), 30), three: snap(tree(three), 0) }, others = Array.from({ length: KEEP.trees - 1 }, (_, i) => snap(hex(i), 5));
-  const b = { one: fact(rev(`${one}:a.mjs`), 30), two: fact(rev(`${two}:a.mjs`), 30), three: fact(rev(`${three}:a.mjs`), 30), both: fact(rev('main:b.mjs'), 30), lost: fact(hex(90), 30), new: fact(hex(91), 1) };
-  for (const d of [store, other]) for (const k of ['trees', 'blobs']) { put(path.join(d, k, `v${CODE_STORE_SCHEMA - 1}`, 'js', 'x.json')); put(path.join(d, k, `v${CODE_STORE_SCHEMA + 1}`, 'x.json')); }
-  const old = d => `${fwd(path.relative(f.base, d))}/v${CODE_STORE_SCHEMA - 1}`, was = `format v${CODE_STORE_SCHEMA - 1}: this engine reads ${v}`, g = 'state/proj/code/graph';
-  const goes = { ...Object.fromEntries([store, other].flatMap(d => ['trees', 'blobs'].map(k => [old(path.join(d, k)), was]))), [`${g}/trees/${v}`]: `snapshots past the newest ${KEEP.trees}: 1` };
-  assert.deepEqual(f.pass('graph', {}, { git: () => null }), goes, 'git gives no answer: every fact stays');
+  const s = { one: snap(tree(one), 30), two: snap(tree(two), 30), three: snap(tree(three), 0), second: snap(rev('main^{tree}', second), 0) }, others = Array.from({ length: KEEP.trees - 2 }, (_, i) => snap(hex(i), 5));
+  const b = { one: fact(rev(`${one}:a.mjs`), 30), two: fact(rev(`${two}:a.mjs`), 30), three: fact(rev(`${three}:a.mjs`), 30), both: fact(rev('main:b.mjs'), 30), second: fact(rev('main:s.mjs', second), 30), lost: fact(hex(90), 30), new: fact(hex(91), 1) };
+  for (const d of stores) for (const k of ['trees', 'blobs']) { put(path.join(d, k, `v${CODE_STORE_SCHEMA - 1}`, 'js', 'x.json')); put(path.join(d, k, `v${CODE_STORE_SCHEMA + 1}`, 'x.json')); }
+  const old = d => `${fwd(path.relative(f.base, d))}/v${CODE_STORE_SCHEMA - 1}`, was = `format v${CODE_STORE_SCHEMA - 1}: this engine reads ${v}`, g = 'state/proj/code/graph', real = makeGit();
+  const goes = { ...Object.fromEntries(stores.flatMap(d => ['trees', 'blobs'].map(k => [old(path.join(d, k)), was]))), [`${g}/trees/${v}`]: `snapshots past the newest ${KEEP.trees}: 1` };
+  for (const dumb of [f.repo, second]) assert.deepEqual(f.pass('graph', {}, { git: (repo, ...a) => (fwd(repo) === fwd(dumb) ? null : real(repo, ...a)) }), goes, 'a repository gives no answer: every fact stays');
   assert.deepEqual(f.pass('graph'), { ...goes, [`${g}/blobs/${v}`]: 'facts of files no kept snapshot holds: 2' });
   assert.ok(has(s.one) && has(b.lost), 'a look changes nothing');
   f.pass('graph', {}, { apply: true });
-  assert.deepEqual([has(s.one), has(s.two), has(s.three), others.every(has)], [false, true, true, true], 'the store\'s HEAD names the second one');
+  assert.deepEqual([has(s.one), has(s.two), has(s.three), has(s.second), others.every(has)], [false, true, true, true, true], 'the store\'s HEAD names the second one');
   assert.deepEqual(Object.keys(b).filter(k => !has(b[k])), ['one', 'lost']);
-  for (const d of [store, other]) for (const k of ['trees', 'blobs']) assert.deepEqual([CODE_STORE_SCHEMA - 1, CODE_STORE_SCHEMA + 1].map(n => has(path.join(d, k, `v${n}`))), [false, true], 'a newer engine\'s format stays');
+  for (const d of stores) for (const k of ['trees', 'blobs']) assert.deepEqual([CODE_STORE_SCHEMA - 1, CODE_STORE_SCHEMA + 1].map(n => has(path.join(d, k, `v${n}`))), [false, true], 'a newer engine\'s format stays');
   assert.deepEqual(f.pass('graph'), {});
 });
 

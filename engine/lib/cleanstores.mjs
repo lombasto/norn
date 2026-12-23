@@ -3,7 +3,7 @@
 // 26 builds of three Rust helpers, 21 GB of test folders. A step hands out only what goes; a day (or KEEP's days) apart from any live use.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fwd } from './config.mjs';
+import { fwd, pathKey } from './config.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { newerHalf } from './jsonl.mjs';
@@ -29,6 +29,9 @@ const usedAt = (dir, deep = 2) => entries(dir).reduce((n, e) => Math.max(n, deep
 const days = ms => Math.floor(ms / DAY);
 const text = f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; /* not written yet */ } };
 
+// the project's repositories, each once -> [{ repo, common: its git folder | null }]: the one the lanes work in, and the one deliverables.repo names, which the slop check
+// indexes into the same store
+const reposOf = p => [...new Map([p.root, deliverableConfig(p).repo].map(repo => { const common = gitDirs(repo)?.common ?? null; return [pathKey(common ?? repo), { repo, common }]; })).values()];
 // the first three by name, then how many more: the look and the log say what went, not only where it was
 const few = paths => `${paths.map(f => path.basename(f)).sort().slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 // files and folders of one kind as one row: one that is held is said at the end, the others go
@@ -44,11 +47,12 @@ function many(dir, paths, note, said = few(paths)) {
 /**
  * The code graph's two stores (docs/code-graph.md "Store and freshness"): a folder of an older format goes whole, never one of a newer; of this format a snapshot
  * goes past the newest KEEP.trees, but for the ones the store's HEAD and the code index name. norn-code answers a kept snapshot from its files' facts and fails when
- * one is missing, so facts go only when no kept snapshot holds their file (git says which), whatever their age.
+ * one is missing, so facts go only when no kept snapshot holds their file (each repository of the project says which it knows), whatever their age. An index run in the
+ * middle of the step can store a snapshot whose facts then go: the next ask of it reads the commit again (codegraph.mjs query).
  */
 export function* graphRows(x) {
-  const { repo } = deliverableConfig(x.p), common = gitDirs(repo)?.common, v = `v${CODE_STORE_SCHEMA}`, old = (ms, n) => x.now() - ms > n * DAY;
-  for (const store of [x.state, common && path.join(common, 'norn')].filter(Boolean).map(d => path.join(d, 'code', 'graph'))) {
+  const repos = reposOf(x.p), v = `v${CODE_STORE_SCHEMA}`, old = (ms, n) => x.now() - ms > n * DAY;
+  for (const store of [x.state, ...repos.filter(r => r.common).map(r => path.join(r.common, 'norn'))].map(d => path.join(d, 'code', 'graph'))) {
     for (const e of ['trees', 'blobs'].flatMap(k => entries(path.join(store, k)))) {
       if (e.dir && Number(/^v(\d+)$/.exec(e.name)?.[1]) < CODE_STORE_SCHEMA) yield { path: fwd(e.path), note: `format ${e.name}: this engine reads ${v}`, remove: () => removeDir(e.path) };
     }
@@ -57,9 +61,9 @@ export function* graphRows(x) {
     const named = new Set((readJsonS(path.join(store, 'commits.json')) ?? []).filter(c => asked.some(s => c.commit?.startsWith(s))).map(c => c.tree));
     const gone = new Set(snaps.filter((s, i) => i >= KEEP.trees && !named.has(s.tree) && old(s.ms, KEEP.left_days))), kept = snaps.filter(s => !gone.has(s)).map(s => s.tree);
     if (gone.size) yield many(trees, [...gone].map(s => s.path), `snapshots past the newest ${KEEP.trees}`, gone.size);   // their names are hashes
-    const listed = kept.length ? x.git(repo, ['rev-list', '--objects', '--no-walk', '--ignore-missing', ...kept], { allowFail: true }) : '';
-    if (listed === null) continue;   // no answer: nothing says which facts are needed
-    const need = new Set(listed.split('\n').map(l => l.split(' ')[0])), blobs = path.join(store, 'blobs', v);
+    const listed = kept.length ? repos.map(r => x.git(r.repo, ['rev-list', '--objects', '--no-walk', '--ignore-missing', ...kept], { allowFail: true })) : [];
+    if (listed.includes(null)) continue;   // one gave no answer: nothing says which facts are needed
+    const need = new Set(listed.join('\n').split('\n').map(l => l.split(' ')[0])), blobs = path.join(store, 'blobs', v);
     const facts = entries(blobs).flatMap(g => entries(g.path)).flatMap(a => entries(a.path)).filter(e => e.file && !need.has(e.name.replace(/\.json$/, '')) && old(at(e.path), KEEP.fact_days));
     if (facts.length) yield many(blobs, facts.map(e => e.path), 'facts of files no kept snapshot holds', facts.length);
   }
