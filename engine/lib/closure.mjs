@@ -124,6 +124,9 @@ function followedOf(r, ix) {
   if (r.landed) return { kind: 'landed', id: null, outcome: null, words: `ruled landed: ${r.landed.why ?? ''}`.trim() };
   if (r.drop) return { kind: 'drop', id: null, outcome: null, words: `dropped: ${r.drop.why ?? ''}`.trim() };
   if (by) return { kind: 'meant', id: by.ruling ?? null, outcome: null, words: intentWords(by) };   // it waits, or it is over: its stopper said which
+  // its review names the run that went on, of another stage (RUN-1152 stopped, the check-in queued RUN-1154 and cited it): "nothing followed" stood there
+  const named = (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > n && isWorker(x)).map(x => became(x, ix)).find(Boolean);
+  if (named) return goesOn('later', 'followed', named);
   return { kind: 'nothing', id: null, outcome: null, words: 'nothing followed' };
 }
 

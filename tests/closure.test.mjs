@@ -165,6 +165,10 @@ test('what followed names the run that went on, never the queue entry it was, an
   assert.deepEqual(said(run('RUN-70', { extra: { resume: { next: 'RUN-71' } } }), entry('RUN-71', 'RUN-72', 'withdraw'), entry('RUN-72', 'RUN-79')), ['resumed', 'RUN-79', 'resumed by RUN-79 (done)']);
   assert.deepEqual(said(run('RUN-70'), entry('RUN-71', 'RUN-79')), ['later', 'RUN-79', 'followed by RUN-79 (done)'], 'a later entry of its stage');
   assert.deepEqual(said(run('RUN-70'), entry('RUN-71', undefined, 'withdraw')), ['nothing', null, 'nothing followed'], 'withdrawn for good: no run came of it');
+  // its review names the run of the lane that goes on, of another stage: 2 such runs of one project read "nothing followed" (22 December). A reviewer, or a run of another lane, is no successor
+  const next = (id, o = {}) => run(id, { stage: 'S9', ...o }), by = (...refs) => run('RUN-70', { review: { run: 'RUN-75', data: { refs } } });
+  assert.deepEqual(said(by('RUN-72'), next('RUN-72')), ['later', 'RUN-72', `followed by RUN-72 (${next('RUN-72').end.outcome})`]);
+  assert.deepEqual([said(by('RUN-72'), next('RUN-72', { lane: 'other' }))[0], said(by('RUN-60'), next('RUN-60'))[0]], ['nothing', 'nothing']);
   assert.deepEqual(said(killed('RUN-70', { kind: 'superseded', run: 'RUN-71' }), { ...entry('RUN-71', 'RUN-79'), data: { lane: 'y', stage: 'S4' } }), ['replaced', 'RUN-79', 'replaced by RUN-79 (done)']);
   assert.deepEqual(said(killed('RUN-70', { kind: 'paused', hand: true })), ['meant', null, 'paused until resumed by hand']);
   assert.deepEqual(said(killed('RUN-70', { kind: 'discarded', ruling: 'DEC-4' })), ['meant', 'DEC-4', 'discarded by DEC-4']);
