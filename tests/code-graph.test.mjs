@@ -207,8 +207,6 @@ test('norn code graph callers: the --json shape, the text line with its how, 2 o
   assert.equal(run(['callers', 'src/shapes.mjs:area', ...at], r.state).code, 3);
 });
 
-// RM-a-95 S5: which norn-code a spawn runs (codeuse.mjs rustUse under the counting rule: a layout whose project root holds this engine; the
-// env is the row's, since this process carries the test marks). A store under mkTmp with an empty cov file, so nothing is built or run
 test('a stored snapshot that lost the facts of a file (the clean-up took them while an index run stored it) answers all the same: the commit is indexed again', async () => {
   const r = repoOf('lost', { 'a.mjs': 'export function first(x) { return x; }\n', 'b.mjs': 'export const other = 1;\n' }), o = { state: r.state, repo: r.repo }, files = ['a.mjs', 'b.mjs'];
   const { defs } = symbols({ ...o, file: 'a.mjs' }), facts = fs.globSync(path.join(r.state, 'code', 'graph', 'blobs', '*', '*', '*', `${git(r.repo, 'rev-parse', 'HEAD:a.mjs')}.json`)); assert.deepEqual([defs.length, facts.length], [1, 1]);
@@ -218,6 +216,8 @@ test('a stored snapshot that lost the facts of a file (the clean-up took them wh
   }
 });
 
+// RM-a-95 S5: which norn-code a spawn runs (codeuse.mjs rustUse under the counting rule: a layout whose project root holds this engine; the
+// env is the row's, since this process carries the test marks). A store under mkTmp with an empty cov file, so nothing is built or run
 test('a counted norn-code spawn runs the cov variant and writes its profile under <home state>/code/use/rust/code', () => {
   const L = useLayout(), st = mkTmp('meta-rust-code-'), cov = binOf('code', { store: st, cov: true }), o = { store: st, env: { META_ROOT: L.root }, rule: { tmp: L.tmp } };
   fs.mkdirSync(path.dirname(cov), { recursive: true }); fs.writeFileSync(cov, '');

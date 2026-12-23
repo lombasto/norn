@@ -28,8 +28,10 @@ export function scratchHome() {
   fs.mkdirSync(d, { recursive: true, mode: 0o700 });
   return d;
 }
-/** a new folder of the caller's own, <temp>/norn/<prefix>XXXXXX */
-export const mkScratch = prefix => fs.mkdtempSync(path.join(scratchHome(), prefix));
+/** a new folder of the caller's own, <temp>/norn/<prefix>--XXXXXX (dir: in that folder). Two dashes, which nobody types: by them (MADE) the clean-up tells it from a folder that a person
+ *  or an agent put there */
+export const mkScratch = (prefix, dir = scratchHome()) => fs.mkdtempSync(path.join(dir, `${prefix.replace(/-$/, '')}--`));
+export const MADE = /--[A-Za-z0-9]{6}$/;
 
 // p is in dir, by their real paths: a run's TEMP has the real path of a folder that the machine's TEMP can name in another way
 const inside = (p, dir) => pathKey(p).startsWith(pathKey(dir) + '/');

@@ -169,7 +169,7 @@ function* graphBody({ state = null, repo, at = 'HEAD', worktree = false, noIndex
 }
 
 // norn-code's word for a stored snapshot whose facts are gone (a whole answer, or one file of a batch): an index run stored it while the clean-up's graph step took them
-// (cleanstores.mjs), or that step was cut between the two
+// (cleanstores.mjs), or that step could not remove the snapshot, which a reader held, and its facts went
 const LOST = /: its blob facts are not in the store$/, factless = r => [r, ...Object.values(r.files ?? {})].some(a => a.ok === false && LOST.test(a.why));
 /** norn-code query <verb> <flag> [target] over the asked commit (indexed first when the store lacks it, and again when a snapshot has lost its facts); lines: its
  *  stdin (a batch's files or hashes) -> { stamp, ...its answer } | { ok: false, why } */

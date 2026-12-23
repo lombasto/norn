@@ -1,9 +1,10 @@
-// procs.mjs: a pid's start time (Linux /proc, sub-second) and whether it runs (an unreaped zombie does not). Fake /proc trees in temp dirs.
+// procs.mjs: a pid's start time (Linux /proc, sub-second) and whether it runs (an unreaped zombie does not). Fake /proc trees in temp dirs. strays.mjs: ps's listing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { procStart, running } from '../engine/lib/procs.mjs';
+import { listProcs, parseProcs } from '../engine/lib/strays.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 // CI-RED-C1159BD R1: Linux procStart was `ps -o lstart=` - whole seconds. The test process and the supervisor it spawned 0.2 s
@@ -33,4 +34,13 @@ test('running(pid): a live pid runs; one whose /proc stat says Z (an unreaped zo
   assert.equal(running(process.pid, { proc }), false, 'state Z: an exited child nobody reaped');
   assert.equal(running(process.pid, { proc: path.join(proc, 'none') }), true, 'no /proc (Windows, macOS): kill(pid, 0) decides');
   assert.equal(running(2 ** 30), false, 'no such pid');
+});
+
+// a Mac's ps does not know etimes, the age in seconds: the listing was empty there, so no sweep found anything and the clean-up of the temp folder never took a folder
+test('the process listing of a POSIX ps: the time since the start in each form ps prints; the system\'s own ps answers it', () => {
+  const rows = parseProcs('linux', ['5000001       0 21-03:04:05 systemd /sbin/init', ' 5000002 5000001    02:03:04 node node server.mjs --port 1', '5000003 5000002       00:07 sh sh -c x y', '5000004 5000002 - (sh)', ''].join('\n'));
+  const ages = rows.map(r => (rows.at(-1).created - r.created) / 1000 + 7);
+  assert.deepEqual(ages, [((21 * 24 + 3) * 60 + 4) * 60 + 5, (2 * 60 + 3) * 60 + 4, 7]);
+  assert.deepEqual(rows.map(({ pid, ppid, name, cmd }) => [pid, ppid, name, cmd]), [[5000001, 0, 'systemd', '/sbin/init'], [5000002, 5000001, 'node', 'node server.mjs --port 1'], [5000003, 5000002, 'sh', 'sh -c x y']]);
+  if (process.platform !== 'win32') assert.ok(listProcs().some(p => p.pid === process.pid && p.ppid === process.ppid));
 });

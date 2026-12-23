@@ -21,12 +21,13 @@ export function imageOf(pid, comm) {
 
 // the listing command and its parse, shared by the sync form (norn doctor, ci-suite) and the async one (the dash: never blocks a request)
 const PS_LIST = "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; q = $_.ParentProcessId; n = $_.Name; c = if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null }; l = $_.CommandLine; t = $_.ThreadCount; u = [double]$_.UserModeTime + [double]$_.KernelModeTime } } | ConvertTo-Json -Compress";
-const listCmd = platform => platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_LIST]] : ['ps', ['-eo', 'pid=,ppid=,etimes=,comm=,args=']];
-const parseProcs = (platform, out) => {
+const listCmd = platform => platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_LIST]] : ['ps', ['-eo', 'pid=,ppid=,etime=,comm=,args=']];   // etime: a Mac's ps does not know etimes
+/** the listing's text -> its rows (listProcs) */
+export const parseProcs = (platform, out) => {
   if (platform === 'win32') return [].concat(JSON.parse(out || '[]')).map(x => ({ pid: x.p, ppid: x.q, name: x.n || '', created: x.c ? Date.parse(x.c) : null, cmd: x.l || '', threads: x.t ?? null, cpu: x.u ?? null }));
-  const now = Date.now();
-  return String(out).split('\n').map(l => l.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/)).filter(Boolean)
-    .map(m => ({ pid: +m[1], ppid: +m[2], name: imageOf(m[1], m[4]), created: now - +m[3] * 1000, cmd: m[5] }));
+  const now = Date.now(), n = s => Number(s ?? 0);   // [[days-]hours:]minutes:seconds since the start
+  return String(out).split('\n').map(l => l.trim().match(/^(\d+)\s+(\d+)\s+(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s+(\S+)\s*(.*)$/)).filter(Boolean)
+    .map(m => ({ pid: +m[1], ppid: +m[2], name: imageOf(m[1], m[7]), created: now - (((n(m[3]) * 24 + n(m[4])) * 60 + +m[5]) * 60 + +m[6]) * 1000, cmd: m[8] }));
 };
 /** every process: [{ pid, ppid, name, created (ms), cmd }]; [] when the listing fails */
 export function listProcs({ platform = process.platform } = {}) {
