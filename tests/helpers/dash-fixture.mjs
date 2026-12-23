@@ -173,7 +173,8 @@ export async function fixture(extra = {}) {
     // CI-49851104273: an app.close past its bound too (a refresher's road show child on a slow runner) threw its own error and lost the feed hub's: both are named, the hub first
     const e = await feedsClosed('done').then(() => null, x => x), a = await appClosed('done').then(() => null, x => x);
     if (e || a) throw new Error([e, a].filter(Boolean).map(x => x.message).join('; '));
-    fs.rmSync(root, { recursive: true, force: true }); })();
+    // CI-51373925819: both had closed and the folder was held for a moment still (a scanner, the browser on its way out). That is no red: this process removes it at its exit (tmp.mjs)
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* the exit's */ } })();
   const left = { at, done }; open.add(left);
   return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done };
 }
