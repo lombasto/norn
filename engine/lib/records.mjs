@@ -778,7 +778,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'rule') { oneOf(d.action, 'action', ['let-run', 'mail', 'stop']); str(d.why, 'why'); }
     return;
   }
-  if (kind === 'confirm') { str(d.file, 'file'); str(d.anchor, 'anchor'); if (!/^p[0-9a-f]{8}$/.test(d.anchor)) bad('anchor must be p<8 hex> (meta instructions suggest / the tab name it)'); str(d.why, 'why', { req: false }); }
+  if (kind === 'confirm') { str(d.file, 'file'); str(d.anchor, 'anchor'); if (!/^p[0-9a-f]{8}$/.test(d.anchor)) bad('anchor must be p<8 hex> (norn instructions suggest / the tab name it)'); str(d.why, 'why', { req: false }); }
   if (kind === 'question') {
     // an option: { key, text, cost?, added_by? } - added_by = the writer that added it to a question built from a source (origin)
     const opts = (v, name) => {

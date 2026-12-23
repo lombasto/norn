@@ -340,7 +340,7 @@ export function tick(o) {
     if (g.mended) r = { ...r, mended_notices: g.mended.map(x => ({ title: `${x.file} ended in half a line`, body: `A full disk or a power cut stopped a write: ${x.cut} bytes were cut off and kept in ${fwd(path.join(o.project.state, `${x.file}.torn`))}. What was being written then is not recorded.` })) };
     if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one per new stuck flag (class alert)
     if (g.merged?.length) r = { ...r, merge_notices: g.merged };   // one per merge this pass recorded (class merge)
-    // META-AUTH: the one owner notice of a login outage (authguard.mjs; the caller sends it: meta tick -> meta notify, class alert)
+    // META-AUTH: the one owner notice of a login outage (authguard.mjs; the caller sends it: norn tick -> norn notify, class alert)
     try {   // META-AUTH-VENDOR: a vendor-class notice counts the runs it holds
       const held = h => loginHolds(o.project.state, Object.values(fold(readEvents(recordsFile(o.project.state, 'run'))).items),
         { entryOf: x => o.project.executors?.[x], incident: () => null }).find(x => x.harness === h)?.runs.length ?? 0;
