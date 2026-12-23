@@ -398,7 +398,8 @@ function script(name, ws) {
   const opt = SH.test(name) ? /^-\w*c\w*$/ : PS.test(name) ? /^-c(o(m(m(a(n(d)?)?)?)?)?)?$/i : name === 'cmd' ? /^\/\/?[ck]$/i : null, i = opt ? ws.findIndex((w, k) => k > 0 && opt.test(plain(w))) : -1;
   return i > 0 && i + 1 < ws.length ? ws.slice(i + 1).join(' ') : null;
 }
-/** find, rsync and robocopy delete too: what that amounts to, as commands of their own. '*' = all there is below a folder, 'x' = what a find looks for by name */
+/** find, rsync and robocopy delete too: what that amounts to, as commands of their own. '*' = all there is below a folder, '…' = what a find looks for by name: a name nobody gives a folder,
+ *  for `find .. -name y` must not read as the run's own worktree when that is called y */
 function amounts(name, ws) {
   const a = ws.map(plain), empty = dirs => dirs.map(d => ['rm', '-r', `${d}/*`]);
   if (name === 'robocopy') return a.some(w => /^\/\/?(mir|purge)$/i.test(w)) ? empty([/^\/\/?\w+(:|$)/.test(a[1]) ? '$' : ws[2] ?? '$']) : [];   // from, to, then the rest
@@ -406,7 +407,7 @@ function amounts(name, ws) {
   const test = name === 'find' ? a.findIndex((w, i) => i && /^(-[a-z]|[(!])/.test(w)) : -1;
   if (test < 0) return [];
   // the folders stand before its first test; none = where it runs
-  const below = a.some(w => /^-i?(name|path|regex|wholename)$/.test(w)) ? '/x' : '/*', from = ws.slice(1, test).filter((w, i) => !a[i + 1].startsWith('-'));
+  const below = a.some(w => /^-i?(name|path|regex|wholename)$/.test(w)) ? '/…' : '/*', from = ws.slice(1, test).filter((w, i) => !a[i + 1].startsWith('-'));
   const acts = a.flatMap((w, i) => (w === '-delete' ? [['rm', '-r', '{}']] : /^-(exec|ok)(dir)?$/.test(w) ? [ws.slice(i + 1, a.findIndex((e, k) => k > i && /^[;+]$/.test(e)))] : []));
   return (from.length ? from : ['.']).flatMap(d => acts.map(c => c.map(w => ['{}', hide('{}')].reduce((s, it) => s.split(it).join(d + below), w))));
 }
@@ -417,7 +418,7 @@ function fed(list, n) {
   while (is(list[k], /^(where-object|where|\?|sort-object|sort)$/i) || (is(list[k], /^select(-object)?$/i) && !some(list[k], /^-e|^[^-\d]/i))) k--;
   // each word that is no option is taken for a folder, a filter too: one more that has to be the run's own
   const dirs = is(list[k], /^(get-childitem|gci|ls|dir)$/i) && !some(list[k], /^-n/i) ? list[k].ws.slice(1).map(w => w.replace(/^-[lp]\w*:/i, '')).filter(w => !/^-\w/.test(plain(w))).join(',').split(',').filter(plain) : [];
-  return dirs.map(d => `${d}/${k < n - 1 || some(list[k], /^-(filter|include)$/i) ? 'x' : '*'}`).join(',') || `${ANY}(what the pipe gives)`;
+  return dirs.map(d => `${d}/${k < n - 1 || some(list[k], /^-(filter|include)$/i) ? '…' : '*'}`).join(',') || `${ANY}(what the pipe gives)`;
 }
 // programs that take a heredoc as text; any other may run it. And what can run a text that went into a file or a variable: a shell, or a script by its name
 const READER = /^(cat|tee|python[\d.]*|py|node|git|gh)$/, RUNNER = /^(sh|bash|zsh|dash|powershell|pwsh|cmd|ssh|eval|source|chmod|make)$|\.(sh|bash|ps1|cmd|bat)$/;
