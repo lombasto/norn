@@ -122,7 +122,7 @@ export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = pat
   const goes = sum(r.rows.filter(x => x.act === 'goes')), held = r.rows.filter(x => x.risk).map(x => ({ path: x.path, lane: x.lane ?? null, why: x.why }));
   atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: last?.first ?? at, ms: now() - t0, cut: r.cut, errors: r.errors, held: r.ran.includes('worktrees') ? held : last?.held ?? [],
     ran: { ...last?.ran, ...(tells ? {} : Object.fromEntries(r.ran.filter(n => !steps.find(s => s.name === n).machine).map(n => [n, at]))) } }, null, 1) + '\n');
-  return { ...r, notice: tells && goes.n ? { title: `Norn will clear ${human(goes.bytes, goes.more)} of old files from tomorrow`,
+  return { ...r, notice: tells && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
     body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
 }
 

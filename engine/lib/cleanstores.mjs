@@ -171,5 +171,5 @@ function* housekeeping(x, repo, store) {
     if (!r) return `git was not done in ${HOUSE_H} h${removeDir(lock) ? ' and left its lock' : ''}`;
     return r.code ? `git maintenance ended with ${r.code}: ${r.err.trim().split('\n')[0]}` : due(count()) ? 'git left them as they are' : null;
   };
-  yield { path: fwd(store), n: c.count, note: `${c.count} loose objects, into packs (git maintenance run; there are ${c.packs})`, size: () => ({ bytes: c.size * 1024 }), remove };
+  yield { path: fwd(store), n: c.count + c.packs, note: `${c.count} loose objects and ${c.packs} packs, into few packs (git maintenance run)`, size: () => ({ bytes: c.size * 1024 }), remove };
 }

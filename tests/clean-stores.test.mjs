@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { cleanPass, tickClean, removals } from '../engine/lib/clean.mjs';
+import { STEPS, cleanPass, tickClean, cleanEnd, removals } from '../engine/lib/clean.mjs';
 import { KEEP } from '../engine/lib/cleanstores.mjs';
 import { CODE_STORE_SCHEMA, binOf, storeOf } from '../engine/lib/rustbin.mjs';
 import { rustDir } from '../engine/lib/codeuse.mjs';
@@ -117,14 +117,14 @@ test('the logs: one over 5 MB loses its older half from a line start, a smaller 
   assert.ok(whole.every(p => fs.statSync(p).size === big.length) && !old.some(has)); assert.deepEqual(f.pass('logs', { ledger }), {});
 });
 
-test('git\'s own housekeeping: the lock and the half-written packs of one that was cut go after a day, then git packs 6,700 loose objects, in the env of Norn\'s processes too; one under way is left alone; one cut at our limit leaves no lock', () => {
+test('git\'s own housekeeping: the lock and the half-written packs of one that was cut go after a day, then git packs 6,700 loose objects or more than 50 packs, in the env of Norn\'s processes too; one under way is left alone; one cut at our limit leaves no lock', () => {
   const f = world(), store = path.join(f.repo, '.git', 'objects'), lock = path.join(store, 'maintenance.lock'), G = 'repo/.git/objects', env = noHousekeeping({}), real = makeGit(), pack = (n, days) => put(path.join(store, 'pack', n), days);
   fastRepo(f.repo, [1, 2].map(n => ({ ref: 'main', msg: `c${n}`, files: { 'a.mjs': `${n}\n` }, ...(n > 1 ? { from: 0 } : {}) })), { autocrlf: false });
   const n = () => Number(/^count: (\d+)/m.exec(real(f.repo, ['count-objects', '-v']))[1]), loose = n(); assert.ok(loose > 3);
   // the count is a big repository's until git has done its work: 6,700 real objects cost a minute
   const git = ends => { let done = false; return Object.assign((repo, args, o) => { if (args[0] === 'maintenance') { assert.equal(o.timeout, 6 * 3600e3); done = ends !== 'nothing'; return ends === 'cut' ? (put(lock), null) : ends === 'nothing' ? { code: 0, out: '', err: '' } : real(repo, args, { ...o, env }); }
     return args[0] === 'count-objects' && !done ? 'count: 7000\nsize: 2048\nin-pack: 0\npacks: 3\n' : real(repo, args, o); }, { calls: 0 }); };
-  const goes = { [G]: '7000 loose objects, into packs (git maintenance run; there are 3)' }, cut = { [`${G}/maintenance.lock`]: 'the lock of a git housekeeping that was cut 19 days ago: git has done none since', [`${G}/pack`]: 'half-written packs of a git that was cut: .tmp-12-pack-ab.pack, tmp_pack_Ab12cD' };
+  const goes = { [G]: '7000 loose objects and 3 packs, into few packs (git maintenance run)' }, cut = { [`${G}/maintenance.lock`]: 'the lock of a git housekeeping that was cut 19 days ago: git has done none since', [`${G}/pack`]: 'half-written packs of a git that was cut: .tmp-12-pack-ab.pack, tmp_pack_Ab12cD' };
   assert.deepEqual(f.pass('git'), {}, 'nothing due');
   const half = [pack('tmp_pack_Ab12cD', 2), pack('.tmp-12-pack-ab.pack', 2)], stays = [pack('tmp_pack_x9x9x9', 0.5), pack(`pack-${'a'.repeat(40)}.pack`, 90)];
   put(lock, 0.5); assert.deepEqual(f.pass('git', {}, { git: git() }), {}, 'one is under way');
@@ -134,6 +134,9 @@ test('git\'s own housekeeping: the lock and the half-written packs of one that w
   assert.deepEqual([f.pass('git', {}, { git: git('cut'), apply: true }), has(lock)], [{ [G]: 'git was not done in 6 h' }, false]);
   assert.deepEqual(f.pass('git', {}, { git: git(), apply: true }), goes); assert.equal(n(), 0);
   assert.match(real(f.repo, ['log', '--format=%s', 'main']), /^c2\nc1\n$/);
+  // due by its packs alone: they count, and the first notice names no size, which would be 0
+  const packed = { steps: STEPS.filter(s => s.name === 'git'), git: (repo, args, o) => (args[0] === 'count-objects' ? 'count: 0\nsize: 0\nin-pack: 900\npacks: 60\n' : real(repo, args, o)), now: () => T0 };
+  assert.match(cleanEnd(cleanPass(f.p, packed))[0], /^60 files and folders would go \(0 B\)/); assert.equal(tickClean(f.p, packed).notice.title, 'Norn will clear old files from tomorrow');
 });
 
 test('git\'s own housekeeping: a repository whose owner switched it off is left alone, whatever Norn\'s own switch in the environment says; the root and the repository deliverables.repo names both get theirs', () => {
@@ -141,7 +144,7 @@ test('git\'s own housekeeping: a repository whose owner switched it off is left 
   for (const r of [f.repo, second]) fastRepo(r, [{ ref: 'main', msg: 'c1', files: { 'a.mjs': '1\n' } }], { autocrlf: false });
   // git as a process of Norn starts it: its own switch in the environment, in either form git reads
   const git = env => (repo, args, o) => (args[0] === 'count-objects' ? n : real(repo, args, { ...o, env: { ...env, ...o?.env } }));
-  const row = '7000 loose objects, into packs (git maintenance run; there are 3)', own = noHousekeeping({});
+  const row = '7000 loose objects and 3 packs, into few packs (git maintenance run)', own = noHousekeeping({});
   for (const env of [own, { GIT_CONFIG_PARAMETERS: "'maintenance.auto=false'" }]) assert.deepEqual(f.pass('git', {}, { git: git(env) }), { 'repo/.git/objects': row });
   for (const [key, value] of [['gc.auto', '0'], ['gc.auto', '-1'], ['maintenance.auto', 'off']]) {
     real(f.repo, ['config', key, value]); assert.deepEqual(f.pass('git', {}, { git: git(own) }), {}, `${key} ${value}`); real(f.repo, ['config', '--unset', key]);
