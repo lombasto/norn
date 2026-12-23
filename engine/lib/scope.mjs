@@ -296,7 +296,7 @@ function fault(w, sh, c) {
 function checkTarget(w, sh, c) {
   const bad = fault(w, sh, c);
   if (!bad) return null;
-  const text = plain(w), T = sh.ps ? '$env:TEMP' : '$TEMP', dirs = c.shown.join(', '), names = k => new RegExp(`\\$\\{?${k}\\b`).test(text), passes = o => !fault(w, { ...sh, ...o }, c);
+  const text = plain(w), T = sh.ps === 'cmd' ? '%TEMP%' : sh.ps ? '$env:TEMP' : '$TEMP', dirs = c.shown.join(', '), names = k => new RegExp(`\\$\\{?${k}\\b`).test(text), passes = o => !fault(w, { ...sh, ...o }, c);
   const empty = [...sh.vars].find(([k, v]) => v?.includes('') && names(k))?.[0], loop = [...sh.loops].find(names), set = new Map([...sh.vars].map(([k, v]) => [k, v && v.filter(Boolean)]));
   const [, why] = [
     [empty && passes({ vars: set }), `: $${empty} is empty where its assignment did not run, and the path then begins at the root: write "\${${empty}:?}" for it, which ends the command there`],
@@ -313,10 +313,10 @@ function checkTarget(w, sh, c) {
  *  words, a flag too, and so can bash's "$@" */
 function checkRm(name, words, sh, c) {
   const opts = words.flatMap(w => (expand(w, sh, 'value') ?? [w]).map(plain));   // a flag can stand in a variable
-  const ps = !/^rm(dir)?$/.test(name) || opts.some(x => /^-(recurse|force|path|literalpath)$/i.test(x)), cmd = sh.ps && opts.some(x => /^\/\/?s$/i.test(x));   // cmd: rd /s /q
+  const ps = !/^rm(dir)?$/.test(name) || opts.some(x => /^-(recurse|force|path|literalpath)$/i.test(x)), cmd = sh.ps === 'cmd' && opts.some(x => /^\/{1,2}(\w\/)*s(\/\w)*$/i.test(x));   // rd /s /q, rd /s/q
   if (!cmd && !opts.some(x => (ps ? /^-r(e(c(u(r(s(e)?)?)?)?)?)?(:|$)/i : /^--r|^-[^-]*r/i).test(x) || (sh.ps ? /^@\w/ : /^\$[@*]$/).test(x))) return null;
   const all = words.map(w => w.replace(/^-[lp]\w*:/i, '')), a = all.map(plain), end = a.indexOf('--');
-  const targets = all.filter((w, k) => !(a[k].startsWith('-') || (cmd && /^\/\/?\w$/.test(a[k]))) || (end >= 0 && k > end)).flatMap(w => (sh.ps ? w.split(',').filter(plain) : [w]));
+  const targets = all.filter((w, k) => !(a[k].startsWith('-') || (cmd && /^\/{1,2}\w(\/\w)*$/.test(a[k]))) || (end >= 0 && k > end)).flatMap(w => (sh.ps ? w.split(',').filter(plain) : [w]));
   for (const w of targets) { const r = checkTarget(w, sh, c); if (r) return r; }
   return null;
 }

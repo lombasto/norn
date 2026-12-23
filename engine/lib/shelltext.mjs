@@ -39,11 +39,15 @@ const ENDS = /^(trap|data|class|enum|begin|process|end|clean|dynamicparam|workfl
 const NEAR = /^(foreach-object|foreach|%|where-object|where|\?|begin|process|end|\.)$/i, LOOP = /^(for|select|foreach|while|until|do|foreach-object|%)$/i;
 // PowerShell takes the typeset quotes and dashes for its own, and U+0085 for a blank
 const typed = s => s.replace(/[\u201C-\u201E]/g, '"').replace(/[\u2018-\u201B]/g, "'").replace(/[\u2013-\u2015]/g, '-').replace(/\u0085/g, ' ');
+/** cmd's text in PowerShell's spelling: only " are quotes there, ^ is its escape, an @ before a command says nothing, %NAME% is the environment, set NAME= changes it, and %i or !NAME! is
+ *  something nobody can tell */
+const ofCmd = t => t.replace(/(^|[\s(&|])@/g, '$1').replace(/\^([^])|['`#$]/g, (m, c) => '`' + (c ?? m))
+  .replace(/%(\w+)%/g, '${env:$1}').replace(/[%!](?=[\w~*])/g, '$').replace(/\b(set\s+(?:\/\w\s+)?"?)(\w+\s*=)/gi, '$1$$env:$2');
 /** a text -> its commands in order: [{ op: the operator before it (; && || | &), piped: a | follows, ws: its words, subs: the commands in its $(...) and, in PowerShell, (...) and {...} (such a list has
  *  far: it does not run in this shell, loop: it goes round), docs: its heredocs and here-strings, each a word, not: a `!` before it, kind + list: a block and its commands,
  *  fn: the function whose body it is, call: PowerShell's `&` before it, key: it is an entry of a @{...} }]. A redirection is no word */
 function read(source, ps) {
-  const text = (ps ? typed(source) : source.replace(/([;&|])\\\n(?=[;&|])/g, '$1')).replace(/\r\n/g, '\n').replace(/[\uE000-\uE1FF]/g, '\uFFFD'), esc = ps ? '`' : '\\', late = [];
+  const text = (ps ? typed(ps === 'cmd' ? ofCmd(source) : source) : source.replace(/([;&|])\\\n(?=[;&|])/g, '$1')).replace(/\r\n/g, '\n').replace(/[\uE000-\uE1FF]/g, '\uFFFD'), esc = ps ? '`' : '\\', late = [];
   let i = 0, cmd = null;
   const see = re => { re.lastIndex = Math.min(i, text.length); return re.exec(text); };   // i is past the end behind an escape that ends the text
   const blanks = () => { i += see(/[ \t]*/y)[0].length; };
@@ -74,7 +78,7 @@ function read(source, ps) {
     if (text[i + 1] === '(') { i += 2; return sub(q ? OPENQ : OPEN); }
     if (text[i + 1] === '{') {
       const m = see(ps ? /\$\{((?:env:)?\w+)()(?=\})/iy : /\$\{(\w+)(:\?|(?=\}))/y);   // ${NAME:?...} ends the command when NAME is empty
-      i += m ? m[0].length : 2; inside('}');
+      i += m ? m[0].length : 2; inside('}', undefined, q);
       return m ? `${live}{${m[1]}${m[2]}}` : live + EDGE + hide(text.slice(from + 1, i), ps) + EDGE;
     }
     const m = !q && !ps ? see(/\$'((?:[^'\\]|\\[^])*)'?/y) : null;   // $'...' with an escape in it is not decoded: unknown
@@ -82,12 +86,13 @@ function read(source, ps) {
     i++;
     return !q && !ps && text[i] === '"' ? '' : live;
   }
-  /** up to `end`, as double quotes and ${...} are read: only $, ` and the escape still mean something. stop: where the text of a heredoc ends, in which a quote is a quote */
-  function inside(end, stop = text.length) {
+  /** up to `end`, as double quotes (q: in them) and ${...} are read: only $, ` and the escape still mean something. stop: where the text of a heredoc ends, in which a quote is a quote */
+  function inside(end, stop = text.length, q = '') {
     let w = '';
     while (i < stop) {
       const ch = text[i], next = text[i + 1] ?? '', twice = ps && end && ch === '"' && next === '"';   // PowerShell writes a quote in quotes twice
-      const quoted = ch === "'" && end === '}' ? see(/'[^']*'/y)?.[0] : null;   // a quoted } does not end ${...}; a quote that never ends is none
+      // a quoted } does not end ${...}. A quote that never ends is none, and in "${X:-it's}" it is none where it would end behind the }"
+      const quoted = ch === "'" && end === '}' ? see(q ? /'(?:(?!\}")[^'])*'/y : /'[^']*'/y)?.[0] : null;
       if (ch === end && !twice) { i++; break; }
       if (twice || (ch === esc && (ps || (end ? /[$`"\\\n}]/ : /[$`\\\n]/).test(next)))) { w += next === '\n' ? '' : hide(next, ps); i += 2; }
       else if (ch === '$') w += dollar(end ?? 'text');
@@ -149,12 +154,13 @@ function read(source, ps) {
     }
   }
   // the list that is being read: out: its commands so far, end: the word or bracket it goes up to (null: the end of the text), fn: the name of the function whose body comes next,
-  // pattern: at a case's `a)` or `(a)`, body: false = a for before its do (a {...} there is its body, and no done follows), key: it is a PowerShell @{...}, over: its end was read
+  // pattern: at a case's word or its `a)` or `(a)`, body: false = a for before its do (a {...} there is its body, and no done follows), key: it is a PowerShell @{...}, over: its end was read
   let at = null;
   const fresh = op => ({ op, call: op === '&', key: at.key, ws: [], subs: [], docs: [] });
-  /** a command ends, op: at which operator */
+  /** a command ends, op: at which operator. A case's word and its patterns are none */
   function cut(op) {
     const { out } = at;
+    if (at.pattern) cmd.ws = [];
     if (cmd.ws.length || cmd.list || cmd.subs.length || cmd.docs.length) { cmd.piped = op === '|'; out.push(cmd); cmd = fresh(op); }   // `a &&` and a new line is still `a &&`
     else if (op === '&') cmd.call = true;
     else if (op === '|' && out.length) { cmd.op = op; out.at(-1).piped = true; }   // PowerShell 7 lets a line begin with the pipe
@@ -177,6 +183,10 @@ function read(source, ps) {
     else if (first) { i++; block('('); }
     else { i++; sub(PAREN); }
   }
+  /** [[ ... ]]: an && , a ( or a line end in it is no operator of the shell */
+  function test() {
+    for (cmd.ws.push('[['); i < text.length && cmd.ws.at(-1) !== ']]';) { if (between()) continue; const w = word(); if (w) cmd.ws.push(w); else i++; }
+  }
   /** a word where a command begins: a block, a word of the shell's own, or the command */
   const head = ps ? w => {
     if (/^param$/i.test(w) || (DO.test(cmd.word) && /^(while|until)$/i.test(w))) { i += gap(); word(); cut(';'); }   // a new command may stand right behind its (...)
@@ -184,10 +194,11 @@ function read(source, ps) {
     else if (!SKIP.ps.test(w)) cmd.ws.push(w);
   } : w => {
     if (Object.hasOwn(CLOSER, w)) { block(w); at.over = w === '{' && !at.body; }
+    else if (w === '[[') test();
     else if (w === 'do') at.body = true;
     else if (w === '!') cmd.not = true;
-    else if (w === 'time') i += see(/([ \t]+-p(?=\s))?([ \t]+--(?=\s))?/y)[0].length;
-    else if (w === 'coproc') i += see(/([ \t]+\w+(?=[ \t]+([{(]|(if|while|until|for|select|case)\s)))?/y)[0].length;   // the name of a block
+    else if (w === 'time' && !see(/[ \t]+-[^\sp-]/y)) i += see(/([ \t]+-p(?=\s))?([ \t]+--(?=\s))?/y)[0].length;
+    else if (w === 'coproc') i += see(/([ \t]+\w+(?=[ \t]+(\(|(\{|if|while|until|for|select|case)\s)))?/y)[0].length;   // the name of a block
     else if (w === 'function') { blanks(); at.fn = plain(word()); i += see(/(\s*\(\s*\))?/y)[0].length; }
     else if (!SKIP.sh.test(w)) cmd.ws.push(w);
   };
@@ -200,15 +211,14 @@ function read(source, ps) {
   function operator() {
     const op = see(ps ? /&&|\|\||[;&|]/y : /;;&|;[;&]?|&&|\|\||\|&|[&|]/y)[0];
     i += op.length;
-    if (/^;./.test(op)) at.pattern = at.end === 'esac';
     cut(op.replace(/^;.+/, ';').replace('|&', '|'));
+    if (/^;./.test(op)) at.pattern = at.end === 'esac';
   }
-  /** a closing bracket at i. A case's pattern ends with one and is no command. One that nobody opened: what stands behind it can be a word of this command */
+  /** a closing bracket at i. A case's pattern ends with one. One that nobody opened: what stands behind it can be a word of this command */
   function closing(ch) {
     i++;
     if (at.end === ch) { at.over = true; return; }
-    cmd.ws = at.pattern ? [] : [...cmd.ws, ANY];
-    at.pattern = false; cut(';');
+    cmd.ws.push(ANY); cut(';'); at.pattern = false;
   }
   /** does a word at i begin a command? In PowerShell also behind [CmdletBinding()] and behind the = of $x = foreach (...) {...} */
   const starts = () => cmd.ws.every(w => ps && w[0] === '[') || (ps && cmd.ws.at(-1).endsWith('=') && !cmd.call && (at.key || PS_NO.test(cmd.ws[0])));
@@ -228,7 +238,7 @@ function read(source, ps) {
     else {
       const from = i, w = word();
       if (i === from) i++;
-      else if (first && w === at.end) at.over = true;
+      else if ((first || at.pattern) && w === at.end) at.over = true;
       else if (first && !at.pattern) head(w);
       else cmd.ws.push(w);
     }
@@ -259,8 +269,9 @@ const PS_NO = /^[$[@\uE101\uE104]/, PS_TO = /^(?:\$[\w:{}]+\nin\n|(?:[^=\uE102-\
 // the names a shell sets itself or holds fast, whatever the text or the environment says
 const ITS = { sh: /^(PWD|OLDPWD|_|REPLY|MAPFILE|COPROC|OPTARG|OPTIND|E?UID|PPID|GROUPS|S?RANDOM|SECONDS|LINENO|FUNCNAME|DIRSTACK|PIPESTATUS|EPOCH\w*|BASH\w*)$/,
   ps: /^(_|args|input|this|foreach|switch|matches|pwd|home|host|pid|error|null|true|false|shellid|lastexitcode|stacktrace|myinvocation|executioncontext|ps\w*)$/i };
-// commands that run another one, with their short options that take a word
+// commands that run another one, with their short options that take the next word, and the long ones that do
 const WRAP = { sudo: 'CDghpRrTtUu', doas: 'uC', command: '', nohup: '', setsid: '', winpty: '', busybox: '', time: 'fo', timeout: 'ks', exec: 'a', env: 'CSu', builtin: '', xargs: 'adEILnPs', nice: 'n', ionice: 'cn', stdbuf: 'ioe' };
+const TAKES_WORD = /^--(signal|kill-after|adjustment|unset|chdir|max-(args|procs|chars)|arg-file|delimiter|user|group|output|input|error|class(data)?|format)$/;
 /** a command's words past what stands before its program: names = the variables set for it alone, bare = `env -i` or `env -u X`: nobody can tell what environment it gets.
  *  dot = PowerShell's `. cmd`. What xargs adds is one more word nobody can tell. sh: a variable where a program is due ($GIT push) is read, its words are words of the command */
 function unwrap(ws, sh) {
@@ -270,7 +281,7 @@ function unwrap(ws, sh) {
     if (line !== undefined) ws = [...clear(line).split(/\s+/).filter(Boolean).map(w => hide(w)), ...ws.slice(1)];
     const m = SET.exec(ws[0] ?? ''), w = plain(ws[0] ?? ''), name = base(w);
     if (m) names.push(m[1]);
-    else if (w.startsWith('-') || (by === 'timeout' && /^[\d.]+[smhd]?$/.test(w))) { bare ||= by === 'env'; if (w.length === 2 && WRAP[by].includes(w[1])) ws = ws.slice(1); }
+    else if (w.startsWith('-') || (by === 'timeout' && /^[\d.]+[smhd]?$/.test(w))) { bare ||= by === 'env'; if (TAKES_WORD.test(w) || (w.length === 2 && WRAP[by].includes(w[1]))) ws = ws.slice(1); }
     else if (Object.hasOwn(WRAP, name)) { by = name; if (name === 'xargs') more.push(`${ANY}(xargs)`); }
     else if (sh?.ps && w === '.' && ws[1]) dot = true;
     else return { ws: ws.length ? [...ws, ...more] : ws, names, bare, dot };
@@ -370,7 +381,7 @@ export function expand(word, sh, how = '') {
   }
   all = uniq(all.map(a => home((a + word.slice(at)).split(EDGE).join(''))));
   if (how === 'text') return all.map(a => a.replace(/[$`\uE100]/g, ANY));
-  return (sh.ps && /%\w+%|^@\w/.test(word)) || all.some(a => /^~|[$`\uE100\uE102-\uE106\uE200]/.test(a)) ? null : all;   // cmd's %NAME%, PowerShell's @name (it holds words) and another user's ~name are not read
+  return (sh.ps && /^@\w/.test(word)) || all.some(a => /^~|[$`\uE100\uE102-\uE106\uE200]/.test(a)) ? null : all;   // PowerShell's @name (it holds words) and another user's ~name are not read
 }
 /** the texts a word hands to another shell (bash -c "...", eval, a heredoc): this shell puts its values in before that one reads them, so no quote in the text hides one */
 const texts = (word, sh) => expand(word, sh, 'text').map(clear);
@@ -392,10 +403,10 @@ export function folders(word, sh, from = sh.cwd) {
 }
 
 // ---------- the walk ----------
-const PS = /^(powershell|pwsh)$/, SH = /^(sh|bash|zsh|dash)$/;
+const PS = /^(powershell|pwsh|cmd)$/, SH = /^(sh|bash|zsh|dash)$/;
 /** the text a command hands to a shell of its own, as a word, else null: bash -c, powershell -Command, cmd /c */
 function script(name, ws) {
-  const opt = SH.test(name) ? /^-\w*c\w*$/ : PS.test(name) ? /^-c(o(m(m(a(n(d)?)?)?)?)?)?$/i : name === 'cmd' ? /^\/\/?[ck]$/i : null, i = opt ? ws.findIndex((w, k) => k > 0 && opt.test(plain(w))) : -1;
+  const opt = SH.test(name) ? /^-\w*c\w*$/ : name === 'cmd' ? /^\/\/?[ck]$/i : PS.test(name) ? /^-c(o(m(m(a(n(d)?)?)?)?)?)?$/i : null, i = opt ? ws.findIndex((w, k) => k > 0 && opt.test(plain(w))) : -1;
   return i > 0 && i + 1 < ws.length ? ws.slice(i + 1).join(' ') : null;
 }
 /** find, rsync and robocopy delete too: what that amounts to, as commands of their own. '*' = all there is below a folder, '…' = what a find looks for by name: a name nobody gives a folder,
@@ -420,6 +431,8 @@ function fed(list, n) {
   const dirs = is(list[k], /^(get-childitem|gci|ls|dir)$/i) && !some(list[k], /^-n/i) ? list[k].ws.slice(1).map(w => w.replace(/^-[lp]\w*:/i, '')).filter(w => !/^-\w/.test(plain(w))).join(',').split(',').filter(plain) : [];
   return dirs.map(d => `${d}/${k < n - 1 || some(list[k], /^-(filter|include)$/i) ? '…' : '*'}`).join(',') || `${ANY}(what the pipe gives)`;
 }
+/** cmd: can a command begin at any word behind this one? Behind `if exist x`, `for ... do`, call and start */
+const later = (x, name) => !!(x.any || x.word) || /^(call|start)$/.test(name);
 // programs that take a heredoc as text; any other may run it. And what can run a text that went into a file or a variable: a shell, or a script by its name
 const READER = /^(cat|tee|python[\d.]*|py|node|git|gh)$/, RUNNER = /^(sh|bash|zsh|dash|powershell|pwsh|cmd|ssh|eval|source|chmod|make)$|\.(sh|bash|ps1|cmd|bat)$/;
 /** `cmd || exit`: what follows runs only where cmd went well */
@@ -531,11 +544,12 @@ export function* runs(text, from, inner = false) {
     const word = plain(ws[0]), known = expand(ws[0], sh)?.map(plain)[0], name = base(known ?? word), env = bare ? null : sh.env, text = script(name, ws);
     keep(x, { name, env, vars: blank(names) }, known === undefined || name === '.' || /^\.\.?[\\/]/.test(word) || ws.some(w => RUNNER.test(base(plain(w)))), mark);
     if (text !== null) {   // a shell of its own: it sees no variable of this one
-      for (const t of texts(text, sh)) yield* runs(t, { ...sh, env, ps: !SH.test(name), vars: blank(names) }, true);
+      for (const t of texts(text, sh)) yield* runs(t, { ...sh, env, ps: PS.test(name) && name, vars: blank(names) }, true);
       return false;
     }
     yield { name, ws, sh };
-    if (known === undefined) yield* inside([{ ws: ws.slice(1), subs: [], docs: [] }]);   // nobody can tell the program: $SUDO, or an empty $X, runs what stands behind it
+    const any = sh.ps === 'cmd' && later(x, name);
+    if (known === undefined || any) yield* inside([{ ws: ws.slice(1), subs: [], docs: [], any }]);   // nobody can tell the program: $SUDO, or an empty $X, runs what stands behind it
     for (const w of amounts(name, ws)) yield* one({ ws: w, docs: [] }, docs.length);
     return yield* changes(name, word, ws, dot || (!sh.ps && name === '.'));
   }
@@ -573,5 +587,5 @@ export function* runs(text, from, inner = false) {
 
   yield* walk(tree);
   for (const l of bodies) if (!walked.has(l)) yield* call([l]);   // a trap, an alias, or a function that one of these, an xargs or nobody calls
-  for (const d of docs) if (started || !READER.test(d.name)) for (const t of d.texts) yield* runs(t, { ...sh, env: d.env, cwd: d.cwd, vars: d.vars, ps: PS.test(d.name) }, true);
+  for (const d of docs) if (started || !READER.test(d.name)) for (const t of d.texts) yield* runs(t, { ...sh, env: d.env, cwd: d.cwd, vars: d.vars, ps: PS.test(d.name) && d.name }, true);
 }

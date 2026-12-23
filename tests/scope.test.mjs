@@ -221,58 +221,73 @@ test('PowerShell: only $env:NAME is the environment; a bare name, one the text s
 test('PowerShell is read whole: its blocks, the variables the text sets, a list a,b and what a pipe gives to a delete; a job, a powershell of its own and a parameter do not see such a variable', () => {
   const T = '"$env:TEMP/a"', whole = /is all of your lane's temp folder, .*as in "\$env:TEMP\/name"$/, S = `$d = ${T}; `, rm = 'Remove-Item -Recurse';
   table(shellWorld().ps, [[PS_OUTSIDE, `rm -r ${T},"/x"`, `${rm}:$true /x`, `${rm} -Path:/x`, `if (Test-Path /x) { ${rm} /x }`, `if ($a) { 1 } ${rm} /x`, `try { 1 } finally { ${rm} /x }`, `switch ($a) { 1 { ${rm} /x } }`, `cd sub; foreach ($i in 1, 2, 3) { ${rm} x; cd .. }`,
-    `function f { param($a) ${rm} /x }; f`, `& { ${rm} /x }`, `$o = ${rm} /x`, `iex "${rm} /x"`, `$c = 'Remove-Item'; & $c -Recurse /x`, `$temp = '/x'; ${rm} $temp`, `Get-ChildItem ${T}, /x | Where-Object { $_.Name } | ${rm}`, `$a = @"\n"@; ${rm} /x; $b = @"\n"@`, `$a=@"\n$(${rm} /x)\n"@`, `function f { ${rm} x }; cd /x; f`, `function f { cd /x }; . f; ${rm} x`, `$f = { ${rm} x }; cd /x; & $f`, `${rm} '~/x'`, `$d = '~/x'; ${rm} $d`, 'Remove-Item \u2013Recurse \u201C/x\u201D'],
-  [BEFORE, `${S}iex $a; ${rm} $d`],
+    `function f { param($a) ${rm} /x }; f`, `& { ${rm} /x }`, `$o = ${rm} /x`, `iex "${rm} /x"`, `$c = 'Remove-Item'; & $c -Recurse /x`, `$temp = '/x'; ${rm} $temp`, `Get-ChildItem ${T}, /x | Where-Object { $_.Name } | ${rm}`, `$a = @"\n"@; ${rm} /x; $b = @"\n"@`, `$a=@"\n$(${rm} /x)\n"@`, `function f { ${rm} x }; cd /x; f`, `function f { cd /x }; . f; ${rm} x`, `$f = { ${rm} x }; cd /x; & $f`, `${rm} '~/x'`, `$d = '~/x'; ${rm} $d`, 'Remove-Item \u2013Recurse \u201C/x\u201D',
+    'ri -r /x', 'del /x -Recurse', 'erase -Recurse /x', 'rmdir /x -Recurse', 'rd -Recurse /x', 'rm -rf /x', `Get-ChildItem /x\n| ${rm}`, `Get-ChildItem /x | ${rm} -Path { $_.FullName }`, `foreach ($i in ${rm} /x) { 1 }`, `foreach ($i in (${rm} /x)) { 1 }`,
+    `function f { ${rm} x }; cd /x; f; cd $env:TEMP`, `do { ${rm} sub } while (cd ..)`, `while (${rm} sub) { cd .. }`, `$o = foreach ($i in 1..3) { ${rm} sub; cd .. }`, `trap { ${rm} x }; cd /y; nope`, `Start-Job { ${rm} x }; cd /y`,
+    `. ${rm} /x`, `throw (${rm} /x)`, `$x = @{ a = ${rm} /x }`, `$c = 'Remove-Item'; & $c -Recurse /x -Filter a=b`],
+  [BEFORE, `${S}iex $a; ${rm} $d`, `Measure-Command { . ./env.ps1 }; ${rm} ${T}`, `function f { ls }; . ./f.ps1; ${rm} ${T}`],
   [PS_UNKNOWN, `${S}$d = '/x'; ${rm} $d`, `${S}$d += '/../..'; ${rm} $d`, `if ($a) { ${S}}; ${rm} "$d/x"`, `$d = ${T}, '/x'; ${rm} $d`, `${S}${rm} $d.Parent`, `foreach ($d in ${T}) { ${rm} $d }`, `${S}function f($d) { ${rm} $d }; f /x`, `${S}$d, $e = '/x', 1; ${rm} $d`, `$d = ${T} | Split-Path; ${rm} $d`, `${S}sv d /x; ${rm} $d`, `${S}Get-Content x -OutVariable:d; ${rm} $d`,
     `$d = "$env:TEMP/"+'../x'; ${rm} $d`, `$d = pwd; ${rm} $d`, `$home = ${T}; ${rm} "$home/x"`, `$d = Join-Path $env:TEMP a b; ${rm} "$d/x"`, `$p = @{ Path = '/x'; Recurse = $true }; Remove-Item @p`, `Get-ChildItem ${T} -Name | ${rm}`, 'Set-Alias r Remove-Item; r -Recurse /x',
-    `${S}Start-Job { ${rm} "$d/x" }`, `${S}powershell { ${rm} "$d/x" }`, `${S}powershell -Command '${rm} "$d/x"'`, `Get-Content list | ${rm}`],
+    `${S}Start-Job { ${rm} "$d/x" }`, `${S}powershell { ${rm} "$d/x" }`, `${S}powershell -Command '${rm} "$d/x"'`, `Get-Content list | ${rm}`,
+    `[array]$d = ${T}; ${rm} $d`, `${S}f ([ref]$d); ${rm} $d`, `${S}1 | ForEach-Object -Parallel { ${rm} "$d/x" }`, `${S}switch (1) { 1 { $d = '/x' } }; ${rm} $d`,
+    `${rm} (Join-Path $env:TEMP a,../../x)`, `${rm} (Get-Item $env:TEMP /x)`, `${rm} (Join-Path $nope a)`, `${rm} (Join-Path $env:TEMP a).Parent`, `${rm}(Split-Path $env:TEMP)`],
   [whole, `Get-ChildItem $env:TEMP | ${rm}`], [/a force push/, 'if ($a) { git push --force }', '$o = git push --force 2>&1'],
-  [null, `${S}if (Test-Path $d) { ${rm} $d }`, `function f { ${rm} $d }; ${S}f`, `function f { process { ${rm} $d } }; ${S}1 | f`, `$d = Join-Path $env:TEMP 'a'; ${rm} "$d/x"`, `[string]$D=${T}; ${rm} $d`, `${S}powershell -Command "${rm} '$d/x'"`, `Get-ChildItem $env:TEMP -Filter a* | Sort-Object Name | ${rm}`, 'rm -r dist,build', `$a=@'\nit's ${rm} /x\n'@; ${rm} ${T}`]]);
+  [null, `${S}if (Test-Path $d) { ${rm} $d }`, `function f { ${rm} $d }; ${S}f`, `function f { process { ${rm} $d } }; ${S}1 | f`, `$d = Join-Path $env:TEMP 'a'; ${rm} "$d/x"`, `[string]$D=${T}; ${rm} $d`, `${S}powershell -Command "${rm} '$d/x'"`, `Get-ChildItem $env:TEMP -Filter a* | Sort-Object Name | ${rm}`, 'rm -r dist,build', `$a=@'\nit's ${rm} /x\n'@; ${rm} ${T}`,
+    `${S}do { ${rm} $d } while (Test-Path $d)`, `${S}$o = if (Test-Path $d) { ${rm} $d }`, `${S}if (Test-Path $d)\n{\n${rm} $d\n}`, `${S}Start-Job { 1 }; ${rm} $d`, `$d = "$env:TEMP/a b"; ${rm} $d`, `trap { ${rm} x }; ls`, `$f = { ${rm} x }; & $f`,
+    `Invoke-Command -ScriptBlock { ${rm} sub }`, `while (Test-Path sub) { ${rm} sub; sleep 1 }`, `. { ls }; ${rm} ${T}`, `function f { ls }; . f; ${rm} ${T}`, `$m = '${rm} /x'; $m`, `$a = @'\n$(${rm} /x)\n'@`, 'Remove-Item -Force /x/y', 'rm -Force /x/y']]);
 });
 
 test('Git Bash: $tmpdir is not TMPDIR; a value that is a list is no path unless its quotes keep it one; cygpath is read only where it writes one path in another form', () => {
   table(shellWorld().run, [[UNKNOWN, 'rm -rf "$tmpdir"/*', 'rm -rf $temp/x',
     'S="$TEMP/a /x"; rm -rf $S', 'S=" /x"; rm -rf $S', 'S="\n$TEMP/a\n/x\n"\nrm -rf $S', 'S=(/x); rm -rf "$S"', 'S=($TEMP/a /x); rm -rf "${S[@]}"', 'IFS=:; S=$TEMP/a:/x; rm -rf $S',
     'rm -rf "$(cygpath -u -f list.txt)"', 'rm -rf "$(cygpath -D)"', 'cd /x; S=$(cygpath -aw .); cd "$TEMP"; rm -rf "$S"',
-    'S=~other/x; rm -rf "$S"', 'S=$TEMP/a; rm -rf "${S%/*}"', 'S=$TEMP/a; rm -rf "${S/a/..}"', 'rm -rf $\'\\x2fx\''],
-  [null, 'tmpdir=$TEMP/a; rm -rf "$tmpdir"', 'S="$TEMP/a b"; rm -rf "$S"', 'rm -rf "$(cygpath -w "$TEMP")/x"']]);
+    'S=~other/x; rm -rf "$S"', 'S=$TEMP/a; rm -rf "${S%/*}"', 'S=$TEMP/a; rm -rf "${S/a/..}"', 'rm -rf $\'\\x2fx\'',
+    'rm -rf $(cygpath -u "$TEMP/a" /x)', 'rm -rf $(cygpath -u "$TEMP/a"; echo /x)'],
+  [null, 'tmpdir=$TEMP/a; rm -rf "$tmpdir"', 'S="$TEMP/a b"; rm -rf "$S"', 'rm -rf "$(cygpath -w "$TEMP")/x"', 'rm -rf "$(cygpath -u "$TEMP/a b")"', 'S="$TEMP/[id]"; rm -rf "$S"', 'rm -rf \'~/x\'']]);
 });
 
 // [ -d old ] && D=old; rm -rf "$D"/* is rm -rf /* where there is no old
 test('a variable whose assignment may not have run: "$D" alone passes (an empty word deletes nothing), "$D"/x is refused and the refusal names ${D:?}, which passes', () => {
   const { run } = shellWorld(), maybe = ['[ -d "$TEMP/old" ] && D="$TEMP/old"; ', 'cd gone && D=$TEMP/a; ', 'true || D=$TEMP/a; ', 'D=$TEMP/a | cat; ', 'D=$TEMP/a & ', 'D=$TEMP/a && true & ', '(D=$TEMP/a); ', '{ D=$TEMP/a; }; ', 'if [ -d x ]; then\nD=$TEMP/a\nfi\n',
-    'while read -r x; do D=$TEMP/a; done < list; ', 'case $1 in a) D=$TEMP/a ;; esac; ', 'D=$(mktemp -d); ', 'D=$(mktemp -d "$TEMP/none/x.XXXX"); '];
+    'while read -r x; do D=$TEMP/a; done < list; ', 'case $1 in a) D=$TEMP/a ;; esac; ', 'D=$(mktemp -d); ', 'D=$(mktemp -d "$TEMP/none/x.XXXX"); ', 'for i in 1; do D=$TEMP/a; done; ',
+    '! cd sub && D=$TEMP/a; ', '! D=$(mktemp -d) && ', 'X=$(D=$TEMP/a; ls) && ', 'D=$TEMP/a | cat && ', '(D=$TEMP/a) && ', 'if a; then D=$TEMP/a; fi && ', 'true || D=$TEMP/a && ', 'export D=$(mktemp -d) && ', 'X=$(false) && D=$TEMP/a; ', 'X=$(ls gone) Y=1 && D=$TEMP/a; '];
   for (const m of maybe) table(run, [[/: \$D is empty where its assignment did not run, .*: write "\$\{D:\?\}" for it/, `${m}rm -rf "$D"/*`, `${m}rm -rf $D/x`], [null, `${m}rm -rf "$D"`, `${m}rm -rf "\${D:?}"/*`]]);
   table(run, [[UNKNOWN, 'local D=$TEMP/a; rm -rf "$D/x"'],   // no function around it: bash sets nothing
-    [null, 'D=$TEMP/a; rm -rf "$D"/*', 'cd gone && D=$TEMP/a && rm -rf "$D/x" && ls', 'D=$(mktemp -d) && rm -rf "$D"/*', 'f() { local D=$TEMP/a; rm -rf "$D/x"; }; f']]);
+    [null, 'D=$TEMP/a; rm -rf "$D"/*', 'cd gone && D=$TEMP/a && rm -rf "$D/x" && ls', 'D=$(mktemp -d) && rm -rf "$D"/*', 'f() { local D=$TEMP/a; rm -rf "$D/x"; }; f',
+      'D=$(mktemp -d) || exit 1; rm -rf "$D"/*', 'D=$(mktemp -d) || { echo no; return; }; rm -rf "$D"/*', 'X=$Y && D=$TEMP/a; rm -rf "$D"/*']]);
 });
 
 test('a value counts only where nothing else can have set it: ${S:=x}, a read, a second name, a local one, a name the shell sets itself; behind a script read in or an eval no variable counts', () => {
-  const S = 'S=$TEMP/a; ', rm = 'rm -rf "$S"', set = [': "${S:=/x}"', 'read -rp "a; b" S < list', '\\read S < list', '"export" S=/x', 'printf -v "S" %s /x', 'wait -p S', 'declare -n R=S; R=/x', 'f() { local -n r=$1; r=/x; }; f S', 'exec {S}> list', 'f() { S=/x; }; f'];
+  const S = 'S=$TEMP/a; ', rm = 'rm -rf "$S"', set = [': "${S:=/x}"', 'read -rp "a; b" S < list', '\\read S < list', '"export" S=/x', 'printf -v "S" %s /x', 'wait -p S', 'declare -n R=S; R=/x', 'f() { local -n r=$1; r=/x; }; f S', 'exec {S}> list', 'f() { S=/x; }; f',
+    'mapfile S < l', 'getopts a S', 'let S=1', 'coproc S { ls; }', 'X=$(read S < l; rm -rf "$S")', 'S"="/x', 'f() { local S; ls; }; f'];
   table(shellWorld().run, [[UNKNOWN, ...set.map(x => S + x + '; ' + rm), 'REPLY=$TEMP/a; read -r < list; rm -rf "$REPLY"', `f() { ${rm}; }; ${S}S=/x f`, 'N=TEMP; declare -n R=$N; R=/x; rm -rf "$TEMP/y"',
-      S + 'eval \'read S < list; rm -rf "$S"\'', S + 'trap \'read S < list; rm -rf "$S"\' EXIT'],
-    [BEFORE, ...['source env.sh', '. ./env.sh', 'eval "$(cat env)"', 'N=S; export "$N=/x"', 'export "TE$N=/x"', 'while read -r l; do export "$l"; done < .env'].flatMap(x => [`${S}${x}; ${rm}`, `${x}; rm -rf "$TEMP/y"`]), 'for i in a b; do rm -rf "$TEMP/y"; source $i; done', '. ./env.sh; D=$(mktemp -d); rm -rf "$D"', 'source env.sh; [ -d old ] && D=sub; rm -rf "$D"'],
-    [OUTSIDE, `${S}f() { local S; rm -rf "$S/x"; }; f`, 'if a; then f() { rm -rf /x; }; else f() { :; }; fi; f', 'S=/x; trap \'rm -rf "$S"\' EXIT', 'trap "rm -rf /x" EXIT'],
-    [null, 'f() { local d; d=$(mktemp -d); rm -rf "$d"; }; f', 'S=$(mktemp -d); trap \'rm -rf "$S"\' EXIT; ls', 'X=$(. ./env.sh; echo "$Y"); rm -rf "$TEMP/y"', '(source env.sh; ls); rm -rf "$TEMP/y"', 'source env.sh; rm -rf sub']]);
+      S + 'eval \'read S < list; rm -rf "$S"\'', S + 'trap \'read S < list; rm -rf "$S"\' EXIT',
+    'declare -u S=$TEMP/a; rm -rf "$S"', 'declare -A S=/x; rm -rf "$S"', 'TEMP=/x :; rm -rf "$TEMP/y"', 'TEMP+=/x; rm -rf "$TEMP/y"', 'D[0]=/x; rm -rf "$D"', 'export D+=/x; rm -rf "$D"', 'D=$(mktemp -d --tmpdir=/x a.XXX); rm -rf "$D"'],
+    [BEFORE, ...['source env.sh', '. ./env.sh', 'eval "$(cat env)"', 'N=S; export "$N=/x"', 'export "TE$N=/x"', 'while read -r l; do export "$l"; done < .env', 'read "$X" < l', 'unset "$X"', 'export $(cat .env | xargs)'].flatMap(x => [`${S}${x}; ${rm}`, `${x}; rm -rf "$TEMP/y"`]), 'for i in a b; do rm -rf "$TEMP/y"; source $i; done', '. ./env.sh; D=$(mktemp -d); rm -rf "$D"', 'source env.sh; [ -d old ] && D=sub; rm -rf "$D"', 'f() { local "$X"; rm -rf "$TEMP/y"; }; f', 'f() { :; }; . f; rm -rf "$TEMP/y"'],
+    [OUTSIDE, `${S}f() { local S; rm -rf "$S/x"; }; f`, 'if a; then f() { rm -rf /x; }; else f() { :; }; fi; f', 'S=/x; trap \'rm -rf "$S"\' EXIT', 'trap "rm -rf /x" EXIT', 'S=/x; declare S; rm -rf "$S"', 'S=/x; f() { export S; rm -rf "$S"; }; f'],
+    [null, 'f() { local d; d=$(mktemp -d); rm -rf "$d"; }; f', 'S=$(mktemp -d); trap \'rm -rf "$S"\' EXIT; ls', 'X=$(. ./env.sh; echo "$Y"); rm -rf "$TEMP/y"', '(source env.sh; ls); rm -rf "$TEMP/y"', 'source env.sh; rm -rf sub',
+      'TEMP=/x ls; rm -rf "$TEMP/y"', 'TEMP+=/x ls; rm -rf "$TEMP/y"', ...['(source env.sh)', 'X=$(. ./env.sh)', 'grep -v S list', 'printf \'%s\' S', 'declare -rx S', 'f() { rm -rf x; }; f; (cd /x && ls)'].map(x => `${S}${x}; ${rm}`)]]);
 });
 
 test('an inner shell: a name set for it is not the run\'s own; what the outer shell puts into its text is read, inside single quotes too', () => {
-  table(shellWorld().run, [[UNKNOWN, 'TEMP=/x bash -c \'rm -rf "$TEMP/y"\'', 'env TEMP=/x sh -c \'rm -rf "$TEMP/y"\'', 'export TEMP=/x; bash -c \'rm -rf "$TEMP/y"\'', 'S=$(ls); bash -c "rm -rf \'$S/y\'"'],
-    [BEFORE, 'env -i bash -c \'rm -rf "$TEMP/y"\''], [OUTSIDE, 'S=/x; bash -c "rm -rf \'$S/y\'"', 'S=/x; sh <<EOF\nrm -rf \'$S/y\'\nEOF', 'S=/x; eval "rm -rf \'$S/y\'"', 'S=/x; bash <<< "rm -rf \'$S/y\'"'],
-    [null, 'X=1 bash -c \'rm -rf "$TEMP/y"\'', 'S=$TEMP/a; bash -c "rm -rf \'$S/y\'"']]);
+  table(shellWorld().run, [[UNKNOWN, 'TEMP=/x bash -c \'rm -rf "$TEMP/y"\'', 'env TEMP=/x sh -c \'rm -rf "$TEMP/y"\'', 'export TEMP=/x; bash -c \'rm -rf "$TEMP/y"\'', 'S=$(ls); bash -c "rm -rf \'$S/y\'"',
+    'declare +x TEMP; bash -c \'rm -rf "$TEMP/y"\'', 'bash -c "rm -rf $(dirname x)/y"', 'TEMP=/x bash <<\'EOF\'\nrm -rf "$TEMP/y"\nEOF', 'S=$TEMP/a; bash <<\'EOF\'\nrm -rf "$S"\nEOF'],
+    [BEFORE, 'env -i bash -c \'rm -rf "$TEMP/y"\'', 'env -i nice -n 5 bash -c \'rm -rf "$TEMP/y"\''], [OUTSIDE, 'S=/x; bash -c "rm -rf \'$S/y\'"', 'S=/x; sh <<EOF\nrm -rf \'$S/y\'\nEOF', 'S=/x; eval "rm -rf \'$S/y\'"', 'S=/x; bash <<< "rm -rf \'$S/y\'"', 'bash -c "x=$(echo \'#\'); rm -rf /x"', 'eval "x=$(echo "it\'s"); rm -rf /x"'],
+    [null, 'X=1 bash -c \'rm -rf "$TEMP/y"\'', 'S=$TEMP/a; bash -c "rm -rf \'$S/y\'"', 'bash -c "x=$((1)) y=$((2)); rm -rf sub"', 'S=/x; bash -c \'echo "$S"\'; rm -rf "$TEMP/y"', 'env -u TEMP rm -rf "$TEMP/y"']]);
 });
 
 test('a pattern counts from the folder before it: "$TEMP"* is one beside the lane\'s folder, {a,b} is each of its words, and .. behind a pattern can lead anywhere', () => {
-  table(shellWorld().run, [[OUTSIDE, 'rm -rf "$TEMP"*', 'rm -rf "$TEMP"/{x,../zeta}', 'rm -rf ../wt*', 'rm -rf {x,../other}'], [UNKNOWN, 'rm -rf "$TEMP"/*/../../zeta', 'rm -rf */../../other'],
-    [null, 'rm -rf "$TEMP"/run-*', 'rm -rf "$TEMP"/{a,b}/x', 'rm -rf *.egg-info sub/*']]);
+  table(shellWorld().run, [[OUTSIDE, 'rm -rf "$TEMP"*', 'rm -rf "$TEMP"/{x,../zeta}', 'rm -rf ../wt*', 'rm -rf {x,../other}', 'rm -rf {../other,sub}/x', 'rm -rf ../*', 'rm -rf ..', 'rm -rf sub/{a,*}/../../../other'],
+    [UNKNOWN, 'rm -rf "$TEMP"/*/../../zeta', 'rm -rf */../../other', 'rm -rf ?/../../other', 'rm -rf !(keep)', `rm -rf ${'{a,b}'.repeat(9)}`],
+    [null, 'rm -rf "$TEMP"/run-*', 'rm -rf "$TEMP"/{a,b}/x', 'rm -rf *.egg-info sub/*', 'rm -rf ./*', 'rm -rf "{a,b}"', 'rm -rf sub/[ab]*', 'rm -rf sub/../sub', 'rm -rf ../wt/sub']]);
 });
 
 test('through a link that leads outside: what lies behind it is refused, the link itself and the folder that holds it pass (rm takes the link, never what is in it)', () => {
   const { T, wt, other, run, ps } = shellWorld(), link = /goes through a link that leads outside .*: delete the link itself, with no slash behind it$/;
   fs.mkdirSync(path.join(other, 'pkg')); fs.mkdirSync(path.join(T, 'copy'));
   for (const d of [path.join(T, 'copy'), wt]) fs.symlinkSync(other, path.join(d, 'node_modules'), 'junction');
-  table(run, [[link, 'rm -rf "$TEMP/copy/node_modules/"', 'rm -rf "$TEMP"/copy/node_modules/*', 'rm -rf "$TEMP"/copy/*/', 'rm -rf "$TEMP"/copy/*/pkg', 'rm -rf "$TEMP/copy/node_modules/pkg"', 'cd "$TEMP/copy/node_modules" && rm -rf pkg', 'rm -rf node_modules/', 'rm -rf */pkg'],
-    [null, 'rm -rf "$TEMP/copy/node_modules"', 'rm -rf "$TEMP/copy"', 'rm -rf "$TEMP"/copy/*', 'rm -rf node_modules', 'rm -rf */dist']]);
+  table(run, [[link, 'rm -rf "$TEMP/copy/node_modules/"', 'rm -rf "$TEMP"/copy/node_modules/*', 'rm -rf "$TEMP"/copy/*/', 'rm -rf "$TEMP"/copy/*/pkg', 'rm -rf "$TEMP/copy/node_modules/pkg"', 'cd "$TEMP/copy/node_modules" && rm -rf pkg', 'rm -rf node_modules/', 'rm -rf */pkg', 'rm -rf node_modules/x*', 'rm -rf "$TEMP"/copy/node_mod*/pkg', 'rm -rf node_modules/pkg/../pkg'],
+    [null, 'rm -rf "$TEMP/copy/node_modules"', 'rm -rf "$TEMP/copy"', 'rm -rf "$TEMP"/copy/*', 'rm -rf node_modules', 'rm -rf */dist', 'rm -rf ./node_modules', 'rm -rf node_*', 'rm -rf "$TEMP"/copy/none/x*']]);
   table(ps, [[link, 'Remove-Item -Recurse "$env:TEMP/copy/node_modules/*"'], [null, 'Remove-Item -Recurse "$env:TEMP/copy/node_modules"']]);
 });
 
@@ -285,30 +300,50 @@ test('a loop over names: refused, for nobody follows what its variable holds, an
 test('the text of a heredoc is a command only where a shell may read it: not in a file it writes, nor what cat, tee, python, node or git get; what stands behind it is read', () => {
   const text = 'rm -rf /x\nfor p in a b; do rm -r -- "$p"; done\nit\'s (one) quote';
   table(shellWorld().run, [[null, ...['cat > notes.md', 'tee a.md', 'python -', 'S=$TEMP/a; cat > $S.py', 'node - x', 'git commit -F -'].map(c => `${c} <<'EOF'\n${text}\nEOF\nls`), `echo "$(cat <<'EOF'\n${text}\nEOF\n)"`],
-    [OUTSIDE, ...['bash', 'sh -s', 'ssh host', 'cat > x.sh', 'cat'].map(c => `${c} <<'EOF'${c === 'cat' ? ' | bash' : ''}\nrm -rf /x\nEOF\n${/x\.sh/.test(c) ? 'bash x.sh' : 'ls'}`), 'cat > Makefile <<EOF\nclean:\n\trm -rf /x\nEOF\nmake clean', 'bash <<< "rm -rf /x"', 'cat <<EOF\n$(rm -rf /x)\nEOF', `cat > a.md <<'EOF'\nit's text\nEOF\nrm -rf /x`, 'bash -c "$(cat <<\'EOF\'\nrm -rf /x\nEOF\n)"']]);
+    [OUTSIDE, ...['bash', 'sh -s', 'ssh host', 'cat > x.sh', 'cat'].map(c => `${c} <<'EOF'${c === 'cat' ? ' | bash' : ''}\nrm -rf /x\nEOF\n${/x\.sh/.test(c) ? 'bash x.sh' : 'ls'}`), 'cat > Makefile <<EOF\nclean:\n\trm -rf /x\nEOF\nmake clean', 'bash <<< "rm -rf /x"', 'cat <<EOF\n$(rm -rf /x)\nEOF', `cat > a.md <<'EOF'\nit's text\nEOF\nrm -rf /x`, 'bash -c "$(cat <<\'EOF\'\nrm -rf /x\nEOF\n)"',
+      ...['{ bash; } <<\'EOF\'', 'wsl <<\'EOF\'', 'cat > run <<\'EOF\'', 'cat > x.sh <<\'EOF\'', 'cat > x <<\'EOF\''].map((c, i) => `${c}\nrm -rf /x\nEOF\n${['', '', './run', 'git commit -m "$(cat <<EOF\ntext\nEOF\n)"\nbash x.sh', '$SH x'][i]}`), 'cd /y && bash <<\'EOF\'\nrm -rf x\nEOF'],
+    [BEFORE, 'cat > x <<\'EOF\'\nls\nEOF\n. ./x; rm -rf "$TEMP/y"'], [null, `git commit -m "$(cat <<'EOF'\n${text}\nEOF\n)" && bash x.sh`, `cat > notes.md <<'EOF'\n${text}\nEOF\nV=$(grep v x | xargs)`]]);
 });
 
 test('where a cd leads: one that may have failed leaves the shell in either folder, one in a pipe, a subshell or the background moves nothing', () => {
-  table(shellWorld().run, [[/: the cd before it may have failed, and the path then counts from another folder: join the two with &&/, 'cd gone; rm -rf ../x', 'cd "$TEMP/gone"\nrm -rf ../x', '[ -d gone ] && cd gone; rm -rf ../x', 'rm -rf sub; cd sub; rm -rf ../x'],
+  table(shellWorld().run, [[/: the cd before it may have failed, and the path then counts from another folder: join the two with &&/, 'cd gone; rm -rf ../x', 'cd "$TEMP/gone"\nrm -rf ../x', '[ -d gone ] && cd gone; rm -rf ../x', 'rm -rf sub; cd sub; rm -rf ../x',
+      '[ -d x ] || cd sub; rm -rf ../x', 'true || cd sub && rm -rf ../x', '! cd gone && rm -rf ../x', '{ cd /x; cd "$TEMP/gone"; }; rm -rf y', 'if a; then cd sub; fi && rm -rf ../x', 'cd gone && exit 1; rm -rf ../x', 'cd gone || exit 1 | cat; rm -rf ../x'],
     [OUTSIDE, 'cd sub | cat; rm -rf ../x', '(cd sub); rm -rf ../x', 'cd sub & rm -rf ../x', 'cd sub && true & rm -rf ../x', 'bash -c "cd sub"; rm -rf ../x', 'f() { cd ..; }; f; rm -rf x', 'eval "cd .."; rm -rf x', 'pushd sub; popd; rm -rf ../x',
-      'cd "$TEMP/a/b" && for i in 1 2 3 4; do rm -rf x; cd ..; done'], [UNKNOWN, 'cd -; rm -rf x', 'cd $(ls); rm -rf x', 'PWD=$TEMP/a; cd /x; rm -rf "$PWD/y"', 'CDPATH=/x; cd sub; rm -rf y', 'HOME=/x; cd; rm -rf y', 'cd() { builtin cd /x; }; cd sub; rm -rf y'],
-    [null, 'cd sub; rm -rf ../x', 'cd sub; rm -rf "$PWD/x"', 'cd gone && rm -rf ../x', 'cd gone || exit 1; rm -rf ../x', 'cd gone || { echo no; exit 1; }\nrm -rf ../x', 'pushd sub && rm -rf ../x']]);
+      'cd "$TEMP/a/b" && for i in 1 2 3 4; do rm -rf x; cd ..; done', 'ls | cd sub; rm -rf ../x', 'X=$(cd sub; pwd); rm -rf ../x', 'f() { ls; }; { cd /x; }; rm -rf y', 'D=(); { cd /x; }; rm -rf y', '[ -d old ] && D=$TEMP/a; cd $D; rm -rf x',
+      'cd; rm -rf x', 'rm -rf ~/x', '(for x in 1; { cd sub; }); rm -rf ../x', 'f() (cd sub); f; rm -rf ../x', 'cd /y && bash -c "rm -rf x"'], [UNKNOWN, 'HOME=/x; rm -rf ~/y', 'pushd; rm -rf x', 'popd; rm -rf x', 'cd */; rm -rf ../x', 'cd $(ls); cd sub; rm -rf x',
+      'for i in 1 2; do cd a; done; rm -rf x', 'cd sub; rm -rf "$OLDPWD"', 'pushd /x; popd; popd; rm -rf y', 'cd -; rm -rf x', 'cd $(ls); rm -rf x', 'PWD=$TEMP/a; cd /x; rm -rf "$PWD/y"', 'CDPATH=/x; cd sub; rm -rf y', 'HOME=/x; cd; rm -rf y', 'cd() { builtin cd /x; }; cd sub; rm -rf y'],
+    [null, 'cd sub; rm -rf ../x', 'cd sub; rm -rf "$PWD/x"', 'cd gone && rm -rf ../x', 'cd gone || exit 1; rm -rf ../x', 'cd gone || { echo no; exit 1; }\nrm -rf ../x', 'pushd sub && rm -rf ../x',
+      'pushd sub && popd && rm -rf y', 'cd sub && pushd "$TEMP" && cd a && popd && rm -rf ../y', 'cd $(ls); cd "$TEMP"; rm -rf x', 'CDPATH=/x; cd ./sub; rm -rf y', 'f() (cd /x); f; rm -rf y', 'cd "$TEMP" && (cd /x); rm -rf y', 'cd ""; rm -rf y'],
+    [/ in a directory Norn cannot tell is outside /, 'popd; git clean -fdx', 'cd $(ls) && git reset --hard'], [/ in \S+ is outside /, 'git --work-tree=/x clean -fdx', 'git --work-tree /x clean -fdx', 'git -c a=b -C /x reset --hard', '(cd /x && git clean -f)'], [null, 'git -C sub clean -fdx']]);
 });
 
-test('a recursive delete is found in what stands around it: blocks, functions, a $(...), eval, wrappers, a variable that holds the program or its flags, cmd\'s rd /s, xargs', () => {
-  const { other, run } = shellWorld();
+test('a recursive delete is found in what stands around it: blocks, functions, a $(...), eval, wrappers, a variable that holds the program or its flags, xargs', () => {
+  const { run } = shellWorld();
   table(run, [[OUTSIDE, '(rm -rf /x)', 'f() { rm -rf /x; }; f', 'case a in a) rm -rf /x ;; esac', 'case $1 in for) rm -rf /x ;; esac', 'echo "$(rm -rf /x)"', 'eval "rm -rf /x"', '\\rm -rf /x', '"r"m -r"f" /x', 'CMD="rm -rf /x"; $CMD', 'R=-rf; rm $R /x', 'X=1 sudo -u me nohup rm -rf /x',
-    'time env -u X rm -rf /x', 'timeout -k 5 60 rm -rf /x', 'setsid rm -rf /x', '{fd}> log rm -rf /x', 'rm -rf "$TEMP/a" /x', 'rm \\\n -rf /x', 'a() { b; }; b() { c; }; c() { d; }; d() { e; }; e() { rm -rf /x; }; a'],
-  [/ is outside /, `cmd //c "rd /s /q ${other}"`], [UNKNOWN, 'ls | xargs rm -rf', 'ls /x | xargs -I{} rm -rf {}', 'r() { rm "$@"; }; r -rf /x', 'alias r=\'rm -rf\'\nr /x'],
-  [null, 'f() { rm -rf "$TEMP/x"; }; f', 'grep -rn "rm -rf /x" .', 'echo rm -rf /x', 'git commit -m "no rm -rf /x"', 'ls | xargs rm -f']]);
+    'time env -u X rm -rf /x', 'timeout -k 5 60 rm -rf /x', 'setsid rm -rf /x', '{fd}> log rm -rf /x', 'rm -rf "$TEMP/a" /x', 'rm \\\n -rf /x', 'a() { b; }; b() { c; }; c() { d; }; d() { e; }; e() { rm -rf /x; }; a',
+    'CMD="rm -rf"; $CMD /x', '$SUDO rm -rf /x', '"$BIN/rm" -rf /x', 'rm -r /x', 'rm -R /x', 'rm --recursive /x', 'rm /x -fr', 'rm -rf -- -a/../../other', 'rm -rf ]] /x', 'rm -rf sub { /x }', 'rm -rf sub &> /dev/null /x', 'cat <<E1 $(\nrm -rf /x\n)\ntext\nE1', 'sudo --user me rm -rf /x',
+    ...['for i in 1 2; { B; }', 'until false; do B; done', 'select x in a; do B; done', 'for ((i=0; i<3; i++)); do B; done'].map(x => x.replace('B', 'rm -rf sub; cd ..')), 'cd /y &\\\n& rm -rf x', 'alias r="rm -rf /x"'],
+  [UNKNOWN, 'rm -rf $1', 'rm -rf "$@"', 'rm "$@" x', 'rm -rf sub ) x', 'for ((i=0; i<3; i++)); do rm -rf "x$i"; done', 'ls | xargs rm -rf', 'ls /x | xargs -I{} rm -rf {}', 'r() { rm "$@"; }; r -rf /x', 'alias r=\'rm -rf\'\nr /x'],
+  [null, 'f() { rm -rf "$TEMP/x"; }; f', 'grep -rn "rm -rf /x" .', 'echo rm -rf /x', 'git commit -m "no rm -rf /x"', 'ls | xargs rm -f',
+    'yes | rm -rf sub', 'timeout 60 rm -rf sub', 'timeout --signal KILL 60 npm test', 'x="rm -rf /x"; case $x in a) ls;; esac', '$SUDO rm -rf sub', '$GIT rm -r sub', 'until rm -rf sub; do sleep 1; done', 'rm -rf "" sub', 'rm -f /x/y', 'rm --force /x/y', 'rm -rf -- -a']]);
+});
+
+test('cmd: its own quotes, %NAME%, and a delete behind if exist, for ... do or start; what it is asked to delete is judged as in any shell', () => {
+  const { other, run, ps } = shellWorld(), CMD_UNKNOWN = /cannot tell where that is .*as in "%TEMP%\/name"$/;
+  table(run, [[/ is outside .*%TEMP% is your lane's own folder$/, `cmd //c "rd /s /q ${other}"`, `cmd //c "if exist a (echo it's) else rd /s/q ${other}"`, `cmd //c "start /b rd /s /q ${other}"`, `cmd <<EOF\nrd /s /q ${other}\nEOF`],
+    [CMD_UNKNOWN, 'cmd //c "for /d %i in (*) do rd /s /q %i"', `cmd <<'EOF'\nset TEMP=${other}\nrd /s /q %TEMP%/x\nEOF`, 'cmd //v:on //c "rd /s /q !X!"'],
+    [null, 'cmd //c "rd /s /q sub"', 'cmd //c "rd /s /q \\"%TEMP%/x\\""', 'cmd //c "if exist sub rd /s /q sub"', 'cmd //c "cd /d sub && rd /s /q b"', `cmd //c "echo rd /s /q ${other}"`]]);
+  table(ps, [[/ is outside /, `cmd /c "rd /s /q ${other}"`, `cmd /c "echo a # b & rd /s /q ${other}"`]]);
 });
 
 test('find -delete, find -exec rm, rsync --delete and robocopy /MIR are judged as the rm they amount to, below the folders they are given', () => {
   const { run, ps } = shellWorld(), named = /^rm -r \.\.\/… is outside /;   // no lane can be called that
-  table(ps, [[named, 'Get-ChildItem .. -Filter y | Remove-Item -Recurse']]);
-  table(run, [[named, 'find .. -name y -exec rm -rf {} +'], [OUTSIDE, 'find /x -delete', 'find /x -name y -exec rm -rf {} +', 'find . /x \\( -name a -o -name b \\) -print -delete', 'cd /x && find -name y -delete', 'find /x -name y -exec sh -c \'rm -rf "{}"\' \\;', 'rsync -a a/ /x/ --delete --exclude b', 'robocopy a /x //MIR'],
+  table(ps, [[named, 'Get-ChildItem .. -Filter y | Remove-Item -Recurse'], [PS_OUTSIDE, 'robocopy a /x /MIR']]);
+  table(run, [[named, 'find .. -name y -exec rm -rf {} +'], [OUTSIDE, 'find /x -delete', 'find /x -name y -exec rm -rf {} +', 'find . /x \\( -name a -o -name b \\) -print -delete', 'cd /x && find -name y -delete', 'find /x -name y -exec sh -c \'rm -rf "{}"\' \\;', 'rsync -a a/ /x/ --delete --exclude b', 'robocopy a /x //MIR',
+      'robocopy a /x //purge', 'find /x -ok rm -rf {} \\;', 'find /x -execdir rm -rf {} +', 'find -L /x -delete', 'find /x ! -name y -delete', 'find /x -iname y -delete', 'find sub -exec rm -rf /x \\;', 'rsync -a --del a/ b/ /x/'],
     [/ is all of your lane's temp folder, /, 'find "$TEMP" -mindepth 1 -delete'], [UNKNOWN, 'find $1 -name y -delete', 'robocopy //MIR a /x'],
-    [null, 'find "$TEMP" -name "*.png" -delete', 'find . -name __pycache__ -prune -exec rm -rf {} +', 'find /x -name y -exec grep -l z {} +', 'rsync -a --delete /x/ "$TEMP/copy/"', 'rsync -a a/ /x/', 'robocopy a /x //E']]);
+    [null, 'find "$TEMP" -name "*.png" -delete', 'find . -name __pycache__ -prune -exec rm -rf {} +', 'find /x -name y -exec grep -l z {} +', 'rsync -a --delete /x/ "$TEMP/copy/"', 'rsync -a a/ /x/', 'robocopy a /x //E',
+      'robocopy a sub //MIR //NFL', 'find sub -delete', 'find "$TEMP" -path "*/a" -exec rm -r {} +', 'find "$TEMP" -regex a -delete', 'find /x -type f', 'find /x', 'rsync -a --delete-after a/ sub/']]);
 });
 
 test('gh: repo edit / visibility / delete are refused; other gh calls pass', () => {
