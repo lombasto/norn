@@ -6,6 +6,7 @@
 // by their own $ per 1 % (usage-priced S2); the total cache reads stay beside it (norn migrate prices an old cache-read calibration).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { BUILT_IN, modelInfo, loadCatalogue } from './models.mjs';
 import { messageDelta, messageKey, usageUsd, resultUsd } from './livecost.mjs';
 
@@ -87,12 +88,7 @@ export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity, 
   for (const { row, usd: price } of seen.values()) {
     cr += row.cr; usd += price; addTo(usdByFamily, familyOf(row.model, cat), price);
   }
-  if (cacheFile) {
-    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-    const tmp = `${cacheFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(cache));
-    fs.renameSync(tmp, cacheFile);
-  }
+  if (cacheFile) atomicWrite(cacheFile, JSON.stringify(cache), { dir: true });
   return { usd, cr, usdByFamily, bytesRead, files };
 }
 

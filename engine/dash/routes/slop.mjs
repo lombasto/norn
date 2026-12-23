@@ -26,7 +26,7 @@ import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop
 import { copyAtMainA } from '../../lib/slop/runend.mjs';
 import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
-import { atomicWriteAsync } from '../../lib/policy.mjs';
+import { atomicWriteAsync } from '../../lib/atomic.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
 import { GUARD_PARTS, unknownPart, guardSummary, guardPart, guardHead, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';

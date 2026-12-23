@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { atomicWrite } from '../lib/atomic.mjs';
 import { writeResult } from '../lib/result.mjs';
 
 const NORN = fileURLToPath(new URL('./norn.mjs', import.meta.url));
@@ -33,9 +34,8 @@ if (mode === 'orphan' && brief.pids) {
 }
 if (mode === 'sleep' && brief.pids) {
   const g = spawn(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`], { stdio: 'ignore', windowsHide: true });
-  // atomic: a test reads the file the moment it exists, and a stop can kill this process mid-write (an empty pids file)
-  fs.writeFileSync(brief.pids + '.tmp', JSON.stringify({ pid: process.pid, grandchild: g.pid }));
-  fs.renameSync(brief.pids + '.tmp', brief.pids);
+  // whole at once: a test reads the file the moment it exists, and a stop can kill this process mid-write (an empty pids file)
+  atomicWrite(brief.pids, JSON.stringify({ pid: process.pid, grandchild: g.pid }));
 }
 
 // a provider run (META-EXEC-S1): say which endpoint reached the child, never the key itself

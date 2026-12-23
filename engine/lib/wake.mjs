@@ -14,6 +14,7 @@
 //            event between two calls is told by the next one (the first waiter ever starts at the end: no replay of history).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { RecordError, homeOf, roleAddr, recordsFile, KINDS, loadState } from './records.mjs';
 import { checkMail, formatMail } from './mail.mjs';
 import { tickFetch as realTickFetch, alertLimits } from './sync.mjs';
@@ -33,7 +34,7 @@ export const WAIT_EXIT = { events: 0, timeout: 2, replaced: 3, parent: 3 };
 
 const clip = (t, n = 160) => { const s = String(t ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const sha7 = s => String(s ?? '-').slice(0, 7);
-const writeJson = (f, j) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(j)); fs.renameSync(t, f); };
+const writeJson = (f, j) => atomicWrite(f, JSON.stringify(j), { dir: true });
 const sizeOf = f => { try { return fs.statSync(f).size; } catch { return 0; } };
 const stamp = f => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
 /** the process whose pid this is answers (EPERM: it lives, not ours) */

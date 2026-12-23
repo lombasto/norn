@@ -21,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { frontOf } from './instrchecks.mjs';
 import { generatedLines, withDefaults } from './policy.mjs';
 import { readText, readTextA } from './fsnap.mjs';
@@ -424,7 +425,7 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   for (const [id, r] of Object.entries(retired)) rules.push({ id, text: r.text, home: r.home, homes: [r.home], enforcement: r.enforcement || { kind: 'prose', target: null, path: null }, fired: null, repeats: 0, cluster: null, state: 'retired', retired_at: r.retired_at });
   if (remember && file) {
     const keep = Object.fromEntries(rules.filter(r => r.state !== 'retired').map(r => [r.id, { text: r.text, home: r.home, enforcement: r.enforcement, first_seen: last?.rules?.[r.id]?.first_seen || iso }]));
-    try { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ at: iso, rules: keep, retired, cards })); fs.renameSync(tmp, file); } catch { /* a read-only state: the ledger still shows, retired waits for a writable scan */ }
+    try { atomicWrite(file, JSON.stringify({ at: iso, rules: keep, retired, cards }), { dir: true }); } catch { /* a read-only state: the ledger still shows, retired waits for a writable scan */ }
   }
   const counts = Object.fromEntries(STATES.map(s => [s, rules.filter(r => r.state === s).length]));
   return { rules, counts, advisories: adv, cards, folders };

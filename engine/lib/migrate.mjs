@@ -3,6 +3,7 @@
 // (data.legacy_text + data.source = FILE:line[-line]); any line or key the rules below do not map FAILS the whole import.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { mkScratch } from './scratch.mjs';
 import { record, loadState, refreshViews, recordsFile } from './records.mjs';
 import { placeOf } from './advisory.mjs';
@@ -260,7 +261,7 @@ export function planMigration(s, { now = () => new Date(), project = 'legacy' } 
 }
 
 // ---------- run ----------
-const writeJson = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(o, null, 1) + '\n'); fs.renameSync(t, f); };
+const writeJson = (f, o) => atomicWrite(f, JSON.stringify(o, null, 1) + '\n', { dir: true });
 
 /**
  * Import into an EMPTY state dir. opts: { state, budgetOut, projectOut, project (the legacy runs' project; CLI default: the state dir name), views (paths), now, dryRun }.
@@ -319,8 +320,7 @@ export function migrateMachine(file, { dryRun = false, moved = ['grok'] } = {}) 
   if (dryRun) return lines;
   const next = Object.fromEntries(Object.entries(obj).filter(([k]) => !hit.includes(k)));
   fs.writeFileSync(file + '.pre-migrate', raw);
-  fs.writeFileSync(file + '.tmp', JSON.stringify(next, null, 1) + '\n');
-  fs.renameSync(file + '.tmp', file);
+  atomicWrite(file, JSON.stringify(next, null, 1) + '\n');
   return [...lines, `${file}: migrated (old file: ${path.basename(file)}.pre-migrate)`];
 }
 
@@ -354,8 +354,7 @@ export function migrateBudgetPriced(file, o = {}, { dryRun = false } = {}) {
   if (dryRun) return [`would migrate ${file}: ${line}`];
   const next = Object.fromEntries(Object.entries(B).flatMap(([k, v]) => (k !== CACHE_READ_CALIB ? [[k, v]] : had ? [] : [['usd_per_pct', per]])));
   fs.writeFileSync(file + '.pre-migrate', raw);
-  fs.writeFileSync(file + '.tmp', JSON.stringify(next, null, 2) + '\n');
-  fs.renameSync(file + '.tmp', file);
+  atomicWrite(file, JSON.stringify(next, null, 2) + '\n');
   return [`${file}: ${line} (old file: ${path.basename(file)}.pre-migrate)`];
 }
 
@@ -407,7 +406,7 @@ export function migratePlaces(state, { dryRun = false, items = loadState(state).
     let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
     const xs = list(j) || [], n = xs.filter(isOld).length;
     out.push({ file: f, changed: n });
-    if (n && !dryRun) { put(j, xs.map(placesOf)); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(j)); fs.renameSync(tmp, f); }
+    if (n && !dryRun) { put(j, xs.map(placesOf)); atomicWrite(f, JSON.stringify(j)); }
   };
   rewrite(path.join(state, 'instructions', 'rules.json'), j => j.cards, (j, v) => { j.cards = v; });
   rewrite(path.join(state, 'tests', 'advisories.json'), j => j.list, (j, v) => { j.list = v; });
@@ -444,8 +443,7 @@ export function migrateRegister(projectDir, { dryRun = false } = {}) {
   const rows = r.rows || [], next = rows.map(guarantorRow), changed = next.filter((w, i) => w !== rows[i]).length;
   if (changed && !dryRun) {
     fs.writeFileSync(file + '.pre-migrate', raw);
-    fs.writeFileSync(file + '.tmp', JSON.stringify({ ...r, rows: next }, null, 1) + '\n');
-    fs.renameSync(file + '.tmp', file);
+    atomicWrite(file, JSON.stringify({ ...r, rows: next }, null, 1) + '\n');
   }
   return { file, rows: rows.length, changed };
 }

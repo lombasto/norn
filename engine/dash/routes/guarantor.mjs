@@ -4,7 +4,7 @@
 // again through cx.use('context').ins, so the Guarantors view shows the new state on its next read.
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWriteAsync as atomicA } from '../../lib/policy.mjs';
+import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
 import { readJsonS } from '../../lib/fsnap.mjs';
 import { guarantorSwitch } from '../../lib/rules.mjs';
 import { guarantorProposal, installGuarantor, dropProposal, registerDraftFile, applyRegisterDraft } from '../../lib/fixer.mjs';

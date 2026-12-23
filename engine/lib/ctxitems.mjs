@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
 import { HEADLESS_CORE } from './harness/common.mjs';
 import { tokensOf } from './tokens.mjs';
 import { fwd } from './config.mjs';
@@ -269,10 +270,7 @@ export function openStore(state) {
     put(rec, set) {
       runs.set(rec.run, rec);
       try {
-        if (set && rec.set && !fs.existsSync(setFile(rec.set))) {
-          fs.mkdirSync(path.dirname(setFile(rec.set)), { recursive: true });
-          const tmp = `${setFile(rec.set)}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(set)); fs.renameSync(tmp, setFile(rec.set));
-        }
+        if (set && rec.set && !fs.existsSync(setFile(rec.set))) atomicWrite(setFile(rec.set), JSON.stringify(set), { dir: true });
         if (set && rec.set) sets.set(rec.set, set);
         fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(runsFile, JSON.stringify({ v: STORE_V, ...rec }) + '\n');
       } catch { /* a read-only state: this scan keeps it in memory only */ }

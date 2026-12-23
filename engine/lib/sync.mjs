@@ -15,6 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { atomicWrite } from './atomic.mjs';
 import { withLock, homeOf, KINDS, SHARED_KINDS, loadShared, primaryOf, record, RecordError, foldKey, keyBefore, HOME_RE, homeOfId } from './records.mjs';
 import { writeBlob, secretsOf, ensureLedger, ledgerConfig } from './ledger.mjs';
 import { rgit, fetchRefs, under, fedOf, catBatch, SYNC_CLAIMS, CLAIMS } from './claimsref.mjs';
@@ -27,7 +28,7 @@ import { ringDoorbell, doorbellStream } from './notify.mjs';
 import { setPause, clearPause } from './pause.mjs';
 import { boundedAsync } from './bounded.mjs';
 import { arrivalNotices, listMail } from './mail.mjs';
-import { withDefaults, renameRetry } from './policy.mjs';
+import { withDefaults } from './policy.mjs';
 import { machineBudgetFile, liveBudget } from './runs.mjs';
 import { CAPS_FILE, effectiveCaps, writeCaps } from './homecaps.mjs';
 import { closedDays as useDays, dirs as useDirs } from './codeusestore.mjs';
@@ -45,9 +46,9 @@ export const HOME_FILES = [{ from: 'home.json', to: 'home.json' }, ...logsOf(SHA
 const HOME_SPEC = '+refs/heads/home/*:refs/sync/home/*';
 const SEG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-// renameRetry: on Windows a rename onto a file another process holds open fails EPERM / EBUSY for a moment; thrown, the manifest kept
-// its old head after the ref had moved and every later publish was refused (home b, 4 Dec 2026)
-const writeAtomic = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, b); renameRetry(tmp, f); };
+// written as a bare rename, a manifest held open for a moment kept its old head after the ref had moved and every later publish was refused
+// (home b, 4 Dec 2026)
+const writeAtomic = (f, b) => atomicWrite(f, b, { dir: true });
 const logTo = (cfg, s) => { try { fs.appendFileSync(path.join(cfg.dir, 'sync.log'), `${new Date().toISOString()} ${s}\n`); } catch { /* no dir */ } };
 // the loop's sync.log in a long-lived process (the dashboard): appended async, in order, so a poll's log never blocks its event loop (CI-46607474419).
 // idle() settles once the queued lines are written: the loop's stop() awaits it, or a closing dashboard returned with an append in flight

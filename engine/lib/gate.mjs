@@ -15,6 +15,7 @@
 // checkin_max_quiet_min -> forced. Later slices add event types here (deliverable aged, executor-agnostic check-ins).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { readEvents, recordsFile, fold } from './records.mjs';
 import { loadMail, boxOf, stored, controllerMail, CHECKIN_TAKE_MIN } from './mail.mjs';
 import { MACHINE_DEFAULTS } from './policy.mjs';
@@ -33,12 +34,7 @@ const capsOf = B => Object.fromEntries(Object.entries(B || {}).filter(([k, v]) =
 export function readGate(state) {
   try { return JSON.parse(fs.readFileSync(gateFile(state), 'utf8')); } catch { return null; }
 }
-function writeGate(state, g) {
-  fs.mkdirSync(state, { recursive: true });
-  const f = gateFile(state), tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(g, null, 1));
-  fs.renameSync(tmp, f);
-}
+function writeGate(state, g) { atomicWrite(gateFile(state), JSON.stringify(g, null, 1), { dir: true }); }
 const keep = g => ({ skips: g?.skips || 0, skips_by_day: g?.skips_by_day || {}, ...(g?.paused_at ? { paused_at: g.paused_at } : {}) });
 /** the check-in `run` (started at `start`) is the new baseline; live = { band, rate_ok, quiet } it was launched under; forced / quiet_n = the
  * gate verdict it ran on (piece 3 backoff: a woken check-in stores quiet_n 0); mail = the verdict's mailFacts (open mail only: small) */

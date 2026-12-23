@@ -8,7 +8,6 @@
 // The ranked list (docs/code-rank.md, read through readRank and nothing else of it; only one of the graph's commit) adds a fourth kind:
 // remove a file that reads delete (big, never called) and that nothing but tests imports, ranked after the targets on hot files; and a
 // split of a file that reads split names its hot functions, to keep together. No rank, or another commit's: exactly the three kinds.
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -17,7 +16,7 @@ import { readSignals } from './codesignals.mjs';
 import { cmp as byPath, r1 } from './codemapgraph.mjs';
 import { testsFor, IMPACT_FILE } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { CAPS, FILE_CAP } from './slop/measure.mjs';
 import { MEASURE_RUN, functionsOf } from './slop/fnmeasure.mjs';
 import { parseEslint, makeTool } from './slop/tools.mjs';
@@ -341,4 +340,4 @@ export const targetsFile = state => path.join(state, 'code', TARGETS_FILE);
 export const readTargets = state => readJsonS(targetsFile(state)) ?? null;
 /** the Slop page's slice of the stored answer: the top TARGET_LIMITS.page targets, each its kind, title, rank, Scope and brief text | null */
 export const pageTargets = state => { const r = readTargets(state); return r?.targets ? { at: r.at, stamp: r.stamp, rank_na: r.rank_na ?? null, list: r.targets.slice(0, TARGET_LIMITS.page).map(t => ({ kind: t.kind, title: t.title, rank: t.rank, scope: t.scope, text: t.text })) } : null; };
-export const writeTargets = (state, r) => { fs.mkdirSync(path.dirname(targetsFile(state)), { recursive: true }); atomicWrite(targetsFile(state), JSON.stringify(r)); };
+export const writeTargets = (state, r) => atomicWrite(targetsFile(state), JSON.stringify(r), { dir: true });

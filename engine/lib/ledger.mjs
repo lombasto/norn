@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
+import { atomicWrite } from './atomic.mjs';
 import { scratchHome } from './scratch.mjs';
 import { withLock, KINDS } from './records.mjs';
 
@@ -152,7 +153,7 @@ function readManifest(cfg) {
   try { const m = JSON.parse(fs.readFileSync(manifestFile(cfg), 'utf8')); if (m && m.files && typeof m.files === 'object') return m; } catch { /* none / torn */ }
   return null;
 }
-function writeManifest(cfg, m) { const f = manifestFile(cfg), tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(m)); fs.renameSync(tmp, f); }
+const writeManifest = (cfg, m) => atomicWrite(manifestFile(cfg), JSON.stringify(m));
 
 // what differs between the walk and the last commit: { changed, removed, files, stat, big, manifest (null = rebuild from the walk) }
 function pending(cfg) {

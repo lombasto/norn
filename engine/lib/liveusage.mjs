@@ -6,6 +6,7 @@
 // a leaf, so the usage guard reads it without importing status.mjs (status -> runs / limitgate -> usageguard would close a cycle).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWriteAsync } from './atomic.mjs';
 import { metaRoot } from './config.mjs';
 
 /** the ONE path of the live reading: machine-local, beside budget.json (norn.mjs hands it to the dashboard, the chat derives it) */
@@ -42,13 +43,12 @@ export const liveNow = (o = {}, now = Date.now()) => (o.live !== undefined ? o.l
 
 // one write at a time: two writes share the tmp name, and each must read what the one before it wrote (the never-step-back rule)
 let q = Promise.resolve();
-/** the reading -> file (tmp + rename); an on-disk reading with a newer at_utc wins, so two writers never step back in time. -> Promise<bool> */
+/** the reading -> file; an on-disk reading with a newer at_utc wins, so two writers never step back in time. -> Promise<bool> */
 export function writeLive(file, reading) {
   const p = q.then(async () => {
     let cur = null; try { cur = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch { /* none yet */ }
     if (Date.parse(cur?.at_utc ?? '') > Date.parse(reading.at_utc)) return false;
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    const t = `${file}.${process.pid}.tmp`; await fs.promises.writeFile(t, JSON.stringify(reading)); await fs.promises.rename(t, file);
+    await atomicWriteAsync(file, JSON.stringify(reading), { dir: true });
     return true;
   });
   q = p.catch(() => { /* the caller of this write gets its error from p; the next write still runs */ });

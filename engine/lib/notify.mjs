@@ -83,7 +83,7 @@ export function ntfyServer(s = 'https://ntfy.sh') {
 /** Send one alert through machine.notify and record it. Returns { backend, sent, ok, status? }; throws NotifyError (2 = config /
  * usage, nothing recorded unless the backend was tried; 1 = the backend refused / failed, recorded ok: false). */
 export async function notify(o) {
-  const { title, body, cls, machine, state, now = () => new Date(), batchH = 3 } = o;
+  const { title, body, cls, machine, state, now = () => new Date() } = o;
   if (cls !== undefined && !CLASSES.includes(cls)) throw new NotifyError(`--class must be ${CLASSES.join('|')}`);
   const batched = cls === 'fyi' || (cls === 'usage' && !o.push);
   if (o.file !== undefined && batched) throw new NotifyError('--file goes with an immediate notice (ask|merge|alert), not a batched fyi');

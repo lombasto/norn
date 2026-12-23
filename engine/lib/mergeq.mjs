@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
 import { mkScratch } from './scratch.mjs';
 import { fold, readEvents, recordsFile, noteRed } from './records.mjs';
 import { idNum } from './nid.mjs';
@@ -274,7 +275,7 @@ export function updatePass({ stateDir, project = {}, locksDir, git = makeGit(), 
 // gates stay door work. State: <state>/mq/state.json { n, unpinned, red {DLV-n: sha}, batching {off, why, at} } + batch-<n>.json.
 export const mqDir = stateDir => path.join(stateDir, 'mq');
 const readJ = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
-const writeJ = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(o, null, 1)); fs.renameSync(t, f); };
+const writeJ = (f, o) => atomicWrite(f, JSON.stringify(o, null, 1), { dir: true });
 export const mqStateFile = stateDir => path.join(mqDir(stateDir), 'state.json');
 export const loadMq = stateDir => ({ n: 0, unpinned: 0, red: {}, batching: { off: false }, ...readJ(mqStateFile(stateDir), {}) });
 export const batchFile = (stateDir, n) => path.join(mqDir(stateDir), `batch-${n}.json`);

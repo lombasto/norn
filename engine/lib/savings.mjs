@@ -26,7 +26,7 @@ import { runCounts, outcomeOf, BOOKKEEPING } from './runcount.mjs';
 import { endMs } from './runchain.mjs';
 import { readEvents, loadState } from './records.mjs';
 import { weekStart, parseReset } from './cost.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 
 // SAVINGS.md 3.2, the 47 compactions recorded on this machine: before = 203k minimum, 570k median, 967k a full window (no idle gap)
 export const A_POINTS = [200000, 570000, 967000];
@@ -218,7 +218,7 @@ const HOUR = 3600000, MONDAY = Date.parse('1970-01-05T00:00:00Z');   // no plan 
  * -> the week row it wrote, or null (none due, or already written)
  */
 export function storeSavings(state, s, o = {}) {
-  fs.mkdirSync(state, { recursive: true }); atomicWrite(savingsFile(state), JSON.stringify(s));
+  atomicWrite(savingsFile(state), JSON.stringify(s), { dir: true });
   const now = Date.parse(s.now), r = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? ''), end = weekStart(Number.isFinite(r) ? r : MONDAY, now), to = new Date(end).toISOString();
   if (now - end > DAY) return null;
   let lines = ''; try { lines = fs.readFileSync(weeksFile(state), 'utf8'); } catch { /* no week written yet */ }

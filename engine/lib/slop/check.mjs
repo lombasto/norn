@@ -21,7 +21,7 @@ import { readText, readdirS, existsS, prime } from '../fsnap.mjs';
 import { waiverFile, rulesCopyFile, parseRulesCopy, renderRulesCopy, RULES_FILE, isObj } from './waivers.mjs';
 import { placeOf } from '../advisory.mjs';
 import { compileHookRule, hookRulesDir } from '../scope.mjs';
-import { atomicWrite } from '../policy.mjs';
+import { atomicWrite } from '../atomic.mjs';
 import { loadProject } from '../config.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -91,7 +91,7 @@ export function installHookRule(projectDir, rule, { mode = rule?.mode } = {}) {
   const j = { ...rule, mode };
   try { compileHookRule(j, id); } catch (e) { throw new Error(e.fixture ? `${id}: the fixture fails: ${e.fixture}` : `${id}: ${e.message}`, { cause: e }); }
   const file = path.join(hookRulesDir(projectDir), `${id}.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true }); atomicWrite(file, JSON.stringify(j, null, 2) + '\n');
+  atomicWrite(file, JSON.stringify(j, null, 2) + '\n', { dir: true });
   return { id, file: file.split(path.sep).join('/'), mode };
 }
 /** read every rule file effectiveRules / explainOf will read into the request snapshot, on fs.promises (the dash Guard) */

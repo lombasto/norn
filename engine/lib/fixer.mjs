@@ -13,7 +13,7 @@ import { parseAudit } from './audit.mjs';
 import { readJsonS, readText as snapText } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
 import { endEv } from './runchain.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
 import { loadRegister, registerFile, rowLine, uncovered, sentences, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
@@ -263,13 +263,10 @@ export const fixerRows = (rows, ids) => {
     why: r.why ?? r.title ?? null, action: r.action ?? null, ...(typeof r.patch === 'string' ? { patch: r.patch } : {}) }));
 };
 /** write the findings file of directive id (keepFindings' file; a curation writes its one row at the Send: it is no guard row). On
- *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it). Written
- *  to a temp name and renamed: the fixer's tick and a second writer (a GET's keepFindings) never see it half written */
+ *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it) */
 export async function writeFindings(state, id, rows) {
-  const f = findingsFile(state, id), tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  await fs.promises.mkdir(path.dirname(f), { recursive: true });
-  await fs.promises.writeFile(tmp, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }));
-  await fs.promises.rename(tmp, f);
+  const f = findingsFile(state, id);
+  await atomicWriteAsync(f, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }), { dir: true });
   return f;
 }
 /** write the findings file of every active fixall directive that has none yet (the dash's guard view calls it); -> the ids written */
@@ -506,7 +503,7 @@ export const proposalFile = (state, row) => path.join(proposalsDir(state), `${St
 /** keep a checked answer that is a card (a failed one is dropped: no card) -> the file or null */
 export function keepProposal(state, a) {
   if (a.state !== 'card') return null;
-  const f = proposalFile(state, a.row.id); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...a }, null, 2) + '\n'); return f;
+  const f = proposalFile(state, a.row.id); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...a }, null, 2) + '\n', { dir: true }); return f;
 }
 /** the kept proposals with their card words, newest first */
 export function proposalCards(state) {
@@ -540,7 +537,7 @@ export function installGuarantor(projectDir, a, { mode = 'watch', dry = false } 
   if (gk === 'hook') written.push(installHookRule(projectDir, a.rule, { mode }).file);
   else {
     const f = path.join(projectDir, 'rules', 'slop', `${a.rule.id}.json`);
-    fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n'); written.push(fwd(f));
+    atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n', { dir: true }); written.push(fwd(f));
     if (!ov.same) { atomicWrite(ov.file, ov.after); written.push(ov.file); }
     if (ov.copy?.changed) { atomicWrite(ov.copy.file, ov.copy.after); written.push(ov.copy.file); }   // slop-rules-ui S4: the published copy, the new P- rule in it
   }
@@ -652,7 +649,7 @@ export function openDrafts(state, project) {
   return (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(n => /^register-.*\.draft\.json$/.test(n)).sort().map(n => ({ file: path.join(dir, n), d: readJsonS(path.join(dir, n)) })).filter(x => open(x.d));
 }
 export const draftAnswered = d => `${Object.keys(d.answers || {}).length} of ${d.draft.batches.length} answered`;
-export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n'); return f; }
+export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n', { dir: true }); return f; }
 /** the register draft's ONE card: { at, rows (n), prose, dropped, sample (the first rows) } | null */
 export function registerDraftCard(state) {
   const d = readJsonS(registerDraftFile(state));
@@ -670,7 +667,7 @@ export function applyRegisterDraft(projectDir, d, { dry = false } = {}) {
   for (const w of d.rows) { src(w.source, w.side); const { side, ...row } = w; reg.rows.push(row); }
   let n = 0;
   for (const [s, qs] of Object.entries(d.prose || {})) { src(s, d.sides?.[s] ?? 'repo'); const p = (reg.prose[s] ||= []); for (const q of qs) if (!p.includes(q)) { p.push(q); n++; } }
-  fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(reg, null, 2) + '\n');
+  atomicWrite(f, JSON.stringify(reg, null, 2) + '\n', { dir: true });
   try { loadRegister(projectDir); } catch (e) { if (was === null) fs.rmSync(f, { force: true }); else atomicWrite(f, was); throw new Error(`the draft does not load as a register (${e.message}): nothing written`, { cause: e }); }
   return { added: d.rows.length, prose: n, file: fwd(f) };
 }

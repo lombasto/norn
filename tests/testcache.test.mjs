@@ -360,8 +360,9 @@ test('B1 (e) prune rewrites a log past its floor only when its first row is past
   assert.deepEqual(fs.readdirSync(old), ['log.jsonl'], 'no temp file left');
 });
 test('B1 (f) prune with the rename held (EBUSY): no throw, the log whole, no temp file left', () => {
-  const now = Date.parse('2026-12-12T12:00:00Z'), dir = oldLog(9, now), before = fs.readFileSync(path.join(dir, 'log.jsonl'));
-  tc.prune(dir, now, { rename: () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); } });
+  const now = Date.parse('2026-12-12T12:00:00Z'), dir = oldLog(9, now), before = fs.readFileSync(path.join(dir, 'log.jsonl')), rename = fs.renameSync;
+  fs.renameSync = () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); };
+  try { tc.prune(dir, now); } finally { fs.renameSync = rename; }
   assert.ok(fs.readFileSync(path.join(dir, 'log.jsonl')).equals(before));
   assert.deepEqual(fs.readdirSync(dir), ['log.jsonl']);
 });

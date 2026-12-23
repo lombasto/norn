@@ -195,6 +195,26 @@ test('stat-dirty: every `status --porcelain` under engine/lib passes its lines t
   assert.deepEqual(grep('-F', "'status', '--porcelain").filter(f => !onRule.has(f)), Object.keys(NAMED));
 });
 
+// a bare "write a temp file, rename it" loses the write when a backup or a dashboard read holds the file for a moment, and once ended three
+// whole ticks at STATUS.md (Dec 2026): a file is replaced by atomicWrite, or the rename is named here with what it is instead
+test('atomic write: no module under engine/ renames a file by itself, but the ones named here with their reason', () => {
+  const NAMED = {
+    'engine/lib/atomic.mjs': 'the one home of it',
+    'engine/lib/bounded.mjs': 'a compiled helper: a racer that put one there first is as good',
+    'engine/lib/codetimestore.mjs': 'a claim: whoever moves the file first owns it',
+    'engine/lib/codeusecli.mjs': 'a claim, and its way back',
+    'engine/lib/codeusestore.mjs': 'a claim',
+    'engine/lib/heartbeat.mjs': 'a beat is worth no wait: a refused rename touches the file, the next beat writes it',
+    'engine/lib/ledger.mjs': 'a git object under its own hash: one that is there already is the same bytes',
+    'engine/lib/notify.mjs': 'a claim: one sender takes the batch',
+    'engine/lib/rustbin.mjs': 'a built program under its own hash: a copy in use counts as stored',
+    'engine/lib/slop/tools.mjs': 'an installed tool folder: another check that put it there first is as good',
+    'engine/lib/views.mjs': 'the generated views: a target an editor holds is set aside, not waited for alone',
+  };
+  const out = execFileSync('git', ['-C', REPO, 'grep', '-lE', '\\b(fs|fp|promises)\\.rename(Sync)?\\b', '--', 'engine/*.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  assert.deepEqual(out.split('\n').filter(Boolean), Object.keys(NAMED));
+});
+
 // filler-pid S1 (TRIAGE-P13 7b): CI 48405479608 read a requested filler dead, then alive one wait later - Windows had given its freed
 // pid to another process. A filler is kept as a process (pid + start time) by the one keeper, so no rig reads the bare pid itself.
 test('no test keeps a requested filler by its pid alone: only tests/helpers/fillers.mjs reads the pid out of \'norn fill pid N\'', () => {

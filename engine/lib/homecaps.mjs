@@ -5,6 +5,7 @@
 // copies it to <state>/homes/<h>/caps.json; homeCaps reads that copy (null when the other home published none: an older engine).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { mergeWorkers } from './capacity.mjs';
 import { shareOf } from './share.mjs';
 import { HOME_RE } from './records.mjs';
@@ -24,12 +25,11 @@ export function effectiveCaps({ budget, project, home, now = Date.now() }) {
 
 const bare = c => JSON.stringify({ ...c, at: undefined });
 const readObj = f => { try { const x = JSON.parse(fs.readFileSync(f, 'utf8')); return x && typeof x === 'object' && !Array.isArray(x) ? x : null; } catch { return null; } };
-/** <stateDir>/caps.json = caps, unless the file holds the same values (its `at` aside) -> true when it wrote (temp file + rename) */
+/** <stateDir>/caps.json = caps, unless the file holds the same values (its `at` aside) -> true when it wrote */
 export function writeCaps(stateDir, caps) {
   const f = path.join(stateDir, CAPS_FILE), cur = readObj(f);
   if (cur && bare(cur) === bare(caps)) return false;
-  const tmp = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(caps) + '\n'); fs.renameSync(tmp, f);
+  atomicWrite(f, JSON.stringify(caps) + '\n');
   return true;
 }
 

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mkScratch } from '../scratch.mjs';
 import { loadRules, slopCheck, gitRun, replay, budget, budgetLines, ruleTable, effectiveRules, overridePlan } from './check.mjs';
-import { atomicWrite } from '../policy.mjs';
+import { atomicWrite } from '../atomic.mjs';
 import { fail } from '../clierr.mjs';
 import { loadState, laneId, record } from '../records.mjs';
 import { checkBranch, projectSlop, copyAtMain } from './runend.mjs';
@@ -93,7 +93,7 @@ function ruleCmd(f, project, state, { env, out, err }) {
     if (s.same) { err(`error: ${f.rule} is ${word(s.to)} already`); return 2; }
     d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${f.rule}`, choice: `${word(s.from)} -> ${word(s.to)}`, why: f.why.slice(0, 600), slop_rule: { id: f.rule, from: s.from, to: s.to, before: s.before, after: s.after } } });
   } catch (e) { err(`error: ${e.message}`); return 2; }
-  fs.mkdirSync(path.dirname(s.file), { recursive: true }); atomicWrite(s.file, s.after);
+  atomicWrite(s.file, s.after, { dir: true });
   if (s.copy?.changed) atomicWrite(s.copy.file, s.copy.after);   // S4: the published copy beside the patch (overridePlan made both)
   out(`slop rule ${f.rule}: ${word(s.from)} -> ${word(s.to)} (${d.id}); wrote ${s.file}${s.copy?.changed ? ` and ${s.copy.file} (commit it in a PR: the PR job reads it at the merge base)` : ''}`);
   return 0;

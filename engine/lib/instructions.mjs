@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { atomicWrite } from './atomic.mjs';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates } from './setup.mjs';
 import { loadState } from './records.mjs';
@@ -28,7 +29,7 @@ import { openStore, inventoryOf, flagsOf } from './ctxitems.mjs';
 import { placeFiles, placeText, placeOf } from './advisory.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
-import { staticChecks, CHECKS, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
+import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
 import { memoryOf, roleOfSpec } from './launchpolicy.mjs';
 import { ruleLedger, rowCounts } from './rules.mjs';
 import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
@@ -637,7 +638,7 @@ function seenDates(r, lines, state, nowIso) {
   let snap; try { snap = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { snap = { path: r.path, lines: {} }; }
   let dirty = false;
   const dates = lines.map(l => { const h = sha(l); if (!snap.lines[h]) { snap.lines[h] = nowIso; dirty = true; } return snap.lines[h]; });
-  if (dirty) { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(snap)); fs.renameSync(tmp, f); }
+  if (dirty) atomicWrite(f, JSON.stringify(snap), { dir: true });
   return dates;
 }
 /** rows -> Map id -> { by: git | seen, dates [iso per line] }. o: { state (snapshots), now, git (default true) } */
@@ -930,7 +931,7 @@ export function applySuggestion(v, id, { role = 'controller', dryRun = false } =
   if (p.line !== line) throw new Error(`${id}: the paragraph moved (line ${line} -> ${p.line}) - run suggest again`);
   const eol = text.includes('\r\n') ? '\r\n' : '\n', lines = text.split(/\r?\n/), drop = Number(s.patch.match(/^@@ -\d+,(\d+)/m)[1]);
   lines.splice(p.line - 1, drop);
-  if (!dryRun) { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, lines.join(eol)); fs.renameSync(tmp, file); }
+  if (!dryRun) atomicWrite(file, lines.join(eol));
   return { applied: !dryRun, id, path: file, removed: drop };
 }
 

@@ -10,6 +10,7 @@ import { findRollout, findRolloutA, parseCodexLog } from './harness/codex.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
 import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { claudeTranscript, hasClaudeUsage, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
@@ -349,10 +350,7 @@ export function refreshAccountUsage(o) {
     files[f] = prune(x);
   }
   const ms = Number(process.hrtime.bigint() - t0) / 1e6, at = new Date(now).toISOString();
-  fs.mkdirSync(path.dirname(o.cacheFile), { recursive: true });
-  const tmpF = o.cacheFile + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmpF, JSON.stringify({ version: ACCOUNT_V, provider: 'claude', projectsDir: path.resolve(o.projectsDir), at, scan_ms: ms, bytes_read: bytesRead, files }));
-  fs.renameSync(tmpF, o.cacheFile);
+  atomicWrite(o.cacheFile, JSON.stringify({ version: ACCOUNT_V, provider: 'claude', projectsDir: path.resolve(o.projectsDir), at, scan_ms: ms, bytes_read: bytesRead, files }), { dir: true });
   const res = { files: list.length, bytesRead, rescanned, opened, ms, at };
   if (o.entries) res.entries = Object.values(files).flatMap(x => x.e);   // for the dash worker: read without parsing the cache
   return res;

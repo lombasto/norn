@@ -7,6 +7,7 @@
 // A leaf: status.mjs, tick.mjs and the verb (cmd/ops.mjs `norn rate`) read it; the decision record is the verb's.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { fwd } from './config.mjs';
 
 export const LIFT_MIN = { min: 15, max: 240, default: 120 };
@@ -34,12 +35,10 @@ export function setLift(state, { by, why, min, run = null, rate = null, cap = nu
   if (!String(why ?? '').trim()) throw new LiftError('--why is required: the owner\'s words (a controller chat quotes them)');
   const m = min === undefined ? LIFT_MIN.default : Number(min);
   if (!Number.isInteger(m) || m < LIFT_MIN.min || m > LIFT_MIN.max) throw new LiftError(`--min must be a whole number of minutes ${LIFT_MIN.min}-${LIFT_MIN.max} (got ${min})`);
-  const f = liftFile(state), t = `${f}.${process.pid}.tmp`;
+  const f = liftFile(state);
   const rec = { by, at: now.toISOString(), until: new Date(now.getTime() + m * 60000).toISOString(), why: String(why).trim().slice(0, 300),
     rate: Number.isFinite(rate) ? Math.round(rate * 100) / 100 : null, cap: Number.isFinite(cap) ? cap : null };
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(t, JSON.stringify(rec) + '\n');
-  fs.renameSync(t, f);
+  atomicWrite(f, JSON.stringify(rec) + '\n', { dir: true });
   return { ...rec, file: fwd(f) };
 }
 /** end the lift now -> the lift that was in force, or null (none: nothing deleted) */

@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 
 export const SEVERITIES = ['high', 'medium', 'low', 'count'];
 export const TIERS = ['tap', 'card', 'flag'];
@@ -90,7 +91,7 @@ export function crossings(state, list, now = Date.now()) {
   let t; try { t = fs.readFileSync(f, 'utf8'); } catch (e) { t = missing(e); }
   const seen = JSON.parse(t);
   const { out, dirty } = markSeen(seen, list, now);
-  if (dirty) { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(seen)); fs.renameSync(tmp, f); }
+  if (dirty) atomicWrite(f, JSON.stringify(seen), { dir: true });
   return out;
 }
 /** META-DASH-ASYNC R1: crossings on fs.promises (the dash Guard GET): the same core, the seen store read and written without blocking */
@@ -99,10 +100,6 @@ export async function crossingsAsync(state, list, now = Date.now()) {
   const f = seenFile(state);
   const seen = JSON.parse(await fs.promises.readFile(f, 'utf8').catch(missing));
   const { out, dirty } = markSeen(seen, list, now);
-  if (dirty) {
-    await fs.promises.mkdir(path.dirname(f), { recursive: true });
-    const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify(seen)); await fs.promises.rename(tmp, f);
-  }
+  if (dirty) await atomicWriteAsync(f, JSON.stringify(seen), { dir: true });
   return out;
 }

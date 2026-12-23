@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
 import { scratchHome } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { refSha } from './gitfacts.mjs';
@@ -78,8 +79,7 @@ export function readClaims(f) {
   const r = readClaimsGit(f);
   if (r.tip && r.tip === at) {
     claimsMemo.set(key, r);
-    const t = `${memoFile(f)}.${process.pid}.tmp`;
-    try { fs.writeFileSync(t, JSON.stringify(r)); fs.renameSync(t, memoFile(f)); } catch { try { fs.unlinkSync(t); } catch { /* gone */ } }   // the memo is a shortcut only
+    try { atomicWrite(memoFile(f), JSON.stringify(r)); } catch { /* the memo is a shortcut only */ }
   }
   return structuredClone(r);
 }

@@ -17,7 +17,7 @@ import path from 'node:path';
 import { spawnSync, execFile } from 'node:child_process';
 import { FAN_KINDS, LANGS, reachableFiles } from './codegraph.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { sha } from './views.mjs';
 import { renderMap } from './codemappage.mjs';
 import { r1 } from './codemap/scale.mjs';

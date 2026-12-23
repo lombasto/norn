@@ -37,6 +37,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { atomicWrite } from './atomic.mjs';
 import { mkScratch } from './scratch.mjs';
 import { importsOf, suiteEnv, readsOf, readsMatch } from './cisuite.mjs';
 import { boundedSync } from './bounded.mjs';
@@ -227,7 +228,7 @@ export function recordedReads(dir, tests, now = Date.now()) {
   }
   return out;
 }
-function writeResult(dir, key, r) { const f = resFile(dir, key), t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(r)); fs.renameSync(t, f); }
+const writeResult = (dir, key, r) => atomicWrite(resFile(dir, key), JSON.stringify(r));
 /** take the key's run lock -> { held, release } | { held: false, holder } (a stale lock is taken over) */
 function takeLock(dir, key, me, { alive, start } = {}) {
   const f = lockFile(dir, key);
@@ -273,20 +274,20 @@ function headAt(f) {
   const fd = fs.openSync(f, 'r'), b = Buffer.alloc(4096);
   try { return Date.parse(JSON.parse(b.toString('utf8', 0, fs.readSync(fd, b, 0, 4096, 0)).split('\n')[0]).at); } catch { return NaN; /* not one whole JSON row: rewrite */ } finally { fs.closeSync(fd); }
 }
-/** rewrite log f with rows(since) once it passes floor bytes and its first row is a day past LOG_DAYS: a temp file renamed onto it */
-function pruneLog(f, floor, rows, now, rename) {
-  const t = `${f}.${process.pid}.tmp`, since = now - LOG_DAYS * 86400e3;
+/** rewrite log f with rows(since) once it passes floor bytes and its first row is a day past LOG_DAYS */
+function pruneLog(f, floor, rows, now) {
+  const since = now - LOG_DAYS * 86400e3;
   try {
     if (fs.statSync(f).size <= floor || headAt(f) >= since - 86400e3) return;
-    fs.writeFileSync(t, rows(since).map(r => JSON.stringify(r) + '\n').join('')); rename(t, f);
-  } catch { fs.rmSync(t, { force: true }); /* no log yet, or the write or rename failed (a backup or scan program holds it): the old log stays whole, a later start tries again */ }
+    atomicWrite(f, rows(since).map(r => JSON.stringify(r) + '\n').join(''));
+  } catch { /* no log yet, or a backup or scan program holds it: the old log stays whole, a later start tries again */ }
 }
-/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB). rename: tests */
-export function prune(dir, now = Date.now(), { rename = fs.renameSync } = {}) {
+/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
+export function prune(dir, now = Date.now()) {
   let names = []; try { names = fs.readdirSync(dir); } catch { return; /* no cache folder yet: nothing to prune, the first run makes it */ }
   for (const n of names.filter(n => /^[0-9a-f]{40}\.json$/.test(n))) { const r = readJson(path.join(dir, n)); if (!r || now - Date.parse(r.at) > RESULT_TTL_MS) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* another run removed it first: the next file goes on */ } } }
-  pruneLog(logFile(dir), 256 * 1024, since => cacheLog(dir, { since }), now, rename);
-  pruneLog(casesFile(dir), 4 * 1024 * 1024, since => caseLog(dir, { since }), now, rename);
+  pruneLog(logFile(dir), 256 * 1024, since => cacheLog(dir, { since }), now);
+  pruneLog(casesFile(dir), 4 * 1024 * 1024, since => caseLog(dir, { since }), now);
 }
 
 // ---------- one file ----------

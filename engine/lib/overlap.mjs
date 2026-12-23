@@ -18,6 +18,7 @@
 // commits landed, so its merge-base did not move); a lane's HEAD is read from its files (gitfacts.mjs); every child is bounded (jobguard).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { loadState, homeOf, fold, readEvents, recordsFile } from './records.mjs';
 import { deliverableConfig } from './deliverables.mjs';
 import { boundedSync } from './bounded.mjs';
@@ -161,7 +162,7 @@ export function refreshOverlap({ root, main = 'main', lanes = [], cacheFile, now
   return c;
 }
 // a failed write throws: a cache that silently stops updating shows stale overlaps with no word in the tick log
-function save(f, c) { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(c)); fs.renameSync(t, f); }
+function save(f, c) { atomicWrite(f, JSON.stringify(c), { dir: true }); }
 
 /** refresh for a loaded project (its repo + main as the deliverables see them, p.state, p.policy); null when off or no repo. Never throws:
  * tick.mjs calls it outside a logged step, so a throw would end the whole pass. */

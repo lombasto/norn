@@ -3,8 +3,8 @@
 // the Guard; META-UX-BUILD S1: it is the ONE scan of the Instructions tab and the Guard. It posts the full view (its paragraphs as
 // entries, each file's per-line ages, a content hash) and keeps it at <state>/instructions-view.json, so a restarted dash answers at once from the last view.
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
-import fs from 'node:fs';
 import { createHash } from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
 import { instructionsView } from './instructions.mjs';
 import { insViewFile } from './ctxitems.mjs';
 
@@ -14,11 +14,8 @@ export function insScan({ project, machine = null, home = '' }) {
   const paras = [...v.paras], ages = [...v.ages], content = JSON.stringify({ v, paras, ages }), at = new Date().toISOString();
   const h = createHash('sha256').update(content).digest('hex');
   if (project.state) {
-    const f = insViewFile(project.state), tmp = `${f}.${process.pid}.tmp`;
-    // a read-only or full state keeps no view: the dash serves this scan from memory, and a restart scans cold. A tmp file that
-    // cannot be removed either keeps this pid's name, so this dash's next rebuild overwrites it.
-    try { fs.writeFileSync(tmp, `{"at":${JSON.stringify(at)},"hash":"${h}",${content.slice(1)}`); fs.renameSync(tmp, f); }
-    catch { fs.rmSync(tmp, { force: true, maxRetries: 0 }); }
+    try { atomicWrite(insViewFile(project.state), `{"at":${JSON.stringify(at)},"hash":"${h}",${content.slice(1)}`); }
+    catch { /* a read-only or full state keeps no view: the dash serves this scan from memory, and a restart scans cold */ }
   }
   return { at, hash: h, v, paras, ages };
 }

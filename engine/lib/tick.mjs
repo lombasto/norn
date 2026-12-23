@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { atomicWrite } from './atomic.mjs';
 import { startRun, readiness, touchedOf } from './runs.mjs';
 import { liveRuns } from './capacity.mjs';
 import { fillAll, fillWords } from './fill.mjs';
@@ -529,7 +530,7 @@ const tellBody = (h, o) => `Lane ${o.lane} (${o.run ?? o.state}${o.branch ? `, b
  */
 export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTree } = {}) {
   const P = collidePolicy(p.policy), out = { at: new Date(now).toISOString(), rows: [], handled: [], wide: [], told: [], caveats: [], released: [], demoted: [], closed: [] };
-  const save = () => { const f = collideFile(state), t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify({ at: out.at, rows: out.rows, handled: out.handled, wide: out.wide, demoted: out.demoted })); fs.renameSync(t, f); return out; };
+  const save = () => { atomicWrite(collideFile(state), JSON.stringify({ at: out.at, rows: out.rows, handled: out.handled, wide: out.wide, demoted: out.demoted })); return out; };
   if (P.enabled === false) return save();
   const cfg = deliverableConfig(p), repo = cfg.repo || p.root, home = homeOf(state)?.id ?? null;
   const g = gatherIntents({ state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, order: fillOrder(state) });

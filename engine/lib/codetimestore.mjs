@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { TIME, timeDir } from './codetime.mjs';
 import { USE } from './codeuse.mjs';
 import { homeWindow, homeWindowA, homesText } from './codeusestore.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { readJsonS, readdirS } from './fsnap.mjs';
 import { withLock } from './records.mjs';
 import { projectHome } from './monorepo.mjs';

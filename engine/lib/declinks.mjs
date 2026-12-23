@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState } from './records.mjs';
 import { makeGit } from './dlvgit.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { NID } from './nid.mjs';
 
 export const LINKS = { landing_before_h: 48, landing_after_h: 168, why_cap: 10, digest_cap: 10, stale_sources: ['stated', 'runs'] };
@@ -124,7 +124,7 @@ export function refreshLinks(o) {
   const git = o.git || makeGit(), f = fileOf(o.state);
   if (linksFresh({ ...o, git }).fresh) return { built: false, ix: readLinks(o.state), file: f };
   const ix = buildLinks({ ...o, git });
-  fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(ix));
+  atomicWrite(f, JSON.stringify(ix), { dir: true });
   return { built: true, ix, file: f };
 }
 

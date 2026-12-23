@@ -1,6 +1,5 @@
 // Harness adapter: Codex CLI (`codex exec`, brief on stdin, final message to -o, banner + "tokens used" in the log).
 // Command lines are byte-same with the pre-H2 runs.mjs switch (tests/golden/commands/matrix.json).
-import fs from 'node:fs';
 import path from 'node:path';
 import { readdirS, readdirA } from '../fsnap.mjs';
 import { briefInput, modeOf, readText, readHeadA, detectExe, HEADLESS_CORE, HEADLESS_MAIL, feedFiles, logLine, oneLine, argSummary, located, jsonObject, plainText } from './common.mjs';

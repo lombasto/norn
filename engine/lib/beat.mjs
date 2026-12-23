@@ -9,6 +9,7 @@
 // beat.json also counts the beats and their CPU ms: the W4 kill number (over 2 % of one core: move the probe into the supervisor heartbeat).
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { fillAll, fillWords } from './fill.mjs';
 import { spawnRefresh } from './branches.mjs';
 import { latchMerged, mergeNotices } from './deliverables.mjs';
@@ -19,7 +20,7 @@ import { tickLog } from './tick.mjs';
 
 export const beatFile = state => path.join(state, 'beat.json');
 export const readBeat = state => { try { return JSON.parse(fs.readFileSync(beatFile(state), 'utf8')); } catch { return {}; /* no beat.json yet (the first beat) or a torn one: this beat reads main as moved and writes a whole file */ } };
-const writeBeat = (state, b) => { const f = beatFile(state), tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(b)); fs.renameSync(tmp, f); };
+const writeBeat = (state, b) => atomicWrite(beatFile(state), JSON.stringify(b));
 const short = s => (s ? s.slice(0, 9) : '-');
 // the beat's own git: stdout, or null when git failed (offline, no origin) - a failed probe is a quiet beat, the tick still runs
 const realGit = () => { const g = makeGit(); return (repo, args) => g(repo, args, { allowFail: true }); };

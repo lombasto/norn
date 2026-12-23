@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { atomicWrite } from './atomic.mjs';
 import { resolveShim } from './paths.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { tail, subFiles } from './agents.mjs';
@@ -53,7 +54,6 @@ export const PARTS = [
   { key: 'mcp', label: 'MCP servers: instructions + tools', ours: true },
   { key: 'prompt', label: 'the prompt (brief path / tick)', ours: true },
 ];
-const PART_KEYS = PARTS.map(p => p.key);
 const DAY = 86400000;
 const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -686,8 +686,7 @@ export function contextProbe(stateHome, { exe, cwd: cwdIn, emptyDir: emptyIn, cl
       version: a.version, counts: a.names ? Object.fromEntries(Object.entries(a.names).map(([k, v]) => [k, v.length])) : null, cost_usd: a.cost_usd });
   }
   const version = rows.find(r => r.version)?.version ?? null, out = { at: new Date(now).toISOString(), version, model, rows: rows.map(({ version: _v, ...r }) => r) };
-  fs.mkdirSync(stateHome, { recursive: true });
-  const tmp = probeFile(stateHome) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(out, null, 1)); fs.renameSync(tmp, probeFile(stateHome));
+  atomicWrite(probeFile(stateHome), JSON.stringify(out, null, 1), { dir: true });
   return out;
 }
 /** the default spawn of a probe: an npm shim resolved, 3 min at most, no input */

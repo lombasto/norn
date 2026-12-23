@@ -1,4 +1,4 @@
-// relocate's moves (the install folder, a renamed worktree) go through policy.mjs' renameRetry with keep: a Windows sharing error
+// relocate's moves (the install folder, a renamed worktree) go through atomic.mjs' renameRetry with keep: a Windows sharing error
 // (an indexer / antivirus holding a file a moment) is retried and the move lands; a failed move leaves its source where it was,
 // where a tmp write's failed rename removes its tmp.
 // reads: engine/lib/relocate.mjs
@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renameRetry } from '../engine/lib/policy.mjs';
+import { renameRetry } from '../engine/lib/atomic.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 // fs.renameSync fails with `code` the first `n` times, then does the real rename; returns the restore

@@ -8,6 +8,7 @@
 // rules.mjs import this module (K26's detector, the ledger), so it imports nothing of either.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from '../atomic.mjs';
 import { readText } from '../fsnap.mjs';
 import { globToRe } from '../dlvgit.mjs';
 
@@ -100,13 +101,12 @@ export function follow(reg, texts) {
   }
   return out;
 }
-/** writes the moves into register.json (only each moved row's source) -> the moves written. Atomic; a register of the old form throws */
+/** writes the moves into register.json (only each moved row's source) -> the moves written; a register of the old form throws */
 export function applyFollow(projectDir, moves) {
   if (!moves.length) return [];
   const f = registerFile(projectDir), r = JSON.parse(fs.readFileSync(f, 'utf8')), by = new Map(moves.map(m => [m.id, m]));
   for (const w of r.rows || []) if (by.has(w.id)) w.source = by.get(w.id).to;
-  fs.writeFileSync(f + '.tmp', JSON.stringify(r, null, 1) + '\n');
-  fs.renameSync(f + '.tmp', f);
+  atomicWrite(f, JSON.stringify(r, null, 1) + '\n');
   return moves;
 }
 

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { atomicWriteAsync } from './atomic.mjs';
 import { which } from './paths.mjs';
 import { updateMachineAsync } from './config.mjs';
 
@@ -90,12 +91,8 @@ export function createPairing({ file, now = Date.now, rand = randomBytes }) {
   const parse = t => JSON.parse(t).devices ?? [], none = e => { if (e.code === 'ENOENT') return []; throw e; };
   let devices; try { devices = parse(fs.readFileSync(file, 'utf8')); } catch (e) { devices = none(e); }   // once, as the dashboard turns remote on
   const load = () => fs.promises.readFile(file, 'utf8').then(parse, none);
-  const save = async () => {
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify({ schema: 1, devices }, null, 1) + '\n'); await fs.promises.rename(tmp, file);
-  };
-  // one change at a time: two saves share the tmp name, and a claim's re-read of the file must not miss a revoke still being saved
+  const save = () => atomicWriteAsync(file, JSON.stringify({ schema: 1, devices }, null, 1) + '\n', { dir: true });
+  // one change at a time: a claim's re-read of the file must not miss a revoke still being saved
   let q = Promise.resolve();
   const turn = fn => { const p = q.then(fn); q = p.catch(() => { /* the caller of this change gets its error from p; the next change still runs */ }); return p; };
   const iso = t => new Date(t).toISOString();

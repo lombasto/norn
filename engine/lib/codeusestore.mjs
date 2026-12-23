@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { USE, useDir } from './codeuse.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { readJsonS, readdirS, readText, readTextA, readdirA } from './fsnap.mjs';
 import { withLock, HOME_RE } from './records.mjs';
 import { graphAt, reach, symbols, LOAD_KINDS } from './codegraph.mjs';

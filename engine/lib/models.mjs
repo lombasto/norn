@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { atomicWrite } from './atomic.mjs';
 import { resolveShim, findExe } from './paths.mjs';
 import { loadPresets, presetEnv, presetSearch } from './presets.mjs';
 import { BUILT_IN, BUILTIN, MACHINE_FAMILIES, isTyped } from './executors.mjs';
@@ -146,10 +147,7 @@ export function refreshCatalogue(stateHome, { machine, env = process.env, preset
       : { at: was.at ?? null, ok: false, cli: exe, how, error, models: was.models ?? [], aliases: was.aliases ?? {} };
   }
   const out = { refreshed: at, sources, ...askPresets(old, { env, presets, run, at }) };
-  fs.mkdirSync(stateHome, { recursive: true });
-  const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(out, null, 1) + '\n');
-  fs.renameSync(tmp, file);
+  atomicWrite(file, JSON.stringify(out, null, 1) + '\n', { dir: true });
   return out;
 }
 /** Refresh daily, or on finding a preset never asked. An error row counts as an ask; checking a new install starts no CLI. */

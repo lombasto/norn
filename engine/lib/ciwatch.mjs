@@ -14,6 +14,7 @@
 // legVerdicts: per matrix leg of one run, ok / not-run (GitHub gave it no runner) / red; ci.yml's `suite` gate and the jobs read use it.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
 import { readJunit } from './junit.mjs';
@@ -189,7 +190,7 @@ export function ciJunit({ repo, workflow, branch = 'main', subdir, name, state, 
   let m = null;
   try { m = JSON.parse(fs.readFileSync(memoF, 'utf8')); } catch { m = null; }
   if (!m || typeof m.runs !== 'object' || !m.runs) m = { runs: {} };
-  const save = () => { try { fs.mkdirSync(path.dirname(memoF), { recursive: true }); const t = `${memoF}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify({ ...m, at: now.toISOString(), error: out.error ?? null })); fs.renameSync(t, memoF); } catch { /* the next sync reads the runs again */ } };
+  const save = () => { try { atomicWrite(memoF, JSON.stringify({ ...m, at: now.toISOString(), error: out.error ?? null }), { dir: true }); } catch { /* the next sync reads the runs again */ } };
   let list;
   try {
     out.workflow = workflowOf(m, { repo, workflow, subdir, name, gh });

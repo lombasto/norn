@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { atomicWrite, renameRetry } from './atomic.mjs';
 import { KINDS, readEvents, recordsFile, fold, refreshViews, homeOf, HOME_RE } from './records.mjs';
 import { buildTree, writeRoadmapView, roadmapViewPath } from './roadmap.mjs';
 import { commitLedger } from './ledger.mjs';
@@ -18,7 +19,6 @@ import { listClaims, registerHome, registerProject, homeKey, projectKey } from '
 import { ghSlug } from './mergeland.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { fwd, updateMachine } from './config.mjs';
-import { renameRetry } from './policy.mjs';
 
 const PREFIXES = Object.values(KINDS).map(k => k.prefix).filter(p => p.endsWith('-')).map(p => p.slice(0, -1));
 /** SPEC 6 step 4: a bare numeric id token of every numeric kind in KINDS (the lane's L: is a name, not a number) */
@@ -30,7 +30,6 @@ const LIVE = ['running', 'queued'];   // a run that may still write
 const NO_RENAME = new Set(['homes', 'sync', 'views', '.git', 'node_modules']);
 const LOG_FILES = [...new Set(Object.values(KINDS).map(k => k.file))].map(f => f + '.jsonl');
 const esc = s => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-function writeAtomic(f, text) { const t = `${f}.${process.pid}.cut.tmp`; fs.writeFileSync(t, text); renameRetry(t, f); }
 function g(cwd, args) {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || r.error?.message || '').trim() };
@@ -266,10 +265,10 @@ export function syncCut(o) {
   if (plan.branches.some(b => b.action === 'rename')) {
     try { snapshot.check(); } catch (e) { return changed(e); }   // git may have taken time: do not overwrite a later edit
   }
-  for (const [f, text] of Object.entries(texts)) writeAtomic(path.join(state, f), text);
+  for (const [f, text] of Object.entries(texts)) atomicWrite(path.join(state, f), text);
   for (const [a, b] of plan.files) renameRetry(path.join(state, a), path.join(state, b), { keep: true });   // a real state file, not a tmp: a failed rename leaves it
-  writeAtomic(path.join(state, 'home.json'), JSON.stringify({ id: home, bare_home: plan.bare_home, cut_at: new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z') }) + '\n');
-  writeAtomic(path.join(state, 'ID-MAP.md'), idMap(project.name, home, plan, now));
+  atomicWrite(path.join(state, 'home.json'), JSON.stringify({ id: home, bare_home: plan.bare_home, cut_at: new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z') }) + '\n');
+  atomicWrite(path.join(state, 'ID-MAP.md'), idMap(project.name, home, plan, now));
   const views = [];
   try { refreshViews(state); views.push('records'); } catch (e) { views.push('records views failed: ' + e.message); }
   try { writeRoadmapView(state, buildTree({ stateDir: state, project }), roadmapViewPath(state, project)); views.push('roadmap'); } catch (e) { views.push('roadmap view failed: ' + e.message); }

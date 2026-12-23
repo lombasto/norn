@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { atomicWrite } from './atomic.mjs';
 import { loadState } from './records.mjs';
 import { realPath, fwd } from './config.mjs';
 import { casesOf } from './intents.mjs';
@@ -402,11 +403,7 @@ export function searchAnswer(real, r) {
 // ---------- the outbox (MCP server -> the dashboard's thread) ----------
 let seq = 0;
 export function emit(state, ev) {
-  const d = outboxDir(state);
-  fs.mkdirSync(d, { recursive: true });
-  const name = `${String(Date.now()).padStart(14, '0')}-${process.pid}-${String(++seq).padStart(6, '0')}.json`, tmp = path.join(d, name + '.tmp');
-  fs.writeFileSync(tmp, JSON.stringify(ev));
-  fs.renameSync(tmp, path.join(d, name));
+  atomicWrite(path.join(outboxDir(state), `${String(Date.now()).padStart(14, '0')}-${process.pid}-${String(++seq).padStart(6, '0')}.json`), JSON.stringify(ev), { dir: true });
 }
 /** Take every outbox event, oldest first (each file removed once read). dash-speed S8a: on fs.promises - the dashboard's chat drains
  *  every 500 ms while a chat runs, and a sync read + unlink per event blocked every request meanwhile */

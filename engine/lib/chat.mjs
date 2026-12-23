@@ -66,6 +66,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
+import { atomicWriteAsync } from './atomic.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
@@ -256,9 +257,9 @@ function hubFile(name) {
       return kept.get(k);
     },
     save(state, what) {
-      const f = at(state), tmp = `${f}.${process.pid}.tmp`;
+      const f = at(state);
       it.writes = it.writes.then(async () => {
-        try { await fs.promises.writeFile(tmp, JSON.stringify(it.of(state), null, 2) + '\n'); await fs.promises.rename(tmp, f); }
+        try { await atomicWriteAsync(f, JSON.stringify(it.of(state), null, 2) + '\n'); }
         catch (e) { process.emitWarning(`${what} was not written to ${f} (${e.message}): it holds in memory until the dashboard restarts`); }   // a failed write changes no seat
       });
     } };

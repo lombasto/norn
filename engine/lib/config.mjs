@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { providerProblems } from './executors.mjs';
 import { expandPresets } from './presets.mjs';
 import { readText } from './fsnap.mjs';
@@ -200,17 +201,15 @@ const nextMachine = (text, edit) => {   // the stored text (null: no file) -> th
 const machineText = next => JSON.stringify(next, null, 1) + '\n';
 export function updateMachine(file, edit) {
   const next = nextMachine(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null, edit);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, machineText(next)); fs.renameSync(tmp, file);
+  atomicWrite(file, machineText(next), { dir: true });
   return next;
 }
-// one async write at a time: two share the tmp name, and each must read what the one before it wrote
+// one async write at a time: each must read what the one before it wrote
 let machineQ = Promise.resolve();
 export function updateMachineAsync(file, edit) {
   const p = machineQ.then(async () => {
     const next = nextMachine(await fs.promises.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; }), edit);
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`; await fs.promises.writeFile(tmp, machineText(next)); await fs.promises.rename(tmp, file);
+    await atomicWriteAsync(file, machineText(next), { dir: true });
     return next;
   });
   machineQ = p.catch(() => { /* the caller of this write gets its error from p; the next write still runs */ });

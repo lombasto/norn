@@ -6,6 +6,7 @@
 // released, the paused hand-offs queued, merges first.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
 import { queueRun } from './runs.mjs';
 import { fillAll } from './fill.mjs';
@@ -14,7 +15,7 @@ import { stopIntent } from './stopintent.mjs';
 import { sendMail } from './mail.mjs';
 import { isMergeStage, isLandingStage } from './usageguard.mjs';
 import { HANDOFF_CONTENT } from './result.mjs';
-import { POLICY_DEFAULTS, renameRetry } from './policy.mjs';
+import { POLICY_DEFAULTS } from './policy.mjs';
 import { MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
 import { endEv } from './runchain.mjs';
 import { idNum } from './nid.mjs';
@@ -29,10 +30,8 @@ const runsOf = state => fold(readEvents(recordsFile(state, 'run'))).items;
 export function setPause(state, { mode, by, why, now = new Date() }) {
   if (!MODE_NAMES.includes(mode)) throw new PauseError(`mode must be one of ${MODE_NAMES.join(' | ')} (got ${JSON.stringify(mode)})`);
   pauser(by, 'pause');
-  fs.mkdirSync(state, { recursive: true });
-  const f = path.join(state, 'PAUSED'), t = `${f}.${process.pid}.tmp`;
-  fs.writeFileSync(t, JSON.stringify({ mode, by, ...(why ? { why: String(why).slice(0, 300) } : {}), at: now.toISOString() }) + '\n');
-  renameRetry(t, f);
+  const f = path.join(state, 'PAUSED');
+  atomicWrite(f, JSON.stringify({ mode, by, ...(why ? { why: String(why).slice(0, 300) } : {}), at: now.toISOString() }) + '\n', { dir: true });
   return readPause([f]);
 }
 /** clear this project's own pause -> the pause still in force (the machine-level file), or null */

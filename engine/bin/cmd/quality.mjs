@@ -28,7 +28,8 @@ import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchp
 import { setupOf, keepUsed, setupLines, setupDecision } from '../../lib/ctxsetup.mjs';
 import { insViewFile } from '../../lib/ctxitems.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../../lib/models.mjs';
-import { atomicWrite, withDefaults } from '../../lib/policy.mjs';
+import { atomicWrite } from '../../lib/atomic.mjs';
+import { withDefaults } from '../../lib/policy.mjs';
 import { cvPart, renderWindow, CV_BY } from '../../lib/cv.mjs';
 import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../../lib/tokens.mjs';
 import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileReads, GUARD_ACTIONS, SOURCES_METHOD, FILES_METHOD, M as mTok } from '../../lib/guard.mjs';
@@ -323,7 +324,7 @@ function draftStart(c) {
 function draftBatch({ w, flags, env, out }, f, d, k) {
   const items = d.draft.batches[k], brief = f.replace(/\.draft\.json$/, `-${k + 1}.brief.md`);
   const text = registerBrief({ project: d.project, items, known: d.known, taken: d.draft.taken, run: k + 1, runs: d.draft.runs, floor: d.floor });
-  fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(d) + '\n');
+  atomicWrite(f, JSON.stringify(d) + '\n', { dir: true });
   const { r, o, notes } = launchReadOnly({ w, flags, env, stage: REGISTER_STAGE, brief, text, job: { kind: 'register', draft: fwd(f), batch: k }, floor: d.floor });
   out(flags.json ? JSON.stringify({ run: r.run, queued: !!r.queued, draft: fwd(f), batch: k + 1, runs: d.draft.runs }) : started(r, `register draft of ${d.project}: run ${k + 1} of ${d.draft.runs}, ${items.length} sentence(s) of ${items[0].source}`, o, notes));
   return 0;

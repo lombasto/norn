@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { atomicWrite } from './atomic.mjs';
 import { boundedSync } from './bounded.mjs';
 import { pathKey } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
@@ -148,8 +149,7 @@ export function saveMemos() {
     for (const k of m.dirty) cur[k] = m.data[k];
     const keys = Object.keys(cur);
     if (keys.length > MEMO_MAX) for (const k of keys.sort((a, b) => (cur[a].at ?? 0) - (cur[b].at ?? 0)).slice(0, keys.length - MEMO_MAX)) delete cur[k];
-    const t = `${m.file}.${process.pid}.tmp`;
-    try { fs.writeFileSync(t, JSON.stringify(cur)); fs.renameSync(t, m.file); } catch { try { fs.unlinkSync(t); } catch { /* no temp file left: the memo file stays as it was, the next exit writes again */ } }
+    try { atomicWrite(m.file, JSON.stringify(cur)); } catch { /* the memo file stays as it was, the next exit writes again */ }
     m.dirty.clear();
   }
 }

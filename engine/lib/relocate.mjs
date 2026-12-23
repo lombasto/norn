@@ -17,7 +17,7 @@ import { readDash, pidAlive } from './dashlive.mjs';
 import { adapterFor, realIo as schedIo, schedState, schedJobs } from './sched/index.mjs';
 import { fail } from './clierr.mjs';
 import { shaBuf as sha } from './setup.mjs';
-import { renameRetry } from './policy.mjs';
+import { renameRetry } from './atomic.mjs';
 
 export const RELOCATE_USAGE = 'usage: norn relocate --to <dir> [--apply] [--rename-worktrees]    (move this Norn install to <dir>: the default is a dry run listing every file it rewrites, every worktree it moves or repairs, the folder move and the Claude Code memory folders to move by hand; --apply does it, then runs the doctor checks. --rename-worktrees: lane worktrees beside the checkout (<old>-<lane>) become <new>-<lane>)';
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');

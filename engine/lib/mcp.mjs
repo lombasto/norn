@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { atomicWrite } from './atomic.mjs';
 import { asksOwner } from './qshown.mjs';
 import { unanswered } from './qthread.mjs';
 import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, pickRefusal, holdOf, laneId, laneName } from './records.mjs';
@@ -467,8 +468,8 @@ function settings(a, ctx) {
   if (a.dry_run) return { text: `dry run: ${a.set.key} ${JSON.stringify(diff[0].from)} -> ${JSON.stringify(diff[0].to)}${more}`, data: { diff, written: [] } };
   // the same writes as the dashboard's /api/settings: machine budget vs project policy, then the marked lines in policy targets
   const parts = split(onlyChanged(view, changes, updated)), written = [];   // META-PROFILE-BUG R1: the changed key only
-  const atomic = (f, s) => { const t = f + '.tmp-' + process.pid; fs.writeFileSync(t, s); fs.renameSync(t, f); written.push(f); };
-  if (JSON.stringify(parts.budget) !== JSON.stringify(budget)) { fs.mkdirSync(path.dirname(budgetFile(ctx)), { recursive: true }); atomic(budgetFile(ctx), JSON.stringify({ ...budget, ...parts.budget }, null, 2) + '\n'); }
+  const atomic = (f, s, o) => { atomicWrite(f, s, o); written.push(f); };
+  if (JSON.stringify(parts.budget) !== JSON.stringify(budget)) atomic(budgetFile(ctx), JSON.stringify({ ...budget, ...parts.budget }, null, 2) + '\n', { dir: true });
   if (JSON.stringify(parts.policy) !== JSON.stringify(proj.policy ?? {})) atomic(p.file, JSON.stringify({ ...proj, policy: parts.policy }, null, 2) + '\n');
   const lines = generatedLines(updated, extra);
   for (const f of p.policy_targets || []) {

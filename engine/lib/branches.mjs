@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { boundedAsync } from './bounded.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { ownRevs, dirtyLinesAsync } from './gitfacts.mjs';
@@ -339,7 +340,7 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
     return out;
   } catch (e) { return newer() ?? save(f, { ...(old || { refs: [], worktrees: [] }), error: `scan failed: ${String(e.message).split('\n')[0]}` }); }
 }
-function save(f, c) { try { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(c)); fs.renameSync(t, f); } catch { /* the view still answers */ } return c; }
+function save(f, c) { try { atomicWrite(f, JSON.stringify(c), { dir: true }); } catch { /* the view still answers */ } return c; }
 export function readBranches(state) { try { return JSON.parse(fs.readFileSync(branchesFile(state), 'utf8')); } catch { return null; } }
 
 /** the tick: a detached `norn branches --refresh` when the cache is older than ttlMs and none started in the last ttlMs. A message or null. */

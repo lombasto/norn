@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { readText, readdirS, statS, readJsonS, prime } from '../fsnap.mjs';
-import { atomicWriteAsync } from '../policy.mjs';
+import { atomicWriteAsync } from '../atomic.mjs';
 import { homeOf, homeOfId } from '../records.mjs';
 import { idNum } from '../nid.mjs';
 import { loadRules, overridePlan, ruleTable } from './check.mjs';
@@ -137,15 +137,14 @@ export function undoPlan({ projectDir, state, items, id, dec }) {
 /** after Norn's own write (or an Accept): the named files' texts now are Norn's last write, by decision dec (fs.promises: the dash's POST).
  *  Before the first run (no store) only found starts it: a store of one file would make every other file a hand edit */
 export async function noteWritten(state, projectDir, names, dec, { found = false } = {}) {
-  const f = writtenFile(state), fp = fs.promises;
-  const was = await fresh(f);
+  const f = writtenFile(state), was = await fresh(f);
   if (was === null && !found) return;
   const store = was === null ? { files: {} } : JSON.parse(was);
   for (const n of names) {
     const t = await fresh(path.join(ownDir(projectDir), n));
     if (t === null) delete store.files[n]; else store.files[n] = { sha: sha(t), text: t, dec, at: new Date().toISOString() };
   }
-  await fp.mkdir(path.dirname(f), { recursive: true }); await atomicWriteAsync(f, JSON.stringify(store, null, 1) + '\n');
+  await atomicWriteAsync(f, JSON.stringify(store, null, 1) + '\n', { dir: true });
 }
 /** the texts a write is about to replace (Install of a slop proposal keeps the P- file's earlier text in its decision) -> { name: { before } } */
 export async function beforeTexts(projectDir, names) {

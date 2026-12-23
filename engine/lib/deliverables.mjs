@@ -13,7 +13,8 @@ import { fold, readEvents, recordsFile, loadState, loadShared, record, RecordErr
 import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
-import { atomicWrite, autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
+import { atomicWrite } from './atomic.mjs';
+import { autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
 import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, mergeNews, mergeWords, openedPrs, prWaits, rerunOf } from './dlvmerge.mjs';
 import { memo } from './livestate.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
@@ -90,9 +91,7 @@ function readCache(stateDir) {
 }
 function writeCache(stateDir, cache, before) {
   const s = JSON.stringify(cache);
-  if (s === before) return;
-  const tmp = cacheFile(stateDir) + '.' + process.pid + '.tmp';
-  try { fs.writeFileSync(tmp, s); fs.renameSync(tmp, cacheFile(stateDir)); } catch { try { fs.unlinkSync(tmp); } catch { /* gone */ } }
+  if (s !== before) try { atomicWrite(cacheFile(stateDir), s); } catch { /* the answers are asked again next time */ }
 }
 
 
@@ -696,8 +695,7 @@ export const AUTO_FILE = 'deliverables-automerge.json';
 export const readAutoTries = stateDir => readJsonS(path.join(stateDir, AUTO_FILE)) ?? {};
 export function noteAutoTry(stateDir, url, t) {
   let had = {}; try { had = JSON.parse(fs.readFileSync(path.join(stateDir, AUTO_FILE), 'utf8')); } catch { /* none yet */ }   // the file as it is now, never a snapshot's copy: it is rewritten whole
-  const all = { ...had, [url]: t }, f = path.join(stateDir, AUTO_FILE), tmp = f + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(all)); fs.renameSync(tmp, f);
+  atomicWrite(path.join(stateDir, AUTO_FILE), JSON.stringify({ ...had, [url]: t }));
 }
 /** GitHub's word on a PR merge-land just opened, or found open, kept as latchMerged keeps its answers: the lane named the PR "state not read from GitHub
  *  yet" until the next tick asked, 7 to 8 min for each PR. It holds no checks and no review, so the next pass asks at once (opened) */

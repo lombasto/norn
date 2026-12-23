@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { tail, tailA, endedAt } from './agents.mjs';
+import { atomicWrite } from './atomic.mjs';
 import { findTranscriptA } from './harness/claude.mjs';
 import { runTranscript } from './standing.mjs';
 import { workInit, onWork } from './progress.mjs';
@@ -252,12 +253,11 @@ function table(rows) {
 
 // ---------- the speed reading (tool-wait S1): `norn speed` keeps its verdict at the state root, STATUS shows it without a transcript read ----------
 export const speedReadingFile = stateRoot => path.join(stateRoot, 'speed-reading.json');
-/** write the report's reading (temp + rename); a failed write is no failure of `norn speed`: STATUS shows the last one, or none */
+/** write the report's reading; a failed write is no failure of `norn speed`: STATUS shows the last one, or none */
 export function writeSpeedReading(stateRoot, rep) {
-  const f = speedReadingFile(stateRoot), tmp = `${f}.${process.pid}.tmp`;
+  const f = speedReadingFile(stateRoot);
   const reading = { v: 1, at: rep.now, hours: rep.hours, projects: rep.projects, verdict: rep.verdict, groups: rep.groups.map(g => ({ workers: g.workers, runs: g.runs, shares: g.shares })) };
-  try { fs.mkdirSync(stateRoot, { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(reading) + '\n'); fs.renameSync(tmp, f); return f; }
-  catch { try { fs.unlinkSync(tmp); } catch { /* never written */ } return null; }
+  try { atomicWrite(f, JSON.stringify(reading) + '\n', { dir: true }); return f; } catch { return null; }
 }
 // the reading's ages (h): due = the tick starts a new one; stale = STATUS shows it without its verdict (a missed day or two is no gap yet)
 export const READING_H = { due: 24, stale: 48 };

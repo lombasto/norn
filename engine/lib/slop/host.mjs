@@ -12,6 +12,7 @@
 // Waivers are records (WVR-n, waivers.jsonl; waivers.mjs, and their committed copy slop-waivers.json); a block is open while no active waiver covers it.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from '../atomic.mjs';
 import { readText } from '../fsnap.mjs';
 import { activeWaivers, covers } from './waivers.mjs';
 import { explainOf } from './check.mjs';
@@ -22,7 +23,7 @@ const readJ = (f, dflt) => { const t = readText(f); return t === null ? dflt : J
 export const slopFiles = state => [holdsFile(state), path.join(slopDir(state), 'report.json'), path.join(slopDir(state), 'series.json')];
 /** guard-speed S1: the logs the Guard reads (checks, ratings): the dashboard follows them in memory (store.mjs), never reads them whole */
 export const slopLogs = state => [checksFile(state), ratingsFile(state)];
-function writeJ(f, v) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(f + '.tmp', f); }
+function writeJ(f, v) { atomicWrite(f, JSON.stringify(v, null, 1), { dir: true }); }
 const holdsFile = state => path.join(slopDir(state), 'holds.json');
 const checksFile = state => path.join(slopDir(state), 'checks.jsonl');
 const ratingsFile = state => path.join(slopDir(state), 'ratings.jsonl');

@@ -3,8 +3,8 @@
 // paths are sync) by a child node with a short timeout; never sends a credential (no headers, no cookies, a bare env); the answer
 // is cached machine-wide in <state home>/vendor-status.json for STATUS_TTL_MS so a tick storm is one request. A failed read = no
 // incident known (the notice then says so); it never fails the caller.
-import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { spawnSync } from 'node:child_process';
 import { authPatterns } from './executors.mjs';
@@ -57,10 +57,7 @@ export function vendorIncident(state, harness, { now = Date.now(), source = stat
   const incident = j ? openIncident(j) : null;
   try {
     all[harness] = { at: new Date(now).toISOString(), url: source.url, ok: !!j, incident };
-    const f = cacheFile(state), t = `${f}.${process.pid}.tmp`;
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(t, JSON.stringify(all, null, 1));
-    fs.renameSync(t, f);
+    atomicWrite(cacheFile(state), JSON.stringify(all, null, 1), { dir: true });
   } catch { /* a cache that cannot be written only costs a request */ }
   return incident;
 }

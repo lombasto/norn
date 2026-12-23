@@ -7,6 +7,7 @@
 // keeps only the episode (term, since, notified); the tick deletes it once the walk no longer holds, and the item and the row leave.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { queueSpecPath, liveBudget } from './runs.mjs';
 import { waitWords, hhmm } from './waitwords.mjs';
@@ -41,7 +42,7 @@ export function wholeHold(rows) {
 
 export function readHold(state) { try { return JSON.parse(fs.readFileSync(file(state), 'utf8')); } catch { return null; } }
 export async function readHoldAsync(state) { try { return JSON.parse(await fs.promises.readFile(file(state), 'utf8')); } catch { return null; } }
-const write = (state, rec) => { const f = file(state), tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(rec) + '\n'); fs.renameSync(tmp, f); };
+const write = (state, rec) => atomicWrite(file(state), JSON.stringify(rec) + '\n');
 
 /** the tick's step after the fill: (re)write hold.json from the walk (same term = same episode, its since kept); null = no hold, file gone.
  * billing (for the words) = the budget billing key the guard saw: the live budget file of the first held run's queue spec, never a copy. */

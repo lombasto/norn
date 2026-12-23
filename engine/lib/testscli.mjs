@@ -7,6 +7,7 @@
 // `ci-sync` (ciwatch.mjs ciJunit): the junit artifact of the project's CI runs into the machine's case log, marked ci; the tick starts it.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from './atomic.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fail } from './clierr.mjs';
 import { spawn, execFileSync } from 'node:child_process';
@@ -50,7 +51,7 @@ function parse(verb, argv) {
 }
 const git = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const readJson = readJsonS;   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
-const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(v)); fs.renameSync(t, f); };
+const writeJson = (f, v) => atomicWrite(f, JSON.stringify(v), { dir: true });
 // check, per suite kind: the changed test files vs base, the corpus they are judged against (minus the changed: texts) and the tokenizer's lang.
 // --relative: from a monorepo project's folder the names are relative to it (as tests/x.test.mjs), never the repo's top
 const diffNames = (repo, base, ...only) => git(repo, ['diff', '--name-only', '--relative', '--diff-filter=AMD', base, ...only]).split('\n').map(fwd);
