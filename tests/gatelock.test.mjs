@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { acquireGate, gateLocksDir, holderGone, GATE_FILE, HELD_ENV } from '../engine/lib/gatelock.mjs';
 import { runGate } from '../engine/lib/mergeq.mjs';
 import { suiteEnv } from '../engine/lib/cisuite.mjs';
+import { cacheDir } from '../engine/lib/testcache.mjs';
+import { toolCache } from '../engine/lib/slop/tools.mjs';
 import { TEST_OWNER } from '../engine/lib/derelict.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -28,9 +30,11 @@ const ME = Math.round(performance.timeOrigin);
 const real = (locksDir, o = {}) => ({ locksDir, env: {}, pollMs: 50, start: pid => (pid === process.pid ? ME : null), ...o });
 const deadPid = () => { const c = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }); return Number(c.stdout); };
 
-test('gateLocksDir: the calling run\'s state root, else <META_ROOT>/state/locks', () => {
-  assert.equal(gateLocksDir({ META_RUN_STATE: '/x/state/norn', META_ROOT: '/r' }), path.join(path.resolve('/x/state'), 'locks'));
-  assert.equal(gateLocksDir({ META_ROOT: '/r' }).split(path.sep).join('/'), '/r/state/locks');
+test('the machine\'s stores - gate lock, test cache, checker tools - sit in the calling run\'s state root, else in <META_ROOT>/state', () => {
+  for (const [dirOf, name] of [[gateLocksDir, 'locks'], [cacheDir, 'testcache'], [toolCache, 'tools']]) {
+    assert.equal(dirOf({ META_RUN_STATE: '/x/state/norn', META_ROOT: '/r' }), path.join(path.resolve('/x/state'), name));
+    assert.equal(dirOf({ META_ROOT: '/r' }).split(path.sep).join('/'), `/r/state/${name}`);
+  }
 });
 
 test('acquireGate: the first takes the lock (pid, start, what); the second waits with a line, then takes it once the first releases', async () => {

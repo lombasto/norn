@@ -42,15 +42,15 @@ import { mkScratch } from './scratch.mjs';
 import { importsOf, suiteEnv, readsOf, readsMatch } from './cisuite.mjs';
 import { boundedSync } from './bounded.mjs';
 import { holderGone } from './gatelock.mjs';
-import { metaRoot, fwd } from './config.mjs';
+import { stateRootOf, fwd } from './config.mjs';
 import { testCounts } from './progress.mjs';
 import { readText, readJsonS as readJson } from './fsnap.mjs';
 import { jsonLines } from './jsonl.mjs';
 
 export const RESULT_TTL_MS = 24 * 3600e3, LOG_DAYS = 7, WAIT_POLL_MS = 1000, FILE_CAP_MS = 600e3;
-/** the cache folder of a project state dir (<state root>/testcache), and of the calling process (its run's state, else META_ROOT's) */
+/** the cache folder of a project state dir (<state root>/testcache), and of the calling process */
 export const cacheDirOf = state => path.join(path.dirname(path.resolve(state)), 'testcache');
-export const cacheDir = (env = process.env) => (env.META_RUN_STATE ? cacheDirOf(env.META_RUN_STATE) : path.join(metaRoot(env), 'state', 'testcache'));
+export const cacheDir = (env = process.env) => path.join(stateRootOf(env), 'testcache');
 export const logFile = dir => path.join(dir, 'log.jsonl'), casesFile = dir => path.join(dir, 'cases.jsonl');
 /** the one writer of the case log: rows [{ file, id, ms, ok }] of one run -> cases.jsonl lines { at, run, state, file, id, ms, ok, ci } (runCached's
  *  node cases; runGate's and the CI runs' pytest cases read by junit.mjs). state: the run's state folder name | null; ci: null (this machine)

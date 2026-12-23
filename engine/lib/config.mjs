@@ -48,6 +48,9 @@ export const pathKey = p => keyOfReal(realPath(p));
 /** pathKey on fs.promises */
 export const pathKeyA = async p => keyOfReal(await realPathA(p));
 export const metaRoot = (env = process.env) => fwd(env.META_ROOT || path.resolve(ENGINE, '..'));
+/** the state folder whose machine-wide stores (locks, testcache, tools) the calling process shares: its run's (META_RUN_STATE's parent: a
+ *  worker on the engine of its own worktree would make a second set there, 162 MB of checker tools in each of 13), else <metaRoot>/state */
+export const stateRootOf = (env = process.env) => (env.META_RUN_STATE ? path.dirname(path.resolve(env.META_RUN_STATE)) : path.join(metaRoot(env), 'state'));
 export const homeDir = () => fwd(os.homedir());
 const BUILTINS = ['home', 'norn', 'state', 'name', 'root', 'lane', 'project_dir'];
 const LATE = ['lane'];

@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { metaRoot } from './config.mjs';
+import { stateRootOf } from './config.mjs';
 import { running, procStart } from './procs.mjs';
 import { testOwner, SAME_START_MS, TEST_OWNER } from './derelict.mjs';
 import { readJsonS as readJson } from './fsnap.mjs';   // never inside a dash request snapshot: a plain sync read of the lock
@@ -17,8 +17,8 @@ export const GATE_FILE = 'gate.lock', HELD_ENV = 'META_GATE_HELD';
 export const GATE_WAIT_MIN = 90, GATE_POLL_MS = 5000, GATE_SAY_MS = 5 * 60e3;
 const TORN_MS = 10000;   // a lock file with no readable JSON for this long is a crashed write, not a holder
 
-/** the machine's locks dir: the state root of the calling run (META_RUN_STATE's parent), else <META_ROOT or the engine root>/state */
-export const gateLocksDir = (env = process.env) => env.META_RUN_STATE ? path.join(path.dirname(path.resolve(env.META_RUN_STATE)), 'locks') : path.join(metaRoot(env), 'state', 'locks');
+/** the machine's locks dir */
+export const gateLocksDir = (env = process.env) => path.join(stateRootOf(env), 'locks');
 
 /** the holder is gone: no pid, a dead pid, or a pid whose start time is not the recorded one (the probe runs once per holder) */
 export function holderGone(cur, { alive = running, start = procStart, seen = new Map() } = {}) {
