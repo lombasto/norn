@@ -162,6 +162,8 @@ export function mergeRounds(it) {
 const CARRIES = /^merge|^resolve$|(?:fix-?(?:ci|main)|(?:ci|main)-?fix)/i;
 /** a merged round's runs whose work it landed; stageOf: run id -> its stage */
 export const landedRuns = (runs, stageOf) => { const own = runs.filter(id => !CARRIES.test(stageOf(id) ?? '')); return own.length ? own : runs; };
+/** the runs a deliverable that is not merged yet names in its events: their work is not over (collide.mjs dead). A merged one keeps its state `open` */
+export const openDlvRuns = dlvs => new Set(Object.values(dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !mergeLatch(x)?.merged).flatMap(x => (x.history || []).map(e => e.data?.run).filter(Boolean)));
 /** the merges of a project's rounds (deliverables.mjs mergeRoundsOf) as people are told of them, by the one event that is a merge: the window's feed (home.mjs homeEvents), the chat's
  *  news (chatevents.mjs) and the notices. All three told a landing at the end of the MERGE run, which only opens the PR: 186 of 197 notices of one project came before the merge, by 28 min
  *  at the median, and the merge itself was told nowhere (1 to 22 December) -> [{ id, seq, dlv, lane, at (ISO), pr, url, stages }] */

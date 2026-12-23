@@ -42,6 +42,7 @@ import { tickMergeq, mqProbe, spawnDetached, mergeqOn } from './mergeq.mjs';
 import { followerPrs, makeGh, autoMergeOpen } from './mergeland.mjs';
 import { tickFix } from './fixer.mjs';
 import { closeLandedQuestions, askPrQuestions, latchMerged, mergeNotices, deliverableConfig } from './deliverables.mjs';
+import { openDlvRuns } from './dlvmerge.mjs';
 import { sweepAsks, applyRulings } from './runasks.mjs';
 import { tickSlop } from './slop/daily.mjs';
 import { refreshDue, notOfferedNow, BUILT_IN } from './models.mjs';
@@ -564,9 +565,8 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   }
   if (P.auto.stale_fix) {
     // a caveat that names a dead run as running gains the fact (its words stay); an undone correction is not made again
-    const openDlvRuns = new Set(Object.values(g.dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state)).flatMap(x => (x.history || []).map(e => e.data?.run).filter(Boolean)));
     const hbAge = id => { try { return now - fs.statSync(hbPath(state, id)).mtimeMs; } catch { return null; } };
-    for (const s of staleCaveats(loadRoadmap(state).items, { runs: g.runs, hbAge, openDlvRuns, staleMs: STALE_MS }, p.policy?.collide)) {
+    for (const s of staleCaveats(loadRoadmap(state).items, { runs: g.runs, hbAge, openDlvRuns: openDlvRuns(g.dlvs), staleMs: STALE_MS }, p.policy?.collide)) {
       const key = `stale/caveat:${s.item}>${s.run}`, was = Object.values(cases).filter(c => c.data.key === key);
       if (was.some(c => actionsOf(c).some(a => a.action === 'caveat' && a.undone))) continue;
       const lane = g.runs[s.run]?.data?.lane ?? s.item, text = s.text + caveatSuffix(s.dead, now);

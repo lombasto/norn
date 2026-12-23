@@ -21,6 +21,7 @@ import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
 import { loadState, homeOf, fold, readEvents, recordsFile } from './records.mjs';
 import { deliverableConfig } from './deliverables.mjs';
+import { mergeLatch } from './dlvmerge.mjs';
 import { boundedSync } from './bounded.mjs';
 import { headOf, worktreeFacts } from './gitfacts.mjs';
 
@@ -46,10 +47,11 @@ export function githubRepo(url) {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-/** S6b: the open deliverables of a state dir whose lane does not run (running: Set of lanes): [{ lane, run, branch }] (cross-home conflicts only) */
+/** S6b: the deliverables of a state dir not merged yet whose lane does not run (running: Set of lanes): [{ lane, run, branch }] (cross-home conflicts only).
+ *  A merged one keeps its state `open`: read by the state alone, 304 landed lanes were compared again by every tick, a fetch and a gh call each time */
 export function deliverableLanes(state, running) {
   const out = new Map();
-  for (const r of Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items)) if (r.kind === 'deliverable' && r.state === 'open' && r.data?.lane && r.data?.branch && !running.has(r.data.lane)) out.set(r.data.lane, { lane: r.data.lane, run: r.data.run ?? null, branch: r.data.branch });
+  for (const r of Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items)) if (r.kind === 'deliverable' && r.state === 'open' && !mergeLatch(r)?.merged && r.data?.lane && r.data?.branch && !running.has(r.data.lane)) out.set(r.data.lane, { lane: r.data.lane, run: r.data.run ?? null, branch: r.data.branch });
   return [...out.values()];
 }
 

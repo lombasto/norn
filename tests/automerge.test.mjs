@@ -274,6 +274,10 @@ test('the tick turns auto-merge on for a ready PR without it (a draft marked rea
   // an answer from before this stage (no draft field) is not acted on: it is asked again first
   fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN' } }));
   assert.deepEqual(tick(), []); assert.equal(fg.merges().length, 3);
+  // merged, and its PR never asked again since: the record and the kept answer both still say open, and git was asked for it at every tick
+  record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'git', tip: 'h9' } }, { views: false });
+  cache({ head: 'h9' });
+  assert.deepEqual(tick({ git: () => assert.fail('a merged deliverable: nothing to ask') }), []); assert.equal(fg.merges().length, 3);
 });
 
 // every word of an open PR, for the lane row and the drawer alike: tests/lane-state.test.mjs (57 to 57g), tests/overview-truth.test.mjs

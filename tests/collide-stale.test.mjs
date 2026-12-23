@@ -77,6 +77,18 @@ test('caveat: a run that handed its stage on to a live successor is left alone',
   assert.deepEqual(casesOf(r.state), {});
 });
 
+test('caveat: a run whose work waits for its merge is left alone; once merged it is over, though its deliverable keeps the state open', () => {
+  const r = rig(), R = r.run('bake', 'S2', 'done'), it = r.item('Bake the tiles', `${R} running the tile bake`);
+  const plan = () => JSON.parse(norn(r.state, 'collide', 'plan', '--json').stdout).stale.map(s => [s.item, s.run]);
+  const d = record(r.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: r.t, branch: 'norn/bake', lane: 'bake', run: R, delivers: 'the bake' } }).id;
+  collidePass(r.state, r.p);
+  assert.equal(r.caveat(it), `${R} running the tile bake`); assert.deepEqual(plan(), []);
+  record(r.state, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr: 7 } });
+  assert.deepEqual(plan(), [[it, R]], 'the command reads the same rule');
+  collidePass(r.state, r.p);
+  assert.match(r.caveat(it), new RegExp(`${R} ended .*, done\\]$`));
+});
+
 // two synthetic homes a and b of project demo on one temp bare remote (the claims-dispatch rig, smaller)
 function homes() {
   const t = mkTmp('meta-cstale-h-'), remote = path.join(t, 'remote.git');

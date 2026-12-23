@@ -18,8 +18,8 @@ import { ownRevs, dirtyLines } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
 import { loadDeliverables, readAutoTries, noteAutoTry, noteOpenPr, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
-import { sameRepo, rerunOf } from './dlvmerge.mjs';
-import { record, loadState, laneName } from './records.mjs';
+import { sameRepo, rerunOf, mergeLatch } from './dlvmerge.mjs';
+import { record, loadState, laneNameIn, homeOf } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { sleepMs } from './views.mjs';
 import { readSync, writeSync } from './claims.mjs';
@@ -299,7 +299,8 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), git = mak
   const on = autoMergeOn(project.policy), { review, main, remote } = mergeConfig(project), cache = readPrs(stateDir), tries = readAutoTries(stateDir), waitMin = checkWaitMin(project.policy), out = [];
   const look = lookInputs(stateDir);
   for (const it of Object.values(loadDeliverables(stateDir))) {
-    const url = it.state === 'open' ? lastPrUrl(it) : null, c = url ? cache[url] : null, t = tries[url];
+    // a merged one keeps its state `open`, and a PR nobody asked again since its merge keeps `OPEN` in the cache: git was asked for six of them in every tick
+    const url = it.state === 'open' && !mergeLatch(it)?.merged ? lastPrUrl(it) : null, c = url ? cache[url] : null, t = tries[url];
     if (!c || c.state !== 'OPEN') continue;
     const vh = prHold(it, c.head, { review, look, git, main: `refs/remotes/${remote}/${main}` });
     if (vh) {
@@ -342,9 +343,11 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
   // the lane's worktree HEAD is its tested merge (SPEC F21), so it is also the tip a ruling must name
   const at = x => { const branch = x.end?.branch || x.data.branch, wt = x.data.worktree && fs.existsSync(x.data.worktree) ? x.data.worktree : null;
     return { branch, wt, tip: branch && branch !== main && wt ? git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim() : null }; };
+  const home = homeOf(state)?.id;
   for (const l of Object.values(items)) {
-    if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
-    const name = laneName(l.id, state), gate = pathGate(l, runs.filter(r => r.data.lane === name), decisions, at);   // lanepaths.mjs: archived lanes, a ruled stopped run
+    const name = l.kind === 'lane' ? laneNameIn(l.id, home) : null;
+    if (!name || (lane && name !== lane)) continue;
+    const gate = pathGate(l, runs.filter(r => r.data.lane === name), decisions, at);   // lanepaths.mjs: archived lanes, a ruled stopped run
     if (!gate?.tip) continue;
     const { run: r, branch, wt, tip, ruling } = gate, was = memo[branch], ruled = ruling ? { ruling } : {};
     if (was?.tip === tip && was.status !== 'refused') continue;
