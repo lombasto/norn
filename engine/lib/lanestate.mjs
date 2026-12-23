@@ -73,6 +73,7 @@ export const LANE_WORDS = {
   set: (verb, who, until, why, then = null) => `${verb}${who ? ` by ${who}` : ''}${until ? ` until ${until}` : ', indefinitely'}: ${why}${then ? `; ${then}` : ''}`,
   unqueued: (next, what) => `Awaiting queue assignment by the controller: ${next}; ${what}`,
   idle: what => `Idle: ${what}`,
+  halt: q => `nothing runs or is queued, and ${q.id} is open`,
   finished: what => `Finished: ${what}`,
   group: { archived: 'archived', away: 'away', running: 'running', failed: 'stopped', paused: 'waiting', landing: 'land', held: 'waiting', starting: 'waiting', handoff: 'waiting',
     'waits-you': 'needs', applying: 'parked', parked: 'parked', blocked: 'waiting', stopped: 'stopped', 'off-main': 'stopped', idle: 'waiting', finished: 'today', new: 'waiting' },
@@ -119,15 +120,25 @@ function queueHold(f, waits, now) {
 // one pass over the records: each lane's record, its runs and deliverables (oldest first), its questions, the worktrees by path.
 // lanesState asks it once per world: a filter of every record per lane was lanes x records
 function indexOf(world) {
-  const here = world.home?.id ?? null, ix = { here, lanes: new Map(), runs: new Map(), qs: new Map(), dlvs: new Map(), wts: new Map(), away: new Map(), next: new Map(), copied: new Map(), refs: new Map((world.git?.branches || []).map(b => [b.name, b])) };
-  const put = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }, rulings = [], live = [];
+  const here = world.home?.id ?? null, ix = { here, lanes: new Map(), runs: new Map(), qs: new Map(), dlvs: new Map(), wts: new Map(), away: new Map(), next: new Map(), copied: new Map(), halt: null, refs: new Map((world.git?.branches || []).map(b => [b.name, b])) };
+  const put = (m, k, v) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); }, rulings = [], live = [], asked = [];
+  let ended = 0;
   for (const i of Object.values(world.items || {})) {
     laneStateCounts.scans++;
     if (i.kind === 'lane') ix.lanes.set(laneNameIn(i.id, here), i);
-    else if (i.kind === 'run' && i.data?.lane) { put(ix.runs, i.data.lane, i); if (LIVE.includes(i.state) && i.data.role !== 'helper' && i.data.kind !== 'checkin') live.push(i); }
-    else if (i.kind === 'question' && i.data?.lane) put(ix.qs, i.data.lane, i);
+    else if (i.kind === 'run' && i.data?.lane) {
+      put(ix.runs, i.data.lane, i);
+      if (i.data.role === 'helper' || i.data.kind === 'checkin' || BOOKKEEPING.includes(i.state)) continue;
+      if (LIVE.includes(i.state)) live.push(i); else ended = Math.max(ended, ts(endOf(i)));
+    } else if (i.kind === 'question') {
+      if (i.data?.lane) put(ix.qs, i.data.lane, i);
+      if (i.state === 'open' && i.history?.[0]?.by === 'controller') asked.push(i);
+    }
     else if (i.kind === 'decision' || i.kind === 'directive') rulings.push(i);
   }
+  // The controller has asked something since the last run ended, and nothing runs or is queued: every idle lane waits for that answer. One project stood so for two days behind "What runs
+  // next", and 7 of its 17 rows said "the controller moves it next" (22 December)
+  if (!live.length) ix.halt = asked.filter(q => ts(q.created) >= ended).sort((a, b) => ts(a.created) - ts(b.created)).at(-1) ?? null;
   ix.cited = actedOn(rulings);   // the runs a decision or a directive names: acted on, whatever their review says (closure.mjs)
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
   for (const m of [ix.runs, ix.dlvs]) for (const a of m.values()) a.sort((x, y) => idNum(x.id) - idNum(y.id));
@@ -195,7 +206,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     if (i?.pr != null) refs[`PR #${i.pr}`] = prOf(world, i.pr);
   }
   return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs, next: Object.fromEntries(ids.filter(id => ix.next.has(id)).map(id => [id, ix.next.get(id)])),
-    maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [],
+    maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [], halt: ix.halt,
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waitsOf(world, ix, runs),
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
@@ -436,6 +447,7 @@ export function laneState(s) {
   // a source the state rests on, with its time: a probe (git, GitHub) is as old as its read; a record is read whole at every world build
   c.read = (at, src) => { c.rest.push(at); if (src === 'git' || src === 'github') c.probed.push(at); };
   c.out = (state, reason, who, since = null, group = LANE_WORDS.group[state]) => {
+    if (s.halt && who === 'the controller' && (state === 'idle' || (state === 'new' && group !== 'old'))) { reason += `; ${LANE_WORDS.halt(s.halt)}`; who = whoAnswers(s.halt, now); }
     if (!['archived', 'away'].includes(state)) beside(c);
     const read = c.rest.filter(Boolean), as_of = read.length ? read.reduce((a, b) => (ts(b) < ts(a) ? b : a)) : since, due = c.until.filter(t => t > now);
     // 2.5 rule 9: an act on the lane only when every probe it rests on was read at or after its subject's end. A record's event time is

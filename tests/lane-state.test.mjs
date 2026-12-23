@@ -1047,6 +1047,21 @@ test('lane state 42: a planned stage only, by its first word, never to a lane of
   for (const l of ['x', 'y', 'z', 'w', 'd']) assert.doesNotMatch(st(l).reason, /stage S1 of|split the guard|wire the reader|claim allow/, 'a stage that ran on another lane, or a declared stage\'s whole line');
 });
 
+test('nothing runs or is queued and the controller has asked since the last run ended: an idle lane names that question and who answers it; a live run, an answer or a run since ends that', () => {
+  const rows = (more = () => {}) => { const fx = laneFixture(b => { for (const l of ['x', 'own', 'off', 'sits']) b.lane(l, { h: -72 }); b.lane('new', { h: -1 }); b.run('off', 'stopped', { why: 'red test', h: -40 });
+    for (const [l, n] of [['x', 7], ['own', 8]]) { const r = b.run(l, 'done', { h: -30 }), d = b.dlv(l, r, { h: -29.4 }); b.pr(d, n, -29.3); b.merged(d, n, -29.2); }
+    b.git(-1, {}); b.asks('replan', 'what runs next?', -20); b.question('own', 'which colour?', -18); b.withdraw(b.queue('off', { h: -15 }), 'not now', -14); b.checkin(-3, { lane: 'checkin' }); more(b); });
+    return Object.fromEntries(lanesState({ ...fx.world, roadmap: { x: [{ item: 'RM-1', stage: 'S2' }], new: [{ item: 'RM-1', stage: 'S3' }] } }).map(s => [s.lane, stateLine(s)])); };
+  const asked = '; nothing runs or is queued, and Q-1 is open - you or the controller moves it next', all = rows();
+  assert.equal(all.x, `Awaiting queue assignment by the controller: stage S2 of RM-1; S1 landed as PR #7 (RUN-2)${asked}`);
+  assert.equal(all.new, `Awaiting queue assignment by the controller: stage S3 of RM-1; no run yet${asked}`);
+  assert.match(all.off, /^RUN-1 .*red test.* - the controller moves it next$/, 'a stopped run is the controller\'s, whatever it has asked');
+  assert.match(all.sits, /start it, park it or archive it - the controller moves it next$/, 'so is a lane that sits');
+  assert.match(all.own, /S1 landed as PR #8 \(RUN-3\); [^;]*which colour[^;]* is open - you or the controller moves it next$/, 'its own question is what it waits for');
+  for (const [what, more] of [['a queued run', b => b.queue('off')], ['an answer', b => b.answer('Q-1', 'a')], ['a run since', b => b.run('off', 'stopped', { why: 'red test', h: -5 })]])
+    assert.match(rows(more).x, /S1 landed as PR #7 \(RUN-2\) - the controller moves it next$/, what);
+});
+
 test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30), the stage before "before that"', () => {
   const st = { run: 'RUN-2' }, f = (key, stage, words) => factWords({ key, run: 'RUN-1', stage, words }, st);
   assert.deepEqual([f('before', null, 'done, no commit'), f('before', 'S1', 'done, no commit')], ['before that: RUN-1 done, no commit', 'before that: RUN-1 (S1) done, no commit']); assert.equal(f('landed', 'S1', 'landed as PR #5'), 'RUN-1 (S1): landed as PR #5');

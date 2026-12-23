@@ -73,7 +73,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     lost: (id, why, h, cause = null, intent = cause ? null : { kind: 'blocked', lane: loadState(state).items[id].data.lane }) => run('lost', id, { ...(intent ? { intent } : {}), why, ...(cause ? { cause } : {}) }, h),
     kill: (id, intent, { why = null, h = -0.5, by = 'controller' } = {}) => run('kill', id, { ...(intent ? { intent } : {}), ...(why ? { why } : {}) }, h, by),
     fill: (id, next, h) => run('fill', id, { next }, h),
-    checkin: (h = -9) => { const id = run('start', null, { kind: 'checkin', executor: 'claude' }, h).id; run('end', id, { exit: 0, outcome: 'done' }, h + 0.2); return id; },
+    checkin: (h = -9, more = {}) => { const id = run('start', null, { kind: 'checkin', executor: 'claude', ...more }, h).id; run('end', id, { exit: 0, outcome: 'done' }, h + 0.2); return id; },
     withdraw: (id, why, h = -0.2, intent = { kind: 'withdrawn' }) => run('withdraw', id, { ...(intent ? { intent } : {}), why }, h, 'checkin'),
     review: (id, refs, h = -0.1) => run('review', id, { refs, why: `ruled by ${refs.join(', ')}` }, h, 'checkin'),
     drop: (id, why, h = -30) => run('drop', id, { why, refs: [] }, h, 'controller'),
@@ -82,6 +82,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     refuse: (id, why, h) => run('resume', id, { refused: why, count: 2, max: 2 }, h),
     /** a question on the lane; more = owner_only (no check-in rules it), ask (posted from a run's notes: laneout.mjs ownerAsks) */
     question: (lane, text, h = -2, more = {}) => rec({ kind: 'question', ev: 'create', by: 'checkin', data: { title: text, lane, options: [{ key: 'a', text: 'the first' }, { key: 'b', text: 'the second' }], ...more } }, h).id,
+    /** the controller's own question to the owner */
+    asks: (lane, text, h) => rec({ kind: 'question', ev: 'create', by: 'controller', data: { title: text, lane, options: [{ key: 'a', text: 'the first' }, { key: 'b', text: 'the second' }] } }, h).id,
     answer: (q, choice, h = -0.5) => rec({ kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice, text: `${choice}, please`, via: 'dashboard' } }, h),
     dlv: (lane, r, { h = -9, branch = `norn/b/${lane}` } = {}) => rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', run: r, delivers: lane } }, h).id,
     done: (d, r, h, tip = 'def5678') => dlvEv('done', d, { run: r, tip }, h),
