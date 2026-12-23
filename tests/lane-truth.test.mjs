@@ -124,15 +124,15 @@ test('a deliverable copy: another home\'s merged DLV is merged and at its target
   assert.equal(mergeBacklog([m]).n, 0, 'a merged copy is not in the done-not-merged count');
 });
 
-// LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of the
-// check-in is the check-in's to lift, so it asks. A lane with no run and no deliverable has no delivery fact, whatever the scan says of
+// LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of a
+// check-in is the controller's to lift, so it asks. A lane with no run and no deliverable has no delivery fact, whatever the scan says of
 // its branches: the lane hooks of 20 November asked nothing of no-branch and on-main once the scan had read them, the owner's answer
 // names the delivery fact
-test('needs you: a parked lane with shipped work asks nothing; no branch left, nothing off main or unlanded work is the check-in\'s, so each asks', () => {
+test('needs you: a parked lane with shipped work asks nothing; no branch left, nothing off main or unlanded work is the controller\'s, so each asks', () => {
   const state = mkTmp('lt-needs-'), names = ['shipped-one', 'no-branch', 'on-main', 'has-branch'];
   for (const n of names) { lane(state, n); park(state, n, 'deferred'); }
   const d = dlv(state, 'shipped-one', { run: run(state, 'shipped-one', -25, 'done') }); mergedEv(state, d, 30); dlv(state, 'has-branch');
-  const ask = n => [stateOf(state, n)[2], todo(state, `L:${n}`)], each = [['Norn', null], ...names.slice(1).map(() => ['the check-in', 'parked lane'])];
+  const ask = n => [stateOf(state, n)[2], todo(state, `L:${n}`)], each = [['Norn', null], ...names.slice(1).map(() => ['the controller', 'parked lane'])];
   assert.deepEqual(names.map(ask), each, 'no branch scan yet: the shipped lane asks nothing, as on 20 November ([false, true, true, true])');
   fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date(NOW).toISOString(), refs: [{ name: 'norn/has-branch', merged: false }, { name: 'norn/on-main', merged: true }] }));
   assert.deepEqual(names.map(ask), each, 'the scan read: a branch is no delivery fact - no-branch and on-main still ask');
@@ -266,7 +266,7 @@ test('dlv-latch: a DONE run with no commit off main records no deliverable and i
   assert.deepEqual(loadDeliverables(state), {}, 'no deliverable record');
   park(state, 'plan', 'plan done, the build is held by its predecessor');
   // the records alone (no deliverable, no scan): the lane is its park, never a landing - no rule of the tick, no archive act
-  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in, indefinitely: plan done, the build is held by its predecessor', 'the check-in', []], 'a parked lane, nothing landed');
+  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in, indefinitely: plan done, the build is held by its predecessor', 'the controller', []], 'a parked lane, nothing landed');
   write(wt, 'b.txt', 'b'); const tip = commitAll(wt, 'feat: b');
   const r2 = run(state, 'plan', -3, 'done', { worktree: wt, brief: 'x.md' }), d = onRunDone(state, r2, { now: at(-2) });
   assert.equal(d.ev, 'create', 'one commit off main: a deliverable, as today');
