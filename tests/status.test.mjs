@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
 import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekReset, modelReadings, readingWindow, accountSpend } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
+import { main } from '../engine/bin/norn.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { STALE_MS } from '../engine/lib/heartbeat.mjs';
@@ -595,6 +596,25 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
     .includes(`- done: Awaiting queue assignment by the controller: the next stage of RM-4; S1 done (${d}), no commit - the controller moves it next`));
   // no digest: the fill walk's rows are not read, and the queued lane says so
   assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn starts it by itself`));
+});
+
+// an agent asked how a lane is doing had STATUS.md alone: as old as the last tick, and its lane lines stand below the lines norn_status shows
+test('norn lane list: the lines of STATUS.md\'s ## Lanes read now, an archived lane has none; --json has their parts; a lane name is refused', () => {
+  const t = tmp('meta-lane-list-'), state = path.join(t, 'state', 'p');
+  fs.mkdirSync(state, { recursive: true });
+  const cli = (...a) => { const out = [], err = []; const code = main(['lane', 'list', ...a, '--state', state], { META_ROOT: t, META_NO_TICK: '1' }, s => out.push(s), s => err.push(s)); return { code, out: out.join('\n'), err: err.join('\n') }; };
+  assert.deepEqual(cli(), { code: 0, out: '- (no open lane)', err: '' });
+  const lane = name => record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name } }).id;
+  lane('fresh'); lane('stop'); record(state, { kind: 'lane', ev: 'archive', id: lane('gone'), by: 'tick', data: { why: 'test' } });
+  const s = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'stop', stage: 'S1', worktree: t, brief: 'b', base: 'a'.repeat(40) } }).id;
+  record(state, { kind: 'run', ev: 'end', id: s, by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'budget review' } });
+  const md = buildStatus({ state, project: 'p', budget: {}, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(state, 'uc.json'), roadmap: [] }).text.split('\r\n');
+  const at = md.indexOf('## Lanes (is it running; if not, why, and who moves it next)'), got = cli();
+  assert.deepEqual([got.code, got.out.split('\n')], [0, md.slice(at + 1, at + 3)]); assert.equal(md[at + 3], '');
+  assert.deepEqual(JSON.parse(cli('--json').out).lanes.map(l => [l.lane, l.state, l.run, l.stage, l.who, `- ${l.lane}: ${l.line}`]).sort(), [
+    ['fresh', 'new', null, null, 'the controller', '- fresh: No run yet - the controller moves it next'],
+    ['stop', 'stopped', s, 'S1', 'the controller', got.out.split('\n').find(l => l.startsWith('- stop: '))]]);
+  const bad = cli('stop'); assert.equal(bad.code, 2); assert.match(bad.err, /error: unexpected stop$/);
 });
 
 // usage-priced S1 (DEC-a-879) item 4: the one-time budget migration cacheR_per_pct -> usd_per_pct = the stored ratio x the $ per cache read

@@ -131,9 +131,9 @@ export const TOOLS = [
     schema: obj({ role: S.str('', { enum: ['controller', 'checkin'] }) }, ['role']), run: boot },
   // META-PLAN R1: the plan rides on norn_status (view plan) - the controller profile is capped at 16 tools (as META-GTP-ASK on norn_run_show)
   // lane-collide S2a: the collide plan and the ledger ride on it too (norn_ledger became view ledger: the controller stays at 16 tools)
-  { name: 'norn_status', profiles: ALL, description: 'STATUS.md of the project (budget, caps, records), at most 60 lines; view plan = what happens next; collide; ledger (tail).',
+  { name: 'norn_status', profiles: ALL, description: 'STATUS.md of the project (budget, caps, records), at most 60 lines; view lanes = every open lane now; plan = what happens next; collide; ledger.',
     schema: obj({ project: S.str('project name (optional; this server serves one project)'),
-      view: S.str('status (default) | plan: up next, chains, landing next, usage forecast | instructions: the files that steer agents, ~tokens, cost today, hints (read-only) | collide: the open lanes and their collisions, each with the pick of SloppaChoppa | ledger: its last lines (checkin / controller)', { enum: ['status', 'plan', 'instructions', 'collide', 'ledger'] }),
+      view: S.str('status (default) | lanes: each open lane, what it does or waits for and who moves it next, read now | plan: up next, chains, landing next, usage forecast | instructions: the files that steer agents, ~tokens, cost today, hints (read-only) | collide: the open lanes and their collisions, each with the pick of SloppaChoppa | ledger: its last lines (checkin / controller)', { enum: ['status', 'lanes', 'plan', 'instructions', 'collide', 'ledger'] }),
       tail: S.int(1, 40) }), run: status },
   { name: 'norn_inbox', profiles: CK, description: `Items for the controller to act on (${OWNER_WROTE}; open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.`,
     schema: obj({ project: S.str(), since_seq: S.int(0), since_runs_seq: S.int(0) }), run: inbox },
@@ -296,6 +296,12 @@ function boot({ role }, ctx) {
 }
 function status(a, ctx) {
   if (a.project && a.project !== ctx.project?.name) bad(`this server serves ${ctx.project?.name ?? 'no named project'}, not ${a.project}`);
+  if (a.view === 'lanes') {   // STATUS.md's lane lines stand below the 60 lines this tool shows, and are as old as the last tick
+    const p = ctx.cliRun(['lane', 'list', '--json']);
+    if (p.code) throw new ToolError(p.err || p.out, p.code);
+    const { lanes } = JSON.parse(p.out);
+    return { text: lanes.map(l => `- ${l.lane}: ${l.line}`).join('\n') || 'no open lane', data: { lanes } };
+  }
   if (a.view === 'plan') {
     const p = ctx.cliRun(['plan', '--json']);
     if (p.code) throw new ToolError(p.err || p.out, p.code);
