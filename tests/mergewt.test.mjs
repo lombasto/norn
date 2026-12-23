@@ -341,7 +341,22 @@ test('removeWorktreeDir: git\'s refusal keeps the folder whole and is named, for
   fs.mkdirSync(plain); fs.writeFileSync(path.join(plain, 'mine.txt'), 'x');
   assert.equal(removeWorktreeDir({ repo: f.repo, wt: plain }), 'git lists no such worktree');
   assert.deepEqual(fs.readdirSync(plain), ['mine.txt']);
+  // no answer is not "it lists none": before the removal, and after git refused it
+  const real = makeGit(); let lists = 0;
+  const silentFrom = n => (repo, args, o) => (args.includes('list') && ++lists > n ? null : real(repo, args, o));
+  assert.equal(removeWorktreeDir({ repo: f.repo, wt, git: silentFrom(0) }), 'git worktree list gave no answer');
+  lists = 0; assert.match(removeWorktreeDir({ repo: f.repo, wt, git: silentFrom(1) }), /contains modified or untracked files/);
+  assert.deepEqual(fs.readdirSync(wt).sort(), ['.git', 'base.txt', 'new.txt']);
   assert.equal(removeWorktreeDir({ repo: f.repo, wt, force: true }), null); assert.equal(fs.existsSync(wt), false);
+});
+
+test('a worktree whose folder is away - on a drive that is not plugged in - keeps git\'s entry when Norn removes or makes another one', () => {
+  const f = fixture(), root = path.dirname(f.repo), away = path.join(root, 'drive', 'wt'), wt = path.join(root, 'wt'), merge = path.join(root, 'mq', 'merge-x'), entries = () => g(f.repo, 'worktree', 'list').split('\n').length;
+  for (const d of [away, wt, merge]) g(f.repo, 'worktree', 'add', '-q', '--detach', d);
+  fs.writeFileSync(path.join(away, 'staged.txt'), 'x'); g(away, 'add', 'staged.txt'); fs.renameSync(path.join(root, 'drive'), path.join(root, 'unplugged'));
+  assert.equal(removeWorktreeDir({ repo: f.repo, wt }), null); assert.equal(entries(), 3);
+  fs.rmSync(merge, { recursive: true }); assert.equal(ensureMergeWorktree({ repo: f.repo, wt: merge }).made, true, 'its own entry of a folder that is gone does not stop it');
+  fs.renameSync(path.join(root, 'unplugged'), path.join(root, 'drive')); assert.equal(entries(), 3); assert.equal(g(away, 'diff', '--cached', '--name-only'), 'staged.txt');
 });
 
 test('a worktree a process stands in: what keeps it is named, git has dropped its entry, and removeDir ends it once that process is gone', { skip: process.platform !== 'win32' && 'only Windows holds the folder a process stands in' }, async () => {
