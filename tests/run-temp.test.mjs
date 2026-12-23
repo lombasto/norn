@@ -39,6 +39,8 @@ test('in a run NORN_SCRATCH names Norn\'s own folder, for TEMP is the lane\'s; a
     assert.deepEqual([scratchRoot(), machineTemp(), scratchRoot(path.resolve('/z'), null)], [at, dir, path.resolve('/z/norn')]);
     const said = spawnSync(process.execPath, ['-p', 'JSON.stringify([process.env.TMPDIR, process.env.NORN_SCRATCH ?? null])'], { env: { ...process.env, ...tempEnv(dir) }, encoding: 'utf8', windowsHide: true });
     assert.deepEqual(JSON.parse(said.stdout), [dir, null]);
+    const lane = path.join(dir, 'lane'), sys = spawnSync(process.execPath, ['--input-type=module', '-e', `import { SYSTEM_TMP } from '${new URL('./helpers/tmp.mjs', import.meta.url)}'; process.stdout.write(SYSTEM_TMP);`], { env: { ...process.env, TEMP: lane, TMPDIR: lane }, encoding: 'utf8', windowsHide: true });
+    assert.equal(sys.stdout, dir, `a test file run directly in a run looks for what the engine made in the machine's temp folder: ${sys.stderr}`);
   } finally { if (before === undefined) delete process.env.NORN_SCRATCH; else process.env.NORN_SCRATCH = before; }
 });
 
