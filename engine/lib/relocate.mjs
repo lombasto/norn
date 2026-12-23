@@ -18,6 +18,7 @@ import { adapterFor, realIo as schedIo, schedState, schedJobs } from './sched/in
 import { fail } from './clierr.mjs';
 import { shaBuf as sha } from './setup.mjs';
 import { renameRetry } from './atomic.mjs';
+import { worktreeList } from './gitfacts.mjs';
 
 export const RELOCATE_USAGE = 'usage: norn relocate --to <dir> [--apply] [--rename-worktrees]    (move this Norn install to <dir>: the default is a dry run listing every file it rewrites, every worktree it moves or repairs, the folder move and the Claude Code memory folders to move by hand; --apply does it, then runs the doctor checks. --rename-worktrees: lane worktrees beside the checkout (<old>-<lane>) become <new>-<lane>)';
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
@@ -55,7 +56,7 @@ function filesUnder(dir, skip, acc = []) {
 function worktreesOf(dir) {
   const r = git(dir, ['worktree', 'list', '--porcelain']);
   if (r.status !== 0) return null;
-  const paths = String(r.stdout).split(/\r?\n/).filter(l => l.startsWith('worktree ')).map(l => fwd(l.slice(9)));
+  const paths = worktreeList(r.stdout).map(w => w.path);
   return paths.length ? { main: paths[0], wts: paths.slice(1) } : null;
 }
 
@@ -211,11 +212,11 @@ export function checkMoved(p) {
   const bad = [];
   for (const r of p.rewrites) { const b = readBuf(r.to); if (!b) bad.push(`${r.to}: missing after the move`); else if (p.check(b.toString('utf8')).n) bad.push(`${r.to}: still names ${p.old}`); }
   for (const rp of p.repairs) {
-    const l = git(rp.to, ['worktree', 'list', '--porcelain']), text = String(l.stdout);
+    const l = git(rp.to, ['worktree', 'list', '--porcelain']);
     if (l.status !== 0) { bad.push(`${rp.to}: git worktree list failed: ${String(l.stderr).trim()}`); continue; }
-    const listed = text.split(/\r?\n\r?\n/).filter(Boolean).map(b => ({ path: b.match(/^worktree (.+)$/m)?.[1], prunable: /^prunable/m.test(b) }));
+    const listed = worktreeList(l.stdout);
     for (const w of rp.paths) {
-      const e = listed.find(x => x.path && key(realPath(x.path)) === key(realPath(w)));
+      const e = listed.find(x => key(realPath(x.path)) === key(realPath(w)));
       if (!e) bad.push(`worktree ${w}: not listed by git in ${rp.to}`);
       else if (e.prunable) bad.push(`worktree ${w}: git calls it prunable in ${rp.to}`);
       const s = git(w, ['status', '--porcelain']);

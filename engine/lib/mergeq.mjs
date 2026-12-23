@@ -13,7 +13,8 @@ import { idNum } from './nid.mjs';
 import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables, afterHold, droppedIn } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
-import { makeGit, globToRe } from './dlvgit.mjs';
+import { makeGit, globToRe, branchWorktree } from './dlvgit.mjs';
+import { ensureMergeWorktree } from './mergewt.mjs';
 import { pathKey } from './config.mjs';
 import { laneWriter } from './runs.mjs';
 import { liveIn } from './capacity.mjs';
@@ -126,16 +127,6 @@ export function formatMq(r) {
 }
 
 // ---------- 2. auto-UPDATE (not rebase; GitHub merge queue "update branch" / Gas Town done_rebase.go:28-46 aborts on conflict) ----------
-// the worktree that has a branch checked out: { path } | { inMain } | null (checked out nowhere)
-export function branchWorktree(repo, branch, git = makeGit()) {
-  const out = git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true }) || '';
-  let cur = null;
-  for (const l of out.split(/\r?\n/)) {
-    if (l.startsWith('worktree ')) cur = fwd(l.slice(9));
-    else if (l === 'branch refs/heads/' + branch && cur) return pathKey(cur) === pathKey(repo) ? { inMain: true } : { path: cur };
-  }
-  return null;
-}
 // the commit of the first of these full ref names that exists: ONE for-each-ref for all of them (ENGINE-GIT, DEC-88; was a rev-parse
 // each). for-each-ref patterns also match the refs below a name (refs/heads/a matches refs/heads/a/b): only exact names count.
 const refsOf = (repo, names, git) => new Map((git(repo, ['for-each-ref', '--format=%(refname)%09%(objectname)', ...names], { allowFail: true }) || '')

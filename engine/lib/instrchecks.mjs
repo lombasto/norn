@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { BUILT_IN, modelInfo } from './models.mjs';
 import { advisory, placeOf } from './advisory.mjs';
 import { realPath } from './config.mjs';
+import { worktreeList } from './gitfacts.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { tokensOf } from './tokens.mjs';
 
@@ -192,7 +193,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     const rel = fwd(path.relative(root, r.path));
     if (spawnSync('git', ['-C', root, 'check-ignore', '-q', '--', rel], { windowsHide: true, timeout: 10000 }).status !== 0) add(7, 'medium', r, 1, 'CLAUDE.local.md is not git-ignored: a private file can be committed', 'add CLAUDE.local.md to .gitignore');
     if (isFile(path.join(path.dirname(r.path), 'AGENTS.md'))) add(7, 'low', r, 1, 'CLAUDE.local.md shadows AGENTS.md for Claude only: Codex and other harnesses never see it', 'move shared lines into AGENTS.md; keep only personal ones here', { also: [path.join(path.dirname(r.path), 'AGENTS.md')] });
-    const wts = (gitOut(root, ['worktree', 'list', '--porcelain']) || '').split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9).trim());
+    const wts = worktreeList(gitOut(root, ['worktree', 'list', '--porcelain'])).map(w => w.path);
     const have = wts.filter(d => isFile(path.join(d, rel))).length;
     if (wts.length > 1 && have < wts.length) add(7, 'medium', r, 1, `present in ${have} of ${wts.length} worktrees: sessions differ by checkout`, 'keep personal rules in ~/.claude/CLAUDE.md, or the same CLAUDE.local.md in every worktree');
   }

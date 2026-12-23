@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { atomicWrite } from './atomic.mjs';
 import { mkScratch } from './scratch.mjs';
 import { boundedSync } from './bounded.mjs';
-import { pathKey } from './config.mjs';
+import { pathKey, fwd } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
 
 // the run's own git in its worktree, 5 s: args -> stdout | null (a non-zero exit, a timeout, no git); gitEvidence's and runDiff's
@@ -48,6 +48,19 @@ export function repoFacts(root, sub = '') {
 }
 /** the non-empty trimmed lines of a git output */
 export const lines = s => String(s ?? '').split('\n').map(x => x.trim()).filter(Boolean);
+/** the rows of `git worktree list --porcelain`, the main checkout first: [{ path (forward slashes), head, branch (no refs/heads/) | null, bare, locked, prunable }] */
+export function worktreeList(raw) {
+  const out = [];
+  let cur = null;
+  for (const l of lines(raw)) {
+    if (l.startsWith('worktree ')) { cur = { path: fwd(l.slice(9)), head: null, branch: null, bare: false, locked: false, prunable: false }; out.push(cur); }
+    else if (!cur) continue;
+    else if (l.startsWith('HEAD ')) cur.head = l.slice(5);
+    else if (l.startsWith('branch ')) cur.branch = l.slice(7).replace(/^refs\/heads\//, '');
+    else for (const k of ['bare', 'locked', 'prunable']) if (l === k || l.startsWith(k + ' ')) cur[k] = true;
+  }
+  return out;
+}
 
 /** git in cwd, bounded: stdout (trimmed; trim: false keeps a status's leading ` M`) | null (a non-zero exit, a timeout, no git) */
 export function gitOut(cwd, args, { timeout = GIT_MS, input, trim = true } = {}) {

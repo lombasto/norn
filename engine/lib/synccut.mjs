@@ -19,6 +19,7 @@ import { listClaims, registerHome, registerProject, homeKey, projectKey } from '
 import { ghSlug } from './mergeland.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { fwd, updateMachine } from './config.mjs';
+import { worktreeList } from './gitfacts.mjs';
 
 const PREFIXES = Object.values(KINDS).map(k => k.prefix).filter(p => p.endsWith('-')).map(p => p.slice(0, -1));
 /** SPEC 6 step 4: a bare numeric id token of every numeric kind in KINDS (the lane's L: is a name, not a number) */
@@ -94,15 +95,6 @@ function planBranches({ root, prefix, newPrefix, names, openPr, remote, failed =
     out.push({ ...b, action: 'rename' });
   }
   return out;
-}
-function worktrees(root) {
-  const m = new Map();
-  let cur = null;
-  for (const l of g(root, ['worktree', 'list', '--porcelain']).out.split('\n')) {
-    if (l.startsWith('worktree ')) cur = l.slice(9);
-    else if (l.startsWith('branch refs/heads/') && cur) m.set(l.slice(18), cur);
-  }
-  return m;
 }
 function renamesOf(state, home) {
   const out = [];
@@ -209,8 +201,8 @@ export function syncCut(o) {
   g(root, ['fetch', '-q', '--prune', 'origin']);
   const remote = new Map(g(root, ['ls-remote', '--heads', 'origin']).out.split('\n').filter(Boolean).map(l => { const [s, r] = l.split('\t'); return [r.replace(/^refs\/heads\//, ''), s]; }));
   plan.branches = planBranches({ root, prefix, newPrefix, names, openPr: o.openPr || ghOpenPr(root), remote, failed: o.failed });
-  const wts = worktrees(root);
-  for (const b of plan.branches) if (b.action === 'rename' && wts.has(b.old) && g(wts.get(b.old), ['status', '--porcelain']).out) refused.push(`the worktree of ${b.old} (${fwd(wts.get(b.old))}) is not clean`);
+  const wts = new Map(worktreeList(g(root, ['worktree', 'list', '--porcelain']).out).filter(w => w.branch).map(w => [w.branch, w.path]));
+  for (const b of plan.branches) if (b.action === 'rename' && wts.has(b.old) && g(wts.get(b.old), ['status', '--porcelain']).out) refused.push(`the worktree of ${b.old} (${wts.get(b.old)}) is not clean`);
   if (!bare) plan.cites = citesOf(root, plan.branches);
   // the log rewrite + file renames (SPEC 6 steps 4, 5)
   const branchMap = Object.fromEntries(plan.branches.filter(b => ['rename', 'done'].includes(b.action)).map(b => [b.old, b.new]));

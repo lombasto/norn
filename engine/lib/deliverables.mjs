@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, loadState, loadShared, record, RecordError, HELD_EXIT, withLock } from './records.mjs';
 import { idNum } from './nid.mjs';
-import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
+import { makeGit, isAncestor, refTip, branchWorktree } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
@@ -930,12 +930,8 @@ export function liveResolve(stateDir, id) {
 }
 // the branch's worktree: a linked worktree that has it checked out, else a new sibling of the repo (made at dispatch)
 function resolveWorktree(repo, branch, lane, git) {
-  const out = git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true }) || '';
-  let cur = null;
-  for (const l of out.split(/\r?\n/)) {
-    if (l.startsWith('worktree ')) cur = fwd(l.slice(9));
-    else if (l === 'branch refs/heads/' + branch && cur) return sameRepo(cur, repo) ? { inMain: true } : { path: cur, exists: true };
-  }
+  const w = branchWorktree(repo, branch, git);
+  if (w) return { ...w, exists: true };
   const p = fwd(path.join(path.dirname(repo), `${path.basename(repo)}-resolve-${String(lane).replace(/[^\w.-]+/g, '-')}`));
   return { path: p, exists: fs.existsSync(p) };
 }

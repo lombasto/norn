@@ -23,6 +23,7 @@ import { placeOf } from '../advisory.mjs';
 import { compileHookRule, hookRulesDir } from '../scope.mjs';
 import { atomicWrite } from '../atomic.mjs';
 import { loadProject } from '../config.mjs';
+import { worktreeList } from '../gitfacts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const RULES_DIR = path.join(HERE, 'rules');
@@ -324,7 +325,7 @@ export function diffRead(repo, base, head, { numstat = false } = {}) {
 function repoPath(repo) {
   const norm = p => { let r; try { r = fs.realpathSync.native(p); } catch { r = path.resolve(p); } return r.replace(/\\/g, '/').replace(/\/+$/, ''); };   // a short (8.3) or linked spelling
   const ci = s => (process.platform === 'win32' ? s.toLowerCase() : s);
-  const roots = gitRun(repo, ['worktree', 'list', '--porcelain']).split('\n').filter(l => l.startsWith('worktree ')).map(l => ci(norm(l.slice(9))) + '/');
+  const roots = worktreeList(gitRun(repo, ['worktree', 'list', '--porcelain'])).map(w => ci(norm(w.path)) + '/');
   return src => { if (!path.isAbsolute(src)) return src; const k = norm(src), r = roots.find(x => ci(k).startsWith(x)); return r ? k.slice(r.length) : null; };   // a relative source is a repo path
 }
 const treeFiles = (repo, rev) => gitRun(repo, ['ls-tree', '-r', '-z', '--name-only', rev]).split('\0').filter(Boolean);

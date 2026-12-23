@@ -15,7 +15,7 @@ import { boundedAsync } from './bounded.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeGit, workOnMain } from './dlvgit.mjs';
-import { ownRevs, dirtyLinesAsync, scratchObjects } from './gitfacts.mjs';
+import { ownRevs, dirtyLinesAsync, scratchObjects, worktreeList } from './gitfacts.mjs';
 import { loadState, record, laneNameIn, homeOf } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { liveIn } from './capacity.mjs';
@@ -85,20 +85,6 @@ const run = (exe, timeout) => (args, cwd, env = null) => boundedAsync(exe, args,
 export const gitA = run('git', 120000);
 const ghA = run('gh', 30000);
 async function pool(xs, fn, n = POOL) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (i < xs.length) { const x = xs[i++]; await fn(x); } })); }
-
-function worktreeList(raw) {
-  const out = [];
-  let cur = null;
-  for (const l of lines(raw)) {
-    if (l.startsWith('worktree ')) { cur = { path: fwd(l.slice(9)), head: null, branch: null, bare: false, prunable: false }; out.push(cur); }
-    else if (!cur) continue;
-    else if (l.startsWith('HEAD ')) cur.head = l.slice(5);
-    else if (l.startsWith('branch ')) cur.branch = l.slice(7).replace(/^refs\/heads\//, '');
-    else if (l === 'bare') cur.bare = true;
-    else if (l.startsWith('prunable')) cur.prunable = true;
-  }
-  return out;
-}
 
 /**
  * scanBranches(repo, { main, remote, git, gh, memo, now, prTtlMs, progress }) -> facts { at, repo, main, main_sha, refs [{ name, local, remote,

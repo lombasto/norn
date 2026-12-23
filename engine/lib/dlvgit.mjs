@@ -2,7 +2,8 @@
 // native-touching paths. Read-only git, batched: a warm scan is ONE `for-each-ref`; everything else is cached by commit ids
 // (merged sets by main sha, behind counts by tip + main, native paths by tip). Node built-ins only; no records import.
 import { boundedSync } from './bounded.mjs';
-import { ownRevs, gitDirs, refSha, memo, scratchObjects } from './gitfacts.mjs';
+import { ownRevs, gitDirs, refSha, memo, scratchObjects, worktreeList } from './gitfacts.mjs';
+import { pathKey } from './config.mjs';
 import fs from 'node:fs';
 
 // proc-hygiene: every call is bounded (GIT_TIMEOUT_MS) and its timeout kills the whole tree (bounded.mjs boundedSync), never a lone
@@ -32,6 +33,12 @@ export function makeGit(exec = null) {
   git.calls = 0; git.failed = 0;
   git.real = !exec;   // real git: an answer about commit ids may be memoized (landAsk); an injected exec is asked every time
   return git;
+}
+
+/** the worktree that has a branch checked out: { path } | { inMain: true } (the main checkout) | null (checked out nowhere) */
+export function branchWorktree(repo, branch, git = makeGit()) {
+  const w = worktreeList(git(repo, ['worktree', 'list', '--porcelain'], { allowFail: true })).find(x => x.branch === branch);
+  return !w ? null : pathKey(w.path) === pathKey(repo) ? { inMain: true } : { path: w.path };
 }
 
 // repo-relative path globs: ** = any number of directories, * = inside one segment, ? = one character

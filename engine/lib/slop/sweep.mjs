@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gitRun } from './check.mjs';
-import { scratchObjects } from '../gitfacts.mjs';
+import { scratchObjects, worktreeList } from '../gitfacts.mjs';
 import { mainRef } from './loc.mjs';
 import { loadState, homeOf } from '../records.mjs';
 import { pathKey } from '../config.mjs';
@@ -30,17 +30,6 @@ export function classify(repo, main, mainTree, tip) {
 const related = (repo, a, b) => spawnSync('git', ['merge-base', a, b], { cwd: repo, windowsHide: true, timeout: 120000 }).status === 0;
 const isAncestor = (repo, a, b) => { try { gitRun(repo, ['merge-base', '--is-ancestor', a, b]); return true; } catch { return false; } };
 
-function worktrees(repo) {
-  const out = [];
-  let cur = null;
-  for (const l of gitRun(repo, ['worktree', 'list', '--porcelain']).split('\n')) {
-    if (l.startsWith('worktree ')) out.push(cur = { path: l.slice(9) });
-    else if (cur && l.startsWith('HEAD ')) cur.head = l.slice(5);
-    else if (cur && l.startsWith('branch refs/heads/')) cur.branch = l.slice(18);
-    else if (cur && l.startsWith('prunable')) cur.prunable = true;
-  }
-  return out;
-}
 function liveWorktrees(state) {
   if (!state) return new Set();
   return new Set(Object.values(loadState(state).items).filter(i => i.kind === 'run' && ['running', 'queued'].includes(i.state) && i.data.worktree).map(i => fwd(i.data.worktree)));
@@ -74,19 +63,19 @@ export function sweep(repo, { state = null, now = Date.now(), main = 'main', rem
     } else empty.push({ branch, tip, age_days, why: c.kind === 'merged' ? 'merged' : 'adds nothing' });
   }
   const live = liveWorktrees(state), dead = [], at_risk = [];
-  for (const w of worktrees(repo).slice(1)) {   // the first is the main checkout
-    if (w.prunable || !fs.existsSync(w.path) || live.has(fwd(w.path)) || otherLane(pfx, w.branch)) continue;
+  for (const w of worktreeList(gitRun(repo, ['worktree', 'list', '--porcelain'])).slice(1)) {   // the first is the main checkout
+    if (w.prunable || !fs.existsSync(w.path) || live.has(w.path) || otherLane(pfx, w.branch)) continue;
     // a monorepo project: only the changes in its own folder put the worktree at risk; a clean one is its own only on its branch
     const st = gitRun(w.path, ['status', '--porcelain', ...(own ? ['--', `:(top)${own.subdir}`] : [])]).split('\n').filter(Boolean);
     if (own && !st.length && !kinds.has(w.branch)) continue;
     const gitDir = gitRun(w.path, ['rev-parse', '--git-dir']).trim(), abs = path.resolve(w.path, gitDir);
     const merging = fs.existsSync(path.join(abs, 'MERGE_HEAD'));
     const unmerged = st.filter(x => /^(UU|AA|DD|AU|UA|DU|UD) /.test(x)).length;
-    if (st.length || merging) { at_risk.push({ path: w.path, branch: w.branch ?? null, paths: st.length, unmerged, merging, head_in_main: isAncestor(repo, w.head, ref) }); continue; }
+    if (st.length || merging) { at_risk.push({ path: w.path, branch: w.branch, paths: st.length, unmerged, merging, head_in_main: isAncestor(repo, w.head, ref) }); continue; }
     const adds = w.branch ? kinds.get(w.branch) === 'real' : !isAncestor(repo, w.head, ref);
     let touched = Number(gitRun(repo, ['log', '-1', '--format=%ct', w.head]).trim()) * 1000;
     try { touched = Math.max(touched, fs.statSync(path.join(abs, 'index')).mtimeMs); } catch { /* no index yet: the commit time stands */ }
-    if (!adds && now - touched >= IDLE_DAYS * D) dead.push({ path: w.path, branch: w.branch ?? null, idle_days: Math.floor((now - touched) / D) });
+    if (!adds && now - touched >= IDLE_DAYS * D) dead.push({ path: w.path, branch: w.branch, idle_days: Math.floor((now - touched) / D) });
   }
   const remote_merged = gitRun(repo, ['branch', '-r', '--merged', `${remote}/${main}`, '--format=%(refname:short)'], { ok: [0, 1, 128] })
     .split('\n').map(s => s.trim()).filter(b => b && b.startsWith(remote + '/') && b !== `${remote}/${main}` && b !== `${remote}/HEAD` && b !== remote)
