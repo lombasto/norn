@@ -873,8 +873,9 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
         latch(it, { how: 'pr', tip, pr: p.number ?? null, url: p.url, merged_at: c.merged_at, ...(c.merge_commit ? { merge_commit: c.merge_commit } : {}) }, `PR #${p.number ?? '?'} merged ${c.merged_at}`);
     });
     // a merge git found first is latched while the PR's kept answer still says OPEN, and nobody asked again: six rows of one project read "PR #133 open: merges when
-    // its checks pass" for more than two weeks after GitHub merged them (3 to 22 December)
-    for (const it of Object.values(loadDeliverables(stateDir))) if (mergeLatch(it)?.merged) for (const h of it.history) if (h.ev === 'pr' && cache[h.data?.url]?.state === 'OPEN') attempt(it.id, () => ask(h.data.url));
+    // its checks pass" for more than two weeks after GitHub merged them (3 to 22 December). One that stays open - its work landed another way - is asked for an hour, then once a day
+    const stale = (c, m) => c?.state === 'OPEN' && (Date.parse(c.at) < Date.parse(m.ts) + 3600e3 || t - Date.parse(c.at) > DAY);
+    for (const it of Object.values(loadDeliverables(stateDir))) { const m = mergeLatch(it)?.merged; if (m) for (const h of it.history) if (h.ev === 'pr' && stale(cache[h.data?.url], m)) attempt(it.id, () => ask(h.data.url)); }
     // Answers survive a failed append and are on disk before any ruling or git scan can fail.
     if (!dry && JSON.stringify(cache) !== before) atomicWrite(prFile(stateDir), JSON.stringify(cache));
   }
