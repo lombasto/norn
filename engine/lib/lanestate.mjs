@@ -407,7 +407,7 @@ function beside(c) {
 /** a fact's words as a page prints them: a fact of another run than the subject's leads with its run, and its stage when it has one
  *  (2.3 rule 2), so no cell of an older run reads as the row's own; no page prints fact.words of another run without it */
 const runOf = f => `${f.run}${f.stage ? ` (${f.stage})` : ''}`;
-export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : ['running', 'queued'].includes(f.key) ? `also ${f.key}: ${runOf(f)} ${f.words}` : f.key === 'next' ? `next: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
+export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : ['running', 'queued'].includes(f.key) ? `also ${f.key}: ${runOf(f)} ${f.words}` : f.key === 'next' ? `next: ${runOf(f)} ${f.words}` : f.key === 'before' ? `before that: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
 /** PLAN 2.5 rule 9, the tick's reading of a lane's answer: it archives the lane now only when `acts` holds archive (finished on probes
  *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
  *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */

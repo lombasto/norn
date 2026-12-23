@@ -24,7 +24,7 @@ const lane = (name, group, { st = {}, ...extra } = {}) => ({ name, id: `L:${name
 // a delivery fact with its place on the PR track (lanestate.mjs whereOf: { step, pr, url, install })
 const dlvFact = (step, pr, tone, words, install = false) => ({ key: 'delivery', tone, words, track: { step, pr, url: pr == null ? null : `https://example.invalid/pr/${pr}`, install } });
 const ROWS = [lane('ask', 'needs', { ask: 'Q-7', st: { state: 'waits-you' } }), lane('go', 'running', { run_state: 'running', line: 'Running claude for 5 min / budget 60 - Norn watches it', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60, st: { state: 'running' } }),
-  lane('halt', 'stopped', { line: 'Stopped: red test - you move it next', st: { state: 'stopped' } }), lane('wait', 'waiting', { run_state: 'queued', line: 'Queued: RUN-4 (stage S1), waits for RUN-3 - Norn resumes it by itself', said: [{ key: 'before', tone: 'muted', words: 'RUN-3 (S0): done, landed as PR #8' }], st: { state: 'held' } }),
+  lane('halt', 'stopped', { line: 'Stopped: red test - you move it next', st: { state: 'stopped' } }), lane('wait', 'waiting', { run_state: 'queued', line: 'Queued: RUN-4 (stage S1), waits for RUN-3 - Norn resumes it by itself', said: [{ key: 'before', tone: 'muted', words: 'before that: RUN-3 (S0) done, landed as PR #8' }], st: { state: 'held' } }),
   lane('ship', 'land', { said: [dlvFact('pr', 12, 'blue', 'PR #12 open, waits for its checks')], st: { state: 'landing' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, line: 'At home a: no run of it known here', st: { state: 'away' } }), lane('rest', 'parked', { state: 'parked', st: { state: 'parked' } }),
   lane('fresh', 'today', { st: { acts: ['archive'] } }), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived', st: { state: 'archived' } })];
 // lanes-planned S3: one Planned row (GET /api/lanes planned), so every group of LANE_SHOW has one
@@ -38,7 +38,7 @@ test('lane-live-work C1: an older delivery lights no pip; the stage before is a 
   const wait = rowOf('wait'), ship = rowOf('ship');
   assert.ok(wait.includes('<span class="ltrack none"></span>'), 'a queued run after a landed stage: an empty track');
   assert.doesNotMatch(wait, /<i class="on|last delivery|last: /, 'no pip and no word of the older delivery on the track');
-  assert.match(wait, /<div class="lfact small mute" data-fact="before">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the stage before is said once, as its fact');
+  assert.match(wait, /<div class="lfact small mute" data-fact="before">before that: RUN-3 \(S0\) done, landed as PR #8<\/div>/, 'the stage before is said once, as its fact');
   assert.doesNotMatch(wait, /class="lwork/, 'no work or delivery fact: no work cell');
   assert.match(ship, /aria-label="PR track: PR \(PR #12\)"[^]*?<i class="on"><\/i><i class="on at"><\/i><i class=""><\/i>/, 'the delivery fact\'s step: done and PR lit, merged not');
   assert.match(ship, /<div class="lwork small"><span class="closure c-blue">[^]*?<span>PR #12 open, waits for its checks<\/span><\/span><\/div>/, 'the delivery fact in the work cell, with the mark of its tone');
@@ -57,7 +57,7 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   assert.match(d, /data-show="parked" aria-pressed="false">Parked <b>1<\/b>/, 'a folded group still shows its count');
   assert.match(h, /aria-label="Filter lanes"/, 'the filter box is labelled (A-09)');
   assert.match(h, /<details class="lhelp"><summary aria-label="About this list">\?<\/summary>[^]*LANE records only/, 'the LANE-records note is in the ? popover');
-  assert.match(h, /id="lane-wait"[^]*?class="lnow small" title="Queued: RUN-4 \(stage S1\), waits for RUN-3 - Norn resumes it by itself"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the row\'s line, the run before under it');
+  assert.match(h, /id="lane-wait"[^]*?class="lnow small" title="Queued: RUN-4 \(stage S1\), waits for RUN-3 - Norn resumes it by itself"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">before that: RUN-3 \(S0\) done, landed as PR #8<\/div>/, 'the row\'s line, the run before under it');
   assert.doesNotMatch(h.slice(h.indexOf('id="lane-halt"'), h.indexOf('id="lane-wait"')), /class="lfact /, 'no fact beside the state: no second line');
   assert.match(h, /id="lane-ask"[^]*?<div class="rowacts"><button class="primary" data-act="cw-panel"( data-id="Q-[^"]+")?>Answer<\/button>/, 'Needs you: Answer first, in the accent; X2d: it opens the window\'s inbox panel');
   assert.match(h, /id="lane-fresh"[^]*?<div class="rowacts"><button class="primary" data-act="archive"/, 'st.acts holds archive: Archive first, in the accent');
