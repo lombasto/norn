@@ -72,7 +72,7 @@ export function mkTmp(prefix = 'meta-t-', project = 'kestrel') {
   fs.mkdirSync(d, { recursive: true });
   return d;
 }
-/** remove every dir mkTmp made in this process (for a test.after); one still held (a browser on its way out, a scanner) is no red: the exit's reap removes it */
-export function cleanTmp() { for (const d of made.splice(0)) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still held: reapTmp's */ } }
+/** remove every dir mkTmp made in this process (for a test.after), unless they are kept; one still held (a browser on its way out, a scanner) is no red: the exit's reap removes it */
+export function cleanTmp() { if (!keep) for (const d of made.splice(0)) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still held: reapTmp's */ } }
 /** the machine's temp folder, in a run too, as a PATH only (e.g. a path_map prefix); never make a dir in it - use mkTmp */
 export const SYSTEM_TMP = machineTemp();

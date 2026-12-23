@@ -59,6 +59,16 @@ test('t', () => { const tmp = process.env.TMPDIR, own = fs.mkdtempSync(path.join
   const green = await go(), g = saw(); try { assert.deepEqual([green.ok, green.how, fs.existsSync(g.own)], [true, 'ran', process.platform === 'win32'], green.tail); } finally { process.kill(g.pid); fs.rmSync(path.dirname(path.dirname(g.own)), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 });
 
+test('NORN_KEEP_TMP=1 keeps the folders of a red test, also in a file that ends with cleanTmp; without it none stays', async () => {
+  const w = world(), at = path.join(w.root, 'at.txt');
+  fs.writeFileSync(path.join(w.root, 'tests', 'a.test.mjs'), `import test from 'node:test'; import fs from 'node:fs'; import { mkTmp, cleanTmp } from '${new URL('./helpers/tmp.mjs', import.meta.url)}';
+test.after(cleanTmp); test('red', () => { const own = mkTmp('own-'); fs.writeFileSync(process.env.COUNT_FILE, own); throw new Error('look into it'); });\n`);
+  for (const keep of ['1', undefined]) {
+    const r = await w.go('RUN-1', { childEnv: { COUNT_FILE: at }, env: { ...process.env, NORN_KEEP_TMP: keep } }), own = fs.readFileSync(at, 'utf8'), root = path.resolve(own, '../../../../..'), base = path.dirname(path.dirname(own));
+    try { assert.deepEqual([r.ok, path.basename(root).slice(0, 2), fs.existsSync(path.join(base, 'reap.json')), fs.existsSync(root)], [false, 't-', !!keep, !!keep], r.tail); } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+  }
+});
+
 test('an edited import is a new key and runs again; a fail is never reused; a lock left by a dead run is taken over', async () => {
   const w = world();
   const k1 = keyOf('tests/a.test.mjs', repoIndex(w.root)).key;
