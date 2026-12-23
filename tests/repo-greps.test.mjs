@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { importsOf } from '../engine/lib/cisuite.mjs';
+import { settingsFor } from '../engine/lib/policy.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), ENGINE = path.join(REPO, 'engine');
 const imports = f => importsOf(f, fs.readFileSync(path.join(REPO, f), 'utf8'));
@@ -122,6 +123,21 @@ test('RM-42 S2 row 3: no engine code reads the old one-count field of a landing 
 test('budgets.json decay has a reader in engine code: an engine module reads decay.pct / days / min_days', () => {
   const engine = fs.readdirSync(ENGINE, { recursive: true }).filter(f => f.endsWith('.mjs')).filter(f => /\bdecay\.(pct|days|min_days)\b/.test(fs.readFileSync(path.join(ENGINE, f), 'utf8')));
   assert.ok(engine.length >= 1, 'an engine module reads budgets.json decay');
+});
+
+// the Settings page shows a row's readers as "Read by": 13 of them named scripts gone for months, 28 a skill nobody ships, 24 an agent file
+// nobody has. What an entry names is there: a file is tracked and outside tests/, a `norn <command>` is one Norn has; one of the two is named
+test('Settings readers: each file a row names is tracked outside tests/, each norn command it names is there', () => {
+  const tracked = execFileSync('git', ['-C', REPO, 'ls-files', '-z'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\0').filter(f => f && !f.startsWith('tests/'));
+  const CMD = path.join(ENGINE, 'bin', 'cmd'), src = fs.readdirSync(CMD).map(f => fs.readFileSync(path.join(CMD, f), 'utf8')).join('\n');
+  const commands = new Set([...src.matchAll(/^\s*'?([a-z-]+)'?: \{ run:/gm)].map(m => m[1])), rows = settingsFor({ providers: ['glm'], projects: ['demo'] }), bad = [];
+  for (const s of rows) for (const r of s.readers) {
+    const files = r.match(/[\w/-]+\.[a-z]\w*/g) ?? [], named = [...r.matchAll(/\bnorn ([a-z-]+)/g)].map(m => m[1]);
+    const gone = [...files.filter(f => !tracked.some(t => t === f || t.endsWith('/' + f))), ...named.filter(c => !commands.has(c)).map(c => 'norn ' + c)];
+    if (gone.length || !files.length && !named.length) bad.push(`${s.key}: ${r}: ${gone.length ? 'not there: ' + gone.join(', ') : 'names no file and no command'}`);
+  }
+  assert.ok(rows.length > 100 && commands.size > 50, 'the rows and the commands were read');
+  assert.deepEqual(bad, []);
 });
 
 // from tests/dash-shell-1123.test.mjs: every drawer closes with the icon button

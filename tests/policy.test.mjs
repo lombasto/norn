@@ -162,7 +162,7 @@ test('dwarves S5b: policy.crew.memory - default off; a yes / no Settings row rig
 // RM-b-33 S1 (owner DIR-b-5): the header mood - its top end, three edges (% of the top) and the colour switch, one Settings sub (voice/mood)
 test('the mood settings save and read back: policy.voice.mood_top, the three edges, policy.voice.mood_colour; edges not strictly rising, or the top edge at or past 100, are refused',()=>{
   const keys=['policy.voice.mood_colour','policy.voice.mood_top','policy.voice.mood_uneasy','policy.voice.mood_angry','policy.voice.mood_furious'];
-  for(const k of keys){const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(k),'project');assert.ok(s.readers.includes('dashboard header'),k+' names its reader');}
+  for(const k of keys){const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(k),'project');assert.match(s.readers[0],/^dashboard header /,k+' names its reader');}
   const b=merged(budget(),policy()),view=settingsView(b,{quietFile:'/x/common-rules.txt'});
   assert.deepEqual(keys.map(k=>view.find(x=>x.key===k).value),[true,100,25,50,75],'the defaults fill a missing policy block');
   const r=applySettings(b,{'policy.voice.mood_top':40,'policy.voice.mood_uneasy':10,'policy.voice.mood_angry':30,'policy.voice.mood_furious':90,'policy.voice.mood_colour':false});
@@ -175,7 +175,7 @@ test('the mood settings save and read back: policy.voice.mood_top, the three edg
 
 // RM-b-33 S2: his header face follows the band - one switch beside the colour, in the same sub, read by the dashboard header
 test('policy.voice.mood_face saves and reads back, default on',()=>{
-  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_face');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.ok(s.readers.includes('dashboard header'));
+  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_face');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.match(s.readers[0],/^dashboard header /);
   assert.equal(POLICY_DEFAULTS.voice.mood_face,true);
   const b=merged(budget(),policy());assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
   const off=applySettings(b,{'policy.voice.mood_face':false});assert.equal(off.policy.voice.mood_face,false);
@@ -184,7 +184,7 @@ test('policy.voice.mood_face saves and reads back, default on',()=>{
 });
 // RM-b-33 S3: at the furious band his face yells in a short burst - one switch beside the face, in the same sub, read by the dashboard header
 test('policy.voice.mood_frenzy saves and reads back, default on',()=>{
-  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_frenzy');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.ok(s.readers.includes('dashboard header'));
+  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_frenzy');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.match(s.readers[0],/^dashboard header /);
   assert.equal(POLICY_DEFAULTS.voice.mood_frenzy,true);
   const b=merged(budget(),policy());assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
   const off=applySettings(b,{'policy.voice.mood_frenzy':false});assert.equal(off.policy.voice.mood_frenzy,false);
