@@ -34,7 +34,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { snap } from '../lib/fsnap.mjs';
 import { lockSleeps } from '../lib/records.mjs';
-import { benchFile, median } from '../lib/dashbench.mjs';
+import { benchFile, median, BUSY_PCT } from '../lib/dashbench.mjs';
 import { foldSpeed } from '../lib/speedfix.mjs';
 
 /** the one budget file: the tests, the watcher and GET /api/speed read it */
@@ -81,21 +81,26 @@ const budgetOf = (B, route, k) => B.routes[route]?.now?.[k] ?? B.routes[route]?.
  *  decay.pct over that, or a count, its KB or its median (against the live p95 budget) crosses its budget: over now, within in the
  *  window. A route over its budget all week is not decay: the large fixture is over on KB from its first night (lanes 691 KB, budget
  *  200), and a breach that never clears is the always-on alert D1 ended; the live watcher judges the absolute budgets. time false
- *  (GitHub's nightly: a hosted runner is too noisy for a 25 % rule): counts and KB only. -> [{ route, value, limit, unit, why, run }] */
-export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
+ *  (GitHub's nightly: a hosted runner is too noisy for a 25 % rule): counts and KB only. A time taken while the PC was over BUSY_PCT
+ *  busy with other work (a row's cpu; one without it is from before it was noted) is neither judged nor history: it says how busy the PC
+ *  was, not how fast the code is. Counts and KB do not move with that. -> [{ route, value, limit, unit, why, run }] */
+export const decayOf = (rows, o) => judgeBench(rows, o).filter(j => j.hits.length).map(({ route, run, hits }) => ({ route, run, ...hits[0], why: hits.map(h => h.why).join('; ') }));   // one breach a route: the first rule over names its value
+/** each route of the latest fixture run with enough history -> [{ route, run, timed (its time was judged too), hits (each rule over) }] */
+function judgeBench(rows, { budgets: B = BUDGETS, time = true } = {}) {
   const fx = rows.filter(x => x.kind === 'fixture'), run = fx.reduce((a, x) => (x.run > a ? x.run : a), ''), D = B.decay, out = [];
   if (!run) return out;
-  const t = Date.parse(run), day = y => y.run.slice(0, 10);
+  const t = Date.parse(run), day = y => y.run.slice(0, 10), quiet = y => !(y.cpu > BUSY_PCT), any = () => true;
   for (const x of fx.filter(y => y.run === run)) {
     const by = new Map(); for (const y of fx) if (y.route === x.route && y.scale === x.scale && y.run < run && Date.parse(y.run) >= t - D.days * 864e5) (by.get(day(y)) ?? by.set(day(y), []).get(day(y))).push(y);
     if (by.size < D.min_days) continue;
-    const hits = [], base = k => median([...by.values()].map(ys => median(ys.map(y => y[k]))));
-    for (const [k, unit] of [['starts', 'n'], ['log_reads', 'n'], ['kb', 'KB'], ...(time ? [['median_ms', 'ms']] : [])]) {
+    const days = ok => [...by.values()].map(ys => ys.filter(ok)).filter(ys => ys.length), base = k => median(days(k === 'median_ms' ? quiet : any).map(ys => median(ys.map(y => y[k]))));
+    const hits = [], timed = time && quiet(x) && days(quiet).length >= D.min_days;
+    for (const [k, unit] of [['starts', 'n'], ['log_reads', 'n'], ['kb', 'KB'], ...(timed ? [['median_ms', 'ms']] : [])]) {
       const l = budgetOf(B, x.route, k === 'median_ms' ? 'p95_ms' : k), b = base(k), grow = Math.round(b * (1 + D.pct / 100) * 10) / 10, u = unit === 'n' ? '' : ` ${unit}`;
       if (l !== undefined && x[k] > l && b <= l) hits.push({ value: x[k], limit: l, unit, why: `${x.route} ${k} ${x[k]}${u} over its budget ${l}${u} (its ${D.days}-day median ${b}${u} was within)` });
       else if (unit !== 'n' && b > 0 && x[k] > grow) hits.push({ value: x[k], limit: grow, unit, why: `${x.route} ${k === 'kb' ? 'KB' : 'median'} ${x[k]}${u}, more than ${D.pct} % over its ${D.days}-day median ${b}${u}` });
     }
-    if (hits.length) out.push({ route: x.route, run, ...hits[0], why: hits.map(h => h.why).join('; ') });   // one breach a route: the first rule over names its value
+    out.push({ route: x.route, run, timed, hits });
   }
   return out;
 }
@@ -247,10 +252,12 @@ export function speedwatch(o = {}) {
     for (const v of vs) judge(v, t, at);
     // an event breach (event(): no budget row in values) clears the same way, clear_h after its last event
     const rows = new Set(vs.map(v => v.budget));
-    for (const [k, b] of open) if (!rows.has(k) && t - b.last_over >= B.alert.clear_h * H) { open.delete(k); const { last_still: _s, last_over: _o, ev: _e, at: _a, worst: _w, under_since: _u, over_now: _n, ...r } = b; append({ ...r, ev: 'clear', at }); }
+    for (const [k, b] of open) if (!rows.has(k) && t - b.last_over >= B.alert.clear_h * H) endEvent(k, b, at);
     evaluated = at;
     return vs;
   }
+  // an event breach ends: its clear row holds what it was, without the watcher's own clocks
+  function endEvent(k, b, at) { open.delete(k); const { last_still: _s, last_over: _o, ev: _e, at: _a, worst: _w, under_since: _u, over_now: _n, ...r } = b; append({ ...r, ev: 'clear', at }); }
   /** a breach that no budget row measures (the store's parity check: a mismatch is an event, not a value over a window): opens it, or
    *  keeps it open (a still each still_h); evaluate() clears it clear_h after its last event. row: { value, limit, unit, ...more } */
   function event(budget, row) {
@@ -278,7 +285,8 @@ export function speedwatch(o = {}) {
     return out;
   }
   // D3: the bench's rows (<meta>/local/dash-bench.jsonl, beside the breach log), re-read when their size changes. While the latest run is
-  // younger than decay.fresh_h each decayed route is an event: each call keeps it open, evaluate() clears it clear_h after the last
+  // younger than decay.fresh_h each decayed route is an event: each call keeps it open, evaluate() clears it clear_h after the last. A
+  // newer run that judged the route and found nothing over ends it at once: one bad night is no alarm for a day more
   const bench = o.file ? benchFile(path.dirname(path.dirname(o.file))) : null; let benchSize = -1, benchRows = [], decayed = [];
   async function decay() {
     if (!bench) return [];
@@ -286,6 +294,7 @@ export function speedwatch(o = {}) {
     catch { benchSize = -1; benchRows = []; }   // no bench yet (or the file went): no verdict
     const t = now(); decayed = decayOf(benchRows).filter(d => t - Date.parse(d.run) < B.decay.fresh_h * H);
     for (const d of decayed) event(`decay ${d.route}`, { route: d.route, value: d.value, limit: d.limit, unit: d.unit, why: d.why, run: d.run });
+    for (const j of judgeBench(benchRows)) { const k = `decay ${j.route}`, b = open.get(k); if (b && !j.hits.length && (j.timed || b.unit !== 'ms')) endEvent(k, b, new Date(t).toISOString()); }
     return decayed;
   }
   const timer = o.evalMs === 0 ? null : setInterval(() => decay().catch(() => []).then(() => evaluate()), o.evalMs ?? MIN); timer?.unref();

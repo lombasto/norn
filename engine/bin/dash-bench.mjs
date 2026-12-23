@@ -16,7 +16,8 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkScratch } from '../lib/scratch.mjs';
-import { buildFixture, prRepo, benchFile, median } from '../lib/dashbench.mjs';
+import { buildFixture, prRepo, benchFile, median, BUSY_PCT } from '../lib/dashbench.mjs';
+import { cpuTotals, busyPct } from '../lib/cpu.mjs';
 import { loadMachine, loadProject, metaRoot } from '../lib/config.mjs';
 import { loadState } from '../lib/records.mjs';
 import { nornVersion } from '../lib/version.mjs';
@@ -47,17 +48,20 @@ async function serve(dir, low) {
 // rows per answer: the longest array at its top level (lanes, runs, decisions...)
 const rowsOf = body => { try { const j = JSON.parse(body); return Math.max(0, ...Object.values(j).filter(Array.isArray).map(a => a.length)); } catch { return null; /* not JSON: no row count, the row says null */ } };
 /** time each route of rs on the dashboard of dir: a warm-up GET each, a pause for the boot refresher, then 5 GETs each; the counts are
- *  the watcher's own (GET /api/speed, warm-ups left out) -> [{ route, median_ms, kb, starts, log_reads, rows }] */
+ *  the watcher's own (GET /api/speed, warm-ups left out); cpu: how busy this PC was with other work meanwhile, in % of all cores (the
+ *  bench itself keeps about one busy) -> [{ route, median_ms, kb, cpu, starts, log_reads, rows }] */
 async function bench(dir, rs, low) {
   const s = await serve(dir, low), out = [];
   try {
     for (const [, url] of rs) await get(s.port, url);
     await new Promise(r => setTimeout(r, 2000));
+    const c0 = cpuTotals();
     for (const [route, url] of rs) { const xs = []; for (let i = 0; i < 5; i++) xs.push(await get(s.port, url));
       if (xs.some(x => x.status !== 200)) throw new Error(`${url}: ${xs.find(x => x.status !== 200).status} ${xs.at(-1).body.toString().slice(0, 200)}`);
       out.push({ route, median_ms: Math.round(median(xs.map(x => x.ms)) * 10) / 10, kb: Math.round(xs.at(-1).bytes / 102.4) / 10, rows: rowsOf(xs.at(-1).body) }); }
+    const cpu = Math.max(0, Math.round(busyPct(c0, cpuTotals()) - 100 / os.cpus().length));
     const v = JSON.parse((await get(s.port, '/api/speed')).body).budgets, val = (r, k) => v.find(b => b.budget === `${r} ${k}`)?.value ?? null;
-    for (const x of out) Object.assign(x, { starts: val(x.route, 'starts'), log_reads: val(x.route, 'log_reads') });
+    for (const x of out) Object.assign(x, { cpu, starts: val(x.route, 'starts'), log_reads: val(x.route, 'log_reads') });
   } finally { await s.stop(); }
   return out;
 }
@@ -100,6 +104,7 @@ async function main() {
     const all = fs.readFileSync(file, 'utf8').split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; /* a torn line (a crash mid-append): the rows around it stand */ } }), decayed = decayOf(all, { time: !flag('--counts') });
     for (const r of rows.filter(x => x.kind !== 'growth')) console.log(`${r.kind.padEnd(7)} ${(r.project ?? '').padEnd(10)} ${r.route.padEnd(13)} ${String(r.median_ms).padStart(8)} ms ${String(r.kb).padStart(8)} KB  starts ${r.starts}  log reads ${r.log_reads}  rows ${r.rows}`);
     for (const r of rows.filter(x => x.kind === 'growth')) console.log(`growth  ${r.project}: ${r.lanes} lanes, ${r.runs} runs, ${r.worktrees} worktrees, ${r.transcripts} transcript folders, ${r.log_mb} MB of logs`);
+    const busy = rows.find(r => r.kind === 'fixture').cpu; if (busy > BUSY_PCT) console.log(`this PC was ${busy} % busy with other work: the times are not judged (over ${BUSY_PCT} %), the counts and KB are`);
     console.log(decayed.length ? decayed.map(d => `DECAY ${d.route}: ${d.why}`).join('\n') : `no decay (budgets.json decay: ${BUDGETS.decay.pct} % over ${BUDGETS.decay.days} days)`);
     // --counts (GitHub: no history there): a start or a log read over its budget is red outright; it does not grow with the fixture, as
     // KB does (lanes 691 KB on it, budget 200: printed, not red)

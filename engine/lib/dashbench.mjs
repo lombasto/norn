@@ -1,7 +1,8 @@
 // perf-decay D3 (RM-b-83, filed S13, DEC-b-182): decay is measured. The daily bench (engine/bin/dash-bench.mjs) times each budget route
 // on a seeded large fixture and appends a row per route to <meta>/local/dash-bench.jsonl; the dashboard's watcher (speedwatch.mjs decayOf,
 // decay()) judges a run against the route's own 7-day median (budgets.json `decay`) and its budget and opens `decay <route>` from it, so
-// a slow week is a breach before the owner feels it. tickBench starts the bench once a day after 02:00 local as a low-priority child.
+// a slow week is a breach before the owner feels it. tickBench starts the bench once a day after 02:00 local as a low-priority child, at a
+// quiet moment: work beside it (a night of test runs) makes every page slow, and read as 16 slow pages at once.
 // The fixture (the old plan's, dash-speed PLAN.md 4): 300 lanes, 2,500 runs, 1,100 decisions, 180 deliverable branches, a 6 MB other-home
 // run copy, worktree paths half missing. Its paths are ${norn}-relative, so two builds from one seed are the same bytes in any folder.
 import fs from 'node:fs';
@@ -10,10 +11,14 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { spawnOutside } from './jobguard.mjs';
 import { readDash, pidAlive } from './dashlive.mjs';
+import { readCpu, cpuLogFile } from './cpu.mjs';
 
 export const SIZES = { lanes: 300, runs: 2500, decisions: 1100, refs: 180, copy_mb: 6 };
 export const benchFile = meta => path.join(meta, 'local', 'dash-bench.jsonl');
-const DAY = 864e5;
+/** a PC busier than this with other work, in % of all cores, times no page: the bench waits for a quiet moment (tickBench), and a time
+ *  taken all the same is neither judged nor history (speedwatch.mjs decayOf) */
+export const BUSY_PCT = 50;
+const DAY = 864e5, QUIET_MS = 2 * 60e3;
 /** mulberry32: a small seeded generator, so the fixture is a function of its seed */
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const WORDS = 'map tile relief render seabed slop gate queue merge lane run tick dash speed budget ledger roadmap inbox guard record crew dwarf test page strip'.split(' ');
@@ -88,7 +93,8 @@ const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin
 const localDay = t => new Date(t).toLocaleDateString('en-CA');
 /** the tick's daily hook: `node engine/bin/dash-bench.mjs --meta <meta> --low --copy` detached, once a local day after 02:00 (the start
  *  counts: a bench that failed is tried the next night, not every tick), never while the last one runs (the mark has no `end`, the bench
- *  writes it as it exits, and its pid lives). The mark is per machine (<meta>/local): every project's tick shares it. Only an install
+ *  writes it as it exits, and its pid lives), and not while this PC was over BUSY_PCT busy for the last two minutes (the dashboard's CPU
+ *  samples; none: it starts): no mark then, so the next tick looks again. The mark is per machine (<meta>/local): every project's tick shares it. Only an install
  *  with its dashboard (local/dash.json): the watcher is the rows' reader, and a test's sandbox tick starts no bench. */
 export function tickBench(p, state, { spawnFn, now = Date.now() } = {}) {
   if (!p?.meta || new Date(now).getHours() < 2 || !readDash(p.meta)) return null;
@@ -97,6 +103,8 @@ export function tickBench(p, state, { spawnFn, now = Date.now() } = {}) {
   const at = Date.parse(last?.at ?? '');
   if (at && localDay(at) === localDay(now)) return null;
   if (at && !last.end && pidAlive(last.pid)) return null;
+  const cpu = readCpu({ file: cpuLogFile(p.meta), from: now - QUIET_MS, to: now }).map(x => x.cpu), busy = cpu.length ? cpu.reduce((a, x) => a + x, 0) / cpu.length : 0;
+  if (busy > BUSY_PCT) return `dash bench: waits for a quiet moment (CPU ${Math.round(busy)} %)`;
   const args = [ENTRY, '--meta', p.meta, '--low', '--copy'];
   let r = spawnFn ? spawnFn(process.execPath, args) : process.env.META_JOB ? spawnOutside(process.execPath, args, { cwd: p.meta }) : null;
   if (!r?.pid) { const c = spawn(process.execPath, args, { cwd: p.meta, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }

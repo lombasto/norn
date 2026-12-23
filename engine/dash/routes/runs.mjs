@@ -5,7 +5,6 @@
 // through cx.use('runs'). It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { resultPath } from '../../lib/result.mjs';
 import { createFeeds, decodeCursor } from '../feed.mjs';
 import { briefItems, namedDone } from '../activity.mjs';
@@ -15,7 +14,7 @@ import { queueOf } from '../../lib/queueorder.mjs';
 import { requeueRunAsync } from '../../lib/requeue.mjs';
 import { stopRunAsync } from '../../lib/stop.mjs';
 import { STALE_MS, hbPath } from '../../lib/heartbeat.mjs';
-import { noteCpuA, cpuLogFile, loadPath } from '../../lib/cpu.mjs';
+import { noteCpuA, cpuLogFile, loadPath, cpuTotals, busyPct } from '../../lib/cpu.mjs';
 import { parseIntent } from '../../lib/stopintent.mjs';
 import { isWorker, speedWords } from '../../lib/speed.mjs';
 import { subListA, subOneA, subRows, teamSpeedA } from '../../lib/subagents.mjs';
@@ -54,8 +53,8 @@ export default cx => {
   // real time on a loaded Windows box (a browser test saw 2 s of it in 23 s, unthrottled)
   let cpuPrev = null, cpuPct = null;
   const cpuSample = () => {
-    const t = os.cpus().reduce((s, c) => { const x = c.times; s.idle += x.idle; s.all += x.user + x.nice + x.sys + x.idle + x.irq; return s; }, { idle: 0, all: 0 });
-    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = 100 * (1 - (t.idle - cpuPrev.idle) / (t.all - cpuPrev.all)); if (metaRootDir) track(noteCpuA(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) })); }   // close() awaits it
+    const t = cpuTotals();
+    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = busyPct(cpuPrev, t); if (metaRootDir) track(noteCpuA(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) })); }   // close() awaits it
     cpuPrev = t;
   };
   cpuSample(); const cpuTimer = setInterval(cpuSample, o.cpuMs ?? 15000); cpuTimer.unref?.();

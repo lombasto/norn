@@ -81,10 +81,10 @@ export default cx => {
     await cx.speed.ready;
     const bs = cx.speed.breaches(), w = leadOf(bs);
     if (!w) return [];
-    const f = await cx.use('speed').fixView(p);
+    const f = await cx.use('speed').fixView(p), others = bs.filter(b => b.budget !== w.budget), n = others.length, over = others.filter(b => b.over_now).length, more = ` and ${n} more budget${n > 1 ? 's' : ''}`;
     return [{ type: 'speed', id: 'speed', project: p.name, budget: w.budget, route: w.route, value: w.value, worst: w.worst, limit: w.limit, unit: w.unit, since: w.since, created: w.since,
-      title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${bs.length > 1 ? ` and ${bs.length - 1} more budget${bs.length > 2 ? 's' : ''} over` : ''}`,
-      others: bs.filter(b => b.budget !== w.budget).map(breachWords),
+      title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${!n ? '' : over === n ? `${more} over now` : `${more}, ${over ? `${over} of them` : 'not'} over now`}`,
+      others: others.map(breachWords),
       ask: !f.live, can_fix: f.can_fix, fix: f.live, target: f.target, cause: f.cause, why: f.why, last: f.last, refused: f.refused }];
   }
   // context-breakdown S7 (PLAN 5): ONE information row per project while a role of its Context view has an open flag - the worst in the
