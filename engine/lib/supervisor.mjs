@@ -48,7 +48,7 @@ import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
 import { ownDirs } from './scope.mjs';
-import { runTemp, scratchRoot, tempNames } from './scratch.mjs';
+import { leaveRunTemp, runTemp, scratchRoot, tempNames } from './scratch.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
@@ -68,6 +68,7 @@ import { countProcess } from './codeuse.mjs';
 import { timeProcess } from './codetime.mjs';
 
 const NORN_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
+leaveRunTemp();
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const { run, state } = spec;
 // RM-a-92: code use, after the spec names the state; code-heat S4: code time beside it (blocks on: counted and timed together)

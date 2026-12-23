@@ -1,6 +1,6 @@
 // A run's temp folder is its lane's own (engine/lib/scratch.mjs runTemp, set by the supervisor): in the machine's the runs of one PC had left 35.7 GB, and the
 // guard refused their own deletes there. What the guard lets a run do in it: scope.test.mjs; when it goes: clean.test.mjs. FAKE executor, temp dirs only.
-// reads: engine/bin/cmd/run.mjs, engine/lib/supervisor.mjs, engine/lib/bounded.mjs
+// reads: engine/bin/cmd/run.mjs, engine/lib/supervisor.mjs, engine/lib/bounded.mjs, engine/bin/cmd/ops.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { scratchRoot, machineTemp, tempEnv, lanesTemp, runTemp, tempNames } from '../engine/lib/scratch.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
+import { dashCmd } from '../engine/bin/cmd/ops.mjs';
 import { settled } from './helpers/settled.mjs';
 import { waitFor, supervisorAlive } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -53,6 +54,17 @@ test('where the long form has a blank TEMP keeps the given one: Windows hands ou
   fs.mkdirSync(path.join(base, 'a blank', 'kestrel'), { recursive: true }); fs.symlinkSync(path.join(base, 'a blank'), path.dirname(S), 'junction');
   const [temp, , tmpdir] = await saw(S); assert.deepEqual([temp, tmpdir], [own, own]);
   assert.deepEqual(tempNames({ state: S, lane: 'demo' }), [own, path.join(fs.realpathSync.native(base), 'a blank', 'kestrel', 'tmp', 'demo')]);
+});
+
+test('a supervisor and a dashboard started in a run outlive it: each goes back to the machine\'s temp folder, for the run\'s goes with its lane', async () => {
+  const S = mkTmp('run-temp-'), temp = machineTemp(), lane = path.join(path.dirname(S), 'a-lane'), inRun = { TEMP: lane, TMPDIR: lane, NORN_SCRATCH: scratchRoot() }, before = { ...process.env };
+  const back = () => { for (const k of Object.keys(inRun)) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k]; };
+  try {
+    Object.assign(process.env, inRun);
+    assert.deepEqual(await saw(S, { env: { TEMP: '${env:TEMP}', TMPDIR: '${env:TMPDIR}', NORN_SCRATCH: '${env:NORN_SCRATCH}' } }), [temp, before.TMP ?? '', temp, ''], 'the supervisor\'s own, as a run\'s env can name them');
+    const env = { ...inRun }; assert.equal(dashCmd(['--no-such'], env, () => {}, () => {}), 2);
+    assert.deepEqual([env, process.env.TEMP, process.env.TMPDIR, process.env.NORN_SCRATCH], [{ TEMP: temp, TMPDIR: temp }, temp, temp, undefined]);
+  } finally { back(); }
 });
 
 test('what `norn run` starts has git\'s own housekeeping switched off: cut at the run\'s end it would leave its lock in the repository (clean-stores.test.mjs)', async () => {

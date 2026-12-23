@@ -13,6 +13,12 @@ import { createHash } from 'node:crypto';
 export const scratchRoot = (tmp = null, uid = process.getuid?.()) => (tmp === null && process.env.NORN_SCRATCH) || path.join(tmp ?? os.tmpdir(), uid == null ? 'norn' : `norn-${uid}`);
 /** the machine's temp folder, asked in a run too */
 export const machineTemp = () => path.dirname(scratchRoot());
+/** env back to the machine's temp folder, as if it came from no run: for a process that outlives the run it was started in (a supervisor, the dashboard), whose folder goes with its lane */
+export function leaveRunTemp(env = process.env) {
+  if (!env.NORN_SCRATCH) return;
+  env.TEMP = env.TMPDIR = path.dirname(env.NORN_SCRATCH);
+  delete env.NORN_SCRATCH;
+}
 /** the variables that give a child process dir as its temp folder, with Norn's own folder in it (a test file, a suite's file) */
 export const tempEnv = dir => ({ TEMP: dir, TMP: dir, TMPDIR: dir, NORN_SCRATCH: undefined });
 /** the folder, made when it is missing */
