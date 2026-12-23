@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
 import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekReset, modelReadings, readingWindow, accountSpend } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
+import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -188,6 +189,14 @@ test('CHECKIN rendering: generic prompt + project extra, every placeholder fille
   assert.match(txt, /^## 2i\. New work from the roadmap and the directives/m);
   assert.match(txt, /Directives with no action/); assert.match(txt, /horizon `now`/); assert.match(txt, /--queue/);
   assert.match(txt, /The critical path = .*policy\.critical_lanes/);
+});
+
+test('CHECKIN rendering: the context marks are policy.context.checkin (the row that holds the run), never fixed numbers nor the chat\'s row', () => {
+  const t = tmp('meta-ck-ctx-'), p = project(t);
+  const marks = context => fs.readFileSync(renderCheckin({ ...p, policy: { ...p.policy, context } }, {}), 'utf8').match(/^Your context: .*$/m)?.[0];
+  const c = POLICY_DEFAULTS.context.checkin;
+  assert.equal(marks({ controller: { no_new_step_k: 11, handoff_k: 22, hard_max_k: 33 } }), `Your context: start no new step past ~${c.no_new_step_k}k; hand off at ~${c.handoff_k}k; never past ~${c.hard_max_k}k.`);
+  assert.equal(marks({ checkin: { no_new_step_k: 41, handoff_k: 52, hard_max_k: 63 } }), 'Your context: start no new step past ~41k; hand off at ~52k; never past ~63k.');
 });
 
 test('tick: PAUSED exits first; dry tick launches the check-in as RUN kind checkin (FAKE claude); second tick sees it running', async () => {

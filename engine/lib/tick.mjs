@@ -34,6 +34,7 @@ import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMer
 import { watchProbe } from './watch.mjs';
 import { MACHINE_DEFAULTS, capText, syncPolicy, withDefaults, checkinSeat } from './policy.mjs';
 import { profileOf, memoryOf, memoryEnv, knownAgents } from './launchpolicy.mjs';
+import { ctxLimits } from './ctxlimit.mjs';
 import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedModel, fallbackOf } from './launchargs.mjs';
 import { BUILTIN } from './executors.mjs';
 import { ledgerStep } from './ledger.mjs';
@@ -167,13 +168,14 @@ export function launchValues(p, budget = {}, { cat = catalogueOf(p.state), now =
 /** Fill engine/prompts/CHECKIN.md (or o.template: CHECKIN-MINOR.md) + the project's checkin_extra -> the text (usage-context S6: norn_boot and
  * `norn boot` read it without writing, so a boot never overwrites the file a starting check-in reads). */
 export function checkinText(p, { budgetFile, budget = {}, statusFile = path.join(p.state, 'STATUS.md'), metaRoot = path.join(ENGINE, '..'), template = CHECKIN_PROMPT, wake = '(not given)', cv = '' } = {}) {
+  const { no_new_step_k, handoff_k, hard_max_k } = ctxLimits(p.policy, 'checkin');   // policy.context.checkin: the row that holds this run (ctxlimit.mjs ctxRole)
   const v = {
     project: p.name, norn: `node "${fwd(META_CMD)}"`,
     meta_root: fwd(metaRoot), status: fwd(statusFile), budget: fwd(budgetFile || '(none)'),
     ledger: fwd(p.ledger || '(none)'), briefs_dir: fwd(p.briefs_dir || p.root), policy: policyLine(budget),
     agents: knownAgents({ claudeDir: process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), project: p }).join(', ') || 'none: leave --agent out',
     ...launchValues(p, budget),   // GAP-4: the values `norn run` takes, on the launch line (launchargs.mjs refuses any other)
-    rules: (p.rules_read_whole || []).map(fwd).join(', ') || '(none)', wake,
+    rules: (p.rules_read_whole || []).map(fwd).join(', ') || '(none)', wake, no_new_step_k, handoff_k, hard_max_k,
     paths: [['ROOT', p.root], ['STATE', p.state], ['BRIEFS', p.briefs_dir], ['LEDGER', p.ledger]].filter(([, x]) => x).map(([k, x]) => `${k}=${fwd(x)}`).join('  '),
   };
   const fill = (txt, src) => txt.replace(/\{\{(\w+)\}\}/g, (_, k) => { if (!(k in v)) throw new Error(`${src}: unknown placeholder {{${k}}}`); return v[k]; });
