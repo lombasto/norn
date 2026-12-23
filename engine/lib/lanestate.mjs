@@ -456,27 +456,35 @@ export function laneState(s) {
 /** this home's run that took over the stage of run r of another home (a copy: records.mjs copyItems, its lane as a/x), which waits there or was withdrawn:
  *  the newest work run of the same stage on the lane of the same name, created after it (runs: this home's, oldest first) | null */
 export const takenOver = (r, runs) => (([...LIVE, 'withdrawn'].includes(r.state) && r.data?.stage) ? workOf(runs).findLast(x => x.data?.lane === laneNameIn(r.data.lane, r.home) && x.data.stage === r.data.stage && ts(x.created) > ts(r.created)) ?? null : null);
-// a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2). First its work went on here: this home ran
-// the stage that waits there, or ran on the lane of that name after that home parked it (22 December: home a, paused for 10 days, read "1 run queued there -
-// home a moves it next" for four stages merged here a week before); a run that still waits there would do that work twice once that home runs again, and only
-// that home can withdraw it. Then a run live there; the lane's park; its work landed there (its newest
-// merged deliverable, not reverted since: Old, as today's row has it), or - no copy says it - the scan has its branch on main (C1 round 2 F10, a/hand-landing);
-// else its newest run there. Only a run that waits, or work nobody says landed, is that home's to move; a line that rests on an old copy says its age
+// away, 1: its work went on here - this home ran the stage that waits there, or ran on the lane of that name after that home parked it (22 December: home a, paused for 10 days, read "1 run
+// queued there - home a moves it next" for four stages merged here a week before). A run that still waits there would do that work twice once that home runs again, and only that home can
+// withdraw it. last: its newest run there -> the lane's answer | null
+function wentOnHere(c, last) {
+  const { s, park } = c, took = (last && takenOver(last, s.mine)) ?? (park ? workOf(s.mine).findLast(x => ts(x.created) > ts(park.ts)) : null), twice = last?.state === 'queued' ? last.id : null;
+  return took ? c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}${twice ? `; ${twice} still waits in home ${s.home}'s queue: withdraw it there before that home runs again` : ''}`, 'nobody', took.created, twice ? 'away' : 'old') : null;
+}
+// away, 4: its work landed there - its newest merged deliverable, not reverted since, or - no copy says it - the scan has its branch on main (C1 round 2 F10, a/hand-landing) -> { what, since } | null
+function landedThere(dlvs, git) {
+  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = dlvs.map(merged).findLast(Boolean), sha = String(m?.data?.merge_commit ?? '').slice(0, 7);
+  if (m) return { what: m.data?.pr != null ? `landed there as PR #${m.data.pr}` : `landed there on main${sha ? ` (merge ${sha})` : ''}`, since: m.ts };
+  // a reverted deliverable is off main though git ancestry still reads its branch merged (road-hardening S5)
+  const b = dlvs.some(x => lastEv(x, ['revert'])) ? null : git?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
+  return b ? { what: `its branch ${b.name} is on main`, since: tip ? new Date(tip).toISOString() : git.at } : null;
+}
+// a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2), first match wins: 1. its work went on here, and nothing else runs or waits
+// there; 2. a run live there; 3. the lane's park; 4. its work landed there (Old, as today's row has it); 5. its newest run there. Only a run that waits, or work nobody says landed, is that
+// home's to move; a line that rests on an old copy says its age
 function away(c) {
   const { s, l, now, park } = c, h = s.home, a = s.away ?? { runs: [], dlvs: [] }, there = a.runs.filter(x => x.state !== 'filled').sort((x, y) => ts(x.created) - ts(y.created)), last = there.at(-1) ?? null;
   const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
-  const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), took = live.length ? null : (last && takenOver(last, s.mine)) ?? (park ? workOf(s.mine).findLast(x => ts(x.created) > ts(park.ts)) : null);
-  if (took) { const twice = last?.state === 'queued' ? last.id : null;
-    return c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}${twice ? `; ${twice} still waits in home ${h}'s queue: withdraw it there before that home runs again` : ''}`, 'nobody', took.created, twice ? 'away' : 'old'); }
+  const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), here = live.length ? null : wentOnHere(c, last);
+  if (here) return here;
   const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayOf(s.copied)})` : '';
   if (live.length && !aged) c.until.push(s.copied + D);
   for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why)), park.ts);
-  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = a.dlvs.map(merged).findLast(Boolean), sha = String(m?.data?.merge_commit ?? '').slice(0, 7);
-  if (m) return said(m.data?.pr != null ? `landed there as PR #${m.data.pr}` : `landed there on main${sha ? ` (merge ${sha})` : ''}`, m.ts, { group: 'old' });
-  // a reverted deliverable is off main though git ancestry still reads its branch merged (road-hardening S5)
-  const b = a.dlvs.some(x => lastEv(x, ['revert'])) ? null : s.git?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
-  if (b) return said(`its branch ${b.name} is on main`, tip ? new Date(tip).toISOString() : s.git.at, { group: 'old' });
+  const on = landedThere(a.dlvs, s.git);
+  if (on) return said(on.what, on.since, { group: 'old' });
   return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayOf(endMs(last) || last.updated)}`, last.updated, home) : said('no run of it known here', undefined, home);
 }
 
