@@ -49,11 +49,13 @@ const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 const within = (t, time, span) => { const d = t - Date.parse(time ?? ''); return d >= 0 && d < span; };
 // the log never stops a removal: a full disk is when the space is needed most
 const note = (state, row) => { try { appendLines(logFile(state), [row]); } catch { /* the folder goes all the same */ } };
-/** the log's removals: [{ ts, step, path, bytes, by, lane, branch, head, end (gone | left | null: the pass stopped in it) }] */
+/** the log's removals: [{ ts, step, path, note, bytes, by, lane, branch, head, end (gone | left | null: the pass stopped in it) }]. Two passes at once both begin on a path, and one that
+ *  was killed leaves its start open: until a removal has ended a further start on its path is the same one, and gone ends it whatever else was said */
 export function removals(state) {
   const out = [], open = new Map();
   for (const l of jsonLines(textOf(logFile(state)))) {
-    if (l.act === 'start') { const r = { ...l, end: null }; out.push(r); open.set(l.path, r); } else if (open.has(l.path)) { open.get(l.path).end = l.act; open.delete(l.path); }
+    const r = open.get(l.path);
+    if (l.act !== 'start') { if (r) r.end = l.act; if (l.act === 'gone') open.delete(l.path); } else if (!r || r.end) { const n = { ...l, end: null }; out.push(n); open.set(l.path, n); }
   }
   return out;
 }

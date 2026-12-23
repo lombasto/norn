@@ -251,6 +251,13 @@ test('a full disk: the pass goes on without its marks, to the machine\'s stores 
   assert.deepEqual([look.rows.length, look.notice, has(path.join(late.p.state, 'clean.json'))], [4, null, false]);
 });
 
+test('the log: a removal that two passes began at once, or a killed one and the next, is one, and it is over when the path is gone', () => {
+  const f = plain(), lines = [['two', 'start', 'tick'], ['two', 'start', 'owner'], ['two', 'left'], ['two', 'gone'], ['killed', 'start', 'tick'], ['killed', 'start', 'tick'], ['killed', 'gone'], ['held', 'start', 'tick'], ['held', 'left'], ['held', 'start', 'tick'], ['held', 'gone'], ['open', 'start', 'tick']];
+  fs.writeFileSync(path.join(f.p.state, 'clean.jsonl'), lines.map(([path, act, by]) => JSON.stringify({ ts: new Date(T0).toISOString(), path, act, ...(by ? { by, bytes: 1024 } : { why: 'in use' }) }) + '\n').join(''));
+  assert.deepEqual(removals(f.p.state).map(r => [r.path, r.by, r.end]), [['two', 'tick', 'gone'], ['killed', 'tick', 'gone'], ['held', 'tick', 'left'], ['held', 'tick', 'gone'], ['open', 'tick', null]]);
+  tickClean(f.p, { steps: [], ...f.at(0) }); assert.match(cleanDoctorLines(f.p, T0)[0].text, /; 3 removed in 7 days \(3\.0 KB\)$/);
+});
+
 test('work at risk: a step that fails or is cut keeps its own last list, for the digest', () => {
   const f = plain(), at = n => path.join(f.p.state, n), says = () => heldWork(f.p.state).map(h => [path.basename(h.path), h.why]); for (const n of ['a', 'b', 'c']) fs.mkdirSync(at(n));
   const risk = (n, why) => ({ path: at(n), why, risk: true }), pass = (h, one, two) => tickClean(f.p, { steps: [{ name: 'one', rows: one }, { name: 'two', rows: two }], ...f.at(h * H) });
