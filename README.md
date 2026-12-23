@@ -14,7 +14,7 @@ scheduled check-in reviews what finished and starts what is next, and you answer
   Over the rate cap you can lift its hold for a while (`norn rate lift --why W`, 2 h by default); the lift is recorded and ends by itself.
   A run can be queued behind other runs, a question, a directive or a merge (`norn run --queue`, `--after`). `norn guard` compares live runs
   with their peers and raises an alarm on one that spends far more.
-- **Hand-offs.** Each agent role has three context marks (for an implementer 90k, 110k and 150k tokens by default): start no new
+- **Hand-offs.** Each agent role has three context marks (for an implementer 270k, 300k and 350k tokens by default): start no new
   step, hand off, hard stop. At the hand-off mark the agent writes a hand-off and a fresh session continues from it, so a long
   task does not re-read one huge conversation on every turn.
 - **Check-ins.** `norn tick` is one short agent turn, run by the OS scheduler and after each event. It reviews finished runs,
