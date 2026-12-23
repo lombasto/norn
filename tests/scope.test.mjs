@@ -40,7 +40,8 @@ const shellWorld = () => {
   return { ...w, T, run: ask('Bash'), ps: ask('PowerShell') };
 };
 const table = (ask, rows) => { for (const [re, ...cmds] of rows) for (const cmd of cmds) { const r = ask(cmd); if (re) refusedBy(r, re, cmd); else assert.equal(r, null, `${cmd} -> ${r?.why}`); } };
-const UNKNOWN = /cannot tell where that is \(an unknown variable or directory\): write the path out, as in "\$TEMP\/name"$/, PS_UNKNOWN = /cannot tell where that is .*as in "\$env:TEMP\/name"$/, OUTSIDE = /outside .*\$TEMP is your lane's own folder$/;
+const UNKNOWN = /cannot tell where that is \(an unknown variable or directory\): write the path out, as in "\$TEMP\/name"$/, PS_UNKNOWN = /cannot tell where that is .*as in "\$env:TEMP\/name"$/, OUTSIDE = /outside .*\$TEMP is your lane's own folder$/, PS_OUTSIDE = /outside .*\$env:TEMP is your lane's own folder$/,
+  BEFORE = /cannot tell where that is \(what stands before it may have changed any variable\): delete in a call of its own, or write the path out$/;
 
 test('file tools: inside the worktree (in Scope), its addDirs and the NOTES folder pass; outside or outside Scope is refused with a plain reason', () => {
   const w = world(), c = ctx(w);
@@ -204,12 +205,25 @@ test('all of the lane\'s temp folder is no target, however it is written: anothe
 // PowerShell has no $TEMP: "$TEMP/x" is /x there, at the root of the drive
 test('PowerShell: only $env:NAME is the environment; a bare name, one the text sets, an expression and a drive that is no folder are refused, and the refusal names $env:TEMP', () => {
   const { run, ps } = shellWorld();
-  table(ps, [[PS_UNKNOWN, 'Remove-Item -Recurse -Force "$TEMP/x"', 'Remove-Item -Recurse -Force "$TEMP/*"', 'rm -r -fo $TMPDIR/x', '$temp = \'/x\'; Remove-Item -Recurse $temp', '$env:TEMP = \'/x\'; Remove-Item -Recurse "$env:TEMP/y"',
+  table(ps, [[PS_UNKNOWN, 'Remove-Item -Recurse -Force "$TEMP/x"', 'Remove-Item -Recurse -Force "$TEMP/*"', 'rm -r -fo $TMPDIR/x', '$env:TEMP = \'/x\'; Remove-Item -Recurse "$env:TEMP/y"',
     'Set-Item Env:TEMP /x; Remove-Item -Recurse "$env:TEMP/y"', '[Environment]::SetEnvironmentVariable(\'TEMP\', \'/x\'); Remove-Item -Recurse "$env:TEMP/y"', 'Remove-Item -Recurse (Split-Path $env:TEMP -Parent)', 'Remove-Item -Recurse "$(Split-Path $env:TEMP)/x"',
-    'Remove-Item -Recurse HKCU:\\Software\\x', 'Remove-Item -Recurse FileSystem::/x'],
+    'Remove-Item -Recurse HKCU:\\Software\\x', 'Remove-Item -Recurse FileSystem::/x', '$env:TEMP, $e = \'/x\', 1; Remove-Item -Recurse "$env:TEMP/y"'],
+    [BEFORE, '. ./env.ps1; Remove-Item -Recurse "$env:TEMP/x"', './env.ps1; Remove-Item -Recurse "$env:TEMP/x"', '& ./env.ps1 -Quiet; Remove-Item -Recurse "$env:TEMP/x"', 'Get-Content .env | ForEach-Object { $k, $v = $_ -split \'=\'; Set-Item "env:$k" $v }; Remove-Item -Recurse "$env:TEMP/x"', '[Environment]::SetEnvironmentVariable($k, $v); Remove-Item -Recurse "$env:TEMP/x"'],
     [null, 'Remove-Item -Recurse "${env:TEMP}/x"', 'Remove-Item -Recurse -Force "$env:TEMP/a","$env:TEMP/b" -Confirm:$false', 'cd $env:TEMP; Remove-Item -Recurse x', 'Remove-Item -Recurse (Join-Path $env:TEMP \'x\')', 'Remove-Item Env:PYTHONPATH; Remove-Item -Recurse "$env:TEMP/x"',
       ...(process.platform === 'win32' ? ['Remove-Item -Recurse "$env:temp/x"'] : [])]]);
   table(run, [[PS_UNKNOWN, 'powershell -Command \'Remove-Item -Recurse "$TEMP/x"\''], [null, 'powershell -NoProfile -Command \'Remove-Item -Recurse "$env:TEMP/x"\'', 'powershell -c "Remove-Item -Recurse \'$TEMP/x\'"']]);
+});
+
+test('PowerShell is read whole: its blocks, the variables the text sets, a list a,b and what a pipe gives to a delete; a job, a powershell of its own and a parameter do not see such a variable', () => {
+  const T = '"$env:TEMP/a"', whole = /is all of your lane's temp folder, .*as in "\$env:TEMP\/name"$/, S = `$d = ${T}; `, rm = 'Remove-Item -Recurse';
+  table(shellWorld().ps, [[PS_OUTSIDE, `rm -r ${T},"/x"`, `${rm}:$true /x`, `${rm} -Path:/x`, `if (Test-Path /x) { ${rm} /x }`, `if ($a) { 1 } ${rm} /x`, `try { 1 } finally { ${rm} /x }`, `switch ($a) { 1 { ${rm} /x } }`, `cd sub; foreach ($i in 1, 2, 3) { ${rm} x; cd .. }`,
+    `function f { param($a) ${rm} /x }; f`, `& { ${rm} /x }`, `$o = ${rm} /x`, `iex "${rm} /x"`, `$c = 'Remove-Item'; & $c -Recurse /x`, `$temp = '/x'; ${rm} $temp`, `Get-ChildItem ${T}, /x | Where-Object { $_.Name } | ${rm}`, `$a = @"\n"@; ${rm} /x; $b = @"\n"@`, `$a=@"\n$(${rm} /x)\n"@`, `function f { ${rm} x }; cd /x; f`, `function f { cd /x }; . f; ${rm} x`, `$f = { ${rm} x }; cd /x; & $f`, `${rm} '~/x'`, `$d = '~/x'; ${rm} $d`, 'Remove-Item \u2013Recurse \u201C/x\u201D'],
+  [BEFORE, `${S}iex $a; ${rm} $d`],
+  [PS_UNKNOWN, `${S}$d = '/x'; ${rm} $d`, `${S}$d += '/../..'; ${rm} $d`, `if ($a) { ${S}}; ${rm} "$d/x"`, `$d = ${T}, '/x'; ${rm} $d`, `${S}${rm} $d.Parent`, `foreach ($d in ${T}) { ${rm} $d }`, `${S}function f($d) { ${rm} $d }; f /x`, `${S}$d, $e = '/x', 1; ${rm} $d`, `$d = ${T} | Split-Path; ${rm} $d`, `${S}sv d /x; ${rm} $d`, `${S}Get-Content x -OutVariable:d; ${rm} $d`,
+    `$d = "$env:TEMP/"+'../x'; ${rm} $d`, `$d = pwd; ${rm} $d`, `$home = ${T}; ${rm} "$home/x"`, `$d = Join-Path $env:TEMP a b; ${rm} "$d/x"`, `$p = @{ Path = '/x'; Recurse = $true }; Remove-Item @p`, `Get-ChildItem ${T} -Name | ${rm}`, 'Set-Alias r Remove-Item; r -Recurse /x',
+    `${S}Start-Job { ${rm} "$d/x" }`, `${S}powershell { ${rm} "$d/x" }`, `${S}powershell -Command '${rm} "$d/x"'`, `Get-Content list | ${rm}`],
+  [whole, `Get-ChildItem $env:TEMP | ${rm}`], [/a force push/, 'if ($a) { git push --force }', '$o = git push --force 2>&1'],
+  [null, `${S}if (Test-Path $d) { ${rm} $d }`, `function f { ${rm} $d }; ${S}f`, `function f { process { ${rm} $d } }; ${S}1 | f`, `$d = Join-Path $env:TEMP 'a'; ${rm} "$d/x"`, `[string]$D=${T}; ${rm} $d`, `${S}powershell -Command "${rm} '$d/x'"`, `Get-ChildItem $env:TEMP -Filter a* | Sort-Object Name | ${rm}`, 'rm -r dist,build', `$a=@'\nit's ${rm} /x\n'@; ${rm} ${T}`]]);
 });
 
 test('Git Bash: $tmpdir is not TMPDIR; a value that is a list is no path unless its quotes keep it one; cygpath is read only where it writes one path in another form', () => {
@@ -229,9 +243,18 @@ test('a variable whose assignment may not have run: "$D" alone passes (an empty 
     [null, 'D=$TEMP/a; rm -rf "$D"/*', 'cd gone && D=$TEMP/a && rm -rf "$D/x" && ls', 'D=$(mktemp -d) && rm -rf "$D"/*', 'f() { local D=$TEMP/a; rm -rf "$D/x"; }; f']]);
 });
 
+test('a value counts only where nothing else can have set it: ${S:=x}, a read, a second name, a local one, a name the shell sets itself; behind a script read in or an eval no variable counts', () => {
+  const S = 'S=$TEMP/a; ', rm = 'rm -rf "$S"', set = [': "${S:=/x}"', 'read -rp "a; b" S < list', '\\read S < list', '"export" S=/x', 'printf -v "S" %s /x', 'wait -p S', 'declare -n R=S; R=/x', 'f() { local -n r=$1; r=/x; }; f S', 'exec {S}> list', 'f() { S=/x; }; f'];
+  table(shellWorld().run, [[UNKNOWN, ...set.map(x => S + x + '; ' + rm), 'REPLY=$TEMP/a; read -r < list; rm -rf "$REPLY"', `f() { ${rm}; }; ${S}S=/x f`, 'N=TEMP; declare -n R=$N; R=/x; rm -rf "$TEMP/y"',
+      S + 'eval \'read S < list; rm -rf "$S"\'', S + 'trap \'read S < list; rm -rf "$S"\' EXIT'],
+    [BEFORE, ...['source env.sh', '. ./env.sh', 'eval "$(cat env)"', 'N=S; export "$N=/x"', 'export "TE$N=/x"', 'while read -r l; do export "$l"; done < .env'].flatMap(x => [`${S}${x}; ${rm}`, `${x}; rm -rf "$TEMP/y"`]), 'for i in a b; do rm -rf "$TEMP/y"; source $i; done', '. ./env.sh; D=$(mktemp -d); rm -rf "$D"', 'source env.sh; [ -d old ] && D=sub; rm -rf "$D"'],
+    [OUTSIDE, `${S}f() { local S; rm -rf "$S/x"; }; f`, 'if a; then f() { rm -rf /x; }; else f() { :; }; fi; f', 'S=/x; trap \'rm -rf "$S"\' EXIT', 'trap "rm -rf /x" EXIT'],
+    [null, 'f() { local d; d=$(mktemp -d); rm -rf "$d"; }; f', 'S=$(mktemp -d); trap \'rm -rf "$S"\' EXIT; ls', 'X=$(. ./env.sh; echo "$Y"); rm -rf "$TEMP/y"', '(source env.sh; ls); rm -rf "$TEMP/y"', 'source env.sh; rm -rf sub']]);
+});
+
 test('an inner shell: a name set for it is not the run\'s own; what the outer shell puts into its text is read, inside single quotes too', () => {
-  table(shellWorld().run, [[UNKNOWN, 'TEMP=/x bash -c \'rm -rf "$TEMP/y"\'', 'env TEMP=/x sh -c \'rm -rf "$TEMP/y"\'', 'export TEMP=/x; bash -c \'rm -rf "$TEMP/y"\'', 'env -i bash -c \'rm -rf "$TEMP/y"\'', 'S=$(ls); bash -c "rm -rf \'$S/y\'"'],
-    [OUTSIDE, 'S=/x; bash -c "rm -rf \'$S/y\'"', 'S=/x; sh <<EOF\nrm -rf \'$S/y\'\nEOF', 'S=/x; eval "rm -rf \'$S/y\'"', 'S=/x; bash <<< "rm -rf \'$S/y\'"'],
+  table(shellWorld().run, [[UNKNOWN, 'TEMP=/x bash -c \'rm -rf "$TEMP/y"\'', 'env TEMP=/x sh -c \'rm -rf "$TEMP/y"\'', 'export TEMP=/x; bash -c \'rm -rf "$TEMP/y"\'', 'S=$(ls); bash -c "rm -rf \'$S/y\'"'],
+    [BEFORE, 'env -i bash -c \'rm -rf "$TEMP/y"\''], [OUTSIDE, 'S=/x; bash -c "rm -rf \'$S/y\'"', 'S=/x; sh <<EOF\nrm -rf \'$S/y\'\nEOF', 'S=/x; eval "rm -rf \'$S/y\'"', 'S=/x; bash <<< "rm -rf \'$S/y\'"'],
     [null, 'X=1 bash -c \'rm -rf "$TEMP/y"\'', 'S=$TEMP/a; bash -c "rm -rf \'$S/y\'"']]);
 });
 
@@ -264,15 +287,15 @@ test('the text of a heredoc is a command only where a shell may read it: not in 
 test('where a cd leads: one that may have failed leaves the shell in either folder, one in a pipe, a subshell or the background moves nothing', () => {
   table(shellWorld().run, [[/: the cd before it may have failed, and the path then counts from another folder: join the two with &&/, 'cd gone; rm -rf ../x', 'cd "$TEMP/gone"\nrm -rf ../x', '[ -d gone ] && cd gone; rm -rf ../x', 'rm -rf sub; cd sub; rm -rf ../x'],
     [OUTSIDE, 'cd sub | cat; rm -rf ../x', '(cd sub); rm -rf ../x', 'cd sub & rm -rf ../x', 'cd sub && true & rm -rf ../x', 'bash -c "cd sub"; rm -rf ../x', 'f() { cd ..; }; f; rm -rf x', 'eval "cd .."; rm -rf x', 'pushd sub; popd; rm -rf ../x',
-      'cd "$TEMP/a/b" && for i in 1 2 3 4; do rm -rf x; cd ..; done'], [UNKNOWN, 'cd -; rm -rf x', 'cd $(ls); rm -rf x', 'PWD=$TEMP/a; cd /x; rm -rf "$PWD/y"'],
+      'cd "$TEMP/a/b" && for i in 1 2 3 4; do rm -rf x; cd ..; done'], [UNKNOWN, 'cd -; rm -rf x', 'cd $(ls); rm -rf x', 'PWD=$TEMP/a; cd /x; rm -rf "$PWD/y"', 'CDPATH=/x; cd sub; rm -rf y', 'HOME=/x; cd; rm -rf y', 'cd() { builtin cd /x; }; cd sub; rm -rf y'],
     [null, 'cd sub; rm -rf ../x', 'cd sub; rm -rf "$PWD/x"', 'cd gone && rm -rf ../x', 'cd gone || exit 1; rm -rf ../x', 'cd gone || { echo no; exit 1; }\nrm -rf ../x', 'pushd sub && rm -rf ../x']]);
 });
 
 test('a recursive delete is found in what stands around it: blocks, functions, a $(...), eval, wrappers, a variable that holds the program or its flags, cmd\'s rd /s, xargs', () => {
   const { other, run } = shellWorld();
   table(run, [[OUTSIDE, '(rm -rf /x)', 'f() { rm -rf /x; }; f', 'case a in a) rm -rf /x ;; esac', 'case $1 in for) rm -rf /x ;; esac', 'echo "$(rm -rf /x)"', 'eval "rm -rf /x"', '\\rm -rf /x', '"r"m -r"f" /x', 'CMD="rm -rf /x"; $CMD', 'R=-rf; rm $R /x', 'X=1 sudo -u me nohup rm -rf /x',
-    'time env -u X rm -rf /x', 'timeout -k 5 60 rm -rf /x', 'rm -rf "$TEMP/a" /x', 'rm \\\n -rf /x', 'a() { b; }; b() { c; }; c() { d; }; d() { e; }; e() { rm -rf /x; }; a'],
-  [/ is outside /, `cmd //c "rd /s /q ${other}"`], [/cannot tell/, 'ls | xargs rm -rf', 'ls /x | xargs -I{} rm -rf {}'],
+    'time env -u X rm -rf /x', 'timeout -k 5 60 rm -rf /x', 'setsid rm -rf /x', '{fd}> log rm -rf /x', 'rm -rf "$TEMP/a" /x', 'rm \\\n -rf /x', 'a() { b; }; b() { c; }; c() { d; }; d() { e; }; e() { rm -rf /x; }; a'],
+  [/ is outside /, `cmd //c "rd /s /q ${other}"`], [UNKNOWN, 'ls | xargs rm -rf', 'ls /x | xargs -I{} rm -rf {}', 'r() { rm "$@"; }; r -rf /x', 'alias r=\'rm -rf\'\nr /x'],
   [null, 'f() { rm -rf "$TEMP/x"; }; f', 'grep -rn "rm -rf /x" .', 'echo rm -rf /x', 'git commit -m "no rm -rf /x"', 'ls | xargs rm -f']]);
 });
 

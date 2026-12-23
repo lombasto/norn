@@ -263,15 +263,11 @@ const UP = /(^|[\\/])\.\.([\\/]|$)/;
 /** is a path, as it is written, in one of the folders? Compared step by step upwards: only the disk can read a short name (LONGNA~1), and it follows a link on the way */
 const within = (p, own) => own.includes(norm(p)) || (path.dirname(p) !== p && within(path.dirname(p), own));
 /** where a path leads on the disk. Each step is taken there, as the system does it: `..` behind a link is the folder above the link's target */
-function onDisk(from, p) {
-  let d = path.isAbsolute(p) ? path.parse(path.resolve(p)).root : realPath(from);
-  for (const k of p.slice(path.parse(p).root.length).split(/[\\/]+/)) d = k === '..' ? path.dirname(d) : k === '' || k === '.' ? d : realPath(path.join(d, k));
-  return d;
-}
+const onDisk = (from, p) => p.slice(path.parse(p).root.length).split(/[\\/]+/).reduce((d, k) => realPath(path.join(d, k)), path.isAbsolute(p) ? path.parse(path.resolve(p)).root : from);
 /** does a pattern find anything outside the folders `own`? A link leads there: "$TEMP"/copy/*\/ goes into every folder. dir: where it begins; parts: the pattern, one per folder ('' = what is in it) */
 function strays(dir, [part, ...more], own) {
   const out = !own.some(r => under(dir, r)), g = part.search(PATTERN), name = fold(plain(g < 0 ? part : part.slice(0, g)));
-  if (!part && !more.length) return out;
+  if (!part) return out;
   let found;
   try { found = fs.readdirSync(dir, { withFileTypes: true }).filter(e => (g < 0 ? fold(e.name) === name : fold(e.name).startsWith(name))); } catch { return false; /* no folder there: it finds nothing */ }
   return more.length ? found.some(e => strays(e.isSymbolicLink() ? norm(realPath(path.join(dir, e.name))) : `${dir}/${fold(e.name)}`, more, own)) : out && found.length > 0;
@@ -283,9 +279,9 @@ function fault(w, sh, c) {
   if (!paths || paths.includes(null)) return 'unknown';
   for (const t of paths) {
     // a pattern counts from the folder before it: "$TEMP"* is one in the folder above. `..` behind a pattern can lead anywhere
-    const g = t.search(PATTERN), head = g < 0 ? t : t.slice(0, g).replace(/[^\\/]*$/, ''), rest = t.slice(head.length), dir = plain(head) || '.';
+    const g = t.search(PATTERN), head = g < 0 ? t : t.slice(0, g).replace(/[^\\/]*$/, ''), rest = t.slice(head.length), dir = plain(head);
     if (UP.test(rest) || (!sh.cwd && !path.isAbsolute(dir))) return 'unknown';
-    const into = g >= 0 || /(^|[\\/])\.{0,2}$/.test(dir);   // what is in the folder goes; else the word itself, and of a link only the link
+    const into = /(^|[\\/])\.{0,2}$/.test(dir);   // what is in the folder goes; else the word itself, and of a link only the link
     for (const from of path.isAbsolute(dir) ? ['.'] : sh.cwd) {
       const abs = path.resolve(from, dir), at = norm(into ? onDisk(from, dir) : path.join(onDisk(from, path.dirname(dir)), path.basename(abs)));
       if (at === temp && !/[\p{L}\p{N}]/u.test(plain(rest).replace(/\[[^\]]*\]/g, ''))) return 'whole';
@@ -305,17 +301,21 @@ function checkTarget(w, sh, c) {
     [empty && passes({ vars: set }), `: $${empty} is empty where its assignment did not run, and the path then begins at the root: write "\${${empty}:?}" for it, which ends the command there`],
     [sh.cwd?.length > 1 && passes({ cwd: sh.cwd.slice(-1) }), `: the cd before it may have failed, and the path then counts from another folder: join the two with &&, or write the path out, as in "${T}/name"`],
     [bad === 'unknown' && loop, `: Norn cannot tell where that is ($${loop} changes in a loop): write the names out, as in \`rm -rf dist build\``],
+    [bad === 'unknown' && !sh.env, ': Norn cannot tell where that is (what stands before it may have changed any variable): delete in a call of its own, or write the path out'],
     [bad === 'unknown', `: Norn cannot tell where that is (an unknown variable or directory): write the path out, as in "${T}/name"`],
     [bad === 'whole', ` is all of your lane's temp folder, and another run of the lane may work in it: delete there by name, as in "${T}/name"`],
     [bad === 'link', ` goes through a link that leads outside this run's working directories (${dirs}): delete the link itself, with no slash behind it`],
     [true, ` is outside this run's working directories (${dirs}): delete only inside those; ${T} is your lane's own folder`]].find(([is]) => is);
   return no('H-rm-outside', `rm -r ${text}${why}`);
 }
+/** a delete -> the refusal when it is recursive and one of its targets has a fault, or null. PowerShell writes a list a,b (cmd reads one too) and -Path:x in one word; its @name can hold any
+ *  words, a flag too, and so can bash's "$@" */
 function checkRm(name, words, sh, c) {
-  const a = words.map(plain), end = a.indexOf('--'), opts = words.flatMap(w => (expand(w, sh, 'value') ?? [w]).map(plain));   // a flag can stand in a variable
+  const opts = words.flatMap(w => (expand(w, sh, 'value') ?? [w]).map(plain));   // a flag can stand in a variable
   const ps = !/^rm(dir)?$/.test(name) || opts.some(x => /^-(recurse|force|path|literalpath)$/i.test(x)), cmd = sh.ps && opts.some(x => /^\/\/?s$/i.test(x));   // cmd: rd /s /q
-  if (!cmd && !opts.some(x => (ps ? /^-r(e(c(u(r(s(e)?)?)?)?)?)?$/i : /^--r|^-[^-]*r/i).test(x))) return null;
-  const targets = words.filter((w, k) => !(a[k].startsWith('-') || (cmd && /^\/\/?\w$/.test(a[k]))) || (end >= 0 && k > end)).flatMap(w => (ps ? w.split(',').filter(plain) : [w]));
+  if (!cmd && !opts.some(x => (ps ? /^-r(e(c(u(r(s(e)?)?)?)?)?)?(:|$)/i : /^--r|^-[^-]*r/i).test(x) || (sh.ps ? /^@\w/ : /^\$[@*]$/).test(x))) return null;
+  const all = words.map(w => w.replace(/^-[lp]\w*:/i, '')), a = all.map(plain), end = a.indexOf('--');
+  const targets = all.filter((w, k) => !(a[k].startsWith('-') || (cmd && /^\/\/?\w$/.test(a[k]))) || (end >= 0 && k > end)).flatMap(w => (sh.ps ? w.split(',').filter(plain) : [w]));
   for (const w of targets) { const r = checkTarget(w, sh, c); if (r) return r; }
   return null;
 }
@@ -361,7 +361,7 @@ export const hookRulesDir = projectDir => path.join(projectDir, 'rules', 'hooks'
 export const projectDirOf = spec => (spec?.ctx_from ? path.dirname(path.resolve(spec.ctx_from)) : null);
 const FIXTURE_WT = path.resolve(os.tmpdir(), 'norn-hook-fixture');   // a fixture payload's relative paths resolve here
 
-/** a command line -> every command it runs as a word array: wrappers stripped, a shell's -c and cmd's /c (/k) read again, 4 deep */
+/** a command line -> every command it runs as a word array: wrappers stripped, a shell's -c and cmd's /c (/k) read again */
 export const commandsOf = (cmd, ps = false) => [...runs(String(cmd), shell({ ps }))].map(x => x.ws.map(plain));
 // every string of a tool input (norn-hook reads the same: hook-rs main.rs holds_needle)
 const strsOf = v => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strsOf) : []);
