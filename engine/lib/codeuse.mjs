@@ -18,7 +18,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ENGINE, metaRoot, pathKey, fwd, loadMachine, loadProject } from './config.mjs';
 import { renameRetry } from './atomic.mjs';
-import { machineTemp } from './scratch.mjs';
+import { inTemp, machineTemp } from './scratch.mjs';
 import { servedFile } from './dashserved.mjs';
 
 // every: one run in N is counted (its line has w: N); blocks: per-block counts beside the function counts. Set from S1's gate
@@ -49,17 +49,18 @@ const stamp = f => { const s = fs.statSync(f); return [s.mtimeMs, s.size]; };
 const fresh = files => { try { return files.every(([f, m, z]) => { const [m2, z2] = stamp(f); return m2 === m && z2 === z; }); } catch { return false; /* a file gone or an entry not of the shape: a miss, the rule runs */ } };
 
 /** the rule with its reason -> { home: { name, state, root, file } | null, why } */
-function homeWhy(env, argv, { tmp = machineTemp(), engine = ENGINE } = {}) {
+function homeWhy(env, argv, { tmp = null, engine = ENGINE } = {}) {
+  const temp = p => (tmp ? under(p, tmp) : inTemp(p));   // tmp: a test's; else the machine's and the lanes', which a Mac has apart
   if (env.NODE_TEST_CONTEXT || env.META_TEST_OWNER) return { home: null, why: 'a test process' };
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
-  if (under(root, tmp)) return { home: null, why: 'META_ROOT is under the temp folder' };
+  if (temp(root)) return { home: null, why: 'META_ROOT is under the temp folder' };
   if (!fs.existsSync(mf)) return { home: null, why: 'no machine file' };
   const i = argv.indexOf('--state'), given = (i >= 0 ? argv[i + 1] : undefined) ?? env.META_STATE ?? env.META_RUN_STATE;
-  if (given && under(given, tmp)) return { home: null, why: 'its state is under the temp folder' };
+  if (given && temp(given)) return { home: null, why: 'its state is under the temp folder' };
   // the cache after the env checks (a test or a temporary state never reads or writes it); an entry holds while the files it read are
   // unchanged. Each file is stamped before it is read, so a change during the read is a miss next time. An unreadable file is no
   // answer to keep: the next run tries again
-  const cf = path.join(root, 'local', 'code-rule.json'), key = `${fwd(engine)}\n${fwd(tmp)}`, all = readCache(cf), hit = all[key];
+  const cf = path.join(root, 'local', 'code-rule.json'), key = `${fwd(engine)}\n${fwd(tmp ?? machineTemp())}`, all = readCache(cf), hit = all[key];
   if (hit && Array.isArray(hit.files) && fresh(hit.files)) return { home: hit.home, why: hit.why };
   const files = [], read = f => { try { files.push([f, ...stamp(f)]); } catch { files.push([f, -1, -1]); /* the loader says why */ } return f; }, kept = a => { delete all[key]; all[key] = { files, ...a }; writeCache(cf, keep(all, RULE_KEEP)); return a; };
   try {
@@ -67,7 +68,7 @@ function homeWhy(env, argv, { tmp = machineTemp(), engine = ENGINE } = {}) {
     for (const { config } of machine.projects || []) {
       const p = loadProject(read(config), { home: machine.home, meta: root });
       if (!under(engine, p.root)) continue;
-      if (under(p.state, tmp)) return kept({ home: null, why: `${p.name}'s state is under the temp folder` });
+      if (temp(p.state)) return kept({ home: null, why: `${p.name}'s state is under the temp folder` });
       // policy.code.use, default true (policy.mjs POLICY_DEFAULTS.code.use): the project file's own policy, as config.mjs loads it
       if (p.policy?.code?.use === false) return kept({ home: null, why: `policy.code.use is off for ${p.name}` });
       return kept({ home: { name: p.name, state: fwd(p.state), root: fwd(path.resolve(p.root)), file: p.file }, why: 'counting for ' + p.name });
