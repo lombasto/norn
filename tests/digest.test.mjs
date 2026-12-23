@@ -115,6 +115,18 @@ test('digest sec 4: a bad end somebody dealt with is not listed (a review that a
   assert.deepEqual(ids(dg(state).sections.ended).sort(), [read, waits, alone].sort());
 });
 
+test('digest sec 4: a run the sweep closed days later ended when it was lost - out of the window from then on, and a run of its stage started in between took over', () => {
+  const state = path.join(tmp('meta-dg3c-'), 'state', 'demo'), H1 = 60, late = { outcome: 'crash', exit: null, outcome_source: 'sweep', why: 'lost: machine rebooted; supervisor and executor gone, no end record' };
+  const lost = (id, min) => record(state, { kind: 'run', ev: 'lost', id, by: 'status', data: { why: 'machine rebooted', cause: 'boot' } }, { now: at(min), run: null });
+  const old = start(state, 0, { lane: 'l-old', stage: 'S1' }).id, went = start(state, 1, { lane: 'l-went', stage: 'S1' }).id, alone = start(state, 2, { lane: 'l-alone', stage: 'S1' }).id;
+  lost(old, 10); lost(went, 40 * H1); lost(alone, 40 * H1);
+  start(state, 41 * H1, { lane: 'l-went', stage: 'S1' });
+  for (const id of [old, went, alone]) end(state, id, 50 * H1, late);
+  const rows = dg(state, { min: 73 * H1 }).sections.ended;
+  assert.deepEqual(ids(rows), [alone], 'lost 72 h 50 min ago: out, whenever the sweep closed it; a new run on the stage: nothing waits');
+  assert.deepEqual([rows[0].ended, rows[0].hours, rows[0].outcome], [new Date(T0 + 40 * 3600e3).toISOString().replace('.000Z', 'Z'), 33, 'crash'], 'when it was lost, what the end says');
+});
+
 test('digest sec 3 + 5: owner_only open questions first (oldest first), then open, then answered; a young directive no DEC / RUN cites', () => {
   const state = path.join(tmp('meta-dg4-'), 'state', 'demo');
   const q = (min, title, data = {}) => record(state, { kind: 'question', ev: 'create', by: 'controller', data: { title, lane: 'x', ...data } }, { now: at(min), run: null });

@@ -42,7 +42,7 @@ import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
-import { LIVE, endEv } from './runchain.mjs';
+import { LIVE, endEv, runEnd } from './runchain.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
@@ -103,15 +103,15 @@ function handled(r, { items, cited }) {
 function ended(runs, { now, facts, items, cited }) {
   const rows = [];
   for (const r of runs) {
-    const e = endEv(r);
-    if (!e || now - Date.parse(e.ts) > WINDOW_H * H) continue;
+    const e = endEv(r), at = runEnd(r)?.ts;   // what the last event says, and when the run stopped: a stage started after that took over
+    if (!e || now - Date.parse(at) > WINDOW_H * H) continue;
     const bad = r.state === 'lost' || r.state === 'killed' || (r.state === 'exited' && BAD_END.includes(e.data?.outcome));
     if (!bad || runOnMain(facts?.runs?.[r.id], r) || handled(r, { items, cited })) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
     const stage = r.data.stage ?? null;
-    const next = runs.find(x => x.id !== r.id && x.data.lane === r.data.lane && (x.data.stage ?? null) === stage && Date.parse(x.created) >= Date.parse(e.ts));
+    const next = runs.find(x => x.id !== r.id && x.data.lane === r.data.lane && (x.data.stage ?? null) === stage && Date.parse(x.created) >= Date.parse(at));
     if (next) continue;
     rows.push({ id: r.id, lane: r.data.lane ?? null, stage, state: r.state, outcome: e.data?.outcome ?? r.state, exit: e.data?.exit ?? null,
-      dirty: e.data?.dirty ?? null, external_term: e.data?.external_term ?? null, ended: e.ts, hours: age(now, e.ts),
+      dirty: e.data?.dirty ?? null, external_term: e.data?.external_term ?? null, ended: at, hours: age(now, at),
       worktree: fwd(r.data.worktree) || null, notes: r.data.notes ?? null });
   }
   return rows;
@@ -326,7 +326,7 @@ export const digestIds = d => Object.fromEntries(Object.entries(d.sections).map(
 function driftRows(runs, { now, git, main }) {
   const rows = [];
   for (const r of runs) {
-    const e = endEv(r);
+    const e = runEnd(r);
     if (r.state !== 'exited' || !e || now - Date.parse(e.ts) > WINDOW_H * H || r.history.some(h => h.ev === 'review')) continue;
     const d = runDrift(r, { git, main });
     if (d?.hint) rows.push({ id: r.id, run: r.id, kind: 'drift', cls: 'drift', lane: r.data.lane ?? null, why: d.hint });

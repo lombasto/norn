@@ -47,6 +47,16 @@ test('agentsTree: a finished run carries its start and end; ran = start to end, 
   assert.ok(html.includes('<thead><tr><th>state</th><th>run</th><th>agent</th><th>priority</th><th>lane · stage</th><th>ahead / behind</th><th>work</th><th>model</th><th>age</th><th>tools</th><th>words</th><th>commits</th><th>pace</th></tr></thead>'), 'the columns');
 });
 
+test('agentsTree: a run lost at 11:10 and closed by the sweep at 11:50 ended at 11:10; its row says the outcome and the words the sweep wrote', () => {
+  const s = mkTmp('runs-view-late-'), now = Date.parse('2026-11-19T12:00:00Z');
+  record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'seabed' } });
+  record(s, { kind: 'run', ev: 'lost', id: 'RUN-1', by: 'status', data: { why: 'heartbeat 300 s old', cause: 'stale' } });
+  record(s, { kind: 'run', ev: 'end', id: 'RUN-1', by: 'launcher', data: { exit: null, outcome: 'crash', outcome_source: 'sweep', why: 'lost: heartbeat 300 s old' } });
+  const runs = runsOf(s), [r] = runs; at(r, 'start', now - 60 * 60000); at(r, 'lost', now - 50 * 60000); at(r, 'end', now - 10 * 60000);
+  const [n] = agentsTree(runs, { now });
+  assert.deepEqual([endedAt(r), n.ended, n.ran_min, n.outcome, n.stop], [iso(now - 50 * 60000), iso(now - 50 * 60000), 10, 'crash', { ev: 'end', by: 'launcher', why: 'lost: heartbeat 300 s old' }]);
+});
+
 test('the window: an end 5 h ago is out at 2 h and in at 12 h; today = since local midnight; an unknown window is refused', () => {
   const s = mkTmp('runs-view-win-'), now = Date.parse('2026-11-19T12:00:00Z');
   record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'night' } });

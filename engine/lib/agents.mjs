@@ -13,7 +13,7 @@ import { findRollout, findRolloutA, parseCodexLog } from './harness/codex.mjs';
 import { usageCtx as agyUsageCtx } from './harness/agy.mjs';
 import { claudeTranscript, runHarness } from './executors.mjs';
 import { statS, statA, readdirS, readdirA, readJsonS, readText, readTextA } from './fsnap.mjs';
-import { endEv, endAt } from './runchain.mjs';
+import { endEv, runEnd } from './runchain.mjs';
 
 // the Runs page's window (owner 2026-11-19): ended runs stay in the tree for 2 h by default; the page widens it to 12 h, 24 h or
 // since local midnight so last night's runs can be checked. windowMs(key, now) = the window in ms (null: not a window key)
@@ -186,8 +186,8 @@ export function runTalked(r, o = {}) {
   return !!(f && transcriptInfo(f, cache)?.said);
 }
 const ended = r => r.state !== 'running';
-/** when run r ended: the ts of its last end / lost / kill event (a later review or resume verdict is no end); null while running */
-export const endedAt = r => (ended(r) ? endAt(r) : null);
+/** when run r ended (runchain.mjs runEnd: a later review or resume verdict is no end, nor the sweep's own late one); null while running */
+export const endedAt = r => (ended(r) ? runEnd(r)?.ts ?? null : null);
 const QUEUE_STATES = ['queued', 'filled', 'withdrawn'];
 // a queue entry is no session: the Runs page lists the queued ones apart (META-GT12); ended runs stay `win` ms (RECENT_MS)
 const shown = (r, now, win = RECENT_MS) => !QUEUE_STATES.includes(r.state) && !(ended(r) && now - Date.parse(endedAt(r)) > win);

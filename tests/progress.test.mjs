@@ -287,6 +287,14 @@ test('a hand-off chain still sums its sessions: 2 ended hand-offs + the live ses
   assert.match(p.pace.words, /session 3 \(2 hand-offs\)/);
 });
 
+test('a run lost after 20 min and closed by the sweep 10 h later ran for 20 min, on its own and as a session of the run that went on for it', () => {
+  const d = { kind: 'worker', lane: 'demo', stage: 'S2', agent: 'implementer' }, gone = { id: 'RUN-1', kind: 'run', state: 'exited', created: iso(-700), updated: iso(-80), data: d, end: { outcome: 'crash', outcome_source: 'sweep' },
+    history: [{ ev: 'start', ts: iso(-700) }, { ev: 'lost', ts: iso(-680) }, { ev: 'end', ts: iso(-80) }] };
+  const runs = { 'RUN-1': gone, 'RUN-2': run('RUN-2', { created: iso(0), data: { ...d, resume_of: 'RUN-1' } }) };
+  assert.equal(runProgress(gone, { runs, brief: FIVE, now: T0 }).pace.elapsed_min, 20);
+  assert.deepEqual([runProgress(runs['RUN-2'], { runs, brief: FIVE, now: T0 + 10 * 60000 }).pace].map(p => [p.sessions, p.elapsed_min]), [[2, 30]]);
+});
+
 // lane-state S4a (PLAN 2.3 rule 6): RUN-b-1472, 30 min old, read 5 h 07 min - an earlier round's minutes and a queue entry's wait
 const S13 = { kind: 'worker', lane: 'demo', stage: 'S13', agent: 'implementer' };
 const entry = (id, state, created, data) => ({ id, kind: 'run', state, created, updated: iso(-30), history: [], data });

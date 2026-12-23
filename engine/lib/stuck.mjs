@@ -14,14 +14,14 @@ import { isMergeRun } from './checkins.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { loadState, authorOf, REVIEW_STAGE, dayOf } from './records.mjs';
 import { tokensOf, usdOf, ENDED, kTok } from './runstats.mjs';
-import { endMs } from './runchain.mjs';
+import { runEnd } from './runchain.mjs';
 
 const DAY = 864e5;
 const OWNER = ['owner', 'dashboard'];
 export const stuckPolicy = policy => ({ ...POLICY_DEFAULTS.stuck, ...(policy?.stuck || {}) });
 const ms = s => Date.parse(s ?? '') || null;
 const startOf = r => ms((r.history || []).find(x => x.ev === 'start')?.ts) ?? ms(r.created);
-const endOf = r => (r.state === 'exited' ? endMs(r) || null : null);
+const endOf = r => ms(runEnd(r)?.ts);
 const iso = t => new Date(t).toISOString();
 // stage-landed round 2: did a run commit? Its end head against the base it started on; null = either unknown (not proven either way).
 // run-own-commits S2 (RM-b-89): a run that merged origin/main first and committed nothing ends on a head other than its base (RUN-b-2555
