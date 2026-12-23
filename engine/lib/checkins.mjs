@@ -10,7 +10,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
-import { readEvents, recordsFile, fold, record, homeOf, roleAddrIn, RUN_ID_RE } from './records.mjs';
+import { readEvents, recordsFile, fold, record, loadState, homeOf, roleAddrIn, RUN_ID_RE } from './records.mjs';
 import { endOf, isWork } from './gate.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { POLICY_DEFAULTS, laneMatch } from './policy.mjs';
@@ -70,14 +70,17 @@ export const metaCli = (metaCmd, env = process.env, { ms = null } = {}) => args 
   return { code: r.status ?? 1, stdout: r.stdout || '', out: `${late}${r.stdout || ''}${r.stderr || ''}`.trim() };
 };
 
-// norn run or deliverables resolve. A missing or malformed result proves neither a dispatch nor a refusal.
-export function dispatchRun(cli, args) {
+// norn run or deliverables resolve. A missing or malformed result proves neither a dispatch nor a refusal (its child was cut off or killed after it wrote the
+// record): the log of state says - the run of that lane and stage recorded since the call. 8 of 9 plan stages that read "refused" had been queued or started
+export function dispatchRun(cli, args, { state = null } = {}) {
+  const since = Math.floor(Date.now() / 1000) * 1000, arg = f => (args.includes(f) ? args[args.indexOf(f) + 1] : null);   // a record's time is in whole seconds
   const { code, stdout, out } = cli([...args, '--json']);
   let x;
   try { x = JSON.parse(stdout); } catch { /* no JSON result: keep the child's diagnostics below */ }
   if (code === 0 && (x?.status === 'queued' || x?.status === 'started') && typeof x.run === 'string' && RUN_ID_RE.test(x.run)) return { code, run: x.run };
   if (code !== 0 && x?.status === 'refused' && x.code === code && x.reason) return { code, reason: x.reason, out: `REFUSED: ${x.reason.text}` };
-  return { code, out };
+  const made = !x && state && arg('--lane') ? Object.values(loadState(state).items).findLast(r => r.kind === 'run' && r.data?.lane === arg('--lane') && r.data.stage === (arg('--stage') ?? undefined) && Date.parse(r.created) >= since) : null;
+  return made ? { code: 0, run: made.id } : { code, out };
 }
 
 /**

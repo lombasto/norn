@@ -208,7 +208,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
     fs.writeFileSync(brief, text);
     const cp = checkinPolicy(project.policy);
     let q = dispatchRun(cli, ['run', '--queue', '--project', fwd(project.file), '--lane', r.lane, '--stage', 'MERGE', '--brief', brief, '--executor', 'claude',
-      ...(cp.merge_agent ? ['--agent', cp.merge_agent] : []), '--model', cp.merge_model, '--effort', cp.merge_effort, '--as', 'launcher']);
+      ...(cp.merge_agent ? ['--agent', cp.merge_agent] : []), '--model', cp.merge_model, '--effort', cp.merge_effort, '--as', 'launcher'], { state: stateDir });
     // merge-slot: a home that is not the merge leader never queues a MERGE (it could never start) - its conflicting branch gets the resolve
     // run (merge main into the lane branch, fix, push; the tick then opens its PR); a red check or a slop block there has none
     if (q.reason?.kind === 'leader' && permanent(q.reason)) { stage = 'resolve'; q = dispatchRun(cli, ['deliverables', 'resolve', r.id, '--project', fwd(project.file), '--as', 'launcher']); }
