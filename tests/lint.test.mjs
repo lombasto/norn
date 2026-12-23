@@ -1,6 +1,6 @@
 // S3 literal-path / secret lint over tracked files (META-GENERAL-DESIGN 8): no user home path or key-shaped string is tracked.
 // LEGACY = the pre-engine controller files that S4-S9 replace (they hold today's literals); the list only shrinks and is empty
-// after the S9 cut-over. tests/fixtures/migration/ are anonymised copies of the live files (S2; shape byte-exact), i.e. data, not code.
+// after the S9 cut-over.
 // reads: **
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LEGACY = [];   // META-ONBOARD S6: the owner files left for norn-projects (their lint: norn-projects tests/)
-const DATA = ['tests/fixtures/migration/'];
 const BAD = [
   ['windows home path', /[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s]/i],
   ['macos home path', /\/Users\/[A-Za-z0-9_.-]+/],
@@ -35,10 +34,10 @@ test('lintText flags each pattern and passes ${...} forms', () => {
   assert.deepEqual(lintText('"root": "${home}/dev/kestrel-mono"\ntask-META-GEN disk-usage'), []);
 });
 
-test('no tracked file outside LEGACY / migration data carries a literal home path or a key', () => {
+test('no tracked file outside LEGACY carries a literal home path or a key', () => {
   const files = execFileSync('git', ['ls-files', '-z'], { cwd: REPO, encoding: 'utf8' }).split('\0').filter(Boolean);
   assert.ok(files.includes('engine/lib/records.mjs') && files.length > 20);
-  const scoped = files.filter(f => !LEGACY.some(l => f === l || (l.endsWith('/') && f.startsWith(l))) && !DATA.some(d => f.startsWith(d)));
+  const scoped = files.filter(f => !LEGACY.some(l => f === l || (l.endsWith('/') && f.startsWith(l))));
   assert.ok(scoped.includes('engine/bin/norn.mjs'));
   const hits = [];
   for (const f of scoped) {

@@ -76,6 +76,8 @@ test('machine.json: schema checked, ${norn} / ${home} expanded in project config
   assert.equal(loadMachine(f, { meta: M }).projects[0].config, '/mm/meta/projects/demo/project.json');
   fs.writeFileSync(f, JSON.stringify({ ...m, dash: { port: 'x', bind: '127.0.0.1' } }));
   assert.throws(() => loadMachine(f, { meta: M }), /machine\.json: \$\.dash\.port must be integer/);
+  fs.writeFileSync(f, JSON.stringify({ ...m, scout: { exe: '/bin/scout' } }));
+  assert.throws(() => loadMachine(f, { meta: M }), /machine\.json: \$\.scout is not allowed/, 'an executor has no slot here: its exe lives in the project\'s executors');
   assert.equal(PROJECT_SCHEMA.properties.name.type, 'string');
   // RM-b-106 S9: no agent CLI is required by name - a machine.json with no claude entry loads
   const bare = { ...m }; delete bare.claude; fs.writeFileSync(f, JSON.stringify(bare));
