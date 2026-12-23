@@ -35,3 +35,9 @@ export function lanesTemp(state, platform = process.platform) {
 }
 /** the temp folder of a run (its spec): its lane's. A check-in and a run of no lane have one of their own */
 export const runTemp = ({ state, lane, kind, run }) => path.join(lanesTemp(state), lane && kind !== 'checkin' ? lane : run);
+/** how that folder, once it is made, is spelled: first the one TEMP gets, the long form. Where that one has a blank it is the given one, for Windows hands out the 8.3 form then and an
+ *  unquoted $TEMP/x would be two words. Claude Code compares the texts, so its --add-dir gets both */
+export function tempNames(spec) {
+  const own = runTemp(spec), long = fs.realpathSync.native(own);
+  return [...new Set(/\s/.test(long) ? [own, long] : [long, own])];
+}

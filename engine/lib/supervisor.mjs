@@ -48,7 +48,7 @@ import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
 import { ownDirs } from './scope.mjs';
-import { runTemp, scratchRoot } from './scratch.mjs';
+import { runTemp, scratchRoot, tempNames } from './scratch.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
@@ -173,12 +173,11 @@ function endBeat() {
 const env = presetEnv(spec.provider);
 // Windows keys are case-insensitive, so a set replaces any same-name key ("Path") instead of adding a duplicate
 const setEnv = (k, v) => { for (const old of Object.keys(env)) if (old.toUpperCase() === k.toUpperCase()) delete env[old]; if (v !== null) env[k] = v; };
-// TEMP is the lane's own folder (scratch.mjs), in its long form: a tool that compares paths meets one spelling. TMP stays the machine's: Git Bash puts /tmp where the
-// first shell alive on the machine has its TMP, so with one per lane a file in /tmp would be gone at the next command, once another lane's shell had ended (measured)
+// TEMP is the lane's own folder (scratch.mjs). TMP stays the machine's: Git Bash puts /tmp where the first shell alive on the machine has its TMP, so with one per
+// lane a file in /tmp would be gone at the next command, once another lane's shell had ended (measured)
 try {
-  const own = runTemp(spec);
-  fs.mkdirSync(own, { recursive: true, mode: 0o700 });
-  for (const k of ['TEMP', 'TMPDIR']) setEnv(k, fs.realpathSync.native(own));
+  fs.mkdirSync(runTemp(spec), { recursive: true, mode: 0o700 });
+  for (const k of ['TEMP', 'TMPDIR']) setEnv(k, tempNames(spec)[0]);
   setEnv('NORN_SCRATCH', scratchRoot());
 } catch (e) { logLine(`no temp folder of its own (${e.message}): the run has the machine's`); }
 // executor env from the project: null deletes; "${env:NAME}" expands from this process (e.g. PATH prepends)
