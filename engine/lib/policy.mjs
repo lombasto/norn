@@ -132,8 +132,8 @@ const globRe=g=>new RegExp('^'+String(g).replace(/[.+^${}()|[\]\\]/g,'\\$&').rep
 export const laneMatch=(list,lane)=>lane!=null&&(list||[]).some(g=>globRe(g).test(String(lane)));
 const STAND_IN_ROLE={review:'planner',diagnosis:'planner'};   // read-only classes; any other class -> implementer
 const CLAUDE_SIDE=new Set(['auto','fable',...ROLE_AGENTS]);
-// the starter caps = the try-it profile's caps (engine/presets/profiles/try-it.json; tests/ootb-polish pins the two equal). norn setup
-// writes the profile; this stays the starter routing input (starterPolicy found x caps).
+// the starter caps = the try-it profile's caps (engine/presets/profiles/try-it.json, what norn setup writes when no profile is named).
+// Only tests read this copy: setup.test.mjs pins the two equal, project-new.test.mjs routes under it (starterPolicy found x caps).
 export const STARTER_CAPS={max_claude_workers:1,max_codex:0,max_astra:0,max_sol:0,weekly_stop_pct:50,usage_rate_cap_pct_per_h:0.3};
 export function starterPolicy(found=['claude'],caps={}){
   const ok=new Set([...CLAUDE_SIDE,...allowedExecutors(found,caps)]);
@@ -315,7 +315,7 @@ export const SECTIONS=[
   {id:'agents',label:'Agents & context',help:'Context hand-off limits per agent role, and the rules of runs, rounds and lanes.',subs:[
     {id:'context',label:'Context limits (k tokens)',help:'No new step past / hand-off at / hard max. Norn tells a run when it reaches the first and the second, and ends it as a hand-off at the third.',inline:true,
       subs:[...Object.entries(ROLES).map(([id,label])=>({id,label})),{id:'sizing',label:'Sizing verdict'}]},
-    {id:'rounds',label:'Rounds & lanes',help:'The rules of a run (gates, tests, mail, pauses), and when a run counts as stalled, a roadmap item as stuck, a lane as idle or finished.'}]},
+    {id:'rounds',label:'Rounds & lanes',help:'The rules of a run (gates, tests, mail, pauses), when a run counts as stalled, a roadmap item as stuck or a lane as idle, and when a finished lane is archived and its worktree removed.'}]},
   {id:'checkins',label:'Check-ins & scheduling',help:'When the scheduled check-in runs and on which model.',subs:[
     {id:'schedule',label:'Schedule',help:'Task Scheduler repetition and exit triggers.'},
     {id:'model',label:'Check-in model',help:'The model and effort of a check-in on Claude Code. Who runs it: Settings › Controller chat › Controller executors.'}]},
@@ -409,7 +409,7 @@ export function allowedClasses(policy,name,providers=[]){
   return providers.includes(name)?[...PROVIDER_CLASSES]:ALL_CLASSES;}
 const rankNames=(providers,extra)=>{const ex=executorsOf(extra);return [...ex.filter(e=>e!=='auto'),...providers.filter(p=>!ex.includes(p))];};
 // SETTINGS + the per-project dynamic part: the project's role agents and provider names in the executor dropdowns, its implementer
-// in the fallback dropdowns, one allowed-classes row per executor
+// in the Fable fallback's dropdown, one allowed-classes row per executor
 export function settingsFor(extra={}){const pv=extra.providers||[],ex=executorsOf(extra),fb=fallbacksOf(extra),cat=extra.catalogue??BUILT_IN;
   const base=SETTINGS.map(s=>s.group==='executors'&&s.key.endsWith('.executor')?{...s,options:[...ex,...pv.filter(p=>!ex.includes(p))]}
     :ROUTING_MODEL.test(s.key)?{...s,options:routingModels(cat)}   // settings-models S2: every catalogue alias and id
@@ -431,7 +431,8 @@ const isCapRow=(k,pv)=>pv.some(n=>capKey(n)===k)&&!SETTINGS.some(s=>s.key===k);
 const rankRows=(pv,extra)=>rankNames(pv,extra).map(n=>S('ranks',`policy.allowed_classes.${n}`,`${n}: allowed work classes`,{type:'classes',options:ALL_CLASSES},
   `Work classes ${n} may be given (comma list; hover the field for the names). Class dropdowns offer only allowed executors.`,
   pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work; a class -> executor pairing outside this list is refused.',['norn delegate (delegate.mjs)','norn mcp (mcp.mjs: a dispatch by class)','the second voice (slop/voice.mjs)','a Settings save (policy.mjs)']));
-// the per-project rows above by the form of their keys: isSetting's callers have no project's extra at hand
+// the per-project rows above by the form of their keys: isSetting's caller (the profile in force, asked for on every strip answer) must
+// not read a project's agents folder, as the project's extra does (executors.mjs roleAgents)
 const PROJECT_ROW=new RegExp(`^(max_[a-z0-9_-]+|${SHARE_KEY}\\..+|policy\\.allowed_classes\\..+)$`);
 /** is `key` a setting: a row of SETTINGS, or one settingsFor adds for a project */
 export const isSetting=key=>SETTINGS.some(s=>s.key===key)||PROJECT_ROW.test(key);
