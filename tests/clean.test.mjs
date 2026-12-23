@@ -204,7 +204,7 @@ test('a lane\'s folder on a drive that is not plugged in keeps git\'s entry; it 
 const step = (name, rows, o = {}) => ({ name, rows: () => rows.map(r => ({ path: `C:/x/${name}`, note: 'old', why: null, size: () => ({ bytes: 1024 }), remove: () => null, ...r })), ...o });
 const plain = () => { const S = mkTmp('clean-tick-', 'proj'), base = path.dirname(path.dirname(S)); return { p: { name: 'proj', state: S, root: base, file: path.join(base, 'project.json'), policy: {} }, last: () => JSON.parse(fs.readFileSync(path.join(S, 'clean.json'), 'utf8')), at: ms => ({ now: () => T0 + ms }) }; };
 
-test('the tick\'s pass: an hour apart, a daily step once a day, nothing in the day after the first look, nothing new past the limit; a step that fails leaves the others', () => {
+test('the tick\'s pass: an hour apart, a daily step once a day, only a look in the day after the first one, whoever starts it, nothing new past the limit; a step that fails leaves the others', () => {
   const f = plain(), spawned = [], spawnFn = (exe, args) => { spawned.push(args.slice(1)); return { pid: 7 }; }, start = ms => startClean(f.p, f.p.state, { spawnFn, now: T0 + ms });
   const hourly = step('hourly', [{}]), daily = step('daily', [{ n: 3 }], { every: DAY }), bad = { name: 'bad', rows: () => { throw new Error('no answer'); } }, steps = [hourly, bad, daily];
   assert.equal(start(0), 'clean: started pid 7'); assert.deepEqual(spawned, [['clean', '--due', '--project', f.p.file, '--state', f.p.state]]);
@@ -212,7 +212,8 @@ test('the tick\'s pass: an hour apart, a daily step once a day, nothing in the d
   const one = tickClean(f.p, { steps, ...f.at(0) });
   assert.deepEqual(one.rows.map(r => r.act), ['goes', 'goes']); assert.equal(one.notice.title, 'Norn will clear 2.0 KB of old files from tomorrow'); assert.deepEqual(removals(f.p.state), []);
   assert.deepEqual([start(23 * H), start(24 * H)], [null, 'clean: started pid 7'], 'the day after the first look');
-  const ran = ms => tickClean(f.p, { steps, ...f.at(ms) });
+  const ran = ms => tickClean(f.p, { steps, ...f.at(ms) }), byHand = ran(H);
+  assert.deepEqual([byHand.rows.map(r => r.act), byHand.notice, f.last().ran], [['goes', 'goes'], null, {}], 'norn clean --due by hand in that day: a look, told once, and no step is marked as done');
   assert.deepEqual([ran(24 * H), ran(25 * H), ran(48 * H)].map(r => [r.rows.map(x => `${x.step} ${x.act}`), r.errors, r.notice]), [[['hourly gone', 'daily gone'], ['bad: no answer'], null], [['hourly gone'], ['bad: no answer'], null], [['hourly gone', 'daily gone'], ['bad: no answer'], null]]);
   assert.deepEqual(cleanDoctorLines(f.p, T0 + 48 * H), [{ level: 'warn', text: `proj: clean-up: last pass ${new Date(T0 + 48 * H).toISOString().slice(0, 16)}Z, failed: bad: no answer; 9 removed in 7 days (5.0 KB)` }], 'a row that stands for many files counts them');
   // the limit: the clock passes it inside the first step; that step and the ones after it are due again
@@ -226,6 +227,19 @@ test('the tick\'s pass: an hour apart, a daily step once a day, nothing in the d
   assert.deepEqual(removals(f.p.state).slice(-2).map(r => [r.end, r.by]), [['left', 'owner'], ['left', 'owner']]);
   assert.throws(() => cleanPass(f.p, { steps, apply: true }), /names the role/); assert.throws(() => cleanPass(f.p, { steps, only: ['nope'] }), /no step nope \(hourly, bad, daily\)/);
   const quiet = plain(); assert.equal(tickClean(quiet.p, { steps: [step('a', [{ why: 'in use' }])], ...quiet.at(0) }).notice, null, 'nothing would go: no notice');
+});
+
+test('one tick at a wrong date, a year ahead: the marks it leaves do not count once the clock is right again, and what it told is told again a day before the removals', () => {
+  for (const [wrong, told, gone] of [[0, [0, 1], [25, 49]], [5, [0], [5, 24, 48]], [48, [0], [24, 48, 49]]]) {   // the hour of that tick: the first look, in the day after it, after the removals began
+    const f = plain(), was = { told: [], gone: [] }; let there = true;
+    const steps = [{ name: 'daily', every: DAY, rows: () => (there ? [{ path: 'C:/x/old', note: 'old', why: null, size: () => ({ bytes: 1 }), remove: () => { there = false; return null; } }] : []) }];
+    for (const h of [0, 1, 5, 6, 23, 24, 25, 48, 49]) {
+      const now = T0 + h * H + (h === wrong ? 365 * DAY : 0); if (h === wrong + 1 || h === 48) there = true;   // something to remove again
+      if (!startClean(f.p, f.p.state, { spawnFn: () => ({ pid: 7 }), now })) continue;
+      const r = tickClean(f.p, { steps, now: () => now }); if (r.notice) was.told.push(h); if (r.rows.some(x => x.act === 'gone')) was.gone.push(h);
+    }
+    assert.deepEqual(was, { told, gone }, `wrong at hour ${wrong}`);
+  }
 });
 
 test('policy.clean.worktree_days: 0 keeps every worktree and the doctor says so; the settings take whole days', () => {

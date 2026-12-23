@@ -44,7 +44,9 @@ export const STEPS = [
 
 // in a state: its last pass; in the state root: when a pass last took each of the machine's steps
 const cleanFile = dir => path.join(dir, 'clean.json'), logFile = state => path.join(state, 'clean.jsonl'), markFile = state => path.join(state, 'clean.started');
-const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; /* not written yet */ } };
+const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; /* not written yet */ } }, iso = ms => new Date(ms).toISOString();
+// is it less than span after that time? One that is missing, cannot be read or lies in the future (a clock that was wrong for a moment) does not count
+const within = (t, time, span) => { const d = t - Date.parse(time ?? ''); return d >= 0 && d < span; };
 // the log never stops a removal: a full disk is when the space is needed most
 const note = (state, row) => { try { appendLines(logFile(state), [row]); } catch { /* the folder goes all the same */ } };
 /** the log's removals: [{ ts, step, path, bytes, by, lane, branch, head, end (gone | left | null: the pass stopped in it) }] */
@@ -60,7 +62,7 @@ function settle(x, step, { remove, size, ...r }, { apply, by }) {
   const row = { step, ...r, act: r.why ? 'stays' : 'goes' };
   if (!apply || !r.why) Object.assign(row, (size ?? (() => dirSize(r.path)))());   // the tick's pass sizes only what goes: a walk of every kept folder each hour is the cost
   if (!apply || r.why) return row;
-  const ts = () => new Date(x.now()).toISOString();
+  const ts = () => iso(x.now());
   note(x.state, { ts: ts(), step, path: r.path, act: 'start', note: r.note, bytes: row.bytes, ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
   let left; try { left = remove(); } catch (e) { left = e.message; }
   note(x.state, { ts: ts(), path: r.path, act: left ? 'left' : 'gone', ...(left ? { why: left } : {}) });
@@ -106,23 +108,23 @@ const sum = rows => ({ n: rows.reduce((a, r) => a + (r.n ?? 1), 0), bytes: rows.
 function takes(root, s, t) {
   return withLock(path.join(root, 'clean.lock'), () => {
     const ran = readJsonS(cleanFile(root))?.ran ?? {};
-    if (t - Date.parse(ran[s.name] ?? '') < s.every) return false;
-    atomicWrite(cleanFile(root), JSON.stringify({ ran: { ...ran, [s.name]: new Date(t).toISOString() } }) + '\n');
+    if (within(t, ran[s.name], s.every)) return false;
+    atomicWrite(cleanFile(root), JSON.stringify({ ran: { ...ran, [s.name]: iso(t) } }) + '\n');
     return true;
   });
 }
 /**
- * The tick's pass, in its own process: the steps that are due, with the time limit. The first one on a state only looks and says what will go (notice); startClean
- * starts none for a day after it. -> cleanPass's answer + { notice: { title, body } | null }
+ * The tick's pass, in its own process: the steps that are due, with the time limit. The first one on a state says what will go (notice), and until it is a day old every
+ * pass only looks, whoever starts it, and marks no step as done: the removals begin with all of them. -> cleanPass's answer + { notice: { title, body } | null }
  */
 export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = path.dirname(path.resolve(p.state)), ...o } = {}) {
-  const t0 = now(), at = new Date(t0).toISOString(), last = readJsonS(cleanFile(p.state)), tells = !last?.first;
-  const due = s => !s.every || (s.machine ? takes(root, s, t0) : !(t0 - Date.parse(last?.ran?.[s.name] ?? '') < s.every));
-  const r = cleanPass(p, { ...o, now, steps, root, apply: !tells, by: 'tick', until: t0 + PASS_MS, due });
+  const t0 = now(), at = iso(t0), last = readJsonS(cleanFile(p.state)) ?? {}, told = within(t0, last.first, Infinity), looks = !told || within(t0, last.first, DAY);
+  const due = s => !s.every || (s.machine ? takes(root, s, t0) : !within(t0, last.ran?.[s.name], s.every));
+  const r = cleanPass(p, { ...o, now, steps, root, apply: !looks, by: 'tick', until: t0 + PASS_MS, due });
   const goes = sum(r.rows.filter(x => x.act === 'goes')), held = r.rows.filter(x => x.risk).map(x => ({ path: x.path, lane: x.lane ?? null, why: x.why }));
-  atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: last?.first ?? at, ms: now() - t0, cut: r.cut, errors: r.errors, held: r.ran.includes('worktrees') ? held : last?.held ?? [],
-    ran: { ...last?.ran, ...(tells ? {} : Object.fromEntries(r.ran.filter(n => !steps.find(s => s.name === n).machine).map(n => [n, at]))) } }, null, 1) + '\n');
-  return { ...r, notice: tells && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
+  atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : at, ms: now() - t0, cut: r.cut, errors: r.errors, held: r.ran.includes('worktrees') ? held : last.held ?? [],
+    ran: { ...last.ran, ...(looks ? {} : Object.fromEntries(r.ran.filter(n => !steps.find(s => s.name === n).machine).map(n => [n, at]))) } }, null, 1) + '\n');
+  return { ...r, notice: !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
     body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
 }
 
@@ -130,9 +132,8 @@ const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin'
 /** the tick's step: `norn clean --due` detached, at most once an hour and not in the day after the first look -> a tick.log line | null. The mark is written before the start, so
  *  two ticks start one pass */
 export function startClean(p, state, { spawnFn, now = Date.now() } = {}) {
-  const first = Date.parse(readJsonS(cleanFile(state))?.first ?? '');
-  if (!p.file || now - Number(textOf(markFile(state))) < HOUR || now - first < DAY) return null;
-  try { fs.writeFileSync(markFile(state), String(now)); } catch { /* a full disk: the pass is needed all the more */ }
+  if (!p.file || within(now, textOf(markFile(state)), HOUR) || within(now, readJsonS(cleanFile(state))?.first, DAY)) return null;
+  try { fs.writeFileSync(markFile(state), iso(now)); } catch { /* a full disk: the pass is needed all the more */ }
   const args = [NORN, 'clean', '--due', '--project', p.file, '--state', state];
   let c = spawnFn ? spawnFn(process.execPath, args) : null;
   if (!c) { c = spawn(process.execPath, args, { cwd: p.root || state, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); }
@@ -156,7 +157,7 @@ export function cleanEnd({ rows, errors, cut }) {
 export function cleanDoctorLines(p, now = Date.now()) {
   const last = readJsonS(cleanFile(p.state)), days = withDefaults({ policy: p.policy || {} }).policy.clean.worktree_days;
   if (!last) return [{ level: 'ok', text: `${p.name}: clean-up: no pass yet (the tick starts it; norn clean looks)` }];
-  const wk = sum(removals(p.state).filter(r => r.end === 'gone' && now - Date.parse(r.ts) < 7 * DAY)), held = heldWork(p.state).length;
+  const wk = sum(removals(p.state).filter(r => r.end === 'gone' && within(now, r.ts, 7 * DAY))), held = heldWork(p.state).length;
   return [{ level: last.errors?.length ? 'warn' : 'ok', text: `${p.name}: clean-up: last pass ${last.at.slice(0, 16)}Z${last.errors?.length ? `, failed: ${last.errors.join('; ')}` : ''}; ${wk.n} removed in 7 days (${human(wk.bytes, wk.more)})`
     + `${days ? '' : '; finished lanes keep their worktrees (policy.clean.worktree_days 0)'}${held ? `; ${held} worktree${held === 1 ? '' : 's'} of finished lanes ${held === 1 ? 'holds' : 'hold'} work that is nowhere else (norn clean names it)` : ''}` }];
 }
