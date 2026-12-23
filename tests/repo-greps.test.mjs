@@ -23,7 +23,7 @@ test('readers of stop syntax, run errors, CPU, beats and locks do not import the
     'engine/lib/branches.mjs', 'engine/lib/status.mjs', 'engine/lib/headcount.mjs', 'engine/lib/homecaps.mjs',
     'engine/lib/runstats.mjs', 'engine/dash/routes/shell.mjs', 'tests/heartbeat.test.mjs',
     'engine/lib/agents.mjs', 'engine/lib/deliverables.mjs', 'engine/lib/lanes.mjs', 'engine/lib/beat.mjs', 'engine/dash/routes/runs.mjs',
-    'engine/bin/cmd/planning.mjs', 'engine/bin/cmd/shared.mjs', 'engine/bin/cmd/ops.mjs', 'tests/collide.test.mjs',
+    'engine/bin/cmd/planning.mjs', 'engine/bin/cmd/shared.mjs', 'tests/collide.test.mjs',
     'engine/lib/kills.mjs', 'engine/dash/routes/controller.mjs', 'tests/deadruns.test.mjs', 'tests/tree-kill.test.mjs',
     'tests/kill-receipts.test.mjs', 'tests/overview-truth.test.mjs',
     'engine/dash/server.mjs', 'engine/dash/routes/lanes.mjs', 'engine/bin/cmd/deploy.mjs', 'engine/bin/cmd/setup.mjs', 'engine/bin/cmd/sync.mjs',
