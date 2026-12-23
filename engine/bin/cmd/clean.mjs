@@ -22,6 +22,8 @@ function flagsOf(argv) {
   if (f.due && (f.apply || f.only || f.as)) throw new CleanError('--due is the tick\'s own pass: it takes no --apply, --only or --as');
   return f;
 }
+// the look's own flags again, for its last line: the command there removes what the look showed
+const typed = (f, name) => Object.entries({ project: f.project ?? name, state: f.state, only: f.only }).filter(([, v]) => v).map(([k, v]) => `--${k} ${/\s/.test(v) ? `"${v}"` : v}`).join(' ');
 // the notice before the first removals, over the machine's own backend
 async function tell(p, notice, env) {
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json'), { notify } = await import('../../lib/notify.mjs');
@@ -35,7 +37,7 @@ export function cleanCmd(argv, env, out, err) {
     if (f.apply && !by) return fail(err, 'no role: pass --as <role> or set META_ROLE', CLEAN_USAGE);   // the log says who removed what
     const p0 = loadProject(pf, { meta: metaRoot(env) }), p = { ...p0, state: f.state || p0.state }, say = f.json ? undefined : r => { const l = cleanLine(r); if (l) out(l); };
     const r = f.due ? tickClean(p, { say }) : cleanPass(p, { apply: !!f.apply, by, only: csv(f.only) ?? null, say }), code = r.errors.length || r.rows.some(x => x.act === 'left') ? 1 : 0;
-    if (f.json) out(JSON.stringify({ rows: r.rows, errors: r.errors, cut: r.cut }, null, 1)); else for (const l of cleanEnd(r, p.name)) out(l);
+    if (f.json) out(JSON.stringify({ rows: r.rows, errors: r.errors, cut: r.cut }, null, 1)); else for (const l of cleanEnd(r, typed(f, p.name))) out(l);
     return r.notice ? tell(p, r.notice, env).then(() => code, e => { err(`notice not sent: ${e.message}`); return code; }) : code;
   } catch (e) {
     if (e instanceof CleanError || e instanceof ConfigError) return fail(err, e.message, CLEAN_USAGE);

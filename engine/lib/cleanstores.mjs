@@ -8,10 +8,11 @@ import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { newerHalf } from './jsonl.mjs';
 import { deliverableConfig } from './deliverables.mjs';
-import { gitDirs } from './gitfacts.mjs';
+import { gitDirs, inGitRepo } from './gitfacts.mjs';
 import { removeDir } from './mergewt.mjs';
 import { withLock } from './records.mjs';
 import { listProcs } from './strays.mjs';
+import { MADE } from './scratch.mjs';
 import { dirSize, SIZE_MS } from './buildprune.mjs';
 import { rustDir } from './codeuse.mjs';
 import { CODE_STORE_SCHEMA, RUST_PARTS, LOCK, binOf, covOf, lockOf, srcOf, storeOf, targetOf } from './rustbin.mjs';
@@ -47,8 +48,8 @@ function many(dir, paths, note, said = few(paths)) {
 /**
  * The code graph's two stores (docs/code-graph.md "Store and freshness"): a folder of an older format goes whole, never one of a newer; of this format a snapshot
  * goes past the newest KEEP.trees, but for the ones the store's HEAD and the code index name. norn-code answers a kept snapshot from its files' facts and fails when
- * one is missing, so facts go only when no kept snapshot holds their file (each repository of the project says which it knows), whatever their age. An index run in the
- * middle of the step can store a snapshot whose facts then go: the next ask of it reads the commit again (codegraph.mjs query).
+ * one is missing, so facts go only when no kept snapshot holds their file (each repository of the project says which it knows; a root that is a plain folder is not asked),
+ * whatever their age. An index run in the middle of the step can store a snapshot whose facts then go: the next ask of it reads the commit again (codegraph.mjs query).
  */
 export function* graphRows(x) {
   const repos = reposOf(x.p), v = `v${CODE_STORE_SCHEMA}`, old = (ms, n) => x.now() - ms > n * DAY;
@@ -61,7 +62,7 @@ export function* graphRows(x) {
     const named = new Set((readJsonS(path.join(store, 'commits.json')) ?? []).filter(c => asked.some(s => c.commit?.startsWith(s))).map(c => c.tree));
     const gone = new Set(snaps.filter((s, i) => i >= KEEP.trees && !named.has(s.tree) && old(s.ms, KEEP.left_days))), kept = snaps.filter(s => !gone.has(s)).map(s => s.tree);
     if (gone.size) yield many(trees, [...gone].map(s => s.path), `snapshots past the newest ${KEEP.trees}`, gone.size);   // their names are hashes
-    const listed = kept.length ? repos.map(r => x.git(r.repo, ['rev-list', '--objects', '--no-walk', '--ignore-missing', ...kept], { allowFail: true })) : [];
+    const listed = kept.length ? repos.filter(r => !fs.existsSync(r.repo) || inGitRepo(r.repo)).map(r => x.git(r.repo, ['rev-list', '--objects', '--no-walk', '--ignore-missing', ...kept], { allowFail: true })) : [];
     if (listed.includes(null)) continue;   // one gave no answer: nothing says which facts are needed
     const need = new Set(listed.join('\n').split('\n').map(l => l.split(' ')[0])), blobs = path.join(store, 'blobs', v);
     const facts = entries(blobs).flatMap(g => entries(g.path)).flatMap(a => entries(a.path)).filter(e => e.file && !need.has(e.name.replace(/\.json$/, '')) && old(at(e.path), KEEP.fact_days));
@@ -103,16 +104,14 @@ export function* toolRows(x) {
   }
 }
 
-// what mkdtemp adds to a prefix: six characters after its dash. A capital or a digit is among them (but for 1 name in 200, which stays), so a name somebody chose is not taken: my-folder, backup-221223
-const MADE = /-(?=[a-z]*[A-Z0-9])(?!\d+$)[A-Za-z0-9]{6}$/;
-/** <temp>/norn (scratch.mjs), where a person can have a clone or set work aside too: only a folder mkScratch made and a git index file, when nothing at any depth was written
- *  for KEEP.left_days and no process names it on its command line. A repository made in such a folder stays. Only for x.temp: a test's pass has none */
+/** <temp>/norn (scratch.mjs), where a person can have a clone or set work aside too: only what the engine made there, a folder of mkScratch or a git index file with a pid in its
+ *  name, when nothing at any depth was written for KEEP.left_days and no process names it on its command line. Only for x.temp: a test's pass has none */
 export function* tempRows(x) {
-  const ours = e => (e.dir ? MADE.test(e.name) && !fs.existsSync(path.join(e.path, '.git')) : e.name.endsWith('.index'));
+  const ours = e => (e.dir ? MADE : /-\d+-[0-9a-f]+\.index(?:\.lock)?$/).test(e.name);
   const dead = x.temp ? entries(x.temp).filter(e => ours(e) && x.now() - usedAt(e.path, Infinity) > KEEP.left_days * DAY) : [];
   if (!dead.length) return;
   const procs = (x.procs ?? listProcs)();
-  if (!procs.length) return;   // no listing: nothing says which of them is in use
+  if (!procs.length) throw new Error('no list of the processes: nothing says which temp folders are in use');
   const left = dead.filter(e => !procs.some(p => p.cmd?.includes(e.name)));   // by its own name: the temp folder has two spellings on Windows
   if (left.length) yield many(x.temp, left.map(e => e.path), 'temp folders of processes that are gone');
 }
@@ -144,8 +143,8 @@ export function* logRows(x) {
   }
 }
 
-// hours: one that is cut keeps nothing of its work, and the next one begins from zero. 44,306 loose objects took 5.5 min. Under a day, because a lock that old is taken for a cut one's
-const HOUSE_H = 6;
+/** hours: one that is cut keeps nothing of its work, and the next one begins from zero. 44,306 loose objects took 5.5 min. Under a day, because a lock that old is taken for a cut one's */
+export const HOUSE_H = 6;
 // did the owner switch git's own housekeeping off in the repository? `git maintenance run` does not ask. Norn's own switch (bounded.mjs noHousekeeping) comes in the
 // environment, so the question goes without that. No answer counts as off
 function switchedOff(x, repo) {
@@ -171,13 +170,15 @@ function* housekeeping(x, repo, store) {
   const packs = path.join(store, 'pack'), half = entries(packs).filter(e => e.file && /^(?:tmp_|\.tmp-)/.test(e.name) && x.now() - at(e.path) > KEEP.left_days * DAY);
   if (half.length) yield many(packs, half.map(e => e.path), 'half-written packs of a git that was cut');
   const count = () => Object.fromEntries((x.git(repo, ['count-objects', '-v'], { allowFail: true }) ?? '').split('\n').map(l => { const [k, v] = l.split(': '); return [k, Number(v)]; }));
-  const due = c => c.count >= KEEP.loose || c.packs > KEEP.packs, c = count();
+  const due = c => c.count >= KEEP.loose || c.packs > KEEP.packs, c = count(), note = `${c.count} loose objects and ${c.packs} packs, into few packs (git maintenance run)`;
   if (!due(c)) return;
   const remove = () => {
     const r = x.git(repo, ['maintenance', 'run', '--quiet'], { status: true, allowFail: true, timeout: HOUSE_H * 3600e3 });
     if (!r) return `git was not done in ${HOUSE_H} h${removeDir(lock) ? ' and left its lock' : ''}`;
-    const left = count();   // still many is no failure: what nothing names stays loose for a while
-    return r.code ? `git maintenance ended with ${r.code}: ${r.err.trim().split('\n')[0]}` : due(left) && left.count >= c.count && left.packs >= c.packs ? 'git left the objects as they are' : null;
+    if (r.code) return `git maintenance ended with ${r.code}: ${r.err.trim().split('\n')[0]}`;
+    // still many is no failure: git before 2.41 keeps what nothing names loose until it is two weeks old, from 2.54 on it unpacks the old ones first and takes them the next time
+    const left = { count: 0, packs: 0, size: 0, ...count() }, went = (a, b) => Math.max(0, a - b);
+    return { n: went(c.count + c.packs, left.count + left.packs), bytes: went(c.size, left.size) * 1024, ...(due(left) ? { note: `${note}; ${left.count} loose objects and ${left.packs} packs stay for a later one` } : {}) };
   };
-  yield { path: fwd(store), n: c.count + c.packs, note: `${c.count} loose objects and ${c.packs} packs, into few packs (git maintenance run)`, size: () => ({ bytes: c.size * 1024 }), remove };
+  yield { path: fwd(store), n: c.count + c.packs, note, size: () => ({ bytes: c.size * 1024 }), remove };
 }

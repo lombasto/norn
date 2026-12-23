@@ -43,6 +43,7 @@ import { importsOf, suiteEnv, readsOf, readsMatch } from './cisuite.mjs';
 import { boundedSync, lendJobguard } from './bounded.mjs';
 import { holderGone } from './gatelock.mjs';
 import { stateRootOf, fwd } from './config.mjs';
+import { inGitRepo } from './gitfacts.mjs';
 import { testCounts } from './progress.mjs';
 import { readText, readJsonS as readJson } from './fsnap.mjs';
 import { jsonLines } from './jsonl.mjs';
@@ -105,10 +106,6 @@ function repoFiles(root, git = boundedSync) {
   }
   const first = String(r.stderr ?? '').split(/\r?\n/).map(l => l.trim()).find(Boolean);
   throw new Error(`git ls-files in ${root} failed ${GIT_TRIES} times (status ${r.status ?? 'none'}${r.error ? `, ${r.error.code ?? r.error.message}` : ''}${first ? `: ${first}` : ''}): no file listing, so no test result`);
-}
-/** a .git entry (a folder, or a worktree's file) in root or a folder above it */
-function inGitRepo(root) {
-  for (let d = path.resolve(root); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return true; if (path.dirname(d) === d) return false; }
 }
 /** the files a test can reach in a repo: o.read(rel) -> text | null (cached per call of keyOf's caller), the module index by basename,
  *  o.files() -> the repo's files (repoFiles, listed once per index: a reads header and a pass's recorded reads ask for it; it throws when

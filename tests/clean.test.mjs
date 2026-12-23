@@ -242,20 +242,23 @@ test('the day before the first removals: norn doctor and the digest say when the
   cleanPass(f.p, { steps, now: () => T0 }); assert.deepEqual(sized, ['goes', 'goes', 'kept'], 'norn clean, by hand, sizes what stays too');
 });
 
-test('a full disk: the pass goes on without its marks, to the machine\'s stores too, and says why it could not keep them; a first look that cannot be kept tells nobody', t => {
-  const f = plain(), late = plain(), gone = [], steps = [['worktrees'], ['graph', { every: DAY }], ['temp', { every: DAY, machine: true }], ['git', { every: DAY }]].map(([n, o]) => step(n, [{ remove: () => { gone.push(n); return null; } }], o));
-  tickClean(f.p, { steps, ...f.at(0) });
-  for (const k of ['writeFileSync', 'appendFileSync']) t.mock.method(fs, k, () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); });
-  const r = tickClean(f.p, { steps, ...f.at(DAY) }), look = tickClean(late.p, { steps, ...late.at(0) }); t.mock.restoreAll();
-  assert.deepEqual([gone, r.errors], [['worktrees', 'graph', 'temp', 'git'], ['clean.json: ENOSPC: no space left on device, write']]);
-  assert.deepEqual([look.rows.length, look.notice, has(path.join(late.p.state, 'clean.json'))], [4, null, false]);
+test('a full disk, or the user\'s share of it: the pass goes on without its marks, to the machine\'s stores too, and says why it could not keep them; a first look that cannot be kept tells nobody. A mark that cannot be written for another reason leaves its step to the next pass, and the others run', t => {
+  for (const [code, full] of [['ENOSPC', true], ['EDQUOT', true], ['EBUSY', false]]) {
+    const f = plain(), late = plain(), gone = [], why = `${code}: not written`, steps = [['worktrees'], ['graph', { every: DAY }], ['temp', { every: DAY, machine: true }], ['git', { every: DAY }]].map(([n, o]) => step(n, [{ remove: () => { gone.push(n); return null; } }], o));
+    tickClean(f.p, { steps, ...f.at(0) });
+    for (const k of ['writeFileSync', 'appendFileSync']) { const real = fs[k]; t.mock.method(fs, k, (to, ...a) => { if (full || /clean\.json\./.test(to)) throw Object.assign(new Error(why), { code }); return real(to, ...a); }); }
+    const r = tickClean(f.p, { steps, ...f.at(DAY) }), look = tickClean(late.p, { steps, ...late.at(0) }); t.mock.restoreAll();
+    assert.deepEqual([gone, r.errors], full ? [['worktrees', 'graph', 'temp', 'git'], [`clean.json: ${why}`]] : [['worktrees', 'graph', 'git'], [`temp: ${why}`, `clean.json: ${why}`]]);
+    assert.deepEqual([look.rows.length, look.notice, has(path.join(late.p.state, 'clean.json'))], [full ? 4 : 3, null, false], code);
+    gone.length = 0; tickClean(f.p, { steps, ...f.at(DAY + 1) }); assert.deepEqual(gone, ['worktrees', 'graph', 'temp', 'git'], 'what has no mark is done again');
+  }
 });
 
 test('the log: a removal that two passes began at once, or a killed one and the next, is one, and it is over when the path is gone', () => {
-  const f = plain(), lines = [['two', 'start', 'tick'], ['two', 'start', 'owner'], ['two', 'left'], ['two', 'gone'], ['killed', 'start', 'tick'], ['killed', 'start', 'tick'], ['killed', 'gone'], ['held', 'start', 'tick'], ['held', 'left'], ['held', 'start', 'tick'], ['held', 'gone'], ['open', 'start', 'tick']];
-  fs.writeFileSync(path.join(f.p.state, 'clean.jsonl'), lines.map(([path, act, by]) => JSON.stringify({ ts: new Date(T0).toISOString(), path, act, ...(by ? { by, bytes: 1024 } : { why: 'in use' }) }) + '\n').join(''));
-  assert.deepEqual(removals(f.p.state).map(r => [r.path, r.by, r.end]), [['two', 'tick', 'gone'], ['killed', 'tick', 'gone'], ['held', 'tick', 'left'], ['held', 'tick', 'gone'], ['open', 'tick', null]]);
-  tickClean(f.p, { steps: [], ...f.at(0) }); assert.match(cleanDoctorLines(f.p, T0)[0].text, /; 3 removed in 7 days \(3\.0 KB\)$/);
+  const f = plain(), lines = [['two', 'start', 'tick'], ['two', 'start', 'owner'], ['two', 'left'], ['two', 'gone'], ['killed', 'start', 'tick'], ['killed', 'start', 'tick'], ['killed', 'gone'], ['held', 'start', 'tick'], ['held', 'left'], ['held', 'start', 'tick'], ['held', 'gone'], ['open', 'start', 'tick'], ['long', 'start', 'tick', 8], ['long', 'gone'], ['past', 'start', 'tick', 9], ['past', 'gone', null, 8]];
+  fs.writeFileSync(path.join(f.p.state, 'clean.jsonl'), lines.map(([path, act, by, days = 0]) => JSON.stringify({ ts: new Date(T0 - days * DAY).toISOString(), path, act, ...(by ? { by, bytes: 1024 } : { why: 'in use' }) }) + '\n').join(''));
+  assert.deepEqual(removals(f.p.state).map(r => [r.path, r.by, r.end]), [['two', 'tick', 'gone'], ['killed', 'tick', 'gone'], ['held', 'tick', 'left'], ['held', 'tick', 'gone'], ['open', 'tick', null], ['long', 'tick', 'gone'], ['past', 'tick', 'gone']]);
+  tickClean(f.p, { steps: [], ...f.at(0) }); assert.match(cleanDoctorLines(f.p, T0)[0].text, /; 4 removed in 7 days \(4\.0 KB\)$/, 'by the time each one was over');
 });
 
 test('work at risk: a step that fails or is cut keeps its own last list, for the digest', () => {
@@ -275,13 +278,16 @@ test('git\'s housekeeping can take hours: the pass that comes back from it does 
   assert.deepEqual([f.last().at, heldWork(f.p.state).map(h => h.why)], [new Date(T0 + H).toISOString(), ['later.txt']]);
 });
 
-test('norn doctor names a git housekeeping that was cut or failed, until one is done or none is needed; a clean.json that holds no pass is no pass', () => {
+test('norn doctor names a git housekeeping that was cut, failed or was killed with its pass, until one is done or none is needed; a clean.json that holds no pass is no pass', () => {
   const f = plain(), says = h => { const [l] = cleanDoctorLines(f.p, T0 + h * H); return [l.level, l.text.split('; ').slice(2)]; }, cut = ['warn', ["git's housekeeping failed in C:/x/git: git was not done in 6 h"]], fine = ['ok', []];
   let t, left; const pass = (h, rows) => { t = T0 + h * H; tickClean(f.p, { steps: [step('git', rows, { every: DAY })], now: () => t }); };
   const six = { remove: () => { const end = t + 6 * H; if (left) pass((t - T0) / H + 1, []); t = end; return left; } };   // the pass an hour later finds git's lock: the step has nothing to do
   pass(0, [six]); left = 'git was not done in 6 h'; pass(24, [six]); assert.deepEqual([says(31), says(48)], [cut, cut]);
   left = null; pass(49, [six]); assert.deepEqual(says(55), fine, 'done the next day');
   left = 'git was not done in 6 h'; pass(73, [six]); assert.deepEqual(says(79), cut); pass(98, []); assert.deepEqual(says(98), fine, 'somebody did it by hand');
+  // the PC goes off in each one: they have a start and no end
+  const at = h => new Date(T0 + h * H).toISOString(); for (const h of [123, 147]) fs.appendFileSync(path.join(f.p.state, 'clean.jsonl'), JSON.stringify({ ts: at(h), step: 'git', path: 'C:/x/git', act: 'start', by: 'tick' }) + '\n');
+  const killed = ['warn', [`git's housekeeping failed in C:/x/git: begun ${at(123).slice(0, 16)}Z, and its pass was killed`]]; assert.deepEqual([128, 130, 148].map(says), [fine, killed, killed]); pass(171, []); assert.deepEqual(says(171), fine);
   for (const text of ['{}', '[]', 'null', '{"ran":{}}', '{"at":"soon"}']) { fs.writeFileSync(path.join(f.p.state, 'clean.json'), text); assert.match(cleanDoctorLines(f.p)[0].text, /^proj: clean-up: no pass yet /, text); }
 });
 
@@ -320,10 +326,11 @@ test('norn clean: a look by default, --apply with a role removes and logs who, a
   for (const [ev, by, data] of [['create', 'controller', { name: 'old' }], ['archive', 'controller', { why: 'over' }]]) record(S, { kind: 'lane', ev, id: 'L:old', by, data }, T(3 * DAY));
   const bare = (...a) => { const o = [], e = []; const code = main(['clean', ...a], { ...process.env, META_ROLE: undefined, META_PROJECT: undefined, META_STATE: undefined, META_ROOT: fwd(base) }, x => o.push(x), x => e.push(x)); return { code, out: o.join('\n'), err: e.join('\n') }; };
   const norn = (...a) => bare(...a, '--project', pf), look = norn();
-  assert.equal(look.code, 0, look.err); assert.match(look.out, /^worktrees {2}\S+\/wt\/old {2}\S+ K?B {2}would go: lane old archived 3 days ago, its work is on main\n1 files and folders would go \(.+\); norn clean --project proj --apply --as owner removes them$/); assert.ok(has(wt));
+  assert.equal(look.code, 0, look.err); assert.match(look.out, /^worktrees {2}\S+\/wt\/old {2}\S+ K?B {2}would go: lane old archived 3 days ago, its work is on main\n1 files and folders would go \(.+\); norn clean --project \S+project\.json --apply --as owner removes them$/); assert.ok(has(wt));
+  assert.match(norn('--only', 'graph, worktrees', '--state', S).out, /; norn clean --project \S+project\.json --state \S+proj --only "graph, worktrees" --apply --as owner removes them$/, 'the command removes what this look showed');
   const registered = (...names) => { fs.mkdirSync(path.join(base, 'local'), { recursive: true }); fs.writeFileSync(path.join(base, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwd(base), node: 'node', scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 0, bind: '127.0.0.1' }, projects: names.map(name => ({ name, config: fwd(pf) })) })); };
-  assert.match(bare().err, /^error: no project: pass --project <name \| project\.json> \(none registered/m); registered('proj'); assert.equal(bare().out, look.out);
-  registered('proj', 'other'); const two = bare(); assert.equal(two.code, 2); assert.match(two.err, /^error: no project: pass --project <name \| project\.json> \(registered: proj, other\)$/m); assert.equal(bare('--project', 'proj').out, look.out);
+  assert.match(bare().err, /^error: no project: pass --project <name \| project\.json> \(none registered/m); registered('proj'); const named = look.out.replace(/--project \S+/, '--project proj'); assert.equal(bare().out, named);
+  registered('proj', 'other'); const two = bare(); assert.equal(two.code, 2); assert.match(two.err, /^error: no project: pass --project <name \| project\.json> \(registered: proj, other\)$/m); assert.equal(bare('--project', 'proj').out, named);
   assert.deepEqual(JSON.parse(norn('--json').out).rows.map(r => [r.step, r.lane, r.act]), [['worktrees', 'old', 'goes']]);
   for (const [argv, why] of [[['--apply'], /no role/], [['--due', '--apply', '--as', 'owner'], /--due is the tick's own pass/], [['--only', 'nope'], /no step nope/], [['--force'], /unexpected --force/], [['--only'], /unexpected|needs a value/]]) {
     const r = norn(...argv); assert.equal(r.code, 2, argv.join(' ')); assert.match(r.err, why); assert.ok(has(wt));

@@ -100,6 +100,10 @@ export async function dirtyLinesAsync(st, run, { v2 = false } = {}) {
 }
 
 // ---------- refs from files ----------
+/** a .git entry (a folder, or a worktree's file) in root or a folder above it */
+export function inGitRepo(root) {
+  for (let d = path.resolve(root); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return true; if (path.dirname(d) === d) return false; }
+}
 /** a worktree's (or a repo's) git dir and common dir, or null when it is no git checkout */
 export function gitDirs(wt) {
   const dot = path.join(wt, '.git');
