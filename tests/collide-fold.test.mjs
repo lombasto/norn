@@ -11,10 +11,10 @@ import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { record, loadState, laneId, readEvents, readEventsAsync } from '../engine/lib/records.mjs';
-import { casesOf, actionsOf, foldLines } from '../engine/lib/intents.mjs';
+import { casesOf, actionsOf, foldLines, foldsOf } from '../engine/lib/intents.mjs';
 import { foldedSources, foldRefusal, pairKey } from '../engine/lib/collide.mjs';
-import { foldPass } from '../engine/lib/lifecycle.mjs';
-import { startRun } from '../engine/lib/runs.mjs';
+import { foldPass, undoFold } from '../engine/lib/lifecycle.mjs';
+import { startRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { settled } from './helpers/settled.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { pauseFiles } from '../engine/lib/pausemode.mjs';
@@ -124,6 +124,9 @@ test('fold (an empty lane, the check-in): FOLDED-<B>.md holds the brief and note
   git(f.home, 'worktree', 'remove', runs.wt);   // the clean-up takes an archived lane's worktree a day later (cleanwt.mjs)
   refused(f.norn(['undo', col, '--as', 'controller', '--why', 'x']), /lane web-runs has no worktree any more .*norn lane new web-runs/);
   assert.deepEqual([f.lane$('web-runs').state, f.items()[moved[0].id].state], ['archived', 'queued'], 'a refused undo changes nothing: the moved run stays queued on the kept lane');
+  const asMerge = `${f.state}-merge`, kept = queueSpecPath(asMerge, runs.queued); fs.cpSync(f.state, asMerge, { recursive: true });
+  fs.writeFileSync(kept, JSON.stringify({ ...JSON.parse(fs.readFileSync(kept, 'utf8')), merge_wt: runs.wt, merge_repo: f.home }));
+  assert.match(undoFold(asMerge, foldsOf(casesOf(asMerge)).find(x => x.col === col), { col, by: 'controller' })[0], /queued again on lane web-runs/, 'a merge run needs no worktree here: it makes its own at its start');
   git(f.home, 'worktree', 'add', '-q', runs.wt, 'norn/web-runs');   // as `norn lane new` makes it
   ok(f.norn(['undo', col, '--as', 'controller', '--why', 'two lanes after all']), /lane web-runs is back/);
   assert.equal(f.lane$('web-runs').state, 'active');
