@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { cleanPass, tickClean } from '../engine/lib/clean.mjs';
+import { cleanPass, tickClean, removals } from '../engine/lib/clean.mjs';
 import { KEEP } from '../engine/lib/cleanstores.mjs';
 import { CODE_STORE_SCHEMA, binOf, storeOf } from '../engine/lib/rustbin.mjs';
 import { rustDir } from '../engine/lib/codeuse.mjs';
@@ -65,7 +65,7 @@ test('the Rust builds: a binary goes 14 days after a newer one of its part, neve
   dir(path.join(st, 'target', 'code'), 15, 'release/deps/x.o'); dir(path.join(st, 'target', 'hook'), 15, 'release/deps/x.o'); put(path.join(st, 'target', 'hook', 'release', 'new.o'), 1); dir(path.join(engine, 'code-rs', 'target'), 40);
   assert.deepEqual(f.pass('builds'), {}, 'no engine named: nothing is looked at');
   const at = 'norn/.norn/rust', idle = n => `cargo's build folder, last used ${n} days ago`;
-  assert.deepEqual(f.pass('builds', { engine }), { [`${at}/target/code`]: idle(15), 'norn/engine/code-rs/target': idle(40), [`${at}/bin`]: 'builds of older sources, a newer one 14 days old or more: 2' });
+  assert.deepEqual(f.pass('builds', { engine }), { [`${at}/target/code`]: idle(15), 'norn/engine/code-rs/target': idle(40), [`${at}/bin`]: `builds of older sources, a newer one 14 days old or more: ${name('code', '2', '-cov')}, ${name('code', 'b')}` });
   f.pass('builds', { engine }, { apply: true });
   assert.deepEqual(fs.readdirSync(path.join(st, 'bin')).sort(), [name('code', 'a'), name('hook', 'c'), name('hook', 'd'), path.basename(own), name('jobguard', 'e'), name('code', '1', '-cov'), name('code', '3', '-cov'), 'notes.txt'].sort());
   assert.deepEqual([path.join(st, 'target', 'code'), path.join(st, 'target', 'hook'), path.join(engine, 'code-rs', 'target')].map(has), [false, true, false]);
@@ -75,22 +75,24 @@ test('the checkers\' installs: the one of another lock file goes after 14 days, 
   const f = world(), set = path.join(f.root, 'tools', 'lint'), cur = lockHash(fs.readFileSync(path.join(TOOL_SETS, 'lint', 'package-lock.json'))), at = n => path.join(set, n);
   dir(at('a'.repeat(12)), 20); dir(at('b'.repeat(12)), 3); dir(at(`${'c'.repeat(12)}.12-34`), 20); dir(at('kept-by-hand'), 90);
   dir(at(cur), 90, 'node_modules/x.js'); dir(path.join(at(cur), 'run-old'), 2); dir(path.join(at(cur), 'win32-x64.12-34'), 2); dir(path.join(at(cur), 'run-now'), 0); stamp(at(cur), 90);
-  const goes = { [`state/tools/lint/${'a'.repeat(12)}`]: 'the install of another lock file', [`state/tools/lint/${'c'.repeat(12)}.12-34`]: 'the install of another lock file', 'state/tools/lint': 'folders of checks and installs that were killed: 2' };
+  const goes = { [`state/tools/lint/${'a'.repeat(12)}`]: 'the install of another lock file', [`state/tools/lint/${'c'.repeat(12)}.12-34`]: 'the install of another lock file', 'state/tools/lint': 'folders of checks and installs that were killed: run-old, win32-x64.12-34' };
   assert.deepEqual(f.pass('tools'), goes);
   f.pass('tools', {}, { apply: true });
   assert.deepEqual(fs.readdirSync(set).sort(), ['b'.repeat(12), cur, 'kept-by-hand'].sort()); assert.deepEqual(fs.readdirSync(at(cur)).sort(), ['node_modules', 'run-now']);
 });
 
-test('Norn\'s temp folder: what nothing touched for a day goes, but for what a process names; with no list of the processes nothing goes', () => {
+test('Norn\'s temp folder: a folder of mkdtemp\'s naming goes when nothing in it was written for a day, by name in the look and the log; one a process names, a repository and a folder somebody named stay', () => {
   const f = world(), temp = path.join(f.base, 'tmp', 'norn'), at = n => path.join(temp, n);
-  dir(at('ci-old'), 2); dir(at('ci-used'), 2); dir(at('ci-new'), 0); put(at('kills.jsonl'), 9); put(at('home.index'), 2);
-  put(path.join(dir(at('ci-deep'), 2), 'p1', 'now.txt'), 0); stamp(at('ci-deep'), 2);   // worked in below
-  const procs = () => [{ pid: 1, cmd: 'node C:\\TEMP~1\\norn\\ci-used\\x.mjs' }, { pid: 2 }];
+  const goes = ['ci-Ab12cD', 'lane-fx-pqrs7t', 'pr-ABCDEF', 't-x9x9x9'], stays = ['ci-used11', 'ci-new111', 'ci-deep11', 'wt-Clone1', 'my-folder', 'side-check', 'backup-221223', 'norn', 'docs'];
+  for (const n of [...goes, ...stays]) dir(at(n), n === 'ci-new111' ? 0 : 2);
+  put(path.join(at('ci-deep11'), 'a', 'b', 'c', 'now.log'), 0); for (const d of ['a/b/c', 'a/b', 'a', '.']) stamp(path.join(at('ci-deep11'), d), 2);   // its writer names it in no command line
+  put(path.join(at('wt-Clone1'), '.git'), 2, 'gitdir: C:/x'); stamp(at('wt-Clone1'), 2); put(at('kills.jsonl'), 9); put(at('home.index'), 2);
+  const procs = () => [{ pid: 1, cmd: 'node C:\\TEMP~1\\norn\\ci-used11\\x.mjs' }, { pid: 2 }], says = 'temp folders of processes that are gone: ci-Ab12cD, home.index, lane-fx-pqrs7t and 2 more';
   assert.deepEqual(f.pass('temp'), {}, 'no temp folder named: nothing is looked at');
-  assert.deepEqual(f.pass('temp', { temp, procs: () => [] }), {});
-  assert.deepEqual(f.pass('temp', { temp, procs }), { 'tmp/norn': 'temp folders of processes that are gone: 2' });
+  assert.deepEqual(f.pass('temp', { temp, procs: () => [] }), {}, 'no list of the processes: nothing goes');
+  assert.deepEqual(f.pass('temp', { temp, procs }), { 'tmp/norn': says });
   f.pass('temp', { temp, procs }, { apply: true });
-  assert.deepEqual(fs.readdirSync(temp).sort(), ['ci-deep', 'ci-new', 'ci-used', 'kills.jsonl']);
+  assert.deepEqual(fs.readdirSync(temp).sort(), [...stays, 'kills.jsonl'].sort()); assert.equal(removals(f.S)[0].note, says);
 });
 
 test('half-written files: the temp file of a writer that was killed goes after a day; the lanes\' folders, the graph\'s store and a clone in the state are not looked into', () => {
@@ -98,7 +100,7 @@ test('half-written files: the temp file of a writer that was killed goes after a
   const goes = [put(at('branches.json.12.ab12cd.tmp'), 2), put(at('homes', 'a', 'runs.jsonl.tmp-1734'), 2)];
   const stays = [put(at('now.json.12.ab12cd.tmp')), put(at('real.json'), 9), put(at('by-hand.tmp'), 9), ...['wt/x', 'notes/x', 'code/graph/trees', 'ledger'].map(d => put(at(d, 'a.json.12.ab12cd.tmp'), 9))];
   fs.mkdirSync(at('ledger', '.git'));
-  assert.deepEqual(f.pass('partial'), { 'state/proj': 'half-written files of processes that are gone: 2' });
+  assert.deepEqual(f.pass('partial'), { 'state/proj': 'half-written files of processes that are gone: branches.json.12.ab12cd.tmp, runs.jsonl.tmp-1734' });
   f.pass('partial', {}, { apply: true });
   assert.deepEqual([goes.some(has), stays.every(has)], [false, true]);
 });
@@ -108,7 +110,7 @@ test('the logs: one over 5 MB loses its older half from a line start, a smaller 
   const over = [path.join(f.S, 'tick.log'), path.join(f.S, 'mq', 'run.log'), path.join(ledger, 'sync.log'), path.join(local, 'dash-timing-8737.jsonl')].map(p => put(p, 0, big));
   const whole = [path.join(f.S, 'runs.jsonl'), path.join(f.S, 'progress.md'), path.join(local, 'dash-speed.jsonl')].map(p => put(p, 0, big)); put(path.join(f.S, 'kills.jsonl'), 0, row(1));
   const old = [1, 2].map(n => put(path.join(local, `dash-timing-4000${n}.jsonl`), 15)), rel = p => fwd(path.relative(f.base, p)), was = 'the older half of a log over 5 MB';
-  assert.deepEqual(f.pass('logs', { ledger }), { local: 'load times of dashboards on ports nobody uses any more: 2', ...Object.fromEntries(over.map(p => [rel(p), was])) });
+  assert.deepEqual(f.pass('logs', { ledger }), { local: 'load times of dashboards on ports nobody uses any more: dash-timing-40001.jsonl, dash-timing-40002.jsonl', ...Object.fromEntries(over.map(p => [rel(p), was])) });
   f.pass('logs', { ledger }, { apply: true });
   for (const p of over) { const t = fs.readFileSync(p, 'utf8'); assert.ok(t.length < big.length / 2 + 1000 && t.startsWith(row(2651)) && t.endsWith(row(5299)), `${rel(p)}: ${t.length} from ${t.slice(0, 6)}`); }
   assert.ok(whole.every(p => fs.statSync(p).size === big.length) && !old.some(has)); assert.deepEqual(f.pass('logs', { ledger }), {});

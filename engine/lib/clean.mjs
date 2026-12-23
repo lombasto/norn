@@ -61,7 +61,7 @@ function settle(x, step, { remove, size, ...r }, { apply, by }) {
   if (!apply || !r.why) Object.assign(row, (size ?? (() => dirSize(r.path)))());   // the tick's pass sizes only what goes: a walk of every kept folder each hour is the cost
   if (!apply || r.why) return row;
   const ts = () => new Date(x.now()).toISOString();
-  note(x.state, { ts: ts(), step, path: r.path, act: 'start', bytes: row.bytes, ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
+  note(x.state, { ts: ts(), step, path: r.path, act: 'start', note: r.note, bytes: row.bytes, ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
   let left; try { left = remove(); } catch (e) { left = e.message; }
   note(x.state, { ts: ts(), path: r.path, act: left ? 'left' : 'gone', ...(left ? { why: left } : {}) });
   return { ...row, act: left ? 'left' : 'gone', ...(left ? { why: left } : {}) };

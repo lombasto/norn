@@ -29,14 +29,16 @@ const usedAt = (dir, deep = 2) => entries(dir).reduce((n, e) => Math.max(n, deep
 const days = ms => Math.floor(ms / DAY);
 const text = f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; /* not written yet */ } };
 
+// the first three by name, then how many more: the look and the log say what went, not only where it was
+const few = paths => `${paths.map(f => path.basename(f)).sort().slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 // files and folders of one kind as one row: one that is held is said at the end, the others go
-function many(dir, paths, note) {
+function many(dir, paths, note, said = few(paths)) {
   const size = () => {
     const end = Date.now() + SIZE_MS;
     return paths.reduce((a, f) => { const st = fs.lstatSync(f, { throwIfNoEntry: false }), s = st?.isDirectory() ? dirSize(f, end) : { bytes: st?.size ?? 0 }; return { bytes: a.bytes + s.bytes, more: a.more || !!s.more }; }, { bytes: 0, more: false });
   };
   const remove = () => { const held = paths.map(f => removeDir(f, { waitMs: 0 })).filter(Boolean); return held.length ? `${held.length} of ${paths.length} not removed: ${held[0]}` : null; };
-  return { path: fwd(dir), n: paths.length, note: `${note}: ${paths.length}`, size, remove };
+  return { path: fwd(dir), n: paths.length, note: `${note}: ${said}`, size, remove };
 }
 
 /**
@@ -54,12 +56,12 @@ export function* graphRows(x) {
     const asked = [text(path.join(store, 'HEAD')), readJsonS(path.join(store, '..', 'index.json'))?.sha].filter(Boolean);
     const named = new Set((readJsonS(path.join(store, 'commits.json')) ?? []).filter(c => asked.some(s => c.commit?.startsWith(s))).map(c => c.tree));
     const gone = new Set(snaps.filter((s, i) => i >= KEEP.trees && !named.has(s.tree) && old(s.ms, KEEP.left_days))), kept = snaps.filter(s => !gone.has(s)).map(s => s.tree);
-    if (gone.size) yield many(trees, [...gone].map(s => s.path), `snapshots past the newest ${KEEP.trees}`);
+    if (gone.size) yield many(trees, [...gone].map(s => s.path), `snapshots past the newest ${KEEP.trees}`, gone.size);   // their names are hashes
     const listed = kept.length ? x.git(repo, ['rev-list', '--objects', '--no-walk', '--ignore-missing', ...kept], { allowFail: true }) : '';
     if (listed === null) continue;   // no answer: nothing says which facts are needed
     const need = new Set(listed.split('\n').map(l => l.split(' ')[0])), blobs = path.join(store, 'blobs', v);
     const facts = entries(blobs).flatMap(g => entries(g.path)).flatMap(a => entries(a.path)).filter(e => e.file && !need.has(e.name.replace(/\.json$/, '')) && old(at(e.path), KEEP.fact_days));
-    if (facts.length) yield many(blobs, facts.map(e => e.path), 'facts of files no kept snapshot holds');
+    if (facts.length) yield many(blobs, facts.map(e => e.path), 'facts of files no kept snapshot holds', facts.length);
   }
 }
 
@@ -96,10 +98,13 @@ export function* toolRows(x) {
   }
 }
 
-/** <temp>/norn (scratch.mjs): a folder untouched for KEEP.left_days that no process names on its command line. The files beside them stay (the kill log, the run helper),
- *  but for git index files. Only for x.temp: a test's pass has none */
+// what mkdtemp adds to a prefix: six characters after its dash. A capital or a digit is among them (but for 1 name in 200, which stays), so a name somebody chose is not taken: my-folder, backup-221223
+const MADE = /-(?=[a-z]*[A-Z0-9])(?!\d+$)[A-Za-z0-9]{6}$/;
+/** <temp>/norn (scratch.mjs), where a person can have a clone or set work aside too: only a folder mkScratch made and a git index file, when nothing at any depth was written
+ *  for KEEP.left_days and no process names it on its command line. A repository made in such a folder stays. Only for x.temp: a test's pass has none */
 export function* tempRows(x) {
-  const dead = x.temp ? entries(x.temp).filter(e => (e.dir || e.name.endsWith('.index')) && x.now() - usedAt(e.path) > KEEP.left_days * DAY) : [];
+  const ours = e => (e.dir ? MADE.test(e.name) && !fs.existsSync(path.join(e.path, '.git')) : e.name.endsWith('.index'));
+  const dead = x.temp ? entries(x.temp).filter(e => ours(e) && x.now() - usedAt(e.path, Infinity) > KEEP.left_days * DAY) : [];
   if (!dead.length) return;
   const procs = (x.procs ?? listProcs)();
   if (!procs.length) return;   // no listing: nothing says which of them is in use
