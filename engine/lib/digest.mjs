@@ -246,8 +246,8 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   if (co.length) sections.collisions = co;
   // RM-a-58: the decisions gone stale in the window (a governed path changed on main after them), newest first, capped - from the index
   // `norn code links` / the tick stored; the decision itself is never changed by this. Only while any.
-  const lx = readLinks(stateDir), sd = lx ? staleRows(lx, now, { window_h: WINDOW_H }) : [];
-  if (sd.length) sections.stale_decisions = sd;
+  const lx = readLinks(stateDir), sd = lx ? staleRows(lx, now, { window_h: WINDOW_H }) : { rows: [] };
+  if (sd.rows.length) sections.stale_decisions = sd.rows;
   // HOME-MAIL S2 (REPORT 3.2): the controller's mail waits for a reader - a row per mail until its ack (a check-in takes it past 15 min)
   const ml = controllerMail(stateDir, { now });
   if (ml.length) sections.mail = ml.map(m => ({ ...m, to: roleAddr('controller', stateDir) }));
@@ -260,7 +260,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const spl = splitRows(st.items, project?.policy);
   if (spl.length) sections.split = spl;
   const counts = Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v.length]));
-  return { project: project?.name ?? null, at: new Date(now).toISOString(), window_h: WINDOW_H, sections, counts };
+  return { project: project?.name ?? null, at: new Date(now).toISOString(), window_h: WINDOW_H, sections, counts, more: { stale_decisions: sd.more ?? 0 } };   // more = the rows a section's own cap leaves out
 }
 
 // the split? rows of the queued runs of a stage (no stage: nothing to split, as at launch; one state fold shared by every prediction; the class

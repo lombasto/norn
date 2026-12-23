@@ -3,15 +3,18 @@
 //   stated   - the paths given when it was recorded (`norn rec add decision|directive --paths a,b`)        measured (the recorder said so)
 //   runs     - the files the runs it names (--on-runs) changed: first-parent commits on the run's head in its start..end window   inferred
 //   landings - the files its lane's landings changed on main (a DIR: its scope lanes), within LINKS.landing_before_h before to
-//              LINKS.landing_after_h after the record; a landing = a first-parent merge on main whose subject names norn/[<home>/]<lane>   inferred
+//              LINKS.landing_after_h after the record; a landing = a first-parent merge on main whose subject names the lane's branch   inferred
 // A source that cannot be read says why in `na` (a run not on this machine, a head git no longer has) - never a guess.
 // Stale: only a link whose source is in LINKS.stale_sources (stated, runs - the two measured or near it: S1 measured 2 of 2 runs links
 // right, 7 of 18 landings links) is ever marked stale; a landings link pulls in its lane's hot files, so it stays a link (`norn code why`
 // prints it as inferred) but never makes a record stale nor a digest row. A link is stale when a governed path changed on main
 // (first-parent, diffed against the first parent) after the record, by a commit that is not one of its own sources (the named runs'
 // commits and their landing merge; its lane's landings in the window - the lane carrying the ruling out is not undoing it).
+// A ruling about a run (does it land? how does it go on?) has done its work once its lane landed after it: status 'landed', never stale
+// (before that, every verdict went stale at the next lane's change of the same file: 63 of the 94 rows of one 72 h window, 2026-12-22).
 // <state>/code/declinks.json holds the index with the main sha and stale_sources it was built at; `norn code links`
-// (and the tick, when main or the records moved) refreshes it, `norn code why <file>` answers from it, the digest reads it only.
+// (and the tick, when main or the records moved) refreshes it, `norn code why <file>` answers from it, the digest reads it only. A record's
+// source and what it came from stand once on the record, its links hold the path and the change (repeated per link they were 12 of 17 MB).
 // Thresholds: LINKS below (the ONE place) - landing window -48 h / +168 h, why cap 10, digest cap 10, stale sources stated + runs;
 // the digest window is the digest's own WINDOW_H, passed in.
 import fs from 'node:fs';
@@ -19,9 +22,11 @@ import path from 'node:path';
 import { loadState } from './records.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { atomicWrite } from './policy.mjs';
+import { NID } from './nid.mjs';
 
 export const LINKS = { landing_before_h: 48, landing_after_h: 168, why_cap: 10, digest_cap: 10, stale_sources: ['stated', 'runs'] };
 export const LINKS_FILE = 'declinks.json';
+const FORM = 2;   // the index's own form: raise it when buildLinks writes or decides something else, and the stored index is built anew once
 const H = 3600e3, SHA = 12, short = s => s.slice(0, SHA);
 const fileOf = state => path.join(state, 'code', LINKS_FILE);
 /** a path as the index keys it: forward slashes, no leading ./ */
@@ -44,7 +49,9 @@ export function pathsWarning(id, data, repo, git = makeGit()) {
   const out = repo && git(repo, ['ls-files', '-z'], { allowFail: true }), got = out ? namedPaths(text, out.split('\0').filter(Boolean)) : [];
   return got.length ? `warning: ${id} names repo paths ${got.join(', ')} but states none: if it governs them, record it with --paths ${got.join(',')} (a process ruling takes none)` : null;
 }
-const LANDING_RE = /\bnorn\/(?:[a-z][a-z0-9]{0,15}\/)?([A-Za-z0-9][A-Za-z0-9_.-]*)'?\s*$/;
+// a lane's branch is norn/[<home>/][<project>/]<lane> (lanenew.mjs laneBranchPrefix): the lane is the last part of the name a merge's subject ends with
+const LANDING_RE = /\bnorn\/(?:[A-Za-z0-9][A-Za-z0-9_.-]*\/)*([A-Za-z0-9][A-Za-z0-9_.-]*)'?\s*$/;
+const RUN_RE = new RegExp(`\\b${NID('RUN')}\\b`), aboutRun = i => i.kind === 'decision' && ((i.data.on_runs || []).length > 0 || RUN_RE.test(i.data.question ?? ''));
 const laneOf = l => String(l ?? '').replace(/^L:/, '').split('/').pop();
 const governs = i => (i.kind === 'decision' && i.state === 'in-force') || (i.kind === 'directive' && i.state === 'active');
 const titleOf = i => (i.kind === 'decision' ? `${i.data.question} -> ${i.data.choice}` : String(i.data.text)).replace(/\s+/g, ' ').slice(0, 160);
@@ -76,13 +83,14 @@ function runFiles(git, repo, main, run, mainShas) {
   return files.size ? { files: [...files], shas } : { na: `no commits in its ${run.created}..${end.ts} window`, shas };
 }
 
-/** { state, repo, main = 'main', now, git } -> the index { at, main, sha, sig, window, records: [{ id, kind, title, created, lanes, na, links, stale_at }] } */
+/** { state, repo, main = 'main', now, git } -> the index { form, at, main, sha, sig, window, records: [{ id, kind, title, created, lanes, na, source, from,
+ *  landed, links: [{ path, stale }], stale_at }] }; landed = the merge that carried out a ruling about a run, else null */
 export function buildLinks({ state, repo, main = 'main', now = Date.now(), git = makeGit() }) {
   const items = loadState(state).items, all = Object.values(items), log = mainLog(git, repo, main), mainShas = new Set(log.map(c => c.sha));
   const landings = (lanes, t) => log.filter(c => c.lane && lanes.includes(c.lane) && c.t >= t - LINKS.landing_before_h * H && c.t <= t + LINKS.landing_after_h * H);
   const records = all.filter(governs).sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id)).map(i => {
     const t = Date.parse(i.created), lanes = (i.kind === 'decision' ? [i.data.lane] : i.data.scope || []).map(laneOf).filter(Boolean), na = [];
-    const own = landings(lanes, t), exclude = new Set(own.map(c => c.sha));
+    const own = landings(lanes, t), exclude = new Set(own.map(c => c.sha)), landed = (aboutRun(i) && log.find(c => c.t > t && lanes.includes(c.lane))) || null;
     let source = null, paths = [], from = [];
     if (Array.isArray(i.data.paths) && i.data.paths.length) { source = 'stated'; paths = i.data.paths.map(normPath); }
     if (!source && (i.data.on_runs || []).length) {
@@ -96,20 +104,20 @@ export function buildLinks({ state, repo, main = 'main', now = Date.now(), git =
       else na.push(lanes.length ? `lane ${lanes.join(', ')}: no landing on ${main} from -${LINKS.landing_before_h} h to +${LINKS.landing_after_h} h` : 'no lane to follow');
     }
     const links = [...new Set(paths)].sort().map(p => {
-      const c = LINKS.stale_sources.includes(source) ? log.find(x => x.t > t && !exclude.has(x.sha) && x.files.includes(p)) : null;
-      return { path: p, source, inferred: source !== 'stated', from, stale: c ? { sha: short(c.sha), at: new Date(c.t).toISOString().replace('.000Z', 'Z') } : null };
+      const c = !landed && LINKS.stale_sources.includes(source) ? log.find(x => x.t > t && !exclude.has(x.sha) && x.files.includes(p)) : null;
+      return { path: p, stale: c ? { sha: short(c.sha), at: new Date(c.t).toISOString().replace('.000Z', 'Z') } : null };
     });
     const st = links.map(l => l.stale?.at).filter(Boolean).sort()[0] ?? null;
-    return { id: i.id, kind: i.kind, title: titleOf(i), created: i.created, lanes, na, links, stale_at: st };
+    return { id: i.id, kind: i.kind, title: titleOf(i), created: i.created, lanes, na, source, from, landed: landed && short(landed.sha), links, stale_at: st };
   });
-  return { at: new Date(now).toISOString(), main, sha: log.length ? short(log.at(-1).sha) : null, sig: sigOf(all), stale_sources: LINKS.stale_sources, window: { before_h: LINKS.landing_before_h, after_h: LINKS.landing_after_h }, records };
+  return { form: FORM, at: new Date(now).toISOString(), main, sha: log.length ? short(log.at(-1).sha) : null, sig: sigOf(all), stale_sources: LINKS.stale_sources, window: { before_h: LINKS.landing_before_h, after_h: LINKS.landing_after_h }, records };
 }
 
 export const readLinks = state => { try { return JSON.parse(fs.readFileSync(fileOf(state), 'utf8')); } catch { return null; } };
-/** is the stored index at main's tip, the records' current state and today's LINKS.stale_sources? -> { fresh, head, governing } (head null: no git / no main; governing = rulings to link) */
+/** is the stored index in today's form, at main's tip, the records' current state and today's LINKS.stale_sources? -> { fresh, head, governing } (head null: no git / no main; governing = rulings to link) */
 export function linksFresh({ state, repo, main = 'main', git = makeGit() }) {
   const head = git(repo, ['rev-parse', main], { allowFail: true })?.trim() ?? null, ix = readLinks(state), items = Object.values(loadState(state).items);
-  return { fresh: Boolean(ix && head && ix.sha === short(head) && ix.sig === sigOf(items) && String(ix.stale_sources) === String(LINKS.stale_sources)), head, governing: items.filter(governs).length };
+  return { fresh: Boolean(ix && head && ix.form === FORM && ix.sha === short(head) && ix.sig === sigOf(items) && String(ix.stale_sources) === String(LINKS.stale_sources)), head, governing: items.filter(governs).length };
 }
 /** rebuild <state>/code/declinks.json when main or the records moved -> { built, ix, file } */
 export function refreshLinks(o) {
@@ -120,29 +128,31 @@ export function refreshLinks(o) {
   return { built: true, ix, file: f };
 }
 
-/** the records governing one file, newest first, capped -> { file, sha, matched, rows: [{ id, kind, title, created, age_d, source, inferred, from, stale, status }] }
- *  status: 'inferred' (a source outside LINKS.stale_sources: never marked stale), else 'stale' / 'current' */
+/** the records governing one file, newest first, capped -> { file, sha, matched, rows: [{ id, kind, title, created, age_d, source, inferred, from, landed, stale, status }] }
+ *  status: 'inferred' (a source outside LINKS.stale_sources: never marked stale), 'landed' (a ruling about a run whose lane landed after it), else 'stale' / 'current' */
 export function whyOf(ix, file, now = Date.now(), { cap = LINKS.why_cap } = {}) {
   const p = normPath(file), hit = ix.records.flatMap(r => r.links.filter(l => l.path === p).map(l => ({ id: r.id, kind: r.kind, title: r.title, created: r.created,
-    age_d: +((now - Date.parse(r.created)) / (24 * H)).toFixed(1), source: l.source, inferred: l.inferred, from: l.from, stale: l.stale,
-    status: LINKS.stale_sources.includes(l.source) ? (l.stale ? 'stale' : 'current') : 'inferred' })))
+    age_d: +((now - Date.parse(r.created)) / (24 * H)).toFixed(1), source: r.source, inferred: r.source !== 'stated', from: r.from, landed: r.landed, stale: l.stale,
+    status: !LINKS.stale_sources.includes(r.source) ? 'inferred' : r.landed ? 'landed' : l.stale ? 'stale' : 'current' })))
     .sort((a, b) => b.created.localeCompare(a.created) || b.id.localeCompare(a.id));
   return { file: p, sha: ix.sha, main: ix.main, matched: hit.length, rows: hit.slice(0, cap) };
 }
 
-/** the digest's rows: decisions whose first stale change (stale_sources links only: buildLinks marks no other) is inside the window, newest first, capped (level-triggered: they leave with the window) */
+/** the digest's rows: decisions whose first stale change (stale_sources links only: buildLinks marks no other) is inside the window, newest first,
+ *  capped (level-triggered: they leave with the window) -> { rows, more: how many the cap leaves out } */
 export function staleRows(ix, now = Date.now(), { window_h, cap = LINKS.digest_cap }) {
-  return ix.records.filter(r => r.kind === 'decision' && r.stale_at && now - Date.parse(r.stale_at) <= window_h * H && Date.parse(r.stale_at) <= now)
-    .sort((a, b) => b.stale_at.localeCompare(a.stale_at) || b.id.localeCompare(a.id)).slice(0, cap).map(r => {
-      const l = r.links.filter(x => x.stale?.at === r.stale_at)[0];
-      return { id: r.id, title: r.title, lane: r.lanes[0] ?? null, stale_at: r.stale_at, age_h: +((now - Date.parse(r.stale_at)) / H).toFixed(1), path: l.path, sha: l.stale.sha };
-    });
+  const all = ix.records.filter(r => r.kind === 'decision' && r.stale_at && now - Date.parse(r.stale_at) <= window_h * H && Date.parse(r.stale_at) <= now)
+    .sort((a, b) => b.stale_at.localeCompare(a.stale_at) || b.id.localeCompare(a.id));
+  return { rows: all.slice(0, cap).map(r => {
+    const l = r.links.find(x => x.stale?.at === r.stale_at);
+    return { id: r.id, title: r.title, lane: r.lanes[0] ?? null, stale_at: r.stale_at, age_h: +((now - Date.parse(r.stale_at)) / H).toFixed(1), path: l.path, sha: l.stale.sha };
+  }), more: Math.max(0, all.length - cap) };
 }
 
 /** coverage: how many records got at least one path, by source */
 export function linksSummary(ix) {
   const by = { stated: 0, runs: 0, landings: 0 };
-  for (const r of ix.records) if (r.links.length) by[r.links[0].source]++;
+  for (const r of ix.records) if (r.links.length) by[r.source]++;
   const linked = by.stated + by.runs + by.landings;
   return { records: ix.records.length, linked, by_source: by, unlinked: ix.records.length - linked, links: ix.records.reduce((n, r) => n + r.links.length, 0) };
 }
