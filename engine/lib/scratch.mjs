@@ -1,6 +1,6 @@
 // Norn's one folder in the system temp folder: whatever the engine or its tests put there sits under <temp>/norn. Measured 2026-12-22 on one
 // PC: 110,000 folders, 22 GB, under some hundred prefixes beside other programs' live work, so nothing could tell Norn's from the rest and
-// nothing removed them. The maker removes its folder when it is done; what a killed process left behind goes with the tick's tidy (tidy.mjs).
+// nothing removed them. The maker removes its folder when it is done; what a killed process left behind stays under this one name, where it can be told and removed.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

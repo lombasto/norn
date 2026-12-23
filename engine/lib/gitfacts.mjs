@@ -75,7 +75,7 @@ export function gitOut(cwd, args, { timeout = GIT_MS, input, trim = true } = {})
  */
 export function scratchObjects(repo) {
   const dir = mkScratch('objects-'), d = gitDirs(repo), own = d ? path.join(d.common, 'objects') : path.resolve(repo, gitOut(repo, ['rev-parse', '--git-path', 'objects']) ?? '.git/objects');
-  return { env: { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: own }, done: () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a file of it is held: the tick's tidy takes the folder */ } } };
+  return { env: { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: own }, done: () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a file of it is held: the folder stays in Norn's temp folder (scratch.mjs) */ } } };
 }
 
 // the path a status line asks about (v1 ` M <path>`, v2 `1 .M N... <modes> <shas> <path>`, unquoted) | undefined; the diff that asks

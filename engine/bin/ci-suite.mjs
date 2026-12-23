@@ -209,8 +209,8 @@ if (!gate.held) console.log(`ci-suite: no machine gate lock taken (${gate.why})`
 // a project gate its files start runs under this suite's gate lock (META_GATE_HELD)
 const childEnv = { ...suiteEnv(process.env), ...gate.env };
 const tmp = mkScratch('ci-');
-// what a file made goes when the file is done, the suite's folder at its end (NORN_KEEP_TMP=1 keeps both); one still held waits for the
-// tick's tidy (lib/tidy.mjs). A removal that fails is no red: the leak check is what judges a file
+// what a file made goes when the file is done, the suite's folder at its end (NORN_KEEP_TMP=1 keeps both); one still held stays in
+// Norn's temp folder (lib/scratch.mjs). A removal that fails is no red: the leak check is what judges a file
 const drop = (...ps) => { if (process.env.NORN_KEEP_TMP !== '1') for (const p of ps) try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3 }); } catch { /* still held */ } };
 const preload = census ? path.join(tmp, 'census-preload.cjs') : null;
 if (preload) fs.writeFileSync(preload, CENSUS_PRELOAD);

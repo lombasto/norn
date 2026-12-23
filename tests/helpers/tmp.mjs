@@ -60,7 +60,7 @@ function reapTmp() {
   for (const b of ever) {
     if (!fs.existsSync(b)) continue;
     try { if (keep || procsNaming([b], after).length) fs.writeFileSync(path.join(b, 'reap.json'), rec + '\n'); else fs.rmSync(b, { recursive: true, force: true, maxRetries: 3 }); }
-    catch { /* a file of it still held (a process just killed, a scanner): what is left goes with the tick's tidy (engine/lib/tidy.mjs) */ }
+    catch { /* a file of it still held (a process just killed, a scanner): what is left stays in Norn's temp folder (engine/lib/scratch.mjs) */ }
   }
   return left;
 }
