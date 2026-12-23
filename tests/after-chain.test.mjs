@@ -107,7 +107,7 @@ test('makeGit answers for a folder that is gone without starting git', () => {
   process.env.PATH = '';
   try {
     assert.equal(git(gone, ['rev-parse', 'HEAD'], { allowFail: true }), null);
-    assert.deepEqual(git(gone, ['merge-tree'], { status: true }), { code: 128, out: '' });
+    assert.deepEqual(git(gone, ['merge-tree'], { status: true }), { code: 128, out: '', err: '' });
     assert.throws(() => git(gone, ['rev-parse', 'HEAD']), /git rev-parse: no folder/);
     assert.equal(git.failed, 0, 'an answer, not a git that never started');
     git(path.dirname(gone), ['rev-parse', 'HEAD'], { allowFail: true }); assert.equal(git.failed, 1, 'the folder that is there is asked');
