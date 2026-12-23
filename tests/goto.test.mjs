@@ -18,6 +18,7 @@ test('each kind of name opens its page', () => {
   assert.deepEqual(parseGoto('DIR-12'), { tab: 'records', find: 'DIR-12' });
   assert.deepEqual(parseGoto('RM-b-38'), { tab: 'roadmap', rm: 'RM-b-38' });
   assert.deepEqual(parseGoto('DLV-b-139'), { dlv: 'DLV-b-139' });
+  assert.deepEqual([parseGoto('RM-b2-3'), parseGoto('dec-B2-41')], [{ tab: 'roadmap', rm: 'RM-b2-3' }, { tab: 'records', find: 'DEC-b2-41' }], 'a home whose id holds a digit (nid.mjs)');
   for (const t of ['#350', 'PR 350', 'pr #350', 'PR350']) assert.deepEqual(parseGoto(t), { tab: 'lanes', find: '#350' }, t);
   assert.deepEqual(parseGoto('engine/dash/shell.mjs'), { tab: 'code', file: 'engine/dash/shell.mjs' });
   assert.deepEqual(parseGoto('engine\\dash\\shell.mjs'), { tab: 'code', file: 'engine/dash/shell.mjs' }, 'a Windows path');

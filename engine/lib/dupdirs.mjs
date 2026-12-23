@@ -4,18 +4,19 @@
 // Pure: no I/O. Norn's own directives (Fix all: data.fixall, and the dashboard's card taps, which never call this) are never matched, nor
 // is one that is over (inforce.mjs).
 import { ordersInForce } from './inforce.mjs';
+import { NID } from './nid.mjs';
 
 // words that carry no subject; a word of one or two letters is dropped too
 const STOP = new Set(('the and for with from that this these those then than into onto over under while when what which who whom whose '
   + 'not now more most less all any each every some only also just still yet but nor are was were been being has have had does did done '
   + 'can could should would will shall may might must its their there here them they you your our out off per via about after before '
   + 'first again keep make made get got let lets use used using one two new old way ask asks wait waits owner owners norn').split(' '));
-const REF_RE = /\b(RM|DIR)-(\d+)(?!\d)/g;
+const REF_RE = new RegExp(`\\b${NID('(RM|DIR)')}(?!\\d)`, 'g');
 
-/** the RM-n / DIR-n ids a text names */
+/** the RM-n / DIR-n ids a text names, with their home letter if they have one */
 export function refsOf(text) {
   const rm = new Set(), dir = new Set();
-  for (const m of String(text || '').matchAll(REF_RE)) (m[1] === 'RM' ? rm : dir).add(`${m[1]}-${m[2]}`);
+  for (const m of String(text || '').matchAll(REF_RE)) (m[1] === 'RM' ? rm : dir).add(m[0]);
   return { rm, dir };
 }
 // the calls of wordsOf in this process: a test pins that the Records page tokenises each record once (recordweight.mjs keeps the tokens)
