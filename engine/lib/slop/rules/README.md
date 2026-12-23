@@ -352,7 +352,8 @@ a project's own are data, one file each, the last link of `scopeCheck`. Every re
 with its rule id.
 
 - `id` (the file name), `on`: `command` (`program`: a base name, `args`: a regex over its arguments joined by one space; matched per
-  command, past `env` / `sudo` and the like, `bash -c`, `powershell -Command` and `cmd /c`), `path` (`paths`: globs from the worktree;
+  command of the line, `engine/lib/shelltext.mjs`: past `env` / `sudo` and the like, in blocks, functions and `$(...)`, and in what
+  `bash -c`, `eval`, a heredoc to a shell, `powershell -Command` and `cmd /c` run), `path` (`paths`: globs from the worktree;
   Edit / Write / NotebookEdit targets) or `content` (`pattern`: a regex over the text written, Write `content` / Edit `new_string` /
   NotebookEdit `new_source`; `paths` optional).
 - `mode`: `on` (refused) or `watch` (recorded with `watch: true`, the call passes: off is watch, never gone). `say`: the refusal's

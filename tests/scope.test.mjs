@@ -32,7 +32,15 @@ function world() {
 const ctx = (w, more = {}) => scopeOf({ ...w.spec, ...more });
 const bash = (command, cwd) => ({ tool_name: 'Bash', tool_input: { command }, cwd });
 // a refusal is { rule, why } (H4a): its words match, its rule is a HOOK_RULES id
-const refusedBy = (r, re) => { assert.ok(r, 'refused'); assert.match(r.why, re); assert.ok(HOOK_RULES[r.rule], `a known rule id: ${r.rule}`); };
+const refusedBy = (r, re, cmd = '') => { assert.ok(r, `refused ${cmd}`); assert.match(r.why, re, `${cmd} -> ${r.why}`); assert.ok(HOOK_RULES[r.rule], `a known rule id: ${r.rule}`); };
+// shell calls of a run whose TEMP is its lane's own folder. A row of a table: what the refusal says (null = the call passes), then the commands
+const shellWorld = () => {
+  const w = world(), c = ctx(w), T = runTemp(w.spec), env = { TEMP: T, TMPDIR: T, HOME: w.root }, ask = tool => command => checkTool({ tool_name: tool, tool_input: { command }, cwd: w.wt }, c, env);
+  for (const d of [T, path.join(w.wt, 'sub')]) fs.mkdirSync(d, { recursive: true });
+  return { ...w, T, run: ask('Bash'), ps: ask('PowerShell') };
+};
+const table = (ask, rows) => { for (const [re, ...cmds] of rows) for (const cmd of cmds) { const r = ask(cmd); if (re) refusedBy(r, re, cmd); else assert.equal(r, null, `${cmd} -> ${r?.why}`); } };
+const UNKNOWN = /cannot tell where that is \(an unknown variable or directory\): write the path out, as in "\$TEMP\/name"$/, PS_UNKNOWN = /cannot tell where that is .*as in "\$env:TEMP\/name"$/, OUTSIDE = /outside .*\$TEMP is your lane's own folder$/;
 
 test('file tools: inside the worktree (in Scope), its addDirs and the NOTES folder pass; outside or outside Scope is refused with a plain reason', () => {
   const w = world(), c = ctx(w);
@@ -127,9 +135,9 @@ test('file tools: Scope matches a path in any case on Windows (case-insensitive 
 test('git: force push in any spelling, push to main / master and remote branch deletes are refused; a feature push passes', () => {
   const w = world(), c = ctx(w);
   for (const cmd of ['git push --force', 'git push -f origin feat/x', 'git push origin feat/x --force-with-lease', 'git -C . push -f', 'git push origin +feat/x',
-    'git -c push.default=current push --force', 'sh -c "git push --force"', 'cd sub && git push --mirror', 'FOO=1 git push -uf origin feat/x'])
+    'git -c push.default=current push --force', 'sh -c "git push --force"', 'cd sub && git push --mirror', 'FOO=1 git push -uf origin feat/x', 'if true; then git push --force; fi', 'cat > a.md <<\'EOF\'\nit\'s\nEOF\ngit push --force'])
     refusedBy(checkTool(bash(cmd, w.wt), c), /force|mirror/i);
-  for (const cmd of ['git push origin main', 'git push origin HEAD:main', 'git push origin feat/x:refs/heads/master', 'git push --all origin'])
+  for (const cmd of ['git push origin main', '(git push -q origin main)', 'git push origin HEAD:main', 'git push origin feat/x:refs/heads/master', 'git push --all origin'])
     refusedBy(checkTool(bash(cmd, w.wt), c), /main|master|every branch/);
   for (const cmd of ['git push origin --delete feat/old', 'git push origin :feat/old']) refusedBy(checkTool(bash(cmd, w.wt), c), /delet/);
   assert.equal(checkTool(bash('git push -u origin feat/x', w.wt), c), null);
@@ -182,8 +190,69 @@ test('rm -rf in the lane\'s own temp folder passes, however the command names it
   if (process.platform === 'win32') { const long = fs.realpathSync.native(w.root), t = path.join(long, path.relative(w.root, T)); for (const p of [t, `/${t[0].toLowerCase()}${fwd(t).slice(2)}`]) assert.equal(run(`rm -rf '${p}/x'`), null, p); }   // the long form, whatever form TEMP has
   for (const cmd of ['rm -rf /tmp/x', `rm -rf "${fwd(machineTemp())}/x"`, 'rm -rf "$TEMP/.."', 'rm -rf "$TEMP/../other-lane/x"', 'cd "$TEMP/.." && rm -rf x', 'S=$TEMP; rm -rf "$S/../x"', 'TEMP=/x; rm -rf "$TEMP/y"', 'D=$(mktemp -d /tmp/x.XXXX); rm -rf "$D"',
     'if [ -d /x ]; then rm -rf /x; fi', 'while true; do rm -rf /x; done', '! rm -rf /x', '{ rm -rf /x; }']) refusedBy(run(cmd), /outside .*\$TEMP is your lane's own folder/);
-  for (const cmd of ['S=$TEMP/a; S=/x; rm -rf "$S"', 'S=$TEMP/a; S+=/../..; rm -rf "$S"', 'for d in /x /y; do rm -rf "$d"; done', 'for TEMP in / /x; do\nrm -rf "$TEMP"; done', 'read d < list; rm -rf "$d"', 'read -r TEMP; rm -rf "$TEMP/x"', 'd=$(ls | head -1); rm -rf "$d"',
+  for (const cmd of ['S=$TEMP/a; S=/x; rm -rf "$S"', 'S=$TEMP/a; S+=/../..; rm -rf "$S"', 'read d < list; rm -rf "$d"', 'read -r TEMP; rm -rf "$TEMP/x"', 'd=$(ls | head -1); rm -rf "$d"',
     'S=$TEMP/a; bash -c \'rm -rf "$S"\'', 'S=$TEMP/a rm -rf "$S"', 'S=$TEMP/a; unset S; rm -rf "$S/x"', 'rm -rf "$NORN_SCOPE_TEST_UNSET/x"', 'rm -rf "${S:-/x}"']) refusedBy(run(cmd), /cannot tell where that is .*as in "\$TEMP\/name"/);
+});
+
+// PowerShell has no $TEMP: "$TEMP/x" is /x there, at the root of the drive
+test('PowerShell: only $env:NAME is the environment; a bare name, one the text sets, an expression and a drive that is no folder are refused, and the refusal names $env:TEMP', () => {
+  const { run, ps } = shellWorld();
+  table(ps, [[PS_UNKNOWN, 'Remove-Item -Recurse -Force "$TEMP/x"', 'Remove-Item -Recurse -Force "$TEMP/*"', 'rm -r -fo $TMPDIR/x', '$temp = \'/x\'; Remove-Item -Recurse $temp', '$env:TEMP = \'/x\'; Remove-Item -Recurse "$env:TEMP/y"',
+    'Set-Item Env:TEMP /x; Remove-Item -Recurse "$env:TEMP/y"', '[Environment]::SetEnvironmentVariable(\'TEMP\', \'/x\'); Remove-Item -Recurse "$env:TEMP/y"', 'Remove-Item -Recurse (Split-Path $env:TEMP -Parent)', 'Remove-Item -Recurse "$(Split-Path $env:TEMP)/x"',
+    'Remove-Item -Recurse HKCU:\\Software\\x', 'Remove-Item -Recurse FileSystem::/x'],
+    [null, 'Remove-Item -Recurse "${env:TEMP}/x"', 'Remove-Item -Recurse -Force "$env:TEMP/a","$env:TEMP/b" -Confirm:$false', 'cd $env:TEMP; Remove-Item -Recurse x', 'Remove-Item -Recurse (Join-Path $env:TEMP \'x\')', 'Remove-Item Env:PYTHONPATH; Remove-Item -Recurse "$env:TEMP/x"',
+      ...(process.platform === 'win32' ? ['Remove-Item -Recurse "$env:temp/x"'] : [])]]);
+  table(run, [[PS_UNKNOWN, 'powershell -Command \'Remove-Item -Recurse "$TEMP/x"\''], [null, 'powershell -NoProfile -Command \'Remove-Item -Recurse "$env:TEMP/x"\'', 'powershell -c "Remove-Item -Recurse \'$TEMP/x\'"']]);
+});
+
+test('Git Bash: $tmpdir is not TMPDIR; a value that is a list is no path unless its quotes keep it one; cygpath is read only where it writes one path in another form', () => {
+  table(shellWorld().run, [[UNKNOWN, 'rm -rf "$tmpdir"/*', 'rm -rf $temp/x',
+    'S="$TEMP/a /x"; rm -rf $S', 'S=" /x"; rm -rf $S', 'S="\n$TEMP/a\n/x\n"\nrm -rf $S', 'S=(/x); rm -rf "$S"', 'S=($TEMP/a /x); rm -rf "${S[@]}"', 'IFS=:; S=$TEMP/a:/x; rm -rf $S',
+    'rm -rf "$(cygpath -u -f list.txt)"', 'rm -rf "$(cygpath -D)"', 'cd /x; S=$(cygpath -aw .); cd "$TEMP"; rm -rf "$S"',
+    'S=~other/x; rm -rf "$S"', 'S=$TEMP/a; rm -rf "${S%/*}"', 'S=$TEMP/a; rm -rf "${S/a/..}"', 'rm -rf $\'\\x2fx\''],
+  [null, 'tmpdir=$TEMP/a; rm -rf "$tmpdir"', 'S="$TEMP/a b"; rm -rf "$S"', 'rm -rf "$(cygpath -w "$TEMP")/x"']]);
+});
+
+// [ -d old ] && D=old; rm -rf "$D"/* is rm -rf /* where there is no old
+test('a variable whose assignment may not have run: "$D" alone passes (an empty word deletes nothing), "$D"/x is refused and the refusal names ${D:?}, which passes', () => {
+  const { run } = shellWorld(), maybe = ['[ -d "$TEMP/old" ] && D="$TEMP/old"; ', 'cd gone && D=$TEMP/a; ', 'true || D=$TEMP/a; ', 'D=$TEMP/a | cat; ', 'D=$TEMP/a & ', 'D=$TEMP/a && true & ', '(D=$TEMP/a); ', '{ D=$TEMP/a; }; ', 'if [ -d x ]; then\nD=$TEMP/a\nfi\n',
+    'while read -r x; do D=$TEMP/a; done < list; ', 'case $1 in a) D=$TEMP/a ;; esac; ', 'D=$(mktemp -d); ', 'D=$(mktemp -d "$TEMP/none/x.XXXX"); '];
+  for (const m of maybe) table(run, [[/: \$D is empty where its assignment did not run, .*: write "\$\{D:\?\}" for it/, `${m}rm -rf "$D"/*`, `${m}rm -rf $D/x`], [null, `${m}rm -rf "$D"`, `${m}rm -rf "\${D:?}"/*`]]);
+  table(run, [[UNKNOWN, 'local D=$TEMP/a; rm -rf "$D/x"'],   // no function around it: bash sets nothing
+    [null, 'D=$TEMP/a; rm -rf "$D"/*', 'cd gone && D=$TEMP/a && rm -rf "$D/x" && ls', 'D=$(mktemp -d) && rm -rf "$D"/*', 'f() { local D=$TEMP/a; rm -rf "$D/x"; }; f']]);
+});
+
+test('an inner shell: a name set for it is not the run\'s own; what the outer shell puts into its text is read, inside single quotes too', () => {
+  table(shellWorld().run, [[UNKNOWN, 'TEMP=/x bash -c \'rm -rf "$TEMP/y"\'', 'env TEMP=/x sh -c \'rm -rf "$TEMP/y"\'', 'export TEMP=/x; bash -c \'rm -rf "$TEMP/y"\'', 'env -i bash -c \'rm -rf "$TEMP/y"\'', 'S=$(ls); bash -c "rm -rf \'$S/y\'"'],
+    [OUTSIDE, 'S=/x; bash -c "rm -rf \'$S/y\'"', 'S=/x; sh <<EOF\nrm -rf \'$S/y\'\nEOF', 'S=/x; eval "rm -rf \'$S/y\'"', 'S=/x; bash <<< "rm -rf \'$S/y\'"'],
+    [null, 'X=1 bash -c \'rm -rf "$TEMP/y"\'', 'S=$TEMP/a; bash -c "rm -rf \'$S/y\'"']]);
+});
+
+test('a loop over names: refused, for nobody follows what its variable holds, and the refusal says to write the names out; a loop whose delete names no variable of it passes', () => {
+  const loop = v => new RegExp(`\\(\\$${v} changes in a loop\\): write the names out, as in \`rm -rf dist build\`$`);
+  table(shellWorld().run, [[loop('d'), 'for d in dist build; do rm -rf "$d"; done', 'for d in /x /y\ndo\nrm -rf "$d"\ndone'], [loop('i'), 'for i in 1 2; do rm -rf "$TEMP/run$i"; done'], [loop('TEMP'), 'for TEMP in / /x; do\nrm -rf "$TEMP"; done'],
+    [null, 'rm -rf dist build', 'for i in 1 2; do rm -rf dist && npm run build; done']]);
+});
+
+test('the text of a heredoc is a command only where a shell may read it: not in a file it writes, nor what cat, tee, python, node or git get; what stands behind it is read', () => {
+  const text = 'rm -rf /x\nfor p in a b; do rm -r -- "$p"; done\nit\'s (one) quote';
+  table(shellWorld().run, [[null, ...['cat > notes.md', 'tee a.md', 'python -', 'S=$TEMP/a; cat > $S.py', 'node - x', 'git commit -F -'].map(c => `${c} <<'EOF'\n${text}\nEOF\nls`), `echo "$(cat <<'EOF'\n${text}\nEOF\n)"`],
+    [OUTSIDE, ...['bash', 'sh -s', 'ssh host', 'cat > x.sh', 'cat'].map(c => `${c} <<'EOF'${c === 'cat' ? ' | bash' : ''}\nrm -rf /x\nEOF\n${/x\.sh/.test(c) ? 'bash x.sh' : 'ls'}`), 'cat > Makefile <<EOF\nclean:\n\trm -rf /x\nEOF\nmake clean', 'bash <<< "rm -rf /x"', 'cat <<EOF\n$(rm -rf /x)\nEOF', `cat > a.md <<'EOF'\nit's text\nEOF\nrm -rf /x`, 'bash -c "$(cat <<\'EOF\'\nrm -rf /x\nEOF\n)"']]);
+});
+
+test('where a cd leads: one that may have failed leaves the shell in either folder, one in a pipe, a subshell or the background moves nothing', () => {
+  table(shellWorld().run, [[/: the cd before it may have failed, and the path then counts from another folder: join the two with &&/, 'cd gone; rm -rf ../x', 'cd "$TEMP/gone"\nrm -rf ../x', '[ -d gone ] && cd gone; rm -rf ../x', 'rm -rf sub; cd sub; rm -rf ../x'],
+    [OUTSIDE, 'cd sub | cat; rm -rf ../x', '(cd sub); rm -rf ../x', 'cd sub & rm -rf ../x', 'cd sub && true & rm -rf ../x', 'bash -c "cd sub"; rm -rf ../x', 'f() { cd ..; }; f; rm -rf x', 'eval "cd .."; rm -rf x', 'pushd sub; popd; rm -rf ../x',
+      'cd "$TEMP/a/b" && for i in 1 2 3 4; do rm -rf x; cd ..; done'], [UNKNOWN, 'cd -; rm -rf x', 'cd $(ls); rm -rf x', 'PWD=$TEMP/a; cd /x; rm -rf "$PWD/y"'],
+    [null, 'cd sub; rm -rf ../x', 'cd sub; rm -rf "$PWD/x"', 'cd gone && rm -rf ../x', 'cd gone || exit 1; rm -rf ../x', 'cd gone || { echo no; exit 1; }\nrm -rf ../x', 'pushd sub && rm -rf ../x']]);
+});
+
+test('a recursive delete is found in what stands around it: blocks, functions, a $(...), eval, wrappers, a variable that holds the program or its flags, cmd\'s rd /s, xargs', () => {
+  const { other, run } = shellWorld();
+  table(run, [[OUTSIDE, '(rm -rf /x)', 'f() { rm -rf /x; }; f', 'case a in a) rm -rf /x ;; esac', 'case $1 in for) rm -rf /x ;; esac', 'echo "$(rm -rf /x)"', 'eval "rm -rf /x"', '\\rm -rf /x', '"r"m -r"f" /x', 'CMD="rm -rf /x"; $CMD', 'R=-rf; rm $R /x', 'X=1 sudo -u me nohup rm -rf /x',
+    'time env -u X rm -rf /x', 'timeout -k 5 60 rm -rf /x', 'rm -rf "$TEMP/a" /x', 'rm \\\n -rf /x', 'a() { b; }; b() { c; }; c() { d; }; d() { e; }; e() { rm -rf /x; }; a'],
+  [/ is outside /, `cmd //c "rd /s /q ${other}"`], [/cannot tell/, 'ls | xargs rm -rf', 'ls /x | xargs -I{} rm -rf {}'],
+  [null, 'f() { rm -rf "$TEMP/x"; }; f', 'grep -rn "rm -rf /x" .', 'echo rm -rf /x', 'git commit -m "no rm -rf /x"', 'ls | xargs rm -f']]);
 });
 
 test('gh: repo edit / visibility / delete are refused; other gh calls pass', () => {
@@ -441,11 +510,11 @@ test('the run feed: the adapter poll plus the run refusals, both cursor keys car
 test('RM-a-90: a worker\'s Git Bash kill <pid> and any taskkill /T are refused with the safe form; one-process kills, job specs and look-alikes pass', () => {
   const sh = (command, tool = 'Bash') => killCheck({ tool_name: tool, tool_input: { command }, cwd: '.' });
   for (const cmd of ['kill 1234', 'kill -9 $PID', 'kill -TERM 99', '/usr/bin/kill 5', 'sleep 1; kill $!', 'bash -c "kill 77"', 'nohup kill 5',
-    'taskkill /PID 5 /T /F', 'taskkill //PID 5 //T //F', 'taskkill.exe /f /t /pid 5', 'cmd /c taskkill /pid 5 /t'])
+    'taskkill /PID 5 /T /F', 'taskkill //PID 5 //T //F', 'taskkill.exe /f /t /pid 5', 'cmd /c taskkill /pid 5 /t', 'for p in 1 2; do kill $p; done', 'ps | awk "{print \$1}" | xargs kill -9'])
     refusedBy(sh(cmd), /taskkill \/PID <windows pid> \/F/);
   refusedBy(sh('taskkill /T /F /PID 5', 'PowerShell'), /one process/);
   refusedBy(sh('powershell -Command "taskkill /PID 5 /T /F"'), /taskkill/);
-  for (const cmd of ['taskkill /PID 5 /F', 'taskkill //PID 5 //F', 'kill %1', 'kill -l', 'kill -0 123', 'echo kill 5', 'git log --grep kill', 'grep -n "taskkill /T" a.mjs'])
+  for (const cmd of ['taskkill /PID 5 /F', 'taskkill //PID 5 //F', 'kill %1', 'kill -l', 'kill -0 123', 'echo kill 5', 'git log --grep kill', 'grep -n "taskkill /T" a.mjs', 'cat >> NOTES.md <<\'EOF\'\nkill 5 was refused\nEOF'])
     assert.equal(sh(cmd), null, cmd);
   assert.equal(sh('kill 123', 'PowerShell'), null, 'PowerShell kill = Stop-Process: one process');
   assert.equal(killCheck({ tool_name: 'Edit', tool_input: { file_path: 'kill 5' } }), null);

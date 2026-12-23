@@ -32,7 +32,8 @@ import { testsPolicy, testsFree, testsCheck, readTestRun, testFilesOf } from './
 import { specPolicy } from './ctxlimit.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { realPath } from './config.mjs';
-import { machineTemp, runTemp } from './scratch.mjs';
+import { runTemp } from './scratch.mjs';
+import { base, expand, folders, native, plain, runs, shell } from './shelltext.mjs';
 
 export const SCOPE_TOOLS = 'Bash|PowerShell|Edit|Write|NotebookEdit';
 /** a refusal stays in the Slop list this long: the Slop trend window (guardView days) */
@@ -182,23 +183,6 @@ export function writeScopeFile(state, run, spec) {
     tests_free: testsFree(testsPolicy(spec.ctx_from ? specPolicy(spec) : null)), needles }));
 }
 
-// ---------- paths ----------
-/** a shell word as a path: ~ / $HOME / $VAR / $env:VAR expanded from the hook's environment (Claude Code's own); null = cannot tell */
-function expand(word, env) {
-  let unknown = false;
-  const v = String(word).replace(/^~(?=$|[\\/])/, () => os.homedir())
-    .replace(/\$env:([A-Za-z_][A-Za-z0-9_]*)|\$\{([A-Za-z_][A-Za-z0-9_]*)(?::\?[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (m, a, b, c) => {
-      const k = a || b || c, x = env[k] ?? (WIN ? Object.entries(env).find(([n]) => n.toUpperCase() === k.toUpperCase())?.[1] : undefined);
-      if (x === undefined || x === '') unknown = true;
-      return x ?? '';
-    });
-  if (unknown || /[`$]/.test(v)) return null;
-  // Git Bash spellings on Windows: /c/x = C:/x, /tmp = the machine's temp folder, whatever TEMP the run has
-  if (WIN) { const d = v.match(/^\/([a-zA-Z])(\/.*)?$/); if (d) return `${d[1]}:${d[2] || '/'}`; if (/^\/tmp(\/|$)/.test(v)) return path.join(machineTemp(), v.slice(4)); }
-  return v;
-}
-const at = (cwd, word, env) => { const v = expand(word, env); if (v === null || cwd === null) return null; const g = v.search(/[*?[]/); return norm(path.resolve(cwd, g >= 0 ? v.slice(0, g) || '.' : v)); };
-
 // ---------- the file tools ----------
 function checkFile(file, cwd, c) {
   const abs = long(path.resolve(cwd || c.worktree, file)), p = norm(abs);
@@ -209,90 +193,30 @@ function checkFile(file, cwd, c) {
   return null;
 }
 
-// ---------- the shell: words, segments, wrappers ----------
-/** a command line -> segments (arrays of words) split at && || ; | & and newlines; quotes kept out of the words */
-export function segments(cmd) {
-  const out = [];
-  let seg = [], w = '', has = false, q = null;
-  const word = () => { if (has) seg.push(w); w = ''; has = false; };
-  const cut = () => { word(); if (seg.length) out.push(seg); seg = []; };
-  for (let i = 0; i < cmd.length; i++) {
-    const ch = cmd[i];
-    if (q) { if (ch === q) q = null; else if (ch === '\\' && q === '"' && /["\\$`]/.test(cmd[i + 1] ?? '')) w += cmd[++i]; else w += ch; continue; }
-    if (ch === '"' || ch === "'") { q = ch; has = true; continue; }
-    if (ch === '\\' && !WIN && i + 1 < cmd.length) { w += cmd[++i]; has = true; continue; }
-    if (/\s/.test(ch)) { if (ch === '\n') cut(); else word(); continue; }
-    if (ch === ';' || ch === '|' || ch === '&') { if (ch === '&' && /[0-9>]$/.test(w) ) { w += ch; continue; } cut(); if (cmd[i + 1] === ch) i++; continue; }
-    w += ch; has = true;
-  }
-  cut();
-  return out;
-}
-const WRAP = new Set(['sudo', 'command', 'nohup', 'time', 'exec', 'env', 'builtin', 'xargs', 'nice', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{']);   // the shell's own words stand before a command too
-const SHELLS = /^(sh|bash|zsh|dash|powershell|pwsh)(\.exe)?$/i;
-const base = w => path.basename(fwd(w)).replace(/\.exe$/i, '').toLowerCase();
-
-// A variable the command sets itself (S="$TEMP/x"; rm -rf "$S"): 80 of the 149 deletes this hook refused on one PC named one.
-// It counts where the text sets it once, to a value that can be read. Set twice, by a loop, by read or from a command's output, nobody can tell what it holds, and what
-// the environment has under that name is no answer either: '' = cannot tell (expand).
-const SET = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/, DECL = /^(export|declare|typeset|local|readonly)$/;
-/** the variables a segment sets for the rest of the command, [name, value], when that is all it does; else null (FOO=1 cmd sets FOO for cmd alone) */
-function assigned(ws) {
-  const own = DECL.test(ws[0]) ? ws.slice(1).filter(w => !w.startsWith('-')) : ws, set = own.map(w => SET.exec(w));
-  return set.length && set.every(Boolean) ? set.map(m => [m[1], m[2]]) : null;
-}
-/** -> { env: the environment with every name the text sets blanked, once: the names it sets one time } */
-function ownVars(text, segs, env) {
-  const n = new Map(), add = (k, by) => n.set(k, (n.get(k) ?? 0) + by);
-  for (const m of text.matchAll(/(?<![\w$.:/\\-])([A-Za-z_]\w*)\+?=(?!=)/g)) add(m[1], 1);
-  for (const m of text.matchAll(/\b(?:for|select|printf\s+-v)\s+([A-Za-z_]\w*)/g)) add(m[1], 2);
-  for (const m of text.matchAll(/\b(?:read|mapfile|readarray|getopts|unset|let)\s([^;&|\n]*)/g)) for (const w of m[1].match(/[A-Za-z_]\w*/g) ?? []) add(w, 2);
-  for (const ws of segs) if (!assigned(ws)) for (const w of ws) { const m = SET.exec(w); if (!m) break; add(m[1], -1); }
-  return { env: { ...env, ...Object.fromEntries([...n].filter(([, t]) => t > 0).map(([k]) => [k, ''])) }, once: new Set([...n].filter(([, t]) => t === 1).map(([k]) => k)) };
-}
-// the two commands whose output is known: cygpath writes the same path in another form, mktemp makes its file in TMPDIR or where its template says
-const told = (cmd, env) => cmd.replace(/\$\(\s*cygpath(?:\s+-[a-z]+)*\s+"?([^"()`]+?)"?\s*\)/g, (_, p) => p)
-  .replace(/\$\(\s*mktemp(?:\s+-[dqu]+)*(?:\s+"?([^\s"()`-][^\s"()`]*)"?)?\s*\)/g, (_, t) => t ?? `${fwd(env.TMPDIR || '/tmp')}/mktemp.X`);
-
-/** one shell command line -> the first refusal { rule, why }, or null */
-function checkShell(cmd, cwd0, c, env0, depth = 0) {
-  const text = told(String(cmd), env0), segs = segments(text), own = ownVars(text, segs, env0);
-  let cwd = cwd0 ? path.resolve(cwd0) : null, env = own.env;
-  for (let ws of segs) {
-    for (const [k, v] of assigned(ws) ?? []) if (own.once.has(k)) env = { ...env, [k]: expand(v, env) ?? '' };
-    while (ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[0]) || WRAP.has(base(ws[0])))) ws = ws.slice(1);
-    if (!ws.length) continue;
-    const name = base(ws[0]);
-    if (['cd', 'pushd', 'set-location', 'sl', 'chdir'].includes(name)) {
-      const d = ws.slice(1).find(x => !x.startsWith('-'));
-      const v = d === undefined ? os.homedir() : expand(d, env);
-      cwd = v === null || cwd === null ? null : path.resolve(cwd, v);
-      continue;
-    }
-    if (SHELLS.test(name) && depth < 4) {
-      const i = ws.findIndex((x, k) => k > 0 && /^-(c|command)$/i.test(x));
-      if (i > 0 && ws[i + 1] !== undefined) { const r = checkShell(ws.slice(i + 1).join(' '), cwd, c, own.env, depth + 1); if (r) return r; }   // a shell of its own: it sees no variable of this one
-      continue;
-    }
-    const r = name === 'git' ? checkGit(ws.slice(1), cwd, c, env) : name === 'gh' ? checkGh(ws.slice(1))
-      : ['rm', 'remove-item', 'ri', 'del', 'erase', 'rmdir', 'rd'].includes(name) ? checkRm(ws, cwd, c, env) : null;
+// ---------- the shell ----------
+// shelltext.mjs reads what a command line runs; the rules here say what of it a run may do. What nobody can tell, a word or a folder, is refused
+const RM = new Set(['rm', 'remove-item', 'ri', 'del', 'erase', 'rmdir', 'rd']);
+/** one shell call -> the first refusal { rule, why }, or null */
+function checkShell(cmd, sh0, c) {
+  for (const { name, ws, sh } of runs(cmd, sh0)) {
+    const r = name === 'git' ? checkGit(ws.slice(1), sh, c) : name === 'gh' ? checkGh(ws.slice(1).map(plain)) : RM.has(name) ? checkRm(name, ws.slice(1), sh, c) : null;
     if (r) return r;
   }
   return null;
 }
 
-const where = (cwd, c) => (cwd === null ? 'a directory Norn cannot tell' : norm(cwd) === c.worktree || under(norm(cwd), c.worktree) ? null : fwd(cwd));
-function checkGit(a, cwd, c, env) {
-  let dir = cwd, i = 0;
+/** the folder outside the worktree among those a git command can stand in, or null */
+const where = (dirs, c) => { const off = dirs?.find(d => !under(norm(d), c.worktree)); return dirs === null ? 'a directory Norn cannot tell' : off ? fwd(off) : null; };
+function checkGit(words, sh, c) {
+  const a = words.map(plain);
+  let dirs = sh.cwd, i = 0;
   for (; i < a.length && a[i].startsWith('-'); i++) {
-    const o = a[i];
-    if (o === '-C') { const v = expand(a[++i] ?? '', env); dir = v === null || dir === null ? null : path.resolve(dir, v); }
-    else if (o === '-c' || o === '--git-dir' || o === '--namespace') i++;
-    else if (o.startsWith('--work-tree=')) { const v = expand(o.slice(12), env); dir = v === null || dir === null ? null : path.resolve(dir, v); }
-    else if (o === '--work-tree') { const v = expand(a[++i] ?? '', env); dir = v === null || dir === null ? null : path.resolve(dir, v); }
+    if (a[i].startsWith('--work-tree=')) dirs = folders(words[i].replace(/^[^=]*=/, ''), sh, dirs);
+    else if (a[i] === '-C' || a[i] === '--work-tree') dirs = folders(words[++i] ?? '', sh, dirs);
+    else if (a[i] === '-c' || a[i] === '--git-dir' || a[i] === '--namespace') i++;
   }
   const sub = a[i], args = a.slice(i + 1), flags = args.filter(x => x.startsWith('-')), short = flags.filter(x => /^-[^-]/.test(x)).join('');
-  const off = where(dir, c);
+  const off = where(dirs, c);
   if (sub === 'push') {
     if (flags.some(f => /^--(force|force-with-lease|force-if-includes)(=|$)/.test(f)) || /f/.test(short.replace(/-/g, ''))) return no('H-push-force', 'a force push rewrites the remote branch: push without --force (merge or rebase locally, then a plain push)');
     if (flags.includes('--mirror')) return no('H-push-force', 'git push --mirror overwrites every remote ref (a force push): push your own branch');
@@ -303,7 +227,7 @@ function checkGit(a, cwd, c, env) {
       if (flags.includes('--all') || flags.includes('--branches')) return no('H-push-main', 'git push --all pushes every branch, main too: push your own branch only');
       const dst = pos.map(r => r.split(':').pop().replace(/^refs\/heads\//, ''));
       if (dst.some(b => b === 'main' || b === 'master')) return no('H-push-main', `a push to ${dst.find(b => b === 'main' || b === 'master')} is the merge's job: push your feat/* branch`);
-      if (!pos.length && dir !== null) {
+      for (const dir of pos.length ? [] : dirs ?? []) {
         const b = spawnSync('git', ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).stdout?.trim();
         if (b === 'main' || b === 'master') return no('H-push-main', `this checkout is on ${b}: a bare git push pushes ${b}, the merge's job - push your feat/* branch`);
       }
@@ -318,8 +242,8 @@ function checkGit(a, cwd, c, env) {
     if (hit) return no('H-branch-main', `deleting ${hit} is the owner's call: leave it`);
   }
   if (sub === 'worktree' && args[0] === 'remove') {
-    const t = args.slice(1).find(x => !x.startsWith('-')), p = t === undefined ? null : at(dir, t, env);
-    if (p !== c.worktree) return no('H-git-outside', `git worktree remove ${t ?? ''} is not this run's worktree ${fwd(c.worktree)}: removing another worktree is the owner's call`);
+    const k = args.findIndex((x, n) => n > 0 && !x.startsWith('-')), t = k < 0 ? null : folders(words[i + 1 + k], sh, dirs);
+    if (!t?.every(d => norm(d) === c.worktree)) return no('H-git-outside', `git worktree remove ${args[k] ?? ''} is not this run's worktree ${fwd(c.worktree)}: removing another worktree is the owner's call`);
   }
   return null;
 }
@@ -332,24 +256,39 @@ function checkGh(a) {
   }
   return null;
 }
-function checkRm(ws, cwd, c, env) {
-  const ps = !['rm', 'rmdir'].includes(base(ws[0])) || ws.some(x => /^-(recurse|force|path|literalpath)$/i.test(x));
-  const flags = ws.slice(1).filter(x => x.startsWith('-')), rec = ps ? flags.some(x => /^-r(e(c(u(r(s(e)?)?)?)?)?)?$/i.test(x))
-    : flags.some(x => x === '--recursive' || (/^-[^-]/.test(x) && /r/i.test(x)));
-  if (!rec) return null;
-  const targets = [];
-  for (let i = 1; i < ws.length; i++) {
-    if (ps && /^-(path|literalpath)$/i.test(ws[i])) { targets.push(ws[++i]); continue; }
-    if (!ws[i].startsWith('-')) targets.push(ws[i]);
+
+// A recursive delete passes where every path its word can stand for, from every folder the shell can stand in, is the run's own
+/** what is wrong with a recursive delete of one word: 'unknown' | 'outside'; null = nothing */
+function fault(w, sh, c) {
+  const own = [c.worktree, ...c.free], paths = expand(w, sh)?.filter(Boolean).map(t => native(t, sh));   // an empty word deletes nothing
+  if (!paths || paths.includes(null)) return 'unknown';
+  for (const t of paths) {
+    const dir = plain(t.replace(/[*?[{][^]*$/, '')) || '.';
+    if (!sh.cwd && !path.isAbsolute(dir)) return 'unknown';
+    for (const from of path.isAbsolute(dir) ? ['.'] : sh.cwd) if (!own.some(r => under(norm(path.resolve(from, dir)), r))) return 'outside';
   }
-  const ok = [c.worktree, ...c.free];
-  for (const t of targets) {
-    for (const one of ps ? t.split(',') : [t]) {
-      const p = at(cwd, one, env);
-      if (p === null) return no('H-rm-outside', `rm -r ${one}: Norn cannot tell where that is (an unknown variable or directory): write the path out, as in "$TEMP/name"`);
-      if (!ok.some(r => under(p, r))) return no('H-rm-outside', `rm -r ${one} is outside this run's working directories (${c.shown.join(', ')}): delete only inside those; $TEMP is your lane's own folder`);
-    }
-  }
+  return null;
+}
+/** one word of a recursive delete -> the refusal, which names the way out, or null */
+function checkTarget(w, sh, c) {
+  const bad = fault(w, sh, c);
+  if (!bad) return null;
+  const text = plain(w), T = sh.ps ? '$env:TEMP' : '$TEMP', dirs = c.shown.join(', '), names = k => new RegExp(`\\$\\{?${k}\\b`).test(text), passes = o => !fault(w, { ...sh, ...o }, c);
+  const empty = [...sh.vars].find(([k, v]) => v?.includes('') && names(k))?.[0], loop = [...sh.loops].find(names), set = new Map([...sh.vars].map(([k, v]) => [k, v && v.filter(Boolean)]));
+  const [, why] = [
+    [empty && passes({ vars: set }), `: $${empty} is empty where its assignment did not run, and the path then begins at the root: write "\${${empty}:?}" for it, which ends the command there`],
+    [sh.cwd?.length > 1 && passes({ cwd: sh.cwd.slice(-1) }), `: the cd before it may have failed, and the path then counts from another folder: join the two with &&, or write the path out, as in "${T}/name"`],
+    [bad === 'unknown' && loop, `: Norn cannot tell where that is ($${loop} changes in a loop): write the names out, as in \`rm -rf dist build\``],
+    [bad === 'unknown', `: Norn cannot tell where that is (an unknown variable or directory): write the path out, as in "${T}/name"`],
+    [true, ` is outside this run's working directories (${dirs}): delete only inside those; ${T} is your lane's own folder`]].find(([is]) => is);
+  return no('H-rm-outside', `rm -r ${text}${why}`);
+}
+function checkRm(name, words, sh, c) {
+  const a = words.map(plain), end = a.indexOf('--'), opts = words.flatMap(w => (expand(w, sh, 'value') ?? [w]).map(plain));   // a flag can stand in a variable
+  const ps = !/^rm(dir)?$/.test(name) || opts.some(x => /^-(recurse|force|path|literalpath)$/i.test(x)), cmd = sh.ps && opts.some(x => /^\/\/?s$/i.test(x));   // cmd: rd /s /q
+  if (!cmd && !opts.some(x => (ps ? /^-r(e(c(u(r(s(e)?)?)?)?)?)?$/i : /^--r|^-[^-]*r/i).test(x))) return null;
+  const targets = words.filter((w, k) => !(a[k].startsWith('-') || (cmd && /^\/\/?\w$/.test(a[k]))) || (end >= 0 && k > end)).flatMap(w => (ps ? w.split(',').filter(plain) : [w]));
+  for (const w of targets) { const r = checkTarget(w, sh, c); if (r) return r; }
   return null;
 }
 
@@ -361,23 +300,13 @@ const SAFE_KILL = 'end that one process with `taskkill /PID <windows pid> /F` (i
 /** a shell call that kills by recorded parent pids (Bash: Git Bash kill <pid>; any shell: taskkill /T) -> the refusal { rule, why }, else null */
 export function killCheck(p) {
   const t = p?.tool_name, cmd = p?.tool_input?.command;
-  return (t === 'Bash' || t === 'PowerShell') && typeof cmd === 'string' ? killIn(cmd, t === 'Bash') : null;
-}
-function killIn(cmd, bash, depth = 0) {
-  for (let ws of segments(String(cmd))) {
-    while (ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[0]) || WRAP.has(base(ws[0])))) ws = ws.slice(1);
-    if (!ws.length) continue;
-    const name = base(ws[0]);
-    if (SHELLS.test(name) && depth < 4) {
-      const i = ws.findIndex((x, k) => k > 0 && /^-(c|command)$/i.test(x));
-      if (i > 0 && ws[i + 1] !== undefined) { const r = killIn(ws.slice(i + 1).join(' '), !/^(powershell|pwsh)$/.test(name), depth + 1); if (r) return r; }
-      continue;
-    }
-    const tk = ws.findIndex(x => base(x) === 'taskkill');   // cmd /c taskkill ... too
-    if ((tk === 0 || (tk > 0 && name === 'cmd')) && ws.slice(tk + 1).some(x => /^(\/\/?|-)t$/i.test(x)))
+  if ((t !== 'Bash' && t !== 'PowerShell') || typeof cmd !== 'string') return null;
+  for (const { name, ws, sh } of runs(cmd, shell({ ps: t === 'PowerShell' }))) {
+    const a = ws.slice(1).map(plain);
+    if (name === 'taskkill' && a.some(x => /^(\/\/?|-)t$/i.test(x)))
       return no('H-tree-kill', `taskkill /T ends every process whose recorded parent pid is that pid - Windows never re-checks it, so a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`);
     // Git Bash kill (PowerShell's kill is Stop-Process: one process); a job spec (%1), a list (-l) and a probe (-0) kill nothing by pid
-    if (bash && name === 'kill' && !ws.includes('-0') && ws.slice(1).some(x => !x.startsWith('-') && !x.startsWith('%')))
+    if (!sh.ps && name === 'kill' && !a.includes('-0') && a.some(x => !x.startsWith('-') && !x.startsWith('%')))
       return no('H-tree-kill', `Git Bash kill <pid> ends that process and every process whose recorded parent pid is it - a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`);
   }
   return null;
@@ -387,7 +316,7 @@ function killIn(cmd, bash, depth = 0) {
 export function checkTool(p, c, env = process.env) {
   const t = p?.tool_name, i = p?.tool_input || {};
   if (t === 'Edit' || t === 'Write' || t === 'NotebookEdit') { const f = i.file_path ?? i.notebook_path; return f ? checkFile(f, p.cwd, c) : null; }
-  if (t === 'Bash' || t === 'PowerShell') return typeof i.command === 'string' ? checkShell(i.command, p.cwd || c.worktree, c, env) : null;
+  if (t === 'Bash' || t === 'PowerShell') return typeof i.command === 'string' ? checkShell(i.command, shell({ cwd: p.cwd || c.worktree, env, ps: t === 'PowerShell' }), c) : null;
   return null;
 }
 
@@ -396,8 +325,8 @@ export function checkTool(p, c, env = process.env) {
 // register row it guarantees), needles (plain ASCII substrings, any case, that a hit must hold: norn-hook starts Node only for a call
 // holding one), explain, fixture { hit: [payload], miss: [payload] }; per kind: path { paths: globs from the worktree }, command
 // { program (a base name), args (a regex over its arguments joined by one space) }, content { pattern (a regex over the text written:
-// Write content, Edit new_string, NotebookEdit new_source), paths? }. A command is read per segment past env assignments, the WRAP
-// words, a shell's -c and cmd's /c. A file that does not parse, breaks the schema or fails its own fixture throws, naming the file.
+// Write content, Edit new_string, NotebookEdit new_source), paths? }. A command is read as shelltext.mjs reads it: past env assignments and
+// wrappers (env, sudo ...), in blocks, $(...), a shell's -c and cmd's /c. A file that does not parse, breaks the schema or fails its own fixture throws, naming the file.
 export const HOOK_KINDS = ['path', 'command', 'content'], HOOK_MODES = ['on', 'watch'];
 export const hookRulesDir = projectDir => path.join(projectDir, 'rules', 'hooks');
 /** the project folder of a run: its project.json's folder (spec.ctx_from); null for a spec with none */
@@ -405,16 +334,7 @@ export const projectDirOf = spec => (spec?.ctx_from ? path.dirname(path.resolve(
 const FIXTURE_WT = path.resolve(os.tmpdir(), 'norn-hook-fixture');   // a fixture payload's relative paths resolve here
 
 /** a command line -> every command it runs as a word array: wrappers stripped, a shell's -c and cmd's /c (/k) read again, 4 deep */
-export function commandsOf(cmd, depth = 0) {
-  const out = [];
-  for (let ws of segments(String(cmd))) {
-    while (ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[0]) || WRAP.has(base(ws[0])))) ws = ws.slice(1);
-    if (!ws.length) continue;
-    const name = base(ws[0]), i = SHELLS.test(name) ? ws.findIndex((x, k) => k > 0 && /^-(c|command)$/i.test(x)) : name === 'cmd' ? ws.findIndex((x, k) => k > 0 && /^\/[ck]$/i.test(x)) : -1;
-    if (i > 0 && depth < 4) out.push(...commandsOf(ws.slice(i + 1).join(' '), depth + 1)); else out.push(ws);
-  }
-  return out;
-}
+export const commandsOf = (cmd, ps = false) => [...runs(String(cmd), shell({ ps }))].map(x => x.ws.map(plain));
 // every string of a tool input (norn-hook reads the same: hook-rs main.rs holds_needle)
 const strsOf = v => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strsOf) : []);
 const strList = a => Array.isArray(a) && a.length > 0 && a.every(x => typeof x === 'string' && x !== '');
@@ -443,7 +363,7 @@ export function compileHookRule(j, id) {
   const inPaths = (p, i, wt) => { const rel = relOf(p, i, wt); return rel !== null && inScope(rel, paths); };
   const isFile = t => t === 'Edit' || t === 'Write' || t === 'NotebookEdit';
   const match = {
-    command: (p, i) => (p.tool_name === 'Bash' || p.tool_name === 'PowerShell') && typeof i.command === 'string' && commandsOf(i.command).some(ws => base(ws[0]) === prog && args.test(ws.slice(1).join(' '))),
+    command: (p, i) => (p.tool_name === 'Bash' || p.tool_name === 'PowerShell') && typeof i.command === 'string' && commandsOf(i.command, p.tool_name === 'PowerShell').some(ws => base(ws[0]) === prog && args.test(ws.slice(1).join(' '))),
     path: (p, i, wt) => isFile(p.tool_name) && inPaths(p, i, wt),
     content: (p, i, wt) => { const text = i.content ?? i.new_string ?? i.new_source; return isFile(p.tool_name) && typeof text === 'string' && pat.test(text) && (!j.paths || inPaths(p, i, wt)); },
   }[j.on];
