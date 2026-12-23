@@ -196,7 +196,6 @@ test('settings: machine vs project split; POST saves each file atomically (409 /
     const s = Object.fromEntries(g.settings.map(x => [x.key, x]));
     assert.equal(s['policy.cadence.checkin_interval_min'].value, 15); assert.equal(s['max_codex'].scope, 'machine');
     assert.equal(s['policy.cadence.checkin_interval_min'].scope, 'project');
-    assert.equal(s['rules.quiet_gpu'].value, 'QUIET: no GPU while the owner plays');
     assert.deepEqual(g.files, { machine: f.budgetFile, project: f.pa.file });
     assert.deepEqual(g.targets.map(t => [path.basename(t.file), t.exists, t.markers]), [['kestrel-implementer.md', true, ['context.implementer']], ['DECISION-RULES.md', true, ['iteration']], ['missing.md', false, []]]);
     assert.equal((await f.post('/api/settings', { version: 'stale', changes: { max_codex: 4 } })).status, 409);

@@ -68,10 +68,9 @@ export default cx => {
   const MODEL_KEY = /^(policy\.executors\.[a-z_]+\.model|policy\.checkin\.merge_model|(checkin|checkin_minor|chat|claude|worker_min)_model)$/;
   function settingsInfo(p) {
     const s = settingsState(p);
-    const quietRule = o.quietFile ? read(o.quietFile).split(/\r?\n/)[0] || '(rules file empty)' : '(no rules file)';
     const targets = (p.policy_targets || []).map(f => { const t = read(f, null); return { file: f, exists: t !== null, markers: t === null ? [] : [...t.matchAll(/<!-- policy:([a-z_.]+) -->/g)].map(m => m[1]) }; });
     return { project: p.name, title: p.title ?? null, version: s.version, files: { machine: o.budgetFile, project: p.file },
-      settings: settingsView(s.view, { quietRule, quietFile: o.quietFile, ...exExtra(p) }), sections: SECTIONS, generated: generatedLines(s.view, exExtra(p)), targets,
+      settings: settingsView(s.view, exExtra(p)), sections: SECTIONS, generated: generatedLines(s.view, exExtra(p)), targets,
       // F-6: each profile as Settings changes for this project's executors + role agents - the form is filled, Save stays the human step
       profiles: profileChoices(profileFor(p, s)), profile_now: profileNow(p, s), billing: billingChoices(), billing_now: s.budget?.billing ?? null,
       notify: notifyInfo(p), capacity_undo: capUndoOf(p, s), checkin_below: checkinBelowFloor(s.view), model_lists: modelLists(p),
@@ -338,7 +337,7 @@ export default cx => {
         catch (e) { throw fail(e.code === 2 ? 409 : 502, e.message); }
       }, { free: true }),
     },
-    prime: p => prime({ files: [...(p.policy_targets || []), ...(o.quietFile ? [o.quietFile] : [])] }),   // the core's GET snapshot (primeFor) asks it: the marked policy lines' files, the quiet rules
+    prime: p => prime({ files: p.policy_targets || [] }),   // the core's GET snapshot (primeFor) asks it: the marked policy lines' files
     share: { saveSettings, catalogueOf, capsRec, profileFor, foundOf, profileNow, decNum },   // the chat's default, the advice tap, the guarantor switch; the shell's aliases; Context's setup review
   };
 };

@@ -321,10 +321,8 @@ export function dashCmd(argv, env, out, err) {
     projects = (o.projects.length ? o.projects : machine.projects.map(p => p.config)).map(f => loadProject(f, { home: machine.home, meta: root }));
   } catch (e) { if (!(e instanceof ConfigError)) throw e; err('error: ' + e.message); return 2; }
   // META-ADOPT A3: zero projects is a start, not an error - the page opens on Add a project (and re-reads machine.json when it changes)
-  // QUIET / GPU rules line shown read-only in Settings: <project rules>/common-rules.txt (design 10.12; no engine-root copy since META-ONBOARD S6)
-  const quietFile = projects.length ? [path.join(path.dirname(projects[0].file), 'rules', 'common-rules.txt')].find(f => fs.existsSync(f)) : undefined;
   import('../../dash/server.mjs').then(({ createDashboard }) => {
-    const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), quietFile, liveUsage: liveFile(root), metaRoot: root, env, registered: !o.projects.length });
+    const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), liveUsage: liveFile(root), metaRoot: root, env, registered: !o.projects.length });
     // RM-a-92: one code-use line per 15 minutes that served a request; code-heat S1: one code-time line per 15 minutes with busy time,
     // under the counters' rule. Neither in a profiler session (code-heat S5: the profiler alone, uncounted)
     if (!inSession()) { const use = countServer({ env }); d.server.on('request', use.hit); timeServer({ env, counted: use.counting }); }

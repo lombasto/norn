@@ -130,10 +130,9 @@ export async function fixture(extra = {}) {
   pa.policy_targets = [target, rules, path.join(root, 'missing.md')];
   const counts = { ticks: 0, intervals: [] };
   const platform = { tick: async () => ({ pid: ++counts.ticks }), setInterval: async m => { counts.intervals.push(m); return { ok: true, interval: 'PT' + m + 'M' }; } };
-  const quietFile = path.join(root, 'common-rules.txt'); fs.writeFileSync(quietFile, 'QUIET: no GPU while the owner plays\n');
   const ledgerDir = path.join(root, 'ledger.git');   // RM-46 S3: a synced fixture's ledger (the test builds the repo; nothing is pushed)
   const machine = { home: root, ...(extra.synced ? { ledger: { dir: ledgerDir, state_root: path.dirname(S), remote: 'file:///nowhere-synthetic' } } : {}) };
-  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, quietFile, chatSpawnFn: noVendorCli, ...(extra.dash || {}) };
+  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, chatSpawnFn: noVendorCli, ...(extra.dash || {}) };
   let app = createDashboard(dashOpts);
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port, url = `http://127.0.0.1:${port}`;

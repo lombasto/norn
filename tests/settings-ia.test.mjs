@@ -83,9 +83,8 @@ test('save round-trip: every rendered control keeps its key; changing it writes 
     const html = renderTab('settings', d, { project: 'kestrel' });
     const controls = html2controls(html), byKey = Object.fromEntries(controls.map(c => [c['data-key'], c]));
     assert.equal(controls.length, Object.keys(byKey).length, 'one control per key');
-    const editable = d.settings.filter(s => !s.readonly && s.scope !== 'file');
+    const editable = d.settings.filter(s => !s.readonly);
     for (const s of d.settings) {
-      if (s.scope === 'file') continue;
       const c = byKey[s.key]; assert.ok(c, 'rendered control for ' + s.key);
       assert.deepEqual(JSON.parse(unesc(c['data-orig'])), s.value ?? null, s.key + ' data-orig = value'); assert.equal(c['data-type'], s.type, s.key + ' type');
     }

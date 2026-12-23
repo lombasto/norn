@@ -303,8 +303,7 @@ export const SETTINGS=[
   S('agents','codex_sol_effort','codex-sol effort (default)',en(EFFORTS),'Default effort of codex-sol runs.','medium','—',['norn run and the queue fill (launchpolicy.mjs)',STATUS,CHECKIN]),
   S('agents','agy_model','Antigravity worker model (default)',en(AGY_MODELS),'Default model of agy runs when the check-in passes no --model.',AGY,'Gemini 4 Neon is the default; Carbon is faster and lighter.',['norn run and the queue fill (models.mjs)',STATUS]),
   S('agents','agy_effort','Antigravity worker effort (default)',en(EFFORTS),'Default effort of agy runs.','high','Higher effort uses more thinking tokens.',['norn run and the queue fill (launchpolicy.mjs)',STATUS]),
-  ...['A','B','C','D'].map(k=>S('speed',`policy.speed_mode.${k}`,`Rule switch ${k}`,bool,{A:'Decide, don\'t stop (rules 7 + a + c).',B:'Determinism proofs at merges + installs only.',C:'Speed / RAM budgets measured at merges + installs.',D:'Escalate a stage past the escalation multiplier.'}[k],'on','Off = slower stages (more stops / proofs per round).',[MARKED])),
-  S('speed','rules.quiet_gpu','House rule line',{type:'text'},'Shown read-only: edit the rules file line 1 by hand (owner rule, not a dial).','as written','—',['dashboard Settings (routes/settings.mjs: line 1 of the rules file)'],{readonly:true})];
+  ...['A','B','C','D'].map(k=>S('speed',`policy.speed_mode.${k}`,`Rule switch ${k}`,bool,{A:'Decide, don\'t stop (rules 7 + a + c).',B:'Determinism proofs at merges + installs only.',C:'Speed / RAM budgets measured at merges + installs.',D:'Escalate a stage past the escalation multiplier.'}[k],'on','Off = slower stages (more stops / proofs per round).',[MARKED]))];
 // META-UX-R1 information architecture: the Settings tab's categories -> sub-categories (-> sub-sub-categories only where a
 // setting family repeats per work class / role). UI placement only: a key's name, file and meaning never depend on its section.
 // SECTION_RULES map every key (first match wins; `$1` = the key's captured family name) - tests/settings-ia proves no orphan.
@@ -335,9 +334,8 @@ export const SECTIONS=[
   {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its executors, model, idle stop, wakes, lane holds and raw shell. Read live - no restart.',subs:[
     {id:'session',label:'Session',help:'Executors, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
     {id:'acting',label:'Acting',help:'How long a chat act holds a lane, and whether shell / file edits are off, ask, or on.'}]},
-  {id:'rules',label:'Rule switches',help:'Project rule switches and the house rule line.',subs:[
-    {id:'switches',label:'Rule switches A-D',help:'An OFF item does not apply. No code reads them: Save writes them into the marked lines of the project\'s policy targets.'},
-    {id:'house',label:'House rule line (read-only)',help:'Line 1 of the project rules file, edited by hand.'}]},
+  {id:'rules',label:'Rule switches',help:'Project rule switches.',subs:[
+    {id:'switches',label:'Rule switches A-D',help:'An OFF item does not apply. No code reads them: Save writes them into the marked lines of the project\'s policy targets.'}]},
   {id:'advanced',label:'Advanced',help:'Rarely changed: executor permissions, harness wiring, fixed and dangerous values.',subs:[
     {id:'classes',label:'Allowed work classes',help:'Which classes each executor may be given; routing offers only allowed executors.'},
     {id:'harness',label:'Harness',help:'The launch profile of each role: what its runs load at start (full = everything the user setup loads; lean = only Norn\'s MCP server).'},
@@ -405,7 +403,6 @@ export const SECTION_RULES=[
   [/^chat_(hold_min|raw_shell)$/,'chat/acting'],
   [/^policy\.sync\./,'sync/leases'],
   [/^policy\.speed_mode\./,'rules/switches'],
-  [/^rules\./,'rules/house'],
   [/^policy\.allowed_classes\./,'advanced/classes']];
 /** [category, sub-category(, sub-sub-category)] of a setting row, or null (an orphan: tests/settings-ia fails). */
 export function sectionOf(s){for(const [re,at] of SECTION_RULES){const m=s.key.match(re);if(m)return at.replace('$1',m[1]??'').split('/');}return null;}
@@ -463,7 +460,7 @@ export const capText=v=>(v===undefined||v===null||v===''?'unset (no limit)':Stri
 // META-OOTB-POLISH F-6: the Settings keys a newcomer decides first (the Settings "basic" view): caps, weekly stop, check-in model /
 // effort, check-in interval
 export const BASIC_KEYS=['billing','max_claude_workers','max_codex','weekly_stop_pct','usage_rate_cap_pct_per_h','checkin_model','checkin_effort','policy.cadence.checkin_interval_min'];
-export const scopeOf=k=>k.startsWith('rules.')?'file':k.startsWith('policy.')?'project':'machine';
+export const scopeOf=k=>k.startsWith('policy.')?'project':'machine';
 // merged view <-> the two files: budget = machine keys only, policy = the project policy object
 export const merged=(budget,policy)=>({...budget,policy:policy??{}});
 export function split(m){const {policy,...budget}=m;return {budget,policy};}
@@ -495,10 +492,9 @@ export const syncPolicy=pol=>withDefaults({policy:pol||{}}).policy.sync;
 
 export function settingsView(b,extra={}){const f=withDefaults(b),pv=extra.providers||[];
   // the machinery default = the value the same key takes with no budget / policy entry (UI marker only; never written)
-  const dflt=extra.noDefaults?{}:Object.fromEntries(settingsView({},{...extra,noDefaults:true}).filter(s=>s.scope!=='file').map(s=>[s.key,s.value]));
+  const dflt=extra.noDefaults?{}:Object.fromEntries(settingsView({},{...extra,noDefaults:true}).map(s=>[s.key,s.value]));
   return settingsFor(extra).map(s=>{const scope=scopeOf(s.key);const value=s.key.startsWith('policy.allowed_classes.')?allowedClasses(f.policy,s.key.slice(23),pv)
-      :isCapRow(s.key,pv)?(getPath(f,s.key)??capOf(extra.caps,s.key.slice(4)))
-      :s.key==='rules.quiet_gpu'?(extra.quietRule??'(see file)'):getPath(f,s.key);
+      :isCapRow(s.key,pv)?(getPath(f,s.key)??capOf(extra.caps,s.key.slice(4))):getPath(f,s.key);
     const m=s.key.match(/^policy\.executors\.([a-z_]+)\.executor$/);
     const fl=floorOf(f),wk=fl&&workerKind(s.key);   // the worker floor: options below it are not offered (the value in force stays shown)
     const opts=m?{options:s.options.filter(o=>o===value||allowedClasses(f.policy,o,pv).includes(m[1]))}
@@ -507,11 +503,10 @@ export function settingsView(b,extra={}){const f=withDefaults(b),pv=extra.provid
     else if(/^policy\.executors\.[a-z_]+\.effort$/.test(s.key))opts.labels={'':'the executor default'};   // the routing line's blank effort says what it means
     const dv=dflt[s.key],modified=dv!==undefined&&value!==undefined&&JSON.stringify(dv)!==JSON.stringify(value);
     return {...s,...opts,scope,value,section:sectionOf(s),default:dv,modified,basic:BASIC_KEYS.includes(s.key)||s.key.startsWith(SHARE_KEY+'.'),   // fair-slots 8a: every project's share on the Basic screen
-    home:scope==='file'?(extra.quietFile??'(rules file)'):scope==='project'?'project.json '+s.key:'machine budget.json '+s.key};});}
+    home:scope==='project'?'project.json '+s.key:'machine budget.json '+s.key};});}
 
 function check(s,v){
   if(v===null&&s.nullable)return;   // a share row back to unset (the Capacity Undo restores a key the save had added)
-  if(s.readonly&&s.type!=='int')throw fail(`${s.key} is read-only`);
   if(s.type==='int'||s.type==='num'){if(typeof v!=='number'||!Number.isFinite(v)||(s.type==='int'&&!Number.isInteger(v))||v<s.min||v>s.max)throw fail(`${s.key} must be ${s.type==='int'?'an integer':'a number'} ${s.min}-${s.max}`);}
   else if(s.type==='bool'){if(typeof v!=='boolean')throw fail(`${s.key} must be true or false`);}
   else if(s.type==='enum'){if(!s.options.includes(v))throw fail(`${s.key} must be one of ${s.options.map(o=>o||'(blank)').join(', ')}`);}

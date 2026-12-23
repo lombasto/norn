@@ -19,7 +19,7 @@ export function matchText(text, q, modified) {
 // launch resolves (resolves) or means; the option's value stays the saved string
 const optText = (s, o) => o ? s.labels?.[o] ?? o : s.resolves ? `default: ${s.resolves.label}, ${s.resolves.from}` : s.labels?.[''] ?? '(default)';
 function input(s) {
-  const id = esc(s.key), dis = s.readonly || s.scope === 'file' ? ' disabled' : '', orig = esc(JSON.stringify(s.value ?? null));
+  const id = esc(s.key), dis = s.readonly ? ' disabled' : '', orig = esc(JSON.stringify(s.value ?? null));
   const attrs = `id="in-${id}" data-key="${id}" data-type="${esc(s.type)}" data-orig="${orig}"${dis}`;
   if (s.type === 'bool') return `<select ${attrs}><option value="true"${s.value ? ' selected' : ''}>on</option><option value="false"${s.value ? '' : ' selected'}>off</option></select>`;
   // an unset enum (no value, no blank option) shows "(unset)": the browser must not read the first option as a change
@@ -27,7 +27,6 @@ function input(s) {
   if (s.type === 'enum') return `<select ${attrs}>${unset ? '<option value="" selected>(unset)</option>' : ''}${(s.options || []).map(o => `<option value="${esc(o)}"${o === s.value ? ' selected' : ''}>${esc(optText(s, o))}</option>`).join('')}</select>`;
   if (s.type === 'classes') return `<input type="text" ${attrs} value="${esc(ctlVal(s.value))}" placeholder="none" title="${esc((s.options || []).join(', '))}" class="wide">`;
   if (s.type === 'int' || s.type === 'num') return `<input type="number" ${attrs} value="${esc(s.value)}" placeholder="unset" min="${esc(s.min)}" max="${esc(s.max)}" step="${s.type === 'int' ? 1 : 0.01}" class="num">`;
-  if (s.scope === 'file') return `<span class="small mono">${esc(s.value)}</span>`;
   return `<input type="text" ${attrs} value="${esc(ctlVal(s.value))}" placeholder="unset" class="text">`;
 }
 // settings-models S5: a model row's one chip slot (policy.mjs s.chip: "not offered to this account" warn, "newer: <label>" plain); a
@@ -43,11 +42,11 @@ function listsLine(d) {
     <div class="sc"><button class="ghost" data-act="models-refresh">Refresh now</button><span class="small mute" id="models-refresh-out" role="status"></span></div></div>`;
 }
 const modChip = s => s.modified ? ` <span class="mod" title="default ${esc(showVal(s.default))}">modified</span>` : '';
-const resetBtn = s => s.default !== undefined && !s.readonly && s.scope !== 'file'
+const resetBtn = s => s.default !== undefined && !s.readonly
   ? `<button class="ghost reset" data-act="set-reset" data-for="${esc(s.key)}" data-default="${esc(JSON.stringify(s.default))}" title="Reset to the default ${esc(showVal(s.default))}"${s.modified ? '' : ' hidden'}>&#8634;</button>` : '';
-const tip = s => esc(`${s.key} (${s.scope === 'machine' ? 'machine, all projects' : s.scope === 'project' ? 'project policy' : 'rules file'})\nRecommended: ${s.recommended}\nCost: ${s.cost}\nRead by: ${(s.readers || []).join('; ')}`);
+const tip = s => esc(`${s.key} (${s.scope === 'machine' ? 'machine, all projects' : 'project policy'})\nRecommended: ${s.recommended}\nCost: ${s.cost}\nRead by: ${(s.readers || []).join('; ')}`);
 // settings-models S1: the tag names the project a project row belongs to; a machine row says it is every project's
-const scopeTag = (s, p) => `<span class="tag" title="${esc(s.home ?? '')}">${s.scope === 'machine' ? 'machine · all projects' : s.scope === 'project' ? `project ${esc(p)}` : 'rules file'}</span>`;
+const scopeTag = (s, p) => `<span class="tag" title="${esc(s.home ?? '')}">${s.scope === 'machine' ? 'machine · all projects' : `project ${esc(p)}`}</span>`;
 function row(s, p) {
   return `<div class="srow${s.modified ? ' modrow' : ''}" id="set-${esc(s.key)}"${s.basic ? ' data-basic="1"' : ''} data-search="${esc(searchText(s))}" data-mod="${s.modified ? 1 : 0}"><div class="sl"><label for="in-${esc(s.key)}" title="${tip(s)}"><b>${esc(s.label)}</b></label>${modChip(s)} ${scopeTag(s, p)}<span class="key">${esc(s.key)}</span><span class="help">${esc(s.help)}${s.recommended ? ` <span class="rec">Recommended: ${esc(s.recommended)}.</span>` : ''}</span></div><div class="sc">${input(s)}${resetBtn(s)}${modelSlot(s)}</div></div>`;
 }
@@ -99,8 +98,7 @@ function filesPane(d) {
   const tg = d.targets.map(t => `<div class="item">${t.exists ? chip('ok', `${t.markers.length} markers`) : chip('bad', 'missing')}<span class="mono small">${esc(t.file)}</span>${t.markers.length ? `<span class="small mute">${esc(t.markers.join(', '))}</span>` : ''}</div>`).join('');
   return `<div class="ssub" id="sub-files-sources"><h3>Source files <span class="help">every key keeps one home; the tag on each row says which file</span></h3>
     <div class="kv"><span class="tag">machine · all projects</span><span class="mono small" id="settings-machine">${esc(d.files.machine)}</span>
-    <span class="tag">project ${esc(d.project)}</span><span class="mono small" id="settings-project">${esc(d.files.project)} <span class="mute">policy</span></span>
-    <span class="tag">rules file</span><span class="small mute">read-only rows, edited by hand</span></div></div>
+    <span class="tag">project ${esc(d.project)}</span><span class="mono small" id="settings-project">${esc(d.files.project)} <span class="mute">policy</span></span></div></div>
    <div class="ssub" id="sub-files-targets"><h3>Policy targets <span class="help">generated lines (&lt;!-- policy:key --&gt;) rewritten on Save</span></h3>${tg || '<span class="mute">none</span>'}</div>`;
 }
 // META-NOTIFY-SETUP R1: the Notifications row (machine.json notify; changed with norn setup --notify) + "send a test"
