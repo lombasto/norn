@@ -161,8 +161,8 @@ bad colour, so an error never reads as a highlight; every chip's text is WCAG AA
 
 ## Writes
 Every button writes through the records library (`engine/lib/records.mjs`, rules in `engine/prompts/RECORDS.md`): answers,
-directives, overrules and stops become events; the generated views are re-rendered. The controller window talks to the controller (prompt
-`engine/dash/ASK.md`): a reply line `DIRECTIVE: ...` becomes a directive record (via talk). Settings writes `local/budget.json`
+directives, overrules and stops become events; the generated views are re-rendered. The controller window talks to Norn's chat
+(`engine/lib/chat.mjs`, prompt `engine/prompts/CHAT.md`), which records what you order through its own tools. Settings writes `local/budget.json`
 and the project's `project.json` and regenerates the marked policy lines (`<!-- policy:<key> -->`) in `project.policy_targets`.
 
 ## API (GET, `?project=<name>`; strip / inbox / lanes / agents also take `all`)
@@ -203,4 +203,4 @@ the empty-state art. In the Norn look the header's status strip is the strip of 
 its README). The classic look keeps the plain "norn" title and no art.
 
 ## Tests
-`node --test tests/dashboard.test.mjs tests/ui.test.mjs tests/dash-counts.test.mjs tests/dash-colours.test.mjs tests/norn-look.test.mjs tests/norn-vocab.test.mjs tests/lanes-page.test.mjs` (fixture server on a random port, temp state).
+`norn tests run tests/dashboard.test.mjs tests/ui.test.mjs tests/dash-counts.test.mjs tests/dash-colours.test.mjs tests/norn-look.test.mjs tests/norn-vocab.test.mjs tests/lanes-page.test.mjs` (fixture server on a random port, temp state).

@@ -116,7 +116,7 @@ export const hashKey = f => { const p = path.resolve(f); return /^[a-z]:/.test(p
 
 // ---------- RM-35: the one guarded write path (every generated file: views, queue, roadmap, CV) ----------
 // The false "changed outside Norn" notice (solve-shack META-QUEUE.md, 2026-11-18): each writer read the hash file, wrote the view and
-// wrote the WHOLE hash map back, unlocked. Two writers at once (the fill, `norn views`, the dashboard, a lane worktree's engine) lost
+// wrote the WHOLE hash map back, unlocked. Two writers at once (the fill, the tick, the dashboard, a lane worktree's engine) lost
 // each other's hash, and on Windows the hash file's rename failed with EPERM while another writer renamed over it - after the view had
 // landed, so the hash stayed behind the file (the fill swallows a view error). Now: one lock per hash file around read-check-write-record,
 // the hashes re-read under it (only this write's keys change), renames retried through EPERM / EBUSY / EACCES, the file read back before

@@ -1,5 +1,5 @@
 // A guarded writer in its own process (tests/views-guard.test.mjs): writes <file> N times through writeGuarded, each text its own,
-// and prints {"refused":n,"errors":[...]} - two of these at once are the fill / `norn views` / dashboard writers racing on one hash file.
+// and prints {"refused":n,"errors":[...]} - two of these at once are the fill / tick / dashboard writers racing on one hash file.
 import { writeGuarded } from '../../engine/lib/views.mjs';
 const [hashFile, file, tag, n] = process.argv.slice(2);
 let refused = 0; const errors = [];

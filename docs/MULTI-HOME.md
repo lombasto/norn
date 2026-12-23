@@ -25,7 +25,8 @@ it always has.
 - **A record has one primary home**, the home in its id (mail: the addressee's home). A change made on another home stays
   "pending" until the primary takes it.
 - **Work claims** are files on a `claims` branch, written by git compare-and-swap. Every dispatch checks other homes' claims first.
-- **The ledger repo must stay PRIVATE.** It holds records, mail bodies, runs with local paths and NOTES. The code repo may be public.
+- **The ledger repo must stay PRIVATE.** It holds records, mail bodies, runs with local paths and the reviews folder (`machine.json` `ledger.reviews`). The NOTES files of the
+  lanes in `<state>/notes` are not in it. The code repo may be public.
 
 ## Joining: the walk-through
 

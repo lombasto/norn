@@ -642,7 +642,7 @@ export function syncJoin(o) {
   lines.push(`1. access: ${remote} answers`);
   // 2. private (SPEC 7: the ledger holds private state though the code repo is public)
   const slug = ghSlug(remote), priv = slug ? String(gh(['api', `repos/${slug}`, '--jq', '.private']) ?? '').trim() : '';
-  if (priv === 'false') return done({ refused: [`the ledger repo ${slug} is PUBLIC: it holds private state (records, mail, runs, NOTES) - make it private, then join`] });
+  if (priv === 'false') return done({ refused: [`the ledger repo ${slug} is PUBLIC: it holds private state (records, mail, runs) - make it private, then join`] });
   if (priv === 'true') lines.push(`2. private: ${slug} is private`);
   else if (!o.iCheckedPrivate) return done({ refused: [`gh cannot say whether ${slug || remote} is private: check it by hand, then pass --i-checked-private`] });
   else lines.push(`2. private: WARNING gh cannot say whether ${slug || remote} is private (--i-checked-private): it must stay private`);
