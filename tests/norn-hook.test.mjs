@@ -13,6 +13,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { sendMail, ackMail, flagFile, loadMail, injectJson } from '../engine/lib/mail.mjs';
 import { writeScopeFile, scopeFile, scopeCheck, denyJson } from '../engine/lib/scope.mjs';
+import { realPath } from '../engine/lib/config.mjs';
 import { ensurePart, partProblem, hookEntry, binOf, srcOf, sourceHash } from '../engine/lib/rustbin.mjs';
 import { writeWarnTable, warnsOf } from '../engine/lib/codewarn.mjs';
 
@@ -64,15 +65,16 @@ test('mail: a send raises the flag of each running run its address reaches (run,
   assert.deepEqual(up(), []);
 });
 
+// a run's folders have their long names, as a real worktree has; given = the same root as Windows may hand it out, with an 8.3 short name in it
 function world() {
-  const root = mkTmp('meta-hookscope-'), wt = path.join(root, 'Wt'), notes = path.join(root, 'reviews', 'lane', 'NOTES.md'), extra = path.join(root, 'extra'), state = path.join(root, 'state');
+  const given = mkTmp('meta-hookscope-'), root = realPath(given), wt = path.join(root, 'Wt'), notes = path.join(root, 'reviews', 'lane', 'NOTES.md'), extra = path.join(root, 'extra'), state = path.join(root, 'state');
   for (const d of [wt, extra, path.dirname(notes), path.join(state, 'runs')]) fs.mkdirSync(d, { recursive: true });
   const brief = path.join(root, 'brief.md');
   fs.writeFileSync(brief, '# t\nScope: engine/lib/**, tests/*.mjs, ./docs/\nDone: ## DONE\n');
   const spec = { run: 'RUN-1', lane: 'demo', kind: 'run', worktree: wt, addDirs: [extra], notes, brief, state };
   fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify(spec));
   writeScopeFile(state, 'RUN-1', spec);
-  return { root, wt, notes, extra, state, brief };
+  return { root, given, wt, notes, extra, state, brief };
 }
 const pay = (tool_name, tool_input, cwd) => JSON.stringify({ session_id: 'S', hook_event_name: 'PreToolUse', tool_name, tool_input, cwd });
 
@@ -101,6 +103,12 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
     assert.equal(h.stdout, nodeSays(w.state, p), p);
   }
   assert.match(hook('scope', w.state, { input: judged[0] }).stdout, /"permissionDecision":"deny".*force/);
+  // the scope file holds long names and norn-hook compares text: a file named by its 8.3 short name is Node's to judge, and Node knows the folder
+  if (w.given !== w.root) {
+    const p = pay('Edit', { file_path: path.join(w.given, 'Wt', 'engine', 'lib', 'x.mjs') }, w.wt);
+    assert.equal(hook('scope', w.state, { input: p, node: NO_NODE }).status, 1, 'a short name: Node judges');
+    silent(hook('scope', w.state, { input: p }), p);
+  }
   // a run with no scope file (its spec cannot be read either): Node's fail-closed refusal
   assert.match(JSON.parse(hook('scope', w.state, { input: pass[0], run: 'RUN-9' }).stdout).hookSpecificOutput.permissionDecisionReason, /spec/);
   // the brief edited since launch: a file call goes to Node (scopeOf reads the brief at each call); a shell call does not need it

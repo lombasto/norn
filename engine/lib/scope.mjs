@@ -42,7 +42,7 @@ const fwd = p => String(p).replace(/\\/g, '/');
 // a path's identity for every comparison here: Windows paths are case-insensitive (README.md and readme.md are one file), so BOTH
 // sides fold there - the run's paths (norm) and the brief's Scope entries (fold); POSIX keeps case (they are two files)
 const fold = s => WIN ? s.toLowerCase() : s;
-// Windows hands out the temp folder with an 8.3 short name in it (C:/Users/LONGNA~1): the long form, so that both compare
+// Windows hands out the temp folder with an 8.3 short name in it (LONGNA~1): the long form, so that both compare
 const long = p => (WIN && /~\d/.test(p) ? realPath(p) : p);
 const norm = p => fold(fwd(long(path.resolve(p))).replace(/\/+$/, ''));
 const under = (p, root) => p === root || p.startsWith(root + '/');
