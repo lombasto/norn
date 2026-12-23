@@ -53,6 +53,13 @@ test('schema: required, type, additionalProperties and enum are checked with the
   assert.deepEqual(validate({ type: 'object', properties: { a: { type: 'integer', minimum: 1 } } }, { a: 0 }), ['$.a must be >= 1']);
 });
 
+// the landing and the Done check hand merge.gate.env to the gate (landing.test, dod-gate.test); the file that sets it must load
+test('merge.gate.env: the variables of the merge gate, as text', () => {
+  const load = env => loadProject(write(tmp(), proj({ merge: { gate: { cmd: 'npm test', env } } })), { home: H, meta: M }).merge.gate.env;
+  assert.deepEqual(load({ GPU_LOCK: 'gpu-0' }), { GPU_LOCK: 'gpu-0' });
+  assert.throws(() => load({ GPU_LOCK: 0 }), /\$\.merge\.gate\.env\.GPU_LOCK must be string/);
+});
+
 // the owner's kestrel project.json (ledger, views) is asserted in norn-projects tests/owner-config.test.mjs (META-ONBOARD S6)
 test('the demo fixture project.json validates and expands with no unresolved variable but ${lane} and spawn-time ${env:*}', () => {
   const dir = path.join(REPO, 'tests', 'fixtures', 'projects', 'demo');
