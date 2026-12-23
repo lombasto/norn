@@ -181,7 +181,7 @@ export function cliPlan(args, o = {}) {
     if (t === undefined) throw refuse(`instructions ${s ?? ''}`.trim());
     return { sub: `instructions ${s}`, tier: t, argv: args };
   }
-  if (c === 'mergeq') return { sub: 'mergeq', tier: has(args, '--run') || has(args, '--batching') ? 2 : has(args, '--update') ? 1 : 0, argv: args };
+  if (c === 'mergeq') return { sub: 'mergeq', tier: has(args, '--run') ? 2 : has(args, '--update') ? 1 : 0, argv: args };
   // controller-window H2: the deploy step's records are a reading; --run deploys main's tip - the owner's tap. --exec is Norn's own (the started deploy)
   if (c === 'deploy') {
     if (has(args, '--exec') || (s && !s.startsWith('-') && s !== 'status')) throw refuse(`deploy ${has(args, '--exec') ? '--exec' : s}`);

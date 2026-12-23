@@ -1845,14 +1845,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/mergeq-batch.test.mjs",
-   "wall_ms": 110248,
-   "cases_ms": 107150,
-   "outside_ms": 3098,
-   "cases": 9,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/mergeq-remote-main.test.mjs",
    "wall_ms": 5808,
    "cases_ms": 4561,

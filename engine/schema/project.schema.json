@@ -44,8 +44,8 @@
       "ask_after_h": { "type": "number", "minimum": 0 }, "park_days": { "type": "number", "minimum": 0 } } },
     "merge": { "type": "object", "additionalProperties": false, "properties": {
       "gate": { "type": "object", "additionalProperties": false, "required": ["cmd"], "properties": {
-        "cmd": { "type": "string" }, "dir": { "type": "string" }, "timeout_min": { "type": "number", "minimum": 0 }, "fast": { "type": "boolean" } } },
-      "batch_max": { "type": "integer", "minimum": 1 }, "scratch": { "type": "string" }, "ui": { "type": "array", "items": { "type": "string" } } } },
+        "cmd": { "type": "string" }, "dir": { "type": "string" }, "timeout_min": { "type": "number", "minimum": 0 } } },
+      "scratch": { "type": "string" } } },
     "deploy": { "type": "object", "additionalProperties": false, "required": ["cmd", "when"], "properties": {
       "cmd": { "type": ["string", "array"], "items": { "type": "string" } }, "when": { "enum": ["landing", "order"] }, "timeout_min": { "type": "number", "minimum": 0 } } },
     "tools": { "type": "object", "additionalProperties": false, "properties": {

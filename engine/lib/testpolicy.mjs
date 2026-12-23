@@ -49,7 +49,7 @@ export function fullSuiteDeny(r) {
   const how = r.runner === 'pytest' ? '`python -m pytest <tests/test_x.py>` (the test files of the modules you changed, one at a time)'
     : '`norn tests run --changed` (the tests that directly cover the files your branch changed) or `norn tests run tests/<file>.test.mjs`';
   return `a full test suite (${r.runner}) never runs in a worker or MERGE run, a resumed run and a hand-off's "then one full suite" included (owner rulings Q-26 / Q-28; policy.tests.full_suite = deny): `
-    + `the full suite runs in CI on every PR and on main after a batch lands. Run only the tests relevant to your change: ${how}; docs/TESTING.md has the rules`;
+    + `the full suite runs in CI on every PR and on main after a landing. Run only the tests relevant to your change: ${how}; docs/TESTING.md has the rules`;
 }
 const offDeny = () => `tests do not run in a run of this project (policy.tests.mode = off): ${CI}. Commit, write your NOTES and finish without running tests`;
 // Past the budget a `norn tests run <files>` still runs when every file it names is the FIRST run of a test file the brief's Tests line

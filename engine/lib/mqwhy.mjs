@@ -1,7 +1,7 @@
 // land-push (owner 2026-11-21, P0): why the merge queue passed a DONE lane branch by, in words - ui-shell, dwarf-names and ui-runs-lanes
 // sat DONE on home b with "not pushed" only in the mergeq command output and nothing on their Lanes rows. One store per state dir,
 // <state>/mq/why.json { branch: { tip, kind, why, by, at } }, written by the step that skipped the branch: the merge leader's queue pass
-// (mergeq.mjs: the update, the landing, the batch pick) and a follower's PR step (mergeland.mjs followerPrs: its refusals). Read by
+// (mergeq.mjs: the update, the landing) and a follower's PR step (mergeland.mjs followerPrs: its refusals). Read by
 // dlvwhy.mjs whyNotMerged - the deliverable's why_not, the words its Deliverables row says. An entry counts only at
 // the tip it was written for: a moved branch reads nothing until the next pass judges it again.
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ const mqWhyFile = state => path.join(state, 'mq', 'why.json');
 export const loadMqWhy = state => { try { return JSON.parse(fs.readFileSync(mqWhyFile(state), 'utf8')); } catch { return {}; } };
 
 /** note what one pass found: edits { branch: { tip, kind, why } | null (judged, nothing holds it) }; branches not named keep their entry.
- *  kind: unpushed | slop | conflict | red | gate | busy | door | held | target | failed | no-check (no check for the repo) | not-done (no DONE run's commits)
+ *  kind: unpushed | slop | conflict | gate | busy | door | held | target | failed | no-check (no check for the repo) | not-done (no DONE run's commits)
  *  | refused (the controller refused its done tip) | review (policy.merge.review = controller: no accept at its done tip yet)
  *  | dropped (its tip still holds a dropped deliverable's done tip on its branch: deliverables.mjs droppedIn)
  *  | look (a look item's row without a pass verdict newer than its work commit: look.mjs rowLookHold; its open PR waits for the verdict)

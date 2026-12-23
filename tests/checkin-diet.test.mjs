@@ -44,7 +44,7 @@ test('routine ends: MERGE DONE and a pushed worker DONE on an auto-stage lane ar
   assert.equal(wakeClass({ changes: [`-run:${m.id}`, '+owner:3'] }), 'minor');
 });
 
-test('worker_done_stage: reviewed by code - mergeq lands the work (a fast gate batches it, else the mechanical landing); no CLI, no MERGE queued', () => {
+test('worker_done_stage: reviewed by code - mergeq lands the work (the mechanical landing); no CLI, no MERGE queued', () => {
   const t = mkTmp('meta-diet-s-'), state = path.join(t, 'state', 'demo');
   const w = start(state, 0, { lane: 'meta-x', worktree: 'C:/wt/x', notes: 'C:/rev/meta-x/NOTES.md' });
   end(state, w.id, 5, 'done', { head: 'b'.repeat(40), branch: 'feat/x', dirty: { files: 0, untracked: 0 } });
@@ -54,11 +54,6 @@ test('worker_done_stage: reviewed by code - mergeq lands the work (a fast gate b
   const rv = items(state)[w.id].history.find(h => h.ev === 'review');
   assert.equal(rv.by, 'launcher'); assert.equal(rv.data.routine, 'worker_done_stage'); assert.equal(rv.data.queued, undefined);
   assert.match(rv.data.why, /pushed bbbbbbb on feat\/x.*mergeq lands it by code/);
-  // the fast merge-queue gate batches the deliverable itself
-  const s2 = path.join(t, 'state', 'two'), w2 = start(s2, 0, { lane: 'meta-x', worktree: 'W' });
-  end(s2, w2.id, 5, 'done', { head: 'c'.repeat(40), branch: 'feat/y', dirty: { files: 0 } });
-  const r3 = handleRoutineEnds(s2, { ...p, state: s2, merge: { gate: { fast: true } } }, { pushed: () => true });
-  assert.equal(r3[0].ok, true); assert.match(items(s2)[w2.id].history.find(h => h.ev === 'review').data.why, /merge-queue gate batches/);
 });
 
 test('lane levels: none = no fact of its runs; on-end = its ends and stalls only; full = today (starts and progress stalls too)', () => {

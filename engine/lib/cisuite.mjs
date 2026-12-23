@@ -80,7 +80,7 @@ export function judge(fails, known) {
 export const CALLER_ENV = ['META_RUN_ID', 'META_RUN_STATE', 'META_ROLE', 'META_STATE', 'META_PROJECT', 'META_SESSION_ID', 'META_RESUMES',
   'META_NOTES', 'META_JOB', 'META_PARENT_RUN', 'META_RESULT', 'META_RESULT_DIR', 'CLAUDECODE'];
 // META-TEST-TRIM: git's auto maintenance (after a commit, fetch or push) is one more process per git write
-// in the suite's temp repos and nothing under test; on Windows it cost ~1/4 of a git-heavy test (mergeq main-red 70 s -> 54 s).
+// in the suite's temp repos and nothing under test; on Windows it cost ~1/4 of a git-heavy test (one merge queue test 70 s -> 54 s).
 /** env -> the suite's env: without NODE_TEST_CONTEXT (a ci-suite started from a test runs its files) and without CALLER_ENV; git
  *  auto maintenance off (noHousekeeping). */
 export const suiteEnv = env => {
@@ -91,7 +91,7 @@ export const suiteEnv = env => {
 
 
 // META-PR-FAST (RM-29) + pr-pick S1 (DEC-a-794): the test files a change touches. A test file is picked when (1) it changed, (2) its
-// name starts with the stem of a changed module (engine/lib/mergeq.mjs -> mergeq.test.mjs, mergeq-batch.test.mjs), (3) it names a
+// name starts with the stem of a changed module (engine/lib/mergeq.mjs -> mergeq.test.mjs, mergeq-remote-main.test.mjs), (3) it names a
 // changed fixture's folder (`fixtures/<dir>`), (4) its `// reads:` header matches a changed file, or its `// lists:` header a listed
 // one (added, removed or renamed: an edit leaves a folder's listing as it was), or (5) it imports a changed file.
 // (1)-(4) are the close picks and always run. A test that starts the CLI, the dashboard server or another process does not import the

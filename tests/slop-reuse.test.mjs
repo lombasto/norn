@@ -13,7 +13,7 @@ import { hostWrite, slopChecks } from '../engine/lib/slop/host.mjs';
 import { projectSlop, endCheck } from '../engine/lib/slop/runend.mjs';
 
 test.after(cleanTmp);
-test('a reduced machine check and a different resolved base both miss; a sufficient check is reused by both readers', () => {
+test('a reduced machine check and a check against another base both miss; a sufficient check is reused by both readers', () => {
   const repo = mkTmp('slop-bases-'), branch = 'feat/x', projectDir = mkTmp('slop-project-');
   const dir = path.join(projectDir, 'rules', 'slop');
   fs.mkdirSync(dir, { recursive: true });
@@ -23,7 +23,7 @@ test('a reduced machine check and a different resolved base both miss; a suffici
     { ref: 'main', from: 0, msg: 'main', files: { b: 'y\n' } },
     { ref: branch, from: 1, msg: 'work', files: { c: 'z\n' } },
   ], { head: branch });
-  const rules = projectSlop({ projectDir }).rules, reduced = slopCheck({ repo, base, head, rules, machine: false, tool: NO_TOOL });
+  const rules = projectSlop({ projectDir }).rules, reduced = slopCheck({ repo, base, head, rules, machine: false, tool: NO_TOOL }), other = slopCheck({ repo, base: old, head, rules, tool: NO_TOOL });
   const state = mkTmp('slop-door-'), args = { repo, branch, head, state, projectDir, tool: NO_TOOL };
   assert.equal(slopCmd(['check', '--ci', '--repo', repo], { where: () => ({ state, project: { project_dir: projectDir } }), out: () => {} }), 0);
   assert.deepEqual(slopChecks(state), [], 'a state-backed --ci check without --diff does not publish a local check');
@@ -31,15 +31,13 @@ test('a reduced machine check and a different resolved base both miss; a suffici
   const full = doorCheck(args);
   assert.equal(full.ran, true);
   assert.notEqual(full.check.hash, reduced.hash);
-  assert.equal(doorCheck({ ...args, base: 'main' }).ran, false);
-  const changed = doorCheck({ ...args, base: 'old' });
-  assert.equal(changed.ran, true);
-  assert.equal(changed.check.base, old);
-  assert.equal(doorCheck({ ...args, base: old }).ran, false);
+  assert.deepEqual([full.check.base, other.base, other.hash], [base, old, full.check.hash]);
+  assert.equal(doorCheck(args).ran, false);
   assert.equal(endCheck({ repo, state, projectDir }).result, null);
-  for (const stale of [reduced, changed.check]) {
-    const fresh = mkTmp('slop-end-');
-    hostWrite(fresh, { type: 'check', branch, ...stale, blocks: [] });
+  for (const stale of [reduced, other]) {
+    const fresh = mkTmp('slop-end-'), door = mkTmp('slop-door-');
+    for (const s of [fresh, door]) hostWrite(s, { type: 'check', branch, ...stale, blocks: [] });
+    assert.deepEqual([1, 2].map(() => doorCheck({ ...args, state: door }).ran), [true, false], 'the door runs its own check once');
     assert.ok(endCheck({ repo, state: fresh, projectDir }).result);
     assert.equal(endCheck({ repo, state: fresh, projectDir }).result, null);
   }

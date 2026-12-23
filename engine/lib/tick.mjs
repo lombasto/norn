@@ -40,7 +40,7 @@ import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedMode
 import { BUILTIN } from './executors.mjs';
 import { ledgerStep } from './ledger.mjs';
 import { syncStep, tickFetch, syncAlerts, alertLimits, lastFetch } from './sync.mjs';
-import { tickMergeq, mqProbe, spawnDetached, mergeqOn } from './mergeq.mjs';
+import { tickMergeq, spawnDetached, mergeqOn } from './mergeq.mjs';
 import { followerPrs, makeGh, autoMergeOpen } from './mergeland.mjs';
 import { tickFix } from './fixer.mjs';
 import { closeLandedQuestions, askPrQuestions, latchMerged, mergeNotices, deliverableConfig } from './deliverables.mjs';
@@ -246,9 +246,9 @@ export function checkinWalk({ B = {}, machine = {}, p = {}, minor = false, dry =
 export function gateProbes(p, machine = {}) {
   const m = p?.checkin?.stall_idle_min, st = p?.state, home = st ? homeOf(st)?.id ?? null : null;   // one home lookup for lanesProbe + plansProbe
   return [watchProbe(p, machine), idleProbe({ minutes: Number.isInteger(m) ? m : STALL_IDLE_MIN, projectsDir: machine?.claude?.projects_dir }),
-    p?.merge?.gate?.fast && st ? mqProbe(st) : null, p?.ci?.repo && st ? ciProbe(p) : null,
+    p?.ci?.repo && st ? ciProbe(p) : null,
     st ? guardProbe(st) : null, st ? stuckProbe(st) : null, lanesProbe(p?.policy, home),
-    plansProbe(p?.policy, home)].filter(Boolean);   // lifecycle.mjs: an idle / stopped lane = lanes:<rule>:L:x, MAJOR   // META-CATCH S1: an open stuck flag = stuck:RM-n, MAJOR   // META-GUARD R1: an open usage alarm wakes the check-in   // META-GTP-MERGEQ: a green batch / fix ask wakes the check-in
+    plansProbe(p?.policy, home)].filter(Boolean);   // lifecycle.mjs: an idle / stopped lane = lanes:<rule>:L:x, MAJOR   // META-CATCH S1: an open stuck flag = stuck:RM-n, MAJOR   // META-GUARD R1: an open usage alarm wakes the check-in
 }
 
 // NORN-WATCH S2: a project's checkin.max_quiet_min overrides the machine's checkin_max_quiet_min for that project (additive)

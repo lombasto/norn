@@ -88,7 +88,7 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
   }
   for (const a of tests?.advisories?.list || [])
     out.push({ id: a.id, type: 'tests', severity: a.severity, surface: a.surface, places: a.places, why: a.why, source: a.source, action: a.fix?.action ?? null,
-      ...fixOf(a.key, a.fix, BATCH_TITLE[a.key] ?? a.surface), go: { tab: 'tests', sub: 'costs' } });
+      ...fixOf(a.key, a.fix, BATCH_TITLE[a.key] ?? a.surface), go: { tab: 'tests', sub: 'suite' } });
   for (const c of (advice?.cards || []).filter(x => !x.decided))
     out.push({ id: 'M-' + c.key, type: 'models', severity: c.severity, surface: `class ${c.id}`, places: [], why: c.title, source: c.source?.ref ?? c.source ?? null,
       action: c.fix ?? null, cls: c.id, ...fixOf('model-advice', ADVICE_FIX, 'Model advice for a class of work'), go: { tab: 'spend', sub: 'advice' } });

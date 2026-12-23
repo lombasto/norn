@@ -394,7 +394,7 @@ test('ci-suite --census: git_procs (GIT_TRACE2_EVENT, a file per git process) an
 // ---------- META-PR-FAST (RM-29): the fast PR job runs the test files a change touches ----------
 test('pickTests: a changed test, a test named after a changed module, a fixture folder and a direct importer are picked; one level only', () => {
   const src = {
-    'tests/mergeq.test.mjs': '', 'tests/mergeq-batch.test.mjs': '', 'tests/merger.test.mjs': '',
+    'tests/mergeq.test.mjs': '', 'tests/mergeq-remote-main.test.mjs': '', 'tests/merger.test.mjs': '',
     'tests/a.test.mjs': "import { x } from '../engine/lib/x.mjs';\nimport y from \"../engine/lib/y.mjs\";",
     'tests/b.test.mjs': "const m = await import('../engine/lib/x.mjs');",
     'tests/c.test.mjs': "import { h } from './helpers/h.mjs'; // names engine/lib/x.mjs and runs.mjs in text only",
@@ -403,7 +403,7 @@ test('pickTests: a changed test, a test named after a changed module, a fixture 
   };
   const read = f => src[f] ?? null, tests = Object.keys(src);
   assert.deepEqual(pickTests(['engine/lib/x.mjs'], tests, read), { run: ['tests/a.test.mjs', 'tests/b.test.mjs'], left: [] });
-  assert.deepEqual(pickTests(['engine/lib/mergeq.mjs'], tests, read).run, ['tests/mergeq-batch.test.mjs', 'tests/mergeq.test.mjs'], 'stem: name or name-*');
+  assert.deepEqual(pickTests(['engine/lib/mergeq.mjs'], tests, read).run, ['tests/mergeq-remote-main.test.mjs', 'tests/mergeq.test.mjs'], 'stem: name or name-*');
   assert.deepEqual(pickTests(['tests/helpers/h.mjs'], tests, read).run, ['tests/c.test.mjs'], 'a changed helper picks its importers');
   assert.deepEqual(pickTests(['tests/fixtures/ci-suite/fx.test.mjs'], tests, read).run, ['tests/d.test.mjs']);
   assert.deepEqual(pickTests(['tests\\e.test.mjs', 'README.md', 'docs/x.md', 'engine/dash/index.html'], tests, read).run, ['tests/e.test.mjs']);

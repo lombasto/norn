@@ -2,7 +2,7 @@
 // (the paths / globs the run may change), Tests: (the test files or a `command` that prove it), Done: (the marker) - checked by
 // `norn run` per project policy.dod.ready (off | warn | refuse). Definition of Done: at the run end Norn itself checks the branch -
 // no uncommitted / untracked files, every changed path inside Scope (+ the NOTES file and its shots), the brief's Tests and the
-// project's fast gate (merge.gate) run by Norn with exit code, counts and log path. The run's DONE counts only on Norn's own green
+// project's gate (merge.gate) run by Norn with exit code, counts and log path. The run's DONE counts only on Norn's own green
 // record (the supervisor); a fail resumes the worker once with this evidence (as the slop check does), a second fail is STOPPED.
 // work-order W7: landGate - at "norn done" the tip is merged in memory against main (fetched) and the DONE work of other lanes ahead.
 import fs from 'node:fs';
@@ -99,7 +99,7 @@ function projectPython(worktree, gate) {
 // pickTests; RUN-1491 timed out at file 209/227 of the full suite); skip: no gate; a gate that is not ci-suite runs as configured.
 const CI_SUITE = /\bci-suite\.mjs\b/;
 function gateJob(gate, base) {
-  if (gate.suite === 'skip') return { skipped: 'policy merge.suite = skip: the Done check runs no gate (as the batch gate and the landing check)' };
+  if (gate.suite === 'skip') return { skipped: 'policy merge.suite = skip: the Done check runs no gate (as the landing check)' };
   if (!CI_SUITE.test(gate.cmd)) return { cmd: gate.cmd, mode: 'as-configured' };
   if (/\s--changed\b/.test(gate.cmd)) return { cmd: gate.cmd, mode: 'changed' };
   if (!base) return { skipped: 'no merge base to run the changed-file tests from (never the full suite in a run)' };

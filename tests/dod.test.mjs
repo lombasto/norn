@@ -1,6 +1,6 @@
 // META-DOD 1 (owner DIR-68): the Definition of Ready (a brief's Scope / Tests / Done lines, checked by `norn run` per policy.dod.ready)
 // and the Definition of Done (Norn's own check at the run end: a clean tree, every changed path in Scope, the brief's Tests + the
-// project's fast gate run by Norn; a fail resumes the worker once with the evidence, a second fail is STOPPED for the check-in).
+// project's gate run by Norn; a fail resumes the worker once with the evidence, a second fail is STOPPED for the check-in).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

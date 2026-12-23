@@ -95,7 +95,7 @@ export function lookHold(row, { item, runs, headMs, work = null, stat = fs.statS
 
 // look-pr S1 (RM-b-99: its stages ended DONE and pushed, and Norn opened no PR - the queue kept the row out and only a landing opens one,
 // so the controller opened #757 and #765 by hand after its verdict): the look hold of a row in one place for every step that reads it.
-// The merge queue keeps the row out of its update and batch (mergeq.mjs, kind look in mq/why.json) yet lands it to its PR; openPrs opens
+// The merge queue keeps the row out of its update (mergeq.mjs, kind look in mq/why.json) yet lands it to its PR; openPrs opens
 // that PR with auto-merge held; the tick's auto-merge step never arms it and takes an arm back. The checks run while the controller looks.
 /** the inputs of rowLookHold, read once per pass: { looks (the roadmap's look items), runs (the run fold { RUN-n: run }; read only when there is a look item) } */
 export function lookInputs(stateDir) {

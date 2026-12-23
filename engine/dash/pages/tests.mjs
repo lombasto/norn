@@ -1,10 +1,10 @@
 // The Tests page (SPEC dash-owner-1123 s.1; its renderers copied from ui.mjs, which the SHELL lane then drops and wires this module in):
-// a summary of numbers, the open alerts the test machinery raised (each opens its question in the controller window's inbox panel, X2d), four sub-views (testparts.mjs
+// a summary of numbers, the open alerts the test machinery raised (each opens its question in the controller window's inbox panel, X2d), three sub-views (testparts.mjs
 // TESTS_SUBS), each its own part of /api/tests, and the test detail drawer (#tests-case, URL &case=<id>):
 //   Suite            - every test case (`norn tests index` cases.json) with its lines, last and median time here (the machine's case log)
 //                      and, apart, its last time and result on the CI runner (rows marked ci), sorted and filtered, capped with show more;
-//                      one line in place of the rows when no case has a time; the over-time charts from git folded at its head
-//   Costs and health - gate time per merge and the last merge check (copy-paste in the changed test files)
+//                      one line in place of the rows when no case has a time; the over-time charts from git folded at its head,
+//                      the last merge check (copy-paste in the changed test files) under them
 //   Impact           - which test files cover a source file or a lane's changed files (`norn tests for`), each test file by what it reaches
 //                      and is the sole guard of (per test FILE: imports are file-level), and the sources no test reaches
 //   Run time         - the last CI run of main's slowest test files and cases first, then per worker run its wall time vs test time and
@@ -38,7 +38,7 @@ function testsAlerts(d) {
       <button class="lnk" data-act="cw-panel" data-id="${esc(q.id)}">Open in Inbox</button></div></div></div>`; }).join('')}</div>`;
 }
 
-// ---- Suite: the over-time charts (folded), then every test case ----
+// ---- Suite: the over-time charts (folded), the last merge check, then every test case ----
 function testsTime(d) {
   const g = d.git?.points || [], gl = g.at(-1), days = g.map(x => x.day);
   const body = g.length ? `<div class="tgrid">${timeChart([{ key: 'tests', label: 'test cases', points: g.map(x => ({ x: x.day, y: x.tests })) }], { days, fmt: int, unit: 'tests', id: 'tests-count', title: 'test cases per day' })}
@@ -67,7 +67,7 @@ function testsList(d) {
     ${body}
     ${l.none && !l.q ? '' : `<p class="small mute" style="padding:0 12px" id="tests-shown">showing ${int(l.shown)} of ${int(l.matched)}${more}</p>`}</div>`;
 }
-const testsSuite = d => testsTime(d) + testsList(d);
+const testsSuite = d => testsTime(d) + testsAdv(d) + testsList(d);
 
 // ---- the test detail drawer ----
 const SPARK = '▁▂▃▄▅▆▇█';
@@ -96,20 +96,12 @@ function testsCase(d) {
     <p><button data-act="test-src" data-file="${esc(c.file)}" data-line="${esc(c.line)}" title="open ${esc(c.file)} at line ${esc(c.line)} (read-only)">Source</button></p></aside>`;
 }
 
-// ---- Costs and health ----
-const MQ = { merged: 'ok', green: 'ok', landed: 'ok', red: 'bad', 'main-red': 'bad', pinned: 'bad', flaky: 'warn', slop: 'warn', gating: 'running' };
-function testsMerges(d, ctx) {
-  const head = '<h3>Per merge <span class="mute small">the merge queue\'s batches: gate time and what the gate ran</span></h3>', xs = d.merges || [];
-  if (!xs.length) return `<div class="tablecard" id="tests-merges">${head}<p class="small mute" style="padding:0 12px">no merge-queue batch yet</p></div>`;
-  return `<div class="tablecard" id="tests-merges">${head}<ul class="tlist">${xs.map(b => `<li>${chip(MQ[b.status] ?? MQ[b.result] ?? 'idle', b.status)} <b>batch-${esc(b.n)}</b> <b class="mono">${b.skipped ? 'gate skipped' : sec(b.gate_ms)}</b> <span class="small mute">${esc(fmtTime(b.done ?? b.built, ctx.now))} · ${int(b.runs.length)} gate run${b.runs.length === 1 ? '' : 's'}${b.runs.some(r => r.timedOut) ? ' · timed out' : ''}</span>
-    <div class="small mono" style="overflow-wrap:anywhere">${esc(b.skipped || b.gate || '-')}</div><div class="small mute" style="overflow-wrap:anywhere">${esc(b.members.join(', '))}</div></li>`).join('')}</ul></div>`;
-}
+// ---- the last merge check ----
 function testsAdv(d) {
   const adv = d.advisories, head = `<h3>Last merge check <span class="mute small">${adv ? `${esc(adv.head)} vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s) · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
   if (!adv) return `<div class="tablecard" id="tests-adv">${head}<p class="small mute" style="padding:0 12px">no merge check yet</p></div>`;
   return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.places.length ? a.places.map(p => p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : '<p class="mute" style="padding:0 12px">no finding</p>'}</div>`;
 }
-const testsCosts = (d, ctx) => testsMerges(d, ctx) + testsAdv(d);
 
 // ---- Impact ----
 const forCmd = d => d.commands?.for ?? 'norn tests for';
@@ -173,7 +165,7 @@ function testsCiMain(d) {
 }
 const testsRuntime = (d, ctx) => testsCiMain(d) + testsRuns(d, ctx) + testsSlowest(d);
 
-const TESTS_PART = { suite: testsSuite, costs: testsCosts, impact: testsImpact, runtime: testsRuntime };
+const TESTS_PART = { suite: testsSuite, impact: testsImpact, runtime: testsRuntime };
 /** the Tests page: d = testsLoad's answer (the summary + the open view's part + the open case), ctx: { now, testsRt } */
 export function tests(d, ctx = {}) {
   // a project whose suite Norn cannot read: say which suite it is and what still fills, instead of a page of "not measured yet"

@@ -1,8 +1,8 @@
 // The check-in diet: a check-in thinks only when there is something to decide, sized to the wake (the owner wants it tunable per task).
 //   routine ends   - a run end the policy calls routine (policy.checkin.routine) is handled by code in the tick, never by a model:
 //                    merge_done = a MERGE run ended DONE (its norn done result) -> reviewed; worker_done_stage = a worker DONE with a
-//                    pushed head on an auto-stage lane -> reviewed: mergeq lands its deliverable (a fast gate's batch, else by code:
-//                    landing.mjs; a failed landing queues the LLM MERGE). Every action is a run review record by: launcher
+//                    pushed head on an auto-stage lane -> reviewed: mergeq lands its deliverable by code
+//                    (landing.mjs; a failed landing queues the LLM MERGE). Every action is a run review record by: launcher
 //                    with { routine, why }. STOPPED / HANDOFF / no-result / an unpushed head / a question by the run: a model.
 //   debounce       - run ends within policy.checkin.debounce_min wake ONE tick (at the oldest new end + the window).
 //   lane levels    - full (today) | on-end (its running / stall / idle facts never wake: a long design run is not re-reviewed
@@ -85,7 +85,7 @@ export function dispatchRun(cli, args, { state = null } = {}) {
 /**
  * The tick's code pass over unreviewed ends: every routine one is handled and recorded (run review by: launcher, data { refs, routine,
  * why }). o: { pushed, now }. Returns [{ id, kind, ok, note }]. MERGE-FIRST (3): a routine worker end is never staged as an LLM MERGE
- * any more - mergeq lands its deliverable (a fast gate's batch, else landing.mjs); only a failed landing queues a MERGE run.
+ * any more - mergeq lands its deliverable (landing.mjs); only a failed landing queues a MERGE run.
  */
 export function handleRoutineEnds(state, p, o = {}) {
   const cp = checkinPolicy(p.policy);
@@ -97,8 +97,7 @@ export function handleRoutineEnds(state, p, o = {}) {
     const rt = routineOf(r, { cp, recEvs, mailEvs, pushed: o.pushed || pushedHead, home });
     if (!rt) continue;
     const data = { refs: [r.id], routine: rt.kind, why: rt.why };
-    if (rt.action === 'stage') data.why += p.merge?.gate?.fast ? ' (the fast merge-queue gate batches its deliverable: norn mergeq)'
-      : ' (mergeq lands it by code: a conflict, red check or slop block queues its MERGE)';
+    if (rt.action === 'stage') data.why += ' (mergeq lands it by code: a conflict, red check or slop block queues its MERGE)';
     record(state, { kind: 'run', ev: 'review', id: r.id, by: 'launcher', data }, { run: null, ...(o.now ? { now: o.now } : {}) });
     out.push({ id: r.id, kind: rt.kind, ok: true, note: 'reviewed' });
   }

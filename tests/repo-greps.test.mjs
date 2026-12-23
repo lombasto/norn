@@ -29,7 +29,7 @@ test('readers of stop syntax, run errors, CPU, beats and locks do not import the
     'tests/kill-receipts.test.mjs', 'tests/overview-truth.test.mjs',
     'engine/dash/server.mjs', 'engine/dash/routes/lanes.mjs', 'engine/bin/cmd/deploy.mjs', 'engine/bin/cmd/setup.mjs', 'engine/bin/cmd/sync.mjs',
     'tests/helpers/lane-fixture.mjs', 'tests/helpers/wait.mjs', 'tests/buildprune.test.mjs', 'tests/headcount.test.mjs', 'tests/inbox-live.test.mjs',
-    'tests/status.test.mjs', 'tests/speed.test.mjs', 'tests/landing-lock.test.mjs', 'tests/tmpdir-guard.test.mjs', 'tests/mergeq-batch.test.mjs'];
+    'tests/status.test.mjs', 'tests/speed.test.mjs', 'tests/landing-lock.test.mjs', 'tests/tmpdir-guard.test.mjs'];
   assert.deepEqual(readers.filter(f => imports(f).includes(launcher)), []);
 });
 
