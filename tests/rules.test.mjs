@@ -89,11 +89,17 @@ test('the rule ledger: one home per rule, its enforcement linked to the real fil
   assert.ok(!v.rules.advisories.some(a => a.key === 'enforcement-unexplained' && /uv sync/.test(a.why)));
 });
 
-test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a rule pointing at a file that is gone', () => {
+test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a marked line the policy does not write, a rule pointing at a file that is gone', () => {
   const f = fx(), v = view(f), d = v.rules.advisories.filter(a => a.key.startsWith('rule-drift'));
   assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.places[0].line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
   assert.deepEqual(d.filter(a => a.key === 'rule-drift-policy').map(a => a.fix.patch), ['Controller hand-off: start no new step past ~90k; hand off at ~110k; never past ~150k. <!-- policy:context.controller -->'], 'the line says 300k, the policy says 110k; no drift where the policy writes no line');
   assert.ok(d.some(a => a.key === 'rule-drift-path' && a.places[0].line === 7 && /docs\/gone\.md/.test(a.why)), 'hole 4: points at code that is gone');
+  // the speed_mode line: its settings are gone, so no Save updates it. In two files it is still one line to take out, not a rule to keep in one home
+  const dead = x => x.rules.advisories.filter(a => /SPEED MODE/.test(a.why)).map(a => [a.key, a.fix.ways, a.places.map(p => `${path.basename(p.file)}:${p.line}`)]);
+  assert.deepEqual(dead(v), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['common.md:3']]]);
+  const more = w(path.join(f.repo, 'rules', 'more.md'), fs.readFileSync(path.join(f.repo, 'rules', 'common.md'), 'utf8').split('\n')[2] + '\n');
+  f.p.rules_read_whole.push(more);
+  assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['more.md:1', 'common.md:3']]]);
 });
 
 test('hole 4 asks git history: a path once tracked and deleted is gone (medium); a path never tracked is "path not found" (low, its own key + label)', () => {
