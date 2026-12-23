@@ -67,7 +67,7 @@ function testsList(d) {
     ${body}
     ${l.none && !l.q ? '' : `<p class="small mute" style="padding:0 12px" id="tests-shown">showing ${int(l.shown)} of ${int(l.matched)}${more}</p>`}</div>`;
 }
-const testsSuite = d => testsTime(d) + testsAdv(d) + testsList(d);
+const testsSuite = (d, ctx) => testsTime(d) + testsAdv(d, ctx) + testsList(d);
 
 // ---- the test detail drawer ----
 const SPARK = '▁▂▃▄▅▆▇█';
@@ -96,10 +96,10 @@ function testsCase(d) {
     <p><button data-act="test-src" data-file="${esc(c.file)}" data-line="${esc(c.line)}" title="open ${esc(c.file)} at line ${esc(c.line)} (read-only)">Source</button></p></aside>`;
 }
 
-// ---- the last merge check ----
-function testsAdv(d) {
-  const adv = d.advisories, head = `<h3>Last merge check <span class="mute small">${adv ? `${esc(adv.head)} vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s) · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
-  if (!adv) return `<div class="tablecard" id="tests-adv">${head}<p class="small mute" style="padding:0 12px">no merge check yet</p></div>`;
+// ---- the last merge check: a MERGE run writes it, a branch that lands by code has none, so its time stands first ----
+function testsAdv(d, { now } = {}) {
+  const adv = d.advisories, head = `<h3>Last merge check <span class="mute small">${adv ? `${fmtTime(adv.at, now)} · ${esc(adv.head)} vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s) · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
+  if (!adv) return `<div class="tablecard" id="tests-adv">${head}<p class="small mute" style="padding:0 12px">no merge check yet: a MERGE run writes it (<span class="mono">norn tests check</span>)</p></div>`;
   return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.places.length ? a.places.map(p => p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : '<p class="mute" style="padding:0 12px">no finding</p>'}</div>`;
 }
 

@@ -236,7 +236,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
     for (const re of [/id="tests-time"/, /data-chart="tests-count"/, /data-chart="tests-lines"/]) assert.match(s.html, re);
     assert.match(s.html, /aria-label="test cases per day \(tests\), 2026-11-18 to 2026-11-19: test cases 805"/);   // UX review 6: the unit in the label
     assert.doesNotMatch(s.html, /id="tests-scope"/, 'git history there: no banner');
-    assert.match(s.html, /id="tests-adv"[^]*def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
+    assert.match(s.html, /id="tests-adv"[^]*\d\d:\d\d · def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
     const i = await view('impact', 'files:engine/z.mjs,engine/none.mjs');
     assert.match(i.html, /from impact\.json \(2026-11-19T10:00, abc123\)/);
     assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">not in the impact map/);
@@ -268,6 +268,7 @@ test('Tests tab: nothing yet, a pytest project, a suite Norn cannot read', async
   const empty = renderTab('tests', { ...base, sub: 'suite' }, {});
   assert.match(empty, /id="tests-scope"[^>]*>Nothing yet\. The tick fills the charts under <b>Suite<\/b> from git once a day/);
   assert.match(empty, /no history yet/);
+  assert.match(empty, /id="tests-adv"[^]*no merge check yet: a MERGE run writes it/);
   const advisories = { at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/sub/test_y.py'], list: [{ id: 'A-2', key: 'tests-copy-paste', severity: 'low', places: [{ file: 'tests/sub/test_y.py', line: null }], why: '90% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' } }] };
   const pySuite = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'suite', list: null, advisories }, {});
   assert.doesNotMatch(pySuite, /id="tests-scope"/, 'no banner for a pytest suite');
