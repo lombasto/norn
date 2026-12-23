@@ -1,5 +1,6 @@
 // A run's temp folder is its lane's own (engine/lib/scratch.mjs runTemp, set by the supervisor): in the machine's the runs of one PC had left 35.7 GB, and the
 // guard refused their own deletes there. What the guard lets a run do in it: scope.test.mjs; when it goes: clean.test.mjs. FAKE executor, temp dirs only.
+// reads: engine/bin/cmd/run.mjs, engine/lib/supervisor.mjs, engine/lib/bounded.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

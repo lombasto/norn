@@ -24,6 +24,7 @@ import { readBranches } from './branches.mjs';
 import { worktreeList, dirtyLines, gitDirs } from './gitfacts.mjs';
 import { removeDir, removeWorktreeDir } from './mergewt.mjs';
 import { acquireLock } from './wtlock.mjs';
+import { renameRetry } from './atomic.mjs';
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
 const NAMED = 5;        // a why names this many files, then counts
@@ -161,7 +162,7 @@ export function* laneTempRows(x) {
         if (now) return now;
         for (const w of inside) { const why = removeWorktreeDir({ repo, wt: w.path, git: x.git }); if (why) return `the git worktree ${path.basename(w.path)} in it: ${why}`; }
         const out = rest ? own : path.join(dir, `${GONE}${e.name}-${process.pid}`);
-        if (!rest) try { fs.renameSync(own, out); } catch (err) { return `${err.code}: a file in it is in use`; }
+        if (!rest) try { renameRetry(own, out, { tries: 4, keep: true }); } catch (err) { return `${err.code}: a file in it is in use`; }
         return removeDir(out);
       } };
   }
