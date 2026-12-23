@@ -135,6 +135,20 @@ test('git\'s own housekeeping: the lock of one that was cut goes after a day, th
   assert.match(real(f.repo, ['log', '--format=%s', 'main']), /^c2\nc1\n$/);
 });
 
+test('git\'s own housekeeping: a repository whose owner switched it off is left alone, whatever Norn\'s own switch in the environment says; the root and the repository deliverables.repo names both get theirs', () => {
+  const f = world(), second = path.join(f.base, 'second'), real = makeGit(), n = 'count: 7000\nsize: 2048\nin-pack: 0\npacks: 3\n';
+  for (const r of [f.repo, second]) fastRepo(r, [{ ref: 'main', msg: 'c1', files: { 'a.mjs': '1\n' } }], { autocrlf: false });
+  // git as a process of Norn starts it: its own switch in the environment, in either form git reads
+  const git = env => (repo, args, o) => (args[0] === 'count-objects' ? n : real(repo, args, { ...o, env: { ...env, ...o?.env } }));
+  const row = '7000 loose objects, into packs (git maintenance run; there are 3)', own = noHousekeeping({});
+  for (const env of [own, { GIT_CONFIG_PARAMETERS: "'maintenance.auto=false'" }]) assert.deepEqual(f.pass('git', {}, { git: git(env) }), { 'repo/.git/objects': row });
+  for (const [key, value] of [['gc.auto', '0'], ['gc.auto', '-1'], ['maintenance.auto', 'off']]) {
+    real(f.repo, ['config', key, value]); assert.deepEqual(f.pass('git', {}, { git: git(own) }), {}, `${key} ${value}`); real(f.repo, ['config', '--unset', key]);
+  }
+  assert.deepEqual(f.pass('git', {}, { git: (repo, args, o) => (args[0] === 'config' ? null : git(own)(repo, args, o)) }), {}, 'git does not say: left alone');
+  f.p.deliverables = { repo: fwd(second) }; assert.deepEqual(f.pass('git', {}, { git: git(own) }), { 'repo/.git/objects': row, 'second/.git/objects': row });
+});
+
 test('a step of the machine\'s stores is one project\'s a day, on the look before the first removals too; a pass in a test knows neither the machine\'s engine nor its temp folder', () => {
   const a = world(), known = []; cleanPass(a.p, { steps: [{ name: 'x', rows: x => { known.push(x.engine, x.temp); return []; } }] }); assert.deepEqual(known, [undefined, undefined]);
   const S = path.join(a.root, 'other'), b = { ...a.p, name: 'other', state: S }, ran = []; fs.mkdirSync(S);

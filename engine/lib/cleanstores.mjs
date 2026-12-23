@@ -138,12 +138,22 @@ export function* logRows(x) {
 }
 
 const HOUSE_MIN = 30;   // a repository that had no housekeeping for 19 days took 5.5 min
-/** git's housekeeping in the project's repository, which no git of Norn starts by itself (bounded.mjs noHousekeeping): first the lock of one that was cut, which stops every
- *  later one, then loose objects and small packs into few packs, at git's own limits. What it drops is git's rule: commits nothing has named for two weeks */
+// did the owner switch git's own housekeeping off in the repository? `git maintenance run` does not ask. Norn's own switch (bounded.mjs noHousekeeping) comes in the
+// environment, so the question goes without that. No answer counts as off
+function switchedOff(x, repo) {
+  const own = (type, key) => x.git(repo, ['config', '--type', type, '--get', key], { status: true, allowFail: true, env: { GIT_CONFIG_PARAMETERS: '', GIT_CONFIG_COUNT: '0' } });
+  const [gc, auto] = [own('int', 'gc.auto'), own('bool', 'maintenance.auto')];   // exit 1: not set
+  return [gc, auto].some(r => !(r?.code <= 1)) || (gc.code === 0 && Number(gc.out) <= 0) || auto.out.trim() === 'false';
+}
+/** git's housekeeping in the project's repositories, which no git of Norn starts by itself. One whose owner switched git's own off is left alone: what nothing names there
+ *  may be named elsewhere (by a clone that borrows its objects) */
 export function* gitRows(x) {
-  const { repo } = deliverableConfig(x.p), common = gitDirs(repo)?.common;
-  if (!common) return;
-  const store = path.join(common, 'objects'), lock = path.join(store, 'maintenance.lock');
+  for (const { repo, common } of reposOf(x.p)) if (common && !switchedOff(x, repo)) yield* housekeeping(x, repo, path.join(common, 'objects'));
+}
+// first the lock of a housekeeping that was cut, which stops every later one, then loose objects and small packs into few packs, at git's own limits. What it drops is git's
+// rule: commits nothing has named for two weeks
+function* housekeeping(x, repo, store) {
+  const lock = path.join(store, 'maintenance.lock');
   if (fs.existsSync(lock)) {
     const n = days(x.now() - at(lock));
     if (n < KEEP.left_days) return;   // one is under way
