@@ -678,7 +678,7 @@ fn file_ok(file: &str, cwd: Option<&str>, c: &Scope) -> bool {
     c.scope.is_empty() || in_scope(&p[c.worktree.len() + 1..], &c.scope)
 }
 
-// Could scope.mjs (checkShell) or testpolicy.mjs (testsCheck: policy.tests) act on this command? Both act only on a shell word
+// Could scope.mjs (checkShell, killCheck) or testpolicy.mjs (testsCheck: policy.tests) act on this command? They act only on a shell word
 // whose base name (lowercased, .exe / .cmd dropped) is one of a few commands; every such word is a token here, in one of two
 // readings: split at every char outside [a-z0-9_-], once as written and once with quotes and backslashes removed (`g"i"t`, g\it).
 // More tokens than words = more calls for Node, never fewer. git and gh count only beside the subcommands their checks read; the test
@@ -702,6 +702,7 @@ fn shell_may_act(cmd: &str, tests_free: bool) -> bool {
             || (has(&["norn"]) && has(&["tests"]) && has(&["run"])));
     tests
         || has(&["rm", "remove-item", "ri", "del", "erase", "rmdir", "rd"])
+        || has(&["kill", "taskkill", "stop-process", "spps"])
         || (has(&["git"]) && has(&["push", "reset", "clean", "branch", "worktree"]))
         || (has(&["gh"]) && has(&["repo", "api"]))
 }
@@ -835,6 +836,7 @@ mod tests {
             "git status --branch",
             "sed -n 1,5p f",
             "norn tests for engine/lib/x.mjs",
+            "grep -n killtree engine/lib/x.mjs",
         ] {
             assert!(!shell_may_act(c, false), "{c}");
         }
@@ -850,6 +852,11 @@ mod tests {
             "node engine/bin/ci-suite.mjs",
             "norn tests run --changed",
             "node engine/bin/norn.mjs tests run tests/a.test.mjs",
+            "kill 4711",
+            "for p in 1 2; do kill $p; done",
+            "taskkill.exe /PID 4711 /T /F",
+            "Stop-Process -Id 4711",
+            "spps 4711",
         ] {
             assert!(shell_may_act(c, false), "{c}");
         }
@@ -866,6 +873,7 @@ mod tests {
             "git push",
             "rm -rf x",
             "node --test tests/a.test.mjs && git push",
+            "sleep 1; kill $!",
         ] {
             assert!(shell_may_act(c, true), "{c}");
         }

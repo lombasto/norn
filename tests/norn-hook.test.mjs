@@ -95,6 +95,8 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   const judged = [
     pay('Bash', { command: 'git push --force' }, w.wt), pay('Bash', { command: 'git push origin feat/x' }, w.wt), pay('Bash', { command: 'rm -rf ../other' }, w.wt),
     pay('Bash', { command: 'node --test tests/' }, w.wt), pay('Bash', { command: 'bash -c "gh repo delete me/x"' }, w.wt),
+    ...['kill 4711', 'for p in 1 2; do kill $p; done', 'taskkill //PID 4711 //T //F', 'taskkill //PID 4711 //F'].map(command => pay('Bash', { command }, w.wt)),
+    ...['Stop-Process -Id 4711', 'taskkill /PID 4711 /T'].map(command => pay('PowerShell', { command }, w.wt)),
     pay('Edit', { file_path: sub('README.md') }, w.wt), pay('Write', { file_path: path.join(w.root, 'stray.txt') }, w.wt), pay('Edit', { file_path: '../x/../Wt/tests/a/b.mjs' }, w.wt),
   ];
   for (const p of judged) {
@@ -103,6 +105,8 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
     assert.equal(h.stdout, nodeSays(w.state, p), p);
   }
   assert.match(hook('scope', w.state, { input: judged[0] }).stdout, /"permissionDecision":"deny".*force/);
+  const stops = judged.filter(p => /kill|Stop-Process/.test(p)).map(p => (nodeSays(w.state, p) ? 'refused' : 'passes'));
+  assert.deepEqual(stops, ['refused', 'refused', 'refused', 'passes', 'passes', 'refused'], 'a tree kill is refused, the end of one process is not');
   // the scope file holds long names and norn-hook compares text: a file named by its 8.3 short name is Node's to judge, and Node knows the folder
   if (w.given !== w.root) {
     const p = pay('Edit', { file_path: path.join(w.given, 'Wt', 'engine', 'lib', 'x.mjs') }, w.wt);
