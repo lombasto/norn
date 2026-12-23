@@ -93,14 +93,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/ask.test.mjs",
-   "wall_ms": 9318,
-   "cases_ms": 9053,
-   "outside_ms": 265,
-   "cases": 8,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/asks-owner-only.test.mjs",
    "wall_ms": 176,
    "cases_ms": 16,

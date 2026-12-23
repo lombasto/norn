@@ -42,7 +42,6 @@ const UNDECIDED = new Map([
   ['tests/adopt-dash.test.mjs', 'reached by stem / graph: setup, project new, the /api/adopt routes (server.mjs, dash/adopt.mjs, adopt.mjs imported)'],
   ['tests/adopt-read.test.mjs', 'reached by stem / graph: adopt draft, road show (adopt.mjs stem, roadmap.mjs imported)'],
   ['tests/adopt.test.mjs', 'reached by stem / graph: adopt (adopt.mjs stem, roadmap.mjs imported)'],
-  ['tests/ask.test.mjs', 'reached by stem / graph: ask (ask.mjs stem)'],
   ['tests/autonomy.test.mjs', 'reached by stem / graph: run, stop, requeue, runs landed, plan (runs.mjs hub; after.mjs, plan.mjs imported)'],
   ['tests/billing.test.mjs', 'reached by stem / graph: billing (billing.mjs stem)'],
   ['tests/chat.test.mjs', 'reached by stem / graph: no CLI start: the chat routes in process (chat.mjs stem)'],

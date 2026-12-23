@@ -104,13 +104,12 @@ export function reachRefusal(tool, a = {}) {
 }
 
 // ---------- tiers ----------
-const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve', 'norn_git', 'norn_read', 'norn_search']);
+const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_run_show', 'norn_show', 'norn_approve', 'norn_git', 'norn_read', 'norn_search']);
 // norn_order (controller-window H3): a picture / bench pair order queues a paid runner run, as norn_run does; its attach records a reply
 const ACT = new Set(['norn_answer', 'norn_directive', 'norn_question_add', 'norn_decision_add', 'norn_record_event', 'norn_run', 'norn_stop', 'norn_tick', 'norn_order']);
 /** The tier of a Norn tool call (norn_cli by its subcommand; a refused subcommand throws). Unknown = 3 (off). */
 export function tierOf(tool, a = {}, o = {}) {
   if (READ.has(tool)) return 0;   // norn_approve is the tap itself: it decides nothing, the owner does
-  if (tool === 'norn_run_show') return a.ask !== undefined ? 1 : 0;   // an ask is a paid run, as a check-in may start
   if (tool === 'norn_settings') return reachRefusal(tool, a) ? 3 : a.set && !a.dry_run ? 2 : 0;
   if (tool === 'norn_pause') return a.half ? 0 : 2;   // RM-37: pause half's pick only reads
   if (tool === 'norn_remind') return a.at !== undefined || a.in !== undefined || a.cancel !== undefined ? 1 : 0;   // H4: no arguments = the list

@@ -38,7 +38,6 @@ const ex=(executor,model,effort)=>({executor,model,effort});
 export const POLICY_DEFAULTS={
   agents:{max_lane_writers:1},
   delegate:{max_per_parent:4},
-  ask:{max_per_day:10},
   chat:{wakes_per_hour:12},   // controller-window E1 (DEC-a-905: always): the wakes of the controller chat in any hour; past it events ride along
   fixer:{batch:40},   // META-UX-BUILD S7: the findings one fixer run (docs class) takes; a Send approves ceil(n / batch) runs (fixer.mjs)
   mail:{nudge_after_min:10,checkin_take_min:15,unacked_alert_min:30,urgent_alert_min:10},   // META-GTP-MAIL: an urgent mail not acked this long nudges the run (0 = off); HOME-MAIL S2 (DEC-a-581): a check-in takes controller mail older than this; S3: the tick tells the sender of mail another home has not acked past these
@@ -157,7 +156,6 @@ export const SETTINGS=[
   S('agents','max_sol','Max codex-sol runs',int(0,8),'Runs of codex-sol (the faster, cheaper Codex model) inside the Codex total.','5','Cheap; mainly costs merge attention.',[CHECKIN]),
   S('agents','max_agy','Max Antigravity runs',int(0,12),'Concurrent Antigravity CLI (agy) runs machine-wide.','2','Antigravity has its own Gemini quota; more runs = more merge work for the controller.',[CHECKIN]),
   S('agents','policy.delegate.max_per_parent','Max helpers per run',int(0,8),'Read-only meta delegate helpers one worker may have running at once.','4','More = more parallel questions per worker; each helper is one executor run.',['meta delegate (exit 4 past the cap)']),
-  S('agents','policy.ask.max_per_day','Max meta asks per day',int(0,100),'Questions to ENDED runs (meta ask: a read-only fork of the session, else a cold helper) per UTC day.','10','Each ask is one helper run; a fork re-reads the whole session (~150-250k tokens of cache creation).',['meta ask (exit 4 past the cap)']),
   S('agents','policy.dod.ready','Ready gate (brief Scope / Tests / Done)',en(['off','warn','refuse']),'A brief must carry three plain lines: Scope: (the paths the run may change), Tests: (the test files or a `command` that prove it), Done: (what done means). refuse: norn run refuses a brief without them (exit 6); warn: it starts and says so; off: no check. With the lines, Norn checks the run itself when it ends DONE: a clean tree, every changed path in Scope, the Tests + the merge gate run by Norn. A red check sends the run back once with the evidence; a second red is STOPPED for the check-in.','refuse','Refuse = every brief needs the three lines; the run-end check runs the brief tests and the merge gate (minutes per run).',['norn run (exit 6)','the run supervisor (Done check)',CHECKIN]),
   S('agents','policy.dod.scope','Scope guard (what a run may touch)',en(['off','on']),'on: while a claude run works, Norn refuses its edits outside the worktree, its extra folders and its NOTES folder (and outside the brief Scope: line when there is one), force pushes, pushes to main / master (merge runs and check-ins excepted), hard resets and branch or worktree deletes outside its own worktree, gh repo edit / delete and rm -r outside the worktree. The run is told why and can carry on; each refusal shows in the run feed and the Slop list. off: none of this. Read when a run starts.','on','No cost: one quick check per tool call.',['the run launch (norn run, the queue fill)',CHECKIN]),
   S('agents','policy.dod.checklist','Checklist gate (every declared item stated before DONE)',en(['off','warn','refuse']),'A brief may declare its work items as a numbered list under the heading `## Checklist`. Before a run ends DONE, its NOTES must say one line per item under their own `## Checklist`: `N. done - <evidence>` or `N. not done - <why>`. refuse: `norn done` names the items with no line, writes no result (exit 5) and the worker adds the lines in the same session; warn: it names them and ends DONE; off: no check. An end with --outcome stopped or handoff is never held, and a brief with no `## Checklist` ends as before.','refuse','About one worker turn per run (N short lines); without it a DONE run can read "3 of 5 confirmed" and nobody can tell a skipped item from a finished one.',['norn done']),
@@ -366,7 +364,7 @@ export const SECTION_RULES=[
   [/^project_workers\./,'workers/capacity'],
   [/^max_(codex|astra|sol)$/,'workers/codex'],
   [/^max_agy$/,'workers/antigravity'],
-  [/^(max_[a-z0-9_-]+|policy\.delegate\.max_per_parent|policy\.ask\.max_per_day)$/,'workers/helpers'],
+  [/^(max_[a-z0-9_-]+|policy\.delegate\.max_per_parent)$/,'workers/helpers'],
   [/^policy\.executors\.([a-z_]+)\.(executor|model|effort)$/,'executors/routing/$1'],
   [/^(claude_model|claude_effort|codex_astra_effort|codex_sol_effort|agy_model|agy_effort)$/,'executors/defaults'],
   [/^worker_min_(model|effort)$/,'executors/minimum'],

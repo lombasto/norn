@@ -16,7 +16,6 @@ import { doctor } from '../engine/lib/setup.mjs';
 import { tickModels } from '../engine/lib/tick.mjs';
 import { delegateStart, startRanked } from '../engine/lib/delegate.mjs';
 import { buildCommand, queueSpecPath, startRun } from '../engine/lib/runs.mjs';
-import { askStart } from '../engine/lib/ask.mjs';
 import { readStart } from '../engine/lib/adopt.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { findingsFile } from '../engine/lib/fixer.mjs';
@@ -133,12 +132,11 @@ function endedPlan(m) {
   record(m.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
   return id;
 }
-for (const via of ['ask', 'adopt']) test(`preset access: grok ${via} child`, async t => {
+test('preset access: grok adopt child', async t => {
   const { m, project, executor, entry, check } = switchedCli(t, 'grok');
   const opts = { state: m.state, locksDir: path.join(m.root, 'locks'), executor, budget: {} };
-  if (via === 'adopt') project.root = emptyRepo(path.join(m.root, 'repo'));
-  const r = via === 'ask' ? askStart({ ...opts, project, run: endedPlan(m), q: 'example' })
-    : readStart(m.state, { project, by: 'owner', launch: { ...opts, ...launchParts({ project, executor }), exe: entry.exe } });
+  project.root = emptyRepo(path.join(m.root, 'repo'));
+  const r = readStart(m.state, { project, by: 'owner', launch: { ...opts, ...launchParts({ project, executor }), exe: entry.exe } });
   await runEnded(m.state, r.run);
   check('read-only');
 });

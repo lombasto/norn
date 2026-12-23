@@ -1,4 +1,4 @@
-// `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|dwarf|delegate|ask` command handlers.
+// `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|dwarf|delegate` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -25,7 +25,6 @@ import { leaderWhy } from '../../lib/claims.mjs';
 import { fedOf } from '../../lib/claimsref.mjs';
 import { slopOn, syncPolicy } from '../../lib/policy.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../../lib/delegate.mjs';
-import { askStart, askWait } from '../../lib/ask.mjs';
 import { loadDeliverables, deliverablesView, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold, verdictRow } from '../../lib/deliverables.mjs';
 import { doneTipOf } from '../../lib/dlvmerge.mjs';
 import { readPrs } from '../../lib/prcache.mjs';
@@ -141,50 +140,6 @@ export function delegateCmd(argv, env, out, err) {
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, DELEGATE_USAGE));
-    if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
-    throw e;
-  }
-}
-
-// ---------- norn ask (GT-PARITY-PLAN sec. 2.6, GT-6 seance): a question to an ENDED run - a read-only fork of its session, else a cold helper ----------
-export const ASK_USAGE = 'norn ask RUN-n --q "<question>" | --q-file F [--max-s 540] [--cold] [--executor <typed executor>|fake (cold helper)] [--budget-min 10] [--project F] [--state D] [--locks D] [--machine F] [--budget F]';
-
-const ASK_FLAGS = ['q', 'q-file', 'executor', 'max-s', 'budget-min', 'project', 'state', 'locks', 'machine', 'budget', 'cold!'];
-
-export function askCmd(argv, env, out, err) {
-  try {
-    const flags = {}, pos = [];
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (!a.startsWith('--')) { pos.push(a); continue; }
-      const s = ASK_FLAGS.find(f => f.replace(/!$/, '') === a.slice(2));
-      if (!s) throw new RunError(`unknown flag ${a}`);
-      if (s.endsWith('!')) { flags[a.slice(2)] = true; continue; }
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      flags[a.slice(2)] = argv[++i];
-    }
-    if (pos.length !== 1) throw new RunError(pos.length ? `unexpected ${pos[1]}` : 'ask needs one RUN id');
-    const maxS = flags['max-s'] === undefined ? ASK_MAX_S : Number(flags['max-s']);
-    if (!(maxS >= 0)) throw new RunError('--max-s must be a number of seconds');
-    const { project, state, locks } = where(flags, env);
-    const root = metaRoot(env);
-    const mf = flags.machine || path.join(root, 'local', 'machine.json');
-    const machine = flags.machine || fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null;
-    const bf = flags.budget || path.join(root, 'local', 'budget.json');
-    const budget = flags.budget || fs.existsSync(bf) ? readJsonFile(bf) : {};
-    if (flags.q !== undefined && flags['q-file'] !== undefined) throw new RunError('--q and --q-file: give one');
-    if (flags['q-file'] !== undefined && !fs.existsSync(flags['q-file'])) throw new RunError(`--q-file not found: ${flags['q-file']}`);
-    const q = flags['q-file'] !== undefined ? fs.readFileSync(flags['q-file'], 'utf8') : flags.q;
-    const r = askStart({ state, locksDir: locks, env, run: pos[0], q, executor: flags.executor, cold: !!flags.cold, project, machine, budget,
-      gitLedger: ledgerConfig(machine, { metaRoot: root, machineFile: mf }), budgetMin: flags['budget-min'] === undefined ? undefined : Number(flags['budget-min']),
-      ...(env.META_HB_MS ? { hbMs: Number(env.META_HB_MS) } : {}) });
-    out(`${r.run} asks ${r.asked}: ${r.mode} (${r.why}) ${r.executor}`);
-    const w = askWait({ state, run: r.run, dir: r.dir, maxS });
-    for (const l of w.lines.slice(0, 59)) out(l);
-    return w.code;
-  } catch (e) {
-    if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, ASK_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -737,7 +692,6 @@ export const COMMANDS = {
   'merge-brief': { run: mergeBriefCmd, usage: MERGE_USAGE, help: [['Plumbing', 30, 'norn merge-brief                 write the brief of one staged merge']] },
   'merge-land': { run: mergeLandCmd, usage: LAND_USAGE, help: [['Plumbing', 40, 'norn merge-land                  open the PR of a tested merge\'s lane branch(es) to main (never pushes main)']] },
   delegate: { run: delegateCmd, usage: DELEGATE_USAGE, help: [['Inside a run', 10, 'norn delegate                    hand a side question to a helper run']] },
-  ask: { run: askCmd, usage: ASK_USAGE, help: [['Inside a run', 20, 'norn ask                         ask a run (or a cold helper) a question']] },
   deliverables: { run: deliverablesCmd, usage: DLV_USAGE, help: [['Plan and land work', 180, 'norn deliverables                follow finished work to main and to an install']] },
   lane: { run: laneCmd, usage: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, help: [['Plan and land work', 10, 'norn lane                        a new lane: its worktree / branch (--task: an owner directive + its first brief)']] },
   mergeq: { run: mergeqCmd, usage: MQ_USAGE, help: [['Plan and land work', 190, 'norn mergeq                      the merge queue of finished branches']] },

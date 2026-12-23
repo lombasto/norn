@@ -12,7 +12,7 @@ const caps = { modes: ['write', 'read-only', 'no-tools'], resume: true, mcp: 'fl
 /**
  * o: today's run spec ({ exe, promptText | brief/worktree/notes/resumes, agent, model, effort, session_id, project, lane, headless,
  * worktree, addDirs, readonly }) plus mode, mcp { name, command, args } and remote (bind to the owner's claude.ai: the
- * built-in claude executor only - a provider never). fork_of (norn ask): answer from a FORK of that session (--resume <sid> --fork-session).
+ * built-in claude executor only - a provider never).
  */
 function command(o) {
   const mode = modeOf(o, 'claude', caps), ro = mode !== 'write', remote = !!o.remote;
@@ -25,7 +25,7 @@ function command(o) {
   const p = promptArg(prompt(o), { brief: o.brief });   // a long prompt: `claude -p` with no prompt argument reads it from stdin
   return { exe: o.exe, stdin: null, stdout: 'final', parse: 'claude', ...p.fields, args: [
     '-p', ...p.arg, ...(o.agent && !ro ? ['--agent', o.agent] : []),
-    ...tools, '--model', o.model, '--effort', o.effort, ...(o.resumeSid && !o.fork_of ? ['--resume', o.resumeSid] : ['--session-id', o.session_id]), ...(o.fork_of ? ['--resume', o.fork_of, '--fork-session'] : []),
+    ...tools, '--model', o.model, '--effort', o.effort, ...(o.resumeSid ? ['--resume', o.resumeSid] : ['--session-id', o.session_id]),
     '--permission-mode', 'bypassPermissions', ...(remote ? ['--remote-control', `${o.project || 'norn'}-${o.lane}`] : []), '--output-format', 'json',
     ...(o.headless ? ['--append-system-prompt', o.headless] : []), ...[o.worktree, ...(o.addDirs || []), ...(o.scope && o.notes ? [path.dirname(path.resolve(o.notes))] : []), ...(o.scope && o.resultDir ? [o.resultDir] : []), ...(o.scope && o.state && existsS(runTemp(o)) ? [runTemp(o)] : [])].flatMap(d => ['--add-dir', d]),
     '--settings', JSON.stringify(runSettings(o)),
