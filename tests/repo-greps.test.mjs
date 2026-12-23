@@ -169,12 +169,12 @@ test('no engine file reads fed-cache.json or node.json (the files nothing writes
 });
 
 // from tests/tree-kill.test.mjs (RM-a-90): taskkill /T ends a reused pid's false children too
-test('no tree kill in engine/ or the tests helper spawns taskkill with /T: every one goes through the one walk (killtree.mjs)', () => {
+test('no tree kill in engine/ or tests/ spawns taskkill with /T: every one goes through the one walk (killtree.mjs), but the outside kill a test is about', () => {
   const files = [];
   const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(f); } else if (/\.(mjs|js|cjs)$/.test(e.name)) files.push(f); } };
-  walk(ENGINE); walk(path.join(REPO, 'tests', 'helpers'));
-  const hit = files.filter(f => /taskkill(\.exe)?['"]\s*,\s*\[[^\]]*['"][/-]T['"]/i.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO, f));
-  assert.deepEqual(hit, []);
+  walk(ENGINE); walk(path.join(REPO, 'tests'));
+  const hit = files.filter(f => /taskkill(\.exe)?['"]\s*,\s*\[[^\]]*['"][/-]T['"]/i.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO, f).split(path.sep).join('/'));
+  assert.deepEqual(hit, ['tests/outside-kills.test.mjs']);   // the shell it started itself, while node still holds it
 });
 
 // from tests/lanes-page.test.mjs (Stage LANES): its no-timer half stays there
