@@ -35,10 +35,12 @@ test('a large rewritten log and a renamed result tree are recoverable even when 
   const old = commitLedger(ledger, 'small', opts);
   assert.ok(old.sha);
   fs.appendFileSync(file, ' '.repeat(BIG_BYTES));
+  assert.ok(commitLedger(ledger, 'large', opts).sha);
+  fs.appendFileSync(file, '\n{"to":"role:checkin","text":"new"}\n');
   const bytes = fs.readFileSync(file), result = Buffer.from([0, 255, 13, 10]);
   fs.mkdirSync(path.join(state, 'results', 'RUN-1'), { recursive: true });
   fs.writeFileSync(path.join(state, 'results', 'RUN-1', 'out'), result);
-  assert.equal(commitLedger(ledger, 'large', opts).noop, true);
+  assert.equal(commitLedger(ledger, 'within the hour', opts).noop, true);
   assert.ok(registerProject(fedOf(ledger), { project: 'demo', repo: origin.split(path.sep).join('/'), bare_home: 'a' }).ok);
   const r = cut('b');
   assert.deepEqual(r.refused, []);
