@@ -228,6 +228,11 @@ test('an inner shell: a name set for it is not the run\'s own; what the outer sh
     [null, 'X=1 bash -c \'rm -rf "$TEMP/y"\'', 'S=$TEMP/a; bash -c "rm -rf \'$S/y\'"']]);
 });
 
+test('a pattern counts from the folder before it: "$TEMP"* is one beside the lane\'s folder, {a,b} is each of its words, and .. behind a pattern can lead anywhere', () => {
+  table(shellWorld().run, [[OUTSIDE, 'rm -rf "$TEMP"*', 'rm -rf "$TEMP"/{x,../zeta}', 'rm -rf ../wt*', 'rm -rf {x,../other}'], [UNKNOWN, 'rm -rf "$TEMP"/*/../../zeta', 'rm -rf */../../other'],
+    [null, 'rm -rf "$TEMP"/run-*', 'rm -rf "$TEMP"/{a,b}/x', 'rm -rf *.egg-info sub/*']]);
+});
+
 test('a loop over names: refused, for nobody follows what its variable holds, and the refusal says to write the names out; a loop whose delete names no variable of it passes', () => {
   const loop = v => new RegExp(`\\(\\$${v} changes in a loop\\): write the names out, as in \`rm -rf dist build\`$`);
   table(shellWorld().run, [[loop('d'), 'for d in dist build; do rm -rf "$d"; done', 'for d in /x /y\ndo\nrm -rf "$d"\ndone'], [loop('i'), 'for i in 1 2; do rm -rf "$TEMP/run$i"; done'], [loop('TEMP'), 'for TEMP in / /x; do\nrm -rf "$TEMP"; done'],

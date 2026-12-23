@@ -33,7 +33,7 @@ import { specPolicy } from './ctxlimit.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { realPath } from './config.mjs';
 import { runTemp } from './scratch.mjs';
-import { base, expand, folders, native, plain, runs, shell } from './shelltext.mjs';
+import { PATTERN, base, expand, folders, native, plain, runs, shell } from './shelltext.mjs';
 
 export const SCOPE_TOOLS = 'Bash|PowerShell|Edit|Write|NotebookEdit';
 /** a refusal stays in the Slop list this long: the Slop trend window (guardView days) */
@@ -258,13 +258,15 @@ function checkGh(a) {
 }
 
 // A recursive delete passes where every path its word can stand for, from every folder the shell can stand in, is the run's own
+const UP = /(^|[\\/])\.\.([\\/]|$)/;
 /** what is wrong with a recursive delete of one word: 'unknown' | 'outside'; null = nothing */
 function fault(w, sh, c) {
   const own = [c.worktree, ...c.free], paths = expand(w, sh)?.filter(Boolean).map(t => native(t, sh));   // an empty word deletes nothing
   if (!paths || paths.includes(null)) return 'unknown';
   for (const t of paths) {
-    const dir = plain(t.replace(/[*?[{][^]*$/, '')) || '.';
-    if (!sh.cwd && !path.isAbsolute(dir)) return 'unknown';
+    // a pattern counts from the folder before it: "$TEMP"* is one in the folder above. `..` behind a pattern can lead anywhere
+    const g = t.search(PATTERN), head = g < 0 ? t : t.slice(0, g).replace(/[^\\/]*$/, ''), rest = t.slice(head.length), dir = plain(head) || '.';
+    if (UP.test(rest) || (!sh.cwd && !path.isAbsolute(dir))) return 'unknown';
     for (const from of path.isAbsolute(dir) ? ['.'] : sh.cwd) if (!own.some(r => under(norm(path.resolve(from, dir)), r))) return 'outside';
   }
   return null;
