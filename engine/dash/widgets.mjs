@@ -1,9 +1,9 @@
-// META-TEND (REPORT s.5.3): the shared chart widgets, built once - `meter` (one value against a max), `bars` (a ranked list, one horizontal bar each), `columns` (one
-// value over time, a column per point), `stack` (one bar split into its parts + a legend), `capStrip` (the Claude worker pool per
+// META-TEND (REPORT s.5.3): the shared chart widgets, built once - `meter` (one value against a max), `bars` (a ranked list, one horizontal bar each), `lines` (values
+// over days, a line per series), `stack` (one bar split into its parts + a legend), `capStrip` (the Claude worker pool per
 // project), `workersBox` / `workersList` / `listKey` (the header's Workers box), `ageBar` / `ageAxis` (a run's
 // time against its budget, on one shared axis), `timeChart` / `nornChart` (a zoomable time series; the <norn-chart>
 // element at the end) and `outliers` (a ranked top N + a log dot strip). Pure: data -> HTML on the palette's CSS variables (css/base.css
-// .wbars / .wcols / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
+// .wbars / .wlines / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fin = v => typeof v === 'number' && Number.isFinite(v);
 // built-ins by name; every configured (typed) executor - API or cli - is an own-account executor ('prov')
@@ -398,18 +398,8 @@ export function ageAxis(top) {
 }
 
 // UX review 6: every time chart says what it plots and over what - the y axis starts at a labelled 0 (the baseline) and its top is the
-// largest value with its unit; the x axis names the first and last point and the period (n points / n days); the title is visible text.
+// largest value with its unit; the x axis names the first and last day and the period (n days).
 const yAxis = (top, unit) => `<div class="wyax small mute" aria-hidden="true"><span>${esc(top)}${unit ? ` ${esc(unit)}` : ''}</span><span>0</span></div>`;
-const chartTitle = (title, unit) => (title ? `<div class="small wtitle">${esc(title)}${unit ? ` <span class="mute">(${esc(unit)})</span>` : ''}</div>` : '');
-
-/** points [{ label, value, cls? }] in time order -> one column each from a 0 baseline; the y axis 0 .. max (unit), the x axis first / last
- * label and the period (`per`: what one column is, e.g. 'day' -> "14 days") */
-export function columns(points, { fmt = String, title = '', id = '', unit = '', per = 'point', showTitle = false } = {}) {
-  const m = Math.max(0, ...points.map(p => (fin(p.value) ? p.value : 0)));
-  const aria = `${title}${unit ? ` (${unit})` : ''}: ${points.map(p => `${p.label} ${fmt(p.value)}`).join(', ')}`;
-  return `<div class="wcols"${id ? ` id="${esc(id)}"` : ''} role="img" aria-label="${esc(aria)}">${showTitle ? chartTitle(title, unit) : ''}<div class="wplot">${yAxis(fmt(m), unit)}<div class="wcolrow">${points.map(p => `<span class="wcol ${esc(p.cls ?? '')}" style="height:${w(p.value, m)}%" title="${esc(`${p.label}: ${fmt(p.value)}${unit ? ' ' + unit : ''}`)}"></span>`).join('')}</div></div>
-    <div class="wcolax small mute"><span>${esc(points[0]?.label ?? '')}</span><span>${esc(`${points.length} ${per}${points.length === 1 ? '' : 's'}`)}</span><span>${esc(points.at(-1)?.label ?? '')}</span></div></div>`;
-}
 
 /** parts [{ key, label, value }] -> one bar split by value + a legend; colour class seg-<key> */
 export function stack(parts, { fmt = String, id = '' } = {}) {
