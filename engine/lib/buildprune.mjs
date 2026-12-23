@@ -68,7 +68,7 @@ function laneWhy(own, l, wt, st, now, last, idleHours, runs) {
   if (g.isDirectory()) return "a repository's own checkout, not a lane worktree";   // a linked worktree's .git is a file
   if (!st) return 'its state is not known';
   if (!ELIGIBLE.includes(st.state)) return `the lane is ${st.state}: ${st.reason}`;
-  const r = runs.find(x => LIVE.includes(x.state));   // whatever the state reads: a running run with a stale heartbeat reads failed
+  const r = runs.find(x => LIVE.includes(x.state));   // whatever the lane's state reads
   if (r) return `its run ${r.id} has not ended (${r.state})`;
   if (last !== null && now - last < QUIET_MIN * 60000) return `its last run ended ${Math.floor((now - last) / 60000)} min ago (a hand-off, a resume or a landing may follow)`;
   const h = holdOf(l, now);

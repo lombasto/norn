@@ -314,7 +314,7 @@ test('BP3 (a)-(c) idle 3 days: a running run with a stale heartbeat or a held qu
   const r1 = f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('run1', wts.run1) }, T).id;   // no heartbeat: stale
   const q1 = f.rec({ kind: 'run', ev: 'queue', by: 'launcher', data: runData('q1', wts.q1) }, T).id;
   f.rec({ kind: 'run', ev: 'hold', id: q1, by: 'launcher', data: { why: 'the login expired' } }, T);
-  const states = w => lanesState(w, { all: true }).map(s => s.lane === 'q1' ? { ...s, state: 'idle' } : s);   // held reads busy today: the rule holds whatever the reading says
+  const states = w => lanesState(w, { all: true }).map(s => s.lane === 'gone' ? s : { ...s, state: 'idle' });   // both read busy today: the rule holds whatever the reading says
   const why = Object.fromEntries(prunePlan(f.proj(), { idleHours: 24, states }).rows.map(r => [r.lane, r.why]));
   assert.equal(why.run1, `its run ${r1} has not ended (running)`); assert.equal(why.q1, `its run ${q1} has not ended (queued)`);
   assert.match(tickPrune(f.proj(), f.S, { states }), /removed 1 build folder .* of lanes gone$/);
