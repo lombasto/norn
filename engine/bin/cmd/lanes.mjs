@@ -16,7 +16,7 @@ import { readyWords } from '../../lib/queuewords.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
 import { prunePlan, pruneLines, PruneError } from '../../lib/buildprune.mjs';
 import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';
-import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl, followerPrs } from '../../lib/mergeland.mjs';
+import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdNow, followerPrs } from '../../lib/mergeland.mjs';
 import { tickPaths } from '../../lib/lanepaths.mjs';
 import { waitedMergeCli } from '../../lib/tick.mjs';
 import { metaCli } from '../../lib/checkins.mjs';
@@ -27,7 +27,6 @@ import { slopOn, syncPolicy } from '../../lib/policy.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../../lib/delegate.mjs';
 import { loadDeliverables, deliverablesView, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold, verdictRow } from '../../lib/deliverables.mjs';
 import { doneTipOf } from '../../lib/dlvmerge.mjs';
-import { readPrs } from '../../lib/prcache.mjs';
 import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
 import { laneWorld, lanesState, lanePathsFile, queueOfWalk, stateLine } from '../../lib/lanestate.mjs';
 import { openLanes, openLaneLines, roadItems } from '../../lib/status.mjs';
@@ -172,6 +171,7 @@ export function deliverablesCmd(argv, env, out, err) {
     // RM-a-136: a park, refuse or drop is a deliverable nothing lands at its tip: a run held land-first on it (collide.mjs landWait) is judged
     // again in this fill, not when the next supervisor exit or tick fills (up to the whole land_wait_min)
     const refill = () => { for (const q of fillQueue(state)) out(fillWords(q)); };
+    const unarm = id => { const h = holdNow(state, id); if (h) out(`${h.url}: auto-merge off - ${h.why}`); return !!h; };
     if (!sub) {
       const v = deliverablesView({ stateDir: state, project });
       // --resolve (META-DLV-R2): the rows a check-in may dispatch a resolve run for - flagged, not native, open, none live
@@ -186,7 +186,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: sub === 'park' ? { why: flags.why } : {} }, { views: false });
       out(`${e.id} ${sub === 'park' ? 'parked' : 'open'}`);
-      if (sub === 'park') refill();
+      if (sub === 'park') { unarm(id); refill(); }
       return 0;
     }
     // A refusal holds until acceptance at a newer DONE tip. Accept names the tip reviewed (--tip); a newer DONE meanwhile refuses it (exit 3).
@@ -206,12 +206,8 @@ export function deliverablesCmd(argv, env, out, err) {
       if (was?.ev === 'refuse' && was.tip === tip) { out(`REFUSED: ${id} was refused at ${tip.slice(0, 9)} (${was.why}): it needs a newer DONE, then an accept of that tip`); return 3; }
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: { tip, ...(flags.why ? { why: flags.why } : {}) } }, { views: false });
       out(`${e.id} ${sub === 'accept' ? 'accepted' : 'refused'} at ${tip.slice(0, 9)}`);
-      const current = loadDeliverables(state)[id], hold = verdictHold(verdictRow(current));
-      const url = sub === 'refuse' && hold ? lastPrUrl(current) : null, pst = url ? readPrs(state)[url]?.state : null;
-      if (url && pst !== 'MERGED' && pst !== 'CLOSED') {   // critique P1: GitHub could merge it before the next tick: its auto-merge is taken back now
-        const h = holdAutoMerge(state, { dlv: id, url, gh: makeGh(), why: hold.why });
-        out(`${url}: auto-merge off - ${h.why}`);
-      } else if (hold) out(`${id} held: ${hold.why}`);
+      const hold = verdictHold(verdictRow(loadDeliverables(state)[id]));
+      if (hold && !(sub === 'refuse' && unarm(id))) out(`${id} held: ${hold.why}`);
       if (sub === 'refuse') refill();
       return 0;
     }
@@ -220,7 +216,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: 'drop', id, by, data: { why: flags.why } }, { views: false });
       out(`${e.id} dropped`);
-      refill();
+      unarm(id); refill();
       return 0;
     }
     if (sub === 'revert') {   // road-hardening S1: its merge was reverted on main (git ancestry cannot show it): a person's ruling, the commit checked
@@ -247,6 +243,7 @@ export function deliverablesCmd(argv, env, out, err) {
       }
       const e = record(state, { kind: 'deliverable', ev: 'supersede', id, by, data: { by: flags.by, why: flags.why } }, { views: false });
       out(`${e.id} superseded by ${e.data.by}`);
+      unarm(id);
       return 0;
     }
     if (sub === 'ask') {

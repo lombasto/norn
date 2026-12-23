@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { openPrs, openProjectPrs, prLine, autoMerge, autoMergeOpen } from '../engine/lib/mergeland.mjs';
+import { openPrs, openProjectPrs, prLine, autoMerge, autoMergeOpen, holdNow } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, fold, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { deliverablesView, formatDeliverable, askDeliverable, latchMerged, prRows, AUTO_FILE } from '../engine/lib/deliverables.mjs';
@@ -368,6 +368,30 @@ test('a refused tip: the tick takes its armed auto-merge back once per GitHub an
   cache({ auto: false });
   autoMergeOpen(state, { git: containsDone, gh: fg.gh });
   assert.deepEqual(arms(), []);
+});
+
+test('work that is parked, dropped or superseded: GitHub would merge it all the same, so its auto-merge is taken back, at once and by the tick, until the unpark', () => {
+  const url = 'https://github.com/o/r/pull/9', tip = 'b'.repeat(40);
+  const world = () => {
+    const state = mkTmp('meta-am-aside-'), fg = fakeGh({ head: tip }), ev = (id, name, data = {}, by = 'controller') => record(state, { kind: 'deliverable', ev: name, id, by, data }, { views: false });
+    return { ev, now: id => holdNow(state, id, { gh: fg.gh })?.why ?? null, tick: () => autoMergeOpen(state, { git: containsDone, gh: fg.gh }).map(x => [x.dlv, x.auto, x.why]), asked: () => fg.merges().map(c => c[3]),
+      work: () => { const { id } = ev(undefined, 'create', { repo: 'C:/r', branch: 'norn/x', lane: 'x', delivers: 'x', tip }, 'launcher'); ev(id, 'pr', { url, number: 9, repo: 'o/r', head: 'norn/x', base: 'main', merge: 'abc' }, 'launcher'); return id; },
+      answer: (auto, min) => fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date(Date.now() + min * 60e3).toISOString(), state: 'OPEN', draft: false, auto, head: tip } })) };
+  };
+  const a = world(), id = a.work(), why = 'parked: a long check first';
+  a.answer(false, 0); a.ev(id, 'park', { why: 'a long check first' });
+  assert.deepEqual([a.now(id), a.tick(), a.asked()], [null, [], []], 'known to be off: GitHub is not asked');
+  a.answer(true, 0);
+  assert.deepEqual([a.now(id), a.tick(), a.asked()], [why, [], ['--disable-auto']], 'at once, and the tick does not ask again on the same answer');
+  a.answer(true, 5);
+  assert.deepEqual([a.tick(), a.asked().length], [[[id, 'held', why]], 2], 'somebody turned it on again');
+  a.ev(id, 'unpark'); a.answer(false, 10);
+  assert.deepEqual([a.tick(), a.asked().slice(2)], [[[id, 'on', null]], ['--auto']]);
+  // a lane's branch used again: the open deliverable speaks for the PR both name
+  const b = world(), old = b.work(); b.ev(old, 'drop', { why: 'built again' }); const next = b.work(); b.answer(true, 0);
+  assert.deepEqual([b.now(old), b.tick(), b.asked()], [null, [], []]);
+  b.ev(next, 'supersede', { by: tip, why: 'landed another way' });
+  assert.deepEqual([b.now(next), b.tick(), b.asked()], [`superseded by ${tip}: landed another way`, [], ['--disable-auto']]);
 });
 
 test('merge-land never arms auto-merge on a refused tip and takes an armed one back; policy.merge.review = controller holds it until an accept', () => {

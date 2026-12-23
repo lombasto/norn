@@ -18,7 +18,7 @@ import { ownRevs, dirtyLines } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
 import { loadDeliverables, readAutoTries, noteAutoTry, noteOpenPr, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
-import { sameRepo, rerunOf, mergeLatch } from './dlvmerge.mjs';
+import { sameRepo, rerunOf, mergeLatch, lastEv } from './dlvmerge.mjs';
 import { record, loadState, laneNameIn, homeOf } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { sleepMs } from './views.mjs';
@@ -169,6 +169,25 @@ export function takeBackArm(stateDir, gh, url, head) {
   if (stateDir) noteAutoTry(stateDir, url, { head, on: false, armed: true, why, at: new Date().toISOString() });
   return { off: false, why };
 }
+/** what its record says keeps a deliverable off main whatever its PR's checks say: parked, dropped, superseded -> the words | null. GitHub knows none of it: auto-merge that is on
+ *  merges the work all the same */
+function setAside(it) {
+  if (it.state === 'open') return null;
+  const d = lastEv(it, ['park', 'drop', 'supersede'])?.data;
+  return [it.state + (d?.by ? ` by ${d.by}` : ''), d?.why].filter(Boolean).join(': ');
+}
+// the PR of work that is not on main. A merged one keeps its state `open`, and a PR nobody asked again since its merge keeps `OPEN` in the cache: git was asked for six of them in every tick
+const waitingPr = it => (mergeLatch(it)?.merged ? null : lastPrUrl(it));
+// a lane's branch used again: two deliverables name one PR, and the open one speaks for it
+const openPrsOf = all => new Set(all.filter(it => it.state === 'open').map(waitingPr));
+/** GitHub could merge it before the next tick: the PR of a deliverable just refused or set aside has its auto-merge taken back now -> { url, why } | null: no open PR, or, set aside, one
+ *  that is known to be off or an open deliverable's too */
+export function holdNow(stateDir, id, { gh = makeGh() } = {}) {
+  const all = Object.values(loadDeliverables(stateDir)), it = all.find(x => x.id === id), url = waitingPr(it), c = url ? readPrs(stateDir)[url] : null, aside = setAside(it), t = readAutoTries(stateDir)[url];
+  const why = aside ?? verdictHold(verdictRow(it))?.why, off = c?.auto === false && !(ownArm(t) && Date.parse(t.at) >= Date.parse(c.at));
+  if (!url || !why || ['MERGED', 'CLOSED'].includes(c?.state) || (aside && (off || openPrsOf(all).has(url)))) return null;
+  return holdAutoMerge(stateDir, { dlv: id, url, gh, why });
+}
 // Q-b-223: judge the same head autoMerge pins. Even equal ids must resolve; a queue update on top of DONE is fine.
 function prHold(d, head, { review, look, git, repo = d?.data.repo, main }) {
   const row = d && verdictRow(d), tip = row?.done_tip, hold = verdictHold(row, review);
@@ -284,7 +303,7 @@ export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) 
  * required checks (autoMerge's wait) is asked again every pass, so it merges on the first tick after they passed; the waits are not returned
  * (nothing happened). Policy off or a dry tick: nothing.
  * A PR missing the DONE tip or held by a refusal (or no accept under policy.merge.review = controller)
- * is never turned on; one GitHub says is on is taken back (holdAutoMerge) - with
+ * is never turned on, nor is one parked, dropped or superseded (setAside); one GitHub says is on is taken back (holdAutoMerge) - with
  * the policy off too - once per GitHub answer newer than the last take-back. A held try is asked again as soon as the verdict lets it.
  * look-pr S1: the same for a look item's PR without its pass verdict newer than the work commit of the head GitHub answered (look.mjs
  * rowLookHold): a new head after the verdict (a fix run, or main merged in with a change to one of the lane's own files) takes Norn's arm
@@ -297,12 +316,12 @@ const askAgain = (t, c, now) => !t || t.held || t.head !== c.head || !!t.wait ||
 export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), git = makeGit(), dry = false, pause } = {}) {
   if (dry) return [];
   const on = autoMergeOn(project.policy), { review, main, remote } = mergeConfig(project), cache = readPrs(stateDir), tries = readAutoTries(stateDir), waitMin = checkWaitMin(project.policy), out = [];
-  const look = lookInputs(stateDir);
-  for (const it of Object.values(loadDeliverables(stateDir))) {
-    // a merged one keeps its state `open`, and a PR nobody asked again since its merge keeps `OPEN` in the cache: git was asked for six of them in every tick
-    const url = it.state === 'open' && !mergeLatch(it)?.merged ? lastPrUrl(it) : null, c = url ? cache[url] : null, t = tries[url];
-    if (!c || c.state !== 'OPEN') continue;
-    const vh = prHold(it, c.head, { review, look, git, main: `refs/remotes/${remote}/${main}` });
+  const look = lookInputs(stateDir), all = Object.values(loadDeliverables(stateDir)), spoken = openPrsOf(all);
+  for (const it of all) {
+    const url = waitingPr(it), c = url ? cache[url] : null, t = tries[url], aside = setAside(it);
+    if (!c || c.state !== 'OPEN' || (aside && (!c.auto || spoken.has(url)))) continue;
+    spoken.add(url);
+    const vh = aside ? { why: aside } : prHold(it, c.head, { review, look, git, main: `refs/remotes/${remote}/${main}` });
     if (vh) {
       const armed = !!c.auto;
       if (armed ? !(t?.back && Date.parse(t.at) >= Date.parse(c.at)) : !t?.held || t.why !== vh.why || t.head !== c.head) {
