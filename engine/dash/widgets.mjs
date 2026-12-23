@@ -408,12 +408,6 @@ export function stack(parts, { fmt = String, id = '' } = {}) {
     <div class="small inslegend">${ps.map(p => `<span><i class="insdot seg-${esc(p.key)}"></i>${esc(p.label)} ${esc(fmt(p.value))}</span>`).join(' ')}</div></div>`;
 }
 
-/** cols [{ key, label, cards: [html], note?, more? }] -> a board: one column per state, its count in the header, the cards stacked (META-TEND P3: the ladder) */
-export function board(cols, { id = '', aria = '' } = {}) {
-  return `<div class="wboard"${id ? ` id="${esc(id)}"` : ''} role="list" aria-label="${esc(aria || cols.map(c => `${c.label} ${c.cards.length + (c.more || 0)}`).join(', '))}">${cols.map(c => `<section class="wbcol wb-${esc(c.key)}" role="listitem">
-    <h4>${esc(c.label)} <b>${c.cards.length + (c.more || 0)}</b></h4>${c.cards.length ? c.cards.map(x => `<div class="wbcard">${x}</div>`).join('') : `<p class="small mute">${esc(c.note ?? 'none')}</p>`}${c.more ? `<p class="small mute">+${c.more} more</p>` : ''}</section>`).join('')}</div>`;
-}
-
 /** series [{ key, label, points: [{ x (a day, YYYY-MM-DD), y }] }] over `days` (the x axis, in order) -> one SVG line per series + a
  * legend with each series' last value (META-TEND P5: "is it growing forever?"); colour class ln-<n> (the --k series) */
 export function lines(series, { days = [], fmt = String, id = '', title = '', unit = '' } = {}) {
