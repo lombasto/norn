@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, onlyChanged, writeBudget, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, floorChanges, onlyChanged, writeBudget, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
 import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -59,6 +59,9 @@ test('a budget or project file that still holds a setting that went loads and sa
   for(const [k,v] of Object.entries(GONE)){assert.ok(!SETTINGS.some(s=>s.key===k),k);assert.equal(getPath(out,k),v,k+' stays in its file');
     assert.throws(()=>applySettings(b,{[k]:v}),e=>e.status===400&&/Unknown setting/.test(e.message),k);}
   assert.equal(out.max_sol,4);assert.equal(out.weekly_stop_pct,95);assert.equal(out.policy.iteration.wall_time_multiplier,3);
+  // a raised worker minimum raises the settings below it: were an effort that went among them, the save would be refused
+  const min=floorChanges(b,{worker_min_effort:'high'});
+  assert.ok(min.raised.some(r=>r.key==='claude_effort'));assert.equal(applySettings(b,min.changes).worker_min_effort,'high');
 });
 
 test('generated prompt lines come from the policy and rewrite only marked lines',()=>{

@@ -11,7 +11,7 @@ import { usageRefusal } from '../engine/lib/usageguard.mjs';
 import { billingChanges, billingChoices, spendDay, billingLine, BILLING_NAMES } from '../engine/lib/billing.mjs';
 import { liveBudget, startRun, readiness } from '../engine/lib/runs.mjs';
 import { fillQueue } from '../engine/lib/fill.mjs';
-import { capsMissing, generatedLines } from '../engine/lib/policy.mjs';
+import { capsMissing, generatedLines, isSetting } from '../engine/lib/policy.mjs';
 import { policyLine } from '../engine/lib/tick.mjs';
 import { loadPlan } from '../engine/lib/plan.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
@@ -99,6 +99,7 @@ test('modes: each plan sets its caps; api sets only the mode (+ the daily cap); 
     const ch = billingChanges(n);
     assert.equal(ch.billing, n);
     for (const k of ['max_claude_workers', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h']) assert.equal(typeof ch[k], 'number', `${n} ${k}`);
+    for (const k of Object.keys(ch)) assert.ok(isSetting(k), `${n} sets ${k}: no such setting`);
   }
   assert.deepEqual(billingChanges('api'), { billing: 'api' });
   assert.deepEqual(billingChanges('api', { usdPerDay: '50' }), { billing: 'api', api_usd_per_day: 50 });
