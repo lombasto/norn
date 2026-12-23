@@ -38,7 +38,7 @@ import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { NID, idNum } from './nid.mjs';
-import { answerOf, mergeLatch, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
+import { answerOf, mergeLatch, mergeRounds, landedRuns, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, endEv, endMs } from './runchain.mjs';
 
@@ -254,7 +254,7 @@ function whereOf(r, s) {
     if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
-    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
+    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
     if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(a.dropped?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('dropped') });
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it
@@ -313,6 +313,14 @@ const dirtyWords = (wt, name, at) => `${plural(wt.dirty, 'uncommitted file')} in
 export const workByRecords = (r, dlvs) => whereOf(r, { dlvs, git: null, dlv_rows: null });
 // a where as the reason's full line (its stage and run named), and as a fact's words (the fact carries its run)
 const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tail ?? '') : w.where === 'none' ? `${did(r, 'done')}, no commit` : w.what);
+/** the same of a landed lane, by the work the merge brought (dlvmerge.mjs landedRuns: the merge's round, without the runs that only carried it to main), the last three runs of it by
+ *  name: "resolve landed as PR #352 (RUN-2072)" stood for stage B2 on 19 of 93 archived lanes (November and December) */
+function landedLine(c, r, w) {
+  if (!w.round) return fullOf(r, w);
+  const ids = mergeRounds(w.round.d).find(x => x.seq === w.round.seq)?.runs ?? [], of = landedRuns(ids.includes(r.id) ? ids : [...ids, r.id], id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
+  const last = of.slice(-3), names = xs => [...new Set(xs.map(x => x.data.stage))], more = names(of).length - names(last).length;
+  return last.length ? `${names(last).join(', ')}${more ? ` and ${more} earlier` : ''} ${w.what} (${last.map(x => x.id).join(', ')}${w.tail ?? ''})` : fullOf(r, w);
+}
 const shortOf = w => `${w.what}${w.tail ? ` (${w.tail.replace(/^[;,] /, '')})` : ''}`;
 // 2.3 rule 7 (DEC-b-224 (3)): a run's end word comes from the reason its record holds - who paused or stopped it and why, from its
 // `pause`, `kill` or `lost` event - never the sweep's "crash" or a bare "lost" over a recorded reason (C1 F9 RUN-b-1471, F15 RUN-b-1438).
@@ -685,7 +693,7 @@ function waiting(c, sv, it, w, at) {
 // needs evidence for every piece - no uncommitted file (git read after the end), the roadmap read and no stage left, nothing live, every
 // other ended run of `work` closed or dropped by the same rules - and the first piece missing is named, the lane staying idle
 function settled(c, w, at, wr) {
-  const { s, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : fullOf(wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
+  const { s, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : landedLine(c, wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
   const dirty = scanned ? s.git.worktrees.find(x => key(x.path) === key(wt) && x.dirty > 0) : null, idle = (what, who = 'the controller') => c.out('idle', what, who, at);
   if (dirty && !s.runs.some(x => LIVE.includes(x.state) && x.data?.worktree === wt)) {
     const words = `${dirtyWords(dirty, wt, s.git.at)}, no run uses it`;
