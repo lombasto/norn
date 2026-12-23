@@ -228,7 +228,7 @@ export function segments(cmd) {
   cut();
   return out;
 }
-const WRAP = new Set(['sudo', 'command', 'nohup', 'time', 'exec', 'env', 'builtin', 'xargs', 'nice']);
+const WRAP = new Set(['sudo', 'command', 'nohup', 'time', 'exec', 'env', 'builtin', 'xargs', 'nice', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{']);   // the shell's own words stand before a command too
 const SHELLS = /^(sh|bash|zsh|dash|powershell|pwsh)(\.exe)?$/i;
 const base = w => path.basename(fwd(w)).replace(/\.exe$/i, '').toLowerCase();
 

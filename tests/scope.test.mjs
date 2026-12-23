@@ -180,8 +180,9 @@ test('rm -rf in the lane\'s own temp folder passes, however the command names it
     'S=$TEMP/x; if [ "$S" = "$TEMP/x" ]; then rm -rf "$S"; fi']) assert.equal(run(cmd), null, cmd);
   assert.equal(ps('Remove-Item -Recurse -Force "$env:TEMP/x"'), null);
   if (process.platform === 'win32') { const long = fs.realpathSync.native(w.root), t = path.join(long, path.relative(w.root, T)); for (const p of [t, `/${t[0].toLowerCase()}${fwd(t).slice(2)}`]) assert.equal(run(`rm -rf '${p}/x'`), null, p); }   // the long form, whatever form TEMP has
-  for (const cmd of ['rm -rf /tmp/x', `rm -rf "${fwd(machineTemp())}/x"`, 'rm -rf "$TEMP/.."', 'rm -rf "$TEMP/../other-lane/x"', 'cd "$TEMP/.." && rm -rf x', 'S=$TEMP; rm -rf "$S/../x"', 'TEMP=/x; rm -rf "$TEMP/y"', 'D=$(mktemp -d /tmp/x.XXXX); rm -rf "$D"']) refusedBy(run(cmd), /outside .*\$TEMP is your lane's own folder/);
-  for (const cmd of ['S=$TEMP/a; S=/x; rm -rf "$S"', 'S=$TEMP/a; S+=/../..; rm -rf "$S"', 'for d in /x /y; do\nrm -rf "$d"; done', 'for TEMP in / /x; do\nrm -rf "$TEMP"; done', 'read d < list; rm -rf "$d"', 'read -r TEMP; rm -rf "$TEMP/x"', 'd=$(ls | head -1); rm -rf "$d"',
+  for (const cmd of ['rm -rf /tmp/x', `rm -rf "${fwd(machineTemp())}/x"`, 'rm -rf "$TEMP/.."', 'rm -rf "$TEMP/../other-lane/x"', 'cd "$TEMP/.." && rm -rf x', 'S=$TEMP; rm -rf "$S/../x"', 'TEMP=/x; rm -rf "$TEMP/y"', 'D=$(mktemp -d /tmp/x.XXXX); rm -rf "$D"',
+    'if [ -d /x ]; then rm -rf /x; fi', 'while true; do rm -rf /x; done', '! rm -rf /x', '{ rm -rf /x; }']) refusedBy(run(cmd), /outside .*\$TEMP is your lane's own folder/);
+  for (const cmd of ['S=$TEMP/a; S=/x; rm -rf "$S"', 'S=$TEMP/a; S+=/../..; rm -rf "$S"', 'for d in /x /y; do rm -rf "$d"; done', 'for TEMP in / /x; do\nrm -rf "$TEMP"; done', 'read d < list; rm -rf "$d"', 'read -r TEMP; rm -rf "$TEMP/x"', 'd=$(ls | head -1); rm -rf "$d"',
     'S=$TEMP/a; bash -c \'rm -rf "$S"\'', 'S=$TEMP/a rm -rf "$S"', 'S=$TEMP/a; unset S; rm -rf "$S/x"', 'rm -rf "$NORN_SCOPE_TEST_UNSET/x"', 'rm -rf "${S:-/x}"']) refusedBy(run(cmd), /cannot tell where that is .*as in "\$TEMP\/name"/);
 });
 
