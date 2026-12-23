@@ -38,7 +38,7 @@ function setup() {
   const q = rec(s, { kind: 'question', ev: 'create', by: 'checkin', data: Q58 }).id;
   return { s, q };
 }
-// the miss as it happened: a decision written past the guard (the importer role replays history as it was)
+// the miss as it happened: a decision written past the guard (role migration may: the rows of the first import are stored so)
 const legacyDec = (s, data = DEC873) => rec(s, { kind: 'decision', ev: 'create', by: 'migration', data: { ...data, legacy_by: 'controller' } }).id;
 const dg = s => digest(s, {}, { now: Date.parse('2026-11-13T12:00:00Z'), git: { refTip: () => null, isAncestor: () => false }, dlv: [], evalAfter: () => ({ met: null }), ready: [] });
 

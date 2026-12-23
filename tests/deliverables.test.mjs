@@ -240,15 +240,15 @@ function runDone(state, data, h = -30) {
   return s.id;
 }
 // the git part (fixture + b merged + a worktree of feat/a) is one template too
-function buildBackfill(root) {
+function buildDone(root) {
   const repo = path.join(root, 'repo');
   fromTemplate('dlv-fixture', buildFixture, repo);
   g(repo, 'merge', '-q', '--no-ff', '-m', 'merge b', 'fix/b');
   const wt = path.join(root, 'wt', 'a'); g(repo, 'worktree', 'add', '-q', wt, 'feat/a');
   return { repo, wt };
 }
-function backfillFixture() {
-  const { repo, wt } = fromTemplate('dlv-backfill', buildBackfill, tmp('bf'));
+function doneFixture() {
+  const { repo, wt } = fromTemplate('dlv-done', buildDone, tmp('bf'));
   const notesRoot = tmp('notes'), state = tmp('state'), doors = tmp('doors');
   const brief = path.join(notesRoot, 'brief-a.md'); fs.writeFileSync(brief, '# task A-1 - the native a layer\nbody\n');
   const p = { ...project(repo, doors), state };
@@ -257,7 +257,7 @@ function backfillFixture() {
 }
 
 test('the launcher records a deliverable at a DONE exit: one per repo + branch, a later DONE appends; main / helpers none', () => {
-  const f = backfillFixture();
+  const f = doneFixture();
   const r1 = onRunDone(f.state, f.run, { now: () => at(-30) });
   assert.equal(r1.id, 'DLV-1');
   // lane-state S4a: a second stage on the same lane branch appends a `done` that carries its own brief's heading; the row reads the newest
@@ -281,7 +281,7 @@ test('the launcher records a deliverable at a DONE exit: one per repo + branch, 
 });
 
 test('a lane whose first run handed off and whose resume ended DONE gets its deliverable from the launcher', () => {
-  const f = backfillFixture();
+  const f = doneFixture();
   const st = loadState(f.state).items[f.run];
   const first = record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', worktree: f.wt, brief: 'x.md' } }, { now: () => at(-40), views: false });
   record(f.state, { kind: 'run', ev: 'end', id: first.id, by: 'launcher', data: { exit: 0, outcome: 'handoff' } }, { now: () => at(-39), views: false });
@@ -295,7 +295,7 @@ test('a lane whose first run handed off and whose resume ended DONE gets its del
 // controller-window H1b (D8c, PR #584): DLV-b-206 was made by a notes-only DONE on a branch whose deliverable had been dropped. A DONE that
 // made no commit there (its HEAD is its start) records nothing; one that committed is new work and gets its deliverable
 test('a no-commit DONE on a branch whose deliverable was dropped makes no new deliverable; a committing one does (D8c)', () => {
-  const f = backfillFixture(), d = onRunDone(f.state, f.run, { now: () => at(-30) });
+  const f = doneFixture(), d = onRunDone(f.state, f.run, { now: () => at(-30) });
   record(f.state, { kind: 'deliverable', ev: 'drop', id: d.id, by: 'controller', data: { why: 'dropped by ruling' } }, { now: () => at(-20), views: false });
   const head = g(f.wt, 'rev-parse', 'HEAD');
   assert.equal(onRunDone(f.state, runDone(f.state, { lane: 'a', worktree: f.wt, brief: 'x.md', base: head }, -10), { now: () => at(-10) }), null);
@@ -318,7 +318,7 @@ function projectFile(p) {
 }
 
 test('norn deliverables: list / --json / park + unpark (state override keeps tests off live state)', () => {
-  const f = backfillFixture();
+  const f = doneFixture();
   const pf = projectFile(f.p), base = ['deliverables', '--project', pf, '--state', f.state];
   onRunDone(f.state, f.run, { now: () => at(-30) });
   const ls = cli(base);
@@ -338,7 +338,7 @@ test('norn deliverables: list / --json / park + unpark (state override keeps tes
 // hand-landing G3: `norn deliverables --project sappers` and `norn mergeq --project sappers` answered "not found: sappers" while
 // `norn rec` took the name; the controller typed the project.json path each time. One resolver (pickProject, as where()) for all.
 test('norn deliverables and norn mergeq take a project by its name, as norn rec does', () => {
-  const f = backfillFixture(), pf = projectFile(f.p), root = tmp('meta'), cwd = process.cwd();
+  const f = doneFixture(), pf = projectFile(f.p), root = tmp('meta'), cwd = process.cwd();
   fs.mkdirSync(path.join(root, 'local'), { recursive: true });
   fs.writeFileSync(path.join(root, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: root.split(path.sep).join('/'), claude: { exe: '/bin/claude', version: null, projects_dir: '/c', config_dir: '/c' },
     node: '/bin/node', scheduler: { kind: 'cron', name: 'norn-tick', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [{ name: 't', config: pf.split(path.sep).join('/') }] }));
@@ -358,7 +358,7 @@ test('norn deliverables and norn mergeq take a project by its name, as norn rec 
 // hand-landing H1b (DIAG G1 option A; critique P2): the controller's verdict is recorded at the full done tip; a check-in may not give one;
 // accept names the tip it reviewed and a newer DONE refuses that name (review again)
 test('norn deliverables accept / refuse record the full done tip; a check-in may not (exit 2); a stale --tip and the refused tip are refused (exit 3)', () => {
-  const f = backfillFixture(), pf = projectFile(f.p), base = ['deliverables', '--project', pf, '--state', f.state];
+  const f = doneFixture(), pf = projectFile(f.p), base = ['deliverables', '--project', pf, '--state', f.state];
   const tip = 'a'.repeat(40), tip2 = 'c'.repeat(40), last = id => loadDeliverables(f.state)[id].history.at(-1);
   const id = record(f.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.repo, branch: 'feat/x', lane: 'x', delivers: 'x', tip } }, { views: false }).id;
   assert.equal(cli([...base, 'refuse', id, '--as', 'controller']).code, 2, 'refuse needs the reason');
@@ -430,7 +430,7 @@ test('a merged deliverable with an earlier question shows no asked and its quest
 test('a deliverable row without a lane reads none: no question is asked for it, and a lane\'s question naming its branch is not its own', () => {
   const { repo, a } = fixture();
   const state = tmp('state'), p = { ...project(repo, tmp('doors'), { target: 'main' }), state };
-  mkDlv(state, { repo, branch: 'feat/a', tip: a, delivers: 'native a', done_utc: at(-30).toISOString(), source: 'backfill' }, -30);
+  mkDlv(state, { repo, branch: 'feat/a', tip: a, delivers: 'native a', done_utc: at(-30).toISOString() }, -30);
   assert.equal(deliverablesView({ stateDir: state, project: p, now: NOW }).rows[0].lane, null);
   assert.match(askDeliverable(state, 'DLV-1', { project: p, by: 'checkin', nowMs: NOW }).refused, /^DLV-1 has no lane/);
   record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'feat/a conflicts with main: resolve now or wait?', lane: 'a', options: [] } }, { views: false, now: () => at(-2) });
@@ -439,7 +439,7 @@ test('a deliverable row without a lane reads none: no question is asked for it, 
   assert.deepEqual(closeLandedQuestions(state, { project: p, nowMs: NOW }).map(c => c.q), ['Q-2'], 'its own question (by id) only');
   assert.equal(loadState(state).items['Q-1'].state, 'open', 'lane a\'s question is not read as the laneless row\'s');
   // the tick's "cannot tell if merged" ask: a laneless row is named as not asked, and the tick goes on
-  mkDlv(state, { repo, branch: 'feat/gone', tip: a, delivers: 'x', done_utc: at(-30).toISOString(), source: 'backfill' });
+  mkDlv(state, { repo, branch: 'feat/gone', tip: a, delivers: 'x', done_utc: at(-30).toISOString() });
   g(repo, 'reset', '-q', '--hard', 'HEAD~1');
   const out = latchMerged(state, { project: p, nowMs: NOW }).filter(o => o.dlv === 'DLV-2');
   assert.deepEqual(out.map(o => o.ev), ['question not asked']); assert.match(out[0].why, /no lane/);

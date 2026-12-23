@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkProject, loadProject } from '../engine/lib/config.mjs';
+import { checkProject } from '../engine/lib/config.mjs';
 import { providerProblems, executorInfo, capsOfRun, capDefault, cliMode, providersOf, executorExtra, BUILTIN } from '../engine/lib/executors.mjs';
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { liveRuns } from '../engine/lib/capacity.mjs';

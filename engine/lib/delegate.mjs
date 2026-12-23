@@ -30,7 +30,7 @@ const Q_CHARS = 120;
 
 // the run fold (lifecycle.mjs reads it too), a file's lines
 export const runsOf = state => fold(readEvents(recordsFile(state, 'run'))).items;
-const fileLines = f => { try { return fs.readFileSync(f, 'utf8').replace(/\s+$/, '').split(/\r?\n/); } catch { return []; } };
+const fileLines = f => { try { return fs.readFileSync(f, 'utf8').replace(/\s+$/, '').split(/\r?\n/); } catch { return []; /* no such file: no lines */ } };
 
 /**
  * Ranked helper executors for class `cls`: allowed by policy, enabled, key set (API types). A pinned `executor` (--executor) is the

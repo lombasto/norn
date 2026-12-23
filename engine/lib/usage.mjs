@@ -3,7 +3,7 @@
 // Semantics = tokens.js: files with mtime >= since, records with timestamp >= since, dedupe on message.id + requestId.
 // usage-priced S1 (DEC-a-879): each message is priced at its model's list price per token type (livecost.usageUsd, the one pricer):
 // usd is the measure STATUS's weekly estimate and 2 h rate divide by usd_per_pct, and usdByFamily the one the per-model readings divide
-// by their own $ per 1 % (usage-priced S2); the total cache reads stay beside it (norn migrate prices an old cache-read calibration).
+// by their own $ per 1 % (usage-priced S2); the total cache reads stay beside it (norn migrate --budget-priced prices an old cache-read calibration).
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';

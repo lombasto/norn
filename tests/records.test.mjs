@@ -71,7 +71,7 @@ test('a stage asked for after the park unparks its lane as it starts; work from 
 });
 
 // The design's role table (META-GENERAL-DESIGN 3.4), written out independently of the implementation.
-// O = owner-acting roles (owner + dashboard, the owner's buttons); migration (S2 importer) may replay every event.
+// O = owner-acting roles (owner + dashboard, the owner's buttons); migration (stored rows of the first import, the run backfills, norn adopt's roadmap lines) may write every event.
 const O = ['owner', 'dashboard'], C = ['controller'], K = ['checkin'], L = ['launcher'], S = ['status'];
 const SPEC = {
   question: { create: [...C, ...K, ...L],   // lane-outputs: the launcher posts a run's owner asks (runasks.mjs)
