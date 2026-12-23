@@ -4,10 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { applySettings } from '../engine/lib/policy.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
+import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { acquireLock } from '../engine/lib/wtlock.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { cleanPass, tickClean, startClean, removals, cleanDoctorLines, cleanEnd, PASS_MS } from '../engine/lib/clean.mjs';
@@ -17,50 +19,76 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 
-const H = 3600e3, DAY = 24 * H, T0 = Date.now(), fwd = p => p.split(path.sep).join('/'), has = fs.existsSync;
+const H = 3600e3, DAY = 24 * H, T0 = Date.now(), fwd = p => p.split(path.sep).join('/'), has = fs.existsSync, win = process.platform === 'win32';
 const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 const put = (dir, ...files) => { for (const f of files) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x\n'); } };
-const link = (to, at) => fs.symlinkSync(to, at, process.platform === 'win32' ? 'junction' : 'dir');
-const age = (dir, ms) => { for (const e of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) if (e.isFile()) fs.utimesSync(path.join(e.parentPath, e.name), new Date(ms), new Date(ms)); };
+const link = (to, at) => fs.symlinkSync(to, at, win ? 'junction' : 'dir');
+const age = (dir, ms) => { const t = new Date(ms); for (const e of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) if (!e.isSymbolicLink()) fs.utimesSync(path.join(e.parentPath, e.name), t, t); fs.utimesSync(dir, t, t); };
+const commit = (dir, f) => { put(dir, f); git(dir, 'add', f); git(dir, 'commit', '-q', '-m', f); };
+const clone = (dir, to) => git(dir, '-c', 'core.autocrlf=false', 'clone', '-q', path.join(dir, '..', '..', '..', '..', 'lib'), path.join(dir, to));   // of the submodule's repository
+// a program that stands in a folder: Windows holds the folder for it
+const standIn = async dir => { const c = spawn(process.execPath, ['-e', 'process.stdout.write("up"); setInterval(() => {}, 1e6)'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }); await once(c.stdout, 'data'); return c; };
 
-// a folder under <state>/wt: { by (who archived its lane), days (ago), state, wt: false (a plain folder, git lists none: also where the records alone decide, a git call is 0.2 s here), old (the archive of the time when it removed the
-// worktree itself), make(dir) (what is in it) } -> what the pass says of it: [act, why it stays or goes, risk]
-const byAll = ['controller', 'owner', 'tick'], GOES = 'its work is on main', RISK = true;
+// a folder under <state>/wt: { by (who archived its lane), days (ago), made (its worktree, days ago), state, wt: false (a plain folder, git lists none: also where the records alone decide,
+// a git call is 0.2 s here), make(dir) (what is in it), after(dir) (the same, made in the copy: git's own files name the folder) } -> what the pass says of it: [act, why it stays or goes, risk]
+const GOES = 'its work is on main', RISK = true;
 const CASES = {
-  ...Object.fromEntries(byAll.map(by => [`by-${by}`, [{ by }, 'goes', `lane by-${by} archived 2 days ago, ${GOES}`]])),
-  'made-again': [{ make: d => put(d, 'node_modules/x/i.js', 'web/node_modules/y.js', 'target/debug/app', '.venv/lib/z.py', 'pkg.egg-info/PKG-INFO', 'src/__pycache__/m.txt', 'own/gen/o.txt') }, 'goes', `lane made-again archived 2 days ago, ${GOES}`],
-  // git calls a file modified when its size is not the index's, whatever `git diff` says, and refuses the worktree's removal for it
-  'line-ends': [{ make: d => { fs.writeFileSync(path.join(d, 'a.txt'), 'a\r\n'); git(d, '-c', 'core.autocrlf=true', 'add', 'a.txt'); fs.writeFileSync(path.join(d, 'a.txt'), 'a\n'); } }, 'goes', `lane line-ends archived 2 days ago, ${GOES}`],
-  'half-gone': [{ wt: false, old: true, make: d => { put(d, 'target/x'); age(d, T0 - 3 * DAY); } }, 'goes', 'the rest of a removal that stopped'],
+  plain: [{ by: 'controller' }, 'goes', `lane plain archived 2 days ago, ${GOES}`],
+  // nothing of its own: what builds make again, a clone one fetched, a worktree of this repository that is over, a file git was told not to look at and nobody changed, and one that git
+  // calls modified because its size is not the index's, whatever `git diff` says
+  'made-again': [{ by: 'tick', make: d => {
+    put(d, 'node_modules/x/i.js', 'web/node_modules/y.js', 'target/debug/app', '.venv/lib/z.py', 'pkg.egg-info/PKG-INFO', 'src/__pycache__/m.txt', 'own/gen/o.txt'); clone(d, 'target/_deps/lib');
+    git(d, 'worktree', 'add', '-q', '-b', 'own/over', path.join(d, 'target', 'wt'), 'main'); git(d, 'update-index', '--skip-worktree', '.gitignore');
+    fs.writeFileSync(path.join(d, 'a.txt'), 'a\r\n'); git(d, '-c', 'core.autocrlf=true', 'add', 'a.txt'); fs.writeFileSync(path.join(d, 'a.txt'), 'a\n');
+  } }, 'goes', `lane made-again archived 2 days ago, ${GOES}`],
   active: [{ wt: false, state: 'active' }, 'stays', 'lane active is active'],
   parked: [{ wt: false, state: 'parked' }, 'stays', 'lane parked is parked'],
-  fresh: [{ days: 0.25 }, 'stays', 'lane fresh was archived 6 h ago, under the 1 d of policy.clean.worktree_days'],
+  fresh: [{ wt: false, days: 0.25 }, 'stays', 'lane fresh was archived 6 h ago, under the 1 d of policy.clean.worktree_days'],
+  'made-later': [{ wt: false, made: 0.25, make: d => put(d, '.git') }, 'stays', 'lane made-later is archived, but its worktree was made 6 h ago, under the 1 d of policy.clean.worktree_days'],   // norn lane new on an archived lane
   dirty: [{ make: d => put(d, 'new.txt') }, 'stays', 'uncommitted changes: new.txt', RISK],
-  ahead: [{ make: d => { put(d, 'b.txt'); git(d, 'add', 'b.txt'); git(d, 'commit', '-q', '-m', 'ahead'); } }, 'stays', /^commits not on main: branch norn\/ahead at [0-9a-f]{7}$/, RISK],
-  dropped: [{ make: d => { put(d, 'c.txt'); git(d, 'add', 'c.txt'); git(d, 'commit', '-q', '-m', 'dropped'); } }, 'stays', 'it holds work ruled dropped (DEC-1)'],
-  notes: [{ make: d => put(d, 'own/NOTES.md', 'target/y') }, 'stays', 'ignored files that may be the only copy: own/NOTES.md', RISK],
-  merging: [{ make: d => fs.writeFileSync(git(d, 'rev-parse', '--git-path', 'MERGE_HEAD'), '0'.repeat(40) + '\n') }, 'stays', 'a merge or a rebase is under way in it (MERGE_HEAD)', RISK],
-  locked: [{ make: d => git(d, 'worktree', 'lock', d) }, 'stays', 'locked by git worktree lock'],
-  unlisted: [{ wt: false, make: d => put(d, 'x') }, 'stays', 'git lists no such worktree, and Norn never began to remove it'],
-  'used-since': [{ wt: false, old: true, make: d => put(d, 'x') }, 'stays', 'git lists no such worktree, and a file in it is newer than its removal', RISK],
+  told: [{ make: d => { git(d, 'update-index', '--assume-unchanged', 'a.txt'); git(d, 'update-index', '--skip-worktree', '.gitignore'); for (const f of ['a.txt', '.gitignore']) fs.appendFileSync(path.join(d, f), 'mine\n'); } }, 'stays', 'changes git was told not to look at: .gitignore, a.txt', RISK],
+  ahead: [{ make: d => commit(d, 'b.txt') }, 'stays', /^commits not on main: branch norn\/ahead at [0-9a-f]{7}$/, RISK],
+  dropped: [{ make: d => commit(d, 'c.txt') }, 'stays', 'it holds work ruled dropped (DEC-1)'],
+  notes: [{ make: d => put(d, 'own/a/b/NOTES.md', 'target/y') }, 'stays', 'ignored files that may be the only copy: own/a/b/NOTES.md', RISK],
+  patched: [{ make: d => { clone(d, '.venv/src/lib'); commit(path.join(d, '.venv', 'src', 'lib'), 'fix.c'); } }, 'stays', /^a repository in it, \.venv\/src\/lib: commit [0-9a-f]{7,} is on no remote$/, RISK],
+  inner: [{ make: d => { git(d, 'worktree', 'add', '-q', '-b', 'own/inner', path.join(d, 'target', 'wt'), 'main'); put(d, 'target/wt/new.txt'); } }, 'stays', 'a repository in it, target/wt: uncommitted changes: new.txt', RISK],
+  'sub-file': [{ make: d => put(d, 'vendor/lib/new.c') }, 'stays', 'files in a submodule that was never set up: vendor/lib', RISK],
+  'sub-new': [{ make: d => { clone(d, 'vendor/lib'); put(d, 'vendor/lib/new.c'); } }, 'stays', 'uncommitted changes: vendor/lib', RISK],
+  'sub-same': [{ make: d => clone(d, 'vendor/lib') }, 'stays', 'it has the submodule vendor/lib, and git moves no such worktree'],
+  merging: [{ after: d => fs.writeFileSync(git(d, 'rev-parse', '--git-path', 'MERGE_HEAD'), '0'.repeat(40) + '\n') }, 'stays', 'a merge or a rebase is under way in it (MERGE_HEAD)', RISK],
+  locked: [{ after: d => git(d, 'worktree', 'lock', d) }, 'stays', 'locked by git worktree lock'],
+  unlisted: [{ wt: false, make: d => put(d, 'x') }, 'stays', 'git lists no such worktree: nothing says whether its files are saved'],
+  'no-answer': [{}, 'stays', 'git status gave no answer'],
+  unreadable: [{}, 'stays', 'cannot be read: EPERM C:/x', RISK],
 };
+const real = makeGit(), odd = (repo, args, o) => {
+  if (path.basename(repo) === 'no-answer' && args.includes('status')) return null;
+  if (path.basename(repo) === 'unreadable' && args.includes('ls-files')) throw Object.assign(new Error('no'), { code: 'EPERM', syscall: 'scandir', path: 'C:\\x' });
+  return real(repo, args, o);
+};
+// what comes between the look and the removal, a day later: lanes that would go, archived 2 days ago like the ones above
+const LATE = ['reopened', 'held', 'late-file', 'busy', 'served', 'serve', 'cut', 'cut-rest', 'cut-entry', 'cut-file', 'cut-open', 'by-hand'];
 // the repo and its worktrees, made once; each test takes a copy
 const built = base => fromTemplate('clean-world', root => {
-  const repo = path.join(root, 'repo'), wt = n => path.join(root, 'state', 'proj', 'wt', n);
+  const repo = path.join(root, 'repo'), wt = n => path.join(root, 'state', 'proj', 'wt', n), [tip] = fastRepo(path.join(root, 'lib'), [{ ref: 'main', msg: 'l', files: { 'l.c': 'l\n' } }], { autocrlf: false });
   fastRepo(repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n', '.gitignore': 'node_modules/\ntarget/\n.venv/\n*.egg-info/\n__pycache__/\nown/\n' } }], { autocrlf: false });
-  for (const [n, [c]] of Object.entries({ ...CASES, second: [{}], 'its-run': [{ wt: false }], ghost: [{ wt: false }], nobody: [{ wt: false }] })) {
+  git(repo, 'update-index', '--add', '--cacheinfo', `160000,${tip},vendor/lib`); git(repo, 'commit', '-q', '-m', 'a submodule');
+  for (const [n, [c]] of Object.entries({ ...CASES, ...Object.fromEntries(['second', 'away', 'checkout', ...LATE].map(n => [n, [{}]])), 'its-run': [{ wt: false }], ghost: [{ wt: false }], nobody: [{ wt: false }] })) {
     if (c.wt === false) fs.mkdirSync(wt(n), { recursive: true }); else git(repo, 'worktree', 'add', '-q', '-b', `norn/${n}`, wt(n), 'main');
-    if (n !== 'locked' && n !== 'merging') c.make?.(wt(n));   // git's own files name the folder: made in the copy
+    c.make?.(wt(n));
   }
+  git(repo, 'worktree', 'add', '-q', '-b', 'norn/beside', path.join(root, 'lanes', 'beside'), 'main'); git(repo, 'worktree', 'add', '-q', '-b', 'mine', path.join(root, 'lanes', 'mine'), 'main');
 }, base);
 function world() {
   const S = mkTmp('clean-', 'proj'), base = path.dirname(path.dirname(S)), pf = path.join(base, 'project.json'), wt = n => path.join(S, 'wt', n), repo = path.join(base, 'repo');
   built(base);
-  for (const n of ['locked', 'merging']) CASES[n][0].make(wt(n));
-  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(repo), build_dirs: ['own/gen'] }));
+  for (const [n, [c]] of Object.entries(CASES)) c.after?.(wt(n));
+  for (const n of fs.readdirSync(path.join(S, 'wt'))) if (has(path.join(wt(n), '.git'))) { const t = new Date(T0 - (CASES[n]?.[0].made ?? 9) * DAY); fs.utimesSync(path.join(wt(n), '.git'), t, t); }
+  fs.utimesSync(path.join(base, 'lanes', 'beside', '.git'), new Date(T0 - 9 * DAY), new Date(T0 - 9 * DAY));
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(repo), build_dirs: ['own/gen'], lane_defaults: { worktree: `${fwd(base)}/lanes/\${lane}` } }));
   const rec = (ev, ms) => record(S, ev, { views: false, now: () => new Date(ms) });
   const lane = n => rec({ kind: 'lane', ev: 'create', id: `L:${n}`, by: 'controller', data: { name: n } }, T0 - 9 * DAY);
-  const archive = (n, { by = 'owner', days = 2, old = false } = {}) => rec({ kind: 'lane', ev: 'archive', id: `L:${n}`, by, data: { why: 'over', ...(['owner', 'dashboard'].includes(by) ? { override: 'a test' } : {}), ...(old ? { worktree: 'removed' } : {}) } }, T0 - days * DAY);
+  const archive = (n, { by = 'owner', days = 2 } = {}) => rec({ kind: 'lane', ev: 'archive', id: `L:${n}`, by, data: { why: 'over', ...(['owner', 'dashboard'].includes(by) ? { override: 'a test' } : {}) } }, T0 - days * DAY);
   const run = (n, dir) => rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: n, stage: 'S1', worktree: fwd(wt(dir)) } }, T0 - 5 * DAY).id;
   const end = id => rec({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, T0 - 4 * DAY);
   rec({ kind: 'decision', ev: 'create', by: 'owner', data: { lane: 'dropped', question: 'keep it?', choice: 'drop', why: 'no use', drop: { tip: git(wt('dropped'), 'rev-parse', 'HEAD'), branch: 'norn/dropped' } } }, T0 - 3 * DAY);
@@ -69,74 +97,96 @@ function world() {
     if (c.state === 'parked') rec({ kind: 'lane', ev: 'park', id: `L:${n}`, by: 'controller', data: { why: 'waits' } }, T0 - 3 * DAY);
     else if (!c.state) archive(n, c);
   }
+  for (const n of [...LATE, 'beside']) { lane(n); archive(n); }
+  lane('away'); fs.rmSync(wt('away'), { recursive: true }); fs.rmSync(wt('by-hand'), { recursive: true });   // somebody deleted the two folders: one lane works, the other is over
   lane('first'); end(run('first', 'second')); archive('first');   // a folder only a run names
   lane('its-run'); const live = run('its-run', 'its-run'); archive('its-run', { by: 'migration' });   // the run's own start reopens the lane a moment later
   const gone = run('ghost', 'ghost'); end(gone);
   put(base, 'outside/keep.txt'); link(path.join(base, 'outside'), wt('a-link')); link(path.join(base, 'outside'), path.join(wt('made-again'), 'node_modules', 'linked'));
-  const says = { ...Object.fromEntries(Object.entries(CASES).map(([n, [, ...s]]) => [n, s])),
-    second: ['goes', `lane first archived 2 days ago, ${GOES}`], 'its-run': ['stays', `its run ${live} is running`], ghost: ['stays', `${gone} worked in it for lane ghost, which has no record here`], nobody: ['stays', 'no lane record names it'] };
+  const over = n => ['goes', `lane ${n} archived 2 days ago, ${GOES}`];
+  const says = { ...Object.fromEntries(Object.entries(CASES).map(([n, [, ...s]]) => [n, s])), ...Object.fromEntries([...LATE, 'beside'].map(n => [n, over(n)])), 'by-hand': ['goes', 'git\'s entry of a folder that is gone'],
+    second: over('first'), checkout: ['stays', 'no lane record names it'], 'its-run': ['stays', `its run ${live} is running`], ghost: ['stays', `${gone} worked in it for lane ghost, which has no record here`], nobody: ['stays', 'no lane record names it'] };
   return { S, base, repo, pf, wt, rec, says, proj: (policy = {}) => ({ ...loadProject(pf, { meta: fwd(base) }), policy }) };
 }
 const names = rows => rows.map(r => path.basename(r.path)).sort();
 
 test('a finished lane\'s worktree goes a day after the archive, whoever archived it; one in use or with work nobody else has stays, and says why', () => {
-  const f = world(), p = f.proj(), listed = () => git(f.repo, 'worktree', 'list').split('\n').length, before = listed(), goes = Object.keys(f.says).filter(n => f.says[n][0] === 'goes').sort();
-  // the tick's first pass on a state is a look: it says what will go, and the digest lists the work at risk from it
-  const look = tickClean(p, { now: () => T0, steps: [{ name: 'worktrees', rows: worktreeRows }] });
-  assert.deepEqual([look.errors, look.ran, names(look.rows)], [[], ['worktrees'], Object.keys(f.says).sort()], 'a row a folder; a link under wt is nobody\'s folder here');
+  const f = world(), trees = () => git(f.repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).map(l => path.basename(l)), before = trees();
+  // the tick's first pass on a state is a look: it says what will go, and the digest lists the work at risk from it. The project's own checkout lies among the lanes' folders here
+  const p = { ...f.proj(), root: f.wt('checkout') }, steps = [{ name: 'worktrees', rows: worktreeRows }], look = tickClean(p, { now: () => T0, steps, git: odd }), all = Object.keys(f.says).filter(n => n !== 'checkout').sort();
+  assert.deepEqual([look.errors, look.ran, names(look.rows)], [[], ['worktrees'], all], 'a row a folder; the checkout, a link, a folder beside a lane\'s and an entry a lane may want back have none');
   for (const r of look.rows) {
     const n = path.basename(r.path), [act, why, risk = false] = f.says[n], said = r.why ?? r.note;
     assert.equal(r.act, act, `${n}: ${said}`); if (why instanceof RegExp) assert.match(said, why); else assert.equal(said, why, n);
-    assert.equal(!!r.risk, risk, `${n}: risk`); assert.equal(!!r.inUse, ['active', 'parked', 'fresh', 'its-run'].includes(n), `${n}: in use`);
+    assert.equal(!!r.risk, risk, `${n}: risk`); assert.equal(!!r.inUse, ['active', 'parked', 'fresh', 'made-later', 'its-run'].includes(n), `${n}: in use`);
   }
   assert.ok(look.rows.find(r => path.basename(r.path) === 'made-again').bytes >= 14, 'a look names the sizes');
-  assert.equal(listed(), before); assert.ok(goes.every(n => has(f.wt(n))), 'a look changes nothing'); assert.ok(!has(path.join(f.S, 'clean.jsonl')));
+  assert.deepEqual(trees(), before); assert.ok(all.every(n => n === 'beside' || n === 'by-hand' || has(f.wt(n))), 'a look changes nothing'); assert.ok(!has(path.join(f.S, 'clean.jsonl')));
   assert.match(look.notice.title, /^Norn will clear .+ of old files from tomorrow$/);
   const risk = digest(f.S, {}, { now: T0, git: () => null }).sections.lanes.filter(r => r.rule === 'at-risk');
   assert.deepEqual(risk.map(r => r.lane).sort(), Object.keys(CASES).filter(n => CASES[n][3]).sort());
-  assert.equal(risk.find(r => r.lane === 'notes').why, `work at risk: ${fwd(f.wt('notes'))}: ignored files that may be the only copy: own/NOTES.md - commit / merge it or remove the worktree by hand`);
-  // a day later it removes. Between a row and its removal: a lane somebody unarchives, a folder a run has just taken. And the start line of a pass that was killed after
-  // git dropped its entry lets this one finish it
-  fs.appendFileSync(path.join(f.S, 'clean.jsonl'), JSON.stringify({ ts: new Date(T0).toISOString(), step: 'worktrees', path: fwd(f.wt('unlisted')), act: 'start', by: 'tick' }) + '\n');
-  const lock = acquireLock(path.join(p.state, '..', 'locks'), f.wt('by-tick'), { run: 'RUN-9' });
-  const steps = [{ name: 'worktrees', rows: function* (x) { for (const r of worktreeRows(x)) { if (r.lane === 'by-owner') f.rec({ kind: 'lane', ev: 'unarchive', id: 'L:by-owner', by: 'dashboard', data: {} }, T0); yield r; } } }];
-  const r = tickClean(p, { now: () => T0 + DAY, steps }), gone = [...goes.filter(n => !['by-owner', 'by-tick'].includes(n)), 'fresh', 'unlisted'].sort(), left = r.rows.filter(x => x.act === 'left');
-  lock.release();
-  assert.equal(r.notice, null); assert.deepEqual(names(r.rows.filter(x => x.act === 'gone')), gone);
-  assert.deepEqual(left.map(x => x.lane).sort(), ['by-owner', 'by-tick']); assert.equal(left.find(x => x.lane === 'by-owner').why, 'lane by-owner is active'); assert.match(left.find(x => x.lane === 'by-tick').why, /is held by RUN-9/);
-  for (const n of Object.keys(f.says)) assert.equal(has(f.wt(n)), !gone.includes(n), n);
-  assert.ok(has(path.join(f.base, 'outside', 'keep.txt')), 'a link inside a removed folder is unlinked, never followed');
-  assert.equal(listed(), before - gone.filter(n => !['half-gone', 'unlisted'].includes(n)).length); assert.ok(git(f.repo, 'branch', '--list', 'norn/by-tick', 'norn/by-controller').includes('norn/by-controller'), 'the branch stays: it brings the worktree back');
-  const log = removals(f.S), one = log.find(x => x.lane === 'by-controller');
-  assert.deepEqual([...new Set(log.map(x => x.by))], ['tick']); assert.deepEqual([one.end, one.branch, one.head], ['gone', 'norn/by-controller', git(f.repo, 'rev-parse', 'main')]);
-  assert.deepEqual(log.filter(x => x.end === 'left').map(x => x.lane).sort(), ['by-owner', 'by-tick']);
-  assert.equal(loadState(f.S).items['L:by-owner'].state, 'active');
+  assert.equal(risk.find(r => r.lane === 'notes').why, `work at risk: ${fwd(f.wt('notes'))}: ignored files that may be the only copy: own/a/b/NOTES.md - commit / merge it or remove the worktree by hand`);
+  const silent = cleanPass(p, { steps, now: () => T0, git: (repo, args, o) => (args.includes('list') ? null : real(repo, args, o)), apply: true, by: 'owner' });
+  assert.deepEqual([silent.errors, silent.rows], [['worktrees: git worktree list gave no answer'], []]);
 });
 
-test('a lane\'s temp folder goes a day after the lane, a check-in\'s a day after its end, one no record names after two weeks; a git worktree made in it is judged like any other', () => {
+test('between the look and its removal a lane\'s folder is moved aside whole and judged again: what came into it, a program in it, a lane that is wanted again put it back; a removal that was cut is finished', async () => {
+  const f = world(), p = f.proj(), trees = () => git(f.repo, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9)), listed = n => trees().some(t => path.basename(t) === n);
+  const aside = n => path.join(f.S, 'wt', `_gone-${n}-1`), before = trees().length, stood = win ? await standIn(f.wt('busy')) : null;
+  // what passes that were killed left: moved and not judged yet (one clean, one with a file, one whose lane works again), judged and its .git gone, only git's entry
+  for (const n of ['cut', 'cut-file', 'cut-open', 'cut-rest', 'cut-entry']) git(f.repo, 'worktree', 'move', f.wt(n), aside(n));
+  put(aside('cut-file'), 'new.txt'); f.rec({ kind: 'lane', ev: 'unarchive', id: 'L:cut-open', by: 'dashboard', data: {} }, T0); fs.rmSync(path.join(aside('cut-rest'), '.git')); fs.rmSync(aside('cut-entry'), { recursive: true });
+  const lock = acquireLock(path.join(p.state, '..', 'locks'), f.wt('held'), { run: 'RUN-9' }), meanwhile = { reopened: () => f.rec({ kind: 'lane', ev: 'unarchive', id: 'L:reopened', by: 'dashboard', data: {} }, T0), 'late-file': () => put(f.wt('late-file'), 'late.txt') };
+  const steps = [{ name: 'worktrees', rows: function* (x) { for (const r of worktreeRows(x)) { if (!r.why) meanwhile[r.lane]?.(); yield r; } } }];
+  const procs = () => [{ pid: 7, name: 'server.exe', cmd: `"${f.wt('served')}${path.sep}target${path.sep}server.exe" --port 1` }];
+  const r = cleanPass(p, { apply: true, by: 'owner', now: () => T0, steps, git: odd, machine: { procs } }), left = Object.fromEntries(r.rows.filter(x => x.act === 'left').map(x => [path.basename(x.path), x.why])), gone = names(r.rows.filter(x => x.act === 'gone'));
+  lock.release(); stood?.kill();
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual([left.reopened, left['late-file'], left.served, left['_gone-cut-file-1'], left['_gone-cut-open-1']], ['lane reopened is active', 'uncommitted changes: late.txt', 'the running program server.exe (7) names it', 'uncommitted changes: new.txt', 'lane cut-open is active']);
+  assert.match(left.held, /is held by RUN-9/); if (win) assert.match(left.busy, /^git does not move it: failed to move /);
+  const back = ['reopened', 'late-file', 'served', 'held', 'cut-file', 'cut-open', ...(win ? ['busy'] : [])], stays = Object.keys(f.says).filter(n => f.says[n][0] === 'stays');
+  assert.equal(Object.keys(left).length, back.length);
+  for (const n of back) { assert.ok(has(path.join(f.wt(n), 'a.txt')) && has(path.join(f.wt(n), '.git')), `${n} is whole and at its place`); assert.ok(listed(n), `${n} is git's`); }
+  assert.deepEqual(gone, [...Object.keys(f.says).filter(n => f.says[n][0] === 'goes' && !back.includes(n) && !n.startsWith('cut')), '_gone-cut-1', '_gone-cut-entry-1', '_gone-cut-rest-1'].sort());
+  assert.deepEqual(fs.readdirSync(path.join(f.S, 'wt')).sort(), [...stays, ...back, 'a-link'].sort(), 'nothing else is left there'); assert.deepEqual(fs.readdirSync(path.join(f.base, 'lanes')), ['mine'], 'a lane\'s folder where the project puts its lanes goes too, the one beside it is somebody\'s');
+  assert.ok(has(path.join(f.base, 'outside', 'keep.txt')), 'a link inside a removed folder is unlinked, never followed');
+  assert.equal(trees().length, before - gone.length - 1, 'each one is off git\'s list, with the worktree that was in made-again'); assert.ok(listed('away'), 'the entry of a folder a lane may want back stays');
+  assert.ok(git(f.repo, 'branch', '--list', 'norn/plain').includes('norn/plain'), 'the branch stays: it brings the worktree back');
+  const log = removals(f.S), one = log.find(x => x.lane === 'plain');
+  assert.deepEqual([...new Set(log.map(x => x.by))], ['owner']); assert.deepEqual([one.end, one.branch, one.head], ['gone', 'norn/plain', git(f.repo, 'rev-parse', 'main')]);
+  assert.deepEqual(log.filter(x => x.end === 'left').map(x => path.basename(x.path)).sort(), Object.keys(left).sort());
+  assert.equal(loadState(f.S).items['L:reopened'].state, 'active');
+});
+
+test('a lane\'s temp folder goes a day after the lane, a check-in\'s a day after its end, one no record names after two weeks; a git worktree made in it is judged like any other', async () => {
   const S = mkTmp('clean-temp-', 'proj'), base = path.dirname(path.dirname(S)), repo = path.join(base, 'repo'), pf = path.join(base, 'project.json'), at = n => path.join(S, 'tmp', n);
   fastRepo(repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }], { autocrlf: false }); fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(repo) }));
   const rec = (ev, days) => record(S, ev, { views: false, now: () => new Date(T0 - days * DAY) });
   const lane = (n, over = 2, ev = 'archive') => { rec({ kind: 'lane', ev: 'create', id: `L:${n}`, by: 'controller', data: { name: n } }, 9); if (over) rec({ kind: 'lane', ev, id: `L:${n}`, by: ev === 'archive' ? 'migration' : 'controller', data: { why: 'over' } }, over); put(at(n), 'copy/x.txt'); };
   const run = (data, over) => { const id = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', worktree: fwd(repo), ...data } }, 5).id; if (over) rec({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, over); return id; };
-  for (const n of ['over', 'reopened', 'landed', 'changed']) lane(n);
+  for (const n of ['over', 'reopened', 'landed', 'changed', 'filled', 'served', 'moved', 'Shared']) lane(n);
   lane('fresh', 0.25); lane('open', 0); lane('parked', 3, 'park'); const live = run({ lane: 'its-run' }); lane('its-run');
-  const checks = [run({ kind: 'checkin', lane: 'checkin' }, 2), run({ kind: 'checkin', lane: 'checkin' }, 0.5), run({ kind: 'checkin', lane: 'checkin' })]; for (const n of [...checks, 'old-name', 'new-name', '_gone-x-1']) put(at(n), 'x.txt');
+  lane('shared', 0);   // on Windows the folder of the archived lane Shared
+  const checks = [run({ kind: 'checkin', lane: 'checkin' }, 2), run({ kind: 'checkin', lane: 'checkin' }, 0.5), run({ kind: 'checkin', lane: 'checkin' })]; for (const n of [...checks, 'old-name', 'new-name', '_gone-x-1', 'helper']) put(at(n), 'x.txt');
+  const last = run({ lane: 'helper' }, 3), queued = rec({ kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', worktree: fwd(repo), lane: 'helper' } }, 5).id; rec({ kind: 'run', ev: 'withdraw', id: queued, by: 'controller', data: { why: 'not needed' } }, 4);   // a queue row has no end
   age(at('old-name'), T0 - 15 * DAY); age(at('new-name'), T0 - 13 * DAY); link(repo, at('a-link'));
-  for (const n of ['landed', 'changed']) git(repo, 'worktree', 'add', '-q', '-b', `own/${n}`, path.join(at(n), 'copy', 'wt'), 'main'); put(path.join(at('changed'), 'copy', 'wt'), 'new.txt');
-  const says = { over: ['goes', 'lane over was archived 2 days ago'], reopened: ['goes', 'lane reopened was archived 2 days ago'], landed: ['goes', 'lane landed was archived 2 days ago'], changed: ['stays', 'the git worktree wt in it: uncommitted changes: new.txt'],
-    fresh: ['stays', 'lane fresh was archived less than 1 d ago'], open: ['stays', 'lane open is active'], parked: ['stays', 'lane parked is parked'], 'its-run': ['stays', `its run ${live} is running`],
-    [checks[0]]: ['goes', `its last run ${checks[0]} ended 2 days ago`], [checks[1]]: ['stays', `its last run ${checks[1]} ended less than 1 d ago`], [checks[2]]: ['stays', `its run ${checks[2]} is running`],
-    'old-name': ['goes', 'no lane or run has its name, and nothing was written in it for 15 days'], 'new-name': ['stays', 'no lane or run has its name, but it was written lately'], '_gone-x-1': ['goes', 'the rest of a removal that stopped'] };
-  const p = { ...loadProject(pf, { meta: fwd(base) }), policy: { clean: { worktree_days: 0 } } }, pass = (o = {}) => cleanPass(p, { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, ...o });   // 0 keeps the worktrees: the temp folders go all the same
+  const own = (n, dir = n) => path.join(at(dir), 'copy', 'wt'), trees = () => git(repo, 'worktree', 'list').split('\n').length;
+  for (const n of ['landed', 'changed', 'filled', 'moved']) git(repo, 'worktree', 'add', '-q', '-b', `own/${n}`, own(n), 'main'); put(own('changed'), 'new.txt');
+  fs.renameSync(at('moved'), at('_gone-moved-1')); put(own('moved', '_gone-moved-1'), 'new.txt');   // a removal that was cut after the move: git's entry has the old path
+  const rest = 'the rest of a removal that was cut (back to its place when work came into it)';
+  const says = { ...Object.fromEntries(['over', 'reopened', 'landed', 'filled', 'served'].map(n => [n, ['goes', `lane ${n} was archived 2 days ago`]])), changed: ['stays', 'the git worktree wt in it: uncommitted changes: new.txt'],
+    fresh: ['stays', 'lane fresh was archived less than 1 d ago'], open: ['stays', 'lane open is active'], parked: ['stays', 'lane parked is parked'], 'its-run': ['stays', `its run ${live} is running`], Shared: ['stays', 'lane shared is active'], ...(has(at('SHARED')) ? {} : { shared: ['stays', 'lane shared is active'] }),
+    [checks[0]]: ['goes', `its last run ${checks[0]} ended 2 days ago`], [checks[1]]: ['stays', `its last run ${checks[1]} ended less than 1 d ago`], [checks[2]]: ['stays', `its run ${checks[2]} is running`], helper: ['goes', `its last run ${last} ended 3 days ago`],
+    'old-name': ['goes', 'no lane or run has its name, and nothing was written in it for 15 days'], 'new-name': ['stays', 'no lane or run has its name, but it was written lately'], '_gone-x-1': ['goes', rest], '_gone-moved-1': ['goes', rest] };
+  const p = { ...loadProject(pf, { meta: fwd(base) }), policy: { clean: { worktree_days: 0 } } }, procs = () => [{ pid: 7, name: 'server.exe', cmd: `${at('served')}${path.sep}copy${path.sep}server.exe` }], pass = (o = {}) => cleanPass(p, { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, machine: { procs }, ...o });   // 0 keeps the worktrees: the temp folders go all the same
   const look = pass(); assert.deepEqual([look.errors, Object.fromEntries(look.rows.map(r => [path.basename(r.path), [r.act, r.why ?? r.note]]))], [[], says]); assert.deepEqual(look.rows.filter(r => r.risk).map(r => r.lane), ['changed']);
-  // between its row and its removal somebody opens one again; on Windows a program that works in one keeps it whole
-  const win = process.platform === 'win32', busy = win ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { cwd: path.join(at('over'), 'copy'), stdio: 'ignore', windowsHide: true }) : null;
-  const steps = [{ name: 'lane-temp', rows: function* (x) { for (const r of laneTempRows(x)) { if (r.lane === 'reopened') rec({ kind: 'lane', ev: 'unarchive', id: 'L:reopened', by: 'dashboard', data: {} }, 0); yield r; } } }];
-  const r = pass({ apply: true, by: 'owner', steps }), left = Object.fromEntries(r.rows.filter(x => x.act === 'left').map(x => [x.lane, x.why])); busy?.kill();
-  assert.equal(left.reopened, 'lane reopened is active'); if (win) assert.match(left.over, /^E[A-Z]+: a file in it is in use$/); assert.equal(Object.keys(left).length, win ? 2 : 1);
-  assert.deepEqual(fs.readdirSync(path.join(S, 'tmp')).sort(), [...Object.keys(says).filter(n => says[n][0] === 'stays'), 'reopened', ...(win ? ['over'] : []), 'a-link'].sort()); assert.ok(has(path.join(repo, 'a.txt')));
-  assert.equal(git(repo, 'worktree', 'list').split('\n').length, 2, 'the landed one is off git\'s list too'); assert.ok(has(path.join(at('changed'), 'copy', 'wt', 'new.txt')));
+  // between its row and its removal somebody opens one again, or writes in a worktree there; a program was started from one; on Windows a program that stands in one keeps it whole
+  const before = trees(), stood = win ? await standIn(path.join(at('over'), 'copy')) : null, meanwhile = { reopened: () => rec({ kind: 'lane', ev: 'unarchive', id: 'L:reopened', by: 'dashboard', data: {} }, 0), filled: () => put(own('filled'), 'late.txt') };
+  const steps = [{ name: 'lane-temp', rows: function* (x) { for (const r of laneTempRows(x)) { if (!r.why) meanwhile[r.lane]?.(); yield r; } } }];
+  const r = pass({ apply: true, by: 'owner', steps }), left = Object.fromEntries(r.rows.filter(x => x.act === 'left').map(x => [path.basename(x.path), x.why])); stood?.kill();
+  assert.deepEqual(left, { reopened: 'lane reopened is active', filled: 'uncommitted changes: late.txt', served: 'the running program server.exe (7) names it', '_gone-moved-1': 'uncommitted changes: new.txt', ...(win ? { over: left.over } : {}) }); if (win) assert.match(left.over, /^E[A-Z]+: a file in it is in use$/);
+  assert.deepEqual(fs.readdirSync(path.join(S, 'tmp')).sort(), [...Object.keys(says).filter(n => says[n][0] === 'stays'), 'reopened', 'filled', 'served', 'moved', ...(win ? ['over'] : []), 'a-link'].sort()); assert.ok(has(path.join(repo, 'a.txt')));
+  assert.equal(trees(), before - 1, 'the landed one is off git\'s list too'); for (const f of [path.join(own('changed'), 'new.txt'), path.join(own('filled'), 'late.txt'), path.join(own('moved'), 'new.txt'), path.join(at('over'), 'copy', 'x.txt')].slice(0, win ? 4 : 3)) assert.ok(has(f), f);
 });
 
 // steps of a test's own: rows with a note go, rows with a why stay; now() is the test's clock
