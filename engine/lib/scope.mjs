@@ -83,7 +83,7 @@ export const HOOK_RULES = {
   'H-push-force': { what: 'a run never force-pushes (--force, --mirror, a +refspec)', on: scopeOn, policy: SCOPE_SW },
   'H-push-delete': { what: 'a run never deletes a remote branch', on: scopeOn, policy: SCOPE_SW },
   'H-push-main': { what: 'a run never pushes main (only a check-in may): the merge opens a pull request', on: scopeOn, policy: SCOPE_SW },
-  'H-git-outside': { what: 'a run resets, cleans, deletes branches and removes worktrees only in its own worktree', on: scopeOn, policy: SCOPE_SW },
+  'H-git-outside': { what: 'a run resets, cleans and deletes branches only in its own worktree, and removes that one or a worktree in its own folders, no other', on: scopeOn, policy: SCOPE_SW },
   'H-branch-main': { what: 'a run never deletes main', on: scopeOn, policy: SCOPE_SW },
   'H-gh-repo': { what: 'a run never edits, deletes or changes the visibility of the repository', on: scopeOn, policy: SCOPE_SW },
   'H-rm-outside': { what: 'a run deletes recursively only inside its working directories', on: scopeOn, policy: SCOPE_SW },
@@ -243,8 +243,9 @@ function checkGit(words, sh, c) {
     if (hit) return no('H-branch-main', `deleting ${hit} is the owner's call: leave it`);
   }
   if (sub === 'worktree' && args[0] === 'remove') {
-    const k = args.findIndex((x, n) => n > 0 && !x.startsWith('-')), t = k < 0 ? null : folders(words[i + 1 + k], sh, dirs);
-    if (!t?.every(d => norm(d) === c.worktree)) return no('H-git-outside', `git worktree remove ${args[k] ?? ''} is not this run's worktree ${fwd(c.worktree)}: removing another worktree is the owner's call`);
+    // its own, or one that it may delete with rm -r too. That one by its whole path: git takes `remove base` for any worktree whose path ends in /base
+    const k = args.findIndex((x, n) => n > 0 && !x.startsWith('-')), w = words[i + 1 + k], own = k > 0 && (folders(w, sh, dirs)?.every(d => norm(d) === c.worktree) || (folders(w, sh, null) && !fault(w, sh, c)));
+    if (!own) return no('H-git-outside', `git worktree remove ${args[k] ?? ''} is neither this run's worktree ${fwd(c.worktree)} nor the whole path of one in its own folders, as "${sh.ps ? '$env:TEMP' : '$TEMP'}/name" is: removing another worktree is the owner's call`);
   }
   return null;
 }

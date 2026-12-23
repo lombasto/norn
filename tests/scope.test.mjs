@@ -170,6 +170,10 @@ test('reset --hard / clean -fdx / branch and worktree deletes pass in the own wo
   refusedBy(checkTool(bash('git branch -d main', w.wt), c), /main/);
   refusedBy(checkTool(bash(`git worktree remove --force "${w.other}"`, w.wt), c), /worktree/);
   assert.equal(checkTool(bash(`git worktree remove "${w.wt}"`, w.wt), c), null);
+  const T = runTemp(w.spec), tree = (cmd, cwd = w.wt) => checkTool(bash(cmd, cwd), c, { TEMP: T, TMPDIR: T });
+  for (const cmd of ['git worktree remove --force "$TEMP/base"', 'git -C . worktree remove "$TEMP"/s1/base', 'T=$TEMP/base; git worktree add -q "$T" HEAD && git worktree remove --force "$T"', 'git worktree remove --force "$(cygpath -m "$TEMP")/base"']) assert.equal(tree(cmd), null, `${cmd}: a run made it, in its own folder`);
+  for (const cmd of ['cd "$TEMP" && git worktree remove base', 'git worktree remove base', 'git worktree remove "$TEMP"', 'git worktree remove "$TEMP/../other-lane/base"', 'git worktree remove "$NORN_SCOPE_TEST_UNSET/base"', 'git worktree remove'])
+    refusedBy(tree(cmd), /nor the whole path of one in its own folders, as "\$TEMP\/name" is/);   // `base` is any worktree whose path ends in /base
   refusedBy(checkTool(bash(`rm -rf "${w.other}"`, w.wt), c), /rm -r/);
   refusedBy(checkTool(bash('rm -rf ../other', w.wt), c), /outside/);
   refusedBy(checkTool(bash('rm -fr $NORN_SCOPE_TEST_UNSET/x', w.wt), c), /cannot tell|unknown/i);
