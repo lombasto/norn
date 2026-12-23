@@ -14,6 +14,7 @@ import { mainRef } from './intents.mjs';
 import { deliverableConfig } from './deliverables.mjs';
 import { spawnDetached } from './mergeq.mjs';
 import { fwd } from './config.mjs';
+import { leaveRunTemp } from './scratch.mjs';
 
 export const deployFile = state => path.join(state, 'deploy.jsonl');
 const logOf = (state, id) => fwd(path.join(state, 'logs', 'deploy', `${id}.log`));
@@ -83,8 +84,9 @@ export async function runDeploy(p, state, id) {
   fs.mkdirSync(path.dirname(d.log), { recursive: true });
   const fd = fs.openSync(d.log, 'w'), min = c.timeout_min ?? DEFAULT_MIN, t0 = Date.now();
   fs.writeSync(fd, `norn: deploy ${id} of ${d.commit} (${d.by}) in ${fwd(p.root)}: ${Array.isArray(c.cmd) ? JSON.stringify(c.cmd) : c.cmd}\n`);
-  // the child's env: Norn's own META_* stay out (a deploy is no run of this state), the commit goes in
+  // the child's env: Norn's own META_* stay out (a deploy is no run of this state), the commit goes in. What it starts can outlive a run that asked for it: no run's temp folder
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('META_'))), NORN_DEPLOY_COMMIT: d.commit };
+  leaveRunTemp(env);
   const { code, timedOut, error } = await new Promise(resolve => {
     let child, late = false, done = false;
     const end = (code, error) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, timedOut: late, error }); };

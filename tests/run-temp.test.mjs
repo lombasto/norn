@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { scratchRoot, machineTemp, tempEnv, lanesTemp, runTemp, tempNames } from '../engine/lib/scratch.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
+import { startDeploy, runDeploy } from '../engine/lib/deploy.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { dashCmd } from '../engine/bin/cmd/ops.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
@@ -76,11 +77,13 @@ test('TEMP, the guard and --add-dir go by one spelling, behind a link too (a Mac
   }
 }));
 
-test('a supervisor and a dashboard started in a run outlive it: each goes back to the machine\'s temp folder, for the run\'s goes with its lane', () => {
+test('a supervisor, a dashboard and what a deploy starts outlive the run they were started in: each goes back to the machine\'s temp folder, for the run\'s goes with its lane', () => {
   const S = mkTmp('run-temp-'), temp = path.join(path.dirname(S), 'temp'), home = path.join(temp, path.basename(scratchRoot())), lane = path.join(path.dirname(S), 'a-lane'), inRun = { TEMP: lane, TMPDIR: lane, NORN_SCRATCH: home };
   return inEnv(inRun, async () => {
     assert.deepEqual(await saw(S, { env: { TEMP: '${env:TEMP}', TMPDIR: '${env:TMPDIR}', NORN_SCRATCH: '${env:NORN_SCRATCH}' } }), [temp, process.env.TMP ?? '', temp, ''], 'the supervisor\'s own, as a run\'s env can name them');
     assert.ok(fs.statSync(home).isDirectory(), 'and Norn\'s own folder is made before the run starts: Codex\'s sandbox leaves out a writable root that is not there');
+    const p = { name: 'p', root: S, deploy: { cmd: [process.execPath, '-p', 'JSON.stringify([process.env.TEMP, process.env.TMPDIR, process.env.NORN_SCRATCH])'], when: 'order' } };
+    const { log } = await runDeploy(p, S, startDeploy(p, S, { commit: 'a'.repeat(40), by: 'chat', metaCmd: 'norn.mjs', spawnFn: () => null }).id); assert.ok(fs.readFileSync(log, 'utf8').includes(`\n${JSON.stringify([temp, temp, undefined])}\n`), fs.readFileSync(log, 'utf8'));
     const env = { ...inRun }; assert.equal(dashCmd(['--no-such'], env, () => {}, () => {}), 2);
     assert.deepEqual([env, process.env.TEMP, process.env.TMPDIR, process.env.NORN_SCRATCH], [{ TEMP: temp, TMPDIR: temp }, temp, temp, undefined]);
   });
