@@ -130,7 +130,7 @@ test('git\'s own housekeeping: the lock and the half-written packs of one that w
   put(lock, 0.5); assert.deepEqual(f.pass('git', {}, { git: git() }), {}, 'one is under way');
   stamp(lock, 19); assert.deepEqual(f.pass('git', {}, { git: git() }), { ...cut, ...goes });
   assert.deepEqual([has(lock), half.every(has), n()], [true, true, loose], 'a look changes nothing');
-  assert.deepEqual(f.pass('git', {}, { git: git('nothing'), apply: true }), { ...cut, [G]: 'git left them as they are' }); assert.deepEqual([half.some(has), stays.every(has)], [false, true]);
+  assert.deepEqual(f.pass('git', {}, { git: git('nothing'), apply: true }), { ...cut, [G]: 'git left the objects as they are' }); assert.deepEqual([half.some(has), stays.every(has)], [false, true]);
   assert.deepEqual([f.pass('git', {}, { git: git('cut'), apply: true }), has(lock)], [{ [G]: 'git was not done in 6 h' }, false]);
   assert.deepEqual(f.pass('git', {}, { git: git(), apply: true }), goes); assert.equal(n(), 0);
   assert.match(real(f.repo, ['log', '--format=%s', 'main']), /^c2\nc1\n$/);

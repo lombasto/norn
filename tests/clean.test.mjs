@@ -262,6 +262,7 @@ test('work at risk: a step that fails or is cut keeps its own last list, for the
   const f = plain(), at = n => path.join(f.p.state, n), says = () => heldWork(f.p.state).map(h => [path.basename(h.path), h.why]); for (const n of ['a', 'b', 'c']) fs.mkdirSync(at(n));
   const risk = (n, why) => ({ path: at(n), why, risk: true }), pass = (h, one, two) => tickClean(f.p, { steps: [{ name: 'one', rows: one }, { name: 'two', rows: two }], ...f.at(h * H) });
   pass(0, () => [risk('a', 'new.txt')], () => [risk('b', 'old.txt')]); assert.deepEqual(says(), [['a', 'new.txt'], ['b', 'old.txt']]);
+  assert.match(cleanDoctorLines(f.p, T0)[0].text, /; 2 worktrees of finished lanes hold work that is nowhere else \(norn clean --project proj names it\)$/);
   pass(1, function* () { yield risk('c', 'half a list'); throw new Error('no answer'); }, () => []); assert.deepEqual(says(), [['a', 'new.txt']]);
   pass(2, () => [risk('c', 'new.txt')], () => []); assert.deepEqual(says(), [['c', 'new.txt']]);
 });
@@ -272,6 +273,16 @@ test('git\'s housekeeping can take hours: the pass that comes back from it does 
   const git = step('git', [{ remove: () => { t += H; risk = 'later.txt'; tickClean(f.p, { steps: [wts], now: () => t }); t += 2 * H; return null; } }], { every: DAY });
   tickClean(f.p, { steps: [wts, git], now: () => t });
   assert.deepEqual([f.last().at, heldWork(f.p.state).map(h => h.why)], [new Date(T0 + H).toISOString(), ['later.txt']]);
+});
+
+test('norn doctor names a git housekeeping that was cut or failed, until one is done or none is needed; a clean.json that holds no pass is no pass', () => {
+  const f = plain(), says = h => { const [l] = cleanDoctorLines(f.p, T0 + h * H); return [l.level, l.text.split('; ').slice(2)]; }, cut = ['warn', ["git's housekeeping failed in C:/x/git: git was not done in 6 h"]], fine = ['ok', []];
+  let t, left; const pass = (h, rows) => { t = T0 + h * H; tickClean(f.p, { steps: [step('git', rows, { every: DAY })], now: () => t }); };
+  const six = { remove: () => { const end = t + 6 * H; if (left) pass((t - T0) / H + 1, []); t = end; return left; } };   // the pass an hour later finds git's lock: the step has nothing to do
+  pass(0, [six]); left = 'git was not done in 6 h'; pass(24, [six]); assert.deepEqual([says(31), says(48)], [cut, cut]);
+  left = null; pass(49, [six]); assert.deepEqual(says(55), fine, 'done the next day');
+  left = 'git was not done in 6 h'; pass(73, [six]); assert.deepEqual(says(79), cut); pass(98, []); assert.deepEqual(says(98), fine, 'somebody did it by hand');
+  for (const text of ['{}', '[]', 'null', '{"ran":{}}', '{"at":"soon"}']) { fs.writeFileSync(path.join(f.p.state, 'clean.json'), text); assert.match(cleanDoctorLines(f.p)[0].text, /^proj: clean-up: no pass yet /, text); }
 });
 
 test('one tick at a wrong date, a year ahead: the marks it leaves do not count once the clock is right again, and what it told is told again a day before the removals', () => {
@@ -293,7 +304,9 @@ test('policy.clean.worktree_days: 0 keeps every worktree and the doctor says so;
   assert.deepEqual(cleanPass(off, { only: ['worktrees'], git: () => assert.fail('git was asked') }).rows, []);
   assert.deepEqual(cleanDoctorLines(off), [{ level: 'ok', text: 'proj: clean-up: no pass yet (the tick starts it; norn clean --project proj looks)' }]);
   tickClean(off, { ...f.at(0), steps: [step('a', [])] });
-  assert.match(cleanDoctorLines(off, T0)[0].text, /; 0 removed in 7 days \(0 B\); finished lanes keep their worktrees \(policy\.clean\.worktree_days 0\)$/);
+  const kept = v => cleanDoctorLines({ ...f.p, policy: { clean: { worktree_days: v } } }, T0)[0].text.split('; ').slice(1);
+  for (const v of [0, '0', -1]) assert.deepEqual(kept(v), ['0 removed in 7 days (0 B)', `finished lanes keep their worktrees (policy.clean.worktree_days ${v})`]);   // project.json is written by hand too
+  assert.deepEqual(kept(1), ['0 removed in 7 days (0 B)']);
   for (const v of [0, 1, 30]) assert.equal(applySettings({}, { 'policy.clean.worktree_days': v }).policy.clean.worktree_days, v);
   for (const v of [-1, 1.5, 'x']) assert.throws(() => applySettings({}, { 'policy.clean.worktree_days': v }), e => e.status === 400, String(v));
 });

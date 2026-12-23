@@ -49,13 +49,13 @@ const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 const within = (t, time, span) => { const d = t - Date.parse(time ?? ''); return d >= 0 && d < span; };
 // the log never stops a removal: a full disk is when the space is needed most
 const note = (state, row) => { try { appendLines(logFile(state), [row]); } catch { /* the folder goes all the same */ } };
-/** the log's removals: [{ ts, step, path, note, bytes, by, lane, branch, head, end (gone | left | null: the pass stopped in it) }]. Two passes at once both begin on a path, and one that
- *  was killed leaves its start open: until a removal has ended a further start on its path is the same one, and gone ends it whatever else was said */
+/** the log's removals: [{ ts, step, path, note, bytes, by, lane, branch, head, end (gone | left | null: the pass stopped in it), over (when it ended), why (it was left) }]. Two passes at
+ *  once both begin on a path, and one that was killed leaves its start open: until a removal has ended a further start on its path is the same one, and gone ends it whatever else was said */
 export function removals(state) {
   const out = [], open = new Map();
   for (const l of jsonLines(textOf(logFile(state)))) {
     const r = open.get(l.path);
-    if (l.act !== 'start') { if (r) r.end = l.act; if (l.act === 'gone') open.delete(l.path); } else if (!r || r.end) { const n = { ...l, end: null }; out.push(n); open.set(l.path, n); }
+    if (l.act !== 'start') { if (r) Object.assign(r, { end: l.act, over: l.ts, why: l.why }); if (l.act === 'gone') open.delete(l.path); } else if (!r || r.end) { const n = { ...l, end: null }; out.push(n); open.set(l.path, n); }
   }
   return out;
 }
@@ -169,11 +169,17 @@ export function cleanEnd({ rows, errors, cut }, name) {
   return [parts.length ? `${parts.join(', ')}${goes.n ? `; norn clean --project ${name} --apply --as owner removes them` : ''}` : 'nothing to clean up', ...errors.map(e => `failed: ${e}`), ...(cut ? [`stopped at the time limit in ${cut}: the next pass goes on`] : [])];
 }
 
-/** norn doctor's line for a project: the last pass, what went in 7 days, the folders that hold work */
+/** norn doctor's line for a project: the last pass, what went in 7 days, when the first removals begin, what git did not do, the folders that hold work */
 export function cleanDoctorLines(p, now = Date.now()) {
-  const last = readJsonS(cleanFile(p.state)), days = withDefaults({ policy: p.policy || {} }).policy.clean.worktree_days;
-  if (!last) return [{ level: 'ok', text: `${p.name}: clean-up: no pass yet (the tick starts it; norn clean --project ${p.name} looks)` }];
-  const wk = sum(removals(p.state).filter(r => r.end === 'gone' && within(now, r.ts, 7 * DAY))), held = heldWork(p.state).length, begins = cleanBegins(p.state, p.name, now);
-  return [{ level: last.errors?.length ? 'warn' : 'ok', text: `${p.name}: clean-up: last pass ${last.at.slice(0, 16)}Z${last.errors?.length ? `, failed: ${last.errors.join('; ')}` : ''}; ${wk.n} removed in 7 days (${human(wk.bytes, wk.more)})`
-    + `${begins ? `; ${begins}` : ''}${days ? '' : '; finished lanes keep their worktrees (policy.clean.worktree_days 0)'}${held ? `; ${held} worktree${held === 1 ? '' : 's'} of finished lanes ${held === 1 ? 'holds' : 'hold'} work that is nowhere else (norn clean --project ${p.name} names it)` : ''}` }];
+  const last = readJsonS(cleanFile(p.state)), at = Date.parse(last?.at), days = withDefaults({ policy: p.policy || {} }).policy.clean.worktree_days;
+  if (Number.isNaN(at)) return [{ level: 'ok', text: `${p.name}: clean-up: no pass yet (the tick starts it; norn clean --project ${p.name} looks)` }];
+  const all = removals(p.state), wk = sum(all.filter(r => r.end === 'gone' && within(now, r.ts, 7 * DAY))), held = heldWork(p.state).length;
+  // a housekeeping that was cut begins at zero the next day, and nothing else says so. A run of the step after it that had nothing to do ends it too; the ones that met its lock began before
+  // it was over
+  const undone = [...new Map(all.filter(r => r.step === 'git').map(r => [r.path, r])).values()].filter(r => r.end === 'left' && !(Date.parse(r.over) < Date.parse(last.ran?.git)));
+  return [{ level: last.errors?.length || undone.length ? 'warn' : 'ok', text: [
+    `${p.name}: clean-up: last pass ${iso(at).slice(0, 16)}Z${last.errors?.length ? `, failed: ${last.errors.join('; ')}` : ''}`, `${wk.n} removed in 7 days (${human(wk.bytes, wk.more)})`,
+    cleanBegins(p.state, p.name, now), ...undone.map(r => `git's housekeeping failed in ${r.path}: ${r.why}`), !(days > 0) && `finished lanes keep their worktrees (policy.clean.worktree_days ${days})`,
+    held && `${held} worktree${held === 1 ? '' : 's'} of finished lanes ${held === 1 ? 'holds' : 'hold'} work that is nowhere else (norn clean --project ${p.name} names it)`,
+  ].filter(Boolean).join('; ') }];
 }
