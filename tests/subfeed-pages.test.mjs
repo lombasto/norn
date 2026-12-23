@@ -58,6 +58,7 @@ test('a Lanes row: a delegating run says its label; a run with live background s
 test('the feed of a run that ended goes on in the run its hand-off names, asks again for as long as the next session is being decided, else is closed', async () => {
   const { feedNext } = await import('../engine/dash/pages/runs-feed.mjs'), ho = (phase, run = 'RUN-3') => ({ phase, run });
   assert.deepEqual([0, 19, 20, 500].map(n => feedNext(ho('pending'), 'RUN-3', n)), [{ again: 3000 }, { again: 3000 }, { again: 10000 }, { again: 10000 }], 'the server ends the wait, never a count of tries');
+  assert.deepEqual([feedNext(ho('pending'), 'RUN-3', 40, 29), feedNext(ho('pending'), 'RUN-3', 40, 30)], [{ again: 10000 }, {}], 'a server that is gone never ends it: 30 asks in a row with no answer do');
   assert.deepEqual([ho('pending', 'RUN-4'), ho('resumed', 'RUN-4'), ho('resumed'), null, undefined].map(h => feedNext(h, 'RUN-3')), [{ next: 'RUN-4' }, { next: 'RUN-4' }, {}, {}, {}]);
 });
 

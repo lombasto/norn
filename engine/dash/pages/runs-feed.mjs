@@ -29,8 +29,10 @@ const FEED_HTML = `<h3>Live feed<span class="spacer"></span>
   <div id="feed-list" class="flist mono" aria-live="polite"></div>`;
 /** what the feed of a run that ended does next, from its hand-off (head.handoff): the work went on in another run -> { next: RUN-n }; the next session
  *  is still being decided -> { again: ms until the head is asked once more }; else {} - closed. Only the server ends that wait (handoffs.mjs
- *  HANDOFF_WAIT_MS): the page gave up after 60 s by itself, and 6 of 122 hand-offs started their next session later than that */
-export const feedNext = (ho, run, tries = 0) => (ho?.phase && ho.run !== run ? { next: ho.run } : ho?.phase === 'pending' ? { again: tries < 20 ? 3000 : 10000 } : {});
+ *  HANDOFF_WAIT_MS): the page gave up after 60 s by itself, and 6 of 122 hand-offs started their next session later than that. missed = asks in a row
+ *  with no answer: MISSED_MAX of them (5 min) and the page stops, for a server that is gone never says the wait is over */
+const MISSED_MAX = 30;
+export const feedNext = (ho, run, tries = 0, missed = 0) => (ho?.phase && ho.run !== run ? { next: ho.run } : ho?.phase === 'pending' && missed < MISSED_MAX ? { again: tries < 20 ? 3000 : 10000 } : {});
 export function createFeed({ onFollow = () => {} } = {}) {
   const box = document.createElement('section'); box.className = 'rd-sec rd-feed'; box.id = 'run-feed'; box.innerHTML = FEED_HTML;
   const $ = s => box.querySelector(s);
@@ -93,9 +95,9 @@ function feedHead(h) {
 }
 // a run that ended in a hand-off while it was on screen: ask for its head again until the supervisor names the next run, then open
 // that run (onFollow). A run opened after it ended stays put: the document offers Follow instead of moving under the owner
-function feedEnded(project, run, tries = 0) {
+function feedEnded(project, run, tries = 0, missed = 0) {
   if (F.run !== run) return;
-  const { next, again } = feedNext(F.head?.handoff, run, tries);
+  const { next, again } = feedNext(F.head?.handoff, run, tries, missed);
   // a Lanes row follows on its own: its slot names the lane's latest run, so the next stream repaint opens the next run in place
   if (next) { if (F.live0 && !box.closest('.lexp')) { onFollow(project, next); return; } $('#feed-status').innerHTML = `run ended · handed off to <span class="id">${esc(next)}</span> <button data-act="run-open" data-run="${esc(next)}">Follow ${esc(next)}</button>`; return; }
   if (!again) { $('#feed-status').textContent = 'run ended · feed closed'; return; }
@@ -104,7 +106,7 @@ function feedEnded(project, run, tries = 0) {
     const es = new EventSource(`/api/feed?project=${encodeURIComponent(project)}&run=${encodeURIComponent(run)}`);   // head only: its backlog is on screen
     es.addEventListener('head', m => { if (F.run === run) feedHead(JSON.parse(m.data)); });
     es.addEventListener('end', () => { es.close(); feedEnded(project, run, tries + 1); });
-    es.onerror = () => { es.close(); feedEnded(project, run, tries + 1); }; }, again);
+    es.onerror = () => { es.close(); feedEnded(project, run, tries + 1, missed + 1); }; }, again);
 }
 // kind: the kind pressed at the start; sub: a subagent's feed of the run (null = the main runner's)
 function openFeed(project, run, kind, seed, sub = null) {
