@@ -6,12 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { startRun, readiness, writeTrees, mergeSpec, slotsFull, mergeWtInUse } from '../engine/lib/runs.mjs';
 import { lockPath } from '../engine/lib/wtlock.mjs';
 import { pathKey } from '../engine/lib/config.mjs';
 import { renderMergeBrief, briefMarker } from '../engine/lib/mergebrief.mjs';
-import { mergeWtPath, ensureMergeWorktree, slotKey, mergeParallel } from '../engine/lib/mergewt.mjs';
+import { mergeWtPath, ensureMergeWorktree, removeWorktreeDir, removeDir, slotKey, mergeParallel } from '../engine/lib/mergewt.mjs';
+import { ensureScratch } from '../engine/lib/mergeq.mjs';
 import { openPrs, openProjectPrs, prLine, ghSlug } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
@@ -315,4 +317,53 @@ test('a merge start never sweeps a merge worktree a live run works in: one its b
   assert.ok(fs.existsSync(path.join(wtA, 'base.txt')), 'the merge worktree a live run works in was kept');
   assert.ok(fs.existsSync(path.join(wtC, 'base.txt')), 'a lost run\'s merge worktree was kept');
   fs.writeFileSync(go, 'go'); d.ends(b.run);
+});
+
+// 22 December: git had dropped its entry of three such worktrees and left the folder: 766 MB, and a junction to the folder the owner's app runs from
+test('removeWorktreeDir: a junction in an ignored folder and a path past 260 characters go with the folder, what the junction points to stays', () => {
+  const f = fixture(), root = path.dirname(f.repo), wt = path.join(root, 'wt'), real = path.join(root, 'real'), deep = path.join(wt, 'node_modules', ...Array(12).fill('a-folder-name-of-25-chars'));
+  commit(f.repo, '.gitignore', 'node_modules/\n', 'ignore');
+  g(f.repo, 'worktree', 'add', '-q', '--detach', wt);
+  fs.mkdirSync(real); fs.writeFileSync(path.join(real, 'keep.txt'), 'x');
+  fs.mkdirSync(path.join(wt, 'node_modules')); fs.symlinkSync(real, path.join(wt, 'node_modules', 'linked'), 'junction');
+  fs.mkdirSync(deep, { recursive: true }); fs.writeFileSync(path.join(deep, 'f.txt'), 'x');
+  assert.ok(path.join(deep, 'f.txt').length > 260);
+  assert.equal(removeWorktreeDir({ repo: f.repo, wt }), null);
+  assert.equal(fs.existsSync(wt), false); assert.deepEqual(fs.readdirSync(real), ['keep.txt']);
+  assert.equal(g(f.repo, 'worktree', 'list').split('\n').length, 1);
+});
+
+test('removeWorktreeDir: git\'s refusal keeps the folder whole and is named, force overrides it; a folder git does not list is not touched', () => {
+  const f = fixture(), wt = path.join(path.dirname(f.repo), 'wt'), plain = path.join(path.dirname(f.repo), 'plain');
+  g(f.repo, 'worktree', 'add', '-q', '--detach', wt); fs.writeFileSync(path.join(wt, 'new.txt'), 'x');
+  assert.match(removeWorktreeDir({ repo: f.repo, wt }), /contains modified or untracked files/);
+  assert.deepEqual(fs.readdirSync(wt).sort(), ['.git', 'base.txt', 'new.txt']);
+  fs.mkdirSync(plain); fs.writeFileSync(path.join(plain, 'mine.txt'), 'x');
+  assert.equal(removeWorktreeDir({ repo: f.repo, wt: plain }), 'git lists no such worktree');
+  assert.deepEqual(fs.readdirSync(plain), ['mine.txt']);
+  assert.equal(removeWorktreeDir({ repo: f.repo, wt, force: true }), null); assert.equal(fs.existsSync(wt), false);
+});
+
+test('a worktree a process stands in: what keeps it is named, git has dropped its entry, and removeDir ends it once that process is gone', { skip: process.platform !== 'win32' && 'only Windows holds the folder a process stands in' }, async () => {
+  const f = fixture(), wt = path.join(path.dirname(f.repo), 'wt');
+  g(f.repo, 'worktree', 'add', '-q', '--detach', wt);
+  const c = spawn(process.execPath, ['-e', 'process.stdout.write("up"); setInterval(() => {}, 1e3)'], { cwd: wt, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  try {
+    await once(c.stdout, 'data');
+    assert.match(removeWorktreeDir({ repo: f.repo, wt, waitMs: 0 }), /^E[A-Z]+: .*\/wt is in use or cannot be deleted$/);
+    assert.equal(g(f.repo, 'worktree', 'list').split('\n').length, 1); assert.ok(fs.existsSync(wt));
+  } finally { c.kill(); await once(c, 'exit'); }
+  assert.equal(removeDir(wt), null);
+});
+
+// Norn's own scratch worktree stood dead from 20 November to 22 December: git had lost its entry, and only the folder was looked for
+test('ensureScratch: a scratch worktree git no longer knows is made again; a folder with files that is no worktree is refused, not deleted', () => {
+  const f = fixture(), scratch = path.join(path.dirname(f.repo), 'mq'), cfg = { repo: f.repo, scratch, main: 'main', remote: 'origin' };
+  assert.equal(ensureScratch(cfg), scratch);
+  const entry = g(scratch, 'rev-parse', '--absolute-git-dir'); fs.rmSync(entry, { recursive: true });
+  assert.throws(() => g(scratch, 'rev-parse', 'HEAD'));
+  ensureScratch(cfg); assert.equal(g(scratch, 'rev-parse', 'HEAD'), ORIGIN_MAIN(f));
+  const plain = path.join(path.dirname(f.repo), 'plain'); fs.mkdirSync(plain); fs.writeFileSync(path.join(plain, 'mine.txt'), 'x');
+  assert.throws(() => ensureScratch({ ...cfg, scratch: plain }), /merge\.scratch .* is a folder with files and no worktree/);
+  assert.deepEqual(fs.readdirSync(plain), ['mine.txt']);
 });

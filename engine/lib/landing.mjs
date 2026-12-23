@@ -11,7 +11,7 @@ import { makeGit } from './dlvgit.mjs';
 import { laneWriter, permanent } from './runs.mjs';
 import { acquireLock } from './wtlock.mjs';
 import { isLandingStage } from './usageguard.mjs';
-import { mergeWtPath, slotKey, mergeParallel, ensureMergeWorktree, removeMergeWorktree } from './mergewt.mjs';
+import { mergeWtPath, slotKey, mergeParallel, ensureMergeWorktree, removeWorktreeDir } from './mergewt.mjs';
 import { renderMergeBrief, suiteMode } from './mergebrief.mjs';
 import { openProjectPrs, fwd, s7 } from './mergeland.mjs';
 import { checkinPolicy, isMergeRun, dispatchRun } from './checkins.mjs';
@@ -149,7 +149,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
     try { wlock = acquireLock(locksDir, wt, { run: tag }); } catch (e) { return { why: `${r.id}: merge worktree ${fwd(wt)}: ${e.message}`, skip: { kind: 'busy', why: `merge worktree ${fwd(wt)}: ${e.message}` } }; }
     // the queued MERGE of the lane would merge the same work: withdrawn (a failure below queues the MERGE again, with the failure)
     for (const q of queuedMerges.filter(x => x.state === 'queued')) { try { record(stateDir, { kind: 'run', ev: 'withdraw', id: q.id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why: `mergeq lands ${r.id} mechanically` } }); } catch { /* started or gone meanwhile */ } }
-    removeMergeWorktree({ repo: cfg.repo, wt, git, waitMs: 1000 });
+    removeWorktreeDir({ repo: cfg.repo, wt, git, waitMs: 1000, force: true });
     ensureMergeWorktree({ repo: cfg.repo, wt, main: cfg.main, remote: cfg.remote, git });
     const msg = `merge: ${r.branch} (${r.lane}) [mergeq land ${r.id}]`;
     const m = git(wt, ['merge', '--no-ff', '--no-edit', '-m', msg, r.tip], { status: true });
@@ -189,7 +189,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
     clearInterval(hb);
     try {
       if (wlock) {   // the slot alone never grants ownership of this lane/tip
-        try { removeMergeWorktree({ repo: cfg.repo, wt, git, waitMs: 5000 }); }
+        try { removeWorktreeDir({ repo: cfg.repo, wt, git, waitMs: 5000, force: true }); }
         finally { wlock.release(); }
       }
     } finally { slot.release(); }

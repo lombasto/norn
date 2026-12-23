@@ -25,6 +25,7 @@ import { pathKey, pathKeyA } from './config.mjs';
 import { fwd, landedOf } from './dlvmerge.mjs';
 import { madeCommit } from './stuck.mjs';
 import { endMs } from './runchain.mjs';
+import { removeWorktreeDir } from './mergewt.mjs';
 
 export const BRANCHES_TTL_MS = 10 * 60000;
 const PR_LIST = 300;   // how many pull requests one `gh pr list` answers
@@ -504,12 +505,13 @@ export function restoreBranch(p, { branch, local, remote }, { git = makeGit() } 
   if (remote && sha(remote) && git(repo, ['push', rn || 'origin', `${remote}:refs/heads/${branch}`], { allowFail: true }) === null) throw new BranchActError(`restoring ${rn}/${branch} failed (offline?); the local branch is back`, 502);
   return { branch };
 }
-/** remove a clean worktree (git refuses a dirty one: never --force). -> { path, branch, head } */
+/** remove a clean worktree (git refuses a dirty one). -> { path, branch, head } */
 export function removeWorktree(p, wtPath, { git = makeGit() } = {}) {
   const x = rowNow(p, 'worktree', String(wtPath));
   if (!x.acts.includes('rmwt')) throw new BranchActError(`${wtPath} cannot be removed here: only a clean worktree no run uses`);
   const { repo } = deliverableConfig(p);
-  if (git(repo, ['worktree', 'remove', x.worktree.path], { allowFail: true }) === null) throw new BranchActError(`git worktree remove ${x.worktree.path} refused (uncommitted files?): kept`);
+  const why = removeWorktreeDir({ repo, wt: x.worktree.path, git, waitMs: 5000 });
+  if (why) throw new BranchActError(`${x.worktree.path} is not removed: ${why}`);
   patch(p, c => { c.worktrees = (c.worktrees || []).filter(w => pathKey(w.path) !== pathKey(x.worktree.path)); });
   return { path: x.worktree.path, branch: x.kind === 'branch' ? x.name : null, head: x.worktree.head };
 }

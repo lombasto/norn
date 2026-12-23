@@ -9,7 +9,7 @@ import fs from 'node:fs';
 // proc-hygiene: every call is bounded (GIT_TIMEOUT_MS) and its timeout kills the whole tree (bounded.mjs boundedSync), never a lone
 // git.exe orphaned under Git's cmd launcher
 export const GIT_TIMEOUT_MS = 120000;
-// exec wrapper that counts calls (the cost gate); null on a non-zero exit when allowFail; status: { code, out } whatever the exit
+// exec wrapper that counts calls (the cost gate); null on a non-zero exit when allowFail; status: { code, out, err } whatever the exit
 // (merge-tree exits 1 on a conflict with its answer on stdout); env: extra variables for this call; input: stdin for this call.
 // failed counts the calls that gave no answer at all (no exit code: a timeout, a kill, git did not start): a caller whose "no" rests
 // on one cannot tell it from a real no (after.mjs keeps such a landing answer out of the memo)
@@ -23,9 +23,9 @@ export function makeGit(exec = null) {
   });
   const git = (repo, args, { allowFail = false, status = false, env = null, input = undefined } = {}) => {
     git.calls++;
-    try { const out = input === undefined ? run(repo, args, env) : run(repo, args, env, input); return status ? { code: 0, out } : out; } catch (e) {
+    try { const out = input === undefined ? run(repo, args, env) : run(repo, args, env, input); return status ? { code: 0, out, err: '' } : out; } catch (e) {
       if (typeof e.status !== 'number') git.failed++;
-      if (status && typeof e.status === 'number') return { code: e.status, out: String(e.stdout ?? '') };
+      if (status && typeof e.status === 'number') return { code: e.status, out: String(e.stdout ?? ''), err: String(e.stderr ?? '') };
       if (allowFail) return null;
       throw e;
     }

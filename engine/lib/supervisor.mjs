@@ -52,7 +52,7 @@ import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
 import { slopCounts, endFilePath } from './runfacts.mjs';
-import { removeMergeWorktree } from './mergewt.mjs';
+import { removeWorktreeDir } from './mergewt.mjs';
 import { pauseOf } from './pause.mjs';
 import { readPause, holdsStarts } from './pausemode.mjs';
 import { ctxRole, ctxLimits, ctxLevel, transcriptCtx, specPolicy, orderDue } from './ctxlimit.mjs';
@@ -539,8 +539,8 @@ async function finish(code, signal, error) {
 // fresh one); a HANDOFF keeps it for its resume (the start-time sweep collects it after a day). A norn stop leaves it to that sweep.
 function dropMergeWt(outcome) {
   if (!spec.merge_wt || !spec.merge_repo || outcome === 'handoff') return;
-  try { logLine(`merge worktree ${spec.merge_wt}: ${removeMergeWorktree({ repo: spec.merge_repo, wt: spec.merge_wt }) ? 'removed' : 'NOT removed (the next merge start sweeps it)'}`); }
-  catch (e) { logLine(`merge worktree not removed: ${e.message}`); }
+  const why = removeWorktreeDir({ repo: spec.merge_repo, wt: spec.merge_wt, force: true });
+  logLine(`merge worktree ${spec.merge_wt}: ${why ? `NOT removed (${why}; the next merge start sweeps it)` : 'removed'}`);
 }
 
 function killedByMeta() {
