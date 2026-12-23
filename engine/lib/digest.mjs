@@ -44,6 +44,7 @@ import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
 import { endEv } from './runchain.mjs';
+import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
@@ -77,9 +78,9 @@ function finished(runs, dlvRows, { now, git, facts, cited }) {
     if (rk === 'acted' || covered.has(r.id)) continue;
     // merge-credit MC1: the scan's one answer (branches.mjs runOnMain), whoever landed it; no commit of its own leaves nothing off main. The
     // scan judges the run's own commits, not a branch's name: a MERGE run has none and no branch once its merge worktree is gone (29 landed
-    // merges of one project stood here as "not on main", 22 December)
+    // merges of one project stood here as "not on main", 22 December) - nor before its first scan, some minutes after its end
     const g = facts?.runs?.[r.id];
-    if (runOnMain(g, r) || g?.on_main === 'none') continue;
+    if (runOnMain(g, r) || g?.on_main === 'none' || (!g && isMergeRun(r.data))) continue;
     const wt = r.data.worktree;
     // S5: the branch + head recorded at the end win; the worktree's CURRENT branch (wrong once it is reused) is the fallback
     const out = e.data?.branch || !wt ? null : git(wt, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true });

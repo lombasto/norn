@@ -76,11 +76,11 @@ test('digest sec 1: every done deliverable (any age) is listed; merged or parked
   assert.deepEqual(ids(dg(state, { git, dlv: [row('DLV-19', { record_state: 'dropped', dropped: { why: 'not wanted' } })] }).sections.finished), [], 'RM-b-69: dropped = ended, its run not listed either');
 });
 
-test('digest sec 1: a run whose worktree is gone is judged by the scan alone: a merge run that made no commit is not listed, one no scan answered for is', () => {
+test('digest sec 1: a run whose worktree is gone is judged by the scan alone, before its first scan it is listed; a merge run makes no commit and never is', () => {
   const state = path.join(tmp('meta-dg2b-'), 'state', 'demo'), git = fakeGit({ branches: {} });
   const m = start(state, 0, { lane: 'x', stage: 'MERGE', worktree: 'C:/gone/merge-1' }), w = start(state, 5, { lane: 'y', stage: 'S1', worktree: 'C:/gone/y' });
   for (const r of [m, w]) end(state, r.id, 30);
-  assert.deepEqual(ids(dg(state, { git }).sections.finished), [m.id, w.id], 'no scan answer: both are listed, their branch unknown');
+  assert.deepEqual(ids(dg(state, { git }).sections.finished), [w.id], 'no scan answer yet: its branch unknown');
   fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ refs: [], worktrees: [], runs: { [m.id]: { own: 0, on_main: 'none' }, [w.id]: { own: 2, on_main: 'no' } } }));
   assert.deepEqual(ids(dg(state, { git }).sections.finished), [w.id]);
 });
