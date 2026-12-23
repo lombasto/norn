@@ -130,7 +130,9 @@ export function spamFixes(d, G = GUARD_DEFAULTS) {
 export function guardScan(state, p = {}, o = {}) {
   const G = guardPolicy(p.policy), now = o.now ?? Date.now(), cache = o.cache || new Map(), memo = o.memo || new Map();
   const items = loadState(state).items, known = o.known || new Set();
-  const runs = Object.values(items).filter(i => i.kind === 'run' && familyOf(i.data || {}, p) === 'claude');
+  const runs = Object.values(items).filter(i => i.kind === 'run' && familyOf(i.data || {}, p) === 'claude'), at = new Date(now).toISOString(), live = runs.filter(r => r.state === 'running');
+  // the ended runs are a live run's peers and nothing else: with none live their transcripts (1.4 and 2.2 GB) were read by every tick for no answer, 87 minutes a day
+  if (!live.length) return { at, policy: G, runs: [] };
   const peers = new Map(), ended = runs.filter(r => r.state === 'exited' && Date.parse(r.created) >= now - G.peer_days * DAY);
   for (const r of ended) {
     const m = measureRun(r, { projectsDir: o.projectsDir, cache, memo, project: p });
@@ -140,7 +142,7 @@ export function guardScan(state, p = {}, o = {}) {
     peers.get(k).push(m);
   }
   const out = [];
-  for (const r of runs.filter(x => x.state === 'running')) {
+  for (const r of live) {
     const file = runTranscript(r, o), t0 = Date.parse(r.created) - 5000;
     const tot = file ? scan(file, t0, cache) : null, tr = file ? transcriptTrace(file, cache) : null;
     if (!tot) continue;
@@ -183,7 +185,7 @@ export function guardScan(state, p = {}, o = {}) {
     }
     out.push(x);
   }
-  return { at: new Date(now).toISOString(), policy: G, runs: out };
+  return { at, policy: G, runs: out };
 }
 
 // a records error throws (the tick logs it): read as none, the watch would close every alarm as "run gone" or raise each one again
