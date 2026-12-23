@@ -43,13 +43,15 @@ function cli(argv, env = {}) {
 const P = { name: 'norn', root: '/h/dev/sdd-codex', meta: '/h/dev/sdd-codex', state: '/h/state/norn', deliverables: { main: 'main' }, policy: {} };
 const O = { lane: 'meta-vis', branch: 'feat/vis', worktree: '/h/dev/sdd-codex-vis', notes: '/h/r/meta-vis/MERGE-NOTES.md' };
 
-// a live run holding worktree wt: a running record + a fresh heartbeat + its lock (what the supervisor keeps)
+// a live run holding worktree wt: a running record + a fresh heartbeat + its lock (what the supervisor keeps). Both an hour ahead: nobody refreshes them here, they go
+// stale after two minutes, and on a loaded PC the fixture between this call and the check takes longer
 function liveRun(state, locks, { lane, worktree, stage = 'S3' }) {
   const e = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, worktree: fwd(worktree), stage, brief: 'x' } }, { views: false });
   fs.mkdirSync(path.join(state, 'hb'), { recursive: true });
-  fs.writeFileSync(path.join(state, 'hb', e.id + '.hb'), '{}');
+  const hb = path.join(state, 'hb', e.id + '.hb'), ahead = new Date(Date.now() + 3600e3);
+  fs.writeFileSync(hb, '{}'); fs.utimesSync(hb, ahead, ahead);
   fs.mkdirSync(locks, { recursive: true });
-  fs.writeFileSync(lockPath(locks, worktree), JSON.stringify({ run: e.id, pid: 1, ts: new Date().toISOString() }));
+  fs.writeFileSync(lockPath(locks, worktree), JSON.stringify({ run: e.id, pid: 1, ts: ahead.toISOString() }));
   return e.id;
 }
 
