@@ -77,7 +77,7 @@ The tick does the same by itself, once an hour, with one more rule: the lane's i
 
 ## What Norn removes from the disk
 
-Work leaves files behind: a finished lane's worktree is 10 to 200 MB. Once an hour the tick starts a clean-up pass in a process of its own. `norn clean --project <project.json>` shows what that pass would remove and what stays, each with its size and the reason. It changes nothing. `norn clean --apply [--as <role>]` removes it at once. Who ran it is `--as <role>`, else `META_ROLE`. With neither, it is refused. `--only <step>` runs one step.
+Work leaves files behind: a finished lane's worktree is 10 to 200 MB, a snapshot of the code graph 2 MB, a set of checkers 50 MB. Once an hour the tick starts a clean-up pass in a process of its own. `norn clean --project <project.json>` shows what that pass would remove and what stays, each with its size and the reason. It changes nothing. `norn clean --apply [--as <role>]` removes it at once. Who ran it is `--as <role>`, else `META_ROLE`. With neither, it is refused. `--only <step>` runs one step.
 
 The first pass on a project removes nothing. It sends one notice with the size, and the removals start a day later. Each removal writes a line to `<state>/clean.jsonl` before it and one after it, with the lane, the branch and its commit. A pass takes nothing new after 10 minutes, and the next one goes on. `norn doctor` prints one line per project: the last pass, and what went in the last 7 days.
 
@@ -89,3 +89,12 @@ The first pass on a project removes nothing. It sends one notice with the size, 
 - its work was ruled dropped
 
 The check-in's digest lists each worktree that holds such changes, commits or files as work at risk. A folder git no longer lists goes only when Norn itself had begun to remove it. A link under `<state>/wt` is left alone, and a link inside a removed folder is unlinked, never followed.
+
+Once a day the pass also takes what Norn makes again when it is needed, and what a killed process left:
+- **`graph`**: files of the code graph in an older format, its snapshots past the newest 40, and the facts no kept snapshot needs. A commit asked for later is read again.
+- **`partial`**: half-written files in the state folder, a day old or more.
+- **`builds`**: programs built from older sources of Norn's Rust helpers, 14 days after a newer one was built; cargo's build folders when nothing was built in them for 14 days.
+- **`tools`**: the checkers' installs of an older lock file after 14 days, and the folders of checks that were killed.
+- **`temp`**: folders in `<temp>/norn` that nothing touched for a day and no process names.
+
+The last three belong to the machine, not to one project: the first project's pass of a day takes them for all.

@@ -3,13 +3,11 @@
 // under), the lint rules (kind: lint) that run it (a scanner: the rules whose scan names it), their tool rules by level (levels + shadow_rules; '*' = every other rule), the open findings of those rules (rule <id> or <id>/<sub>) and the
 // could-not-run findings with their why. Built from what the code already holds: nothing new is stored. Node built-ins only.
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { TOOLS, SCANNERS } from './tools.mjs';
+import { TOOL_SETS, lockHash } from './toolset.mjs';
 import { loadRules } from './check.mjs';
 import { readText } from '../fsnap.mjs';
 
-const TOOL_SETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'tools');
 const CNR = 'could not run: ';
 const LEVELS = ['BLOCK', 'WARN', 'shadow'];
 const json = f => { try { return JSON.parse(readText(f) ?? 'null'); } catch { return null; } };
@@ -32,7 +30,7 @@ export function lintersView(rows = [], { rules = loadRules() } = {}) {
     const cnr = ofTool.filter(r => String(r.msg ?? '').startsWith(CNR)), open = ofTool.filter(r => !cnr.includes(r)), by = {};
     for (const r of open) { const sub = r.rule.split('/').slice(1).join('/') || r.rule; by[sub] = (by[sub] || 0) + 1; }
     return { tool, set, version: version(json(manifest)) ?? null,
-      lock: lock === null ? null : crypto.createHash('sha256').update(lock).digest('hex').slice(0, 12), rules: ids, levels,
+      lock: lock === null ? null : lockHash(lock), rules: ids, levels,
       open: { n: open.length, by, ids: open.map(r => r.id) }, could_not_run: cnr.map(r => ({ id: r.id, rule: r.rule, why: r.msg.slice(CNR.length), branch: r.branch ?? null })) };
   });
   return { tools };

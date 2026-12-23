@@ -744,7 +744,7 @@ test('the tick archives no lane on a state that rests on a scan older than its r
   const lane8 = h => b => { const d = parked7(b); b.merged(d, 12, -0.5); b.stages('x', []); b.git(h, {}); };
   const fresh = ticked(lane8(-0.4), 'x', NOW + 7 * 24 * H), stale = ticked(lane8(-9.8), 'x', NOW), later = ticked(lane8(-9.8), 'x', NOW + 8 * 24 * H);
   assert.deepEqual([fresh.st.state, fresh.st.acts, fresh.archived], ['finished', ['archive'], true]);
-  assert.deepEqual(fresh.out, [{ id: 'L:x', rule: 'finished', why: 'Finished: S1 landed as PR #12 (RUN-1) - by the tick', worktree: 'none' }]);
+  assert.deepEqual(fresh.out, [{ id: 'L:x', rule: 'finished', why: 'Finished: S1 landed as PR #12 (RUN-1) - by the tick' }]);
   assert.deepEqual([stale.st.state, stale.st.acts, stale.archived, stale.out], ['idle', [], false, []]);
   assert.equal(stale.st.reason, 'Idle: S1 landed as PR #12 (RUN-1); its worktree is not checked yet (git facts from 08:12, the run ended 08:30)');
   assert.deepEqual([later.st.state, later.archived, later.out], ['idle', false, []], 'no archive day turns a scan from before the run\'s end into an archive');

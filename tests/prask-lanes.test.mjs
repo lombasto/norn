@@ -113,8 +113,8 @@ test('S3 (b): a dropped deliverable beside newer open work (same branch, another
   const fin = x => `Finished: ${x.run} landed on main (merge ${x.tip.slice(0, 7)})`;
   assert.deepEqual([f.stateOf('s', NOW + 2 * 3600e3), f.stateOf('o', NOW + 2 * 3600e3)], [['finished', fin(b), 'Norn', ['archive']], ['finished', fin(d), 'Norn', ['archive']]]);
   const out = tickLanes(f.state, { project: f.project, now: NOW + 8 * D });
-  assert.deepEqual(out.map(x => [x.id, x.rule, x.why, x.worktree]).sort(), [['L:o', 'finished', `${fin(d)} - by the tick`, 'removed'], ['L:s', 'finished', `${fin(b)} - by the tick`, 'removed']]);
-  assert.ok(fs.existsSync(w1), 'the worktree of the dropped branch stays'); assert.equal(g(f.repo, 'rev-parse', 'refs/heads/lane/o1'), c.tip);
+  assert.deepEqual(out.map(x => [x.id, x.rule, x.why]).sort(), [['L:o', 'finished', `${fin(d)} - by the tick`], ['L:s', 'finished', `${fin(b)} - by the tick`]]);
+  assert.ok([w1, w2, ws].every(w => fs.existsSync(w)), 'the archive leaves the worktrees (clean.mjs takes them later, never one with dropped work)'); assert.equal(g(f.repo, 'rev-parse', 'refs/heads/lane/o1'), c.tip);
 });
 
 test('S3 (c): a descendant still carries the drop; independent work on the same branch stages MERGE', () => {

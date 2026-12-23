@@ -4,8 +4,8 @@
 // nothing; --apply removes. The tick starts the pass once an hour in a process of its own (startClean: `norn clean --due`), so it never holds a tick; the very
 // first one on a state only tells the owner what will go, and the removals begin a day later.
 // A step is a generator of rows, each judged just before it is handed out and again by its own remove():
-//   { path, why (it stays: the reason) | null, remove() -> null (gone) | what stopped it, size() -> { bytes, more }?, note (why it goes), n (files, when the row
-//     stands for many), lane, branch, head, risk (it holds work nobody else has), inUse (nothing to look at) }
+//   { path, why (it stays: the reason) | null, remove() -> null (gone) | what stopped it, size() -> { bytes, more }?, note (why it goes), n (files or folders,
+//     when the row stands for many), lane, branch, head, risk (it holds work nobody else has), inUse (nothing to look at) }
 // <state>/clean.jsonl has a line BEFORE each removal and one after it: a pass that is killed half-way leaves a folder the next one can finish, and branch + head
 // bring a worktree back (git worktree add <path> <branch>). <state>/clean.json is the last pass, for norn doctor and the digest.
 import fs from 'node:fs';
@@ -14,21 +14,32 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeGit } from './dlvgit.mjs';
 import { withDefaults } from './policy.mjs';
+import { ENGINE } from './config.mjs';
+import { withLock } from './records.mjs';
+import { testOwner } from './derelict.mjs';
+import { scratchRoot } from './scratch.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { jsonLines, appendLines } from './jsonl.mjs';
 import { dirSize, human } from './buildprune.mjs';
 import { worktreeRows } from './cleanwt.mjs';
+import { graphRows, buildRows, toolRows, tempRows, partialRows } from './cleanstores.mjs';
 
 export class CleanError extends Error {}
 const HOUR = 3600e3, DAY = 24 * HOUR;
 export const PASS_MS = 600000;   // the tick's pass takes nothing new past this; the next one goes on (what is gone is not asked again)
-/** the steps in order. every: how often the tick's pass runs it (none = each pass) */
+/** the steps in order. every: how often the tick's pass runs it (none = each pass); machine: the store belongs to every project of this machine, so one project's pass takes it for all */
 export const STEPS = [
   { name: 'worktrees', rows: worktreeRows },
+  { name: 'graph', rows: graphRows, every: DAY },
+  { name: 'partial', rows: partialRows, every: DAY },
+  { name: 'builds', rows: buildRows, every: DAY, machine: true },
+  { name: 'tools', rows: toolRows, every: DAY, machine: true },
+  { name: 'temp', rows: tempRows, every: DAY, machine: true },
 ];
 
-const cleanFile = state => path.join(state, 'clean.json'), logFile = state => path.join(state, 'clean.jsonl'), markFile = state => path.join(state, 'clean.started');
+// in a state: its last pass; in the state root: when a pass last took each of the machine's steps
+const cleanFile = dir => path.join(dir, 'clean.json'), logFile = state => path.join(state, 'clean.jsonl'), markFile = state => path.join(state, 'clean.started');
 const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; /* not written yet */ } };
 // the log never stops a removal: a full disk is when the space is needed most
 const note = (state, row) => { try { appendLines(logFile(state), [row]); } catch { /* the folder goes all the same */ } };
@@ -53,18 +64,20 @@ function settle(x, step, { remove, size, ...r }, { apply, by }) {
 }
 
 /**
- * One pass. o: { apply, by (the role that removes: no default), only ([step names]), due(step) -> bool, until (ms: nothing new after it), now, git, say(row), steps, root (the
- * state root: its locks and shared stores) } -> { rows (each with act: goes | stays | gone | left), errors: [text], cut (the step the limit stopped) | null, ran: [step names] }
+ * One pass. o: { apply, by (the role that removes: no default), only ([step names]), due(step) -> bool (asked when its turn comes), until (ms: nothing new after it), now, git, say(row),
+ * steps, root (the state root: its locks and the machine's stores), machine ({ engine, temp }: the running engine and Norn's temp folder - none in a test, which must not touch the real ones) } -> { rows (each with act: goes | stays | gone | left), errors: [text], cut (the step the limit stopped) | null, ran: [step names] }
  */
-export function cleanPass(p, { apply = false, by = null, only = null, due = () => true, until = Infinity, now = () => Date.now(), git = makeGit(), say = () => {}, steps = STEPS, root = path.dirname(path.resolve(p.state)) } = {}) {
+export function cleanPass(p, { apply = false, by = null, only = null, due = () => true, until = Infinity, now = () => Date.now(), git = makeGit(), say = () => {}, steps = STEPS, root = path.dirname(path.resolve(p.state)),
+  machine = process.env.NODE_TEST_CONTEXT || testOwner() ? {} : { engine: ENGINE, temp: scratchRoot() } } = {}) {
   if (apply && !by) throw new CleanError('a removal names the role that runs it: no by given');
   const none = (only ?? []).find(n => !steps.some(s => s.name === n));
   if (none) throw new CleanError(`no step ${none} (${steps.map(s => s.name).join(', ')})`);
   const open = new Map();   // the removals begun and not finished, by path: the newest start of each
   for (const r of removals(p.state)) if (r.end === 'gone') open.delete(r.path); else open.set(r.path, Date.parse(r.ts));
-  const x = { p, state: p.state, root, policy: withDefaults({ policy: p.policy || {} }).policy, git, now, begun: f => open.get(f) ?? null }, rows = [], errors = [], ran = [];
+  const x = { p, state: p.state, root, policy: withDefaults({ policy: p.policy || {} }).policy, git, now, begun: f => open.get(f) ?? null, ...machine }, rows = [], errors = [], ran = [];
   let cut = null;
-  for (const s of steps.filter(s => (only ? only.includes(s.name) : due(s)))) {
+  for (const s of steps) {
+    if (!(only ? only.includes(s.name) : due(s))) continue;
     try {
       for (const r of s.rows(x)) {
         if (now() >= until) { cut = s.name; break; }
@@ -79,16 +92,26 @@ export function cleanPass(p, { apply = false, by = null, only = null, due = () =
 }
 
 const sum = rows => ({ n: rows.reduce((a, r) => a + (r.n ?? 1), 0), bytes: rows.reduce((a, r) => a + (r.bytes ?? 0), 0), more: rows.some(r => r.more) });
+// a step of the machine's stores: due for the first project's pass that asks, which takes it for the day - the others skip it, on a first look too (its size is told once)
+function takes(root, s, t) {
+  return withLock(path.join(root, 'clean.lock'), () => {
+    const ran = readJsonS(cleanFile(root))?.ran ?? {};
+    if (t - Date.parse(ran[s.name] ?? '') < s.every) return false;
+    atomicWrite(cleanFile(root), JSON.stringify({ ran: { ...ran, [s.name]: new Date(t).toISOString() } }) + '\n');
+    return true;
+  });
+}
 /**
  * The tick's pass, in its own process: the steps that are due, with the time limit. The first one on a state only looks and says what will go (notice); startClean
  * starts none for a day after it. -> cleanPass's answer + { notice: { title, body } | null }
  */
-export function tickClean(p, { now = () => Date.now(), steps = STEPS, ...o } = {}) {
+export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = path.dirname(path.resolve(p.state)), ...o } = {}) {
   const t0 = now(), at = new Date(t0).toISOString(), last = readJsonS(cleanFile(p.state)), tells = !last?.first;
-  const r = cleanPass(p, { ...o, now, steps, apply: !tells, by: 'tick', until: t0 + PASS_MS, due: s => !s.every || !(t0 - Date.parse(last?.ran?.[s.name] ?? '') < s.every) });
+  const due = s => !s.every || (s.machine ? takes(root, s, t0) : !(t0 - Date.parse(last?.ran?.[s.name] ?? '') < s.every));
+  const r = cleanPass(p, { ...o, now, steps, root, apply: !tells, by: 'tick', until: t0 + PASS_MS, due });
   const goes = sum(r.rows.filter(x => x.act === 'goes')), held = r.rows.filter(x => x.risk).map(x => ({ path: x.path, lane: x.lane ?? null, why: x.why }));
   atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: last?.first ?? at, ms: now() - t0, cut: r.cut, errors: r.errors, held: r.ran.includes('worktrees') ? held : last?.held ?? [],
-    ran: { ...last?.ran, ...(tells ? {} : Object.fromEntries(r.ran.map(n => [n, at]))) } }, null, 1) + '\n');
+    ran: { ...last?.ran, ...(tells ? {} : Object.fromEntries(r.ran.filter(n => !steps.find(s => s.name === n).machine).map(n => [n, at]))) } }, null, 1) + '\n');
   return { ...r, notice: tells && goes.n ? { title: `Norn will clear ${human(goes.bytes, goes.more)} of old files from tomorrow`,
     body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
 }
@@ -111,7 +134,7 @@ export const heldWork = state => (readJsonS(cleanFile(state))?.held ?? []).filte
 
 const SAYS = { goes: r => `would go: ${r.note}`, gone: r => `removed: ${r.note}`, stays: r => `stays: ${r.why}`, left: r => `not removed: ${r.why}` };
 /** a row as a line | null (in use: nothing to look at; the end counts them) */
-export const cleanLine = r => (r.inUse ? null : `${r.step}  ${r.path}${r.n ? ` (${r.n} files)` : ''}  ${r.bytes === undefined ? '-' : human(r.bytes, r.more)}  ${SAYS[r.act](r)}`);
+export const cleanLine = r => (r.inUse ? null : `${r.step}  ${r.path}  ${r.bytes === undefined ? '-' : human(r.bytes, r.more)}  ${SAYS[r.act](r)}`);
 /** the pass's last lines: the sums, a step that failed, the limit */
 export function cleanEnd({ rows, errors, cut }) {
   const of = act => rows.filter(r => r.act === act && !r.inUse), goes = sum(of('goes')), gone = sum(of('gone')), size = s => human(s.bytes, s.more), used = rows.filter(r => r.inUse).length;

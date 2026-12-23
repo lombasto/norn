@@ -10,7 +10,7 @@ import { applySettings } from '../engine/lib/policy.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { acquireLock } from '../engine/lib/wtlock.mjs';
 import { digest } from '../engine/lib/digest.mjs';
-import { cleanPass, tickClean, startClean, removals, cleanDoctorLines, cleanEnd, STEPS, PASS_MS } from '../engine/lib/clean.mjs';
+import { cleanPass, tickClean, startClean, removals, cleanDoctorLines, cleanEnd, PASS_MS } from '../engine/lib/clean.mjs';
 import { worktreeRows } from '../engine/lib/cleanwt.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -82,7 +82,7 @@ const names = rows => rows.map(r => path.basename(r.path)).sort();
 test('a finished lane\'s worktree goes a day after the archive, whoever archived it; one in use or with work nobody else has stays, and says why', () => {
   const f = world(), p = f.proj(), listed = () => git(f.repo, 'worktree', 'list').split('\n').length, before = listed(), goes = Object.keys(f.says).filter(n => f.says[n][0] === 'goes').sort();
   // the tick's first pass on a state is a look: it says what will go, and the digest lists the work at risk from it
-  const look = tickClean(p, { now: () => T0 });
+  const look = tickClean(p, { now: () => T0, steps: [{ name: 'worktrees', rows: worktreeRows }] });
   assert.deepEqual([look.errors, look.ran, names(look.rows)], [[], ['worktrees'], Object.keys(f.says).sort()], 'a row a folder; a link under wt is nobody\'s folder here');
   for (const r of look.rows) {
     const n = path.basename(r.path), [act, why, risk = false] = f.says[n], said = r.why ?? r.note;
@@ -166,5 +166,5 @@ test('norn clean: a look by default, --apply with a role removes and logs who, a
   }
   const r = norn('--apply', '--as', 'owner');
   assert.equal(r.code, 0, r.err); assert.match(r.out, /removed: lane old .*\n1 files and folders removed/); assert.ok(!has(wt)); assert.deepEqual(removals(S).map(x => [x.lane, x.by, x.end]), [['old', 'owner', 'gone']]);
-  assert.equal(norn().out, 'nothing to clean up'); assert.equal(STEPS[0].name, 'worktrees');
+  assert.equal(norn().out, 'nothing to clean up');
 });
