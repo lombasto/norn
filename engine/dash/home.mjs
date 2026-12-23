@@ -133,25 +133,26 @@ export function chatFold() {
 }
 /**
  * One time-ordered thread. o: { thread (chat lines), runs (run items of the records fold), items (all items of the fold, for the
- * check-in facts; default runs), ledger (ledger entries: kind and ts are read), needs (inbox rows), count (the newest N, default 300) } ->
- * [{ key, ts, cat, kind, ... }]. Check-in runs are not items (their ledger line is, with the facts line of the run that wrote it);
- * helpers neither; a MERGE stage is a merge; only what needs you now (no answered-not-applied rows).
+ * check-in facts; default runs), merges (dlvmerge.mjs mergeNews), opened (Map run id -> the PR it opened), ledger (ledger entries: kind and ts are read), needs (inbox rows),
+ * count (the newest N, default 300) } -> [{ key, ts, cat, kind, ... }]. Check-in runs are not items (their ledger line is, with the facts line of the run that wrote it);
+ * helpers neither; a merge is its deliverable's recorded merge, never the end of a MERGE run (a run like any other: it opened the PR, a median 68 min before the merge on
+ * 21 December); only what needs you now (no answered-not-applied rows).
  * home-speed S1: a run row names its dwarf by id (the answer's `dwarves` map holds each name and look once: the look on every row was a
  * quarter of the bytes); a check-in row is its facts line - its ledger text is the expand's, loaded on its first open (checkinFull).
  */
-export function homeEvents({ thread = [], runs = [], items = null, ledger = [], needs = [], count = 300 } = {}) {
+export function homeEvents({ thread = [], runs = [], items = null, merges = [], opened = null, ledger = [], needs = [], count = 300 } = {}) {
   const out = [], fold = chatFold();
   thread.forEach((l, i) => { const r = fold.line(l, i); if (r.add) out.push(r.add); });
   for (const r of runs) {
     const d = r.data || {};
     if (d.kind === 'checkin' || d.role === 'helper') continue;
-    const cat = String(d.stage ?? '').toUpperCase() === 'MERGE' ? 'merge' : 'run';
-    const head = { run: r.id, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf ?? null };
+    const cat = 'run', head = { run: r.id, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf ?? null };
     const from = startTs(r), end = endEv(r);   // a queue entry never started: the run that filled it has its own line
     if (from) out.push({ key: `r${r.id}`, ts: from, cat, kind: 'run-start', ...head, executor: d.executor ?? null, model: d.model ?? null, effort: d.effort ?? null });
-    if (end) out.push({ key: `e${r.id}`, ts: end.ts, cat, kind: 'run-end', ...head, outcome: end.data?.outcome ?? r.state, why: end.data?.why ?? null, dod_ready: d.dod_ready ?? null, dod: end.data?.dod ?? null,
+    if (end) out.push({ key: `e${r.id}`, ts: end.ts, cat, kind: 'run-end', ...head, outcome: end.data?.outcome ?? r.state, why: end.data?.why ?? null, dod_ready: d.dod_ready ?? null, dod: end.data?.dod ?? null, pr: opened?.get(r.id) ?? null,
       images: imagePaths(`${end.data?.why ?? ''} ${end.data?.summary ?? ''}`) });
   }
+  for (const m of merges) out.push({ key: `m${m.id}`, ts: m.at, cat: 'merge', kind: 'merged', dlv: m.dlv, lane: m.lane, stages: m.stages, pr: m.pr });
   const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: endMs(r) || null }))
     .filter(c => Number.isFinite(c.start));
   ledger.forEach((e, i) => { if (e.kind === 'check-in' && e.ts) out.push({ key: `l${i}`, ts: e.ts, cat: 'checkin', kind: 'checkin', ckrun: checkinRunAt(e.ts, checkins), line: null }); });
@@ -203,12 +204,16 @@ const ANS_OFF = 'Pick an option or write your answer';
 export const answerBtn = q => `<button class="primary" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" disabled title="${ANS_OFF}">${icon('tick')}Answer</button>`;
 const SHORT = m => String(m ?? '').replace(/^claude-/, '').replace(/-\d.*$/, '');
 // cw-looks B5 (LOOK F9, F26, owner choice 9): a run or merge row is ONE quiet line - its icon (play started; done, stop, or retry for a
-// hand-off, at its end; merge for a merge), the id, the worker and lane, a note cut to the line, the time always at its right end. No
+// hand-off, at its end; merge for a merge), the id, the worker, lane and stage, a note cut to the line, the time always at its right end. No
 // pixel tag: the eye goes to the one loud row, what needs the owner. B6 (the controller's look at B5) + B7: a started run's mark is the
 // head's busy mark, the accent dot with its ring (the 12 px play read as a disclosure arrow before a row that opens nothing); the line's whole words
 // (full: the note's plain words) are its title, so a cut line is read on hover (a phone wraps it: base.css)
 const END = { done: ['done', 'ok'], stopped: ['stop', 'bad'], killed: ['stop', 'bad'], lost: ['stop', 'bad'], handoff: ['retry', 'run'] };
-const runLine = (e, ctx, ic, note, full) => `<div class="runline" title="${esc([e.run, ctx.dwarves?.[e.dwarf]?.name, e.lane, e.stage !== 'MERGE' && e.stage, full, fmtTime(e.ts)].filter(Boolean).join(' · '))}">${e.stage === 'MERGE' || e.cat === 'merge' ? icon('merge', 12) : ic === 'dot' ? '<i class="rdot" aria-hidden="true"></i>' : icon(ic, 12)}${rid(e.run)}${dwarfName(ctx.dwarves?.[e.dwarf] ?? null)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}${note ? `<span class="rnote">${note}</span>` : ''}<span class="rtime">${fmtTime(e.ts)}</span></div>`;
+const quietLine = (e, ic, who, stage, note, words) => `<div class="runline" title="${esc([...words, fmtTime(e.ts)].filter(Boolean).join(' · '))}">${ic === 'dot' ? '<i class="rdot" aria-hidden="true"></i>' : icon(ic, 12)}${who}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${stage ? ` · ${esc(stage)}` : ''}${note ? `<span class="rnote">${note}</span>` : ''}<span class="rtime">${fmtTime(e.ts)}</span></div>`;
+const runLine = (e, ctx, ic, note, full) => quietLine(e, ic, rid(e.run) + dwarfName(ctx.dwarves?.[e.dwarf] ?? null), e.stage, note, [e.run, ctx.dwarves?.[e.dwarf]?.name, e.lane, e.stage, full]);
+// a merge: the deliverable (it opens its drawer: the whole path), the lane, the stages whose work reached main, the PR
+const mergeLine = (e, ctx) => { const stages = e.stages.join(', '), as = e.pr ? ` as PR #${e.pr}` : '';
+  return quietLine(e, 'merge', `<a href="#" class="id" data-dlv="${esc(e.dlv)}" data-project="${esc(ctx.project)}">${esc(e.dlv)}</a>`, stages, `<span class="rout ok">merged</span>${line(as, ctx)}`, [e.dlv, e.lane, stages, `merged${as}`]); };
 
 const APPROVAL_SAID = { approved: 'approved once', denied: 'denied', timeout: 'no tap in time - denied' };
 const UNDO_SAID = { revoke: 'revoke the directive', stop: 'withdraw the queued run', requeue: 'put the run back on its old conditions' };
@@ -335,7 +340,9 @@ function card(e, ctx) {
     + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx, g)}</div></details>`;
   if (e.kind === 'run-start') { const w = [e.executor, SHORT(e.model), e.effort].filter(Boolean).join(' · '); return runLine(e, ctx, 'dot', esc(w), w); }
   if (e.kind === 'run-end') { const [ic, c] = END[e.outcome] ?? ['stop', 'idle'];
-    return runLine(e, ctx, ic, `<span class="rout ${c}">${esc(e.outcome ?? 'ended')}</span>${e.why ? ` ${line(e.why, ctx)}` : ''}${e.dod_ready || e.dod ? ` ${dodChips(e.dod_ready, e.dod, { evidence: true })}` : ''}`, [e.outcome ?? 'ended', e.why].filter(Boolean).join(' ')) + linePics(e.images, ctx.project, g); }
+    const did = e.pr ? `opened PR #${e.pr}` : null, said = [did, e.why].filter(Boolean);
+    return runLine(e, ctx, ic, `<span class="rout ${c}">${esc(e.outcome ?? 'ended')}</span>${said.map(x => ` ${line(x, ctx)}`).join('')}${e.dod_ready || e.dod ? ` ${dodChips(e.dod_ready, e.dod, { evidence: true })}` : ''}`, [e.outcome ?? 'ended', ...said].join(' ')) + linePics(e.images, ctx.project, g); }
+  if (e.kind === 'merged') return mergeLine(e, ctx);
   // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
   if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${line(e.closing.text, ctx)}</div>
@@ -364,7 +371,7 @@ function card(e, ctx) {
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
 export const checkinBody = (full, ctx, g) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + linePics(x.images, ctx.project, g)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
-const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'takeover', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']), RUN = new Set(['run-start', 'run-end']);
+const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'takeover', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']), RUN = new Set(['run-start', 'run-end', 'merged']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };

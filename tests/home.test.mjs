@@ -18,6 +18,7 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { renderProse } from '../engine/dash/prose.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fileUrl } from '../engine/dash/pics.mjs';
+import { mergeRounds, mergeNews } from '../engine/lib/dlvmerge.mjs';
 import { PIC_WHY } from '../engine/lib/pictext.mjs';
 import { qRows } from '../engine/dash/chatview.mjs';
 import { SERVED } from '../engine/lib/dashserved.mjs';
@@ -32,7 +33,7 @@ const FIX = [
   { key: 'c3', ts: T(4), cat: 'chat', kind: 'controller', text: `Done. Shots: ${SHOT}`, images: [SHOT] },
   { key: 'r1', ts: T(5), cat: 'run', kind: 'run-start', run: 'RUN-413', lane: 'meta-ledger', stage: 'R2', executor: 'claude', model: 'claude-opus-5-5', effort: 'high' },
   { key: 'r2', ts: T(6), cat: 'run', kind: 'run-end', run: 'RUN-399', lane: 'meta-notify', outcome: 'stopped', why: 'stalled 40 min', images: [] },
-  { key: 'm1', ts: T(7), cat: 'merge', kind: 'run-end', run: 'RUN-420', lane: 'mq', stage: 'MERGE', outcome: 'done', why: null, images: [] },
+  { key: 'm1', ts: T(7), cat: 'merge', kind: 'merged', dlv: 'DLV-9', lane: 'meta-ledger', stages: ['R1', 'R2'], pr: 41 },
   { key: 'q1', ts: T(8), cat: 'needs', kind: 'question', id: 'Q-17', project: 'kestrel', title: 'Plan tab: where does the forecast sit?', lane: 'meta-plan',
     options: [{ key: 'a', text: 'top strip' }, { key: 'b', text: 'own card' }], recommend: { key: 'a', why: 'one glance' } },
   { key: 'a1', ts: T(9), cat: 'needs', kind: 'approval', title: 'Force-push needs you', text: 'RUN-413 will rebase the branch.', command: 'git push --force-with-lease origin feat/x', timeout_min: 30 },
@@ -60,11 +61,17 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   ];
   const ledger = [{ kind: 'check-in', ts: T(6), headline: 'reviewed RUN-5', subs: [] }, { kind: 'other', ts: null, headline: '# heading', subs: [] },
     { kind: 'minor', ts: T(7), headline: 'nothing new', subs: [] }];
+  // DLV-1: RUN-5's work, its PR opened by RUN-8 at 5 and merged at 11
+  const merges = mergeNews(mergeRounds({ id: 'DLV-1', data: { lane: 'gen' }, history: [{ seq: 1, ev: 'create', ts: T(3.5), data: { run: 'RUN-5' } }, { seq: 2, ev: 'pr', ts: T(4.9), data: { number: 41, run: 'RUN-8' } },
+    { seq: 3, ev: 'merged', ts: T(12), data: { how: 'pr', pr: 41, url: 'https://github.com/o/r/pull/41', merged_at: T(11) } }] }), id => runs.find(r => r.id === id)?.data.stage);
   const needs = [{ type: 'question', id: 'Q-1', title: 'pick', created: T(8), options: [] }];
-  const ev = homeEvents({ thread, runs, ledger, needs });
+  const ev = homeEvents({ thread, runs, merges, opened: new Map([['RUN-8', 41]]), ledger, needs });
   assert.deepEqual(ev.map(e => [e.cat, e.kind]), [
-    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['merge', 'run-start'], ['merge', 'run-end'],
-    ['run', 'run-start'], ['run', 'run-end'], ['checkin', 'checkin'], ['needs', 'question'], ['run', 'run-end'], ['chat', 'stop']]);
+    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['run', 'run-start'], ['run', 'run-end'],
+    ['run', 'run-start'], ['run', 'run-end'], ['checkin', 'checkin'], ['needs', 'question'], ['run', 'run-end'], ['merge', 'merged'], ['chat', 'stop']]);
+  // the one merge row is the recorded merge, at GitHub's time; the MERGE run that ended six minutes before it only opened the PR
+  assert.deepEqual(ev.filter(e => e.cat === 'merge'), [{ key: 'mDLV-1#1', ts: T(11), cat: 'merge', kind: 'merged', dlv: 'DLV-1', lane: 'gen', stages: ['R1'], pr: 41 }]);
+  assert.equal(ev.find(e => e.kind === 'run-end' && e.run === 'RUN-8').pr, 41, 'the MERGE run says which PR it opened');
   assert.deepEqual([ev[2].name, ev[3].name], ['norn_boot', 'norn_status'], 'controller-window L3: one row per tool, the MCP prefix dropped');
   assert.deepEqual([ev[2].done, ev[3].done], [true, true], 'the turn\'s end closes a tool left without a result');
   assert.deepEqual(ev[4].images, [SHOT], 'images named in the controller text (not the .txt)');
@@ -375,18 +382,19 @@ test('B4 the refused row\'s Retry, the "/" list, the head\'s note and the picker
   assert.match(base, /\.hnote\{[^}]*border:0/, 'no box round the note'); assert.match(base, /\.hfoot\{[^}]*white-space:normal/, 'the last sentence wraps, never cut');
 });
 
-// cw-looks B5 (RM-b-99, LOOK F9 F10 F26, owner choice 9): the thread's rows. A run or merge row is ONE quiet line - its icon, the run's
-// id, the worker and lane, the time at the right end - in "everything" and under "runs" alike (no second look); a question draws the
+// cw-looks B5 (RM-b-99, LOOK F9 F10 F26, owner choice 9): the thread's rows. A run or merge row is ONE quiet line - its icon, its id (the
+// run's, the merged deliverable's), the worker, lane and stage, the time at the right end - in "everything" and under "runs" alike (no second look); a question draws the
 // inbox card's option rows (one function) and its one Answer; only a row that needs the owner keeps a band
 const rowOf = (html, key) => html.match(new RegExp(`<li class="ev [^"]*"[^>]*data-key="${key}">[\\s\\S]*?</li>`))?.[0] ?? '';
 const dashSrc = f => fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', f), 'utf8');
 test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, the time at the right end; no pixel tag, the same under "runs"', () => {
   const ev = [...FIX.filter(e => e.cat === 'run' || e.cat === 'merge'), { key: 'r3', ts: T(7.2), cat: 'run', kind: 'run-end', run: 'RUN-413', lane: 'meta-ledger', outcome: 'done', why: null, images: [] },
-    { key: 'm0', ts: T(7.5), cat: 'merge', kind: 'run-start', run: 'RUN-421', lane: 'mq', stage: 'MERGE', dwarf: 'D1' }];
+    { key: 'r4', ts: T(7.5), cat: 'run', kind: 'run-start', run: 'RUN-421', lane: 'mq', stage: 'MERGE', dwarf: 'D1' },
+    { key: 'r5', ts: T(7.6), cat: 'run', kind: 'run-end', run: 'RUN-421', lane: 'mq', stage: 'MERGE', outcome: 'done', why: null, pr: 41, images: [] }];
   const at = k => fmtTime(ev.find(e => e.key === k).ts), cx = f => ({ project: 'kestrel', filter: f, dwarves: { D1: { id: 'D1', name: 'Vondrak Torchgrip' } } });
   const all = renderThread(ev, cx('all'));
   // B6 (controller's look at B5): a started run's mark is the filled dot of the head's state in the running colour (play read as a disclosure arrow)
-  for (const [k, ic] of [['r1', 'dot'], ['r2', 'stop'], ['r3', 'done'], ['m1', 'merge'], ['m0', 'merge']]) {
+  for (const [k, ic] of [['r1', 'dot'], ['r2', 'stop'], ['r3', 'done'], ['m1', 'merge'], ['r4', 'dot'], ['r5', 'done']]) {
     const row = rowOf(all, k), lead = /<div class="runline" title="([^"]+)">/.exec(row), first = ic === 'dot' ? '<i class="rdot" aria-hidden="true"></i>' : icon(ic, 12);
     assert.equal(row.split('class="runline"').length, 2, `${k}: one line ${row}`);
     assert.ok(lead && row.slice(lead.index + lead[0].length).startsWith(first), `${k}: the ${ic} mark first ${row}`);
@@ -398,8 +406,12 @@ test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, 
   assert.match(rowOf(all, 'r1'), /data-rid="RUN-413"[\s\S]*<b>meta-ledger<\/b>/); assert.doesNotMatch(rowOf(all, 'r1'), /<svg/, 'no play triangle before a row that opens nothing');
   // B6: a cut line keeps its whole words in its title (hover); on a phone the note wraps instead of being cut
   assert.match(rowOf(all, 'r1'), /class="runline" title="RUN-413 · meta-ledger · R2 · claude · opus · high · [^"]+"/, 'the started run\'s whole words');
-  assert.match(rowOf(all, 'r2'), /class="runline" title="[^"]*stopped [^"]*stalled[^"]*"/, 'the end\'s outcome and why, whole'); assert.match(rowOf(all, 'm0'), /Vondrak Torchgrip/, 'the worker');
+  assert.match(rowOf(all, 'r2'), /class="runline" title="[^"]*stopped [^"]*stalled[^"]*"/, 'the end\'s outcome and why, whole'); assert.match(rowOf(all, 'r4'), /Vondrak Torchgrip/, 'the worker');
   assert.match(rowOf(all, 'r2'), /<span class="rnote"><span class="rout bad">stopped<\/span> [^]*stalled [^]*40.min/, 'an end says its outcome and why on the line');
+  // the merge names its deliverable (the drawer), its lane, the stages that reached main and the PR; the MERGE run says what it did
+  assert.match(rowOf(all, 'm1'), /<a href="#" class="id" data-dlv="DLV-9" data-project="kestrel">DLV-9<\/a> <b>meta-ledger<\/b> · R1, R2<span class="rnote"><span class="rout ok">merged<\/span>[^]* as [^]*PR #41/);
+  assert.match(rowOf(all, 'm1'), /title="DLV-9 · meta-ledger · R1, R2 · merged as PR #41 · [^"]+"/); assert.doesNotMatch(rowOf(all, 'm1'), /data-rid/);
+  assert.match(rowOf(all, 'r5'), / · MERGE<span class="rnote"><span class="rout ok">done<\/span>[^]*>opened [^]*PR #41/); assert.match(rowOf(all, 'r5'), /title="RUN-421 · mq · MERGE · done opened PR #41 · /);
   const css = dashSrc('css/base.css');
   assert.match(css, /\.ev-runline\{[^}]*\}/); assert.match(css, /\.runline\{[^}]*white-space:nowrap/); assert.match(css, /\.runline \.rnote\{[^}]*text-overflow:ellipsis/);
   assert.match(css, /\.runline \.rdot\{[^}]*background:var\(--accent\);box-shadow:0 0 0 2px var\(--accent-bg\)/, 'B7: the dot is the window head\'s busy mark');

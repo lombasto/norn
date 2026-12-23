@@ -64,7 +64,7 @@ import { icon } from './icons.mjs';
 import { esc } from './cells.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
 /** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
-export const FEED_KEYS = ['records', 'runs', 'state'];
+export const FEED_KEYS = ['records', 'runs', 'deliverables', 'state'];
 const VIEWS = [['needs', 'Needs you', 'bell'], ['now', 'Now', 'play'], ['orders', 'Orders', 'orders'], ['resolved', 'Resolved', 'done']];
 /** a link's hash -> the question id it opens the window on (#q=Q-n, a home's Q-b-n too), else null */
 export const questionOf = h => /^#q=(Q-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/.exec(h ?? '')?.[1] ?? null;

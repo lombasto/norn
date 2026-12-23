@@ -13,6 +13,8 @@ import { stopRunAsync } from '../../lib/stop.mjs';
 import { realPath } from '../../lib/config.mjs';
 import { dwarfOf, doerOf } from '../../lib/crew.mjs';
 import { limitLines, openLimits, limitKey } from '../../lib/limitgate.mjs';
+import { mergeRoundsOf, openedBy } from '../../lib/deliverables.mjs';
+import { mergeNews } from '../../lib/dlvmerge.mjs';
 import { readAuth, loginCommand } from '../../lib/authguard.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { readdirA } from '../../lib/fsnap.mjs';
@@ -168,7 +170,8 @@ export default cx => {
     const s = st(p), runs = runsOf(s), lines = readThread(p.state).items, seg = threadState(lines).seg;
     // a card with no created time sits in the thread at its record's last event
     const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
-    const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), ledger: await ledgerOf(p), needs });
+    const merges = mergeNews(mergeRoundsOf(p.state), id => s.items[id]?.data?.stage);
+    const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), merges, opened: openedBy(p.state), ledger: await ledgerOf(p), needs });
     // home-speed S1: each dwarf of the thread once (its rows carry the id): name and look, as crew.mjs dwarfOf gives them
     const byId = new Map(runs.map(r => [r.id, r])), dwarves = {};
     for (const e of events) if (e.dwarf && !dwarves[e.dwarf]) dwarves[e.dwarf] = dwarfOf(byId.get(e.run));

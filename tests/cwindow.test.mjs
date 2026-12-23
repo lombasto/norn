@@ -460,7 +460,7 @@ const FEED = { events: [
   { key: 'c4', ts: '2026-12-07T10:00:00.000Z', cat: 'chat', kind: 'you', text: 'hello' },
   { key: 'rRUN-b-1', ts: '2026-12-07T10:01:00.000Z', cat: 'run', kind: 'run-start', run: 'RUN-b-1' },
   { key: 'l3', ts: '2026-12-07T10:02:00.000Z', cat: 'checkin', kind: 'checkin', line: null },
-  { key: 'rRUN-b-2', ts: '2026-12-07T10:03:00.000Z', cat: 'merge', kind: 'run-start', run: 'RUN-b-2', stage: 'MERGE' }],
+  { key: 'mDLV-b-2#1', ts: '2026-12-07T10:03:00.000Z', cat: 'merge', kind: 'merged', dlv: 'DLV-b-2', lane: 'x', stages: ['S1'], pr: 7 }],
   status: { busy: false, norn_commands: { status: 'what runs now' }, commands: [] }, needs_you: 2, approvals: 1 };
 const spyView = () => { const v = { sides: [], statuses: [], filters: [], backs: 0 }; return Object.assign(v, { side: e => v.sides.push(e), status: s => v.statuses.push(s), filter: f => v.filters.push(f), back: () => { v.backs++; } }); };
 const filterBtn = (cw, f) => cw.el.find(c => c.dataset.cwf === f);
@@ -485,7 +485,7 @@ test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the wi
   // the index: the window reads GET /api/home for its project and hands it to the one chatView
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /home: p => get\(`\/api\/home\?project=\$\{encodeURIComponent\(p\)\}`\)/, 'the window\'s read'); assert.match(html, /view: chatView/, 'the conversation\'s own side / status / filter');
-  assert.match(html, /FEED_KEYS\.includes\(x\)/, 'poked on the feed\'s keys'); assert.deepEqual(FEED_KEYS, ['records', 'runs', 'state']); assert.match(html, /cwin\.feedPoke\(\)/);
+  assert.match(html, /FEED_KEYS\.includes\(x\)/, 'poked on the feed\'s keys'); assert.deepEqual(FEED_KEYS, ['records', 'runs', 'deliverables', 'state']); assert.match(html, /cwin\.feedPoke\(\)/);
 });
 
 test('X2a the window\'s filter `runs` hides the chat rows and is kept over a reload', () => {

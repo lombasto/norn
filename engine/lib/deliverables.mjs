@@ -14,7 +14,7 @@ import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { atomicWrite, autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, prWaits, rerunOf } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, mergeNews, mergeWords, openedPrs, prWaits, rerunOf } from './dlvmerge.mjs';
 import { memo } from './livestate.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
@@ -47,6 +47,8 @@ export const loadDeliverables = stateDir => {
 /** every round of a project's deliverables (dlvmerge.mjs mergeRounds): what norn runstats, norn cv, norn usage, the Dwarves and the Spend page count as merged. The same array until the log grows
  *  under the dashboard's store */
 export const mergeRoundsOf = stateDir => memo(`rounds ${path.resolve(stateDir)}`, () => Object.values(loadDeliverables(stateDir)).flatMap(mergeRounds));
+/** dlvmerge.mjs openedPrs of a project's deliverables, kept as mergeRoundsOf is */
+export const openedBy = stateDir => memo(`opened ${path.resolve(stateDir)}`, () => openedPrs(Object.values(loadDeliverables(stateDir))));
 
 // ---------- install receipts: the newest file matching the configured globs ----------
 function expandGlob(pattern) {
