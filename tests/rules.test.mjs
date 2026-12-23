@@ -36,7 +36,8 @@ function fx() {
     '- Never start a long run while `${root}/.superpowers/QUIET` is on.', // 9: a runtime flag file, never tracked (path not found, low)
     ''].join('\n'));
   w(path.join(repo, 'CLAUDE.md'), '@AGENTS.md\n');
-  w(path.join(repo, 'rules', 'common.md'), [`${TRAILER}, ever.`, 'SPEED MODE switches (dashboard Settings): A on, B on, C on, D on - an OFF item does not apply. <!-- policy:speed_mode -->', ''].join('\n'));
+  w(path.join(repo, 'rules', 'common.md'), [`${TRAILER}, ever.`, 'Controller hand-off: start no new step past ~270k; hand off at ~300k; never past ~350k. <!-- policy:context.controller -->',
+    'SPEED MODE switches (dashboard Settings): A on, B on, C on, D on - an OFF item does not apply. <!-- policy:speed_mode -->', ''].join('\n'));   // the last: a marker the policy no longer writes
   w(path.join(repo, 'tests', 'lean.test.mjs'), '// a test\n');
   w(path.join(repo, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny: ['Bash(uv sync:*)', 'Bash(rm -rf /:*)'] } }, null, 1));
   w(path.join(repo, 'docs', 'gone.md'), '# once here\n');
@@ -47,7 +48,7 @@ function fx() {
   const said = ['no attribution trailers on commits, I said this already', 'again: commits carry no attribution trailers', 'still seeing attribution trailers on commit messages - never add them'];
   said.forEach(t => record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: t, via: 'chat' } }));
   record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'ship the island before the beam lane', via: 'chat' } });
-  const p = { name: 'kestrel', root: fwd(repo), state, project_dir: path.join(base, 'proj'), rules_read_whole: [path.join(repo, 'rules', 'common.md')], policy: { speed_mode: { A: true, B: false, C: true, D: true } } };
+  const p = { name: 'kestrel', root: fwd(repo), state, project_dir: path.join(base, 'proj'), rules_read_whole: [path.join(repo, 'rules', 'common.md')], policy: { context: { controller: { no_new_step_k: 90, handoff_k: 110, hard_max_k: 150 } } } };
   return { p, repo, home, state };
 }
 const view = (f, o = {}) => instructionsView(f.p, { home: f.home, git: false, standing: null, ...o });
@@ -77,7 +78,8 @@ test('the rule ledger: one home per rule, its enforcement linked to the real fil
   assert.equal(pm.enforcement.kind, 'prose');
   assert.equal(pm.enforcement.by_choice, true);
   assert.ok(!pm.text.includes('<!--'), 'the marker is not shown');
-  assert.equal(at('SPEED MODE').enforcement.kind, 'gate', 'a policy-generated line is enforced by the policy');
+  assert.equal(at('Controller hand-off').enforcement.kind, 'gate', 'a policy-generated line is enforced by the policy');
+  assert.equal(at('SPEED MODE').enforcement.kind, 'prose', 'a line whose marker the policy no longer writes is a line by hand');
   assert.equal(L.counts.enforced, L.rules.filter(r => r.state === 'enforced').length);
   // every finding is one advisory record
   for (const a of v.rules.advisories) { assert.match(a.id, /^A-[0-9a-f]{10}$/); assert.equal(a.phase, 'P3'); assert.ok(SEVERITIES.includes(a.severity) && TIERS.includes(a.fix.tier)); }
@@ -90,7 +92,7 @@ test('the rule ledger: one home per rule, its enforcement linked to the real fil
 test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a rule pointing at a file that is gone', () => {
   const f = fx(), v = view(f), d = v.rules.advisories.filter(a => a.key.startsWith('rule-drift'));
   assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.places[0].line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
-  assert.ok(d.some(a => a.key === 'rule-drift-policy' && /B OFF/.test(a.fix.patch ?? a.why)), 'the line says B on, the policy says B off');
+  assert.deepEqual(d.filter(a => a.key === 'rule-drift-policy').map(a => a.fix.patch), ['Controller hand-off: start no new step past ~90k; hand off at ~110k; never past ~150k. <!-- policy:context.controller -->'], 'the line says 300k, the policy says 110k; no drift where the policy writes no line');
   assert.ok(d.some(a => a.key === 'rule-drift-path' && a.places[0].line === 7 && /docs\/gone\.md/.test(a.why)), 'hole 4: points at code that is gone');
 });
 

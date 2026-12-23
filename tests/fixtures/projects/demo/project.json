@@ -216,7 +216,6 @@
       }
     },
     "critical_lanes": [],
-    "critical_effort": "medium",
     "context": {
       "implementer": {
         "no_new_step_k": 170,
@@ -240,9 +239,6 @@
       }
     },
     "iteration": {
-      "round_estimate_default": 2,
-      "escalation_multiplier": 2,
-      "escalation_action": "raise effort",
       "wall_time_multiplier": 2
     },
     "cadence": {

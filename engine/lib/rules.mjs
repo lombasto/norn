@@ -121,10 +121,11 @@ function ciFired(state) {
   const r = (j?.runs || []).filter(x => x.status === 'completed' && x.createdAt).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
   return r ? { at: r.createdAt, what: `the suite in CI: ${r.conclusion}` } : null;
 }
-/** a rule's text -> its enforcement { kind, target, path, by_choice?, policy? } and fired { at, what } | null */
-function enforcementOf(lines, E, p) {
+/** a rule's text -> its enforcement { kind, target, path, by_choice?, policy? } and fired { at, what } | null; gens = the policy's generated lines */
+function enforcementOf(lines, E, p, gens) {
   const raws = lines.map(l => l.raw), low = raws.join('\n').toLowerCase(), ticks = [...low.matchAll(/`([^`\n]{3,})`/g)].map(m => m[1].trim());
-  const mark = raws.map(r => r.match(MARK_RE)?.[1]).find(Boolean);
+  // only a marker the policy writes: a rule file may still hold a line whose marker is gone, and no Save updates that one
+  const mark = raws.map(r => r.match(MARK_RE)?.[1]).find(k => k && Object.hasOwn(gens, k));
   if (mark) return { e: { kind: 'gate', target: `policy ${mark}`, path: p.project_dir ? fwd(path.join(p.project_dir, 'project.json')) : null, policy: mark }, fired: null };
   const deny = E.deny.find(d => low.includes(d.match));
   if (deny) return { e: { kind: 'deny', target: deny.name, path: deny.path }, fired: null };
@@ -344,10 +345,10 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
     // a group a register row covers is that row's rule (its id, its home first, its guarantor); else an unregistered rule (R-<hash>)
     const x = R?.rows ? ls.map(l => rowFor(R, l)).find(r => r && !taken.has(r.w.id)) : null;
     if (x) { taken.add(x.w.id); const i = ls.findIndex(l => rowFor(R, l) === x); ls.unshift(...ls.splice(i, 1)); }
-    const home0 = ls[0], found = enforcementOf(ls, E, p), g = x ? gOf(x.w) : null, { e, fired } = x ? { e: gEnf(x, g), fired: null } : found;
+    const home0 = ls[0], found = enforcementOf(ls, E, p, gens), g = x ? gOf(x.w) : null, { e, fired } = x ? { e: gEnf(x, g), fired: null } : found;
     const homes = [...new Map(ls.map(l => [lc(l.path), l])).values()].map(l => ({ path: l.path, line: l.line, row: l.row, kind: l.kind }));
     // a policy-marked placeholder line ({{policy}}) shows the line the policy generates
-    const id = x ? x.w.id : 'R-' + sha(words(home0.text).join(' ')).slice(0, 8), shown = e.policy && gens[e.policy] && !/[a-z]{3}/i.test(home0.text.replace(/\{\{[^}]*\}\}/g, '')) ? gens[e.policy] : home0.text;
+    const id = x ? x.w.id : 'R-' + sha(words(home0.text).join(' ')).slice(0, 8), shown = e.policy && !/[a-z]{3}/i.test(home0.text.replace(/\{\{[^}]*\}\}/g, '')) ? gens[e.policy] : home0.text;
     rules.push({ id, text: shown.length > 300 ? shown.slice(0, 297) + '...' : shown, home: homes[0], homes, enforcement: e, fired, repeats: 0, cluster: null,
       state: (x ? g.on : e.kind !== 'prose') ? 'enforced' : 'prose', ...(x ? regRule(x, g, found.e) : R?.reg ? { unregistered: true } : {}) });
     if (x && !x.w.guarantor?.ids.length && found.e.kind !== 'prose') adv.push(advisory({ phase: 'P3', check: 'H1', key: 'guarantor-found', severity: 'low', surface: 'register row', subject: x.w.id,
@@ -363,7 +364,8 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
       if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
         why: `says it is enforced (a hook / deny rule / gate) but no hook, deny rule, test or gate for it exists: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'add the enforcement it names, or drop the claim', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } }));
       const k = l.raw.match(MARK_RE)?.[1];
-      if (k && ['speed_mode', 'iteration'].concat(Object.keys(gens).filter(x => x.startsWith('context.'))).includes(k) && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
+      // the context lines alone: the executors and checkin lines also say what the machine budget holds, and gens is made without it
+      if (k?.startsWith('context.') && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
         why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->`, kind: 'ready' } }));
     }
   }

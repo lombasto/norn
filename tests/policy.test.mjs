@@ -1,7 +1,9 @@
 // Port of meta/dash/tests/policy.test.mjs onto the engine policy (machine budget vs project policy, design D11).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, onlyChanged, writeBudget, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
 import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -17,7 +19,7 @@ test('every setting has one home, help text, recommended value and cost line; sc
     for(const f of ['label','help','recommended','cost','group'])assert.ok(s[f]!==undefined&&s[f]!=='',s.key+' '+f);
     assert.ok(Array.isArray(s.readers)&&s.readers.length,s.key+' readers');
   }
-  for(const g of ['agents','executors','context','iteration','budget','cadence','speed'])assert.ok(SETTINGS.some(s=>s.group===g),g);
+  for(const g of ['agents','executors','context','iteration','budget','cadence'])assert.ok(SETTINGS.some(s=>s.group===g),g);
   const v=settingsView(merged(budget(),policy()));
   assert.equal(v.find(s=>s.key==='policy.context.implementer.handoff_k').value,300,'defaults fill a missing policy block');
   assert.equal(v.find(s=>s.key==='weekly_stop_pct').value,95);
@@ -25,55 +27,50 @@ test('every setting has one home, help text, recommended value and cost line; sc
   assert.equal(v.find(s=>s.key==='policy.cadence.checkin_interval_min').home,'project.json policy.cadence.checkin_interval_min');
   assert.equal(v.find(s=>s.key==='max_codex').home,'machine budget.json max_codex');
   // D11: account-wide limits are machine scope, rules are project scope
-  for(const k of ['max_claude_workers','max_codex','weekly_stop_pct','calib_pct','checkin_model','desired_burn_pct_per_h'])assert.equal(scopeOf(k),'machine',k);
-  for(const k of ['policy.speed_mode.A','policy.context.runner.handoff_k','policy.pr.stuck_h'])assert.equal(scopeOf(k),'project',k);
+  for(const k of ['max_claude_workers','max_codex','weekly_stop_pct','calib_pct','checkin_model','usage_rate_cap_pct_per_h'])assert.equal(scopeOf(k),'machine',k);
+  for(const k of ['policy.critical_lanes','policy.context.runner.handoff_k','policy.pr.stuck_h'])assert.equal(scopeOf(k),'project',k);
 });
 
 test('applySettings validates (400) and changes only the named keys; split returns the two files',()=>{
   const b=merged(budget(),policy());
-  const out=applySettings(b,{'policy.context.implementer.handoff_k':310,'max_sol':4,'policy.speed_mode.D':false,'policy.executors.review.executor':'kestrel-implementer'},{agents:['kestrel-implementer','kestrel-planner','kestrel-runner']});   // a project's own agents (META-OOTB F-2: extra.agents)
-  assert.equal(out.policy.context.implementer.handoff_k,310);assert.equal(out.max_sol,4);assert.equal(out.policy.speed_mode.D,false);
+  const out=applySettings(b,{'policy.context.implementer.handoff_k':310,'max_sol':4,'policy.pr.auto_merge':false,'policy.executors.review.executor':'kestrel-implementer'},{agents:['kestrel-implementer','kestrel-planner','kestrel-runner']});   // a project's own agents (META-OOTB F-2: extra.agents)
+  assert.equal(out.policy.context.implementer.handoff_k,310);assert.equal(out.max_sol,4);assert.equal(out.policy.pr.auto_merge,false);
   assert.equal(out.policy.executors.review.executor,'kestrel-implementer');assert.equal(out.policy.lanes.x.note,'kept','untouched keys survive');
   assert.equal(b.max_sol,5,'input not mutated');
-  const s=split(out);assert.equal(s.budget.max_sol,4);assert.equal(s.budget.policy,undefined);assert.equal(s.policy.speed_mode.D,false);
+  const s=split(out);assert.equal(s.budget.max_sol,4);assert.equal(s.budget.policy,undefined);assert.equal(s.policy.pr.auto_merge,false);
   const bad=[{'nope':1},{'max_codex':99},{'policy.context.implementer.handoff_k':95,'policy.context.implementer.no_new_step_k':100},
-    {'policy.speed_mode.A':'yes'},{'policy.executors.review.effort':'max'},{'policy.agents.max_lane_writers':2},
+    {'policy.pr.auto_merge':'yes'},{'policy.executors.review.effort':'max'},{'policy.agents.max_lane_writers':2},
     {'policy.cadence.checkin_interval_min':3},{'policy.critical_lanes':'gen'},{'max_astra':6},{'calib_pct':101}];
   for(const c of bad)assert.throws(()=>applySettings(b,c),e=>e.status===400,JSON.stringify(c));
 });
 
-// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days, dispatch_window.max); a file of before that still holds one
-const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2,'policy.dispatch_window.max':8};
-test('a budget or project file that still holds a setting that went loads and saves: no row shows it, setting it is refused, the save keeps the rest',()=>{
-  const b=merged(budget(),policy());
+// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days, dispatch_window.max; then the ones only
+// the generated policy lines named); a file of before that still holds one
+const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2,'policy.dispatch_window.max':8,desired_burn_pct_per_h:0.7,'policy.critical_effort':'low',
+  'policy.fallbacks.claude_over_guard':'wait','policy.fallbacks.codex_down':'agy','policy.iteration.round_estimate_default':7,'policy.iteration.escalation_multiplier':4,
+  'policy.iteration.escalation_action':'re-scope','policy.iteration.escalation_effort':'low','policy.speed_mode.A':false,'policy.speed_mode.B':false,'policy.speed_mode.C':false,'policy.speed_mode.D':false};
+test('a budget or project file that still holds a setting that went loads and saves: no row and no generated line shows it, setting it is refused, the save keeps the rest',()=>{
+  const b=merged(budget(),policy()),shown=()=>[settingsView(b),generatedLines(b)],was=shown();
   for(const [k,v] of Object.entries(GONE)){const ps=k.split('.');let o=b;for(const p of ps.slice(0,-1))o=(o[p]??={});o[ps.at(-1)]=v;}
-  const rows=settingsView(b).map(s=>s.key),out=applySettings(b,{max_sol:4});
-  for(const [k,v] of Object.entries(GONE)){assert.ok(!rows.includes(k),k);assert.equal(getPath(out,k),v,k+' stays in its file');
+  assert.deepEqual(shown(),was,'the rows and the generated lines are those of a file without them');
+  const changes={max_sol:4,'policy.iteration.wall_time_multiplier':3},next=onlyChanged(b,changes,applySettings(b,changes)),file=path.join(mkTmp('meta-pol-'),'budget.json');
+  assert.equal(writeBudget(file,split(b).budget,next),true);
+  const out=merged(JSON.parse(fs.readFileSync(file,'utf8')),split(next).policy);   // the two files after the save
+  for(const [k,v] of Object.entries(GONE)){assert.ok(!SETTINGS.some(s=>s.key===k),k);assert.equal(getPath(out,k),v,k+' stays in its file');
     assert.throws(()=>applySettings(b,{[k]:v}),e=>e.status===400&&/Unknown setting/.test(e.message),k);}
-  assert.equal(out.max_sol,4);assert.equal(out.weekly_stop_pct,95);
-  assert.doesNotMatch(Object.values(generatedLines(b)).join('\n'),/reserve/);
+  assert.equal(out.max_sol,4);assert.equal(out.weekly_stop_pct,95);assert.equal(out.policy.iteration.wall_time_multiplier,3);
 });
 
 test('generated prompt lines come from the policy and rewrite only marked lines',()=>{
-  const p=merged(budget(),structuredClone(POLICY_DEFAULTS));p.policy.context.implementer.handoff_k=310;p.policy.iteration.escalation_multiplier=3;
+  const p=merged(budget(),structuredClone(POLICY_DEFAULTS));p.policy.context.implementer.handoff_k=310;p.policy.iteration.wall_time_multiplier=3;
   const lines=generatedLines(p);
-  assert.match(lines['context.implementer'],/past ~270k; at ~310k/);assert.match(lines['iteration'],/~3x its round estimate/);
-  assert.match(lines['checkin'],/weekly guard 95 %, desired burn 0.4 %\/h/,'machine keys feed the check-in line');
+  assert.match(lines['context.implementer'],/past ~270k; at ~310k/);assert.match(lines['checkin'],/a run past 3x its time budget/);
+  assert.match(lines['checkin'],/weekly guard 95 %, rate cap 0.43 %\/h/,'machine keys feed the check-in line');
   const doc='keep 1\nHANDOFF: old ~90k ~110k <!-- policy:context.implementer -->\nkeep 2 <!-- policy:unknown -->\n';
   const r=rewriteMarked(doc,lines);
   assert.equal(r.text.split('\n')[0],'keep 1');assert.match(r.text.split('\n')[1],/~310k.*<!-- policy:context\.implementer -->$/);
   assert.deepEqual(r.changed,['context.implementer']);assert.deepEqual(r.unknown,['unknown']);
-  assert.equal(rewriteMarked('a\r\nb <!-- policy:iteration -->\r\n',lines).text.split('\r\n').length,3,'CRLF kept');
-});
-
-// META-TEND P2 (owner Q3): "raise effort" names its step - policy.iteration.escalation_effort (default xhigh), in the generated rule line
-test('escalation_effort: default xhigh, settable to an effort, named in the generated iteration line',()=>{
-  assert.equal(POLICY_DEFAULTS.iteration.escalation_effort,'xhigh');
-  const p=merged(budget(),structuredClone(POLICY_DEFAULTS));
-  assert.match(generatedLines(p)['iteration'],/first: raise effort to xhigh/);
-  const r=applySettings(p,{'policy.iteration.escalation_effort':'high'});
-  assert.equal(r.policy.iteration.escalation_effort,'high');
-  assert.throws(()=>applySettings(p,{'policy.iteration.escalation_effort':'max'}),e=>e.status===400);
+  assert.equal(rewriteMarked('a\r\nb <!-- policy:checkin -->\r\n',lines).text.split('\r\n').length,3,'CRLF kept');
 });
 
 test('NORN-CTX-1M: a _1m context row takes up to 1000k, a plain row keeps its 400k cap',()=>{

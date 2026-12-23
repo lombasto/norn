@@ -126,7 +126,7 @@ export async function fixture(extra = {}) {
   const liveUsage = path.join(root, 'live-usage.json');
   fs.writeFileSync(liveUsage, JSON.stringify({ seven_day_pct: 96, at_utc: new Date().toISOString() }));
   const target = path.join(root, 'kestrel-implementer.md'), rules = path.join(root, 'DECISION-RULES.md');
-  fs.writeFileSync(target, 'a\nHANDOFF: old <!-- policy:context.implementer -->\nb\n'); fs.writeFileSync(rules, 'D. old <!-- policy:iteration -->\n');
+  fs.writeFileSync(target, 'a\nHANDOFF: old <!-- policy:context.implementer -->\nb\n'); fs.writeFileSync(rules, 'D. old <!-- policy:checkin -->\n');
   pa.policy_targets = [target, rules, path.join(root, 'missing.md')];
   const counts = { ticks: 0, intervals: [] };
   const platform = { tick: async () => ({ pid: ++counts.ticks }), setInterval: async m => { counts.intervals.push(m); return { ok: true, interval: 'PT' + m + 'M' }; } };

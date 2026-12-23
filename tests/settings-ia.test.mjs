@@ -41,21 +41,21 @@ test('settingsView rows carry their section and the machinery default (modified-
   assert.equal(by['policy.context.implementer.handoff_k'].default, 300); assert.equal(by['policy.context.implementer.handoff_k'].modified, true);
   assert.equal(by['policy.context.planner.handoff_k'].modified, false);
   assert.equal(by['max_codex'].default, undefined, 'machine key without a machinery default'); assert.equal(by['max_codex'].modified, false);
-  assert.equal(by['desired_burn_pct_per_h'].default, 0.4);
+  assert.equal(by['checkin_max_quiet_min'].default, 60);
   assert.equal(by['max_glm'].default, 1);
 });
 
 test('search filters rows by label, key, help, value and @modified; empty query matches all', () => {
-  const rows = settingsView({ max_codex: 3, policy: { critical_effort: 'medium' } }, { providers: PV });
+  const rows = settingsView({ max_codex: 3, policy: { critical_lanes: ['render'] } }, { providers: PV });
   const hits = q => rows.filter(s => matchText(searchText(s), q, s.modified)).map(s => s.key);   // as the browser filters: data-search + data-mod
   assert.equal(hits('').length, rows.length);
   assert.deepEqual(hits('max_codex'), ['max_codex']);
   assert.ok(hits('hand-off').every(k => /^policy\.(context|sizing)\./.test(k)) && hits('hand-off').length >= 4);   // sizing: measured against the hand-off mark (WORK-SIZING S1)
   assert.ok(hits('HAND-OFF').length === hits('hand-off').length, 'case-insensitive');
-  assert.deepEqual(hits('@modified'), ['policy.critical_effort']);
-  assert.deepEqual(hits('@modified critical'), ['policy.critical_effort']);
+  assert.deepEqual(hits('@modified'), ['policy.critical_lanes']);
+  assert.deepEqual(hits('@modified critical'), ['policy.critical_lanes']);
   assert.deepEqual(hits('no such setting zzz'), []);
-  assert.ok(hits('fallback codex').includes('policy.fallbacks.codex_down'), 'all words must match');
+  assert.deepEqual(hits('fallback fable'), ['policy.fallbacks.fable_unavailable'], 'all words must match');
 });
 
 const html2controls = html => [...html.matchAll(/<(input|select)\b([^>]*)>/g)].map(m => Object.fromEntries([...m[2].matchAll(/([a-z-]+)="([^"]*)"/g)].map(a => [a[1], a[2]])))
@@ -114,15 +114,17 @@ test('save round-trip: every rendered control keeps its key; changing it writes 
 });
 
 test('the Settings tab renders categories from the schema: left nav, search box, help per row, modified marker + reset, danger zone', async () => {
-  const f = await fixture({ project: { policy: { lanes: {}, critical_effort: 'medium' } } });
+  // speed_mode, codex_down, desired_burn_pct_per_h: settings that went, still in the files of a project and a machine of before
+  const f = await fixture({ project: { policy: { lanes: {}, checkin: { merge_effort: 'high' }, speed_mode: { A: false }, fallbacks: { codex_down: 'agy' } } }, budget: { desired_burn_pct_per_h: 0.7 } });
   try {
     const d = await loadTab('settings', 'kestrel', async r => (await f.get(r)).data);
     assert.deepEqual(d.sections.map(c => c.id), SECTIONS.map(c => c.id), 'sections served from the schema');
     const html = renderTab('settings', d, { project: 'kestrel' });
+    assert.doesNotMatch(JSON.stringify(d) + html, /speed_mode|speed mode|codex_down|desired_burn|desired burn/i, 'a setting that went shows nowhere');
     assert.match(html, /id="set-search"/);
     for (const c of SECTIONS) { assert.ok(html.includes(`id="nav-${c.id}"`), 'nav ' + c.id); assert.ok(html.includes(`id="cat-${c.id}"`), 'pane ' + c.id); }
-    const row = html.match(/<div class="srow[^"]*"[^>]*id="set-policy\.critical_effort"[\s\S]*?<\/div><\/div>/)?.[0] ?? '';
-    assert.match(row, /modified/); assert.match(row, /data-act="set-reset"/); assert.match(row, /data-default="&quot;high&quot;"/);
+    const row = html.match(/<div class="srow[^"]*"[^>]*id="set-policy\.checkin\.merge_effort"[\s\S]*?<\/div><\/div>/)?.[0] ?? '';
+    assert.match(row, /modified/); assert.match(row, /data-act="set-reset"/); assert.match(row, /data-default="&quot;medium&quot;"/);
     assert.match(html, /class="ssub danger"/);
     for (const s of d.settings) assert.ok(html.includes(`id="set-${s.key}"`) || html.includes(`data-key="${s.key}"`), 'row for ' + s.key);
     assert.ok(!html.includes('class="primary"'), 'one accent colour = needs you');
@@ -167,7 +169,7 @@ test('the Basic / All bar heads Settings with the counts; the profile card lost 
       assert.ok(!card.includes('data-set-level'), 'no Basic / All in the profile card');
       const rowOf = k => html.slice(html.indexOf(`id="set-${k}"`)).split('<div class="srow')[0];
       assert.match(rowOf('max_claude_workers'), /class="tag"[^>]*>machine · all projects</);
-      assert.match(rowOf('policy.critical_effort'), /class="tag"[^>]*>project kestrel</);
+      assert.match(rowOf('policy.critical_lanes'), /class="tag"[^>]*>project kestrel</);
     }
     assert.equal(setHead(d), 'Settings · kestrel<span class="small mute" id="setview-ptitle">KESTREL</span>');
     assert.equal(setHead({ ...d, title: 'kestrel' }), 'Settings · kestrel', 'no second line when the title is the name');

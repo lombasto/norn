@@ -67,10 +67,11 @@ export default cx => {
   const notOfferedText = (a, pol) => { const k = fallbackKey(a); return `${a.label} is not offered to this account (list of ${listTime(a.at)}); ${k ? `a run that asks for it takes ${k} (${getPath(withDefaults({ policy: pol }), k) ?? 'unset'})` : 'pick an offered model'}`; };
   const MODEL_KEY = /^(policy\.executors\.[a-z_]+\.model|policy\.checkin\.merge_model|(checkin|checkin_minor|chat|claude|worker_min)_model)$/;
   function settingsInfo(p) {
-    const s = settingsState(p);
-    const targets = (p.policy_targets || []).map(f => { const t = read(f, null); return { file: f, exists: t !== null, markers: t === null ? [] : [...t.matchAll(/<!-- policy:([a-z_.]+) -->/g)].map(m => m[1]) }; });
+    const s = settingsState(p), generated = generatedLines(s.view, exExtra(p));
+    // the markers a Save rewrites: a line marked with a key generatedLines has not stays as it is
+    const targets = (p.policy_targets || []).map(f => { const t = read(f, null); return { file: f, exists: t !== null, markers: t === null ? [] : [...t.matchAll(/<!-- policy:([a-z_.]+) -->/g)].map(m => m[1]).filter(k => Object.hasOwn(generated, k)) }; });
     return { project: p.name, title: p.title ?? null, version: s.version, files: { machine: o.budgetFile, project: p.file },
-      settings: settingsView(s.view, exExtra(p)), sections: SECTIONS, generated: generatedLines(s.view, exExtra(p)), targets,
+      settings: settingsView(s.view, exExtra(p)), sections: SECTIONS, generated, targets,
       // F-6: each profile as Settings changes for this project's executors + role agents - the form is filled, Save stays the human step
       profiles: profileChoices(profileFor(p, s)), profile_now: profileNow(p, s), billing: billingChoices(), billing_now: s.budget?.billing ?? null,
       notify: notifyInfo(p), capacity_undo: capUndoOf(p, s), checkin_below: checkinBelowFloor(s.view), model_lists: modelLists(p),

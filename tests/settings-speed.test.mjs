@@ -105,7 +105,7 @@ test('no settings answer goes stale after a write: a save, an ended run, a capac
     assert.deepEqual((await get()).sync.homes.map(h => h.home), ['b'], 'the ledger on: the home the fetch saw');
     fetched(f, ['b', 'c']);
     assert.deepEqual((await get()).sync.homes.map(h => h.home), ['b', 'c'], 'the home the next fetch saw');
-    fs.writeFileSync(f.rules, 'D. new <!-- policy:iteration --> <!-- policy:cadence -->\n');
-    assert.deepEqual((await get()).targets.find(t => t.file === f.rules).markers, ['iteration', 'cadence'], 'a policy target edited by hand');
+    fs.writeFileSync(f.rules, 'D. new <!-- policy:checkin -->\nold <!-- policy:iteration -->\nE. <!-- policy:context.controller -->\n');
+    assert.deepEqual((await get()).targets.find(t => t.file === f.rules).markers, ['checkin', 'context.controller'], 'a policy target edited by hand: the lines a Save rewrites, not one whose marker the policy no longer writes');
   } finally { await f.done(); }
 });

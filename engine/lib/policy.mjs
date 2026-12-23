@@ -29,7 +29,6 @@ const rolesOf=extra=>(extra?.agents?.length?extra.agents:ROLE_AGENTS);
 const executorsOf=extra=>['auto','codex-astra','codex-sol','agy',...rolesOf(extra),'fable'];   // + the project's configured typed executors (extra.providers)
 const fallbacksOf=extra=>['codex-astra','codex-sol','agy',...rolesOf(extra).filter(a=>/(^|-)implementer$/.test(a)),'opus-xhigh','wait'];   // the implementer role takes fallback work
 const EXECUTORS=executorsOf(),FALLBACK=fallbacksOf();
-const ESCALATE=['raise effort','switch to Fable','re-scope','ask owner'];
 const fail=m=>Object.assign(new Error(m),{status:400});
 
 export const WORK_CLASSES={implementation:'Implementation',critical_implementation:'Critical-path implementation',review:'Review',diagnosis:'Diagnosis',
@@ -51,8 +50,8 @@ export const POLICY_DEFAULTS={
     images:ex('codex-sol',SOL,'medium'),docs:ex('runner',CHEAP,'medium'),
     summary:ex('runner',CHEAP,'medium')},   // code-heat S10 (owner DEC-b-199: Sonnet 5.5 medium): the area summaries' one call without tools (codesummary.mjs summaryRoute); not a work class: no Settings row, no worker floor, no allowed-classes check
   allowed_classes:{},
-  critical_lanes:[],critical_effort:'high',
-  fallbacks:{claude_over_guard:'codex-astra',codex_down:'implementer',fable_unavailable:'opus-xhigh'},
+  critical_lanes:[],
+  fallbacks:{fable_unavailable:'opus-xhigh'},
   // owner Q-b-35 (WORK-SIZING S3a): the role marks; a new project on the old 90/110/150 thrashed (sizing.mjs)
   context:{implementer:{no_new_step_k:270,handoff_k:300,hard_max_k:350},planner:{no_new_step_k:300,handoff_k:350,hard_max_k:400},
     runner:{no_new_step_k:120,handoff_k:150,hard_max_k:200},controller:{no_new_step_k:270,handoff_k:300,hard_max_k:350},
@@ -60,12 +59,11 @@ export const POLICY_DEFAULTS={
     implementer_1m:{no_new_step_k:450,handoff_k:500,hard_max_k:560},runner_1m:{no_new_step_k:450,handoff_k:500,hard_max_k:560},
     planner_1m:{no_new_step_k:800,handoff_k:900,hard_max_k:950}},   // NORN-CTX-1M (DIR-100): the row of a run whose model has a 1M window ([1m]; ctxRole)
   sizing:{thrash_startup_pct:60,loose_pct:40,split_turns:60},   // WORK-SIZING S1 (sizing.mjs verdict): a first edit at this share of the no-new-step mark in hand-off sessions = thrashing; every peak under loose_pct of the hand-off mark = loose; usage-context S5 (DEC-a-886): a brief whose peers' p75 turns pass split_turns gets one split? line at launch and in the digest
-  iteration:{round_estimate_default:2,escalation_multiplier:2,escalation_action:'raise effort',escalation_effort:'xhigh',wall_time_multiplier:2},   // escalation_effort: META-TEND P2 (owner Q3) - the effort 'raise effort' goes to
+  iteration:{wall_time_multiplier:2},
   cadence:{checkin_interval_min:15,trigger_on_exit:true},
   tick:{limit_min:15},   // tick-limit S1 (RM-a-124): past this a tick skips, at the next phase border, the phases that can wait one tick (tick.mjs CAN_WAIT); 0 = no limit
   // META-CHECKIN-DIET R1 (checkins.mjs): routine ends handled by code, the end debounce, per-lane check-in levels, the staged-merge run
   checkin:{routine:['merge_done','worker_done_stage'],debounce_min:5,auto_stage:[],none_lanes:[],on_end_lanes:[],merge_agent:'',merge_model:CHEAP,merge_effort:'medium'},
-  speed_mode:{A:true,B:true,C:true,D:true},
   instructions:{stale_days:30},
   done_lanes:{archive_days:7},   // lifecycle.mjs: the tick archives a finished lane that long after its last run's end (0 = never)
   clean:{worktree_days:1},   // clean.mjs: the hourly pass removes an archived lane's worktree and temp folder this long after the archive (0 = the worktree never)
@@ -121,7 +119,7 @@ export const POLICY_DEFAULTS={
 // META-OOTB F-2 + FOLLOWUP R1: the routing `project new` writes, derived in ONE place from the executors setup found AND the caps in
 // force (local/budget.json; an unset cap = no limit). A Codex executor is allowed only when the Codex total and its own cap
 // (max_sol / max_astra) are not 0. Every class routed to an executor that is not allowed goes to its Claude stand-in role
-// (read-only analysis -> planner, the rest -> implementer); every fallback naming one becomes wait. Never a route the caps forbid.
+// (read-only analysis -> planner, the rest -> implementer). Never a route the caps forbid.
 const CODEX_CAP={'codex-sol':'max_sol','codex-astra':'max_astra'};
 const capOpen=(caps,k)=>!(Number.isFinite(caps?.[k])&&caps[k]<=0);
 export const allowedExecutors=(found=['claude'],caps={})=>found.filter(x=>x==='agy'?capOpen(caps,'max_agy'):!CODEX_CAP[x]||(capOpen(caps,'max_codex')&&capOpen(caps,CODEX_CAP[x])));
@@ -133,22 +131,21 @@ export const capOfExecutor=x=>CODEX_CAP[x]??null;
 const globRe=g=>new RegExp('^'+String(g).replace(/[.+^${}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*').replace(/\?/g,'.')+'$');
 export const laneMatch=(list,lane)=>lane!=null&&(list||[]).some(g=>globRe(g).test(String(lane)));
 const STAND_IN_ROLE={review:'planner',diagnosis:'planner'};   // read-only classes; any other class -> implementer
-const CLAUDE_SIDE=new Set(['auto','wait','opus-xhigh','fable',...ROLE_AGENTS]);
+const CLAUDE_SIDE=new Set(['auto','fable',...ROLE_AGENTS]);
 // the starter caps = the try-it profile's caps (engine/presets/profiles/try-it.json; tests/ootb-polish pins the two equal). norn setup
 // writes the profile; this stays the starter routing input (starterPolicy found x caps).
-export const STARTER_CAPS={max_claude_workers:1,max_codex:0,max_astra:0,max_sol:0,weekly_stop_pct:50,usage_rate_cap_pct_per_h:0.3,desired_burn_pct_per_h:0.25};
+export const STARTER_CAPS={max_claude_workers:1,max_codex:0,max_astra:0,max_sol:0,weekly_stop_pct:50,usage_rate_cap_pct_per_h:0.3};
 export function starterPolicy(found=['claude'],caps={}){
   const ok=new Set([...CLAUDE_SIDE,...allowedExecutors(found,caps)]);
   const executors=Object.fromEntries(Object.entries(POLICY_DEFAULTS.executors).map(([k,e])=>
     [k,ok.has(e.executor)?{...e}:ex(STAND_IN_ROLE[k]||'implementer',CHEAP,'medium')]));
-  const fallbacks=Object.fromEntries(Object.entries(POLICY_DEFAULTS.fallbacks).map(([k,v])=>[k,ok.has(v)?v:'wait']));
-  return {executors,fallbacks};}
+  return {executors,fallbacks:{...POLICY_DEFAULTS.fallbacks}};}
 
 const int=(min,max)=>({type:'int',min,max}),num=(min,max)=>({type:'num',min,max}),en=options=>({type:'enum',options}),bool={type:'bool'};
 const S=(group,key,label,kind,help,recommended,cost,readers,extra={})=>({group,key,label,...kind,help,recommended,cost,readers,...extra});
 // a row's readers: who reads the key, as `<who> (<file.mjs>)` or a plain `norn <command>` (tests/repo-greps.test.mjs: each file and each
-// command is there). CHECKIN: the prompt's own text names the key; MARKED: no code acts on it, it only stands in the generated lines
-const CHECKIN='the check-in prompt (CHECKIN.md)',LINE='the check-in prompt (tick.mjs policyLine)',STATUS='STATUS (status.mjs)',MARKED='the policy lines of the files in policy_targets (policy.mjs generatedLines)';
+// command is there). CHECKIN: the prompt's own text names the key
+const CHECKIN='the check-in prompt (CHECKIN.md)',LINE='the check-in prompt (tick.mjs policyLine)',STATUS='STATUS (status.mjs)';
 const ROUTE=['norn run --class (launchpolicy.mjs)','the class of a run that names none (workclass.mjs)','the runs Norn starts itself (critique.mjs)'];
 const ctxReaders=a=>a==='controller'?['dashboard Home chat (routes/controller.mjs)','norn chat']:['the mail hook and the run supervisor (ctxlimit.mjs)',...(a==='checkin'?['the check-in prompt (tick.mjs checkinText)']:[])];
 export const SETTINGS=[
@@ -232,9 +229,6 @@ export const SETTINGS=[
     S('executors',`policy.executors.${k}.model`,`${label}: model`,en(routingModels(BUILT_IN)),'Model a run of this class starts on when it names no --model (blank = the executor default).',POLICY_DEFAULTS.executors[k].model||'blank (the executor default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',ROUTE),
     S('executors',`policy.executors.${k}.effort`,`${label}: effort`,en(['',...EFFORTS]),'Reasoning effort a run of this class starts with when it names no --effort (blank = executor default).',POLICY_DEFAULTS.executors[k].effort||'(default)','Each effort step roughly doubles thinking tokens.',ROUTE)]),
   S('executors','policy.critical_lanes','Critical lanes',{type:'list'},'Lanes on the critical path: the check-in starts Claude work only on that path (a resume, a CI fix, a merge and a next roadmap stage are on it too). An implementer run on a lane named here counts as Critical-path implementation in the cost tables. The list changes no model and no effort.','the lanes blocking the next release','Each lane named here is one more the check-in may spend Claude usage on.',[CHECKIN,'the class of a run (workclass.mjs)']),
-  S('executors','policy.critical_effort','Critical-lane effort',en(EFFORTS),'Effort for critical lanes.','high','xhigh roughly doubles a round\'s usage over high.',[MARKED]),
-  S('executors','policy.fallbacks.claude_over_guard','Fallback: Claude over the weekly guard',en(FALLBACK),'Who takes Claude work once the weekly guard trips.','codex-astra','"wait" stalls lanes until reset.',[MARKED]),
-  S('executors','policy.fallbacks.codex_down','Fallback: Codex down',en(FALLBACK),'Who takes Codex work when Codex is unavailable.','implementer','Moves load onto Claude weekly usage.',[MARKED]),
   S('executors','policy.fallbacks.fable_unavailable','Fallback: fable executor unavailable',en(FALLBACK),'Who takes the work routed to the fable executor when it is unavailable.','opus-xhigh','Opus xhigh is slower on genuinely hard proofs.',['norn run and the queue fill (limitgate.mjs, launchargs.mjs)',CHECKIN]),
   ...Object.keys(POLICY_DEFAULTS.context).map(a=>[a,int(30,a.endsWith('_1m')?1000:400)]).flatMap(([a,kI])=>[   // a 200k-window model cannot use more than 400k; a [1m] row up to 1000k
     S('context',`policy.context.${a}.no_new_step_k`,`${a}: no new step past (k tokens)`,kI,'Past this context the agent starts no new step.',String(POLICY_DEFAULTS.context[a].no_new_step_k),'Higher = fewer hand-offs but costlier, less reliable late turns.',ctxReaders(a)),
@@ -243,12 +237,7 @@ export const SETTINGS=[
   S('context','policy.sizing.thrash_startup_pct','Sizing: thrashing at first edit (% of no-new-step mark)',int(30,95),'The verdict of norn size on a lane stage: sessions that handed off after using this share of the no-new-step mark before their first edit are thrashing; a stage whose every peak stayed under the second share of the hand-off mark could have a lower mark.',String(POLICY_DEFAULTS.sizing.thrash_startup_pct),'Lower = a stage is called thrashing sooner; the verdict changes no mark by itself.',['norn size']),
   S('context','policy.sizing.loose_pct','Sizing: could be lower, every peak under (% of hand-off mark)',int(5,90),'A lane stage whose every session peaked under this share of the hand-off mark reads "could be lower" (norn size).',String(POLICY_DEFAULTS.sizing.loose_pct),'Display only: unused context costs nothing; a loose mark only catches a runaway late.',['norn size']),
   S('context','policy.sizing.split_turns','Sizing: split? line over (predicted turns, p75)',int(10,500),'When a brief is queued or launched, its turns are predicted from its peers (the lane\'s ended stages of the same kind, else the runs of the same agent and class): over this p75 the launch prints one split? line and the digest shows a split? row naming the peers. Never a refusal.',String(POLICY_DEFAULTS.sizing.split_turns),'Lower = more stages are flagged as worth splitting; the line changes no launch by itself.',['norn run','norn digest']),
-  S('iteration','policy.iteration.round_estimate_default','Default round estimate per stage',int(1,10),'Rounds a stage is expected to take when its plan gives none.','2','Higher hides grinding stages longer.',[MARKED]),
-  S('iteration','policy.iteration.escalation_multiplier','Escalate past (x round estimate)',num(1,5),'A stage past this multiple of its round estimate is escalated (rule switch D).','2','Higher = more rounds burned before escalation.',[MARKED]),
-  S('iteration','policy.iteration.escalation_action','Escalation does',en(ESCALATE),'What escalation does first.','raise effort','A stronger model / higher effort costs more per round; re-scope costs planning time.',[MARKED]),
-  S('iteration','policy.iteration.escalation_effort','Raise effort to',en(EFFORTS),'The effort a "raise effort" escalation runs the stage at (the named escalation step).','xhigh','xhigh costs the most per round; a measured gain should back it (REPORT 4.1).',[MARKED]),
   S('iteration','policy.iteration.wall_time_multiplier','A run counts as stalled at (x its time budget)',num(1,5),'A live run past this multiple of its time budget (norn run --budget-min) wakes the check-in once, to look at it. The run itself goes on.','2','Higher = a run that hangs is looked at later.',['norn tick (gate.mjs)']),
-  S('budget','desired_burn_pct_per_h','Desired burn (%/h)',num(0,5),'Target weekly-usage burn rate the controller steers to.','0.40','Higher finishes sooner but reaches the guard before reset.',[MARKED]),
   S('budget','usage_rate_cap_pct_per_h','Rate cap (%/h)',num(0,5),'Above this rate STATUS says RATE_OK=0 and check-ins start nothing new. The owner can lift that hold for a while without changing the cap (norn rate lift --why W, 15-240 min, 2 h by default; it ends by itself).','0.43','Higher lets bursts through.',[STATUS,'the usage guard (usageguard.mjs)',LINE]),
   S('budget','billing','Billing',en(BILLING_NAMES),'How the Claude account is paid for. A plan (pro, max-5x, max-20x, ultra) has a weekly limit: the weekly guard and the rate cap apply. api = pay per token: no weekly limit, no calibration; the daily $ cap below is the only usage hold.','your plan','A plan mode on an API account holds work for a calibration that never comes; api on a plan account lets the week run out.',['the usage guard (usageguard.mjs)',STATUS,LINE,'dashboard Usage (routes/shell.mjs)']),
   S('budget','api_usd_per_day','API daily cap ($)',num(0,100000),'API billing only: no new Claude work once the Claude runs of the last 24 h cost this much (the CLI\'s own cost of each ended run). 0 = no cap.','set one','No cap = nothing stops the spend but the worker cap.',['the usage guard (billing.mjs)',LINE,'dashboard Usage (routes/shell.mjs)']),
@@ -302,8 +291,7 @@ export const SETTINGS=[
   S('agents','codex_astra_effort','codex-astra effort (default)',en(EFFORTS),'Default effort of codex-astra runs.','xhigh','xhigh is slow; medium misses hard cases.',['norn run and the queue fill (launchpolicy.mjs)',STATUS,CHECKIN]),
   S('agents','codex_sol_effort','codex-sol effort (default)',en(EFFORTS),'Default effort of codex-sol runs.','medium','—',['norn run and the queue fill (launchpolicy.mjs)',STATUS,CHECKIN]),
   S('agents','agy_model','Antigravity worker model (default)',en(AGY_MODELS),'Default model of agy runs when the check-in passes no --model.',AGY,'Gemini 4 Neon is the default; Carbon is faster and lighter.',['norn run and the queue fill (models.mjs)',STATUS]),
-  S('agents','agy_effort','Antigravity worker effort (default)',en(EFFORTS),'Default effort of agy runs.','high','Higher effort uses more thinking tokens.',['norn run and the queue fill (launchpolicy.mjs)',STATUS]),
-  ...['A','B','C','D'].map(k=>S('speed',`policy.speed_mode.${k}`,`Rule switch ${k}`,bool,{A:'Decide, don\'t stop (rules 7 + a + c).',B:'Determinism proofs at merges + installs only.',C:'Speed / RAM budgets measured at merges + installs.',D:'Escalate a stage past the escalation multiplier.'}[k],'on','Off = slower stages (more stops / proofs per round).',[MARKED]))];
+  S('agents','agy_effort','Antigravity worker effort (default)',en(EFFORTS),'Default effort of agy runs.','high','Higher effort uses more thinking tokens.',['norn run and the queue fill (launchpolicy.mjs)',STATUS])];
 // META-UX-R1 information architecture: the Settings tab's categories -> sub-categories (-> sub-sub-categories only where a
 // setting family repeats per work class / role). UI placement only: a key's name, file and meaning never depend on its section.
 // SECTION_RULES map every key (first match wins; `$1` = the key's captured family name) - tests/settings-ia proves no orphan.
@@ -323,19 +311,17 @@ export const SECTIONS=[
     {id:'defaults',label:'Default model & effort',help:'Launcher defaults when the check-in passes none.'},
     {id:'minimum',label:'Minimum for workers',help:'No worker run below this model and effort: lower settings are refused, lower runs are raised.'},
     {id:'critical',label:'Critical path',help:'The lanes blocking the next release: the check-in may start Claude work on them.'},
-    {id:'fallbacks',label:'Fallbacks',help:'Who takes the work when an executor is unavailable or over its guard.'}]},
-  {id:'agents',label:'Agents & context',help:'Context hand-off limits per agent role, rounds and escalation.',subs:[
+    {id:'fallbacks',label:'Fallbacks',help:'Who takes the work of the fable executor when it is unavailable.'}]},
+  {id:'agents',label:'Agents & context',help:'Context hand-off limits per agent role, and the rules of runs, rounds and lanes.',subs:[
     {id:'context',label:'Context limits (k tokens)',help:'No new step past / hand-off at / hard max. Norn tells a run when it reaches the first and the second, and ends it as a hand-off at the third.',inline:true,
       subs:[...Object.entries(ROLES).map(([id,label])=>({id,label})),{id:'sizing',label:'Sizing verdict'}]},
-    {id:'rounds',label:'Rounds & escalation',help:'When a stage counts as grinding and what happens then.'}]},
+    {id:'rounds',label:'Rounds & lanes',help:'The rules of a run (gates, tests, mail, pauses), and when a run counts as stalled, a roadmap item as stuck, a lane as idle or finished.'}]},
   {id:'checkins',label:'Check-ins & scheduling',help:'When the scheduled check-in runs and on which model.',subs:[
     {id:'schedule',label:'Schedule',help:'Task Scheduler repetition and exit triggers.'},
     {id:'model',label:'Check-in model',help:'The model and effort of a check-in on Claude Code. Who runs it: Settings › Controller chat › Controller executors.'}]},
   {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its executors, model, idle stop, wakes, lane holds and raw shell. Read live - no restart.',subs:[
     {id:'session',label:'Session',help:'Executors, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
     {id:'acting',label:'Acting',help:'How long a chat act holds a lane, and whether shell / file edits are off, ask, or on.'}]},
-  {id:'rules',label:'Rule switches',help:'Project rule switches.',subs:[
-    {id:'switches',label:'Rule switches A-D',help:'An OFF item does not apply. No code reads them: Save writes them into the marked lines of the project\'s policy targets.'}]},
   {id:'advanced',label:'Advanced',help:'Rarely changed: executor permissions, harness wiring, fixed and dangerous values.',subs:[
     {id:'classes',label:'Allowed work classes',help:'Which classes each executor may be given; routing offers only allowed executors.'},
     {id:'harness',label:'Harness',help:'The launch profile of each role: what its runs load at start (full = everything the user setup loads; lean = only Norn\'s MCP server).'},
@@ -356,7 +342,7 @@ export const SECTIONS=[
   {id:'files',label:'Project & files',help:'Where each setting is stored and the generated policy lines.',info:true,subs:[
     {id:'sources',label:'Source files'},{id:'targets',label:'Policy targets'}]}];
 export const SECTION_RULES=[
-  [/^(billing|api_usd_per_day|desired_burn_pct_per_h|usage_rate_cap_pct_per_h|weekly_stop_pct|reset)$/,'workers/usage'],
+  [/^(billing|api_usd_per_day|usage_rate_cap_pct_per_h|weekly_stop_pct|reset)$/,'workers/usage'],
   [/^(calib_pct|calib_time_utc|model_calib\.[a-z0-9_-]+\.(?:pct|time_utc))$/,'workers/calibration'],
   [/^(usd_per_pct|policy\.agents\.max_lane_writers)$/,'advanced/danger'],
   [/^(max_claude_workers|merge_workers|policy.fill.merge_reserve|policy.merge.(?:backlog_max|review)|policy.pr.(?:stuck_h|auto_merge|check_wait_min)|policy.crew.(?:reserved_help|memory))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers; hand-landing: the controller's review before landing sits beside auto-merge
@@ -367,7 +353,7 @@ export const SECTION_RULES=[
   [/^policy\.executors\.([a-z_]+)\.(executor|model|effort)$/,'executors/routing/$1'],
   [/^(claude_model|claude_effort|codex_astra_effort|codex_sol_effort|agy_model|agy_effort)$/,'executors/defaults'],
   [/^worker_min_(model|effort)$/,'executors/minimum'],
-  [/^policy\.critical_(lanes|effort)$/,'executors/critical'],
+  [/^policy\.critical_lanes$/,'executors/critical'],
   [/^policy\.fallbacks\./,'executors/fallbacks'],
   [/^policy\.context\.([a-z]+)(?:_1m)?\.[a-z_]+$/,'agents/context/$1'],   // a [1m] row (NORN-CTX-1M) sits under its role
   [/^policy.sizing./,'agents/context/sizing'],
@@ -402,7 +388,6 @@ export const SECTION_RULES=[
   [/^policy\.chat\.wakes_per_hour$/,'chat/session'],   // controller-window E1: how often Norn starts a chat turn by itself sits beside the idle stop
   [/^chat_(hold_min|raw_shell)$/,'chat/acting'],
   [/^policy\.sync\./,'sync/leases'],
-  [/^policy\.speed_mode\./,'rules/switches'],
   [/^policy\.allowed_classes\./,'advanced/classes']];
 /** [category, sub-category(, sub-sub-category)] of a setting row, or null (an orphan: tests/settings-ia fails). */
 export function sectionOf(s){for(const [re,at] of SECTION_RULES){const m=s.key.match(re);if(m)return at.replace('$1',m[1]??'').split('/');}return null;}
@@ -446,7 +431,7 @@ const isCapRow=(k,pv)=>pv.some(n=>capKey(n)===k)&&!SETTINGS.some(s=>s.key===k);
 const rankRows=(pv,extra)=>rankNames(pv,extra).map(n=>S('ranks',`policy.allowed_classes.${n}`,`${n}: allowed work classes`,{type:'classes',options:ALL_CLASSES},
   `Work classes ${n} may be given (comma list; hover the field for the names). Class dropdowns offer only allowed executors.`,
   pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work; a class -> executor pairing outside this list is refused.',['norn delegate (delegate.mjs)','norn mcp (mcp.mjs: a dispatch by class)','the second voice (slop/voice.mjs)','a Settings save (policy.mjs)']));
-export const MACHINE_DEFAULTS={desired_burn_pct_per_h:0.4,merge_workers:1,controller_executors:['claude'],chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium',
+export const MACHINE_DEFAULTS={merge_workers:1,controller_executors:['claude'],chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium',
   beat_min:1};   // work-order W4 (owner question 2, option 1): the beat's cadence, min (sched/index.mjs schedJobs; 0 = no beat, the tick alone)
 // META-OOTB F-3: the starter caps `norn setup` writes when local/budget.json is absent = the default profile's budget
 // (META-OOTB-POLISH F-6: engine/presets/profiles/try-it.json, engine/lib/profiles.mjs)
@@ -548,7 +533,7 @@ function applySettingsRaw(b,changes,extra={}){const all=settingsFor(extra),pv=ex
 }
 // ---------- the worker floor (floor.mjs) in Settings ----------
 const WORKER_MODEL_KEYS=/^(claude_model|policy\.checkin\.merge_model|policy\.executors\.[a-z_]+\.model)$/;
-const WORKER_EFFORT_KEYS=/^(claude_effort|policy\.checkin\.merge_effort|policy\.executors\.[a-z_]+\.effort|policy\.critical_effort|policy\.iteration\.escalation_effort)$/;
+const WORKER_EFFORT_KEYS=/^(claude_effort|policy\.checkin\.merge_effort|policy\.executors\.[a-z_]+\.effort)$/;
 /** 'model' | 'effort' when setting `key` chooses a worker model / effort the floor binds, else null */
 export const workerKind=key=>WORKER_MODEL_KEYS.test(key)?'model':WORKER_EFFORT_KEYS.test(key)?'effort':null;
 /** the worker settings of merged view `m` (withDefaults applied) below its floor: [{ key, kind, value, to }] */
@@ -560,7 +545,6 @@ export function belowFloor(m){const f=floorOf(m);if(!f)return [];const v=withDef
   model('claude_model',v.claude_model);effort('claude_effort',v.claude_effort,v.claude_model);
   model('policy.checkin.merge_model',p.checkin.merge_model);effort('policy.checkin.merge_effort',p.checkin.merge_effort,p.checkin.merge_model);
   for(const [k,e] of Object.entries(p.executors).filter(([c])=>Object.hasOwn(WORK_CLASSES,c))){model(`policy.executors.${k}.model`,e.model);effort(`policy.executors.${k}.effort`,e.effort,e.model,e.executor);}
-  effort('policy.critical_effort',p.critical_effort);effort('policy.iteration.escalation_effort',p.iteration.escalation_effort);
   return out;}
 /** the check-in settings of merged view `m` below CHECKIN_FLOOR (floor.mjs checkinBelow): [{ key, kind, value, to, text }] */
 export function checkinBelowFloor(m){const v=withDefaults(m),text=`below ${CHECKIN_FLOOR_TEXT}: a check-in decides and delegates on its own`;
@@ -583,9 +567,8 @@ export function floorChanges(b,changes,extra={}){
   const raised=belowFloor(trial).filter(r=>!Object.hasOwn(changes,r.key)).map(r=>({key:r.key,from:r.value,to:r.to}));
   return {changes:{...changes,...Object.fromEntries(raised.map(r=>[r.key,r.to]))},raised};}
 
-const onoff=v=>v?'on':'OFF';
 const t1m=r=>` (a [1m] run: ~${r.no_new_step_k}k / ${r.handoff_k}k)`;   // NORN-CTX-1M: an agent file names both tiers (no new step / hand-off)
-export function generatedLines(b,extra={}){const f=withDefaults(b),p=f.policy,c=p.context,it=p.iteration,pv=extra.providers||[];
+export function generatedLines(b,extra={}){const f=withDefaults(b),p=f.policy,c=p.context,pv=extra.providers||[];
   const narrow=rankNames(pv,extra).map(n=>[n,allowedClasses(p,n,pv)]).filter(([,a])=>a.length!==ALL_CLASSES.length||!ALL_CLASSES.every(x=>a.includes(x)));
   const ranks=` Allowed classes: ${narrow.map(([n,a])=>`${n} ${a.join('+')||'none'}`).join('; ')}${narrow.length?'; others all':'all executors all'}.`;
   const exs=Object.entries(p.executors).map(([k,e])=>`${k} -> ${[e.executor,e.model,e.effort].filter(Boolean).join(' ')}`).join('; ');
@@ -594,10 +577,8 @@ export function generatedLines(b,extra={}){const f=withDefaults(b),p=f.policy,c=
     'context.planner':`HANDOFF (OWNER 2026-10-29): start NO new step (probe, bake, investigation) past ~${c.planner.no_new_step_k}k${t1m(c.planner_1m)}. Past ${c.planner.no_new_step_k}k you MAY run to ~${c.planner.handoff_k}k to FINISH`,
     'context.runner':`- Long runs via run_in_background; read log tails, never whole logs. HANDOFF at ~${c.runner.handoff_k}k${t1m(c.runner_1m)}: clean point, then \`norn done --outcome handoff --handoff-file F\`.`,
     'context.controller':`Controller hand-off: start no new step past ~${c.controller.no_new_step_k}k; hand off at ~${c.controller.handoff_k}k; never past ~${c.controller.hard_max_k}k.`,
-    'iteration':`D. Controller: a stage past ~${it.escalation_multiplier}x its round estimate is escalated (first: ${it.escalation_action}${it.escalation_action==='raise effort'?` to ${it.escalation_effort}`:''}; Opus xhigh / Fable) or re-scoped, never left to grind.`,
-    'speed_mode':`SPEED MODE switches (dashboard Settings): A ${onoff(p.speed_mode.A)}, B ${onoff(p.speed_mode.B)}, C ${onoff(p.speed_mode.C)}, D ${onoff(p.speed_mode.D)} - an OFF item does not apply.`,
-    'executors':`POLICY (dashboard Settings, project policy.executors; wins over the table): ${exs}. Critical lanes [${p.critical_lanes.join(', ')}] at ${p.critical_effort}. Own-account executors on: ${(extra.enabled||[]).join(', ')||'none'}.${ranks}${floorOf(f)?` Worker minimum: ${floorText(floorOf(f))} (lower routes are raised at launch).`:''}`,
-    'checkin':`POLICY (generated from the machine budget + project policy on Save): caps ${capText(f.max_claude_workers)} Claude / ${capText(f.max_codex)} Codex (${capText(f.max_astra)} Astra, ${capText(f.max_sol)} Sol)${f.max_agy!=null?` / ${capText(f.max_agy)} Antigravity`:''}, 1 writer per lane; ${isApi(f)?`API billing: no weekly limit, ${usdCap(f)===null?'no daily $ cap':`daily cap $${usdCap(f)}`}`:`weekly guard ${capText(f.weekly_stop_pct)} %`}, desired burn ${f.desired_burn_pct_per_h} %/h (cap ${capText(f.usage_rate_cap_pct_per_h)}); default round estimate ${it.round_estimate_default}, escalate past ${it.escalation_multiplier}x (${it.escalation_action}); a run past ${it.wall_time_multiplier}x its time budget wakes a check-in; critical lanes [${p.critical_lanes.join(', ')}] at ${p.critical_effort}; fallbacks: Claude over guard -> ${p.fallbacks.claude_over_guard}, Codex down -> ${p.fallbacks.codex_down}, Fable unavailable -> ${p.fallbacks.fable_unavailable}; own-account executors on: ${(extra.enabled||[]).join(", ")||"none"}; SPEED MODE A ${onoff(p.speed_mode.A)} B ${onoff(p.speed_mode.B)} C ${onoff(p.speed_mode.C)} D ${onoff(p.speed_mode.D)}.`};
+    'executors':`POLICY (dashboard Settings, project policy.executors; wins over the table): ${exs}. Critical lanes [${p.critical_lanes.join(', ')}]. Own-account executors on: ${(extra.enabled||[]).join(', ')||'none'}.${ranks}${floorOf(f)?` Worker minimum: ${floorText(floorOf(f))} (lower routes are raised at launch).`:''}`,
+    'checkin':`POLICY (generated from the machine budget + project policy on Save): caps ${capText(f.max_claude_workers)} Claude / ${capText(f.max_codex)} Codex (${capText(f.max_astra)} Astra, ${capText(f.max_sol)} Sol)${f.max_agy!=null?` / ${capText(f.max_agy)} Antigravity`:''}, 1 writer per lane; ${isApi(f)?`API billing: no weekly limit, ${usdCap(f)===null?'no daily $ cap':`daily cap $${usdCap(f)}`}`:`weekly guard ${capText(f.weekly_stop_pct)} %, rate cap ${capText(f.usage_rate_cap_pct_per_h)} %/h`}; a run past ${p.iteration.wall_time_multiplier}x its time budget wakes a check-in; critical lanes [${p.critical_lanes.join(', ')}]; fallback: Fable unavailable -> ${p.fallbacks.fable_unavailable}; own-account executors on: ${(extra.enabled||[]).join(", ")||"none"}.`};
 }
 const MARK=/<!-- policy:([a-z_.]+) -->\s*$/;
 export function rewriteMarked(text,lines){const eol=text.includes('\r\n')?'\r\n':'\n',changed=[],unknown=[];

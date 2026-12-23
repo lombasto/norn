@@ -182,10 +182,9 @@ test('every profile x cost routes only to the generic roles + the executors setu
   }
   assert.equal(profilePolicy(getProfile('solo'), { found: ['claude', ...CODEX] }).executors.review.executor, 'codex-sol', 'solo: review on Codex when found');
   assert.equal(profilePolicy(getProfile('solo'), { found: ['claude'] }).executors.review.executor, 'planner', 'solo: a Claude stand-in without Codex');
-  assert.equal(profilePolicy(getProfile('heavy'), { found: ['claude'] }).fallbacks.claude_over_guard, 'wait');
   // a project with its own role agents: the generic role maps to the project's agent of that role
   const own = profilePolicy(getProfile('heavy'), { found: ['claude'], agents: ['app-implementer', 'app-planner', 'app-runner'] });
-  assert.equal(own.executors.planning.executor, 'app-planner'); assert.equal(own.fallbacks.codex_down, 'app-implementer');
+  assert.equal(own.executors.planning.executor, 'app-planner'); assert.equal(own.executors.critical_implementation.executor, 'app-implementer');
 });
 
 test('--cost changes model / effort only: cheap never Opus and never more effort than balanced, quality never less', () => {
