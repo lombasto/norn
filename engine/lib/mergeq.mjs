@@ -141,10 +141,12 @@ export function mainShaOf(repo, { main = 'main', remote = 'origin', git = makeGi
 export function intoSha(cfg, into, git = makeGit()) {
   return firstRef(cfg.repo, [`refs/remotes/${cfg.remote}/${into}`, `refs/heads/${into}`], git);
 }
-// the batch / update scratch worktree (detached), made on first use
+/** the batch / update scratch worktree (detached): made on first use, and again once git has dropped its entry (Norn's own stood dead for a month: every git
+ *  call in it failed). merge.scratch may be set by hand: a folder there that is no worktree is refused, never deleted */
 export function ensureScratch(cfg, git = makeGit()) {
-  if (!fs.existsSync(cfg.scratch)) git(cfg.repo, ['worktree', 'add', '--detach', cfg.scratch, mainShaOf(cfg.repo, { ...cfg, git })]);
-  return cfg.scratch;
+  const { repo, scratch: wt, main, remote } = cfg;
+  if (fs.existsSync(wt) && fs.readdirSync(wt).length && !fs.lstatSync(path.join(wt, '.git'), { throwIfNoEntry: false })?.isFile()) throw new Error(`merge.scratch ${wt} is a folder with files and no worktree: move it, or set another path`);
+  return ensureMergeWorktree({ repo, wt, main, remote, git }).wt;
 }
 
 /**
