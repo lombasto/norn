@@ -481,9 +481,6 @@ const parts=k=>k.split('.');
 export function getPath(o,k){let x=o;for(const p of parts(k)){if(x===null||typeof x!=='object')return undefined;x=x[p];}return x;}
 function setPath(o,k,v){const ps=parts(k);let x=o;for(const p of ps.slice(0,-1)){if(x[p]===null||typeof x[p]!=='object'||Array.isArray(x[p]))x[p]={};x=x[p];}x[ps.at(-1)]=v;}
 function merge(d,v){if(d===null||typeof d!=='object'||Array.isArray(d))return v===undefined?structuredClone(d):v;const o={...structuredClone(d)};for(const [k,x] of Object.entries(v??{}))o[k]=merge(d[k],x);return o;}
-// META-BETA-PREP (DIR-52): the old hidden policy.slop.run_end folds into policy.slop.enabled on every read (an explicit enabled wins);
-// a Settings save writes the folded policy, so run_end leaves project.json. slopOn = the ONE reader of the switch.
-const foldSlop=pol=>{const s=pol?.slop;if(!s||typeof s!=='object'||!('run_end' in s))return pol;const {run_end,...rest}=s;return {...pol,slop:{enabled:run_end!==false,...rest}};};
 // pr-ask S4 (DEC-a-706): the ONE reader of policy.pr.auto_merge (merge-land, the tick); missing = the default (on)
 // dwarves S1b (owner Q-b-25): the ONE reader of policy.crew.reserved_help (runs.mjs withDwarf); missing = the default (on)
 export const reservedHelpOn=pol=>(pol?.crew?.reserved_help??POLICY_DEFAULTS.crew.reserved_help)!==false;
@@ -493,8 +490,8 @@ export const autoMergeOn=pol=>(pol?.pr?.auto_merge??POLICY_DEFAULTS.pr.auto_merg
 // land-waits-for-checks: the ONE reader of policy.pr.check_wait_min (mergeland.mjs autoMerge); missing or not a whole number >= 1 = the default
 export const checkWaitMin=pol=>{const n=pol?.pr?.check_wait_min;return Number.isInteger(n)&&n>=1?n:POLICY_DEFAULTS.pr.check_wait_min;};
 export const mergeReview=pol=>pol?.merge?.review==='controller'?'controller':'none';   // hand-landing H1b: policy.merge.review (Settings validates it)
-export const slopOn=pol=>foldSlop(pol)?.slop?.enabled!==false;
-export function withDefaults(b){return {...MACHINE_DEFAULTS,...b,policy:merge(POLICY_DEFAULTS,foldSlop(b.policy))};}
+export const slopOn=pol=>pol?.slop?.enabled!==false;   // META-BETA-PREP (DIR-52): the ONE reader of policy.slop.enabled; missing = the default (on)
+export function withDefaults(b){return {...MACHINE_DEFAULTS,...b,policy:merge(POLICY_DEFAULTS,b.policy)};}
 /** RM-46 S2b: policy.sync with its defaults (the lease numbers live here, never in claims.mjs) */
 export const syncPolicy=pol=>withDefaults({policy:pol||{}}).policy.sync;
 
@@ -531,7 +528,7 @@ function check(s,v){
 }
 // META-PROFILE-BUG R1: what a save writes = the raw {...budget, policy} with ONLY the changed keys set (value as validated in `updated`,
 // skipped when it equals the value in force): defaults are never written out over the project's own values.
-export function onlyChanged(b,changes,updated){const f=withDefaults(b),out={...structuredClone(b),policy:structuredClone(foldSlop(b.policy)??{})};
+export function onlyChanged(b,changes,updated){const f=withDefaults(b),out={...structuredClone(b),policy:structuredClone(b.policy??{})};
   for(const k of Object.keys(changes)){const v=getPath(updated,k);if(JSON.stringify(getPath(f,k))===JSON.stringify(v))continue;setPath(out,k,v);}
   return out;}
 // Returns the new merged {...budget, policy} object (input untouched); 400 on unknown key, bad value or broken cross-field rule.
@@ -543,7 +540,7 @@ export function applySettings(b,changes,extra={}){const out=applySettingsRaw(b,c
   return out;}
 function applySettingsRaw(b,changes,extra={}){const all=settingsFor(extra),pv=extra.providers||[];
   if(changes===null||typeof changes!=='object'||Array.isArray(changes)||!Object.keys(changes).length)throw fail('changes must be a non-empty object');
-  const out=structuredClone(b);out.policy=merge(POLICY_DEFAULTS,foldSlop(out.policy));
+  const out=structuredClone(b);out.policy=merge(POLICY_DEFAULTS,out.policy);
   for(const [k,v] of Object.entries(changes)){const s=all.find(x=>x.key===k);if(!s)throw fail('Unknown setting '+k);check(s,v);setPath(out,k,v);}
   if(out.max_astra>out.max_codex||out.max_sol>out.max_codex)throw fail('Astra and Sol caps must fit inside the Codex total');
   {const sp=sharesProblem(out);if(sp)throw fail(`Capacity: ${sp}`);}

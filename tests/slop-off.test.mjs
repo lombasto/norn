@@ -1,12 +1,12 @@
 // META-BETA-PREP (DIR-52): ONE per-project switch turns all of SloppaChoppa off - no run-end check, no merge hold, no code rows in
-// the Guard, no orc in the header / Guard / pop-ups (the Guard stays a plain list with a plain count). The old hidden
-// policy.slop.run_end folds into it. Temp git repos, sandboxed HOME, the fake executor.
+// the Guard, no orc in the header / Guard / pop-ups (the Guard stays a plain list with a plain count). Temp git repos, sandboxed HOME,
+// the fake executor.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { SETTINGS, settingsView, applySettings, withDefaults, slopOn, sectionOf } from '../engine/lib/policy.mjs';
+import { SETTINGS, settingsView, applySettings, slopOn, sectionOf } from '../engine/lib/policy.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { tickSlop } from '../engine/lib/slop/daily.mjs';
@@ -40,7 +40,7 @@ const projectJson = (root, repo, policy) => {
   return f;
 };
 
-test('Settings: ONE row "SloppaChoppa" on / off per project, default on, beside the pop-ups row; the old run_end key folds into it', () => {
+test('Settings: ONE row "SloppaChoppa" on / off per project, default on, beside the pop-ups row', () => {
   const row = SETTINGS.find(s => s.key === 'policy.slop.enabled');
   assert.ok(row, 'the row exists');
   assert.deepEqual([row.label, row.type, row.recommended, sectionOf(row).join('/')], ['SloppaChoppa', 'bool', 'on', 'voice/onoff']);
@@ -50,18 +50,16 @@ test('Settings: ONE row "SloppaChoppa" on / off per project, default on, beside 
   assert.deepEqual([v.value, v.scope, v.modified], [true, 'project', false]);
   assert.equal(slopOn({}), true); assert.equal(slopOn(undefined), true);
   assert.equal(slopOn({ slop: { enabled: false } }), false);
-  assert.equal(slopOn({ slop: { run_end: false } }), false, 'a project.json with the old key keeps meaning off');
-  assert.equal(withDefaults({ policy: { slop: { run_end: false } } }).policy.slop.enabled, false);
-  assert.equal(settingsView({ policy: { slop: { run_end: false } } }).find(s => s.key === 'policy.slop.enabled').value, false, 'Settings shows it off');
-  const saved = applySettings({ policy: { slop: { run_end: false } } }, { 'policy.slop.enabled': true });
-  assert.deepEqual([saved.policy.slop.enabled, Object.hasOwn(saved.policy.slop, 'run_end')], [true, false], 'a save writes the one switch; run_end leaves project.json');   // a save also writes the defaults (voice_reads_per_day)
-  assert.equal(applySettings({ policy: { slop: { run_end: false } } }, { 'policy.voice.popups': 'on' }).policy.slop.enabled, false, 'another save keeps it off');
+  const off = { policy: { slop: { enabled: false } } };
+  assert.equal(settingsView(off).find(s => s.key === 'policy.slop.enabled').value, false, 'Settings shows it off');
+  assert.equal(applySettings(off, { 'policy.slop.enabled': true }).policy.slop.enabled, true, 'a save turns it on');
+  assert.equal(applySettings(off, { 'policy.voice.popups': 'on' }).policy.slop.enabled, false, 'another save keeps it off');
 });
 
 test('off: a lane run started by `norn run` that ends DONE with a BLOCK finding is not checked, held or resumed', async () => {
   const root = mkTmp('meta-slopoff-run-'), state = path.join(root, 'state', 'kestrel');
   const { repo, wt } = laneRepo(root);
-  const pf = projectJson(root, repo, { slop: { run_end: false } });   // the old key: still means off
+  const pf = projectJson(root, repo, { slop: { enabled: false } });
   const brief = path.join(root, 'brief.md'); fs.writeFileSync(brief, 'mode: done\n');
   const env = { ...process.env, META_ROOT: root, HOME: root, USERPROFILE: root, META_HB_MS: '150' };
   const r = spawnSync(process.execPath, [NORN, 'run', '--executor', 'fake', '--project', pf, '--state', state, '--locks', path.join(root, 'locks'), '--lane', 'x',
@@ -105,7 +103,7 @@ test('off: no daily slop report from the tick and no SloppaChoppa line in the di
 test('off: /api/guard has no code rows and says slop off; the Guard page is a plain list with a plain count, no SloppaChoppa', { timeout: 60000 }, async () => {
   // CI-47683043985: no instruction scan in this test's life (insTtlMs Infinity: the first scan too - its at is 0, so any finite ttl
   // starts it). The counts below are the hold and the model advice only; a scan landing mid-test (a fast runner) added its findings to them.
-  const f = await fixture({ project: { policy: { lanes: {}, slop: { run_end: false } } }, dash: { insTtlMs: Infinity } });
+  const f = await fixture({ project: { policy: { lanes: {}, slop: { enabled: false } } }, dash: { insTtlMs: Infinity } });
   try {
     writeHold(f.pa.state);
     let g = await guardGet(f, 'header');   // guard-speed S2b: the rows as the header reads them, the counts from Per type, the page from its parts
@@ -120,7 +118,6 @@ test('off: /api/guard has no code rows and says slop off; the Guard page is a pl
     const v = (await f.get('/api/settings?project=kestrel')).data;
     const r = await f.post('/api/settings', { project: 'kestrel', version: v.version, changes: { 'policy.slop.enabled': true } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.equal(JSON.parse(fs.readFileSync(f.pa.file, 'utf8')).policy.slop.run_end, undefined, 'the old key folded away on save');
     g = await guardGet(f, 'header');
     assert.equal(g.slop, true);
     assert.ok(g.rows.some(r => r.type === 'code'), 'on again: the recorded finding shows');
