@@ -7,7 +7,6 @@
 // State dir: --state <dir> or env META_STATE. Role: --as <role> or env META_ROLE. Run id: env META_RUN_ID.
 // Exit: 0 ok, 1 integrity / lock / refused view (`rec views`), 2 invalid input (the usage, then the error as the last line) or a
 // refusal by state, role or existence (the error alone; clierr.mjs).
-import '../lib/gitprof.mjs';   // first: NORN_GIT_PROFILE=<file> counts every git call of this process (git-perf S1); unset, a no-op
 import { launchedHere } from '../lib/records.mjs';
 import { countProcess, kindOf } from '../lib/codeuse.mjs';
 import { timeProcess } from '../lib/codetime.mjs';
