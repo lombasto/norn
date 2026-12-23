@@ -322,14 +322,17 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
     const progress = () => { if (++n % 10 === 0 && !newer()) save(f, { ...(old || { refs: [], worktrees: [] }), memo }); };
     const facts = await scanBranches(repo, { main, remote: remote || 'origin', git, gh, memo, now, progress });
     // run-closure S1: the per-run facts (closure.mjs reads them); records unreadable = no runs section this pass, the branch facts still land
-    let runs;
+    let runs, none = old?.none ?? [];
     try {
       const its = items || loadState(p.state).items, h = homeOf(p.state)?.id;   // a lane's branch by the name its runs type (this home's lanes bare)
       const lanes = Object.fromEntries(Object.values(its).filter(l => l.kind === 'lane' && l.data?.branch).map(l => [laneNameIn(l.id, h), l.data.branch]));
       runs = await scanRuns(repo, runsToScan(its, { now }), { git, main_sha: facts.main_sha, main_log: `refs/remotes/${facts.remote}/${facts.main}`, prs: facts.prs, memo, lanes, refs: facts.refs, left: leftHeads(its, facts.worktrees), progress });
+      // a line that leaves the window takes the one answer with it that the record alone gets wrong: no commit of its own though its head moved (it only
+      // took main) - its stage read done from then on. Those ids stay (about 170 a month; the roadmap's world reads them)
+      none = [...new Set([...none, ...Object.keys(old?.runs ?? {}).filter(id => !(id in runs) && old.runs[id].own === 0 && its[id] && madeCommit(its[id], null))])];
     } catch { runs = old?.runs; }   // records unreadable or a git child threw: the last runs section stays, the next refresh asks again
     const later = newer(); if (later) return later;
-    const out = save(f, { ...facts, runs, memo });
+    const out = save(f, { ...facts, runs, none, memo });
     // git-perf S1: the slow landing rules of the deliverables (squash / rebase / content) run here, off the tick and the fill: every
     // reader keeps a tip's "not on main" answer across main moves (dlvmerge landedOn), this detached refresh asks them again
     try { deliverablesView({ stateDir: p.state, project: p, now, refresh: true }); } catch { /* the readers keep the last answers */ }

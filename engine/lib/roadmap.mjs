@@ -104,7 +104,7 @@ export function linksOf(links = []) {
   for (const t of links) { const { kind, id } = parseLink(t); if (L[kind]) L[kind].push(id); }
   return L;
 }
-const QUEUED = ['queued', 'claimed'];
+const QUEUED = ['queued', 'claimed'], NOT_STARTED = [...QUEUED, 'withdrawn', 'filled'];
 export const runTs = r => endMs(r) || Date.parse(r.created);
 const runWord = r => r.state === 'running' ? 'live' : QUEUED.includes(r.state) ? 'queued' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
 // one time-line stretch per started run (S2 view): its start event (else created) -> its end / lost / kill event (live: open), the run word
@@ -118,8 +118,7 @@ const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.
 // main's commit when it merged origin/main first (RUN-b-2555: base other than head, its head on main) - so the end head alone would read
 // a stopped plan, a limit or a no-result done. Head other than base AND the branches scan not saying 0 own commits (W.own); no line in the
 // scan = the record alone; unknown base / head = not proven. -> { after, how, ts } | null
-const landedRun = (r, built, on, branches, W) => {
-  if (!built || r.state !== 'exited' || r.end?.outcome === 'done') return null;
+const landedRun = (r, on, branches, W) => {
   const end = runTs(r), after = runWord(r);
   if (on) return { after, how: on, ts: end + 1 };
   for (const b of branches) {
@@ -128,12 +127,14 @@ const landedRun = (r, built, on, branches, W) => {
   }
   return null;
 };
-// the landed stages of an item's runs: each stage's (lane / stage) last started run -> landedRun; it built when any run of the stage made a commit;
-// its work on main is the answer of the stage's last run that built (MC1: a later run with no commit of its own leaves that answer standing)
-const landedStages = (runs, branches, W) => { const last = new Map();
-  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${stageOf(r)}`, p = last.get(k), made = madeCommit(r, W.own(r.id));
-    last.set(k, { r, built: p?.built || made, on: made === false ? p?.on ?? null : runOnMain(W.scan(r.id), r, W.sha) }); }
-  return new Map([...last.values()].map(({ r, built, on }) => [r.id, landedRun(r, built, on, branches, W)]).filter(x => x[1])); };
+// the stages (lane / stage) whose last started run ended without DONE and that built (any run of the stage made a commit): only these may have
+// landed. by = the stage's last run that built, whose work the question is about (MC1: a later run with no commit of its own leaves that answer standing)
+const stageEnds = (runs, own) => { const last = new Map();
+  for (const r of runs.filter(r => !NOT_STARTED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${stageOf(r)}`, p = last.get(k), made = madeCommit(r, own(r.id));
+    last.set(k, { r, built: p?.built || made, by: made === false ? p?.by ?? null : r }); }
+  return [...last.values()].filter(({ r, built }) => built && r.state === 'exited' && r.end?.outcome !== 'done'); };
+/** the landed stages of an item's runs: the stage's last run id -> landedRun */
+const landedStages = (runs, branches, W) => new Map(stageEnds(runs, W.own).map(({ r, by }) => [r.id, landedRun(r, by && runOnMain(W.scan(by.id), by, W.sha), branches, W)]).filter(x => x[1]));
 // road-match S2 (RM-b-104 read building 7/9 with all its work on main): a further round (S2b-r2, S2b-r3) is a run of its stage, not a
 // stage of its own - the row is S2b, so the declared row S2b is carried; the round mark is stuck.mjs stageKey's, the one rule of both folds
 const stageOf = r => stageKey(r) ?? '(run)';
@@ -428,13 +429,18 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
     peel(ask);
     const on = {}, walk = [...new Set(ask.map(x => fullOf[x]).filter(Boolean))].filter(f => { const k = known(f); if (k === undefined) return true; on[f] = k; return false; });
     if (walk.length) {
-      const off = git(cfg.repo, ['rev-list', ...walk, '^' + M], { allowFail: true }), not = new Set((off ?? '').split('\n').map(l => l.trim()));
+      const off = git(cfg.repo, ['rev-list', '--stdin', '^' + M], { allowFail: true, input: walk.join('\n') + '\n' }), not = new Set((off ?? '').split('\n').map(l => l.trim()));
       for (const f of walk) { on[f] = off !== null && !not.has(f); if (off !== null && common) memo(common, `anc ${f} ${M}`, () => on[f]); }
     }
     for (const x of ask) shaMemo[x] = fullOf[x] ? on[fullOf[x]] : null;
   };
-  // stage-landed S1: + the head every run ended on without DONE (runOnMain asks it of a run the scan has no line for): one batch, never a git per stage
-  const heads = () => [...Object.values(st.items), ...away].filter(r => r.kind === 'run' && r.state === 'exited' && r.end?.outcome !== 'done' && r.end?.head).map(r => r.end.head);
+  // run-own-commits S2: a run's scan fact (branches.json, 760 kB here; its own commits, on main: MC1) - read once, on the first ask. Past the scan's
+  // 30 days a run has none, but for the ids whose answer was "no commit of its own" (refreshBranches keeps them: none)
+  let facts;
+  const runFact = id => { if (!facts) { const b = readBranches(stateDir); facts = { ...Object.fromEntries((b?.none ?? []).map(x => [x, { own: 0, on_main: 'none' }])), ...b?.runs }; } return facts[id] ?? null; }, own = id => runFact(id)?.own ?? null;
+  // stage-landed S1: + every head landedStages will ask about, a run's the scan has no line for (another home's, ended past its 30 days): one
+  // batch, never two gits per stage. By stdin: the ids of a project's past outgrow a command line (about 800 of them on Windows)
+  const heads = () => stageEnds([...Object.values(st.items), ...away].filter(r => r.kind === 'run'), own).filter(({ by }) => by?.end?.head && !runFact(by.id)).map(({ by }) => by.end.head);
   const shas = x => {
     if (x in shaMemo) return shaMemo[x];
     if (firstAsk) { firstAsk = false; resolve([...linked(), ...shaLinks, ...heads(), x]); } else resolve([x]);
@@ -442,9 +448,6 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
   };
   const docs = p => fs.existsSync(path.isAbsolute(p) ? p : path.join(project.root || path.dirname(path.resolve(stateDir)), p));
   rows = [...rows, ...copyItems(stateDir, 'deliverable').map(dlvCopyRow)];
-  // run-own-commits S2: a run's scan fact (branches.json, 760 kB here; its own commits, on main: MC1) - read once, on the first ask
-  let ownRuns;
-  const runFact = id => (ownRuns ??= readBranches(stateDir)?.runs || {})[id] ?? null, own = id => runFact(id)?.own ?? null;
   const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, own, scan: runFact, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
   W.repo = cfg.repo || null;
   return W;
