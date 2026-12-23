@@ -589,9 +589,10 @@ const MARK=/<!-- policy:([a-z_.]+) -->\s*$/;
 /** the key line `l` is marked with, else undefined. A marker ends its line: one in mid-sentence or in a table cell marks nothing, a Save
  *  leaves that line as it is. */
 export const policyMark=l=>l.match(MARK)?.[1];
-export function rewriteMarked(text,lines){const eol=text.includes('\r\n')?'\r\n':'\n',changed=[],unknown=[];
-  const out=text.split(eol).map(l=>{const k=policyMark(l);if(!k)return l;const g=lines[k];if(g===undefined){unknown.push(k);return l;}
+export function rewriteMarked(text,lines){const changed=[],unknown=[];
+  // odd parts = the line ends, kept as they are: a file may mix them, and a split at one kind takes several lines for one
+  const out=text.split(/(\r?\n)/).map((l,i)=>{const k=i%2?undefined:policyMark(l);if(!k)return l;const g=lines[k];if(g===undefined){unknown.push(k);return l;}
     const n=`${g} <!-- policy:${k} -->`;if(n!==l)changed.push(k);return n;});
-  return {text:out.join(eol),changed,unknown};}
+  return {text:out.join(''),changed,unknown};}
 /** Executors (not 'auto') allowed to do work class `cls` - for code that picks a helper by class (e.g. a future `norn delegate`). */
 export function executorsFor(policy,cls,providers=[],agents){return rankNames(providers,{agents}).filter(n=>allowedClasses(policy,n,providers).includes(cls));}
