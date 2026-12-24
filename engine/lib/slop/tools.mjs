@@ -20,7 +20,7 @@ import { SARIF } from './lang/sarif.mjs';
 
 /** the project's own lint tools (S3): each pack runs it (ruff in the project's venv) or reads its log (clippy, a SARIF file); never pinned here */
 const PROJECT_TOOLS = { ruff: RUFF, clippy: CLIPPY, sarif: SARIF };
-export const TOOLS = { eslint: { set: 'lint', bin: ['node_modules', 'eslint', 'bin', 'eslint.js'] }, 'ast-grep': { set: 'ast' } };
+export const TOOLS = { eslint: { set: 'lint', bin: ['node_modules', 'eslint', 'bin', 'eslint.js'] }, 'ast-grep': { set: 'ast', pkg: '@ast-grep/cli' } };   // pkg: its npm name, where that is not the tool's
 const JS_FILES = ['**/*.mjs', '**/*.js', '**/*.cjs'];
 /**
  * The flat config of one ESLint run, as module text: the lint rules' own core rules first (Choppa's data), then the repo's config

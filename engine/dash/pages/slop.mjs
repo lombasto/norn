@@ -191,18 +191,18 @@ function rulesTable(rows = [], F = null) {
     <td class="small">${int(r.found)} new in 30 d${r.waivers ? ` · ${plural(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}</td></tr>`;
   return `<h3>The rules <span class="mute small">${plural(rows.length, 'rule')} · ${int(rows.length - own)} built-in, ${int(own)} project · ${int(patched)} patched</span> ${RULES_HELP}</h3>${storeLine(rows, F)}<div class="tablecard"><table id="slop-ruletable" class="srules"><thead><tr><th>Rule</th><th>Level</th><th>30 days</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
 }
-// NORN-DASH-1123 item 8: the Linters section of the Rules view (lib/slop/linters.mjs) - per tool its pinned version, lock and lint rules,
-// its ESLint rules by level ('*' = every other rule), the open findings per rule and the could-not-run findings with their why
+// NORN-DASH-1123 item 8: the Linters section of the Rules view (lib/slop/linters.mjs) - per tool its pinned version, lock and the rules that
+// run it, its own rules by level ('*' = every other rule), the open findings per rule and the could-not-run findings with their why
 const LINT_LV = { BLOCK: 'bad', WARN: 'warn', shadow: 'idle' };
 const lintNames = xs => xs.map(x => (x === '*' ? '<i>every other rule (*)</i>' : `<span class="mono">${esc(x)}</span>`)).join(' ');
 function lintersCard(L, px) {
   if (!L?.tools?.length) return '';
-  const tool = t => `<li class="lint-tool" id="slop-lint-${esc(t.tool)}"><div><b>${esc(t.tool)} ${esc(t.version ?? 'not pinned')}</b> <span class="small mute">(tools/${esc(t.set)}${t.lock ? `, lock ${esc(t.lock.slice(0, 8))}` : ''} · rule ${esc(t.rules.join(', ') || 'none')})</span>
+  const tool = t => `<li class="lint-tool" id="slop-lint-${esc(t.tool)}"><div><b>${esc(t.tool)} ${esc(t.version ?? 'not pinned')}</b> <span class="small mute">(tools/${esc(t.set)}${t.lock ? `, lock ${esc(t.lock.slice(0, 8))}` : ''} · ${t.rules.length === 1 ? 'rule' : 'rules'} ${esc(t.rules.join(', ') || 'none')})</span>
     <span class="small">${chip(t.open.n ? 'warn' : 'ok', `${int(t.open.n)} open`)} ${chip(t.could_not_run.length ? 'bad' : 'ok', `could not run: ${int(t.could_not_run.length)}`)}</span></div>
     <dl class="lint-levels small">${Object.entries(t.levels).filter(([, xs]) => xs.length).map(([lv, xs]) => `<dt>${chip(LINT_LV[lv], lv)}</dt><dd>${lintNames(xs)} <span class="mute">(${int(xs.length)})</span></dd>`).join('')}</dl>
     ${t.open.n ? `<div class="small">${Object.entries(t.open.by).map(([r, n]) => `<span class="mono">${esc(r)}</span> × ${int(n)}`).join(' · ')}</div>` : ''}
     ${t.could_not_run.length ? `<ul class="small lint-cnr">${t.could_not_run.map(c => `<li>${chip('bad', 'could not run')} <span class="mono">${esc(c.rule)}</span>${c.branch ? ` on ${esc(c.branch)}` : ''}: ${proseLine(c.why, px)}</li>`).join('')}</ul>` : ''}</li>`;
-  return `<section class="card" id="slop-linters"><h2>Linters <span class="mute small">the pinned tools the lint rules run, their rules by level</span></h2><ul class="lint-tools">${L.tools.map(tool).join('')}</ul></section>`;
+  return `<section class="card" id="slop-linters"><h2>Linters <span class="mute small">the pinned tools the rules run, by level</span></h2><ul class="lint-tools">${L.tools.map(tool).join('')}</ul></section>`;
 }
 // slop-meter S1: the gauge above the views (m = the server's meterView: the last daily report's meter) - the bands as segments, the
 // needle at the score, the number, the band word, the 7-day change; it opens the drawer: the group bars worst first, 30 days of the
