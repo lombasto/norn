@@ -14,7 +14,7 @@ import { foldedUse } from './helpers/usestore-fixture.mjs';
 process.env.TZ = 'UTC';   // the head prints the reader's own days (cells.mjs fmtDate): pin the zone these expectations are written in
 after(cleanTmp);
 
-const TEXT =Array.from({ length: 8 }, (_, i) => `const l${i + 1} = ${i + 1};`).join('\n') + '\n';
+const TEXT = Array.from({ length: 8 }, (_, i) => `const l${i + 1} = ${i + 1};`).join('\n') + '\n';
 const USE = { measured: true, source: 'node', runs: 1234, called_in: 9, calls: 41, since: '2026-11-27T08:00:00.000Z', stale: false, max: 40, lines: [[2, 2, 40], [3, 4, 1], [5, 6, 0]], fns: [] };
 /** the use cell of line n in a codeView's HTML */
 const cell = (h, n) => h.match(new RegExp(`<tr id="srcl-${n}"[^>]*><td class="ln mute">${n}</td>(<td class="cu"[^]*?</td>)<td class="lt">`))?.[1];
