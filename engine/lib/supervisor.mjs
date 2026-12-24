@@ -628,8 +628,10 @@ function fallback(why) {
   if (!id) return;
   logLine(`check-in on ${spec.executor} ${why} -> run again on ${next.executor} ${id}`);
   try {
-    const g = readGate(state);
-    if (g?.run === run) noteCheckin(state, { run: id, start: loadState(state).items[id]?.created, live: g.live, budget: g.caps, forced: g.forced, quiet_n: g.quiet_n, mail: g.mail, due: g.last?.due });
+    const g = readGate(state), start = loadState(state).items[id].created;
+    // the wait for the next check-in counts from the baseline's start, so the time it ends moves with it
+    if (g?.run === run) noteCheckin(state, { run: id, start, live: g.live, budget: g.caps, forced: g.forced, quiet_n: g.quiet_n, mail: g.mail,
+      due: g.last?.due ? new Date(Date.parse(g.last.due) + Date.parse(start) - Date.parse(g.start)).toISOString() : null });
   } catch (e) { logLine(`gate baseline not moved: ${e.message}`); }
 }
 
