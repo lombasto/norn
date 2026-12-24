@@ -433,8 +433,10 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home, 
     for (const { n, text: l } of lines) { if (!l.trim()) { flush(); continue; } if (start === null) start = n; buf.push(l); }
     flush();
   }
+  // AGENTS.md and CLAUDE.md of one folder count as one file: other programs read each and no session reads both. How to make them one is the twin check's to say (instrchecks 11), once
+  const fileOf = r => (/^(?:agents|claude)\.md$/i.test(path.basename(r.path)) ? fwd(path.dirname(r.path)) : r.id);
   for (const [t, at] of paras) {
-    const distinct = [...new Map(at.map(a => [a.r.id, a])).values()];
+    const distinct = [...new Map(at.map(a => [fileOf(a.r), a])).values()];
     if (distinct.length < 2) continue;
     // a duplicate names the other copies with their lines
     for (const a of distinct) hints.push({ id: a.r.id, places: [a, ...distinct.filter(b => b !== a)].map(b => placeOf(b.r.path, b.line)), kind: 'duplicate',
@@ -701,8 +703,10 @@ export function confirmations(state) {
 
 const SUPERSEDED = ['revoked', 'superseded', 'overruled'];
 const FENCE = /^\s*(```|~~~)/;
+/** the index of the first line after a text's frontmatter (0 = it has none) */
+const bodyAt = lines => 1 + (lines[0].trimEnd() === '---' ? lines.findIndex((l, i) => i > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l)) : -1);
 /**
- * The paragraphs of a file (blank-line separated; a fenced block stays whole) with their age:
+ * The paragraphs of a file (blank-line separated; a fenced block stays whole; the frontmatter is not one: an agent file without it is no agent) with their age:
  * [{ anchor (p<sha8> of the text), line, end, tokens, head, changed (newest line date), stated (newest stated date), since, age_days,
  *   confirmed, cites [{ id, state, by }], stale, why }]. o: { items, now, staleDays, confirms, file }
  */
@@ -726,12 +730,11 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
       confirmed: !!conf, cites, stale: why.length > 0, why: why.join('; ') });
     start = null;
   };
-  lines.forEach((l, i) => {
-    const f = FENCE.test(l);
+  for (let i = bodyAt(lines); i < lines.length; i++) {
+    const f = FENCE.test(lines[i]);
     if (f) fence = !fence;
-    if (!fence && !f && !l.trim()) { flush(i); return; }
-    if (start === null) start = i;
-  });
+    if (!fence && !f && !lines[i].trim()) flush(i); else if (start === null) start = i;
+  }
   flush(lines.length);
   return out;
 }
@@ -760,8 +763,7 @@ export function lineAges(text, dates, paras = [], { items = {}, now = Date.now()
 export function sectionsOf(text) {
   const lines = String(text).split(/\r?\n/), out = [];
   if (lines.length > 1 && lines.at(-1) === '') lines.pop();
-  let fence = null, i = 0;
-  if (lines.length > 1 && lines[0].trimEnd() === '---') { const j = lines.findIndex((l, k) => k > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l)); if (j > 0) i = j + 1; }
+  let fence = null, i = bodyAt(lines);
   const at = (line, depth) => { if (out.length) out.at(-1).end = line - 1; out.push({ line, end: lines.length, depth }); };
   if (lines.length) at(1, 0);
   for (; i < lines.length; i++) {
@@ -891,8 +893,10 @@ const trimAction = why => `trim it in place: shorten the wording, keep it in thi
  *   userAgents, keepMcp (droppedButUsed) }
  */
 export function suggest({ rows, hints = [], paras, perDay, standing = null, profiles = {}, userAgents = [], keepMcp = [] }) {
-  const out = [], dupAt = new Map();
-  for (const h of hints) if (h.kind === 'duplicate') dupAt.set(`${h.id}#${h.places[0].line}`, h.text);
+  // of a paragraph in several files the copy that is loaded most stays: a deletion offered for every copy would leave none
+  const out = [], dupAt = new Map(), loads = new Map(rows.map(r => [r.path, perDay.get(r.id)?.loads ?? 0]));
+  const most = h => h.places.reduce((a, p) => (loads.get(p.file) > loads.get(a.file) || (loads.get(p.file) === loads.get(a.file) && p.file < a.file) ? p : a));
+  for (const h of hints) if (h.kind === 'duplicate' && most(h) !== h.places[0]) dupAt.set(`${h.id}#${h.places[0].line}`, h.text);
   for (const r of rows) {
     const ps = paras.get(r.id);
     if (!ps) continue;
