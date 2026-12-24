@@ -8,9 +8,9 @@ Agents: follow the steps in order. Do not skip a check. Where a step says "ask t
 
 ## 0. What you get, and what it never does
 
-You get a controller for YOUR repo: a scheduler tick runs a check-in agent every N minutes. The agent reads the project's
-records, starts or resumes worker runs in git worktrees, and keeps the decision and question records. A local dashboard shows
-it all.
+You get a controller for YOUR repo: a scheduler tick looks at the project every N minutes and starts a check-in agent when one
+is due. The agent reads the project's records, starts or resumes worker runs in git worktrees, and keeps the decision and
+question records. A local dashboard shows it all.
 
 Norn never installs software. When a prerequisite is missing, it prints the vendor's install command and stops. It never writes
 into your repo's main tree (workers use worktrees on their own branches). It never stores API keys: a project names environment
@@ -93,8 +93,8 @@ node engine/bin/norn.mjs smoke
    | Profile | Claude workers | Codex runs | Check-in | Weekly stop | Scheduler |
    |---|---|---|---|---|---|
    | `try-it` (default) | 1 | 0 | Sonnet, medium | 50 % | off: run `norn tick` by hand |
-   | `solo` | 2 | 1 if Codex was found | Sonnet, medium, every 15 min | 80 % | on |
-   | `heavy` | 3 | 5 if Codex was found | Opus, medium, every 15 min | 95 % | on |
+   | `solo` | 2 | 1 if Codex was found | Sonnet, medium | 80 % | on: a tick every 15 min |
+   | `heavy` | 3 | 5 if Codex was found | Opus, medium | 95 % | on: a tick every 15 min |
 
    The interval is that of a new machine: one that `local/machine.json` already holds stays until
    `norn sched install --every <min>` sets another.
@@ -105,8 +105,9 @@ node engine/bin/norn.mjs smoke
 4. A few optional questions. For a new or nearly empty repo: what is the project for (`--answer "goal=..."`), what should exist in a
    month (`--answer "month=..."`) and the first small thing to do (`--answer "first=..."`). For a repo with history: which piece of
    work matters most now (`priority`) and anything a worker must never do in it (`never`). A blank answer is fine.
-5. Should the scheduler be installed? It starts a headless agent on the human's account every 15 minutes. That spends their
-   usage. Install it only on a clear yes (step 7).
+5. Should the scheduler be installed? It looks at every project every 15 minutes and starts a headless agent on the human's
+   account when something changed, and after an hour or more without a change. That spends their usage. Install it only on a clear
+   yes (step 7).
 
 Executors: setup listed what it found (each only if found). Others (an API model, another agent CLI) are added by
 hand later in the project's `project.json` `executors` (see `projects/example/project.json`). A key is always an environment

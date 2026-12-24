@@ -115,13 +115,13 @@ test('setup writes the profile budget when none exists (none named = try-it, the
   assert.equal(x.code, 0, x.err + x.out);
   assert.deepEqual(JSON.parse(fs.readFileSync(s.budgetFile, 'utf8')), profileBudget(getProfile('solo'), { found: ['claude'], cost: 'cheap' }));
   assert.match(x.out, /profile solo, cost cheap/);
-  assert.match(x.out, /profile solo: check-ins every 15 min - install the scheduler with: norn sched install/);
+  assert.match(x.out, /profile solo: a tick every 15 min, which starts a check-in when one is due - install the scheduler with: norn sched install/);
   assert.equal(s.machine().scheduler.interval_min, 15);
   const t = sandbox();   // a named profile sets a new machine's interval
   assert.equal(t.run('setup', '--non-interactive', '--no-scheduler', '--profile', 'try-it').code, 0);
   assert.equal(t.machine().scheduler.interval_min, 30);
   const again = t.run('setup', '--non-interactive', '--no-scheduler', '--profile', 'heavy');   // an install keeps its interval: the line said the profile's 15
-  assert.equal(t.machine().scheduler.interval_min, 30); assert.match(again.out, /profile heavy: check-ins every 30 min - install the scheduler with: norn sched install/);
+  assert.equal(t.machine().scheduler.interval_min, 30); assert.match(again.out, /profile heavy: a tick every 30 min, which starts a check-in when one is due - install the scheduler with: norn sched install/);
 });
 
 test('setup with an existing budget: no --profile = byte-identical ("kept"); an explicit --profile merges only the profile keys and keeps a backup', () => {

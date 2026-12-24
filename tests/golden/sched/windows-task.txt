@@ -4,7 +4,7 @@ CreateObject("WScript.Shell").Run """C:\Program Files\nodejs\node.exe"" C:\norn\
 === C:/norn/local/norn-tick.task.xml
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Norn tick: norn status + one check-in per project, every 15 min</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Norn tick: the status of every project, a check-in where one is due, every 15 min</Description></RegistrationInfo>
   <Triggers>
     <TimeTrigger>
       <Repetition><Interval>PT15M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>

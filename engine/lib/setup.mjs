@@ -560,7 +560,7 @@ function applyBudgetProfile(meta, prof, cost, chosen, out, m) {
       for (const k of diff) out(`  ${k} ${cur[k] === undefined ? 'unset' : JSON.stringify(cur[k])} -> ${JSON.stringify(next[k])}`);
     }
   }
-  if (applied) out(prof.scheduler.on ? `profile ${prof.name}: check-ins every ${m.scheduler.interval_min} min - install the scheduler with: norn sched install`
+  if (applied) out(prof.scheduler.on ? `profile ${prof.name}: a tick every ${m.scheduler.interval_min} min, which starts a check-in when one is due - install the scheduler with: norn sched install`
     : `profile ${prof.name}: schedules no check-ins - run \`norn tick\` by hand (norn sched install later runs them unattended)`);
   const list = capsInForce(meta).controller_executors ?? MACHINE_DEFAULTS.controller_executors;
   if (list.every(n => seatWhy(n, m))) out(`note: Controller executors (${list.join(', ')}) names no agent CLI found here that can run a check-in - set it in the dashboard Settings › Controller chat (found here: ${here.map(x => x.name).join(', ')})`);

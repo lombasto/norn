@@ -1,6 +1,6 @@
 === /srv/hm/.config/systemd/user/norn-tick.service
 [Unit]
-Description=Norn tick (norn status + one check-in per project)
+Description=Norn tick (the status of every project, a check-in where one is due)
 
 [Service]
 Type=oneshot
