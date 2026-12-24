@@ -139,6 +139,7 @@ test('resolve: refuses native (door work), clean + current, merged; writes a rea
   assert.equal(r.refused, undefined);
   const brief = fs.readFileSync(r.brief, 'utf8');
   for (const s of ['DLV-1', 'feat/c', 'README.md', 'git merge', 'no force-push', 'norn done', r.notes]) assert.ok(brief.includes(s), s);
+  assert.match(brief, /^Tests: none - the tests index names no test for the changed files, and the branch changed no test file$/m);
   assert.deepEqual(r.run.slice(0, 6), ['run', '--executor', 'fake', '--lane', 'c', '--brief']);
   for (const k of ['--worktree', '--notes', '--stage', '--queue']) assert.ok(r.run.includes(k), k);
   assert.equal(r.run[r.run.indexOf('--stage') + 1], 'resolve');

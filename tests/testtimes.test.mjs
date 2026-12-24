@@ -20,7 +20,7 @@ const gitIn = repo => (...a) => execFileSync('git', ['-C', repo, ...a], { stdio:
 // what a check leaves for the Tests page
 const leftBy = st => { const f = path.join(st, 'tests', 'advisories.json'); assert.ok(fs.existsSync(f), 'a check that ran leaves its result'); return JSON.parse(fs.readFileSync(f, 'utf8')); };
 const initRepo = repo => { const g = gitIn(repo); g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('add', '-A'); g('commit', '-q', '-m', 'base'); return g; };
-const IMPACT = { at: '2026-11-19T10:00:00Z', sha: 'abc123', suite: 'node:test', sources: { 'engine/x.mjs': ['tests/a.test.mjs', 'tests/b.test.mjs'], 'engine/z.mjs': ['tests/a.test.mjs'] } };
+const IMPACT = { at: '2026-11-19T10:00:00Z', sha: 'abc123', suite: 'node:test', sources: { 'engine/x.mjs': ['tests/a.test.mjs', 'tests/b.test.mjs'], 'engine/z.mjs': ['tests/a.test.mjs'] }, uncovered: ['engine/none.mjs'] };
 const GIT = { at: '2026-11-19T10:00:00Z', points: [{ day: '2026-11-18', sha: 'a', tests: 961, test_lines: 200, code_lines: 400, test_files: 9 }, { day: '2026-11-19', sha: 'b', tests: 805, test_lines: 150, code_lines: 400, test_files: 8 }] };
 
 test('classify: tests by path convention (tests/, *.test.*, test_*.py, *_test.rs); vendor and non-source skipped', () => {
@@ -137,6 +137,17 @@ test('norn tests run FILE in a repo with no tests/*.test.mjs: a node:test file r
   assert.match(errs.join('\n'), /tools\/b\.mjs/);
 });
 
+// the light pick knows a test by its name or a direct import: one that starts the changed file as a program is not in it, so the line says what was looked for
+test('norn tests run --changed: a changed module no test is named after or imports is named with what was looked for, never as one without a test', async () => {
+  const root = mkTmp('meta-tt-chg-'), repo = path.join(root, 'repo'), lines = [];
+  fs.mkdirSync(path.join(repo, 'tests'), { recursive: true }); fs.mkdirSync(path.join(repo, 'lib'));
+  fs.writeFileSync(path.join(repo, 'lib', 'tool.mjs'), "console.log('one');\n");
+  fs.writeFileSync(path.join(repo, 'tests', 'starts.test.mjs'), "import test from 'node:test';\nimport { spawnSync } from 'node:child_process';\ntest('starts it', () => { spawnSync(process.execPath, ['lib/' + 'tool' + '.mjs']); });\n");
+  initRepo(repo)('checkout', '-q', '-b', 'lane'); fs.writeFileSync(path.join(repo, 'lib', 'tool.mjs'), "console.log('two');\n");
+  assert.equal(await testsCmd(['run', '--changed', '--base', 'main', '--repo', repo], { out: l => lines.push(l), err: l => lines.push(l), where: () => ({ state: path.join(root, 'state'), project: null }), env: {} }), 0, lines.join('\n'));
+  assert.match(lines[0], /: 0 test file\(s\) by policy\.tests\.mode = light; no test found that is named after or imports lib\/tool\.mjs \(left to CI\)$/);
+});
+
 // RM-35 page-row: in a run `norn tests run --page FILE` runs the ONE browser test file the branch changed with its browser rows on, once per
 // run; every other use is refused in one line. The fixture's page file only names helpers/cdp.mjs: no row starts a browser.
 test('norn tests run --page in a run: the changed page file runs once with the browser env unset; another file, two files, a second --page are refused', async () => {
@@ -163,9 +174,9 @@ test('norn tests run --page in a run: the changed page file runs once with the b
   await refused('RUN-p4', /exactly one/, '--page', 'tests/page.test.mjs', 'tests/plain.test.mjs');
 });
 
-test('testsFor + norn tests for: a source file -> the test files that cover it (impact.json); a test file is itself; unknown says so', () => {
-  const a = testsFor(IMPACT, ['engine\\z.mjs', 'tests/b.test.mjs', 'engine/none.mjs']);
-  assert.deepEqual(a.rows, [{ file: 'engine/z.mjs', tests: ['tests/a.test.mjs'], known: true }, { file: 'tests/b.test.mjs', tests: ['tests/b.test.mjs'], known: true }, { file: 'engine/none.mjs', tests: [], known: false }]);
+test('testsFor + norn tests for: a source file -> the test files that cover it (impact.json); a test file is itself; one the map holds with no test says what is known, one it does not hold says so', () => {
+  const a = testsFor(IMPACT, ['engine\\z.mjs', 'tests/b.test.mjs', 'engine/none.mjs', 'engine/nope.mjs']);
+  assert.deepEqual(a.rows, [{ file: 'engine/z.mjs', tests: ['tests/a.test.mjs'], known: true }, { file: 'tests/b.test.mjs', tests: ['tests/b.test.mjs'], known: true }, { file: 'engine/none.mjs', tests: [], known: true }, { file: 'engine/nope.mjs', tests: [], known: false }]);
   assert.deepEqual(a.tests, ['tests/a.test.mjs', 'tests/b.test.mjs']);
   const root = mkTmp('meta-tt-for-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
   fs.mkdirSync(path.join(repo, 'tests'), { recursive: true }); fs.writeFileSync(path.join(repo, 'tests', 'a.test.mjs'), '');
@@ -174,8 +185,8 @@ test('testsFor + norn tests for: a source file -> the test files that cover it (
   let r = norn('engine/x.mjs');
   assert.equal(r.status, 2); assert.match(r.stderr, /no impact map \(.*impact\.json does not exist\)/);
   fs.mkdirSync(path.join(st, 'tests'), { recursive: true }); fs.writeFileSync(path.join(st, 'tests', 'impact.json'), JSON.stringify(IMPACT));
-  r = norn('engine/x.mjs', 'engine/nope.mjs');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /engine\/x\.mjs: tests\/a\.test\.mjs tests\/b\.test\.mjs/); assert.match(r.stdout, /engine\/nope\.mjs: not in the impact map's coverage/);
+  r = norn('engine/x.mjs', 'engine/none.mjs', 'engine/nope.mjs');
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /engine\/x\.mjs: tests\/a\.test\.mjs tests\/b\.test\.mjs/); assert.match(r.stdout, /engine\/none\.mjs: no test found that imports it \(one that starts it as a program can be missed\)\n/); assert.match(r.stdout, /engine\/nope\.mjs: not in the impact map's coverage/);
   assert.match(r.stdout, /2 test file\(s\) to run, inferred \(the impact map at abc123/);
   assert.equal(norn().status, 2);
 });
@@ -247,7 +258,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
     assert.match(s.html, /id="tests-adv"[^]*\d\d:\d\d · def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
     const i = await view('impact', 'files:engine/z.mjs,engine/none.mjs');
     assert.match(i.html, /from impact\.json \(10:00, abc123\)/);
-    assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">not in the impact map/);
+    assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">no test found that imports it</);
     assert.match(i.html, /data-act="test-src" data-file="tests\/a\.test\.mjs"/);
     assert.match(i.html, /norn tests for engine\/z\.mjs engine\/none\.mjs/);
     const nl = await view('impact', 'lane:nope');

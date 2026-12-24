@@ -57,7 +57,7 @@ test('T1 norn tests index: cases.json (id, line, span, desc), impact.json = the 
   w.rows('log.jsonl', [10, 20, 30, 40, 50, 60].map((ms, i) => ran('tests/one.test.mjs', ms, `2026-11-2${i}T00:00:00Z`)).concat([{ ...ran('tests/two.test.mjs', 7, '2026-11-22T00:00:00Z') }, { ...ran('tests/two.test.mjs', 900, '2026-11-22T01:00:00Z'), how: 'reused' }, ran('tests/elsewhere.test.mjs', 5, '2026-11-22T00:00:00Z')]));
   const r = w.norn('index');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /tests index: 5 test cases in 3 files; 3 source files covered, 1 not; 2 files timed/);
+  assert.match(r.stdout, /tests index: 5 test cases in 3 files; 3 source files covered, 1 with no importing test found; 2 files timed/);
   const c = w.read('cases.json');
   assert.equal(c.sha, w.sha); assert.ok(c.at);
   const by = Object.fromEntries(c.cases.map(x => [x.id, x]));
@@ -91,7 +91,7 @@ test('RM-a-55 buildIndex: one index - node cases carry runner node:test, a pytes
 });
 
 // of the 55 files norn's page named, 9 held cargo tests and 28 were fixtures (2026-12-24)
-test('"not covered by any test" names source files alone: no file that holds tests, no helper of a test, no fixture', () => {
+test('"no test found that imports them" names source files alone: no file that holds tests, no helper of a test, no fixture', () => {
   const w = world(), part = { cases: [], files: {}, tests: { 'rs/src/calls.rs': { runner: 'cargo', basis: 'inferred', dir: 'rs' } }, sources: {}, uncovered: ['py/lone.py', 'py/tests/helper.py', 'tests/fixtures/graph/x.py'], graph: { commit: 'c'.repeat(40), tree: 't'.repeat(40) }, partial: [] };
   assert.deepEqual(buildIndex({ ix: repoIndex(w.repo), tests: ['tests/two.test.mjs'], code: ['engine/c.mjs', 'engine/d.mjs', 'rs/src/calls.rs'], sha: 'abc', graph: part }).impact.uncovered, ['engine/d.mjs', 'py/lone.py']);
 });
@@ -280,7 +280,7 @@ test('impact: a stored pass whose reads name a doc gives doc -> test (recorded, 
   res('c', { at: now, file: 'tests/gone.test.mjs', reads: { files: { 'docs/q.md': 'h' }, dirs: {} } });
   const r = w.norn('index');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /; 3 source files covered, 1 not; [^\n]*1 non-code files with recorded readers/);
+  assert.match(r.stdout, /; 3 source files covered, 1 with no importing test found; [^\n]*1 non-code files with recorded readers/);
   const im = w.read('impact.json');
   assert.deepEqual(im.sources['docs/p.md'], ['tests/one.test.mjs']);
   assert.deepEqual(im.recorded, { 'docs/p.md': { 'tests/one.test.mjs': { basis: 'recorded', key: 'a'.repeat(40), at: now } } });

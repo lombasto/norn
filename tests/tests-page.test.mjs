@@ -55,7 +55,7 @@ test('T5 the test detail: its runs newest first, its file\'s sole-guard sources,
   assert.doesNotMatch(tests(base({ sub: 'suite', list: LIST })), /id="tests-case"/, 'no case open: no drawer');
 });
 
-test('T6 Impact: test files by reach and sole guard (the list expands in place); the sources no test reaches, each opens in the viewer', () => {
+test('T6 Impact: test files by reach and sole guard (the list expands in place); the sources no importing test was found for, each opens in the viewer, and what can stand there', () => {
   const impact = { at: '2026-11-22T09:12:00Z', sha: '1a2b3c4', suite: 'node:test', covered: 2, sources: ['docs/p.md', 'engine/lib/a.mjs', 'engine/lib/b.mjs'] };
   const files = [{ file: 'tests/records.test.mjs', reaches: 41, sole: ['engine/lib/a.mjs'], areas: [['engine/lib', 38], ['engine/dash', 3]] }, { file: 'tests/sync.test.mjs', reaches: 35, sole: [], areas: [['engine/lib', 35]] }];
   const h = tests(base({ sub: 'impact', impact, lanes: [], picked: null, files, uncovered: ['engine/lib/c.mjs'] }), { now: Date.parse('2026-11-22T12:00:00Z') });
@@ -63,7 +63,11 @@ test('T6 Impact: test files by reach and sole guard (the list expands in place);
   assert.match(h, /Test files by what they protect <span class="mute small">impact map at 1a2b3c4, 09:12/);
   assert.match(h, /data-label="reaches" class="num">41<\/td><td data-label="sole guard of" class="num"><details class="tsole"><summary>1<\/summary><div><button[^>]*data-file="engine\/lib\/a\.mjs"[^]*engine\/lib \(38\), engine\/dash \(3\)/);
   assert.match(h, /tests\/sync\.test\.mjs[^]*data-label="sole guard of" class="num">0<\/td>/);
-  assert.match(h, /id="tests-uncovered"><summary>Not covered by any test: <b>1<\/b> source file<\/summary><p class="small"><button class="lnk mono small" data-act="test-src" data-file="engine\/lib\/c\.mjs"/);
+  assert.match(h, /id="tests-uncovered"><summary>No test found that imports it: <b>1<\/b> source file<\/summary><p class="small mute">[^<]*a test starts as a program[^<]*a Rust file with its own tests[^<]*<\/p><p class="small"><button class="lnk mono small" data-act="test-src" data-file="engine\/lib\/c\.mjs"/);
+  const rows = [{ file: 'engine/lib/c.mjs', tests: [], known: true }, { file: 'docs/new.md', tests: [], known: false }];
+  const p = tests(base({ sub: 'impact', impact, lanes: [], picked: { lane: null, error: null, files: rows.map(r => r.file), rows, tests: [] }, files, uncovered: [] }));
+  assert.deepEqual([...p.matchAll(/<li><span class="mono">([^<]*)<\/span> <span class="small mute">([^<]*)</g)].map(m => `${m[1]}: ${m[2]}`), ['engine/lib/c.mjs: no test found that imports it', 'docs/new.md: not in the impact map (for example a test file, a doc or a new file)']);
+  assert.match(p, /<p class="small mute"[^>]*>a test imports every source file in the map<\/p>/);
   assert.match(tests(base({ sub: 'impact', impact: null, lanes: [], picked: null, files: [], uncovered: [] })), /not measured yet[^]*norn tests index/);
 });
 

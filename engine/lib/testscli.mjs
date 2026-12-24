@@ -12,7 +12,7 @@ import { fail } from './clierr.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { advisory, crossings, placeOf, placeText } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
-import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE, TIMES_FILE } from './testtimes.mjs';
+import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE, TIMES_FILE, NO_TEST } from './testtimes.mjs';
 import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads, redLines, endLogs } from './testcache.mjs';
 import { buildIndex, writeIndex, median, isCode, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
@@ -174,7 +174,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     const age = at => { const h = (Date.now() - Date.parse(at)) / 3600e3; return h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h)} h`; };
     const recLine = r => (Object.keys(r.recorded).length ? [`  recorded reads: ${Object.entries(r.recorded).map(([t, x]) => `${t} (pass ${x.key.slice(0, 12)}, ${age(x.at)} old)`).join(', ')}`] : []);
     const basis = rows.some(r => Object.keys(r.recorded).length) ? 'inferred + recorded' : 'inferred';
-    print({ ...a, rows, groups, python: py, basis, at: im.at, sha: im.sha, graph: im.graph ?? null }, [...rows.flatMap(r => [`${r.file}: ${r.tests.length ? r.tests.join(' ') : r.known ? 'no test covers it' : 'not in the impact map\'s coverage'}`, ...recLine(r)]),
+    print({ ...a, rows, groups, python: py, basis, at: im.at, sha: im.sha, graph: im.graph ?? null }, [...rows.flatMap(r => [`${r.file}: ${r.tests.length ? r.tests.join(' ') : r.known ? `${NO_TEST} it (one that starts it as a program can be missed)` : 'not in the impact map\'s coverage'}`, ...recLine(r)]),
       ...groups.map(groupLine), ...pyLine(groups, py), `${a.tests.length} test file(s) to run, ${basis} (the impact map at ${im.sha ?? '?'}, ${im.at}${im.graph?.na ? `; the code graph n/a: ${im.graph.na}` : ''})`]);
     return 0;
   }
@@ -187,7 +187,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     writeIndex(dir, idx);
     const n = Object.keys(idx.cases.files).length, by = RUNNERS.map(r => [r, idx.cases.cases.filter(c => c.runner === r)]).filter(([, cs]) => cs.length).map(([r, cs]) => `${cs.length} ${r}`).join(', ');
     print({ cases: idx.cases.cases.length, files: n, covered: coveredOf(idx.impact), uncovered: idx.impact.uncovered.length, timed: idx.times.files.length, sha: idx.cases.sha, suite: idx.impact.suite, graph: idx.impact.graph ?? null },
-      [`tests index: ${idx.cases.cases.length} test cases in ${n} files; ${coveredOf(idx.impact)} source files covered, ${idx.impact.uncovered.length} not; ${idx.times.files.length} files timed (at ${idx.cases.sha}); by runner: ${by || 'none'}; ${Object.keys(idx.impact.recorded ?? {}).length} non-code files with recorded readers${graph?.na ? `; pytest / cargo n/a: ${graph.na}` : ''}`]);
+      [`tests index: ${idx.cases.cases.length} test cases in ${n} files; ${coveredOf(idx.impact)} source files covered, ${idx.impact.uncovered.length} with no importing test found; ${idx.times.files.length} files timed (at ${idx.cases.sha}); by runner: ${by || 'none'}; ${Object.keys(idx.impact.recorded ?? {}).length} non-code files with recorded readers${graph?.na ? `; pytest / cargo n/a: ${graph.na}` : ''}`]);
     return 0;
   }
   if (verb === 'history') {
@@ -243,7 +243,7 @@ function graphChanged(f, { repo, state, project, err, print }) {
   let changed;
   try { changed = changedFiles(repo, base); } catch (e) { err(`error: tests run --changed: no diff against ${base} (${String(e.stderr || e.message).trim().split('\n')[0]})`); return 2; }
   const py = pythonOf(project), p = pickGraph(im, changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per, python: py.python });
-  print({ policy: t, changed, basis: 'inferred', sha: im.sha, python: py, ...p }, [`tests run: ${changed.length} file(s) changed since ${base}: ${p.tests.length} test file(s) inferred by policy.tests.mode = ${t.mode} (the impact map at ${im.sha ?? '?'})${p.none.length ? `; no test reaches ${p.none.join(' ')}` : ''} - run them with their runner:`,
+  print({ policy: t, changed, basis: 'inferred', sha: im.sha, python: py, ...p }, [`tests run: ${changed.length} file(s) changed since ${base}: ${p.tests.length} test file(s) inferred by policy.tests.mode = ${t.mode} (the impact map at ${im.sha ?? '?'})${p.none.length ? `; ${NO_TEST} ${p.none.join(' ')}` : ''} - run them with their runner:`,
     ...[...p.groups.map(groupLine), ...pyLine(p.groups, py)].map(l => `  ${l}`)]);
   return 0;
 }
@@ -270,7 +270,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
     let changed;
     try { changed = changedFiles(repo, base); } catch (e) { err(`error: tests run --changed: no diff against ${base} (${String(e.stderr || e.message).trim().split('\n')[0]})`); return 2; }
     picked = pickInRepo(repo, state, t.mode, changed, base);
-    if (!f.json) out(`tests run: ${changed.length} file(s) changed since ${base}: ${picked.run.length} test file(s) by policy.tests.mode = ${t.mode}${picked.none.length ? `; no test covers ${picked.none.join(' ')} directly (left to CI)` : ''}${picked.left.length ? `; ${picked.left.length} more importers left to CI` : ''}`);
+    if (!f.json) out(`tests run: ${changed.length} file(s) changed since ${base}: ${picked.run.length} test file(s) by policy.tests.mode = ${t.mode}${picked.none.length ? `; no test found that is named after or imports ${picked.none.join(' ')} (left to CI)` : ''}${picked.left.length ? `; ${picked.left.length} more importers left to CI` : ''}`);
     files = [...new Set([...files, ...picked.run])];
     const gp = pickGraph(readJson(path.join(state, 'tests', IMPACT_FILE)), changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per, python: pythonOf(project).python });
     if (!f.json && gp.tests.length) for (const g of gp.groups) out(`tests run: not run here (its own runner), inferred: ${groupLine(g)}`);

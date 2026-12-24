@@ -30,7 +30,7 @@ const sig = (o = {}) => ({ at: '2026-11-19T12:00:00Z', sha: 'c'.repeat(12), basi
   landings: 40, batches_skipped: 1, fixes: { status: 'measured', typed: 30, commits: 35 },
   files: { 'lib/core.mjs': { landings: 9, partners: [{ file: 'lib/leaf.mjs', shared: 4, share: 0.44, landings: 6 }], fixes: { n_90d: 1, n_365d: 3, last: [{ sha: 'd'.repeat(12), day: '2026-11-01', subject: 'fix(core): keep the order', type: 'fix' }] }, fix_first: 80, importance: 70, churn_90d: 50, fan_in: 7 } }, ...o });
 const writeSig = (state, s) => { fs.mkdirSync(path.join(state, 'code'), { recursive: true }); fs.writeFileSync(path.join(state, 'code', 'signals.json'), JSON.stringify(s)); };
-const writeImpact = state => { fs.mkdirSync(path.join(state, 'tests'), { recursive: true }); fs.writeFileSync(path.join(state, 'tests', 'impact.json'), JSON.stringify({ at: '2026-11-18T12:00:00Z', sha: 'e'.repeat(12), sources: { 'lib/core.mjs': ['tests/core.test.mjs'], 'lib/leaf.mjs': [] } })); };
+const writeImpact = state => { fs.mkdirSync(path.join(state, 'tests'), { recursive: true }); fs.writeFileSync(path.join(state, 'tests', 'impact.json'), JSON.stringify({ at: '2026-11-18T12:00:00Z', sha: 'e'.repeat(12), sources: { 'lib/core.mjs': ['tests/core.test.mjs'] }, uncovered: ['lib/leaf.mjs'] })); };
 
 test('a card per file: what, dependents (top five by fan-in), partners, fixes, tests, stamps; under the token cap', () => {
   const w = world(); writeSig(w.state, sig()); writeImpact(w.state);
@@ -45,7 +45,7 @@ test('a card per file: what, dependents (top five by fan-in), partners, fixes, t
   assert.match(c.text, /fixes: 1 in 90 d, 3 in 365 d; last 2026-11-01 fix\(core\): keep the order/); assert.match(c.text, /tests: tests\/core\.test\.mjs/);
   assert.match(c.text, /indexed: graph aaaaaaaaaaaa \(2 h\), signals cccccccccccc \(24 h\), tests eeeeeeeeeeee \(2 d\); measured/);
   assert.equal(l.file, 'lib/leaf.mjs'); assert.equal(l.read_tokens, 4); assert.equal(l.dependents.n, 0); assert.deepEqual(l.tests, []); assert.equal(l.partners.na, 'not indexed');
-  assert.match(l.text, /tests: none cover it/);
+  assert.match(l.text, /tests: no test found that imports it\n/);
   for (const x of r.cards) { assert.ok(x.tokens <= CARD_LIMITS.tokens, `${x.file}: ${x.tokens}`); assert.equal(x.tokens, tokensOf(x.text)); }
 });
 
