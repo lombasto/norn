@@ -3,9 +3,9 @@
 import { renderMarkdown, renderUnits } from '../docs.mjs';
 import { esc, fin, int, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
 import { subMore, subviewPage } from '../subviews.mjs';
-import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules, waitsIn, gotIt } from '../docparts.mjs';
+import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules, whoLoads, gotIt } from '../docparts.mjs';
 import { LIVE } from '../../lib/runchain.mjs';
-import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
+import { tk, loadWord, INS_CHIP, memGauge } from './context.mjs';
 import { SEV_CHIP, baseName } from '../cards.mjs';
 import { idChip, pageProse, proseLine } from '../prose.mjs';
 
@@ -125,14 +125,13 @@ const autoLoaded = f => !!f.load && !['on-demand', 'source'].includes(f.load) &&
 function insStrip(f) {
   if (!f.paras?.length) return '';
   const tot = f.paras.reduce((n, p) => n + Math.max(1, p.tokens), 0), ev = f.evidence, auto = autoLoaded(f), lpd = fin(f.loads_day) ? `~${f.loads_day} loads a day` : NO_LOADS;
-  const who = { session: 'every session', checkin: 'every check-in', chat: 'every chat session', role: `every ${f.role ?? 'role'} session`, 'on-read': `every run that reads in ${waitsIn(f)}` }[f.load];
-  const readWords = p => (auto ? `loaded with ${who} (${lpd})${p.read ? ` · opened by a tool ${p.read}x` : ''}` : `read ${p.read ?? 0}x`);
+  const readWords = p => (auto ? `loaded by ${whoLoads(f)} (${lpd})${p.read ? ` · opened by a tool ${p.read}x` : ''}` : `read ${p.read ?? 0}x`);
   const segs = f.paras.map(p => {
     const cls = p.age_days === null || p.age_days === undefined ? 'age-unk' : AGE_BANDS.find(([d]) => p.age_days < d)[1], cited = p.cited || [];
     return `<a class="psg ${cls}${p.stale ? ' stale' : ''}" href="#docl-${esc(p.line)}" style="flex-basis:${(100 * Math.max(1, p.tokens) / tot).toFixed(2)}%" title="${esc(`L${p.line}-${p.end} · ${p.age_days ?? '?'} d · ~${p.tokens} tokens · ${readWords(p)}${cited.length ? ` · cited by ${cited.join(', ')}` : ''}${p.stale ? ' · STALE' : ''}`)}">${auto || p.read ? '<i class="pread"></i>' : ''}${cited.length ? '<i class="pcite"></i>' : ''}</a>`;
   }).join('');
   const cites = [...new Set((ev?.cites || []).map(c => c.id))], cite = cites.length ? `cited by ${cites.join(', ')}` : 'cited by no decision';
-  const said = auto ? `loaded whole with ${who}: ${lpd}${ev?.reads ? ` · opened by a tool ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days` : ''} · ${cite}`
+  const said = auto ? `loaded whole by ${whoLoads(f)}: ${lpd}${ev?.reads ? ` · opened by a tool ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days` : ''} · ${cite}`
     : ev ? `read ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days${ev.last ? ` (last ${fmtTime(ev.last)})` : ''} · ${cite}` : 'no read evidence';
   return `<div id="ins-strip" class="small" style="margin:0 0 8px"><div class="pstrip" role="img" aria-label="${esc(`${f.paras.length} paragraphs by age; ${said}`)}">${segs}</div>
     <div class="stklegend">${AGE_BANDS.map(([, c, w]) => `<span><i class="stkdot ${c}"></i>${esc(w)}</span>`).join('')}<span><i class="pread inl"></i>read</span><span><i class="pcite inl"></i>cited (its line)</span><b>${esc(said)}</b></div></div>`;
@@ -235,7 +234,7 @@ function sideCol(lined, by, contents) {
 // the head's load class; a nested CLAUDE.md says how many runs got it (the load record)
 function loadChip(f) {
   if (!f.load) return '';
-  const c = chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load);
+  const c = chip(INS_CHIP[f.load] ?? 'idle', loadWord(f));
   return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`${gotIt(f.record)} (the load record)`)}">${c}</span>` : ` ${c}`;
 }
 // the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: the window's runs) or, for a file the

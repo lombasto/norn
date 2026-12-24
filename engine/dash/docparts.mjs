@@ -7,7 +7,7 @@ import { LIVE } from '../lib/runchain.mjs';
 
 /** [id, label] in the order the list shows them: who loads the file. doc-findings-view H3 (PLAN-HOMES s.3): the list is a tree by home -
  * the three homes first (every run, in a folder, on demand), then the existing groups */
-export const DOC_GROUPS = [['session', 'Every run loads'], ['on-read', 'In a folder: a run gets it when it reads there'], ['on-demand', 'On demand: notes and files a run opens'],
+export const DOC_GROUPS = [['session', 'Every run loads, by CLI'], ['on-read', 'In a folder: a run gets it when it reads there'], ['on-demand', 'On demand: notes and files a run opens'],
   ['checkin', 'Check-ins read'], ['chat', 'The chat reads'], ['role', 'Roles load'], ['memory', 'Memory · the index and its topic files'], ['skills', 'Skills'], ['source', 'Sources (they generate files above)'],
   ['project', 'Project docs']];
 const fwd = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
@@ -25,7 +25,9 @@ export function groupOf(r) {
 const ageOf = (r, now) => (r.changed ? Math.max(0, Math.floor((now - Date.parse(r.changed)) / 86400000)) : null);
 const fileRow = (r, { now, rules, linked }) => ({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists, age_days: ageOf(r, now), rules,
   ...(r.load === 'on-read' ? { folder: fwd(r.folder ?? '').replace(/\/$/, '') || '.' } : {}), ...(r.index?.when ? { when: r.index.when.slice(0, 120) } : {}), ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
-const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', (r.harness || []).length === 1 && r.harness[0] !== 'claude' ? r.harness[0] : ''].filter(Boolean).join(', ');
+// the note beside a name: what its group's heading leaves open - the CLIs of a file a run gets by itself, the one kind of check-in that reads a prompt
+const byCli = r => ['session', 'on-read'].includes(groupOf(r)) || ((r.harness || []).length === 1 && r.harness[0] !== 'claude');
+const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', r.load === 'checkin' && tickOf(r) ? `${tickOf(r)}check-ins` : '', byCli(r) ? (r.harness || []).map(cliWord).join(', ') : ''].filter(Boolean).join(', ');
 
 /**
  * docsList({ v (the instruction view or null while the first scan runs), docs (project docs [{ i, tab, path, exists }]), limit })
@@ -83,16 +85,27 @@ export function docsSummary(v) {
     unchecked: rs.filter(r => !r.register?.on).length, broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
 }
 /** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */
-export const waitsIn = r => (r.folder ? `${fwd(r.folder).replace(/\/$/, '')}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
+const waitsIn = r => (r.folder ? `${fwd(r.folder).replace(/\/$/, '')}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
+const CLI_WORD = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini' }, cliWord = f => CLI_WORD[f] ?? f;   // an own-account executor: its id
+// "full " / "minor " when only that kind of check-in loads the file, else ''
+const tickOf = r => { const ts = new Set((r.loads || []).filter(s => s.class === 'checkin').map(s => s.tick)); return ts.size === 1 ? { major: 'full ', minor: 'minor ' }[[...ts][0]] ?? '' : ''; };
+/** who loads a file by itself, in words, from its load specs (instructions.mjs): AGENTS.md is no file of a Claude run, CHECKIN.md none of a minor check-in */
+export function whoLoads(r) {
+  const ss = (r.loads || []).filter(s => s.class === r.load), all = f => ss.length > 0 && ss.every(f);
+  const cli = all(s => s.families?.length) ? `${[...new Set(ss.flatMap(s => s.families))].map(cliWord).join(' or ')} ` : '';
+  if (r.load === 'checkin') return `every ${tickOf(r)}check-in`;
+  if (r.load === 'on-read') return `every ${cli}run that reads in ${waitsIn(r)}`;
+  return `every ${r.load === 'chat' ? 'chat ' : cli}${r.load === 'role' ? `${r.role ?? 'role'} ` : ''}session${all(s => s.memory) ? ' with memory on' : ''}${all(s => s.part === 'description') ? ' (its description)' : ''}`;
+}
 /** a file's measured loads in words, from the row's record (instructions.mjs measuredClass) */
 export const gotIt = n => `${n.loaded} of ${n.runs} runs got it in ${n.days} days`;
 // how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs)
-const DELIVER = { session: 'every run', 'on-demand': 'on demand: may not be read', checkin: 'every check-in', chat: 'the chat', source: 'not loaded: it generates a file' };
+const DELIVER = { 'on-demand': 'on demand: may not be read', chat: 'the chat', source: 'not loaded: it generates a file' };
 function deliverOf(h, row) {
   if (!row) return String(h?.path ?? '').startsWith('records:') ? 'a record: on demand' : 'no run loads its file';
   if (row.load === 'on-read') return `when working in ${waitsIn(row)}${row.record ? ` (${gotIt(row.record)})` : ''}`;
   if (row.load === 'role') return `${row.role ?? 'a role'}'s runs`;
-  return DELIVER[row.load] ?? row.load ?? 'not loaded';
+  return ['session', 'checkin'].includes(row.load) ? whoLoads(row) : DELIVER[row.load] ?? row.load ?? 'not loaded';
 }
 // cold: the home line's section names paths and none was touched in the window (the scan's S4 measures); null = not measurable
 function coldOf(h, row) {

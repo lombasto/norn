@@ -1,6 +1,8 @@
 // META-UX-BUILD S1: the Instructions view in parts - the first answer is a small summary (the lists' counts, no list); each list is
 // its own part (GET /api/instructions?part=<name>), capped at what the page shows + its full count. Shared by the server (it cuts
 // the parts from the cached view) and the page. Pure, no I/O: the browser loads it too.
+import { whoLoads } from './docparts.mjs';
+
 export const INS_PARTS = ['files', 'repeats', 'findings', 'hints', 'suggest', 'items'];
 // suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (the Guard lists every finding)
 // context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>); S3: the biggest 20 never- and 20 rarely-called
@@ -64,7 +66,7 @@ export function fileAdvice(r, days = 30) {
   const out = [], st = r.standing_tokens ?? r.tokens ?? 0;
   if (!r.exists && !r.generated) out.push({ sev: 'bad', text: 'listed as loaded, but the file is missing: restore it or drop the reference' });
   if (r.generated && ['drift', 'missing', 'unmanaged'].includes(r.drift)) out.push({ sev: 'bad', text: 'a generated copy out of sync with its source: regenerate it' });
-  if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `every session loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
+  if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `${whoLoads(r)} loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
   if (r.map_state === 'conflict') out.push({ sev: 'warn', text: 'says something another loaded file also says: keep it in one place' });
   if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} older than ${days} days and not confirmed, or citing a replaced record: confirm or delete ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
   if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''} from the checks`, go: 'slop', finding: r.slop?.finding });

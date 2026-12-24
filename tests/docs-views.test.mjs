@@ -97,13 +97,27 @@ test('Rules: every rule once (retired left out), capped at 300 with the full cou
   assert.deepEqual(r1.home, { key: 'r-rules', name: 'RULES.md', line: 4 });
   assert.match(html, /<tr class="drule" id="drule-R-00000001">[^]*?<button class="lnk dhome" data-go="docs" data-goins="r-rules" data-goline="4"/, 'the home chip: the reader, the file, the line');
   const by = id => P.rules.find(r => r.id === id).deliver;
-  assert.equal(by('R-00000001'), 'every run');
+  assert.equal(by('R-00000001'), 'every session');
   assert.equal(by('R-00000002'), 'when working in tests/ (3 of 30 runs got it in 7 days)');
   assert.equal(by('R-00000004'), 'when working in apps/ui/');
   assert.equal(by('R-00000005'), 'on demand: may not be read');
   assert.equal(by('D-rule-6'), "worker's runs");
   assert.match(html, /said again 2x/); assert.match(html, /in 2 places/);
   assert.ok(P.rules.length > 1 && P.rules.findIndex(r => r.g?.on) > P.rules.findLastIndex(r => !r.g?.on), 'unchecked first (no rule is broken: not measured)');
+});
+
+// CHECKIN.md was said to go into "every check-in" (a minor one loads CHECKIN-MINOR.md in its place), AGENTS.md, a Codex file, and the memory, which
+// workers start without, into "every run"
+test('who loads a file: a Rules row and the list name the CLI, the full or the minor check-ins, the memory that is on', () => {
+  const at = (cls, ...specs) => ({ load: cls, loads: specs.map(s => ({ class: cls, ...s })), harness: specs.flatMap(s => s.families || []) });
+  const files = [['CLAUDE.md', at('session', { families: ['claude'] }), 'every Claude session'], ['AGENTS.md', at('session', { families: ['codex'] }, { families: ['agy'] }), 'every Codex or Antigravity session'],
+    ['MEMORY.md', { ...at('session', { families: ['claude'], memory: true }), kind: 'memory', where: 'home' }, 'every Claude session with memory on'], ['SKILL.md', { ...at('session', { families: ['claude'], part: 'description' }), kind: 'skill' }, 'every Claude session (its description)'],
+    ['CHECKIN.md', at('checkin', { tick: 'major' }), 'every full check-in'], ['CHECKIN-MINOR.md', at('checkin', { tick: 'minor' }), 'every minor check-in'], ['RULES.md', at('checkin', {}), 'every check-in']];
+  const rows = files.map(([name, x], i) => ({ id: `w${i}`, name, path: `C:/p/${name}`, exists: true, tokens: 900, loads_day: 1, ...x }));
+  const rules = rows.map(r => ({ id: `R-${r.name}`, text: `a rule of ${r.name}`, home: { path: r.path, line: 3, row: r.id }, homes: [], enforcement: { kind: 'prose' }, repeats: 0, state: 'prose' })), v = { rows, findings: [], rules: { rules, advisories: [], cards: [] } };
+  assert.deepEqual(Object.fromEntries(rulesPart(v).rules.map(r => [r.home.name, r.deliver])), Object.fromEntries(files.map(([name, , who]) => [name, who])));
+  const said = renderTab('docs', { ...docsList({ v }), sub: 'files' }, {}).match(/id="docs-list"[^]*?<\/section>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  for (const w of ['Every run loads, by CLI 2', 'CLAUDE.md (Claude)', 'AGENTS.md (Codex, Antigravity)', 'CHECKIN.md (full check-ins)', 'CHECKIN-MINOR.md (minor check-ins)', 'RULES.md ~900', 'MEMORY.md (user)']) assert.ok(said.includes(w), `${w} in: ${said}`);
 });
 
 test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what the scan finds is "found, not registered"', () => {
