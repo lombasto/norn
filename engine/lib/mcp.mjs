@@ -29,6 +29,7 @@ import { globToRe } from './dlvgit.mjs';
 import { readThread } from './chat.mjs';
 import { planOrder, recordOrder, orderResult, markAttached } from './orders.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
+import { localDay, localTime } from './clock.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll } from './pause.mjs';
 import { PAUSE_MODES, MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
@@ -834,7 +835,7 @@ function cardOf(t, a, ctx) {
 function doneCard(t, a, r, ctx) {
   if (t.name === 'norn_directive') return emit(ctx.state, { kind: 'done', title: `${r.data.id} saved in your words`, lines: [a.text], undo: { verb: 'revoke', id: r.data.id } });
   if (t.name === 'norn_answer') return emit(ctx.state, { kind: 'done', title: `${a.q} answered in your words`, lines: [a.text] });
-  if (t.name === 'norn_remind' && r.data?.at) return emit(ctx.state, { kind: 'done', title: `${r.data.id}: the controller looks again at ${r.data.at}`, lines: [r.data.text] });
+  if (t.name === 'norn_remind' && r.data?.at) return emit(ctx.state, { kind: 'done', title: `${r.data.id}: the controller looks again on ${localDay(r.data.at)} at ${localTime(r.data.at)}`, lines: [r.data.text] });
   if (t.name === 'norn_order' && r.data?.lane) return emit(ctx.state, { kind: 'done', title: `${r.data.run}: ${a.kind === 'pictures' ? 'pictures' : 'a bench pair'} ordered`, lines: [r.data.brief], undo: { verb: 'stop', run: r.data.run } });
   if (t.name !== 'norn_cli') return undefined;
   const out = r.data.out ?? '', q = out.match(new RegExp(`^QUEUED (${NID('RUN')})`, 'm')), rq = out.match(new RegExp(`^REQUEUED (${NID('RUN')}) -> (${NID('RUN')})`, 'm')), d = out.match(new RegExp(`^directive (${NID('DIR')}).*$`, 'm'));
