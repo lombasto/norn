@@ -328,10 +328,11 @@ export function derive(node, W, kids = []) {
   else if (parked.length && !over) { row = 3; status = 'parked'; why = parkWords.join('; '); }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
     const d = B.filter(b => b.dlv && (b.state === 'done' || b.state === 'unknown')); row = 8; status = 'built';
-    // road-hardening S1: a reverted DLV (merged, then reverted on main) is named as such; the rest keep their DONE words
-    const rv = d.filter(b => b.reverted), rest = d.filter(b => !b.reverted);
+    // road-hardening S1: a reverted DLV (merged, then reverted on main) is named as such, and so is one nobody can tell of (its branch is gone: "not on main" was a guess); the rest keep their DONE words
+    const rv = d.filter(b => b.reverted), unread = d.filter(b => b.state === 'unknown'), rest = d.filter(b => !b.reverted && b.state === 'done');
     why = [...rv.map(b => `${b.dlv} reverted on main (${String(b.reverted.commit ?? '?').slice(0, 9)})`),
-      ...(rest.length ? [`${rest.map(b => b.dlv).join(', ')} DONE, not on main (${Math.max(...rest.map(b => b.days || 0)).toFixed(0)} d)`] : [])].join('; ');
+      ...(rest.length ? [`${rest.map(b => b.dlv).join(', ')} DONE, not on main (${Math.max(...rest.map(b => b.days || 0)).toFixed(0)} d)`] : []),
+      ...(unread.length ? [`${unread.map(b => b.dlv).join(', ')}: cannot tell if merged`] : [])].join('; ');
   }
   else if (B.some(b => b.state === 'unmerged')) {
     const fresh = last && now - last < 3 * DAY; row = 9; status = fresh ? 'started' : 'built';
@@ -421,7 +422,7 @@ export function unplacedOf(nodes, W) {
       ...(q.length ? [`queued since ${dayWord(Math.min(...q.map(r => Date.parse(r.created))))}`] : [])].join('; ') });
   }
   for (const d of W.dlv) if (!d.readonly && (d.state === 'done' || d.state === 'unknown') && !supOf(d) && !isOff(d) && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
-    out.push({ kind: 'dlv', id: d.id, why: `${d.branch} DONE ${Number(d.days ?? 0).toFixed(0)} d, not on main` });
+    out.push({ kind: 'dlv', id: d.id, why: d.state === 'unknown' ? `${d.branch}: cannot tell if merged` : `${d.branch} DONE ${Number(d.days ?? 0).toFixed(0)} d, not on main` });
   for (const i of ordersInForce(W.items, W.now)) if (!L.dir.includes(i.id))
     out.push({ kind: 'dir', id: i.id, why: String(i.data?.text ?? '').replace(/\s+/g, ' ').slice(0, 90) });
   return out;

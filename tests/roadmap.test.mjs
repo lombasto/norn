@@ -217,6 +217,10 @@ test('derive rows 6-9: queued (none started) / queued after earlier runs / a DLV
   assert.deepEqual([dr.row, dr.status, dr.why], [8, 'built', 'DLV-4 reverted on main (abcdef012)']);
   const both = derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-4', 'feat/r', 'done', { lane: 'a', reverted: rv }), dlvRow('DLV-3', 'feat/a', 'done', { lane: 'a', days: 4 })] }));
   assert.equal(both.why, 'DLV-4 reverted on main (abcdef012); DLV-3 DONE, not on main (4 d)');
+  // 24 December: "DONE, not on main" was also said of a deliverable whose branch is gone, of which the Deliverables list says "cannot tell if merged"
+  const lost = o => derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-5', 'feat/g', 'unknown', { lane: 'a', days: 9 }), ...o] }));
+  assert.deepEqual([lost([]).row, lost([]).status, lost([]).why], [8, 'built', 'DLV-5: cannot tell if merged']);
+  assert.equal(lost([dlvRow('DLV-3', 'feat/a', 'done', { lane: 'a', days: 4 })]).why, 'DLV-3 DONE, not on main (4 d); DLV-5: cannot tell if merged');
   const un = { 'feat/u': { exists: true, merged: false, installed: false } };
   assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 2, end: 1 })], branches: un })), [9, 'started', 'present']);
   assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 6, end: 5 })], branches: un })), [9, 'built', 'present']);
@@ -329,6 +333,7 @@ test('D3 unplaced: recent / live lanes, DONE-not-merged DLVs and active directiv
   assert.deepEqual(u.map(x => x.id).sort(), ['DIR-1', 'DLV-1', 'L:u'].sort());
   assert.match(u.find(x => x.id === 'L:u').why, /live now/);
   assert.match(u.find(x => x.id === 'DLV-1').why, /feat\/x DONE 2 d, not on main/);
+  assert.deepEqual(unplacedOf([], W({ dlv: [dlvRow('DLV-6', 'feat/g', 'unknown')] })), [{ kind: 'dlv', id: 'DLV-6', why: 'feat/g: cannot tell if merged' }]);
   assert.deepEqual(unplacedOf([node(['lane:u', 'dlv:DLV-1', 'dir:DIR-1', 'dir:DIR-2', 'lane:a', 'lane:byrun'])], w), []);
 });
 
