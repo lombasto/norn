@@ -102,16 +102,6 @@ test('drift: a rule that says a hook with none found, a policy line the policy c
   assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['more.md:1', 'common.md:3']]]);
 });
 
-// the check-in prompt's line {{policy}} shows what the policy writes there: the caps are the machine's, the accounts that are on the project's
-test('a {{policy}} placeholder shows the line in force: the caps of the machine budget and the accounts that are on; "unset" only for a cap no budget sets', () => {
-  const f = fx(); f.p.rules_read_whole.push(w(path.join(f.repo, 'rules', 'checkin.md'), '- {{policy}} <!-- policy:checkin -->\n'));
-  Object.assign(f.p, { executors: { ox: { type: 'cli' }, elk: { type: 'cli', enabled: false } }, policy: { ...f.p.policy, fallbacks: { fable_unavailable: 'wait' } } });   // short names: a rule's text is cut at 300 characters
-  const line = budget => view(f, { budget }).rules.rules.find(r => r.enforcement.policy === 'checkin')?.text;
-  assert.equal(line({ max_claude_workers: 7, max_codex: 0, max_astra: 0, max_sol: 0, weekly_stop_pct: 80, usage_rate_cap_pct_per_h: 1 }),
-    'POLICY (generated from the machine budget + project policy on Save): caps 7 Claude / 0 Codex (0 Astra, 0 Sol), 1 writer per lane; weekly guard 80 %, rate cap 1 %/h; a run past 2x its time budget wakes a check-in; critical lanes []; fallback: Fable unavailable -> wait; own-account executors on: ox.');
-  assert.match(line({ max_claude_workers: 7 }), /caps 7 Claude \/ unset \(no limit\) Codex/);
-});
-
 test('hole 4 asks git history: a path once tracked and deleted is gone (medium); a path never tracked is "path not found" (low, its own key + label)', () => {
   const f = fx(), v = view(f), adv = v.rules.advisories;
   const gone = adv.find(a => a.key === 'rule-drift-path' && /docs\/gone\.md/.test(a.why));
@@ -122,6 +112,16 @@ test('hole 4 asks git history: a path once tracked and deleted is gone (medium);
   assert.equal(nf.severity, 'low', 'lower than gone: it never warns');
   assert.match(nf.why, /QUIET/);
   // doc-findings-view H3: the ladder that labelled them is gone; they are Slop rows and the reader's findings on their file
+});
+
+// the check-in prompt's line {{policy}} shows what the policy writes there: the caps are the machine's, the accounts that are on the project's
+test('a {{policy}} placeholder shows the line in force: the caps of the machine budget and the accounts that are on; "unset" only for a cap no budget sets', () => {
+  const f = fx(); f.p.rules_read_whole.push(w(path.join(f.repo, 'rules', 'checkin.md'), '- {{policy}} <!-- policy:checkin -->\n'));
+  Object.assign(f.p, { executors: { ox: { type: 'cli' }, elk: { type: 'cli', enabled: false } }, policy: { ...f.p.policy, fallbacks: { fable_unavailable: 'wait' } } });   // short names: a rule's text is cut at 300 characters
+  const line = budget => view(f, { budget }).rules.rules.find(r => r.enforcement.policy === 'checkin')?.text;
+  assert.equal(line({ max_claude_workers: 7, max_codex: 0, max_astra: 0, max_sol: 0, weekly_stop_pct: 80, usage_rate_cap_pct_per_h: 1 }),
+    'POLICY (generated from the machine budget + project policy on Save): caps 7 Claude / 0 Codex (0 Astra, 0 Sol), 1 writer per lane; weekly guard 80 %, rate cap 1 %/h; a run past 2x its time budget wakes a check-in; critical lanes []; fallback: Fable unavailable -> wait; own-account executors on: ox.');
+  assert.match(line({ max_claude_workers: 7 }), /caps 7 Claude \/ unset \(no limit\) Codex/);
 });
 
 test('onceTracked: a file that lived only on a merged-in side branch counts (full history, not the simplified one); a never-tracked path does not', () => {
