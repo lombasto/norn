@@ -188,7 +188,7 @@ export function* worktreeRows(x) {
     if (!there && said.why) continue;   // the lane may want its worktree back
     const folder = said.why || moved || !there ? said : w ? readable(() => folderSays(x, at, facts)) : { why: 'git lists no such worktree: nothing says whether its files are saved' };
     yield { path: at, lane: said.lane ?? null, branch: w?.branch ?? null, head: w?.head ?? null, why: folder.why, ...(folder.risk ? { risk: true } : {}), ...(folder.inUse ? { inUse: true } : {}),
-      note: folder.why ? null : there ? said.note ?? `lane ${said.lane} archived ${ago(x.now() - said.at)} ago, its work is on main` : 'git\'s entry of a folder that is gone', ...(there ? {} : { size: () => ({ bytes: 0 }) }),
+      note: folder.why ? null : there ? said.note ?? `lane ${said.lane} archived ${ago(x.now() - said.at)} ago, every commit in it is on main` : 'git\'s entry of a folder that is gone', ...(there ? {} : { size: () => ({ bytes: 0 }) }),
       remove: () => {
         if (!there) { dropEntries(repo, [at], git); return null; }
         let lock;
