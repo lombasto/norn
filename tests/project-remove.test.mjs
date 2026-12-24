@@ -179,10 +179,12 @@ test('sched install --every <min>: only with install and from 5 to 120; the inte
   for (const args of [['install', '--every', '4'], ['install', '--every', '121'], ['install', '--every', '7.5'], ['show', '--every', '30'], ['remove', '--every', '30'], ['--every', '30']]) {
     const r = sb.run('sched', ...args); assert.equal(r.code, 2, args.join(' ')); assert.match(r.err, /--every <min> goes with sched install: a whole number from 5 to 120/);
   }
-  assert.notEqual(sb.run('sched', 'install', '--every', '30').code, 0, 'no crontab here'); assert.deepEqual(sb.machine().scheduler, sc);
+  // a crontab of its own from the first call on: git's folder is on this PATH and on Linux it holds the machine's real one
+  const tab = path.join(sb.t, 'tab'), crontab = body => fs.writeFileSync(path.join(sb.bin, 'crontab'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  crontab('echo "crontab: permission denied" >&2; exit 1');
+  assert.notEqual(sb.run('sched', 'install', '--every', '30').code, 0, 'no table to write'); assert.deepEqual(sb.machine().scheduler, sc);
   if (WIN) return;   // a script is no program there
-  const tab = path.join(sb.t, 'tab'); fs.writeFileSync(tab, '0 1 * * * theirs\n');
-  fs.writeFileSync(path.join(sb.bin, 'crontab'), `#!/bin/sh\nif [ "$1" = -l ]; then /bin/cat '${tab}'; else /bin/cat > '${tab}.new' && /bin/mv '${tab}.new' '${tab}'; fi\n`, { mode: 0o755 });
+  fs.writeFileSync(tab, '0 1 * * * theirs\n'); crontab(`if [ "$1" = -l ]; then /bin/cat '${tab}'; else /bin/cat > '${tab}.new' && /bin/mv '${tab}.new' '${tab}'; fi`);
   const ok = sb.run('sched', 'install', '--every', '30'); assert.equal(ok.code, 0, ok.err); assert.match(ok.out, /installed \(every 30 min\)/);
   assert.deepEqual(sb.machine().scheduler, { ...sc, interval_min: 30 }); assert.match(fs.readFileSync(tab, 'utf8'), /^0 1 \* \* \* theirs\n\*\/30 \* \* \* \* cd /);
   assert.equal(sb.run('sched', 'install').code, 0); assert.equal(sb.machine().scheduler.interval_min, 30, 'an install without it keeps the interval');
