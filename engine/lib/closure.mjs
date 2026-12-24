@@ -105,7 +105,7 @@ const dlvsOf = (dlvs, lane) => { const ds = dlvs || []; if (!DLVS.has(ds)) { con
 /** a merge of the lane was reverted: there alone may commits that git finds on main (its ancestry says yes after a revert too) be off it again */
 const reverts = (dlvs, lane) => { const ds = dlvs || []; if (!REVERTS.has(ds)) REVERTS.set(ds, new Set(ds.filter(d => d.history.some(h => h.ev === 'revert')).map(d => d.data?.lane))); return REVERTS.get(ds).has(lane); };
 /** the deliverable that answers for run r (dlvmerge.mjs answerOf), asked with its lane's runs as the lane row asks */
-const answerIn = (r, { ix, dlvs, scan }) => answerOf(r, dlvsOf(dlvs, r.data?.lane), { scan, runs: ix.byLane.get(r.data?.lane) ?? [] });
+const answerIn = (r, { ix, dlvs, scan, rows }) => answerOf(r, dlvsOf(dlvs, r.data?.lane), { scan, runs: ix.byLane.get(r.data?.lane) ?? [], rows });
 /** the branch rows by name and by lane name: [index, row] of the first of each */
 const rowsOf = rows => {
   const rs = rows || []; if (!ROWS.has(rs)) ROWS.set(rs, { name: firstBy(rs, x => (x.kind === 'branch' ? x.name : undefined)), lane: firstBy(rs, x => (x.kind === 'branch' ? x.lane?.name : undefined)) });
@@ -171,7 +171,7 @@ function carrierOf(r, { ix, a, branch, dlvs, live, rows, pr_rows }) {
   const lv = [...(lane ? ix.byLane.get(lane) || [] : []), ...(wt ? ix.byWt.get(wt) || [] : [])].filter(x => x.id !== r.id && isLive(x, live))
     .reduce((a, x) => (!a || ix.num.get(x) > ix.num.get(a) || (ix.num.get(x) === ix.num.get(a) && ix.pos.get(x) < ix.pos.get(a)) ? x : a), null);
   if (lv) return { kind: 'run', id: lv.id, words: `${lv.id} (${lv.state}) works on them` };
-  const mine = a && !a.merged && !a.dropped ? a : null, d = mine?.d ?? dlvOf(r, dlvs), no = d && wontLand(d);
+  const mine = a && !a.merged && !a.late && !a.dropped ? a : null, d = mine?.d ?? dlvOf(r, dlvs), no = d && wontLand(d);
   if (no) return { kind: 'deliverable', id: d.id, words: `${d.id} is ${no.kind}: ${no.why ?? 'no reason given'}` };
   const p = pr_rows?.[d?.id], shut = p?.state === 'closed' ? p.number : null, pr = [branch?.pr?.state === 'open' ? branch.pr.number : null, mine?.pr.n].find(n => n != null && n !== shut);
   if (pr != null) return { kind: 'pr', id: pr, words: `pull request #${pr} is open for them` };
@@ -203,7 +203,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix, dlvs, now);
   // its deliverable's answer, unless the scan's own is final (its commits on main by name and no merge of the lane reverted, or none made and nothing to review)
   const onMain = own.on_main === 'yes', a = (onMain && !reverts(dlvs, run.data?.lane)) || madeNone(run, own, rk === 'acted') ? null
-    : answerIn(run, { ix, dlvs, scan: own });
+    : answerIn(run, { ix, dlvs, scan: own, rows: pr_rows });
   const offMain = own.n > 0 && own.on_main === 'no', by = offMain ? carrierOf(run, { ix, a, branch: row, dlvs, live, rows, pr_rows }) : null, carried_by = by?.id != null ? by : null;
   // "nothing followed" is a word for work a badly ended run left open. RUN-2059 ended DONE, RUN-2064 merged it, and its row said it too
   const settled = state => done || ['closed', 'dropped', 'carried'].includes(state);
@@ -213,7 +213,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (run.landed) return out('closed', `ruled landed: ${run.landed.why ?? 'no reason given'}`);
   if (a?.reverted) return out('off-main', `${a.pr.n != null ? `PR #${a.pr.n} merged` : 'merged on main'}, then reverted on main (${String(a.reverted.data?.commit ?? '?').slice(0, 7)})`);
   // nothing read of its own commits, and a later run's deliverable: RUN-303, killed 15 s after its start, read "landed as PR #29", the work of RUN-307
-  if (a?.merged && !onMain) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : own.on_main === 'unknown' && !a.own ? 'its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
+  if ((a?.merged || a?.late) && !onMain) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : own.on_main === 'unknown' && !a.own ? 'its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
   if (a?.dropped && !onMain) return out('dropped', a.d.state === 'superseded' ? `${a.d.id} superseded by ${a.dropped.data?.by ?? 'other work'}: ${a.dropped.data?.why ?? 'no reason given'}` : `${a.d.id} dropped: ${a.dropped.data?.why ?? 'no reason given'}`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
   const local = offMain && !by ? dlvOf(run, dlvs) : null, why = by?.words ?? (local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : null);

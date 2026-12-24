@@ -284,22 +284,21 @@ function whereOf(r, s, self = false) {
   const maker = self && none && r.data?.stage && !carries(r.data.stage) ? s.runs.findLast(x => x.data?.stage === r.data.stage && idNum(x.id) < idNum(r.id) && s.git.runs[x.id]?.own) : null;
   if (maker) return { ...whereOf(maker, s, true), made_by: maker.id };
   // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
-  const a = self && none ? null : answerOf(r, s.dlvs, { scan: g, runs: s.runs });
+  const a = self && none ? null : answerOf(r, s.dlvs, { scan: g, runs: s.runs, rows: s.dlv_rows?.rows });
   if (a) {
-    const { d, merged: m, reverted: rv } = a, by = m ? tookBy(m, g, r) : null;
+    const { d, merged: m, reverted: rv } = a;
     // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
     // says whether the project installs and the install has this work (the deliverables child's receipts): the track's fourth pip
     const row = s.dlv_rows?.rows[d.id] ?? null;
     // no PR since r's done, yet the deliverable's row names an open one: opened before it (the next stage ended while the lane's PR waited, or a run
     // opened it before its own done), it takes r along. "awaits its merge" stood there for 179 of 1,004 done runs, 20 to 29 min each (22 December)
-    const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : by?.pr != null && by.pr !== a.pr.n ? { n: by.pr, url: null } : a.pr;
-    const track = (step, p = { n, url }) => ({ track: { step, pr: p.n, url: /^https:\/\//.test(p.url ?? '') ? p.url : null, install: !!row?.install } });
-    // its own PR merged once the next stage had ended: no event names that merge, GitHub's answer does (dlvmerge.mjs lateMerges)
-    const late = a.opened ? row?.late?.[a.opened.url] : null;
-    if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late.at, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
+    const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : a.pr;
+    const track = step => ({ track: { step, pr: n, url: /^https:\/\//.test(url ?? '') ? url : null, install: !!row?.install } });
+    if ((m || a.late) && !rv && self && g?.on_main === 'none') return dlv('none', `made no commit; its lane landed ${n != null ? `as PR #${n}` : 'on main'}`, a.late?.at ?? m.ts, { tone: 'green' });   // stopped, not reviewed yet: the Runs page's words
+    if (a.late) return { ...dlv('landed', `landed as PR #${n}`, a.late.at, { by: 'dlv', tone: 'green', ...track('merged') }), src: 'github' };
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
-    if (m && self && g?.on_main === 'none') return dlv('none', `made no commit; its lane landed ${n != null ? `as PR #${n}` : 'on main'}`, m.ts, { tone: 'green' });   // stopped, not reviewed yet: the Runs page's words
-    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && by.words ? `; ${by.words}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
+    const by = m && n == null ? tookBy(m, g, r).words : '';
+    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${by && `; ${by}`}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
     if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(a.dropped?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('dropped') });
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it

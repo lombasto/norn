@@ -166,12 +166,22 @@ test('its deliverable answers for a run whose commits the scan finds on no branc
 });
 
 // 2 December: RUN-555, the merge run after the stopped RUN-532, opened PR #75 for its commits, and RUN-532 read "no pull request, no run - open a pull request, or drop them" for 230 min
-test('a stopped run whose merge run opened the pull request: that one is open for its commits, until another build ran between them', () => {
+test('a stopped run whose merge run opened the pull request: that one is open for its commits, also after another build of its branch', () => {
   const r = run('RUN-70', { review: acted }), m = run('RUN-72', { stage: 'MERGE', outcome: 'done' }), f = facts({ 'RUN-70': { own: 2, on_main: 'no', how: null, took: null, reachable: true } });
   const d = dl('DLV-1', 'open', 'RUN-60', [later(1, 'merged', { how: 'pr', pr: 74 }), later(2, 'pr', { run: 'RUN-72', number: 75, url: 'https://example.test/pull/75' })]);
   const says = (...more) => { const c = close(r, { items: items(r, m, ...more), facts: f, dlvs: [d] }); return [c.state, c.words]; };
   assert.deepEqual(says(), ['carried', '2 commits not on main: pull request #75 is open for them']);
-  assert.deepEqual(says(run('RUN-71', { stage: 'S2', outcome: 'done' })), ['off-main', '2 commits not on main: no pull request, no run - open a pull request, or drop them'], 'the merge run was for RUN-71');
+  assert.deepEqual(says(run('RUN-71', { stage: 'S2', outcome: 'done' })), ['carried', '2 commits not on main: pull request #75 is open for them'], 'a pull request takes all that its branch has');
+});
+
+// PR #309 merged once the next stage had ended: no event names that merge, and the Runs page said "landed as PR #310" of its run, beside the lane line's PR #309
+test('a run landed as the pull request that took its commits: one that merged after the next stage\'s end, and none that GitHub closed', () => {
+  const r = run('RUN-60', { outcome: 'done' }), pr = (min, n) => later(min, 'pr', { number: n, url: `https://example.test/pull/${n}` });
+  const says = (evs, row) => { const c = close(r, { items: items(r), facts: facts({}), dlvs: [dl('DLV-1', 'open', 'RUN-60', evs)], pr_rows: { 'DLV-1': row } }); return [c.state, c.words]; };
+  const next = [pr(1, 5), later(2, 'done', { run: 'RUN-61' }), pr(3, 6)], late = { 'https://example.test/pull/5': { at: AT, head: null } };
+  assert.deepEqual(says([...next, later(4, 'merged', { how: 'pr', pr: 6 })], { late }), ['closed', 'landed as PR #5']);
+  assert.deepEqual(says(next, { number: 6, state: 'open', at: AT, late }), ['closed', 'landed as PR #5'], 'the next stage\'s is open');
+  assert.deepEqual(says([pr(1, 5), later(4, 'merged', { how: 'git', tip: H, merge_commit: H })], { number: 5, state: 'closed', at: AT }), ['closed', 'landed on main'], 'closed, then merged by hand');
 });
 
 // DLV-b-303 stood parked for 206 min on 12 December: "waits for its merge" on the Runs page, "its merge is parked by the controller" on the lane. 9 more parks of another project read the same
