@@ -108,18 +108,19 @@ const neverCells = n => (n?.runs ? `<td class="num">${tk(n.never_tokens)} <span 
 function ctxRoles(d) {
   const m = d.measured, lab = k => esc(String(k).replace(/^(\w+)/, w => ROLE_LABEL[w] ?? w));
   const reads = n => (n >= 1e6 ? `~${(n / 1e6).toFixed(1)}M` : tk(n));
-  // the estimates of a role: one profile inline; several = their range, each profile (label, sessions today, ~tokens) one tap away
+  // the estimates of a role: one profile inline, its label under its tokens (the row's runs are of every profile of the 7 days); several =
+  // their range, each profile (label, sessions today, ~tokens) one tap away
   const est = ps => {
     if (!ps.length) return `<td class="num">${dash}</td><td class="num">${dash}</td>`;
     const ts = ps.map(p => p.tokens), lo = Math.min(...ts), hi = Math.max(...ts), n = ps.reduce((k, p) => k + p.sessions, 0);
-    if (ps.length === 1) return `<td class="num">${int(n)}</td><td class="num">${tk(hi)}</td>`;
+    if (ps.length === 1) return `<td class="num">${int(n)}</td><td class="num">${tk(hi)}<div class="small mute">${esc(ps[0].label)}</div></td>`;
     return `<td class="num">${int(n)}</td><td class="num"><details class="ctxprofs"><summary>${lo === hi ? tk(hi) : `${tk(lo)}-${tk(hi).slice(1)}`} <span class="small mute">${int(ps.length)} profiles</span></summary>
       <ul class="small">${ps.map(p => `<li>${esc(p.label)} · ${int(p.sessions)} today · ${tk(p.tokens)}</li>`).join('')}</ul></details></td>`;
   };
   const rows = standingRows(m, d.standing).map(r => {
     const x = r.measured;
     const nosplit = x && x.split === 'none' && x.family !== 'claude' ? `<div class="small mute ctxnosplit">turn 1 only: no split (${esc(x.family)} records no first request)</div>` : '';
-    return `<tr class="ctxrole"><td><b>${lab(r.key)}</b>${r.profiles.length === 1 ? `<div class="small mute">${esc(r.profiles[0].label)}</div>` : ''}${nosplit}</td>${x ? `<td class="num">${int(x.runs)}</td><td class="num"><b>${tk(x.median_turn1)}</b></td><td class="num insopt">${tk(x.median_create1)}</td><td class="num insopt">${x.median_turns ?? dash}</td><td class="num">${reads(x.cache_read)}</td>` : `<td class="num">${dash}</td><td class="num mute small">not measured</td><td class="insopt"></td><td class="insopt"></td><td class="num">${dash}</td>`}${neverCells(x?.never)}${est(r.profiles)}</tr>`;
+    return `<tr class="ctxrole"><td><b>${lab(r.key)}</b>${nosplit}</td>${x ? `<td class="num">${int(x.runs)}</td><td class="num"><b>${tk(x.median_turn1)}</b></td><td class="num insopt">${tk(x.median_create1)}</td><td class="num insopt">${x.median_turns ?? dash}</td><td class="num">${reads(x.cache_read)}</td>` : `<td class="num">${dash}</td><td class="num mute small">not measured</td><td class="insopt"></td><td class="insopt"></td><td class="num">${dash}</td>`}${neverCells(x?.never)}${est(r.profiles)}</tr>`;
   }).join('');
   return `<div class="tablecard" id="ctx-standing"><h3>Standing context per role <span class="mute small">measured: what one session loads before any work, re-read every turn, median per session, last ${int(m?.window_days ?? 7)} days · never called: the tokens per run of the items no run called and their $ per week at API list prices (the card below) · from files: the steering files' estimate per launch profile, today (tap a range for each profile)</span></h3>
    <div class="inswrap"><table class="instab" id="ctx-roles"><thead><tr><th>role</th><th>runs</th><th>turn 1</th><th class="insopt">cache create</th><th class="insopt">turns</th><th>cache reads</th><th>never called / run</th><th>$ / week</th><th>sessions today</th><th>~tokens from files</th></tr></thead><tbody>${rows || `<tr><td colspan="10">${dash}</td></tr>`}</tbody></table></div>

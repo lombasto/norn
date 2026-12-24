@@ -103,6 +103,9 @@ test('the default view: 4 numbers, 4 sub-views, Per role = what one session load
   for (const gone of ['ins-table', 'ins-findings', 'ins-hints', 'ins-suggest', 'ins-repeats', 'ins-audits', 'ins-memory', 'ins-managed', 'ins-filemap', 'ins-trend', 'ins-checkins'])
     assert.doesNotMatch(html, new RegExp(`id="${gone}"`), `${gone} is not in the default view`);
   assert.equal((html.match(/<tr class="ctxrole"/g) || []).length, 5, 'one row per role; its launch-profile estimates inside it');
+  // "check-ins, check-in (major), 66 runs" named 23 full and 43 minor ones: the one profile's name belongs to its estimate, not to the runs
+  const ci = html.match(/<tr class="ctxrole"><td><b>check-ins<\/b>[\s\S]*?<\/tr>/)[0];
+  assert.match(ci, /<b>check-ins<\/b><\/td><td class="num">347<\/td>/); assert.match(ci, /<td class="num">12<\/td><td class="num">~30\.0k<div class="small mute">check-in \(major\)<\/div><\/td><\/tr>$/);
   const many = renderTab('context', { ...summary(), standing: [...summary().standing, { key: 'worker:claude:runner', label: 'worker runner (claude)', sessions: 3, tokens: 5000 }], sub: 'role' });
   assert.match(many, /<td class="num">10<\/td><td class="num"><details class="ctxprofs"><summary>~5\.0k-20\.0k <span class="small mute">2 profiles<\/span><\/summary>[\s\S]*worker runner \(claude\) · 3 today · ~5\.0k/);
 });
