@@ -178,7 +178,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     for (const r of [idx, ...topics.filter(x => x.chars <= 64 * 1024)]) {
       for (const { n: ln, text: l } of proseLines(T(r))) {
         const w = words(l);
-        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { add(6, 'medium', r, ln, `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)] }); break; } }
+        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { const said = `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`; add(6, 'medium', r, ln, `${r.name}:${ln} ${said}`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)], said }); break; } }
       }
     }
   }

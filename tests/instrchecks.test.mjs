@@ -111,7 +111,8 @@ test('memory checks 1-6: limit, encoding, long entries, pointers + names, frontm
   assert.ok(by(f, 4).some(x => /11-11/.test(x.why)), 'title and file name disagree');
   assert.ok(by(f, 4).some(x => /orphan\.md/.test(x.why)), 'a topic file in no index');
   assert.ok(by(f, 5).some(x => /orphan\.md|norn-paused/.test(x.why)));
-  assert.ok(by(f, 6).some(x => x.places[0].line === 7 && /AGENTS\.md/.test(x.why)));
+  // listed under both files: "AGENTS.md L9 restates AGENTS.md:9" named no memory file
+  assert.ok(by(f, 6).some(x => x.places[0].line === 7 && x.why.startsWith('MEMORY.md:7 restates AGENTS.md:9 (')), by(f, 6).map(x => x.why).join('\n'));
 });
 
 test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain, twins, Claude-only root, Moved: stubs', () => {
