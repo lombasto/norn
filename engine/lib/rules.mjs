@@ -60,7 +60,10 @@ const SOURCE = 'REPORT meta-practice s.5.0 (the rule ledger)', REG_SOURCE = 'PLA
 // shared words): below it the best line shares a few common words, not the correction (the data: the repeat-detect lane notes)
 export const RULE_MATCH_J = 0.15;
 
-/** the rule lines of the hand-written rows + active directives: [{ path, row, kind, line, raw, text }] */
+// what a relay writes in front of the owner's words: "Owner 2026-12-01 ~11:55 CST, chat with the directing session, verbatim: ", "The owner, 2026-11-30, in the Norn chat: "
+const RELAYED = /\b(?:[Tt]he )?[Oo]wner\b[^"'“:.]{0,20}?(?:\d{1,4}-\d\d|\d{1,2} [A-Z][a-z]{2})(?:[^"'“:.]|[:.](?=\S)){0,160}:\s/g;
+
+/** the rule lines of the hand-written rows + active directives: [{ path, row, kind, line, raw, text, said? }] (said: a directive's text without the relay's headers) */
 export function ruleLines(rows, items = {}) {
   const out = [];
   for (const r of rows.filter(x => x.exists !== false && !x.generated && x.chars <= 2_000_000 && /\.(md|txt)$/i.test(x.path))) {
@@ -74,16 +77,17 @@ export function ruleLines(rows, items = {}) {
       for (const x of parts) out.push({ path: fwd(r.path), row: r.id ?? null, kind: r.kind, line: n, raw: x, text: clean(x) });
     }
   }
-  for (const d of ordersInForce(items, Date.now()).filter(i => RULE_RE.test(i.data?.text || '')))
-    out.push({ path: `records:${d.id}`, row: null, kind: 'directive', line: null, raw: d.data.text, text: clean(d.data.text).slice(0, 400) });
+  for (const d of ordersInForce(items, Date.now()).filter(i => RULE_RE.test(i.data?.text || ''))) { const t = clean(d.data.text);
+    out.push({ path: `records:${d.id}`, row: null, kind: 'directive', line: null, raw: d.data.text, text: t.slice(0, 400), said: t.replace(RELAYED, '').slice(0, 400) }); }
   return out.filter(x => x.text.length >= 8);
 }
 
-/** the same rule in several lines: a shared 6-word run, or >= 70 % of the content words (>= 4 each) -> groups of line indexes */
+/** the same rule in several lines: a shared 6-word run, or >= 70 % of the content words (>= 4 each) -> groups of line indexes. A directive counts by what the owner said:
+ *  four different orders were "the same rule in 4 places" by the header they were relayed with */
 function groups(lines) {
   const parent = lines.map((_, i) => i), find = i => (parent[i] === i ? i : (parent[i] = find(parent[i]))), join = (a, b) => { parent[find(a)] = find(b); };
-  const sh = new Map(), cs = lines.map(l => content(l.text));
-  lines.forEach((l, i) => { const ws = words(l.text); for (let k = 0; k + 6 <= ws.length; k++) { const key = ws.slice(k, k + 6).join(' '); if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
+  const sh = new Map(), said = lines.map(l => l.said ?? l.text), cs = said.map(content);
+  said.forEach((t, i) => { const ws = words(t); for (let k = 0; k + 6 <= ws.length; k++) { const key = ws.slice(k, k + 6).join(' '); if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
   const byWord = new Map();
   cs.forEach((c, i) => { if (c.size >= 4) for (const x of c) { if (!byWord.has(x)) byWord.set(x, []); byWord.get(x).push(i); } });
   cs.forEach((c, i) => { if (c.size < 4) return; const seen = new Set(); for (const x of c) for (const k of byWord.get(x)) if (k > i && !seen.has(k)) { seen.add(k); if (find(k) !== find(i) && jac(c, cs[k]).j >= 0.7) join(i, k); } });

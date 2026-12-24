@@ -90,6 +90,18 @@ test('the rule ledger: one home per rule, its enforcement linked to the real fil
   assert.ok(!v.rules.advisories.some(a => a.key === 'enforcement-unexplained' && /uv sync/.test(a.why)));
 });
 
+// two and four different orders stood on the Slop page as "the same rule in 2 / 4 places", with the fix "keep it in <the first>; replace each copy by a pointer": all they shared was the
+// relay's header in front of the owner's words
+test('the same rule in several places: an order is compared by the owner\'s words, not by the header it was relayed with; a true copy is still found, between two orders and in a file', () => {
+  const f = fx(), order = text => record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text, via: 'chat' } }).id, relay = at => `Owner 2026-12-01 ~${at} CST, chat with the directing session on home b, verbatim: `;
+  const own = [order(`The options come with the question. ${relay('11:55')}"I must be able to pick one, there were none"`), order(`A typed reply never waits for a check-in. ${relay('12:40')}"i wrote to the controller and nothing came back"`),
+    order(`The owner, 2026-11-30, in the Norn chat: a send must feel taken at once`), order(`The owner, 2026-11-30, in the Norn chat: the usage readings must match the account`)];
+  const twice = [order(`${relay('13:10')}"Never draw a chart without the unit on its axis"`), order('The owner, 2026-11-30, in the Norn chat: never draw a chart without the unit on its axis')], copy = order(`${relay('14:20')}"never run uv sync in the main tree"`);
+  const L = view(f).rules, places = L.advisories.filter(a => a.key === 'rule-several-homes').map(a => a.places.map(p => p.record ?? `${path.basename(p.file)}:${p.line}`));
+  assert.deepEqual(places.filter(ps => ps.some(p => [...own, ...twice, copy].includes(p))), [['AGENTS.md:3', copy], twice]);
+  assert.deepEqual(own.map(id => L.rules.find(r => r.home.path === `records:${id}`)?.homes.length), [1, 1, 1, 1], 'four orders, four rules');
+});
+
 test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a marked line the policy does not write, a rule pointing at a file that is gone', () => {
   const f = fx(), v = view(f), d = v.rules.advisories.filter(a => a.key.startsWith('rule-drift'));
   assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.places[0].line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
