@@ -12,7 +12,8 @@ import { diffBlock } from '../diffview.mjs';
 const G_TAB = { context: 'Context', tests: 'Tests', spend: 'Spend', runs: 'Runs', docs: 'Docs', slop: 'Slop' };
 const G_SEV = { high: 'bad', medium: 'warn', low: 'idle', count: 'idle' };
 // RM-43: a second-voice row is rated here (thumbs: the finding is right / wrong), not fixed; its quote is the added line it read
-export const voiceThumbs = r => `<button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="1" aria-label="right" title="Rate this finding right: it teaches the second voice; nothing else changes">&#128077; right</button> <button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="0" aria-label="wrong" title="Rate this finding wrong: it teaches the second voice; nothing else changes">&#128078; wrong</button>`;
+// (a rating is read by lib/slop/host.mjs alone: voicePrecision counts it, voiceFindings leaves the rated row out)
+export const voiceThumbs = r => [[1, 'right', '&#128077;'], [0, 'wrong', '&#128078;']].map(([up, word, icon]) => `<button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="${up}" aria-label="${word}" title="Rate this finding ${word}: it counts for how often this rule is right (Rules view), and the row leaves the list and its count; the second voice does not read it">${icon} ${word}</button>`).join(' ');
 const shortPath = p => String(p).replace(/\\/g, '/').split('/').slice(-2).join('/');
 // doc-findings-view S2: a row names every place it has (the list answer caps them at 12: places_n keeps the count); a file place is a
 // link that opens Docs at that file and line with the finding pinned (S3: &find=, its lines lit, the bar walks its places); a record place

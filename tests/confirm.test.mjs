@@ -72,8 +72,8 @@ test('titles state the effect: Lanes Stop, Revoke, Overrule, Take over, the Slop
   assert.match(ov, /title="Overrule DEC-2: a new decision you type replaces it/);
   assert.match(src('pages/ledger.mjs'), /data-act="claim-take"[^\n]*title="\$\{esc\(`Take over/);
   const th = voiceThumbs({ rate: { fp: 'f1' } });
-  assert.match(th, /data-up="1"[^>]*title="Rate this finding right: it teaches the second voice; nothing else changes"/);
-  assert.match(th, /data-up="0"[^>]*title="Rate this finding wrong: it teaches the second voice; nothing else changes"/);
+  // "it teaches the second voice; nothing else changes" stood there: no code hands a rating to the voice, and the row leaves (slop-voice.test.mjs: a V- row with its thumb)
+  for (const [up, word] of [[1, 'right'], [0, 'wrong']]) assert.match(th, new RegExp(`data-up="${up}"[^>]*title="Rate this finding ${word}: it counts for how often this rule is right \\(Rules view\\), and the row leaves the list and its count; the second voice does not read it"`));
 });
 
 // round 2: the page imports /confirm.mjs, so the server must serve it (a module off server.mjs's list blanks the page with every unit
