@@ -68,10 +68,10 @@ dashboard chat. Usage readings and the weekly stop are read from Claude Code onl
 `max-20x`, `ultra`) the account has a weekly limit. The mode then also sets the worker cap, weekly stop and rate cap that fit the
 plan, and the weekly stop needs the calibration above. On API billing (`api`, pay per token) there is no weekly limit, so the
 weekly stop and the rate cap are off and no calibration is asked for. Set a daily cap in dollars instead: Norn starts no new
-Claude work once the Claude runs of the last 24 hours cost that much (each run's cost as the Claude CLI reports it). Run
-`norn billing` to see the mode in force, or set it with `norn billing max-20x` or `norn billing api --usd-per-day 50`. You can
-also set it in the dashboard (Settings > Billing). Runs already queued pick up the change. With no mode set, Norn treats the
-account as a plan.
+Claude work once the Claude runs and the dashboard chats of the last 24 hours cost that much (the cost the Claude CLI reports, or
+an estimate for a run at work or one that was cut off). Run `norn billing` to see the mode in force, or set it with
+`norn billing max-20x` or `norn billing api --usd-per-day 50`. You can also set it in the dashboard (Settings > Billing). Runs
+already queued pick up the change. With no mode set, Norn treats the account as a plan.
 
 ## 2. Check the install
 

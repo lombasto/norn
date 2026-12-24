@@ -117,6 +117,10 @@ test('a run that was cut off keeps its last estimate, marked as one: the spend, 
   s = day();
   assert.deepEqual([s.usd, s.runs, s.est_runs, s.no_cost_runs], [24.64, 5, 3, 1]);
   assert.match(says(), /\$24\.64 \(5 runs, 3 by estimate, without 1 run that recorded no cost\) \+ \$0\.00 running/);
+  const plan = cap => forecastOf({ api: s, budget: { billing: 'api', api_usd_per_day: cap } }).line;
+  assert.deepEqual([plan(0), plan(50), plan(5)], ['API billing: ~$24.64 in the last 24 h (without 1 run that recorded no cost), no daily cap',
+    'API billing: ~$24.64 of the $50.00 daily cap in the last 24 h (without 1 run that recorded no cost)',
+    'API daily cap reached: ~$24.64 of $5.00 in 24 h (without 1 run that recorded no cost) - new Claude work waits'], 'the forecast says it of the same sum');
   // lost, then alive again: it runs, so its figure is the live one
   claude('RUN-10', 'd', 's10'); log(r.now, 'RUN-10', 'lost', { cause: 'stale' }); log(r.now, 'RUN-10', 'alive', { why: 'heartbeat' });
   assert.equal(day().no_cost_runs, 1);

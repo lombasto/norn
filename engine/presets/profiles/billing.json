@@ -24,7 +24,7 @@
   },
   "api": {
    "order": 5, "type": "api", "label": "API billing (pay per token)",
-   "summary": "No weekly limit: the weekly guard and the hourly rate cap are off and no calibration is needed. Spend is the Claude CLI's cost of each run; set a daily cap in $ to stop new Claude work past it.",
+   "summary": "No weekly limit: the weekly guard and the hourly rate cap are off and no calibration is needed. Spend is the Claude CLI's cost of each run and dashboard chat, an estimate for a run at work or cut off; set a daily cap in $ to stop new Claude work past it.",
    "budget": {}
   }
  }
