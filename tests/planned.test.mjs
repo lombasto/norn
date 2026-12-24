@@ -33,9 +33,9 @@ test('an item with a queued or live run, or shipped or dropped: no row (a queued
   assert.deepEqual(rows.map(r => r.item), ['RM-7']);
 });
 
-test('status waiting: the reason names the open question or the parked lane, and the row is not startable; next is the first startable row', () => {
+test('an item that waits for an answer or whose lane is parked: the reason names it, and the row is not startable; next is the first startable row', () => {
   const rows = plannedRows([item('RM-1', { horizon: 'now', status: 'waiting', why: 'open Q-b-9', stages: [plan('S1')] }),
-    item('RM-2', { horizon: 'now', status: 'waiting', why: 'x parked: tests red', links: ['lane:x'], stages: [plan('S2')] }), item('RM-3', { horizon: 'now', stages: [plan('S1')] })],
+    item('RM-2', { horizon: 'now', status: 'parked', why: 'x parked: tests red', links: ['lane:x'], stages: [plan('S2')] }), item('RM-3', { horizon: 'now', stages: [plan('S1')] })],
     { lanes: [{ lane: 'x', state: 'parked', group: 'parked' }] });
   assert.deepEqual(rows.map(r => [r.item, r.reason, r.startable, r.next]), [['RM-1', 'waits: open Q-b-9', false, false], ['RM-2', 'waits: x parked: tests red', false, false], ['RM-3', 'no lane yet', true, true]]);
   assert.deepEqual(plannedRows([item('RM-1', { status: 'waiting', why: 'open Q-1', stages: [plan('S1')] })]).map(r => r.next), [false], 'no startable row: none is next');

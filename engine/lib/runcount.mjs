@@ -9,6 +9,10 @@ export const BOOKKEEPING = ['withdrawn', 'filled'];          // queue entries, n
 /** a run item that ran or runs. A queue entry is none, also while it waits: the run that takes it has an id of its own (a week's "726 runs" were 559) */
 export const hasRun = r => r.kind === 'run' && r.state !== 'queued' && !BOOKKEEPING.includes(r.state);
 export const UNFINISHED = ['stopped', 'lost', 'crash', 'no-result'];
+/** the runs of a list that did its work: no helper, no check-in, no queue entry */
+export const workOf = runs => runs.filter(r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin' && !BOOKKEEPING.includes(r.state));
+/** the newest of them made after ts | null: this home's work on the lane of the name another home parked at ts took that lane over (runs: oldest first) */
+export const workSince = (runs, ts) => workOf(runs).findLast(r => Date.parse(r.created) > Date.parse(ts)) ?? null;
 /** a run's outcome word: its end outcome, or lost / killed / running / queued from its state; an exit with no outcome = no-result */
 export const outcomeOf = r => r.state === 'exited' ? r.end?.outcome ?? 'no-result' : r.state;
 // why a queue entry was withdrawn, in a few classes (the record's why; none = 'no reason recorded', which code now refuses)

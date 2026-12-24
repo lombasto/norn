@@ -42,6 +42,7 @@ import { NID, idNum } from './nid.mjs';
 import { answerOf, mergeLatch, mergeRounds, landedRuns, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, LIVE, endMs, runEnd } from './runchain.mjs';
+import { workOf, workSince } from './runcount.mjs';
 
 const BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
@@ -220,7 +221,6 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
 // The newest live run by id was the subject: a stage queued behind the running one hid it (jobctl-now, 21 December: "Queued: RUN-2030" for
 // the 31 min RUN-2027 ran). The chain stops at bookkeeping: a resume withdrawn before it started, or a filled queue entry, is never the
 // subject (C1 F11)
-const workOf = runs => runs.filter(r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin' && !BOOKKEEPING.includes(r.state));
 // the queued run that starts next: none that waits for another live run of the lane (its after: names it, or the run it went on as: after.mjs
 // follow), then the walk's order (its rows' position), else the oldest
 function startsNext(queued, live, byId, rows) {
@@ -472,7 +472,7 @@ export const takenOver = (r, runs) => (([...LIVE, 'withdrawn'].includes(r.state)
 // queued there - home a moves it next" for four stages merged here a week before). A run that still waits there would do that work twice once that home runs again, and only that home can
 // withdraw it. last: its newest run there -> the lane's answer | null
 function wentOnHere(c, last) {
-  const { s, park } = c, took = (last && takenOver(last, s.mine)) ?? (park ? workOf(s.mine).findLast(x => ts(x.created) > ts(park.ts)) : null), twice = last?.state === 'queued' ? last.id : null;
+  const { s, park } = c, took = (last && takenOver(last, s.mine)) ?? (park ? workSince(s.mine, park.ts) : null), twice = last?.state === 'queued' ? last.id : null;
   return took ? c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}${twice ? `; ${twice} still waits in home ${s.home}'s queue: withdraw it there before that home runs again` : ''}`, 'nobody', took.created, twice ? 'away' : 'old') : null;
 }
 // away, 4: its work landed there - its newest merged deliverable, not reverted since, or - no copy says it - the scan has its branch on main (C1 round 2 F10, a/hand-landing) -> { what, since } | null

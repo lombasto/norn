@@ -42,7 +42,7 @@ export function stageLanes(item, here = null) {
  *  Work left = a planned stage of an open item, or an open item with no stage that is planned or an idea (an item needs no lane: the
  *  first run makes one). A queued or running item is its lane's row, so it gives none. lanes = the lanes its next stages are for (stageLanes),
  *  then its other lane links, each with the group its lane sits in ('archived' included; 'no record' for one no LANE record answers). reason = why it has not started, in the records'
- *  words; an item that waits (an open question, a parked lane: derive's row 3) is not startable. next marks the first startable row.
+ *  words; an item that waits for your answer or whose lane is parked (derive's row 3) is not startable. next marks the first startable row.
  *  o: { lanes (lane states: { lane, state, group }), here (this home's id: a lane link names L:<here>/x as x) } */
 export function plannedRows(items, { lanes = [], here = null } = {}) {
   const byLane = new Map((lanes || []).map(s => [s.lane, s])), rows = [];
@@ -51,7 +51,7 @@ export function plannedRows(items, { lanes = [], here = null } = {}) {
     const { key, left } = nextStage(i);
     if (!left && !['planned', 'idea'].includes(i.status)) return;
     const ls = [...new Set([...stageLanes(i, here).keys(), ...linkedLanes(i, here)])].map(l => { const s = byLane.get(l); return { lane: l, group: s ? s.group : 'no record', state: s?.state ?? null }; });
-    const waits = i.status === 'waiting';
+    const waits = ['waiting', 'parked'].includes(i.status);
     rows.push({ at, item: i.id, title: i.title ?? '', parent: i.parent ?? null, horizon: i.horizon ?? null, rev: i.rev ?? null, status: i.status, stage: key, left,
       lanes: ls.map(({ lane, group }) => ({ lane, group })), reason: waits ? `waits: ${i.why}` : laneWhy(ls), startable: !waits });
   });

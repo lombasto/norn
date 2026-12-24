@@ -146,7 +146,7 @@ The dashboard says these words and only these; a count of the same thing comes f
   Answered questions (waiting for the next check-in), model advice and an enforce card already
   asked for (its directive exists) are listed in the inbox panel for information but are not counted. ONE count: `terms.mjs` `needsYou` - the status strip, the window's bar and its Inbox button, the page
   title, the controller window's "needs you" filter and the project picker all show it (`tests/dash-counts.test.mjs`). Pending chat approvals in the controller thread
-  are counted beside it by name ("+ n to approve").
+  are counted beside it by name ("+ n to approve"). The Roadmap says it of an item only for a linked question among those rows; an item held by a parked lane reads "parked".
 - **Finding**: one open problem a check reports (instruction files, memory, rules, docs, tests, models, code checks). The **Slop** page
   lists every open finding; "slop" names the page, never a count. A **new finding** is one at warn level (medium or high) first seen
   since the last baseline - the Slop count, SloppaChoppa's line and his badge all say "new finding". A code finding explains

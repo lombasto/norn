@@ -120,12 +120,17 @@ const byId = xs => Object.fromEntries(xs.map(x => [x.id, x]));
 const dlvRow = (id, branch, state, { lane = null, days = 2, superseded = false, dropped = false, reverted = null } = {}) => ({ id, branch, lane, state, target: 'install', record_state: superseded ? 'superseded' : dropped ? 'dropped' : 'open',
   days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234' } } : {}), ...(dropped ? { dropped: { why: 'not wanted', by: 'owner', at: iso(NOW) } } : {}), ...(reverted ? { reverted } : {}) });
 const W = (o = {}) => worldOf({ now: NOW, items: byId(o.items || []), dlv: o.dlv || [], branches: o.branches || {}, shas: o.shas || {}, docs: o.docs || [],
-  hasInstall: !!o.install });
+  hasInstall: !!o.install, home: o.home ?? null, waits: o.waits });
 const node = (links = [], extra = {}) => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links, stages: [], horizon: null, caveat: null, legacy: null,
   state: 'open', dropped: null, parent: 'RM-1', created: iso(NOW - 9 * DAY), ...extra });
 const st = (n, w) => { const d = derive(n, w); return [d.row, d.status, d.phase]; };
 
-test('derive rows 1-3: dropped beats live; a live run = building; an open question or a parked lane = waiting', () => {
+/** the Roadmap page over these derived items -> [colour, words] of each row's state chip */
+const chips = (...ds) => { const at = i => `RM-${i + 2}`, rows = ds.map((d, i) => ({ ...node([], { id: at(i) }), ...d, children: [], flags: { claimed: null, drift: [], idle: null, gone: [] } }));
+  const h = roadmapPage({ project: 'p', generated: iso(NOW), themes: [rmSlim({ id: 'RM-1', kind: 'theme', title: 'T', state: 'open', counts: {}, children: rows })], unplaced: [], counts: {} }, { project: 'p', rm: {}, now: NOW });
+  return ds.map((_, i) => /<span class="chip ([^"]+)">([^<]*)</.exec(h.slice(h.indexOf(`id="rm-${at(i)}"`))).slice(1, 3)); };
+
+test('derive rows 1-3: dropped beats live; a live run = building; an open question = waiting; a parked lane = parked', () => {
   const live = runRec('RUN-1', 'a', { state: 'running', start: 0.1 });
   const dropped = node(['lane:a'], { state: 'dropped', dropped: { why: 'no', ref: 'DEC-1', by: 'owner', ts: iso(NOW) } });
   assert.deepEqual(st(dropped, W({ items: [live] })), [1, 'dropped', 'past']);
@@ -137,8 +142,33 @@ test('derive rows 1-3: dropped beats live; a live run = building; an open questi
   const d3 = derive(node(['q:Q-1', 'branch:feat/a']), W({ items: [recd('Q-1', 'question', 'open')], branches: merged }));
   assert.deepEqual([d3.row, d3.status, d3.phase], [3, 'waiting', 'present'], 'an open question beats a shipped branch');
   assert.match(d3.why, /Q-1/);
-  assert.deepEqual(st(node(['lane:a']), W({ items: [recd('L:a', 'lane', 'parked', { name: 'a' })] })), [3, 'waiting', 'present']);
+  assert.deepEqual(st(node(['lane:a']), W({ items: [recd('L:a', 'lane', 'parked', { name: 'a' })] })), [3, 'parked', 'present']);
   assert.deepEqual(st(node(['q:Q-1']), W({ items: [recd('Q-1', 'question', 'answered')] })).slice(1), ['idea', 'future'], 'an answered question is no wait');
+});
+
+// 23 December: four finished items read "needs you" for 19 days. Home a had parked their lanes as it handed them over, and home b had run the lanes of those names on and merged them
+test('a parked lane holds its item while work is left and nobody took the lane over', () => {
+  const park = (id, name, days) => ({ ...recd(id, 'lane', 'parked', { name }), park: { why: 'handed over' }, history: [{ ev: 'park', ts: iso(NOW - days * DAY), data: { why: 'handed over' } }] });
+  const own = park('L:a', 'a', 1), s1 = runRec('RUN-1', 'a', { stage: 'S1' }), two = { stages: ['S1 plan', 'S2 build'] }, on = { 'feat/a': { exists: true, merged: true, installed: false } };
+  const d = derive(node(['lane:a'], two), W({ items: [own, s1] }));
+  assert.deepEqual([d.row, d.status, d.phase, d.why], [3, 'parked', 'present', 'L:a parked: handed over'], 'S2 is left');
+  assert.deepEqual(st(node(['lane:a', 'branch:feat/a']), W({ items: [own, s1], branches: on })), [4, 'shipped', 'past'], 'its work is on main: nothing is left to hold');
+  assert.deepEqual(st(node(['lane:a']), W({ items: [own, s1] })), [11, 'shipped', 'past'], 'every stage done, no branch linked: the same');
+  // home b reads home a's lane x as a/x; its own lane x is another lane
+  const theirs = [park('L:a/x', 'x', 5), runRec('RUN-a-1', 'a/x', { stage: 'S1', start: 7, end: 6 })], here = (start, o) => runRec('RUN-b-1', 'x', { stage: 'S9', start, end: start - 0.5, ...o });
+  const at = (...more) => st(node(['lane:a/x'], two), W({ home: 'b', items: [...theirs, ...more] })).slice(0, 2);
+  assert.deepEqual([at(), at(here(6)), at(here(4, { kind: 'checkin' })), at(here(4, { state: 'withdrawn' }))], Array(4).fill([3, 'parked']), 'no work of this home on lane x since the park');
+  assert.equal(at(here(4))[0], 10, 'this home ran lane x after the park: the park over there holds nothing');
+});
+
+test('the Roadmap says "needs you" of what the Inbox counts and of nothing else', () => {
+  const S = runRec('RUN-1', 'a', { stage: 'S1' }), n = node(['lane:a', 'q:Q-1'], { stages: ['S1 plan', 'S2 build'] }), q = (o = {}, days = 5) => ({ ...recd('Q-1', 'question', 'open', o), created: iso(NOW - days * DAY) });
+  const of = (item, o) => derive(n, W({ items: [S, item], ...o })), shape = { ask: { run: 'RUN-1', kind: 'ruling' } };
+  const d = of(q());
+  assert.deepEqual([d.row, d.status, d.why], [3, 'waiting', 'open Q-1']); assert.deepEqual(chips(d), [['needs', 'needs you']]);
+  assert.deepEqual(chips(derive(node(['lane:a'], { stages: ['S1 plan', 'S2 build'] }), W({ items: [S, recd('L:a', 'lane', 'parked', { name: 'a' })] }))), [['parked', 'parked']]);
+  assert.equal(of(q(), { waits: { 'Q-1': { home: 'a', choice: 'a', ts: iso(NOW - DAY), seq: 3 } } }).row, 10, 'answered here, waiting for its home to write it: the Inbox lists it as resolved');
+  assert.deepEqual([of(q(shape, 0.5)).row, of(q(shape, 1.5)).status], [10, 'waiting'], 'a ruling with no options is the controller\'s to shape for 24 h, then yours');
 });
 
 test('derive rows 4-5: every branch / DLV at the target = shipped; on main but the install target not reached = merged, not installed', () => {

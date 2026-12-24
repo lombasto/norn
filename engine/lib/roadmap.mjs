@@ -17,6 +17,9 @@ import { POLICY_DEFAULTS } from './policy.mjs';
 import { linkTip, chain } from './after.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
 import { LIVE, runEnd, runEndMs } from './runchain.mjs';
+import { workSince } from './runcount.mjs';
+import { asksOwner } from './qshown.mjs';
+import { shapeWaits } from './runasks.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -95,7 +98,7 @@ export const childrenOf = (R, id) => [...(R.kids[id || ''] || [])];
 
 // ---------- the derived status (SPEC sec. 2) ----------
 const DAY = 864e5;
-export const PHASE = { shipped: 'past', dropped: 'past', building: 'present', waiting: 'present', built: 'present', merged: 'present',
+export const PHASE = { shipped: 'past', dropped: 'past', building: 'present', waiting: 'present', parked: 'present', built: 'present', merged: 'present',
   queued: 'future', planned: 'future', idea: 'future' };
 export const LINK_KINDS = ['dir', 'dec', 'q', 'lane', 'run', 'dlv', 'branch', 'sha', 'doc'];
 export const parseLink = t => { const i = String(t).indexOf(':'); return { kind: t.slice(0, i), id: t.slice(i + 1) }; };
@@ -159,10 +162,10 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'
  *   own: { RUN-n: count } | fn(RUN-n) -> the branches scan's count of the run's own commits | null (not scanned: stuck.mjs madeCommit reads the record alone),
  *   scan: { RUN-n: fact } | fn(RUN-n) -> the scan's fact of the run (branches.json runs; branches.mjs runOnMain reads it) | null,
  *   docs: [paths] | fn(path) -> bool, hasInstall (the target is an install: deliverables receipts set),
- *   idle: { days (default 7), now (default 3) } (world() fills it from policy.roadmap) }
+ *   idle: { days (default 7), now (default 3) } (world() fills it from policy.roadmap), waits (loadState waits: the questions answered here whose home has not written it yet) }
  */
 // home = the state dir's home id (RM-46 S1a): a lane link x names L:<home>/x there
-export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {}, shas = {}, own = {}, scan = {}, docs = [], hasInstall = false, idle = {}, policy = {}, home = null } = {}) {
+export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {}, shas = {}, own = {}, scan = {}, docs = [], hasInstall = false, idle = {}, policy = {}, home = null, waits = null } = {}) {
   const fnOf = (v, miss) => typeof v === 'function' ? v : Array.isArray(v) ? (k => v.includes(k)) : (k => (k in v ? v[k] : miss));
   // OOTB-R2 N-4: a fake-executor run is a rehearsal - never evidence for the derived status (as deliverables' NOT_DELIVERING)
   const runs = Object.values(items).filter(i => i.kind === 'run' && i.data?.kind !== 'checkin' && i.data?.executor !== 'fake');
@@ -170,8 +173,13 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
   const byStage = new Map(); for (const r of runs) if (r.data?.lane) { const k = stageId(laneIdIn(r.data.lane, home), stageOf(r)); (byStage.get(k) ?? byStage.set(k, []).get(k)).push(r); }
   return { now, home, lane: n => laneIdIn(n, home), items, runs, byStage, dlv, dlvById: Object.fromEntries(dlv.map(d => [d.id, d])), dlvByBranch: group('branch'), dlvByLane: group('lane'),
     branch: fnOf(branches, null), sha: fnOf(shas, null), own: fnOf(own, null), scan: fnOf(scan, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy),   // META-CATCH S1: policy.stuck
+    asks: q => asksOwner({ waits }, q) && !shapeWaits(q, now),   // an open question the Inbox lists for the owner: "needs you" is said of nothing else
     reviews: reviewsOf(items) };   // S3b: every item's approach reviews, one pass over the decisions
 }
+// whether linked lane l holds its item: it is parked, and no lane of another home that this home took over. Home a parked four lanes as it handed them over, home b ran the
+// lanes of those names on and merged them, and the finished items read "needs you" for 19 days (23 December; the Lanes page's rule: lanestate.mjs wentOnHere)
+const holds = (l, W) => { const lane = W.items[W.lane(l)], h = lane && homeOfId(lane.id, W.home);
+  return lane?.state === 'parked' && (h === W.home || !workSince(W.runs.filter(r => r.data?.lane === laneNameIn(lane.id, h)), lastEv(lane, ['park'])?.ts)); };
 
 // DEC-a-808: when main got a deliverable, for the stuck fold's merge of a branch on main with no time of its own (no git call: the
 // row's merge, its merged PR's, else the supersede)
@@ -233,7 +241,8 @@ export function reach(node, W) {
  * THE rule (SPEC sec. 2; first match wins) -> { row, status, phase, why, evidence, live, queued, stages, branches, progress, last, last_evidence }.
  * Row 10 covers every started run set that is not all DONE: the SPEC names the newest-ended-without-DONE case; a stage still planned
  * or an older stall is the same "started, not finished" (D4 idle flags the stall); so is every linked branch on main with a declared
- * stage no run carried (DEC-a-790), started or not - its why adds the branches on main. Pure.
+ * stage no run carried (DEC-a-790), started or not - its why adds the branches on main. Row 3 is what holds an item: a question of yours
+ * holds it whatever else is done, a parked lane only the work that is left (after rows 4 and 5). Pure.
  */
 export function derive(node, W) {
   const { L, runs, branches, landed, open, merges } = reach(node, W), now = W.now;
@@ -255,21 +264,20 @@ export function derive(node, W) {
   const planned = (node.stages || []).map(declaredStage).filter(d => !ran.some(s => carries(d, s))).map(({ key, lane }) => ({ key, lane, runs: 0, state: 'planned' }));
   const stages = [...ran, ...planned], finished = !planned.length && !ran.some(s => s.on_main === false);
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
-  const qOpen = L.q.filter(id => W.items[id]?.state === 'open');
-  const parked = L.lane.filter(l => W.items[W.lane(l)]?.state === 'parked');
+  const qOpen = L.q.filter(id => W.items[id]?.state === 'open'), asks = qOpen.filter(id => W.asks(W.items[id]));
+  const parked = L.lane.filter(l => holds(l, W)), parkWords = parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`);
+  const over = finished && started.length > 0 && !B.length && !queued.length && stages.every(s => s.state === 'done');   // row 11's shipped, with nothing behind it for a parked lane to hold
   const shaOk = L.sha.filter(s => W.sha(s) === true);
   const ago = ts => Math.round((now - ts) / DAY);
   const ids = xs => xs.map(r => r.id).join(', ');
   let row, status, why;
   if (node.state === 'dropped' || node.dropped) { row = 1; status = 'dropped'; const d = node.dropped || {}; why = `dropped${d.by ? ' by ' + d.by : ''}: ${d.why ?? ''}${d.ref ? ` (${d.ref})` : ''}`; }
   else if (live.length) { row = 2; status = 'building'; why = `${plural(live.length, 'run')} live: ${ids(live)}`; }
-  else if (qOpen.length || parked.length) {
-    row = 3; status = 'waiting';
-    why = [qOpen.length ? `open ${qOpen.join(', ')}` : null, ...parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`)].filter(Boolean).join('; ');
-  }
+  else if (asks.length) { row = 3; status = 'waiting'; why = [`open ${asks.join(', ')}`, ...parkWords].join('; '); }
   // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads building (row 10)
   else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
   else if (finished && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
+  else if (parked.length && !over) { row = 3; status = 'parked'; why = parkWords.join('; '); }
   else if (queued.length && !started.length) { row = 6; status = 'queued'; why = `queued: ${ids(queued)}`; }
   else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
@@ -453,7 +461,7 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
   };
   const docs = p => fs.existsSync(path.isAbsolute(p) ? p : path.join(project.root || path.dirname(path.resolve(stateDir)), p));
   rows = [...rows, ...copyItems(stateDir, 'deliverable').map(it => dlvCopyRow(it, now))];
-  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, own, scan: runFact, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
+  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, own, scan: runFact, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id, waits: st.waits });
   W.repo = cfg.repo || null;
   return W;
 }
