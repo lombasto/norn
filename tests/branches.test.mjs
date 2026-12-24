@@ -343,8 +343,9 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
   const w = renderTab('lanes', { ...d, sub: 'worktrees' }, { project: 'p', now: NOW });
   assert.ok(w.includes('norn/a</b>') && !w.includes('hand/b</b>'));
   // not scanned yet
-  const e = renderTab('lanes', { sub: 'branches', rows: [], states: BRANCH_STATES, counts: {}, scans: [{ project: 'p', at: null, error: null }] }, { project: 'p', now: NOW });
-  assert.match(e, /Not scanned yet/); assert.match(e, /data-act="br-scan"/);
+  const none = project => renderTab('lanes', { sub: 'branches', rows: [], states: BRANCH_STATES, counts: {}, scans: [{ project: 'p', at: null, error: null }] }, { project, now: NOW }), e = none('p'), a = none('all');
+  assert.match(e, />Not scanned yet: the next tick scans, or press Scan now\.</); assert.match(e, /data-act="br-scan"/);
+  assert.match(a, />Not scanned yet: the next tick scans\.</); assert.doesNotMatch(a, /Scan now/, 'no button under All projects: the words name none');
   // the Lanes sub-view still shows the lane table
   const l = renderTab('lanes', { sub: 'lanes', lanes: [] }, { project: 'p', now: NOW });
   assert.match(l, /No LANE records/); assert.match(l, /lanes-sub-branches/);
