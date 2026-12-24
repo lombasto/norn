@@ -312,6 +312,8 @@ export function derive(node, W, kids = []) {
   const stages = [...ran, ...planned], finished = !planned.length && !halted && !ran.some(s => s.on_main === false), listed = s => !s.run || declared.some(d => counts(d, s) && d.word === wordOf(s));
   const own = landedRuns(stages, s => (listed(s) ? null : W.items[s.run].data.stage)), done = own.filter(s => s.state === 'done'), left = own.filter(s => !['done', 'dropped'].includes(s.state));
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
+  // a superseded deliverable ends its item's wait, but its own branch need not be on main: the work landed another way
+  const sup = B.filter(b => b.state === 'superseded').length, on = B.length - sup, onWords = (where = '') => [on ? `${plural(on, 'branch')} on main${where}` : null, sup ? `${on ? sup : plural(sup, 'branch')} superseded` : null].filter(Boolean).join(', ');
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open'), asks = qOpen.filter(id => W.asks(W.items[id]));
   const parked = L.lane.filter(l => holds(l, W)), parkWords = parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`);
   const over = finished && done.length > 0 && !left.length && !B.length;   // row 11's shipped, with nothing behind it for a parked lane to hold
@@ -326,8 +328,8 @@ export function derive(node, W, kids = []) {
   else if (queued.length && !started.length) { row = 6; status = 'queued'; why = `queued: ${ids(queued)}`; }
   else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads started (row 10)
-  else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
-  else if (finished && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
+  else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = onWords(W.hasInstall ? ' and installed' : ''); }
+  else if (finished && onMain) { row = 5; status = 'merged'; why = onWords(', not installed'); }
   else if (parked.length && !over) { row = 3; status = 'parked'; why = parkWords.join('; '); }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
     const d = B.filter(b => b.dlv && (b.state === 'done' || b.state === 'unknown')); row = 8; status = 'built';
@@ -343,9 +345,9 @@ export function derive(node, W, kids = []) {
   }
   else if ((started.length || onMain) && left.length) {
     row = 10; status = 'started';   // "building" is said of an item with a run live or queued and of nothing else: 22 items read so while nothing ran (23 December)
-    const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], next = openStages({ stages })[0], onWords = onMain ? `${plural(B.length, 'branch')} on main` : null;
+    const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], next = openStages({ stages })[0];
     why = left.some(s => s.run && s.run === newest.id) ? `${newest.id} ${endWords(shownWord(newest))} ${ago(runTs(newest))} d ago`
-      : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}${next.parts ? ` (${next.parts})` : ''}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
+      : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onMain ? onWords() : null].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}${next.parts ? ` (${next.parts})` : ''}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
   }
   else if (done.length) {   // MC2: a stage DONE whose work is known not on main (reach's open) is built, every such run named
     const op = stages.filter(s => s.on_main === false); row = 11; status = W.hasInstall || op.length ? 'built' : 'shipped';

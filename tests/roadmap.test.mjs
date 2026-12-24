@@ -193,6 +193,17 @@ test('derive rows 4-5: every branch / DLV at the target = shipped; on main but t
   assert.match(d5.why, /not installed/);
 });
 
+// 24 December: 20 items read "1 branch on main" or "2 branches on main" of a branch that never got there: its deliverable was superseded, the work had landed another way
+test('derive rows 4, 5 and 10: a superseded branch is named as superseded, never counted as on main', () => {
+  const sup = id => dlvRow(id, `feat/${id}`, 'done', { superseded: true }), of = (n, dlv, o = {}) => { const d = derive(node(dlv.map(d => `dlv:${d.id}`), o.node), W({ dlv, install: o.install })); return [n, d.row, d.why]; };
+  assert.deepEqual([
+    of('one, superseded', [sup('DLV-1')]), of('beside one that merged', [dlvRow('DLV-2', 'feat/b', 'merged'), sup('DLV-1')]), of('two', [sup('DLV-1'), sup('DLV-3')]),
+    of('installed', [dlvRow('DLV-2', 'feat/b', 'installed'), sup('DLV-1')], { install: true }), of('not installed', [dlvRow('DLV-2', 'feat/b', 'merged'), sup('DLV-1')], { install: true }),
+    of('a stage left', [dlvRow('DLV-2', 'feat/b', 'merged'), sup('DLV-1')], { node: { stages: ['S9'] } })],
+  [['one, superseded', 4, '1 branch superseded'], ['beside one that merged', 4, '1 branch on main, 1 superseded'], ['two', 4, '2 branches superseded'],
+    ['installed', 4, '1 branch on main and installed, 1 superseded'], ['not installed', 5, '1 branch on main, not installed, 1 superseded'], ['a stage left', 10, '1 branch on main, 1 superseded; next: S9']]);
+});
+
 // 23 December: a shipped item read "built, not merged" for 41 days: its design prototype had been parked at the other home with "never merge", its four builds had merged
 test('a deliverable parked at another home counts as a dropped one: it waits for no merge from here; one parked here does, and one that merged all the same is on main', () => {
   const at = (o, more = []) => { const w = W({ dlv: [{ ...dlvRow('DLV-1', 'feat/proto', 'done', { lane: 'z', days: 41 }), record_state: 'parked', home: 'a', readonly: true, ...o }, ...more], items: [runRec('RUN-1', 'z', { stage: 'DESIGN' })] });
