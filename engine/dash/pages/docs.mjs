@@ -244,7 +244,7 @@ function loadChip(f) {
 // record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
 function loadFacts(f) {
   if (!fin(f.loads_day)) return f.load === 'on-read' ? ` · <span id="doc-loads">${NO_LOADS}</span>` : '';
-  const n = f.record, how = n ? `measured: loaded by ${n.loaded} of ${n.runs} runs in ${n.days} days (the load record)` : 'estimated: its load class x the sessions of the last 7 days';
+  const n = f.record, how = n ? `measured: loaded by ${n.loaded} of ${n.runs} runs in ${n.days} days (the load record)` : `estimated: ${f.via ? 'the loads of the files it generates, over' : 'its load class x the sessions of'} the last 7 days`;
   return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${n ? '' : ' (est.)'}</span>`;
 }
 // doc-findings-view S5 (PLAN 4 "Curation", Q3 A): "Curate this file" - a markdown file of the scan or a project doc; it sends ONE read-only

@@ -149,6 +149,9 @@ test('daily cost from synthetic runs: tokens x the sessions that loaded it today
   assert.equal(get('home/.claude/agents/implementer.md').loads_today, 2);
   assert.equal(get('sub/CLAUDE.md').loads_today, 0);
   assert.equal(get('proj/agents/implementer.md').cost_today, get('home/.claude/agents/implementer.md').cost_today, 'a source shows what its targets cost');
+  // per day too: "0 loads a day" stood on the source of a prompt that 29 runs a day started with
+  const v = instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse('2026-11-14T12:00:00Z') }), src = byName(v.rows, 'proj/agents/implementer.md');
+  assert.deepEqual([byName(v.rows, 'home/.claude/agents/implementer.md').loads_day, src.loads_day, src.tokens_day], [0.29, 0.29, Math.round(src.tokens * 0.29)], '2 runs in the 7 days before');
   const sk = get('home/.claude/skills/foo/SKILL.md');
   assert.equal(sk.cost_today, 3 * sk.standing_tokens);
   const total = c.rows.filter(r => r.load !== 'source').reduce((n, r) => n + r.cost_today, 0);

@@ -99,9 +99,11 @@ export function whoLoads(r) {
 }
 /** a file's measured loads in words, from the row's record (instructions.mjs measuredClass) */
 export const gotIt = n => `${n.loaded} of ${n.runs} runs got it in ${n.days} days`;
-// how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs)
-const DELIVER = { 'on-demand': 'on demand: may not be read', chat: 'the chat', source: 'not loaded: it generates a file' };
-function deliverOf(h, row) {
+// how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs; a
+// source: the files it generates)
+const DELIVER = { 'on-demand': 'on demand: may not be read', chat: 'the chat' };
+function deliverOf(h, row, byId) {
+  if (row?.load === 'source') return [...new Set((row.feeds || []).map(id => deliverOf(h, byId.get(id), byId)))].join(', ') || 'no run loads its file';
   if (!row) return String(h?.path ?? '').startsWith('records:') ? 'a record: on demand' : 'no run loads its file';
   if (row.load === 'on-read') return `when working in ${waitsIn(row)}${row.record ? ` (${gotIt(row.record)})` : ''}`;
   if (row.load === 'role') return `${row.role ?? 'a role'}'s runs`;
@@ -120,7 +122,7 @@ function ruleRow(r, byId) {
   const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
   const t = String(r.text ?? ''), reg = r.register, homes = (r.homes || []).length || 1, cold = coldOf(h, row);
   return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
-    deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on, ...(!reg.on && reg.ids?.some(i => guarantorState(i) === 'watch') ? { watch: true } : {}) } } : reg ? { propose: true } : {}),
+    deliver: deliverOf(h, row, byId), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on, ...(!reg.on && reg.ids?.some(i => guarantorState(i) === 'watch') ? { watch: true } : {}) } } : reg ? { propose: true } : {}),
     ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
     ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(r.breaks > 0 ? { breaks: r.breaks } : {}) };
 }

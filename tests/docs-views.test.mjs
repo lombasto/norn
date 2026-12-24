@@ -123,6 +123,16 @@ test('who loads a file: a Rules row and the list name the CLI, the full or the m
   for (const w of ['Every run loads, by CLI 2', 'CLAUDE.md (Claude)', 'AGENTS.md (Codex, Antigravity)', 'CHECKIN.md (full check-ins)', 'CHECKIN-MINOR.md (minor check-ins)', 'RULES.md ~900', 'MEMORY.md (user)']) assert.ok(said.includes(w), `${w} in: ${said}`);
 });
 
+// "Never commit to the main branch" was said to be "not loaded: it generates a file", at ~0 tokens a day: it is in the prompt of every implementer run
+test('a rule in the source of a role file goes to the runs that load the generated file; the source says whose loads it counts', () => {
+  const src = { id: 's1', name: 'implementer.md', path: 'C:/p/agents/implementer.md', kind: 'agent-source', load: 'source', loads: [{ class: 'source' }], feeds: ['t1', 't2'], exists: true, tokens: 600, loads_day: 29.29, tokens_day: 17574 };
+  const to = (id, fam) => ({ id, name: 'implementer.md', path: `C:/u/${fam}/implementer.md`, kind: 'agent', load: 'role', role: 'implementer', loads: [{ class: 'role', role: 'implementer', families: [fam] }], exists: true, tokens: 600, loads_day: 1 });
+  const rule = { id: 'R-src', text: 'Never commit to the main branch.', home: { path: src.path, line: 9, row: 's1' }, homes: [], enforcement: { kind: 'prose' }, repeats: 0, state: 'prose' };
+  const r = rulesPart({ rows: [src, to('t1', 'claude'), to('t2', 'grok')], findings: [], rules: { rules: [rule], advisories: [], cards: [] } }).rules[0];
+  assert.deepEqual([r.deliver, r.tokens_day], ["implementer's runs", 234], '8 tokens x 29.29 loads');
+  assert.match(renderTab('docs', { groups: [], files: 0, file: 's1', doc: { ...src, text: 'a', lines: 1, via: true } }, {}), /title="estimated: the loads of the files it generates, over the last 7 days">29\.29 loads a day/);
+});
+
 test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what the scan finds is "found, not registered"', () => {
   const P = rulesPart(scan(10)), r7 = P.rules.find(r => r.id === 'R-00000007');
   assert.equal(r7.g, undefined, 'no guarantor'); assert.equal(r7.found, 'test tests/rule-7.test.mjs');

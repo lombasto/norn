@@ -494,7 +494,8 @@ function sigsOf(win, items) {
   }));
 }
 
-/** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (the window's runs: loads and tokens) */
+/** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (the window's runs: loads and tokens) and a source from the files it
+ *  generates, as its cost today is (dailyCost): agents/implementer.md is in the prompt of every implementer run */
 function measuredPerDay(rows, rec, p, now) {
   const perDay = loadsPerDay(rows, p, now);
   for (const r of rows) {
@@ -502,6 +503,7 @@ function measuredPerDay(rows, rec, p, now) {
     const m = rec.files.get(touchKey(r.path, p));
     perDay.set(r.id, { ...perDay.get(r.id), loads: Math.round((100 * (m?.loaded || 0)) / rec.days) / 100, tokens_day: Math.round((m?.tokens || 0) / rec.days) });
   }
+  for (const r of rows) if (r.feeds) perDay.set(r.id, { ...perDay.get(r.id), loads: Math.round(100 * r.feeds.reduce((n, id) => n + (perDay.get(id)?.loads || 0), 0)) / 100 });
   return perDay;
 }
 /** a row's loads_day + tokens_day: measured, else its standing tokens x its loads per day; null = nothing counts them: no session's start
