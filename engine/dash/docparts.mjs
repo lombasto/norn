@@ -21,13 +21,15 @@ export function groupOf(r) {
   return DOC_GROUPS.some(([k]) => k === r.load) ? r.load : 'on-demand';
 }
 /** every file's findings -> Map(path, lower case -> [finding]): the checks' and the rule ledger's, each once, on every file it has a place in (a rule copy's
- *  file lists the finding too). The reader shows a file's, the list counts them: one set, so the two say one number */
+ *  file lists the finding too). The reader shows a file's, the list and Context > Per file count them: one set, so all say one number */
 export function findingsPerFile(v) {
   const m = new Map(), seen = new Set();
   for (const f of [...(v?.findings || []), ...(v?.rules?.advisories || [])].filter(f => !seen.has(f.id) && seen.add(f.id)))
     for (const at of new Set((f.places || []).filter(p => p.file).map(p => fwd(p.file)))) { if (!m.has(at)) m.set(at, []); m.get(at).push(f); }
   return m;
 }
+/** the count per file of the same set -> (a scan row or a project doc) => n */
+export const findingCount = v => { const m = findingsPerFile(v); return r => m.get(fwd(r.path))?.length ?? 0; };
 // H3: a list row - its age (days since its last change), its rules (the ledger's homes in it); an in-a-folder file its folder, a note its
 // index line's "when", a memory topic how many index lines link it
 const ageOf = (r, now) => (r.changed ? Math.max(0, Math.floor((now - Date.parse(r.changed)) / 86400000)) : null);
@@ -44,7 +46,7 @@ const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` :
  */
 export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now() } = {}) {
   const scanned = new Set((v?.rows || []).map(r => fwd(r.path)));
-  const perFile = findingsPerFile(v), found = r => perFile.get(fwd(r.path))?.length ?? 0;
+  const found = findingCount(v);
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []])), nRules = rulesPerRow(v);
   for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked, findings: found(r) }));

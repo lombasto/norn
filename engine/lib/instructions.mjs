@@ -535,11 +535,6 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys
   const items = p.state ? loadState(p.state).items : {};
   v.findings = staticChecks(rows, { project: p, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), items, harness: harnessRows(), versions: { claude: measured?.claude_version } });
-  // a finding counts on its own row and on every file it has a place in (a rule copy's file lists the finding too)
-  const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), rowsOf = f => [...new Set([f.row, ...placeFiles(f).map(x => rowAt.get(x))].filter(Boolean))];
-  const fc = new Map();
-  for (const f of v.findings) for (const id of rowsOf(f)) fc.set(id, (fc.get(id) || 0) + 1);
-  for (const r of v.rows) r.findings = fc.get(r.id) || 0;
   // META-TEND P1-VISUAL: the file map's colour per file + the memory map (REPORT 5.3 views 3 and 5)
   const conflict = new Set();
   for (const f of v.findings) if (CONFLICT_CHECKS.has(f.check)) for (const x of placeFiles(f)) conflict.add(x);
@@ -557,13 +552,12 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
     for (const r of v.rows) { const e = v.evidence.files[r.id]; if (e) { r.reads = e.reads; r.read_last = e.last; r.cites = e.cites.length; } }
     v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, claude: measured?.claude_version });
     v.findings.push(...v.evidence.advisories, ...v.audits.advisories);
-    for (const a of [...v.evidence.advisories, ...v.audits.advisories]) for (const id of rowsOf(a)) { const r = v.rows.find(x => x.id === id); if (r) r.findings = (r.findings || 0) + 1; }
   }
-  // the Slop rows a file's advice links to (Context's "in Slop" opens Slop at &finding=<id>): its worst finding, its first hint, its
-  // first stale paragraph (a tightening row)
-  const slop = new Map(v.rows.map(r => [r.id, {}]));
+  // the Slop rows a file's advice links to (Context's "in Slop" opens Slop at &finding=<id>): the worst finding of the checks with a place in it, else
+  // the rule ledger's first; its first hint; its first stale paragraph (a tightening row)
+  const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), slop = new Map(v.rows.map(r => [r.id, {}]));
   const put = (id, k, sid) => { const s = id && slop.get(id); if (s && !s[k]) s[k] = sid; };
-  for (const f of v.findings) for (const id of rowsOf(f)) put(id, 'finding', f.id);
+  for (const f of [...v.findings, ...v.rules.advisories]) for (const x of placeFiles(f)) put(rowAt.get(x), 'finding', f.id);
   for (const h of hints) put(h.id, 'hint', hintSlopId(h));
   for (const x of sug) if (x.class === 'stale' && x.places.length) put(rowAt.get(fwd(x.places[0].file).toLowerCase()), 'stale', 'T-' + x.id);
   for (const r of v.rows) r.slop = slop.get(r.id);

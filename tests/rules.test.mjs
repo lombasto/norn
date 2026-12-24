@@ -220,6 +220,13 @@ test('Docs > Rules: every rule once, its home opens the reader at its line; the 
   assert.match(html, new RegExp(`id="ins-row-${agents.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${agents.rules.total} rules`));
 });
 
+// "in Slop" beside a file's findings opens one of them; the scan named only a finding of the checks, so a file with none of those had no row to open
+test('a file that only the rule ledger has a finding on: Context counts it, and "in Slop" opens it', () => {
+  const f = fx(), solo = fwd(w(path.join(f.repo, '.claude', 'rules', 'solo.md'), `---\npaths: ["tests/**"]\n---\n- ${TRAILER}.\n`)).toLowerCase(), v = view(f);
+  const on = xs => xs.filter(a => a.places.some(p => fwd(p.file ?? '').toLowerCase() === solo)).map(a => a.id), r = insPart(v, 'files').rows.find(x => fwd(x.path).toLowerCase() === solo);
+  assert.equal(on(v.rules.advisories).length, 1); assert.deepEqual([on(v.findings), r.findings, r.slop.finding], [[], 1, on(v.rules.advisories)[0]]);
+});
+
 test('L-19: a corrupt rules.json throws and is not written back (the retired list is kept); a missing one is the first scan', () => {
   const f = fx(), file = path.join(f.state, 'instructions', 'rules.json');
   view(f, { remember: true });

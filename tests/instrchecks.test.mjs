@@ -11,6 +11,7 @@ import { discover, matches, instructionsView, formatInstructions, sessionsOn, ha
 import { staticChecks, CHECKS, memoryDir } from '../engine/lib/instrchecks.mjs';
 import { memoryOf, MEMORY_DEFAULT, memoryEnv, launchParts } from '../engine/lib/launchpolicy.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { insPart } from '../engine/dash/insparts.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { TIERS } from '../engine/lib/advisory.mjs';
@@ -214,7 +215,7 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
   const scan = at => instructionsView(p, { home, git: false, standing: null, remember: true, now: Date.parse(at) }), v = scan('2026-11-14T10:00:00Z');
   assert.ok(v.findings.length > 10 && v.managed.files === v.rows.length);
   assert.equal(v.managed.memory.worker, 'off');
-  const html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');   // META-UX-BUILD S4: the checks page + Per file
+  const { rows } = insPart(v, 'files'), html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, rows, sub, limit: 1000 }, {})).join('');   // META-UX-BUILD S4: the checks page + Per file
   assert.match(html, /id="ins-managed"/);
   assert.match(html, /files scanned/); assert.doesNotMatch(html, /fixed since/, 'the first scan has nothing to compare with');
   assert.match(html, /memory loaded by/);
@@ -228,7 +229,7 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
   assert.ok(v.findings.every(f => f.surface), 'each finding carries its check title');
   assert.ok(html.includes(`Checks 1-${Math.max(...Object.keys(CHECKS).map(Number), 20)} (free, no model call). Read-only: a finding names the fix, nothing is edited.`), 'the card names every check that runs, 20 (never read) too');
   // each file row names its open findings (a chip)
-  const r1 = v.rows.find(r => r.findings > 0);
+  const r1 = rows.find(r => r.findings > 0);
   assert.match(html, new RegExp(`id="ins-row-${r1.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${r1.findings} finding`));
   assert.ok(html.includes(v.findings[0].fix.action.slice(0, 20).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')));
   fs.writeFileSync(path.join(repo, 'AGENTS.md'), '# Agents\nRun the tests.\n');

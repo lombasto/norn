@@ -1,7 +1,7 @@
 // META-UX-BUILD S1: the Instructions view in parts - the first answer is a small summary (the lists' counts, no list); each list is
 // its own part (GET /api/instructions?part=<name>), capped at what the page shows + its full count. Shared by the server (it cuts
 // the parts from the cached view) and the page. Pure, no I/O: the browser loads it too.
-import { whoLoads } from './docparts.mjs';
+import { whoLoads, findingCount } from './docparts.mjs';
 
 export const INS_PARTS = ['files', 'repeats', 'findings', 'hints', 'suggest', 'items'];
 // suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (Slop lists every finding)
@@ -35,7 +35,7 @@ export function insPart(v, name, { role = null } = {}) {
     const x = v.measured?.items?.[role] || { runs: 0, n: 0, items: [], use: null };
     return { [`items_${role}`]: { role, runs: x.runs, n: x.n, items: (x.items || []).slice(0, INS_CAPS.items), use: capUse(x.use) } };
   }
-  if (name === 'files') return { rows: v.rows || [] };
+  if (name === 'files') { const found = findingCount(v); return { rows: (v.rows || []).map(r => ({ ...r, findings: found(r) })) }; }
   if (name === 'suggest') return { suggest: (v.suggest || []).slice(0, INS_CAPS.suggest), suggest_n: (v.suggest || []).length };
   if (name === 'hints') return { hints: (v.hints || []).slice(0, INS_CAPS.hints), hints_n: (v.hints || []).length };
   if (name === 'findings') return { findings: (v.findings || []).slice(0, INS_CAPS.findings), findings_n: (v.findings || []).length };
@@ -57,7 +57,7 @@ export const ITEM_ROLES = ['chat', 'checkin', 'worker', 'merge'];
 export const contextParts = sub => (sub === 'file' ? ['files'] : sub === 'checks' ? INS_PARTS.filter(k => !['hints', 'suggest', 'items'].includes(k)) : sub === 'role' ? ITEM_ROLES.map(r => `items&role=${r}`) : []);
 const tk = n => (!Number.isFinite(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // Per file: which files to look at first, and what to do about each. A file's cost per day = the scan's tokens_day, the figure the Docs
-// reader prints too; its problems = what the checks found. Advice is plain: one line per problem, the worst first.
+// reader prints too; its findings are the ones that reader shows. Advice is plain: one line per problem, the worst first.
 export const FILE_BUDGET = 3000;   // a file every session loads, past this many tokens, is a candidate to slim (audit.mjs AUDIT_BUDGET_TOKENS)
 export const perDay = r => r.tokens_day ?? 0;
 /** a file row -> [{ sev: bad | warn | idle, text, go?, finding? (the Slop row it opens at) }] (empty = nothing to do); days = the view's
@@ -69,7 +69,7 @@ export function fileAdvice(r, days = 30) {
   if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `${whoLoads(r)} loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
   if (r.map_state === 'conflict') out.push({ sev: 'warn', text: 'says something another loaded file also says: keep it in one place' });
   if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} older than ${days} days and not confirmed, or citing a replaced record: confirm or delete ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
-  if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''} from the checks`, go: 'slop', finding: r.slop?.finding });
+  if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''}`, go: 'slop', finding: r.slop?.finding });
   if (r.hints) out.push({ sev: 'idle', text: `${r.hints} lint hint${r.hints > 1 ? 's' : ''}`, go: 'slop', finding: r.slop?.hint });
   return out;
 }

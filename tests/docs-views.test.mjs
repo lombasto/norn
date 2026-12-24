@@ -91,8 +91,9 @@ test('Files: a tree by home - every run, in a folder (each folder once, its file
   assert.deepEqual([[], [{ i: 0, tab: 'Guide', path: 'C:/p/docs/GUIDE.md', exists: true }]].map(lead), ['the instruction files the scan finds · 7 files', "the instruction files the scan finds, and the project's own docs · 8 files"]);
 });
 
-// the list said "3 findings" of CLAUDE.md and the reader beside it 9: the list left the rule ledger's findings out and did not say so
-test('Files: a file has one number of findings - the list counts the ones its reader shows, the checks\' and the rule ledger\'s with a place in it, each once', async () => {
+// the list said "3 findings" of CLAUDE.md and the reader beside it 9, and then Context > Per file 3 and Docs 9: a count that left out the rule ledger's
+// findings and did not say so
+test('a file has one number of findings, on Docs > Files and on Context > Per file: the ones its reader shows, the checks\' and the rule ledger\'s with a place in it, each once', async () => {
   const f = await fixture({ dash: { insTtlMs: 864e5 } });
   try {
     const at = n => `${f.pa.root.replace(/\\/g, '/')}/${n}`, on = (id, ...names) => ({ id, severity: 'low', why: id, places: names.map(n => ({ file: at(n), line: 1 })), fix: { action: 'x' } });
@@ -104,6 +105,8 @@ test('Files: a file has one number of findings - the list counts the ones its re
     const said = async key => { const { doc } = (await f.get(`/api/docs?project=kestrel&part=file&file=${key}`)).data, html = renderTab('docs', { ...list, sub: 'files', file: key, doc }, {});
       return [html.match(new RegExp(`id="docf-${key}"[^]*?</button>`))[0], html.match(/id="docs-mode"[^]*?<\/div>/)[0]].map(s => s.replace(/<[^>]+>/g, ' ').match(/(\d+) findings?/)?.[1]); };
     assert.deepEqual([await said('r1'), await said('doc-0')], [['3', '3'], ['2', '2']], '[the list, the reader] of a scan file and of a project doc');
+    const ins = async q => (await f.get(`/api/instructions?project=kestrel${q}`)).data, ctx = renderTab('context', { ...await ins(''), ...await ins('&part=files'), sub: 'file' }, {});
+    assert.deepEqual([/class="fmblk [^>]*/, /id="ins-row-r1"[^]*?<\/tr>/, /id="ins-worst"[^]*?<\/ol>/].map(re => ctx.match(re)[0].match(/\d+ findings?(?: \w+)*/)?.[0]), Array(3).fill('3 findings'), 'Context: [the block\'s hover, the table, "Look at these first"]');
   } finally { await f.done(); }
 });
 
