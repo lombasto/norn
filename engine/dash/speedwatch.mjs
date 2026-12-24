@@ -207,16 +207,16 @@ export function speedwatch(o = {}) {
       for (const k of ['starts', 'log_reads']) row(k, warm.length ? Math.max(...warm.map(x => x[k])) : null, 'n');
     }
     out.push(...paintRows(t));
-    const P = B.process, ls = loop.filter(x => x.at > t - win), rss = rssLimit;
+    const P = B.process, mins = loop.filter(x => x.at > t - win), past = loop.filter(x => !x.start), ls = mins.filter(x => !x.start), rss = rssLimit;
     // p99 only over a minute with enough ticks to have one (6000 a minute): a short first minute is no sample
     const p99 = ls.filter(x => x.count >= 1000).map(x => x.p99);
     const proc = (k, value, limit, unit, over = value !== null && value > limit) => out.push({ budget: k, route: null, value, limit, unit, over, judged: value !== null });
     proc('loop_p99_ms', p99.length ? r1(Math.max(...p99)) : null, P.loop_p99_ms, 'ms');
     proc('loop_max_ms', ls.length ? r1(Math.max(...ls.map(x => x.max))) : null, P.loop_max_ms, 'ms');
-    proc('loop_over', loop.length ? loop.filter(x => x.at > t - P.loop_over_h * H).reduce((a, x) => a + x.over, 0) : null, P.loop_over_n, 'n');
+    proc('loop_over', past.length ? past.filter(x => x.at > t - P.loop_over_h * H).reduce((a, x) => a + x.over, 0) : null, P.loop_over_n, 'n');
     const m = mem.slice(-P.rss_samples);
     proc('rss_mb', mem.length ? Math.round(mem.at(-1).rss) : null, rss, 'MB', m.length === P.rss_samples && m.every(x => x.rss > rss));
-    proc('lock_sleeps', ls.length ? ls.reduce((a, x) => a + x.sleeps, 0) : null, P.lock_sleeps, 'n');
+    proc('lock_sleeps', mins.length ? mins.reduce((a, x) => a + x.sleeps, 0) : null, P.lock_sleeps, 'n');
     return out;
   }
   // one budget's value at t: open / still / clear its breach. An open breach has a still row each still_h, over or under (the restart
@@ -241,8 +241,10 @@ export function speedwatch(o = {}) {
    *  judges the block it plants and not a loaded runner's own stalls (CI 47563610500: a 90 ms block's window read max 284 ms, 4 stalls) */
   function evaluate(feed) {
     check();
+    // start: this process's first minute holds the module loads and the first fold of every log. The loop budgets do not judge it, as no count judges a path's first answer:
+    // each restart (every update of Norn) read "slow: loop max ms" for window_min, and its few blocks were over loop_over_n for loop_over_h
     const t = now(), mu = o.memory ? o.memory() : process.memoryUsage(); rssLimit = (() => { try { return o.rssMb?.(); } catch { return null; } })() ?? B.process.rss_mb;   // the setting could not be read (a bad budget file): the budgets.json default holds until it can
-    loop.push({ at: t, ...(feed ? { starved: 0, starved_max: 0, ...feed } : { count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: own.max, over: own.over, starved: starved.n, starved_max: starved.max }), sleeps: lockSleeps.n - sleeps0 });
+    loop.push({ at: t, ...(feed ? { starved: 0, starved_max: 0, ...feed } : { start: evaluated === null, count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: own.max, over: own.over, starved: starved.n, starved_max: starved.max }), sleeps: lockSleeps.n - sleeps0 });
     sleeps0 = lockSleeps.n; h.reset(); own = { max: 0, over: 0 }; starved = { n: 0, max: 0 };
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
     for (const a of [loop, mem]) while (a.length && a[0].at < t - B.process.loop_over_h * H) a.shift();

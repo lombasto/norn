@@ -70,10 +70,23 @@ test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 
   // a tick ms + 10 after the last one is ms late; the 20 ms sleep's timer is due after the 10 ms ticker's next run, so that run reads it
   const planted = async ms => { pt += ms + 10; cpu += ms; await sleep(20); t += MIN; return over(); };
   try {
-    await planted(300);
+    over(); await planted(300);   // the first: the start's minute, judged by no loop budget
     { const v = await planted(150); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
     for (const ms of [150, 150]) await planted(ms);
     { const v = await planted(150); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
+  } finally { await sw.stop(); }
+});
+
+// the start loads every module and folds every log: 0.7 to 1.2 s in a few blocks, once. After each update of Norn the header read "slow: loop max ms" for 15 minutes and
+// "loop over" for 3 hours, with nothing slow since
+test('the minute of the start is judged by no loop budget; the same blocks a minute later are', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  const minute = async (n, ms) => { for (let i = 0; i < n; i++) { pt += ms + 10; cpu += ms; await sleep(20); } t += MIN; const vs = sw.evaluate(); return ['loop_max_ms', 'loop_over'].map(k => vs.find(v => v.budget === k)).map(v => [v.value, v.over]); };
+  try {
+    assert.deepEqual(await minute(5, 662), [[null, false], [null, false]]); assert.equal(sw.strip().state, 'ok');
+    assert.deepEqual(await minute(1, 120), [[120, false], [1, false]], 'nor does it count later');
+    assert.deepEqual(await minute(5, 662), [[662, true], [6, true]]); assert.equal(sw.strip().state, 'slow');
   } finally { await sw.stop(); }
 });
 
@@ -84,7 +97,7 @@ test('a 300 ms late tick with CPU used opens loop_max_ms; the same lateness with
   let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
   const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu }), sleep = ms => new Promise(r => setTimeout(r, ms));
   try {
-    pt += 310; await sleep(20); t += MIN;
+    sw.evaluate(); pt += 310; await sleep(20); t += MIN;
     assert.deepEqual(loopBreach(sw.evaluate()), [], 'starved: no loop breach');
     assert.deepEqual([sw.view().starved.n, sw.breaches().length], [1, 0]);
     pt += 310; cpu += 300; await sleep(20); t += MIN;
@@ -134,7 +147,7 @@ test('a 300 ms late tick with 10 ms of main-thread CPU and 400 ms of process CPU
   process.cpuUsage = () => ({ user: all * 1000, system: 0 }); process.threadCpuUsage = () => ({ user: thread * 1000, system: 0 });
   const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, onStall: r => rows.push(r) });
   try {
-    pt += 310; thread += 10; all += 400; await sleep(20); sw.check(); t += MIN;
+    sw.evaluate(); pt += 310; thread += 10; all += 400; await sleep(20); sw.check(); t += MIN;
     assert.deepEqual(rows.map(r => [r.ms, r.cpu_ms, r.starved]), [[300, 10, true]]);
     assert.deepEqual([loopBreach(sw.evaluate()), sw.view().starved.n], [[], 1]);
   } finally { process.cpuUsage = p0; process.threadCpuUsage = t0; await sw.stop(); }
@@ -146,7 +159,7 @@ test('a step waiting on a promise through a planted block is not in steps, a ste
   let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0, release;
   const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu, onStall: r => rows.push(r) }), sleep = ms => new Promise(r => setTimeout(r, ms));
   try {
-    const waits = sw.step('waits', () => new Promise(r => { release = r; }));
+    sw.evaluate(); const waits = sw.step('waits', () => new Promise(r => { release = r; }));
     sw.step('blocks', () => { const a = performance.now(); while (performance.now() - a < 300) { /* the planted block */ } });
     pt += 310; cpu += 300; await sleep(20); sw.check(); release(); await waits; t += MIN;
     assert.deepEqual(rows.map(r => [r.steps, r.waiting]), [[['blocks'], ['waits']]], JSON.stringify(rows));
