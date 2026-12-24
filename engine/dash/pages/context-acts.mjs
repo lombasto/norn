@@ -49,7 +49,7 @@ export const acts = {
       .then(() => c.render(), e => { b.disabled = false; c.err(e.message); }); },
   'doc-fix': (b, { S, post, err }) => { const box = b.closest('.dfix'); b.disabled = true;
     post('/api/fixall', { project: S.project, id: b.dataset.id, ...(b.dataset.way ? { way: b.dataset.way } : {}) })
-      .then(r => { if (box) box.innerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: the check-in starts the fixer; apply its change from the fixer's card in Slop</span>`; },
+      .then(r => { if (box) box.innerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: the next tick starts the fixer; apply its change from the fixer's card in Slop</span>`; },
         e => { b.disabled = false; err(e.message); }); },
   'doc-curate': (b, { S, post, err }) => { b.disabled = true;
     post('/api/fixall', { project: S.project, curate: b.dataset.file, ...(b.dataset.tap ? { tap: true } : {}) })

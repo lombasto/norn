@@ -92,6 +92,17 @@ test('the Slop page: Fix all (n) in the action line; the sheet: ticks, two butto
   const sent = renderTab('slop', { ...base, sheet: { ...fixSheet(g), usage }, sheet_sent: { id: 'DEC-9', directive: 'DIR-4', n: 3 } }, { project: 'kestrel' });
   assert.match(sent, /DEC-9[^]*DIR-4/);
   assert.match(sent, /data-act="fixall-send"[^>]* disabled/);
+  // the tick starts it by code, one run after the other, each with its card: 100 findings said "the check-in starts the one fixer run" over "3 fixer runs"
+  const say = h => h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  assert.match(say(html), /The fixer drafts every change\. You get one card per run with the exact text, and you apply it there\./);
+  assert.match(say(sent), /DEC-9 \+ DIR-4: 3 finding\(s\)\. Nothing is edited; the next tick starts the fixer, and each run's card is where you apply\./);
+});
+
+test('Send to the fixer from the Docs reader: the next tick starts it, no check-in', async () => {
+  const { acts } = await import('../engine/dash/pages/context-acts.mjs'), box = {};
+  acts['doc-fix']({ dataset: { id: 'A-3' }, closest: () => box }, { S: { project: 'kestrel' }, post: async () => ({ id: 'DEC-9', directive: 'DIR-4' }), err: assert.fail });
+  await new Promise(r => setImmediate(r));
+  assert.equal(box.innerHTML.replace(/<[^>]+>/g, ''), "sent DEC-9 + DIR-4: the next tick starts the fixer; apply its change from the fixer's card in Slop");
 });
 
 test('after a Send: the sent findings are not offered again, the summary and the page say they are with the fixer', () => {
@@ -149,7 +160,7 @@ test('POST /api/fixall: ONE decision + ONE directive with the ids, the picked wa
     const m = Math.ceil(n / sh.usage.batch); assert.equal(dec.data.runs, m, 'the tap approves the real number of runs (S7)'); assert.ok(dec.data.why.includes(`approves ${m} fixer run(s) of at most ${sh.usage.batch} findings`), dec.data.why); assert.equal(dec.data.usage, sh.usage.line);
     assert.deepEqual(dir.data.findings, dec.data.findings); assert.equal(dir.data.fixall, dec.id);
     assert.match(dir.data.text, new RegExp(`${dec.id}[^]*${dec.data.findings[0]}`));
-    assert.match(dir.data.text, /edits nothing/);
+    assert.match(dir.data.text, /edits nothing; the owner applies them on each run's result card\./); assert.match(dec.data.why, /a change lands only on Apply on its run's result card/);
     assert.match(dir.data.text, /the engine starts the fixer by code \(\d+ runs? of at most \d+ findings \(docs work: runner, claude-sonnet-5-5 medium\)[^)]*\)[^]*never reads these ids/); assert.doesNotMatch(dir.data.text, /One fixer run/, 'the usage is said once');
     const again = await f.post('/api/fixall', body);
     assert.equal(again.status, 409, 'the sheet it was drawn from changed: its findings are with the fixer now');
