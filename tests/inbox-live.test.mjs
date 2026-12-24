@@ -207,14 +207,14 @@ test('the phase line: who, what, a clock that takes a now; unknown parts read "n
   const none = answererOf({ since: iso(T0), runs: [] }), run7 = { ...none, run: 'RUN-7', since: iso(T0 + 5000), beat: iso(T0 + 10000), doing: 'running Bash' };
   const ck = { ...run7, seen: { who: 'checkin', run: 'RUN-7', ts: iso(T0 + 8000), of: 2, until: iso(T0 + 608000) } };
   const a = replyLine(none, T0 + 42000, STALE);
-  assert.match(a, /<span class="ltext">Not seen yet: the controller is not connected\. Waiting for a check-in to start · /, 'no mark: said as the records have it');
+  assert.match(a, /<span class="ltext">Not seen yet\. Waiting for a check-in to start · /, 'no mark: that alone is known, not whether a controller is connected');
   assert.match(a, /^<li class="small qwait qlive" role="status" data-reply="[^"]+" data-stale="120000"><span class="lmark pulse" aria-hidden="true">▶<\/span><span class="ltext">/);
   assert.match(a, /Waiting for a check-in to start · next check-in: not known yet · <b class="lclock">0:42<\/b>/);
   assert.match(replyLine(none, T0 + 43000, STALE), /<b class="lclock">0:43<\/b>/, 'the clock advances with now');
   assert.match(replyLine({ ...none, due: iso(T0 + 60000) }, T0, STALE), /next check-in due \d\d:\d\d · <b class="lclock">0:00/);
   assert.match(replyLine({ ...none, due: iso(T0 - 60000) }, T0 + 20000, STALE), /Waiting for a check-in to start · it was due \d\d:\d\d · <b class="lclock">0:20/, 'a time that has passed is not the next');
   assert.match(replyLine(ck, T0 + 70000, STALE), /Seen by <a href="#" class="id" data-rid="RUN-7">RUN-7<\/a> \(a check-in\) \d\d:\d\d · it is answering · running Bash · <b class="lclock">1:05<\/b>/);
-  assert.match(replyLine(run7, T0 + 70000, STALE), /Not seen yet: the controller is not connected\. <a href="#" class="id" data-rid="RUN-7">RUN-7<\/a> \(a check-in\) is running; it or the next one answers · running Bash · /, 'a running check-in that has not marked it is not said to answer');
+  assert.match(replyLine(run7, T0 + 70000, STALE), /Not seen yet\. <a href="#" class="id" data-rid="RUN-7">RUN-7<\/a> \(a check-in\) is running; it or the next one answers · running Bash · /, 'a running check-in that has not marked it is not said to answer');
   const ctl = { ...none, seen: { who: 'controller', run: null, ts: iso(T0 + 4000), of: 2, until: iso(T0 + 604000) } };
   assert.match(replyLine(ctl, T0 + 64000, STALE), /class="lmark pulse"[^>]*>▶<\/span><span class="ltext">Seen by the controller \d\d:\d\d · it is answering · <b class="lclock">1:00<\/b>/);
   assert.match(replyLine({ ...ctl, due: iso(T0 + 660000) }, T0 + 605000, STALE), /Seen by the controller \d\d:\d\d, no reply by \d\d:\d\d\. Waiting for a check-in to start · next check-in due/, 'the lease ran out: said, and who answers next');

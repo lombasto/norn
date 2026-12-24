@@ -462,7 +462,7 @@ export function chatState(st = {}, now = Date.now()) {
 }
 // ---------- inbox-live S2 (owner DIR-a-89: "it says the controller is replying but there is no movement ... i need to not worry about
 // stall"): the phases of a reply, each said as the records have it. inbox-thread S3: who took the message is its seen mark (qthread.mjs
-// seenOf: the controller or a check-in marks it first), never a guess; with no mark the line says so (the controller is not connected)
+// seenOf: the controller or a check-in marks it first), never a guess; with no mark the line says that alone: a controller that is connected can answer without one
 // and which check-in may take it. Pure: the server builds the answerer, the page words it with a `now`. ----------
 /** who answers a message that waits since `since`: the running check-in { run, since = its start, doing, beat } - the one whose seen
  * mark stands, else the newest; beat(run) = its heartbeat's time, doing(run) = its last tool, each null when not read - else nobody
@@ -498,7 +498,7 @@ export function replyParts(r, now, staleMs) {
   if (phase === 'held') return { stall: false, mark: '▶', html: `${esc(r.who)} holds this lane until ${esc(fmtTime(r.until, now))}${r.held && r.held.length <= 60 ? ` (${esc(r.held)})` : ''}: a check-in skips it, so ${esc(r.who)} answers · ${clock(secs)}` };
   // inbox-thread S3: the head is the seen mark - who saw it and when (and that its lease ran out with no reply), or none yet
   const s = r.seen, fresh = s && Date.parse(s.until) > now, who = s?.who === 'controller' ? 'the controller' : s?.run ? `${rid(s.run)} (a check-in)` : 'a check-in';
-  const head = s ? `Seen by ${who} ${esc(fmtTime(s.ts, now))}${fresh ? '' : `, no reply by ${esc(fmtTime(s.until, now))}`}` : 'Not seen yet: the controller is not connected';
+  const head = s ? `Seen by ${who} ${esc(fmtTime(s.ts, now))}${fresh ? '' : `, no reply by ${esc(fmtTime(s.until, now))}`}` : 'Not seen yet';
   if (phase === 'seen') return { stall: false, mark: '▶', html: `${head} · it is answering · ${clock(secs)}` };
   if (phase === 'stalled') return { stall: true, mark: '‖', html: `${head}. ${run}: no sign of life for ${clock(secs)} · <a href="#" data-rid="${esc(r.run)}">open its live feed</a>` };
   if (phase === 'overdue') return { stall: true, mark: '‖', html: `${head}. No check-in is answering: ${esc(r.why ?? 'the reason is not known yet')} · ${due} · waiting ${clock(secs)}` };
