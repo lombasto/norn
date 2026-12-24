@@ -368,6 +368,18 @@ test('a rule held by the scope guard reads enforced in a project in a subfolder 
   assert.deepEqual(at(undefined), ['prose', false, false]); assert.deepEqual(at(undefined, { scope: 'on' }), ['enforced', true, true]);
 });
 
+// "2 never line(s) name no hook, deny rule, test or gate: bind the rule" stood at two lines that the register had bound for weeks, one to a hook that had stopped 8 commands
+test('check 19 leaves out a "never" line that a register row binds to a check that is on, and its copy in another file; it counts one whose check only watches, and a long line with another "never" that nothing holds', () => {
+  const g = ids => ({ class: 'mechanical', guarantor: { kind: 'hook', ids } }), rows = [{ id: 'D-stash', source: 'AGENTS.md', text: 'Never use git stash in a run.', ...g(['PH-no-stash']) }, { id: 'D-tag', source: 'AGENTS.md', text: 'Never push a tag from a lane.', ...g(['H-tests-direct']) }];
+  const f = withRegister(rows, `- Never use git stash in a run.\n- Never push a tag from a lane. ${'The reason stands in the notes of that day. '.repeat(8)}Never skip a failing test to get to green.\n`), common = f.p.rules_read_whole[0];
+  fs.writeFileSync(common, `${fs.readFileSync(common, 'utf8')}- On the merge host too, never use git stash in a run.\n`);
+  const counted = mode => { w(path.join(f.p.project_dir, 'rules', 'hooks', 'PH-no-stash.json'), JSON.stringify({ id: 'PH-no-stash', on: 'command', mode, rule: 'D-stash', program: 'git', args: '^stash( |$)', needles: ['stash'], say: 'no git stash', explain: 'x',
+    fixture: { hit: [{ tool_name: 'Bash', tool_input: { command: 'git stash' } }], miss: [{ tool_name: 'Bash', tool_input: { command: 'git status' } }] } }));
+    return Object.fromEntries(view(f).findings.filter(x => x.check === 19).map(x => [path.basename(x.places[0].file), x.places.map(q => q.line)]).filter(([n]) => ['AGENTS.md', 'common.md'].includes(n))); };
+  assert.deepEqual(counted('on'), { 'AGENTS.md': [2, 5, 9, 11], 'common.md': [1, 2] });
+  assert.deepEqual(counted('watch'), { 'AGENTS.md': [2, 5, 9, 10, 11], 'common.md': [1, 2, 4] });
+});
+
 test('H5 the breaks join: a hook rule\'s refusals in 30 days are its breaks (watch: would) with the last run; Docs > Rules counts it broken; a prose rule is not measured; a hard stop is marked', () => {
   const row = { id: 'D-stash', source: 'AGENTS.md', text: 'Never use git stash in a run.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['PH-no-stash'] } };
   const f = withRegister([row], '- Never use git stash in a run.\n\n## Hard stops\n\n- Never delete the owner\'s state folder.\n');

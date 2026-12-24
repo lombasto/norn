@@ -159,9 +159,9 @@ function homeChecks(hand, { T, add, byPath, home, root }) {
 
 /**
  * rows (discover) -> findings. o: { project, home, items (records), harness (adapter rows), versions { family: installed CLI version },
- * worktrees (test seam) }.
+ * bound (rules.mjs boundLines: the lines whose rule a check that is on holds, by the register) }.
  */
-export function staticChecks(rows, { project: p = {}, home = '', items = {}, harness = [], versions = {} } = {}) {
+export function staticChecks(rows, { project: p = {}, home = '', items = {}, harness = [], versions = {}, bound = new Set() } = {}) {
   const out = [], text = new Map(), root = p.root;
   const T = r => { if (!text.has(r.path)) text.set(r.path, r.exists !== false && r.chars <= 2_000_000 ? readText(r.path) : null); return text.get(r.path); };
   // o.lines = every line of the finding (the first is line), o.also = the other files it names, as places; o.said = the text its id's
@@ -284,7 +284,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
       for (const m of l.matchAll(MODEL_RE)) { const nm = modelInfo(BUILT_IN, m[1]).id.toLowerCase(); if (!policyModels.has(nm)) add(18, 'low', r, n, `model name ${m[1]} is not in the policy's models`, 'name a policy model, or the role and let policy pick'); }
       if (every && HISTORY.test(l)) hist.push(n);
       if (every) for (const ln of lanes) if (new RegExp(`(?<![\\w-])${ln.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(outsideBrackets(l))) add(17, 'medium', r, n, `names lane ${ln}, which the records show closed`, 'take the lane\'s name out, or move the line to the lane\'s notes if it is only about that lane');
-      if (every && /\bnever\b/i.test(l) && !enforced(l, enforce)) never.push(n);
+      if (every && /\bnever\b/i.test(l) && !enforced(l, enforce) && !bound.has(`${lc(r.path)}:${n}`)) never.push(n);
     }
     // limits kept in characters (code-tokens S1): 5 per 1k at chars / 4 = 5 per 4,000 chars = 2.76 per 1k counted tokens; the floor 0.1k = 0.18k
     const t1k = tokensOf(T(r) ?? '') / 1000;

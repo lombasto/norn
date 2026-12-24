@@ -475,6 +475,11 @@ export async function enforceCardsAsync(state, items = {}) {
 /** the directive an approval writes: the check-in turns it into a task brief (Norn installs nothing itself) */
 export const approvalText = c => (c.fold ? `Fold (advisory ${c.id}, the repeat detector): ${c.why} Draft: ${String(c.fix.patch).slice(0, 1500)} - run these supersedes; no brief needed.`
   : `Enforce (advisory ${c.id}, the repeat detector): ${c.why} Draft: ${String(c.fix?.patch || '').slice(0, 1500)} - write a task brief that adds it, red-first, and retire the prose line once it lands.`);
+/** the lines ("<path>:<line>") at which a register row binds a rule to a check that is on, less those that say another "never" with none: check 19 asks for nothing there */
+export function boundLines(rules) {
+  const at = f => new Set(rules.filter(r => r.state !== 'retired' && f(r)).flatMap(r => r.homes.map(h => `${lc(h.path)}:${h.line}`))), open = at(r => !r.register?.on && /\bnever\b/i.test(r.text));
+  return new Set([...at(r => r.register?.on)].filter(k => !open.has(k)));
+}
 /** per row id: { total, prose, repeated, enforced } (the chips on the Instructions rows; a rule counts on every row it sits in) */
 export function rowCounts(rules) {
   const m = new Map();

@@ -30,7 +30,7 @@ import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
 import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened, proseLines } from './instrchecks.mjs';
 import { memoryOf, roleOfSpec } from './launchpolicy.mjs';
-import { ruleLedger, rowCounts } from './rules.mjs';
+import { ruleLedger, rowCounts, boundLines } from './rules.mjs';
 import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
@@ -535,19 +535,19 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
       return { ...r, hints: count.get(r.id) || 0, ...dayFigures(r, perDay.get(r.id)), ...(ms ? { measures: ms } : {}), ...(ps ? { stale: ps.filter(x => x.stale).length, oldest_days: Math.max(0, ...ps.map(x => x.age_days ?? 0)) } : {}) }; }),
     standing: c.standing, hints, measured, suggest: sug, stale_days: staleDays,
     checkins: p.state ? checkinDays(p.state, { now }) : [] };   // META-CHECKIN-DIET R1: per day check-ins: n (m mechanical, k minor, j full)
+  const items = p.state ? loadState(p.state).items : {}, homeDir = fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || '');
+  // META-TEND P3: the rule ledger (every must / never rule, its one home, its enforcement, when it last fired) + the repeat cards
+  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: homeDir, files, remember, now });
+  const rc = rowCounts(v.rules.rules);
+  for (const r of v.rows) r.rules = rc.get(r.id) || { total: 0, prose: 0, repeated: 0, enforced: 0 };
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys
-  const items = p.state ? loadState(p.state).items : {};
-  v.findings = staticChecks(rows, { project: p, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), items, harness: harnessRows(), versions: { claude: measured?.claude_version } });
+  v.findings = staticChecks(rows, { project: p, home: homeDir, items, harness: harnessRows(), versions: { claude: measured?.claude_version }, bound: boundLines(v.rules.rules) });
   // META-TEND P1-VISUAL: the file map's colour per file + the memory map (REPORT 5.3 views 3 and 5)
   const conflict = new Set();
   for (const f of v.findings) if (CONFLICT_CHECKS.has(f.check)) for (const x of placeFiles(f)) conflict.add(x);
   for (const r of v.rows) r.map_state = mapState(r, conflict);
   const memRow = rows.find(r => r.kind === 'memory');
   v.memory_map = memoryMap(rows, { opened: memRow ? memoryOpened(path.dirname(memRow.path), { now }) : new Map() });
-  // META-TEND P3: the rule ledger (every must / never rule, its one home, its enforcement, when it last fired) + the repeat cards
-  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), files, remember, now });
-  const rc = rowCounts(v.rules.rules);
-  for (const r of v.rows) r.rules = rc.get(r.id) || { total: 0, prose: 0, repeated: 0, enforced: 0 };
   // META-TEND P5: check 20 (read evidence: opened / cited per file; never read + never cited = a prune advisory) + the audit runs
   if (p.state) {
     const h = home || machine?.home || '';
