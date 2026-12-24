@@ -190,6 +190,17 @@ test('derive rows 4-5: every branch / DLV at the target = shipped; on main but t
   assert.match(d5.why, /not installed/);
 });
 
+// 23 December: a shipped item read "built, not merged" for 41 days: its design prototype had been parked at the other home with "never merge", its four builds had merged
+test('a deliverable parked at another home counts as a dropped one: it waits for no merge from here; one parked here does, and one that merged all the same is on main', () => {
+  const at = (o, more = []) => { const w = W({ dlv: [{ ...dlvRow('DLV-1', 'feat/proto', 'done', { lane: 'z', days: 41 }), record_state: 'parked', home: 'a', readonly: true, ...o }, ...more], items: [runRec('RUN-1', 'z', { stage: 'DESIGN' })] });
+    return [chips(derive(node(['dlv:DLV-1', 'dlv:DLV-2']), w))[0][1], unplacedOf([], w).filter(u => u.kind === 'dlv').map(u => u.id)]; };
+  const built = dlvRow('DLV-2', 'feat/real', 'merged');
+  assert.deepEqual(at({}, [built]), ['shipped', []]);
+  assert.deepEqual(at({ home: null, readonly: false }, [built]), ['built, not merged', ['DLV-1']], 'parked here: this home holds it');
+  assert.deepEqual(at({ state: 'merged' }), ['shipped', []], 'merged before or after the park');
+  assert.deepEqual(at({}), ['idea', []], 'nothing but the prototype');
+});
+
 test('derive rows 6-9: queued (none started) / queued after earlier runs / a DLV DONE not on main / an unmerged branch by its last run age', () => {
   const q = runRec('RUN-5', 'a', { state: 'queued', start: 0.1 }), old = runRec('RUN-4', 'a', { start: 3, end: 2 });
   assert.deepEqual(st(node(['lane:a']), W({ items: [q] })), [6, 'queued', 'future']);

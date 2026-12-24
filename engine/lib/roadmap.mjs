@@ -202,6 +202,8 @@ const holds = (l, W) => { const lane = W.items[W.lane(l)], h = lane && homeOfId(
 // row's merge, its merged PR's, else the supersede)
 const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged_at)?.merged_at || d.superseded?.at || '') || null;
 const supOf = d => !!d.superseded || d.record_state === 'superseded', onMainOf = d => supOf(d) || d.state === 'merged' || d.state === 'installed';
+// a deliverable that is over without a landing: dropped, or parked at another home and not on main (nothing here merges it: a design prototype parked there as "never merge" held its item at "built, not merged" for 41 days)
+const isOff = d => !!d.dropped || d.record_state === 'dropped' || (!!d.readonly && d.record_state === 'parked' && !onMainOf(d));
 
 /** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs), its settled stages (last run id -> settledBy) and its merges:
  * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808) + a done run's own delivery (S6). S3a F2: one list, read by derive and norn stuck --replay */
@@ -220,7 +222,7 @@ export function reach(node, W) {
   const br = new Map();
   for (const d of dlvs) {
     // RM-b-69: dropped = ended, NOT on main: the item reads as if that deliverable were not there (not shipped, not 'waits for its merge')
-    if (d.dropped || d.record_state === 'dropped') continue;
+    if (isOff(d)) continue;
     const sup = supOf(d), onMain = onMainOf(d);   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
@@ -239,8 +241,8 @@ export function reach(node, W) {
   // An earlier generation's merge stays on its branch timeline, never as proof for the row's current DONE.
   const seen = new Set(branches.map(b => b.dlv)), byRun = new Set(), open = new Set();
   for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, W.own(r.id)) !== false)) {
-    const end = runTs(r), g = W.scan(r.id), own = runOnMain(g, r), off = d => !!d.dropped || d.record_state === 'dropped', mine = d => (d.done_tip && r.end.head ? d.done_tip === r.end.head : d.run === r.id);
-    const all = W.dlvByLane[r.data?.lane] || [], lane = all.filter(d => !off(d)), rows = lane.filter(mine);
+    const end = runTs(r), g = W.scan(r.id), own = runOnMain(g, r), mine = d => (d.done_tip && r.end.head ? d.done_tip === r.end.head : d.run === r.id);
+    const all = W.dlvByLane[r.data?.lane] || [], lane = all.filter(d => !isOff(d)), rows = lane.filter(mine);
     const delivered = rows.filter(onMainOf);
     // an earlier stage's tip has no row of its own once the branch moved on: its branch's deliverable stands for it until that merges, and that merge is its own then (a scan line
     // is gone after 30 days: 45 shipped items of two projects read 'building' or 'built' by such a tip, and one was called stuck without a merge five weeks after it, 22 December)
@@ -250,8 +252,8 @@ export function reach(node, W) {
     if (t) byRun.add(t);
     const pending = rows.length || (g?.on_main === 'no' && g.own > 0) || its.some(d => !onMainOf(d) && !after(d).length);
     if (delivered.length || !(rows.some(d => d.reverted) || (!own && pending))) continue;
-    const cut = rows.length ? null : all.find(d => off(d) && mine(d));   // its own deliverable was dropped (a twin of its fix had landed): it waits for no merge
-    if (cut) settled.set(r.id, { after: 'done', how: `${cut.id} dropped`, ts: null, dropped: true }); else open.add(r.id);
+    const cut = rows.length ? null : all.find(d => isOff(d) && mine(d));   // its own deliverable was dropped (a twin of its fix had landed): it waits for no merge
+    if (cut) settled.set(r.id, { after: 'done', how: `${cut.id} ${cut.record_state}`, ts: null, dropped: true }); else open.add(r.id);
   }
   return { L, runs, branches, settled, open, merges: [...mergesOf(runs, branches, lane => !!W.dlvByLane[lane]), ...[...settled.values()].map(s => s.ts).filter(Boolean), ...byRun] };
 }
@@ -385,7 +387,7 @@ export function unplacedOf(nodes, W) {
   }
   for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l))
     out.push({ kind: 'lane', id: W.lane(l), why: `${plural(rs.length, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}` });
-  for (const d of W.dlv) if ((d.state === 'done' || d.state === 'unknown') && !d.superseded && !d.dropped && !['superseded', 'dropped'].includes(d.record_state) && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
+  for (const d of W.dlv) if ((d.state === 'done' || d.state === 'unknown') && !supOf(d) && !isOff(d) && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
     out.push({ kind: 'dlv', id: d.id, why: `${d.branch} DONE ${Number(d.days ?? 0).toFixed(0)} d, not on main` });
   for (const i of ordersInForce(W.items, W.now)) if (!L.dir.includes(i.id))
     out.push({ kind: 'dir', id: i.id, why: String(i.data?.text ?? '').replace(/\s+/g, ' ').slice(0, 90) });
