@@ -100,7 +100,7 @@ export const childrenOf = (R, id) => [...(R.kids[id || ''] || [])];
 
 // ---------- the derived status (SPEC sec. 2) ----------
 const DAY = 864e5;
-export const PHASE = { shipped: 'past', dropped: 'past', building: 'present', waiting: 'present', parked: 'present', built: 'present', merged: 'present',
+export const PHASE = { shipped: 'past', dropped: 'past', building: 'present', started: 'present', waiting: 'present', parked: 'present', built: 'present', merged: 'present',
   queued: 'future', planned: 'future', idea: 'future' };
 export const LINK_KINDS = ['dir', 'dec', 'q', 'lane', 'run', 'dlv', 'branch', 'sha', 'doc'];
 export const parseLink = t => { const i = String(t).indexOf(':'); return { kind: t.slice(0, i), id: t.slice(i + 1) }; };
@@ -291,7 +291,7 @@ export function derive(node, W) {
   if (node.state === 'dropped' || node.dropped) { row = 1; status = 'dropped'; const d = node.dropped || {}; why = `dropped${d.by ? ' by ' + d.by : ''}: ${d.why ?? ''}${d.ref ? ` (${d.ref})` : ''}`; }
   else if (live.length) { row = 2; status = 'building'; why = `${plural(live.length, 'run')} live: ${ids(live)}`; }
   else if (asks.length) { row = 3; status = 'waiting'; why = [`open ${asks.join(', ')}`, ...parkWords].join('; '); }
-  // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads building (row 10)
+  // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads started (row 10)
   else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
   else if (finished && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
   else if (parked.length && !over) { row = 3; status = 'parked'; why = parkWords.join('; '); }
@@ -305,11 +305,11 @@ export function derive(node, W) {
       ...(rest.length ? [`${rest.map(b => b.dlv).join(', ')} DONE, not on main (${Math.max(...rest.map(b => b.days || 0)).toFixed(0)} d)`] : [])].join('; ');
   }
   else if (B.some(b => b.state === 'unmerged')) {
-    const fresh = last && now - last < 3 * DAY; row = 9; status = fresh ? 'building' : 'built';
+    const fresh = last && now - last < 3 * DAY; row = 9; status = fresh ? 'started' : 'built';
     why = `${B.filter(b => b.state === 'unmerged').map(b => b.name).join(', ')} not on main; ${last ? `last run ${ago(last)} d ago` : 'no run'}`;
   }
   else if ((started.length || onMain) && left.length) {
-    row = 10; status = 'building';
+    row = 10; status = 'started';   // "building" is said of an item with a run live or queued and of nothing else: 22 items read so while nothing ran (23 December)
     const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], next = openStages({ stages })[0], onWords = onMain ? `${plural(B.length, 'branch')} on main` : null;
     why = left.some(s => s.run && s.run === newest.id) ? `${newest.id} ${endWords(runWord(newest))} ${ago(runTs(newest))} d ago`
       : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
@@ -360,7 +360,7 @@ export function detect(node, d, W) {
   const word = node.legacy?.word ? String(node.legacy.word).trim().toUpperCase() : null;
   const claimed = d.evidence || !(word || node.caveat) ? null : `claimed: ${word ?? node.caveat.text}`;
   const drift = [];
-  if (d.evidence && word && LEGACY_WORDS[word] && LEGACY_WORDS[word] !== d.status) drift.push(`legacy says ${word}; records say ${d.status} (${d.why})`);
+  if (d.evidence && word && LEGACY_WORDS[word] && LEGACY_WORDS[word] !== (d.status === 'started' ? 'building' : d.status)) drift.push(`legacy says ${word}; records say ${d.status} (${d.why})`);
   if (d.evidence && node.caveat && d.last_evidence && Date.parse(node.caveat.ts) < Date.parse(d.last_evidence))
     drift.push(`caveat "${node.caveat.text}" is older than the newest evidence (${d.last_evidence.slice(0, 10)})`);
   let idle = null;

@@ -204,20 +204,20 @@ test('derive rows 6-9: queued (none started) / queued after earlier runs / a DLV
   const both = derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-4', 'feat/r', 'done', { lane: 'a', reverted: rv }), dlvRow('DLV-3', 'feat/a', 'done', { lane: 'a', days: 4 })] }));
   assert.equal(both.why, 'DLV-4 reverted on main (abcdef012); DLV-3 DONE, not on main (4 d)');
   const un = { 'feat/u': { exists: true, merged: false, installed: false } };
-  assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 2, end: 1 })], branches: un })), [9, 'building', 'present']);
+  assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 2, end: 1 })], branches: un })), [9, 'started', 'present']);
   assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 6, end: 5 })], branches: un })), [9, 'built', 'present']);
   assert.deepEqual(st(node(['branch:feat/u']), W({ branches: un })), [9, 'built', 'present'], 'no run at all: built');
 });
 
-test('derive rows 10-14: runs not all DONE = building; all DONE and no branch = shipped / built; a sha on main; planned; idea', () => {
+test('derive rows 10-14: runs not all DONE = started; all DONE and no branch = shipped / built; a sha on main; planned; idea', () => {
   const stopped = runRec('RUN-7', 'a', { outcome: 'stopped', start: 2, end: 1 });
   const d10 = derive(node(['lane:a']), W({ items: [stopped] }));
-  assert.deepEqual([d10.row, d10.status, d10.phase], [10, 'building', 'present']);
+  assert.deepEqual([d10.row, d10.status, d10.phase], [10, 'started', 'present']);
   assert.match(d10.why, /RUN-7 ended stopped/);
   // a planned stage with no run yet keeps it open (S1 DONE, S2 planned): 1 / 2
   const s1 = runRec('RUN-8', 'a', { stage: 'S1', start: 2, end: 1 });
   const dS = derive(node(['lane:a'], { stages: ['S1 records', 'S2 tab'] }), W({ items: [s1] }));
-  assert.deepEqual([dS.row, dS.status], [10, 'building']);
+  assert.deepEqual([dS.row, dS.status], [10, 'started']);
   assert.deepEqual(dS.progress, { done: 1, total: 2 });
   assert.deepEqual(dS.stages.map(s => [s.key, s.state]), [['S1', 'done'], ['S2 tab', 'planned']], 'a planned stage a run carries is not listed twice');
   // a HANDOFF then its successor DONE on the same stage: the stage is DONE
@@ -237,6 +237,13 @@ test('derive rows 10-14: runs not all DONE = building; all DONE and no branch = 
   // checkin runs and withdrawn / filled queue entries are never the item's work
   assert.deepEqual(st(node(['lane:a']), W({ items: [runRec('RUN-11', 'a', { state: 'running', kind: 'checkin' })] })).slice(1), ['idea', 'future']);
   assert.deepEqual(st(node(['lane:a']), W({ items: [runRec('RUN-12', 'a', { state: 'withdrawn' })] })).slice(1), ['idea', 'future']);
+});
+
+// 23 December: 22 items read "building" in the colour of a running run while nothing ran and nothing was queued in either project
+test('the Roadmap says "building" of an item with a run live or queued; one that was started and has none reads so, in no running colour', () => {
+  const was = runRec('RUN-1', 'a', { stage: 'S1' }), n = node(['lane:a'], { stages: ['S1 x', 'S2 y'] }), at = (...items) => derive(n, W({ items }));
+  assert.deepEqual(chips(at(was, runRec('RUN-2', 'a', { state: 'running', start: 0.1 })), at(was, runRec('RUN-2', 'a', { state: 'queued', start: 0.1 })), at(was)),
+    [['running', 'building'], ['running', 'building'], ['idle', 'started, nothing running']]);
 });
 
 test('derive spans (S2 time line): one stretch per started run, oldest first, start -> end (live: open), the run word; first = the oldest start', () => {
@@ -271,6 +278,7 @@ test('D2 contradiction: the legacy word disagrees with the derived status, or th
   assert.equal(a.drift.length, 1); assert.match(a.drift[0], /legacy says SHIPPED; records say built/);
   assert.match(flagsOf(node(['branch:feat/m'], { legacy: legacy('BUILDING') }), W({ branches: un })).drift[0], /legacy says BUILDING; records say shipped/);
   assert.deepEqual(flagsOf(node(['branch:feat/m'], { legacy: legacy('SHIPPED') }), W({ branches: un })).drift, [], 'agreeing word');
+  assert.deepEqual(flagsOf(node(['lane:a'], { legacy: legacy('WIP') }), W({ items: [runRec('RUN-1', 'a', { outcome: 'stopped' })] })).drift, [], 'work in progress is what started work is, a run live or not');
   assert.deepEqual(flagsOf(node([], { legacy: legacy('SHIPPED') }), W()).drift, [], 'no evidence = D1, not D2');
   const r = runRec('RUN-1', 'a', { start: 3, end: 2 });
   const old = flagsOf(node(['lane:a'], { caveat: { text: 'default off', by: 'checkin', ts: iso(NOW - 5 * DAY) } }), W({ items: [r] }));

@@ -91,7 +91,7 @@ setup --apply` beside it) is taken the same way. No restart.
   daily cap in place of every % of the week: ~ marks a sum with an estimate in it (a run at work, or one cut off before the CLI
   wrote its cost), and a sum says how many runs recorded no cost.
 - Roadmap (`norn road`): themes and items with a status derived from the linked lanes, runs and records (never typed); a tree
-  or a board, filters, and the unplaced work that has no item yet. `next:` names the first declared stage no run has carried, as `norn road next` does; with none the row says how what is left
+  or a board, filters, and the unplaced work that has no item yet. An item reads "building" with a run live or queued, "started, nothing running" with neither. `next:` names the first declared stage no run has carried, as `norn road next` does; with none the row says how what is left
   ended ("S3 ended stopped"). A stage whose last run did not end done is over all the same when its work is on main, a record drops it, rules it landed or counts it done at its commit, or another run went on with it and is done.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane),
   Running, Stopped, Waiting (queued lanes in fill order), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there; on main they read shipped, under Old), Parked and Done

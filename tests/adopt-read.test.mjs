@@ -124,7 +124,7 @@ test('draftRead -> parts; unverified lines start off; approve + apply writes onl
   assert.deepEqual(items.map(i => i.title).sort(), ['Export to CSV', 'Live thing', 'Offline sync']);
   assert.deepEqual(items.find(i => i.title === 'Offline sync').stages, ['Retry queue']);
   const show = meta(['road', 'show', '--project', s.file], { META_ROOT: s.b });
-  assert.match(show.out, /drift: legacy says DONE; records say building/);
+  assert.match(show.out, /drift: legacy says DONE; records say started/);
 });
 
 // ---------- the run: lane adopt, read-only, ingest at run end ----------
