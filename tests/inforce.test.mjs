@@ -1,5 +1,5 @@
 // An order of the owner (a directive) binds until somebody closes it - or until it is over by itself: its expiry passed, or every lane it was
-// given to is archived (engine/lib/inforce.mjs). Nobody writes a record for either, so on 2026-12-22 38 of one project's 56 active orders were
+// given to was archived since (engine/lib/inforce.mjs). Nobody writes a record for either, so on 2026-12-22 38 of one project's 56 active orders were
 // such, and every check-in read all 56 as binding. Here: the rule, the readers that tell an agent or the owner what binds (the duplicate check,
 // DIRECTIVES.md, the Records rows, the window's Orders view; STATUS: status.test).
 import test from 'node:test';
@@ -15,7 +15,8 @@ import { mkTmp } from './helpers/tmp.mjs';
 process.env.TZ = 'UTC';   // the day an order ran out is this PC's
 const NOW = Date.parse('2026-12-22T12:00:00Z');
 const dir = (id, data = {}, state = 'active') => ({ id, kind: 'directive', state, created: '2026-12-01T00:00:00Z', data: { text: `text of ${id}`, via: 'chat', ...data }, history: [] });
-const lane = (id, state, created, updated) => ({ id, kind: 'lane', state, created, updated, data: {} });
+// a lane as the fold has it: made, then its last record (an archived one's is its archive)
+const lane = (id, state, created = '2026-12-01T00:00:00Z', updated = '2026-12-02T00:00:00Z') => ({ id, kind: 'lane', state, created, updated, data: {}, history: [{ ev: 'create', ts: created }, { ev: state === 'archived' ? 'archive' : 'claim', ts: updated }] });
 const fold = (...xs) => Object.fromEntries(xs.map(x => [x.id, x]));
 
 test('the rule: an order is over once its expiry passed or every lane it was given to is archived; everything else that is active binds', () => {
@@ -62,6 +63,19 @@ test('the rule over two homes: a lane another home took over is open or archived
   assert.equal(of(lane('L:a/x', 'active', at('01'), at('20')), lane('L:b/x', 'archived', at('05'), at('12'))), true, 'the first home took it up again');
 });
 
+// DIR-b-43 was given to a lane three days after its archive (17 December) and read as over from its first minute: no check-in would have been told of it
+test('an order given to a lane that had ended binds until somebody closes it: the lane\'s end ends only the orders older than it', () => {
+  const at = d => `2026-12-${d}T12:00:00Z`, binds = (...ls) => ordersInForce(fold(...ls, { ...dir('DIR-1', { scope: ls.map(l => l.id) }), created: at('17') }), NOW).length === 1;
+  const old = (...later) => { const l = lane('L:a/x', 'parked', at('01'), at('04')); for (const [ev, d] of later) { l.history.push({ ev, ts: at(d) }); Object.assign(l, { state: ev === 'archive' ? 'archived' : 'active', updated: at(d) }); } return l; }, gone = lane('L:b/x', 'archived', at('05'), at('14'));
+  assert.equal(binds(gone), true, 'archived three days before the order');
+  assert.equal(binds(lane('L:x', 'archived', at('05'), at('20'))), false, 'archived three days after it');
+  assert.equal(binds(gone, lane('L:y', 'archived', at('05'), at('20'))), true, 'two lanes, one of them archived before the order');
+  assert.equal(binds(lane('L:y', 'archived', at('05'), at('20')), lane('L:z', 'archived', at('05'), at('21'))), false, 'two lanes, both archived after it');
+  assert.equal(binds(old(), gone), true, 'taken over from another home and archived there before the order, the old copy still parked');
+  assert.equal(binds(old(['archive', '20']), gone), true, 'the first home clears its old copy away after the order: nothing of the order was done');
+  assert.equal(binds(old(['unpark', '18'], ['archive', '20']), gone), false, 'the first home took the lane up again after the order, then archived it');
+});
+
 test('the readers: a new order that says the same as one that is over is no duplicate; DIRECTIVES.md lists what is over apart, with the reason', () => {
   const text = 'never merge a stage before its checks are green', items = fold(lane('L:done', 'archived'), dir('DIR-1', { text, scope: ['done'] }), dir('DIR-2', { text: 'keep it short' }));
   assert.equal(dupOf(items, text, NOW), null);
@@ -83,9 +97,10 @@ test('the dashboard: the Orders view lists the owner\'s orders that bind, never 
   const f = await fixture();
   try {
     const S = f.pa.state, R = (e, min = 0) => record(S, e, { views: false, now: () => new Date(Date.now() + min * 60000) }).id, add = (data, min) => R({ kind: 'directive', ev: 'create', by: 'owner', data: { via: 'chat', ...data } }, min);
-    R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gone' } }); R({ kind: 'lane', ev: 'archive', id: 'L:gone', by: 'owner', data: { why: 'done' } });
     const had = (await f.get('/api/home?project=kestrel')).data.side.orders.length;
-    const over = add({ text: 'gone lane: land it first', scope: ['gone'] }), ran = add({ text: 'no merges tonight', expires_utc: '2026-01-01T00:00Z' }), fix = add({ text: 'Fix all', fixall: 'DEC-1', findings: ['F-1'] }), binds = add({ text: 'small commits' });
+    R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gone' } }, -9);
+    const over = add({ text: 'gone lane: land it first', scope: ['gone'] }, -9); R({ kind: 'lane', ev: 'archive', id: 'L:gone', by: 'owner', data: { why: 'done' } }, -1);
+    const ran = add({ text: 'no merges tonight', expires_utc: '2026-01-01T00:00Z' }), fix = add({ text: 'Fix all', fixall: 'DEC-1', findings: ['F-1'] }), binds = add({ text: 'small commits' });
     const side = (await f.get('/api/home?project=kestrel')).data.side, ids = side.orders.map(o => o.id);
     assert.deepEqual([ids.length, ids.includes(binds), side.orders_more], [had + 1, true, 0]);
     for (const id of [over, ran, fix]) assert.ok(!ids.includes(id), id);

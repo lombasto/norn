@@ -143,6 +143,15 @@ test('digest sec 3 + 5: owner_only open questions first (oldest first), then ope
   assert.deepEqual(ids(dg(state).sections.directives), []);
 });
 
+// one given to a lane three days after its archive read as over from its first minute, so no check-in would have been told of it (17 December)
+test('digest sec 5: an order given to a lane before its archive is over; one given after it is listed until somebody acts on it', () => {
+  const state = path.join(tmp('meta-dg4o-'), 'state', 'demo'), rec = (e, min) => record(state, e, { now: at(min), run: null }).id;
+  const order = (text, min) => rec({ kind: 'directive', ev: 'create', by: 'owner', data: { text, via: 'chat', scope: ['x'] } }, min);
+  rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } }, 0);
+  order('land it by hand', 10); rec({ kind: 'lane', ev: 'archive', id: 'L:x', by: 'owner', data: { why: 'landed' } }, 20); const after = order('take its last change out again', 30);
+  assert.deepEqual(ids(dg(state).sections.directives), [after]);
+});
+
 test('digest sec 2: a queued run is listed with its after / inputs; renderDigest names every section and row', () => {
   const state = path.join(tmp('meta-dg5-'), 'state', 'demo');
   const qd = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'meta-b', not_before: null, after: [{ kind: 'q', id: 'Q-9', state: 'answered' }], inputs: ['DLV-3'] } }, { now: at(0), run: null });

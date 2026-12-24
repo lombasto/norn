@@ -13,7 +13,7 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 - Rules, whole: {{rules}}
 - Records: the "## Records" block (ids + states, RECORDS.md). Do not re-ask a subject that has an open Q; never read or edit the generated views.
 - Directives in force: the STATUS "## Records" block lists them all, each in its first 80 characters (only these bind; one that ran
-  out, or whose lanes are all archived, is over and not listed);
+  out, or whose lanes were all archived after it was given, is over and not listed);
   `META rec show DIR-n` gives the full text of one you act on. Obey them above dispatch defaults,
   but below the rules' stops / owner-only asks and the hard safety rules, caps, RATE_OK and one-writer gate below.
   Never interpret a directive as permission to violate section 4, exceed a cap, or dispatch a paused lane.

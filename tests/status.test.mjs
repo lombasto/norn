@@ -132,9 +132,9 @@ test('status: runs of all projects vs caps, NEW since the last check-in, Records
   const fresh = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'v', worktree: t, brief: path.join(p.state, 'briefs', 'v.md'), log: path.join(p.state, 'logs', 'v.log'), notes: path.join(t, 'none.md') } });
   fs.mkdirSync(path.join(p.state, 'hb'), { recursive: true }); fs.writeFileSync(path.join(p.state, 'hb', fresh.id + '.hb'), '{}');
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'x'.repeat(200) + '\nsecond line', via: 'cli' } });
-  record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gone' } }); record(p.state, { kind: 'lane', ev: 'archive', id: 'L:gone', by: 'controller', data: { why: 'landed' } });
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'ran out long ago', via: 'cli', expires_utc: '2026-01-01T00:00:00Z' } });
-  record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'for a lane that is archived', via: 'cli', scope: ['gone'] } });
+  const gone = (kind, ev, by, data, ago) => record(p.state, { kind, ev, by, data, ...(ev === 'archive' ? { id: 'L:gone' } : {}) }, { now: () => new Date(Date.now() - ago * 60000) });
+  gone('lane', 'create', 'controller', { name: 'gone' }, 9); gone('directive', 'create', 'owner', { text: 'for a lane that is archived', via: 'cli', scope: ['gone'] }, 9); gone('lane', 'archive', 'controller', { why: 'landed' }, 1);
   const s2 = buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 3 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') });
   assert.match(s2.text, new RegExp(`^- ${old.id} w exited/done\\r?$`, 'm'));
   assert.doesNotMatch(s2.text, new RegExp(`\\*\\*${old.id}\\*\\*`));

@@ -1,8 +1,8 @@
 // Which of the owner's orders (directives) still bind. A record leaves the state `active` only when somebody writes done, supersede or revoke, and
-// nobody does so for an order that ends by itself: one with an expiry that has passed, one given to lanes (scope) that are all archived, or a Fix
-// all whose fixer runs are done and decided. On 2026-12-22 that was 38 of one project's 56 active orders, and every check-in read all 56 as
-// binding. Such an order is over: no reader that tells an agent or the owner what binds lists it. The record stays `active`, so done / supersede /
-// revoke still take it; an order of a lane that is opened again binds again, and so does a Fix all once the owner approves more runs.
+// nobody does so for an order that ends by itself: one with an expiry that has passed, one whose lanes (scope) were all archived after it was given,
+// or a Fix all whose fixer runs are done and decided. On 2026-12-22 that was 38 of one project's 56 active orders, and every check-in read all 56
+// as binding. Such an order is over: no reader that tells an agent or the owner what binds lists it. The record stays `active`, so done / supersede
+// / revoke still take it; an order of a lane that is opened again binds again, and so does a Fix all once the owner approves more runs.
 // Pure, and so are its two imports: views.mjs and dupdirs.mjs read it.
 import { localDay } from './clock.mjs';
 import { LIVE } from './runchain.mjs';
@@ -28,14 +28,20 @@ const fixerDone = f => f.ran.length >= f.approved && !f.waiting.length && !f.run
 export function ordersOver(items, now) {
   const all = Object.values(items || {}), lanes = new Map(), out = new Map();   // lanes: a lane's name -> the lanes of that name, one a home
   for (const i of all) if (i.kind === 'lane') { const n = bareLane(i.id); lanes.set(n, [...(lanes.get(n) ?? []), i]); }
-  // open at some home - but for a lane another home took over (its lane of that name was made after the first one's last record): that home alone says whether it goes on. Home a was paused with
-  // its lanes open, home b landed and archived four of them, and six orders to them still read as binding (23 December)
-  const open = n => lanes.get(n)?.some((x, _, xs) => x.state !== 'archived' && !xs.some(y => Date.parse(y.created) > Date.parse(x.updated)));
+  // when the lanes of a name ended (ms); null while one is open, or where there is none. A lane another home took over (its lane of that name was made after the first one's last work) does not count:
+  // that home alone says whether it goes on. Home a was paused with its lanes open, home b landed and archived four of them, and six orders to them still read as binding (23 December). When home a
+  // archives its old copy later, that is no work on it, and ends nothing
+  const last = (l, is) => Date.parse(l.history.findLast(h => is(h.ev)).ts), work = ev => !['archive', 'release'].includes(ev);
+  const laneEnd = n => {
+    const ls = (lanes.get(n) ?? []).filter((x, _, xs) => !xs.some(y => Date.parse(y.created) > last(x, work)));
+    return ls.length && ls.every(l => l.state === 'archived') ? Math.max(...ls.map(l => last(l, ev => ev === 'archive'))) : null;
+  };
   let fixer = null;   // the items on the fixer's lanes, taken out once: every Fix all goes over them more than once
   for (const d of all) if (d.kind === 'directive' && d.state === 'active') {
     const { expires_utc: end, scope, fixall } = d.data ?? {};
     if (end && Date.parse(end) <= now) out.set(d.id, `ran out ${localDay(end)}`);
-    else if (scope?.length && scope.every(s => open(bareLane(s)) === false)) out.set(d.id, scope.length === 1 ? `its lane ${bareLane(scope[0])} is archived` : 'its lanes are archived');
+    // a lane's end ends the orders given before it. DIR-b-43 was given three days after its lane was archived, and read as over from its first minute
+    else if (scope?.length && scope.every(s => laneEnd(bareLane(s)) > Date.parse(d.created))) out.set(d.id, scope.length === 1 ? `its lane ${bareLane(scope[0])} is archived` : 'its lanes are archived');
     else if (fixall && fixerDone(fixOrder(d, fixer ??= all.filter(i => String(i.data?.lane ?? '').startsWith('fixall'))))) out.set(d.id, 'its fixer runs are done, their results decided');
   }
   return out;
