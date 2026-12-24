@@ -232,6 +232,18 @@ function sideLevels(r, nr) {
   return kindLevels(r, kinds).map((k, i) => [k.level, to[i].level]).reduce((x, y) => (down(y) > down(x) ? y : x));
 }
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// a rule's entry of overrides.json with a change in it (b = the rule as its file has it): a key that says what the file says leaves the entry
+function changedEntry(entry, b, change) {
+  const p = { ...entry }, params = { ...p.params };
+  const put = (o, k, v, own) => { if (sameJson(v, own)) delete o[k]; else o[k] = v; };
+  if (change.state === 'off') { p.enabled = false; delete p.shadow; }
+  else if (change.state) { put(p, 'enabled', true, b.enabled !== false); put(p, 'shadow', change.state === 'watch', !!b.shadow); }
+  const own = new Set(kindLevels(b).map(k => k.level));
+  if (change.level === 'none') delete p.level; else if (change.level !== undefined) put(p, 'level', change.level, own.size === 1 ? [...own][0] : null);
+  for (const [k, v] of Object.entries(change.params || {})) { if (v === null) delete params[k]; else put(params, k, v, b[k]); }
+  if (Object.keys(params).length) p.params = params; else delete p.params;
+  return p;
+}
 /**
  * one change of one rule's patch, checked, nothing written -> { id, file, from, to, was, now (the same two in the table's words), before (the file's text | null), after (the
  * new text), same (nothing changes), copy (S4: the project's published copy this text makes, slop-rules.json at its repo root - { file,
@@ -250,14 +262,7 @@ export function overridePlan(projectDir, id, change = {}, { seen = {}, rule = nu
   if (seen.state !== undefined && seen.state !== was) throw stale(`${was} now, not ${seen.state}`);
   if (seen.level !== undefined && seen.level !== levelText(r)) throw stale(`${levelText(r)} now, not ${seen.level}`);
   if (change.state !== undefined && !['on', 'watch', 'off'].includes(change.state)) throw new Error(`${id}: a slop rule is on, watch or off (not ${JSON.stringify(change.state)})`);
-  const ov = JSON.parse(cur.over ?? '{}'), p = { ...(ov[id] || {}) }, params = { ...(p.params || {}) };
-  const put = (o, k, v, own) => { if (sameJson(v, own)) delete o[k]; else o[k] = v; };
-  if (change.state === 'off') { p.enabled = false; delete p.shadow; }
-  else if (change.state) { put(p, 'enabled', true, b.enabled !== false); put(p, 'shadow', change.state === 'watch', !!b.shadow); }
-  const own = new Set(kindLevels(b).map(k => k.level));
-  if (change.level === 'none') delete p.level; else if (change.level !== undefined) put(p, 'level', change.level, own.size === 1 ? [...own][0] : null);
-  for (const [k, v] of Object.entries(change.params || {})) { if (v === null) delete params[k]; else put(params, k, v, b[k]); }
-  if (Object.keys(params).length) p.params = params; else delete p.params;
+  const ov = JSON.parse(cur.over ?? '{}'), p = changedEntry(ov[id], b, change);
   if (Object.keys(p).length) ov[id] = p; else delete ov[id];
   const after = JSON.stringify(ov, null, 2) + '\n', next = ruleSet({ projectDir, extra, over: after }), nr = next.rules.find(x => x.id === id);
   checkRule(nr, `overrides.json ${id}`);
