@@ -188,6 +188,12 @@ export function mergeRounds(it, late = {}) {
   if (runs.length) close(null);
   return out;
 }
+/** did work of a lane (ds: its deliverables) land between the starts of its runs a and b? Two merge runs are then of two pieces of work, though every merge run of a lane has one stage name.
+ *  Their PR numbers do not tell: a run whose branch has one open opens none. A queued run starts now at the earliest; late: a deliverable -> its late merges */
+export function landedBetween(ds, a, b, { late = () => ({}), now = Date.now() } = {}) {
+  const startOf = r => (r.state === 'queued' ? now : Date.parse(r.created)), from = startOf(a), to = startOf(b);
+  return ds.some(d => mergeRounds(d, late(d)).some(m => Date.parse(m.merged_at) > from && Date.parse(m.merged_at) <= to));
+}
 // a run that only brings a branch to main - a merge, a resolve, the fix of its PR's red checks: what a merge landed is the work of its round's other runs. Alone in its round it is the
 // work (THE fix lane's own builds, a branch made by hand)
 export const carries = stage => /^merge|^resolve$|(?:fix-?(?:ci|main)|(?:ci|main)-?fix)/i.test(stage ?? '');

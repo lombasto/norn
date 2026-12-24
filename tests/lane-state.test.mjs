@@ -1068,6 +1068,7 @@ test('a stopped run whose stage a later run went on with names that run, and a w
   const next = (outcome, stage = 'S1') => b => { b.run('x', outcome, { stage, h: -1, end: -0.5 }); }, gone = { kind: 'withdrawn' }, hand = { kind: 'paused', hand: true };
   assert.equal(says(gone, next('done')), 'stopped; done again by RUN-2 - a slot for lane y');
   assert.equal(says(hand, next(null)), 'stopped; started again as RUN-2 - a slot for lane y');
+  assert.equal(says(hand, b => { b.queue('x', { stage: 'S1', h: -1 }); }), 'stopped; queued again as RUN-2 - a slot for lane y');   // it waits: 83 min once
   assert.equal(says(hand, (b, r) => b.drop(r, 'the item is cut', -1)), 'stopped; dropped later - a slot for lane y');
   // the words stand while nothing went on: no later run, one of another stage, the lane's next merge (it lands other work)
   for (const then of [undefined, next('done', 'S2')]) assert.equal(says(gone, then), 'stopped: withdrawn for good - a slot for lane y');

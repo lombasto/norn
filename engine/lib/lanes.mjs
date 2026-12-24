@@ -10,7 +10,7 @@ import { runWord } from './map.mjs';
 import { lanesState, stateLine, factWords } from './lanestate.mjs';
 import { LIVE, runEndMs } from './runchain.mjs';
 import { BOOKKEEPING, hasRun } from './runcount.mjs';
-import { mergeRounds } from './dlvmerge.mjs';
+import { landedBetween } from './dlvmerge.mjs';
 import { isLandingStage } from './usageguard.mjs';
 
 // fair-slots item 3 + owner 2026-11-23: the priority of the lane's subject run (data.priority; none = the fill's default P2, said so);
@@ -66,10 +66,9 @@ export const STRIP = 6;
 const newest = chain => { const from = chain.map(r => runNum(r.id)).sort((a, b) => b - a)[STRIP - 1] ?? 0; return chain.filter(r => runNum(r.id) >= from); };
 const STANDING = ['checkin', 'audit'], inChain = r => r.data?.role !== 'helper' && r.data?.lane && !BOOKKEEPING.includes(r.state);
 function stripsOf(items, world) {
-  const helpers = {}, by = {}, lands = {}, now = world.now, startOf = r => (r.state === 'queued' ? now : Date.parse(r.created));
-  // the lane's work landed between the starts of two of its runs; its deliverables are read only for a lane with two landing runs of a stage
-  const landed = (lane, a, b) => (lands[lane] ??= Object.values(world.dlvs ?? {}).filter(d => d.data?.lane === lane).flatMap(d => mergeRounds(d, world.dlv_rows?.rows[d.id]?.late)).map(x => Date.parse(x.merged_at)))
-    .some(t => t > startOf(a) && t <= startOf(b));
+  const helpers = {}, by = {}, dlvs = {}, now = world.now;
+  // the lane's deliverables, picked only for a lane with two landing runs of a stage
+  const landed = (lane, a, b) => landedBetween(dlvs[lane] ??= Object.values(world.dlvs ?? {}).filter(d => d.data?.lane === lane), a, b, { late: d => world.dlv_rows?.rows[d.id]?.late, now });
   for (const r of items) if (r.kind === 'run') { if (r.data?.role === 'helper') helpers[r.data.parent] = (helpers[r.data.parent] ?? 0) + 1;
     else if (inChain(r)) (by[r.data.lane] ??= []).push(r); }
   return Object.fromEntries(Object.entries(by).map(([lane, rs]) => {

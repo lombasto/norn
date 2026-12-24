@@ -26,7 +26,7 @@ import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
-import { answerOf, carries, lastEv, mergeLatch, mergeRounds, ownSays } from './dlvmerge.mjs';
+import { answerOf, carries, landedBetween, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { isWork } from './gate.mjs';
 import { intentWords } from './stopintent.mjs';
@@ -123,15 +123,15 @@ function heirOf(r, ix) {
 const namedOf = (r, ix) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWork(x.data)).map(x => became(x, ix)).find(Boolean) ?? null;
 /** the run that went on with r's work: the one that took its place, or - r left nothing behind (empty) - the one its review names; null: none */
 export const wentOnAs = (r, items, empty) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (empty ? namedOf(r, ix) : null); };
-// did the lane's work land between the starts of a and b? Then two merge runs are of two pieces of work. Their PR numbers do not tell: a run whose branch has one open opens none
-const landedBetween = (a, b, dlvs) => dlvsOf(dlvs, a.data.lane).some(d => mergeRounds(d).some(m => Date.parse(m.merged_at) > Date.parse(a.created) && Date.parse(m.merged_at) < Date.parse(b.created)));
-function followedOf(r, ix, dlvs) {
+function followedOf(r, ix, dlvs, now) {
   const goesOn = (kind, how, x) => ({ kind, id: x.id, outcome: x.end?.outcome ?? x.state, words: `${how} by ${x.id} (${x.end?.outcome ?? x.state})` });
   const heir = heirOf(r, ix), by = endEv(r)?.data?.intent;
   if (heir) return goesOn(heir.kind, heir.kind, heir.x);
-  const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWork(x.data)).map(x => became(x, ix)).find(Boolean) : null;
+  // a run that names no stage is followed by one of its own brief only: two such runs of a lane may do two things
+  const n = numOf(ix, r), same = x => r.data.stage || (r.data.brief && x.data.brief === r.data.brief);
+  const later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data.stage) || []).filter(x => ix.num.get(x) > n && isWork(x.data) && same(x)).map(x => became(x, ix)).find(Boolean) : null;
   // every merge run of a lane has one stage name: RUN-1922 took PR #321 to main and read "followed by RUN-1949", the merge of #328
-  if (later && !(carries(r.data.stage) && landedBetween(r, later, dlvs))) return goesOn('later', 'followed', later);
+  if (later && !(carries(r.data.stage) && landedBetween(dlvsOf(dlvs, r.data.lane), r, later, { now }))) return goesOn('later', 'followed', later);
   const ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
   if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}` };
   if (r.landed) return { kind: 'landed', id: null, outcome: null, words: `ruled landed: ${r.landed.why ?? ''}`.trim() };
@@ -190,7 +190,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const worktree = wk ? { path: run.data.worktree, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null, live: liveIn?.id ?? null } : null;
   const at = Date.parse(facts?.at ?? ''), checked_at = Number.isFinite(at) ? { at: facts.at, age_ms: now - at, stale: now - at > CHECK_STALE_MS } : null;
   const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { ix, branch: row, dlvs, live, rows }) : null;
-  const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix, dlvs);
+  const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix, dlvs, now);
   // "nothing followed" is a word for work a badly ended run left open. RUN-2059 ended DONE, RUN-2064 merged it, and its row said it too
   const settled = state => done || ['closed', 'dropped', 'carried'].includes(state);
   const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followed.kind === 'nothing' && settled(state) ? { ...followed, words: '' } : followed, own, branch, detached: !bname && !!run.end?.head, worktree, carried_by, checked_at });

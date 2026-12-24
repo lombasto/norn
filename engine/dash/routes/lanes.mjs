@@ -69,7 +69,7 @@ export function stopSaid(r, followed = null) {
   const pz = pauseSaid(r); if (pz) return pz;
   const ev = r?.history ? stoppedBy(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null, waits = ['paused', 'blocked'].includes(i?.kind);
   // a later merge run of a lane lands other work: it does no stage again
-  const over = (waits || i?.kind === 'withdrawn') && ['resumed', 'later'].includes(followed?.kind) && !isMergeStage(r.data?.stage) ? `${followed.outcome === 'done' ? 'done again by' : 'started again as'} ${followed.id}` : waits && r.drop ? 'dropped later' : null;
+  const over = (waits || i?.kind === 'withdrawn') && ['resumed', 'later'].includes(followed?.kind) && !isMergeStage(r.data?.stage) ? `${{ done: 'done again by', queued: 'queued again as' }[followed.outcome] ?? 'started again as'} ${followed.id}` : waits && r.drop ? 'dropped later' : null;
   return ev ? { ev: ev.ev, by: ev.by ?? null, why, says: i ? `stopped${over ? `; ${over}` : `: ${intentWords(i)}`}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `stopped${why ? `: ${why}` : ''} (no intent recorded)` } : null;
 }
 // dash-speed S11b (RM-b-82): the stream's dlv and plan parts hash what the page shows minus its clock words - a row's days and park.days
