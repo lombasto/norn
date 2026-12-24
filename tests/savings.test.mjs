@@ -10,6 +10,7 @@ import { savingsOf, rowOf, replay, callsOfRun, formatSavings, storeSavings, tick
 import { savingsCmd } from '../engine/bin/cmd/quality.mjs';
 
 after(cleanTmp);
+process.env.TZ = 'UTC';   // the rows name local days
 const L = o => JSON.stringify(o), T0 = Date.parse('2026-11-20T10:00:00Z'), iso = s => new Date(T0 + s * 1000).toISOString();
 const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ''} ${a} != ${b}`);
 // one call: [second, cache_read, cache_create, input, output, tools?] -> transcript lines (tools: [[name, file_path, result text]])
@@ -247,6 +248,7 @@ test('weekLine prints runs, check-ins, saved and net with their ranges', () => {
   assert.equal(weekLine(WEEK), 'Week to 2026-11-23: 97 work runs $130.10, 86 check-ins $21.84. Hand-offs saved about $17 ($3 to $29) against one session per task; net about -$5 (-$19 to +$7).');
   assert.equal(weekLine({ ...WEEK, projects: [{ ...WEEK.projects[0], unmeasured: 2 }] }), weekLine(WEEK) + ' Not measured (2): no transcript.');
   assert.equal(weekLine({ ...WEEK, projects: [{ ...WEEK.projects[0], runs: 0, actual_usd: 0, unmeasured: 0 }] }), 'Week to 2026-11-23: no ended work run with a transcript · check-ins $21.84 (86).');
+  try { process.env.TZ = 'America/Chicago'; assert.match(weekLine(WEEK), /^Week to 2026-11-22: /, 'the day here at which it ended'); } finally { process.env.TZ = 'UTC'; }
 });
 
 test('`norn savings --weeks` prints the stored weeks newest first and reads no transcript; no file: no closed week stored yet', () => {

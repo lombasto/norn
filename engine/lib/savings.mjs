@@ -27,6 +27,7 @@ import { endMs } from './runchain.mjs';
 import { readEvents, loadState } from './records.mjs';
 import { weekStart, parseReset } from './cost.mjs';
 import { atomicWrite } from './atomic.mjs';
+import { localDay } from './clock.mjs';
 
 // SAVINGS.md 3.2, the 47 compactions recorded on this machine: before = 203k minimum, 570k median, 967k a full window (no idle gap)
 export const A_POINTS = [200000, 570000, 967000];
@@ -286,7 +287,7 @@ export function runLine(p, id, { started, ended } = {}) {
 export function weekLine(w) {
   const sum = f => w.projects.reduce((a, p) => a + f(p), 0), tri = f => ({ low: sum(p => f(p).low), central: sum(p => f(p).central), high: sum(p => f(p).high) });
   const runs = sum(p => p.runs), ticks = sum(p => p.checkins.ticks), ck = usd2(sum(p => p.checkins.usd)), nm = sum(p => p.unmeasured), saved = tri(p => p.saved), net = tri(p => p.net);
-  const head = `Week to ${w.week_to.slice(0, 10)}: `, tail = nm ? ` Not measured (${nm}): no transcript.` : '';
+  const head = `Week to ${localDay(w.week_to)}: `, tail = nm ? ` Not measured (${nm}): no transcript.` : '';
   if (!runs) return `${head}no ended work run with a transcript · check-ins ${ck} (${ticks}).${tail}`;
   return `${head}${plural(runs, 'work run')} ${usd2(sum(p => p.actual_usd))}, ${plural(ticks, 'check-in')} ${ck}. Hand-offs saved about ${usd0(saved.central)} (${rng(saved)}) against one session per task; net about ${sgn(net.central)} (${rng(net, sgn)}).${tail}`;
 }

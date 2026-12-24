@@ -177,9 +177,9 @@ test('code-heat S7 Heat: the time, the ranked readings (chips, use in words, pro
   const h = code(base({ sub: 'heat', size: pts(100), growth: pts(10), churn: pts(40), time: TIME, rank: RANKED, sessions: SESS }), { now: HEAT_NOW });
   const at = id => h.indexOf(`id="${id}"`);
   assert.ok(at('code-heat-time') >= 0 && at('code-heat-time') < at('code-heat-rank') && at('code-heat-rank') < at('code-heat-sessions') && at('code-heat-sessions') < at('code-heat-size'), 'time, ranked, sessions, then the outlier lists');
-  assert.match(h, /id="code-heat-rank"><h3>Ranked <span class="mute small">235 files measured at abc123def456, as of 10:00 · use of the last 7 days \(2,140 runs; counted since 2026-11-01\) · time: not measured · 809 files not measured \(380 a test, 74 no counted process imports it\)/);
+  assert.match(h, /id="code-heat-rank"><h3>Ranked <span class="mute small">235 files measured at abc123def456, as of 10:00 · use of the last 7 days \(2,140 runs; counted since 2026-11-01 UTC\) · time: not measured · 809 files not measured \(380 a test, 74 no counted process imports it\)/);
   const timed = { ...RANKED, measured: { ...RANKED.measured, time: { since: '2026-11-03', as_of: '2026-12-02T09:00:00.000Z' } } };
-  assert.match(code(base({ sub: 'heat', size: [], growth: [], churn: [], rank: timed })), / · time of the last 7 days \(counted since 2026-11-03\) · 809 files/, 'the runs and the times are of the last 7 days, the dates of the stores');
+  assert.match(code(base({ sub: 'heat', size: [], growth: [], churn: [], rank: timed })), / · time of the last 7 days \(counted since 2026-11-03 UTC\) · 809 files/, 'the runs and the times are of the last 7 days, the dates of the stores');
   const tr = f => h.match(new RegExp(`<tr data-act="code-file" data-id="${f.replace(/[./]/g, '\\$&')}"[^]*?</tr>`))?.[0] ?? '';
   assert.match(tr('engine/lib/policy.mjs'), /chip[^"]*">split<[^]*900[^]*called in 3 of 2,140 runs[^]*loadPolicy[^]*specPolicy/, 'split: its hot functions');
   assert.match(tr('engine/lib/old.mjs'), /chip[^"]*">delete<[^]*300[^]*called in 0 of 2,140 runs/);
