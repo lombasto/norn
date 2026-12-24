@@ -155,7 +155,10 @@ test('the browser: a page left open over midnight is painted once more, not over
   const f = await fixture(); let pg;
   try {
     const made = loadState(f.pa.state).items['DEC-1'].created, page = 'document.querySelector("#main").textContent', next = Date.now() + 864e5;
-    pg = await openPage([1440, 900]); await pg.go(`${f.url}/?project=kestrel&tab=records`);
+    pg = await openPage([1440, 900]);
+    // the server's stream says nothing: a refresh it asks for paints the page whatever a box holds, with the clock of then (its hello or the end of a first scan, on a slow runner)
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.EventSource = class { addEventListener() {} close() {} };' });
+    await pg.go(`${f.url}/?project=kestrel&tab=records`);
     const was = await pg.ev(page); assert.ok(was.includes(fmtTime(made)), was.slice(0, 400));
     await pg.ev(`(() => { const box = document.body.appendChild(document.createElement('textarea')); box.id = 'hand'; box.value = 'half a thought'; box.focus(); const now = Date.now.bind(Date); Date.now = () => now() + 864e5; return true; })()`);   // a day later, words in a box
     await new Promise(r => setTimeout(r, 2500));   // two beats of the page's clock
