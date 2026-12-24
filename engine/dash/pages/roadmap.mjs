@@ -131,6 +131,7 @@ const rmFutOrder = i => ['queued', 'planned', 'idea'].indexOf(i.status) * 10 + (
 const RM_SORT = { past: (a, b) => String(b.last || '').localeCompare(String(a.last || '')), present: (a, b) => ((b.live || []).length - (a.live || []).length) || String(b.last || '').localeCompare(String(a.last || '')),
   future: (a, b) => rmFutOrder(a) - rmFutOrder(b) };
 const rmPhase = (xs, k) => xs.filter(i => i.phase === k).sort(RM_SORT[k]);
+const rmWinText = (win, all) => (win ? `time line ${rmDay(win.t0)} to now` : all.length ? 'no run yet' : 'no items');
 function rmTheme(t, d, ctx, nThemes) {
   const f = ctx.rm || {}, now = ctx.now, filtered = rmFiltered(f);
   const all = rmFlat(t.children || []), win = rmWindow(all, Date.parse(d.generated) || now);
@@ -142,11 +143,11 @@ function rmTheme(t, d, ctx, nThemes) {
   const open = filtered || deep(f.item) >= 0 || live > 0 || (nThemes <= 5 && (c.present || 0) > 0);
   const rows = (xs, compact) => xs.map(i => rmRow(i, ctx, win, compact)).join('');
   const fold = (xs, ph, isOpen) => (xs.length ? `<details class="rmfold f-${ph}"${isOpen ? ' open' : ''}><summary>${rmFoldText(xs, ph) || plural(xs.length, 'item')}${ph === 'past' ? `<span class="mute small"> · latest ${rmAgo(xs[0].last, now) || 'n/a'}</span>` : ''}</summary>${rows(xs, true)}</details>` : '');
-  const winText = win ? `time line ${rmDay(win.t0)} to now` : 'no run yet';
+  const none = all.some(i => i.phase === 'present') ? '' : '<div class="rmi c mute small">nothing in flight</div>';
   return `<details class="rmth" id="rmt-${rmDom(ctx, t.id)}"${open ? ' open' : ''}><summary><span class="tw"></span><b>${esc(t.title)}</b><span class="id">${esc(t.id)}</span>${t.state === 'dropped' ? '<span class="chip idle">dropped</span>' : ''}${rmEditOf(t, ctx)}
     <span class="rmthread mini" aria-hidden="true"><i class="th-past" style="flex:${(c.past || 0) / tot}"></i><i class="th-present" style="flex:${(c.present || 0) / tot}"></i><i class="th-future" style="flex:${(c.future || 0) / tot}"></i></span>
-    <span class="small mute">${c.past || 0} was · <b class="c-now">${c.present || 0} is</b> · ${c.future || 0} shall be · ${winText}</span>${live ? `<span class="chip running">${live} live</span>` : ''}</summary>
-    <div class="rmbody">${fold(past, 'past', filtered || deep(f.item) === 0)}<div class="nowline"><span>NOW</span></div>${f.scope === 'past' || f.scope === 'future' ? '' : rows(pres, false) || '<div class="rmi c mute small">nothing started</div>'}${fold(fut, 'future', filtered || deep(f.item) === 2 || fut.length <= 3)}</div></details>`;
+    <span class="small mute">${c.past || 0} was · <b class="c-now">${c.present || 0} is</b> · ${c.future || 0} shall be · ${rmWinText(win, all)}</span>${live ? `<span class="chip running">${live} live</span>` : ''}</summary>
+    <div class="rmbody">${fold(past, 'past', filtered || deep(f.item) === 0)}<div class="nowline"><span>NOW</span></div>${f.scope === 'past' || f.scope === 'future' ? '' : rows(pres, false) || none}${fold(fut, 'future', filtered || deep(f.item) === 2 || fut.length <= 3)}</div></details>`;
 }
 function rmTop(d, ctx) {
   const f = ctx.rm || {}, c = d.counts || {}, tot = Math.max(1, c.items || 0), words = RM_WORDS[ctx.look === 'norn' ? 'norn' : 'classic'];

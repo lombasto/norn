@@ -183,6 +183,17 @@ test('roadmap time line on every row: first activity -> now, run stretches by ru
   assert.match(row('RM-3'), /<b class="rmt">Building thing with a long title that must wrap and never be cut by the time line<\/b>/, 'the title is whole');
 });
 
+// RM-32 has no item, its links stand on the theme itself: it read "no run yet" and "nothing started" over 35 runs of its own
+test('roadmap theme: one without items says "no items"; NOW says "nothing in flight", and only of a theme with no started item, filtered or not', () => {
+  const tr = rmTree(), th = (id, children) => rmSlim({ id, kind: 'theme', title: id, state: 'open', children, counts: { past: 0, present: 0, future: children.length } });
+  tr.themes.push(th('RM-7', []), th('RM-8', [rmItem('RM-9', 'Planned only', 'future', 'planned')]));
+  const words = (id, rm = {}) => { const h = renderTab('roadmap', tr, { project: 'p', look: 'norn', rm, now: Date.parse(RNOW) });
+    return h.slice(h.indexOf(`id="rmt-${id}"`)).split('<details class="rmth"')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
+  assert.match(words('RM-7'), /0 was · 0 is · 0 shall be · no items NOW nothing in flight /);
+  assert.match(words('RM-8'), /0 was · 0 is · 1 shall be · no run yet NOW nothing in flight 1 planned /);
+  assert.match(words('RM-1', { status: 'planned' }), / NOW 1 planned /, 'RM-3 is building: the filter only hides it');
+});
+
 // 23 December: a run of the evening stood under the next day (the UTC one) on 95 of the 307 items of two projects
 test('roadmap days and times are the reader\'s own: the time line, its bars, a record without a run, stuck since', () => {
   const eve = rmItem('RM-3', 'Evening work', 'present', 'started', { spans: [{ run: 'RUN-2', from: '2030-01-06T03:00:00.000Z', to: '2030-01-07T04:00:00.000Z', state: 'done' }], last: '2030-01-07T04:00:00.000Z' });
