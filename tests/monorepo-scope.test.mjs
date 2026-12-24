@@ -124,7 +124,8 @@ test('tests check as a MERGE brief calls it (--repo = its merge worktree, the wh
   m.git('worktree', 'add', '-q', '--detach', wt, 'main'); execFileSync('git', ['merge', '-q', '--no-commit', '--no-ff', sha], { cwd: wt, stdio: 'ignore', windowsHide: true });
   assert.equal(testsCmd(args, { out: s => out.push(s), err: s => out.push(s), where: () => ({ project: p, state: m.state }) }), 0);
   assert.match(out[0], /^tests check: 1 changed test file\(s\), 0 advisory finding\(s\)/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(m.state, 'tests', 'advisories.json'), 'utf8')).files, ['tests/test_a.py']);
+  const left = JSON.parse(fs.readFileSync(path.join(m.state, 'tests', 'advisories.json'), 'utf8')), tip = m.git('rev-parse', 'main');
+  assert.deepEqual([left.files, left.head, left.base, left.merge], [['tests/test_a.py'], sha.slice(0, 12), tip.trim().slice(0, 12), true], 'the merge is not committed yet: the commit under test is the one that comes in, not HEAD');
   assert.ok(!fs.existsSync(ran), 'the check reads a test file, it runs none');
 });
 

@@ -198,8 +198,11 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     return 0;
   }
   // check: the test files the branch changed vs --base, each against the suite's other test files - advisory, a merge goes on whatever it finds.
-  // Every check leaves its result for the Tests page, one that found no suite or no changed test file too: the page says when it ran
-  const suite = SUITES[kind], leave = (files, list, more) => writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), base: f.base, head: sha(), files, list, ...more });
+  // Every check leaves its result for the Tests page, one that found no suite or no changed test file too: the page says when it ran, and shows the findings of the last one only.
+  // A MERGE run checks before it commits, so HEAD is still the main it merges into: the commit under test is the one that comes in
+  const commit = ref => { try { return git(top, ['rev-parse', '-q', '--verify', '--short=12', ref]); } catch { return null; /* no such commit: no merge is open, or the repository has none yet */ } };
+  const incoming = commit('MERGE_HEAD'), checked = { base: f.base && (commit(f.base) ?? f.base), head: incoming ?? commit('HEAD'), ...(incoming ? { merge: true } : {}) };
+  const suite = SUITES[kind], leave = (files, list, more) => writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), ...checked, files, list, ...more });
   if (!suite) { leave([], [], { suite: false }); print({ list: [], suite: false }, [`tests check: ${NO_SUITE(repo)}`]); return 0; }
   if (!f.base) { err('error: check needs --base REF'); return 2; }
   const changed = suite.changed(repo, f.base);
@@ -270,7 +273,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
     let changed;
     try { changed = changedFiles(repo, base); } catch (e) { err(`error: tests run --changed: no diff against ${base} (${String(e.stderr || e.message).trim().split('\n')[0]})`); return 2; }
     picked = pickInRepo(repo, state, t.mode, changed, base);
-    if (!f.json) out(`tests run: ${changed.length} file(s) changed since ${base}: ${picked.run.length} test file(s) by policy.tests.mode = ${t.mode}${picked.none.length ? `; no test found that is named after or imports ${picked.none.join(' ')} (left to CI)` : ''}${picked.left.length ? `; ${picked.left.length} more importers left to CI` : ''}`);
+    if (!f.json) out(`tests run: ${changed.length} file(s) changed since ${base}: ${picked.run.length} test file(s) by policy.tests.mode = ${t.mode}${picked.none.length ? `; no test found that is named after ${picked.none.join(' ')} or imports ${picked.none.length === 1 ? 'it' : 'them'} directly (left to CI)` : ''}${picked.left.length ? `; ${picked.left.length} more importers left to CI` : ''}`);
     files = [...new Set([...files, ...picked.run])];
     const gp = pickGraph(readJson(path.join(state, 'tests', IMPACT_FILE)), changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per, python: pythonOf(project).python });
     if (!f.json && gp.tests.length) for (const g of gp.groups) out(`tests run: not run here (its own runner), inferred: ${groupLine(g)}`);

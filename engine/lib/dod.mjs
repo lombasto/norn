@@ -119,7 +119,7 @@ export function gateProgress(text) {
  * test-diet S1: dod.tests (policy.tests) picks the tests. changed: the brief's Tests line and the gate, as written. light: the light
  * set (lightJobs) one file at a time through the test cache (cache: its dir; state: the project state dir, for the last measure's
  * times), no gate; once run_budget_min is spent no further file starts - the rest is named in tests_left, left to CI (unknown, not a
- * pass, not red). off: no tests at all. out.tests_policy names the policy, out.tests_uncovered the changed modules no test covers directly.
+ * pass, not red). off: no tests at all. out.tests_policy names the policy, out.tests_uncovered the changed modules no test is named after or imports directly.
  * NORN-DOD-NOCOMMIT (#155, #161): since = the HEAD the run started on (the supervisor's spec.dod_since). The changed set is measured
  * from it when it lies on the lane line (the merge base its ancestor, itself HEAD's), so a run is charged only with what IT did: a
  * review run in another lane's worktree is not charged with that lane's commits. out.since names it when used.

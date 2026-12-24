@@ -67,7 +67,8 @@ test('T6 Impact: test files by reach and sole guard (the list expands in place);
   const rows = [{ file: 'engine/lib/c.mjs', tests: [], known: true }, { file: 'docs/new.md', tests: [], known: false }];
   const p = tests(base({ sub: 'impact', impact, lanes: [], picked: { lane: null, error: null, files: rows.map(r => r.file), rows, tests: [] }, files, uncovered: [] }));
   assert.deepEqual([...p.matchAll(/<li><span class="mono">([^<]*)<\/span> <span class="small mute">([^<]*)</g)].map(m => `${m[1]}: ${m[2]}`), ['engine/lib/c.mjs: no test found that imports it', 'docs/new.md: not in the impact map (for example a test file, a doc or a new file)']);
-  assert.match(p, /<p class="small mute"[^>]*>a test imports every source file in the map<\/p>/);
+  assert.match(p, /<p class="small mute"[^>]*>a test reaches every source file in the map through its imports<\/p>/);
+  assert.doesNotMatch(tests(base({ sub: 'impact', impact: { ...impact, covered: 0, sources: [] }, lanes: [], picked: null, files: [], uncovered: [] })), /a test reaches every/, 'a map with no source file says nothing of every one');
   assert.match(tests(base({ sub: 'impact', impact: null, lanes: [], picked: null, files: [], uncovered: [] })), /not measured yet[^]*norn tests index/);
 });
 

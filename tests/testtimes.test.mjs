@@ -119,6 +119,11 @@ test('norn tests check on a folder with neither a node:test nor a pytest suite: 
   const page = renderTab('tests', { project: 'x', suite: false, git: null, alerts: [], advisories, commands: {}, sub: 'suite' }, {});
   assert.match(page, /id="tests-adv"><h3>Last merge check [^]*\d\d:\d\d · [0-9a-f]{12} · copy-paste, advisory[^]*no test suite it can read in the project's folder: nothing was compared/); assert.doesNotMatch(page, /no merge check yet/);
   assert.match(page, /<b class="mono">-<\/b><span class="small mute">last merge check findings/);
+  const merge = renderTab('tests', { project: 'x', suite: true, git: null, alerts: [], advisories: { at: advisories.at, base: 'aaaaaaaaaaaa', head: 'bbbbbbbbbbbb', merge: true, files: ['tests/a.test.mjs'], list: [] }, commands: {}, sub: 'suite' }, {});
+  assert.match(merge, /\d\d:\d\d · bbbbbbbbbbbb merged into aaaaaaaaaaaa · 1 changed test file\(s\) · copy-paste/, 'a merge names both commits, not one of them and HEAD');
+  const bare = path.join(root, 'bare'); fs.mkdirSync(bare); spawnSync('git', ['init', '-q', bare], { windowsHide: true });
+  const said = []; assert.equal(testsCmd(['check', '--base', 'HEAD', '--repo', bare], { out: l => said.push(l), err: l => said.push(l), where: () => ({ state: path.join(root, 'bare-state'), project: null }) }), 0);
+  assert.match(said.join('\n'), / - nothing checked$/, 'a repository with no commit yet has no HEAD to name');
   assert.equal(enforcers({ root: repo, state: st }).gates.find(g => g.name === 'norn tests check').fired(), null, 'a check that compared nothing held no rule');
 });
 
@@ -145,7 +150,7 @@ test('norn tests run --changed: a changed module no test is named after or impor
   fs.writeFileSync(path.join(repo, 'tests', 'starts.test.mjs'), "import test from 'node:test';\nimport { spawnSync } from 'node:child_process';\ntest('starts it', () => { spawnSync(process.execPath, ['lib/' + 'tool' + '.mjs']); });\n");
   initRepo(repo)('checkout', '-q', '-b', 'lane'); fs.writeFileSync(path.join(repo, 'lib', 'tool.mjs'), "console.log('two');\n");
   assert.equal(await testsCmd(['run', '--changed', '--base', 'main', '--repo', repo], { out: l => lines.push(l), err: l => lines.push(l), where: () => ({ state: path.join(root, 'state'), project: null }), env: {} }), 0, lines.join('\n'));
-  assert.match(lines[0], /: 0 test file\(s\) by policy\.tests\.mode = light; no test found that is named after or imports lib\/tool\.mjs \(left to CI\)$/);
+  assert.match(lines[0], /: 0 test file\(s\) by policy\.tests\.mode = light; no test found that is named after lib\/tool\.mjs or imports it directly \(left to CI\)$/);
 });
 
 // RM-35 page-row: in a run `norn tests run --page FILE` runs the ONE browser test file the branch changed with its browser rows on, once per

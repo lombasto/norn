@@ -98,7 +98,7 @@ function testsCase(d, { now } = {}) {
 
 // ---- the last merge check: a MERGE run writes it, a branch that lands by code has none, so its time stands first ----
 function testsAdv(d, { now } = {}) {
-  const adv = d.advisories, none = adv?.suite === false, head = `<h3>Last merge check <span class="mute small">${adv ? `${fmtTime(adv.at, now)} · ${esc(adv.head)}${none ? '' : ` vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s)`} · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
+  const adv = d.advisories, none = adv?.suite === false, head = `<h3>Last merge check <span class="mute small">${adv ? `${fmtTime(adv.at, now)} · ${adv.head ? esc(adv.head) : 'no commit yet'}${none ? '' : ` ${adv.merge ? 'merged into' : 'vs'} ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s)`} · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
   if (!adv) return `<div class="tablecard" id="tests-adv">${head}<p class="small mute" style="padding:0 12px">no merge check yet: a MERGE run writes it (<span class="mono">norn tests check</span>)</p></div>`;
   return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.places.length ? a.places.map(p => p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : `<p class="mute" style="padding:0 12px">${none ? 'it found no test suite it can read in the project\'s folder: nothing was compared' : 'no finding'}</p>`}</div>`;
 }
@@ -128,7 +128,7 @@ function testsGuards(d, { now } = {}) {
   return `<div class="tablecard" id="tests-guards"><h3>Test files by what they protect <span class="mute small">impact map at ${esc(d.impact.sha ?? '?')}, ${fmtTime(d.impact.at, now)} · per test file: imports are file-level · sole guard = no other test file reaches it</span></h3>
     ${xs.length ? fileTable(xs, IMPACT_COLS, { id: 'tests-guard-rows' }) : '<p class="small mute" style="padding:0 12px">no test found that imports a source file</p>'}
     <details class="tuncov" id="tests-uncovered"${un.length ? '' : ' hidden'}><summary>No test found that imports ${un.length === 1 ? 'it' : 'them'}: <b>${int(un.length)}</b> source file${un.length === 1 ? '' : 's'}</summary><p class="small mute">Read from the imports in the code, not from a test run. A file that a test starts as a program, or imports from a folder set at run time, can stand here; so can a Rust file with its own tests.</p><p class="small">${un.map(s => srcBtn(s, null, s)).join(' ')}</p></details>
-    ${un.length ? '' : '<p class="small mute" style="padding:0 12px">a test imports every source file in the map</p>'}</div>`;
+    ${un.length || !d.impact.covered ? '' : '<p class="small mute" style="padding:0 12px">a test reaches every source file in the map through its imports</p>'}</div>`;
 }
 const testsImpact = (d, ctx) => testsPick(d, ctx) + testsGuards(d, ctx);
 
