@@ -11,7 +11,7 @@ import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekR
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
-import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
+import { ADAPTERS, adapterFor, realIo } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { STALE_MS } from '../engine/lib/heartbeat.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -299,7 +299,7 @@ test('scheduler install / remove go through the injected runner (cron keeps fore
   const calls = [], files = {};
   let tab = '0 1 * * * /usr/bin/backup\n';
   const io = { run: (cmd, args, input) => { calls.push([cmd, ...args].join(' ')); if (cmd === 'crontab' && args[0] === '-l') return { status: 0, stdout: tab }; if (cmd === 'crontab' && args[0] === '-') tab = input; return { status: 0, stdout: '' }; },
-    write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; } };
+    write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, read: f => files[f] ?? null };
   const cron = adapterFor('cron');
   cron.install(SCHED, io);
   assert.match(tab, /^0 1 \* \* \* \/usr\/bin\/backup\n\*\/15 \* \* \* \* .*tick --reason schedule .*# norn:norn-tick\n$/);
@@ -318,12 +318,14 @@ test('scheduler install / remove go through the injected runner (cron keeps fore
 // INJECTED CALLS ONLY (no macOS machine). launchctl as its manual says: a job that is loaded stays as it is under a second load, with exit 0
 const launchd = ({ miss = 0 } = {}) => {   // miss: the exit code of an unload with nothing to unload
   const files = {}, loaded = {}, minutes = f => Number(files[f].match(/<key>StartInterval<\/key><integer>(\d+)</)[1]) / 60;
-  return { files, loaded, io: { write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, exists: f => f in files, read: f => files[f] ?? null,
+  const m = { files, loaded, refuses: null, io: { write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, exists: f => f in files, read: f => files[f] ?? null,
     run: (cmd, args) => { const f = args.at(-1), job = path.posix.basename(f, '.plist'), had = job in loaded;
       if (args[0] === 'list') return { status: had ? 0 : 113, stdout: '' };
       if (args[0] === 'unload') { delete loaded[job]; return { status: had ? 0 : miss, stdout: '', stderr: '' }; }
+      if (minutes(f) === m.refuses) return { status: 5, stdout: '', stderr: 'Load failed' };
       if (!had) loaded[job] = minutes(f);
       return { status: 0, stdout: '' }; } } };
+  return m;
 };
 test('macOS (injected calls only): an install over a loaded job unloads it first, so the new interval is in force at once; a first install has nothing to unload and goes through', () => {
   const a = adapterFor('launchd');
@@ -332,6 +334,32 @@ test('macOS (injected calls only): an install over a loaded job unloads it first
     a.install(SCHED, m.io); assert.deepEqual(m.loaded, { 'norn-tick': 15 }, `first install, unload exits ${miss}`);
     a.install({ ...SCHED, interval_min: 30 }, m.io); assert.deepEqual(m.loaded, { 'norn-tick': 30 }, 'the loaded job runs at the new interval');
   }
+});
+
+// systemd and launchd read these files by themselves at the next login or reload: after an install that failed machine.json keeps the old interval, so the files must say it too
+test('an install that fails leaves the scheduler as it was: the old files are back and the old job is in force; a first install that fails leaves no file', () => {
+  const longer = { ...SCHED, interval_min: 30 }, sd = adapterFor('systemd'), ld = adapterFor('launchd');
+  for (const refused of ['daemon-reload', 'enable']) {
+    const files = {}, timer = '/srv/hm/.config/systemd/user/norn-tick.timer'; let refuses = null, read = null;   // read: the interval systemd took in at its last reload
+    const io = { write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, read: f => files[f] ?? null, run: (cmd, args) => {
+      if (args[1] === refuses) return { status: 1, stdout: '', stderr: 'Failed to connect to bus' };
+      if (args[1] === 'daemon-reload') read = Number(files[timer].match(/OnUnitActiveSec=(\d+)min/)[1]);
+      return { status: 0, stdout: '' }; } };
+    sd.install(SCHED, io); const before = { ...files }; refuses = refused;
+    assert.throws(() => sd.install(longer, io), /Failed to connect to bus/);
+    assert.deepEqual(files, before, `systemd, ${refused} refused: the files`); assert.equal(read, 15, `systemd, ${refused} refused: what it runs`);
+    for (const f of Object.keys(files)) delete files[f];
+    assert.throws(() => sd.install(longer, { ...io, run: (cmd, args) => ({ status: args[1] === refused ? 1 : 0, stdout: '', stderr: 'no' }) }), /exit 1/);
+    assert.deepEqual(files, {}, 'a first install that fails');
+  }
+  const m = launchd(); ld.install(SCHED, m.io); const plist = { ...m.files }; m.refuses = 30;
+  assert.throws(() => ld.install(longer, m.io), /Load failed/);
+  assert.deepEqual(m.files, plist, 'launchd: the file'); assert.deepEqual(m.loaded, { 'norn-tick': 15 }, 'launchd: the job that was unloaded for the new one is loaded again');
+  // windows-task: the task that stays installed runs the .vbs, UTF-16 with its mark: the same bytes on the real disk
+  const win = adapterFor('windows-task'), o = { ...SCHED, meta: tmp('meta-sched-').split(path.sep).join('/'), user: 'H\\o' }, bytes = () => win.plan(o).files.map(f => fs.readFileSync(f.path).toString('hex'));
+  win.install(o, { ...realIo, run: () => ({ status: 0, stdout: '' }) }); const was = bytes();
+  assert.throws(() => win.install({ ...o, node: 'C:/other/node.exe', interval_min: 30 }, { ...realIo, run: () => ({ status: 1, stdout: '', stderr: 'Access is denied.' }) }), /Access is denied/);
+  assert.deepEqual(bytes(), was, 'windows-task: the bytes');
 });
 
 test('status: CI main line from gh run list, cached 10 min, a gh failure reads unknown', () => {
