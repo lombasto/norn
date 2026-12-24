@@ -56,4 +56,7 @@ test('laneFit: a run of lane x on an own item stored as lane:b/x fits (the lane 
   assert.equal(id, 'RM-b-2');
   assert.equal(laneFit(s, id, 'x'), null);
   assert.deepEqual(laneFit(s, id, 'z'), { lanes: ['x'] }, 'another lane: the linked one named as this home types it');
+  const helper = record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'cli', lane: 'helper', role: 'helper' } }, { views: false }).id;
+  const read = record(s, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'J', kind: 'item', parent: theme, links: [`run:${helper}`] } }, { views: false }).id;
+  assert.deepEqual(laneFit(s, read, 'z'), { lanes: [] }, 'only a read-only helper ran on it: no lane yet, so its first lane needs no why');
 });

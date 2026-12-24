@@ -136,10 +136,12 @@ const landedRun = (r, on, branches, W) => {
   }
   return null;
 };
+// the lane a run works in. A read-only helper run stores the word helper there, and no lane has that name: two finished reviews read "lane helper has no record" (23 December)
+const laneOf = r => (r?.data?.role === 'helper' ? null : r?.data?.lane ?? null);
 // road-match S2 (RM-b-104 read building 7/9 with all its work on main): a further round (S2b-r2, S2b-r3) is a run of its stage, not a
 // stage of its own - the row is S2b, so the declared row S2b is carried; the round mark is stuck.mjs stageKey's, the one rule of both folds.
 // The runs of a lane that name no stage are one row, "(run)" to a declared line (<lane>/(run)) and shown under the newest one's id: "next: (run)" named no work
-const stageOf = r => stageKey(r) ?? '(run)', rowKey = r => `${r.data?.lane || ''}/${stageOf(r)}`;
+const stageOf = r => stageKey(r) ?? '(run)', rowKey = r => `${laneOf(r) || ''}/${stageOf(r)}`;
 // the stages (lane / stage) whose last started run ended without DONE. by = the stage's last run that built, whose work may have landed (MC1: a later run
 // with no commit of its own leaves that answer standing); null: none of its runs is known to have made a commit, or the last one was lost or killed
 const stageEnds = (runs, own) => { const last = new Map();
@@ -276,7 +278,7 @@ export function derive(node, W) {
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
-    const k = rowKey(r), s = sm.get(k) || { lane: r.data?.lane ?? null, runs: 0 }, was = W.items[s.run], state = runWord(r); s.runs++;
+    const k = rowKey(r), s = sm.get(k) || { lane: laneOf(r), runs: 0 }, was = W.items[s.run], state = runWord(r); s.runs++;
     // one that fell over and added nothing says nothing against the DONE before it (RUN-140 crashed two seconds after RUN-138 had finished the stage, on the same commit)
     if (s.state === 'done' && !SPOKEN.includes(state) && (madeCommit(r, W.own(r.id)) === false || (r.end?.head && r.end.head === was?.end?.head))) continue;
     s.key = stageKey(r) ?? r.id; s.state = state; s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
@@ -328,7 +330,7 @@ export function derive(node, W) {
   }
   else if (done.length) {   // MC2: a stage DONE whose work is known not on main (reach's open) is built, every such run named
     const op = stages.filter(s => s.on_main === false); row = 11; status = W.hasInstall || op.length ? 'built' : 'shipped';
-    why = `all ${plural(done.length, 'stage')} DONE${op.length ? `; ${op.map(s => `${s.run} (${s.lane})`).join(', ')} not on main` : ', no branch linked'}`;
+    why = `all ${plural(done.length, 'stage')} DONE${op.length ? `; ${op.map(s => `${s.run}${s.lane ? ` (${s.lane})` : ''}`).join(', ')} not on main` : ', no branch linked'}`;
   }
   else if (shaOk.length) { row = 12; status = 'shipped'; why = `${shaOk.join(', ')} on main`; }
   else if (node.horizon || (node.stages || []).length || L.doc.length) {
@@ -389,11 +391,11 @@ export function unplacedOf(nodes, W) {
   const L = linksOf(nodes.flatMap(n => n.links || []));
   const runIds = linkedRuns(L.run, W.items);
   const lanes = new Set(L.lane);
-  for (const r of W.runs) if (runIds.has(r.id) && r.data?.lane) lanes.add(r.data.lane);
+  for (const r of W.runs) if (runIds.has(r.id) && laneOf(r)) lanes.add(laneOf(r));
   const dlvs = new Set(L.dlv), brs = new Set(L.branch);
   const out = [], byLane = {};
   for (const r of W.runs) {
-    if (r.home || r.data?.parent || !r.data?.lane || ['withdrawn', 'filled'].includes(r.state)) continue;   // a child run is its parent's work
+    if (r.home || r.data?.parent || !laneOf(r) || ['withdrawn', 'filled'].includes(r.state)) continue;   // a child run is its parent's work
     if (LIVE.includes(r.state) || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
   }
   for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l)) {
@@ -690,7 +692,7 @@ export function refreshRoadView(stateDir, project = {}) {
  * lanes the item has (its lane: links + the lanes of its linked runs; [] = none) - the launcher warns, or refuses those without --why */
 export function laneFit(stateDir, id, lane) {
   const it = hereLinks(loadRoadmap(stateDir), homeOf(stateDir)).items[id], runs = loadState(stateDir).items;   // the lane names this home uses
-  const lanes = new Set((it?.links || []).map(l => l.startsWith('lane:') ? l.slice(5) : l.startsWith('run:') ? runs[l.slice(4)]?.data?.lane : null).filter(Boolean));
+  const lanes = new Set((it?.links || []).map(l => l.startsWith('lane:') ? l.slice(5) : l.startsWith('run:') ? laneOf(runs[l.slice(4)]) : null).filter(Boolean));
   return lanes.has(lane) ? null : { lanes: [...lanes].sort() };
 }
 /** META-DASH-ASYNC R1: the dash server's form (fs.promises); the CLI and adopt keep writeRoadmapView */

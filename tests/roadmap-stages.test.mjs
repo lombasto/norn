@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { derive, worldOf, renderItem, loadRoadmap } from '../engine/lib/roadmap.mjs';
-import { nextStage } from '../engine/lib/planned.mjs';
+import { derive, worldOf, renderItem, loadRoadmap, unplacedOf } from '../engine/lib/roadmap.mjs';
+import { nextStage, plannedRows } from '../engine/lib/planned.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { roadmap as roadmapPage } from '../engine/dash/pages/roadmap.mjs';
@@ -53,6 +53,15 @@ test('a declared stage that ran in lettered parts names them in place of "planne
   assert.deepEqual([bad.why, open(bad)], ['RUN-3 ended stopped 1 d ago', [['S2 build', 'S2a done, S2c ended stopped']]]);
   assert.deepEqual(open(at(['S2 build', 'S2b review'], [part('RUN-2', 'S2b'), part('RUN-3', 'S20'), part('RUN-4', 'S2plan')])), [['S2 build', null]], 'S2b is declared itself, S20 is another stage');
   assert.deepEqual(open(at(['b/S2 build'], two)), [['S2 build', null]], 'lane b\'s stage has no part on lane a');
+});
+
+// 23 December: two finished reviews read "REVIEW next, 4 stages left - lane helper has no record". A read-only helper run stores the word helper where a worker's run names its lane
+test('a helper run gives its item no lane: its row names none, the start order says "no lane yet", and it is no unplaced lane', () => {
+  const h = (id, o) => { const r = run(id, 'helper', o); return { ...r, data: { ...r.data, kind: 'cli', role: 'helper' } }; }, n = node(['run:RUN-1', 'run:RUN-2'], ['REVIEW read it', 'CHECK each finding']);
+  const w = W({ items: [h('RUN-1'), h('RUN-2', { end: 0.5 })] }), d = derive(n, w);
+  assert.deepEqual(d.stages.filter(s => s.run).map(s => [s.key, s.lane, s.runs, s.state]), [['RUN-2', null, 2, 'done']]);
+  assert.deepEqual(plannedRows([{ ...n, ...d }]).map(r => [r.stage, r.lanes, r.reason]), [['REVIEW', [], 'no lane yet']]);
+  assert.deepEqual(unplacedOf([], w), []);
 });
 
 // a run started without --item is on no link; the declared row names its lane and stage, and that is the same run
