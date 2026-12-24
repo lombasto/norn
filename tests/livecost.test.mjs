@@ -81,7 +81,7 @@ test('spend with a running run: ended + running (estimate) + chats; the running 
   assert.equal(s.usd, 12.89);
   assert.deepEqual(s.live, [{ project: 'demo', id: 'RUN-2', lane: 'b', usd: 10.14 }]);
   const line = billingLine({ billing: 'api', api_usd_per_day: 50 }, r.state, { now: r.now, projectsDir: r.pd });
-  assert.match(line, /api spend last 24 h \$2\.00 \(1 run\) \+ \$10\.14 running \(1 run, estimate\) \+ \$0\.75 chats = \$12\.89 of the \$50\.00 daily cap$/);
+  assert.match(line, /api spend last 24 h, every project: \$2\.00 \(1 run\) \+ \$10\.14 running \(1 run, estimate\) \+ \$0\.75 chats = \$12\.89 of the \$50\.00 daily cap$/);
   assert.deepEqual(forecastOf({ api: s, budget: { billing: 'api', api_usd_per_day: 50 } }).api, { usd: 12.89, cap: 50 }, 'the forecast reads the same spend');
   const b = spendBreakdown(r.stateRoot, { now: r.now, projectsDir: r.pd })[0];
   assert.deepEqual(b.lanes.map(g => [g.lane, g.week, g.live]), [['b', 10.14, 1], ['a', 2, 0]]);
@@ -102,7 +102,7 @@ test('a run that was cut off keeps its last estimate, marked as one: the spend, 
   let s = day();
   assert.deepEqual([s.usd, s.ended_usd, s.runs, s.est_runs, s.no_cost_runs, s.live_runs], [12.14, 12.14, 2, 1, 0, 0], 'the same dollars after its end');
   assert.equal(usageRefusal({ budget: { billing: 'api', api_usd_per_day: 5 }, projectsDir: r.pd }, r.state), 'api spend $12.14 in 24 h >= cap $5.00', 'the cap holds on');
-  assert.match(says(), /api spend last 24 h \$12\.14 \(2 runs, 1 by estimate\) \+ \$0\.00 running = \$12\.14; no daily cap/);
+  assert.match(says(), /api spend last 24 h, every project: \$12\.14 \(2 runs, 1 by estimate\) \+ \$0\.00 running = \$12\.14; no daily cap/);
   // its resume goes on in the same session: the CLI's figure there leaves out the leg that was cut off (five of five pairs on record), so nothing is taken off it
   claude('RUN-4', 'b', SID); log(r.now, 'RUN-4', 'end', { exit: 0, outcome: 'done', cost_usd: 9.5 });
   assert.equal(day().usd, 21.64);

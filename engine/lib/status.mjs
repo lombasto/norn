@@ -265,7 +265,7 @@ function recordLines(st, items, dirs, state, now) {
 function topKeysLine(o, B, now, items) {
   const u = usageWeek([{ project: o.project, items, dlvs: [] }], { now: now.getTime(), week: true, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null, projectsDir: o.projectsDir, money: true, sessions: homeSessions(o.state) });
   const top = u.models.filter(m => m.usd > 0).sort((a, b) => b.usd - a.usd).slice(0, 3).map(m => `${m.key.label ?? '-'}${m.key.effort ? ' ' + m.key.effort : ''} ${usd(m.usd)}`);
-  return `- top keys ${u.window === 'week' ? 'this week' : 'last 7 days'}: ${top.join(', ') || 'none priced'} (norn usage ${u.window === 'week' ? '--week ' : ''}--by model for the rest)`;
+  return `- top keys ${u.window === 'week' ? 'this week' : 'last 7 days'}, this project: ${top.join(', ') || 'none priced'} (norn usage ${u.window === 'week' ? '--week ' : ''}--by model for the rest)`;
 }
 /** the trailing 2 h rate against the cap (o: the spend sources accountSpend reads) -> { winStart, winUsd, hours, rate (null: not measured),
  *  cap, measured, api, over }. over is the measured verdict: a rate lift (ratelift.mjs) never changes it, only what it holds */
