@@ -1,6 +1,7 @@
 // S7 dashboard UI (META-GENERAL-DESIGN 7, 12-S7): every tab renders from the S6 /api endpoints on fixture state; server-side
 // render check of the ids; no "undefined" / "NaN" in any tab; section-7 rules (status = text + colour, one 15 s tick, badge).
 // Temp dirs only; the server binds 127.0.0.1 on a random port; no real claude / codex.
+process.env.TZ = 'UTC';   // the pages print the reader's own day and time: pin the zone these expectations are written in
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -163,6 +164,12 @@ test('roadmap scope switch: Urd / Verdandi / Skuld tap-to-filter (classic: Past 
   assert.match(deep, /<details class="rmfold f-past" open>[^]*class="rmi c ph-past hit" id="rm-RM-2"/, 'a deep link opens its fold and marks the row');
 });
 
+// a page whose data does not change is not painted again: "latest 1 h ago" stood there five hours later
+test('roadmap: the past says when its last work was, a time and no age', () => {
+  const text = h => h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '), past = text(rmRender({ scope: 'past' }));
+  assert.match(past, /1 shipped · latest 01-03 12:00/); assert.match(past, /why RM-2 · last 01-03 12:00/); assert.doesNotMatch(past, / ago/);
+});
+
 test('roadmap time line on every row: first activity -> now, run stretches by run state, a NOW tick, one shared window per theme, planned = dashed stub', () => {
   const h = rmRender(), row = id => h.slice(h.indexOf(`id="rm-${id}"`)).split(/class="rmi /)[0];
   for (const id of ['RM-2', 'RM-3', 'RM-4', 'RM-6']) { assert.match(row(id), /class="rmtl[^"]*"/, `${id} has a time line`); assert.match(row(id), /class="rmnow"/, `${id} NOW tick`); }
@@ -178,8 +185,32 @@ test('roadmap time line on every row: first activity -> now, run stretches by ru
   assert.match(row('RM-3'), /<div class="rmtlw"><b class="sg-running">live<\/b> RUN-3 · 2 runs since 01-06<\/div>/, 'the latest run state, its id, the count');
   assert.match(row('RM-4'), /<div class="rmtlw">planned, no dates yet<\/div>/, 'no run: the label alone');
   assert.equal((h.match(/class="rmlegend"/g) || []).length, 1, 'one key per page');
-  assert.match(h, /class="rmsw sg-bad"><\/i>stopped \/ killed \/ lost[^]*class="rmsw sg-warn"><\/i>handed off \/ ended[^]*rmsw-now[^]*rmsw-stub/);
+  assert.match(h, /class="rmsw sg-bad"><\/i>stopped \/ lost[^]*class="rmsw sg-warn"><\/i>handed off \/ ended[^]*rmsw-now[^]*rmsw-stub/);
   assert.match(row('RM-3'), /<b class="rmt">Building thing with a long title that must wrap and never be cut by the time line<\/b>/, 'the title is whole');
+});
+
+// RM-32 has no item, its links stand on the theme itself: it read "no run yet" and "nothing started" over 35 runs of its own
+test('roadmap theme: one without items says "no items"; NOW says "nothing in flight", and only of a theme with no started item, filtered or not', () => {
+  const tr = rmTree(), th = (id, children) => rmSlim({ id, kind: 'theme', title: id, state: 'open', children, counts: { past: 0, present: 0, future: children.length } });
+  tr.themes.push(th('RM-7', []), th('RM-8', [rmItem('RM-9', 'Planned only', 'future', 'planned')]));
+  const words = (id, rm = {}) => { const h = renderTab('roadmap', tr, { project: 'p', look: 'norn', rm, now: Date.parse(RNOW) });
+    return h.slice(h.indexOf(`id="rmt-${id}"`)).split('<details class="rmth"')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
+  assert.match(words('RM-7'), /0 was · 0 is · 0 shall be · no items NOW nothing in flight /);
+  assert.match(words('RM-8'), /0 was · 0 is · 1 shall be · no run yet NOW nothing in flight 1 planned /);
+  assert.match(words('RM-1', { status: 'planned' }), / NOW 1 planned /, 'RM-3 is building: the filter only hides it');
+});
+
+// 23 December: a run of the evening stood under the next day (the UTC one) on 95 of the 307 items of two projects
+test('roadmap days and times are the reader\'s own: the time line, its bars, a record without a run, stuck since', () => {
+  const eve = rmItem('RM-3', 'Evening work', 'present', 'started', { spans: [{ run: 'RUN-2', from: '2030-01-06T03:00:00.000Z', to: '2030-01-07T04:00:00.000Z', state: 'done' }], last: '2030-01-07T04:00:00.000Z' });
+  const old = rmItem('RM-2', 'A record alone', 'past', 'shipped', { last: '2030-01-08T02:00:00.000Z' }); eve.stuck = { runs: 3, days: 2, stopped_row: 3, flag: { ts: '2030-01-08T03:30:00.000Z', why: ['3 stopped in a row'] } };
+  const tr = { ...rmTree(), themes: [rmSlim({ id: 'RM-1', kind: 'theme', title: 'Core', state: 'open', children: [eve, old], counts: { past: 1, present: 1, future: 0 } })] };
+  process.env.TZ = 'America/Chicago';
+  try {
+    const h = renderTab('roadmap', tr, { project: 'p', look: 'norn', rm: {}, now: Date.parse(RNOW) });
+    assert.deepEqual([/time line \S+ to now/, /1 run since [\d-]+/, /RUN-2 done \S+ to \S+(?=")/, /evidence [\d-]+/, /stuck since [\d-]+ [\d:]+: /].map(re => re.exec(h)?.[0]),
+      ['time line 01-05 to now', '1 run since 01-05', 'RUN-2 done 01-05 to 01-06', 'evidence 01-07', 'stuck since 01-07 21:30: ']);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('roadmap row content and filters: status word, live pill to the feed, links as id chips (DLV -> drawer), stages, drift; theme / status / live / drift / text', () => {
@@ -255,12 +286,13 @@ test('roadmap view in the URL hash: #board, #board-past, #board-rm-RM-3; the tre
     [{ view: 'board' }, { view: 'board', scope: 'past' }, { view: 'board', item: 'RM-3' }, { view: 'tree' }, { view: 'tree', scope: 'future' }, {}]);
 });
 
-test('roadmap row: a stuck item shows the stuck chip (since + why + the review it waits for) and "n rounds, d days, k stopped in a row" (META-CATCH S1)', () => {
-  const tr = rmTree(), it = tr.themes[0].children.find(i => i.id === 'RM-3');
+// a shipped item went on counting "1 rounds, 44 days, 1 stopped in a row", a day more every day, and no row said since when
+test('roadmap row: a stuck item shows the stuck chip (since + why + the review it waits for) and "n rounds without a merge, the first d d ago, k stopped in a row"; a past item counts none (META-CATCH S1)', () => {
+  const tr = rmTree(), [it, past] = ['RM-3', 'RM-2'].map(id => tr.themes[0].children.find(i => i.id === id)); past.stuck = { runs: 1, days: 44, stopped_row: 1 };
   it.stuck = { runs: 9, days: 4, stopped_row: 3, flag: { ts: rd(2), why: ['3 stopped in a row'] } };
   const h = renderTab('roadmap', tr, { project: 'p', look: 'norn', rm: {}, now: Date.parse(RNOW) }), r3 = h.slice(h.indexOf('id="rm-RM-3"'), h.indexOf('id="rm-RM-4"'));
-  assert.match(r3, /<span class="chip bad" title="stuck since 2030-01-08T12:00Z: 3 stopped in a row - further rounds wait for an approach review">stuck<\/span>/);
-  assert.match(r3, /9 rounds, 4 days, 3 stopped in a row/);
+  assert.match(r3, /<span class="chip bad" title="stuck since 01-08 12:00: 3 stopped in a row - further rounds wait for an approach review">stuck<\/span>/);
+  assert.match(r3, / · 9 rounds without a merge, the first 4 d ago, 3 stopped in a row</);
   const r2 = h.slice(h.indexOf('id="rm-RM-2"'), h.indexOf('id="rm-RM-3"'));
   assert.doesNotMatch(r2, />stuck</); assert.doesNotMatch(r2, /stopped in a row/);
 });

@@ -20,6 +20,7 @@ import { USE_STORE, USE_STEPS, foldUse, useAt, homesText } from './codeusestore.
 import { graphAt } from './codegraph.mjs';
 import { graphMapAt } from './codemapgraph.mjs';
 import { drawMap } from './codemapdata.mjs';
+import { localDay } from './clock.mjs';
 
 export const USE_USAGE = 'usage: norn code use [<file>] [--json] [--project P | --state D] [--repo DIR]   (the store of code use, <state>/code/use: per file, in how '
   + 'many of the last 7 days\' runs of its source it was called, by step; a file: its numbers and its most-called functions; exit 0, 3 no store; docs/code-use.md)\n'
@@ -86,7 +87,7 @@ function fileLines(file, x, now) {
   const step = USE_STEPS[x.step], loaded = x.loaded_in === null ? 'loaded in ? (no code graph at the fold)' : `loaded in ${x.loaded_in}`;
   const fns = x.fns_total === null ? 'functions: ? (no code graph)' : x.data_only ? 'data only: no function' : `${x.fns_total} functions, ${x.fns_never} never called`;
   return [`${file}: ${step}${x.data_only ? ' (by loads)' : ''} - called in ${x.called_in} of ${x.runs} ${x.source} runs (${pct(x.called_in, x.runs)}), ${loaded}, ${x.calls} calls; ${fns}`
-    + `; last call ${x.last ? ago(x.last, now) : 'never'}; first seen ${new Date(x.seen).toISOString().slice(0, 10)}${x.gone ? '; GONE from the repo' : ''}`,
+    + `; last call ${x.last ? ago(x.last, now) : 'never'}; first seen ${localDay(x.seen)}${x.gone ? '; GONE from the repo' : ''}`,
   ...(x.cmds.length ? [`  commands: ${x.cmds.slice(0, 8).map(([c, n]) => `${c} ${n}`).join(', ')}`] : []),
   ...x.fns.slice(0, 10).map(([name, line, n]) => `  ${String(n).padStart(8)}  ${name}${line ? ` (line ${line})` : ''}`)];
 }

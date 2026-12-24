@@ -24,9 +24,9 @@ function dropEmptyBoot(state, it) {
 }
 // the run's heartbeat was written after its lost record (whose ts is whole seconds: a beat in a later second)
 const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= Date.parse(it.history.findLast(h => h.ev === 'lost')?.ts) + 1000;
-// the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
-function endFromEvidence(state, it, ev) {
-  if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
+// the end a sweep records from a finished run's evidence (and its heartbeat hb goes, whose cost estimate stands in for the CLI's figure) -> true when recorded
+function endFromEvidence(state, it, ev, hb) {
+  if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...drop({ cost_est_usd: hb?.cost_est_usd }), ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
   try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ /* The end is recorded; a missing or held beat cannot undo it. */ }
   dropEmptyBoot(state, it);
   return true;
@@ -69,13 +69,13 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     // a finished run is ended, never lost. RM-a-121 (RUN-b-1471): a stale beat whose run's result.json (or end data) holds its outcome is
     // ended from it too - a supervisor frozen in its end steps is no death; its own end is refused then and its post-end steps still run
     const ev = endEvidence(state, it.id, { exitLine: DEAD_CAUSES.includes(cause) });
-    if (ev && endFromEvidence(state, it, ev)) continue;
+    if (ev && endFromEvidence(state, it, ev, hb)) continue;
     const said = DEAD_CAUSES.includes(cause) ? bootEvidence(state, it) : null;
     why += said?.text ?? '';   // supervisor-trace S1: what node said on the way down
     // RM-a-90: a supervisor gone with no word from node was killed from outside (a tree kill of a reused parent pid): external, as an exit 143
     const external = cause === 'gone' && !said?.output;
     if (lg) why += `; its launcher pid ${ln.pid} (${ln.verb ?? '?'}) gone too`;
-    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started,
+    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started, cost_est_usd: hb?.cost_est_usd,
       launcher: ln ? { ...ln, gone: lg } : undefined, died_with_launcher: external && lg ? true : undefined }) })) lost.push(it.id);
   }
   return lost;
@@ -93,7 +93,7 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     // the record, then the kill) - it ends stopped with that why, and the kill's exit line is no crash. The sweep's own lost has a cause
     const ln = it.history.findLast(h => h.ev === 'lost'), nornStop = ln?.by === 'launcher' && !ln.data?.cause;
     const ev = endEvidence(state, it.id);   // the end its supervisor could not record, else a crash
-    if (ev && !(nornStop && ev.data.outcome === 'crash')) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
+    if (ev && !(nornStop && ev.data.outcome === 'crash')) { if (endFromEvidence(state, it, ev, hb)) out.push(it.id); continue; }
     const why = nornStop ? `stopped by Norn: ${it.lost.why}` : `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
     if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: nornStop ? 'stopped' : 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
       launcher: it.lost?.launcher, died_with_launcher: it.lost?.died_with_launcher }) } })) continue;

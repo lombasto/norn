@@ -111,11 +111,12 @@ const STATE_NOTE = /still connecting|not yet connected|failed to connect|needs? 
 function classify(s, role) {
   const t = s.trimStart();
   if (t.startsWith('<system-reminder>')) {
-    const body = t.replace('<system-reminder>', '');
-    if (/Codebase and user instructions are shown below/.test(t)) {
+    // the memory is one of the instruction files; Claude Code sends it in a reminder of its own since 2.1.348
+    const body = t.replace('<system-reminder>', ''), own = body.trimStart().startsWith('Auto-memory is shown below');
+    if (own || /Codebase and user instructions are shown below/.test(t)) {
       return t.split(/(?=^Contents of .+ \()/m).map(p => {
         const m = p.match(/^Contents of (.+?) \(/);
-        return m ? seg(isMemory(m[1]) ? 'memory' : 'claude_md', 'instruction file', m[1], p, { fixed: true }) : seg('claude_md', 'prompt part', 'instructions header', p);
+        return m ? seg(isMemory(m[1]) ? 'memory' : 'claude_md', 'instruction file', m[1], p, { fixed: true }) : own ? seg('memory', 'prompt part', 'memory header', p) : seg('claude_md', 'prompt part', 'instructions header', p);
       });
     }
     if (/The following skills are available/.test(t)) return skillLines(s);
@@ -255,8 +256,9 @@ export const setHash = set => createHash('sha256').update(JSON.stringify([set.me
 // ---------- the store: a record per ended run, each item set once ----------
 export const ctxStoreDir = state => path.join(state, 'context-items');
 /** the record format: 2 = S3 (calls by item + the cost of one standing token); 3 = S4 (DEC-b-236: one item per tool loaded up front -
- *  an older record's set holds them as one block, so its run is measured once more) */
-export const STORE_V = 3;
+ *  an older record's set holds them as one block, so its run is measured once more); 4 = the files a run got when it first read in their
+ *  folder (nested), and MEMORY.md an instruction file also when it came in a reminder of its own */
+export const STORE_V = 4;
 /** state -> { runs: Map(run id -> record), set(hash) -> set | null, put(record, set|null) }; a read-only state keeps nothing */
 export function openStore(state) {
   const dir = ctxStoreDir(state), runsFile = path.join(dir, 'runs.jsonl'), sets = new Map(), runs = new Map();
@@ -276,6 +278,14 @@ export function openStore(state) {
       } catch { /* a read-only state: this scan keeps it in memory only */ }
     },
   };
+}
+
+/** the runs' records or measured rows -> the Claude Code version the newest session ran on (null: none measured): what is installed here -
+ *  machine.json keeps what setup found once (2.1.330, a month later the sessions ran on 2.1.357) */
+export function claudeVersion(runs) {
+  let last = null;
+  for (const r of runs) if (r.version && r.family === 'claude' && (!last || r.created > last.created)) last = r;
+  return last?.version ?? null;
 }
 
 // ---------- S3: an item's calls in a run's calls by key (standing.mjs useOf: tool:<name>, skill:<skill>, agent:<type>, mcp:<server>) ----------
@@ -322,7 +332,8 @@ function cellUse(profile, rs, items, toks, wk) {
  * over the ENDED runs (a live run's calls are not known yet). use (PLAN 3.3, 3.4): per cell the items at least half its runs loaded and none
  * called (never) and those called in at most RARE of its runs (rarely: apart, not counted); never_tokens = the never-called tokens per run,
  * share = of turn 1, usd_week = each run's never-called tokens x its cost of one standing token, x 7 / days; rate_1k_week = $ per 1k standing
- * tokens a week; standing_usd_week = the whole turn 1's. The role: every ended run by its own cell's never-called set.
+ * tokens a week; standing_usd_week = the whole turn 1's. The role: every ended run by its own cell's never-called set. nested: the files its
+ * runs got after their first request (nestedOf).
  */
 export function roleItems(runs, { days = 7 } = {}) {
   const withSet = runs.filter(r => r.items && Number.isFinite(r.turn1)), by = new Map(), toks = new Map(), wk = 7 / days;
@@ -352,7 +363,14 @@ export function roleItems(runs, { days = 7 } = {}) {
   cells.sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
   const use = { runs: all.runs, never_tokens: all.runs ? Math.round(all.never / all.runs) : 0, share: all.turn1 ? rnd(all.never / all.turn1, 4) : 0, usd_week: rnd(all.usd * wk, 2), cells,
     now: withSet.at(-1)?.profile || 'none' };
-  return { runs: withSet.length, n: items.length, items, use, asked: askedOf(withSet, toks) };
+  return { runs: withSet.length, n: items.length, items, use, asked: askedOf(withSet, toks), nested: nestedOf(withSet) };
+}
+/** the files the runs got when they first read in their folder -> [{ name (its path), tokens (the newest run's), loaded_in }]; one a run also
+ *  had in its first request is an item of it, not counted twice */
+function nestedOf(runs) {
+  const by = new Map(), atStart = (r, name) => r.items.items.some(x => x.kind === 'instruction file' && x.name === name);
+  for (const r of runs) for (const [name, tokens] of Object.entries(r.nested || {})) if (!atStart(r, name)) by.set(name, { name, tokens, loaded_in: (by.get(name)?.loaded_in ?? 0) + 1 });
+  return [...by.values()];
 }
 
 // ---------- S7 (PLAN 4.5): "asked for, not there" - a call for a name the run's first request did not carry ----------
@@ -382,13 +400,14 @@ function askedOf(rs, toks) {
 
 // ---------- S7 (PLAN 5): the flags of a role ----------
 /** the advisory's marks (PLAN 5.2): never-called tokens per run, or their share of turn 1, over at least this many ended runs of the
- *  role's current launch (the newest run's profile; with sigs: its launch_sig) */
+ *  role's current launch (the newest run's profile; with sigs: its launch_sig). The words name the runs the figures are of: all of the
+ *  profile's, also those before the newest launch_sig */
 export const ADVISE = { runs: 20, tokens: 2000, share: 0.1 };
 const kt = n => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 const pct = v => `${Math.round(v * 100)} %`;
 /**
  * one role's roleItems answer -> its open flags, the worst first: [{ kind, key, words, ... }]. kinds (PLAN 5): 'dropped' (4: a call for a
- * name the run did not load, red, with Undo), 'above' (3: an instruction file from a folder above the project's own), 'never' (2: the
+ * name the run did not load, red, with Undo), 'above' (3: an instruction file from a folder above the one the run works in), 'never' (2: the
  * never-called tokens at the marks of ADVISE over >= ADVISE.runs runs; fresh = the fresh runs of the current launch_sig, when known).
  */
 export function flagsOf(key, it, { fresh = null } = {}) {
@@ -397,11 +416,11 @@ export function flagsOf(key, it, { fresh = null } = {}) {
   for (const a of it.asked || []) out.push({ kind: 'dropped', key, what: a.what, name: a.name, runs: a.runs, calls: a.calls,
     words: `${key} runs called ${a.what} ${a.name} that was not loaded (${a.runs} run${a.runs === 1 ? '' : 's'}, ${a.calls} call${a.calls === 1 ? '' : 's'})` });
   for (const x of it.items || []) if (x.kind === 'instruction file' && String(x.source).startsWith('folder above:'))
-    out.push({ kind: 'above', key, name: x.name, tokens: x.tokens, loaded_in: x.loaded_in, words: `${key} sessions load ${x.name} from a folder above the project (${kt(x.tokens)} tokens)` });
+    out.push({ kind: 'above', key, name: x.name, tokens: x.tokens, loaded_in: x.loaded_in, words: `${key} sessions load ${x.name} from a folder above the one they run in (${kt(x.tokens)} tokens)` });
   const c = (it.use.cells || []).find(x => x.profile === it.use.now), n = Math.min(c?.runs ?? 0, fresh ?? Infinity);
   if (c && n >= ADVISE.runs && (c.never_tokens >= ADVISE.tokens || c.share >= ADVISE.share))
-    out.push({ kind: 'never', key, profile: c.profile, runs: n, never_tokens: c.never_tokens, share: c.share, usd_week: c.usd_week,
-      words: `${role} ${role === 'checkin' ? 'check-ins' : role + 's'} load ${kt(c.never_tokens)} tokens per run that ${n} runs never called (${pct(c.share)} of turn 1), about $${Math.round(c.usd_week)} a week at API list prices` });
+    out.push({ kind: 'never', key, profile: c.profile, runs: c.runs, never_tokens: c.never_tokens, share: c.share, usd_week: c.usd_week,
+      words: `${role === 'checkin' ? 'check-ins' : role + 's'} load ${kt(c.never_tokens)} tokens per run that ${c.runs} runs never called (${pct(c.share)} of turn 1), about $${Math.round(c.usd_week)} a week at API list prices` });
   return out;
 }
 /** the worst flag of a role first: a drop a run needed, then a file of another project, then by never-called tokens */

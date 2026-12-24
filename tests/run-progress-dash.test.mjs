@@ -9,6 +9,7 @@ import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { keysOf, refetchFor } from '../engine/dash/shell.mjs';
+import { laneCard } from '../engine/dash/cells.mjs';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -95,6 +96,13 @@ test('a runaway alarm on the card in words: the ratio, its numbers and the owner
   assert.match(html, /runaway<\/span> uses 4\.2x the tokens of similar runs - most of it re-reading a long context while waiting on tests/);
   assert.match(html, /You can: mail it \/ stop it \/ nothing needed - let it run/);
   assert.match(html, /<div class="small mute">next: MERGE queued \(RUN-6\)<\/div>/, 'no stage before it: the card says only what is next');
+});
+
+// "before that: RUN-1887 (S11o) done" was the last line of the card in the drawer of RUN-1086, five days older: below the run's own pace it read as a fact of that run
+test('the lane card says what came before and what is next right under the lane\'s own line, above the opened run\'s progress', () => {
+  const card = laneCard({ lane: 'gen', line: 'Landed as PR #9 (RUN-8)', objective: 'relief maps', last: 'before that: RUN-7 (S3) done, landed as PR #8', next: 'S5 queued (RUN-9)', stage: 'S1 · RUN-5' }, 'gen',
+    { line: '2 of 5', items: [], pace: { words: 'on track · 40 min' }, alarms: [] });
+  assert.match(card, /<div class="small lc-line">Landed as PR #9 \(RUN-8\)<\/div><div class="small mute">before that: RUN-7 \(S3\) done, landed as PR #8 · next: S5 queued \(RUN-9\)<\/div>[^]*<b>S1 · RUN-5<\/b>: 2 of 5/);
 });
 
 test('the browser: the chevron opens the lane in place (the checklist), Esc closes it; a stream repaint keeps it open; at 390 px nothing scrolls sideways', { skip: skipWhy, timeout: 180000 }, async () => {

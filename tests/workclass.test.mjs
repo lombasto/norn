@@ -33,11 +33,34 @@ test('workClass: given class, check-ins, merges, stage words, role agents, polic
   for (const k of ['checkin_major', 'checkin_minor', 'merge', 'audit', 'chat', 'planning']) assert.ok(CLASS_LABELS[k], k);
 });
 
+// seven runs that built a stage stood as "Review 6 of 6 done": the table's review row named their agent CLI by then; its builds before that did not
+test('workClass: a lane stage is no review because the review row names its agent CLI; its own name, its agent and a run without a stage still say so', () => {
+  const sol = { kind: 'codex', executor: 'codex-sol', model: 'gpt-6.1-sol', effort: 'medium', lane: 'water' }, c = (d, pol = POL) => workClass({ ...sol, ...d }, pol);
+  assert.deepEqual(c({ stage: 'S3' }), { class: 'implementation', basis: 'default' });
+  assert.deepEqual(c({ stage: 'APPROACH-REVIEW' }), { class: 'review', basis: 'stage' });
+  assert.deepEqual(c({ stage: 'S3', cls: 'review' }), { class: 'review', basis: 'given' });
+  assert.deepEqual(c({}), { class: 'review', basis: 'policy' }, 'no stage: the table is all there is to go by');
+  assert.deepEqual(c({ stage: 'S3', agent: 'artist' }, { executors: { ...POL.executors, images: { executor: 'artist' } } }), { class: 'images', basis: 'policy' }, 'an agent does one kind of work');
+});
+
 test('classOfRun: a stamped run keeps its class; an old one is inferred and marked; a helper with class but no basis = given', () => {
   assert.deepEqual(classOfRun({ class: 'docs', class_basis: 'stage' }, POL), { class: 'docs', basis: 'stage', inferred: false });
   assert.deepEqual(classOfRun({ class: 'chores', role: 'helper' }, POL), { class: 'chores', basis: 'given', inferred: false });
   assert.deepEqual(classOfRun({ kind: 'checkin', tick_class: 'minor' }, POL), { class: 'checkin_minor', basis: 'role', inferred: true });
   assert.ok(isFable({ model: 'claude-fable-5-2' }) && isFable({ executor: 'fable' }) && !isFable({ model: 'claude-opus-5-5' }));
+});
+
+// the rule above changed what a launch stamps; the builds that had run by then kept "review" on their records, and Spend went on with "Review 3 of 3 done · 100 % merged"
+test('classOfRun: a lane stage that only its agent CLI made a review on the record is read by the rule of today: a build in Spend; every other stamp stays', async () => {
+  const was = { kind: 'cli', executor: 'grok-astra', model: 'gpt-6.3-astra', effort: 'high', class: 'review', class_basis: 'policy' }, built = { ...was, stage: 'S3' };
+  for (const pol of [POL, {}]) assert.deepEqual(classOfRun(built, pol), { class: 'implementation', basis: 'default', inferred: false });
+  for (const d of [was, { ...built, agent: 'critic' }, { ...built, class_basis: 'given' }]) assert.deepEqual(classOfRun(d), { class: 'review', basis: d.class_basis, inferred: false });
+  const st = mkTmp('meta-cc-cli-'), run = runIn(st);
+  for (const stage of ['S3', 'S4']) run({ ...built, lane: 'water', stage }, 10, 'done', 1e6, 0);
+  run({ ...imp, lane: 'water', stage: 'S5' }, 11, 'done', 1e6, 0); run({ ...was, lane: 'water', stage: 'APPROACH-REVIEW', class_basis: 'stage' }, 11, 'done', 1e6, 0);
+  const items = Object.values(loadState(st).items), classes = classCost([{ project: 'x', items, dlvs: [], policy: POL }], { now: NOW, since: NOW - 7 * 86400000, sessions: onAccount(items) }), { renderTab } = await import('../engine/dash/ui.mjs');
+  const said = renderTab('spend', { parts: [spendPart(classes)], sub: 'work' }, { project: 'x', now: NOW }).match(/id="spend-class-kind">[^]*?<\/ol>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.deepEqual([...said.matchAll(/(Implementation|Review)[^·]*?(\d+ of \d+ done)/g)].map(m => `${m[1]} ${m[2]}`).sort(), ['Implementation 3 of 3 done', 'Review 1 of 1 done'], said);
 });
 
 test('the launcher stamps class + class_basis on the run record (start and queue share the fields); a Fable run gets the cost-class notice', () => {
@@ -57,14 +80,15 @@ test('the launcher stamps class + class_basis on the run record (start and queue
 });
 
 const NOW = Date.parse('2026-11-13T12:00:00Z');
+const at = t => ({ now: () => new Date(t), run: null }), imp = { agent: 'kestrel-implementer', class: 'implementation', class_basis: 'agent' };
+// records a run of state dir st: November `day`, `hour` o'clock Z; with an outcome it ends an hour later, with `cr` cache reads and `out` output tokens -> its id
+const runIn = st => (d, day, outcome, cr, out, hour = 8, end = {}) => {
+  const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', model: 'claude-opus-5-5', effort: 'medium', ...d } }, at(`2026-11-${day}T0${hour}:00:00Z`)).id;
+  if (outcome) record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome, exit: 0, usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: out }, ...end } }, at(`2026-11-${day}T0${hour + 1}:00:00Z`));
+  return id;
+};
 function fixture() {
-  const st = mkTmp('meta-cc-'), at = t => ({ now: () => new Date(t), run: null });
-  const run = (d, day, outcome, cr, out, hour = 8, end = {}) => {
-    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', model: 'claude-opus-5-5', effort: 'medium', ...d } }, at(`2026-11-${day}T0${hour}:00:00Z`)).id;
-    if (outcome) record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome, exit: 0, usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: out }, ...end } }, at(`2026-11-${day}T0${hour + 1}:00:00Z`));
-    return id;
-  };
-  const imp = { agent: 'kestrel-implementer', class: 'implementation', class_basis: 'agent' };
+  const st = mkTmp('meta-cc-'), run = runIn(st);
   const ids = {
     // stage water/S1: a hand-off then a resume that finishes it = ONE completed stage of 30M
     w1: run({ ...imp, lane: 'water', stage: 'S1' }, 10, 'handoff', 10e6, 1000), w2: run({ ...imp, lane: 'water', stage: 'S1', resume_of: 'x' }, 10, 'done', 20e6, 2000, 4),
@@ -122,6 +146,25 @@ test('classCost: per completed stage by class x executor x model x effort; resum
   assert.equal(c.inferred_runs, 1);
 });
 
+// a week's 74 merges of 10 lanes read "10 of 10 done · 0 % merged · 7.4 runs per finished task": every merge of a lane has the stage MERGE, and none of them stands in a deliverable
+test('classCost: a merge is a task of its own, only a resumed one goes on; a kind of work that has nothing to merge has no merged share', async () => {
+  const st = mkTmp('meta-cc-merge-'), run = runIn(st), merge = { lane: 'water', stage: 'MERGE', class: 'merge', class_basis: 'stage' };
+  const built = [run({ ...imp, lane: 'water', stage: 'S1' }, 10, 'handoff', 1e6, 0, 1), run({ ...imp, lane: 'water', stage: 'S1' }, 10, 'done', 1e6, 0, 2)];
+  for (const [day, cr] of [[10, 2e5], [11, 4e5]]) run(merge, day, 'done', cr, 0);
+  const cut = run(merge, 12, 'crash', 1e5, 0, 4); run({ ...merge, resume_of: cut }, 12, 'done', 1e5, 0, 6);
+  run({ kind: 'checkin', tick_class: 'minor' }, 12, 'done', 3e5, 0);
+  const items = Object.values(loadState(st).items);
+  const classes = classCost([{ project: 'x', items, dlvs: [{ id: 'DLV-1', runs: built, merged_at: 'merged' }], policy: POL }], { now: NOW, since: NOW - 7 * 86400000, sessions: onAccount(items) });
+  const of = cls => { const r = classes.byClass.find(x => x.class === cls); return [r.stages, r.runs, r.done, r.cache_read.median, r.merged_rate]; };
+  assert.deepEqual(of('merge'), [3, 4, 3, 2e5, null], 'three merges, one of them in two sessions');
+  assert.deepEqual(of('implementation'), [1, 2, 1, 2e6, 1], 'the runs of a stage that builds stay one task');
+  assert.deepEqual(of('checkin_minor'), [1, 1, 1, 3e5, null]);
+  const { renderTab } = await import('../engine/dash/ui.mjs');
+  const said = renderTab('spend', { parts: [spendPart(classes)], sub: 'work' }, { project: 'x', now: NOW }).match(/id="spend-class-kind">[^]*?<\/ol>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(said, /Merge 267k 3 of 3 done · 0 % stopped · 1\.3 runs per finished task/);
+  assert.match(said, /Implementation 2\.0M 1 of 1 done · 0 % stopped · 100 % merged · 2\.0 runs per finished task/);
+});
+
 test('norn run --class: a known class is stamped (basis given), none = derived, an unknown one refused (exit 2)', async () => {
   const { main } = await import('../engine/bin/norn.mjs');
   const root = mkTmp('meta-wc-cli-'), st = path.join(root, 'state', 'x'), wt = mkTmp('meta-wc-cli-wt-'), brief = path.join(wt, 'b.md');
@@ -139,14 +182,14 @@ test('norn run --class: a known class is stamped (basis given), none = derived, 
   assert.ok(!items.some(i => i.data.lane === 'c'));
 });
 
+// a project's part of /api/usage that carries only a class table
+const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, runs: 0, tokens: 0 };
+const spendPart = classes => ({ project: 'x', window: 'rolling', days: 7, since: '2026-11-06T12:00:00Z', rows: [], totals: { claude: zero, codex: zero, provider: zero, unmeasured: 0 },
+  checkins: { ticks: 0 }, calib: { usd_per_pct: 0.2 }, cost: { runs: 0, ms: 1, bytesRead: 0 }, secondary: null, headline: null, account: null, classes });
 test('Spend page: the per-kind-of-work card (cost per finished task by class, by model, the full grid with bars) and the Fable count', async () => {
   const { renderTab } = await import('../engine/dash/ui.mjs');
   const { part, sessions } = fixture();
-  const classes = classCost([part], { now: NOW, since: NOW - 7 * 86400000, sessions });
-  const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, runs: 0, tokens: 0 };
-  const p = { project: 'x', window: 'rolling', days: 7, since: '2026-11-06T12:00:00Z', rows: [], totals: { claude: zero, codex: zero, provider: zero, unmeasured: 0 },
-    checkins: { ticks: 0 }, calib: { usd_per_pct: 0.2 }, cost: { runs: 0, ms: 1, bytesRead: 0 },
-    secondary: null, headline: null, account: null, classes };
+  const classes = classCost([part], { now: NOW, since: NOW - 7 * 86400000, sessions }), p = spendPart(classes);
   const html = renderTab('spend', { parts: [p], sub: 'work' }, { project: 'x', now: NOW });
   assert.match(html, /id="spend-class"[\s\S]*What each kind of work costs/);
   assert.match(html, /id="spend-class-kind"[\s\S]*Implementation[\s\S]*class="bar/);

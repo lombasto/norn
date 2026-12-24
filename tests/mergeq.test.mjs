@@ -163,7 +163,7 @@ test('deliverable supersede --by DLV-n | merge sha: terminal, never due / asked 
   assert.equal(ok.code, 0, ok.err); assert.match(ok.out, /DLV-1 superseded by [0-9a-f]{7}/);
   const row = deliverablesView({ stateDir: state, project, now: NOW + 30 * 864e5 }).rows.find(r => r.id === 'DLV-1');
   assert.equal(row.record_state, 'superseded');
-  assert.deepEqual({ due: row.due, at: row.at_target, resolve: row.resolve, by: row.superseded.by }, { due: false, at: true, resolve: null, by: port.slice(0, 7) });
+  assert.deepEqual({ due: row.due, ended: row.ended, resolve: row.resolve, by: row.superseded.by }, { due: false, ended: true, resolve: null, by: port.slice(0, 7) });
   assert.match(askDeliverable(state, 'DLV-1', { project, nowMs: NOW }).refused, /superseded/);
   assert.match(resolveDeliverable(state, 'DLV-1', { project, nowMs: NOW }).refused, /superseded/);
   assert.doesNotMatch(cli(['deliverables', '--project', pj, '--state', state]).out, /DLV-1/);

@@ -6,7 +6,7 @@
 // one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; chatHead its head (the picker and the session's numbers, X2b); sideBox and the rows the inbox panel's Now and Orders views. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
-import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
+import { dwarfName, runWho, fmtTime, plural } from './cells.mjs';   // DWARVES 3.3: who ran a run
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons; B5: the run rows', the options' star
 import { picStrip } from './pics.mjs';   // pictures-view S2: the one picture strip (a line's, a question's, an option's)
@@ -28,8 +28,8 @@ const tool = n => String(n ?? 'tool').replace(/^mcp__norn__/, '');
 const startTs = r => r.history?.find(h => h.ev === 'start')?.ts ?? null;
 
 // ---------- META-HOME-POLISH R1: a check-in event is ONE line from the records it wrote, never its ledger prose ----------
-const FACT_KEYS = ['reviewed', 'ruled', 'dispatched', 'asked', 'landed'];
-/** items (the fold's: records + runs) -> Map run id -> [[history event, its item]] for every event stamped with a run, in ONE pass.
+const FACT_KEYS = ['reviewed', 'ruled', 'alarms', 'dispatched', 'asked', 'landed'];
+/** items (the fold's: records + runs, and the guard's) -> Map run id -> [[history event, its item]] for every event stamped with a run, in ONE pass.
  * home-speed S1: the Home asked checkinFacts per check-in line of the ledger's tail (up to 400), each a scan of every history event:
  * most of a live answer's time. */
 export function stampedBy(items = []) {
@@ -38,9 +38,9 @@ export function stampedBy(items = []) {
   return m;
 }
 /**
- * The facts one check-in run left in the records fold: every history event stamped run = that check-in. items: the fold's items
- * (records + runs). -> { reviewed, ruled, dispatched, asked, landed } (ids, in record order, once). A check-in reviewing an earlier
- * check-in is bookkeeping, not counted.
+ * The facts one check-in run left in the records: every history event stamped run = that check-in. items: the fold's items (records +
+ * runs) and the guard's, whose log is its own. -> { reviewed, ruled (decisions), alarms (the guard's it ruled), dispatched, asked, landed }
+ * (ids, in record order, once). A check-in reviewing an earlier check-in is bookkeeping, not counted.
  */
 export const checkinFacts = (run, items = []) => factsOf(run ? stampedBy(items).get(run) : []);
 function factsOf(stamped = []) {
@@ -55,23 +55,25 @@ function factsOf(stamped = []) {
       else if (h.ev === 'landed') add('landed', it.id);
     } else if (h.ev === 'create' && it.kind === 'decision') add('ruled', it.id);
     else if (h.ev === 'create' && it.kind === 'question') add('asked', it.id);
+    else if (h.ev === 'rule' && it.kind === 'guard') add('alarms', it.id);
   }
   return f;
 }
 const ids3 = ids => ids.slice(0, 3).join(', ') + (ids.length > 3 ? ` +${ids.length - 3}` : '');
-/** facts -> the one line ("reviewed RUN-31 · ruled DEC-9 · dispatched RUN-41"), "nothing to rule" when it wrote nothing; null without facts. */
+/** facts -> the one line ("reviewed RUN-31 · ruled DEC-9 · ruled 2 alarms · dispatched RUN-41"), "nothing to rule" when it wrote nothing; null without facts. */
 export function checkinLine(f) {
   if (!f) return null;
-  const parts = FACT_KEYS.filter(k => (f[k] || []).length).map(k => `${k} ${ids3(f[k])}`);
+  const parts = FACT_KEYS.filter(k => (f[k] || []).length).map(k => (k === 'alarms' ? `ruled ${plural(f.alarms.length, 'alarm')}` : `${k} ${ids3(f[k])}`));
   return parts.length ? parts.join(' · ') : 'nothing to rule';
 }
-// the check-in run that wrote a ledger line: the latest one started by the line's minute (+1, the ledger is minute-precise) that
-// had not ended a minute before it (one with no end counts for 30 min: a lost check-in claims no later line)
+// the check-in run that wrote a ledger line: the latest one started by the line's minute (+1, the ledger is minute-precise). The check-in types
+// that minute itself: 669 of 1590 lines of two live ledgers stand more than a minute after its end, the last one 15 min. So an ended one is
+// taken for an hour after its end; a lost one wrote nothing later, and one with no end counts for 30 min
 function checkinRunAt(ts, checkins) {
   const t = Date.parse(ts ?? ''); if (!Number.isFinite(t)) return null;
   let best = null;
-  for (const c of checkins) if (c.start <= t + 60000 && (c.end === null ? c.start >= t - 30 * 60000 : c.end >= t - 60000) && (!best || c.start > best.start)) best = c;
-  return best?.id ?? null;
+  for (const c of checkins) if (c.start <= t + 60000 && (c.end === null ? c.start >= t - 30 * 60000 : c.end >= t - (c.lost ? 1 : 60) * 60000) && (!best || c.start > best.start)) best = c;
+  return best;
 }
 
 /** The project the dashboard opens on: the URL's, else the viewer's last pick (still registered), else the first that needs you, else the first. */
@@ -93,12 +95,16 @@ const VERDICT = v => (v.verdict === 'approve' ? 'approved' : v.why === 'timeout'
  * (chatview.mjs) each line the stream brings. fold.line(l, i) -> { add: a new event | null, update: [events changed in place] } (a verdict
  * decides its card, an undone line its done card, a result closes its tool, the next session's first usage fills its hand-off divider, the
  * turn's end closes a tool left open). One row per tool: its name, short argument, and once closed its duration (result ts - tool ts).
+ * An idle stop that is still the newest row follows the process: a window that opens starts it with no message (again: since when it is open),
+ * the next idle stop closes it again - one row, not one per window opened.
  */
 export function chatFold() {
   const cards = new Map(), dones = new Map(), dividers = new Map(), moved = new Map(), tools = new Map(), open = new Set(), none = { add: null, update: [] };   // tools: by id (its result closes it); open: every tool not closed
   const at = ts => { const v = Date.parse(ts ?? ''); return Number.isFinite(v) ? v : null; };
+  let last = null;   // the newest row
   return { line(l, i) {
-    const key = `c${i}`, add = e => ({ add: e, update: [] }), upd = (...e) => ({ add: null, update: e.filter(Boolean) });
+    const key = `c${i}`, add = (e, update = []) => { last = e ?? last; return { add: e, update }; }, upd = (...e) => ({ add: null, update: e.filter(Boolean) });
+    if (last?.kind === 'stop' && last.why === 'idle' && (l.kind === 'start' || (l.kind === 'stop' && l.why === 'idle'))) { last.again = l.kind === 'start' ? l.ts : null; return upd(last); }
     if (l.kind === 'approval') { const e = { key, ts: l.ts, cat: 'needs', kind: 'approval', id: l.id, title: l.title ?? '', text: l.text ?? '', command: l.command ?? null,
       timeout_min: l.timeout_min ?? null, expires: l.expires ?? null, state: 'pending', line: i }; cards.set(l.id, e); return add(e); }
     if (l.kind === 'verdict') { const e = cards.get(l.id); if (e) { e.state = VERDICT(l); e.cat = 'chat'; } return upd(e); }
@@ -117,9 +123,9 @@ export function chatFold() {
       const t = at(l.ts); Object.assign(e, { done: true, error: !!l.is_error, ms: e.ms ?? (t !== null && e.since !== null ? t - e.since : null) }); return upd(e); }
     if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt') { const shut = [...open]; tools.clear(); open.clear(); for (const e of shut) e.done = true;   // cut off: ended, no duration
       // The tool row shows a cross, not the result text. A turn that ended there has no stop line of its own.
-      if (l.kind === 'turn' && l.subtype === 'tool_failed') return { add: { key, ts: l.ts, cat: 'chat', kind: 'stop', error: l.error }, update: shut };
+      if (l.kind === 'turn' && l.subtype === 'tool_failed') return add({ key, ts: l.ts, cat: 'chat', kind: 'stop', error: l.error }, shut);
       const own = l.kind === 'interrupt' ? { key, ts: l.ts, cat: 'chat', kind: 'interrupt' } : l.kind === 'stop' && l.why !== 'handoff' ? { key, ts: l.ts, cat: 'chat', kind: 'stop', why: l.why ?? null, code: l.code ?? null } : null;   // L2: the owner's Stop
-      return { add: own, update: shut }; }
+      return add(own, shut); }
     // RM-b-106 S3: a takeover is ONE divider - its hand-off's done line lends it the file, its segment line is not drawn
     if (l.kind === 'handoff' && l.phase === 'done' && l.takeover) { moved.set(l.n, l.file ?? null); return none; }
     if (l.kind === 'takeover') { const c = l.carried || {}, n = l.handoff ?? null;
@@ -132,13 +138,14 @@ export function chatFold() {
   } };
 }
 /**
- * One time-ordered thread. o: { thread (chat lines), runs (run items of the records fold), items (all items of the fold, for the
- * check-in facts; default runs), merges (dlvmerge.mjs mergeNews), opened (Map run id -> the PR it opened), ledger (ledger entries: kind and ts are read), needs (inbox rows),
+ * One time-ordered thread. o: { thread (chat lines), runs (run items of the records fold), items (all items of the fold and the guard's, for
+ * the check-in facts; default runs), merges (dlvmerge.mjs mergeNews), opened (Map run id -> the PR it opened), ledger (ledger entries: kind and ts are read), needs (inbox rows),
  * count (the newest N, default 300) } -> [{ key, ts, cat, kind, ... }]. Check-in runs are not items (their ledger line is, with the facts line of the run that wrote it);
  * helpers neither; a merge is its deliverable's recorded merge, never the end of a MERGE run (a run like any other: it opened the PR, a median 68 min before the merge on
  * 21 December); only what needs you now (no answered-not-applied rows).
  * home-speed S1: a run row names its dwarf by id (the answer's `dwarves` map holds each name and look once: the look on every row was a
- * quarter of the bytes); a check-in row is its facts line - its ledger text is the expand's, loaded on its first open (checkinFull).
+ * quarter of the bytes); a check-in row is its facts line at the time its run started - its ledger text is the expand's, loaded on its
+ * first open by the time typed in the line (entry; checkinFull).
  */
 export function homeEvents({ thread = [], runs = [], items = null, merges = [], opened = null, ledger = [], needs = [], count = 300 } = {}) {
   const out = [], fold = chatFold();
@@ -153,9 +160,10 @@ export function homeEvents({ thread = [], runs = [], items = null, merges = [], 
       images: imagePaths(`${end.data?.why ?? ''} ${end.data?.summary ?? ''}`) });
   }
   for (const m of merges) out.push({ key: `m${m.id}`, ts: m.at, cat: 'merge', kind: 'merged', dlv: m.dlv, lane: m.lane, stages: m.stages, pr: m.pr });
-  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: runEndMs(r) || null }))
+  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, ts: startTs(r), start: Date.parse(startTs(r) ?? ''), end: runEndMs(r) || null, lost: runEnd(r)?.ev === 'lost' }))
     .filter(c => Number.isFinite(c.start));
-  ledger.forEach((e, i) => { if (e.kind === 'check-in' && e.ts) out.push({ key: `l${i}`, ts: e.ts, cat: 'checkin', kind: 'checkin', ckrun: checkinRunAt(e.ts, checkins), line: null }); });
+  ledger.forEach((e, i) => { if (e.kind !== 'check-in' || !e.ts) return; const c = checkinRunAt(e.ts, checkins);
+    out.push({ key: `l${i}`, ts: c?.ts ?? e.ts, entry: e.ts, cat: 'checkin', kind: 'checkin', ckrun: c?.id ?? null, line: null }); });
   for (const n of needs) {
     out.push({ ...n, key: `n${n.id}`, ts: n.created ?? null, cat: 'needs', kind: n.type });
   }
@@ -335,9 +343,9 @@ function card(e, ctx) {
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${link} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop' && e.error) return `<span class="line bad">${esc(e.error)} · ${at}</span>`;
-  if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
-  if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
-    + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx, g)}</div></details>`;
+  if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? `idle - stopped; ${e.again ? `session open again since ${fmtTime(e.again)}` : 'the next message resumes it'}` : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
+  if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.entry)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
+    + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.entry), ctx, g)}</div></details>`;
   if (e.kind === 'run-start') { const w = [e.executor, SHORT(e.model), e.effort].filter(Boolean).join(' · '); return runLine(e, ctx, 'dot', esc(w), w); }
   if (e.kind === 'run-end') { const [ic, c] = END[e.outcome] ?? ['stop', 'idle'];
     const did = e.pr ? `opened PR #${e.pr}` : null, said = [did, e.why].filter(Boolean);
@@ -357,16 +365,16 @@ function card(e, ctx) {
       : live ? `<button class="approve" data-act="approve" data-id="${esc(e.id)}" data-verdict="approve" data-project="${pj}">${icon('tick')}Approve once</button><button class="deny" data-act="approve" data-id="${esc(e.id)}" data-verdict="deny" data-project="${pj}">${icon('close')}Deny</button>`
       : `<button class="approve" disabled title="no approval id: nothing to decide">${icon('tick')}Approve once</button><button class="deny" disabled title="no approval id: nothing to decide">${icon('close')}Deny</button>`;
     return `<div class="head">${tag('ok', 'YOUR OK')}<b class="ttl">${line(e.title, ctx)}</b>${e.id ? `<span class="spacer"></span><span class="mute small">${esc(e.id)} · ${at}</span>` : ''}</div><div class="txt">${line(e.text, ctx)}${e.command ? ` <code>${esc(e.command)}</code>` : ''}</div>
-    <div class="acts">${acts}${live && fin(e.timeout_min) ? `<span class="mute">waits ${e.timeout_min} min, then denies + pings you</span>` : ''}</div>`; }
-  if (e.kind === 'done') { const undo = e.undone ? '<span class="mute">undone</span>'
+    <div class="acts">${acts}${live && fin(e.timeout_min) ? `<span class="mute">waits ${e.timeout_min} min, then denies</span>` : ''}</div>`; }
+  if (e.kind === 'done') { const gone = ctx.gone?.[e.line], undo = e.undone ? '<span class="mute">undone</span>' : gone ? `<span class="mute">${line(gone, ctx)}</span>`
       : e.undo && Number.isInteger(e.line) ? `<button data-act="undo" data-line="${e.line}" data-project="${esc(e.project ?? ctx.project)}" title="${esc(UNDO_SAID[e.undo.verb] ?? 'undo')}">${icon('undo')}Undo</button>`
       : `<button disabled title="this act has no undo verb">${icon('undo')}Undo</button>`;
-    return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
-    <div class="acts">${e.hold ? `<span class="hold">lane ${esc(e.hold)} held by this chat${e.until ? ` until ${fmtTime(e.until)}` : ''}</span>` : ''}${undo}</div>`; }
+    return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${at}</span></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
+    <div class="acts">${undo}</div>`; }
   if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${linePics(e.images, ctx.project, g)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card. X2d: each "open" (and a question's
   // "answer in your words" above) opens the window's inbox panel (index.html's act cw-panel), on the question when it is one
-  return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span><button class="ghost" data-act="cw-panel">${icon('go', 14)}open</button></div>`;
+  return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span>${e.ts ? `<span class="mute small">${at}</span>` : ''}<button class="ghost" data-act="cw-panel">${icon('go', 14)}open</button></div>`;
 }
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
 export const checkinBody = (full, ctx, g) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + linePics(x.images, ctx.project, g)).join('')
@@ -376,7 +384,8 @@ const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'tak
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
 /** The thread list: one <li> per item (data-cat for the filters; hidden when the filter is another category). ctx: { project, filter, open (Set of
- * expanded check-in keys), full (Map ts -> a check-in's loaded expand), dwarves (GET /api/home's: id -> { id, name, look }) } */
+ * expanded check-in keys), full (Map ts -> a check-in's loaded expand), dwarves and gone (GET /api/home's: id -> { id, name, look }; a done card's thread
+ * line -> what became of its run or order, once its Undo comes too late) } */
 /** one event's row of the thread (renderThread; L3: each row the conversation view adds or redraws, chatview.mjs) */
 export function threadRow(e, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;
@@ -412,9 +421,9 @@ export const nowRows = (s, ctx = {}) => (s.now || []).map(n => { const [c, g] = 
  *  panel's Now view (X2c: the side column it stood in went with its page) */
 export const quotaBox = s => ((s.limits || []).length ? sideBox('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '');
 const srow = (id, text, note) => `<div class="hrow">${rid(id)} <span class="ell">${esc(text)}</span><span class="spacer"></span><span class="mute small">${esc(note ?? '')}</span></div>`;
-/** today's rulings and the standing orders (GET /api/home side): the inbox panel's Orders view (I1) */
-export const ruledRows = s => (s.ruled || []).map(r => srow(r.id, r.text, fmtTime(r.created))).join('') || '<div class="mute small">no ruling today</div>';
-export const orderRows = s => (s.orders || []).map(o => srow(o.id, o.text, o.created ? String(o.created).slice(5, 10) : '')).join('') + (s.orders_more ? `<div class="mute small">${s.orders_more} older: the Records page lists them</div>` : '') || '<div class="mute small">no standing order</div>';
+/** today's rulings and the newest orders that nobody closed (GET /api/home side): the inbox panel's Orders view (I1) */
+export const ruledRows = s => (s.ruled || []).map(r => srow(r.id, r.text, fmtTime(r.created))).join('') + (s.ruled_more ? `<div class="mute small">${s.ruled_more} more today: the Records page lists them</div>` : '') || '<div class="mute small">no ruling today</div>';
+export const orderRows = s => (s.orders || []).map(o => srow(o.id, o.text, fmtTime(o.created))).join('') + (s.orders_more ? `<div class="mute small">${s.orders_more} older: the Records page lists them</div>` : '') || '<div class="mute small">no open order</div>';
 // META-CHAT-CONTROLS R1 (owner DIR-58: "is that necessary"): the raw-shell row (Settings chat_raw_shell, policy.mjs) in plain words -
 // what the chat can and cannot do and why; the default (off) stays
 const SHELL_WHY = 'Why: a paired phone reaches this chat too, so a typed message never becomes a command on this PC without you.';
@@ -453,7 +462,7 @@ export function chatState(st = {}, now = Date.now()) {
 }
 // ---------- inbox-live S2 (owner DIR-a-89: "it says the controller is replying but there is no movement ... i need to not worry about
 // stall"): the phases of a reply, each said as the records have it. inbox-thread S3: who took the message is its seen mark (qthread.mjs
-// seenOf: the controller or a check-in marks it first), never a guess; with no mark the line says so (the controller is not connected)
+// seenOf: the controller or a check-in marks it first), never a guess; with no mark the line says that alone: a controller that is connected can answer without one
 // and which check-in may take it. Pure: the server builds the answerer, the page words it with a `now`. ----------
 /** who answers a message that waits since `since`: the running check-in { run, since = its start, doing, beat } - the one whose seen
  * mark stands, else the newest; beat(run) = its heartbeat's time, doing(run) = its last tool, each null when not read - else nobody
@@ -489,11 +498,11 @@ export function replyParts(r, now, staleMs) {
   if (phase === 'held') return { stall: false, mark: '▶', html: `${esc(r.who)} holds this lane until ${esc(fmtTime(r.until, now))}${r.held && r.held.length <= 60 ? ` (${esc(r.held)})` : ''}: a check-in skips it, so ${esc(r.who)} answers · ${clock(secs)}` };
   // inbox-thread S3: the head is the seen mark - who saw it and when (and that its lease ran out with no reply), or none yet
   const s = r.seen, fresh = s && Date.parse(s.until) > now, who = s?.who === 'controller' ? 'the controller' : s?.run ? `${rid(s.run)} (a check-in)` : 'a check-in';
-  const head = s ? `Seen by ${who} ${esc(fmtTime(s.ts, now))}${fresh ? '' : `, no reply by ${esc(fmtTime(s.until, now))}`}` : 'Not seen yet: the controller is not connected';
+  const head = s ? `Seen by ${who} ${esc(fmtTime(s.ts, now))}${fresh ? '' : `, no reply by ${esc(fmtTime(s.until, now))}`}` : 'Not seen yet';
   if (phase === 'seen') return { stall: false, mark: '▶', html: `${head} · it is answering · ${clock(secs)}` };
   if (phase === 'stalled') return { stall: true, mark: '‖', html: `${head}. ${run}: no sign of life for ${clock(secs)} · <a href="#" data-rid="${esc(r.run)}">open its live feed</a>` };
   if (phase === 'overdue') return { stall: true, mark: '‖', html: `${head}. No check-in is answering: ${esc(r.why ?? 'the reason is not known yet')} · ${due} · waiting ${clock(secs)}` };
-  if (phase === 'waiting') return { stall: false, mark: '▶', html: `${head}. Waiting for a check-in to start · ${r.due ? `next check-in due ${esc(fmtTime(r.due, now))}` : due} · ${clock(secs)}` };
+  if (phase === 'waiting') return { stall: false, mark: '▶', html: `${head}. Waiting for a check-in to start · ${due} · ${clock(secs)}` };
   const doing = `${esc(r.doing ?? 'what it is doing: not known yet')} · ${clock(secs)}`;
   if (fresh && s.who === 'checkin' && s.run === r.run) return { stall: false, mark: '▶', html: `${head} · it is answering · ${doing}` };   // the check-in that took it
   const early = Date.parse(r.since) < Date.parse(r.asked);   // it started before the message: it may have read the thread already

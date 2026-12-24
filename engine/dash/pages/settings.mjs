@@ -94,6 +94,12 @@ function peersPane(d) {
   return `<div class="srow" id="set-routing-peers" data-basic="1" data-search="routing other projects compare copy model effort ${esc(ps.map(q => q.name).join(' '))}" data-mod="0"><div class="sl"><b>Other projects</b><span class="help">Each project keeps its own routing.</span><ul class="small routing-peers">${ps.map(li).join('')}</ul></div>
     <div class="sc"><label>Copy model and effort from <select data-set-copy data-copy="${esc(fill)}">${ps.map(q => `<option value="${esc(q.name)}">${esc(q.name)}</option>`).join('')}</select></label><button class="ghost" data-act="set-copy">Fill in</button><span class="small mute" id="set-copy-note" role="status"></span></div></div>`;
 }
+// the tick's interval is no setting: one for all projects of this PC, in machine.json scheduler. The number is there without a tick too (setup
+// without the scheduler, norn sched remove), and only the OS knows whether one is installed: the row claims the number, not a tick that runs
+/** the interval in the row's words. The page's version is that of the settings files, not of machine.json: index.html writes these again at each read of an open page */
+export const tickWords = d => (d.tick_min ? `interval <b>${esc(d.tick_min)} min</b>` : 'interval not known');
+const tickRow = d => `<div class="srow" id="set-tick" data-basic="1" data-search="scheduled tick task scheduler check-in interval minutes how often norn sched install every" data-mod="0"><div class="sl"><b>Scheduled tick</b> <span class="tag">machine · all projects</span> <span id="set-tick-min">${tickWords(d)}</span>
+      <span class="help">Once it is installed (norn sched show says whether it is), each tick looks at every project and starts a check-in when one is due. Another interval: norn sched install --every &lt;min&gt;</span></div></div>`;
 function filesPane(d) {
   const tg = d.targets.map(t => `<div class="item">${t.exists ? chip('ok', `${t.markers.length} markers`) : chip('bad', 'missing')}<span class="mono small">${esc(t.file)}</span>${t.markers.length ? `<span class="small mute">${esc(t.markers.join(', '))}</span>` : ''}</div>`).join('');
   return `<div class="ssub" id="sub-files-sources"><h3>Source files <span class="help">every key keeps one home; the tag on each row says which file</span></h3>
@@ -102,16 +108,20 @@ function filesPane(d) {
    <div class="ssub" id="sub-files-targets"><h3>Policy targets <span class="help">generated lines (&lt;!-- policy:key --&gt;) rewritten on Save</span></h3>${tg || '<span class="mute">none</span>'}</div>`;
 }
 // META-NOTIFY-SETUP R1: the Notifications row (machine.json notify; changed with norn setup --notify) + "send a test"
-const PING_EVENTS = [['Questions to you', 'at once'], ['Work finished (merged / ready)', 'at once'], ['CI red on main, a killed or crashed run', 'at once, high']];
+// what is sent, by its senders: a merge and the PR of a merge run (class merge), the tick's alerts (bin/cmd/ops.mjs; the ones about another PC are sync.mjs syncAlerts and mail.mjs arrivalNotices, which the mail poll sends too) and its own PRs (landing.mjs, class fyi),
+// a chat approval that ran out (class ask), the first clean-up (bin/cmd/clean.mjs). No code sends one for a question, a red main or a run that failed
+const PING_EVENTS = [['Merged work, a PR that a merge run opened', 'at once'],
+  ['A login needed, a vendor outage, all queued work held, a run that does not pause, lost runs, a stuck item, a damaged record file', 'at once, high'],
+  ['Another PC gone quiet, urgent mail from it, mail to it with no answer', 'at once, high'], ['A chat approval you did not answer in time, the first clean-up of old files (the day before)', 'at once']];
 function notifyPane(d) {
   const n = d.notify || { backend: 'none' }, on = n.backend && n.backend !== 'none';
   const what = { ntfy: 'ntfy (phone app)', toast: 'desktop toast (Windows)', desktop: 'desktop notification', pushover: 'Pushover' }[n.backend] || 'off';
   const where = n.backend === 'ntfy' ? ` <span class="small mute">${esc(n.server)} · topic ${n.topic_set ? 'set (private)' : 'MISSING'}</span>` : '';
-  const ev = PING_EVENTS.map(([e, w]) => `<li>${esc(e)} <span class="mute">- ${esc(w)}</span></li>`).join('')
-    + `<li>FYI notes (rulings, other news) <span class="mute">- batched: one digest every ${esc(n.batch_h ?? 3)} h</span></li>`;
+  const usage = d.settings.some(s => s.key === 'policy.guard.push' && s.value) ? [['Usage alarms', 'at once']] : [];
+  const ev = [...PING_EVENTS, ...usage, [usage.length ? 'A PR that the tick opened' : 'Usage alarms, a PR that the tick opened', `batched: one digest every ${n.batch_h ?? 3} h`]].map(([e, w]) => `<li>${esc(e)} <span class="mute">- ${esc(w)}</span></li>`).join('');
   return `<div class="ssub" id="sub-notify-ping"><h3>Phone / desktop ping <span class="help">machine.json notify, all projects - change it with norn setup --notify ntfy|toast|desktop|pushover|none</span></h3>
     <div class="srow" id="set-notify" data-basic="1" data-search="notifications notify ping phone desktop ntfy toast pushover ${esc(n.backend)}" data-mod="0"><div class="sl"><b>Notifications</b> <span class="tag">machine · all projects</span> ${on ? chip('ok', what) : chip('warn', 'off')}${where}
-      <span class="help">${on ? 'Norn pings you when it needs you:' : 'Off: questions can sit unseen. Turn on with <span class="mono">norn setup --notify ntfy</span> (the free ntfy phone app) or <span class="mono">--notify toast</span> (this computer).'}</span>
+      <span class="help">${on ? 'Norn sends a ping for these. A question to you sends none: it waits in the Inbox.' : 'Off: nothing is sent. Turn on with <span class="mono">norn setup --notify ntfy</span> (the free ntfy phone app) or <span class="mono">--notify toast</span> (this computer).'}</span>
       ${on ? `<ul class="small ping-events">${ev}</ul>` : ''}</div>
      <div class="sc">${on ? '<button class="ghost" data-act="notify-test">Send a test</button>' : ''}<span class="small mute" id="notify-test-out" role="status"></span></div></div></div>`;
 }
@@ -164,15 +174,15 @@ export function reachPanel(r, o = {}) {
 // machine = the state + the ledger form (the topic is write-only: the page only knows on / off); setup = the guided cut --bare / join
 // (Check = the dry run, Apply = pause, cut, publish + fetch, resume); duplicates = Find duplicates (dry) / Write the cards. The buttons
 // post /api/sync/* (index.html); the answers land in the role=status <pre> below each.
-const ago = s => (s == null ? 'never' : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
-// dash-process P4: a home's lag counted here from its newest record time - the answer carries no clock field of its own, so it stays 304
-const lagOf = (h, now) => (h.newest_at ? Math.max(0, Math.round(((now ?? Date.now()) - Date.parse(h.newest_at)) / 1000)) : null);
+const span = s => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
+// a time and no age: the answer carries no clock field of its own, so it stays 304 and an open page is not painted again
+const lastRec = (h, now) => (h.newest_at ? `last record ${esc(fmtTime(h.newest_at, now))}` : 'no record yet');
 // NORN-DASH-1123 item 6: the Computers block (a home's sync pane): one row per home - id, a name input (cells.mjs homeName: the strip's
 // names), joined, last fetch / publish; this computer marked. Save posts /api/sync/name per changed name (acts below; SHELL wires them)
 function computers(s, ctx) {
   const rows = [{ home: s.home, me: true, joined_at: s.joined_at }, ...(s.homes || []).filter(h => h.home !== s.home)];
   const when = h => (h.me ? `${s.head ? `published ${esc(String(s.head).slice(0, 8))}` : 'nothing published yet'} · ${s.fetched_at ? `fetched ${esc(fmtTime(s.fetched_at, ctx.now))}` : 'not fetched yet'}`
-    : `last record ${esc(ago(lagOf(h, ctx.now)))} ago`);
+    : lastRec(h, ctx.now));
   const row = h => { const n = homeName(h.home), v = n === h.home ? '' : n;
     return `<div class="home-row" data-home-row="${esc(h.home)}"><b class="mono">${esc(h.home)}</b>${h.me ? ' <span class="tag">this computer</span>' : ''}
       <input type="text" data-home-name="${esc(h.home)}" data-orig="${esc(v)}" value="${esc(v)}" placeholder="no name: shows ${esc(h.home)}" maxlength="24" pattern="[A-Za-z0-9 _\-]{1,24}" autocomplete="off" spellcheck="false" aria-label="name of home ${esc(h.home)}">
@@ -309,10 +319,10 @@ function syncPane(x, d, ctx = {}) {
     const st = s.home ? chip('ok', `home ${s.home}`) : chip('idle', 'solo');
     const pub = s.stopped ? chip('bad', `stopped: ${s.stopped}`) : s.head ? `published ${esc(String(s.head).slice(0, 8))}${s.pushed ? ' · pushed' : ' · not pushed yet'}` : 'nothing published yet';
     const fetched = s.fetch_error ? chip('bad', `fetch failed: ${s.fetch_error}`) : s.fetched_at ? `fetched ${esc(fmtTime(s.fetched_at))}` : 'not fetched yet';
-    const lag = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">last record ${esc(ago(lagOf(h, ctx.now)))} ago${h.ahead_s ? ` · ${esc(ago(h.ahead_s))} not merged here yet` : ''}</span></li>`).join('');
+    const others = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">${lastRec(h, ctx.now)}${h.ahead_s ? ` · its clock is ${esc(span(h.ahead_s))} ahead` : ''}</span></li>`).join('');
     return wrap(`<div class="sl"><b>This machine</b> <span class="tag">machine</span> ${st} ${s.doorbell ? chip('ok', 'doorbell on') : chip('idle', 'doorbell off')}
       <span class="help">${s.home ? `${pub} · ${fetched}` : 'Solo: this project is built on this machine only. Set up / join below makes it a home.'}</span>
-      ${lag ? `<ul class="small">${lag}</ul>` : ''}${s.home ? computers(s, { ...ctx, project: d.project }) : ''}</div>
+      ${others ? `<ul class="small">${others}</ul>` : ''}${s.home ? computers(s, { ...ctx, project: d.project }) : ''}</div>
      <div class="sc sync-form"><label>Ledger remote <input type="text" id="sync-remote" value="${esc(s.remote ?? '')}" placeholder="URL of your private ledger repo" autocomplete="off" spellcheck="false"${s.home_id ? ' disabled title="one ledger repo: move it by hand (docs/MULTI-HOME.md)"' : ''}></label>
       <label>Doorbell topic <input type="password" id="sync-topic" placeholder="${s.doorbell ? 'set (hidden)' : 'not set'}" autocomplete="off"></label>
       <button class="ghost" data-act="sync-ledger" data-version="${esc(s.version ?? '')}">Save</button>${out('ledger')}</div>`, 'sync home ledger remote doorbell topic publish fetch lag solo');
@@ -359,12 +369,14 @@ function billingBar(d) {
     <button class="ghost" data-act="set-billing">Fill in</button>
     <span class="small mute" id="set-billing-note">${cur ? `In force: <b>${esc(cur.label)}</b>. ` : 'Not set: Norn treats the account as a plan with a weekly limit. '}${esc(pick.summary)}</span></div>`;
 }
+/** what the profile picked fills in at the cost level picked: index.html writes it again at each pick */
+export const profileNote = $ => JSON.parse($('[data-set-profile]').dataset.says)[$('[data-set-profile]').value][$('[data-set-cost]').value];
 function profileBar(d) {
   const now = `<p class="small" id="set-profile-now" style="margin:0 0 6px;flex-basis:100%">In force: <b>${esc(profileWords(d.profile_now))}</b></p>`;
-  const ps = d.profiles || [], opt = p => `<option value="${esc(p.name)}" title="${esc(p.summary)}">${esc(p.label)}${p.default ? ' (default)' : ''}</option>`;
-  return `<div class="sprofile card" id="set-profile">${now}${ps.length ? `<label>Start from a profile <select data-set-profile data-profiles="${esc(JSON.stringify(Object.fromEntries(ps.map(p => [p.name, p.changes]))))}">${ps.map(opt).join('')}</select></label>
+  const ps = d.profiles || [], per = k => esc(JSON.stringify(Object.fromEntries(ps.map(p => [p.name, p[k]])))), opt = p => `<option value="${esc(p.name)}">${esc(p.label)}${p.default ? ' (default)' : ''}</option>`;
+  return `<div class="sprofile card" id="set-profile">${now}${ps.length ? `<label>Start from a profile <select data-set-profile data-says="${per('says')}" data-profiles="${per('changes')}">${ps.map(opt).join('')}</select></label>
     <label>cost <select data-set-cost><option value="cheap">cheap</option><option value="balanced" selected>balanced</option><option value="quality">quality</option></select></label>
-    <button class="ghost" data-act="set-profile">Fill in</button>` : ''}<span class="small mute" id="set-profile-note">${ps.length ? esc(ps[0].summary) : ''}</span>
+    <button class="ghost" data-act="set-profile">Fill in</button>` : ''}<span class="small mute" id="set-profile-note">${ps.length ? esc(ps[0].says.balanced) : ''}</span>
     ${billingBar(d)}</div>`;
 }
 // settings-models S1: the one Basic rule - a row is Basic when the server marks it; a section is when it is marked or holds a Basic row.
@@ -405,9 +417,9 @@ const lookBar = ctx => `<div class="slook" id="set-look" role="group" aria-label
 export function settings(d, ctx) {
   const sections = d.sections || [], at = s => (s.section || []).join('/'), sel = sections.some(c => c.id === ctx.setCat) ? ctx.setCat : sections[0]?.id;
   const nav = sections.map(c => {
-    const rows = d.settings.filter(s => s.section?.[0] === c.id), mods = rows.filter(s => s.modified).length, basicIn = x => !!c.basic || rows.some(s => s.basic && s.section[1] === x);
+    const rows = d.settings.filter(s => s.section?.[0] === c.id), mods = rows.filter(s => s.modified).length, basicIn = x => !!c.basic || !!x.basic || rows.some(s => s.basic && s.section[1] === x.id);
     return `<button data-act="set-category" class="navcat${c.id === sel ? ' on' : ''}" id="nav-${esc(c.id)}" data-setcat="${esc(c.id)}" data-basic="${basicSection(c, d.settings) ? 1 : 0}" aria-pressed="${c.id === sel}">${esc(c.label)}${mods ? `<span class="mcount" title="${mods} modified from default">${mods}</span>` : ''}</button>`
-      + `<div class="navsubs">${c.subs.map(x => `<button data-act="set-category" class="navsub" data-setcat="${esc(c.id)}" data-basic="${basicIn(x.id) ? 1 : 0}" data-setsub="sub-${esc(c.id)}-${esc(x.id)}">${esc(x.label)}</button>`).join('')}</div>`;
+      + `<div class="navsubs">${c.subs.map(x => `<button data-act="set-category" class="navsub" data-setcat="${esc(c.id)}" data-basic="${basicIn(x) ? 1 : 0}" data-setsub="sub-${esc(c.id)}-${esc(x.id)}">${esc(x.label)}</button>`).join('')}</div>`;
   }).join('');
   const panes = sections.map(c => {
     const subs = c.info ? (c.id === 'notify' ? notifyPane(d) + remotePane(d.remote) : filesPane(d)) : c.subs.map(x => {
@@ -415,7 +427,7 @@ export function settings(d, ctx) {
       const items = d.settings.filter(s => at(s) === `${c.id}/${x.id}` || at(s).startsWith(`${c.id}/${x.id}/`));
       const body = x.subs ? x.subs.map(y => { const g = items.filter(s => s.section[2] === y.id); return g.length ? (x.inline ? inlineGroup(c, x, y, g, x.id === 'routing' ? guardChip(guardOn(d.guard, r => r.type === 'models' && r.cls === y.id), { tab: 'spend', sub: 'advice' }) : '', d.project, x.id === 'routing' ? ranLine(d, y.id) : '') : g.map(s => row(s, d.project)).join('')) : ''; }).join('') : items.map(s => row(s, d.project)).join('');
       const head = x.id === 'routing' ? routingHead(x, d) : `<h3>${esc(x.label)}${x.help ? ` <span class="help">${esc(x.help)}</span>` : ''}</h3>`;
-      return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}">${head}${x.id === 'capacity' ? capPane(d) : ''}${body}${x.id === 'routing' ? peersPane(d) : ''}</div>`;
+      return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}">${head}${x.id === 'capacity' ? capPane(d) : x.id === 'schedule' ? tickRow(d) : ''}${body}${x.id === 'routing' ? peersPane(d) : ''}</div>`;
     }).join('');
     return `<section class="scat" id="cat-${esc(c.id)}" data-cat="${esc(c.id)}"${c.id === sel ? '' : ' hidden'}><h2>${esc(c.label)}</h2><p class="small mute">${esc(c.help)}</p>${c.id === 'executors' ? listsLine(d) : ''}${subs}</section>`;
   }).join('');

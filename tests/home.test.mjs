@@ -67,8 +67,8 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   const needs = [{ type: 'question', id: 'Q-1', title: 'pick', created: T(8), options: [] }];
   const ev = homeEvents({ thread, runs, merges, opened: new Map([['RUN-8', 41]]), ledger, needs });
   assert.deepEqual(ev.map(e => [e.cat, e.kind]), [
-    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['run', 'run-start'], ['run', 'run-end'],
-    ['run', 'run-start'], ['run', 'run-end'], ['checkin', 'checkin'], ['needs', 'question'], ['run', 'run-end'], ['merge', 'merged'], ['chat', 'stop']]);
+    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['checkin', 'checkin'], ['run', 'run-start'], ['run', 'run-end'],
+    ['run', 'run-start'], ['run', 'run-end'], ['needs', 'question'], ['run', 'run-end'], ['merge', 'merged'], ['chat', 'stop']]);
   // the one merge row is the recorded merge, at GitHub's time; the MERGE run that ended six minutes before it only opened the PR
   assert.deepEqual(ev.filter(e => e.cat === 'merge'), [{ key: 'mDLV-1#1', ts: T(11), cat: 'merge', kind: 'merged', dlv: 'DLV-1', lane: 'gen', stages: ['R1'], pr: 41 }]);
   assert.equal(ev.find(e => e.kind === 'run-end' && e.run === 'RUN-8').pr, 41, 'the MERGE run says which PR it opened');
@@ -89,8 +89,8 @@ test('homeEvents: a run the sweep closed 40 min after it was lost stands in the 
     history: [{ ev: 'start', ts: T(from) }, { ev: 'lost', ts: T(lost), data: { why: 'no heartbeat' } }, { ev: 'end', ts: T(end), data: { outcome: 'crash', why: 'lost: no heartbeat' } }] });
   const other = { id: 'RUN-3', kind: 'run', created: T(1.5), state: 'running', data: { kind: 'checkin' }, history: [{ ev: 'start', ts: T(1.5) }] };
   const ev = homeEvents({ runs: [late('RUN-1', 'worker', 1, 5, 45), late('RUN-2', 'checkin', 2, 6, 46), other], ledger: [{ kind: 'check-in', ts: T(30), headline: 'x', subs: [] }], needs: [{ type: 'question', id: 'Q-1', title: 'pick', created: T(8), options: [] }] });
-  assert.deepEqual(ev.map(e => [e.kind, e.ts]), [['run-start', T(1)], ['run-end', T(5)], ['question', T(8)], ['checkin', T(30)]]);
-  assert.deepEqual([ev[1].outcome, ev[1].why, ev[3].ckrun], ['crash', 'lost: no heartbeat', 'RUN-3']);
+  assert.deepEqual(ev.map(e => [e.kind, e.ts]), [['run-start', T(1)], ['checkin', T(1.5)], ['run-end', T(5)], ['question', T(8)]]);
+  assert.deepEqual([ev[2].outcome, ev[2].why, ev[1].ckrun], ['crash', 'lost: no heartbeat', 'RUN-3']);
 });
 
 test('C2 renderThread on a fixture thread: every card kind, escaped text, shots through /api/file, filters hide by category, action cards disabled until C3', () => {
@@ -114,6 +114,12 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   assert.match(renderThread([], { project: 'kestrel' }), /class="thread-empty/);
 });
 
+// the ping goes out only with notifications on (Settings says which are sent): with them off, three approvals ran out and nothing reached the owner
+test('a waiting approval card says how long it waits and that it denies then, and promises no ping', () => {
+  const h = renderThread([{ key: 'a2', ts: T(1), cat: 'needs', kind: 'approval', id: 'A-1', state: 'pending', title: 't', text: 'x', timeout_min: 30 }], { project: 'p' });
+  assert.equal(/<span class="mute">(waits[^<]*)<\/span>/.exec(h)?.[1], 'waits 30 min, then denies');
+});
+
 // cw-scroll B12 (RM-b-99): the thread's and the panel's buttons that were words only carry one icon before their words, live and disabled
 test('B12 the act buttons each lead with an <svg: Approve once and Deny (live, disabled), Undo (live, disabled), Got it, retryBtn, reloadBtn', () => {
   const svgThen = (h, w) => assert.match(h, new RegExp(`<button[^>]*><svg[^>]*>(?:(?!</svg>).)*</svg>${w.replace(/[()]/g, '\\$&')}</button>`), w);
@@ -126,6 +132,15 @@ test('B12 the act buttons each lead with an <svg: Approve once and Deny (live, d
   svgThen(live, 'Got it'); assert.match(live, /data-act="got-it" data-project="p" data-id="Q-2" data-seen="5"><svg/, 'its data kept');
   for (const [b, w] of [[retryBtn('x'), 'Retry'], [reloadBtn, 'Reload (your text is kept)']]) { assert.equal((b.match(/<svg /g) || []).length, 1, w); svgThen(b, w); }
   assert.notEqual(reloadBtn.match(/<svg[^]*<\/svg>/)[0], retryBtn('x').match(/<svg[^]*<\/svg>/)[0], 'Reload is not the Retry icon');
+});
+
+// "DONE RUN-2029 queued ... position 1" with an Undo and no time stood for a run that had started three hours later and merged that day
+test('a done card has its time, and its Undo goes once its run started: the card says as what', () => {
+  const e = { key: 'c4', ts: T(2), cat: 'chat', kind: 'done', title: 'RUN-2029 queued', lines: ['QUEUED RUN-2029 lane x position 1'], undo: { verb: 'stop', run: 'RUN-2029' }, line: 4 };
+  const card = ctx => threadRow(e, { project: 'p', ...ctx }), words = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(words(card()), `DONE RUN-2029 queued ${fmtTime(T(2))} QUEUED RUN-2029 lane x position 1 Undo`); assert.match(card(), /data-act="undo" data-line="4"/);
+  const over = card({ gone: { 4: 'RUN-2029 started as RUN-2046' } });
+  assert.equal(words(over), `DONE RUN-2029 queued ${fmtTime(T(2))} QUEUED RUN-2029 lane x position 1 RUN-2029 started as RUN-2046`); assert.doesNotMatch(over, /<button/); assert.match(over, /data-rid="RUN-2046"/, 'the run opens from there');
 });
 
 // controller-window E1b: a wake's lines in the thread - his words it carried (qsay, on that question) and one thin "Norn told the controller" row
@@ -201,7 +216,7 @@ const HOME = {
   project: 'kestrel', now: T(60), events: FIX, needs_you: 2,
   status: { running: false, busy: false, segment: 1, executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', ctx: 62000, handoff_k: 110 },
   side: { now: [{ run: 'RUN-411', lane: 'meta-autonomy', state: 'running', ran_min: 38, ctx: 71000 }, { run: 'RUN-413', lane: 'meta-ledger', state: 'queued' }],
-    usage: { used: 38, stop: 95 }, interval_min: 15, paused: false,
+    usage: { used: 38, stop: 95 }, paused: false,
     waiting: [{ id: 'Q-17', type: 'question', title: 'Plan tab forecast', created: T(0) }],
     ruled: [{ id: 'DEC-112', text: 'autonomy R1 first' }], orders: [{ id: 'DIR-15', text: 'no merges 23-07', created: T(0) }] },
 };
@@ -239,8 +254,13 @@ test('C2 /api/home on the fixture state: the thread file, runs, needs, the side 
     assert.equal(d.status.running, false); assert.equal(d.status.ctx, 62000); assert.equal(d.status.handoff_k, 300); assert.equal(d.status.executor, 'claude');
     assert.ok(d.side.now.some(n => n.run === 'RUN-2' && n.state === 'running'));
     assert.ok(d.side.waiting.some(w => w.id === 'Q-1')); assert.ok(d.side.orders.some(o => o.text === 'keep going'));
-    assert.ok(d.side.ruled.some(x => /which/.test(x.text)), 'a decision made today'); assert.equal(d.side.interval_min, 15);
-    assert.equal((await f.get('/api/home?project=kestrel')).data.status.running, false, 'reading the home starts no chat');
+    assert.ok(d.side.ruled.some(x => /which/.test(x.text)), 'a decision made today'); assert.equal(d.side.ruled_more, 0, 'every ruling of today is listed');
+    // 124 rulings on one day, 6 rows and no word of the others
+    for (let n = 0; n < 8; n++) record(f.pa.state, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'gen', question: `which ${n}`, choice: 'a', why: 'cheap' } });
+    const later = (await f.get('/api/home?project=kestrel')).data;
+    assert.deepEqual([later.side.ruled.length, later.side.ruled_more], [6, d.side.ruled.length + 8 - 6], 'the newest six, and how many more');
+    assert.ok(inboxPanel('orders', later.side, { project: 'kestrel' }).includes(`>${later.side.ruled_more} more today: the Records page lists them</div>`));
+    assert.equal(later.status.running, false, 'reading the home starts no chat');
     assert.equal((await f.get('/api/home?project=all')).status, 400, 'one project');
   } finally { await f.done(); }
 });
@@ -443,7 +463,10 @@ test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, 
   const css = dashSrc('css/base.css');
   assert.match(css, /\.ev-runline\{[^}]*\}/); assert.match(css, /\.runline\{[^}]*white-space:nowrap/); assert.match(css, /\.runline \.rnote\{[^}]*text-overflow:ellipsis/);
   assert.match(css, /\.runline \.rdot\{[^}]*background:var\(--accent\);box-shadow:0 0 0 2px var\(--accent-bg\)/, 'B7: the dot is the window head\'s busy mark');
-  assert.match(css.slice(css.lastIndexOf('@media (max-width:700px)')), /\.runline \.rnote\{[^}]*white-space:normal/, 'a phone wraps the note');
+  assert.match(css, /\.runline \.rnote\{[^}]*min-width:4\.5em/, 'how the run ended keeps its room in a narrow window'); assert.match(css, /\.runline>\.aname\{flex-shrink:9999;min-width:18px\}/, 'the worker\'s name gives way before the lane\'s');
+  // a path in the note: its box is at most the line less 3em, so beside a long stage name it had no width and its name broke after every letter
+  assert.match(css, /@media \(min-width:701px\)\{\.runline \.ppath \.pp\{max-width:none\}\.runline \.ppath :is\(\.pw,\.ps\)\{white-space:inherit\}\}/, 'a path in the note stays in the one line and is cut with it');
+  assert.match(css.slice(css.lastIndexOf('@media (max-width:700px)')), /\.runline \.rnote\{flex-basis:\d+em;[^}]*white-space:normal/, 'a phone wraps the note, on a line of its own when little room is left beside the names');
   assert.doesNotMatch(css, /data-cat=run\]|data-cat=merge\]|\.chatview \.tag-run|\.chatview \.tag-merge/, 'no card look of a run row is kept');
   assert.match(css, /\.ev-card\[data-cat=needs\]\{border-left-color:var\(--bad\)\}/, 'what needs the owner keeps its band');
 });

@@ -52,7 +52,7 @@ A file with `use: null` gets no reading that needs use: not measured is never ze
 | `hot_time_share` | 0.01 | a process loads a few hundred files: one that takes a hundredth of the busy time on its own is among the hottest |
 | `fixes_90d` | 3 | three fix landings in 90 days is a pattern, not chance; the warn-on-edit table uses the same count (`WARN_LIMITS.fixes`) |
 | `tangled_min` | 3 | one or two unexplained partners happen in any feature; three is a hidden coupling |
-| `min_store_days` | 14 | a file used every other week (a monthly task, a rare command) needs two weeks to show up |
+| `min_days` | 14 | a file used every other week (a monthly task, a rare command) needs two weeks to show up |
 | `min_runs` | 200 | under 200 runs of the file's source a never-called file may simply be a rare path |
 | `entries` | `engine/bin/norn.mjs`, `engine/lib/supervisor.mjs`, `engine/bin/exit-watch.mjs` | the processes that count their use (the callers of `countProcess`) |
 | `reach_kinds` | `import`, `reexport`, `require`, `dynamic` | the edges that load code at run time; `type` and the Rust/Python kinds do not load server JavaScript |
@@ -66,7 +66,7 @@ owner found useful.
 |---|---|
 | `risk` (hot and often fixed) | (`use.step >= hot_step` OR the file's self time is `hot_time_share` or more of one kind's busy time) AND the signals measured fixes (their commit is the index's, `fixes.status` measured) AND `fixes.n_90d >= fixes_90d` |
 | `split` (big, mostly unused, a few hot functions) | use measured; `lines >= split_lines`; `fns_total >= split_min_fns`; `fns_never / fns_total >= split_never_share`; `called_in > 0`; the fewest functions that hold `split_hot_share` of the file's calls (of its self time when the time store has the file) number `split_max_hot` or fewer. `hot_fns` names them |
-| `delete` (big and never used) | use measured; `lines >= big_lines`; `called_in === 0` and `last === null` (never called since the store began); a data-only file (or one whose shape is unknown): `loaded_in === 0`; the store counted for `min_store_days` days or more and `min_runs` runs or more of the file's source. Under a floor: no reading, `why` "counted for N days: too early to say" (with the runs when they are short) |
+| `delete` (big and never used) | use measured; `lines >= big_lines`; `called_in === 0` and `last === null` (never called since the store began); a data-only file (or one whose shape is unknown): `loaded_in === 0`; the store counted for `min_days` days or more - from the file's own first day when it is younger than the store - and `min_runs` runs or more of the file's source. Under a floor: no reading, `why` "counted for N days: too early to say" (with the runs when they are short) |
 | `tangled` | the file's change partners that no import edge joins in either direction (the graph's edges of `FAN_KINDS`) and that are not its own test (a test named after the file: `<stem>.test.mjs`, `<stem>-x.test.mjs`, `<stem>_test.py`, `test_<stem>.py`, either way round); `tangled_min` or more. `unexplained` names them, strongest partner first. No graph (or one of another commit): not given, `why` says so |
 
 Signals of another commit than the index, or none: no change-based reading (`risk`, `tangled`), `change: null`, and `why` says "the signals
@@ -85,12 +85,14 @@ no reading follow, by lines. Last key: the path. A file with two readings is one
 ```
 { v: 1, commit (the index's sha), as_of (ISO, the run),
   measured: { files (use measured), not_measured, why: { <reason>: n } (most first),
-              use: { since, as_of, days (since the store began), runs: { <source>: n } } | null,
+              use: { since, as_of, days (since the store began), homes, runs: { <source>: n } (of the last 7 days, as every count and
+                time of a row; only a row's `last` is over the whole store) } | null,
               time: { since, as_of } | null, signals (their sha) | null, graph (its commit, 12 hex) | null,
               why_none: [why a whole input is missing] },
   rows: [{ file, lines, tokens, readings: ['risk' | 'split' | 'delete' | 'tangled'],
-           use: { listed, source, runs, called_in, loaded_in, calls, step, last, fns_total, fns_never, data_only, browser } | null,
-           time: { self_us, total_us, share (the largest over the kinds, 4 decimals), kind } | null,
+           use: { listed, source, runs, called_in, loaded_in, calls, step, last, fns_total, fns_never, data_only, browser,
+                  since (the store's first day, or the file's own when it is younger) } | null,
+           time: { self_us, total_us, estimated (docs/code-time.md, `files`), share (the largest over the kinds, 4 decimals), kind } | null,
            change: { landings, fixes: { n_90d, n_365d } | null, partners (count) } | null,
            hot_fns: [[name, line, calls (null: not among the store's 20 most called), self_us | null (null: by calls)]],
            unexplained: [file], why (the reasons joined by '; ') | null }] }
@@ -112,14 +114,14 @@ await readRank(state)                // fs.promises only (the page) -> the store
 The Code page's Heat view (engine/dash/pages/code.mjs, `sub=heat`; `/api/code?part=heat` from codecli.mjs `codeAt`) answers "where should
 I look", top to bottom:
 
-1. **Where the time goes**: the top functions of the code time store (docs/code-time.md); no store: "not measured yet".
+1. **Where the time goes**: the top functions of the code time store (docs/code-time.md), each with its process; no store: "not measured yet".
 2. **Ranked**: `readRank`'s rows with a reading (codeAt drops the others), in rank.json's order. The title line says what was measured, at
-   which commit, as of when, the use since when (days, runs), the time or "time: not measured", and "N files not measured" with the reasons.
-   A row: the file with its reading chips (risk, split, delete, tangled), its lines, its use in words ("called in 3 of 2,140 runs"), its
-   fixes in 90 days and the proof: split's hot functions, tangled's partners no import explains. A file whose use or change was not
-   measured shows "not measured" (with the reason for use) as words in a mute chip, never a 0 or an empty cell. A filter chip per reading
-   (with its count) narrows the list; 40 rows, then "show more". A row opens the file drawer. No rank.json: "not built yet
-   (`norn code rank --write`)".
+   which commit, as of when, "use of the last 7 days (N runs; counted since D)", the time the same way or "time: not measured", and "N
+   files not measured" with the reasons. A row: the file with its reading chips (risk, split, delete, tangled), its lines, its use in
+   words ("called in 3 of 2,140 runs"), its fixes in 90 days and the proof: split's hot functions, tangled's partners no import
+   explains. A file whose use or change was not measured shows "not measured" (with the reason for use) as words in a mute chip, never
+   a 0 or an empty cell. A filter chip per reading (with its count) narrows the list; 40 rows, then "show more". A row opens the file
+   drawer. No rank.json: "not built yet (`norn code rank --write`)".
 3. **Sessions**: the profiles of `norn code time run` (codetimestore.mjs `sessionsAt`), newest first: date, command, seconds, the top
    function with its file and line, the profile's path.
 4. The three outlier lists (size, growth, churn; Tukey fences), unchanged.
@@ -127,9 +129,10 @@ I look", top to bottom:
 ## The command
 
 `norn code rank [--reading R] [--top N] [--json] [--write] [--project P | --state D] [--repo DIR]`: the first line says what was measured,
-since when, how many files are not measured and why, and whether time, change and imports were there; then the rows with a reading (only
-reading R with `--reading`), at most N (default 20), each with its numbers and its `why`. `--json`: the stored object with the rows cut the
-same way. `--write` stores `rank.json` atomically (all rows). Exit 0; 2 usage; 3 no code index.
+the runs of the last 7 days and since when the stores count, how many files are not measured and why, and whether time, change and
+imports were there; then the rows with a reading (only reading R with `--reading`), at most N (default 20), each with its numbers and its
+`why`. `--json`: the stored object with the rows cut the same way. `--write` stores `rank.json` atomically (all rows). Exit 0; 2 usage;
+3 no code index.
 
 ## The tick
 
@@ -151,10 +154,11 @@ stamp line says `use: not read (<why>)`; else `use from the rank at <commit>`. A
   "these N functions hold X % of the file's calls: keep them in one module, move the rest" (of its self time when a count is past the
   store's 20 most called). The grouping (greedy modularity over call edges) is unchanged.
 - **remove** (a fourth kind): a file that reads `delete` and that no file but tests imports in the graph (any edge kind). Its brief names
-  the file, its lines, since when it was never called (the use store's start, its days and runs), the tests that import it, and the checks
-  to run first: `norn code graph dependents <file>`, `git log -1 -- <file>`. A `delete` file that something else still imports is no target
-  (listed n/a with the importers): the brief would be wrong.
+  the file, its lines, since when it was never called (the use store's start or its own first day, the days, the runs of the last 7),
+  the tests that import it, and the checks to run first: `norn code graph dependents <file>`, `git log -1 -- <file>`. A `delete` file
+  that something else still imports is no target (listed n/a with the importers): the brief would be wrong.
 - **Order**: the targets of a hot file (use step >= `hot_step`, or a time share >= `hot_time_share`; a cycle when any of its files is) come
   first, then every remove, then the rest; inside each, today's order (the fix-first rank, the kind, the lines).
 
-The Slop page lists the targets from targets.json as before. No new slop rule: see above.
+The Slop page lists the targets from targets.json with the day they were made: only this command renews them, so the page also says when the
+code index is of a newer commit (the `sha` of warn.json, docs/code-signals.md). No new slop rule: see above.

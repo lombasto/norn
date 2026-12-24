@@ -24,8 +24,8 @@ const srcBtn = (file, line, label) => `<button class="lnk mono small" data-act="
 const ratio = g => `${(g.test_lines / (g.code_lines || 1)).toFixed(2)}:1`;
 const runLink = id => `<button class="lnk mono" ${goAttrs({ tab: 'runs', jump: `node-${id}` })} title="open it on the Runs page">${esc(id)}</button>`;
 function testsNumbers(d) {
-  const gl = (d.git?.points || []).at(-1), al = (d.alerts || []).length, adv = d.advisories, l = d.list;
-  return [{ n: l ? int(l.total) : gl ? int(gl.tests) : '-', label: l ? 'tests' : 'test cases (git)' }, { n: l ? int(l.files) : gl ? int(gl.test_files) : '-', label: 'test files' }, { n: gl ? ratio(gl) : '-', label: 'test lines per code line' },
+  const gl = (d.git?.points || []).at(-1), al = (d.alerts || []).length, adv = d.advisories, c = d.index ?? gl;
+  return [{ n: c ? int(c.tests) : '-', label: d.index ? 'tests' : 'test cases (git)' }, { n: c ? int(c.test_files) : '-', label: d.index ? 'test files' : 'test files (git)' }, { n: gl ? ratio(gl) : '-', label: 'test lines per code line' },
     al ? { n: int(al), label: 'alerts: they need you', cls: 'warn' } : { n: adv ? int(adv.list.length) : '-', label: 'last merge check findings' }];
 }
 function testsAlerts(d) {
@@ -44,7 +44,7 @@ function testsTime(d) {
   const body = g.length ? `<div class="tgrid">${timeChart([{ key: 'tests', label: 'test cases', points: g.map(x => ({ x: x.day, y: x.tests })) }], { days, fmt: int, unit: 'tests', id: 'tests-count', title: 'test cases per day' })}
     ${timeChart([{ key: 'test', label: 'test lines', points: g.map(x => ({ x: x.day, y: x.test_lines })) }, { key: 'code', label: 'code lines', points: g.map(x => ({ x: x.day, y: x.code_lines })) }], { days, fmt: int, unit: 'lines', id: 'tests-lines', title: 'test lines and code lines per day' })}</div>`
     : '<p class="small mute">no history yet</p>';
-  return `<details class="tablecard tfold" id="tests-time"><summary><b>Over time</b> <span class="mute small">test cases and lines per day (git, first parent)${gl ? ` · ${int(gl.tests)} cases, ${ratio(gl)} now` : ''}</span></summary>${body}</details>`;
+  return `<details class="tablecard tfold" id="tests-time"><summary><b>Over time</b> <span class="mute small">test cases and lines per day (git, first parent)${gl ? ` · ${int(gl.tests)} cases, ${ratio(gl)} at ${esc(gl.sha)}, ${esc(gl.day)}` : ''}</span></summary>${body}</details>`;
 }
 // pytest's junit has one time per case, setup and teardown included (junit_duration_report = total): no split is shown, none is made up
 const CI_TIME = 'time on the CI runner in its newest run: pytest\'s junit gives one time per case, setup and teardown included; another machine, so never in one median with this machine\'s';
@@ -54,7 +54,7 @@ const LIST_COLS = [{ key: 'name', label: 'test', html: caseName }, { key: 'file'
   { key: 'runs', label: 'runs', num: true, html: r => (r.runs ? int(r.runs) : '0 <span class="mute small">not run here yet</span>') },
   { key: 'ci', label: 'CI last', num: true, title: CI_TIME, html: r => (r.ci ? `${esc(sec(r.ci.last))} ${chip(r.ci.ok ? 'ok' : 'bad', r.ci.ok ? 'pass' : 'fail')}` : '<span class="mute small">-</span>') },
   { key: 'ci_runs', label: 'CI runs', num: true, title: 'CI runs read for this test (each run of main or of a pull request whose workflow uploaded the norn-junit artifact)', html: r => int(r.ci?.runs ?? 0) }];
-function testsList(d) {
+function testsList(d, { now } = {}) {
   const l = d.list;
   if (!l) return `<div class="card" id="tests-list">${notYet('the test list', '`norn tests index` writes cases.json; the tick starts it')}</div>`;
   const sorts = filterChips('sort', TESTS_SORTS.map(([k, text]) => ({ act: 'tests-sort', data: { sort: k }, on: l.sort === k, text })));
@@ -62,26 +62,26 @@ function testsList(d) {
   // no case has a time, here or in CI: one line says why, in place of a page of zeros (a filter still lists the names)
   const body = l.none && !l.q ? `<p class="small" id="tests-none" style="padding:0 12px">${chip('idle', 'no times')} ${esc(l.none)}</p>`
     : l.rows.length ? fileTable(l.rows, LIST_COLS, { act: 'tests-case', id: 'tests-rows' }) : '<p class="small mute" style="padding:0 12px">no test matches</p>';
-  return `<div class="tablecard" id="tests-list"><h3>Every test <span class="mute small">${int(l.total)} in ${int(l.files)} files · index at ${esc(l.sha ?? '?')}, ${esc(String(l.at).slice(0, 16))} · last, median and runs: this machine's runs; CI: the runner's, apart</span></h3>
+  return `<div class="tablecard" id="tests-list"><h3>Every test <span class="mute small">${int(l.total)} in ${int(l.files)} files · index at ${esc(l.sha ?? '?')}, ${fmtTime(l.at, now)} · last, median and runs: this machine's runs; CI: the runner's, apart</span></h3>
     <div class="tbar"><input type="search" id="tests-q" aria-label="filter by name or file" placeholder="filter: name / file" value="${esc(l.q)}" data-act="tests-filter">${sorts}</div>
     ${body}
     ${l.none && !l.q ? '' : `<p class="small mute" style="padding:0 12px" id="tests-shown">showing ${int(l.shown)} of ${int(l.matched)}${more}</p>`}</div>`;
 }
-const testsSuite = (d, ctx) => testsTime(d) + testsAdv(d, ctx) + testsList(d);
+const testsSuite = (d, ctx) => testsTime(d) + testsAdv(d, ctx) + testsList(d, ctx);
 
 // ---- the test detail drawer ----
 const SPARK = '▁▂▃▄▅▆▇█';
 const spark = ms => { const xs = ms.filter(fin), m = Math.max(...xs, 0); return xs.map(v => SPARK[m > 0 ? Math.min(7, Math.floor(8 * v / m)) : 0]).join(''); };
-function testsCase(d) {
+function testsCase(d, { now } = {}) {
   if (!d.case_id) return '';
   const c = d.case, x = `<button class="ghost tclose" data-act="tests-case-close" aria-label="Close" title="Close (Esc)">&times;</button>`;
   if (!c) return `<aside id="tests-case" class="drawer tcase" aria-label="Test detail"><div class="dh"><b class="mono">${esc(d.case_id)}</b><span class="spacer"></span>${x}</div><p class="small mute">no such test in the index (renamed, or the index is older than it)</p></aside>`;
   const runs = c.runs || [], soleSet = new Set(c.sole || []), others = (c.reaches || []).filter(s => !soleSet.has(s));
   const runsBody = runs.length ? `<div class="small"><span class="mono tspark" aria-hidden="true">${spark([...runs].reverse().map(r => r.ms))}</span> median <b>${esc(sec(c.median))}</b> · max ${esc(sec(c.max))} · ${int(c.fails)} fail${c.fails === 1 ? '' : 's'}</div>
-    <ul class="tlist" id="tests-case-runs">${runs.map(r => `<li><span class="small mute">${esc(String(r.at).slice(0, 16).replace('T', ' '))}</span> ${r.run ? runLink(r.run) : '<span class="mute">a hand run</span>'} <b class="mono">${esc(sec(r.ms))}</b> ${chip(r.ok ? 'ok' : 'bad', r.ok ? 'pass' : 'fail')}</li>`).join('')}</ul>`
+    <ul class="tlist" id="tests-case-runs">${runs.map(r => `<li><span class="small mute">${fmtTime(r.at, now)}</span> ${r.run ? runLink(r.run) : '<span class="mute">a hand run</span>'} <b class="mono">${esc(sec(r.ms))}</b> ${chip(r.ok ? 'ok' : 'bad', r.ok ? 'pass' : 'fail')}</li>`).join('')}</ul>`
     : '<p class="small mute">not run here yet</p>';
   const ci = c.ci, ciBody = ci ? `<div class="small" title="${esc(CI_TIME)}"><span class="mono tspark" aria-hidden="true">${spark([...ci.runs].reverse().map(r => r.ms))}</span> median <b>${esc(sec(ci.median))}</b> · max ${esc(sec(ci.max))} · ${int(ci.fails)} fail${ci.fails === 1 ? '' : 's'} in ${int(ci.count)} run${ci.count === 1 ? '' : 's'} <span class="mute">(setup and teardown included)</span></div>
-    <ul class="tlist" id="tests-case-ci">${ci.runs.map(r => `<li><span class="small mute">${esc(String(r.at).slice(0, 16).replace('T', ' '))}</span> <span class="mono">run ${esc(r.run)}</span> <span class="small mute">${esc(r.event === 'pull_request' ? `pull request ${r.branch ?? ''}` : r.branch ?? '')} ${esc(String(r.sha ?? '').slice(0, 9))}</span> <b class="mono">${esc(sec(r.ms))}</b> ${chip(r.ok ? 'ok' : 'bad', r.ok ? 'pass' : 'fail')}</li>`).join('')}</ul>`
+    <ul class="tlist" id="tests-case-ci">${ci.runs.map(r => `<li><span class="small mute">${fmtTime(r.at, now)}</span> <span class="mono">run ${esc(r.run)}</span> <span class="small mute">${esc(r.event === 'pull_request' ? `pull request ${r.branch ?? ''}` : r.branch ?? '')} ${esc(String(r.sha ?? '').slice(0, 9))}</span> <b class="mono">${esc(sec(r.ms))}</b> ${chip(r.ok ? 'ok' : 'bad', r.ok ? 'pass' : 'fail')}</li>`).join('')}</ul>`
     : '<p class="small mute">no CI run read for it</p>';
   const prot = `<div class="small">reaches <b>${int((c.reaches || []).length)}</b> source files · sole test of <b>${int(soleSet.size)}</b> <span class="mute">(its file's impact)</span></div>
     <p class="small tsrcs">${[...soleSet].map(s => `${srcBtn(s, null, s)} <span class="chip warn">sole</span>`).concat(others.slice(0, 20).map(s => srcBtn(s, null, s))).join(' ')}${others.length > 20 ? ` <span class="mute">+${int(others.length - 20)} more</span>` : ''}</p>`;
@@ -105,14 +105,14 @@ function testsAdv(d, { now } = {}) {
 
 // ---- Impact ----
 const forCmd = d => d.commands?.for ?? 'norn tests for';
-function testsPick(d) {
+function testsPick(d, { now } = {}) {
   const im = d.impact, p = d.picked;
-  const form = `<div class="card" id="tests-impact-pick"><div class="small"><b>Which tests cover a file?</b> <span class="mute">the answer of <span class="mono">${esc(forCmd(d))} &lt;files&gt;</span>, from impact.json${im ? ` (${esc(String(im.at).slice(0, 16))}, ${esc(im.sha ?? '?')})` : ''}</span></div>
+  const form = `<div class="card" id="tests-impact-pick"><div class="small"><b>Which tests cover a file?</b> <span class="mute">the answer of <span class="mono">${esc(forCmd(d))} &lt;files&gt;</span>, from impact.json${im ? ` (${fmtTime(im.at, now)}, ${esc(im.sha ?? '?')})` : ''}</span></div>
     <div class="tpick"><input type="search" id="tests-impact-files" list="tests-srcs" placeholder="source files, comma-separated" value="${esc(p && !p.lane ? p.files.join(', ') : '')}"><button data-act="tests-impact">Which tests?</button></div>
     <datalist id="tests-srcs">${(im?.sources || []).map(s => `<option value="${esc(s)}">`).join('')}</datalist>
     ${d.lanes?.length ? `<div class="tpick"><select id="tests-impact-lane" aria-label="a lane">${d.lanes.map(l => `<option${p?.lane === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select><button data-act="tests-impact-lane">A lane's changed files</button></div>` : ''}</div>`;
   if (!im) return form + `<div class="card" id="tests-impact-out">${notYet('test impact', 'no impact.json in the project state: `norn tests index` writes it')}</div>`;
-  if (!p) return form + `<p class="small mute" id="tests-impact-out">${int(im.sources.length)} source files are covered by the suite: pick one, or a lane.</p>`;
+  if (!p) return form + `<p class="small mute" id="tests-impact-out">${int(im.covered)} source file${im.covered === 1 ? ' is' : 's are'} covered by the suite: pick one, or a lane.</p>`;
   if (p.error) return form + `<div class="card" id="tests-impact-out">${chip('bad', 'refused')} ${esc(p.error)}</div>`;
   return form + `<div class="tablecard" id="tests-impact-out"><h3>${p.lane ? `Lane ${esc(p.lane)}: ${int(p.files.length)} changed file(s)` : `${int(p.files.length)} file(s)`} → <b>${int(p.tests.length)} test file(s)</b></h3>
     ${p.tests.length ? `<p class="small" style="padding:0 12px">${p.tests.map(t => srcBtn(t, null, t)).join(' ')}</p>` : ''}
@@ -122,15 +122,15 @@ function testsPick(d) {
 const IMPACT_COLS = [{ key: 'file', label: 'test file', html: r => srcBtn(r.file, null, r.file) }, { key: 'reaches', label: 'reaches', num: true },
   { key: 'sole', label: 'sole guard of', num: true, html: r => (r.sole.length ? `<details class="tsole"><summary>${int(r.sole.length)}</summary>${r.sole.map(s => `<div>${srcBtn(s, null, s)}</div>`).join('')}</details>` : '0') },
   { key: 'areas', label: 'areas', html: r => esc(r.areas.map(([a, n]) => `${a} (${n})`).join(', ')) }];
-function testsGuards(d) {
+function testsGuards(d, { now } = {}) {
   if (!d.impact) return '';
   const xs = d.files || [], un = d.uncovered || [];
-  return `<div class="tablecard" id="tests-guards"><h3>Test files by what they protect <span class="mute small">impact map at ${esc(d.impact.sha ?? '?')}, ${esc(String(d.impact.at).slice(11, 16))} · per test file: imports are file-level · sole guard = no other test file reaches it</span></h3>
+  return `<div class="tablecard" id="tests-guards"><h3>Test files by what they protect <span class="mute small">impact map at ${esc(d.impact.sha ?? '?')}, ${fmtTime(d.impact.at, now)} · per test file: imports are file-level · sole guard = no other test file reaches it</span></h3>
     ${xs.length ? fileTable(xs, IMPACT_COLS, { id: 'tests-guard-rows' }) : '<p class="small mute" style="padding:0 12px">no test file reaches a source file</p>'}
     <details class="tuncov" id="tests-uncovered"${un.length ? '' : ' hidden'}><summary>Not covered by any test: <b>${int(un.length)}</b> source file${un.length === 1 ? '' : 's'}</summary><p class="small">${un.map(s => srcBtn(s, null, s)).join(' ')}</p></details>
     ${un.length ? '' : '<p class="small mute" style="padding:0 12px">every source file is reached by a test</p>'}</div>`;
 }
-const testsImpact = d => testsPick(d) + testsGuards(d);
+const testsImpact = (d, ctx) => testsPick(d, ctx) + testsGuards(d, ctx);
 
 // ---- Run time (test-diet S1) + per test ----
 const RT_WIN = [['24h', '24 h', 86400e3], ['3d', '3 days', 3 * 86400e3]];
@@ -156,14 +156,14 @@ function testsSlowest(d) {
 const CI_FILE_COLS = [{ key: 'file', label: 'test file', html: r => srcBtn(r.file, null, r.file) }, { key: 'ms', label: 'time', num: true, title: CI_TIME, html: r => esc(sec(r.ms)) }, { key: 'cases', label: 'cases', num: true }];
 const CI_CASE_COLS = [{ key: 'label', label: 'test', html: r => `<b class="tname">${esc(r.label)}</b>` }, { key: 'file', label: 'file', html: r => `<span class="mono small">${esc(r.file)}</span>` },
   { key: 'ms', label: 'time', num: true, title: CI_TIME, html: r => `${esc(sec(r.ms))}${r.ok ? '' : ` ${chip('bad', 'fail')}`}` }];
-function testsCiMain(d) {
+function testsCiMain(d, { now } = {}) {
   const m = d.ci_main;
   if (!m) return '';
-  return `<div class="tablecard" id="tests-ci-main"><h3>Last CI run of ${esc(m.branch ?? 'main')} <span class="mute small">run ${esc(m.run)} · ${esc(String(m.sha ?? '').slice(0, 9))} · ${esc(String(m.at).slice(0, 16).replace('T', ' '))} · ${int(m.cases)} cases, ${esc(sec(m.ms))} of case time${m.fails ? ` · ${int(m.fails)} failed` : ''} · the runner's times (setup and teardown included), slowest first</span></h3>
+  return `<div class="tablecard" id="tests-ci-main"><h3>Last CI run of ${esc(m.branch ?? 'main')} <span class="mute small">run ${esc(m.run)} · ${esc(String(m.sha ?? '').slice(0, 9))} · ${fmtTime(m.at, now)} · ${int(m.cases)} cases, ${esc(sec(m.ms))} of case time${m.fails ? ` · ${int(m.fails)} failed` : ''} · the runner's times (setup and teardown included), slowest first</span></h3>
     <h4 style="padding:0 12px">Slowest test files</h4>${fileTable(m.files, CI_FILE_COLS, { id: 'tests-ci-files' })}
     <h4 style="padding:0 12px">Slowest tests</h4>${fileTable(m.slow, CI_CASE_COLS, { act: 'tests-case', id: 'tests-ci-cases' })}</div>`;
 }
-const testsRuntime = (d, ctx) => testsCiMain(d) + testsRuns(d, ctx) + testsSlowest(d);
+const testsRuntime = (d, ctx) => testsCiMain(d, ctx) + testsRuns(d, ctx) + testsSlowest(d);
 
 const TESTS_PART = { suite: testsSuite, impact: testsImpact, runtime: testsRuntime };
 /** the Tests page: d = testsLoad's answer (the summary + the open view's part + the open case), ctx: { now, testsRt } */
@@ -171,7 +171,7 @@ export function tests(d, ctx = {}) {
   // a project whose suite Norn cannot read: say which suite it is and what still fills, instead of a page of "not measured yet"
   const why = d.suite === false ? `<div class="banner" id="tests-scope">Norn reads node:test suites (tests/*.test.mjs) and pytest suites (tests/test_*.py); this project's tests/ holds neither, so only the charts under <b>Suite</b> and <b>Run time</b> fill: test cases and lines per day from git (refreshed once a day by the tick) and the runs' test time.</div>`
     : !(d.git?.points || []).length && !d.list ? '<div class="banner" id="tests-scope">Nothing yet. The tick fills the charts under <b>Suite</b> from git once a day and indexes the test cases.</div>' : '';
-  return subviewPage('tests', { title: 'Tests', lead: why + testsAlerts(d), numbers: testsNumbers(d), views: TESTS_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : TESTS_PART[d.sub](d, ctx) + testsCase(d) });
+  return subviewPage('tests', { title: 'Tests', lead: why + testsAlerts(d), numbers: testsNumbers(d), views: TESTS_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : TESTS_PART[d.sub](d, ctx) + testsCase(d, ctx) });
 }
 /** the page's data: the summary, the open view's part (Suite: its cap, sort and filter; Impact: a pick in ctx.batch, `lane:<name>` or
  *  `files:a,b`) and the open case (ctx.case, the URL's &case=) */

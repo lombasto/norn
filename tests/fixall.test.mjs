@@ -9,6 +9,7 @@ import { CHECKS } from '../engine/lib/instrchecks.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { guardSummary, fixSheet, fixPick, fixOne } from '../engine/dash/guardparts.mjs';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
+import { setPauses } from '../engine/dash/cells.mjs';
 import { renderRecord } from '../engine/dash/pages/ledger.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -92,6 +93,29 @@ test('the Slop page: Fix all (n) in the action line; the sheet: ticks, two butto
   const sent = renderTab('slop', { ...base, sheet: { ...fixSheet(g), usage }, sheet_sent: { id: 'DEC-9', directive: 'DIR-4', n: 3 } }, { project: 'kestrel' });
   assert.match(sent, /DEC-9[^]*DIR-4/);
   assert.match(sent, /data-act="fixall-send"[^>]* disabled/);
+  // the tick starts it by code, one run after the other, each with its card: 100 findings said "the check-in starts the one fixer run" over "3 fixer runs"
+  const say = h => h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  assert.match(say(html), /The fixer drafts every change\. You get one card per run with the exact text, and you apply it there\./);
+  assert.match(say(sent), /DEC-9 \+ DIR-4: 3 finding\(s\)\. Nothing is edited; the next tick starts the fixer, and each run's card is where you apply\./);
+});
+
+// the Docs reader's fix button tapped -> the words that take its place
+async function docFix() {
+  const { acts } = await import('../engine/dash/pages/context-acts.mjs'), box = {};
+  acts['doc-fix']({ dataset: { id: 'A-3' }, closest: () => box }, { S: { project: 'kestrel' }, post: async () => ({ id: 'DEC-9', directive: 'DIR-4' }), err: assert.fail });
+  await new Promise(r => setImmediate(r));
+  return box.innerHTML.replace(/<[^>]+>/g, '');
+}
+test('Send to the fixer from the Docs reader: the next tick starts it, no check-in', async () => {
+  assert.equal(await docFix(), "sent DEC-9 + DIR-4: the next tick starts the fixer; apply its change from the fixer's card in Slop");
+});
+
+// Slop said "the next tick starts the fixer" below a header that said "Pause everything": a paused tick ends before it starts anything
+test('a fix sent under Pause everything: the first tick after the pause starts the fixer, in Slop and in the Docs reader', async t => {
+  setPauses([{ project: 'kestrel', pause: 'all' }]); t.after(() => setPauses([]));
+  const g = view(), html = renderTab('slop', { ...guardSummary(g), limit: 40, sub: 'fix', fix: { batches: [], nb: 0, n: 0 }, parts_loading: false, sheet: fixSheet(g), sheet_sent: { id: 'DEC-9', directive: 'DIR-4', n: 3 } }, { project: 'kestrel' });
+  assert.match(html.replace(/<[^>]+>/g, ''), /Nothing is edited; the first tick after the pause starts the fixer, and each run's card is where you apply\./);
+  assert.equal(await docFix(), "sent DEC-9 + DIR-4: the first tick after the pause starts the fixer; apply its change from the fixer's card in Slop");
 });
 
 test('after a Send: the sent findings are not offered again, the summary and the page say they are with the fixer', () => {
@@ -149,7 +173,7 @@ test('POST /api/fixall: ONE decision + ONE directive with the ids, the picked wa
     const m = Math.ceil(n / sh.usage.batch); assert.equal(dec.data.runs, m, 'the tap approves the real number of runs (S7)'); assert.ok(dec.data.why.includes(`approves ${m} fixer run(s) of at most ${sh.usage.batch} findings`), dec.data.why); assert.equal(dec.data.usage, sh.usage.line);
     assert.deepEqual(dir.data.findings, dec.data.findings); assert.equal(dir.data.fixall, dec.id);
     assert.match(dir.data.text, new RegExp(`${dec.id}[^]*${dec.data.findings[0]}`));
-    assert.match(dir.data.text, /edits nothing/);
+    assert.match(dir.data.text, /edits nothing; the owner applies them on each run's result card\./); assert.match(dec.data.why, /a change lands only on Apply on its run's result card/);
     assert.match(dir.data.text, /the engine starts the fixer by code \(\d+ runs? of at most \d+ findings \(docs work: runner, claude-sonnet-5-5 medium\)[^)]*\)[^]*never reads these ids/); assert.doesNotMatch(dir.data.text, /One fixer run/, 'the usage is said once');
     const again = await f.post('/api/fixall', body);
     assert.equal(again.status, 409, 'the sheet it was drawn from changed: its findings are with the fixer now');
@@ -252,6 +276,7 @@ test('H6: install from the proposal card - the rule file and the row\'s link in 
     fs.writeFileSync(regF, JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: 'D-no-stash', source: 'CLAUDE.md', text: row.text, class: 'mechanical' }] }));
     const a = guarantorAnswer('```json\n' + JSON.stringify(rule) + '\n```', { row });
     assert.equal(a.state, 'card', a.why); keepProposal(f.pa.state, a);
+    fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), 'Run tests through the runner only.\n\nThis file was split in two.\n');
     const snap = d => fs.readdirSync(d, { recursive: true }).filter(x => !x.split(path.sep).includes('.git')).sort().map(x => [x, fs.statSync(path.join(d, x)).mtimeMs]);
     const before = snap(f.pa.root), decs = () => Object.values(loadState(f.pa.state).items).filter(i => i.kind === 'decision' && ['guarantors', 'register'].includes(i.data?.lane));
     const g = (await f.get('/api/docs?project=kestrel&part=guarantors')).data;
@@ -266,12 +291,16 @@ test('H6: install from the proposal card - the rule file and the row\'s link in 
     assert.ok(r.data.written.every(x => x.startsWith(f.pa.project_dir.split(path.sep).join('/'))), r.data.written.join(', '));
     assert.deepEqual(snap(f.pa.root), before, 'nothing in the repo');
     assert.deepEqual((await f.get('/api/docs?project=kestrel&part=guarantors')).data.proposals, [], 'the card ended');
-    // the register draft: ONE card on Rules, Apply adds its rows to the project's register
-    keepRegisterDraft(f.pa.state, { rows: [{ id: 'D-tests-runner', source: 'CLAUDE.md', side: 'repo', text: 'Run tests through the runner only.', class: 'unchecked', how: 'nothing checks the words' }], prose: {}, dropped: [], sides: {} });
-    assert.equal((await f.get('/api/docs?project=kestrel&part=rules')).data.draft.rows, 1);
+    // the register draft: ONE card on Rules, Apply adds its rows to the project's register. It waits while its file goes on: a sentence that is gone is neither offered nor added
+    const drafted = (id, text) => ({ id, source: 'CLAUDE.md', side: 'repo', text, class: 'unchecked', how: 'nothing checks the words' });
+    keepRegisterDraft(f.pa.state, { rows: [drafted('D-old-suite', 'Never start the old suite by hand.'), drafted('D-tests-runner', 'Run tests through the runner only.')], prose: { 'CLAUDE.md': ['The old suite took an hour.', 'This file was split in two.'] }, dropped: [], sides: { 'CLAUDE.md': 'repo' } });
+    const card = (await f.get('/api/docs?project=kestrel&part=rules')).data.draft;
+    assert.deepEqual([card.rows, card.prose, card.of, card.sample.map(x => x.id)], [1, 1, { rows: 2, prose: 2 }, ['D-tests-runner']]);
     const ap = await f.post('/api/guarantor', { project: 'kestrel', id: 'register', from: 'drafted', to: 'apply', why: 'the rows read right' });
     assert.equal(ap.status, 200, JSON.stringify(ap.data)); assert.equal(ap.data.added, 1);
-    assert.deepEqual(JSON.parse(fs.readFileSync(regF, 'utf8')).rows.map(w => w.id), ['D-no-stash', 'D-tests-runner'], 'rows only added');
+    const reg = JSON.parse(fs.readFileSync(regF, 'utf8'));
+    assert.deepEqual([reg.rows.map(w => w.id), reg.prose], [['D-no-stash', 'D-tests-runner'], { 'CLAUDE.md': ['This file was split in two.'] }], 'rows only added');
+    assert.deepEqual(decs().at(-1).data.rows, ['D-tests-runner'], 'the decision names the rows that were added');
     assert.equal((await f.get('/api/docs?project=kestrel&part=rules')).data.draft, null, 'the card ended');
     assert.deepEqual(snap(f.pa.root), before, 'still nothing in the repo');
   } finally { await f.done(); }

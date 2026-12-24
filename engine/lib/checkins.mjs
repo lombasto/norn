@@ -2,7 +2,7 @@
 //   routine ends   - a run end the policy calls routine (policy.checkin.routine) is handled by code in the tick, never by a model:
 //                    merge_done = a MERGE run ended DONE (its norn done result) -> reviewed; worker_done_stage = a worker DONE with a
 //                    pushed head on an auto-stage lane -> reviewed: mergeq lands its deliverable by code
-//                    (landing.mjs; a failed landing queues the LLM MERGE). Every action is a run review record by: launcher
+//                    (landing.mjs; a failed landing asks for its own run). Every action is a run review record by: launcher
 //                    with { routine, why }. STOPPED / HANDOFF / no-result / an unpushed head / a question by the run: a model.
 //   debounce       - run ends within policy.checkin.debounce_min wake ONE tick (at the oldest new end + the window).
 //   lane levels    - full (today) | on-end (its running / stall / idle facts never wake: a long design run is not re-reviewed
@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
+import { localDay, localMidnight } from './clock.mjs';
 import { readEvents, recordsFile, fold, record, loadState, homeOf, roleAddrIn, RUN_ID_RE } from './records.mjs';
 import { endOf, isWork } from './gate.mjs';
 import { isMergeStage } from './usageguard.mjs';
@@ -63,30 +64,31 @@ export function stageArgs(p, r, rt, cp) {
 // With --json the result is the whole stdout. Only out (for display) joins stdout and stderr: warnings may name other runs.
 // A start takes minutes on a loaded machine (its git checks, up to 1 s each): cut off at 60 s, 8 merge starts in 5 days left no reason behind
 // ("stuck - norn run --queue exit 1:") and one a run nobody ran. ms: a caller's own limit; a child cut off says so first
-export const CLI_MS = 60000, RUN_CLI_MS = 5 * 60000;
+export const cliMs = args => (args[0] === 'run' || args[1] === 'resolve' ? 5 * 60000 : 60000);   // deliverables resolve starts its run in the same call
 export const metaCli = (metaCmd, env = process.env, { ms = null } = {}) => args => {
-  const timeout = ms ?? (args[0] === 'run' ? RUN_CLI_MS : CLI_MS), r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout, windowsHide: true, env });
+  const timeout = ms ?? cliMs(args), r = spawnSync(process.execPath, [metaCmd, ...args], { encoding: 'utf8', timeout, windowsHide: true, env });
   const late = r.error?.code === 'ETIMEDOUT' ? `norn ${args[0]} had no answer after ${Math.round(timeout / 1000)} s: stopped\n` : '';
   return { code: r.status ?? 1, stdout: r.stdout || '', out: `${late}${r.stdout || ''}${r.stderr || ''}`.trim() };
 };
 
 // norn run or deliverables resolve. A missing or malformed result proves neither a dispatch nor a refusal (its child was cut off or killed after it wrote the
-// record): the log of state says - the run of that lane and stage recorded since the call. 8 of 9 plan stages that read "refused" had been queued or started
-export function dispatchRun(cli, args, { state = null } = {}) {
-  const since = Math.floor(Date.now() / 1000) * 1000, arg = f => (args.includes(f) ? args[args.indexOf(f) + 1] : null);   // a record's time is in whole seconds
+// record): the log of state says - the run of that lane and stage (args name them, else the caller) recorded since the call. 8 of 9 plan stages that read "refused" had been queued or started
+const argOf = (args, f) => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
+export function dispatchRun(cli, args, { state = null, lane = argOf(args, '--lane'), stage = argOf(args, '--stage') } = {}) {
+  const since = Math.floor(Date.now() / 1000) * 1000;   // a record's time is in whole seconds
   const { code, stdout, out } = cli([...args, '--json']);
   let x;
   try { x = JSON.parse(stdout); } catch { /* no JSON result: keep the child's diagnostics below */ }
-  if (code === 0 && (x?.status === 'queued' || x?.status === 'started') && typeof x.run === 'string' && RUN_ID_RE.test(x.run)) return { code, run: x.run };
+  if (code === 0 && (x?.status === 'queued' || x?.status === 'started') && typeof x.run === 'string' && RUN_ID_RE.test(x.run)) return { code, run: x.run, ...(x.status === 'started' ? { started: true } : {}) };
   if (code !== 0 && x?.status === 'refused' && x.code === code && x.reason) return { code, reason: x.reason, out: `REFUSED: ${x.reason.text}` };
-  const made = !x && state && arg('--lane') ? Object.values(loadState(state).items).findLast(r => r.kind === 'run' && r.data?.lane === arg('--lane') && r.data.stage === (arg('--stage') ?? undefined) && Date.parse(r.created) >= since) : null;
+  const made = !x && state && lane ? Object.values(loadState(state).items).findLast(r => r.kind === 'run' && r.data?.lane === lane && r.data.stage === stage && Date.parse(r.created) >= since) : null;
   return made ? { code: 0, run: made.id } : { code, out };
 }
 
 /**
  * The tick's code pass over unreviewed ends: every routine one is handled and recorded (run review by: launcher, data { refs, routine,
  * why }). o: { pushed, now }. Returns [{ id, kind, ok, note }]. MERGE-FIRST (3): a routine worker end is never staged as an LLM MERGE
- * any more - mergeq lands its deliverable (landing.mjs); only a failed landing queues a MERGE run.
+ * any more - mergeq lands its deliverable (landing.mjs); only a failed landing asks for a run (its resolve or MERGE).
  */
 export function handleRoutineEnds(state, p, o = {}) {
   const cp = checkinPolicy(p.policy);
@@ -98,7 +100,7 @@ export function handleRoutineEnds(state, p, o = {}) {
     const rt = routineOf(r, { cp, recEvs, mailEvs, pushed: o.pushed || pushedHead, home });
     if (!rt) continue;
     const data = { refs: [r.id], routine: rt.kind, why: rt.why };
-    if (rt.action === 'stage') data.why += ' (mergeq lands it by code: a conflict, red check or slop block queues its MERGE)';
+    if (rt.action === 'stage') data.why += ' (mergeq lands it by code: a conflict queues its resolve run, a red check or slop block its MERGE)';
     record(state, { kind: 'run', ev: 'review', id: r.id, by: 'launcher', data }, { run: null, ...(o.now ? { now: o.now } : {}) });
     out.push({ id: r.id, kind: rt.kind, ok: true, note: 'reviewed' });
   }
@@ -122,20 +124,21 @@ export function debounceOf(gate, { runEvs, minutes, now = Date.now(), minor = []
 }
 
 // ---------- the dashboard line ----------
-/** routine reviews by the launcher per day: { day: n } */
+/** routine reviews by the launcher per day of this PC: { day: n } */
 export function mechanicalByDay(state, { since = 0 } = {}) {
   const out = {};
-  for (const e of readEvents(recordsFile(state, 'run'))) if (e.ev === 'review' && e.by === 'launcher' && e.data?.routine && Date.parse(e.ts) >= since) out[e.ts.slice(0, 10)] = (out[e.ts.slice(0, 10)] || 0) + 1;
+  for (const e of readEvents(recordsFile(state, 'run'))) if (e.ev === 'review' && e.by === 'launcher' && e.data?.routine && Date.parse(e.ts) >= since) { const d = localDay(e.ts); out[d] = (out[d] || 0) + 1; }
   return out;
 }
-/** the dashboard line per day: [{ day, n, mechanical, minor, full }] (n = model check-ins + mechanical ends), newest first */
+/** the dashboard line per day of this PC: [{ day, n, mechanical, minor, full }] (n = model check-ins + mechanical ends), newest first: today so far and
+ * the `days` whole days before it. A window of 7 x 24 hours cut its first day */
 export function checkinDays(state, { now = Date.now(), days = 7 } = {}) {
-  const since = now - days * 86400e3, by = {}, row = d => (by[d] ??= { day: d, n: 0, mechanical: 0, minor: 0, full: 0 });
+  const since = localMidnight(now, -days), by = {}, row = d => (by[d] ??= { day: d, n: 0, mechanical: 0, minor: 0, full: 0 });
   for (const r of Object.values(fold(readEvents(recordsFile(state, 'run'))).items)) {
     if (r.kind !== 'run' || r.data?.kind !== 'checkin') continue;
     const t = Date.parse(r.created);
     if (t < since || t > now) continue;
-    row(r.created.slice(0, 10))[r.data.tick_class === 'minor' ? 'minor' : 'full']++;
+    row(localDay(r.created))[r.data.tick_class === 'minor' ? 'minor' : 'full']++;
   }
   for (const [d, n] of Object.entries(mechanicalByDay(state, { since }))) row(d).mechanical += n;
   return Object.values(by).map(x => ({ ...x, n: x.mechanical + x.minor + x.full })).sort((a, b) => b.day.localeCompare(a.day));

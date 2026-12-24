@@ -11,7 +11,9 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { branchState, branchesView, scanBranches, refreshBranches, readBranches, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch,
   branchSlug, BRANCH_STATES, BranchActError, gitA, dirtyNames, DIRTY_NAMES } from '../engine/lib/branches.mjs';
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
+import { unclosedWork } from '../engine/lib/closure.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -35,8 +37,15 @@ test('branchState: one fixture per state, in plain words', () => {
   assert.equal(s({ lane: { name: 'x', state: 'archived' } }), 'stale', 'archived lane, work not on main');
   assert.equal(s({ lane: { name: 'x', state: 'archived' }, done: true, dlv: true }), 'stale', 'an archived lane waits for no merge, though its last run was DONE');
   const landed = { words: 'PR #7' };
-  assert.equal(s({ landed, lane, done: true, dlv: true }), 'merged', 'its record has this tip merged: a commit git still counts off main was ruled dropped');
+  assert.equal(s({ landed, lane, done: true, dlv: true }), 'merged', 'its record has this tip merged, whatever git still counts off main');
   assert.equal(s({ landed, lane: { name: 'x', state: 'archived' }, dlv: true }), 'stale', 'landed, lane archived: prunable');
+  const dropped = { dec: 'DEC-7', why: 'rebuilt by PR #307' };
+  assert.deepEqual([{}, { lane, done: true, dlv: true }, { lost: 'lane x has runs but no LANE record' }, { lane: { name: 'x', state: 'archived' } }].map(f => branchState({ ...f, dropped, last: NOW - DAY }, { now: NOW })),
+    Array(4).fill({ state: 'stale', why: 'ruled dropped (DEC-7): rebuilt by PR #307' }), 'given up by a ruling: it is not unknown, waits for no merge and is not lost');
+  assert.equal(s({ dropped, landed, lane }), 'merged', 'what landed is said, not the ruling on the rest');
+  // 24 December: "was ruled dropped" stood on a branch of two commits squashed by hand: git counts both off main, and no ruling was ever made
+  assert.deepEqual([{ landed, dropped, lane }, { landed, lane }].map(f => branchState({ ...f, last: NOW - DAY }, { now: NOW }).why),
+    ['it landed (PR #7); what git still counts off main was ruled dropped', 'it landed (PR #7); git counts its commits off main (squashed)']);
   assert.equal(s({ lost: 'lane x has runs but no LANE record' }), 'lost');
   assert.equal(s({ lost: 'last run lost', done: true }), 'lost', 'lost wins over DONE');
   assert.equal(s({}), 'unknown', 'no lane, no deliverable: a hand branch');
@@ -111,7 +120,7 @@ test('scan + view: ancestor and rebased branches read merged, a deliverable on a
   assert.equal(row['norn/new-name'].state, 'awaiting merge', 'tracked by a deliverable');
   assert.deepEqual([row['norn/new-name'].dlv.id, row['norn/new-name'].dlv.via, row['norn/new-name'].dlv.branch], ['DLV-1', 'name', 'feat/new-name'], 'the deliverable tracked on a branch of another name links');
   const det = v.rows.find(r => r.kind === 'worktree');
-  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.equal(det.state, 'stale', 'a merge worktree its ended run left');
+  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.deepEqual([det.state, det.why], ['stale', 'left by RUN-3 (done); its work is on main: prunable'], 'a merge worktree its ended run left');
   // the order: in progress, awaiting merge, unknown, lost, stale, merged
   const order = v.rows.map(r => BRANCH_STATES.indexOf(r.state));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -149,6 +158,23 @@ test('scan: the pull requests are asked again once main moved; past the newest 3
   assert.deepEqual([prs[1], prs[2], prs[3], prs[4], prs[303]], ['open', 'merged', undefined, 'merged', 'merged']);
 });
 
+// 22 December: 58 branches read "-" beside a merged pull request older than the newest 300, and one read the pull request of another branch of its lane
+test('scan + view: a branch in no list has its own pull request asked for once, by its name; what GitHub did not answer reads not read, never none', async () => {
+  const repo = path.join(mkTmp('brv-prn-'), 'repo'); fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); commit(repo, 'a.txt', 'a\n', 'a'); g(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
+  for (const b of ['norn/old', 'norn/none', 'norn/x303']) g(repo, 'branch', b);
+  const pr = (number, headRefName) => ({ number, state: 'MERGED', headRefName, headRefOid: String(number).padStart(40, '0'), url: `https://github.com/o/r/pull/${number}` }), newest = Array.from({ length: 300 }, (_, i) => pr(303 - i, `norn/x${303 - i}`));
+  let asked = [], up = true; const memo = {};
+  const gh = async args => { const at = args.indexOf('--head'), head = at > 0 ? args[at + 1] : null; if (head) asked.push(head); return !up ? null : JSON.stringify(head === 'norn/old' ? [pr(2, 'norn/old')] : head ? [] : args.includes('open') ? [] : newest); };
+  const scan = async () => { asked = []; const facts = await scanBranches(repo, { gh, memo }), v = branchesView({ facts, project: 'p', now: NOW });
+    return [Object.fromEntries(v.rows.map(r => [r.name.slice(5), r.pr ? `#${r.pr.number} ${r.pr.state}` : r.pr_unread ? 'not read' : 'none'])), asked.sort(), facts.prs?.some(p => p.number === 2) ?? null]; };
+  up = false; assert.deepEqual(await scan(), [{ old: 'not read', none: 'not read', x303: 'not read' }, [], null], 'no list at all');
+  up = true; commit(repo, 'b.txt', 'b\n', 'b');
+  assert.deepEqual(await scan(), [{ old: '#2 merged', none: 'none', x303: '#303 merged' }, ['norn/none', 'norn/old'], false], 'the list stays the newest ones: the controller\'s wait tells what appears in it as news');
+  commit(repo, 'c.txt', 'c\n', 'c'); g(repo, 'branch', 'norn/late');
+  assert.deepEqual((await scan())[1], ['norn/late'], 'an answer is kept');
+});
+
 test('refreshBranches: of two scans that overlap the one that started later stays, whichever ends last', async () => {
   const f = setup(), t = Date.now();
   await refreshBranches(f.project, { gh: null, now: t });
@@ -169,6 +195,13 @@ test('view: a branch whose record has its tip merged awaits nothing; a PR in no 
   assert.equal(view([]).two[1], 'open', 'a PR newer than every one listed was opened after the list was read');
 });
 
+test('view: the pull request of a row is its own branch\'s, never the one of its lane\'s other branch', () => {
+  const tip = { sha: 'a'.repeat(40), last: NOW - DAY, author: 'ann', subject: 'feat: x' }, ref = name => ({ name, local: tip, remote: null, merged: false, how: null, ahead: 1, behind: 0 });
+  const facts = { at: new Date(NOW).toISOString(), main: 'main', refs: [ref('norn/cap'), ref('norn/cap-s1b')], worktrees: [], prs: [] };
+  const items = { 'L:cap': { id: 'L:cap', kind: 'lane', state: 'archived', data: {}, history: [] } }, dlvs = [{ id: 'DLV-1', kind: 'deliverable', state: 'open', data: { branch: 'norn/cap-s1b', lane: 'cap' }, history: [{ ev: 'pr', data: { url: 'https://github.com/o/r/pull/284', number: 284 } }, { ev: 'merged', data: { pr: 284 } }] }];
+  assert.deepEqual(Object.fromEntries(branchesView({ facts, items, dlvs, project: 'p', now: NOW }).rows.map(r => [r.name, [r.pr?.number ?? null, r.dlv.id, r.dlv.via]])), { 'norn/cap': [null, 'DLV-1', 'lane'], 'norn/cap-s1b': [284, 'DLV-1', 'branch'] });
+});
+
 // stat-dirty S2: a file written with CRLF under `eol=lf`, added, then turned back to LF is ` M` to `git status` beside an empty `git diff`:
 // the scan counts it clean. The primary checkout holds only such a file; the lane worktree holds one and a content change
 test('scan: a size-only file (line ends turned back) is not dirty - dirty 0 and no files; a content change beside it is counted and named', async () => {
@@ -182,6 +215,28 @@ test('scan: a size-only file (line ends turned back) is not dirty - dirty 0 and 
   const by = Object.fromEntries((await scanBranches(repo, { gh: null, memo: {} })).worktrees.map(w => [path.basename(w.path), w]));
   assert.equal(by.repo.dirty, 0); assert.ok(!('files' in by.repo), JSON.stringify(by.repo));
   assert.deepEqual([by.wt.dirty, by.wt.files], [1, ['g.txt']], JSON.stringify(by.wt));
+});
+
+// 23 December: three clean worktrees whose commit, or the same files, was on main stood in every digest as "commit or rule it by hand; never delete".
+// 24 December: one that held a revert read "prunable" by the same rule: the files a revert gives back are files main had before it
+test('scan + view + unclosedWork: a clean detached worktree at a commit of main, or with the very files of one since, holds no work; one with a commit, a revert or a file of its own does', async () => {
+  const root = mkTmp('brv-det-'), repo = path.join(root, 'repo'), at = n => path.join(root, n); fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); const first = commit(repo, 'a.txt', 'a', 'a'), second = commit(repo, 'b.txt', 'b', 'b'), third = commit(repo, 'c.txt', 'c', 'c');
+  const own = (tree, ...on) => g(repo, 'commit-tree', tree + '^{tree}', ...on.flatMap(p => ['-p', p]), '-m', 'merge: main into norn/x');   // a commit main never got
+  g(repo, 'checkout', '-q', '-b', 'norn/x', first); const x = commit(repo, 'x.txt', 'x', 'feat: x'); g(repo, 'checkout', '-q', 'main');
+  for (const [n, sha] of [['on-main', first], ['same-files', own(second, first)], ['took-main', own(third, first, third)], ['own-commit', own(x, first)], ['reverts-c', own(second, third)], ['own-file', second]]) g(repo, 'worktree', 'add', '-q', '--detach', at(n), sha);
+  fs.writeFileSync(path.join(at('own-file'), 'wip.txt'), 'wip');
+  const v = branchesView({ facts: await scanBranches(repo, { gh: null }), project: 'p', now: NOW });
+  assert.deepEqual(Object.fromEntries(v.rows.filter(r => r.kind === 'worktree').map(r => [r.name, [r.state, r.why]])), {
+    '(detached) on-main': ['stale', 'its work is on main: prunable'], '(detached) same-files': ['stale', 'its work is on main: prunable'],
+    '(detached) took-main': ['stale', 'its work is on main: prunable'], '(detached) reverts-c': ['unknown', 'a detached worktree no run names'],
+    '(detached) own-commit': ['unknown', 'a detached worktree no run names'], '(detached) own-file': ['unknown', 'a detached worktree no run names'] });
+  assert.deepEqual(unclosedWork(v, { now: NOW }).filter(r => r.kind === 'worktree').map(r => [r.name, r.why]),
+    [['(detached) own-file', '1 uncommitted file, detached HEAD; nothing carries it'], ['(detached) own-commit', 'detached HEAD; nothing carries it'], ['(detached) reverts-c', 'detached HEAD; nothing carries it']]);
+  // git does not say which files a commit holds: nothing is proven, also with two commits of main that hold the same ones
+  g(repo, 'commit', '-q', '--allow-empty', '-m', 'empty');
+  const mute = (args, ...o) => (args[0] === 'rev-parse' && args[1].endsWith('^{tree}') ? Promise.resolve(null) : gitA(args, ...o));
+  assert.deepEqual((await scanBranches(repo, { gh: null, git: mute })).worktrees.filter(w => w.merged).map(w => path.basename(w.path)), ['on-main', 'own-file'], 'only the two whose commit is on main');
 });
 
 // lane-state S4b (CHECK-C2.md section 3, item 5): "dirty" names what is uncommitted and branches.json stays small - a line per dirty worktree
@@ -200,6 +255,40 @@ test('home b: a lane L:b/rm7 owns norn/rm7 (never "no LANE record"); its newest 
   const items = { 'L:b/rm7': { id: 'L:b/rm7', kind: 'lane', state: 'active', data: { name: 'rm7' }, history: [] }, 'RUN-b-3': run(3, 'lost'), 'RUN-b-12': run(12, 'exited', { outcome: 'done' }) };
   const row = branchesView({ facts, items, home: 'b', project: 'p', now: NOW }).rows[0];
   assert.deepEqual([row.lane, row.run.id, row.state], [{ name: 'rm7', state: 'active' }, 'RUN-b-12', 'awaiting merge'], row.why);
+});
+
+// 22 December: 87 of the 104 branches that read "not part of a lane" had one. The middle part of norn/b/rm7 was only taken for the project's name, never for a home's
+test('the lane of a branch: norn/<home>/<lane> of this home or another one, with or without the project; else the lane the scan saw end on it; no lane at another home\'s name', () => {
+  const tip = { sha: 'a'.repeat(40), last: NOW - DAY, author: 'ann', subject: 'feat: x' }, ref = (name, more) => ({ name, local: tip, remote: null, merged: true, how: 'on main', ahead: 0, behind: 3, ...more });
+  const facts = { at: new Date(NOW).toISOString(), main: 'main', worktrees: [], prs: [], refs: [...['norn/b/rm7', 'norn/b/p/rm7', 'norn/p/rm7', 'norn/a/rm7', 'norn/c/rm7', 'norn/b/w1-runs', 'hand/x'].map(n => ref(n)), ref('norn/ci-fix-45', { ran: 'a/ci-fix' }), ref('fix/reland', { ran: 'a/relands' })] };
+  const lane = (id, state) => [`L:${id}`, { id: `L:${id}`, kind: 'lane', state, data: {}, history: [] }];
+  const items = { ...Object.fromEntries([lane('b/rm7', 'archived'), lane('a/rm7', 'active'), lane('a/ci-fix', 'active')]), 'RUN-b-1': { id: 'RUN-b-1', kind: 'run', state: 'exited', data: { lane: 'w1-runs' }, history: [] } };
+  const row = Object.fromEntries(branchesView({ facts, items, home: 'b', project: 'p', now: NOW }).rows.map(r => [r.name, [r.lane && `${r.lane.name} ${r.lane.state}`, r.why]]));
+  const rm7 = ['rm7 archived', 'its work is on main, lane rm7 archived: prunable'], none = 'its work is on main, no open lane: prunable';
+  assert.deepEqual(row, { 'norn/b/rm7': rm7, 'norn/b/p/rm7': rm7, 'norn/p/rm7': rm7, 'norn/a/rm7': ['a/rm7 active', 'its work is on main; lane a/rm7 is still active'], 'norn/c/rm7': [null, none], 'hand/x': [null, none],
+    'norn/ci-fix-45': ['a/ci-fix active', 'its work is on main; lane a/ci-fix is still active'], 'norn/b/w1-runs': ['w1-runs gone', none], 'fix/reland': ['a/relands gone', none] });
+});
+
+// 22 December: 16 branches whose work was ruled dropped read "not part of a lane" or "its work is not on main", with Open PR and Adopt into a lane
+test('view: a branch ruled dropped at its tip says so and offers neither a pull request nor a lane; a ruling at an older tip counts no more', () => {
+  const sha = 'a'.repeat(40), ref = name => ({ name, local: null, remote: { sha, last: NOW - DAY, author: 'ann', subject: 'feat: x' }, merged: false, how: null, ahead: 3, behind: 9 });
+  const facts = { at: new Date(NOW).toISOString(), main: 'main', github: 'o/r', worktrees: [], prs: [], refs: [ref('fix/one'), ref('fix/two')] };
+  const drop = (id, branch, tip) => [id, { id, kind: 'decision', state: 'in-force', data: { why: 'rebuilt by PR #307', drop: { branch, tip } }, history: [] }];
+  const rows = branchesView({ facts, items: Object.fromEntries([drop('DEC-1', 'fix/one', sha), drop('DEC-2', 'fix/two', 'b'.repeat(40))]), project: 'p', now: NOW }).rows;
+  assert.deepEqual(rows.map(r => [r.name, r.state, r.why, r.acts]), [['fix/two', 'unknown', 'not part of a lane', ['pr', 'adopt']], ['fix/one', 'stale', 'ruled dropped (DEC-1): rebuilt by PR #307', []]]);
+});
+
+test('refreshBranches + view: a branch whose name holds no lane is the lane\'s whose run ended on it last, at either home; a check-in owns none', async () => {
+  const root = mkTmp('brv-ran-'), [repo, S, A] = ['repo', 'b', 'a'].map(d => path.join(root, d));
+  for (const d of [repo, S, A]) fs.mkdirSync(d);
+  for (const [d, id] of [[S, 'b'], [A, 'a']]) fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a' }) + '\n');
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); commit(repo, 'a.txt', 'a\n', 'a');
+  for (const b of ['fix/by-hand', 'norn/ci-fix-45', 'audit-state']) g(repo, 'branch', b);
+  const ran = (state, lane, branch, kind = 'worker') => record(state, { kind: 'run', ev: 'end', id: record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind, executor: 'claude', lane } }).id, by: 'launcher', data: { exit: 0, outcome: 'done', branch } });
+  ran(S, 'first', 'fix/by-hand'); ran(S, 'rework', 'fix/by-hand'); ran(S, 'checkin', 'audit-state', 'checkin'); ran(A, 'ci-fix', 'norn/ci-fix-45');
+  fs.mkdirSync(path.join(S, 'homes', 'a', 'copy'), { recursive: true }); fs.copyFileSync(path.join(A, 'runs.jsonl'), path.join(S, 'homes', 'a', 'copy', 'runs.jsonl'));
+  const facts = await refreshBranches({ name: 'p', root: repo, state: S, deliverables: { repo } }, { gh: null });
+  assert.deepEqual(Object.fromEntries(branchesView({ facts, items: loadState(S).items, home: 'b', project: 'p' }).rows.map(r => [r.name, r.lane?.name ?? null])), { 'fix/by-hand': 'rework', 'norn/ci-fix-45': 'a/ci-fix', 'audit-state': null });
 });
 
 test('row actions: delete a merged branch (Undo restores it), refuse an unmerged one; remove a clean worktree (Undo adds it back); adopt', async () => {
@@ -239,15 +328,15 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
     { project: 'p', name: 'norn/a', kind: 'branch', where: 'both', diverged: false, ahead: 2, behind: 1, last: NOW - DAY, author: 'ann', subject: 'feat: a', merged: false, how: null,
       worktree: { path: 'C:/x/wt/a', dirty: 3, missing: false, primary: false }, lane: { name: 'a', state: 'active' }, run: { id: 'RUN-4', state: 'running', outcome: null }, dlv: null, pr: { number: 7, state: 'open', url: 'https://github.com/o/r/pull/7' }, state: 'in progress', why: 'a run is running or queued on it', acts: [] },
     { project: 'p', name: 'hand/b', kind: 'branch', where: 'remote', diverged: false, ahead: 1, behind: 0, last: NOW - 3 * DAY, author: 'bob', subject: 'wip', merged: false, how: null,
-      worktree: null, lane: null, run: null, dlv: null, pr: null, state: 'unknown', why: 'not part of a lane', acts: ['pr', 'adopt'], pr_new: 'https://github.com/o/r/compare/main...hand/b?expand=1' },
+      worktree: null, lane: null, run: null, dlv: null, pr: null, pr_unread: true, state: 'unknown', why: 'not part of a lane', acts: ['pr', 'adopt'], pr_new: 'https://github.com/o/r/compare/main...hand/b?expand=1' },
     { project: 'p', name: 'norn/c', kind: 'branch', where: 'local', diverged: false, ahead: 0, behind: 5, last: NOW - 20 * DAY, author: 'ann', subject: 'feat: c', merged: true, how: 'on main',
-      worktree: null, lane: null, run: null, dlv: { id: 'DLV-9', via: 'name', branch: 'feat/c' }, pr: null, state: 'stale', why: 'its work is on main, no lane: prunable', acts: ['delete'] },
+      worktree: null, lane: null, run: null, dlv: { id: 'DLV-9', via: 'name', branch: 'feat/c' }, pr: null, state: 'stale', why: 'its work is on main, no open lane: prunable', acts: ['delete'] },
   ];
   const d = { sub: 'branches', rows, states: BRANCH_STATES, counts: { 'in progress': 1, unknown: 1, stale: 1 }, scans: [{ project: 'p', at: new Date(NOW - 5 * 60000).toISOString(), error: null }] };
   const html = renderTab('lanes', d, { project: 'p', now: NOW });
   for (const id of ['lanes-sub-lanes', 'lanes-sub-branches', 'lanes-sub-worktrees']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /aria-pressed="true" class="strong">Branches/);
-  assert.match(html, /scanned 5 min ago/);
+  assert.ok(html.includes(`scanned ${fmtTime(d.scans[0].at, NOW)}`), 'the time of the scan: its age stood still on an open page');
   assert.match(html, /data-act="br-state" data-state="awaiting merge"/);
   assert.match(html, /data-act="br-where" data-where="remote"/);
   assert.match(html, /<option value="a">a<\/option>/, 'the lane filter lists the lanes in the rows');
@@ -256,6 +345,7 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
   assert.match(html, /href="https:\/\/github.com\/o\/r\/compare\/main...hand\/b\?expand=1"/);
   assert.match(html, /DLV-9<\/span> <span class="mute">tracked as feat\/c/);
   assert.match(html, /3 uncommitted/);
+  assert.deepEqual([...html.matchAll(/<td data-label="PR">(.*?)<\/td>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim()), ['#7 open', 'not read', '-'], 'none is not the same as not read');
   // filters: only unknown, origin only
   const f2 = renderTab('lanes', d, { project: 'p', now: NOW, br: { states: new Set(['unknown']), where: 'remote', lane: '' } });
   assert.ok(f2.includes('hand/b') && !f2.includes('norn/a</b>') && !f2.includes('norn/c</b>'));
@@ -263,8 +353,9 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
   const w = renderTab('lanes', { ...d, sub: 'worktrees' }, { project: 'p', now: NOW });
   assert.ok(w.includes('norn/a</b>') && !w.includes('hand/b</b>'));
   // not scanned yet
-  const e = renderTab('lanes', { sub: 'branches', rows: [], states: BRANCH_STATES, counts: {}, scans: [{ project: 'p', at: null, error: null }] }, { project: 'p', now: NOW });
-  assert.match(e, /Not scanned yet/); assert.match(e, /data-act="br-scan"/);
+  const none = project => renderTab('lanes', { sub: 'branches', rows: [], states: BRANCH_STATES, counts: {}, scans: [{ project: 'p', at: null, error: null }] }, { project, now: NOW }), e = none('p'), a = none('all');
+  assert.match(e, />Not scanned yet: the next tick scans, or press Scan now\.</); assert.match(e, /data-act="br-scan"/);
+  assert.match(a, />Not scanned yet: the next tick scans\.</); assert.doesNotMatch(a, /Scan now/, 'no button under All projects: the words name none');
   // the Lanes sub-view still shows the lane table
   const l = renderTab('lanes', { sub: 'lanes', lanes: [] }, { project: 'p', now: NOW });
   assert.match(l, /No LANE records/); assert.match(l, /lanes-sub-branches/);

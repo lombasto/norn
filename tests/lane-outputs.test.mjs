@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, summaryLine, ownerAsks, cutoffOf, lanePrs, stageWhere, notesDirOf, laneRuns, laneAsks } from '../engine/lib/laneout.mjs';
+import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, findingsOf, ownerAsks, cutoffOf, lanePrs, stageWhere, notesDirOf, laneRuns, laneAsks } from '../engine/lib/laneout.mjs';
 import { laneIndex } from '../engine/lib/laneindex.mjs';
 import { postRunAsks, sweepAsks, applyRulings, askedAlready } from '../engine/lib/runasks.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -46,10 +46,10 @@ test('walkOutputs + groupOutputs: every file with size, time and the run whose w
   }
   const old = new Date('2026-11-01T10:30:00Z');
   fs.utimesSync(path.join(dir, 'shots/a.png'), old, old);
-  const files = await walkOutputs(dir);
-  assert.equal(files.length, 6);
+  const { files, cut } = await walkOutputs(dir);
+  assert.equal(files.length, 6); assert.equal(cut, null, 'every file is listed');
   assert.equal(files.find(f => f.rel === 'data/raw.csv').size, 3);
-  const runs = [{ id: 'RUN-1', created: '2026-11-01T10:00:00Z', history: [{ ev: 'end', ts: '2026-11-01T11:00:00Z' }] }, { id: 'RUN-2', created: new Date(Date.now() - 60e3).toISOString(), history: [] }];
+  const runs = [{ kind: 'run', id: 'RUN-1', created: '2026-11-01T10:00:00Z', history: [{ ev: 'end', ts: '2026-11-01T11:00:00Z' }] }, { kind: 'run', id: 'RUN-2', created: new Date(Date.now() - 60e3).toISOString(), history: [] }];
   const g = groupOutputs(files, runs);
   assert.deepEqual(g.map(x => x.group), ['report', 'briefs', 'images', 'data']);
   assert.deepEqual(g[0].files.map(f => f.rel), ['AUDIT.md', 'NOTES.md']);
@@ -57,13 +57,39 @@ test('walkOutputs + groupOutputs: every file with size, time and the run whose w
   assert.equal(g[2].files[0].run, 'RUN-1', 'written in RUN-1\'s window');
   assert.equal(g[0].files[0].run, 'RUN-2', 'written now: the running RUN-2');
   assert.equal(writerOf('2026-10-01T00:00:00Z', runs), null, 'before any run');
-  assert.deepEqual(await walkOutputs(path.join(dir, 'missing')), []);
+  assert.deepEqual(await walkOutputs(path.join(dir, 'missing')), { files: [], cut: null });
+});
+
+// a list of 400 files read as the whole of a folder that holds 3,980, and 54 of the 170 at its top, the notes among them, were not in it (23 December)
+test('walkOutputs: a folder\'s own files before those of its sub-folders, and a list that leaves files out says so', async () => {
+  const fake = tree => { const at = d => d.split(/[\\/]/).slice(2).reduce((x, k) => x[k], tree);
+    return { readdir: async d => Object.entries(at(d)).map(([name, v]) => ({ name, isDirectory: () => v !== 1, isFile: () => v === 1 })), stat: async () => ({ size: 1, mtimeMs: 0 }) }; };
+  const n = k => Object.fromEntries(Array.from({ length: k }, (_, i) => [`f${i}.csv`, 1])), walk = async tree => { const { files, cut } = await walkOutputs('/n', { fsp: fake(tree) }); return [files.length, files.slice(0, 2).map(f => f.rel), cut]; };
+  const says = 'Not every file is listed: the list stops at 400 files and 2 folders down.', top = { 'NOTES.md': 1, 'PLAN.md': 1 };
+  assert.deepEqual(await walk({ data: n(399), ...top }), [400, ['NOTES.md', 'PLAN.md'], says]);
+  assert.deepEqual(await walk({ data: n(398), ...top }), [400, ['NOTES.md', 'PLAN.md'], null], 'exactly 400');
+  assert.deepEqual(await walk({ a: { b: { c: { 'deep.txt': 1 }, 'b.txt': 1 } }, 'NOTES.md': 1 }), [2, ['NOTES.md', 'a/b/b.txt'], says]);
+  assert.deepEqual(await walk({ a: { b: { c: {} } }, 'NOTES.md': 1 }), [1, ['NOTES.md'], null], 'an empty folder holds no file');
 });
 
 test('notesDirOf: the newest run\'s NOTES folder, else <state>/notes/<lane>', () => {
   const items = { 'RUN-3': { id: 'RUN-3', kind: 'run', data: { lane: 'a', notes: '/x/notes/a-S2/NOTES.md' } }, 'RUN-9': { id: 'RUN-9', kind: 'run', data: { lane: 'a', notes: '/x/notes/a/NOTES.md' } } };
   assert.equal(notesDirOf('/s', 'a', items), path.resolve('/x/notes/a'));
   assert.equal(notesDirOf('/s', 'b', items), path.resolve('/s/notes/b'));
+});
+
+// a resolve run writes its conflict notes to <state>/resolve/, beside every other lane's: an opened lane listed 58 of them as its own outputs (23 December)
+test('notesDirOf: a landing run\'s notes are not the lane\'s - the folder of its newest other run, else <state>/notes/<lane>', () => {
+  const r = (id, lane, stage, notes) => [id, { id, kind: 'run', data: { lane, stage, notes } }];
+  const items = Object.fromEntries([r('RUN-3', 'a', 'S2', '/s/notes/a/NOTES.md'), r('RUN-9', 'a', 'resolve', '/s/resolve/DLV-4-ab12-cd34-NOTES.md'), r('RUN-10', 'a', 'MERGE', '/s/merges/a.md'), r('RUN-11', 'b', 'resolve', '/s/resolve/DLV-5-ab12-ef56-NOTES.md')]);
+  assert.deepEqual(['a', 'b'].map(l => notesDirOf('/s', l, items)), [path.resolve('/s/notes/a'), path.resolve('/s/notes/b')]);
+});
+
+test('writerOf: a queue entry wrote nothing - the run whose window holds the file, else none', () => {
+  const end = ts => [{ ev: 'end', ts }], q = (id, state) => ({ kind: 'run', id, state, created: '2026-12-21T11:00:00Z', history: [] });
+  const runs = [{ kind: 'run', id: 'RUN-1993', state: 'exited', created: '2026-12-21T10:50:00Z', history: end('2026-12-21T11:30:00Z') }, q('RUN-1997', 'filled'), q('RUN-1998', 'withdrawn'), q('RUN-1999', 'queued')];
+  assert.equal(writerOf('2026-12-21T11:23:00Z', runs), 'RUN-1993', 'its window holds the file: an entry has no end, so its own never closed');
+  assert.equal(writerOf('2026-12-21T18:00:00Z', runs), null, 'after the last run: no run wrote it');
 });
 
 // ---------- the summary ----------
@@ -74,7 +100,16 @@ test('ownerSummary: the LAST "Summary for the owner" / "For the owner" section, 
   assert.equal(ownerSummary('# x\n## For the owner, in ten lines\n- one\n## Next\n').text, '- one');
   assert.equal(ownerSummary('# x\n## Summary for the owner\nold\n## RUN 2\n### Summary for the owner (10 lines)\nnew\n').text, 'new', 'the newest run\'s');
   assert.equal(ownerSummary('# x\n## Open for the owner\n- a\n'), null);
-  assert.equal(summaryLine(NOTES), '|---|---|', 'its last non-empty line');
+});
+
+// seven of eleven waiting lanes read "No 'Summary for the owner' in the lane's NOTES.md" beside a stage's NOTES-S4d.md that held one; an eighth showed NOTES.md's, five days old,
+// under a line that called it the newest run's own (23 December)
+test('findingsOf: the summary of the newest notes file of the lane that holds one, with the file, its time and the run that wrote it', async () => {
+  const at = h => `2026-12-16T${h}:30:00.000Z`, sum = t => `# x\n## For the owner\n${t}\n`, texts = { 'NOTES.md': sum('old'), 'NOTES-S2.md': sum('newer'), 'NOTES-S3.md': '# nothing for the owner\n', 'PLAN.md': sum('a plan'), 'data/NOTES.md': sum('data') };
+  const files = [['NOTES.md', '10'], ['NOTES-S2.md', '12'], ['NOTES-S3.md', '14'], ['PLAN.md', '15'], ['data/NOTES.md', '16']].map(([rel, h]) => ({ rel, path: `/n/${rel}`, size: 1, mtime: at(h) })), read = async p => texts[p.slice(3)] ?? null;
+  const run = (id, h) => ({ kind: 'run', id, state: 'exited', created: `2026-12-16T${h}:00:00Z`, history: [{ ev: 'end', ts: `2026-12-16T${h}:50:00Z` }] }), f = await findingsOf(files, [run('RUN-7', '10'), run('RUN-8', '12'), run('RUN-9', '14')], read);
+  assert.deepEqual([f.text, f.file, f.at, f.run], ['newer', 'NOTES-S2.md', at('12'), 'RUN-8']);
+  assert.equal(await findingsOf(files.slice(2), [], read), null, 'no notes file of the lane holds one');
 });
 
 // ---------- the asks: one fixture per heading form ----------
@@ -125,7 +160,7 @@ test('cutoffOf: the CLI\'s "Background tasks still running ... stopping them" li
   assert.equal(cutoffOf('exit=0'), null);
 });
 
-test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / dropped; every PR of the lane, newest first', () => {
+test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / dropped; every PR of the lane, newest first, and what is on main with no PR on record', () => {
   const items = { 'RUN-5': { id: 'RUN-5', kind: 'run', state: 'queued', data: { lane: 'a' }, history: [] }, 'RUN-6': { id: 'RUN-6', kind: 'run', state: 'exited', end: { outcome: 'done' }, data: { lane: 'a-s2' }, history: [{ ev: 'end', ts: 'x' }] } };
   const R = { items: { 'RM-40': { id: 'RM-40', horizon: 'next' } } };
   assert.equal(stageWhere({ key: 'S1', state: 'queue', ref: 'RUN-5' }, { items }).where, 'queued as RUN-5');
@@ -138,10 +173,24 @@ test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / d
   const q = { 'RUN-1': run('RUN-1', 'filled', { fill: { next: 'RUN-2' } }), 'RUN-2': run('RUN-2', 'exited', { end: { outcome: 'handoff' }, resume: { next: 'RUN-3' } }), 'RUN-3': run('RUN-3', 'exited', { end: { outcome: 'stopped' } }), 'RUN-4': run('RUN-4', 'withdrawn') };
   const of = (ref, place) => stageWhere({ key: 'S1', state: 'queue', ref }, { items: q, work: r => (r.id === 'RUN-3' ? { where: place } : null) }).where;
   assert.deepEqual([of('RUN-1', 'landed'), of('RUN-1', 'review'), of('RUN-1', 'off'), of('RUN-4')], ['merged (RUN-3)', 'on main, not reviewed yet (RUN-3)', 'RUN-3 ended stopped', 'withdrawn (RUN-4)']);
+  // 23 December: two plans' S1 read "merged" by the name of a run that only looked again and made no commit: the lane rule names the run that made them (made_by). A probe's only run landed
+  // nothing, and one stopped before it made a commit is not done
+  const at = { 'RUN-6': ['S1', 'done', { where: 'landed', made_by: 'RUN-5' }], 'RUN-7': ['S0', 'done', { where: 'none' }], 'RUN-8': ['S2', 'stopped', { where: 'none' }] }, looked = Object.fromEntries(Object.entries(at).map(([id, [stage, outcome]]) => [id, run(id, 'exited', { data: { lane: 'a', stage }, end: { outcome } })]));
+  assert.deepEqual(['RUN-6', 'RUN-7', 'RUN-8'].map(ref => stageWhere({ key: at[ref][0], state: 'launched', ref }, { items: looked, work: r => at[r.id][2] }).where), ['merged (RUN-5)', 'done, no commit (RUN-7)', 'RUN-8 ended stopped']);
   assert.equal(stageWhere({ key: 'S3', state: 'later', ref: 'RM-40' }, { R }).where, 'on the roadmap as RM-40, horizon next');
   assert.equal(stageWhere({ key: 'S4', state: 'drop' }).where, 'dropped');
   const rows = [{ id: 'DLV-1', lane: 'a', branch: 'norn/a', state: 'merged', prs: [{ number: 12, state: 'merged', merged_at: 't' }, { number: 9, state: 'closed' }] }, { id: 'DLV-2', lane: 'a', branch: 'norn/ci-fix', state: 'done', prs: [{ number: 14, url: 'u', state: 'open' }] }, { id: 'DLV-3', lane: 'b', prs: [{ number: 1 }] }];
   assert.deepEqual(lanePrs(rows, 'a').map(p => [p.number, p.state, p.dlv]), [[14, 'open', 'DLV-2'], [12, 'merged', 'DLV-1'], [9, 'closed', 'DLV-1']]);
+  // the work of 37 archived lanes is on main with no PR on record: git found it there, and no event names the PR that brought it
+  assert.deepEqual(lanePrs(['merged', 'installed', 'reverted', 'done'].map((state, i) => ({ id: `DLV-${4 + i}`, lane: 'c', branch: 'norn/c', state, prs: [] })), 'c'), ['DLV-4', 'DLV-5'].map(dlv => ({ on_main: true, dlv, branch: 'norn/c' })));
+  // 23 December, cache-warm: "#553 merged" and beside it "DLV-b-199 on main, no pull request on record", which #553 had landed: the tick latched that merge from git, and the branch scan knows its PR
+  const got = { id: 'DLV-9', lane: 'd', branch: 'norn/d', state: 'merged', run: 'RUN-9', merged_at: '2026-12-06T03:02:37Z', prs: [] }, unknown = { on_main: true, dlv: 'DLV-9', branch: 'norn/d' };
+  const scan = (pr, on_main = 'yes') => ({ 'RUN-9': { own: 4, on_main, took: on_main === 'yes' ? { sha: '7ecb520d', at: '2026-12-06T03:01:50.000Z', pr } : null } });
+  assert.deepEqual(lanePrs([got], 'd', scan(553)), [{ number: 553, url: null, state: 'merged', merged_at: '2026-12-06T03:01:50.000Z', dlv: 'DLV-9', branch: 'norn/d' }], 'the PR and its merge, as the scan has them');
+  assert.deepEqual([lanePrs([got], 'd', scan(null)), lanePrs([got], 'd', scan(553, 'no')), lanePrs([got], 'd')], [[unknown], [unknown], [unknown]], 'no source knows it');
+  assert.deepEqual(lanePrs([got, { ...got, id: 'DLV-8', run: 'RUN-8', prs: [{ number: 553, url: 'u', state: 'merged' }] }], 'd', scan(553)).map(p => [p.number, p.dlv]), [[553, 'DLV-8']], 'a PR that another deliverable of the lane names is listed once');
+  assert.equal(lanePrs([got, { ...got, id: 'DLV-8' }], 'd', scan(553)).length, 1, 'and so is one that took two of them, neither naming it');
+  assert.deepEqual(lanePrs([got], 'd', scan(null, 'none')), [], 'its run made no commit: nothing of it went to main');
 });
 
 // ---------- the asks reach the Inbox ----------
@@ -199,7 +248,6 @@ test('a "not queued" list asks which brief to queue (only the briefs no run took
   const [q] = qs(state);
   assert.deepEqual(q.data.options.map(o => o.text), ['Queue brief-fast.md (ranked first)', 'Queue none of them now']);
   assert.deepEqual(laneAsks(loadState(state).items, 'audit').map(a => [a.id, a.open, a.ask]), [[q.id, true, true]]);
-  assert.equal(summaryLine(fs.readFileSync(path.join(dir, 'NOTES.md'), 'utf8')), 'Ranked briefs, not queued: `brief-fast.md`, `brief-S1.md`, `brief-gone.md`.');
 });
 
 test('applyRulings: an answered ask that names a stage brief is written into the brief once', () => {
@@ -216,8 +264,8 @@ test('applyRulings: an answered ask that names a stage brief is written into the
 
 // ---------- the dashboard's parts ----------
 test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; fileViewer per kind', () => {
-  const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: ownerSummary(NOTES), status_line: 'last line', cutoff: ['Measure'],
-    plan: { run: 'RUN-1', title: 'Decide: audit plan', open: 1, stages: [{ key: 'S1', title: 'outputs', where: 'on the roadmap as RM-40, horizon next', by: 'dashboard', at: '2026-11-19T10:00:00Z' }] },
+  const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: { ...ownerSummary(NOTES), file: 'NOTES-S1.md', at: '2026-11-19T09:00:00Z', run: 'RUN-1' }, status_line: 'last line', cutoff: ['Measure'],
+    plan: { run: 'RUN-1', title: 'Plan of audit', open: 1, stages: [{ key: 'S1', title: 'outputs', where: 'on the roadmap as RM-40, horizon next', by: 'dashboard', at: '2026-11-19T10:00:00Z' }] },
     asks: [{ id: 'Q-3', title: 'audit: S1', open: false, state: 'answered', answer: { choice: 'default', text: 'details', by: 'owner', at: '2026-11-19T11:00:00Z' } }],
     prs: [{ number: 12, url: 'https://github.com/o/r/pull/12', state: 'merged', merged_at: '2026-11-19T12:00:00Z', dlv: 'DLV-1', branch: 'norn/audit' }],
     outputs: [{ group: 'report', label: 'Report', files: [{ rel: 'AUDIT.md', path: '/s/notes/audit/AUDIT.md', size: 2048, mtime: '2026-11-19T09:00:00Z', run: 'RUN-1' }] }], written: [] };
@@ -226,11 +274,14 @@ test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; f
   assert.match(h, /<strong>Lanes<\/strong>/);
   // lane-state S2a: the subject run's own last summary line and the work its CLI cut off sit under the Findings heading
   assert.match(h, /<h4>Findings<\/h4><div class="lane-status small mute" title="the run's own last summary line"><span class="prose pinline">last line<\/span><\/div><div class="lane-cut small"><span class="chip warn">background work cut off: Measure<\/span><\/div>/);
+  assert.match(h, /<\/span><\/div><p class="small mute">NOTES-S1\.md · [^·<]+ · RUN-1<\/p><div class="lane-find">/, 'whose findings they are, and of when');
+  assert.match(laneDetail({ ...d, findings: null }), /<p class="small mute">No 'Summary for the owner' in the lane's notes\.<\/p>/);
   // ui-pass S4: the details sit in the open row under its story: what happens next is the row's own line, the rulings its Decided line,
   // the PRs its Landed line (tests/lanes-page.test.mjs S4) - none said a second time here
   assert.doesNotMatch(h, /Q-3|PR #12/);
   assert.match(h, /S1<\/b> outputs - on the roadmap as RM-40, horizon next/); assert.match(h, /picked by dashboard/);
   assert.match(h, /data-act="lane-file" data-path="\/s\/notes\/audit\/AUDIT.md">AUDIT.md<\/button> <span class="mute">2.0 KB · [^·]+ · RUN-1/);
+  assert.match(laneDetail({ ...d, outputs_cut: 'Not every file is listed.' }), /<h4>Outputs [^\n]*?<\/h4><p class="small mute">Not every file is listed\.<\/p><h4>Report/);
   assert.match(fileViewer({ name: 'a.png', path: 'C:/s/a.png', image: true }, { project: 'p' }), /<img class="fileview-img" alt="a.png" src="\/api\/file\?project=p&amp;path=C%3A%2Fs%2Fa.png">/);
   assert.match(fileViewer({ name: 'A.md', path: '/s/A.md', text: '# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nx\n```\n' }), /<h1[^>]*>T<\/h1>[\s\S]*<table>[\s\S]*<code/);
   const src = fileViewer({ name: 'run.sh', path: '/s/run.sh', text: 'echo <a>\nexit', code: 'sh' });

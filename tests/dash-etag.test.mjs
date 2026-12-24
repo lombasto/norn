@@ -17,6 +17,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createGet, samePaint, mayKeep, guardDue } from '../engine/dash/home.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 
 // one connection per request (the fixture's own rule, CI-44593815866); the raw text, as a 304 has none to parse
 const raw = (url, headers = {}) => new Promise((res, rej) => { http.get(url, { agent: false, headers }, x => { let t = ''; x.setEncoding('utf8');
@@ -158,11 +159,12 @@ test('a synced project with one other home, nothing changed: /api/settings and /
     for (const u of US) { const a = await raw(f.url + u); assert.equal(a.status, 200, a.text.slice(0, 300)); first.push(a); }
     const [s, l] = first.map(a => JSON.parse(a.text));
     assert.deepEqual([s.sync.homes.map(h => h.home), l.homes.rows.map(r => r.home)], [['b'], ['b']], 'both list the other home');
-    // no lag on the server's clock: the newest record's time, and each page counts the lag from it on its own clock
+    // no lag on the server's clock: the newest record's time, and each page prints it (a lag counted at the paint stood still while the answer stayed 304)
     const t = s.sync.homes[0].newest_at, now = Date.parse(t) + 600e3;
     assert.deepEqual([Object.keys(s.sync.homes[0]).sort(), Object.keys(l.homes.rows[0]).sort(), l.homes.rows[0].newest_at], [['ahead_s', 'home', 'newest_at'], ['ahead_s', 'head', 'home', 'newest_at'], t]);
-    assert.match(renderTab('settings', s, { now, setCat: 'sync', project: 'kestrel' }), /home <b>b<\/b> <span class="mute">last record 10 min ago/, 'Settings > Sync');
-    assert.match(renderTab('ledger', l, { now, project: 'kestrel' }), /<td class="id">[0-9a-f]{10}<\/td><td>10 min<\/td>/, 'the Ledger page\'s Homes block');
+    const sync = renderTab('settings', s, { now, setCat: 'sync', project: 'kestrel' }), homes = renderTab('ledger', l, { now, project: 'kestrel' });
+    assert.ok(sync.includes(`home <b>b</b> <span class="mute">last record ${fmtTime(t, now)}</span>`), 'Settings > Sync');
+    assert.equal(/<th>last record<\/th>[^]*?<td class="id">[0-9a-f]{10}<\/td><td>([^<]*)<\/td>/.exec(homes)?.[1], fmtTime(t, now), 'the Ledger page\'s Homes block');
     await new Promise(r => setTimeout(r, 5000));
     for (const [i, u] of US.entries()) {
       const b = await raw(f.url + u, { 'if-none-match': first[i].etag });

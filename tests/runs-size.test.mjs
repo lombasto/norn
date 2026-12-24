@@ -52,7 +52,7 @@ function shape(f) {
     fs.writeFileSync(notes, STATED(n) ? `# ${lane} S${n}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => (done || i <= 4 ? `${i}. done - ${long('commit', 6)}` : i === 5 ? `${i}. not done - left for the next stage` : '')).filter(Boolean).join('\n')}\n` : `# ${lane} S${n}\n${long('built', 30)}\n`);
     evs.push({ ts: iso(end - 1500000), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane, stage: `S${n}`, model: 'claude-opus-5-5', effort: 'high', brief, notes, dwarf: DW[n % DWARVES] } });
     evs.push({ ts: iso(end), id, kind: 'run', ev: 'end', to: 'exited', by: 'launcher', run: null, data: { exit: 0, outcome: done ? 'done' : 'stopped', why: long('ended', 6),
-      checklist: done ? { done: 6, total: 6, not_done: 0, not_stated: 0 } : { done: 4, total: 6, not_done: 1, not_stated: 1 } } });
+      stated: done ? { done: 6, total: 6, not_done: 0, not_stated: 0 } : { done: 4, total: 6, not_done: 1, not_stated: 1 } } });
   }
   fs.appendFileSync(runsF, evs.map((e, i) => JSON.stringify({ v: 1, seq: seq0 + 1 + i, ...e }) + '\n').join(''));
 }
@@ -140,7 +140,7 @@ test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane c
     }
     const res = result(open({ key, v: await get(`/api/run?project=kestrel&run=${one.id}`) })), fb = full.closure.branch;
     assert.match(res, /<span class="mute">own commits<\/span><span>[^<]+<\/span>/, 'loaded: own commits from the details');
-    assert.match(res, fb ? new RegExp(`<span class="mute">branch</span><span><span class="mono">${fb.name}`) : /<span class="mute">branch<\/span><span>none/, 'loaded: the branch with its name');
+    assert.match(res, fb ? new RegExp(`<span class="mute">branch</span><span><span class="mono">${fb.name}`) : /<span class="mute">branch<\/span><span>not recorded/, 'loaded: the branch with its name, or that its end names none');
     assert.match(res, /<span class="mute">worktree<\/span>/, 'loaded: the worktree'); assert.ok(!res.includes('undefined') && !res.includes('rd-loading'), 'loaded: no undefined, no loading line');
   } finally { await f.done(); }
 });

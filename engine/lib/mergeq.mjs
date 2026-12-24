@@ -293,7 +293,7 @@ function gateJunit(gate, addopts, say) {
 
 /**
  * One merge-queue pass (the tick runs it after the fill; code only): merge main into every idle branch behind it, then land by code (landing.mjs:
- * its pull request; a failure queues its MERGE run). Returns { updates, land (landPass: { landed, fallback, why, skips }) | null, why }.
+ * its pull request; a failure asks for its resolve or MERGE run). Returns { updates, land (landPass: { landed, fallback, why, skips }) | null, why }.
  * o: { stateDir, project, locksDir, git, now, acquire (runs.acquireLock), gateRunner (runGate), cli, gh, hbMs }
  */
 export async function mergeqRun(o = {}) {

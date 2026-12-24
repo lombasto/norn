@@ -16,8 +16,8 @@ Questions and the owner's cards are answered in the controller window's inbox pa
 window's bar carries the one needs-you count. The strip's needs count and slow word, a question chip, a Lanes row's Answer, a Tests alert and a `#q=Q-n` link open the controller window's inbox panel (`cwindow.mjs`
 `question`, the act `cw-panel`), and a MAIL chip opens Records with Mail on. A page with views (Slop, Context, Tests) shows its view switch on its own title
 line, never as a row under the bar. One run URL: `?tab=runs&run=RUN-n` opens that run's feed; every Feed link goes there.
-The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree) shows the page's
-running count (its cap, reserve and merge slot are the Workers box's, never repeated), usage vs the weekly guard and the hourly cap, the next check-in and the needs-you count; in the norn look as the three Norns.
+The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree; `stripPainter` draws it again on the page's clock, so a time in it that passes is said to have passed) shows the page's
+running count (its cap, reserve and merge slot are the Workers box's, never repeated), usage vs the weekly guard and the hourly cap, the next check-in (its latest time, as the last tick left it: the end of its quiet window and one more tick; a change brings it sooner) and the needs-you count; in the norn look as the three Norns.
 The bar paints from the static page list before any fetch. `ui.mjs` registers each page in `PAGES` with its loader, renderer,
 stream keys, project scope and any page query, selection and action handlers. `shell.mjs` derives `PAGE_KEYS` and builds the
 counted action table (`pageActions` rejects duplicate names). A `pulse` refreshes the strip only; a record refetches the open
@@ -58,10 +58,12 @@ setup --apply` beside it) is taken the same way. No restart.
   `Total` = all projects). Beside them, when another home is synced, the synced sessions (`syncedArea`, header-agents S8): a sync mark
   and `Synced sessions` (with the count), then a line for each of the two first homes - running first (the busiest first), then stale,
   then idle - with its mark, name, the n/max of its busiest project (that project's max there, else that home's machine cap; the bare
-  count when it published no caps), the project and its lane at work (`idle` when none), the age of its numbers (amber with a `stale` tag
-  when stale); the other homes are `+n more`, amber with `n stale` when a hidden one is stale. Then the totals line is named after this
-  home instead of `Total`. Below 1280 px the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge;
-  on a phone it leaves the closed box. A click on a home's line (or its row in the open list) opens that home's panel (`homePanel`, S9:
+  count when it published no caps), the project and its lane at work (`idle` when none) and, when it is stale, an amber tag with the age
+  of its numbers (`stale 42m`; a fresh home's age is in the tooltip, the list and the panel); the other homes are `+n more`, amber
+  with `n stale` when a hidden one is stale. Then the totals line is named after this home instead of `Total`. Below 1280 px, and where
+  the header has no room for the lines (`index.html` `foldSynced`: it takes 1290 to 1660 px, by the project's name, the lane and the
+  look), the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge; on a phone it leaves the closed box.
+  A click on a home's line (or its row in the open list) opens that home's panel (`homePanel`, S9:
   a row per synced project with its n/max, each run under it with lane, stage, role, queued and age; why when stale; no link to its runs,
   the Runs page has none for another home); `+n more` or the folded count opens every synced session (`allPanel`: a row per home, a
   click opens its panel). Esc, a click outside or a project change closes it, the focus back on its button; on a phone it is a sheet. Open, one row
@@ -74,7 +76,8 @@ setup --apply` beside it) is taken the same way. No restart.
   Check-ins box (status time in local time, check-ins on / paused, tick running, live, on one line; Pause / Resume, Run tick now);
   the cog (Settings, with Look and Theme inside). On a phone the Workers box takes a header row of its own (its list a sheet from
   the bottom) and the Check-ins box sits behind More. Every time on the dashboard
-  is the browser's local time (`cells.mjs` `fmtTime` / `fmtDate`). The tab title shows `(n)` when something needs you.
+  is the browser's local time (`cells.mjs` `fmtTime` / `fmtDate`). What the next tick starts reads "the first tick after the pause" while its
+  project is under Pause everything (`cells.mjs` `nextTick`; each strip answer words the open page again). The tab title shows `(n)` when something needs you.
 - The controller window (`cwindow.mjs`, no page since X2c): the controller chat and the check-in thread beside every page - docked on a desktop at the first open, a bar above the tabs on a phone.
   Its inbox panel (Needs you, Now, Orders, Resolved) answers questions; under all projects the window shows the panel only, every project's questions.
 - Tests: the suite, its cases (`&case=` opens one), sort and search; Code: the code map (`&file=` opens one file). Both read a file's text from `GET /api/source`.
@@ -87,33 +90,47 @@ setup --apply` beside it) is taken the same way. No restart.
   of runs that wait for other runs, landing next (finished work heading to main, in merge order).
 - Spend: one screen - the last 24 h, the window total, runs, the guard and the top 5 spenders; Details opens the drawer with every
   breakdown (by lane, lane and stage, agent CLI, day, kind of work, check-ins, tokens) and the forecast (from `norn plan`). The
-  advice icon shows the open model-advice cards. With API billing, the last 24 h of spend against the daily cap.
+  advice icon shows the open model-advice cards. With API billing, which has no weekly limit, the last 24 h of spend against the
+  daily cap in place of every % of the week: ~ marks a sum with an estimate in it (a run at work, or one cut off before the CLI
+  wrote its cost), and a sum says how many runs recorded no cost.
 - Roadmap (`norn road`): themes and items with a status derived from the linked lanes, runs and records (never typed); a tree
-  or a board, filters, and the unplaced work that has no item yet.
-- Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane),
-  Running, Stopped, Waiting (queued lanes in fill order), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there; on main they read shipped, under Old), Parked and Done
-  today folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
-  bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),
+  or a board, filters, and this home's unplaced work that has no item yet. An item reads "queued" until its first run starts,
+  then "building" with a run live or queued and "started, nothing running" with neither. `next:` names the first declared
+  stage no run has carried, as `norn road next` does; with none the row says how what is left ended ("S3 ended stopped").
+  `2/5 stages DONE` leaves out the runs that only brought the work to main (a merge, a resolve, a fix of a red check), unless
+  the item lists one among its stages. A stage whose last run did not end done is over all the same when its work is on main, a record drops it, rules it landed or
+  counts it done at its commit, or another run went on with it and is done. A declared stage that ran in lettered parts (S2a,
+  S2c of S2) names them in place of "planned" and stays open until the item's stages say otherwise: no record tells which
+  part was the last. An item with no work of its own whose items are all over says so ("under it: 3 shipped") and stays open
+  too: what is filed under it need not be the whole of it.
+- Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane; a question every idle lane waits for is a row of its own),
+  Running, Stopped, Waiting (the queued lanes in fill order, then the others, newest activity first), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there, and their runs, cost and notes are not read here; on main they read shipped, under Old), Parked and Done,
+  last 24 h folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
+  bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, the six newest runs by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),
   the PR track (done -> PR -> merged -> installed) and at most 3 actions. The chevron opens the lane in place (its run chain, one line per stage, each run
   marked hand-off, round n or fresh start; the brief checklist, why slow, the goal and its links); Esc closes it. No strip legend: the words are in the bead titles and the ? popover. Under 700 px a row is a card.
   A new project's first task and setup gaps on top.
   Planned (lanes-planned S3) = roadmap items with work left and no run queued or running, in the roadmap's order (horizon now, next, none,
   later): horizon now drawn, the others folded one line each with its count; a row is the item's chip (opens it in the Roadmap), its title,
-  its lanes as `L:` chips, its next stage and why it has not started. No strip, track or action: it is not a lane yet.
+  its lanes as `L:` chips, its next stage (by its code, S3; a declared line without one is said whole) and why it has not started (the
+  state of a lane open for it, else the lane that ran it last). No strip, track or action: it is an item, not a lane.
 - Runs: every running, queued and recent run as a tree (main session + subagents, Codex runs), tokens and context from the transcripts.
-  Running first (newest start first), then queued, then ended (latest end first). Columns `ran` (start to end, or to now while it
-  runs; `queued for` on a queued run) and `ended` (how long ago). Chips filter by state (running / queued / finished / failed),
-  kind (worker / check-in / helper / talk) and project, a box by lane, and the window of ended runs (2 h / 12 h / 24 h / all today);
+  Running first (stalled, slow, then the rest; newest start first in each), then the queue in fill order (project by project), then
+  ended (latest end first). The `age` column: how long it ran (start to end, or to now), how long ago it ended; how long a queued run
+  has waited. Chips filter by state (running / need a look / queued / finished / failed), kind (worker / check-in / helper) and
+  project, a box by lane, and the window of ended runs (2 h / 12 h / 24 h / all today);
   the view lives in the URL (`&state=`, `&kind=`, `&proj=`, `&lane=`, `&window=`).
 - Where the work is (run-closure S4, look C): every ended worker run carries its closure (`engine/lib/closure.mjs`, from the records
   and the cached `branches.json`; no git in a poll). Runs shows two columns after `lane · stage`: `ahead / behind` (its branch against
   main, or "branch gone") and `work`, the verdict as a mark and words (`cells.mjs` `closureCell`): check in a ring = closed (made no
-  commit, or its commits are on main), arrow in a ring = carried (a run, an open PR or a deliverable carries commits not on main),
-  triangle = lost or off main (needs a look), square = uncommitted files (never the check, even at 0 ahead), the muted ring =
+  commit, or its commits are on main), arrow in a ring = carried (a run, an open PR or a deliverable carries commits not on main; the
+  words say when that deliverable is parked or refused, and why), triangle = lost or off main (needs a look; a PR closed without a
+  merge, or a merge reverted on main, leaves the work there), square = uncommitted files (never the check, even at 0 ahead), the muted ring =
   dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
-  ended · reviewed by which refs (or waits for review) · what followed (its run id opens that run); the drawer's Result adds own
-  commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
-  and stays listed whatever the window (at most 50, oldest first, then "n more").
+  ended · who reviewed it and what that review names (or waits for review) · what followed (its run id opens that run; that nothing
+  did is said only of a badly ended run whose work is open); the drawer's Result adds own commits, branch ("none": a merge run's
+  worktree stands on no branch; "not recorded": its end record names none), worktree and the facts' age past 20 min. An ended run that
+  is dirty, lost or off main counts under "need a look" and stays listed whatever the window (at most 50, oldest first, then "n more").
 - Every status a run has (runs-look S1, DIR-a-112): `runShowsOf` is the run's statuses, its primary (running, queued, finished, failed)
   first and "need a look" after it when it needs one (`lookOf`: a stalled or slow pace, a usage alarm, a dirty / lost / off-main
   closure). The row's state cell stacks both chips, each state chip counts every run that carries it, and the filter matches any of
@@ -144,7 +161,7 @@ The dashboard says these words and only these; a count of the same thing comes f
   Answered questions (waiting for the next check-in), model advice and an enforce card already
   asked for (its directive exists) are listed in the inbox panel for information but are not counted. ONE count: `terms.mjs` `needsYou` - the status strip, the window's bar and its Inbox button, the page
   title, the controller window's "needs you" filter and the project picker all show it (`tests/dash-counts.test.mjs`). Pending chat approvals in the controller thread
-  are counted beside it by name ("+ n to approve").
+  are counted beside it by name ("+ n to approve"). The Roadmap says it of an item only for a linked question among those rows; an item held by a parked lane reads "parked".
 - **Finding**: one open problem a check reports (instruction files, memory, rules, docs, tests, models, code checks). The **Slop** page
   lists every open finding; "slop" names the page, never a count. A **new finding** is one at warn level (medium or high) first seen
   since the last baseline - the Slop count, SloppaChoppa's line and his badge all say "new finding". A code finding explains
@@ -186,7 +203,7 @@ share is `cx.use(name)`. A key in two modules or a use of a name no module has s
   browser modules, `/pages/*`, `/css/*`, `/vendor/*` (by their folder's listing: a new page module needs no line), `/norn/*`
 
 `/api/lanes` answers `{ lanes, planned, backlog, archived_n }` (`&archived=1`: `{ lanes }`, the archived rows alone). `planned` = the Planned group's rows (`engine/lib/planned.mjs`
-`plannedRows` over the roadmap tree the dashboard holds, each with its `project`): `{ item, title, parent, horizon, rev, status, stage, left,
+`plannedRows` over the roadmap tree the dashboard holds, each with its `project`): `{ item, title, parent, horizon, rev, status, stage, says, left,
 lanes: [{ lane, group }], reason, startable, place, next, project }`; `null` until a shown project's first tree is built (the page says the
 roadmap is not read yet), a project whose tree is not in adds no row.
 `/api/timing`: the server's own timings - requests slower than 1 s and event-loop stalls over 250 ms (with the requests that ran in
@@ -199,7 +216,7 @@ Norn (default; `engine/dash/norn/`: pixel kit, 9-slice panels, palette lock to `
 Norn vocabulary (display only; tab ids, routes, record kinds, paths and the CLI are unchanged): the bar is the same plain bar as
 classic (the Norn group frames left the bar in UX review 2); the title says Norn and the header shows the wordmark; empty lists show
 the empty-state art. In the Norn look the header's status strip is the strip of the three Norns (RM-18 S2), each part in its colour: Urd
-(landed today, usage), Verdandi (running, a link to Runs; parked; the slop meter, a link to Slop), Skuld (need you, opens the controller window's inbox panel; queued; the next check-in). The picked art is vendored in `norn/art/` (source + name map in
+(landed by the lanes today, usage), Verdandi (running, a link to Runs; parked; the slop meter, a link to Slop), Skuld (need you, opens the controller window's inbox panel; queued; the next check-in). The picked art is vendored in `norn/art/` (source + name map in
 its README). The classic look keeps the plain "norn" title and no art.
 
 ## Tests

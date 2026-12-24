@@ -1,6 +1,6 @@
 // macOS launchd LaunchAgent (D13): StartInterval; AbandonProcessGroup keeps the detached supervisor alive.
-// GOLDEN-FILE TESTED ONLY (no macOS machine) - to be labelled so in the README (S8).
-import { generic, jobArgv, realIo, readOwner } from './common.mjs';
+// TESTED BY GOLDEN FILE AND INJECTED CALLS ONLY (no macOS machine) - to be labelled so in the README (S8).
+import { generic, jobArgv, realIo, readOwner, MAY_FAIL } from './common.mjs';
 
 const x = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 export function plan(o) {
@@ -23,6 +23,8 @@ ${jobArgv(o).map(a => `    <string>${x(a)}</string>`).join('\n')}
 </dict>
 </plist>
 `;
-  return { files: [{ path: file, content }], install: [['launchctl', 'load', '-w', file]], remove: [['launchctl', 'unload', '-w', file], ['rm', file]] };
+  // launchctl leaves a loaded job as it is, with exit 0 (its manual): unloaded first, or an install at another interval stays without effect
+  // until the next login. Not with -w: that would mark the job disabled, also when the load after it fails
+  return { files: [{ path: file, content }], install: [['launchctl', 'unload', file, ...MAY_FAIL], ['launchctl', 'load', '-w', file]], remove: [['launchctl', 'unload', '-w', file], ['rm', file]] };
 }
 export default { ...generic(plan, (o, io = realIo) => io.exists(plan(o).files[0].path) && io.run('launchctl', ['list', o.name]).status === 0), owner: readOwner(o => plan(o).files[0].path) };

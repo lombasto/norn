@@ -24,6 +24,7 @@
 // server; a server per scenario would cost the file a minute. And the Runs row of a run stopped from outside says the intent of its
 // stop as its lane line does, never a bare "killed" (CHECK-C2 section 3 item 8).
 // reads: engine/lib/result.mjs, engine/lib/progress.mjs, engine/lib/deliverables.mjs
+process.env.TZ = 'UTC';   // the lane's words say this PC's day and time (clock.mjs): pin the zone these expectations are written in
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -31,12 +32,13 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
-import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld } from '../engine/lib/lanestate.mjs';
+import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld, workOn } from '../engine/lib/lanestate.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { claimFree } from '../engine/lib/tick.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
 import { copyFile, loadState, laneName, record } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
+import { runClosure } from '../engine/lib/closure.mjs';
 import { isMergeStage } from '../engine/lib/usageguard.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { lanes as lanesPart } from '../engine/dash/pages/lanes.mjs';
@@ -51,6 +53,7 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { projectFile } from './helpers/dash-fixture.mjs';
 import { readResult } from '../engine/lib/result.mjs';
 import { noteAutoTry } from '../engine/lib/deliverables.mjs';
+import { noteMqWhy } from '../engine/lib/mqwhy.mjs';
 import { runProgress } from '../engine/lib/progress.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -65,8 +68,8 @@ const NORN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => 
 function doneByNorn(b, lane, { brief, items, notes, notes_h, stage = 'S1', h = -10 }) {
   const id = b.run(lane, null, { stage, brief: `briefs/${brief}.md`, h }), spec = { brief: b.brief(brief, items), notes: b.notes(lane, notes, notes_h), stage }, k = JSON.stringify([items, notes, stage]);
   if (!counted.has(k)) { fs.mkdirSync(path.join(b.state, 'runs'), { recursive: true }); fs.writeFileSync(path.join(b.state, 'runs', `${id}.spec.json`), JSON.stringify(spec));
-    execFileSync(process.execPath, [NORN, 'done', '--run', id, '--state', b.state], { env: NORN_ENV, stdio: 'ignore', windowsHide: true }); counted.set(k, readResult(path.join(b.state, 'results', id), { run: id })?.checklist); }
-  b.end(id, 'done', h + 0.5, { checklist: counted.get(k) }); return id;
+    execFileSync(process.execPath, [NORN, 'done', '--run', id, '--state', b.state], { env: NORN_ENV, stdio: 'ignore', windowsHide: true }); counted.set(k, readResult(path.join(b.state, 'results', id), { run: id })?.stated); }
+  b.end(id, 'done', h + 0.5, { stated: counted.get(k) }); return id;
 }
 // the 3 December lane: S1 landed as PR #414, its notes say 1-3 done (RUN-1's `norn done` counted them); S2 queued behind full slots
 const dec3 = b => {
@@ -75,7 +78,7 @@ const dec3 = b => {
   const r2 = b.queue('x', { stage: 'S2', brief: 'briefs/x-S2.md' }); b.walk(r2, false, [CAP]); b.stages('x', ['S2'], 'RM-1'); return r2;
 };
 const parked7 = b => { b.policy({ pr: { auto_merge: false } }); b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); b.park('x', 'wait for the design'); return d; };
-const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
+const done1 = (b, o) => { b.lane('x'); return b.run('x', 'done', o); };
 // lane-pr-wait: a DONE run's PR #12 open, GitHub auto-merge not on, not approved, with GitHub's answer (said: prRow's) under the project's pr policy
 // the owner's answer on q, then the check-in's apply citing the decision it wrote -> the decision's id (the 5 Dec acts on Q-b-135 / 136)
 const rule = (b, q, choice, h) => { b.answer(q, choice, h); const at = { views: false, now: () => new Date(NOW + (h + 0.01) * H) };
@@ -90,11 +93,24 @@ const LOOK_HOLD = 'RM-2 look: no look verdict newer than its head', HELD12 = `PR
 const holdAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, held: true, why: LOOK_HOLD, at: iso(-0.2) });
 const RED12 = 'PR #12: checks red, the controller queues its fix run';
 const REFUSED1 = 'its merge is refused by the controller until a newer done commit is accepted: the empty file is not handled';
+const HELD_UP = '2 commits on norn/b/x not pushed because of 1 uncommitted file in wt/x';
+const NO_COMMIT = { own: 0, on_main: 'none', how: null, took: null, reachable: true };
+const CONFLICT1 = 'merge conflict at abc1234: merging norn/b/x abc1234 into main conflicts in CHANGELOG.md', UNPUSHED1 = 'not pushed at abc1234: the tick\'s path to main pushes it',
+  AFTER2 = 'lands after DLV-2 (lane y): CHANGELOG.md - their tips conflict (git merge-tree): the automatic after of its DONE', AFTER3 = AFTER2.split('DLV-2 (lane y)').join('DLV-3 (lane z)');
+const SLOP1 = `slop BLOCK at abc1234: 8 open slop BLOCK finding(s) at abc1234 - fix them or waive each: ${'K25 a.py:1 a suppression with no reason on it; '.repeat(8)}no run is queued for it`;
 const landed418 = b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {}); };
 // 65: a stage done and its PR #352 open, a second run (how) that only brings it to main, then the merge -> that run
 const carried = (b, stage, how) => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { stage, h: -10 })); b.pr(d, 352, -8); const r2 = b.run('x', 'done', { stage: how, h: -5 }); b.done(d, r2, -4.4); b.merged(d, 352, -3); return r2; };
+// 33c: S1 landed as PR #4, S2 stopped at commit head (it started at c1), and a merge run that opened PR #5 -> the stopped run
+const stopThenMerge = (b, head) => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { h: -40 }), { h: -39.4 }); b.pr(d, 4, -39); b.merged(d, 4, -38);
+  const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'culprit not named', h: -5, data: { base: 'c1' }, head }); b.pr(d, 5, -3.6, b.run('x', 'done', { stage: 'MERGE', h: -4, end: -3.5 })); b.prRow(d, { checks: 'pending' }); return r2; };
 // 64: lane y's S1 done with a deliverable, and lane x's S2 queued behind it with the walk's one term
+const took7 = (pr, h = -0.1) => ({ own: 2, on_main: 'yes', how: 'on main', took: { sha: '1234567890abcdef', at: iso(h), pr } });
+const bothIn7 = (b, scan) => { const r1 = done1(b), d = b.dlv('x', r1), r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.pr(d, 7, -2); b.prRow(d, { checks: 'pending' }); b.git(-0.05, scan(r1)); };
 const doneY = b => { b.lane('y'); return b.dlv('y', b.run('y', 'done')); }, waitsY = (b, term) => { b.lane('x'); b.walk(b.queue('x', { stage: 'S2' }), false, [term]); };
+// 57: a done build whose queued merge the walk holds by one term
+const mergeHeld = (b, term) => { b.dlv('x', done1(b)); b.walk(b.queue('x', { stage: 'MERGE' }), false, [term]); };
+const MERGE_HELD = (why, who) => row('landing', `RUN-1 done (S1); its merge RUN-2 is queued, ${why}`, who, 'RUN-2', 'MERGE', 'land', [['delivery', 'RUN-1', 'awaits its merge'], ['hold', 'RUN-2', why]]);
 const HELD64 = (why, who) => row('held', `Queued: RUN-2 (stage S2), ${why}`, who, 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', why]]);
 // facts as [key, run, words]: the words are the fact's own (factWords adds another run's name)
 // a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
@@ -105,7 +121,7 @@ const DIRTY6 = '6 uncommitted files in wt/x (a.rs, b.rs, c.rs, ...) at the 17:00
 const NO_GIT = 'not checked against git yet (no git facts read)', OFF = '2 commits not on main: no pull request, no run - open a pull request, or drop them';
 // the tick's rule (the rule fact lifecycle.mjs tickLanes acts on): a finished lane archives 7 days after its run's end, whatever became of its work; a check-in's orphan at the next tick
 const ARCHIVES = ['rule', null, 'the lane archives at the next tick'], IN = (n, day) => ['rule', null, `the lane archives in ${n} days (${day} Dec)`], IN7 = IN(7, 10);
-const SAYS_PARKED = ['record', null, 'the lane record says parked by the controller, indefinitely: wait for the design'];
+const SAYS_PARKED = ['record', null, 'the lane record says parked by the controller: wait for the design'];
 // C1's faults (CHECK-C1.md section 7): a run the controller paused, with its why
 const SLOT = 'free a slot for lane y', paused1 = b => { b.lane('x'); const r1 = b.run('x', null, { h: -0.4 }); b.pauseRun(r1, SLOT, -0.3); return r1; };
 // scenario 28 (dash-speed): S5 = RUN-1 stopped, RUN-2 handoff, RUN-3 its resume stopped, RUN-6 queued (round 3); S13 = RUN-4 stopped by
@@ -125,6 +141,8 @@ const sappers = (b, wt) => { b.lane('x'); const r1 = b.run('x', 'handoff', { sta
   b.resume(r1, r3, -1); b.kill(r3, { kind: 'paused', run: au }, { why: 'the Fable audit goes first', h: -0.995 }); scan(b, { [r1]: [3, 'no'], [r3]: [0, 'none'] }, wt); };
 const first29 = b => { b.lane('x', { h: -3 }); const r1 = b.run('x', 'handoff', { h: -2, end: -1.5 }); const r2 = b.run('x', null, { resume_of: r1, data: { resumes: 1 }, h: -1.4 }); b.resume(r1, r2, -1.4); b.live(r2, { hb_age_ms: 5000 }); };
 
+const PARKED45 = 'S1 is a report only; the pings (S2 and S3) go back to the owner after a week of its readings, which is about 13 December.\nUntil then nothing starts';
+
 export const SCENARIOS = [
   ['1 the 3 December lane: S2 queued behind the slots, S1 landed', dec3,
     row('held', 'Queued: RUN-2 (stage S2), waits for a free slot', 'Norn', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'waits for a free slot'], ['before', 'RUN-1', 'done, landed as PR #414']])],
@@ -135,6 +153,8 @@ export const SCENARIOS = [
     row('away', 'At home a: no run of it known here', 'home a', null, null, 'away'), 'a/x'],
   ['3b the same, a run of it ended there', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'done'); },
     row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
+  ['3c the same, it handed off', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'handoff'); },
+    row('away', 'At home a: its newest run there, RUN-1 (S1), handed off on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
   ['4 a rewritten branch: PR #9 merged after the done, git says no branch', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 9); b.merged(d, 9);
     b.git(-5, { [r1]: { own: 3, on_main: 'gone', how: null, took: null, reachable: false } }); b.stages('x', []); },
   row('finished', 'Finished: S1 landed as PR #9 (RUN-1; its branch was rewritten before the merge)', 'Norn', 'RUN-1', 'S1', 'today',
@@ -150,9 +170,9 @@ export const SCENARIOS = [
     b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'patches on main', took: null, reachable: null } }); b.review(r1, ['DEC-b-9']); b.noRoadmap(); },
   row('idle', 'Idle: S1 landed on main (RUN-1, stopped; DEC-b-9); next stage unknown (the roadmap is not read yet)', 'the controller', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', 'landed on main (stopped; DEC-b-9)']])],
   ['7a a parked lane with an open PR, auto-merge off', parked7,
-    row('parked', 'Parked by the controller, indefinitely: wait for the design', 'the controller', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
+    row('parked', 'Parked by the controller: wait for the design', 'the controller', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
   ['7b the same while the Inbox holds the approval', b => { const d = parked7(b); b.needs('x', [d]); },
-    row('parked', 'Parked by the controller, indefinitely: wait for the design', 'the controller', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
+    row('parked', 'Parked by the controller: wait for the design', 'the controller', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
   ['8 the same lane once PR #12 merged', b => { const d = parked7(b); b.merged(d, 12, -0.5); b.stages('x', []); b.git(-0.4, {}); },
     row('finished', 'Finished: S1 landed as PR #12 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #12'], IN7, SAYS_PARKED], ['archive'])],
   ['9 a reused lane between stages (claim-orphan)', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 5); b.merged(d, 5);
@@ -176,6 +196,22 @@ export const SCENARIOS = [
   // the latch is for the newest DONE alone: no event names a merge that came once the next stage had ended, GitHub's kept answer does (deliverables.mjs prRows late)
   ['12o PR #7 merged once the next stage had ended, PR #8 open', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.prRow(d, { checks: 'pending' }); },
     row('landing', 'RUN-2 done (S2): PR #8: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #8: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  // the scan then names the PR that took S1's commits: "S1 done, PR #978 merges when its checks pass" stood for 44 min after PR #977 had brought them to main (17 December)
+  // the scan saw PR #7 merged before the records did, and names it for one stage only. It took the other along, unless that one's commits are not on main
+  ['12o3 both stages in PR #7, its merge seen by the scan alone', b => bothIn7(b, r1 => ({ [r1]: took7(null), 'RUN-2': took7(7) })),
+    row('finished', 'Finished: S2 landed as PR #7 (RUN-2)', 'Norn', 'RUN-2', 'S2', 'today', [['delivery', 'RUN-2', 'landed as PR #7'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
+  ['12o4 the same, but the scan finds the commits of S2 off main', b => bothIn7(b, r1 => ({ [r1]: took7(7), 'RUN-2': { own: 1, on_main: 'no' } })),
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  // a standing lane's stage that ended after that merge made no commit: PR #7 brought nothing of it, and a squash merge has no time to compare with
+  ['12o5 PR #7 merged before S2 ended without a commit', b => bothIn7(b, r1 => ({ [r1]: took7(7, -2.6), 'RUN-2': NO_COMMIT })),
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  ['12o6 the same, PR #7 squashed', b => bothIn7(b, r1 => ({ [r1]: { ...took7(7), how: 'PR merged', took: { sha: null, at: null, pr: 7 } }, 'RUN-2': NO_COMMIT })),
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  ['12o7 both stages in PR #7, squashed, seen by the scan alone: it finds no commit of S1 on main', b => bothIn7(b, r1 => ({ [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true }, 'RUN-2': { ...took7(7), how: 'PR merged', took: { sha: null, at: null, pr: 7 } } })),
+    row('finished', 'Finished: S2 landed as PR #7 (RUN-2)', 'Norn', 'RUN-2', 'S2', 'today', [['delivery', 'RUN-2', 'landed as PR #7'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']])],   // no Archive yet: the time of that merge is not known
+  ['12o2 the same once git has named PR #7 for S1', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.prRow(d, { checks: 'pending' });
+    b.git(-0.2, { [r1]: { own: 2, on_main: 'yes', how: 'PR merged', took: { pr: 7, at: iso(-2.3) }, reachable: true }, [r2]: { own: 1, on_main: 'no', how: null, took: null, reachable: true } }); },
+    row('landing', 'RUN-2 done (S2): PR #8: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #8: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
   // DLV-b-107 (27 November): a merge latched from git that was none; the owner ruled it still open, and the lane read "landed" for 7.8 h more
   ['12p a latched merge the owner ruled still open, PR #7 green', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.mergedGit(d, 'fedcba9'); b.stillOpen(d); b.pr(d, 7, -2); b.prRow(d, { checks: 'green' }); },
     row('landing', 'RUN-1 done (S1): PR #7: checks green, Norn merges it on its next tick', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: checks green, Norn merges it on its next tick']])],
@@ -195,6 +231,63 @@ export const SCENARIOS = [
     row('landing', `RUN-1 done (S1): ${REFUSED1.replace('its merge', 'PR #7')}`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', REFUSED1.replace('its merge', 'PR #7')]])],
   ['12k a newer commit done and accepted', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.refuseDlv(d, 'the empty file is not handled'); const r2 = b.run('x', 'done', { h: -2.5 }); b.done(d, r2, -1.9, 'd'.repeat(40)); b.acceptDlv(d, 'd'.repeat(40)); },
     row('landing', 'RUN-2 done (S1): awaits its merge', 'Norn', 'RUN-2', 'S1', 'land', [['delivery', 'RUN-2', 'awaits its merge']])],
+  // ---- the tick's last look found its branch not on the way to main: "awaits its merge - Norn merges it by itself" stood for 48 min over a branch Norn never pushed, one stray notes file
+  // beside it, until a run removed the file (21 December)
+  ['12q S1 and S2 done, a file nobody committed beside their commits', b => { const d = b.dlv('x', done1(b)), r2 = b.run('x', 'done', { stage: 'S2', h: -1 }); b.done(d, r2, -0.45); b.path('x', r2, 'at_risk', HELD_UP); },
+    row('landing', `RUN-2 done (S2): its merge is held up: ${HELD_UP}`, 'the controller', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', `its merge is held up: ${HELD_UP}`], ['before', 'RUN-1', 'done, awaits its merge']])],
+  ['12r done, its push refused: the tick tries again', b => { const r1 = done1(b); b.dlv('x', r1); b.path('x', r1, 'at_risk', '2 commits on norn/b/x not pushed because the push was refused', { again: true }); },
+    row('landing', 'RUN-1 done (S1): its merge is held up: 2 commits on norn/b/x not pushed because the push was refused; Norn tries again at its next tick', 'Norn', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', 'its merge is held up: 2 commits on norn/b/x not pushed because the push was refused; Norn tries again at its next tick']])],
+  ['12s its merge queued since that look', b => { const r1 = done1(b); b.dlv('x', r1); b.path('x', r1, 'at_risk', HELD_UP, { h: -1 }); b.queue('x', { stage: 'MERGE' }); },
+    row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
+  // ---- the merge queue judged the work and left it (mqwhy.mjs): its why, as the Deliverables row says it, and who clears that. "awaits its merge - Norn merges it by itself" stood for 656 min
+  // over a conflict no run was queued for (2 December)
+  ['12t done, the merge queue met a conflict and queued nothing', b => { b.skip(b.dlv('x', done1(b)), 'conflict', `${CONFLICT1}; no run is queued for it`); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${CONFLICT1}; no run is queued for it`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', `its merge is held up: ${CONFLICT1}; no run is queued for it`]])],
+  // its branch not pushed at that look: the same tick pushes it a moment later, and holds nothing up. "held up: not pushed" stood on after the push, 26 h in all in December, up to 43 min
+  // at a time; a push that cannot go is said by the tick's own look (12q, 12r)
+  ['12u done, its branch not pushed yet', b => { b.skip(b.dlv('x', done1(b)), 'unpushed', UNPUSHED1); }, row('landing', 'RUN-1 done (S1): awaits its merge', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
+  // somebody took the lane after that look (norn lane claim): Norn merges nothing under the hold, and its holder moves it - "Norn merges it by itself" stood there, or the controller under your hold
+  ...[['12u2', 'other merges were at work', 'busy', 'the 4 merge slot(s) are busy'], ['12u3', 'it lands after other work', 'after', AFTER2]].map(([id, what, kind, why]) =>
+    [`${id} ${what} at that look, the lane held since`, b => { b.skip(b.dlv('x', done1(b)), kind, why); b.claim('x', 'my own look', 480, -2); },
+      row('landing', 'RUN-1 done (S1): awaits its merge - held by the controller until 00:00Z (my own look)', 'the controller', 'RUN-1', 'S1', 'land',
+        [['delivery', 'RUN-1', 'awaits its merge'], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])]),
+  // the holder accepted the work: Norn lands it under the hold (landing.mjs). A landing that failed there keeps its words, and the holder moves it
+  ['12u4 a conflict at that look, the lane held since', b => { b.skip(b.dlv('x', done1(b)), 'conflict', `${CONFLICT1}; no run is queued for it`); b.claim('x', 'my own look', 480, -2); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${CONFLICT1}; no run is queued for it - the lane is held by the controller until 00:00Z (my own look)`, 'the controller', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', `its merge is held up: ${CONFLICT1}; no run is queued for it`], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])],
+  ['12u7 the lane held, its work accepted by the holder', b => { const d = b.dlv('x', done1(b)); b.done(d, 'RUN-1', -8.9, 'd'.repeat(40)); b.claim('x', 'my own look', 480, -2); b.acceptDlv(d, 'd'.repeat(40)); },
+    row('landing', 'RUN-1 done (S1): awaits its merge - the lane is held by the controller until 00:00Z (my own look)', 'Norn', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', 'awaits its merge'], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])],
+  // it lands after another lane's work: whoever clears that work's way moves this one too ("Norn merges it by itself" stood over a conflict there that waited for the controller, 16 December)
+  ['12u5 it lands after work that nothing holds up', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.dlv('y', b.run('y', 'done')); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${AFTER2}`, 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', `its merge is held up: ${AFTER2}`]])],
+  ['12u6 it lands after work whose merge met a conflict', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.skip(b.dlv('y', b.run('y', 'done')), 'conflict', `${CONFLICT1}; no run is queued for it`); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${AFTER2}; DLV-2: its merge is held up: ${CONFLICT1}; no run is queued for it`, 'the controller', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', `its merge is held up: ${AFTER2}; DLV-2: its merge is held up: ${CONFLICT1}; no run is queued for it`]])],
+  ['12u8 it lands after work that has landed since that look', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.mergedGit(b.dlv('y', b.run('y', 'done')), 'fedcba9', -0.2); },
+    row('landing', 'RUN-1 done (S1): awaits its merge', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
+  // each step of a chain says what the next one waits for: "Norn starts it by itself" stood for 32 min on two lanes over a conflict two steps on that waited for the controller (16 December)
+  ['12u9 it lands after work that lands after a conflict', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.skip(b.dlv('y', b.run('y', 'done')), 'after', AFTER3); b.lane('z'); b.skip(b.dlv('z', b.run('z', 'done')), 'conflict', `${CONFLICT1}; no run is queued for it`); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${AFTER2}; DLV-2: its merge is held up: ${AFTER3}; DLV-3: its merge is held up: ${CONFLICT1}; no run is queued for it`, 'the controller', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', `its merge is held up: ${AFTER2}; DLV-2: its merge is held up: ${AFTER3}; DLV-3: its merge is held up: ${CONFLICT1}; no run is queued for it`]])],
+  ['12u10 a ring: that work lands after this one', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.skip(b.dlv('y', b.run('y', 'done')), 'after', AFTER3.split('DLV-3 (lane z)').join('DLV-1 (lane x)')); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${AFTER2}`, 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', `its merge is held up: ${AFTER2}`]])],
+  // the queue looks at what work lands after before it looks at the holder's accept (mergeq.mjs verdictHold, afterHold): that work is in the way of accepted work too
+  ['12u11 the lane held and its work accepted, it lands after work on a lane its holder has not let go', b => { const d = b.dlv('x', done1(b)); b.done(d, 'RUN-1', -8.9, 'd'.repeat(40)); b.claim('x', 'my own look', 480, -2); b.acceptDlv(d, 'd'.repeat(40)); b.skip(d, 'after', AFTER2); doneY(b); b.claim('y', 'my own look', 480, -2); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${AFTER2}; DLV-2: its lane is held by the controller until 00:00Z - the lane is held by the controller until 00:00Z (my own look)`, 'the controller', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', `its merge is held up: ${AFTER2}; DLV-2: its lane is held by the controller until 00:00Z`], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])],
+  ['12v the conflict\'s MERGE queued', b => { b.skip(b.dlv('x', done1(b)), 'conflict', `${CONFLICT1}; its MERGE RUN-2 is queued`); b.queue('x', { stage: 'MERGE' }); },
+    row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'land', [['delivery', 'RUN-1', `its merge is held up: ${CONFLICT1}; its MERGE RUN-2 is queued`]])],
+  ['12w a newer commit done since that look', b => { const d = b.dlv('x', done1(b)); b.skip(d, 'conflict', `${CONFLICT1}; no run is queued for it`, -3); b.done(d, b.run('x', 'done', { h: -1 }), -0.45); },
+    row('landing', 'RUN-2 done (S1): awaits its merge', 'Norn', 'RUN-2', 'S1', 'land', [['delivery', 'RUN-2', 'awaits its merge']])],
+  ['12z the queue\'s word is a list of slop findings', b => { b.skip(b.dlv('x', done1(b)), 'slop', SLOP1); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${SLOP1.slice(0, 297)}...`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', `its merge is held up: ${SLOP1.slice(0, 297)}...`]])],
+  // a hold on the lane is said from its record, which knows when it ends
+  ['12x that look met a hold that is over', b => { b.skip(b.dlv('x', done1(b)), 'held', 'lane x is held by the controller until 17:55Z (it gates and lands it): not landed'); },
+    row('landing', 'RUN-1 done (S1): awaits its merge', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
+  ['12y the merge that look saw at work has stopped since', b => { b.skip(b.dlv('x', done1(b)), 'busy', 'landing run RUN-2 is live', -1); b.run('x', 'stopped', { stage: 'MERGE', why: 'the check is red', h: -1.5, end: -0.5 }); },
+    row('stopped', 'RUN-1 done (S1); its merge RUN-2 stopped: the check is red; awaits its merge', 'the controller', 'RUN-2', 'MERGE', 'stopped', [['delivery', 'RUN-1', 'awaits its merge']])],
   // ---- the run's own end speaks until its deliverable is recorded or a scan has read it (dlvmerge.mjs ownSays)
   ['12l done 30 s ago with 3 files changed, no deliverable yet', b => { b.lane('x'); b.run('x', 'done', { h: -1, end: -30 / 3600, files: 3 }); },
     row('landing', 'RUN-1 done (S1): its delivery is being recorded', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'its delivery is being recorded']])],
@@ -242,15 +335,25 @@ export const SCENARIOS = [
     row('held', 'Queued: RUN-2 (stage S2), waits for the check-in to apply your answer to Q-1', 'the check-in', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'waits for the check-in to apply your answer to Q-1'], ['before', 'RUN-1', `done, ${NO_GIT}`]])],
   ['15d answered since the walk', b => { done1(b); const q = b.question('x', 'which of the two layouts?', -2, { owner_only: true }); const r2 = b.queue('x', { stage: 'S2' }); b.walk(r2, false, [`after q:${q}:answered unmet`]); b.answer(q, 'b', -0.1); },
     row('held', 'Queued: RUN-2 (stage S2), Q-1 is answered: it starts at the next fill', 'Norn', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'Q-1 is answered: it starts at the next fill'], ['before', 'RUN-1', `done, ${NO_GIT}`]])],
+  // the walk's row names all it waited for: what is met since is no reason any more, what is left is
+  ['15f one of its two answers came since the walk', b => { done1(b); const [q, q2] = ['which of the two layouts?', 'which size?'].map(t => b.question('x', t, -2, { owner_only: true })), r2 = b.queue('x', { stage: 'S2' });
+    b.walk(r2, false, [`after q:${q}:answered unmet`, `after q:${q2}:answered unmet`]); b.answer(q, 'b', -0.1); },
+    row('held', 'Queued: RUN-2 (stage S2), waits for your answer to Q-2', 'you', 'RUN-2', 'S2', 'needs', [['hold', 'RUN-2', 'waits for your answer to Q-2'], ['before', 'RUN-1', `done, ${NO_GIT}`], ['ask', null, 'the lane asks you Q-2 "which size?"']], ['answer'])],
   ['16 parked on a question you answered', b => { done1(b); const q = b.question('x', 'which of the two layouts?'); b.park('x', 'waits for Q-1', { q, h: -1.5 }); b.answer(q, 'b'); },
     row('applying', 'Your ruling is being applied: you chose b on Q-1; parked by the controller until the next check-in applies it', 'the check-in', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', NO_GIT]])],
   ['17 done, the git facts older than the run\'s end', b => { b.lane('x'); const r1 = b.run('x', 'done', { h: -4.5, end: -(3 + 55 / 60) });
     b.git(-(3 + 58 / 60), { [r1]: { own: 1, on_main: 'no', how: null, took: null, reachable: true } }); },
   row('idle', 'Idle: S1 done (RUN-1); not checked against git yet (git facts from 14:02, the run ended 14:05)', 'Norn (the next scan)', 'RUN-1', 'S1', 'waiting',
     [['work', 'RUN-1', 'not checked against git yet (git facts from 14:02, the run ended 14:05)']])],
+  // the stage's own outcome, not its merge run's: "S2 done" stood over a stage that had stopped (9 December)
+  ['17b a stopped stage whose merge run is done, no scan since', b => { b.lane('x'); b.run('x', 'stopped', { why: 'tests red', h: -4 }); b.run('x', 'done', { stage: 'MERGE', h: -2 }); },
+    row('idle', `Idle: RUN-1 stopped: tests red; its merge RUN-2 done; ${NO_GIT}`, 'Norn (the next scan)', 'RUN-2', 'MERGE', 'waiting', [['work', 'RUN-1', NO_GIT]])],
   ['18 merged, then reverted on main; git ancestry still says merged', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 8); b.merged(d, 8); b.revert(d, 'abc1234def');
     b.git(-1, { [r1]: { own: 2, on_main: 'yes', how: 'PR merged', took: { pr: 8 }, reachable: null } }); },
   row('off-main', 'RUN-1 done (S1): PR #8 merged, then reverted on main (abc1234)', 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #8 merged, then reverted on main (abc1234)']])],
+  // the commit on main that brought it back is no commit of the run's: "its last commit fffffff" stood for it
+  ['18b a merge with no PR reverted, and that revert reverted', b => { const d = b.dlv('x', done1(b)); b.mergedGit(d, '8e221c6'); b.revert(d, 'abc1234def'); b.reland(d, 'fffffff2345'); b.stages('x', []); b.git(-0.5, {}); },
+    row('finished', 'Finished: S1 landed on main (RUN-1; merge fffffff)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (merge fffffff)'], IN7], ['archive'])],
   ['19 a drop ruling on a stopped run with commits on its branch', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'tests red', branch: 'norn/b/x', h: -40 }); b.drop(r1, 'superseded by b/dash-store'); b.stages('x', []);
     b.git(-1, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); },
   row('finished', 'Finished: dropped - superseded by b/dash-store (kept on branch norn/b/x)', 'Norn', 'RUN-1', 'S1', 'old', [['work', 'RUN-1', 'dropped - superseded by b/dash-store (kept on branch norn/b/x)'], IN(6, 9)], ['archive'])],
@@ -289,7 +392,7 @@ export const SCENARIOS = [
   ['26b the same once it handed off', b => { const r1 = paused1(b); b.end(r1, 'handoff', -0.1, { handoff: 'C:/s/results/RUN-1/HANDOFF.md', paused: { mail: 'MAIL-1', why: SLOT } }); },
     row('paused', `RUN-1 paused by the controller until resumed (norn resume RUN-1): ${SLOT}; nothing queued: it resumes from HANDOFF.md at the front`, 'the controller', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]], ['resume'])],
   ['26c the same when the sweep recorded it lost first', b => { const r1 = paused1(b); b.lost(r1, 'heartbeat 201 s old', -0.1, 'stale'); },
-    row('paused', `RUN-1 paused by the controller, indefinitely: ${SLOT}; its hand-off was not recorded (its heartbeat stopped at 17:54Z); nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'waiting',
+    row('paused', `RUN-1 paused by the controller: ${SLOT}; its hand-off was not recorded (its heartbeat stopped at 17:54Z); nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'waiting',
       [['work', 'RUN-1', NO_GIT]], ['resume'])],
   // F15, MAIL-b-406 (RUN-b-1438): the tick stopped it for its claim, the sweep wrote the end 23 min later as a crash
   ['27 a run Norn stopped: its claim taken over, the sweep\'s end says crash', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, `claim taken over on ${iso(-0.3)}`, -0.29);
@@ -310,26 +413,60 @@ export const SCENARIOS = [
     row('running', 'RUN-1 running stage B1 (claude opus high)', 'nobody', 'RUN-1', 'B1', 'running', [['queued', 'RUN-2', 'since 17:36Z']])],
   ['30c two runs running on the lane: the newest is the subject, the other is said', b => { b.lane('x'); const r1 = b.run('x', null, { stage: 'MERGE', h: -0.3 }), r2 = b.run('x', null, { stage: 'S2', h: -0.1 }); for (const r of [r1, r2]) b.live(r, { hb_age_ms: 5000 }); },
     row('running', 'RUN-2 running stage S2 (claude opus high)', 'nobody', 'RUN-2', 'S2', 'running', [['running', 'RUN-1', 'since 17:42Z']])],
-  // the owner, 22 December: "handing off to another lane": the stage after this one is on another lane, by its gate on this lane's run or by the run
-  // it continues. The lane says which run it is, and is no stopped lane while another one goes on with its work
-  ['31a done and landed, the next stage waits for it on another lane', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {});
+  // the owner, 22 December: "handing off to another lane": a run of another lane that continues this lane's run is its next stage, and the lane is no stopped lane while that run goes on with
+  // its work. A run that only had to wait for this one is no stage of it: "the next stage is in lane y (RUN-2042)" stood over the lane x for 30 min on 21 December, and 146
+  // of 171 such gates of two projects join lanes that no roadmap item holds together. It is said as what comes after it
+  ['31a done and landed, a run of another lane waits for its merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {});
     b.lane('y'); b.queue('y', { stage: 'S2', h: -9, data: { after: [{ kind: 'run', id: r1, state: 'merged' }] } }); },
-  row('finished', 'Finished: S1 landed as PR #418 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #418'], IN7, ['next', 'RUN-2', 'in lane y, queued since 09:00Z']], ['archive'])],
-  ['31b the same before the roadmap is read: the next stage is known all the same', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.noRoadmap(); b.git(-5, {});
+  row('finished', 'Finished: S1 landed as PR #418 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #418'], IN7, ['after', 'RUN-2', 'in lane y, queued since 09:00Z']], ['archive'])],
+  ['31b the same before the roadmap is read: the lane\'s own next stage is not known', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.noRoadmap(); b.git(-5, {});
     b.lane('y'); b.run('y', null, { stage: 'S2', h: -5, data: { after: [{ kind: 'dlv', id: d, state: 'merged' }] } }); },
-  row('idle', 'Idle: S1 landed as PR #418 (RUN-1); the next stage is in lane y (RUN-2)', 'RUN-2', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'landed as PR #418'], ['next', 'RUN-2', 'in lane y, running since 13:00Z']])],
+  row('idle', 'Idle: S1 landed as PR #418 (RUN-1); next stage unknown (the roadmap is not read yet)', 'the controller', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'landed as PR #418'], ['after', 'RUN-2', 'in lane y, running since 13:00Z']])],
   ['31c stopped with commits, another lane goes on from them', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'the design changed', h: -3 }); b.git(-1, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } });
     b.lane('y'); b.run('y', null, { stage: 'S1', h: -0.5, data: { parent: r1 } }); },
   row('idle', 'Idle: RUN-1 stopped: the design changed; its work goes on in lane y (RUN-2)', 'RUN-2', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', OFF], ['next', 'RUN-2', 'in lane y, running since 17:30Z']])],
-  // F2 (ci-fix): the tick latched the merge from git - a merge commit, no PR number
+  ['31d done and landed, a run of another lane goes on from it, before the roadmap is read', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.noRoadmap(); b.git(-5, {});
+    b.lane('y'); b.run('y', null, { stage: 'S2', h: -5, data: { parent: r1 } }); },
+  row('idle', 'Idle: S1 landed as PR #418 (RUN-1); the next stage is in lane y (RUN-2)', 'RUN-2', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'landed as PR #418'], ['next', 'RUN-2', 'in lane y, running since 13:00Z']])],
+  // F2 (ci-fix): the tick latched the merge from git - no PR number, and the commit it holds is the branch's own last one, not the merge: "landed on main (merge 6d08b1b)" stood for PR #553, and on eleven
+  // more lanes (23 December). The scan knows what took the run: its PR, or the commit of main
   ['32 landed by git, no PR', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6aa6434d4110f24655bf376e79074fd107'); b.stages('x', []); b.git(-5, {}); },
-    row('finished', 'Finished: S1 landed on main (RUN-1; merge 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (merge 8e221c6)'], IN7], ['archive'])],
+    row('finished', 'Finished: S1 landed on main (RUN-1; its last commit 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (its last commit 8e221c6)'], IN7], ['archive'])],
+  ['32b the same, the scan knows the PR', b => { const r1 = done1(b, { head: '8e221c6' }); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6'); b.stages('x', []);
+    b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '7ecb520d', at: iso(-6), pr: 553 }, reachable: true } }); },
+    row('finished', 'Finished: S1 landed as PR #553 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #553'], IN7], ['archive'])],
+  ['32c the same, a merge that names no PR', b => { const r1 = done1(b, { head: '8e221c6' }); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6'); b.stages('x', []);
+    b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '7ecb520d', at: iso(-6), pr: null }, reachable: true } }); },
+    row('finished', 'Finished: S1 landed on main (RUN-1; merge 7ecb520)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (merge 7ecb520)'], IN7], ['archive'])],
+  ['32d the same, main fast-forwarded to it', b => { const r1 = done1(b, { head: '8e221c6' }); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6'); b.stages('x', []);
+    b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '8e221c6', at: iso(-6), pr: null }, reachable: true } }); },
+    row('finished', 'Finished: S1 landed on main (RUN-1; its last commit 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (its last commit 8e221c6)'], IN7], ['archive'])],
+  ['32e merged by hand after GitHub closed its pull request', b => { const d = b.dlv('x', done1(b)); b.pr(d, 5); b.prRow(d, { state: 'closed' }); b.mergedGit(d, '8e221c6'); b.stages('x', []); b.git(-5, {}); },
+    row('finished', 'Finished: S1 landed on main (RUN-1; its last commit 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (its last commit 8e221c6)'], IN7], ['archive'])],
   // F4 (stuck-rule): no event names the MERGE run, so its work is the build's - the deliverable S2's done names, ruled dropped
   ['33 an ended merge run over a dropped deliverable', b => { b.lane('x', { h: -70 }); const r1 = b.run('x', 'done', { h: -60 }); const d = b.dlv('x', r1, { h: -59 }); b.pr(d, 352, -58); b.merged(d, 352, -57);
     const r2 = b.run('x', 'done', { stage: 'S2', h: -50 }); b.done(d, r2, -49.4); b.pr(d, 363, -49); const r3 = b.run('x', 'done', { stage: 'MERGE', h: -48 }); b.dropDlv(d, 'DEC-a-840: S2 dropped, PR #363 closed', -40); b.stages('x', []);
     b.git(-1, { [r3]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); },
   row('finished', 'Finished: dropped - DEC-a-840: S2 dropped, PR #363 closed (kept on branch norn/b/x)', 'Norn', 'RUN-3', 'MERGE', 'old',
     [['delivery', 'RUN-2', 'dropped - DEC-a-840: S2 dropped, PR #363 closed (kept on branch norn/b/x)'], IN(5, 8), ['before', 'RUN-1', 'done, landed as PR #352']], ['archive'])],
+  // 2 and 10 December, two projects: no event names a stopped stage, the `pr` event names the merge run that took its commits to PR #75. The line said "no pull request, no run - open a pull request,
+  // or drop them" for the 230 min that PR stood open and merged by itself
+  ['33c a stopped stage whose merge run opened its pull request', b => { const r2 = stopThenMerge(b, 'c2'); scan(b, { 'RUN-1': [2, 'yes'], [r2]: [2, 'no'] }); },
+    row('landing', 'RUN-2 stopped: culprit not named; its merge RUN-3 done: PR #5: checks running, merges when they pass', 'Norn', 'RUN-3', 'MERGE', 'land', [['delivery', 'RUN-2', 'PR #5: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #4']])],
+  ['33d the same, the stopped stage made no commit: the pull request is not its work', b => { const r2 = stopThenMerge(b, 'c1'); scan(b, { 'RUN-1': [2, 'yes'], [r2]: [0, 'none'] }); },
+    row('stopped', "RUN-2 stopped: culprit not named; its merge RUN-3 done; it made no commit; waits for the controller's ruling", 'the controller', 'RUN-3', 'MERGE', 'stopped', [['work', 'RUN-2', "it made no commit; waits for the controller's ruling"], ['before', 'RUN-1', 'done, landed as PR #4']])],
+  // 5 December: no `merged` event ever named PR #486, for no done came after the round before it: git's own line tells of its merge
+  ['33e the stopped stage\'s commits on main, its pull request\'s merge on no record', b => { const r2 = stopThenMerge(b, 'c2'); b.review(r2, ['DEC-1'], -3.9); b.stages('x', []); b.git(-1, { [r2]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: 'c5', at: iso(-2), pr: 5 }, reachable: true } }); },
+    row('finished', 'Finished: S2 landed as PR #5 (RUN-2, stopped; DEC-1)', 'Norn', 'RUN-3', 'MERGE', 'today', [['work', 'RUN-2', 'landed as PR #5 (stopped; DEC-1)'], IN7, ['before', 'RUN-1', 'done, landed as PR #4']], ['archive'])],
+  // the PR that took a run's commits, where its lane has several (26 runs were shown with a later one: 24 December)
+  ['33f S1 landed as PR #9, and PR #10 was opened before S2 ended', b => { const d = b.dlv('x', done1(b)); b.pr(d, 9); b.merged(d, 9); b.pr(d, 10, -5); b.prRow(d, { state: 'merged', merged: -2.6 }); b.done(d, b.run('x', 'done', { stage: 'S2', h: -3 }), -2.4); },
+    row('landing', 'RUN-2 done (S2): awaits its merge', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'awaits its merge'], ['before', 'RUN-1', 'done, landed as PR #9']])],
+  ['33g a stopped stage that git finds in the pull request that was open while it ran', b => { const d = b.dlv('x', done1(b)); b.pr(d, 9); const r2 = b.run('x', 'stopped', { stage: 'S1b', why: 'its test is red', h: -7.5 }); b.merged(d, 9);
+    b.done(d, b.run('x', 'done', { stage: 'S2', h: -4 }), -3.4); b.pr(d, 10, -3); b.merged(d, 10, -2); b.stages('x', []); b.git(-1, { [r2]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: 'c5', at: iso(-6), pr: 9 }, reachable: true } }); },
+    row('finished', 'Finished: S2 landed as PR #10 (RUN-3)', 'Norn', 'RUN-3', 'S2', 'today', [['delivery', 'RUN-3', 'landed as PR #10'], IN7, ['before', 'RUN-2', 'stopped: its test is red; landed as PR #9']], ['archive'])],
+  ['33h a stopped stage whose pull request the tick opened: it merged, and the next one after it', b => { const d = b.dlv('x', done1(b)); b.pr(d, 4); b.merged(d, 4); b.run('x', 'stopped', { stage: 'S2', why: 'culprit not named', h: -5.5, data: { base: 'c1' }, head: 'c2' });
+    b.pr(d, 5, -4.5); b.prRow(d, { state: 'merged', merged: -4.2 }); b.pr(d, 6, -4); b.prRow(d, { state: 'merged', merged: -3.5 }); b.done(d, b.run('x', 'done', { stage: 'S3', h: -3 }), -2.4); },
+    row('landing', 'RUN-3 done (S3): awaits its merge', 'Norn', 'RUN-3', 'S3', 'land', [['delivery', 'RUN-3', 'awaits its merge'], ['before', 'RUN-2', 'stopped: culprit not named; landed as PR #5']])],
   // F5 (capacity-ux): RUN-1 is named by DLV-1, superseded; the later DLV-2's merge is RUN-2's alone
   ['34 two deliverables: RUN-1\'s superseded by the one RUN-2 landed', b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); const d1 = b.dlv('x', r1, { h: -69 });
     const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.supersede(d1, d2, 'ruled: PR #284 carries it', -46); b.stages('x', []); b.git(-1, {}); },
@@ -350,11 +487,35 @@ export const SCENARIOS = [
   ['37d the same, only another stage run here since', b => { b.awayLane('x', 'a'); b.awayQueue('x', 'a', -5); b.lane('x'); b.run('x', 'done', { stage: 'S2', h: -4 }); },
     row('away', 'At home a: 1 run queued there', 'home a', null, null, 'away'), 'a/x'],
   ['37e another home\'s lane parked there', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -3 }); b.awayPark('x', 'a', 'waits for the summer'); },
-    row('away', 'At home a: parked by the controller, indefinitely: waits for the summer', 'nobody', null, null, 'away'), 'a/x'],
+    row('away', 'At home a: parked by the controller: waits for the summer', 'nobody', null, null, 'away'), 'a/x'],
   ['37f the same, this home ran on its lane of that name after the park', b => { b.awayLane('x', 'a'); b.awayPark('x', 'a', 'moves to home b', -6); b.lane('x'); b.run('x', 'done', { stage: 'S2', h: -4 }); },
     row('away', 'Taken over here: lane x, RUN-1 (S2)', 'nobody', null, null, 'old'), 'a/x'],
   ['37g a run queued there by a copy nine days old', b => { b.awayLane('x', 'a', -230); b.awayQueue('x', 'a', -220); },
     row('away', 'At home a: 1 run queued there (home a\'s newest record here: 24 Nov)', 'home a', null, null, 'away'), 'a/x'],
+  // 23 December: eleven lanes of home a from before the deliverables read "home a moves it next" over work merged as PR #18 to #71: the scan has their newest run that built on main
+  // (its line: branches.mjs builtThere). Their MERGE run's end commit was never pushed, and a run that ended where it started built nothing
+  ['37h another home\'s lane whose newest run that built is on main, by no deliverable', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -9, head: 'ace9ece' }); b.awayRun('x', 'a', 'done', { stage: 'MERGE', h: -8, head: 'fffffff' });
+    b.git(-5, { 'RUN-1': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'faba3be6', at: iso(-8), pr: 71 }, reachable: true } }); },
+    row('away', 'At home a: landed there as PR #71', 'nobody', null, null, 'old'), 'a/x'],
+  ['37i the same, taken by a merge that names no pull request', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -9, head: 'ace9ece' });
+    b.git(-5, { 'RUN-1': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'faba3be6', at: iso(-8), pr: null }, reachable: true } }); },
+    row('away', 'At home a: landed there on main (merge faba3be)', 'nobody', null, null, 'old'), 'a/x'],
+  ['37j the same, the scan has no answer for that run', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'done', { h: -9, head: 'ace9ece' }); b.git(-5, { 'RUN-1': { own: null, on_main: 'unknown', how: null, took: null, reachable: null } }); },
+    row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
+  // three lanes of home a read "landed there on main (merge 831e7c5)": the commit is the branch's own, PR #449 took it
+  ['37l another home\'s lane whose merge was latched from git, the scan knows the PR', b => { b.awayLane('x', 'a'); const r = b.awayRun('x', 'a', 'done', { h: -9, head: '831e7c5' }); b.awayMergedGit('x', 'a', r, '831e7c5');
+    b.git(-5, { 'RUN-1': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'e18207bf', at: iso(-8.2), pr: 449 }, reachable: true } }); },
+    row('away', 'At home a: landed there as PR #449', 'nobody', null, null, 'old'), 'a/x'],
+  ['37m the same, no scan of that run', b => { b.awayLane('x', 'a'); const r = b.awayRun('x', 'a', 'done', { h: -9, head: '831e7c5' }); b.awayMergedGit('x', 'a', r, '831e7c5'); },
+    row('away', 'At home a: landed there on main (its last commit 831e7c5)', 'nobody', null, null, 'old'), 'a/x'],
+  // 1 December: "landed there as PR #334" stood over a lane whose next stage was done there, and whose PR #335 a run had just fixed
+  ['37n another home\'s lane with a stage done there since its merge, and a fix of that stage\'s red checks', b => { b.awayLane('x', 'a'); b.awayLanded('x', 'a', 420); b.awayRun('x', 'a', 'done', { stage: 'S2', h: -9, base: 'c1', head: 'c2' }); b.awayRun('x', 'a', 'done', { stage: 'fix-ci', h: -5, base: 'c2', head: 'c3' }); },
+    row('away', 'At home a: its newest run there, RUN-3 (fix-ci), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
+  ['37o the same, the scan finds them on main', b => { b.awayLane('x', 'a'); b.awayLanded('x', 'a', 420); b.awayRun('x', 'a', 'done', { stage: 'S2', h: -5, base: 'c1', head: 'c2' });
+    b.git(-1, { 'RUN-2': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'e18207bf', at: iso(-2), pr: 421 }, reachable: true } }); },
+    row('away', 'At home a: landed there as PR #421', 'nobody', null, null, 'old'), 'a/x'],
+  ['37p another home\'s lane whose pull request merged half a minute before the run that fixed its checks ended', b => { b.awayLane('x', 'a'); b.awayLanded('x', 'a', 420); b.awayRun('x', 'a', 'done', { stage: 'fix-ci', h: -29.4, base: 'c1', head: 'c2' }); },
+    row('away', 'At home a: landed there as PR #420', 'nobody', null, null, 'old'), 'a/x'],
   // F3 (land-waits-for-checks, ci-junit-tests): a run with no stage is named by its id alone
   ['38a a queued run with no stage', b => { b.lane('x', { h: -1 }); const r1 = b.queue('x', { stage: null }); b.walk(r1, false, [CAP]); },
     row('held', 'Queued: RUN-1, waits for a free slot', 'Norn', 'RUN-1', null, 'waiting', [['hold', 'RUN-1', 'waits for a free slot']])],
@@ -384,15 +545,21 @@ export const SCENARIOS = [
     b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'abc1234', last: NOW - 30 * H }, ahead: 0, behind: 3, merged: true, how: 'ancestor' }] }); },
     row('away', 'At home a: its branch norn/a/x is on main', 'nobody', null, null, 'old'), 'a/x'],
   // F16 (rate-override): the check-in reviewed the stopped run (git: its commits on main), then parked the lane - the park stands; its
-  // work landed, so Norn has it and it asks no one (LANE-TRUTH, Q-b-122 b)
+  // work landed, so Norn has it and no to-do lists it (LANE-TRUTH, Q-b-122 b)
   ['44 a lane parked after its stopped run was reviewed', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'prerequisite missing', h: -2 });
     b.git(-1, { [r1]: { own: 164, on_main: 'yes', how: 'on main', took: null, reachable: true } }); b.review(r1, ['DEC-1'], -0.2); b.park('x', 'waits for lane-words S1 on main', { h: -0.1, by: 'checkin' }); b.stages('x', []); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for lane-words S1 on main; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
+    row('parked', 'Parked by the check-in: waits for lane-words S1 on main; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
   // F17 (speed-inbox): parked by the check-in with no run, before and after the idle rule's hour
   ['45a a parked lane with no run, 2 h after it was made', b => { b.lane('x', { h: -2 }); b.park('x', 'waits for dash-speed S13', { h: -1.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits for dash-speed S13', 'the controller', null, null, 'parked')],
   ['45b the same 10 h after it was made', b => { b.lane('x', { h: -10 }); b.park('x', 'waits for dash-speed S13', { h: -9.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits for dash-speed S13', 'the controller', null, null, 'parked')],
+  // 22 December, cache-warm: "Parked by the check-in, indefinitely: ... go back to the owner after a week of nor..." - the end of a park's reason is what it waits for, here a date ten days past
+  ['45c a park whose reason names what it waits for at its end: the whole of it, in one line', b => { b.lane('x', { h: -10 }); b.park('x', PARKED45, { h: -9.9, by: 'checkin' }); },
+    row('parked', 'Parked by the check-in: S1 is a report only; the pings (S2 and S3) go back to the owner after a week of its readings, which is about 13 December. Until then nothing starts', 'the controller', null, null, 'parked')],
+  ['45d the same park, set beside a run that runs', b => { b.lane('x', { h: -10 }); b.live(b.run('x', null, { h: -0.5 }), { hb_age_ms: 5000 }); b.park('x', PARKED45, { h: -0.4, by: 'checkin' }); },
+    row('running', 'RUN-1 running stage S1 (claude opus high)', 'nobody', 'RUN-1', 'S1', 'running',
+      [['record', null, 'the lane record says parked by the check-in: S1 is a report only; the pings (S2 and S3) go back to the owner after a week of its readings, which is about 13 December. Until then nothing starts']])],
   // ---- S2a (PLAN section 7, checklist items 2 and 4 to 7): F18 and lane-words' rules (closure.mjs laneSays, PR #407; CHECK-C1 R6) moved here ----
   // F18 (stuck-rule): the drop is stamped before the MERGE run's end - a record's event time, never a probe's read time, so Archive is offered
   ['33b the same, the drop stamped before the merge run\'s end (F18)', b => { b.lane('x', { h: -70 }); const r1 = b.run('x', 'done', { h: -60 }); const d = b.dlv('x', r1, { h: -59 }); b.pr(d, 352, -58); b.merged(d, 352, -57);
@@ -426,11 +593,13 @@ export const SCENARIOS = [
   // R6 row 12 (rate-override once the scan is fixed): stopped before it made a commit, ruled - closed
   ['47c a stopped run that made no commit, ruled', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'prerequisite missing' }); b.git(-5, { [r1]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.review(r1, ['DEC-b-238']); b.stages('x', []); },
     row('finished', 'Finished: S1 made no commit (RUN-1, stopped; DEC-b-238)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'made no commit (stopped; DEC-b-238)'], IN7], ['archive'])],
-  // R6 row 13: a git landing names what took it - the commit (8 characters), or the PR
+  // R6 row 13: a git landing names what took it - the PR, else the commit (8 characters)
   ['47d landed by git: the commit that took it', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '29902d64aa6434d4110f24655bf376e79074fd10', at: iso(-6), pr: null }, reachable: true } }); b.stages('x', []); },
     row('finished', 'Finished: S1 landed as 29902d64 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'landed as 29902d64'], IN7], ['archive'])],
   ['47e landed by git: the PR that took it', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'PR merged', took: { sha: null, at: null, pr: 8 }, reachable: null } }); b.stages('x', []); },
     row('finished', 'Finished: S1 landed as PR #8 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'landed as PR #8'], IN7], ['archive'])],
+  ['47f landed by git: the merge of a PR', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '29902d64aa6434d4110f24655bf376e79074fd10', at: iso(-6), pr: 9 }, reachable: true } }); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #9 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'landed as PR #9'], IN7], ['archive'])],
   // R6 row 14: only a question marked owner_only waits for you; a check-in rules any other (DIR-47), so it waits for the controller
   ['48a a stopped run, an open question a check-in may rule', b => { b.lane('x'); b.run('x', 'stopped', { why: 'tests red' }); b.question('x', 'which of the two layouts?'); },
     row('stopped', `RUN-1 stopped: tests red; ${NO_GIT}; Q-1 "which of the two layouts?" is open`, 'the controller', 'RUN-1', 'S1', 'needs', [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
@@ -543,6 +712,16 @@ export const SCENARIOS = [
   ['57g a merge queued for a parked deliverable', b => { const r1 = done1(b); b.parkDlv(b.dlv('x', r1), 'my own check first'); b.queue('x', { stage: 'MERGE' }); },
     row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued; its merge is parked by the controller until it is unparked: my own check first', 'the controller', 'RUN-2', 'MERGE', 'land',
       [['delivery', 'RUN-1', 'its merge is parked by the controller until it is unparked: my own check first']])],
+  // a queued merge waits for what the walk says, as any queued run: "its merge RUN-2 is queued - Norn merges it by itself" stood over a login only you can renew
+  ['57h a queued merge behind a login', b => mergeHeld(b, 'auth: claude login down since 2026-12-03T17:00:00Z (HTTP 401)'), MERGE_HELD('held: the claude login is down since 2026-12-03 17:00Z; run claude auth login', 'you')],
+  ['57i a queued merge that needs a ruling', b => mergeHeld(b, 'needs a ruling: its base is gone'), MERGE_HELD('needs a ruling (the check-in repairs it): its base is gone', 'the controller')],
+  ['57j a queued merge that waits for a slot', b => mergeHeld(b, CAP), MERGE_HELD('waits for a free slot', 'Norn')],
+  ['57k a queued merge that ended without its login', b => { b.dlv('x', done1(b)); const r2 = b.run('x', null, { stage: 'MERGE', h: -1 }); b.end(r2, 'auth', -0.5, { exit: 1, auth_class: 'login' }); b.queue('x', { stage: 'MERGE', data: { requeue_of: r2 }, h: -0.4 }); },
+    row('landing', 'RUN-1 done (S1); its merge RUN-3 is queued, held for login (RUN-2 exited: auth) - run `claude auth login`', 'you', 'RUN-3', 'MERGE', 'land',
+      [['delivery', 'RUN-1', 'awaits its merge'], ['hold', 'RUN-3', 'held for login (RUN-2 exited: auth) - run `claude auth login`']])],
+  // RUN-b-387 stood queued for 37 min after its build had landed: nothing is left to merge
+  ['57l a merge still queued once its build has landed', b => { const d = b.dlv('x', done1(b)); b.pr(d, 5); b.merged(d, 5, -0.2); b.queue('x', { stage: 'MERGE' }); },
+    row('held', 'RUN-1 done (S1), landed as PR #5; its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'waiting', [['delivery', 'RUN-1', 'landed as PR #5']])],
   ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
     row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
   // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11). 59: a done lane that made no
@@ -562,34 +741,73 @@ export const SCENARIOS = [
     row('paused', 'Paused by you until you resume (norn resume): release freeze; then Norn relaunches RUN-1 (lost: its supervisor (pid 77) is gone), or says why not', 'you', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]], ['resume'])],
   ['60d the same, its relaunch refused', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, 'its supervisor (pid 77) is gone', -0.05, 'gone'); b.refuse(r1, 'the weekly guard holds starts', -0.03); },
     row('failed', 'RUN-1 lost: its supervisor (pid 77) is gone; not relaunched (the weekly guard holds starts): the controller decides', 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  ['60e a silent run while you paused everything', b => { b.lane('x'); b.live(b.run('x', null, { h: -1 }), { hb_age_ms: 30 * 60e3 }); b.pause('owner', 'release freeze', 'all'); },
+    row('running', "RUN-1 running stage S1 (claude opus high) - no heartbeat for 30 min; Norn's sweep judges it once the pause ends", 'nobody', 'RUN-1', 'S1', 'running')],
+  ['60f a finished lane past its day, the same pause', b => { b.lane('x', { h: -300 }); const r1 = b.run('x', 'done', { h: -200 }); const d = b.dlv('x', r1, { h: -199 }); b.pr(d, 9, -198); b.merged(d, 9, -197); b.stages('x', []); b.git(-1, {}); b.pause('owner', 'release freeze', 'all'); },
+    row('finished', 'Finished: S1 landed as PR #9 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'old', [['delivery', 'RUN-1', 'landed as PR #9'], ['rule', null, 'the lane archives once the pause ends']], ['archive'])],
+  ['60g a done build with no pull request yet, the same pause', b => { b.dlv('x', done1(b)); b.pause('owner', 'release freeze', 'all'); },
+    row('paused', 'Paused by you until you resume (norn resume): release freeze; then Norn merges RUN-1 (S1)', 'you', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'awaits its merge']], ['resume'])],
+  ['60g2 the same on a held lane, accepted by its holder', b => { const d = b.dlv('x', done1(b)); b.done(d, 'RUN-1', -8.9, 'd'.repeat(40)); b.claim('x', 'my own look', 480, -2); b.acceptDlv(d, 'd'.repeat(40)); b.pause('owner', 'release freeze', 'all'); },
+    row('paused', 'Paused by you until you resume (norn resume): release freeze; then Norn merges RUN-1 (S1)', 'you', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'awaits its merge'], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']], ['resume'])],
+  ['60h the same with PR #7, which GitHub merges without Norn', b => { const d = b.dlv('x', done1(b)); b.pr(d, 7); b.prRow(d, { auto: true }); b.pause('owner', 'release freeze', 'all'); },
+    row('landing', 'RUN-1 done (S1): PR #7 merges when its checks pass', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7 merges when its checks pass']])],
   ['61 S1 landed, S2 stopped with no commit, not reviewed', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 5); b.merged(d, 5); const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'tests red', h: -2 });
     b.git(-1, { [r2]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
     row('stopped', "RUN-2 stopped: tests red; it made no commit; waits for the controller's ruling", 'the controller', 'RUN-2', 'S2', 'stopped', [['work', 'RUN-2', "it made no commit; waits for the controller's ruling"], ['before', 'RUN-1', 'done, landed as PR #5']])],
   // one project, 21 December: "Finished: resolve landed as PR #352 (RUN-2072)" stood for stage B2. The line names the work; the facts, the claim and the archive stay the newest run's
   ['65a B2 done, its conflict resolved by a second run, merged', b => { const r2 = carried(b, 'B2', 'resolve'); scan(b, { [r2]: [1, 'yes'] }); b.stages('x', []); },
-    row('finished', 'Finished: B2 landed as PR #352 (RUN-1)', 'Norn', 'RUN-2', 'resolve', 'today', [['delivery', 'RUN-2', 'landed as PR #352'], IN7, ['before', 'RUN-1', 'done, landed as PR #352']], ['archive'])],
+    row('finished', 'Finished: B2 landed as PR #352 (RUN-1)', 'Norn', 'RUN-2', 'resolve', 'today', [['delivery', 'RUN-2', 'landed as PR #352'], IN7], ['archive'])],
   ['65b the same after the fix of its red checks, a stage left', b => { carried(b, 'B2', 'fixci-pr352-r2'); b.stages('x', ['B3'], 'RM-1'); },
-    row('idle', 'Awaiting queue assignment by the controller: stage B3 of RM-1; B2 landed as PR #352 (RUN-1)', 'the controller', 'RUN-2', 'fixci-pr352-r2', 'waiting', [['delivery', 'RUN-2', 'landed as PR #352'], ['before', 'RUN-1', 'done, landed as PR #352']])],
+    row('idle', 'Awaiting queue assignment by the controller: stage B3 of RM-1; B2 landed as PR #352 (RUN-1)', 'the controller', 'RUN-2', 'fixci-pr352-r2', 'waiting', [['delivery', 'RUN-2', 'landed as PR #352']])],
   ['65c five stages on one pull request', b => { b.lane('x'); let d; for (let i = 1; i <= 5; i++) { const r = b.run('x', 'done', { stage: `S${i}`, h: -20 + 3 * i }); if (d) b.done(d, r, -19.4 + 3 * i); else d = b.dlv('x', r, { h: -16.4 }); } b.pr(d, 9, -4); b.merged(d, 9, -3); b.stages('x', ['S6'], 'RM-1'); },
-    row('idle', 'Awaiting queue assignment by the controller: stage S6 of RM-1; S3, S4, S5 and 2 earlier landed as PR #9 (RUN-3, RUN-4, RUN-5)', 'the controller', 'RUN-5', 'S5', 'waiting', [['delivery', 'RUN-5', 'landed as PR #9'], ['before', 'RUN-4', 'done, landed as PR #9']])],
+    row('idle', 'Awaiting queue assignment by the controller: stage S6 of RM-1; S3, S4, S5 and 2 earlier landed as PR #9 (RUN-3, RUN-4, RUN-5)', 'the controller', 'RUN-5', 'S5', 'waiting', [['delivery', 'RUN-5', 'landed as PR #9']])],
+  // one project, 17 December: PR #977 merged with STOP1 once STOP1b had ended, so no event names that merge, and "STOP1, STOP1b landed as PR #978" credited the next PR with both
+  ['65d PR #7 merged once the next stage had ended, PR #8 merged with that stage', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.merged(d, 8, -1); scan(b, { [r2]: [1, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: S2 landed as PR #8 (RUN-2)', 'Norn', 'RUN-2', 'S2', 'today', [['delivery', 'RUN-2', 'landed as PR #8'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
+  // one project, 23 December: "before that: RUN-2064 (MERGE)" stood under "B2 landed as PR #352 (RUN-2059)", though it ran after RUN-2059; on two more lanes it was a run the line names (65a, 65c)
+  ['65e S1 and its merge run, then B2, its merge run and its resolve', b => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { h: -20 }), { h: -19.4 }), m1 = b.run('x', 'done', { stage: 'MERGE', h: -19 }); b.pr(d, 7, -18.4); b.merged(d, 7, -18);
+    b.done(d, b.run('x', 'done', { stage: 'B2', h: -10 }), -9.4); const m2 = b.run('x', 'done', { stage: 'MERGE', h: -8 }); b.pr(d, 8, -7.4); const r5 = b.run('x', 'done', { stage: 'resolve', h: -5 }); b.done(d, r5, -4.4); b.merged(d, 8, -3);
+    scan(b, { [m1]: [0, 'none'], [m2]: [0, 'none'], [r5]: [1, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: B2 landed as PR #8 (RUN-3)', 'Norn', 'RUN-5', 'resolve', 'today', [['delivery', 'RUN-5', 'landed as PR #8'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
+  // two projects, 23 December: "before that: RUN-b-1947 (S0) done, landed on main (its last commit 6d08b1b)" named the next stage's commit (66a), "RUN-1968 done, landed as PR #332" the run's before it
+  // (66b). Neither had made one, and the Runs page said so
+  ['66a a probe stage that made no commit, then one whose merge git found', b => { b.lane('x'); const r1 = b.run('x', 'done', { stage: 'S0', h: -12 }), r2 = b.run('x', 'done', { h: -10, head: '6d08b1b' }); b.mergedGit(b.dlv('x', r2), '6d08b1b');
+    b.git(-5, { [r1]: NO_COMMIT, [r2]: { own: 4, on_main: 'yes', how: 'on main', took: { sha: '7ecb520d', at: iso(-6), pr: 553 }, reachable: true } }); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #553 (RUN-2)', 'Norn', 'RUN-2', 'S1', 'today', [['delivery', 'RUN-2', 'landed as PR #553'], IN7, ['before', 'RUN-1', 'done, no commit']], ['archive'])],
+  ['66b a stage that only looked after the one PR #7 landed, then S2', b => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { h: -12 }), { h: -11.4 }), r2 = b.run('x', 'done', { stage: 'S1b', h: -11 }); b.done(d, r2, -10.4); b.pr(d, 7, -10); b.merged(d, 7, -9.5);
+    b.done(d, b.run('x', 'done', { stage: 'S2', h: -8 }), -7.4); b.pr(d, 8, -7); b.merged(d, 8, -6); scan(b, { 'RUN-1': [1, 'yes'], [r2]: [0, 'none'], 'RUN-3': [1, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: S2 landed as PR #8 (RUN-3)', 'Norn', 'RUN-3', 'S2', 'today', [['delivery', 'RUN-3', 'landed as PR #8'], IN7, ['before', 'RUN-2', 'done, no commit']], ['archive'])],
+  ['66c the merge\'s own line names the stage that made a commit', b => { b.lane('x'); const r1 = b.run('x', 'done', { stage: 'S0', h: -12 }), d = b.dlv('x', r1, { h: -11.4 }), r2 = b.run('x', 'done', { h: -10 }); b.done(d, r2, -9.4); b.pr(d, 5); b.merged(d, 5);
+    scan(b, { [r1]: [0, 'none'], [r2]: [2, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #5 (RUN-2)', 'Norn', 'RUN-2', 'S1', 'today', [['delivery', 'RUN-2', 'landed as PR #5'], IN7, ['before', 'RUN-1', 'done, no commit']], ['archive'])],
+  // the lane's own line goes on to ask the deliverable for such a run: the branch still waits for its merge (66d), or landed with a stopped run's commit that the stage's second run accepted (66e)
+  ['66d S1 waits for its merge, S2 made no commit', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { checks: 'pending' }); scan(b, { [r1]: [2, 'no'], [r2]: [0, 'none'] }); },
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, PR #7: checks running, merges when they pass']])],
+  ['66e S1 stopped after its commit, its second run accepted that commit and made none', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'the wording is mine', h: -10 }), r2 = b.run('x', 'done', { h: -8 }), d = b.dlv('x', r2, { h: -7.4 }); b.pr(d, 344, -7); b.merged(d, 344, -6);
+    scan(b, { [r1]: [1, 'yes'], [r2]: [0, 'none'] }); b.review(r1, ['DEC-1']); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #344 (RUN-2)', 'Norn', 'RUN-2', 'S1', 'today', [['delivery', 'RUN-2', 'landed as PR #344'], IN7], ['archive'])],
+  // a stage handed off after its commits and its next session only checked them (or accepted them, 66e): 37 stages of two projects by 24 December. The stage before is not "done, no commit" then
+  ['66f S1 handed off after its commits, its next session made none, S2 runs', b => { b.lane('x'); const r1 = b.run('x', 'handoff', { h: -12 }), r2 = b.run('x', 'done', { h: -11, resume_of: r1 }), d = b.dlv('x', r2, { h: -10.4 }); b.pr(d, 231, -10); b.merged(d, 231, -9);
+    b.live(b.run('x', null, { stage: 'S2', h: -1 }), { hb_age_ms: 5000 }); scan(b, { [r1]: [2, 'yes'], [r2]: [0, 'none'] }); },
+    row('running', 'RUN-3 running stage S2 (claude opus high)', 'nobody', 'RUN-3', 'S2', 'running', [['before', 'RUN-2', 'done, landed as PR #231']])],
   // ---- S7 (DEC-b-328, the owner's answers of 5 December). LANE-TRUTH (Q-b-122 b, lane-truth rm29): a lane the check-in or the controller
   // parked after its PR merged moves to Norn and asks nothing (only those two may park: records.mjs refuses the owner's role); its PR
   // still open, the park is its parker's to lift (7a)
   ['62a parked by the check-in after its PR merged', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 29); b.merged(d, 29, -1); b.park('x', 'r2 brief ready', { h: -0.5, by: 'checkin' }); b.stages('x', []); },
-    row('parked', 'Parked by the check-in, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
+    row('parked', 'Parked by the check-in: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
   ['62b the same parked by the controller', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 29); b.merged(d, 29, -1); b.park('x', 'r2 brief ready', { h: -0.5 }); b.stages('x', []); },
-    row('parked', 'Parked by the controller, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
+    row('parked', 'Parked by the controller: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
   // ---- S2 (lane-pr-wait): a park that names its questions only in its why (no data.q; ctx-1m on 9 Dec, "waits on the owner's Q-b-135
   // ... and Q-b-136", both ruled on 5 Dec) says they are ruled, with the records that ruled them - the parker un-parks or archives it, the
   // owner waits on nothing. One still open keeps today's words; an id no question of the lane has changes nothing
   ['63a parked by the check-in on two questions its why names, both ruled since', b => { b.lane('x', { h: -30 }); const q1 = b.question('x', 'close RM-1?', -29), q2 = b.question('x', 'interim runs?', -29);
     b.park('x', `waits on the owner's ${q1} and ${q2}`, { h: -28, by: 'checkin' }); rule(b, q1, 'a', -5); rule(b, q2, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the controller', null, null, 'parked')],
   ['63b the same, its why naming one open question', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29); b.park('x', `waits for ${q}`, { h: -28, by: 'checkin' }); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1', 'the controller', null, null, 'needs', [['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
+    row('parked', 'Parked by the check-in: waits for Q-1', 'the controller', null, null, 'needs', [['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['63c the same, one question answered on the dashboard and an id the lane has no question of', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29);
     b.park('x', `waits for ${q} and Q-99`, { h: -28, by: 'checkin' }); b.answer(q, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1 and Q-99; Q-1 is ruled', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits for Q-1 and Q-99; Q-1 is ruled', 'the controller', null, null, 'parked')],
   // ---- 22 December: what a queued stage waits for, by the run it is now and what holds its merge (lanestate.mjs waitsOf)
   ['64a a stage that waits for the merge of another lane, parked', b => { const d = doneY(b); b.parkDlv(d, 'my own check first'); waitsY(b, 'after run:RUN-1:merged unmet'); },
     HELD64('waits for RUN-1 (S1) of lane y to merge; its merge is parked by the controller until it is unparked: my own check first', 'the controller')],
@@ -599,7 +817,29 @@ export const SCENARIOS = [
   ['64e an automatic lane order behind a parked merge', b => { const d = doneY(b); b.parkDlv(d, 'my own check first'); waitsY(b, 'after (auto): run:RUN-1:merged - 3 files overlap'); },
     HELD64('waits for RUN-1 (S1) of lane y to merge first (an automatic lane order: 3 files overlap); its merge is parked by the controller until it is unparked: my own check first', 'the controller')],
   ['64f the queue entry it waits for runs as RUN-3', b => { b.lane('y'); const q = b.queue('y', { h: -2 }); waitsY(b, `after run:${q}:done unmet`); const r3 = b.run('y', null, { data: { from_queue: q }, h: -0.4 }); b.fill(q, r3, -0.4); }, HELD64('waits for RUN-3 (S1) of lane y to finish', 'Norn')],
+  // what the pull request waited for needs, and who does it: "Norn starts it by itself" stood there whatever it was
+  ...[['64g', 'closed', { state: 'closed' }, ' closed without a merge: reopen, park or drop it', 'the controller'], ['64h', 'red', { checks: 'red' }, ': checks red, the controller queues its fix run', 'the controller'],
+    ['64i', 'yours to approve', {}, ' open, awaits your approval', 'you', { pr: { auto_merge: false } }]].map(([id, what, said, words, who, policy = {}]) =>
+    [`${id} a stage that waits for a merge whose PR is ${what}`, b => { b.policy(policy); const d = doneY(b); b.pr(d, 9); b.prRow(d, said); waitsY(b, 'after run:RUN-1:merged unmet'); }, HELD64(`waits for RUN-1 (S1) of lane y to merge; PR #9${words}`, who)]),
+  ['64j the same red, by its deliverable, the fix run queued', b => { const d = doneY(b); b.pr(d, 9); b.prRow(d, { checks: 'red' }); waitsY(b, 'after dlv:DLV-1:merged unmet'); b.queue('y', { stage: 'fix-ci' }); }, HELD64('waits for finished work DLV-1 to reach main', 'Norn')],
+  // "Norn starts it by itself" stood for 290 min over a merge whose lane was held (3 December): nothing lands there before its holder lets it go
+  ['64l a stage that waits for a merge whose lane is held', b => { doneY(b); b.claim('y', 'my own look', 480, -2); waitsY(b, 'after dlv:DLV-1:merged unmet'); },
+    HELD64('waits for finished work DLV-1 to reach main; its lane is held by the controller until 00:00Z', 'the controller')],
+  // the holder's word to land it lifts that wait
+  ['64n the same, accepted by the holder', b => { const d = doneY(b); b.done(d, 'RUN-1', -8.9, 'd'.repeat(40)); b.claim('y', 'my own look', 480, -2); b.acceptDlv(d, 'd'.repeat(40)); waitsY(b, 'after dlv:DLV-1:merged unmet'); }, HELD64('waits for finished work DLV-1 to reach main', 'Norn')],
+  // a merge or a repair run on that lane does not: the hold outlasts it. "Norn starts it by itself" stood for 31 min over a CI fix there, and the holder let the lane go 27 min after that run (4 December)
+  ...[['64o', 'its merge', 'MERGE'], ['64p', 'its CI fix', 'fix-ci']].map(([id, what, stage]) => [`${id} the same, ${what} queued`, b => { doneY(b); b.claim('y', 'my own look', 480, -2); waitsY(b, 'after dlv:DLV-1:merged unmet'); b.queue('y', { stage }); },
+    HELD64('waits for finished work DLV-1 to reach main; its lane is held by the controller until 00:00Z', 'the controller')]),
+  ['64m the same with its PR open: GitHub merges it under the hold', b => { const d = doneY(b); b.pr(d, 9); b.prRow(d, { checks: 'pending' }); b.claim('y', 'my own look', 480, -2); waitsY(b, 'after dlv:DLV-1:merged unmet'); },
+    HELD64('waits for finished work DLV-1 to reach main', 'Norn')],
+  ['64k a stage that waits for a merge the queue met a conflict in', b => { b.skip(doneY(b), 'conflict', `${CONFLICT1}; no run is queued for it`); waitsY(b, 'after dlv:DLV-1:merged unmet'); },
+    HELD64(`waits for finished work DLV-1 to reach main; its merge is held up: ${CONFLICT1}; no run is queued for it`, 'the controller')],
 ];
+
+test('the line of a stage that waits for the merge of a held lane is asked again when that hold ends', () => {
+  const { world } = laneFixture(b => { doneY(b); b.claim('y', 'my own look', 480, -2); waitsY(b, 'after dlv:DLV-1:merged unmet'); });
+  assert.equal(Date.parse(laneState(laneSnap(world, 'x')).valid_until), NOW + 6 * H);
+});
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
 // S4b: a stop that says its intent is never a bare "killed", never "failed", and never says no intent was recorded
@@ -622,7 +862,7 @@ function checkRow(st, want, name) {
     assert.ok(f.src && 'at' in f && 'stage' in f, `${f.key}: a fact carries its source and its time`);
     if (f.run === null) assert.match(f.words, /the lane/, `${f.key}: a fact with no run is the lane's and says so`);
     else if (f.run === st.run) assert.equal(factWords(f, st), f.words, `${f.key}: the subject's own fact needs no name`);
-    else { assert.ok(['before', 'withdrawn', 'running', 'queued', 'next'].includes(f.key) || isMergeStage(st.stage), `${f.key} of ${f.run}: another run's fact is a before / withdrawn / running / queued / next fact`);
+    else { assert.ok(['before', 'withdrawn', 'running', 'queued', 'next', 'after'].includes(f.key) || isMergeStage(st.stage), `${f.key} of ${f.run}: another run's fact is a before / withdrawn / running / queued / next / after fact`);
       assert.ok(factWords(f, st).includes(f.run), `${f.key}: another run's fact is printed with its run`); }
   }
   for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of [st.reason, ...st.facts.map(f => factWords(f, st)), ...st.acts]) assert.doesNotMatch(l, re, 'the plan\'s never column');
@@ -672,7 +912,7 @@ test('lane-pr-wait: a Needs you row opens its Inbox row when the Inbox holds one
 
 test('lane state 63a at a home whose id holds a digit: the questions its why names (Q-b2-n) are read like any other', () => {
   const world = JSON.parse(JSON.stringify(laneFixture(SCENARIOS.find(s => s[0].startsWith('63a '))[1]).world).replace(/\b(Q|DEC|RM)-(?=\d)/g, '$1-b2-'));
-  assert.equal(laneState(laneSnap(world, 'x')).reason, 'Parked by the check-in, indefinitely: waits on the owner\'s Q-b2-1 and Q-b2-2; Q-b2-1 and Q-b2-2 are ruled (DEC-b2-1, DEC-b2-2)');
+  assert.equal(laneState(laneSnap(world, 'x')).reason, 'Parked by the check-in: waits on the owner\'s Q-b2-1 and Q-b2-2; Q-b2-1 and Q-b2-2 are ruled (DEC-b2-1, DEC-b2-2)');
 });
 
 // S4a (PLAN 2.3 rules 3 to 5): a run's progress is its own. An ended run's count is the one its `norn done` wrote into its result and
@@ -684,7 +924,7 @@ const rowHtml = world => { const row = laneRows(world, { all: true }).find(l => 
 test('lane state 1, 11, 22: a run\'s count is its own record\'s - none for a queued run, the done run\'s kept when the notes go on to S2 (S4a)', () => {
   // 1: RUN-1's `norn done` counted 3 of 3 into its result and its end; RUN-2, queued with a 3-item brief on the same notes, has no count
   const one = built(1), its = one.world.items;
-  assert.deepEqual([its['RUN-1'].end.checklist, its['RUN-2'].end ?? null], [{ done: 3, total: 3, not_done: 0, not_stated: 0 }, null]);
+  assert.deepEqual([its['RUN-1'].end.stated, its['RUN-2'].end ?? null], [{ done: 3, total: 3, not_done: 0, not_stated: 0 }, null]);
   assert.deepEqual(progOf(one.world), []);
   assert.doesNotMatch(rowHtml(one.world), /stopped at|\d of \d/, 'the lane row says no count, of RUN-2 or of RUN-1');
   const p2 = runProgress(its['RUN-2'], { runs: its, brief: fileOf(one, 'briefs/x-S2.md'), notes: fileOf(one, 'notes/x/NOTES.md'), notes_at: iso(-9.5), now: NOW });
@@ -704,7 +944,7 @@ test('lane state 1, 11, 22: a run\'s count is its own record\'s - none for a que
 
 // S4a (PLAN rows 28 and 29, C1 8.4): the lane's run chain by stage (lanes.mjs stripsOf). A bead says what it continues - link handoff |
 // round, of, round - and a filled queue entry is no bead; the Ran flow (pages/lanes.mjs flow) marks each run's start before its id,
-// "fresh start" only with no run before it on its stage, and draws the run's own shape at its end
+// "fresh start" for a run that continues none, and draws the run's own shape at its end
 const chainOf = build => { const { world } = laneFixture(build), row = laneRows(world, { all: true }).find(l => l.name === 'x');
   return { row, runs: row.runs.map(r => [r.id, r.stage, r.link, r.of, r.round]), html: rowHtml(world) }; };
 // each Ran line: its stage and, per run, the start mark before it and its id; each strip bead: its id and whether it is joined to the one before
@@ -770,12 +1010,21 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
   const open = laneState(laneSnap(laneFixture(b => { b.lane('x'); const r0 = b.run('x', 'stopped', { stage: 'S0', why: 'tests red', h: -20 }); const r1 = b.run('x', 'done'); b.stages('x', []);
     b.git(-5, { [r0]: { own: 2, on_main: 'no', how: null, took: null, reachable: true }, [r1]: { own: 1, on_main: 'yes', how: 'on main', took: null, reachable: true } }); }).world, 'x'));
   assert.deepEqual([open.state, open.acts], ['idle', []]); assert.match(open.reason, /RUN-1 \(S0\) is not closed: 2 commits not on main/);
-  // F7: the rule fact carries the tick's date (the run's end + 7 days), and the answer changes when its day count drops: at the next UTC midnight, for the row counts calendar days
+  // F7: the rule fact carries the tick's date (the run's end + 7 days), and the answer changes when its day count drops: at the next midnight, for the row counts calendar days
   assert.equal(ok.facts.find(f => f.key === 'rule').due, iso(-9.5 + 7 * 24)); assert.equal(Date.parse(ok.valid_until), NOW + 6 * H);
   // the rule counts days as the calendar does: a due hour later today is said by its hour, one past the next midnight is one day away
   const due = h => laneState(laneSnap(laneFixture(b => { b.lane('x', { h: -200 }); const r1 = b.run('x', 'done', { h: h - 7 * 24 - 1, end: h - 7 * 24 }); const d = b.dlv('x', r1, { h: h - 7 * 24 }); b.pr(d, 9, -100); b.merged(d, 9, -99); b.stages('x', []); b.git(-1, {}); }).world, 'x'));
   assert.deepEqual([2, 8, -1].map(h => { const st = due(h); return [st.facts.find(f => f.key === 'rule').words, stateLine(st).split(' - ')[1], st.valid_until == null ? null : (Date.parse(st.valid_until) - NOW) / H]; }),
-    [['the lane archives today at 20:00Z', 'Norn archives it today at 20:00Z', 2], ['the lane archives in 1 day (4 Dec)', 'Norn archives it in 1 day (4 Dec)', 6], ['the lane archives at the next tick', 'Norn archives it at the next tick', null]]);
+    [['the lane archives today at 20:00', 'Norn archives it today at 20:00', 2], ['the lane archives in 1 day (4 Dec)', 'Norn archives it in 1 day (4 Dec)', 6], ['the lane archives at the next tick', 'Norn archives it at the next tick', null]]);
+  // ... on the reader's calendar: 02:00Z on 4 December is 20:00 on the 3rd in UTC-6 (23 December: "today at 07:58Z" stood there for 01:58 the next morning), and
+  // so is the day a lane was archived. Its line gives the whole recorded reason ("... archived 7 d after its end (policy.done_lanes.archive_days) ..." stood on 137 rows) and names who did it as every other line does
+  process.env.TZ = 'America/Chicago';
+  try {
+    assert.deepEqual([8, 14].map(h => stateLine(due(h)).split(' - ')[1]), ['Norn archives it today at 20:00', 'Norn archives it in 1 day (4 Dec)']);
+    const why = 'created by check-in RUN-9, which ended with no run on it (its work went to another lane or nowhere) - by the tick';
+    const gone = by => laneFixture(b => { b.lane('x'); record(b.state, { kind: 'lane', ev: 'archive', id: 'L:x', by, data: { why } }, { views: false, now: () => new Date('2026-12-03T01:01:50Z') }); });
+    assert.deepEqual(['tick', 'checkin', 'owner'].map(by => laneState(laneSnap(gone(by).world, 'x')).reason), ['Norn', 'the check-in', 'you'].map(who => `Archived 2026-12-02 by ${who}: ${why}`));
+  } finally { process.env.TZ = 'UTC'; }
   // F5: an older run whose own deliverable is neither merged, dropped nor superseded keeps the lane idle - a later deliverable's merge is not its
   const two = laneState(laneSnap(laneFixture(b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); b.dlv('x', r1, { h: -69 });
     const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.stages('x', []); b.git(-1, {}); }).world, 'x'));
@@ -794,10 +1043,12 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
 // home's lane (3, 37, 43) - the lease frees those that sit. An open question stands over no landing: its answer starts a new run,
 // which claims the lane again (48c2 the owner's, 48c3, 48c4 one the controller may rule)
 const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) landed as PR #9 (its branch was rewritten before the merge)', '6b idle: RUN-1 (S1) landed on main (stopped; DEC-b-9)',
-  '8 finished: RUN-1 (S1) landed as PR #12', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (merge 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
-  '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '48c idle: RUN-1 (S1) landed as PR #418',
+  '8 finished: RUN-1 (S1) landed as PR #12', '12o3 finished: RUN-2 (S2) landed as PR #7', '12o7 finished: RUN-2 (S2) landed as PR #7', '18b finished: RUN-1 (S1) landed on main (merge fffffff)', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '31d idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (its last commit 8e221c6)',
+  '32b finished: RUN-1 (S1) landed as PR #553', '32c finished: RUN-1 (S1) landed on main (merge 7ecb520)', '32d finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '32e finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '33e finished: RUN-2 (S2) landed as PR #5 (stopped; DEC-1)', '33g finished: RUN-3 (S2) landed as PR #10', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
+  '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '47f finished: RUN-1 (S1) landed as PR #9', '48c idle: RUN-1 (S1) landed as PR #418',
   '48c2 waits-you: RUN-1 (S1) landed as PR #418', '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
-  '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9'];
+  '60f finished: RUN-1 (S1) landed as PR #9', '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9', '65d finished: RUN-2 (S2) landed as PR #8', '65e finished: RUN-5 (resolve) landed as PR #8',
+  '66a finished: RUN-2 (S1) landed as PR #553', '66b finished: RUN-3 (S2) landed as PR #8', '66c finished: RUN-2 (S1) landed as PR #5', '66e finished: RUN-2 (S1) landed as PR #344'];
 test('lane claim: a claim is released as landed exactly where nothing is left but a next stage or an answer after a landing of its subject run (check 4, claims)', () => {
   const sts = SCENARIOS.map(([name, build, , lane = 'x']) => [name.split(' ')[0], laneState(laneSnap(laneFixture(build).world, lane))]);
   assert.deepEqual(sts.filter(([, st]) => claimFree(st)).map(([n, st]) => `${n} ${st.state}: ${claimFree(st)}`), FREED);
@@ -830,11 +1081,12 @@ test('lane claim: a claim is released as landed exactly where nothing is left bu
 // lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: the heartbeats are files (S6),
 // so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask; lane-pr-wait:
 // an open PR whose checks are red under the auto-merge policy (57a, 57d1, 57d3: the controller queues its fix run) or whose auto-merge Norn holds for
-// its look verdict (57d2), and a merge the controller refused (12i, 12j: the next round is its to start)
+// its look verdict (57d2), a merge the controller refused (12i, 12j: the next round is its to start), one that a file nobody committed holds up (12q) or that the queue gave up on (12t, or 12u6: the work it lands after),
+// and one under the controller's own hold (12u2 to 12u4)
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
-  '9 off-main, the controller: unreviewed run', '12e landing, the controller: unreviewed run', '12f landing, the controller: unreviewed run', '12i landing, the controller: unreviewed run', '12j landing, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
+  '9 off-main, the controller: unreviewed run', '12e landing, the controller: unreviewed run', '12f landing, the controller: unreviewed run', '12i landing, the controller: unreviewed run', '12j landing, the controller: unreviewed run', '12q landing, the controller: unreviewed run', '12t landing, the controller: unreviewed run', '12u2 landing, the controller: unreviewed run', '12u3 landing, the controller: unreviewed run', '12u4 landing, the controller: unreviewed run', '12u6 landing, the controller: unreviewed run', '12u9 landing, the controller: unreviewed run', '12u11 landing, the controller: unreviewed run', '12z landing, the controller: unreviewed run', '12y stopped, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
-  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the controller: parked lane', '45b parked, the controller: parked lane',
+  '27 blocked, the controller: unreviewed run', '33d stopped, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the controller: parked lane', '45b parked, the controller: parked lane', '45c parked, the controller: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '48f parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
@@ -871,8 +1123,8 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 // file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's
 const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (heartbeat.mjs hbLate)',
   '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)', '14b2': 'the same of a resume that runs under an id of its own' };
-// landings that wait for the controller: a PR closed, red, held for a verdict or a draft, a merge refused. Not one they park (12f, 57g) or hold (23) themselves
-const ACT_STATES = ['stopped', 'failed', 'off-main', 'handoff'], ACT_LANDS = ['12e', '12i', '12j', '57a', '57d1', '57d2', '57d3', '57e'], noGit = () => null, crlf = /\r?\n/;
+// landings that wait for the controller: a PR closed, red, held for a verdict or a draft, a merge refused, or held up by a file nobody committed or a conflict, its own or that of the work it lands after. Not one they park (12f, 57g) or hold (23) themselves
+const ACT_STATES = ['stopped', 'failed', 'off-main', 'handoff'], ACT_LANDS = ['12e', '12i', '12j', '12q', '12t', '12u6', '12u9', '12z', '57a', '57d1', '57d2', '57d3', '57e'], noGit = () => null, crlf = /\r?\n/;
 for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
   const fx = laneFixture(build), st = laneState(laneSnap(fx.world, lane)), line = stateLine(st), rows = laneRows(fx.world, { all: true }).map(l => ({ ...l, project: 'p' })), row = rows.find(l => l.name === lane);
   const card = dash.cardOf(row, null);
@@ -919,9 +1171,13 @@ test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell 
   // the lane record says parked and a run runs on it (scenario 10): with a heartbeat now, and silent for an hour (13b: it runs until the sweep judges it); a parked lane with no run (45)
   const mk = (min, beat) => { const b = liveLane(); b.lane('x'); b.park('x', 'wait for the design'); const r = b.run('x', min, 'S2'); if (beat) b.beat(r); return b.S; };
   const quiet = liveLane(); quiet.lane('x'); quiet.park('x', 'wait for the design');
-  const d = await served({ runs: mk(5, true), silent: mk(60, false), parked: quiet.S });
+  // and a done lane whose merge met a conflict: the server's own world holds the merge queue's word (mq/why.json) like the state dir's
+  const stuck = liveLane(); stuck.lane('x'); const r1 = stuck.run('x', 60); stuck.ev('run', 'end', { exit: 0, outcome: 'done' }, { id: r1, min: 30 });
+  stuck.ev('deliverable', 'create', { repo: 'C:/r', branch: 'norn/x', lane: 'x', tip: 'abc1234', run: r1, delivers: 'x' }, { min: 29 }); noteMqWhy(stuck.S, { 'norn/x': { tip: 'abc1234', kind: 'conflict', why: CONFLICT1 } });
+  const d = await served({ runs: mk(5, true), silent: mk(60, false), parked: quiet.S, stuck: stuck.S });
   try {
-    const WANT = { runs: ['running', { running: 1, parked: 0 }], silent: ['running', { running: 1, parked: 0 }], parked: ['parked', { running: 0, parked: 1 }] }, flat = s => s.replace(/\d+ min/, 'n min');
+    const WANT = { runs: ['running', { running: 1, parked: 0 }], silent: ['running', { running: 1, parked: 0 }], parked: ['parked', { running: 0, parked: 1 }], stuck: ['landing', { running: 0, parked: 0 }] }, flat = s => s.replace(/\d+ min/, 'n min');
+    assert.equal((await d.get('/api/lanes?project=stuck')).lanes[0].line, `RUN-1 done (S1): its merge is held up: ${CONFLICT1} - the controller moves it next`);
     for (const [p, [state, counts]] of Object.entries(WANT)) {
       const q = `project=${p}`, [lanes, lane, agents, live, strip] = await Promise.all([`/api/lanes?${q}`, `/api/lane?${q}&lane=x`, `/api/agents?${q}&window=24h`, `/api/agents?${q}&part=live`, `/api/strip?${q}`].map(d.get));
       const row = lanes.lanes.find(l => l.name === 'x'), one = [row.st.state, flat(row.st.reason), flat(row.line)];
@@ -948,12 +1204,14 @@ test('the Runs row of a run stopped from outside says what is meant by its stop,
   n.ev('run', 'end', { exit: null, outcome: 'crash', outcome_source: 'sweep', why: 'lost: claim taken over; supervisor and executor gone, no end record' }, { id: n1, min: 9 });
   const h = liveLane(); h.lane('x'); const h1 = h.run('x', 30); h.ev('run', 'pause', { mail: 'MAIL-1', intent: { kind: 'paused', hand: true }, why: SLOT }, { id: h1, by: 'controller', min: 10 });
   h.ev('run', 'lost', { why: 'heartbeat 201 s old', cause: 'stale' }, { id: h1, min: 9 });
-  const d = await served({ paused: a.S, bare: o.S, norn: n.S, held: h.S });
+  // again: RUN-2 did the stage of the withdrawn RUN-1, so nothing was withdrawn for good
+  const g = liveLane(); g.lane('x'); g.ev('run', 'kill', { intent: { kind: 'withdrawn' }, why: 'queued again behind DLV-9' }, { id: g.run('x', 40), by: 'controller', min: 35 }); g.ev('run', 'end', { exit: 0, outcome: 'done' }, { id: g.run('x', 30), min: 5 });
+  const d = await served({ paused: a.S, bare: o.S, norn: n.S, held: h.S, again: g.S });
   try {
     // [the Runs row's words, the same intent in the lane's line, the row's chip]
     const WANT = { paused: ['stopped: paused until RUN-2 ends - the audit goes first · by controller', 'stopped by the controller: paused until RUN-2 (S2) ends - the audit goes first'],
       bare: ['stopped: wrong brief (no intent recorded) · by controller', 'stopped by the controller: wrong brief (no intent recorded)'], norn: ['stopped: blocked on lane x - claim taken over', 'stopped by Norn: blocked on lane x - claim taken over'],
-      held: [`paused by the controller: ${SLOT}`, 'paused by the controller', ['parked', 'paused']] };
+      held: [`paused by the controller: ${SLOT}`, 'paused by the controller', ['parked', 'paused']], again: ['stopped; done again by RUN-2 - queued again behind DLV-9 · by controller', 'RUN-2'] };
     for (const [p, [words, laneSays, ch = ['stopped', 'stopped']]] of Object.entries(WANT)) {
       const q = `project=${p}`, [agents, lanes] = await Promise.all([`/api/agents?${q}&window=24h`, `/api/lanes?${q}`].map(d.get)), node = agents.tree.find(x => x.id === 'RUN-1');
       assert.equal(node.stop.says, words.split(' · ')[0], `${p}: the run's node says its stop's intent`);
@@ -965,6 +1223,35 @@ test('the Runs row of a run stopped from outside says what is meant by its stop,
       assert.doesNotMatch(tr.replace(/<[^>]+>/g, ' '), /killed|crash|\blost\b/i, `${p}: never a bare "killed", nor the sweep's word for a stop Norn made`);
     }
   } finally { await d.close(); }
+});
+
+// "stopped: withdrawn for good - ... Queued again to start after DLV-b-318 has merged" stood on RUN-b-3288, whose stage RUN-b-3291 had done; 9 more still said what they waited for (a run, a lane,
+// a resume by hand) after a later run had done the work (23 December)
+test('a stopped run whose stage a later run went on with names that run, and a wait is over once the run is dropped', () => {
+  const says = (intent, then = () => {}, stage = 'S1') => { const { items } = laneFixture(b => { b.lane('x'); const r1 = b.run('x', null, { stage, h: -2 }); b.kill(r1, intent, { why: 'a slot for lane y', h: -1.5 }); then(b, r1); }).world;
+    return dash.stopSaid(items['RUN-1'], runClosure(items['RUN-1'], { items }).followed).says; };
+  const next = (outcome, stage = 'S1') => b => { b.run('x', outcome, { stage, h: -1, end: -0.5 }); }, gone = { kind: 'withdrawn' }, hand = { kind: 'paused', hand: true };
+  assert.equal(says(gone, next('done')), 'stopped; done again by RUN-2 - a slot for lane y');
+  assert.equal(says(hand, next(null)), 'stopped; started again as RUN-2 - a slot for lane y');
+  assert.equal(says(hand, b => { b.queue('x', { stage: 'S1', h: -1 }); }), 'stopped; queued again as RUN-2 - a slot for lane y');   // it waits: 83 min once
+  assert.equal(says(hand, (b, r) => b.drop(r, 'the item is cut', -1)), 'stopped; dropped later - a slot for lane y');
+  // the words stand while nothing went on: no later run, one of another stage, the lane's next merge (it lands other work)
+  for (const then of [undefined, next('done', 'S2')]) assert.equal(says(gone, then), 'stopped: withdrawn for good - a slot for lane y');
+  assert.equal(says(hand, next('done', 'MERGE'), 'MERGE'), 'stopped: paused until resumed by hand - a slot for lane y');
+  assert.equal(says({ kind: 'discarded', ruling: 'DEC-7' }, next('done')), 'stopped: discarded by DEC-7 - a slot for lane y');
+});
+
+// the lane rule had the deliverable answer for a run that made no commit, the Runs page did not: 336 runs of two projects read "landed" by the one and "made no commit" by the other (23 December)
+test('a run that made no commit: the Runs page says so, and a plan\'s stage (workOn) unless one before it on its stage made some, whatever its lane\'s deliverable says; not reviewed yet, both add that its lane landed', () => {
+  const { items, dlvs, git, ...w } = laneFixture(b => { b.lane('x'); const r1 = b.run('x', 'done', { h: -12, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' }), r2 = b.run('x', 'stopped', { stage: 'S2', why: 'moot', h: -11, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' }), r3 = b.run('x', 'stopped', { stage: 'S3', why: 'moot', h: -10, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' });
+    const r4 = b.run('x', 'done', { h: -9, data: { base: 'aaaaaaa' }, head: 'ccccccc' }), d = b.dlv('x', r1, { h: -8.4 }); b.done(d, r4, -8.3); b.pr(d, 7, -8); b.merged(d, 7, -7); b.review(r2, ['DEC-1'], -6);
+    const r5 = b.run('x', 'handoff', { stage: 'S5', h: -6.9, data: { base: 'ddddddd' }, head: 'eeeeeee' }), r6 = b.run('x', 'done', { stage: 'S5', h: -6.3, resume_of: r5, data: { base: 'eeeeeee' }, head: 'eeeeeee' }); b.done(d, r6, -5.7); b.pr(d, 8, -5.6);
+    b.git(-5, { [r1]: NO_COMMIT, [r2]: NO_COMMIT, [r3]: NO_COMMIT, [r4]: { own: 1, on_main: 'yes', how: 'on main', took: { sha: 'ddddddd', at: iso(-7), pr: 7 }, reachable: true }, [r5]: { own: 1, on_main: 'no', how: null, took: null, reachable: true }, [r6]: NO_COMMIT }); }).world;
+  const work = workOn({ ...w, items, dlvs, git }), page = r => runClosure(r, { items, facts: git, dlvs: Object.values(dlvs), now: NOW }).words;
+  assert.deepEqual(['RUN-1', 'RUN-2', 'RUN-3', 'RUN-4'].map(id => [work(items[id]).what, page(items[id])]), [['no commit', 'made no commit'], ['made no commit', 'made no commit'], ['made no commit; its lane landed as PR #7', 'made no commit; its lane landed as PR #7'], ['landed as PR #7', '1 commit on main, taken by PR #7']]);
+  // a stage whose session before the hand-off made the commits: they are the stage's, and its plan's row said "done, no commit" over an open pull request. RUN-1 above, S1's first round,
+  // made none: the later round's are not its
+  assert.deepEqual([[work(items['RUN-6']).where, work(items['RUN-6']).made_by], page(items['RUN-6'])], [['pr', 'RUN-5'], 'made no commit']);
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold
@@ -984,11 +1271,18 @@ test('archiveHeld: a run not checked against git holds the archive; a caller\'s 
   const off = b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); };
   assert.match(held(off, ['wt/x']), /2 commits not on main/);
   assert.equal(held(b => { const r1 = done1(b); b.dlv('x', r1); }, ['wt/x']), 'RUN-1 (S1): awaits its merge');
+  // a merge step has no work of its own, its build's answers: RUN-b-1757 crashed 4 s after its start and left no end commit, and 287 ticks of three days refused what the lane's line promised
+  const merge = own => b => { const r1 = done1(b), d = b.dlv('x', r1); b.pr(d, 9); b.merged(d, 9); b.noRoadmap(); const m = b.run('x', 'crash', { stage: 'MERGE', h: -5 }); b.review(m, ['RUN-1']); b.git(-1, { [m]: { how: null, took: null, reachable: null, ...own } }); };
+  assert.equal(held(merge({ own: null, on_main: 'unknown' })), null, 'git cannot tell of it: nothing of the lane is off main');
+  assert.match(held(merge({ own: 1, on_main: 'no' })), /^RUN-2 \(MERGE\): 1 commit not on main/, 'a commit of it that main lacks holds the lane');
 });
 
 // R6 row 23: the reason and who moves it next, one line - the Lanes row and STATUS.md print this and nothing else
-test('stateLine joins the reason and who moves it next (R6 row 23)', () => {
+// a parked lane names its parker and the reason, and that says what it waits for: "it asks no one" stood over one whose question to the owner was ten days due, "the controller moves it
+// next" over one that waited for a red test to come back (22 December)
+test('stateLine joins the reason and who moves it next (R6 row 23), and names no one after a park', () => {
   const line = (state, who) => stateLine({ state, who, reason: 'R' });
+  assert.deepEqual([line('parked', 'the controller'), line('parked', 'Norn'), line('parked', 'you')], ['R', 'R', 'R']);
   assert.deepEqual([line('running', 'nobody'), line('held', 'Norn'), line('stopped', 'the controller'), line('waits-you', 'you'), line('paused', 'whoever set the PAUSED file')],
     ['R', 'R - Norn starts it by itself', 'R - the controller moves it next', 'R - you move it next', 'R - whoever set the PAUSED file resumes it']);
   assert.deepEqual([line('paused', 'you'), line('paused', 'the controller'), line('finished', 'Norn'), line('finished', 'you'), line('idle', 'Norn (the next scan)'), line('away', 'home a'), line('applying', 'the check-in')],
@@ -1047,6 +1341,24 @@ test('lane state 42: a planned stage only, by its first word, never to a lane of
   for (const l of ['x', 'y', 'z', 'w', 'd']) assert.doesNotMatch(st(l).reason, /stage S1 of|split the guard|wire the reader|claim allow/, 'a stage that ran on another lane, or a declared stage\'s whole line');
 });
 
+// proposals.mjs tickProposals queues the next open stage of a finished plan at its next pass, and a lane somebody holds waits
+test('a finished plan goes on inside its lane: until the tick has looked, the line says that Norn queues its next stage; a hold, another stage and a tick that has looked end that', () => {
+  const NOTES = 'state/notes/x/NOTES.md', plan = b => { b.lane('x'); const r = b.run('x', 'done', { stage: 'PLAN', h: -12, data: { agent: 'planner', notes: NOTES } }); b.git(-1, { [r]: NO_COMMIT }); return r; };
+  // S1 of that plan (its brief, or --plan-stage beside another brief), landed 6 h ago
+  const stage = data => b => { const p = plan(b), r = b.run('x', 'done', { h: -9, data }), d = b.dlv('x', r, { h: -8.4 }); b.pr(d, 7, -8); b.merged(d, 7, -6); b.git(-1, { [p]: NO_COMMIT }); };
+  const line = (build, then = () => {}) => stateLine(laneState(laneSnap(laneFixture(b => { build(b); then(b); }).world, 'x'))), next = "; Norn queues the plan's next stage at its next tick, if one is left";
+  const S1 = stage({ brief: 'state/notes/x/brief-S1.md' }), LANDED = 'S1 landed as PR #7 (RUN-2)';
+  assert.equal(line(plan), `Idle: PLAN done (RUN-1), no commit${next}`);
+  assert.equal(line(S1), `Idle: ${LANDED}${next}`);
+  assert.equal(line(stage({ brief: 'state/briefs/own.md', plan_stage: 'RUN-1:S1' }), b => b.looked(-10)), `Idle: ${LANDED}${next}`);   // the tick's last look was before the stage's run ended
+  assert.equal(line(S1, b => b.stages('x', ['S2'], 'RM-1')), `Idle: ${LANDED}${next}`);
+  const FINISHED = `Finished: ${LANDED} - Norn archives it in 7 days (10 Dec)`;
+  assert.equal(line(S1, b => b.looked(-1)), FINISHED);
+  assert.equal(line(S1, b => b.claim('x', 'I queue its stages by hand', 120)), FINISHED);
+  assert.equal(line(S1, b => b.park('x', 'waits for the next release', { h: -7 })), FINISHED);
+  assert.equal(line(stage({ brief: 'state/briefs/own.md' })), FINISHED);
+});
+
 test('nothing runs or is queued and the controller has asked since the last run ended: an idle lane names that question and who answers it; a live run, an answer or a run since ends that', () => {
   const rows = (more = () => {}) => { const fx = laneFixture(b => { for (const l of ['x', 'own', 'off', 'sits']) b.lane(l, { h: -72 }); b.lane('new', { h: -1 }); b.run('off', 'stopped', { why: 'red test', h: -40 });
     for (const [l, n] of [['x', 7], ['own', 8]]) { const r = b.run(l, 'done', { h: -30 }), d = b.dlv(l, r, { h: -29.4 }); b.pr(d, n, -29.3); b.merged(d, n, -29.2); }
@@ -1060,13 +1372,18 @@ test('nothing runs or is queued and the controller has asked since the last run 
   assert.match(all.own, /S1 landed as PR #8 \(RUN-3\); [^;]*which colour[^;]* is open - you or the controller moves it next$/, 'its own question is what it waits for');
   for (const [what, more] of [['a queued run', b => b.queue('off')], ['an answer', b => b.answer('Q-1', 'a')], ['a run since', b => b.run('off', 'stopped', { why: 'red test', h: -5 })]])
     assert.match(rows(more).x, /S1 landed as PR #7 \(RUN-2\) - the controller moves it next$/, what);
+  // a later question on an open lane is about that lane: it holds no other
+  const two = rows(b => b.asks('x', 'which word for the drag?', -10));
+  assert.equal(two.new, all.new, 'still the question about what runs next');
+  assert.match(two.x, /; Q-3 "which word for the drag\?" is open; /, 'its own lane names it');
 });
 
-test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30), the stage before "before that"', () => {
+test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30), the stage before "before that", a run of another lane that waited for this one "after it"', () => {
   const st = { run: 'RUN-2' }, f = (key, stage, words) => factWords({ key, run: 'RUN-1', stage, words }, st);
   assert.deepEqual([f('before', null, 'done, no commit'), f('before', 'S1', 'done, no commit')], ['before that: RUN-1 done, no commit', 'before that: RUN-1 (S1) done, no commit']); assert.equal(f('landed', 'S1', 'landed as PR #5'), 'RUN-1 (S1): landed as PR #5');
   assert.deepEqual([f('queued', 'S5', 'since 12:00Z'), f('queued', null, 'since 12:00Z')], ['also queued: RUN-1 (S5) since 12:00Z', 'also queued: RUN-1 since 12:00Z']);
   assert.equal(f('withdrawn', 'S1', 'fixed by #424'), 'then RUN-1 withdrawn: fixed by #424');
+  assert.deepEqual([f('next', 'S2', 'in lane y, queued since 09:00Z'), f('after', 'S2', 'in lane y, queued since 09:00Z')], ['next: RUN-1 (S2) in lane y, queued since 09:00Z', 'after it: RUN-1 (S2) in lane y, queued since 09:00Z']);
 });
 
 test('laneWorld reads the other homes\' copies once (F10): away = { home: { runs, dlvs } }, each with its lane as this home names it', () => {
@@ -1082,12 +1399,12 @@ test('laneWorld reads the other homes\' copies once (F10): away = { home: { runs
 test('laneWorld reads the files once: the fixture\'s world from its state dir, an unread source null', () => {
   let r1, r2, brief;
   const fx = laneFixture(b => {
-    b.lane('x'); r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 414); b.merged(d, 414);
+    b.lane('x'); r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 414); b.merged(d, 414); b.skip(d, 'unpushed', UNPUSHED1);
     b.git(-5, { [r1]: { own: 1, on_main: 'yes', how: 'on main', took: null, reachable: true } }); b.pause('owner');
     brief = b.brief('x-s2', ['one', 'two']); r2 = b.run('x', null, { stage: 'S2', h: -0.3, brief });
   });
   const w = laneWorld(fx.state, { now: NOW });
-  for (const k of ['items', 'dlvs', 'briefs', 'pause']) assert.deepEqual(w[k], fx.world[k], k);
+  for (const k of ['items', 'dlvs', 'briefs', 'pause', 'mq']) assert.deepEqual(w[k], fx.world[k], k);
   assert.deepEqual([w.git.at, w.git.runs, w.git.worktrees, w.git.branches], [fx.world.git.at, fx.world.git.runs, [], []]);
   assert.deepEqual([w.dlv_rows, w.queue, w.paths, w.probe], [{ rows: {} }, null, null, null], 'no PR answer stored (deliverables-pr.json), the fill walk\'s rows are on no file, the tick wrote no paths or rules yet');
   assert.deepEqual(Object.keys(w.live), [r2], 'live: the running run only');

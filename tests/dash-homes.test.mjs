@@ -100,6 +100,19 @@ test('GET /api/branches on home b: a branch belongs to its own lane L:b/x, which
   } finally { await f.done(); }
 });
 
+// the list held every home's open lanes by their record id, and each pick was an HTTP 500: a lane's folder goes by its own name (49 lanes, 45 of them another home's, 24 December)
+test('Tests > Impact offers this home\'s open lanes by their own name; one whose folder no rule names is refused in words, never an HTTP error', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const R = e => record(f.pa.state, e, { views: false }), at = async q => { const r = await f.get('/api/tests?project=kestrel&part=impact' + q); return [r.status, r.data]; };
+    for (const name of ['x', 'done']) R({ kind: 'lane', ev: 'create', by: 'controller', data: { name } });
+    R({ kind: 'lane', ev: 'archive', id: 'L:a/done', by: 'controller', data: { why: 'landed' } });
+    assert.deepEqual((await at(''))[1].lanes, ['gen', 'render', 'seabed', 'x'], 'its lanes from before the homes (L:gen) and since (L:a/x); not the archived one, not b/slop');
+    const [status, { picked }] = await at('&lane=x');
+    assert.equal(status, 200); assert.equal(picked.lane, 'x'); assert.match(picked.error, /^kestrel has no lane_defaults\.worktree in its project\.json: add one/);
+  } finally { await f.done(); }
+});
+
 test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
@@ -126,6 +139,11 @@ test('away-lanes S2: b\'s lane whose work is on main reads landed there under Ol
     assert.deepEqual(lanes.find(x => x.name === before.name), before, 'an own lane\'s row is as before');
     const d = (await f.get('/api/lane?project=kestrel&lane=b/ship')).data;
     assert.deepEqual([d.st?.reason, d.line], [ship.st.reason, ship.line], JSON.stringify(d.st));
+    assert.deepEqual([d.home, d.dir, d.outputs, d.findings, d.output, d.saved], ['b', null, [], null, null, null], 'its notes and its cost are at home b: no folder of this PC is named, no reading of its runs');
+    // 114 of 148 lanes of another home carried the warning "no recorded driver" over "Asked: at home a, not read here" (24 December)
+    assert.equal(d.driver, null, 'why it exists is kept at home b: that nothing here says so is no finding');
+    const order = record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'home b keeps the slop door small', scope: ['b/slop'], via: 'chat' } }).id;
+    assert.deepEqual((await f.get('/api/lane?project=kestrel&lane=b/slop')).data.driver?.sources.map(x => x.id), [order], 'a reason that the shared records do name is shown');
   } finally { await f.done(); }
 });
 // a directive written on b (DIR-b-1), copied as the fetch does: Records lists it

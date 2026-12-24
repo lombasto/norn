@@ -51,6 +51,11 @@ export async function statA(p) {
   snap.getStore()?.stats.set(key(p), v);
   return v;
 }
+/** what tells a file that grew from another one put in its place: { size, mtimeMs, ino } or null, asked anew each time (no snapshot). The number is read whole:
+ *  NTFS counts the re-use of a file's place in its top 16 bits, past 2^53 a JS number drops the last digits, and two files made one after the other read as one */
+const idOf = s => ({ size: Number(s.size), mtimeMs: Number(s.mtimeNs) / 1e6, ino: s.ino });
+export const idStatA = p => fs.promises.stat(p, { bigint: true }).then(idOf, () => null);
+export function idStatS(p) { try { return idOf(fs.statSync(p, { bigint: true })); } catch { return null; /* no such file: null, as statS says it, and the reader starts from nothing */ } }
 export const existsS = p => statS(p) !== null;
 export const existsA = async p => (await statA(p)) !== null;
 /** readdir withFileTypes (Dirent[]), [] when missing; a snapshot lookup when primed */

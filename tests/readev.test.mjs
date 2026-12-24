@@ -75,4 +75,6 @@ test('touchedPaths (doc-findings-view S4): reads AND edits in the cold window, k
   assert.equal(s.days, 5); assert.equal(s.covered_days, 5);
   assert.deepEqual(touchedPaths(p, { files: [], now: NOW }), { days: 14, covered_days: 0, transcripts: 0, paths: new Map() }, 'no transcript: the full window, nothing touched');
   assert.equal(touchKey(`${root}/X/Y.md`, p), 'x/y.md'); assert.equal(touchKey('D:/elsewhere/z.md', p), 'd:/elsewhere/z.md');
+  // a project whose state folder is in its own repo (Norn's): its lanes' worktrees lie below its root, and their files are still the repo's
+  assert.equal(touchKey(`${root}/state/norn/wt/lane-a/CLAUDE.md`, { root, state: `${root}/state/norn` }), 'claude.md'); assert.equal(touchKey(`${root}/.claude/worktrees/fix-1/engine/a.mjs`, p), 'engine/a.mjs');
 });

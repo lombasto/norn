@@ -20,6 +20,7 @@
   <key>StandardErrorPath</key><string>/dev/null</string>
 </dict>
 </plist>
+$ launchctl unload /srv/hm/Library/LaunchAgents/norn-tick.plist || true
 $ launchctl load -w /srv/hm/Library/LaunchAgents/norn-tick.plist
 --- remove
 $ launchctl unload -w /srv/hm/Library/LaunchAgents/norn-tick.plist

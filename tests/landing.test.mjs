@@ -1,7 +1,7 @@
 // MERGE-FIRST (3): mechanical landing (engine/lib/landing.mjs, run by the mergeq pass). A clean pushed
 // deliverable merges in a merge worktree, the quick check runs (syntax + the changed test files), merge-land opens its PR: no Claude
 // run. A red check or a conflict
-// queues an LLM MERGE run whose brief carries the failure. Temp repos + a bare origin; gh and the norn CLI are fakes.
+// asks for a run: a red check for an LLM MERGE whose brief carries the failure, a conflict for the branch's resolve run. Temp repos + a bare origin; gh and the norn CLI are fakes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -42,8 +42,8 @@ function fakeGh() {
   };
   return { gh, prs };
 }
-// a fake norn CLI: `run --queue` answers a queued run id; every call is kept
-function fakeCli() { const calls = []; return { calls, cli: args => { calls.push(args); return args[0] === 'run' ? queuedRun('RUN-90') : { code: 0, out: '', stdout: '' }; } }; }
+// a fake norn CLI: `run --queue` and `deliverables resolve` answer a queued run id (queue: the one it recorded); every call is kept
+function fakeCli(queue = () => 'RUN-90') { const calls = []; return { calls, cli: args => { calls.push(args); return args[0] === 'run' || args[1] === 'resolve' ? queuedRun(queue()) : { code: 0, out: '', stdout: '' }; } }; }
 
 // origin + checkout; lane branches pushed (one worktree each), one deliverable each; main may move after (a conflict)
 function fixture(branches, { mainEdit = null } = {}) {
@@ -121,9 +121,11 @@ test('land-reuse (DEC-b-56): a reused deliverable whose PR merged lands again af
 });
 
 test('a red quick check (a changed test file fails) queues an LLM MERGE with the failure attached; the same tip is not tried again', async () => {
-  const f = fixture([['feat/b', { 'tests/b.test.mjs': RED_TEST }]]), x = { ...fakeCli(), ...fakeGh() };
+  const f = fixture([['feat/b', { 'tests/b.test.mjs': RED_TEST }]]), run1 = (ev, id, data) => record(f.state, { kind: 'run', ev, ...(id ? { id } : {}), by: 'launcher', data }, { views: false }).id;
+  let held = null;   // `norn run --queue` starts the run at once when a slot is free, and it takes the merge worktree and a slot itself
+  const x = { ...fakeCli(() => { held = fs.readdirSync(f.locks); return run1('queue', null, { kind: 'worker', executor: 'claude', lane: 'b', stage: 'MERGE' }); }), ...fakeGh() };
   const r = await pass(f, x);
-  assert.deepEqual(r.land.fallback, [{ id: 'DLV-1', kind: 'red', queued: 'RUN-90', stage: 'MERGE' }], r.why);
+  assert.deepEqual([r.land.fallback, held], [[{ id: 'DLV-1', kind: 'red', queued: 'RUN-1', stage: 'MERGE' }], []], r.why);
   assert.match(fs.readFileSync(path.join(f.state, 'mq', 'land', 'DLV-1-gate.log'), 'utf8'), /RED test tests\/b\.test\.mjs/);
   const run = x.calls.find(c => c[0] === 'run');
   assert.deepEqual(run.slice(0, 8), ['run', '--queue', '--project', f.project.file, '--lane', 'b', '--stage', 'MERGE']);
@@ -139,22 +141,46 @@ test('a red quick check (a changed test file fails) queues an LLM MERGE with the
   // land-push: the skip stays in words while the tip stands - on the deliverable (why_not) and the lane's next line
   const w = loadMqWhy(f.state)['feat/b'];
   assert.equal(w.kind, 'gate'); assert.equal(w.tip, f.tips['feat/b']);
-  assert.match(w.why, /^quick check red at [0-9a-f]{7}: .* exit 1 on the merge of .*; RUN-90 is queued$/, 'the fake CLI records no run: no stage to name');
-  const row = deliverablesView({ stateDir: f.state, project: f.project, git: ghGit() }).rows.find(r => r.id === 'DLV-1');
-  assert.deepEqual([row.why_not.kind, row.why_not.text], ['mq', w.why]);
+  assert.match(w.why, /^quick check red at [0-9a-f]{7}: .* exit 1 on the merge of .*; its MERGE RUN-1 is queued$/);
+  // "MERGE RUN-n is queued" stood on once that run had left the queue, and nothing was
+  run1('withdraw', 'RUN-1', { intent: { kind: 'withdrawn' }, why: 'the branch is cut' });
+  await pass(f, x);
+  assert.match(loadMqWhy(f.state)['feat/b'].why, /; no run is queued for it$/);
+  const why = () => { const w = deliverablesView({ stateDir: f.state, project: f.project, git: ghGit() }).rows.find(r => r.id === 'DLV-1').why_not; return [w.kind, w.text]; };
+  assert.deepEqual(why(), ['mq', loadMqWhy(f.state)['feat/b'].why]);
+  // nor the landing's own alone: a merge somebody asked for by hand is the lane's too, queued or running
+  const byHand = run1('queue', null, { kind: 'worker', executor: 'claude', lane: 'b', stage: 'MERGE' });
+  await pass(f, x);
+  assert.match(loadMqWhy(f.state)['feat/b'].why, new RegExp(`; its MERGE ${byHand} is queued$`));
+  run1('fill', byHand, { next: run1('start', null, { kind: 'worker', executor: 'claude', lane: 'b', stage: 'MERGE' }) });
+  await pass(f, x);
+  assert.match(loadMqWhy(f.state)['feat/b'].why, /; its MERGE RUN-3 is running$/);
+  assert.deepEqual(why(), ['merging', 'merging now as RUN-3']);
 });
 
-test('a conflict with main queues the MERGE naming the files', async () => {
-  const f = fixture([['feat/c', { 'README.md': 'lane\n' }]], { mainEdit: ['README.md', 'main\n'] }), x = { ...fakeCli(), ...fakeGh() };
+// 20 November to 21 December: 26 of these runs were refused - "worktree ... is held by mergeq land DLV-n", the landing that asked - and the work waited up to 11 hours for a
+// person. A MERGE could not have landed them either: it settles the conflict in its merge worktree, which nobody pushes, and opens the lane branch's pull request, which conflicts the same
+test('a conflict with main asks for the resolve run of its branch, on every home, once the landing has let its worktree and its slot go', async () => {
+  const f = fixture([['feat/c', { 'README.md': 'lane\n' }]], { mainEdit: ['README.md', 'main\n'] });
+  let held = null; const x = { ...fakeCli(() => { held = fs.readdirSync(f.locks); return 'RUN-90'; }), ...fakeGh() };
   const r = await pass(f, x);
-  assert.equal(r.land.fallback[0].kind, 'conflict', r.why);
-  const run = x.calls.find(c => c[0] === 'run');
-  assert.match(fs.readFileSync(run[run.indexOf('--brief') + 1], 'utf8'), /Merge conflict: merging feat\/c [0-9a-f]{7} into main conflicts in README\.md/);
-  assert.match(loadMqWhy(f.state)['feat/c'].why, /^merge conflict at [0-9a-f]{7}: merging feat\/c .* conflicts in README\.md; its MERGE RUN-90 is queued$/);
+  assert.deepEqual([r.land.fallback, held], [[{ id: 'DLV-1', kind: 'conflict', queued: 'RUN-90', stage: 'resolve' }], []], r.why);
+  assert.deepEqual(x.calls.map(c => c.slice(0, 3)), [['deliverables', 'resolve', 'DLV-1']], 'no MERGE is asked for');
+  assert.equal(loadLand(f.state, 'DLV-1').queued, 'RUN-90');
+  assert.match(loadMqWhy(f.state)['feat/c'].why, /^merge conflict at [0-9a-f]{7}: merging feat\/c [0-9a-f]{7} into main conflicts in README\.md; its resolve RUN-90 is queued$/);
+});
+
+test('a resolve run that Norn starts at once reads "is running", and one that is refused leaves its reason', async () => {
+  const f = fixture([['feat/s', { 'README.md': 'lane\n' }], ['feat/n', { 'README.md': 'other lane\n' }]], { mainEdit: ['README.md', 'main\n'] });
+  const cli = args => (args[2] === 'DLV-1' ? { code: 0, out: '', stdout: JSON.stringify({ status: 'started', run: 'RUN-7' }) } : refusedRun(reason('refused', 'DLV-2 feat/n: nothing to resolve')));
+  const r = await pass(f, { cli, ...fakeGh() });
+  assert.match(loadMqWhy(f.state)['feat/s'].why, /; its resolve RUN-7 is running$/, r.why);
+  assert.match(loadMqWhy(f.state)['feat/n'].why, /; its resolve run was refused: DLV-2 feat\/n: nothing to resolve \(asked again at the next pass\)$/);
+  assert.match(r.why, /DLV-2 conflict: .*; norn deliverables resolve failed: DLV-2 feat\/n: nothing to resolve$/);
 });
 
 // lane-collide S3 (SPEC 4A.6 merge): the conflict path is kept when the fixed tip lands later - the outcome reads it with the run it queued
-test('landOutcome: a conflict, then the fixed tip lands clean - the deliverable still took the conflict path, with its queued MERGE', async () => {
+test('landOutcome: a conflict, then the fixed tip lands clean - the deliverable still took the conflict path, with the run it queued', async () => {
   const f = fixture([['feat/c', { 'engine/c.mjs': 'export const c = 1;\n' }]], { mainEdit: ['engine/c.mjs', 'export const c = 2;\n'] }), x = { ...fakeCli(), ...fakeGh() };
   assert.deepEqual(landOutcome(f.state, 'DLV-1'), { merge: 'none', queued: [] }, 'not tried yet');
   await pass(f, x);
@@ -170,17 +196,6 @@ test('landOutcome: a conflict, then the fixed tip lands clean - the deliverable 
   assert.equal(loadLand(f.state, 'DLV-1').status, 'landed');
   assert.deepEqual(landOutcome(f.state, 'DLV-1'), { merge: 'conflict', queued: ['RUN-90'] }, 'the landing at the new tip keeps the earlier conflict');
   assert.deepEqual(landOutcome(f.state, 'DLV-9'), { merge: 'none', queued: [] });
-});
-
-// merge-slot: on a home that is not the merge leader the MERGE queue is refused (exit 3): the conflicting branch gets its resolve run
-test('a conflict on a non-leader home queues the resolve run, not a MERGE', async () => {
-  const f = fixture([['feat/r', { 'README.md': 'lane\n' }]], { mainEdit: ['README.md', 'main\n'] }), calls = [];
-  const cli = args => { calls.push(args); return args[0] === 'run' ? refusedRun(reason('leader', 'MERGE: merge leader is a - this home only opens PRs', { home: 'a' }, false)) : queuedRun('RUN-91'); };
-  const r = await pass(f, { cli, ...fakeGh() });
-  assert.deepEqual(r.land.fallback, [{ id: 'DLV-1', kind: 'conflict', queued: 'RUN-91', stage: 'resolve' }], r.why);
-  assert.equal(loadLand(f.state, 'DLV-1').queued, 'RUN-91');
-  assert.deepEqual(calls.map(c => c.slice(0, 3)), [['run', '--queue', '--project'], ['deliverables', 'resolve', 'DLV-1']]);
-  assert.match(loadMqWhy(f.state)['feat/r'].why, /; its resolve RUN-91 is queued$/);
 });
 
 // land-push: ui-shell, dwarf-names, ui-runs-lanes sat DONE with "not pushed" only in the mergeq output; the rows said nothing

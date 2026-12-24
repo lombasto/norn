@@ -32,7 +32,7 @@ export const RUST_PARTS = {
   jobguard: { dir: 'jobguard-rs', bin: 'norn-jobguard', why: 'the run helper of every bounded child on Windows (bounded.mjs)', cc: false, with: 'hook' },
 };
 /** the store schema this engine reads; `norn-code version` must print the same, or the binary is not this engine's */
-export const CODE_STORE_SCHEMA = 6;
+export const CODE_STORE_SCHEMA = 7;
 /** the limit of one cargo build, the one named place (a cold norn-code: 224 s on a 20-core Windows machine; a CI runner is slower) */
 export const BUILD_MS = 600000;
 /** the limit of the `cargo clean -p` before each build (well under a second measured; a slow disk gets a minute) */

@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { agentsTree, endedAt, windowMs, RUN_WINDOWS } from '../engine/lib/agents.mjs';
+import { queueOf } from '../engine/lib/queueorder.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { runTimes, runsOrder, runsFilter, runsViewOf, runsViewQs, runStateOf, runKindOf, runShowsOf, RUNS_WINDOWS } from '../engine/dash/pages/runs.mjs';
 import fs from 'node:fs';
@@ -71,7 +72,7 @@ test('the window: an end 5 h ago is out at 2 h and in at 12 h; today = since loc
   assert.deepEqual(RUN_WINDOWS, RUNS_WINDOWS.map(w => w[0]), 'the page offers the windows the server takes');
 });
 
-test('runsOrder: running (newest start first), then queued (longest waiting first), then ended (latest end first)', () => {
+test('runsOrder: running (newest start first), then queued (in the order they came: the fill order), then ended (latest end first)', () => {
   const now = Date.parse('2026-11-19T12:00:00Z'), m = x => iso(now - x * 60000);
   const roots = [
     { id: 'RUN-1', state: 'exited', outcome: 'done', started: m(100), ended: m(80) },
@@ -82,13 +83,22 @@ test('runsOrder: running (newest start first), then queued (longest waiting firs
     { id: 'RUN-6', state: 'lost', started: m(40), ended: m(30) },
     { id: 'RUN-7', state: 'queued', queued: m(20) },
   ];
-  assert.deepEqual(runsOrder(roots).map(n => n.id), ['RUN-5', 'RUN-2', 'RUN-7', 'RUN-4', 'RUN-3', 'RUN-6', 'RUN-1']);
+  assert.deepEqual(runsOrder(roots).map(n => n.id), ['RUN-5', 'RUN-2', 'RUN-4', 'RUN-7', 'RUN-3', 'RUN-6', 'RUN-1']);
   assert.deepEqual(runTimes(roots[3], now), { ran_min: null, ended_min: null, queued_min: 5 }, 'a queued run: how long it has waited');
   const html = renderTab('runs', { tree: roots.filter(n => n.state !== 'queued').map(n => ({ ...n, children: [] })), queue: [{ id: 'RUN-7', state: 'queued', lane: 'q', kind: 'worker', queued: m(20) }] }, { now, projects: [] });
   const ids = [...html.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]);
   assert.deepEqual(ids, ['RUN-5', 'RUN-2', 'RUN-7', 'RUN-3', 'RUN-6', 'RUN-1'], 'the page renders that order; the queue is in the tree');
   assert.match(rowOf(html, 'RUN-7'), /waited 20 min/, 'a queued row: how long it has waited');
   assert.doesNotMatch(html, /id="node-RUN-7"[^>]*data-act="run-open"/, 'a queued run has no feed yet');
+});
+
+// the help said "then the queue in fill order" over rows sorted by age: a build queued first stood above the landing that starts before it
+test('the queue stands as the fill takes it: priority (landing first), then the oldest; the help says so, and that several projects stand one after the other', () => {
+  const now = Date.parse('2026-12-24T12:00:00Z'), run = (n, priority, min, stage) => ({ id: `RUN-${n}`, kind: 'run', state: 'queued', created: iso(now - min * 60000), history: [], data: { kind: 'worker', lane: `lane-${n}`, stage, priority } });
+  const fill = (project, ...rs) => queueOf(rs).map(q => ({ ...q, project })), drawn = queue => { const html = renderTab('runs', { tree: [], queue }, { now, projects: [] }); return [[...html.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]), html.match(/Live runs first[^.]*\./)[0]]; };
+  const one = fill('kestrel', run(10, 'P2', 90, 'S1'), run(11, 'P0', 60, 'S1'), run(12, 'P1', 30, 'MERGE')), other = fill('osprey', run(20, 'P2', 100, 'S1'), run(21, 'P1', 20, 'S1'));
+  assert.deepEqual(drawn(one), [['RUN-12', 'RUN-11', 'RUN-10'], 'Live runs first (stalled, then slow, then on track), then the queue in fill order, then the runs that ended in the last 2 h.']);
+  assert.deepEqual(drawn([...one, ...other]), [['RUN-12', 'RUN-11', 'RUN-10', 'RUN-21', 'RUN-20'], 'Live runs first (stalled, then slow, then on track), then the queue in fill order, project by project, then the runs that ended in the last 2 h.']);
 });
 
 test('the filters: state, kind, project and lane; the view round-trips through the URL and a plain link stays plain', () => {
@@ -125,6 +135,12 @@ test('the filters: state, kind, project and lane; the view round-trips through t
   assert.match(html, /data-act="runs-window" data-window="24h" aria-pressed="true"/);
   assert.deepEqual([...html.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]), ['RUN-2', 'RUN-5']);
   assert.match(html, /the runs that ended in the last 24 h/, 'the ? popover names the window');
+  // "all today" is no length: "the runs that ended in the last all today" stood in the popover, the chip's hover and the empty table
+  const today = d => renderTab('runs', { tree: [], ...d }, { now: Date.parse('2026-12-01T12:00:00Z'), projects: [], runsView: runsViewOf(new URLSearchParams('window=today')) }), day = today({});
+  assert.match(day, /then the runs that ended today\. A row opens/); assert.match(day, /No run is running or queued, and none ended today\./);
+  assert.deepEqual([...day.matchAll(/data-act="runs-window"[^>]*title="([^"]*)"/g)].map(m => m[1]), ['the runs that ended in the last 2 h', 'the runs that ended in the last 12 h', 'the runs that ended in the last 24 h', 'the runs that ended today']);
+  const wait = today({ parts_loading: true });
+  assert.match(wait, /loading the ended runs/); assert.doesNotMatch(wait, /none ended|No runs under/, 'the ended runs are not here yet');
   const none = renderTab('runs', { tree: [{ ...roots[0], children: [] }] }, { now: Date.now(), projects: [], runsView: runsViewOf(new URLSearchParams('lane=zzz')) });
   assert.match(none, /No runs under these filters\./);
   assert.doesNotMatch(none, /data-group="proj"/, 'one project: no project chips');

@@ -8,9 +8,11 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
-import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, flagLines, ADVISE } from '../engine/lib/ctxitems.mjs';
+import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, flagLines, ADVISE, claudeVersion } from '../engine/lib/ctxitems.mjs';
+import { measuredStanding } from '../engine/lib/instructions.mjs';
 import { splitParts, standingRuns, standingSummary, toolsUsed } from '../engine/lib/standing.mjs';
 import { memoryBlock } from '../engine/lib/lessons.mjs';
+import { tokensOf } from '../engine/lib/tokens.mjs';
 
 after(cleanTmp);
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
@@ -96,6 +98,16 @@ test('items: every kind of PLAN 2.2 is an item with a name and a source; the ite
   // names and sizes only: no item's text, no hook command
   const json = JSON.stringify(set);
   for (const t of ['q'.repeat(50), 'c'.repeat(50), 'h'.repeat(50), 'start.sh', 'Fast search']) assert.ok(!json.includes(t), `no text: ${t.slice(0, 12)}`);
+});
+
+test('items: the memory is an instruction file also in a reminder of its own (as Claude Code sends it since 2.1.348)', () => {
+  const h = homeWith(), hd = head(h), c = hd.messages[0].content, all = c[0].text, at = all.indexOf(`Contents of ${path.join(h.home, '.claude', 'projects')}`), inventory = inventoryOf(h.home);
+  c.splice(0, 1, { type: 'text', text: all.slice(0, at) + '</system-reminder>\n' }, { type: 'text', text: '<system-reminder>\nAuto-memory is shown below.\n\n' + all.slice(at) });
+  const set = itemsOf(hd, { inventory }), was = itemsOf(head(h), { inventory }), files = s => s.items.filter(x => x.kind === 'instruction file').map(x => [x.name, x.source, x.part]);
+  assert.deepEqual(files(set), files(was), 'the same four files, wherever the memory rides');
+  assert.deepEqual(set.items.filter(x => x.part === 'memory').map(x => [x.kind, path.basename(x.name)]), [['prompt part', 'memory header'], ['instruction file', 'MEMORY.md']]);
+  assert.ok(!set.items.some(x => /Auto-memory/.test(x.name)), 'not a reminder of the harness');
+  assert.equal(tokensFor(set, 22002).reduce((n, x) => n + x.tokens, 0), 22002);
 });
 
 test('items: the agent types are items when their list shares one reminder with the deferred tools (as Claude Code 2.1.3xx sends it)', () => {
@@ -193,6 +205,36 @@ test('store: one record per ended run and each item set once; a second rebuild r
   const c = readsUnder(pdir, rebuild), w3 = path.join(pdir, 'proj-x', 'w3.jsonl');
   assert.ok(c.reads > 0); assert.equal(readsUnder(w3, rebuild).reads, 0, 'and after it is recorded, not again');
   assert.equal(c.out.length, 3);
+  assert.equal(measuredStanding({ state: st }, { machine: { claude: { projects_dir: pdir } }, home: h.home, now: Date.parse('2026-11-13T12:00:00Z') }).claude_version, '2.1.334', 'the version of the sessions rides in the summary');
+  // 30 days back to the minute is 13 November 09:15: two of its three runs, and their median was the base of "check-in load since"
+  const trend = now => measuredStanding({ state: st }, { machine: { claude: { projects_dir: pdir } }, home: h.home, now: Date.parse(now) }).trend.rows.map(r => [r.day, r.runs]);
+  assert.deepEqual([trend('2026-12-12T09:15:00Z'), trend('2026-12-13T09:15:00Z')], [[['2026-11-13', 3]], []], 'the trend holds whole days: today and the 29 before it');
+});
+
+test('claudeVersion: the version the newest Claude session ran on, from the rows or the records', () => {
+  const r = (created, version, family = 'claude') => ({ created, version, family });
+  assert.equal(claudeVersion([r('2026-12-23T23:05:00Z', '2.1.357'), r('2026-11-24T09:00:00Z', '2.1.330'), r('2026-12-24T01:00:00Z', null), r('2026-12-24T02:00:00Z', '1.0.9', 'codex')]), '2.1.357');
+  assert.equal(claudeVersion([]), null);
+});
+
+// Claude Code writes a folder's CLAUDE.md into the session when it first reads there: a nested_memory entry after the first request
+test('nested loads: a CLAUDE.md a run got when it first read in its folder is a load of that run - once, in its own chain, a live run too - and rides in its record', () => {
+  const h = homeWith(), st = mkTmp('ctxi-nest-'), pdir = path.join(path.dirname(st), 'projects-' + path.basename(st)), inv = inventoryOf(h.home);
+  const NEST = path.join(h.cwd, 'web', 'CLAUDE.md'), TEXT = '# Web\n' + 'w'.repeat(400);
+  const got = (f, at, o = {}) => L({ type: 'attachment', isSidechain: false, timestamp: `2026-11-13T${at}:00.000Z`, attachment: { type: 'nested_memory', path: f, content: { path: f, type: 'Project', content: TEXT }, displayPath: 'CLAUDE.md' }, ...o }) + '\n';
+  const run = (sid, at, lines, ended = true) => { const f = transcript(pdir, sid, h); fs.appendFileSync(f, lines.join(''));
+    const r = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'water', session_id: sid, kind: 'worker', launch_profile: 'lean' } }, { now: () => new Date(at), run: null });
+    if (ended) record(st, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', transcript: f, usage: { cache_read_input_tokens: 32000 } } }, { now: () => new Date('2026-11-13T11:00:00Z'), run: r.id });
+    return r.id; };
+  const a = run('n1', '2026-11-13T09:00:00Z', [got(NEST, '10:03'), got(NEST, '10:30')]);   // sent again after a compaction: one load
+  run('n2', '2026-11-13T09:01:00Z', [got(NEST, '10:03', { isSidechain: true }), got(path.join(h.cwd, 'CLAUDE.md'), '10:04')]);   // a subagent's own; one it had from the start
+  run('n3', '2026-11-13T09:02:00Z', [got(path.join(h.cwd, 'api', 'CLAUDE.md'), '10:02', { isSidechain: true }), got(NEST, '10:03')], false);   // live: from the tail of its scan
+  const rebuild = () => standingRuns(st, { executors: {} }, { projectsDir: pdir, now: Date.parse('2026-11-13T12:00:00Z'), days: 7, store: openStore(st), inventory: inv });
+  const its = standingSummary(rebuild()).items.worker;
+  assert.deepEqual([its.runs, its.nested], [3, [{ name: NEST, tokens: tokensOf(TEXT), loaded_in: 2 }]]);
+  assert.ok(!its.items.some(x => x.name === NEST), 'no item of the first request');
+  const recs = fs.readFileSync(path.join(ctxStoreDir(st), 'runs.jsonl'), 'utf8');
+  assert.deepEqual(recs.trim().split('\n').map(l => JSON.parse(l)).find(r => r.run === a).nested, { [NEST]: tokensOf(TEXT) }, 'path and size'); assert.ok(!recs.includes('wwww'), 'no text');
 });
 
 test('cells: per role and launch profile - N, the median, the range, per model; resumed runs apart and out of the median; "loaded in N of M"', () => {
@@ -316,7 +358,10 @@ test('flags: "loaded, never called" fires at 2,000 tokens per run or 10 % of tur
   assert.deepEqual(ADVISE, { runs: 20, tokens: 2000, share: 0.1 });
   const at = flagsOf('worker', roleItems(flagRuns(20), { days: 14 }));
   assert.deepEqual(at.map(x => [x.kind, x.runs, x.never_tokens, x.share]), [['never', 20, 2000, 0.1]], 'both marks met exactly: it fires');
-  assert.equal(at[0].words, 'worker workers load 2.0k tokens per run that 20 runs never called (10 % of turn 1), about $20 a week at API list prices');
+  assert.equal(at[0].words, 'workers load 2.0k tokens per run that 20 runs never called (10 % of turn 1), about $20 a week at API list prices');
+  // 113 runs on the newest launch stood beside tokens, share and $ of 178 runs
+  const later = flagsOf('worker', roleItems(flagRuns(30), { days: 14 }), { fresh: 25 });
+  assert.deepEqual(later.map(x => [x.runs, x.words]), [[30, 'workers load 2.0k tokens per run that 30 runs never called (10 % of turn 1), about $30 a week at API list prices']], 'the runs the figures are of');
   assert.deepEqual(flagsOf('worker', roleItems(flagRuns(19), { days: 14 })), [], 'under 20 runs: nothing');
   assert.deepEqual(flagsOf('worker', roleItems(flagRuns(30), { days: 14 }), { fresh: 19 }), [], 'under 20 fresh runs of the current launch_sig: nothing');
   // heron-notes called in every run: 1,500 per run = 7.5 %: under both marks
@@ -324,7 +369,7 @@ test('flags: "loaded, never called" fires at 2,000 tokens per run or 10 % of tur
   // the share mark alone: a 12,000-token set with the same 1,500 never-called = 12.5 %
   const small = [item('tool', 'tool Bash', 10500), item('tool', 'Skill', 1000, 'built-in', 'skills'), item('agent type', 'Explore', 500, 'built-in', 'agents')];
   const sh = flagsOf('checkin', roleItems(flagRuns(20, { items: small }).map(r => ({ ...r, role: 'checkin', turn1: 12000 })), { days: 14 }));
-  assert.deepEqual(sh.map(x => [x.kind, x.never_tokens, x.share]), [['never', 1500, 0.125]]); assert.match(sh[0].words, /^checkin check-ins load 1.5k tokens/);
+  assert.deepEqual(sh.map(x => [x.kind, x.never_tokens, x.share]), [['never', 1500, 0.125]]); assert.match(sh[0].words, /^check-ins load 1\.5k tokens per run that 20 runs never called/);
   assert.deepEqual(flagsOf('worker', null), []);
 });
 
@@ -347,6 +392,7 @@ test('flags: "asked for, not there" - a main-chain call for a name the run did n
   assert.ok(!f.some(x => x.kind === 'dropped' && x.name === 'fork'), 'no dropped flag for fork');
   assert.ok(!f.some(x => x.kind === 'dropped' && (x.name === 'general-purpose' || x.name === 'wren-notes')), 'no dropped flag for a list the run did not measure');
   assert.equal(f[0].words, 'worker runs called tool WebFetch that was not loaded (3 runs, 6 calls)');
+  assert.equal(f[2].words, 'worker sessions load C:/w/repo/CLAUDE.md from a folder above the one they run in (2.0k tokens)', 'a worktree can lie in another checkout: that is not above the project');
   assert.ok(!JSON.stringify(f).includes('uuu'), 'names and sizes only');
   // norn doctor: one line per flagged role, its worst flag first
   assert.deepEqual(flagLines({ worker: [f[2], f[0], f[1]], merge: [] }), [`${f[0].words} (+2 more flags)`]);

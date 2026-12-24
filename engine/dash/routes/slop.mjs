@@ -6,19 +6,19 @@
 // another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState } from '../../lib/records.mjs';
+import { loadState, laneIdIn } from '../../lib/records.mjs';
 import { lanesState } from '../../lib/lanestate.mjs';
 import { prime, forget, readText } from '../../lib/fsnap.mjs';
-import { pageTargets, targetsFile } from '../../lib/codetargets.mjs';
+import { pageTargets, targetsFiles } from '../../lib/codetargets.mjs';
 import { keepSection } from '../../lib/instructions.mjs';
 import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
-import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
+import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, fixerAt, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
 import { testsFiles } from '../../lib/testscli.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
+import { openHolds, leftWithBranch, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
 import { logRows, keep } from '../../lib/slop/store.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
@@ -28,6 +28,7 @@ import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
 import { atomicWriteAsync } from '../../lib/atomic.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
+import { ordersInForce } from '../../lib/inforce.mjs';
 import { GUARD_PARTS, unknownPart, guardSummary, guardPart, guardHead, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
@@ -40,7 +41,7 @@ export default cx => {
   // ask for it (insAsk); the header part (every page's header, Runs, Settings) and the POSTs read the kept view and ask nothing.
   function insForGuard(p, ask) {
     const c = ask ? cx.use('context').insAsk(p) : cx.use('context').insCache(p);
-    return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error };
+    return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error, scanned: c.iso };
   }
   let bands = null;   // meter.json's bands: an engine file, read once (it was read sync in every answer)
   // slop-meter S1: the meter as the daily report stored it (series.json: a file read, never a scan) - the score, the band, the change in
@@ -55,14 +56,13 @@ export default cx => {
       top: (last.top || []).map(o => ({ ...o, abs: path.join(home, o.file).replace(/\\/g, '/') })) };
   }
   async function guardOf(p, { ask = false } = {}) {
-    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
+    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), ...targetsFiles(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
     const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
     const ig = insForGuard(p, ask), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => cx.use('tests').testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
     // the project's one SloppaChoppa switch: off = no slop rows (his recorded holds stay on disk)
     const pol = policyOf(p).policy, slop = pol.slop.enabled;
-    // S13: a held branch's open blocks from the one parse of holds.json (host.mjs openBlocks parses it again per branch: 1 MB, 8 branches on solve-shack)
-    const holds = !slop ? [] : part('code', () => Object.entries(slopHolds(p.state)).map(([branch, h]) => ({ branch, run: h.run, lane: h.lane, blocks: unwaived(p.state, h.blocks) })), []);
+    const world = !slop ? null : part('lanes', () => cx.use('lanes').worldOf(p), null), holds = !world ? [] : part('code', () => openHolds(p.state, { facts: world }), []);
     // RM-43: the second voice's unrated findings (thumbs) and each model rule's precision (the Rules view)
     // guard-speed S1: checks.jsonl and ratings.jsonl are followed in memory (lib/slop/store.mjs): a GET stats them, reads no log whole
     const voiceRows = !slop ? [] : await partA('voice', () => keep('voice ' + p.state, slopLogs(p.state), (checks, ratings) => voiceFindings(p.state, { checks, rated: ratedOf(ratings) })), []);
@@ -74,9 +74,10 @@ export default cx => {
     let at = null; try { at = Date.parse(JSON.parse(await readA(bf, 'null')).at); } catch { at = null; /* no baseline kept (none yet, or unreadable): this scan writes one below */ }
     const meter = !slop ? null : part('meter', () => meterView(p), null);
     const targets = !slop ? null : part('targets', () => pageTargets(p.state), null);   // RM-a-65: what `norn code targets` stored, for To fix
-    const refused = !slop ? [] : await partA('scope', async () => { const all = await refusedOf(p), since = Date.now() - REFUSAL_DAYS * 86400000;
-      const on = new Set(lanesState(cx.use('lanes').worldOf(p)).filter(s => ['idle', 'finished', 'waits-you'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
-      return openRefusals(all.filter(r => Date.parse(r.at) >= since), runsOf(st(p)), { landed: l => on.has(l) }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
+    const refused = !world ? [] : await partA('scope', async () => { const all = await refusedOf(p), since = Date.now() - REFUSAL_DAYS * 86400000;
+      const on = new Set(lanesState(world).filter(s => ['idle', 'finished', 'waits-you'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
+      // lanesState leaves the archived lanes out: their records say it (124 refusals of runs that had ended done came back as open the moment their lane was archived)
+      return openRefusals(all.filter(r => Date.parse(r.at) >= since), runsOf(st(p)), { landed: l => on.has(l) || world.items[laneIdIn(l, world.home?.id)]?.state === 'archived' }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
     // RM-27: a SloppaChoppa row carries its rule's what / why / fix and the waiver path (the same text norn slop check prints)
     const told = new Map(holds.flatMap(h => h.blocks.map(b => ['S-' + b.fp, { ...explainOf(b.rule, p.project_dir), waiver: waiverCmd(b) }])));
     const crossed = (await crossingsAsync(p.state, guardRows({ ins, tests, advice, holds, voice: voiceRows, refusals: refused, docs: cx.use('docs').docsList(p) }))).map(r => (told.has(r.id) && told.get(r.id).what ? { ...r, explain: told.get(r.id) } : r));
@@ -88,27 +89,26 @@ export default cx => {
       return markDeclines(rows0, items, { declines, readFile: readText }); }, rows0);
     const v = guardView(rows, { rules: ins?.rules?.counts ?? null, slop }), sent = fixSent(p, v.rows || []);
     // ui-spend-slop: the closed findings per type (lib/slophist.mjs), stepped only on a whole view - a pending scan or a failed part would close ids it merely lacks
-    const hist = await slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length }).catch(() => null);
-    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, slop, voice: pol.voice, precision, errors, hist, meter, targets };
+    const hist = await logRows(slopLogs(p.state).slice(0, 1)).then(([checks]) => slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length,
+      left: () => new Set([...leftWithBranch(p.state, { checks, facts: world })].map(fp => 'S-' + fp)) })).catch(() => null);
+    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist, meter, targets };
   }
-  // Fix all sent and not done yet: every ACTIVE directive a Send wrote (data.fixall) holds its findings. Those rows are marked sent
-  // (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the directive is closed or the findings
-  // are fixed. Without this a sent sheet came back whole once the tab was left (the sent state lived only in the page).
+  // Fix all sent and not done yet: every order a Send wrote (data.fixall) holds its findings while it is in force (lib/inforce.mjs). Those
+  // rows are marked sent (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the fixer runs it
+  // approved are done and decided, or the findings are fixed; what is open after that is offered again. Without this a sent sheet came
+  // back whole once the tab was left (the sent state lived only in the page).
+  const fixOrders = p => ordersInForce(st(p).items, Date.now()).filter(i => i.data?.fixall && Array.isArray(i.data.findings));
   function fixSent(p, rows) {
-    const live = Object.values(st(p).items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && Array.isArray(i.data.findings));
+    const live = fixOrders(p);
     if (!live.length) return { rows, sent: [], cards: [] };
     track(keepFindings(p.state, st(p).items, rows)).catch(() => { /* read-only state: the fixer waits for the next draw */ });   // S7: the rows `norn fix start` briefs, on fs.promises (not awaited: the answer needs none of it)
     const items = st(p).items, batch = fixBatch(policyOf(p).policy), cards = fixCards(items, { batch, root: p.root });
     const by = new Map();
     for (const d of live) for (const id of d.data.findings) if (!by.has(id)) by.set(id, d.data.fixall);
     const out = rows.map(r => (by.has(r.id) ? { ...r, sent: by.get(r.id) } : r));
-    // S7: where each directive's fixer is - queued / running (its run), a card to decide (ready / failed), the rest left, or starting
-    const sent = live.map(d => {
-      const pl = fixPlan(d, items, { batch, readBrief: readRunBrief }), c = cards.filter(x => x.directive === d.id), run = pl.live ? items[pl.live] : null;
-      const at = run ? (run.state === 'queued' ? 'queued' : 'running') : c.some(x => x.state === 'ready') ? 'card' : c.some(x => x.state === 'failed') ? 'failed' : c.length ? 'declined' : pl.next ? 'starting' : pl.left.length ? 'rest' : 'done';
-      return { id: d.data.fixall, directive: d.id, n: d.data.findings.length, open: out.filter(r => r.sent === d.data.fixall).length, at: d.created ?? null,
-        fixer: { at, run: pl.live ?? c[0]?.run ?? null, left: pl.left.length, more: pl.more, approved: pl.approved, ran: pl.runs.length } };
-    }).filter(x => x.open > 0 || ['card', 'failed', 'declined'].includes(x.fixer.at));
+    // S7: where each directive's fixer is
+    const sent = live.map(d => ({ id: d.data.fixall, directive: d.id, n: d.data.findings.length, open: out.filter(r => r.sent === d.data.fixall).length, at: d.created ?? null,
+      fixer: fixerAt(fixPlan(d, items, { batch, readBrief: readRunBrief }), cards.filter(x => x.directive === d.id), items) })).filter(x => x.open > 0 || ['card', 'failed', 'declined'].includes(x.fixer.at));
     return { rows: out, sent, cards };
   }
   // META-UX-BUILD S2: ?part=summary (no list) or one sub-view's part (&limit= rows, SUB_CAP by default); header = the header's and the chips' rows
@@ -215,8 +215,7 @@ export default cx => {
           if ((!f.id && !/^doc-\d+$/.test(f.key ?? '')) || f.image || f.code || !f.sections) throw fail(400, 'Curate takes an instruction file of the scan or a project doc (a markdown file)');
           const own = curateGuard(f);   // Q3 A: the owner's home files and Norn's prompts are shown, and sent only on his own tap
           if (own && data.tap !== true) throw fail(403, `${path.basename(String(f.path))} is ${own}: it is curated only on your own tap`);
-          const row = curateRow(f, { keep: (s, text) => keepSection(text, s) }), items = Object.values(st(p).items);
-          const wasDir = items.find(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && (i.data.findings || []).includes(row.id));
+          const row = curateRow(f, { keep: (s, text) => keepSection(text, s) }), wasDir = fixOrders(p).find(i => i.data.findings.includes(row.id));
           if (wasDir) return { ok: true, id: wasDir.data.fixall, directive: wasDir.id, n: 1, again: true };
           const u = await fixUsage(p), name = String(f.path).split('\\').join('/'), cf = row.curate.findings.length;
           const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: FIX_LANE, question: `Curate ${name} on ${p.name}: ${row.curate.sections.length} section(s), ${cf} finding(s)`,
@@ -233,13 +232,13 @@ export default cx => {
         let x; try { x = data.id ? fixOne(g, { id: String(data.id), way: data.way ?? null }) : fixPick(g, { keys: data.keys, picks: data.picks }); } catch (e) { throw fail(e.status ?? 400, e.message); }
         const items = Object.values(st(p).items);   // the same open set sent again (a second tap): the pair it wrote, no second pair
         const was = items.find(i => i.kind === 'decision' && i.state === 'in-force' && i.data.lane === 'fixall' && i.data.set === x.set);
-        const wasDir = was && items.find(i => i.kind === 'directive' && i.state === 'active' && i.data.fixall === was.id);
+        const wasDir = was && fixOrders(p).find(i => i.data.fixall === was.id);
         if (wasDir) return { ok: true, id: was.id, directive: wasDir.id, n: x.ids.length, again: true };
         const u = await fixUsage(p), ways = x.picks.map(q => `${q.key}: ${q.way} (${q.ids.length})`).join('; ');
         const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall', question: `Fix all on ${p.name}: ${x.ids.length} finding(s) in ${x.batches} batch(es)`,
-          choice: `send the fixer${ways ? ` - your call: ${ways}` : ''}`, why: `The owner's tap on the Fix all sheet approves ${runsFor(x.ids.length, u.batch)} fixer run(s) of at most ${u.batch} findings: ${u.line}. It drafts every change and edits nothing; a change lands only on Apply on its one result card (DIR-65 Q2 A).`,
+          choice: `send the fixer${ways ? ` - your call: ${ways}` : ''}`, why: `The owner's tap on the Fix all sheet approves ${runsFor(x.ids.length, u.batch)} fixer run(s) of at most ${u.batch} findings: ${u.line}. It drafts every change and edits nothing; a change lands only on Apply on its run's result card (DIR-65 Q2 A).`,
           findings: x.ids, picks: x.picks.map(q => ({ key: q.key, way: q.way, n: q.ids.length })), usage: u.line, set: x.set, runs: runsFor(x.ids.length, u.batch), batch: u.batch } });
-        const m = runsFor(x.ids.length, u.batch), head = `Fix all (${r.id}): the engine starts the fixer by code (${m} run${m === 1 ? '' : 's'} of at most ${u.batch} findings ${u.run}) on ${x.ids.length} finding(s)${ways ? `; your call: ${ways}` : ''}. A check-in never reads these ids. It drafts every change as hunks in the audit format and edits nothing; the owner applies them on one result card. Findings:`;
+        const m = runsFor(x.ids.length, u.batch), head = `Fix all (${r.id}): the engine starts the fixer by code (${m} run${m === 1 ? '' : 's'} of at most ${u.batch} findings ${u.run}) on ${x.ids.length} finding(s)${ways ? `; your call: ${ways}` : ''}. A check-in never reads these ids. It drafts every change as hunks in the audit format and edits nothing; the owner applies them on each run's result card. Findings:`;
         const ids = []; let len = head.length;
         for (const id of x.ids) { if (len + id.length + 1 > 3900) break; ids.push(id); len += id.length + 1; }
         const text = `${head} ${ids.join(' ')}${ids.length < x.ids.length ? ` +${x.ids.length - ids.length} more (every id in ${r.id} and in this directive's findings)` : ''}`;
@@ -257,7 +256,7 @@ export default cx => {
     prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...fixInputs(x.items).files] })),   // both lists once per fold (S11f)
     // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs, the code
     // targets), one stat each - a change is the stream's `derived` part guard (the Slop page; the strip's meter reads series.json)
-    sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), targetsFile(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
+    sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), ...targetsFiles(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
     share: { meterView },   // the strip's meter (shell.mjs)
   };
 };

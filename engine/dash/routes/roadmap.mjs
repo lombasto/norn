@@ -21,7 +21,7 @@ export function rmSlim(n) {
   const children = (n.children || []).map(rmSlim);
   if (n.kind !== 'item') return { ...pickOf(n, RM_THEME), children };
   const full = n.phase === 'present', real = full ? (n.stages || []).filter(s => s.state !== 'planned') : [], cut = Math.max(0, real.length - RM_STAGES);
-  const stages = [...real.slice(cut), ...(n.stages || []).filter(s => s.state === 'planned')].map(s => pickOf(s, ['key', 'lane', 'runs', 'state', 'run']));
+  const stages = [...real.slice(cut), ...(n.stages || []).filter(s => s.state === 'planned')].map(s => pickOf(s, ['key', 'lane', 'runs', 'state', 'run', 'parts']));
   const t0 = Date.parse(n.first), sec = (a, b) => Math.round((Date.parse(a) - b) / 1e3), fl = pickOf(n.flags, ['claimed', 'drift', 'idle', 'gone']);
   const usd = c => (c?.runs ? pickOf(c, ['runs', 'usd', 'usd_runs']) : null);   // stuck-rule S4a: the row's $ and its split, not the tokens
   const st = n.stuck?.runs || n.stuck?.flag ? { ...pickOf(n.stuck, ['runs', 'days', 'stopped_row']), ...(n.stuck.flag ? { flag: pickOf(n.stuck.flag, ['ts', 'why']) } : {}), ...(usd(n.stuck.cost) ? { cost: usd(n.stuck.cost) } : {}) } : null;

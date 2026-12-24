@@ -74,6 +74,12 @@ export const projTag = (ctx, p) => ctx.project === 'all' && p ? `<span class="id
 let HOME_NAMES = Object.create(null);
 export const setHomeNames = m => { HOME_NAMES = Object.assign(Object.create(null), m); };
 export const homeName = id => HOME_NAMES[id] || id;
+// When a project's tick next starts something. Under its "Pause everything" a tick ends before every step (pausemode.mjs stopsTick), and Slop said "the next tick starts the
+// fixer" below that header. index.html hands in the pauses of each strip answer with the words that stand on the page (words): a pause alone paints no page again
+let PAUSES = new Map();
+const tickWords = p => (PAUSES.get(p) === 'all' ? 'the first tick after the pause' : 'the next tick');
+export const nextTick = p => `<span data-next-tick="${esc(p)}">${tickWords(p)}</span>`;
+export const setPauses = (projects, words = []) => { PAUSES = new Map(projects.map(x => [x.project, x.pause])); for (const w of words) w.textContent = tickWords(w.dataset.nextTick); };
 export const homeChip = x => (x?.home ? `<span class="chip onhome" title="${esc(HOME_NAMES[x.home] ? `home ${x.home} (${HOME_NAMES[x.home]})` : `home ${x.home}`)}">on ${esc(homeName(x.home))}</span> ` : '');
 export const pendingChips = x => (x?.pending || []).map(e => `<span class="chip pending" title="written here, applied once home ${esc(e.primary)} relays it">${esc(`${PAST[e.ev] ?? e.ev} on ${e.home}, pending ${e.primary}`)}</span>`).join(' ');
 /** the worst of { page: 'ok'|'warn'|'bad'|null } states; null when none is known */
@@ -100,17 +106,16 @@ export const speedLine = s => !s ? '' : `<div class="speed small mute" title="ou
  * (keyboard, phone) opens it over the row under the name, never over the row's buttons; Esc closes it (index.html); on a phone it is
  * a bottom sheet (CSS). `label` = what opens it (the lane name, or the Lane cell's link). line is the lane's one line - what it is
  * doing, why, who moves it next - and last and next are facts of its state, all as its row on Lanes says them (server.mjs cardOf:
- * lanestate.mjs's answer, the run before, and what is queued beside it or Norn's rule), never a second reading. g = the row's own
- * progress (runs-size S1: the answer says it once, on the row, not again on its card).
+ * lanestate.mjs's answer, the run before, and what is queued beside it or Norn's rule), never a second reading: they stand together at
+ * the top, never under g, the row's own progress (runs-size S1: the answer says it once, on the row, not again on its card).
  */
 export function laneCard(c, label, g) {
   if (!c) return label;
   const src = c.source ? `<span class="mute"> (${esc(c.source.id)})</span>` : '';
   return `<span class="lhov">${label}<div class="lcard" role="dialog" aria-label="${esc(`Lane ${c.lane}`)}">
-    <div><b>${esc(c.lane)}</b> ${c.type ? chip('idle', c.type) : ''}</div>${c.line ? `<div class="small lc-line">${esc(c.line)}</div>` : ''}
+    <div><b>${esc(c.lane)}</b> ${c.type ? chip('idle', c.type) : ''}</div>${c.line ? `<div class="small lc-line">${esc(c.line)}</div>` : ''}${c.last || c.next ? `<div class="small mute">${esc([c.last, c.next ? `next: ${c.next}` : null].filter(Boolean).join(' · '))}</div>` : ''}
     <div class="small">${c.objective ? `${esc(c.objective)}${src}` : chip('warn', c.finding ?? 'no recorded driver')}</div>${c.output ? `<div class="small mute">${esc(c.output)}</div>` : ''}
-    ${g ? `<div class="small"><b>${esc(c.stage ?? '')}</b>: ${esc(g.line)}</div>${progDetail(g)}` : ''}
-    ${c.last || c.next ? `<div class="small mute">${esc([c.last, c.next ? `next: ${c.next}` : null].filter(Boolean).join(' · '))}</div>` : ''}</div></span>`;
+    ${g ? `<div class="small"><b>${esc(c.stage ?? '')}</b>: ${esc(g.line)}</div>${progDetail(g)}` : ''}</div></span>`;
 }
 // MERGE-FIRST (4): "done, not merged: N (oldest Xh)" - the finished work not on its way to main yet (Lanes, Plan); over
 // policy.merge.backlog_max it warns: the check-in lands work before it starts new lanes
@@ -149,7 +154,7 @@ export function renderActivity(v, o = {}) {
   const now = `<section class="fa-now" id="fa-now">${n ? `<div><b>Now</b> <span class="fa-sent">${esc(n.text)}</span>${n.since && !o.ended ? ` <span class="mute" id="fa-dur" data-since="${esc(n.since)}">${esc(fmtDur(n.secs))}</span>` : ''}${n.more > 0 ? ` <span class="small mute">+${int(n.more)} more running</span>` : ''}</div>` : '<div class="mute">nothing yet</div>'}
     ${v.words?.text ? `<div class="fa-words small" title="its latest own words, ${esc(hms(v.words.ts))}">${proseLine(v.words.text, o.prose)}</div>` : ''}</section>`;
   const p = v.plan, pdone = p.items.filter(i => i.state === 'done').length;
-  const plan = p.items.length ? sec('plan', true, `<b>Plan</b> <span class="small mute">${int(pdone)} of ${int(p.items.length)} done · ${p.source === 'todos' ? 'its todo list' : "the brief's items (done = named in its NOTES or a commit)"}</span>`,
+  const plan = p.items.length ? sec('plan', true, `<b>Plan</b> <span class="small mute">${int(pdone)} of ${int(p.items.length)} done · ${p.source === 'todos' ? 'its todo list' : "the brief's items (done = stated in its NOTES)"}</span>`,
     `<ol class="fa-plan small">${p.items.map(i => `<li class="fa-p-${i.state}">${chip(i.state === 'done' ? 'ok' : i.state === 'current' ? 'run' : 'idle', i.state)} ${esc(i.text)}</li>`).join('')}</ol>`) : '';
   const f = v.files, nf = f.read.length + f.edited.length + f.created.length;
   const fileRow = r => `<li><button class="ghost fa-file" data-act="feed-doc" data-path="${esc(r.path)}" title="${esc(r.path)}">${esc(r.rel)}</button>
@@ -197,6 +202,8 @@ const CMD_CHIP = { ok: ['ok', 'ok'], error: ['bad', 'failed'], background: ['idl
 const testWords = t => `${int(t.pass ?? 0)} pass, ${int(t.fail)} fail${t.failed?.length ? ` - ${t.failed[0]}${t.failed.length > 1 ? ` (+${t.failed.length - 1})` : ''}` : ''}`;
 // NAME-W2 item 5: '1 run' / '2 runs'; a share of the week that is not known says so (never '- of week')
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** the Claude runs a $ figure leaves out (billing.mjs no_cost), said beside it; '' for none */
+export const noCost = n => (n ? `without ${plural(n, 'run')} that recorded no cost` : '');
 const ITEM_MARK = { done: '✓', doing: '…', todo: '·', skipped: '⊘' };
 // ---------- run-closure S4: where a run's or a lane's work is (closure.mjs; the page invents no state, mark or word) ----------
 // four shapes that differ without colour (SPEC 2.5): check in a ring, arrow in a ring, triangle, square; the muted ring for dropped

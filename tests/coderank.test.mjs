@@ -33,7 +33,7 @@ const of = (r, file) => r.rows.find(x => x.file === file);
 test('RANK holds every threshold, frozen', () => {
   assert.ok(Object.isFrozen(RANK));
   assert.deepEqual({ ...RANK }, { big_lines: 150, split_lines: 400, split_min_fns: 10, split_never_share: 0.6, split_hot_share: 0.8, split_max_hot: 5, hot_step: 3, hot_time_share: 0.01,
-    fixes_90d: 3, tangled_min: 3, min_store_days: 14, min_runs: 200, entries: ['engine/bin/norn.mjs', 'engine/lib/supervisor.mjs', 'engine/bin/exit-watch.mjs'], reach_kinds: ['import', 'reexport', 'require', 'dynamic'] });
+    fixes_90d: 3, tangled_min: 3, min_days: 14, min_runs: 200, entries: ['engine/bin/norn.mjs', 'engine/lib/supervisor.mjs', 'engine/bin/exit-watch.mjs'], reach_kinds: ['import', 'reexport', 'require', 'dynamic'] });
 });
 
 test('(1) a 500-line Rust file with no use row is not measured: use null, no delete reading', () => {
@@ -61,15 +61,20 @@ test('(2) a JavaScript file no counted entry reaches (a CI script) is not measur
   assert.equal(of(n, lib).use, null); assert.match(of(n, lib).why, /^no code graph;/);
 });
 
-test('(3) a reached, 300-line, never-called file is delete only once the store is 14 days old and 200 runs deep', () => {
+test('(3) a reached, 300-line, never-called file is delete only once it was counted for 14 days - the store\'s, or its own when it is younger - and 200 runs deep', () => {
   const f = 'engine/lib/dead.mjs', base = { index: { sha: SHA, files: [row(ENTRY, 100), row(f, 300)] }, graph: graphOf([ENTRY, f], [[ENTRY, f]]) };
   const files = { [f]: fu() };
   const young = of(rank(input({ ...base, use: useOf(files, { days: 13 }) })), f);
   assert.deepEqual(young.readings, []); assert.match(young.why, /; counted for 13 days: too early to say$/);
   const thin = of(rank(input({ ...base, use: useOf({ [f]: fu({ runs: 199 }) }, { days: 30, runs: 199 }) })), f);
-  assert.deepEqual(thin.readings, []); assert.match(thin.why, /too early to say/);
+  assert.deepEqual(thin.readings, []); assert.match(thin.why, /; counted for 30 days, 199 runs of node in the last 7: too early to say$/);
   const ok = of(rank(input({ ...base, use: useOf(files, { days: 14 }) })), f);
   assert.deepEqual(ok.readings, ['delete']);
+  // two files that had landed 6 hours before read delete beside a store of 23 days (24 December): nearly all of its runs were from before them
+  const own = n => of(rank(input({ ...base, index: { sha: SHA, files: [row(ENTRY, 100), { ...row(f, 300), born: day(NOW - n * DAY) }] }, use: useOf(files, { days: 30 }) })), f);
+  assert.deepEqual(own(1).readings, []); assert.match(own(1).why, /; counted for 1 day: too early to say$/);
+  assert.deepEqual([own(14).readings, own(14).use.since], [['delete'], day(NOW - 14 * DAY)], 'from its own first day');
+  assert.deepEqual([own(200).readings, own(200).use.since], [['delete'], day(NOW - 30 * DAY)], 'older than the store: from the store\'s');
   const called = of(rank(input({ ...base, use: useOf({ [f]: fu({ called_in: 3, last: NOW - DAY, step: 1, calls: 3 }) }) })), f);
   assert.deepEqual(called.readings, []);
   const once = of(rank(input({ ...base, use: useOf({ [f]: fu({ last: NOW - 20 * DAY }) }) })), f);
@@ -129,12 +134,15 @@ test('order: risk, split, delete, tangled; risk by fixes then use step; a file w
 test('time: the split counts self time when the time store has the file; time null says so', () => {
   const f = 'engine/lib/big.mjs', fns = [['a', 10, 500], ['b', 90, 400], ['c', 200, 100]];
   const use = useOf({ [f]: fu({ called_in: 300, calls: 1000, step: 4, last: NOW, fns, fns_total: 20, fns_never: 15 }) });
-  const time = { ok: true, since: day(NOW - 3 * DAY), kinds: { dash: { busy_us: 1e6 } }, files: new Map([[f, { self_us: 100000, total_us: 200000 }]]),
+  const time = { ok: true, since: day(NOW - 3 * DAY), kinds: { dash: { busy_us: 1e6 } }, files: new Map([[f, { self_us: 100000, total_us: 200000, estimated: true }]]),
     fns: [{ kind: 'dash', file: f, name: 'c', line: 200, self_us: 90000, total_us: 1 }, { kind: 'dash', file: f, name: 'a', line: 10, self_us: 10000, total_us: 1 }] };
   const base = { index: { sha: SHA, files: [row(ENTRY, 100), row(f, 600)] }, graph: graphOf([ENTRY, f], [[ENTRY, f]]), use };
   const x = of(rank(input({ ...base, time })), f);
   assert.deepEqual(x.hot_fns, [['c', 200, 100, 90000]]);
-  assert.deepEqual(x.time, { self_us: 100000, total_us: 200000, share: 0.1, kind: 'dash' });
+  assert.deepEqual(x.time, { self_us: 100000, total_us: 200000, estimated: true, share: 0.1, kind: 'dash' });
+  const lines = [];
+  rankCmd([], { out: s => lines.push(s), err: s => lines.push(s), where: () => ({ project: null, state: '.' }), now: NOW, compute: () => rank(input({ ...base, time })) });
+  assert.match(lines[1], /time: ~100 ms self \(10\.0 % of dash\)/, 'a time not every run was timed for is an estimate: ~');
   const n = rank(input(base));
   assert.equal(of(n, f).time, null);
 });
@@ -183,10 +191,12 @@ test('norn code rank --write stores rank.json atomically; readRank reads it; the
 
 // RM-a-93 S2: the use store joins another home's copied days (useAt's homes): the head line names the computers it was counted on
 test('the head line names both computers and the day the copy ends; with no copy it says this computer', () => {
-  assert.match(rankHead(rank(input())), /; use since \S+ \(30 days; runs node 500; this computer\);/);
+  assert.match(rankHead(rank(input())), /; use of the last 7 days \(runs node 500; counted since \S+; this computer\); time: not measured;/);
+  const time = { ok: true, since: day(NOW - 3 * DAY), as_of: new Date(NOW).toISOString(), kinds: {}, files: new Map(), fns: [] };
+  assert.match(rankHead(rank(input({ time }))), new RegExp(`; time of the last 7 days \\(counted since ${time.since}\\);`), 'the runs and times are the window\'s, the dates the stores\'');
   const r = rank(input({ use: { ...useOf({}), homes: { b: { to: day(NOW - DAY) } } } }));
   assert.deepEqual(r.measured.use.homes, { b: { to: '2026-12-02' } });
-  assert.match(rankHead(r), /; use since \S+ \(30 days; runs node 500; 2 computers \(here and home b to 2026-12-02\)\);/);
+  assert.match(rankHead(r), /; use of the last 7 days \(runs node 500; counted since \S+; 2 computers \(here and home b to 2026-12-02\)\);/);
   assert.doesNotMatch(rankHead(r), /this computer/);
 });
 

@@ -174,7 +174,7 @@ export function deliverablesCmd(argv, env, out, err) {
     if (!sub) {
       const v = deliverablesView({ stateDir: state, project });
       // --resolve (META-DLV-R2): the rows a check-in may dispatch a resolve run for - flagged, not native, open, none live
-      const rows = v.rows.filter(r => flags.all || (flags.resolve ? r.resolve && r.native !== true && r.record_state === 'open' && !liveResolve(state, r.id) : flags.due ? r.due : !r.at_target));
+      const rows = v.rows.filter(r => flags.all || (flags.resolve ? r.resolve && r.native !== true && r.record_state === 'open' && !liveResolve(state, r.id) : flags.due ? r.due : !r.at_target && !r.ended));
       if (flags.json) { out(JSON.stringify({ rows, install: v.install, git: v.git }, null, 1)); return 0; }
       for (const r of rows) out(formatDeliverable(r));
       if (!rows.length) out(flags.resolve ? 'no deliverable to resolve' : flags.due ? 'no deliverable due' : 'nothing done-not-installed');
@@ -271,7 +271,7 @@ export function deliverablesCmd(argv, env, out, err) {
     }
     if (sub === 'resolve') {   // META-DLV-R2: a ready resolve brief, dispatched through the normal `norn run` path (--queue)
       if (!id) throw new RunError('resolve needs a DLV-n');
-      const r = resolveDeliverable(state, id, { project, executor: flags.executor || 'claude' });
+      const r = resolveDeliverable(state, id, { project, executor: flags.executor || 'claude', atWork: lane => laneWriter({ state, lane }) });
       if (r.refused) return runRefusal(new RunRefused(r.refused, 3), flags.json, out);
       const argv = [...r.run, '--project', pf, '--state', state, ...(flags.json ? ['--json'] : [])];
       if (!flags.json) out(`${id}: ${r.why}; brief ${r.brief}`);
@@ -419,7 +419,7 @@ function laneHold(sub, pos, f, env, out, err) {
 export const READY_USAGE = 'norn ready [--json] [--project F | --state D] [--locks D]';
 
 // ---------- META-GTP-MERGEQ: norn mergeq - the merge queue (MR score order; code only, no LLM) ----------
-export const MQ_USAGE = 'norn mergeq [--json] [--update | --run] [--project <name | project.json>] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, gate kind door | stage, merge rehearsal, behind, branch; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict, red check or slop block queues its MERGE run)';
+export const MQ_USAGE = 'norn mergeq [--json] [--update | --run] [--project <name | project.json>] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, gate kind door | stage, merge rehearsal, behind, branch; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict queues its resolve run, a red check or slop block its MERGE run)';
 
 export function mergeqCmd(argv, env, out, err) {
   try {
@@ -436,7 +436,7 @@ export function mergeqCmd(argv, env, out, err) {
     const project = loadProject(pf);
     const state = flags.state || project.state;
     if (flags.run) {   // one merge-queue pass (async: the landing's check runs)
-      // MERGE-FIRST (3): a landing's fallback MERGE (norn run --queue) and its notice go through this CLI, in a child (as the tick's routine stage)
+      // MERGE-FIRST (3): the run a failed landing asks for (its resolve or MERGE) and the notice of a landed one go through this CLI, in a child (as the tick's routine stage)
       const cli = metaCli(NORN_BIN, { ...process.env, ...env });
       return mergeqRun({ stateDir: state, project, locksDir: flags.locks, cli }).then(r => {
         if (flags.json) { out(JSON.stringify(r, null, 1)); return 0; }

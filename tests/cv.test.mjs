@@ -69,6 +69,14 @@ test('cvWindow: one row per (executor, model, effort, agent); outcome % over end
   assert.equal(row(m, 'kestrel-implementer').runs, 7);
 });
 
+test('cvWindow: a queue entry (waiting, withdrawn or filled) is no run of its key: the run that took it is', () => {
+  const entry = (id, state) => ({ ...run(id, 1, W('kestrel-implementer'), null), state });
+  const items = [entry('RUN-1', 'filled'), run('RUN-2', 1, W('kestrel-implementer', { from_queue: 'RUN-1' }), done(1000, 1)), entry('RUN-3', 'withdrawn'), entry('RUN-4', 'queued')];
+  const w = cvWindow([part(items, { state: onAccount(items) })], { ...O, days: 7 });
+  assert.deepEqual(w.rows.map(r => [r.key.agent, r.runs, r.ended]), [['kestrel-implementer', 1, 1]]);
+  assert.match(renderWindow(w), /Totals: 1 runs, .* costRollup 1 runs, .*\(agree\)/);
+});
+
 test('cvWindow: wall minutes and wall / budget_min (median, p90); cacheR per DONE; $ per run beside plan % per run', () => {
   const items = fixture(), w = cvWindow([part(items, { state: onAccount(items) })], { ...O, days: 7 });
   const im = row(w, 'kestrel-implementer');
@@ -98,6 +106,13 @@ test('kill criterion: runs and plan % equal costRollup over the same window (cos
     assert.ok(Math.abs(w.totals.plan_pct - r.totals.claude.pct) < 1e-9, `${days} d: ${w.totals.plan_pct} vs ${r.totals.claude.pct}`);
     assert.deepEqual(w.check, { runs: true, plan_pct: true });
   }
+});
+
+// before the first account cache no Claude run is measured: the roll-up said 0.00 % and the table nothing, so "DISAGREE: a second accounting path" stood under it
+test('cvWindow: Claude runs that nobody measured have no plan % on either side: the check agrees', () => {
+  const w = cvWindow([part(fixture())], { ...O, days: 7 });
+  assert.deepEqual([w.totals.plan_pct, w.rollup.plan_pct, w.check.plan_pct], [null, null, true]);
+  assert.match(renderWindow(w), /Totals: 11 runs, plan % - - costRollup 11 runs, - % \(agree\)/);
 });
 
 // usage-context S1d (DEC-b-525): the account cache keeps 10 days, so a Claude run that started before its span is counted "before the price

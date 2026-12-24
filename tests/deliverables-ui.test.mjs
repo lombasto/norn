@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { renderTab, renderDeliverable } from '../engine/dash/ui.mjs';
+import { setPauses } from '../engine/dash/cells.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { fixture as dash } from './helpers/dash-fixture.mjs';
 import { pageRow } from './helpers/lane-fixture.mjs';
@@ -17,11 +18,51 @@ const NOW = Date.parse('2026-11-08T12:00:00Z');
 const row = o => ({ id: 'DLV-1', project: 'kestrel', record_state: 'open', state: 'done', target: 'install', at_target: false, repo: 'C:/r', branch: 'feat/shader-cache',
   lane: 'shadercache', run: null, delivers: 'no compile freeze after a Prism change', tip: '6246900bc1234567', done_utc: '2026-10-28T17:00:00Z', days: 10.8, behind: 1002, ahead: 14,
   native: true, native_files: ['engine/prism/prism-core/src/horizon.rs'], park: null, asked: null, due: true, ...o });
+const text = r => renderDeliverable(r, { now: NOW }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 test('drawer: the deliverable opened - state, tip, behind / ahead, native files, park, question, and the commands that move it', () => {
   const html = renderDeliverable(row({ asked: 'Q-12', record_state: 'parked', park: { why: 'owner: after the door', days: 8, expired: true }, due: false }), { now: NOW });
   for (const s of ['DLV-1', 'feat/shader-cache', '6246900bc', '1002 behind', '14 ahead', 'engine/prism/prism-core/src/horizon.rs', 'owner: after the door', 'expired', 'Q-12',
     'norn deliverables park DLV-1 --why', 'DONE', 'MERGED', 'INSTALLED']) assert.ok(html.includes(s), s);
+});
+
+// a merge the tick found through git holds the branch's own last commit: the drawer printed it bare, as a PR's merge commit is. A revert reverted on main holds that revert's commit
+test('drawer: the merged line says which commit it names', () => {
+  const merged = o => renderDeliverable(row({ state: 'merged', state_word: 'merged', target: 'main', at_target: true, behind: null, due: false, merge_commit: '831e7c5bc1234567', ...o }), { now: NOW }).split('>merged</span><div>')[1].split('</div>')[0].replace(/<[^>]+>/g, '');
+  assert.equal(merged({ merged_how: 'git', merge_tip: '831e7c5bc1234567' }), 'merged · its last commit 831e7c5bc');
+  assert.equal(merged({ merged_how: 'git', merge_tip: '6246900bc1234567' }), 'merged · merge commit 831e7c5bc');
+  assert.equal(merged({ merged_how: 'pr', merge_pr: 7, state_word: 'merged (PR #7)' }), 'merged (PR #7) · merge commit 831e7c5bc');
+  assert.equal(merged({ merged_how: 'equivalent', state_word: 'merged (equivalent)', merge_commit: null }), 'merged (equivalent)');
+});
+
+// a copy holds no native files, no question and no park reason (roadmap.mjs dlvCopyRow): 268 rows said "no native code" of code nobody had looked at, two parked ones "not parked" (23 December)
+test('drawer: another home\'s deliverable says what its copy holds, and offers no command this home cannot give', () => {
+  const copy = { id: 'DLV-a-9', project: 'kestrel', home: 'a', readonly: true, record_state: 'parked', state: 'done', target: 'main', at_target: false, ended: false, repo: '/r', branch: 'norn/a/x', lane: 'a/x', run: 'RUN-a-1', delivers: 'x', done_utc: '2026-11-05T12:00:00Z', days: 3, merges: [] };
+  assert.match(text(copy), /native not known park parked at home a /); assert.doesNotMatch(text(copy), /question|Move it|norn deliverables/);
+  assert.match(text({ ...copy, record_state: 'open' }), /park not parked /);
+  assert.match(text(row({ native: null })), /native not known /, 'no native globs, or a tip this repo lost: nobody can say either');
+  assert.match(text(row({ native: false })), /native no native code /);
+});
+
+// three questions, two askers: the tick's code asks about a PR that is closed or stuck and about a merge nobody can tell, a check-in asks "merge, batch or park?". The drawer named the
+// check-in for all three, and its last line said that only a 'cannot tell' asks
+const q = r => renderDeliverable(r, { now: NOW }).match(/<span class="chip open">([^<]*)<\/span>(.*?asks)/)?.slice(1).map(s => s.replace(/<[^>]+>/g, '')).join(' |'), pr = o => ({ number: 7, url: 'https://github.com/o/r/pull/7', ...o }), UNKNOWN = { state: 'unknown', due: false, unknown_why: 'no PR is on record' };
+test('drawer: a question that is due names who asks it', () => {
+  assert.equal(q(row()), 'question due | the next check-in asks', 'two words in the chip, which never wraps: the whole sentence in it was wider than a phone');
+  assert.equal(q(row({ pr: pr({ state: 'closed' }) })), 'question due | the next tick asks');
+  assert.equal(q(row({ pr: pr({ state: 'open', stuck: true }) })), 'question due | the next tick asks');
+  assert.match(text(row(UNKNOWN)), /merged\? cannot tell no PR is on record · the next tick asks you/);
+  assert.doesNotMatch(text(row()), /asks you|\(the check-in/);
+});
+
+// a paused tick asks nothing. The drawer opens over all projects too, where the strip's own pause is the first paused project's
+test('drawer: under Pause everything of its own project the first tick after the pause asks, whatever another project is under', t => {
+  t.after(() => setPauses([]));
+  const say = () => [q(row({ pr: pr({ state: 'closed' }) })), q(row()), / · (the .* asks you)/.exec(text(row(UNKNOWN)))?.[1]];
+  setPauses([{ project: 'atlas', pause: 'all' }, { project: 'kestrel', pause: 'checkins' }]);
+  assert.deepEqual(say(), ['question due | the next tick asks', 'question due | the next check-in asks', 'the next tick asks you']);
+  setPauses([{ project: 'atlas', pause: null }, { project: 'kestrel', pause: 'all' }]);
+  assert.deepEqual(say(), ['question due | the first tick after the pause asks', 'question due | the next check-in asks', 'the first tick after the pause asks you']);
 });
 
 test('lanes: the row draws its delivery fact\'s PR track (what the step is: tests/lane-state.test.mjs)', () => {

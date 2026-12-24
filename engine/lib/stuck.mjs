@@ -12,7 +12,8 @@ import path from 'node:path';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { isLandingStage } from './usageguard.mjs';
-import { loadState, authorOf, REVIEW_STAGE, dayOf } from './records.mjs';
+import { loadState, authorOf, REVIEW_STAGE } from './records.mjs';
+import { dayWord } from './clock.mjs';
 import { tokensOf, usdOf, ENDED, kTok } from './runstats.mjs';
 import { runEnd } from './runchain.mjs';
 
@@ -99,7 +100,7 @@ export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
   const { episode: ep, lastMerge } = stuckTimeline(runs, merges, pol, now, { own });
   const fired = Object.entries(ep?.fired || {}).sort((a, b) => a[1] - b[1]);
   const words = { stopped_rounds: `${ep?.row} stopped in a row`, runs_without_merge: `${ep?.runs} rounds without a merge`, days_without_merge: `${pol.days_without_merge} days without a merge` };
-  return { runs: ep?.runs ?? 0, days: ep?.first ? Math.floor((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null, last: ep?.last ? iso(ep.last) : null,
+  return { runs: ep?.runs ?? 0, days: ep?.first ? Math.round((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null, last: ep?.last ? iso(ep.last) : null,
     last_merge: lastMerge ? iso(lastMerge) : null, reasons: (ep?.reasons || []).slice(-3), rounds: ep?.rounds || [], cost: costOf(ep?.started || []),
     flag: !past && fired.length ? { ts: iso(fired[0][1]), why: fired.map(([k]) => words[k]) } : null };
 }
@@ -111,7 +112,8 @@ export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
 export const mergesOf = (runs, branches, answers = () => false) => [...branches.flatMap(b => b.merges.length ? b.merges : b.on_main ? [b.ts ?? b.on_main_ts] : []),
   ...runs.filter(r => isMergeRun(r.data) && r.state === 'exited' && r.end?.outcome === 'done' && !answers(r.data.lane)).map(endOf)].filter(Boolean);
 
-export const stuckWords = s => `${s.runs} rounds, ${s.days} days, ${s.stopped_row} stopped in a row`;
+/** what the fold counted and since when; days are rounded as "ended stopped 2 d ago" is on the line above it. The Roadmap row says the same words */
+export const stuckWords = s => `${s.runs} round${s.runs === 1 ? '' : 's'} without a merge${s.runs ? `, the first ${s.days} d ago` : ''}, ${s.stopped_row} stopped in a row`;
 
 // S4a (RM-37, DEC-b-395 'show'): what the runs cost, from their end records. Ended runs only: a live run's figure is in its transcript,
 // which a tree build never reads. A run with no figure counts in runs and not in usd_runs / token_runs ("not recorded", never 0).
@@ -139,7 +141,7 @@ export function reviewsOf(items) {
   return by;
 }
 /** one review in a line: `DEC-b-56 keep 24 Nov` (road show, the notice, the wake) */
-export const reviewWords = r => `${r.id} ${r.verdict} ${dayOf(r.ts)}`;
+export const reviewWords = r => `${r.id} ${r.verdict} ${dayWord(r.ts)}`;
 // the brief's earlier reviews: each in full as recorded (a reviewer rules on the causes they named, so nothing is shortened)
 const earlierLines = ds => ds.flatMap(d => [`${d.id}, ${String(d.created).slice(0, 16).replace('T', ' ')}Z, by ${authorOf(d)}${d.run ? ` (${d.run})` : ''}`,
   `Choice: ${d.data?.choice ?? ''}`, `Why: ${d.data?.why ?? ''}`, '']);
@@ -194,14 +196,18 @@ export const stuckProbe = state => () => flagsOpen(state).map(x => 'stuck:' + x.
 export const stuckWake = (state, why) => flagsOpen(state).filter(x => String(why).includes('stuck:' + x.id))
   .map(x => `\n${x.id} stuck (${x.why.join(', ')}; ${x.words}${costClause(x)}${reviewedClause(x)}); last stops:\n${reasonLines(x).join('\n')}`).join('');
 
-/** norn run: the refusal of a further round on a stuck item (lane linked to it, or --item); null = go. The review run itself
- * (stage APPROACH-REVIEW on another executor / model than the stuck rounds) is the way out, so it goes. */
-export function stuckRefusal(state, { lane, item, stage, executor, model } = {}) {
+// the open flag that holds a further round (lane linked to the stuck item, or the item itself) | null. The review run itself (stage APPROACH-REVIEW on another executor / model than the stuck
+// rounds) is the way out, so it goes
+const stuckOn = (state, { lane, item, stage, executor, model } = {}) => {
   const other = x => !(x.rounds || []).some(r => r.executor === (executor ?? null) && r.model === (model ?? null));
-  const hit = flagsOpen(state).find(x => (x.id === item || (lane && x.lanes.includes(lane))) && !(String(stage || '').toUpperCase() === REVIEW_STAGE && other(x)));
-  return hit ? `stuck: approach review owed on ${hit.id} (${hit.why.join(', ')}; ${hit.words}). The brief: norn stuck brief ${hit.id}; record the review: `
-    + `norn rec add decision ... --approach-review ${hit.id} (by the owner, or a run of another executor / model than the stuck rounds)` : null;
-}
+  return flagsOpen(state).find(x => (x.id === item || (lane && x.lanes.includes(lane))) && !(String(stage || '').toUpperCase() === REVIEW_STAGE && other(x))) ?? null;
+};
+const owed = x => `approach review owed on ${x.id} (${x.why.join(', ')}; ${x.words})`;
+/** what holds a further round on a lane or item, in a few words: the lane's page | null */
+export const stuckHold = (state, o) => { const x = stuckOn(state, o); return x && owed(x); };
+/** norn run: the refusal of a further round on a stuck item; null = go */
+export const stuckRefusal = (state, o) => { const x = stuckOn(state, o); return x && `stuck: ${owed(x)}. The brief: norn stuck brief ${x.id}; record the review: `
+  + `norn rec add decision ... --approach-review ${x.id} (by the owner, or a run of another executor / model than the stuck rounds)`; };
 
 /** the generated approach-review brief: the episode's first diagnosis (the first ended round since the last merge) + the item's earlier
  * reviews (reviews: its approach-review decisions, oldest first; S3b) + the stop reasons + the questions */

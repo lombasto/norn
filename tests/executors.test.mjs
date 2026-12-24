@@ -10,7 +10,7 @@ import { providersOf, providerEnv, capsOfRun, PROVIDER_CLASSES } from '../engine
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { RunRefused, RunError } from '../engine/lib/runerrors.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { POLICY_DEFAULTS, applySettings, settingsView, generatedLines, allowedClasses, WORK_CLASSES } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, applySettings, settingsView, generatedLines, allowedClasses, getPath, WORK_CLASSES } from '../engine/lib/policy.mjs';
 import { spendSince } from '../engine/lib/usage.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -133,6 +133,21 @@ test('allowed classes: defaults (typed executors - grok, glm - chores/passfail, 
   assert.ok(v.find(s => s.key === 'policy.executors.chores.executor').options.includes('glm'));
   assert.deepEqual(v.find(s => s.key === 'policy.allowed_classes.glm').value, ['chores', 'passfail']);
   assert.match(generatedLines({}, ex).executors, /Allowed classes: grok chores\+passfail; glm chores\+passfail; others all\./);
+});
+
+// review work put on a typed executor by hand in project.json: every Save of that project was refused for it, 187 of its 188 rows
+test('allowed classes: a save is refused for a pairing it makes, never for one that stood before it; the row says who keeps to the list and that norn run does not', () => {
+  const ex = { providers: ['grok', 'glm'] }, by = (executor, more) => ({ policy: { executors: { review: { executor, model: '', effort: '' } }, ...more } });
+  const saved = (ch, b = by('grok')) => { try { return getPath(applySettings(b, ch, ex), Object.keys(ch)[0]); } catch (e) { return `${e.status}: ${e.message}`; } };
+  assert.equal(saved({ 'policy.context.implementer.handoff_k': 310 }), 310);
+  assert.equal(saved({ 'policy.executors.review.effort': 'high' }), 'high', 'another cell of the same row');
+  assert.deepEqual(saved({ 'policy.allowed_classes.grok': ['chores'] }), ['chores'], 'a list that stays without review');
+  assert.match(saved({ 'policy.executors.docs.executor': 'grok' }), /^400: grok is not allowed to do docs work/);
+  assert.match(saved({ 'policy.executors.review.executor': 'glm' }), /^400: glm is not allowed to do review work/);
+  // the second voice's reader is held to the list for review work, and to the project's executors, by the same rule
+  for (const name of ['grok', 'gone']) assert.equal(saved({ 'policy.slop.voice_reads_per_day': 5 }, by('codex-sol', { slop: { voice_reader: name } })), 5, name);
+  const help = settingsView({}, ex).find(s => s.key === 'policy.allowed_classes.glm').help;
+  assert.match(help, /norn delegate refuses it/); assert.match(help, /norn run does not ask this list/);
 });
 
 // ---------- usage: the Claude-plan burn never counts provider traffic ----------

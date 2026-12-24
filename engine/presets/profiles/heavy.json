@@ -3,7 +3,6 @@
  "order": 3,
  "name": "heavy",
  "label": "Heavy (overnight)",
- "summary": "Three Claude workers, up to five Codex runs, Opus check-ins every 15 min, weekly stop at 95 %: for long unattended runs.",
  "budget": { "max_claude_workers": 3, "weekly_stop_pct": 95, "usage_rate_cap_pct_per_h": 0.57,
    "checkin_model": "claude-opus-5-5", "checkin_effort": "medium", "claude_model": "claude-opus-5-5", "claude_effort": "medium" },
  "codex": { "max_codex": 5, "max_astra": 5, "max_sol": 5 },

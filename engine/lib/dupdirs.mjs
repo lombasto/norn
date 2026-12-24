@@ -1,8 +1,7 @@
 // Gap #5: a directive that restates an ACTIVE one. Every check-in re-reads both and the digest lists both, so a restatement is
 // caught when it is written (norn rec add directive, the dashboard's directive POST, the chat's norn_directive: refused unless
 // --new / new: true) and an existing pair is a digest row the check-in folds (supersede the older by the newer).
-// Pure: no I/O. Norn's own directives (Fix all: data.fixall, and the dashboard's card taps, which never call this) are never matched, nor
-// is one that is over (inforce.mjs).
+// Pure: no I/O. A directive that Norn wrote (machineMade: Fix all, a tap on a card) is never matched, nor is one that is over (inforce.mjs).
 import { ordersInForce } from './inforce.mjs';
 import { NID } from './nid.mjs';
 
@@ -61,8 +60,14 @@ function matchOf({ words: wa, refs: ra }, { words: wb, refs: rb }, bId) {
 }
 
 const firstLine = t => String(t || '').split('\n')[0].trim().slice(0, 200);
-// the directives in force the owner (or a chat for the owner) wrote; Norn's own (Fix all) never counts
-const ownersOf = (items, now) => ordersInForce(items, now).filter(i => !i.data?.fixall);
+// Norn's own directives hold no owner words (each read where it is created): a card approval (data.card, approvalText), Fix all
+// (data.fixall, server /api/fixall), an audit hunk accept (audit.mjs acceptText), a fixer verdict (fixer.mjs verdictText). They share
+// their boilerplate: by their words the hunks of three fixer runs for three files were one order said three times.
+export const APPROVAL_RE = /^(?:Enforce|Fold) \(advisory A-[0-9a-f]+/;
+const MACHINE_RE = /^(?:Apply audit hunk \(advisory A-|Apply the fixer hunks of |Then close DIR-)/;
+export const machineMade = ({ data: d = {} }) => !!(d.card || d.fixall) || APPROVAL_RE.test(d.text) || MACHINE_RE.test(d.text);
+// the directives in force the owner (or a chat for the owner) wrote
+const ownersOf = (items, now) => ordersInForce(items, now).filter(i => !machineMade(i));
 const idNum = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
 
 /**

@@ -8,7 +8,7 @@
 // When the plain context reaches A the harness compacts: one summarising call (reads the context from the cache, writes S_OUT output),
 // then the context is C0 (the unit's first context) + W, and that call reads C0 and writes W. Subagents cost the same on both sides.
 // ASSUMPTION (written in SAVINGS_METHOD): the plain session makes the same calls with the same outputs; it only carries more context.
-// RANGE: unit (resume links | lane + stage, classcost.mjs unitKey) x A (200k, 570k, 967k) x drop (calls a plain session would not make:
+// RANGE: unit (resume links | lane + stage, a merge in both its resume links: classcost.mjs unitKey) x A (200k, 570k, 967k) x drop (calls a plain session would not make:
 // the hand-off writing, and reads of the brief / hand-off / notes / rules / a file an earlier session of the unit read) or keep.
 // Central = lane + stage, 967k, drop. lane and all are the what-if (one session per lane, one for the whole project). Check-ins are
 // priced apart (`checkins`): net = saved - check-in cost, shown as it is when negative (Q-b-14). Node built-ins only.
@@ -22,11 +22,12 @@ import { transcriptTrace, runTranscript } from './standing.mjs';
 import { subFiles } from './agents.mjs';
 import { usageUsd } from './livecost.mjs';
 import { unitKey } from './classcost.mjs';
-import { runCounts, outcomeOf, BOOKKEEPING } from './runcount.mjs';
+import { runCounts, outcomeOf, hasRun } from './runcount.mjs';
 import { endMs } from './runchain.mjs';
 import { readEvents, loadState } from './records.mjs';
 import { weekStart, parseReset } from './cost.mjs';
 import { atomicWrite } from './atomic.mjs';
+import { localDay } from './clock.mjs';
 
 // SAVINGS.md 3.2, the 47 compactions recorded on this machine: before = 203k minimum, 570k median, 967k a full window (no idle gap)
 export const A_POINTS = [200000, 570000, 967000];
@@ -36,11 +37,11 @@ export const S_OUT = 8000;    // SAVINGS.md 3.1: the output of one summarising c
 const DAY = 86400000, ENDED = ['exited', 'killed', 'lost'], RANGE_UNITS = ['links', 'stage'], WHAT_IF_A = [570000, 967000];
 
 export const SAVINGS_METHOD = 'saved = the cost of the same work run as ONE plain session per unit of work (no hand-off) minus its actual cost. '
-  + 'Actual: every ended Claude run\'s model calls from its transcript (and its subagents\'), priced at the list price table; priced_ratio = that / the CLI\'s own cost_usd, '
-  + 'shown because the price table is an estimate. Plain: the unit\'s sessions in start order as one session - each call keeps its output, input and cache write and reads '
+  + 'Actual: every ended Claude run\'s model calls from its transcript (and its subagents\'), priced at the list price table; priced_ratio = that / the CLI\'s own cost_usd, both '
+  + 'over the runs with one of their own, shown because the price table is an estimate. Plain: the unit\'s sessions in start order as one session - each call keeps its output, input and cache write and reads '
   + 'from the cache the context the earlier sessions left (a later session\'s first write becomes a read); at A the harness compacts (one call reads the context and '
   + 'writes 8k output; the context is then the first context + 41k). Assumption: the plain session makes the same calls with the same outputs, it only carries more '
-  + 'context; nothing recorded can test that. Range: unit = a resume chain or a lane + stage; A = 200k, 570k or 967k (smallest, median, full window of the compactions '
+  + 'context; nothing recorded can test that. Range: unit = a resume chain or a lane + stage (each merge is a unit of its own); A = 200k, 570k or 967k (smallest, median, full window of the compactions '
   + 'measured here); drop or keep the calls a plain session would not make (hand-off writing; reads of the brief, hand-off, notes, rules or a file an earlier session read). '
   + 'Central: lane + stage, 967k, drop. Net = saved - the check-ins\' cost. Not in it: the reading a hand-off saves, prevented waste (counted, not priced), '
   + 'shell reads of files (the drop variant cannot see them: the true low end is slightly lower), runs with no transcript (not measured), running runs';
@@ -149,7 +150,7 @@ const span = xs => ({ low: Math.min(...xs), high: Math.max(...xs) });
 
 // ---------- counted, not priced (SAVINGS.md 3.4) ----------
 function countsOf(p, runs, since, now) {
-  const real = runs.filter(r => !BOOKKEEPING.includes(r.state)), c = runCounts(runs, () => 0);
+  const real = runs.filter(hasRun), c = runCounts(runs, () => 0);
   const resumes = real.flatMap(r => (r.history || []).filter(h => h.ev === 'resume').map(h => [r, h.data || {}]));
   const refused = {}, orders = { no_new_step: 0, handoff: 0 }, ruled = {};
   for (const [, d] of resumes) if (d.refused) { const k = String(d.refused).replace(/\s*\d+\s*\/\s*\d+\s*$/, '').trim() || 'other'; refused[k] = (refused[k] ?? 0) + 1; }
@@ -243,10 +244,11 @@ export function tickSavings(p, state, o = {}) {
 }
 
 // ---------- the words (SAVINGS.md 7.2 / 7.3: always "about", always the range, the check-ins and the net beside the saving) ----------
-const usd2 = v => `${v < 0 ? '-' : ''}$${Math.abs(v).toFixed(2)}`, usd0 = v => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, sgn = v => (Math.round(v) > 0 ? '+' : '') + usd0(v);
+const usd2 = v => `${Number(v.toFixed(2)) < 0 ? '-' : ''}$${Math.abs(v).toFixed(2)}`, usd0 = v => `${Math.round(v) < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, sgn = v => (Math.round(v) > 0 ? '+' : '') + usd0(v);
 const k = v => `${Math.round(v / 1000)}k`;
 const rng = (x, f = usd0) => `${f(x.low)} to ${f(x.high)}`;
 const NONE = 'none: no hand-off', plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const placeOf = u => `${u.lane ?? '-'} | ${u.stage ?? u.key.split('|').pop()}`;   // a unit as people know it: its key names a merge by its first run
 // units (one, or a lane's) summed and worded: the figures the lane line and the table rows of `norn savings` both print - one set of words
 function unitWords(us) {
   const t = us.reduce((a, u) => ({ sessions: a.sessions + u.sessions, actual: a.actual + u.actual_usd, plain: a.plain + u.plain_usd, low: a.low + u.plain_low, high: a.high + u.plain_high,
@@ -254,27 +256,30 @@ function unitWords(us) {
   return { sessions: t.sessions, actual: usd2(t.actual), plain: usd2(t.plain), range: rng(t, usd2), saved: usd2(t.plain - t.actual),
     saved_range: rng({ low: t.low - t.actual, high: t.high - t.actual }, usd2), peak: k(t.peak), plain_peak: k(t.plain_peak) };
 }
+/** a reading + a project's name (none: its first) -> that project's row with the reading's time, window and method, as laneLine, runLine and the Spend page read it; null: no such row */
+export const rowOf = (s, name) => { const x = s?.projects?.find(q => name === undefined || q.project === name); return x ? { ...x, at: s.now, since: s.since, days: s.days, method: s.method } : null; };
 /** a stored reading the words can read: S3's per_run on every unit and unmeasured_runs (a file the tick wrote before S3 has neither: no line until it writes again) */
 export const wordable = p => Array.isArray(p?.units) && p.units.every(u => Array.isArray(u.per_run)) && Array.isArray(p.unmeasured_runs);
-/** a project's reading + a lane -> SAVINGS.md 7.2's lane line: its units (one per stage) summed */
+/** a project's reading (rowOf) + a lane -> SAVINGS.md 7.2's lane line: its units (one per stage) summed. It names the reading's days: the page prints it under the lane's cost to date */
 export function laneLine(p, lane) {
-  const us = p.units.filter(u => u.lane === lane);
-  if (!us.length) return `${lane}: no ended work run with a transcript in this reading`;
-  const w = unitWords(us), head = `${lane}: ${plural(w.sessions, 'session')}, ${w.actual}`;
+  const us = p.units.filter(u => u.lane === lane), at = `${lane}, last ${plural(p.days, 'day')}: `;
+  if (!us.length) return `${at}no ended work run with a transcript`;
+  const w = unitWords(us), head = `${at}${plural(w.sessions, 'session')}, ${w.actual}`;
   if (us.every(u => u.sessions === 1)) return `${head} · ${NONE}`;
   return `${head}. As one plain session per stage about ${w.plain} (${w.range}); hand-offs saved about ${w.saved} (${w.saved_range}). Context peaked at ${w.peak}; one session would have reached ${w.plain_peak}.`;
 }
 /**
- * a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual; a first session carries nothing, so it saves none.
- * ended: the run's end time, given by the dashboard, whose reading (p.at, the tick's, hourly) can be older than the run: a run in no unit that
- * ended after it is not read yet, never "not in this reading" (SAVINGS.md 7.3). The CLI reads afresh and passes none.
+ * a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual. A first session carries nothing over, but one plain session would not have
+ * written its hand-off: the lines of a unit's runs add up to what the unit saved.
+ * p: rowOf. A run in no unit says why (SAVINGS.md 7.3): it started before the reading's days, or (started, ended: its times) it ended after the dashboard's reading, the tick's of the
+ * last hour. The CLI reads afresh and passes no end.
  */
-export function runLine(p, id, ended) {
+export function runLine(p, id, { started, ended } = {}) {
   const u = p.units.find(x => x.per_run.some(r => r.id === id));
-  if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : Date.parse(ended) > Date.parse(p.at) ? `${id}: not read yet (the tick reads the savings hourly)`
-    : `${id}: not in this reading (no ended work run with a transcript)`;
-  const i = u.per_run.findIndex(r => r.id === id), r = u.per_run[i], head = `${id} (${u.key.split('|').join(' | ')}, session ${i + 1} of ${u.sessions}): cost ${usd2(r.actual_usd)}`;
-  if (i === 0) return `${head} · ${NONE}`;
+  if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : Date.parse(started) < Date.parse(p.since) ? `${id}: older than the ${plural(p.days, 'day')} this reading covers`
+    : Date.parse(ended) > Date.parse(p.at) ? `${id}: not read yet (the tick reads the savings hourly)` : `${id}: not in this reading (no ended work run with a transcript)`;
+  const i = u.per_run.findIndex(r => r.id === id), r = u.per_run[i], head = `${id} (${placeOf(u)}, session ${i + 1} of ${u.sessions}): cost ${usd2(r.actual_usd)}`;
+  if (u.sessions === 1) return `${head} · ${NONE}`;
   const lo = r.plain_low - r.actual_usd, hi = r.plain_high - r.actual_usd;
   return `${head}; its calls in one plain session about ${usd2(r.plain_usd)} (${usd2(r.plain_low)} to ${usd2(r.plain_high)}): saved about ${usd2(r.plain_usd - r.actual_usd)} (${usd2(lo)} to ${usd2(hi)})`;
 }
@@ -282,7 +287,7 @@ export function runLine(p, id, ended) {
 export function weekLine(w) {
   const sum = f => w.projects.reduce((a, p) => a + f(p), 0), tri = f => ({ low: sum(p => f(p).low), central: sum(p => f(p).central), high: sum(p => f(p).high) });
   const runs = sum(p => p.runs), ticks = sum(p => p.checkins.ticks), ck = usd2(sum(p => p.checkins.usd)), nm = sum(p => p.unmeasured), saved = tri(p => p.saved), net = tri(p => p.net);
-  const head = `Week to ${w.week_to.slice(0, 10)}: `, tail = nm ? ` Not measured (${nm}): no transcript.` : '';
+  const head = `Week to ${localDay(w.week_to)}: `, tail = nm ? ` Not measured (${nm}): no transcript.` : '';
   if (!runs) return `${head}no ended work run with a transcript · check-ins ${ck} (${ticks}).${tail}`;
   return `${head}${plural(runs, 'work run')} ${usd2(sum(p => p.actual_usd))}, ${plural(ticks, 'check-in')} ${ck}. Hand-offs saved about ${usd0(saved.central)} (${rng(saved)}) against one session per task; net about ${sgn(net.central)} (${rng(net, sgn)}).${tail}`;
 }
@@ -295,15 +300,15 @@ export function formatSavings(s) {
     out.push(`  The work cost ${usd2(p.actual_usd)} in ${p.runs} runs. Run as one plain session per task, with no hand-off, the same model calls would have cost about ${usd0(p.plain.central)} (${rng(p.plain)}).`,
       `  saved about ${usd0(p.saved.central)} (${rng(p.saved)}) · check-ins cost ${usd2(p.checkins.usd)} (${p.checkins.ticks}) · net about ${sgn(p.net.central)} (${rng(p.net, sgn)})`,
       `  what if one plain session per lane: saved ${rng(p.what_if.lane)}; one for the whole project: ${rng(p.what_if.all)} (A ${k(p.what_if.a[0])} to ${k(p.what_if.a.at(-1))})`,
-      `  priced / CLI cost: ${p.priced_ratio === null ? '-' : p.priced_ratio.toFixed(3)} (the price table is an estimate; the CLI's own figure ${usd2(p.cli_usd)})${p.unmeasured ? ` · not measured (${p.unmeasured}): no transcript` : ''}`);
+      `  priced / CLI cost: ${p.priced_ratio === null ? '-' : p.priced_ratio.toFixed(3)}, both over the runs with a CLI cost of their own (the price table is an estimate; the CLI's own figure ${usd2(p.cli_usd)})${p.unmeasured ? ` · not measured (${p.unmeasured}): no transcript` : ''}`);
     const multi = p.units.filter(u => u.sessions > 1), one = p.units.length - multi.length;
     if (multi.length) {
       out.push('  lane | stage                          sessions    actual  one plain session (range)        saved   peak context Norn / plain');
-      for (const u of multi) { const w = unitWords([u]); out.push(`  ${u.key.slice(0, 38).padEnd(38)} ${String(w.sessions).padStart(5)}  ${w.actual.padStart(9)}  ${w.plain.padStart(9)} (${w.range})  ${w.saved.padStart(8)}   ${w.peak} / ${w.plain_peak}`); }
+      for (const u of multi) { const w = unitWords([u]); out.push(`  ${placeOf(u).slice(0, 38).padEnd(38)} ${String(w.sessions).padStart(5)}  ${w.actual.padStart(9)}  ${w.plain.padStart(9)} (${w.range})  ${w.saved.padStart(8)}   ${w.peak} / ${w.plain_peak}`); }
     }
     if (one) out.push(`  ${plural(one, 'unit')} of one session: ${NONE}`);
     const c = p.counts, ref = Object.entries(c.refused).map(([w, n]) => `${n} ${w}`).join(', '), ru = Object.entries(c.alarms.ruled).map(([w, n]) => `${n} ${w}`).join(', ');
-    out.push(`  counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${ref || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${c.alarms.raised} usage alarms${ru ? ` (rulings: ${ru})` : ''} · ${c.pieces} pieces of work, ${c.chained} continued by hand-off`, '');
+    out.push(`  counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${ref || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${c.alarms.raised} usage alarms${ru ? ` (rulings: ${ru})` : ''} · ${c.pieces} pieces of work, ${c.chained} continued in a later run`, '');
   }
   out.push(`how this is estimated: ${s.method}`);
   return out.join('\n');

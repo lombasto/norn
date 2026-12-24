@@ -1,30 +1,34 @@
-// RM-18 S2 + stage NAV: the status strip of the three Norns (server stripOf -> /api/strip .strip): Urd landed today + last landed,
+// RM-18 S2 + stage NAV: the status strip of the three Norns (server stripOf -> /api/strip .strip): Urd landed by lanes today,
 // Verdandi running + parked, Skuld open questions + queued + next check-in; the rendered strip links running to Runs; its needs count opens
 // the controller window's inbox panel on Needs you (X2d; X2e: questions have no page).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fixture } from './helpers/dash-fixture.mjs';
-import { record, roleAddr, KINDS } from '../engine/lib/records.mjs';
-import { renderStatus, renderVersion, keysOf, refetchFor, STRIP_FILES } from '../engine/dash/shell.mjs';
+import { record, roleAddr, KINDS, loadState } from '../engine/lib/records.mjs';
+import { renderStatus, stripPainter, renderVersion, keysOf, refetchFor, STRIP_FILES } from '../engine/dash/shell.mjs';
+import { fmtTime, setPauses } from '../engine/dash/cells.mjs';
 import { nornVersion } from '../engine/lib/version.mjs';
+import { noteSkip } from '../engine/lib/gate.mjs';
 import { execFileSync } from 'node:child_process';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
-test('the strip counts landed, running, parked, questions, queued and times the next check-in', async () => {
+test('the strip counts landed, running, parked, questions, queued and says when the next check-in comes', async () => {
   const f = await fixture();
   try {
     const S = f.pa.state, s0 = (await f.get('/api/strip?project=kestrel')).data.strip;   // the fixture's own parked lane + question
-    assert.equal(s0.landed_today, 0); assert.equal(s0.checkin.next, null, 'no check-in yet: no next time');
+    assert.equal(s0.landed_today, 0); assert.deepEqual(s0.checkin, { running: false, due: null, paused: false }, 'no tick yet: no next time');
     // what landed: a merge the queue or GitHub made (no run of Norn's), and a run ruled landed that no deliverable answers for. A MERGE run whose
     // deliverable merged is that one merge, and yesterday's merge is not today's
     const run = (lane, stage, more = {}) => { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage, ...more } }).id; record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); return id; };
     const dlv = (lane, when) => { const id = record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${lane}`, lane, tip: 'abc1234', run: run(lane, 'S1'), delivers: lane } }).id;
       run(lane, 'MERGE'); record(S, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: when } }); };
-    dlv('gen', new Date().toISOString()); dlv('old', new Date(Date.now() - 48 * 3600e3).toISOString());
+    // ruled landed first: the deliverable another lane made after it does not answer for it
     record(S, { kind: 'run', ev: 'landed', id: run('hand', 'S1'), by: 'controller', data: { why: 'its commit is on main' } });
+    dlv('gen', new Date().toISOString()); dlv('old', new Date(Date.now() - 48 * 3600e3).toISOString());
     record(S, { kind: 'lane', ev: 'park', id: 'L:seabed', by: 'controller', data: { why: 'waits on the owner' } });
     record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'render', not_before: '2099-01-01T00:00:00Z' } });
     const ck = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'fake', lane: 'checkin' } });
@@ -33,10 +37,10 @@ test('the strip counts landed, running, parked, questions, queued and times the 
     const ln = (await f.get('/api/lanes?project=kestrel')).data.lanes;
     assert.deepEqual([s0.running, s.running, ln.filter(l => l.st.state === 'running').map(l => l.name)], [1, 1, ['render']], 'Verdandi counts the running lanes Lanes lists: a run queued on render behind its running one hides nothing');
     assert.equal(s.parked, s0.parked + 1); assert.equal(s.questions, s0.questions); assert.equal(s.queued, s0.queued + 1);
-    const every = s.checkin.every_min;
-    assert.ok(Number.isFinite(every), 'the cadence comes from the policy');
-    const start = ck.ts;   // the start event's own time
-    assert.equal(s.checkin.next, new Date(Date.parse(start) + every * 60000).toISOString(), 'next check-in = last check-in start + cadence');
+    assert.deepEqual(s.checkin, { running: true, due: null, paused: false }, 'the one that runs now');
+    // it ended an hour ago and every tick since has skipped: the time is the one the last tick left
+    const due = new Date(Date.now() + 3600e3).toISOString(); record(S, { kind: 'run', ev: 'end', id: ck.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    noteSkip(S, 'no change since RUN-1', due); assert.deepEqual((await f.get('/api/strip?project=kestrel')).data.strip.checkin, { running: false, due, paused: false });
     const h = renderStatus(ov, { look: 'norn', project: 'kestrel', now: Date.parse(ov.now) });
     assert.match(h, /<span class="np tone-verd"><b>[A-Za-z]+<\/b><span><a href="\?project=kestrel&amp;tab=runs" data-tab="runs"/, 'verd links to runs');
     assert.match(h, /<span class="np tone-skuld"><b>[A-Za-z]+<\/b><span><button type="button" class="lnk" data-act="cw-panel" title="[^"]+"><b>\d+<\/b> need you<\/button>/, 'X2d: skuld\'s needs open the panel on Needs you');
@@ -44,6 +48,124 @@ test('the strip counts landed, running, parked, questions, queued and times the 
     assert.deepEqual(ov.speed, { state: 'ok', worst: null }, 'no speed breach on a fresh dashboard');
     assert.ok(!h.includes('strip-slow'));
   } finally { await f.done(); }
+});
+
+// one project stood paused, two hours past the time its gate file still held: the page of all projects said "check-in due since" that time, and "check-ins
+// paused" for the ones that went on
+test('the strip of all projects: a paused project has no next check-in; the check-ins are paused only when every project\'s are', async () => {
+  const f = await fixture();
+  try {
+    const at = h => new Date(Date.now() + h * 3600e3).toISOString(), soon = at(1), ck = async p => (await f.get(`/api/strip?project=${p}`)).data.strip.checkin;
+    const pause = (p, mode) => fs.writeFileSync(path.join(p.state, 'PAUSED'), JSON.stringify({ mode, by: 'owner' }));
+    noteSkip(f.pa.state, 'no change since RUN-1', soon); noteSkip(f.pb.state, 'no change since RUN-1', at(-2)); pause(f.pb, 'checkins');
+    assert.deepEqual(await ck('all'), { running: false, due: soon, paused: false }); assert.deepEqual(await ck('other'), { running: false, due: null, paused: true });
+    pause(f.pa, 'queue'); assert.equal((await ck('all')).paused, false, 'a held queue stops no check-in');
+    pause(f.pa, 'all'); assert.deepEqual(await ck('all'), { running: false, due: null, paused: true });
+  } finally { await f.done(); }
+});
+
+// a PC was restarted under a check-in and no tick has looked at it since: its record says running, its heartbeat is three hours old. The header said
+// "check-in running" for as long as no tick came, which hid that none came
+test('the strip: a check-in runs only with a fresh heartbeat; one that died leaves the time of the next', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, old = new Date(Date.now() - 3 * 3600e3), due = new Date(Date.now() - 2 * 3600e3).toISOString(), ck = async () => (await f.get('/api/strip?project=kestrel')).data.strip.checkin;
+    const { id } = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'fake', lane: 'checkin' } }, { now: () => old }), hb = path.join(S, 'hb', `${id}.hb`);
+    noteSkip(S, 'no change since RUN-1', due); fs.writeFileSync(hb, '{}'); fs.utimesSync(hb, old, old);
+    assert.deepEqual(await ck(), { running: false, due, paused: false });
+    fs.utimesSync(hb, new Date(), new Date()); assert.equal((await ck()).running, true, 'a beat a moment ago: it runs');
+    fs.unlinkSync(hb); assert.equal((await ck()).running, false, 'no heartbeat at all, and it started hours ago');
+  } finally { await f.done(); }
+});
+
+test('the strip\'s check-in: running, the latest time of the next one, a time that has passed, not known, paused', () => {
+  const now = Date.parse('2030-01-10T12:00:00Z'), says = (checkin, more = {}) => ['norn', 'classic'].map(look => renderStatus({ running: 0, checkin, ...more }, { look, project: 'kestrel', now }).replace(/<[^>]+>/g, '')), all = (hs, re) => { for (const h of hs) assert.match(h, re); };
+  all(says({ running: false, due: '2030-01-10T13:30:00Z' }), /next check-in by \d\d:\d\d/);
+  all(says({ running: false, due: '2030-01-10T11:30:00Z' }), /check-in due since \d\d:\d\d/);
+  for (const h of says({ running: false, due: '2030-01-10T11:30:00Z' })) assert.doesNotMatch(h, /next check-in/, 'a time that has passed is not the next');
+  all(says({ running: true, due: '2030-01-10T11:30:00Z' }), /check-in running/);
+  all(says({ running: false, due: null }), /next check-in: not known yet/);
+  all(says({ running: false, due: null, paused: true }), /check-ins paused/);
+  all(says({ running: false, due: '2030-01-10T13:30:00Z', paused: false }, { pause: { checkins: true } }), /next check-in by/);   // all projects, one of them paused
+});
+
+// the answer of an idle project stays the same for hours and an answer that stays the same repaints nothing: a page left open read "next check-in by
+// 17:05" at 19:00
+test('an open page says "check-in due since" once the time has passed, with no new answer; a second in which no word changes draws nothing', () => {
+  const T = Date.parse('2030-01-10T12:00:00Z'), drawn = [], strip = stripPainter(h => drawn.push(h.replace(/<[^>]+>/g, '').match(/next check-in by|check-in due since|check-in running/)?.[0] ?? h));
+  const ov = { running: 0, projects: ['kestrel'], checkin: { running: false, due: '2030-01-10T12:00:30Z' } }, ctx = { look: 'classic', project: 'kestrel' };
+  strip.paint(ov, ctx, T); for (let s = 1; s <= 90; s++) strip.tick(T + s * 1000);
+  assert.deepEqual(drawn, ['next check-in by', 'check-in due since']);
+  strip.paint({ ...ov, checkin: { running: true, due: null } }, ctx, T + 91000); strip.tick(T + 92000);
+  assert.deepEqual(drawn.slice(2), ['check-in running'], 'a new answer is drawn at once');
+  strip.paint(null, { look: 'classic', project: null }, T + 93000); strip.tick(T + 94000);
+  assert.deepEqual(drawn.slice(3), ['<div class="sstrip" id="status-strip" hidden></div>'], 'no project: no strip');
+});
+
+test('the browser: the page\'s clock draws the strip again, with no request', { skip: skipWhy, timeout: 120000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    noteSkip(f.pa.state, 'no change since RUN-1', new Date(Date.now() + 1800e3).toISOString());
+    pg = await openPage([1440, 900]); await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    const says = re => `${re}.test(document.querySelector('#status-strip').textContent)`;
+    assert.ok(await pg.until(says('/next check-in by/'), 30000));
+    await pg.ev(`(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3600e3; window.fetch = () => new Promise(() => {}); return true; })()`);   // an hour later, and nothing answers any more
+    assert.ok(await pg.until(says('/check-in due since/'), 15000));
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// the shell's own lines run over fakes, with no browser: cut(a, z) = index.html from a to the first z after it
+const SHELL = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8'), cut = (a, z) => SHELL.slice(SHELL.indexOf(a), SHELL.indexOf(z, SHELL.indexOf(a)) + z.length);
+// keyed(), typing() and dayTurn, the one paint when this PC's day changes. after(ms, key): the clock goes on, a key is pressed then or not, and the page's clock
+// beats -> what it painted
+function shellDay({ box = null, words = false, dirty = false } = {}) {
+  let clock = Date.parse('2026-12-23T12:00:00Z'), painted = []; const S = { setDirty: dirty }, put = x => () => { painted.push(x); };
+  const turn = vm.runInNewContext([cut('const keyed =', '};'), cut('function dayTurn()', '\n}'), 'dayTurn'].join('\n'), { S, document: { activeElement: box }, unsaved: () => words, sched: { poke: k => painted.push(k) },
+    cwin: { feedPoke: put("the window's feed"), inboxPoke: put('its panel') }, chatView: { day: put('its thread') }, Date: class extends Date { static now() { return clock; } } });
+  return { after(ms, key = false) { clock += ms; if (key) S.keyAt = clock; painted = []; turn(); return painted; } };
+}
+const NEXT_DAY = 36 * 3600e3, DAY_PAINT = ['all', 'rec', "the window's feed", 'its panel', 'its thread'];
+
+// "RULED FOR YOU TODAY DEC-575 ..." stood in the window the next morning, and "session open again since 20:07" in its thread: the page and the strip alone were painted
+test('the day changes: the page, its strip and the controller window (its feed, its panel, its thread) are painted, once', () => {
+  const p = shellDay();
+  assert.deepEqual([p.after(0), p.after(1000), p.after(NEXT_DAY), p.after(1000)], [[], [], DAY_PAINT, []]);
+});
+
+// the chat box keeps the cursor after a send, so the Ledger of a page left open overnight still said "19:45 | 15:36" at 07:31: times of the day before
+test('the paint of a new day waits for a key pressed a moment ago and for words nobody saved, not for a cursor left in an empty box', () => {
+  const box = { matches: () => true }, next = o => { const p = shellDay(o); p.after(0); return p; };
+  assert.deepEqual(next({ box }).after(NEXT_DAY), DAY_PAINT);
+  const p = next({ box }); assert.deepEqual([p.after(NEXT_DAY, true), p.after(3999), p.after(1)], [[], [], DAY_PAINT], 'four seconds after the last key');
+  assert.deepEqual([next({ words: true }).after(NEXT_DAY), next({ dirty: true }).after(NEXT_DAY)], [[], []], 'words in a box, a changed setting');
+});
+
+// a pause changes no read of the page, so nothing paints it again, and a page can come before its strip: Slop said "the next tick starts the fixer" under "Pause everything"
+test('Pause everything begins and ends: each strip answer words "the next tick" on the open page', async t => {
+  t.after(() => setPauses([]));
+  const words = { dataset: { nextTick: 'kestrel' }, textContent: 'the next tick' }, none = { setAttribute() {} }, does = 'pauseWords paintWorkers statusLine needsCount pausePaint reachPaint paintStrip paintNav paintStripCards renderVersion pageTitle look needsMark setHomeNames setModelAliases';
+  const header = vm.runInNewContext(`${cut('async function header(', '\n}')}\nheader`, { ...Object.fromEntries(does.split(' ').map(k => [k, () => {}])), S: { project: 'kestrel' }, $: () => none, cwin: { count() {} }, setPauses,
+    document: { querySelectorAll: s => (s === '[data-next-tick]' ? [words] : []) } });
+  const said = async pause => { await header(async () => ({ headcount: { norn: { projects: [{ project: 'kestrel', pause }] } } })); return words.textContent; };
+  assert.deepEqual([await said('all'), await said('checkins'), await said(null)], ['the first tick after the pause', 'the next tick', 'the next tick']);
+});
+
+// a time of the day is printed without its day, and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's
+test('the browser: a page left open over midnight is painted once more, not over words nobody saved', { skip: skipWhy, timeout: 120000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    const made = loadState(f.pa.state).items['DEC-1'].created, page = 'document.querySelector("#main").textContent', next = Date.now() + 864e5;
+    pg = await openPage([1440, 900]);
+    // the server's stream says nothing: a refresh it asks for paints the page whatever a box holds, with the clock of then (its hello or the end of a first scan, on a slow runner)
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.EventSource = class { addEventListener() {} close() {} };' });
+    await pg.go(`${f.url}/?project=kestrel&tab=records`);
+    const was = await pg.ev(page); assert.ok(was.includes(fmtTime(made)), was.slice(0, 400));
+    await pg.ev(`(() => { const box = document.body.appendChild(document.createElement('textarea')); box.id = 'hand'; box.value = 'half a thought'; box.focus(); const now = Date.now.bind(Date); Date.now = () => now() + 864e5; return true; })()`);   // a day later, words in a box
+    await new Promise(r => setTimeout(r, 2500));   // two beats of the page's clock
+    assert.equal(await pg.ev(page), was, 'not over words nobody saved');
+    await pg.ev(`document.querySelector('#hand').value = ''`);   // the cursor stays in the box
+    assert.ok(await pg.until(`${page}.includes(${JSON.stringify(fmtTime(made, next))})`, 15000));
+  } finally { await pg?.close(); await f.done(); }
 });
 
 // dash-speed S2: an open speed breach puts "slow: <route> <value> (budget <limit>)" in the strip; X2d: it opens the panel on Needs you
@@ -139,8 +261,8 @@ test('the strip\'s slow word wraps on a phone with no sideways scroll', async t 
   const f = await fixture();
   try {
     // slow-now S1: a breach a budget row measures comes back from the file not over now (no judged window yet), so the seed is an
-    // event breach (decay(): `decay <route>`, over while open) on the same route: the strip draws the same word, "slow: lanes 2.3 s (budget 0.2 s)"
-    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at: new Date().toISOString(), ...SLOW.worst, budget: 'decay /api/lanes', since: new Date().toISOString() }) + '\n');
+    // event breach (over while open; what the daily bench found is not) with a time on the same route: the strip draws the same word, "slow: lanes 2.3 s (budget 0.2 s)"
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at: new Date().toISOString(), ...SLOW.worst, budget: 'parity', since: new Date().toISOString() }) + '\n');
     await f.restart();
     for (const look of ['norn', 'classic']) {
       const pg = await openPage([390, 844]);

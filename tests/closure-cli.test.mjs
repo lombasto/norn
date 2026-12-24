@@ -96,7 +96,7 @@ test('norn branches --unclosed lists work nothing carries, worst first; a queued
   assert.deepEqual(rows.find(r => r.name === 'norn/dirty').kinds, ['dirty']); assert.equal(rows.find(r => r.name === 'norn/dirty').dirty, 1);
   assert.deepEqual(rows.find(r => r.name === 'hand/off').acts, ['pr', 'adopt', 'drop']);
   const text = s.cli(['branches', '--unclosed', '--project', s.pf]);
-  assert.equal(text.code, 0); assert.match(text.out, /3 unclosed/); assert.match(text.out, /hand\/off .*do: open its PR \| META branches adopt hand\/off/);
+  assert.equal(text.code, 0); assert.match(text.out, /3 unclosed/); assert.match(text.out, /hand\/off .*do: open its PR \| norn branches adopt hand\/off/);
 
   // the drop covers that tip only: a new commit on hand/d brings it back
   g(repo, 'checkout', '-q', 'hand/d'); commit(repo, 'more.txt', 'more on d'); g(repo, 'checkout', '-q', 'main');

@@ -93,6 +93,12 @@ const unchanged = (asked, out) => (out == null ? new Set() : (c => new Set(asked
 export function sizeOnly(st, run, { v2 = false } = {}) { const asked = st.map(l => askOf(l, v2)).filter(Boolean); return unchanged(asked, asked.length ? run(diffArgs(asked)) : null); }
 /** st less its size-only lines: what a reader that only judges "is this worktree dirty" counts and names */
 export const dirtyLines = (st, run, { v2 = false } = {}) => (so => st.filter(l => !so.has(askOf(l, v2))))(sizeOnly(st, run, { v2 }));
+/** what somebody has open in a worktree: 'uncommitted changes' (untracked files left out; also when git reads no status there) | 'a merge under way' (status can be clean in the middle of one) | null */
+export function openWork(run) {
+  const st = run(['status', '--porcelain', '--untracked-files=no']);   // split untrimmed: its first line may begin with a space
+  if (st == null || dirtyLines(st.split(/\r?\n/).filter(l => l.trim()), run).length) return 'uncommitted changes';
+  return run(['rev-parse', '-q', '--verify', 'MERGE_HEAD']) ? 'a merge under way' : null;
+}
 /** dirtyLines through an async run(args) -> Promise<stdout | null> (the branch scan's git) */
 export async function dirtyLinesAsync(st, run, { v2 = false } = {}) {
   const asked = st.map(l => askOf(l, v2)).filter(Boolean), so = unchanged(asked, asked.length ? await run(diffArgs(asked)) : null);
@@ -207,6 +213,13 @@ export function diffNames(wt, common, a, b) {
  * counting it would give a run that only merged main a commit of its own. Every count of a run's or a lane's commits reads this.
  */
 export const ownRevs = (tip, ...not) => ['--no-merges', tip, '--not', ...not.filter(Boolean)];
+/**
+ * The commit of main's own line (line: main's first parents, oldest first, [{ sha, ... }]) that brought a commit in: the first of them on that
+ * commit's way to main (way: `rev-list --ancestry-path <commit>..<main>`); undefined = git gave no answer. Two questions on purpose: git answers
+ * `--first-parent --ancestry-path` in one call with nothing once the branch made one more commit before its merge, and that nothing was
+ * read as "main took the commit itself" (829 of 834 runs, 23 December). A commit on the line itself is the caller's to see first.
+ */
+export const broughtIn = (line, way) => { const on = new Set(way); return line.find(c => on.has(c.sha)); };
 /**
  * run-own-commits S3: the lines a run's own commits (ownRevs) changed, as its end record stores them -> { files, added, removed } | null (git
  * failed). run = the caller's git (args -> stdout | null), one `log --numstat` call. Each commit's numstat summed, files = the distinct paths

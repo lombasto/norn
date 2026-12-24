@@ -37,7 +37,7 @@ import { ledgerConfig } from '../../lib/ledger.mjs';
 import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRole, hookWatchdog, clearFlag, qualify, CHECKIN_TAKE_MIN } from '../../lib/mail.mjs';
 import { waitCmd, WAKE_KINDS } from '../../lib/wake.mjs';
 import { ctxOrder, specPolicy } from '../../lib/ctxlimit.mjs';
-import { unstatedItems, checklistCounts } from '../../lib/progress.mjs';
+import { unstatedItems, checklistCounts, laneStages, stageNotes } from '../../lib/progress.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { endCheck, slopPrompt, projectSlop } from '../../lib/slop/runend.mjs';
 import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../../lib/rustbin.mjs';
@@ -345,7 +345,7 @@ export async function doneCmd(argv, env, out, err) {
     if (flags.handoff !== undefined && flags['handoff-file'] !== undefined) throw new RunError('--handoff and --handoff-file: give one');
     let handoff = flags.handoff;
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
-    const spec = readJsonFile(specFile), stated = { brief: fileText(spec.brief), notes: fileText(spec.notes) };
+    const spec = readJsonFile(specFile), stated = { brief: fileText(spec.brief), ...stageNotes(spec.notes, spec.stage, fileText), stages: laneStages(loadState(state).items, spec.lane) };
     if ((flags.outcome ?? 'done') === 'done' && doneChecklist(spec, stated, run, out)) return 5;
     if (doneAsks(state, run, flags.outcome ?? 'done', out)) return 7;
     if ((flags.outcome ?? 'done') === 'done' && landGate(spec, run, state, out)) return 6;   // work-order W7: a tip that conflicts with main merges it first (once)
@@ -356,7 +356,7 @@ export async function doneCmd(argv, env, out, err) {
     const dir = (env.META_RESULT_DIR && env.META_RUN_ID === run ? env.META_RESULT_DIR : null) || resultDir(state, run);
     // lane-state S4a: the count of what the notes state of the brief's checklist now, whatever the outcome - the run's end record keeps
     // it, so its progress is its own once the lane's notes file goes on to another stage (none declared: no count)
-    const r = writeResult(dir, { run, outcome: flags.outcome, why: flags.why, summary: flags.summary, handoff, look: flags.look, checklist: checklistCounts(stated.brief, stated.notes, spec.stage) ?? undefined });
+    const r = writeResult(dir, { run, outcome: flags.outcome, why: flags.why, summary: flags.summary, handoff, look: flags.look, stated: checklistCounts(stated.brief, stated.notes, stated.stage, stated.stages) ?? undefined });
     out(`${run} ${r.outcome.toUpperCase()}${r.why ? `: ${r.why}` : ''} -> ${fwd(path.join(dir, 'result.json'))}${r.handoff ? ` + ${r.handoff}` : ''}`);
     return 0;
   } catch (e) {
@@ -366,10 +366,11 @@ export async function doneCmd(argv, env, out, err) {
 }
 
 // run-closure S5 (Q-a-118): the checklist gate of a DONE -> true = refused. A brief that declares a "## Checklist" asks for one stated
-// line per item in the NOTES section "Checklist" under the run's stage heading (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
+// line per item in the NOTES section "Checklist" under the heading of the run's stage, or in the stage's own NOTES-<stage>.md
+// (progress.mjs stageNotes, statedTicks); the project's CURRENT policy.dod.checklist decides:
 // refuse = the missing numbers, no result, exit 5 (the worker adds the lines: one turn, not a resumed run) | warn = the same words, the
 // result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
-// stated = the run's brief and notes text, read once for the gate and for the count the result keeps
+// stated = the run's brief text, its notes (stageNotes) and its lane's stages, read once for the gate and for the count the result keeps
 const CHECK_MODES = ['off', 'warn', 'refuse'];
 
 const fileText = f => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch { return ''; /* a brief or NOTES file that cannot be read states nothing: the gate and the count go on with no text */ } };
@@ -379,10 +380,10 @@ function doneChecklist(spec, stated, run, out) {
   try { mode = specPolicy(spec).dod?.checklist; } catch { /* a project file that does not load: the default holds */ }
   if (!CHECK_MODES.includes(mode)) mode = POLICY_DEFAULTS.dod.checklist;
   if (mode === 'off') return false;
-  const miss = unstatedItems(stated.brief, stated.notes, spec.stage);
+  const miss = unstatedItems(stated.brief, stated.notes, stated.stage, stated.stages);
   if (!miss.length) return false;
-  const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = spec.notes ? fwd(spec.notes) : 'your notes file';
-  const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. Under \`## Checklist\` there, one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;
+  const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = stated.file ? fwd(stated.file) : 'your notes file', head = stated.stage ? `There, under the heading \`## ${stated.stage}\`, write \`## Checklist\` with` : 'Under `## Checklist` there,';
+  const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. ${head} one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;
   if (mode === 'warn') { out(`${run}: ${words} (policy.dod.checklist = warn: the result is written).`); return false; }
   out(`${run} DONE refused: ${words}. No result written (policy.dod.checklist = refuse). Add the lines and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.`);
   return true;

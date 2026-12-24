@@ -80,6 +80,17 @@ test('stale: a governed path changed on main after the record, by a commit that 
   assert.equal(fs.readFileSync(path.join(W.state, 'records.jsonl'), 'utf8'), before, 'records are append-only: the index never writes them');
 });
 
+test('the merge that landed a named run is its source, not a change, also when the branch made one more commit first', () => {
+  const W = world(), rec = (ev, s) => record(W.state, ev, { now: () => new Date(T(s)), views: false }).id;
+  W.g(['checkout', '-q', '-b', 'norn/b/eta']); const head = W.commit({ 'engine/c.mjs': 'c2\n' }, 'feat: eta', '08T10:00'); W.commit({ 'docs/eta.md': 'e\n' }, 'docs: eta goes on', '08T11:00');
+  W.g(['checkout', '-q', 'main']); W.g(['merge', '-q', '--no-ff', '-m', 'Merge pull request #4 from octo/norn/b/eta', 'norn/b/eta'], '08T12:00');
+  const run = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'eta' } }, '08T09:00');
+  rec({ kind: 'run', ev: 'end', id: run, by: 'launcher', data: { outcome: 'done', exit: 0, branch: 'norn/b/eta', head } }, '08T10:30');
+  const id = rec({ kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'review', question: 'c shape?', choice: 'c', why: 'w', on_runs: [run] } }, '08T10:40');   // another lane's ruling: only the run says where it landed
+  const r = byId(buildLinks({ state: W.state, repo: W.repo, now: ms('09T00:00') }))[id];
+  assert.deepEqual([r.source, r.landed, r.links], ['runs', null, [{ path: 'engine/c.mjs', stale: null }]]);
+});
+
 test('a ruling about a run is over once its lane landed after it: never stale, whoever changes the file next; before that it goes stale like any other', () => {
   const W = world(), dec = (s, data) => record(W.state, { kind: 'decision', ev: 'create', by: 'controller', data: { choice: 'yes', why: 'w', ...data } }, { now: () => new Date(T(s)), views: false }).id;
   const named = dec('03T09:00', { lane: 'alpha', question: `${W.run}: does it land?`, paths: ['engine/a.mjs'] }), built = dec('03T09:00', { lane: 'alpha', question: 'one table or two?', paths: ['engine/a.mjs'] });
@@ -129,10 +140,10 @@ test('staleRows: decisions gone stale in the digest window, newest first, capped
   refreshLinks({ state: W.state, repo: W.repo, now: ms('08T00:00') });
   const head = () => { const d = digest(W.state, {}, { now: ms('08T00:00'), dlv: [] }); return [d.sections.stale_decisions.length, renderDigest(d).split('\n').find(l => l.startsWith('### 15 '))]; };
   assert.deepEqual(digest(W.state, {}, { now: ms('08T00:00'), dlv: [] }).sections.stale_decisions.map(x => x.id), [W.ids.stated, W.ids.after]);
-  assert.deepEqual(head(), [2, '### 15 Decisions gone stale (a governed path changed on main since) (2)']);
+  assert.deepEqual(head(), [2, '### 15 Decisions gone stale in the last 72 h (a governed path changed on main since) (2)']);
   for (let i = 0; i < LINKS.digest_cap; i++) record(W.state, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'z', question: `q${i}`, choice: 'c', why: 'w', paths: ['engine/a.mjs'] } }, { now: () => new Date(ms('05T00:00') + i * 60e3), views: false });
   refreshLinks({ state: W.state, repo: W.repo, now: ms('08T00:00') });
-  assert.deepEqual(head(), [10, '### 15 Decisions gone stale (a governed path changed on main since), newest of 12 (10)'], 'a cut list says how many there are');
+  assert.deepEqual(head(), [10, '### 15 Decisions gone stale in the last 72 h (a governed path changed on main since), newest of 12 (10)'], 'a cut list says how many there are');
 });
 
 test('norn code why <file> [--json] and norn code links: the CLI over the index', async () => {

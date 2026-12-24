@@ -38,7 +38,7 @@ const answer = (o = {}) => ({ at: '2026-12-06T10:00:00Z',
   dossier: null, ...o });
 const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: { run: 'RUN-212', project: 'norn', lane: 'capacity-ux' }, pins: ['norn/capacity-ux'] }),
   config: { role: 'implementer', model: 'claude-opus-5-5', effort: 'high' }, prev_look: true, lanes: ['norn/capacity-ux', 'norn/dwarves'], layers: { hair: ['black', 'ginger'], headwear: ['none', 'crown'] },
-  numbers: { runs: 12, landed: 5, usd7: 8.5, best: { label: 'TOK+', index: 131, n: 12 } },
+  numbers: { runs: 12, landed: 5, best: { label: 'TOK+', index: 131, n: 12 } },
   career: { places: [{ project: 'norn', lane: 'capacity-ux', n: 9 }, { project: 'solve', lane: 'gen', n: 3 }], n: 12,
     rows: Array.from({ length: 12 }, (_, i) => ({ id: `RUN-${300 - i}`, project: 'norn', lane: 'capacity-ux', stage: 'S1', outcome: i % 2 ? 'handoff' : 'done', usd: 1.25, landed: !(i % 3), at: `2026-12-0${(i % 5) + 1}T10:00:00Z` })) },
   box: grow('Brakdun Stonebeard', { id: 'brakdun' }), of: null, memory: memory(),
@@ -75,6 +75,15 @@ test('Crew: three views (Crew, Box scores, Retired) on subviewPage; a card per a
   assert.match(dwarves({ ...answer({ crew: [] }), sub: 'crew' }), /no dwarf hired yet/);
 });
 
+// a card's dollars said nothing of the three runs they leave out: a sum of "?? 0" had counted those as free
+test('$ 7 days names the runs that recorded no cost: on a card, in the page\'s number, in the dossier\'s; with none recorded it is not known', () => {
+  const crew = [card('brakdun', 'Brakdun Stonebeard', { no_cost7: 1 }), card('oddal', 'Oddal Ironfist', { usd7: null, no_cost7: 2 }), card('kolur', 'Kolur Ashdelve', { usd7: 0, no_cost7: 0 })];
+  const html = dwarves({ ...answer({ crew }), sub: 'crew' }), week = html.match(/<article class="dwcard[^]*?<\/article>/g).map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').split('AVG ')[1].trim());
+  assert.deepEqual(week, ['$8.50 7 days · without 1 run that recorded no cost', '- 7 days · without 2 runs that recorded no cost', '$0.00 7 days']);
+  assert.match(html, /\$8\.50<\/b><span class="small mute">\$ 7 days · without 3 runs that recorded no cost</);
+  assert.match(dwarves({ ...answer({ dossier: dossier({ no_cost7: 1 }) }), sub: 'career' }), /\$8\.50<\/b><span class="small mute">\$ 7 days · without 1 run that recorded no cost</);
+});
+
 test('Box scores: one row per dwarf and one per config, a + number with its range, grey rows under the gate, "not recorded", the plain words', () => {
   const html = dwarves({ ...answer(), sub: 'box' });
   const table = html.match(/<table class="dwbox"[^]*?<\/table>/g);
@@ -85,7 +94,10 @@ test('Box scores: one row per dwarf and one per config, a + number with its rang
   assert.match(table[0], /<td class="gate"[^>]*>too few \(6 of 10\)<\/td>/, 'under the gate: grey, in words');
   assert.match(table[0], /<td class="gate"[^>]*>not recorded<\/td>/, 'a field no run carries');
   assert.match(table[0], /<td class="better"[^>]*>131 \(110-150\) better<\/td>/); assert.match(table[0], /<td[^>]*>112 \(96-130\)<\/td>/);
-  assert.match(html, /Each \+ number compares a dwarf with what the crew does on runs like its own/);
+  assert.match(html, /Each \+ number compares a dwarf with what the crew does on runs like its own: same role, model and effort, same kind of work, same brief size, /);
+  // "same role and model" stood under this table too, where $+ 16 says dearer than the other models' runs
+  const byConfig = /In the By config table a model and effort is compared with the crew's runs on all the others\./;
+  assert.match(html, byConfig); assert.doesNotMatch(dwarves({ ...answer({ dossier: dossier() }), sub: 'box' }), byConfig, 'a dossier has the one table');
   assert.match(html, /100 is the crew; above 100 is better\. A number shows only after 10 runs/);
   assert.match(html, /id="dwbox-one"[^>]*>All active dwarves share one config/, 'one config: the config row is the real comparison');
   assert.doesNotMatch(dwarves({ ...answer({ box: { ...answer().box, one_config: false } }), sub: 'box' }), /dwbox-one/);
@@ -234,8 +246,26 @@ test('GET /api/dwarves: the crew (working / free, G), the box scores from runsta
     assert.deepEqual(d.career.rows.map(x => [x.id, x.outcome]), [['RUN-1', 'stopped']]); assert.equal(d.numbers.runs, 1);
     assert.ok(d.lanes.includes('kestrel/gen'), 'the lanes a pin can name');
     assert.equal((await f.get('/api/dwarves?project=kestrel&dwarf=nobody')).status, 404);
+    assert.deepEqual(['harvald-marblekeg', 'vondrak-torchgrip'].map(k => [by[k].usd7, by[k].no_cost7]), [[null, 1], [0, 0]], 'its one ended run recorded no cost: not known, never $0; no ended run: nothing spent');
+    const run = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', dwarf: 'harvald-marblekeg' } }).id;
+    record(f.pa.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', cost_usd: 2 } });
+    const paid = (await f.get('/api/dwarves?project=kestrel')).data.crew.find(c => c.id === 'harvald-marblekeg');
+    assert.deepEqual([paid.usd7, paid.no_cost7], [2, 1]);
     const html = renderTab('dwarves', { ...(await f.get('/api/dwarves?project=kestrel')).data, sub: 'crew' }, { project: 'kestrel' });
     assert.match(html, /^<div id="panel-dwarves">/);
+  } finally { await f.done(); }
+});
+
+// 45 of 49 lanes of one project were its other home's, whose runs never start on this machine; a name both homes use stood there twice
+test('the lanes a pin can name are this home\'s: another home\'s is neither offered nor taken, a name both homes use is offered once', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const ID = 'harvald-marblekeg', lanes = async () => (await f.get(`/api/dwarves?project=kestrel&dwarf=${ID}`)).data.dossier.lanes, pin = () => f.post('/api/dwarves/act', { project: 'kestrel', id: ID, do: 'pin', lane: 'kestrel/slop' });
+    assert.deepEqual(await lanes(), ['kestrel/gen', 'kestrel/render', 'kestrel/seabed'], 'lane slop is home b\'s');
+    const no = await pin(); assert.equal(no.status, 409, JSON.stringify(no.data)); assert.match(no.data.error, /no open lane "kestrel\/slop" on this machine/);
+    record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'slop' } });
+    assert.deepEqual(await lanes(), ['kestrel/gen', 'kestrel/render', 'kestrel/seabed', 'kestrel/slop'], 'and now this home\'s too: once');
+    assert.equal((await pin()).status, 200);
   } finally { await f.done(); }
 });
 

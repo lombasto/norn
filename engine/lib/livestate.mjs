@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
-import { key } from './fsnap.mjs';
+import { key, idStatA } from './fsnap.mjs';
 
 const HEAD = 4096;   // the bytes hashed to tell an append from a rewrite of the same or a bigger size
 const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
@@ -68,7 +68,7 @@ async function headOf(fh, n) { const b = Buffer.alloc(n); const { bytesRead } = 
 const follow = e => (e.tail = e.tail.then(() => followOne(e), () => followOne(e)));
 async function followOne(e) { const w = e.wrote, r = await followOn(e); if (e.wrote === w) dirty.delete(e); return r; }
 async function followOn(e) {
-  const st = await fs.promises.stat(e.file).catch(() => null);
+  const st = await idStatA(e.file);
   if (!st) { if (e.ino === null && !e.offset) return null; clear(e); e.version++; return 'reset'; }   // gone: it reads as empty, as readEvents does
   if (st.size === e.size && st.mtimeMs === e.mtimeMs && st.ino === e.ino) return null;
   const fh = await fs.promises.open(e.file, 'r');

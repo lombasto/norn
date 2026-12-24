@@ -14,14 +14,14 @@ import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip, branchWorktree } from './dlvgit.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, mergeNews, mergeWords, openedPrs, prWaits, rerunOf } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, lateMerges, mergeNews, mergeWords, openedPrs, prWaits, rerunOf } from './dlvmerge.mjs';
 import { memo } from './livestate.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './queueorder.mjs';
 import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { lines, scratchObjects } from './gitfacts.mjs';
+import { broughtIn, lines, openWork, scratchObjects } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 import { LIVE, endAt } from './runchain.mjs';
 
@@ -45,8 +45,8 @@ export const loadDeliverables = stateDir => {
   return Object.fromEntries(Object.entries(items).filter(([, i]) => i.kind === 'deliverable'));
 };
 /** every round of a project's deliverables (dlvmerge.mjs mergeRounds): what norn runstats, norn cv, norn usage, the Dwarves and the Spend page count as merged. The same array until the log grows
- *  under the dashboard's store */
-export const mergeRoundsOf = stateDir => memo(`rounds ${path.resolve(stateDir)}`, () => Object.values(loadDeliverables(stateDir)).flatMap(mergeRounds));
+ *  under the dashboard's store. A count asks for no late merge: whichever PR took a run, it is merged */
+export const mergeRoundsOf = stateDir => memo(`rounds ${path.resolve(stateDir)}`, () => Object.values(loadDeliverables(stateDir)).flatMap(d => mergeRounds(d)));
 /** dlvmerge.mjs openedPrs of a project's deliverables, kept as mergeRoundsOf is */
 export const openedBy = stateDir => memo(`opened ${path.resolve(stateDir)}`, () => openedPrs(Object.values(loadDeliverables(stateDir))));
 
@@ -107,8 +107,8 @@ function prsOf(it, merged, prs, tries) {
     const url = h.data.url;
     if (seen.has(url)) continue;
     seen.add(url);
-    const c = prs[url];
-    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state: c ? prWord(c) : named.has(url) || (merged && i === 0) ? 'merged' : i ? 'ended' : 'open', merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null, ...autoOf(c, tries[url]) });
+    const c = prs[url], state = c ? prWord(c) : named.has(url) || (merged && i === 0) ? 'merged' : i ? 'ended' : 'open';
+    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state, merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null, ...autoOf(state, c, tries[url]) });
   }
   return out;
 }
@@ -116,8 +116,10 @@ function prsOf(it, merged, prs, tries) {
 // took), refused (Norn's last ask, in GitHub's words, unless GitHub says it is on). c = the cached answer, t = Norn's last ask (AUTO_FILE).
 // look-pr S4: held (a try Norn wrote held: the controller's or the look verdict holds it, mergeland.mjs holdAutoMerge) is no refusal -
 // GitHub was never asked: held = the hold's why, refused null. wait: what Norn itself waits for before it asks. Both are of the head they were
-// asked for, and of the checks they were asked over: a fix run's push, or a failed check run again (rerunOf), leaves its "concluded FAILURE" behind before the tick asks again
-const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto, off = !auto && !!t && !t.on, here = off && !t.held && !(t.head && c?.head && t.head !== c.head) && !rerunOf(c, t);
+// asked for, and of the checks they were asked over: a fix run's push, or a failed check run again (rerunOf), leaves its "concluded FAILURE" behind before the tick asks again.
+// An ended PR waits for nothing: GitHub keeps the auto-merge of a merged PR, and Norn its last ask ("merged ... PR #333 auto-merge on" on 23 rows)
+const autoOf = (state, c, t) => { if (state !== 'open' && state !== 'approved') return { draft: false, auto: false, held: null, refused: null, wait: null };
+  const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto, off = !auto && !!t && !t.on, here = off && !t.held && !(t.head && c?.head && t.head !== c.head) && !rerunOf(c, t);
   return { draft: !!c?.draft, auto, held: off && t.held ? t.why : null, refused: (here && t.why) || null, wait: (here && t.wait) || null }; };
 // a PR that ended before t: GitHub's merged / closed answer (deliverables-pr.json), or the `merged` event the tick latched for it
 const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'MERGED' ? c.merged_at : c?.state === 'CLOSED' ? c.closed_at : null;
@@ -125,27 +127,27 @@ const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'M
 const doneUtcOf = it => { const e = lastEv(it, ['done']); return e?.data?.done_utc || e?.ts || it.data.done_utc || it.created; };
 // the PR a deliverable's row answers for: its last PR, unless it merged or closed before the last DONE (land-reuse, DEC-b-56: an earlier
 // round's, ci-fix - in prs, not the row's pr, so the queue lands the new round and why_not claims no open PR); its state from the
-// tick's GitHub answer (RM-b-69 S2; no answer yet: open) -> { pr, c: that answer | undefined } | null
-function lastPr(it, prs, tries) {
+// tick's GitHub answer (RM-b-69 S2; no answer yet: open; landed: it merged with its deliverable, prsOf's rule) -> { pr, c: that answer | undefined } | null
+function lastPr(it, prs, tries, landed = false) {
   const e = lastEv(it, ['pr']), url = e?.data?.url;
   if (!url || prEnded(it, url, prs, Date.parse(doneUtcOf(it)))) return null;
   const c = prs[url];
   // A merged PR that did not deliver this DONE belongs in history only. It must not stand in the way of the next PR.
   if (c?.state === 'MERGED' && mergeLatch(it)?.merged?.data?.url !== url) return null;
-  return { pr: { url, number: e.data.number ?? null, state: c ? prWord(c) : 'open', since: e.ts, checks: c?.checks ?? null, at: c?.at ?? null, ...autoOf(c, tries[url]) }, c };
+  const state = c ? prWord(c) : landed ? 'merged' : 'open';
+  return { pr: { url, number: e.data.number ?? null, state, since: e.ts, checks: c?.checks ?? null, at: c?.at ?? null, ...autoOf(state, c, tries[url]) }, c };
 }
 /** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
  *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
  *  state open | approved | merged | closed, auto, draft, held, refused, wait (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
  *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr).
- *  late: { <url>: merge time } - the PRs GitHub merged that no `merged` event names. The latch is for the newest DONE alone (latchMerged), so a PR that merged once the next stage had
- *  ended has none: PR #977's run read "PR #978: checks running" for 49 min after its own merge (17 December) */
+ *  late: the PRs GitHub merged that no `merged` event names (dlvmerge.mjs lateMerges) */
 export function prRows(stateDir, items = loadDeliverables(stateDir)) {
   const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
   for (const it of Object.values(items)) {
-    const l = lastPr(it, prs, tries), of = ev => it.history.filter(h => h.ev === ev).map(h => h.data?.url), named = of('merged'), late = of('pr').filter(u => prs[u]?.state === 'MERGED' && !named.includes(u));
+    const l = lastPr(it, prs, tries), late = lateMerges(it, prs);
     if (l?.c) { const { url, since, ...pr } = l.pr; out[it.id] = pr; }
-    if (late.length) (out[it.id] ??= {}).late = Object.fromEntries(late.map(u => [u, prs[u].merged_at]));
+    if (Object.keys(late).length) (out[it.id] ??= {}).late = late;
   }
   return out;
 }
@@ -153,8 +155,8 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
 /**
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
- * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, repo, branch, lane, run, delivers, tip,
- * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: current accept or outstanding refusal) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
+ * merge_commit, merge_tip (the branch's tip it merged: the same commit where git found that one on main), merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, ended (superseded or dropped: nothing more is done with it), repo, branch, lane, run, delivers, tip,
+ * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: current accept or outstanding refusal) | null, park {why, days, expired} | null, superseded {by, why, at, left: its branch holds commits main lacks} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
  * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
  * pr (the last PR not ended before the last DONE: url, number, state open | approved | closed, since, stuck) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
@@ -164,9 +166,9 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
 /** land-reuse (DEC-b-56): the times of a deliverable's latched `merged` events, every round's (a newer DONE ends the latch, not the merge) */
 export const mergeTimes = it => it.history.filter(h => h.ev === 'merged').map(h => h.data?.merged_at || h.ts);
 /** how many pieces of work reached main since t (ms), as the records have it: every latched merge of a deliverable, and a run ruled landed (norn runs
- *  landed) that no deliverable answers for. A merge the queue or GitHub made is no run of Norn's: counting MERGE runs said "0 landed today" on days of 33 */
+ *  landed) that no deliverable of its lane answers for. A merge the queue or GitHub made is no run of Norn's: counting MERGE runs said "0 landed today" on days of 33 */
 export const landedSince = (dlvs, runs, t) => dlvs.reduce((n, it) => n + mergeTimes(it).filter(x => Date.parse(x) >= t).length, 0)
-  + runs.filter(r => r.landed && Date.parse(lastEv(r, ['landed'])?.ts) >= t && !answerOf(r, dlvs)).length;
+  + runs.filter(r => r.landed && Date.parse(lastEv(r, ['landed'])?.ts) >= t && !answerOf(r, dlvs.filter(d => d.data?.lane === r.data?.lane))).length;
 /** what a verdict keeps off main -> { kind: refused | review, tip, why } | null. row: { id, done_tip, verdict } (a view row, or verdictRow of a
  *  record); review: policy.merge.review (mergeConfig's cfg.review) - controller = no landing without an accept at the done tip */
 export function verdictHold(row, review = 'none') {
@@ -206,7 +208,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   const items = Object.values(loadDeliverables(stateDir));
   const cache = readCache(stateDir), before = JSON.stringify(cache), prCache = readPrs(stateDir), tries = readAutoTries(stateDir);
   const install = lastInstall(cfg);
-  const scanner = repoScanner({ cfg, cache, git, install });
+  const scanner = repoScanner({ cfg, cache, git, install, keep: () => writeCache(stateDir, cache, before) });
   const qs = questions || Object.values(loadShared(stateDir, 'question').items).filter(i => i.kind === 'question');
   const rulingOf = id => qs.find(q => q.data?.deliverable === id && q.data?.ruling && q.state === 'open')?.id ?? null;   // the open 'cannot tell' ruling
   scanner.prime(items);
@@ -222,20 +224,22 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const reverted = revertOf(it);   // road-hardening S1: merged, then reverted on main - state done (judge)
     const at_target = target === 'main' ? state === 'merged' || state === 'installed' : state === 'installed';
     const parkEv = it.state === 'parked' ? lastEv(it, ['park']) : null;
-    // META-GTP-MERGEQ piece 0: superseded = terminal (the work landed another way): at its target, never due / resolved / rehearsed
+    // META-GTP-MERGEQ piece 0: superseded = terminal (the work landed another way): ended (out of the default list), never due / resolved / rehearsed
     const supEv = it.state === 'superseded' ? lastEv(it, ['supersede']) : null;
-    // RM-b-69: dropped = terminal too, but ENDED, not landed: at its end (out of the default list), never due / resolved / rehearsed / merged
+    // RM-b-69: dropped = terminal too, ended and not landed: never due / resolved / rehearsed / asked / merged
     const dropEv = it.state === 'dropped' ? lastEv(it, ['drop']) : null, dropped = dropEv ? { why: dropEv.data.why, by: dropEv.by, at: dropEv.ts } : null, ended = !!(supEv || dropEv);
     // the PR norn merge-land opened (lastPr), since = merge-land's record of it, stuck = open past policy.pr.stuck_h. Of a landed deliverable a PR GitHub
     // was never asked about merged with it (prsOf's rule), and an ended one waits for no PR: 43 rows read "merged ... PR open (stuck)", 22 December
-    const lp = lastPr(it, prCache, tries)?.pr, landed = !!(m || supEv);
-    const pr = lp ? { ...lp, state: landed && !lp.at ? 'merged' : lp.state, stuck: !landed && !ended && ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
-    const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
+    const landed = !!(m || supEv), lp = lastPr(it, prCache, tries, landed)?.pr;
+    const pr = lp ? { ...lp, stuck: !landed && !ended && ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
+    // left (DEC-b-86, rm7): its branch, as it is now, holds commits main lacks - work still to land, though the deliverable's own landed another way (closeLandedQuestions)
+    const branchNow = supEv && judge({ ...it, state: 'open' }, sc, { cfg, git, refresh });
+    const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts, left: !branchNow.merge && !branchNow.unknown } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
     const since = Date.parse((lastEv(it, ['park', 'unpark', 'pr']) || it.history[0]).ts);   // RM-b-69 S2: a new PR starts a new ask cycle
     // OVERVIEW-TRUTH (1): a landed row asks nothing - its question is withdrawn by the tick (closeLandedQuestions), never shown as 'asked'
-    const asked = m ? null : qs.filter(q => q.data?.deliverable === it.id && !q.data?.ruling && Date.parse(q.created) >= since).sort((a, b) => Date.parse(b.created) - Date.parse(a.created))[0]?.id ?? null;
+    const asked = m || dropEv ? null : qs.filter(q => q.data?.deliverable === it.id && !q.data?.ruling && Date.parse(q.created) >= since).sort((a, b) => Date.parse(b.created) - Date.parse(a.created))[0]?.id ?? null;
     const days = +((now - Date.parse(doneUtc)) / DAY).toFixed(1);
     // RM-b-69 S2: a held PR (not merged) is the ask while it is open and young; closed without a merge, or stuck, it is due at once
     const held = pr && pr.state !== 'merged';
@@ -247,10 +251,10 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const rehearsal = rehearses ? sc.s.rehearse(g.tip) : null;
     const resolve = state !== 'done' || ended ? null : rehearsal && !rehearsal.clean ? { why: `conflict: ${rehearsal.files.join(', ')}` }
       : Number.isFinite(g.behind) && g.behind > cfg.resolve_behind ? { why: `${g.behind} behind main (> ${cfg.resolve_behind})` } : null;
-    return { id: it.id, record_state: it.state, state, target, at_target: at_target || ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
+    return { id: it.id, record_state: it.state, state, target, at_target, ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
       delivers: deliversOf(it) ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, verdict, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
       native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
-      merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
+      merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merge_tip: m?.tip ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
       unknown_why: j.unknown, ruling: rulingOf(it.id), after: afterOf(it), ...(reverted ? { reverted } : {}) };
     };
   });
@@ -272,7 +276,7 @@ const NOT_DELIVERING = ['checkin', 'fake', 'audit'];
 // a resume (--parent RUN-n: the lane's first run handed off) delivers like any worker - its DONE is often the lane's only one; a
 // helper (role helper, under a parent) never does. A parent alone used to exclude the run, so a lane finished by a resume never
 // reached the merge queue.
-const isDeliveringRun = r => r?.kind === 'run' && r.end?.outcome === 'done' && !NOT_DELIVERING.includes(r.data?.kind) && r.data?.role !== 'helper';
+export const mayDeliver = r => r?.kind === 'run' && !NOT_DELIVERING.includes(r.data?.kind) && r.data?.role !== 'helper';
 const isMainBranch = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
 const endTs = r => endAt(r) ?? r.updated;
 const runNum = id => Number(String(id).replace(/\D/g, ''));
@@ -306,7 +310,11 @@ export const findDlv = (items, repo, branch) => Object.values(items).find(i => !
 const doneRun = r => r.end?.outcome === 'done' && r.end.dod?.ok !== false;
 // the first run of r's resume chain (resume_of: a hand-off and its resume are one piece of work); byId: run id -> run
 const chainRoot = (byId, r) => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
-const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\bnot )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
+// "resume once only to re-run norn done at 5cd7effb" (DEC-a-545) orders the command run again there: it counts nothing done
+const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\b(?:not|norn) )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
+/** the decision in force that counts the tip done for one of these runs (it names the run in data.on_runs, or the run's review cites it) | undefined */
+export const ruledDone = (work, tip, decisions) => decisions.find(d => d.kind === 'decision' && d.state === 'in-force'
+  && work.some(x => (d.data?.on_runs || []).includes(x.id) || (x.review?.refs || []).includes(d.id)) && rulesDoneAt(d, tip));
 export function landableRun(runs, decisions = []) {
   const ended = runs.filter(r => r.end?.head).sort((a, b) => idNum(a.id) - idNum(b.id)), byId = Object.fromEntries(runs.map(r => [r.id, r]));
   const root = r => chainRoot(byId, r);
@@ -320,8 +328,7 @@ export function landableRun(runs, decisions = []) {
   const closer = ended.find(r => idNum(r.id) > idNum(last.id) && doneRun(r) && r.data?.base === tip);
   if (closer) return { run: closer, tip };
   const work = []; for (let x = last, i = 0; x && i < 50; x = byId[x.data?.resume_of], i++) work.push(x);   // last and the hand-offs it resumes
-  const onWork = d => work.some(x => (d.data?.on_runs || []).includes(x.id) || (x.review?.refs || []).includes(d.id));
-  const ruling = decisions.find(d => d.kind === 'decision' && d.state === 'in-force' && onWork(d) && rulesDoneAt(d, tip));
+  const ruling = ruledDone(work, tip, decisions);
   if (ruling) return { run: last, tip, ruling: ruling.id };
   return { why: `its commits at ${tip.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later DONE run started at that tip, no ruling counts it done` };
 }
@@ -341,7 +348,7 @@ function wtBranch(wt, git) {
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */
 export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   const items = loadState(stateDir).items, r = items[runId];
-  return isDeliveringRun(r) ? writeDone(stateDir, items, r, wtBranch(r.data.worktree, git), { now, git }) : null;
+  return mayDeliver(r) && r.end?.outcome === 'done' ? writeDone(stateDir, items, r, wtBranch(r.data.worktree, git), { now, git }) : null;
 }
 // ruling-lands S1 (RM-a-86): the owner's ruling alone carries a lane - a stopped run whose tip a decision counts done (landableRun's ruling)
 // takes the path to main with no CLOSE or MERGE run after it, so its deliverable needs the `done` at that tip a DONE end would have written.
@@ -441,7 +448,7 @@ export function handDeliverable(stateDir, { repo, branch, tip, title = null, bri
 
 // the merge rehearsal in a few words (META-DLV-R2): clean | conflict: a, b, c +n | '' (none: merged, or git failed)
 // MERGE-FIRST (4): the merge backlog = the finished work not on its way to main yet - DONE, not merged, open (not parked, not
-// superseded) and no PR opened. The Lanes, Plan and Overview pages show it; over policy.merge.backlog_max the digest tells the check-in
+// superseded) and no PR opened. The Lanes page and norn plan show it; over policy.merge.backlog_max the digest tells the check-in
 // to land work before it starts new lanes (digest row 0c).
 /** -> { n, oldest_h, ids, max, over (n > max), text ("done, not merged: 4 (oldest 13h)": the one count every page shows) }; max = backlogMax(policy) */
 export function mergeBacklog(rows = [], { now = Date.now(), max = POLICY_DEFAULTS.merge.backlog_max } = {}) {
@@ -571,9 +578,9 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
   const open = Object.values(loadShared(stateDir, 'question').items).filter(q => q.kind === 'question' && q.state === 'open');
   if (!open.length) return [];
   // DEC-b-86 (rm7): superseded says the DLV's work landed another way, not that its branch did - one whose branch git reads off main
-  // (later commits: state done, judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
+  // (later commits: judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
   const rows = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows;
-  const landed = r => isLanded(r) && !(r.superseded && r.state === 'done'), ended = r => landed(r) || !!r.dropped;
+  const landed = r => isLanded(r) && !r.superseded?.left, ended = r => landed(r) || !!r.dropped;
   // RM-b-69 S3: a "closed without a merge - reopen, park or drop?" question whose PR reads open again (GitHub's Reopen) asks nothing more;
   // a stuck PR's question (asked while it was open) is kept: its title names no close
   const reopened = (q, r) => !!r && !ended(r) && !!q.data?.pr && r.pr?.url === q.data.pr && ['open', 'approved'].includes(r.pr.state) && / closed without a merge - /.test(q.data.title ?? '');
@@ -630,6 +637,11 @@ const REVERT_RE = /This reverts (?:merge )?commit ([0-9a-f]{7,40})/g, REVERT_GRE
 export const REVERT_ROW_H = 72;   // a possible revert stays a digest row this long after the tick found it (the check-in rules it or leaves it)
 const shaIs = (a, b) => !!a && !!b && (a.length >= b.length ? a.startsWith(b) : b.startsWith(a));
 const rowFresh = (w, now) => now - Date.parse(w.at) < REVERT_ROW_H * 3600e3;
+/** the commit of main's own line that brought x in, with its parents: [sha, first parent, second]; x's own [sha, parent] when it sits on that line; null = main lacks x */
+function broughtBy(repo, x, main, git) {
+  const rl = (...a) => lines(git(repo, ['rev-list', ...a], { allowFail: true })), line = rl('--first-parent', '--parents', '--reverse', main).map(l => l.split(' ')).map(p => ({ sha: p[0], p }));
+  return (line.find(c => c.sha === x) ?? broughtIn(line, rl('--ancestry-path', `${x}..${main}`)))?.p ?? null;
+}
 /** the merged deliverables ([[it, merge_commit]]) a reverted commit x touches but does not name: a merge x whose side (x^1..x^2) holds the
  * merge commit = 'revert' (a `-m 1` revert of x drops it all); a commit x that came in by a deliverable's merge = 'partial' -> [{ it, kind, x, via }] */
 function touched(repo, x, merged, main, git) {
@@ -637,9 +649,8 @@ function touched(repo, x, merged, main, git) {
   if (!p[0]) return [];
   const side = m => new Set((git(repo, ['rev-list', `${m[1]}..${m[2]}`], { allowFail: true }) || '').split('\n').filter(Boolean));
   if (p[2]) { const s = side(p); return merged.filter(([, m]) => s.has(m)).map(([it, m]) => ({ it, kind: 'revert', x: p[0], via: m })); }
-  // the merge on main's first-parent line that brought x in (the oldest first-parent descendant of x); x on that line itself = no merge did
-  const land = (git(repo, ['rev-list', '--parents', '--first-parent', '--ancestry-path', `${p[0]}..${main}`], { allowFail: true }) || '').trim().split('\n').at(-1).split(' ');
-  if (!land[2] || land[1] === p[0]) return [];
+  const land = broughtBy(repo, p[0], main, git);
+  if (!land?.[2]) return [];   // x sits on main's own line: no merge brought it in
   const s = side(land);
   return merged.filter(([, m]) => m === land[0] || (s.has(m) && isAncestor(repo, p[0], m, git))).map(([it, m]) => ({ it, kind: 'partial', x: p[0], via: m }));
 }
@@ -652,8 +663,8 @@ function wholeLatch(repo, m, main, git) {
   const p = rl(['--parents', '-n', '1', m]).split(' ');
   if (!p[0]) return { whole: false, n: null };
   if (p[2]) return { whole: true, n: null };
-  const land = rl(['--parents', '--first-parent', '--ancestry-path', `${p[0]}..${main}`]).split('\n').at(-1).split(' ');
-  if (!land[2] || land[1] === p[0]) return { whole: false, n: null };
+  const land = broughtBy(repo, p[0], main, git);
+  if (!land?.[2]) return { whole: false, n: null };
   const side = rl([`${land[1]}..${land[2]}`]).split('\n').filter(Boolean);
   return { whole: side.length === 1 && side[0] === p[0], n: side.length };
 }
@@ -715,8 +726,8 @@ export function revertRows(stateDir, now = Date.now()) {
 export function mergeNotices(stateDir, rows, { now = Date.now() } = {}) {
   const done = [...new Set(rows.filter(r => r.ev === 'merged').map(r => r.dlv))];
   if (!done.length) return [];
-  const all = loadDeliverables(stateDir), runs = loadState(stateDir).items;
-  return done.filter(id => mergeLatch(all[id])?.merged?.data?.how !== 'ruling').map(id => mergeNews(mergeRounds(all[id]), run => runs[run]?.data?.stage).at(-1))
+  const all = loadDeliverables(stateDir), prs = readPrs(stateDir), runs = loadState(stateDir).items;
+  return done.filter(id => mergeLatch(all[id])?.merged?.data?.how !== 'ruling').map(id => mergeNews(mergeRounds(all[id], lateMerges(all[id], prs)), run => runs[run]?.data?.stage).at(-1))
     .filter(m => m && now - Date.parse(m.at) < DAY).map(m => ({ title: mergeWords(m), body: `${m.dlv} is on main${m.url ? `: ${m.url}` : ''}` }));
 }
 
@@ -869,28 +880,37 @@ function resolveWorktree(repo, branch, lane, git) {
   return { path: p, exists: fs.existsSync(p) };
 }
 
+// why deliverable row has nothing that a resolve run could do | null
+function noResolve(id, row, cfg) {
+  if (!row) return `${id} does not exist`;
+  if (!row.lane) return `${id} has no lane: a resolve run runs on a lane (rule it by hand)`;   // no-shim S3d: never its branch's last segment
+  if (row.dropped) return `${id} is dropped (${row.dropped.why}): nothing to resolve`;
+  if (row.state !== 'done') return `${id} is ${row.state}: nothing to resolve`;
+  if (row.superseded) return `${id} is superseded by ${row.superseded.by}: nothing to resolve`;
+  if (row.native) return `${id} ${row.branch} is native-touching (${row.native_files.join(', ')}): its rebase / resolve is controller / door work (the door flow), not a resolve run`;
+  if (!row.resolve) return `${id} ${row.branch}: nothing to resolve (merge rehearsal ${rehearsalWord(row) || 'unknown'}, ${row.behind ?? '?'} behind, limit ${cfg.resolve_behind})`;
+  if (row.branch_exists === false) return `${id} ${row.branch}: the branch is gone (only its recorded tip is left)`;
+  return null;
+}
 /**
  * A DONE deliverable that conflicts with main, or is more than resolve_behind commits behind, gets a ready resolve brief and the
  * `norn run` argv that dispatches it (its own worktree, one writer, --queue). Native-touching branches are refused: controller /
  * door work. Returns { refused } | { id, why, brief, notes, worktree, create_worktree, run (argv after `meta`) }.
- * opts: { project, nowMs, git, executor (default claude) }
+ * opts: { project, nowMs, git, executor (default claude), atWork (lane) -> the live run that writes there (runs.mjs laneWriter) | null }
  */
-export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.now(), git = makeGit(), executor = 'claude' } = {}) {
+export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.now(), git = makeGit(), executor = 'claude', atWork = () => null } = {}) {
   const cfg = deliverableConfig(project);
   const row = deliverablesView({ stateDir, project, now: nowMs, git }).rows.find(r => r.id === id);
-  if (!row) return { refused: `${id} does not exist` };
-  if (!row.lane) return { refused: `${id} has no lane: a resolve run runs on a lane (rule it by hand)` };   // no-shim S3d: never its branch's last segment
-  if (row.dropped) return { refused: `${id} is dropped (${row.dropped.why}): nothing to resolve` };
-  if (row.state !== 'done') return { refused: `${id} is ${row.state}: nothing to resolve` };
-  if (row.superseded) return { refused: `${id} is superseded by ${row.superseded.by}: nothing to resolve` };
-  if (row.native) return { refused: `${id} ${row.branch} is native-touching (${row.native_files.join(', ')}): its rebase / resolve is controller / door work (the door flow), not a resolve run` };
-  if (!row.resolve) return { refused: `${id} ${row.branch}: nothing to resolve (merge rehearsal ${rehearsalWord(row) || 'unknown'}, ${row.behind ?? '?'} behind, limit ${cfg.resolve_behind})` };
-  if (row.branch_exists === false) return { refused: `${id} ${row.branch}: the branch is gone (only its recorded tip is left)` };
+  const none = noResolve(id, row, cfg);
+  if (none) return { refused: none };
   const live = liveResolve(stateDir, id);
   if (live) return { refused: `${id} already has a live resolve run ${live.id} (${live.state}); one writer per deliverable` };
   const { lane } = row;
   const wt = resolveWorktree(row.repo, row.branch, lane, git);
   if (wt.inMain) return { refused: `${id} ${row.branch} is checked out in the main checkout ${row.repo}: a resolve run needs its own worktree` };
+  // the merge queue asks for this run by itself: its worker would settle and commit over what a person began there. A run at work there is named by the door of `norn run`, and its changes are its own
+  const open = wt.exists && !atWork(lane) && openWork(args => git(wt.path, args, { allowFail: true }));
+  if (open) return { refused: `${id} ${row.branch}: ${open} in its worktree ${wt.path}: finish or drop that first` };
   const mainSha = (git(row.repo, ['rev-parse', '--verify', '--quiet', cfg.main], { allowFail: true }) || '').trim();
   const tag = `${String(row.tip).slice(0, 7)}-${mainSha.slice(0, 7)}`;
   fs.mkdirSync(resolveDir(stateDir), { recursive: true });
@@ -911,12 +931,13 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
     `Merge rehearsal (git merge-tree --write-tree ${M} <tip>): ${files.length ? 'conflicts in ' + files.join(', ') : 'clean'}.`,
     `YOUR worktree ${wt.path} (yours alone: one writer), on branch ${B}.`, '',
     'Do:',
-    `1. \`git fetch ${R}\`, then bring the worktree to the pushed tip: \`git merge --ff-only ${R}/${B}\`.`,
-    `2. \`git merge ${R}/${M}\` into the branch - a merge, not a rebase: the branch is pushed and may be consumed, so no force-push.`,
-    "3. Resolve every conflicting path keeping BOTH intents (main's newer code + the branch's own change); never drop a side to make it apply.",
+    "1. `git status`: a changed file or an open merge there is somebody's work, or what a run that was cut off left: leave it, say which files, and end stopped.",
+    `2. \`git fetch ${R}\`, then bring the worktree to the pushed tip: \`git merge --ff-only ${R}/${B}\`.`,
+    `3. \`git merge ${R}/${M}\` into the branch - a merge, not a rebase: the branch is pushed and may be consumed, so no force-push.`,
+    "4. Resolve every conflicting path keeping BOTH intents (main's newer code + the branch's own change); never drop a side to make it apply.",
     "   A conflict that needs a design choice outside the branch's own change: stop (`norn done --outcome stopped --why \"<why>\"`) with the paths and both sides.",
-    "4. Run the covering tests of the touched files under the repo's CLAUDE.md / AGENTS.md rules; a new red is a stop, never a loosened test.",
-    `5. Commit the merge (\`merge: ${M} into ${B} (resolve ${id})\`), push \`${R} ${B}\` - no force-push. Do not merge to ${M}; touch no other branch.`,
+    "5. Run the covering tests of the touched files under the repo's CLAUDE.md / AGENTS.md rules; a new red is a stop, never a loosened test.",
+    `6. Commit the merge (\`merge: ${M} into ${B} (resolve ${id})\`), push \`${R} ${B}\` - no force-push. Do not merge to ${M}; touch no other branch.`,
     `NOTES ${notes}: what conflicted, how each path was resolved, the tests run. End with \`norn done\` (or \`--outcome stopped --why "<why>"\`): a resolve run never hands off - what you cannot finish, abort the merge and end stopped.`, '',
     `Scope: ${scope.join(', ')}`,
     `Tests: ${tests.length ? tests.join(', ') : 'none - no test covers the changed files and the branch changed no test file'}`,

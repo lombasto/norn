@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds,
+import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, fixerAt, verdictText, verdictIds,
   hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS, guarantorBrief, guarantorAnswer, proposalCard, keepProposal, proposalCards, installGuarantor,
   registerDraft, registerBrief, registerAnswer, applyRegisterDraft, registerDraftCard, jobFile, floorPick, unkept } from '../engine/lib/fixer.mjs';
 import { guarantorKind } from '../engine/lib/slop/homes.mjs';
@@ -221,6 +221,16 @@ test('the result card: one per ended fixer run without a verdict - files with th
   assert.equal(verdictText(c, { choice: 'discard' }), null, 'a discard: nothing to apply, no directive');
 });
 
+// the state and the run came from two cards: with a newer declined run beside it, a failed one was said under the declined run's number
+test('fixerAt: a Fix all\'s live run, else the card to decide - ready first, then failed with its reason, then declined -, else starting or done', () => {
+  const items = { 'RUN-1': { state: 'queued' }, 'RUN-2': { state: 'running' } }, at = (plan, ...cards) => fixerAt(plan, cards, items);
+  const no = { run: 'RUN-5', state: 'declined', fail: null }, bad = { run: 'RUN-4', state: 'failed', fail: 'no hunk applies' }, ok = { run: 'RUN-3', state: 'ready', fail: null };
+  assert.deepEqual([at({ live: 'RUN-1' }, bad), at({ live: 'RUN-2' })], [{ at: 'queued', run: 'RUN-1' }, { at: 'running', run: 'RUN-2' }]);
+  assert.deepEqual(at({}, no, bad), { at: 'failed', run: 'RUN-4', fail: 'no hunk applies' });
+  assert.deepEqual([at({}, no, bad, ok), at({}, no)], [{ at: 'card', run: 'RUN-3' }, { at: 'declined', run: 'RUN-5' }]);
+  assert.deepEqual([at({ next: ['I-1'] }), at({ next: null })], [{ at: 'starting', run: null }, { at: 'done', run: null }]);
+});
+
 // R2 (controller ruling): "Apply all n" counts only hunks that apply to the file as it is now; one that does not shows "does not apply" with
 // its reason, is left out of n and of the verdict, and its finding stays open (the plan offers it to a later batch).
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
@@ -389,6 +399,12 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
     assert.equal(inbox.length, 1, 'ONE card');
     assert.deepEqual(inbox[0].card.files.map(x => [x.file, x.hunks.length]), [['CLAUDE.md', 1], ['AGENTS.md', 1]]);
     assert.equal((await f.get('/api/guard?project=kestrel&part=summary')).data.fixcards.length, 1, 'the same card on the Slop page (its summary, the lead)');
+    // its files are rewritten: no hunk applies, and the Slop line gives the reason of the card, not a fixed one
+    const at = async () => (await f.get('/api/guard?project=kestrel&part=summary')).data.sent[0].fixer, files = ['CLAUDE.md', 'AGENTS.md'].map(n => path.join(f.pa.root, n)), were = files.map(x => fs.readFileSync(x, 'utf8'));
+    for (const x of files) fs.writeFileSync(x, 'rewritten since\n');
+    assert.deepEqual(await at(), { at: 'failed', run: run.id, fail: 'no hunk applies' });
+    files.forEach((x, i) => fs.writeFileSync(x, were[i]));
+    assert.deepEqual(await at(), { at: 'card', run: run.id });
     const before = (await f.get('/api/records?project=kestrel')).data;
     const ap = await f.post('/api/fixresult', { project: 'kestrel', run: run.id, choice: 'apply', skip: ['AGENTS.md'] });
     assert.equal(ap.status, 200, JSON.stringify(ap.data));
@@ -403,6 +419,11 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
     assert.equal((await f.post('/api/fixresult', { project: 'kestrel', run: run.id, choice: 'discard' })).status, 409, 'decided once');
     assert.equal((await f.get('/api/inbox?project=kestrel')).data.items.filter(x => x.type === 'fixresult').length, 0, 'the card leaves');
     if (sent.data.n > 1) {
+      // its one approved run is decided: the Fix all is over. Its other findings are offered again; until 2026-12-23 they stayed with it for weeks, as "n left: send the fixer for the rest" with nothing to tap
+      const s3 = (await f.get('/api/guard?project=kestrel&part=summary')).data, sh3 = (await f.get('/api/guard?project=kestrel&part=sheet')).data.sheet;
+      assert.deepEqual([s3.sent, keys.filter(k => !sh3.items.some(i => i.key === k))], [[], []]);
+      const anew = await f.post('/api/fixall', { project: 'kestrel', sig: sh3.sig, keys, picks: {} });
+      assert.deepEqual([anew.status, anew.data.again, anew.data.directive === dir], [200, false, false], 'the same findings sent anew: an order of its own');
       const rest = await f.post('/api/fixall', { project: 'kestrel', rest: dir });
       assert.equal(rest.status, 200, JSON.stringify(rest.data));
       assert.deepEqual([rest.data.left, rest.data.runs], [sent.data.n - 1, Math.ceil((sent.data.n - 1) / 40)]);
@@ -428,7 +449,7 @@ test('H6: the guarantor brief - read-only, Ready lines, the row, its breaks, the
   const b = guarantorBrief({ project: 'kestrel', row: STASH_ROW, breaks: [{ run: 'RUN-7', at: '2026-12-01T10:00:00Z', tool: 'Bash', target: 'git stash list' }], floor: { model: 'claude-opus-5-5', effort: '' } });
   for (const l of [/^Scope: none$/m, /^Tests: none$/m, /^Builds on: none$/m, /^Done: your FINAL message is the answer/m, /READ-ONLY: write no file/, /worker floor \(claude-opus-5-5 or a stronger Claude model\)/]) assert.match(b, l);
   assert.match(b, /- id: D-no-stash\n {2}source: CLAUDE\.md \(heading "Git"\)\n {2}class: mechanical/);
-  assert.match(b, /RUN-7 2026-12-01T10:00: Bash `git stash list` \(refused\)/, 'its breaks are the fixture\'s real cases');
+  assert.match(b, /RUN-7 2026-12-01T10:00Z: Bash `git stash list` \(refused\)/, 'its breaks are the fixture\'s real cases');
   assert.match(b, /## The kind: a hook rule on a command \(on: command\)/, 'the kind is picked by code and stated');
   for (const k of ['say', 'needles', 'fixture', 'program', 'explain']) {
     let m = null; try { compileHookRule({ ...skip(STASH_RULE, k), mode: 'on' }, 'PH-no-stash'); } catch (e) { m = e.message; }
@@ -546,6 +567,12 @@ test('H6e: the ledger is line-grained, the draft sentence-grained - a ledger rul
   assert.deepEqual(d.items.map(x => [x.line, x.text]), [[3, 'Ranges are tested.'], [3, 'Code-made ranges never draw cheap.'], [3, 'Also fixed: x now calls y.']], 'three sentences on the ledger line: none takes its guarantor, the run classes them');
 });
 
+test('the register draft fills a row with the test its sentence names; one that names a conftest.py goes to the run, which says how it guards or that it does not', () => {
+  const known = { hook: [], slop: [], test: ['tests/conftest.py', 'tests/test_plots.py'], ci: [] };
+  const d = registerDraft({ files: [{ source: 'CLAUDE.md', side: 'repo', text: 'Fonts come from `tests/conftest.py`.\n\nPlots are held by `tests/test_plots.py`.\n' }], known });
+  assert.deepEqual([d.filled.map(w => w.how), d.items.map(x => x.text)], [['found by the scan: test tests/test_plots.py'], ['Fonts come from `tests/conftest.py`.']]);
+});
+
 // ---------- doc-findings-view H6b: the launcher - `norn register draft | propose <row>` start the read-only run on the fixer's queue path;
 // its end is `norn fix keep RUN-n` (the tick spawns it once): the answer checked by code, ONE card kept; the run held to the worker floor ----------
 const H6B_CLAUDE = ['# Rules', '', 'Run tests only through `norn tests run`, never with node --test.', '', 'Never use `git stash` in any worktree.', '', 'This file was split on 3 December 2026.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
@@ -575,7 +602,7 @@ function h6world({ budget = { max_claude_workers: 0 }, guarantor = null, claude 
     record(state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { outcome: 'done', exit: 0 } });
     return r.id;
   };
-  return { root, state, repo, pdir, pf, o, e, run, files, queued, end };
+  return { root, state, repo, pdir, pf, project: { state, root: repo, project_dir: pdir }, o, e, run, files, queued, end };
 }
 
 test('H6b: norn register draft starts ONE read-only register run on the fixer\'s queue path - a generated brief per batch, a job file, lane fixall stage register; a second start waits', () => {
@@ -607,13 +634,13 @@ test('H6b: a register run\'s end is `norn fix keep RUN-n` (the tick spawns it on
   w.o.length = 0;
   assert.equal(w.run(['fix', 'keep', r1]), 0, w.e.join('\n'));
   assert.match(w.o.join('\n'), new RegExp(`${r1}: register draft run 1 of 2 answered\\nQUEUED RUN-\\d+ register draft of kestrel: run 2 of 2, 1 sentence\\(s\\) of CLAUDE\\.md`));
-  assert.equal(registerDraftCard(w.state), null, 'no card before the last batch');
+  assert.equal(registerDraftCard(w.project), null, 'no card before the last batch');
   assert.equal(tick(Date.now() + 6 * 60000).length, 0, 'a checked run is not kept again');
   const r2 = w.end(w.files(/^register-.*-2\.brief\.md$/)[0], '- S-3: prose\n');
   w.o.length = 0;
   assert.equal(w.run(['fix', 'keep', r2]), 0, w.e.join('\n'));
   assert.match(w.o.join('\n'), /register draft checked: 2 row\(s\), 1 prose, 0 dropped: ONE card on Docs > Rules/);
-  const c = registerDraftCard(w.state);
+  const c = registerDraftCard(w.project);
   assert.deepEqual([c.rows, c.prose], [2, 1]);
   assert.deepEqual(c.sample.map(x => [x.id, x.class, x.guarantor]), [['D-tests-runner', 'mechanical', { kind: 'hook', ids: ['H-tests-direct'] }], [c.sample[1].id, 'unchecked', null]], 'a hard stop answered prose stays a rule');
   w.o.length = 0;
@@ -646,7 +673,7 @@ test('H6f: norn register draft --drop marks the open draft dropped - its keep ch
   w.o.length = 0;
   assert.equal(w.run(['fix', 'keep', r1]), 0, w.e.join('\n'));
   assert.match(w.o.join('\n'), new RegExp(`${r1}: register draft run 1 of 2 answered; the draft was dropped: no next batch, no card`));
-  assert.deepEqual([w.queued().length, w.files(/^register-.*-2\.brief\.md$/).length, registerDraftCard(w.state)], [0, 0, null]);
+  assert.deepEqual([w.queued().length, w.files(/^register-.*-2\.brief\.md$/).length, registerDraftCard(w.project)], [0, 0, null]);
   // the last batch of a draft dropped after its run ended: no card either
   assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
   const f2 = drafts().find(f => f !== f1), b = s => w.files(new RegExp(`^${path.basename(f2, '.draft.json')}-${s}\\.brief\\.md$`))[0];
@@ -654,7 +681,7 @@ test('H6f: norn register draft --drop marks the open draft dropped - its keep ch
   const r2 = w.end(b(2), '- S-3: prose\n');
   assert.equal(w.run(['register', 'draft', '--drop']), 0, w.e.join('\n'));
   assert.equal(w.run(['fix', 'keep', r2]), 0, w.e.join('\n'));
-  assert.equal(registerDraftCard(w.state), null, 'a dropped draft keeps no card');
+  assert.equal(registerDraftCard(w.project), null, 'a dropped draft keeps no card');
   assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
 });
 
@@ -736,7 +763,7 @@ test('H6-FIX: a slop pattern that does not compile is a failed answer, never a t
     /If this kind cannot express the rule, answer "not checkable: <the kind that could>"/]) assert.match(g, l);
   for (const l of [/bash -c/, /read-only form/, /<program> log --grep/, /`say` names/, /none recorded/]) assert.doesNotMatch(g, l);
   assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [] }), /\(0\)[^\n]*\n {2}- none recorded/);
-  assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [{ run: 'RUN-5', at: '2026-12-01T10:00:00Z', target: 'b.py:2 import pyautogui', found: true }] }), /RUN-5 2026-12-01T10:00: `b\.py:2 import pyautogui` \(a slop finding\)/);
+  assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [{ run: 'RUN-5', at: '2026-12-01T10:00:00Z', target: 'b.py:2 import pyautogui', found: true }] }), /RUN-5 2026-12-01T10:00Z: `b\.py:2 import pyautogui` \(a slop finding\)/);
 });
 
 const PY_ROW = { id: SLOP_ROW.id, source: 'CLAUDE.md', text: SLOP_ROW.text, class: 'mechanical' }, PY_DOC = H6B_CLAUDE.replace('## Hard stops', `${SLOP_ROW.text}\n\n## Hard stops`);
@@ -745,7 +772,7 @@ test('H6-FIX: a slop proposal through `norn fix keep` - its breaks are the row\'
   const w = h6world({ rows: [{ ...PY_ROW, guarantor: { kind: 'slop', ids: ['K-pyautogui'] } }], history: [{ ref: 'main', msg: 'base', files: { 'CLAUDE.md': PY_DOC } },
     { ref: 'feat/x', from: 0, msg: 'x', files: { 'a.py': py } }, { ref: 'main', from: 0, merge: [1], msg: 'merge x', files: { 'a.py': py } }] });
   fs.mkdirSync(path.join(w.state, 'slop'), { recursive: true });
-  fs.writeFileSync(path.join(w.state, 'slop', 'checks.jsonl'), JSON.stringify({ branch: 'norn/b/x', run: 'RUN-5', at: new Date().toISOString(), findings: [{ rule: 'K-pyautogui', file: 'b.py', line: 2, snippet: 'import pyautogui', fp: 'f1', new: true }, { rule: 'K-other', file: 'c.py', line: 1, snippet: 'x', fp: 'f2', new: true }] }) + '\n');
+  fs.writeFileSync(path.join(w.state, 'slop', 'checks.jsonl'), JSON.stringify({ branch: 'norn/b/x', run: 'RUN-5', at: new Date().toISOString(), findings: [{ rule: 'K-pyautogui', file: 'b.py', line: 2, snippet: 'import pyautogui', fp: 'f1', new: true }, { rule: 'K-other', file: 'c.py', line: 1, snippet: 'x', fp: 'f2', new: true }, { rule: 'K-pyautogui', file: '*', line: 0, snippet: 'could-not-run', fp: 'f3', new: true, unrun: true }] }) + '\n');
   assert.equal(w.run(['register', 'propose', PY_ROW.id, '--queue']), 0, w.e.join('\n'));
   const brief = w.files(/^G-D-no-pyautogui-.*\.brief\.md$/)[0], b = fs.readFileSync(brief, 'utf8');
   for (const l of [/## Its breaks in the last 30 days \(1\)/, /RUN-5 .*`b\.py:2 import pyautogui` \(a slop finding\)/, /## The kind: a slop pattern rule/]) assert.match(b, l);

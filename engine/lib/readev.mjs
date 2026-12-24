@@ -72,6 +72,8 @@ export function sessionTranscripts(state, items, { projectsDir, now = Date.now()
   return [...out];
 }
 
+/** a file of a lane's worktree (state/<project>/wt/<lane>/docs/x.md) or a Claude Code one (.claude/worktrees/<name>/...) -> its path in the repo | null */
+export const wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
 const relOf = (r, p) => { for (const d of [p.root, p.project_dir].filter(Boolean)) { const D = lc(d).replace(/\/+$/, '') + '/'; if (lc(r.path).startsWith(D)) return lc(r.path).slice(D.length); } return null; };
 const skillOf = r => fwd(r.path).match(/\/skills\/([^/]+)\/SKILL\.md$/i)?.[1]?.toLowerCase() ?? null;
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -87,9 +89,8 @@ export function readEvidence(rows, p, { items = {}, files = null, projectsDir = 
   for (const r of rows) count.set(base(r), (count.get(base(r)) || 0) + 1);
   const needles = rows.map(r => { const rel = relOf(r, p), b = base(r); return [rel, ...(!GENERIC.has(b) && count.get(b) === 1 ? [b] : [])].filter(Boolean); });
   const byPath = new Map(rows.map((r, i) => [lc(r.path), i])), bySkill = new Map(rows.map((r, i) => [skillOf(r), i]).filter(([k]) => k));
-  // a worker reads its lane's worktree copy (state/<project>/wt/<lane>/docs/x.md, a Claude Code .claude/worktrees/<name>/...): that is a
-  // read of the project's docs/x.md (bug 4: such reads never matched, so every line said "read 0x")
-  const byRel = new Map(rows.map((r, i) => [relOf(r, p), i]).filter(([k]) => k)), wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
+  // a worker reads its lane's worktree copy: that is a read of the project's docs/x.md (bug 4: such reads never matched, so every line said "read 0x")
+  const byRel = new Map(rows.map((r, i) => [relOf(r, p), i]).filter(([k]) => k));
   const fileOf = v => byPath.get(lc(v)) ?? byRel.get(wtRel(lc(v)));
   const ev = rows.map(() => ({ reads: 0, last: null, ranges: [], cites: [] }));
   const hit = (i, t, range) => { const e = ev[i]; e.reads++; if (!e.last || t > e.last) e.last = t; if (e.ranges.length < 200) e.ranges.push(range); };
@@ -131,10 +132,11 @@ export function paraMarks(par, e) {
 // what the transcripts hold (a machine that kept 9 days says 9, never 14). A path in the repo (or a lane worktree's copy) is keyed by its
 // repo-relative form, any other by its absolute form, both lower-cased.
 export const COLD_DAYS = 14;
-/** a path as the cold check keys it: repo-relative (p.root, a worktree copy) or absolute, lower-case, forward slashes */
+/** a path as the cold check keys it: repo-relative (a worktree copy, asked first: Norn's own lanes have theirs below its root; p.root) or
+ *  absolute, lower-case, forward slashes */
 export function touchKey(v, p) {
   const s = lc(v), R = p.root ? lc(p.root).replace(/\/+$/, '') + '/' : null;
-  return R && s.startsWith(R) ? s.slice(R.length) : s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? s;
+  return wtRel(s) ?? (R && s.startsWith(R) ? s.slice(R.length) : s);
 }
 /**
  * project p -> { days (the window: COLD_DAYS, or the shorter span the transcripts cover), covered_days, transcripts, paths: Map(touchKey ->

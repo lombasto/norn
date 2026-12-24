@@ -13,6 +13,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { graphAt, cycles, symbols, callers, references, LOAD_KINDS } from './codegraph.mjs';
 import { readSignals } from './codesignals.mjs';
+import { warnFile } from './codewarn.mjs';
 import { cmp as byPath, r1 } from './codemapgraph.mjs';
 import { testsFor, IMPACT_FILE } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
@@ -24,6 +25,7 @@ import { blobs } from './slop/check.mjs';
 import { classOf } from './slop/classes.mjs';
 import { isJs } from './slop/scan.mjs';
 import { readRank, RANK } from './coderank.mjs';
+import { USE_STORE } from './codeusestore.mjs';
 
 // the one place for the targets' thresholds (the ratchets themselves are measure.mjs's CAPS and FILE_CAP)
 export const TARGET_LIMITS = Object.freeze({
@@ -201,7 +203,8 @@ function removeOf(c, ctx) {
   const from = [...new Set(ctx.g.edges.filter(e => e.to === c.file && e.from !== c.file).map(e => ctx.rel(e.from)))].sort(byPath), users = from.filter(f => classOf(f) !== 'tests');
   if (users.length) return { na: `the rank reads delete, but it is still imported by ${join(users)}: not a target` };
   const R = ctx.rank, u = c.row.use;
-  return { kind: 'remove', file: ctx.rel(c.file), lines: c.row.lines, since: R.measured.use?.since ?? null, days: R.measured.use?.days ?? null, runs: u.runs, source: u.source, tests_importing: from, trust: {} };
+  return { kind: 'remove', file: ctx.rel(c.file), lines: c.row.lines, since: u.since, when: u.since === R.measured.use.since ? 'the use store began' : 'the file came', days: Math.floor((Date.parse(R.as_of) - Date.parse(u.since)) / 86400e3),
+    runs: u.runs, source: u.source, tests_importing: from, trust: {} };
 }
 
 // ---------- the brief of a target ----------
@@ -235,8 +238,8 @@ function hotWords(t) {
 function removeBrief(t) {
   const n = t.tests_importing.length, tw = n ? `only tests import it: ${join(t.tests_importing)}` : 'nothing imports it';
   Object.assign(t, { title: `Remove ${t.file}: never called`, scope: [t.file, ...t.tests_importing],
-    body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when the use store began (${t.days} days, ${t.runs} runs of ${t.source}; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
-      `- check first: \`norn code graph dependents ${t.file}\` lists ${n ? 'only those tests' : 'nothing'}; \`git log -1 -- ${t.file}\` (a file added this week may not be wired in yet); a caller the graph cannot see (a path built at run time, another repo) keeps it`,
+    body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when ${t.when} (${t.days} days, ${t.runs} runs of ${t.source} in the last ${USE_STORE.window_days} of them; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
+      `- check first: \`norn code graph dependents ${t.file}\` lists ${n ? 'only those tests' : 'nothing'}; \`git log -1 -- ${t.file}\` (a file changed this week may be about to be used); a caller the graph cannot see (a path built at run time, another repo) keeps it`,
       `- delete ${t.file}${n ? ', and the tests of it in the files named (a test file that tests nothing else goes too)' : ''}`],
     done: `${t.file} is gone; \`norn code graph dependents ${t.file}\` has nothing to list; no test imports it; the Tests pass` });
 }
@@ -334,10 +337,16 @@ export function targetLines(r) {
   const head = `refactor targets at ${r.stamp.graph}${r.stamp.graph_exact === false ? ' (newest stored)' : ''} · fix first ${r.rank_na ? `n/a (${r.rank_na})` : `from signals ${r.stamp.signals}`} · tests index ${r.stamp.tests ?? 'n/a'} · ${r.stamp.use ? `use from the rank at ${r.stamp.use}` : `use: not read (${r.stamp.use_na})`} · ${r.targets.length} shown, ${r.judged} of ${r.candidates} candidates judged`;
   return [head, ...r.targets.flatMap(t => ['', t.text]), ...(r.na.length ? ['', ...r.na.map(x => `n/a ${x.kind} ${x.file}: ${x.why}`)] : [])];
 }
-/** the stored answer's path (the dash primes it before its Slop page reads it) */
-export const targetsFile = state => path.join(state, 'code', TARGETS_FILE);
+const targetsFile = state => path.join(state, 'code', TARGETS_FILE);
+/** what pageTargets reads (the dash primes it first): the stored answer, and warn.json, the smallest file that carries the code index's commit */
+export const targetsFiles = state => [targetsFile(state), warnFile(state)];
 /** the stored answer (the Slop page reads it) | null when `norn code targets` has not run */
 export const readTargets = state => readJsonS(targetsFile(state)) ?? null;
-/** the Slop page's slice of the stored answer: the top TARGET_LIMITS.page targets, each its kind, title, rank, Scope and brief text | null */
-export const pageTargets = state => { const r = readTargets(state); return r?.targets ? { at: r.at, stamp: r.stamp, rank_na: r.rank_na ?? null, list: r.targets.slice(0, TARGET_LIMITS.page).map(t => ({ kind: t.kind, title: t.title, rank: t.rank, scope: t.scope, text: t.text })) } : null; };
+/** the Slop page's slice of the stored answer: the top TARGET_LIMITS.page targets, each its kind, title, rank, Scope and brief text; older: the
+ *  code index is of another commit and was made after it (only the command by hand renews the answer) | null */
+export function pageTargets(state) {
+  const r = readTargets(state), ix = readJsonS(warnFile(state));
+  if (!r?.targets) return null;
+  return { at: r.at, stamp: r.stamp, older: !!ix && ix.sha !== r.stamp.graph && ix.at > r.at, rank_na: r.rank_na ?? null, list: r.targets.slice(0, TARGET_LIMITS.page).map(t => ({ kind: t.kind, title: t.title, rank: t.rank, scope: t.scope, text: t.text })) };
+}
 export const writeTargets = (state, r) => atomicWrite(targetsFile(state), JSON.stringify(r), { dir: true });

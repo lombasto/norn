@@ -464,8 +464,8 @@ const FEED = { events: [
   { key: 'rRUN-b-1', ts: '2026-12-07T10:01:00.000Z', cat: 'run', kind: 'run-start', run: 'RUN-b-1' },
   { key: 'l3', ts: '2026-12-07T10:02:00.000Z', cat: 'checkin', kind: 'checkin', line: null },
   { key: 'mDLV-b-2#1', ts: '2026-12-07T10:03:00.000Z', cat: 'merge', kind: 'merged', dlv: 'DLV-b-2', lane: 'x', stages: ['S1'], pr: 7 }],
-  status: { busy: false, norn_commands: { status: 'what runs now' }, commands: [] }, needs_you: 2, approvals: 1 };
-const spyView = () => { const v = { sides: [], statuses: [], filters: [], backs: 0 }; return Object.assign(v, { side: e => v.sides.push(e), status: s => v.statuses.push(s), filter: f => v.filters.push(f), back: () => { v.backs++; } }); };
+  gone: { 4: 'RUN-7 started as RUN-9' }, status: { busy: false, norn_commands: { status: 'what runs now' }, commands: [] }, needs_you: 2, approvals: 1 };
+const spyView = () => { const v = { sides: [], statuses: [], filters: [], backs: 0 }; return Object.assign(v, { side: (e, gone) => { v.sides.push(e); v.gone = gone; }, status: s => v.statuses.push(s), filter: f => v.filters.push(f), back: () => { v.backs++; } }); };
 const filterBtn = (cw, f) => cw.el.find(c => c.dataset.cwf === f);
 const menuOf = cw => cw.el.find(c => c.classList.contains('slashmenu'));
 
@@ -474,7 +474,7 @@ test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the wi
   await flush();
   assert.deepEqual(reads, ['norn'], 'shown on Lanes: it reads its project\'s feed once');
   assert.deepEqual(view.sides.at(-1)?.map(e => e.cat).filter(c => c !== 'chat'), ['run', 'checkin', 'merge'], 'the run, check-in and merge rows go to the conversation (chatview side)');
-  assert.equal(view.statuses.at(-1), FEED.status, 'and its status');
+  assert.equal(view.statuses.at(-1), FEED.status, 'and its status'); assert.equal(view.gone, FEED.gone, 'and what became of the runs its done cards could undo');
   for (let i = 0; i < 4; i++) h.cw.project('norn'); await flush();
   assert.equal(reads.length, 1, 'a page paint reads nothing');
   h.cw.feedPoke(); h.cw.feedPoke(); h.cw.feedPoke(); await flush(); await flush();

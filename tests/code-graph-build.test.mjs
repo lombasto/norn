@@ -46,6 +46,20 @@ for (const lang of ['js', 'py', 'rs']) {
   });
 }
 
+// a project folder without a pyproject.toml, one of several in its repository: `from pkg import mod` in its own tests read "external", so
+// 132 of that project's 182 files "not covered by any test" were imported straight by one
+test('Python with no pyproject.toml: the folder that holds the packages or tests/ is a root for the files under it, and for no others', () => {
+  const d = mkTmp('cg-loose-'), repo = path.join(d, 'repo'), state = path.join(d, 'graph-state');
+  for (const [f, t] of Object.entries({ 'proj/pkg/__init__.py': '', 'proj/pkg/mod.py': 'from pkg import other\n', 'proj/pkg/other.py': 'import mod\n', 'proj/app.py': 'import pkg.mod\n', 'proj/tests/test_a.py': 'import app\nfrom pkg import mod\n',
+    'tool/run.py': '', 'tool/tests/test_run.py': 'import run\n', 'other/b.py': 'import pkg\nimport app\nimport run\n' })) { fs.mkdirSync(path.join(repo, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), t); }
+  git(repo, 'init', '-q'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'two projects and a folder');
+  const s = snapshot(state, index({ repo, state }).tree);
+  assert.deepEqual(s.edges.filter(e => e.kind === 'import').map(e => `${e.from} -> ${e.to} (${e.how})`).sort(), ['proj/app.py -> proj/pkg/mod.py (probed)', 'proj/pkg/mod.py -> proj/pkg/other.py (probed)',
+    'proj/tests/test_a.py -> proj/app.py (probed)', 'proj/tests/test_a.py -> proj/pkg/mod.py (probed)', 'tool/tests/test_run.py -> tool/run.py (probed)']);
+  assert.deepEqual(s.unresolved.map(u => `${u.from}: ${u.package}`).sort(), ['other/b.py: app', 'other/b.py: pkg', 'other/b.py: run', 'proj/pkg/other.py: mod'], 'a folder beside the project sees none of it, and a package is no root for its own files');
+  assert.equal(s.files['proj/pkg/mod.py'].module, 'pkg.mod');
+});
+
 test('a commit that changes one file parses exactly that blob; the same tree again comes from the store, unparsed', () => {
   const r = repoOf('rs'), first = index(r);
   assert.equal(first.parsed, first.counts.sources);

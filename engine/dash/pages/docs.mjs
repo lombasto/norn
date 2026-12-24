@@ -1,23 +1,23 @@
-// The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of every file the agents read and the project's
+// The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of the instruction files the scan finds and the project's
 // own docs (docparts.mjs), and the open file Rendered or Source with its paragraph strip and its findings. ui.mjs keeps the dispatch line.
 import { renderMarkdown, renderUnits } from '../docs.mjs';
-import { esc, fin, int, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
+import { esc, fin, int, plural, chip, fmtTime, fmtDate, goAttrs, filterChips } from '../cells.mjs';
 import { subMore, subviewPage } from '../subviews.mjs';
-import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules } from '../docparts.mjs';
+import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules, whoLoads, gotIt } from '../docparts.mjs';
 import { LIVE } from '../../lib/runchain.mjs';
-import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
+import { tk, loadWord, INS_CHIP, memGauge } from './context.mjs';
 import { SEV_CHIP, baseName } from '../cards.mjs';
 import { idChip, pageProse, proseLine } from '../prose.mjs';
 
 // META-UX-BUILD S3 (REPORT s.2): Docs = the one reader. doc-findings-view H3 (PLAN-HOMES s.3): one subviewPage, three views (&sub=):
-// Files = the side list of every file the agents read + the project's own docs as a tree by home (docparts.mjs; each group capped, "show
+// Files = the side list of the instruction files the scan finds + the project's own docs as a tree by home (docparts.mjs; each group capped, "show
 // more"; in a folder: each folder once, its files one indent under it) and the open file Rendered or Source; Rules = every rule once
 // (part=rules); Guarantors = every check that backs a rule once (part=guarantors). The summary numbers sit once under the view switch.
 // A wide screen shows list + reader; a phone shows the list, a tap opens the reader with Back (index.html: the file is in the URL, &doc=).
 const NOT_MEASURED = 'not measured';
 function docsNumbers(s) {
   if (!s) return [];
-  return [{ n: tk(s.every_run), label: 'tokens in every run' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor', cls: s.unchecked ? 'warn' : '' },
+  return [{ n: fin(s.worker_files) ? tk(s.worker_files) : NOT_MEASURED, label: 'tokens of instruction files a worker starts with' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor that is on', cls: s.unchecked ? 'warn' : '' },
     { n: s.broken === null || s.broken === undefined ? NOT_MEASURED : int(s.broken), label: 'rules broken in 30 days' }];
 }
 const docsWait = d => (d.pending ? `<div class="small" id="docs-pending" style="margin:0 0 6px">${chip('run', 'refreshing')} <span class="mute">the first scan of the instruction files is running: they join this list when it lands</span></div>`
@@ -25,7 +25,7 @@ const docsWait = d => (d.pending ? `<div class="small" id="docs-pending" style="
 const viewCount = (d, k) => (k === 'files' ? d.files : k === 'rules' ? d.summary?.rules : undefined);
 export function docs(d, ctx) {
   const now = ctx.now ?? Date.now(), sub = DOCS_SUBS.some(([k]) => k === d.sub) ? d.sub : 'files';
-  const body = sub === 'rules' ? docsRules(d, ctx.docShow) : sub === 'guarantors' ? docsGuarantors(d) : docsFiles(d, { ...ctx, now });
+  const body = sub === 'rules' ? docsRules(d, ctx.docShow) : sub === 'guarantors' ? docsGuarantors(d, now) : docsFiles(d, { ...ctx, now });
   return subviewPage('docs', { title: 'Docs', lead: docsWait(d), numbers: docsNumbers(d.summary), views: DOCS_SUBS.map(([k, label]) => [k, label, viewCount(d, k)]), active: sub, body });
 }
 // Files: the tree by home - a group per home, an in-a-folder file under its folder's line (one indent level); a row shows tokens, age, its
@@ -41,7 +41,7 @@ function docsFiles(d, ctx) {
     <ul>${rows(g)}</ul>${subMore(g.rows.length, g.n)}</div>`;
   const list = `<div class="card doclist" id="docs-list" role="navigation" aria-label="Files">${(d.groups || []).map(grp).join('') || '<p class="small mute">no files yet</p>'}</div>`;
   const reader = !d.file ? '<p class="small mute" id="docs-none">Pick a file on the left.</p>' : d.parts_loading ? `<p class="small mute" id="docs-loading">${chip('idle', 'loading')} the file ...</p>` : d.doc ? docReader(d.doc, ctx, d) : '';
-  return `<div class="small mute" id="docs-files-lead">every file the agents read, and the project's own docs · ${int(d.files ?? 0)} files · by home: every run, in a folder, on demand, then the rest</div>
+  return `<div class="small mute" id="docs-files-lead">the instruction files the scan finds${(d.groups || []).some(g => g.id === 'project') ? ", and the project's own docs" : ''} · ${int(d.files ?? 0)} files · by home: every run, in a folder, on demand, then the rest</div>
    <div class="docsplit${d.picked ? ' picked' : ''}" id="docs-split">${list}<section class="docread" id="docs-reader">${reader}</section></div>`;
 }
 // Rules: every rule once (docparts rulesPart; broken first, then unchecked, then most tokens per day). Its home is a chip that opens the
@@ -60,15 +60,18 @@ function proposeCell(r, x, live) {
   const last = x ? ` <span class="small mute">last proposal ${esc(x.run)}: ${esc(x.state)}${x.why ? ` (${esc(x.why)})` : ''}</span>` : '';
   return ` <button class="lnk small" data-act="rule-propose" data-id="${esc(r.id)}"${live ? ` disabled title="${esc(`${live} is proposing for another rule: one proposal at a time`)}"` : ' title="one read-only run proposes a check for this rule; its card comes on Guarantors and nothing is installed before you decide"'}>Propose a guarantor</button>${last}`;
 }
+const NEEDS = { hook: 'a hook', slop: 'a slop rule', test: 'a test', ci: 'a CI job' };
 function guarCell(r, d = {}) {
-  if (r.g) return `${chip(r.g.on ? 'ok' : 'warn', `${r.g.kind} · ${r.g.on ? 'on' : 'off'}`)}${r.g.ids.length ? ` <span class="small mono">${esc(r.g.ids.join(', '))}</span>` : ''}`;
-  return `${chip('warn', 'none')}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}${r.propose ? proposeCell(r, d.proposals?.[r.id], d.live) : ''}`;
+  if (r.g) return `${chip(r.g.state === 'on' ? 'ok' : 'warn', `${r.g.kind} · ${r.g.state}`)} <span class="small mono">${esc(r.g.ids.join(', '))}</span>`;
+  return `${chip('warn', 'none')}${r.needs ? ` <span class="small mute" title="the register names the kind of check, and no check yet">needs ${NEEDS[r.needs]}</span>` : ''}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}${r.propose ? proposeCell(r, d.proposals?.[r.id], d.live) : ''}`;
 }
 const homeChip = r => (r.home.key ? `<button class="lnk dhome" ${goAttrs({ tab: 'docs', ins: r.home.key, line: r.home.line })} title="open it in the reader at its line">${chip('idle', `${r.home.name}${r.home.line ? `:${r.home.line}` : ''}`)}</button>`
   : chip('idle', r.home.name || 'no home'));
+// what a rule's checks stopped, and what one in watch saw: it stops nothing, so 9 of one rule's 16 breaches were in no count
+const breaksOf = r => (r.breaks === null || r.breaks === undefined ? NOT_MEASURED : [(r.breaks || !r.would) && int(r.breaks), r.would && `${int(r.would)} seen in watch`].filter(Boolean).join(' + '));
 const ruleTr = d => r => `<tr class="drule" id="drule-${esc(r.id)}"><td class="drtext"><span class="small mono mute">${esc(r.id)}</span> ${esc(r.text)}${r.said ? ` ${chip('bad', `said again ${r.said}x`)}` : ''}${r.homes > 1 ? ` ${chip('warn', `in ${r.homes} places`)}` : ''}${r.cold ? ` ${chip('warn', 'cold')}` : ''}</td>
   <td data-k="home">${homeChip(r)}</td><td class="small" data-k="delivered">${esc(r.deliver)}</td><td data-k="guarantor">${guarCell(r, d)}</td>
-  <td class="small mute" data-k="breaks 30 d">${r.breaks === null || r.breaks === undefined ? NOT_MEASURED : int(r.breaks)}</td><td class="num" data-k="tokens / day">${r.tokens_day === null || r.tokens_day === undefined ? '-' : tk(r.tokens_day)}</td></tr>`;
+  <td class="small mute" data-k="breaks 30 d">${breaksOf(r)}</td><td class="num" data-k="tokens / day">${r.tokens_day === null || r.tokens_day === undefined ? '-' : tk(r.tokens_day)}</td></tr>`;
 function docsRules(d, want) {
   const P = d.rules;
   if (!P) return `<p class="small mute" id="docs-rules-none">${d.pending ? 'the first scan is running: the rules come with it' : 'The rule ledger is not scanned yet.'}</p>`;
@@ -81,13 +84,16 @@ function docsRules(d, want) {
     : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc((typeof SHOW_EMPTY[show] === 'function' ? SHOW_EMPTY[show](P.counts) : SHOW_EMPTY[show]) ?? 'no rule')}</p>`}
    ${P.n > P.rules.length ? `<p class="small mute" style="padding:0 12px">showing ${int(P.rules.length)} of ${int(P.n)} rules</p>` : ''}</div>`;
 }
-// Guarantors: every check that backs a rule, once - what it stops, who it binds, its state (on / watch / off / gone), the rules it backs;
-// blocked and last fired wait for their record (not measured). A check no rule explains is a row with that mark. H4b: a hook row's
-// "would have stopped N in 30 days" (its watch refusals) and its switch (data-act guarantor-switch: POST /api/guarantor, the owner's why
-// asked first); off is watch for a PH- rule, so it keeps measuring.
+// Guarantors: every check that backs a rule, once - what it stops, who it binds, its state (on / watch / off / gone), the rules it backs, what
+// it stopped (a watching hook: would have stopped) or a slop rule's breaks, as Rules counts them, and its findings in watch, in 30 days
+// and when last; a test or a CI job leaves no record: not measured. A check no rule explains is a row with that mark. H4b: its switch (data-act
+// guarantor-switch: POST /api/guarantor, the owner's why asked first); off is watch for a PH- rule, so it keeps measuring.
 const G_CHIP = { on: 'ok', watch: 'warn', off: 'idle', gone: 'bad' };
-const wouldOf = g => (g.watched === null ? `<span class="mute">${NOT_MEASURED}</span>` : g.watched ? `would have stopped ${int(g.watched)} in 30 days` : '<span class="mute">none in 30 days</span>');
-const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${g.to === 'on' ? '' : '; it keeps recording what it would have stopped'}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');
+const G_NONE = 'none in 30 days';
+const stoppedOf = g => { const said = g.kind === 'slop' ? [g.stopped && plural(g.stopped, 'break'), g.would && `${plural(g.would, 'finding')} in watch`] : [g.stopped && `stopped ${int(g.stopped)}`, g.would && `would have stopped ${int(g.would)}`];
+  return said.some(Boolean) ? `${said.filter(Boolean).join(', ')} in 30 days` : `<span class="mute">${g.stopped === null ? NOT_MEASURED : G_NONE}</span>`; };
+const SWITCH_THEN = { watch: '; it keeps recording what it would have stopped', off: '; off, it records nothing' };
+const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${SWITCH_THEN[g.to] ?? ''}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');
 // doc-findings-view H6 (PLAN-HOMES s.4): a checked guarantor proposal is ONE card above the table - the rule, the guarantor in plain words,
 // its fixture result, "would have stopped N of the last 50 merges" (a slop rule), Install off (watch) / Install on (only an exact-match hard
 // stop, Q1 = A) / Discard. Its buttons are the switch's (data-act guarantor-switch, from proposed): the owner's why, one decision, the rule
@@ -100,37 +106,41 @@ const proposalCard = c => `<div class="card dprop" id="dprop-${esc(c.id)}"><h3>P
 function draftCard(r) {
   if (!r) return '';
   const tr = w => `<li class="small"><span class="mono">${esc(w.id)}</span> · ${esc(w.class)}${w.guarantor ? ` · ${esc(w.guarantor.kind)} ${esc(w.guarantor.ids.join(', '))}` : ''} · ${esc(w.source)}: "${esc(w.text)}"</li>`;
-  return `<div class="card dprop" id="docs-reg-draft"><h3>Register draft <span class="mute small">${int(r.rows)} new rows · ${int(r.prose)} prose sentences${r.dropped.length ? ` · ${int(r.dropped.length)} dropped by the check` : ''}</span></h3>
+  // the draft is a photo of the files it quotes: what they no longer say is not in its counts, and Apply leaves it out (fixer.mjs draftNow)
+  const now = (n, of, w) => `${int(n)} of its ${int(of)} ${w}`, any = r.rows + r.prose > 0, changed = r.rows < r.of.rows || r.prose < r.of.prose;
+  return `<div class="card dprop" id="docs-reg-draft"><h3>Register draft <span class="mute small">${fmtDate(r.at)} · ${int(r.rows)} new rows · ${int(r.prose)} prose sentences${r.dropped.length ? ` · ${int(r.dropped.length)} dropped by the check` : ''}</span></h3>
   <ul>${r.sample.map(tr).join('')}</ul>${r.dropped.length ? `<p class="small mute">dropped: ${esc(r.dropped.slice(0, 5).map(x => `${x.id} (${x.why})`).join('; '))}</p>` : ''}
-  <p class="small mute">Apply adds the rows to the project's register (Norn's file); nothing in the repository changes.</p><div class="row">${actBtn('register', 'drafted', 'apply')} ${actBtn('register', 'drafted', 'discard')}</div></div>`;
+  ${changed ? `<p class="small">What it quotes has changed since: ${now(r.rows, r.of.rows, 'rows')} and ${now(r.prose, r.of.prose, 'prose sentences')} still stand. ${any ? 'Apply adds only those.' : 'Nothing is left to apply.'}</p>` : ''}
+  <p class="small mute">Apply adds the rows to the project's register (Norn's file); nothing in the repository changes.</p><div class="row">${any ? `${actBtn('register', 'drafted', 'apply')} ` : ''}${actBtn('register', 'drafted', 'discard')}</div></div>`;
 }
-function docsGuarantors(d) {
+function docsGuarantors(d, now) {
   const G = d.guarantors;
   if (!G) return `<p class="small mute" id="docs-guar-none">${d.pending ? 'the first scan is running: the guarantors come with it' : 'The rule ledger is not scanned yet.'}</p>`;
   const tr = g => `<tr class="dguar" id="dguar-${esc(`${g.kind}-${g.id}`)}"><td><b>${esc(g.kind)}</b> <span class="mono small">${esc(g.id)}</span>${g.unexplained ? ` ${chip('warn', 'no rule explains it')}` : ''}</td>
     <td class="small" data-k="stops">${esc(g.what)}</td><td class="small" data-k="binds">${esc(g.binds)}</td><td data-k="state">${chip(G_CHIP[g.state] ?? 'idle', g.state)}${switchOf(g)}</td>
-    <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small" data-k="would have">${wouldOf(g)}</td><td class="small mute" data-k="last fired">${NOT_MEASURED}</td></tr>`;
+    <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small" data-k="stopped">${stoppedOf(g)}</td><td class="small mute" data-k="last fired">${g.last ? esc(fmtTime(g.last, now)) : g.stopped === null ? NOT_MEASURED : G_NONE}</td></tr>`;
   return `${(d.proposals || []).map(proposalCard).join('')}<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${int(G.length)} checks</span></h3>
-   ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>would have, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
+   ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>stopped, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
     : '<p class="small mute" style="padding:0 12px">no register row names a guarantor yet</p>'}</div>`;
 }
 
 // META-TEND P5 (REPORT 5.3 view 4): per file - a strip of its paragraphs (width = tokens) coloured by age, with read and cite marks.
-// A file the harness loads by itself (every session, a check-in, the chat, a role) is read whole on every load, so each of its paragraphs
-// is read: its loads per day say how often (bug 4: such a file said "read 0x" on every line - a tool read is the only read counted)
+// A file the harness loads by itself (every session, a check-in, the chat, a role, a run that reads in its folder) is read whole on every
+// load, so each of its paragraphs is read: its loads per day say how often (bug 4: such a file said "read 0x" on every line - a tool read
+// is the only read counted)
 const AGE_BANDS = [[7, 'age-new', 'under 7 d'], [30, 'age-mid', '7-30 d'], [Infinity, 'age-old', 'over 30 d']];
+const NO_LOADS = 'loads a day not measured';
 const autoLoaded = f => !!f.load && !['on-demand', 'source'].includes(f.load) && !(f.load === 'session' && f.standing_tokens < f.tokens);
 function insStrip(f) {
   if (!f.paras?.length) return '';
-  const tot = f.paras.reduce((n, p) => n + Math.max(1, p.tokens), 0), ev = f.evidence, auto = autoLoaded(f), lpd = fin(f.loads_day) ? f.loads_day : 0;
-  const who = { session: 'every session', checkin: 'every check-in', chat: 'every chat session', role: `every ${f.role ?? 'role'} session` }[f.load];
-  const readWords = p => (auto ? `loaded with ${who} (~${lpd} a day)${p.read ? ` · opened by a tool ${p.read}x` : ''}` : `read ${p.read ?? 0}x`);
+  const tot = f.paras.reduce((n, p) => n + Math.max(1, p.tokens), 0), ev = f.evidence, auto = autoLoaded(f), lpd = fin(f.loads_day) ? `~${f.loads_day} loads a day` : NO_LOADS;
+  const readWords = p => (auto ? `loaded by ${whoLoads(f)} (${lpd})${p.read ? ` · opened by a tool ${p.read}x` : ''}` : `read ${p.read ?? 0}x`);
   const segs = f.paras.map(p => {
     const cls = p.age_days === null || p.age_days === undefined ? 'age-unk' : AGE_BANDS.find(([d]) => p.age_days < d)[1], cited = p.cited || [];
     return `<a class="psg ${cls}${p.stale ? ' stale' : ''}" href="#docl-${esc(p.line)}" style="flex-basis:${(100 * Math.max(1, p.tokens) / tot).toFixed(2)}%" title="${esc(`L${p.line}-${p.end} · ${p.age_days ?? '?'} d · ~${p.tokens} tokens · ${readWords(p)}${cited.length ? ` · cited by ${cited.join(', ')}` : ''}${p.stale ? ' · STALE' : ''}`)}">${auto || p.read ? '<i class="pread"></i>' : ''}${cited.length ? '<i class="pcite"></i>' : ''}</a>`;
   }).join('');
   const cites = [...new Set((ev?.cites || []).map(c => c.id))], cite = cites.length ? `cited by ${cites.join(', ')}` : 'cited by no decision';
-  const said = auto ? `loaded whole with ${who}: ~${lpd} loads a day${ev?.reads ? ` · opened by a tool ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days` : ''} · ${cite}`
+  const said = auto ? `loaded whole by ${whoLoads(f)}: ${lpd}${ev?.reads ? ` · opened by a tool ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days` : ''} · ${cite}`
     : ev ? `read ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days${ev.last ? ` (last ${fmtTime(ev.last)})` : ''} · ${cite}` : 'no read evidence';
   return `<div id="ins-strip" class="small" style="margin:0 0 8px"><div class="pstrip" role="img" aria-label="${esc(`${f.paras.length} paragraphs by age; ${said}`)}">${segs}</div>
     <div class="stklegend">${AGE_BANDS.map(([, c, w]) => `<span><i class="stkdot ${c}"></i>${esc(w)}</span>`).join('')}<span><i class="pread inl"></i>read</span><span><i class="pcite inl"></i>cited (its line)</span><b>${esc(said)}</b></div></div>`;
@@ -230,19 +240,18 @@ function sideCol(lined, by, contents) {
   const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
   return `<div class="doctoc" id="doc-side">${finds}<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${contents}</nav></div>`;
 }
-// the head's load class; a nested CLAUDE.md's class is measured (the load record), and says so
+// the head's load class; a nested CLAUDE.md says how many runs got it (the load record; a scan kept from before an update can lack it)
 function loadChip(f) {
   if (!f.load) return '';
-  const c = chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load);
-  const share = `${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`;   // H3: an in-a-folder file's share is worded as its home
-  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(f.load === 'on-read' ? `in a folder: ${share} (the load record, turn 1)` : `from the load record: in turn 1 of ${share}`)}">${c}</span>` : ` ${c}`;
+  const c = chip(INS_CHIP[f.load] ?? 'idle', loadWord(f));
+  return f.class_from === 'measured' && f.record ? ` <span id="doc-class" title="${esc(`${gotIt(f.record)} (the load record)`)}">${c}</span>` : ` ${c}`;
 }
-// the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: turn 1 of the window's runs) or,
-// for a file the record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
+// the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: the window's runs) or, for a file the
+// record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
 function loadFacts(f) {
-  if (!fin(f.loads_day)) return '';
-  const t1 = f.turn1, how = t1 ? `measured: in turn 1 of ${t1.loaded} of ${t1.runs} runs in ${t1.days} days (the load record)` : 'estimated: its load class x the sessions of the last 7 days';
-  return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${t1 ? '' : ' (est.)'}</span>`;
+  if (!fin(f.loads_day)) return f.load === 'on-read' ? ` · <span id="doc-loads">${NO_LOADS}</span>` : '';
+  const n = f.record, how = n ? `measured: loaded by ${n.loaded} of ${n.runs} runs in ${n.days} days (the load record)` : `estimated: ${f.via ? 'the loads of the files it generates, over' : 'its load class x the sessions of'} the last 7 days`;
+  return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${n ? '' : ' (est.)'}</span>`;
 }
 // doc-findings-view S5 (PLAN 4 "Curation", Q3 A): "Curate this file" - a markdown file of the scan or a project doc; it sends ONE read-only
 // fixer run (POST /api/fixall { curate }) whose one result card is the file's whole diff. The owner's home files, Norn's prompts and its role

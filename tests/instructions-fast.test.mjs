@@ -35,6 +35,7 @@ test('the summary carries no list, only its count; each part is capped at what t
   const v = bigView(), s = insSummary(v);
   for (const k of ['rows', 'hints', 'suggest', 'findings', 'rules', 'evidence']) assert.equal(s[k], undefined, `${k} is a part, not in the first answer`);
   assert.deepEqual(s.counts, { files: 3, hints: 200, suggest: 700, findings: 300, rules: 220, advisories: 90 });
+  assert.equal(insSummary({ ...v, rows: [...v.rows, { ...v.rows[0], id: 'src', load: 'source' }] }).counts.files, 3, 'the tab Per file counts the files it lists: a source that only generates one is not among them');
   assert.equal(s.managed.open, 300);
   assert.deepEqual(INS_PARTS, ['files', 'repeats', 'findings', 'hints', 'suggest', 'items']);
   assert.equal(insPart(v, 'files').rows.length, 3);
@@ -71,7 +72,7 @@ test('the page: a pending first scan shows the refreshing chip (never blank); pa
   const html = renderTab('context', { ...s, sub: 'checks', refreshing: false, ...parts });
   assert.doesNotMatch(html, /id="ins-refreshing"/); assert.doesNotMatch(html, /inspart">loading/);
   assert.match(html, /data-go="slop" data-gosub="fix"/, 'S5: Hints + Tighten moved to Slop, one link away');
-  assert.match(html, /showing 120 of 300/);
+  assert.match(html, /showing 120 of 300 · Slop lists every one/, 'no page is called the Guard');
   assert.match(html, /id="ins-repeats"/); assert.doesNotMatch(html, /id="ins-ladder"/, 'H3: the ladder (its rules and their findings) left for Docs > Rules');
   // loadTab: the summary; parts already fetched for this view (same project + at) paint at once (S3: a file opens in the Docs reader)
   const got = [];
@@ -85,7 +86,7 @@ test('the page: a pending first scan shows the refreshing chip (never blank); pa
 test('GET /api/instructions never scans in the handler: pending at once, the worker lands, parts on request, the view on disk, a restart is warm', { timeout: 180000 }, async () => {
   const f = await fixture({ dash: { insTtlMs: 60000 } });
   try {
-    fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n\nRead `docs/missing.md` first.\n');
+    fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n\nRead `docs/missing.md` first.\n\n- {{policy}} <!-- policy:checkin -->\n');
     const a = await f.get('/api/instructions?project=kestrel');   // pending: an answer that had waited for the scan would carry its view
     assert.equal(a.status, 200); assert.equal(a.data.pending, true); assert.equal(a.data.refreshing, true);
     const b = await f.get('/api/instructions?project=kestrel');
@@ -99,10 +100,11 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
     assert.ok(row);
     assert.ok((await f.get('/api/instructions?project=kestrel&part=hints')).data.hints.some(h => /missing\.md/.test(h.text)));
     assert.equal((await f.get('/api/instructions?project=kestrel&part=nope')).status, 400);
+    assert.match((await f.get('/api/docs?project=kestrel&part=rules')).data.rules.rules.find(r => /^POLICY/.test(r.text))?.text ?? 'no policy line', /caps 2 Claude \/ 5 Codex/, 'the worker gets the machine budget: the policy line names the caps in force');
     assert.deepEqual((await f.get('/api/instructions?project=kestrel&part=items&role=worker')).data.items_worker, { role: 'worker', runs: 0, n: 0, items: [], use: null }, 'context-breakdown S2+S3: a role\'s items part and its use (none measured here)');
     const one = (await f.get(`/api/docs?project=kestrel&part=file&file=${row.id}`)).data.doc;
     assert.match(one.text, /# Rules/); assert.ok(Array.isArray(one.findings), 'the open file carries its own findings');
-    assert.equal((await f.get('/api/guard?project=kestrel&part=header')).data.pending, false, 'the Guard reads the same scan');
+    const head = (await f.get('/api/guard?project=kestrel&part=header')).data; assert.deepEqual([head.pending, head.scanned], [false, s.at], 'the header reads the same scan and says when it was made');
     const disk = JSON.parse(fs.readFileSync(path.join(f.pa.state, VIEW_FILE), 'utf8'));
     assert.equal(disk.at, s.at); assert.ok(disk.v.rows.some(r => r.id === row.id));
     // a restart on the same state: content at once from disk, no pending

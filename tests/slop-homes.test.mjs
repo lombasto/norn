@@ -8,7 +8,7 @@ import { recommend, joinBreaks, namedOf, folderOf, renderHomes, homesOfView, HOM
 const NOW = Date.parse('2026-12-05T12:00:00Z'), ago = d => new Date(NOW - d * 864e5).toISOString();
 const ROOT = 'C:/r/CLAUDE.md', NEST = 'C:/r/engine/CLAUDE.md', NOTE = 'C:/r/docs/agents/build.md';
 const ROWS = [{ id: 'root', path: ROOT, load: 'session', exists: true, measures: { sections: [[1, 50, 3, 0], [10, 520, 40, 0], [30, 80, 90, 1], [40, 60, 2, 0]] } },
-  { id: 'nest', path: NEST, load: 'on-read', folder: 'engine/', exists: true, turn1: { loaded: 3, runs: 12 } },
+  { id: 'nest', path: NEST, load: 'on-read', folder: 'engine/', exists: true, record: { loaded: 3, runs: 12 } },
   { id: 'note', path: NOTE, load: 'on-demand', kind: 'note', exists: true }];
 const rule = (id, text, line, o = {}) => ({ id, text, home: { path: ROOT, line, row: 'root' }, homes: [{ path: ROOT, line, row: 'root' }], state: 'prose', repeats: 0, ...o });
 const LIB = [rule('R-a', 'Never import `engine/lib/x.mjs` from `engine/lib/y.mjs`.', 3), rule('R-b', 'You must keep `engine/lib/z.mjs` pure.', 4), rule('R-c', 'Never call git from `engine/lib/w.mjs`.', 5)];
@@ -98,17 +98,19 @@ test('every finding names its s.5 kind, has places and a fix; costs per home: ro
   assert.match(renderHomes(null).join('\n'), /not measured/);
 });
 
-test('the breaks join: a hook rule\'s refusals (watch: would) and a slop rule\'s new findings (one per fingerprint, shadow: would) in 30 days, the last run; no record: not measured', () => {
+test('the breaks join: a hook rule\'s refusals (watch: would) and a slop rule\'s new findings (one per fingerprint, shadow: would; a check that could not run found nothing) in 30 days, the last run; no record: not measured', () => {
   const hook = rule('D-stash', 'Never use git stash.', 2, { register: { on: true, guarantor: { kind: 'hook', ids: ['PH-no-stash'] } } });
   const slop = rule('D-pop', 'Never call Popen bare.', 3, { register: { on: true, guarantor: { kind: 'slop', ids: ['K9'] } } });
   const prose = rule('R-p', 'Never be rude.', 4), test1 = rule('D-t', 'Keep it green.', 5, { register: { on: true, guarantor: { kind: 'test', ids: ['tests/a.test.mjs'] } } });
   const refusals = [{ at: ago(2), run: 'RUN-9', rule: 'PH-no-stash', why: 'x' }, { at: ago(1), run: 'RUN-10', rule: 'PH-no-stash', why: 'x' }, { at: ago(3), run: 'RUN-8', rule: 'PH-no-stash', watch: true }, { at: ago(40), run: 'RUN-1', rule: 'PH-no-stash' }];
-  const checks = [{ at: ago(5), run: 'RUN-5', findings: [{ fp: 'a', rule: 'K9/popen', new: true }, { fp: 'b', rule: 'K9', shadow: true }, { fp: 'c', rule: 'K9', new: false }] }, { at: ago(4), run: 'RUN-6', findings: [{ fp: 'a', rule: 'K9' }] }];
+  const checks = [{ at: ago(5), run: 'RUN-5', findings: [{ fp: 'a', rule: 'K9/popen', new: true }, { fp: 'b', rule: 'K9', shadow: true }, { fp: 'c', rule: 'K9', new: false }] }, { at: ago(4), run: 'RUN-6', findings: [{ fp: 'a', rule: 'K9' }, { fp: 'n', rule: 'K9', new: true, unrun: true, snippet: 'could-not-run' }] }];
   const [h, s, p, t] = joinBreaks([hook, slop, prose, test1], { refusals, checks, now: NOW });
   assert.deepEqual([h.breaks, h.would, h.last, h.broke], [2, 1, { run: 'RUN-10', at: ago(1) }, ['RUN-10', 'RUN-9']]);
   assert.deepEqual([s.breaks, s.would, s.last.run], [1, 1, 'RUN-5'], 'one finding per fingerprint, a shadow one would have');
   assert.ok(!('breaks' in p) && !('breaks' in t), 'a rule no record speaks for: not measured');
   assert.deepEqual(joinBreaks([hook], { now: NOW })[0].breaks, 0, 'a hook rule with no refusal broke 0 times (measured)');
+  const at = (mode, records) => joinBreaks([{ ...hook, register: { ...hook.register, on: false, ids: [{ id: 'PH-no-stash', on: false, gone: false, ...mode }] } }], { now: NOW, ...records })[0].breaks;
+  assert.deepEqual([at({}), at({ mode: 'watch' }), at({}, { refusals })], [undefined, 0, 2], 'off: it records nothing, so a 0 would be a guess; in watch it records; what it stopped before it was switched off stands');
 });
 
 test('homesOfView: the kept view -> the measurements (rules, rows, the scan findings, the ledger folders)', () => {

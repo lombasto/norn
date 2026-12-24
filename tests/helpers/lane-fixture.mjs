@@ -13,8 +13,9 @@ import path from 'node:path';
 import { record, loadState } from '../../engine/lib/records.mjs';
 import { loadDeliverables, prRows } from '../../engine/lib/deliverables.mjs';
 import { lanePolicy } from '../../engine/lib/lifecycle.mjs';
-import { laneNeedsOf } from '../../engine/lib/lanestate.mjs';
+import { laneNeedsOf, lanePathsFile } from '../../engine/lib/lanestate.mjs';
 import { prFile } from '../../engine/lib/prcache.mjs';
+import { loadMqWhy, noteMqWhy } from '../../engine/lib/mqwhy.mjs';
 import { hbPath } from '../../engine/lib/heartbeat.mjs';
 import { parsePause } from '../../engine/lib/pausemode.mjs';
 import { mkTmp } from './tmp.mjs';
@@ -38,7 +39,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
   const rec = (ev, h, run = undefined) => record(state, ev, { views: false, now: () => new Date(NOW + h * H), ...(run ? { run } : {}) });
   const run = (ev, id, data, h, by = 'launcher') => rec({ kind: 'run', ev, ...(id ? { id } : {}), by, data }, h);
   const dlvEv = (ev, id, data, h, by = 'launcher') => rec({ kind: 'deliverable', ev, id, by, data }, h);
-  const w = { git: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
+  const w = { git: null, paths: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
   // resume_of = the run whose hand-off (or round) this one continues: the pace's sessions and the run chain's links read it
   let policy = {}, prs = {};
   const runData = (lane, o) => ({ kind: 'worker', ...WHO, lane, ...(o.stage === null ? {} : { stage: o.stage ?? 'S1' }), worktree: o.worktree ?? `wt/${lane}`, ...(o.brief ? { brief: o.brief } : {}), ...(o.resume_of ? { resume_of: o.resume_of } : {}), ...(o.data || {}) });
@@ -48,8 +49,11 @@ export function laneFixture(build, { home = 'b' } = {}) {
     /** a lane of another home (joined as L:<home>/<name>), a run queued there, one that ended there, the lane parked there, a stage done and merged there as PR #n */
     awayLane: (name, h2, h = -48) => { rec2(h2, { kind: 'lane', ev: 'create', id: `L:${name}`, by: 'controller', data: { name } }, h); },
     awayQueue: (name, h2, h = -0.5) => rec2(h2, { kind: 'run', ev: 'queue', by: 'launcher', data: runData(name, {}) }, h).id,
-    awayRun: (name, h2, outcome, { stage, h = -1 } = {}) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, { stage }) }, h).id;
-      rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome } }, h + 0.5); return r; },
+    awayRun: (name, h2, outcome, { stage, h = -1, base, head } = {}) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, { stage, data: base ? { base } : {} }) }, h).id;
+      rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome, ...(head ? { head } : {}) } }, h + 0.5); return r; },
+    /** its work latched from git there, as mergedGit does here */
+    awayMergedGit: (name, h2, r, commit, h = -8) => { const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: commit, run: r, delivers: name } }, h - 0.4).id;
+      rec2(h2, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'git', tip: commit, merge_commit: commit } }, h); },
     awayPark: (name, h2, why, h = -0.5) => rec2(h2, { kind: 'lane', ev: 'park', id: `L:${name}`, by: 'controller', data: { why } }, h),
     awayLanded: (name, h2, n, h = -30) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, {}) }, h).id; rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } }, h + 0.5);
       const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: 'abc1234', run: r, delivers: name } }, h + 0.6).id;
@@ -58,11 +62,11 @@ export function laneFixture(build, { home = 'b' } = {}) {
     claim: (name, why, min, h = -0.5) => rec({ kind: 'lane', ev: 'claim', id: `L:${name}`, by: 'controller', data: { until: iso(h + min / 60), why } }, h),
     /** a run queued (it has no start, no end) -> its id */
     queue: (lane, o = {}) => run('queue', null, runData(lane, o), o.h ?? -0.5).id,
-    /** a run started, ended with outcome unless outcome is null (it stays running) -> its id. o.checklist = the count its end record
+    /** a run started, ended with outcome unless outcome is null (it stays running) -> its id. o.stated = the count its end record
      *  keeps ({ done, total, not_done, not_stated }, what `norn done` wrote into its result: lane-state S4a); o.files = the files it changed (own_diff) */
     run: (lane, outcome, o = {}) => {
       const id = run('start', null, runData(lane, o), o.h ?? -10).id;
-      if (outcome) b.end(id, outcome, o.end ?? (o.h ?? -10) + 0.5, { ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}), ...(o.checklist ? { checklist: o.checklist } : {}), ...(o.files == null ? {} : { own_diff: { files: o.files, added: o.files, removed: 0 } }) });
+      if (outcome) b.end(id, outcome, o.end ?? (o.h ?? -10) + 0.5, { ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}), ...(o.stated ? { stated: o.stated } : {}), ...(o.files == null ? {} : { own_diff: { files: o.files, added: o.files, removed: 0 } }) });
       return id;
     },
     /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off, the checklist count), a pause order, a
@@ -87,9 +91,10 @@ export function laneFixture(build, { home = 'b' } = {}) {
     answer: (q, choice, h = -0.5) => rec({ kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice, text: `${choice}, please`, via: 'dashboard' } }, h),
     dlv: (lane, r, { h = -9, branch = `norn/b/${lane}` } = {}) => rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', run: r, delivers: lane } }, h).id,
     done: (d, r, h, tip = 'def5678') => dlvEv('done', d, { run: r, tip }, h),
-    pr: (d, n, h = -8) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n }, h),
+    /** PR #n opened: by the tick, or by the run named (a merge run) */
+    pr: (d, n, h = -8, by = null) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n, ...(by ? { run: by } : {}) }, h),
     merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h),
-    /** merged by git with no PR (the tick's latch: how git, the merge commit), a deliverable ruled dropped, one superseded by another */
+    /** merged by git with no PR (the tick's latch: how git, and the branch's own last commit as the merge commit), a deliverable ruled dropped, one superseded by another */
     mergedGit: (d, commit, h = -6) => dlvEv('merged', d, { how: 'git', tip: commit, merge_commit: commit }, h),
     /** a deliverable held back by hand (norn deliverables park --why), and let go again */
     parkDlv: (d, why, h = -3, by = 'controller') => dlvEv('park', d, { why }, h, by),
@@ -100,6 +105,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     dropDlv: (d, why, h = -3) => dlvEv('drop', d, { why }, h, 'checkin'),
     supersede: (d, by, why, h = -3) => dlvEv('supersede', d, { by, why }, h, 'controller'),
     revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h),
+    /** the revert reverted on main (the tick's latch: git, that commit, no tip of the branch) */
+    reland: (d, commit, h = -1) => dlvEv('merged', d, { how: 'git', merge_commit: commit }, h),
     /** the owner ruled a latched merge still open (the 'cannot tell' question's answer) */
     stillOpen: (d, h = -3) => dlvEv('still_open', d, { how: 'ruling', q: 'Q-1' }, h, 'checkin'),
     /** GitHub's answer for the deliverable's last PR, written as the tick's ask stores it (deliverables.mjs latchMerged: deliverables-pr.json
@@ -109,6 +116,12 @@ export function laneFixture(build, { home = 'b' } = {}) {
       const url = loadDeliverables(state)[d].history.findLast(x => x.ev === 'pr').data.url;
       prs[url] = { at: iso(h), state: { merged: 'MERGED', closed: 'CLOSED' }[said] ?? 'OPEN', merged_at: merged == null ? null : iso(merged), merge_commit: null, review: approved ? 'APPROVED' : null, closed_at: null, draft, auto, head: null, merge_state: null, checks };
       fs.writeFileSync(prFile(b.state), JSON.stringify(prs)); },
+    /** what the tick's look at h found in the way of run r's merge (lanepaths.mjs tickPaths writes lane-paths.json); again = it tries once more by itself */
+    path: (lane, r, stateOf, why, { h = -0.1, again = false } = {}) => { w.paths = { at: iso(h), paths: { [lane]: { lane, run: r, state: stateOf, why, ...(again ? { again } : {}) } } }; fs.writeFileSync(lanePathsFile(state), JSON.stringify(w.paths)); },
+    /** the tick looked at the lanes' ways to main at h and found nothing on them (lane-paths.json's own time) */
+    looked: h => { w.paths = { at: iso(h), paths: {} }; fs.writeFileSync(lanePathsFile(state), JSON.stringify(w.paths)); },
+    /** what the merge queue's look at h found in the way of a deliverable's branch (mqwhy.mjs: mq/why.json) */
+    skip: (d, kind, why, h = -0.1) => { const { branch, tip } = loadDeliverables(state)[d].data; noteMqWhy(state, { [branch]: { tip, kind, why } }, { now: NOW + h * H }); },
     /** the project's policy (its lane rules: idle_lanes.hours, done_lanes.archive_days) */
     policy: p => { policy = p; },
     /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable; a
@@ -146,5 +159,5 @@ export function laneFixture(build, { home = 'b' } = {}) {
   // the roadmap's lanes as items a STATUS.md caller derives (roadItems): one item per stage left, linked to its lane (roadmapLeft reads them back)
   const roadItems = w.roadmap && Object.entries(w.roadmap).flatMap(([l, left]) => left.map((x, i) => ({ id: x.item ?? `RM-${l}-${i}`, links: [`lane:${l}`], status: 'building', stages: [{ key: x.stage, state: 'planned' }] })));
   const dlvs = loadDeliverables(state);
-  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), paths: null, probe: null, holds: {}, conflicts: {} } };
+  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state), ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), probe: null, holds: {}, conflicts: {} } };
 }

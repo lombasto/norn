@@ -15,6 +15,8 @@ import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { claudeTranscript, hasClaudeUsage, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
 import { endMs, runEndMs } from './runchain.mjs';
+import { hasRun } from './runcount.mjs';
+import { localDay } from './clock.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
 // every model: the relative token-type weights the class cost (classcost.mjs) ranks by. No %-of-week
@@ -42,24 +44,26 @@ export function fromUsage(u = {}, model, { aggregate = false } = {}) {
 const COST_KEY = '\u0000cost:';   // own entries in a shared tail cache (the Runs page keys its by plain path)
 function onAssistant(c, j) {
   const m = j.message, us = m?.usage;
-  if (j.type !== 'assistant' || !us || m.model === '<synthetic>') return;
+  if (j.type !== 'assistant' || !us || m.model === '<synthetic>' || Date.parse(j.timestamp) < c.since) return;
   const t = fromUsage(us, m.model), change = messageDelta(c.seen, messageKey(j), t.output, t.usd, t);
   if (!change) return;
+  c.model ??= m.model;
   for (const k of SUMS) c.sum[k] += t[k] - (change.previous?.[k] ?? 0);
 }
-function tailUsage(file, cache) {
-  const k = COST_KEY + file, view = { get: () => cache.get(k), set: (_f, v) => cache.set(k, v) };
-  return tail(file, view, () => ({ seen: new Map(), sum: zero() }), onAssistant);
+function tailUsage(file, cache, since) {
+  const k = `${COST_KEY}${since}|${file}`, view = { get: () => cache.get(k), set: (_f, v) => cache.set(k, v) };
+  return tail(file, view, () => ({ since, model: null, seen: new Map(), sum: zero() }), onAssistant);
 }
 
-/** One Claude transcript + its subagents (<sid>/subagents/agent-*.jsonl): { tokens, bytesRead } or null when missing. */
-export function transcriptUsage(file, cache = new Map()) {
-  const r = tailUsage(file, cache);
+/** One Claude transcript + its subagents (<sid>/subagents/agent-*.jsonl), from since (ms) on (a resumed session's file holds the earlier runs'
+ *  legs too): { tokens, main (mainOf: the transcript's own requests, no subagent's), bytesRead } or null when missing. */
+export function transcriptUsage(file, cache = new Map(), since = -Infinity) {
+  const r = tailUsage(file, cache, since);
   if (!r) return null;
   const tokens = add(zero(), r.c.sum);
   let bytesRead = r.bytesRead;
-  for (const f of subFiles(file)) { const s = tailUsage(f, cache); if (s) { add(tokens, s.c.sum); bytesRead += s.bytesRead; } }
-  return { tokens, bytesRead };
+  for (const f of subFiles(file)) { const s = tailUsage(f, cache, since); if (s) { add(tokens, s.c.sum); bytesRead += s.bytesRead; } }
+  return { tokens, main: { calls: r.c.seen.size, cache_read: r.c.sum.cache_read, model: r.c.model }, bytesRead };
 }
 
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
@@ -69,7 +73,8 @@ const PRIMED_KEY = '\u0000codex-live:';   // a live codex run's measure, primed 
 /**
  * Usage of one run (a records fold item). o: { projectsDir, codexDir, cache (tail Map), memo (Map: ended runs, never re-read), stats,
  * sessions (sessionUsage: an ended Claude run is its session there) } -> { family: billing account, harness (for providers), src: end | live |
- * transcript | session | null, tokens (Claude / provider types) | null, total, why? (no measure: the reason) }.
+ * transcript | session | null, tokens (Claude / provider types) | null, total, main? ({ calls, cache_read, model }: the requests of its own thread,
+ * its turns - the tokens hold its subagents' too; a measure off a transcript only), why? (no measure: the reason) }.
  * A live codex run primed in o.cache (primeUsage) answers its primed measure: no read here
  */
 export function usageOfRun(r, o = {}) {
@@ -130,10 +135,10 @@ function measureAgy(d, end, cache, live) {
 function measureClaude(r, d, end, o, cache, live) {
   const family = 'claude', st = o.stats || {};
   if (!live && d.kind === 'provider' && hasClaudeUsage(end.usage)) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
-  const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache) : null;
+  const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache, Date.parse(r.created)) : null;
   if (!tu) return NONE(family);
   st.bytesRead = (st.bytesRead || 0) + tu.bytesRead;
-  return { family, src: live ? 'live' : 'transcript', tokens: tu.tokens, total: sum4(tu.tokens) };
+  return { family, src: live ? 'live' : 'transcript', tokens: tu.tokens, total: sum4(tu.tokens), main: tu.main };
 }
 
 // usage-context S1a2: the CLI's final usage left out the subagents and most of the main thread (RUN-804: $7.53 of a $66.67 session), so the
@@ -146,10 +151,10 @@ export const PRE_WINDOW = 'before the price window';
 function ofSession(r, sessions) {
   if (!sessions) return { ...NONE('claude'), why: 'no account cache' };
   if (beforePriceWindow(r, pricedFrom(sessions))) return { ...NONE('claude'), why: PRE_WINDOW };
-  const e = sessions.get(runSession(r)), end = endMs(r);
-  if (!e) return { ...NONE('claude'), why: 'no transcript left' };
-  const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(e, null, { since: Date.parse(r.created), until: Number.isFinite(end) ? end + 1 : Infinity });
-  return { family: 'claude', src: 'session', tokens: t, total: sum4(t) };
+  const s = sessions.get(runSession(r)), end = endMs(r), since = Date.parse(r.created), until = Number.isFinite(end) ? end + 1 : Infinity;
+  if (!s) return { ...NONE('claude'), why: 'no transcript left' };
+  const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(s.e, null, { since, until });
+  return { family: 'claude', src: 'session', tokens: t, total: sum4(t), main: mainOf(s.main, since, until) };
 }
 /** The Claude session a run ran in: its session id, else its transcript's name (end.transcript: a check-in; data.transcript), null none. */
 export function runSession(r) { const v = r.data?.session_id ?? r.end?.transcript ?? r.data?.transcript; return v ? path.basename(v, '.jsonl') : null; }
@@ -193,70 +198,77 @@ export function runsTotal(runs, o = {}) {
 
 /**
  * The roll-up: o { now, days (rolling window), resetAt (budget weekly reset: the headline window is last reset -> now), usdPerPct (budget calibration), project, projectsDir, codexDir, cache, memo }.
- * rows: one per (day of start, lane, stage, executor, account, harness) with runs / running / tokens by type / weighted / usd / pct (Claude only).
+ * rows: one per (day of start on this PC, lane, stage, executor, account, harness) with runs / running / unmeasured / tokens by type / weighted / usd / pct (Claude
+ * only); a sum is null where none of its runs was measured. totals.provider = every CLI and provider but Claude, Codex and Antigravity.
  * %-of-week (usage-priced S1): a row's priced spend (usd: its tokens x their model's list price) / usd_per_pct, the calibration's own measure.
  */
 export function costRollup(items, o = {}) {
   const t0 = process.hrtime.bigint(), now = o.now ?? Date.now(), days = o.days ?? 7, rollSince = now - days * DAY, perPct = o.usdPerPct || null;
   const resetMs = typeof o.resetAt === 'number' ? o.resetAt : Date.parse(o.resetAt ?? ''), week = Number.isFinite(resetMs);
   const since = week ? weekStart(resetMs, now) : rollSince, winDays = week ? Math.max((now - since) / DAY, 1 / 24) : days;
-  const stats = { bytesRead: 0 }, rows = new Map(), runs = items.filter(i => i.kind === 'run');
-  const ck = { ticks: 0, sum: zero(), dur: [], last24h: { ticks: 0, ...zero() } };
-  const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, cache_read: 0, usd: 0 }, last24h: { runs: 0, cache_read: 0, usd: 0 } };
-  for (const r of runs) {
+  const stats = { bytesRead: 0 }, rows = new Map();
+  const ck = { ticks: 0, unmeasured: 0, ...zero(), dur: [], last24h: { ticks: 0, unmeasured: 0, ...zero() } };
+  const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, unmeasured: 0, cache_read: 0, usd: 0 }, last24h: { runs: 0, unmeasured: 0, cache_read: 0, usd: 0 } };
+  for (const r of items.filter(hasRun)) {
     const c = Date.parse(r.created);
     if (!(c >= Math.min(since, rollSince))) continue;
     const d = r.data || {}, u = usageOfRun(r, { ...o, stats });
-    if (u.family === 'claude' && u.tokens) {                                    // secondary rows: Claude spend, rolling N days + 24 h
-      if (c >= rollSince) { sec.rolling.runs++; sec.rolling.cache_read += u.tokens.cache_read; sec.rolling.usd += u.tokens.usd; }
-      if (c >= now - DAY) { sec.last24h.runs++; sec.last24h.cache_read += u.tokens.cache_read; sec.last24h.usd += u.tokens.usd; }
+    if (u.family === 'claude') for (const [s, from] of [[sec.rolling, rollSince], [sec.last24h, now - DAY]]) if (c >= from) {   // secondary rows: Claude spend, rolling N days + 24 h
+      s.runs++; if (u.tokens) { s.cache_read += u.tokens.cache_read; s.usd += u.tokens.usd; } else s.unmeasured++;
     }
     if (!(c >= since)) continue;
     const harness = runHarness(d, r.end) ?? 'unknown';
-    const key = [r.created.slice(0, 10), d.lane ?? '-', d.stage ?? '-', d.executor || d.kind || '-', u.family, harness].join('|');
+    const day = localDay(c), key = [day, d.lane ?? '-', d.stage ?? '-', d.executor || d.kind || '-', u.family, harness].join('|');
     let x = rows.get(key);
-    if (!x) rows.set(key, x = { project: o.project ?? null, day: r.created.slice(0, 10), lane: d.lane ?? '-', stage: d.stage ?? '-',
+    if (!x) rows.set(key, x = { project: o.project ?? null, day, lane: d.lane ?? '-', stage: d.stage ?? '-',
       executor: d.executor || d.kind || '-', family: u.family, harness, runs: 0, running: 0, unmeasured: 0, tokens: 0, ...zero(), pct: null });
     x.runs++; if (r.state === 'running') x.running++;
+    if (d.kind === 'checkin') {   // each one counts, as in its rows; the tokens and their averages are the measured ones'
+      const e = runEndMs(r); if (Number.isFinite(e)) ck.dur.push((e - c) / 1000);
+      for (const k of c >= now - DAY ? [ck, ck.last24h] : [ck]) { k.ticks++; if (u.tokens) add(k, u.tokens); else k.unmeasured++; }
+    }
     if (u.total === null) { x.unmeasured++; continue; }
     x.tokens += u.total;
     if (u.tokens) add(x, u.tokens);
-    if (d.kind === 'checkin' && u.tokens) {
-      ck.ticks++; add(ck.sum, u.tokens);
-      const e = runEndMs(r); if (Number.isFinite(e)) ck.dur.push((e - c) / 1000);
-      if (c >= now - DAY) { ck.last24h.ticks++; add(ck.last24h, u.tokens); }
-    }
   }
   const out = [...rows.values()];
-  for (const x of out) if (!claudeTranscript(x.harness)) for (const k of SUMS) x[k] = null;
-  const claude = out.filter(x => x.family === 'claude'), tot = add(zero(), claude.reduce((a, x) => add(a, x), zero()));
-  const pctOf = usd => (perPct ? usd / perPct : null);
+  for (const x of out) {   // no sum where none was read: a CLI that reports no tokens did not use 0
+    if (x.unmeasured === x.runs) x.tokens = null;
+    if (x.tokens === null || !claudeTranscript(x.harness)) for (const k of SUMS) x[k] = null;
+  }
+  const pctOf = usd => (perPct && usd !== null ? usd / perPct : null);
+  /** the sums s of its runs (or ticks), and their share of the week: null, never 0, where none of them was measured; no run at all = a true 0 */
+  const known = s => { const none = s.unmeasured > 0 && s.unmeasured === (s.runs ?? s.ticks);
+    return { ...s, ...(none ? Object.fromEntries(SUMS.filter(k => k in s).map(k => [k, null])) : {}), pct: none ? null : pctOf(s.usd) }; };
+  const claude = out.filter(x => x.family === 'claude'), count = k => claude.reduce((a, x) => a + x[k], 0), tot = known({ runs: count('runs'), unmeasured: count('unmeasured'), ...claude.reduce(add, zero()) });
   for (const x of claude) x.pct = pctOf(x.usd);
-  const fam = f => out.filter(x => x.family === f).reduce((a, x) => ({ runs: a.runs + x.runs, tokens: a.tokens + x.tokens }), { runs: 0, tokens: 0 });
+  // the runs outside the Claude plan: Codex's, Antigravity's, every other CLI's and provider's; tokens null = none of them was measured
+  const plan = is => { const xs = out.filter(x => is(x.family)), sum = k => xs.reduce((a, x) => a + x[k], 0), runs = sum('runs'), unmeasured = sum('unmeasured');
+    return { runs, tokens: runs && unmeasured === runs ? null : sum('tokens'), unmeasured }; };
   const per = (s, n) => (n ? { ...Object.fromEntries(SUMS.map(k => [k, s[k] / n])), pct: pctOf(s.usd / n) } : null);
   // account headline (META-OPS-R3): o.account = the provider's account usage since the same reset (readAccountUsage), or none
-  const runsPct = pctOf(tot.usd), A = o.account;
+  const A = o.account;
   let account = null;
   if (A && perPct) {
     const raw = A.usd - tot.usd;
     account = { provider: A.provider, cache_read: A.cache_read, usd: A.usd, messages: A.messages, files: A.files, at: A.at, age_s: A.age_s, pct: A.usd / perPct,
       outside: { usd: Math.max(0, raw), pct: Math.max(0, raw) / perPct, raw_usd: raw, raw_pct: raw / perPct, clamped: raw < 0 } };
   }
-  const headline = account ? { source: 'account', provider: account.provider, pct: account.pct } : { source: 'runs', provider: null, pct: runsPct };
-  const meanS = ck.dur.length ? ck.dur.reduce((a, b) => a + b, 0) / ck.dur.length : null;
+  const headline = account ? { source: 'account', provider: account.provider, pct: account.pct } : { source: 'runs', provider: null, pct: tot.pct };
+  const meanS = ck.dur.length ? ck.dur.reduce((a, b) => a + b, 0) / ck.dur.length : null, read = ck.ticks - ck.unmeasured;
   return {
     project: o.project ?? null, now: new Date(now).toISOString(), since: new Date(since).toISOString(), days,
     window: week ? 'week' : 'rolling', next_reset: week ? new Date(since + WEEK).toISOString() : null,
-    secondary: { rolling: { ...sec.rolling, pct: pctOf(sec.rolling.usd) }, last24h: { ...sec.last24h, pct: pctOf(sec.last24h.usd) } },
+    secondary: { rolling: known(sec.rolling), last24h: known(sec.last24h) },
     headline, account,
     calib: { usd_per_pct: perPct },
     rows: out.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.tokens - a.tokens),
-    totals: { claude: { runs: claude.reduce((a, x) => a + x.runs, 0), ...tot, tokens: sum4(tot), pct: runsPct },
-      codex: fam('codex'), agy: fam('agy'), provider: fam('provider'), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
-    checkins: { ticks: ck.ticks, ticks_per_day: ck.ticks / winDays, days: winDays, mean_s: meanS, per_tick: per(ck.sum, ck.ticks),
-      pct_per_day: perPct && ck.ticks ? pctOf(ck.sum.usd) / winDays : null,
-      last24h: { ...ck.last24h, pct: pctOf(ck.last24h.usd) } },
-    cost: { runs: runs.length, bytesRead: stats.bytesRead, ms: Number(process.hrtime.bigint() - t0) / 1e6 },
+    totals: { claude: { ...tot, tokens: tot.usd === null ? null : sum4(tot) },
+      codex: plan(f => f === 'codex'), agy: plan(f => f === 'agy'), provider: plan(f => !['claude', 'codex', 'agy'].includes(f)), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
+    checkins: { ticks: ck.ticks, unmeasured: ck.unmeasured, ticks_per_day: ck.ticks / winDays, days: winDays, mean_s: meanS, per_tick: per(ck, read),
+      pct_per_day: read ? pctOf(ck.usd / winDays) : null,
+      last24h: known(ck.last24h) },
+    cost: { runs: out.reduce((a, x) => a + x.runs, 0), bytesRead: stats.bytesRead, ms: Number(process.hrtime.bigint() - t0) / 1e6 },
   };
 }
 
@@ -383,10 +395,14 @@ function sumEntries(entries, at, o) {
   const iso = t => (Number.isFinite(t) ? new Date(t).toISOString() : null);
   return { provider: 'claude', ...s, by_family: fam, first: iso(first), last: iso(last), files: null, at, age_s: Math.round((now - Date.parse(at)) / 1000) };
 }
-// the session a transcript file belongs to: <folder>/<sid>.jsonl, or a file under <folder>/<sid>/ (its subagents: the parent's)
-const sessionOf = rel => { const p = rel.split(/[\\/]/); return { folder: p[0], id: p.length === 2 ? p[1].replace(/\.jsonl$/, '') : p[1] }; };
+// the session a transcript file belongs to: <folder>/<sid>.jsonl (main: its own thread's), or a file under <folder>/<sid>/ (its subagents: the parent's)
+const sessionOf = rel => { const p = rel.split(/[\\/]/), main = p.length === 2; return { folder: p[0], id: main ? p[1].replace(/\.jsonl$/, '') : p[1], main }; };
+const addFile = (g, s, x) => { g.e.push(...x.e); if (s.main) g.main.push(...x.e); return g; };   // g.e: every entry of the session; g.main: its own thread's
+// a session's own requests in [since, until): how many, the cache reads they caused, the model of the first
+const mainOf = (entries, since = -Infinity, until = Infinity) => { const mine = entries.filter(e => e[0] >= since && e[0] < until);
+  return { calls: mine.length, cache_read: mine.reduce((n, e) => n + e[1], 0), model: mine[0]?.[9] ?? null }; };
 /** usage-context S1a: the window's account entries grouped by session. o: { cacheFile, since, until?, now? } -> { at, age_s, projectsDir (S1c: where a session's transcript is), total (the
- *  headline: readAccountUsage's sums), sessions: [{ id, folder, files, ...sums (sumEntries) }] (only sessions with an entry in the window) } | null */
+ *  headline: readAccountUsage's sums), sessions: [{ id, folder, files, ...sums (sumEntries), main (mainOf) }] (only sessions with an entry in the window) } | null */
 export function accountSessions(o) {
   const c = cacheOf(o.cacheFile);
   if (!c) return null;
@@ -394,15 +410,15 @@ export function accountSessions(o) {
   for (const [f, x] of Object.entries(c.files)) {
     if (!x.e.length) continue;
     const s = sessionOf(path.relative(c.projectsDir, f)), k = s.folder + '/' + s.id;
-    const g = by.get(k) || { ...s, files: 0, e: [] }; g.files++; g.e.push(...x.e); by.set(k, g);
+    const g = by.get(k) || { folder: s.folder, id: s.id, files: 0, e: [], main: [] }; g.files++; by.set(k, addFile(g, s, x));
   }
-  const sessions = [...by.values()].map(({ e, ...g }) => { const { provider: _p, files: _f, at: _a, age_s: _s, ...sum } = sumEntries(e, c.at, o); return { ...g, ...sum }; }).filter(g => g.messages);
+  const sessions = [...by.values()].map(({ e, main, ...g }) => { const { provider: _p, files: _f, at: _a, age_s: _s, ...sum } = sumEntries(e, c.at, o); return { ...g, ...sum, main: mainOf(main, o.since, o.until) }; }).filter(g => g.messages);
   const total = sumEntries(Object.values(c.files).flatMap(x => x.e), c.at, o);
   return { at: c.at, age_s: total.age_s, projectsDir: c.projectsDir, total, sessions };
 }
 const SESS = new WeakMap();   // the cache read -> its sessions' entries: one pass per cache, every run a lookup and a sum of its own
-/** usage-context S1a2: every session's entries in the account cache -> Map(session id -> entries [ts, cacheR, cacheC, input, output, weighted,
- *  usd, family, thinking]), subagent files under their parent (sessionOf); null no cache. usageOfRun's o.sessions (a run sums its span) */
+/** usage-context S1a2: every session's entries in the account cache -> Map(session id -> { e: entries [ts, cacheR, cacheC, input, output, weighted,
+ *  usd, family, thinking, model], subagent files under their parent (sessionOf), main: its own thread's alone }); null no cache. usageOfRun's o.sessions (a run sums its span) */
 export function sessionUsage(cacheFile) { const c = cacheOf(cacheFile); return c ? sessionsOf(c) : null; }
 /** sessionUsage on fs.promises, for a dashboard request (no sync fs call in a GET, META-DASH-ASYNC): the same memo per cache read */
 export async function sessionUsageA(cacheFile) {
@@ -420,8 +436,7 @@ function sessionsOf(c) {
   const m = new Map();
   for (const [f, x] of Object.entries(c.files)) {
     if (!x.e.length) continue;
-    const id = sessionOf(path.relative(c.projectsDir, f)).id, g = m.get(id);
-    if (g) g.push(...x.e); else m.set(id, [...x.e]);
+    const s = sessionOf(path.relative(c.projectsDir, f)); m.set(s.id, addFile(m.get(s.id) ?? { e: [], main: [] }, s, x));
   }
   SESS.set(c, m); SESS_AT.set(m, c.at);
   return m;

@@ -14,23 +14,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { code, codeLoad, CODE_SUBS, mapMessage } from '../engine/dash/pages/code.mjs';
+import { setPauses } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mapData } from '../engine/lib/codemapdata.mjs';
-import { drawGraphMap } from '../engine/lib/codemapgraph.mjs';
+import { drawGraphMap, graphMapPage } from '../engine/lib/codemapgraph.mjs';
 import { foldedUse } from './helpers/usestore-fixture.mjs';
 import crypto from 'node:crypto';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { codeAt } from '../engine/lib/codecli.mjs';
+import { codeAt, codeCmd } from '../engine/lib/codecli.mjs';
 import { handOverTime } from '../engine/lib/codetime.mjs';
 import { foldTime } from '../engine/lib/codetimestore.mjs';
 
 test.after(cleanTmp);
+process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
 const WEEKS = Array.from({ length: 26 }, (_, i) => new Date(Date.parse('2026-05-29T12:00:00Z') + i * 7 * 86400e3).toISOString().slice(0, 10));
 const ramp = (a, b) => WEEKS.map((_, i) => Math.round(a + (b - a) * i / 25));
 const row = (file, o) => ({ file, lines: 100, tokens: 1240, test_tokens: 0, per_line: 12.4, lang: 'javascript', growth: ramp(80, 100), delta: 20, pct: 25, churn_90d: 300, rel_churn: 3, commits_90d: 4, fan_in: 2, importance: 50, fix_first: 60, fixes_365d: 3, ...o });
-const base = o => ({ project: 'kestrel', index: { at: '2026-11-20T12:00:00Z', sha: 'abc123def456' }, total: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, w1m: 5.383003, w200k: 26.915015, added_30d: 6100, hotspot: 'engine/dash/server.mjs' }, ...o });
+const base = o => ({ project: 'kestrel', index: { at: '2026-11-20T12:00:00Z', sha: 'abc123def456' }, total: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, w1m: 5.383003, w200k: 26.915015, net_30d: -1200, hotspot: 'engine/dash/server.mjs' }, ...o });
 const LIST = { sort: 'importance', folder: '', folders: [['engine', 300], ['engine/dash', 40], ['tests', 252]], limit: 2, matched: 783, shown: 2, size: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, tests_pct: 35, per_line: 54.7, w1m: 5.383003, w200k: 26.915015 },
   rows: [row('engine/dash/server.mjs', { lines: 2180, delta: 640, pct: 41, churn_90d: 3900, importance: 98 }), row('docs/notes.md', { lang: 'markdown', fan_in: null, fan_in_why: 'not a graph language', importance: 97 })] };
 
@@ -38,7 +40,7 @@ test('K3 the summary and Files: at most 4 numbers; the table with growth sparkli
   const h = code(base({ sub: 'files', list: LIST }));
   assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'heat', 'map']);
   assert.equal((h.match(/class="subnum/g) || []).length, 4);
-  assert.match(h, /id="code-sum"[^]*98,400[^]*lines[^]*~5\.4M[^]*tokens · 5\.4 x a 1M window · 27 x 200k[^]*\+6,100[^]*lines added in 30 days[^]*server\.mjs[^]*top hotspot/);
+  assert.match(h, /id="code-sum"[^]*98,400[^]*lines[^]*~5\.4M[^]*tokens · 5\.4 x a 1M window · 27 x 200k[^]*<b class="mono">-1,200<\/b><span class="small mute">lines in 30 days, net<\/span>[^]*server\.mjs[^]*top hotspot/);
   assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs<\/span><\/td><td data-label="lines" class="num">2,180<\/td><td data-label="tokens" class="num">~1\.2k<\/td><td data-label="26 w" class="num"><span class="mono cspark" aria-hidden="true">[▁-█]{26}<\/span> \+41 %<\/td><td data-label="churn 90 d" class="num">3,900<\/td><td data-label="fan-in" class="num">2<\/td><td data-label="importance" class="num">98<\/td><td data-label="fixes 365 d" class="num">3<\/td><td data-label="fix first" class="num">60<\/td><\/tr>/);
   assert.match(h, /data-id="docs\/notes\.md"[^]*?<td data-label="fan-in" class="num"><span class="mute" title="not a graph language">n\/a<\/span><\/td>/, 'no graph language: n/a, the reason as its title');
   assert.match(h, /data-act="code-sort" data-sort="importance" aria-pressed="true"[^]*data-sort="fix_first" aria-pressed="false">fix first<[^]*data-sort="lines" aria-pressed="false"/);
@@ -95,6 +97,9 @@ test('K3 Growth: lines per top-level area over 26 weeks and the 10 fastest-growi
   assert.match(h, /class="tchart" data-chart="code-growth"[^]*data-series="engine"[^]*data-series="tests"/);
   assert.equal((h.match(/data-act="code-file" data-id="engine\/f\d\.mjs"/g) || []).length, 10);
   assert.match(h, /id="code-fastest"[^]*engine\/f0\.mjs[^]*\+100/);
+  // +1,064 of a file with 2,927 lines added and 1,863 deleted stood under "the most lines added"
+  assert.match(h, /id="code-fastest"><h3>Fastest growing <span class="mute small">lines grown over 26 weeks, net<\/span>/);
+  assert.match(code(base({ sub: 'growth', days: null })), /id="code-growth"[^]*not built yet<\/span> the growth over time [^]*the next tick<\/span> starts it\)/, 'an index with no such part: said, no empty chart, and it comes though main stands still');
 });
 
 test('K4 Heat: the three outlier lists, size, growth and churn charts; the oversized fixture file is past the fence', () => {
@@ -104,10 +109,11 @@ test('K4 Heat: the three outlier lists, size, growth and churn charts; the overs
   for (const k of ['size', 'growth', 'churn']) assert.match(h, new RegExp(`id="code-heat-${k}"`));
   assert.match(h, /id="code-heat-size"[^]*class="wobar out" data-act="code-file" data-id="engine\/huge\.mjs"/);
   assert.doesNotMatch(h, /class="wobar out" data-act="code-file" data-id="engine\/m\d\.mjs"/);
+  assert.match(h, /id="code-heat-growth"><h3>Fastest growing <span class="mute small">lines grown over 26 weeks, net · past the fence/);
 });
 
 // code-heat S3: where the time goes (codetimestore.mjs), as /api/code?part=heat returns it
-const TIME = { window: { days: 7, from: '2026-11-26', to: '2026-12-02' }, as_of: '2026-12-02T11:30:00.000Z',
+const HEAT_NOW = Date.parse('2026-12-02T12:00:00Z'), TIME = { window: { days: 7, from: '2026-11-26', to: '2026-12-02' }, as_of: '2026-12-02T11:30:00.000Z',
   kinds: { dash: { profiles: 12, wall_us: 34200000, idle_us: 30000000, busy_us: 4200000, counted: true, interval_us: 10000 } },
   fns: [{ kind: 'dash', file: 'engine/dash/server.mjs', name: 'route', line: 2280, self_us: 900000, total_us: 2100000, share: 900000 / 4200000 },
     { kind: 'dash', file: 'engine/lib/records.mjs', name: 'loadState', line: 40, self_us: 300000, total_us: 1500000, share: 300000 / 4200000 }] };
@@ -116,10 +122,10 @@ test('code-heat S3 Heat: "Where the time goes" heads the view, the top functions
   const card = none.match(/<div class="card" id="code-heat-time">[^]*?<\/div>/)?.[0];
   assert.ok(card, 'the card is there with no store'); assert.ok(none.indexOf('id="code-heat-time"') < none.indexOf('id="code-heat-size"'), 'it heads the view');
   assert.match(card, /not measured yet \(`norn code time`\)/); assert.doesNotMatch(card.replace(/<[^>]*>/g, ''), /\d/, 'never a zero');
-  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: TIME }));
+  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: TIME }), { now: HEAT_NOW });
   assert.ok(h.indexOf('id="code-heat-time"') < h.indexOf('id="code-heat-size"'));
-  assert.match(h, /<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days \(2026-11-26 to 2026-12-02\), as of 2026-12-02 11:30 · share = self time over the kind&#39;s busy time<\/span><\/h3>/);
-  assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="function"><span class="mono small">route<\/span><\/td><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs:2280<\/span><\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td><td data-label="share of busy" class="num">21\.4 %<\/td><\/tr><tr data-act="code-file" data-id="engine\/lib\/records\.mjs"/);
+  assert.match(h, /<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days, as of 11:30 · share = self time over that process&#39;s busy time<\/span><\/h3>/);
+  assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="function"><span class="mono small">route<\/span><\/td><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs:2280<\/span><\/td><td data-label="process">dash<\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td><td data-label="share of busy" class="num">21\.4 %<\/td><\/tr><tr data-act="code-file" data-id="engine\/lib\/records\.mjs"/);
   assert.match(code(base({ sub: 'heat', time: { ...TIME, kinds: { dash: { ...TIME.kinds.dash, counted: false } } } })), /measured with the call counters off/);
   assert.match(code(base({ sub: 'heat', index: null, total: null, time: TIME })), /id="code-heat-time"[^]*route[^]*id="code-heat-index"[^]*not built yet/, 'no index: the time still shows');
   assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'heat', 'map'], 'still four views');
@@ -129,7 +135,7 @@ test('code-heat S13: the time table prints N samples for a samples kind\'s rows 
   const SK = 'file:py-spy:samples', t = { ...TIME, kinds: { ...TIME.kinds, [SK]: { profiles: 1, wall_us: 36, idle_us: 0, busy_us: 36, counted: false, interval_us: null, unit: 'samples' } },
     fns: [...TIME.fns, { kind: SK, file: 'game/main.py', name: 'inner', line: 2, self_us: 10, total_us: 20, share: 10 / 36 }] };
   const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: t }));
-  assert.match(h, /data-id="game\/main\.py" tabindex="0"><td data-label="function"><span class="mono small">inner<\/span><\/td><td data-label="file"><span class="mono small">game\/main\.py:2<\/span><\/td><td data-label="self" class="num">10 samples<\/td><td data-label="total" class="num">20 samples<\/td><td data-label="share of busy" class="num">27\.8 %<\/td>/);
+  assert.match(h, /data-id="game\/main\.py" tabindex="0"><td data-label="function"><span class="mono small">inner<\/span><\/td><td data-label="file"><span class="mono small">game\/main\.py:2<\/span><\/td><td data-label="process">file:py-spy:samples<\/td><td data-label="self" class="num">10 samples<\/td><td data-label="total" class="num">20 samples<\/td><td data-label="share of busy" class="num">27\.8 %<\/td>/);
   assert.match(h, /900\.0 ms<\/td>/, 'the us kind\'s rows stay in ms');
   const words = h.match(/file:py-spy:samples: [^;·]*/)[0];
   assert.equal(words, 'file:py-spy:samples: 1 profile, busy 36 samples (no sampling rate given: shares only) ');
@@ -138,6 +144,23 @@ test('code-heat S13: the time table prints N samples for a samples kind\'s rows 
   assert.match(code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: ft })), /id="code-file-time">self 250\.0 ms · total 400\.0 ms in the last 7 days \(dash\) · file:py-spy:samples: 10 samples self \(no sampling rate given: counts, not time\)<\/p>/);
   const only = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: { ...ft, kinds: [], self_us: 0, total_us: 0, fns: [] } }));
   assert.match(only, /id="code-file-time">file:py-spy:samples: 10 samples self \(no sampling rate given: counts, not time\)<\/p>/, 'no us kind: no 0 ms');
+});
+
+test('Heat and the drawer: the seconds of a kind of which one run in N is timed are an estimate of all runs; the line says from what, and each number carries ~', () => {
+  const tick = { profiles: 138, wall_us: 142333300000, idle_us: 1200000, busy_us: 142332100000, counted: false, interval_us: 1000, unit: 'us', every: 4 };
+  const t = { ...TIME, kinds: { ...TIME.kinds, tick }, fns: [{ kind: 'tick', file: 'engine/lib/standing.mjs', name: 'read', line: 485, self_us: 6585031000, total_us: 6585040000, share: 0.0463 }, ...TIME.fns] };
+  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: t }), { now: HEAT_NOW });
+  assert.match(h, /dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on; tick: busy about 142332\.1 s against idle 1\.2 s in all runs, estimated from 138 profiles \(one run in 4\) taken with the call counters off · the last 7 days, as of 11:30 · ~ = estimated for all runs · share = /);
+  assert.match(h, /standing\.mjs:485<\/span><\/td><td data-label="process">tick<\/td><td data-label="self" class="num">~6,585,031 ms<\/td><td data-label="total" class="num">~6,585,040 ms<\/td>/);
+  assert.match(h, /server\.mjs:2280<\/span><\/td><td data-label="process">dash<\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td>/, 'every run of the dashboard is timed: measured');
+  // records.mjs:358 stood there three times, with 4.1 %, 1.6 % and 13.7 % of busy, and nothing said that each was another process (2026-12-24)
+  const twice = code(base({ sub: 'heat', time: { ...t, fns: [{ kind: 'tick', file: 'engine/lib/records.mjs', name: 'loadState', line: 40, self_us: 5787097000, total_us: 5787097000, share: 0.041 }, ...TIME.fns] } }));
+  assert.match(twice, /records\.mjs:40<\/span><\/td><td data-label="process">tick<\/td>[^]*?>4\.1 %<[^]*records\.mjs:40<\/span><\/td><td data-label="process">dash<\/td>[^]*?>7\.1 %</, 'one function in two processes: each row names its own');
+  const file = { ...row('engine/a.mjs', { lines: 12 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: 'abc123def456', partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fixes_na: null };
+  const ft = { measured: true, kinds: ['dash', 'tick'], self_us: 250000, total_us: 400000, estimated: true, samples: {}, stale: false, fns: [['a', 2, null, 200000, 250000]], lines: [[3, 200000]] };
+  const dr = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: ft }));
+  assert.match(dr, /id="code-file-time">self ~250\.0 ms · total ~400\.0 ms in the last 7 days \(dash, tick\), estimated: not every run is timed<\/p>/);
+  assert.match(dr, /line 2 · ~200\.0 ms self · ~250\.0 ms total<[^]*<span class="mono small">3<\/span> <span class="small mute">~200\.0 ms<\/span>/);
 });
 
 // code-heat S7: the ranked list (coderank.mjs, rank.json's rows with a reading) and the sessions (codetimestore.mjs sessionsAt), as part=heat returns them
@@ -152,10 +175,12 @@ const RANKED = { v: 1, commit: 'abc123def456', as_of: '2026-12-02T10:00:00.000Z'
 const SESS = [{ file: 'C:/s/state/code/time/sessions/2026-12-02T09-00-00-dash.cpuprofile', at: '2026-12-02T09:00:00.000Z', cmd: 'dash', seconds: 30, busy_us: 4000000, top: ['engine/dash/server.mjs', 'route', 2280, 900000, 2100000] }];
 test('code-heat S7 Heat: the time, the ranked readings (chips, use in words, proof), the sessions, then the outlier lists; no rank: not built yet', () => {
   const pts = v => Array.from({ length: 9 }, (_, i) => ({ id: `engine/m${i}.mjs`, label: `engine/m${i}.mjs`, value: v + i }));
-  const h = code(base({ sub: 'heat', size: pts(100), growth: pts(10), churn: pts(40), time: TIME, rank: RANKED, sessions: SESS }));
+  const h = code(base({ sub: 'heat', size: pts(100), growth: pts(10), churn: pts(40), time: TIME, rank: RANKED, sessions: SESS }), { now: HEAT_NOW });
   const at = id => h.indexOf(`id="${id}"`);
   assert.ok(at('code-heat-time') >= 0 && at('code-heat-time') < at('code-heat-rank') && at('code-heat-rank') < at('code-heat-sessions') && at('code-heat-sessions') < at('code-heat-size'), 'time, ranked, sessions, then the outlier lists');
-  assert.match(h, /id="code-heat-rank"><h3>Ranked <span class="mute small">235 files measured at abc123def456, as of 2026-12-02 10:00 · use since 2026-11-01 \(31 days, 2,140 runs\) · time: not measured · 809 files not measured \(380 a test, 74 no counted process imports it\)/);
+  assert.match(h, /id="code-heat-rank"><h3>Ranked <span class="mute small">235 files measured at abc123def456, as of 10:00 · use of the last 7 days \(2,140 runs; counted since 2026-11-01 UTC\) · time: not measured · 809 files not measured \(380 a test, 74 no counted process imports it\)/);
+  const timed = { ...RANKED, measured: { ...RANKED.measured, time: { since: '2026-11-03', as_of: '2026-12-02T09:00:00.000Z' } } };
+  assert.match(code(base({ sub: 'heat', size: [], growth: [], churn: [], rank: timed })), / · time of the last 7 days \(counted since 2026-11-03 UTC\) · 809 files/, 'the runs and the times are of the last 7 days, the dates of the stores');
   const tr = f => h.match(new RegExp(`<tr data-act="code-file" data-id="${f.replace(/[./]/g, '\\$&')}"[^]*?</tr>`))?.[0] ?? '';
   assert.match(tr('engine/lib/policy.mjs'), /chip[^"]*">split<[^]*900[^]*called in 3 of 2,140 runs[^]*loadPolicy[^]*specPolicy/, 'split: its hot functions');
   assert.match(tr('engine/lib/old.mjs'), /chip[^"]*">delete<[^]*300[^]*called in 0 of 2,140 runs/);
@@ -171,7 +196,7 @@ test('code-heat S7 Heat: the time, the ranked readings (chips, use in words, pro
   assert.match(none, /id="code-heat-size"[^]*Biggest/, 'the outlier lists still render under it');
 });
 
-test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and hottest lines with their text; stale: totals only; not measured: the reason', () => {
+test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and hottest lines with their text, and how much of the total they hold; stale: totals only; not measured: the reason', () => {
   const file = { ...row('engine/a.mjs', { lines: 12 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: 'abc123def456', partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fixes_na: null };
   const text = ['// a', 'export function a() {', '  return 1;', '}', 'export function b() {', `  return '${'x'.repeat(100)}';`, '}'].join('\n') + '\n';
   const fns = [['a', 2, null, 200000, 250000], ['b', 5, null, 50000, 50000], ...Array.from({ length: 7 }, (_, i) => [`f${i}`, 8 + i, null, 1000 - i, 1000])];
@@ -182,6 +207,9 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
   assert.match(h, /id="code-file-time-fns"><li><span class="mono small">a<\/span> <span class="small mute">line 2 · 200\.0 ms self · 250\.0 ms total<\/span><\/li><li><span class="mono small">b<\/span>/);
   assert.equal((h.match(/id="code-file-time-fns">[^]*?<\/ul>/)[0].match(/<li>/g) || []).length, 8, 'at most 8 functions');
   assert.match(h, /id="code-file-time-lines"><li><span class="mono small">3<\/span> <span class="small mute">200\.0 ms<\/span> <code>return 1;<\/code><\/li><li><span class="mono small">6<\/span> <span class="small mute">50\.0 ms<\/span> <code>return &#39;x{72}…<\/code><\/li>/, 'the line\'s text, cut at 80 characters');
+  assert.doesNotMatch(h, /code-file-time-now/, 'the list holds the whole time: nothing to add');
+  const part = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: { ...ft, estimated: true, self_us: 55757000, fns: fns.slice(0, 2) }, source: { file: 'engine/a.mjs', text } }));
+  assert.match(part, /id="code-file-time">self ~55,757 ms[^<]*<\/p><p class="small mute" id="code-file-time-now">functions and lines below: the file as it is now, ~250\.0 ms of the self time; other versions of it ran the rest<\/p><ul class="tlist" id="code-file-time-fns">/);
   const st = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: { ...ft, stale: true, fns: [], lines: [] }, source: { file: 'engine/a.mjs', text } }));
   assert.match(st, /id="code-file-time">self 250\.0 ms · total 400\.0 ms in the last 7 days \(dash\) · the file changed since it was measured: totals only<\/p>/);
   assert.doesNotMatch(st, /code-file-time-fns|code-file-time-lines/);
@@ -192,7 +220,7 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
 test('code-heat S9 the drawer starts with "What it is for": the header (12 lines, then show all), its source line, Owns, Called by; no header says so; no graph says so', () => {
   const file = { ...row('engine/a.mjs', { lines: 40 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: null };
   const text = Array.from({ length: 14 }, (_, i) => `line ${i + 1} <of> the header`).join('\n');
-  const m = { file: 'engine/a.mjs', header: { from: 1, to: 14, text }, source: 'engine/a.mjs:1-14', owns: ['a', 'b', '+3 more'], called_by: [{ area: 'engine/dash', files: 3 }, { area: 'tests', files: 1 }], graph_why: null };
+  const m = { file: 'engine/a.mjs', header: { from: 1, to: 14, text }, source: 'engine/a.mjs:1-14', owns: ['a', 'b', '+3 more'], called_by: [{ area: 'engine/dash', files: 3 }, { area: 'tests', files: 1 }], owns_why: null, called_why: null };
   const h = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: m }));
   assert.match(h, /<div class="cfhead">[^]*?<\/div><span class="spacer"><\/span><button[^]*?<\/button><\/div><h4>What it is for<\/h4><p class="small" id="code-file-meaning"[^>]*>line 1 &lt;of&gt; the header<br>[^]*line 12 &lt;of&gt; the header<\/p><details><summary class="small">show all \(14 lines\)<\/summary><p class="small"[^>]*>line 13 &lt;of&gt; the header<br>line 14 &lt;of&gt; the header<\/p><\/details>/, 'first in the drawer, the text escaped, 12 lines then show all');
   assert.doesNotMatch(h.match(/id="code-file-meaning"[^>]*>[^]*?<\/p>/)[0], /line 13/);
@@ -200,9 +228,11 @@ test('code-heat S9 the drawer starts with "What it is for": the header (12 lines
   assert.match(h, /id="code-file-called"[^]*<h4>Time<\/h4>/, 'before the rest of the drawer');
   const short = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: { from: 2, to: 3, text: 'one\ntwo' }, source: 'engine/a.mjs:2-3' } }));
   assert.doesNotMatch(short, /show all/); assert.match(short, /id="code-file-meaning"[^>]*>one<br>two<\/p><p class="small mute mono" id="code-file-meaning-src"[^>]*>engine\/a\.mjs:2-3<\/p>/);
-  const none = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: null, source: null, owns: null, called_by: null, graph_why: 'norn-code is not built' } }));
+  const none = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: null, source: null, owns: null, called_by: null, owns_why: 'no code graph (norn-code is not built)', called_why: 'no code graph (norn-code is not built)' } }));
   assert.match(none, /<h4>What it is for<\/h4><p class="small mute" id="code-file-meaning">this file has no header comment<\/p><p class="small" id="code-file-owns"[^>]*>Owns: no code graph \(norn-code is not built\)<\/p><p class="small" id="code-file-called"[^>]*>Called by: no code graph \(norn-code is not built\)<\/p>/);
   assert.doesNotMatch(none, /code-file-meaning-src/);
+  const table = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, called_by: null, called_why: 'not grouped (the area table: no code-areas.json at c0ffee)' } }));
+  assert.match(table, /Owns: <span class="mono">a<\/span>[^]*id="code-file-called"[^>]*>Called by: not grouped \(the area table: no code-areas\.json at c0ffee\)<\/p>/, 'a graph without an area table: each line says its own reason');
   const empty = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, owns: [], called_by: [] } }));
   assert.match(empty, /Owns: no exported name<\/p>[^]*Called by: no file imports it<\/p>/);
 });
@@ -226,6 +256,37 @@ test('code-heat S3 codeAt: part=heat carries the top functions (null with no sto
   const ft = (await at('&part=file&file=lib%2Fx.mjs')).time;
   assert.deepEqual([ft.measured, ft.stale, ft.self_us, ft.fns[0][0], ft.lines[0]], [true, false, 200000, 'a', [3, 200000]]);
   assert.equal((await at('&part=file')).time, null, 'no file named: no time');
+});
+
+// the tick starts what was never built though main stands still (codeindex.test.mjs tickCode): the banner said "when the sha moves" above a
+// body that said "the next tick starts it"
+const UNBUILT = sub => code(base({ sub, index: null, total: null, list: null, days: null, rank: null, map: null, areas: null, summary_switch: 'on' })).replace(/<[^>]+>/g, '');
+const signalsSay = state => { const err = []; assert.equal(codeCmd(['signals', 'a.mjs', '--state', state], { out: () => {}, err: s => err.push(s), where: f => ({ project: null, state: f.state }) }), 2); return err; };
+test('nothing built yet: every view, the map\'s frame and `norn code signals` say the next tick starts it, and none that main has to move first', () => {
+  for (const sub of ['files', 'growth', 'heat', 'map']) {
+    assert.match(UNBUILT(sub), /No code index yet\. norn code history builds it from git; the next tick starts it\./, sub);
+    assert.doesNotMatch(UNBUILT(sub), /moves|is newer/, sub);
+  }
+  assert.match(UNBUILT('heat'), /the ranked readings \(`norn code rank --write`; once the index is there, the next tick starts it\)/, 'it ranks the index: one tick later');
+  assert.match(UNBUILT('map'), /the import-graph map \(`norn code history` or `norn code map` draws it from the code graph; the next tick starts it\)[^]*the areas' inputs \(`norn code summary` reads them; the next tick starts it\)/);
+  const state = path.join(mkTmp('meta-code-none-'), 'state');
+  assert.equal(graphMapPage(state).body, 'No graph map yet: `norn code history` draws it (the next tick starts it).');
+  assert.deepEqual(signalsSay(state), ['error: code signals: none stored yet (`norn code history` writes them; the next tick starts it)']);
+});
+
+// a tick ends before every step under Pause everything, the code index included: the page promised the next one all the same
+test('nothing built yet under Pause everything: the first tick after the pause starts it, on every view and in `norn code signals`', t => {
+  setPauses([{ project: 'kestrel', pause: 'all' }]); t.after(() => setPauses([]));
+  for (const sub of ['files', 'growth', 'heat', 'map']) {
+    assert.match(UNBUILT(sub), /No code index yet\. norn code history builds it from git; the first tick after the pause starts it\./, sub);
+    assert.doesNotMatch(UNBUILT(sub), /next tick/, sub);
+  }
+  assert.match(UNBUILT('files'), /the file index \(`norn code history` writes it; the first tick after the pause starts it\)/);
+  assert.match(UNBUILT('heat'), /the ranked readings \(`norn code rank --write`; once the index is there, the first tick after the pause starts it\)/);
+  assert.match(UNBUILT('map'), /draws it from the code graph; the first tick after the pause starts it\)[^]*reads them; the first tick after the pause starts it\)/);
+  const state = path.join(mkTmp('meta-code-paused-'), 'state'); fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'all', by: 'owner', why: 'a long build', at: '2026-12-23T10:00:00Z' }));
+  assert.deepEqual(signalsSay(state), ['error: code signals: none stored yet (`norn code history` writes them; the first tick after the pause starts it)']);
 });
 
 test('K3 Map: the import-graph map in an iframe sandboxed to scripts only on /code-map/; none drawn: the not-built text and no iframe; n/a: the reason', () => {
@@ -289,6 +350,22 @@ test('RM-a-93 S3 Map: the Map card\'s line says both computers when a copy was j
   assert.match(cards['engine/lib'], /written 2026-12-01 at <span class="mono">abc123def456<\/span> by claude-sonnet-5-5 at home b/);
   assert.match(cards.app, /written by a person on 2026-11-30 at home b/);
   assert.doesNotMatch(cards['engine/dash'], /at home/, 'this home\'s own text names no home');
+});
+
+test('every time on the page is the reader\'s: at 20:00 in UTC-6 an index of 01:01Z is from 19:01 today, never from tomorrow', () => {
+  const at = '2026-12-24T01:01:13Z', page = o => code(base({ index: { at, sha: 'abc123def456' }, ...o }), { now: Date.parse('2026-12-24T02:00:00Z') });
+  process.env.TZ = 'America/Chicago';
+  try {
+    assert.match(page({ sub: 'files', list: LIST }), /index at abc123def456, 19:01 · importance/);
+    const heat = page({ sub: 'heat', size: [], growth: [], churn: [], time: { ...TIME, window: { days: 7, from: '2026-12-18', to: '2026-12-24' }, as_of: at }, rank: { ...RANKED, as_of: '2026-12-23T05:46:00Z' }, sessions: [{ ...SESS[0], at: '2026-12-23T05:30:00Z' }] });
+    assert.match(heat, /the last 7 days, as of 19:01 · share/);
+    assert.match(heat, /files measured at abc123def456, as of 12-22 23:46 · use/);
+    assert.match(heat, /<td data-label="date">12-22 23:30<\/td>/);
+    const map = page({ sub: 'map', map: { at, sha: 'abc123def456', commit: SA, files: 783, areas: 21, bands: 60, edges: 2400, na: null }, areas: [{ ...SUMS[1], at }], summary_switch: 'on' });
+    assert.match(map, /import-graph map at <span class="mono">abc123def456<\/span>, 19:01 · 783 files/);
+    assert.match(map, /written 2026-12-23 at <span class="mono">/);
+    assert.doesNotMatch(heat + map, /2026-12-24/);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('code-heat S11 codeAt: part=map carries the areas of the stored inputs (readAreas) and the switch', async () => {

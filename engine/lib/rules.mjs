@@ -5,7 +5,7 @@
 // slop / tests check reports; null = unknown, said plainly). The repeat detector clusters the same correction said 2-3+ times
 // (directives the owner still means, once per supersede chain, none Norn wrote; overruled decisions; feedback memories) into ONE ranked
 // approval card with a drafted enforcement, or, when they are near copies of one directive, a card to fold them; Norn never installs
-// a hook, test or gate itself. Drift: a rule that names a hook none of which exists, a policy-generated line the policy now
+// a hook, test or gate itself. Drift: a rule that says it is enforced and nothing names by what, a policy-generated line the policy now
 // contradicts, a line marked as the policy's that the policy does not write, a rule pointing at a path that is gone. State per rule:
 // prose -> repeated (n) -> enforced -> retired (gone from the files since a remembered scan: <state>/instructions/rules.json, a cache,
 // not a record). Every finding is an advisory record.
@@ -23,16 +23,17 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
 import { atomicWrite } from './atomic.mjs';
-import { frontOf } from './instrchecks.mjs';
-import { generatedLines, policyMark, withDefaults } from './policy.mjs';
+import { frontOf, proseLines } from './instrchecks.mjs';
+import { generatedLines, merged, policyMark } from './policy.mjs';
+import { executorExtra } from './executors.mjs';
 import { readText, readTextA } from './fsnap.mjs';
-import { dupMatch } from './dupdirs.mjs';
+import { dupMatch, machineMade, APPROVAL_RE } from './dupdirs.mjs';
 import { NID } from './nid.mjs';
 import { ordersInForce } from './inforce.mjs';
-import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
+import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered, suiteFile } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
 import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
-import { slopChecks } from './slop/host.mjs';
+import { breakChecks } from './slop/host.mjs';
 import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -49,7 +50,6 @@ const words = s => String(s).toLowerCase().match(/[a-z0-9]+/g) || [];
 const content = s => new Set(words(s).filter(x => x.length >= 4 && !STOP.has(x)).map(x => x.replace(/(?:ing|ed|es|s)$/, '')));
 const jac = (a, b) => { let n = 0; for (const x of a) if (b.has(x)) n++; return { n, j: n / ((a.size + b.size - n) || 1) }; };
 const clean = l => l.replace(/<!--[\s\S]*?-->/g, '').replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
-const proseLines = text => { let fence = false; const out = []; String(text).split(/\r?\n/).forEach((t, i) => { if (/^\s*(```|~~~)/.test(t)) { fence = !fence; return; } if (!fence) out.push({ n: i + 1, text: t }); }); return out; };
 // the declared home: the root instruction files first, then rules, prompts, skills / agents, user files, memory, directives last
 const HOME_RANK = { repo: 0, import: 1, rule: 2, rules: 2, checkin_extra: 3, prompt: 3, agent: 4, skill: 4, user: 5, memory: 6, 'memory-topic': 7, directive: 8 };
 const rank = h => (HOME_RANK[h.kind] ?? (String(h.kind).endsWith('-source') ? 3 : 5));
@@ -59,7 +59,10 @@ const SOURCE = 'REPORT meta-practice s.5.0 (the rule ledger)', REG_SOURCE = 'PLA
 // shared words): below it the best line shares a few common words, not the correction (the data: the repeat-detect lane notes)
 export const RULE_MATCH_J = 0.15;
 
-/** the rule lines of the hand-written rows + active directives: [{ path, row, kind, line, raw, text }] */
+// what a relay writes in front of the owner's words: "Owner 2026-12-01 ~11:55 CST, chat with the directing session, verbatim: ", "The owner, 2026-11-30, in the Norn chat: "
+const RELAYED = /\b(?:[Tt]he )?[Oo]wner\b[^"'“:.]{0,20}?(?:\d{1,4}-\d\d|\d{1,2} [A-Z][a-z]{2})(?:[^"'“:.]|[:.](?=\S)){0,160}:\s/g;
+
+/** the rule lines of the hand-written rows + active directives: [{ path, row, kind, line, raw, text, said? }] (said: a directive's text without the relay's headers) */
 export function ruleLines(rows, items = {}) {
   const out = [];
   for (const r of rows.filter(x => x.exists !== false && !x.generated && x.chars <= 2_000_000 && /\.(md|txt)$/i.test(x.path))) {
@@ -73,16 +76,17 @@ export function ruleLines(rows, items = {}) {
       for (const x of parts) out.push({ path: fwd(r.path), row: r.id ?? null, kind: r.kind, line: n, raw: x, text: clean(x) });
     }
   }
-  for (const d of ordersInForce(items, Date.now()).filter(i => RULE_RE.test(i.data?.text || '')))
-    out.push({ path: `records:${d.id}`, row: null, kind: 'directive', line: null, raw: d.data.text, text: clean(d.data.text).slice(0, 400) });
+  for (const d of ordersInForce(items, Date.now()).filter(i => RULE_RE.test(i.data?.text || ''))) { const t = clean(d.data.text);
+    out.push({ path: `records:${d.id}`, row: null, kind: 'directive', line: null, raw: d.data.text, text: t.slice(0, 400), said: t.replace(RELAYED, '').slice(0, 400) }); }
   return out.filter(x => x.text.length >= 8);
 }
 
-/** the same rule in several lines: a shared 6-word run, or >= 70 % of the content words (>= 4 each) -> groups of line indexes */
+/** the same rule in several lines: a shared 6-word run, or >= 70 % of the content words (>= 4 each) -> groups of line indexes. A directive counts by what the owner said:
+ *  four different orders were "the same rule in 4 places" by the header they were relayed with */
 function groups(lines) {
   const parent = lines.map((_, i) => i), find = i => (parent[i] === i ? i : (parent[i] = find(parent[i]))), join = (a, b) => { parent[find(a)] = find(b); };
-  const sh = new Map(), cs = lines.map(l => content(l.text));
-  lines.forEach((l, i) => { const ws = words(l.text); for (let k = 0; k + 6 <= ws.length; k++) { const key = ws.slice(k, k + 6).join(' '); if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
+  const sh = new Map(), said = lines.map(l => l.said ?? l.text), cs = said.map(content);
+  said.forEach((t, i) => { const ws = words(t); for (let k = 0; k + 6 <= ws.length; k++) { const key = ws.slice(k, k + 6).join(' '); if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
   const byWord = new Map();
   cs.forEach((c, i) => { if (c.size >= 4) for (const x of c) { if (!byWord.has(x)) byWord.set(x, []); byWord.get(x).push(i); } });
   cs.forEach((c, i) => { if (c.size < 4) return; const seen = new Set(); for (const x of c) for (const k of byWord.get(x)) if (k > i && !seen.has(k)) { seen.add(k); if (find(k) !== find(i) && jac(c, cs[k]).j >= 0.7) join(i, k); } });
@@ -92,7 +96,6 @@ function groups(lines) {
 }
 
 // ---------- what can enforce a rule ----------
-const testFile = f => /(?:^|\/)tests?\/|\.test\.|_test\.|(?:^|\/)test_/.test(f);
 const LINT_TOOLS = ['clippy', 'eslint', 'ruff', 'markdownlint', 'rustfmt', 'prettier', 'fmt --check'];
 /** { hooks, deny, githooks, tests, ci (workflow text), gates } of a project (hook / deny values are matched, never shown) */
 export function enforcers(p, { home = '', files = null } = {}) {
@@ -107,12 +110,14 @@ export function enforcers(p, { home = '', files = null } = {}) {
     for (const n of es.filter(n => !n.endsWith('.sample'))) out.githooks.push({ kind: 'git-hook', name: `git ${n} hook`, match: n.toLowerCase(), path: fwd(path.join(d, n)) });
   }
   const ls = files ?? [];
-  out.tests = ls.filter(x => testFile(x) && /test/i.test(path.posix.basename(x))).map(f => ({ kind: 'test', name: f, match: f.toLowerCase(), base: path.posix.basename(f).toLowerCase(), path: fwd(path.join(root, f)) }));
+  out.tests = ls.filter(suiteFile).map(f => ({ kind: 'test', name: f, match: f.toLowerCase(), base: path.posix.basename(f).toLowerCase(), path: fwd(path.join(root, f)) }));
   out.ci = ls.filter(f => /^\.github\/workflows\/.+\.ya?ml$/.test(f)).map(f => readText(path.join(root, f)) || '').join('\n').toLowerCase();
   // Norn's own gates: a record of each run exists in the state
   const st = p.state;
   out.gates.push({ kind: 'gate', name: 'norn slop check', re: /\bslop[- ]check\b|\bnorn slop\b/i, path: st ? fwd(path.join(st, 'slop', 'report.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'slop', 'report.json')); return j?.at ? { at: j.at, what: 'the daily slop check' } : null; } });
   out.gates.push({ kind: 'gate', name: 'norn tests check', re: /\btests check\b/i, path: st ? fwd(path.join(st, 'tests', 'advisories.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'tests', 'advisories.json')); return j?.at ? { at: j.at, what: 'the last merge tests check' } : null; } });
+  // the lock every start takes (a second writer is refused, exit 3); a refusal leaves no record, so when it last stopped one is not known
+  out.gates.push({ kind: 'gate', name: 'norn run: one writer per worktree', re: /\bone writer per (?:work)?tree\b/i, path: fwd(path.join(import.meta.dirname, 'wtlock.mjs')), fired: () => null });
   return out;
 }
 /** the newest finished CI run of main (<state>/ci-main.json) -> { at, what } | null */
@@ -159,13 +164,7 @@ export function repeats(texts) {
   }).filter(c => c.members.length >= 3 || (c.members.length >= 2 && c.repeat_words > 0))
     .sort((a, b) => b.members.length - a.members.length || b.repeat_words - a.repeat_words);
 }
-// Norn's own directives hold no owner words (each read where it is created): a card approval (data.card, approvalText), Fix all
-// (data.fixall, server /api/fixall), an audit hunk accept (audit.mjs acceptText), a fixer verdict (fixer.mjs verdictText). They share
-// their boilerplate, so they would cluster with each other.
-const APPROVAL_RE = /^(?:Enforce|Fold) \(advisory A-[0-9a-f]+/;
 const LEAD_ID = new RegExp(`^(${NID('[A-Z]+')}):`), ONE_ID = new RegExp(`^${NID('[A-Z]+')}$`);   // the id a card's item starts with; one id of an approval's list
-const MACHINE_RE = /^(?:Apply audit hunk \(advisory A-|Apply the fixer hunks of |Then close DIR-)/;
-const machineMade = i => !!(i.data.card || i.data.fixall) || APPROVAL_RE.test(i.data.text) || MACHINE_RE.test(i.data.text);
 // what the owner still means, once: a revoked or expired directive is no longer the owner's wish (an enforcement drafted from it would outlive
 // it), and a directive superseded by a newer DIR is an older wording of that DIR, which stands for the chain (done = carried out, still said)
 const stillMeant = (i, now) => i.state !== 'revoked' && !(i.data.expires_utc && Date.parse(i.data.expires_utc) <= now) && !/^DIR-/.test(i.superseded_by || '');
@@ -237,7 +236,7 @@ export function onceTracked(abs) {
 }
 
 // ---------- the register (H1) ----------
-/** a row's guarantor -> { on, ids: [{ id, on, gone, mode? }], path } read from each guarantor's own switch: a slop rule enabled and not
+/** a row's guarantor -> { on, ids: [{ id, on, gone, mode?, level? }], path } read from each guarantor's own switch: a slop rule enabled and not
  * shadow, a built-in hook rule (scope.mjs HOOK_RULES) on by its policy, a project hook rule (PH-, scope.mjs hookRules) by its mode (watch =
  * off; a path or content one also needs policy.dod.scope on: only then does the hook see Edit / Write), a test or CI file tracked in the
  * repo. No guarantor or no ids: off. A hook rule file that does not load: off, not gone (the scope hook refuses naming it) */
@@ -248,7 +247,7 @@ function guarantorOf(g, { p, files, slop }) {
   // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
   const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
-    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}) }; }   // a shadow rule reports, never holds: watch
+    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && r.level !== 'BLOCK' ? { level: r.level } : {}) }; }   // a shadow rule reports, never holds: watch; one below BLOCK holds nothing either: its level
     if (g.kind === 'hook' && /^PH-/.test(id)) {
       const m = ph(), r = m === 'bad' ? null : m.get(id);
       return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOn(p.policy)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
@@ -326,11 +325,11 @@ const proseFor = (R, l) => !!R?.reg && Object.entries(R.reg.prose).some(([src, q
 
 // ---------- the ledger ----------
 /**
- * rows (instructions discover, with ids) -> { rules, counts, advisories, cards, folders (H5: { F: files tracked under F }) }. o: { project, items, hints (lint: missing-path /
+ * rows (instructions discover, with ids) -> { rules, counts, advisories, cards, folders (H5: { F: files tracked under F }) }. o: { project, budget (the machine's), items, hints (lint: missing-path /
  * unknown-command), home, files (git ls-files of the repo, relative), remember (store the ids for "retired"), now, tracked (a path ->
  * was it ever in git history; default onceTracked) }
  */
-export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked } = {}) {
+export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked } = {}) {
   const E = enforcers(p, { home, files }), iso = new Date(now).toISOString(), R = registerScan(p, files);
   const lines = ruleLines(rows, items).filter(l => rowFor(R, l) || !proseFor(R, l));
   const rules = [], adv = [], taken = new Set();
@@ -339,7 +338,7 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   const insRow = abs => rows.find(r => lc(r.path) === lc(abs))?.id ?? null;
   const regRule = (x, g, found) => ({ register: { class: x.w.class, guarantor: x.w.guarantor ?? null, how: x.w.how ?? null, on: g.on, ids: g.ids }, ...(found && found.kind !== 'prose' ? { found } : {}) });
   const gEnf = (x, g) => ({ kind: x.w.guarantor?.kind ?? 'prose', target: x.w.guarantor?.ids.join(', ') || null, path: g.path, guarantor: true });
-  const gens = generatedLines(withDefaults({ policy: p.policy || {} }));
+  const gens = generatedLines(merged(budget, p.policy), executorExtra(p));   // as a Save of Settings writes them
   for (const ix of groups(lines)) {
     const ls = ix.map(i => lines[i]).sort((a, b) => rank(a) - rank(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
     // a group a register row covers is that row's rule (its id, its home first, its guarantor); else an unregistered rule (R-<hash>)
@@ -367,9 +366,9 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
       why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
     for (const l of ls) {
       if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
-        why: `says it is enforced (a hook / deny rule / gate) but no hook, deny rule, test or gate for it exists: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'add the enforcement it names, or drop the claim', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } }));
+        why: `says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'name what enforces it (a register row, or the check in the line), or drop the claim', kind: 'call', ways: ['Name what enforces it', 'Drop the claim'] } }));
       const k = policyMark(l.raw);
-      // the context lines alone: the executors and checkin lines also say what the machine budget holds, and gens is made without it
+      // the context lines alone: the checkin and executors lines also follow the machine's budget and accounts, so one that differs contradicts no policy
       if (k?.startsWith('context.') && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
         why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->`, kind: 'ready' } }));
     }
@@ -399,7 +398,7 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
       places: [placeOf(abs, s.line)], why: `a sentence of ${src} no register row covers: "${s.text.slice(0, 160)}"`, source: REG_SOURCE,
       fix: { tier: 'card', action: 'add a row (its class and guarantor), or quote it in the prose list if it states no rule', kind: 'call', ways: ['Add a row', 'It is prose'] } }));
   // H5: the breaks join, a hard stop's mark (the heading above its home line), the folders the rules' paths share
-  joinBreaks(rules, { refusals: p.state ? refusals(p.state) : [], checks: p.state ? slopChecks(p.state) : [], now }).forEach((r, i) => { rules[i] = r; });
+  joinBreaks(rules, { refusals: p.state ? refusals(p.state) : [], checks: p.state ? breakChecks(p.state) : [], now }).forEach((r, i) => { rules[i] = r; });
   const heads = new Map(), headOf = h => { const k = lc(h.path); if (!heads.has(k)) heads.set(k, (readText(h.path) ?? '').split(/\r?\n/)); return heads.get(k).slice(0, h.line).reverse().find(l => /^#{1,6}\s/.test(l)) ?? ''; };
   for (const r of rules) if (r.home?.line && !String(r.home.path).startsWith('records:') && HARD_RE.test(headOf(r.home))) r.hard = true;
   const folders = {};

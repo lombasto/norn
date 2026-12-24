@@ -1,7 +1,8 @@
 // META-GUARD R1 item 2 (DIR-23): where the week's tokens went - one row per (project, lane, stage): runs, tokens by type (input /
 // cache write / cache read / output - never summed: each has its own list price per model), list-price $ (usage-priced S1: each run's
 // tokens x its model's price), ~share of the weekly plan ($ / the budget's usd_per_pct; "~" always), outcomes (done / stopped / handoff,
-// merged = the merges the group's runs landed in: dlvmerge.mjs mergeRounds), tokens per merge; the top 5 spenders by $ with why (turns x mean context).
+// merged = the merges the group's runs landed in: dlvmerge.mjs mergeRounds), tokens per merge; the top 5 spenders by $ with why (its own turns x
+// their mean context, what its subagents read).
 // Derived only: run records + cost.mjs (usageOfRun) + standing.mjs (turns, the context split) + deliverable facts (cv.mjs). model-limits S2c:
 // each row names the catalogue families its runs ran on; the caller's readings (calib.readingsNow) ride along. usage-context S7c: one fact
 // per run (its runKey: model version, window, effort - models.mjs) summed by ONE cell sum (cellSum) into the lane / stage rows, the key rows
@@ -25,16 +26,16 @@ import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
 import { contextSources, fileReads, FILES_METHOD, M } from './guard.mjs';
 import { fwd } from './config.mjs';
 import { threadFile } from './chatact.mjs';
-import { runCounts, countsLine, BOOKKEEPING } from './runcount.mjs';
+import { runCounts, countsLine, hasRun } from './runcount.mjs';
 import { loadCatalogue, runKey } from './models.mjs';
 import { runChurn } from './sizing.mjs';
 import { median } from './plan.mjs';
+import { wtRel } from './readev.mjs';
 
 const DAY = 86400000;
 const OUTS = ['done', 'stopped', 'handoff'];
 const zero = () => ({ input: 0, cache_create: 0, cache_read: 0, output: 0, thinking: 0 });
 // code-tokens S7: a file a run read -> the project's file: relative to the run's worktree, else a lane / Claude Code worktree copy (readev.mjs), else the full path
-const wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
 function projectFile(file, wt) {
   const f = fwd(file), W = wt ? fwd(wt).replace(/\/+$/, '').toLowerCase() + '/' : null;
   return wtRel(f) ?? (W && f.toLowerCase().startsWith(W) ? f.slice(W.length) : f);   // a lane copy first: a main-checkout run reading state/<p>/wt/<lane>/x
@@ -68,10 +69,11 @@ function txHead(file, cache) {
 
 /**
  * The ONE cell sum (PLAN-effort 3.4: dyn-effort S4's `norn pick --report` calls it, no second sum). facts: one per run, as usageWeek builds
- * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (its project's and its round's id | null), turns,
- * effort_ran, churn (null: not read) }); keyOf(fact) -> a plain object. -> [{ key, runs, running, pieces (runcount.mjs: a hand-off chain inside the cell is one),
- * tokens, usd, pct, other_tokens, turns, turns_med, turns_max (of the runs whose turns are known; null none), ctx_mean (cache reads / turns of
- * those runs), churn (its facts' summed; null: none read), outcomes, merged, per_done ($ of
+ * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (its project's and its round's id | null), turns (the
+ * requests of its own thread, no subagent's; null: not known), main_read (the cache reads of those), effort_ran, churn (null: not read) }); keyOf(fact) -> a plain object.
+ * -> [{ key, runs, running, pieces (runcount.mjs: runs of the cell that continue one another are one),
+ * tokens, usd (null: none of its runs was measured), pct, other_tokens, turns, turns_med, turns_max (of the runs whose turns are known; null none), ctx_mean (the cache reads
+ * of those turns / their number), churn (its facts' summed; null: none read), outcomes, merged, per_done ($ of
  * all its runs / its done runs), per_merged, families, effort_differs }] in first-seen order
  */
 export function cellSum(facts, keyOf) {
@@ -82,21 +84,23 @@ export function cellSum(facts, keyOf) {
     if (!c) cells.set(id, c = { key, rs: [], running: 0, tokens: zero(), usd: 0, pct: null, other_tokens: 0, turns: 0, turnCr: 0, ts: [], churn: null,
       outcomes: { done: 0, stopped: 0, handoff: 0, other: 0 }, branches: new Set(), families: new Set(), effort_differs: 0 });
     c.rs.push(f.r);
+    if (f.tokens) c.read = true;
     if (f.family) c.families.add(f.family);
     if (f.state === 'running') c.running++; else c.outcomes[OUTS.includes(f.outcome) ? f.outcome : 'other']++;
     if (f.tokens) { for (const k of Object.keys(c.tokens)) c.tokens[k] += f.tokens[k]; c.usd += f.usd; }
     if (f.pct !== null) c.pct = (c.pct ?? 0) + f.pct;
     c.other_tokens += f.other_tokens;
-    if (f.tokens && f.turns) { c.turns += f.turns; c.turnCr += f.tokens.cache_read; c.ts.push(f.turns); }
+    if (f.turns) { c.turns += f.turns; c.turnCr += f.main_read; c.ts.push(f.turns); }
     if (f.churn !== null && f.churn !== undefined) c.churn = (c.churn ?? 0) + f.churn;
     if (f.merged) c.branches.add(f.merged);
     if (f.effort_ran && f.effort_ran !== f.key.effort) c.effort_differs++;
   }
-  return [...cells.values()].map(({ rs, branches, turnCr, ts, ...c }) => {
+  return [...cells.values()].map(({ rs, branches, turnCr, ts, read, ...c }) => {
     const n = branches.size;
-    return { ...c, turns_med: median(ts), turns_max: ts.length ? Math.max(...ts) : null, runs: rs.length, pieces: runCounts(rs, r => usdOf.get(r)).work.pieces, ctx_mean: c.turns ? turnCr / c.turns : null, outcomes: { ...c.outcomes, merged: n }, merged: n,
-      per_done: c.outcomes.done ? c.usd / c.outcomes.done : null,
-      per_merged: n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
+    if (!read) c.tokens = c.usd = null;   // no run of the cell was measured (a CLI that reports no tokens): not known, never 0
+    return { ...c, turns: ts.length ? c.turns : null, turns_med: median(ts), turns_max: ts.length ? Math.max(...ts) : null, runs: rs.length, pieces: runCounts(rs, r => usdOf.get(r)).work.pieces, ctx_mean: c.turns ? turnCr / c.turns : null, outcomes: { ...c.outcomes, merged: n }, merged: n,
+      per_done: read && c.outcomes.done ? c.usd / c.outcomes.done : null,
+      per_merged: read && n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
   });
 }
 // usage-speed S1: an ended run's transcript search, once - a run with none (pruned, never written) stat'ed every folder of the projects dir
@@ -107,8 +111,8 @@ function txOf(r, x) {
   const f = runTranscript(r, x.so); if (ended) x.cache.set(k, f); return f;
 }
 // one run's fact (cellSum's input): its usage, its key, its turns, the effort its transcript ran at. x: { p, ro, so (measureRun's o), merged, cat, perPct, cache,
-// money (no measureRun: a run with no end model is keyed by the model it asked for, not the one its transcript ran) }
-// a run's transcript reads: its measure (turns, the model it ran) and the effort it ran at; none in money mode
+// money (no measureRun) }
+// a run's transcript reads: its measure (the context of its first turn) and the effort it ran at; none in money mode
 function readsOf(r, u, x) {
   if (x.money) return { m: null, ran: null };
   const m = u.tokens ? measureRun(r, x.so) : null, tf = u.family === 'claude' && r.data?.effort ? m?.transcript ?? txOf(r, x) : null;
@@ -124,11 +128,11 @@ function churnOfRun(r, x) {
   const c = runChurn(r, prev, { projectsDir: x.so.projectsDir, cache: x.cache }).churn; if (ended) x.cache.set(k, c); return c;
 }
 function factOf(r, x) {
-  const d = r.data || {}, u = usageOfRun(r, x.ro), { m, ran } = readsOf(r, u, x), key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null });
+  const d = r.data || {}, u = usageOfRun(r, x.ro), { m, ran } = readsOf(r, u, x), key = runKey(r, { cat: x.cat, ran: u.main?.model });
   return { r, project: x.p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state,
     outcome: r.state === 'exited' ? r.end?.outcome : null, tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0,
     pct: u.tokens && u.family === 'claude' && x.perPct ? u.tokens.usd / x.perPct : null, other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0,
-    merged: x.merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: ran, churn: churnOfRun(r, x), account: u.family, why: u.why ?? null };   // account: whose plan bills it (claude | codex | provider | grok)
+    merged: x.merged.get(r.id) ?? null, turns: u.main?.calls || null, main_read: u.main?.cache_read ?? 0, turn1: m?.turn1 ?? null, effort_ran: ran, churn: churnOfRun(r, x), account: u.family, why: u.why ?? null };   // account: whose plan bills it (claude | codex | provider | grok)
 }
 // the cross: the same lane / agent on 2+ keys, its cells side by side (PLAN-effort S7c) - a pointer for routing, not a measurement
 function crossOf(facts) {
@@ -138,12 +142,13 @@ function crossOf(facts) {
     cells: cellSum(g, f => f.key).map(({ families: _f, ...x }) => ({ ...x, usd_per_turn: x.turns ? x.usd / x.turns : null, turns_per_piece: x.turns ? x.turns / x.pieces : null })).sort(byPlan) }))
     .filter(x => x.cells.length > 1).sort((a, b) => usd(b) - usd(a));
 }
-// a top spender: its key, the effort its transcript ran at when that is another, why it cost (turns x mean context, output and its thinking)
+// a top spender: its key, the effort its transcript ran at when that is another, why it cost (its own turns x their mean context, what its subagents
+// read, output and its thinking)
 function topOf(f) {
-  const ctx = f.turns ? f.tokens.cache_read / f.turns : null, t = f.tokens;
+  const t = f.tokens, ctx = f.turns ? f.main_read / f.turns : null, subs = f.turns ? t.cache_read - f.main_read : 0;
   return { id: f.r.id, project: f.project, lane: f.lane, stage: f.stage, key: f.key, ...(f.effort_ran && f.effort_ran !== f.key.effort ? { effort_ran: f.effort_ran } : {}),
     state: f.state, outcome: f.outcome, usd: f.usd, pct: f.pct, cache_read: t.cache_read, output: t.output, thinking: t.thinking, turns: f.turns, ctx_mean: ctx, turn1: f.turn1,
-    why: `${f.turns ?? '?'} turns x ~${M(ctx)} context${f.turn1 ? ` (turn 1 ${M(f.turn1)})` : ''}, output ${M(t.output)}${t.thinking ? ` (thinking ${M(t.thinking)})` : ''}` };
+    why: `${f.turns ? `${f.turns} turn${f.turns === 1 ? '' : 's'} x ~${M(ctx)} context` : 'turns not known'}${f.turn1 ? ` (turn 1 ${M(f.turn1)})` : ''}${subs ? `, its subagents read ${M(subs)} more` : ''}, output ${M(t.output)}${t.thinking ? ` (thinking ${M(t.thinking)})` : ''}` };
 }
 // --sources: one Claude run's context producers (per lane) and the files it read (per project file) added into prod / files
 function addSources(r, p, o, cache, prod, files) {
@@ -168,7 +173,7 @@ const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
 // the window's totals over the lane / stage rows, but for the merges: one merge lands the runs of several stages, so it stands in several rows (209 for
 // 173 in a week of one project); churn_share = the rows' churn / the window's cache reads (S3's footer)
 function totalsOf(out, facts) {
-  const sum = k => out.reduce((a, x) => a + (x[k] ?? 0), 0), t = { runs: sum('runs'), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
+  const sum = k => out.reduce((a, x) => a + (x[k] ?? 0), 0), t = { runs: sum('runs'), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens?.[k] ?? 0; return a; }, zero()),
     pct: out.some(x => x.pct !== null) ? sum('pct') : null, merged: new Set(facts.map(f => f.merged).filter(Boolean)).size, unmeasured: facts.filter(f => f.why).length,
     unpriced: facts.reduce((a, f) => (f.why ? { ...a, [f.why]: (a[f.why] ?? 0) + 1 } : a), {}), churn: out.some(x => x.churn !== null) ? sum('churn') : null };
   return { ...t, churn_share: t.churn !== null && t.tokens.cache_read ? t.churn / t.tokens.cache_read : null };
@@ -212,7 +217,7 @@ function sessionKey(s, kind, chat, dir, cat, cache) {
   const h = txHead(path.join(dir, s.folder, s.id + '.jsonl'), cache);
   return { ...runKey({ data: { model: chat?.model ?? null, effort: chat?.effort ?? h?.effort ?? null }, end: { model: h?.model ?? null } }, { cat }), kind };
 }
-const sessionRow = (s, project, key, perPct) => ({ id: s.id, project, folder: s.folder, key, calls: s.messages, cache_read: s.cache_read, by_family: s.by_family,
+const sessionRow = (s, project, key, perPct) => ({ id: s.id, project, folder: s.folder, key, calls: s.messages, main: s.main, cache_read: s.cache_read, by_family: s.by_family,
   tokens: { input: s.input, cache_create: s.cache_create, cache_read: s.cache_read, output: s.output, thinking: s.thinking },
   ctx_mean: s.messages ? (s.cache_read + s.cache_create + s.input) / s.messages : null, usd: s.usd, pct: perPct ? s.usd / perPct : null, first: s.first, last: s.last, files: s.files });
 /** the account headline split: runs (the runs table's Claude $), each project's hand sessions (rows), Norn chat (its thread's sessions, S1c), elsewhere
@@ -236,9 +241,9 @@ function outsideOf(parts, facts, o, since, now, perPct, cat, cache) {
   return { at: A.at, age_s: A.age_s, headline: { usd: H.usd, cache_read: H.cache_read, messages: H.messages, pct: perPct ? H.usd / perPct : null }, runs, hand, chat, elsewhere,
     run_sessions: runSess, residual: { usd: res, pct: H.usd ? res / H.usd * 100 : null }, sessions: sessions.sort(byUsd), chat_sessions: chatRows.sort(byUsd) };
 }
-// S1c: a hand / chat session as a cellSum fact - one piece of work, no outcome, its calls its turns - so its key row is summed as a run's is
+// S1c: a hand / chat session as a cellSum fact - one piece of work, no outcome, the calls of its own thread its turns - so its key row is summed as a run's is
 const sessionFact = s => ({ r: { kind: 'run', id: s.id, state: 'exited' }, family: s.key.family, key: s.key, state: 'exited', outcome: null, tokens: s.tokens, usd: s.usd, pct: s.pct,
-  other_tokens: 0, merged: null, turns: s.calls, effort_ran: null, churn: null });
+  other_tokens: 0, merged: null, turns: s.main.calls || null, main_read: s.main.cache_read, effort_ran: null, churn: null });
 
 // usage-context S1b: the account cache's sessions every ended Claude run is priced from - handed (STATUS: homeSessions) or read from the file
 // that also gives the sessions outside runs (norn usage, the Spend worker)
@@ -246,7 +251,7 @@ const sessionsOf = o => o.sessions ?? (o.accountFile ? sessionUsage(o.accountFil
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }], root?, state? (its folders: the sessions outside runs) }]; o: { now, week (bool: the plan's weekly window from
  * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, store (ctxitems openStore: an ended run on record is not read again),
- * sources (bool: read every run's transcript for its producers), money (bool: the $ only - no run's turns, context or transcript effort,
+ * sources (bool: read every run's transcript for its producers), money (bool: the $ only - no run's first turn, churn or transcript effort,
  * so no transcript of an ended run is read - it is its session: STATUS's top-keys line, usage-context S7d),
  * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line), accountFile (the account cache:
  * the ended Claude runs' sessions and the sessions outside runs; none = outside null), sessions (cost.mjs sessionUsage: the runs' sessions without
@@ -264,7 +269,7 @@ export function usageWeek(parts, o = {}) {
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);
-    const runs = inWin.filter(r => !BOOKKEEPING.includes(r.state));   // OVERVIEW-TRUTH (6): a queue entry is no run of the group
+    const runs = inWin.filter(hasRun);   // OVERVIEW-TRUTH (6): a queue entry is no run of the group
     const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project, sessions };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, `${p.project} ${d.id}`);   // DLV-1 of two projects is two merges
@@ -315,10 +320,10 @@ const dsh = o => `${o.done}/${o.stopped}/${o.handoff}`;
 function keyLines(u) {
   const L = ['model             effort   runs  pieces  turns  cache-r  cache-w  output  thinking  ctx/turn  done/stop/hand  ~plan     list $   $/done  $/merged (n)'];
   for (const r of u.models) {
-    const t = r.tokens;
-    L.push(`${((r.key.label ?? '-') + (r.kind === 'run' ? '' : ` [${r.kind}]`)).padEnd(17)} ${(r.key.effort ?? '-').padEnd(7)} ${String(r.runs).padStart(5)}  ${String(r.pieces).padStart(6)}  ${String(r.turns).padStart(5)}  ${M(t.cache_read).padStart(7)}  ${M(t.cache_create).padStart(7)}  `
-      + `${M(t.output - t.thinking).padStart(6)}  ${M(t.thinking).padStart(8)}  ${M(r.ctx_mean).padStart(8)}  ${dsh(r.outcomes).padEnd(14)}  ${pc(r.pct).padEnd(8)}  ${usd(r.usd).padStart(7)}  ${usd(r.per_done).padStart(7)}  `
-      + `${r.per_merged ? `${usd(r.per_merged.usd)} (${r.merged})` : '-'}${r.effort_differs ? `  (${r.effort_differs} ran at another effort)` : ''}${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
+    const t = r.tokens ?? {};
+    L.push(`${((r.key.label ?? '-') + (r.kind === 'run' ? '' : ` [${r.kind}]`)).padEnd(17)} ${(r.key.effort ?? '-').padEnd(7)} ${String(r.runs).padStart(5)}  ${String(r.pieces).padStart(6)}  ${String(r.turns ?? '-').padStart(5)}  ${M(t.cache_read).padStart(7)}  ${M(t.cache_create).padStart(7)}  `
+      + `${M(r.tokens && t.output - t.thinking).padStart(6)}  ${M(t.thinking).padStart(8)}  ${M(r.ctx_mean).padStart(8)}  ${dsh(r.outcomes).padEnd(14)}  ${pc(r.pct).padEnd(8)}  ${usd(r.usd).padStart(7)}  ${usd(r.per_done).padStart(7)}  `
+      + `${r.merged ? `${usd(r.per_merged?.usd)} (${r.merged})` : '-'}${r.effort_differs ? `  (${r.effort_differs} ran at another effort)` : ''}${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
   }
   L.push('', `Cross (a lane / agent that ran on 2+ keys, the ${Math.min(10, u.cross.length)} that spent most of ${u.cross.length}; --json: all): $ per turn, turns per piece, hand-offs, stops - a pointer, not a measurement`);
   for (const x of u.cross.slice(0, 10)) L.push(`- ${x.project} ${x.lane} / ${x.agent}: ` + x.cells.map(c => `${keyWords(c.key)} ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.usd_per_turn === null ? '-' : '$' + c.usd_per_turn.toFixed(3)}/turn, `
@@ -326,10 +331,10 @@ function keyLines(u) {
   if (!u.cross.length) L.push('- none: no lane / agent ran on two keys in the window');
   return L;
 }
-// usage-context S3: turns as median / max of the row's runs, the cache reads per turn, the hand-off churn (its continuations')
+// usage-context S3: turns as median / max of the row's runs, the cache reads per turn (both without the subagents'), the hand-off churn (its continuations')
 const tmm = r => (r.turns_med === null ? '-' : `${Math.round(r.turns_med)}/${r.turns_max}`);
 const laneLines = u => ['lane          stage    model       runs  turns med/max  ctx/turn  churn  input  cache-w  cache-r  output  ~plan     done/stop/hand  merged  per merged (cache-r / output)',
-  ...u.rows.map(r => { const t = r.tokens; return `${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${tmm(r).padStart(13)}  ${M(r.ctx_mean).padStart(8)}  ${M(r.churn).padStart(5)}  `
+  ...u.rows.map(r => { const t = r.tokens ?? {}; return `${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${tmm(r).padStart(13)}  ${M(r.ctx_mean).padStart(8)}  ${M(r.churn).padStart(5)}  `
     + `${M(t.input).padStart(5)}  ${M(t.cache_create).padStart(7)}  ${M(t.cache_read).padStart(7)}  ${M(t.output).padStart(6)}  ${pc(r.pct).padEnd(8)}  `
     + `${dsh(r.outcomes).padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
     + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`; })];
@@ -348,7 +353,7 @@ function outsideLines(o) {
 }
 /** text for `norn usage`; o.by: lane (the lane / stage table, default) | model (the runKey table and the cross) */
 export function formatUsageWeek(u, { by = 'lane' } = {}) {
-  const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
+  const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merge${u.totals.merged === 1 ? '' : 's'} of their work into main`];
   if (u.readings) L.push(readingsLine(u.readings));
   L.push(`  ${u.counts.text}${Object.entries(u.totals.unpriced).map(([w, n]) => ` · ${n} run${n === 1 ? '' : 's'} with ${w} (not priced)`).join('')}`);
   L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));
@@ -367,8 +372,9 @@ export function formatUsageWeek(u, { by = 'lane' } = {}) {
     if (!fr.length) L.push('- none: no Read in the window\'s transcripts');
     L.push(FILES_METHOD);
   }
-  L.push('', 'Tokens by type are never added up: each type has its own list price per model (engine/presets/prices/claude.json). ~plan = a run\'s list-price $ / the usage calibration (usd_per_pct).');
-  if (by === 'model') L.push('A key = the model version a run ran on (its end record), the window it asked for (1M) and the effort it asked for. Thinking is part of output, priced as output, shown apart. $/done = all the key\'s runs\' $ over its done runs. '
+  L.push('', 'Tokens by type are never added up: each type has its own list price per model (engine/presets/prices/claude.json). ~plan = a run\'s list-price $ / the usage calibration (usd_per_pct). '
+    + 'Turns and ctx/turn are a run\'s own: its subagents\' calls are in its tokens and its $, not in its turns.');
+  if (by === 'model') L.push('A key = the model version a run ran on (its own thread\'s, not its subagents\'), the window it asked for (1M) and the effort it asked for. Thinking is part of output, priced as output, shown apart. $/done = all the key\'s runs\' $ over its done runs. '
     + '[hand] = sessions in a project\'s folders on no run, [chat] = Norn\'s chat (its thread\'s sessions): keyed by the model of the first request and the recorded effort, runs = sessions.');
   return L.join('\n');
 }

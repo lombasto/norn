@@ -171,6 +171,25 @@ test('sched install refuses (exit 2): no registered project ("add a project firs
   }
 });
 
+// crontab is a program of this test, alone on the PATH beside git: no table of a user is read or written
+test('sched install --every <min>: only with install and from 5 to 120; the interval is in machine.json once the task is installed with it, a failed install changes nothing', () => {
+  const sb = sandbox(), mf = path.join(sb.root, 'local', 'machine.json'), sc = { kind: 'cron', name: 'meta-ootb-test-never-installed', interval_min: 15 };
+  fs.writeFileSync(mf, JSON.stringify({ ...sb.machine(), scheduler: sc, projects: [{ name: 'x', config: '${norn}/local/x.json' }] }));
+  fs.writeFileSync(path.join(sb.root, 'local', 'budget.json'), JSON.stringify({ max_claude_workers: 1, max_codex: 1, weekly_stop_pct: 50, usage_rate_cap_pct_per_h: 1 }));
+  for (const args of [['install', '--every', '4'], ['install', '--every', '121'], ['install', '--every', '7.5'], ['show', '--every', '30'], ['remove', '--every', '30'], ['--every', '30']]) {
+    const r = sb.run('sched', ...args); assert.equal(r.code, 2, args.join(' ')); assert.match(r.err, /--every <min> goes with sched install: a whole number from 5 to 120/);
+  }
+  // a crontab of its own from the first call on: git's folder is on this PATH and on Linux it holds the machine's real one
+  const tab = path.join(sb.t, 'tab'), crontab = body => fs.writeFileSync(path.join(sb.bin, 'crontab'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  crontab('echo "crontab: permission denied" >&2; exit 1');
+  assert.notEqual(sb.run('sched', 'install', '--every', '30').code, 0, 'no table to write'); assert.deepEqual(sb.machine().scheduler, sc);
+  if (WIN) return;   // a script is no program there
+  fs.writeFileSync(tab, '0 1 * * * theirs\n'); crontab(`if [ "$1" = -l ]; then /bin/cat '${tab}'; else /bin/cat > '${tab}.new' && /bin/mv '${tab}.new' '${tab}'; fi`);
+  const ok = sb.run('sched', 'install', '--every', '30'); assert.equal(ok.code, 0, ok.err); assert.match(ok.out, /installed \(every 30 min\)/);
+  assert.deepEqual(sb.machine().scheduler, { ...sc, interval_min: 30 }); assert.match(fs.readFileSync(tab, 'utf8'), /^0 1 \* \* \* theirs\n\*\/30 \* \* \* \* cd /);
+  assert.equal(sb.run('sched', 'install').code, 0); assert.equal(sb.machine().scheduler.interval_min, 30, 'an install without it keeps the interval');
+});
+
 // the generic role agents are installed under shared names: they go with the last project that uses them, and a same-named file the
 // user owns is theirs (never overwritten by project new, never deleted by project remove)
 test('remove: the shared role agents stay while another project uses them and go with the last; the user\'s own planner.md is never touched', () => {

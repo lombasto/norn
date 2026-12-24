@@ -2,7 +2,7 @@
 // (/testparts.mjs) and in node --test. The viewer highlights a test file with the vendored, pinned highlight.js (vendor/VENDOR.md),
 // numbers every line and marks the test's own line; it only shows text the server let through its repo guard (lib/testtimes.repoFile).
 import hljs from './vendor/highlight.min.js';
-import { esc } from './docs.mjs';
+import { esc, fmtDate } from './cells.mjs';
 
 /** the Tests tab's sub-views [id, label] (subviews.mjs: 3-4; the last merge check and the charts over time are part of
  *  Suite; test-diet S1: Run time = a run's wall time vs its test time, the cache's savings, policy.tests) */
@@ -42,7 +42,7 @@ export function codeView({ file, text, line = null, use = null }) {
 /** RM-a-92 S7: what the Code view's use cells are (use given: measured, changed since it was counted, or not measured) -> HTML | '' */
 const useWords = use => !use ? '' : `<span class="small mute" id="srcview-use">${!use.measured ? `not measured: ${esc(use.why)}`
   : use.stale ? 'changed since it was counted: line counts start again'
-  : `use in the last 7 days · ${use.runs.toLocaleString('en-US')} run${use.runs === 1 ? '' : 's'}${use.since ? ` · counted since ${esc(use.since.slice(0, 10))}` : ''}`}</span>`;
+  : `use in the last 7 days · ${use.runs.toLocaleString('en-US')} run${use.runs === 1 ? '' : 's'}${use.since ? ` · counted since ${fmtDate(use.since)}` : ''}`}</span>`;
 /** RM-a-92 S8: the viewer's views [id, label] - Code (the file), History (its commits, srchistory.mjs), Blame (a commit per group of lines) */
 export const SRC_VIEWS = [['code', 'Code'], ['history', 'History'], ['blame', 'Blame']];
 /** the viewer's head: the file, the line, read-only, the three views (the open one pressed and bold); in the Code view, what its use cells are */

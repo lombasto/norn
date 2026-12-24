@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { recordMarkdown } from '../engine/dash/ledger.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { recView, renderRecord } from '../engine/dash/pages/ledger.mjs';
+import { recView, recordHead, renderRecord } from '../engine/dash/pages/ledger.mjs';
 process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
 const NOW = Date.parse('2026-01-20T05:00Z');
@@ -63,6 +63,17 @@ test('Records: one chip row Directives / Decisions, state / age / lane filters, 
   const older = renderTab('records', { ...d, counts: C(45, 1, 45, 1, { alpha: 1 }) }, { project: 'demo', now: NOW });
   assert.match(older, /<h3>Directives <b>45<\/b><\/h3>/, 'a table counts the view, not the loaded rows'); assert.match(older, /data-act="sub-more">Show older \(40 more of 43\)/, 'one page (size) more');
   assert.equal(older.match(/data-act="sub-more"/g).length, 1, 'only the table with more rows than loaded');
+});
+
+// "over its lane usage-priced is archived on a": the chip names the PC that wrote the order, and read as the place of the archive, which was the other PC (23 December)
+test('the state of a record: the home that wrote it comes first, then the state, and the reason of an order that is over ends the line; in the drawer\'s head the reason comes last too', () => {
+  const words = h => h.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), over = { home: 'a', over: 'its lane usage-priced is archived' };
+  const d = { project: 'demo', directives: [row0('DIR-a-114', 'directive', 'active', 'price the tokens', { via: 'chat' }, over), row0('DIR-a-130', 'directive', 'active', 'small commits', { via: 'chat' }, { home: 'a' })], decisions: [], size: 40, counts: C(2, 0, 1, 1) };
+  const html = renderTab('records', d, { project: 'demo', now: NOW }), cell = id => words(html.match(new RegExp(`<tr id="rec-${id}"[\\s\\S]*?</td>\\s*<td>([\\s\\S]*?)</td>`))[1]);
+  assert.deepEqual([cell('DIR-a-114'), cell('DIR-a-130')], ['on a over its lane usage-priced is archived', 'on a active']);
+  const whole = rec('DIR-a-114', 'directive', 'active', { text: 'price the tokens', via: 'chat' }, over);
+  assert.match(words(renderRecord(whole, d, { now: NOW })), /state on a over its lane usage-priced is archived when /);
+  assert.equal(words(recordHead(whole)), 'DIR-a-114 directive over its lane usage-priced is archived');
 });
 
 test('the record drawer: the numbers, who cites it (links where each lives), the conflicts, violations as recorded, history', () => {

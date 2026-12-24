@@ -1,10 +1,11 @@
 // code-heat S9 (PLAN-code-heat 4.1): what a file is for, without a model. The author already wrote it: the module's header comment
 // (headerOf, pure: the first comment block after a shebang), shown with its exact lines so a reader can check it, next to what the file
 // owns (its exported top-level names, the code graph's symbols) and what calls into it (its direct importers counted per map area,
-// codemapgraph.mjs areaOf over the area table at the graph's commit; no table: called_by is null with the table's why). Nothing is
-// stored: the text is read from the blob at the asked sha each time (the drawer: the index's sha).
+// codemapgraph.mjs areaOf over the area table at the graph's commit). Nothing is stored: the text is read from the blob at the asked sha
+// each time (the drawer: the index's sha).
 // The graph is read with noIndex (a request path never starts norn-code's indexing), through the async readers (graphAtA, symbolsA: the
-// drawer's GET makes no sync read or process start); no graph: owns and called_by are null, with why.
+// drawer's GET makes no sync read or process start). An answer that is null says its own reason (owns_why, called_why), printed as it
+// is: a project with no area table read "no code graph" under the names that very graph had given.
 // `norn code meaning <file> [--json]` prints the same.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -63,29 +64,28 @@ export const topNames = defs => [...new Set(defs.filter(d => d.exported && d.kin
 const ownsOf = defs => { const names = topNames(defs); return names.length > MEANING.owns ? [...names.slice(0, MEANING.owns), `+${names.length - MEANING.owns} more`] : names; };
 
 /** what `file` (project-relative) is for at `sha` -> { file, header: { from, to, text } | null, source: '<file>:<from>-<to>' | null,
- *  owns: [name] | null, called_by: [{ area, files }] | null (most files first), graph_why: null | why owns / called_by are null }.
+ *  owns: [name] | null, called_by: [{ area, files }] | null (most files first), owns_why, called_why: null | why that one is null }.
  *  read: the graph's readers and the area table's (areas(g)), each answering a value or its promise (tests hand in their own) */
 export async function meaningOf({ state, repo, file, sha, read = { graphAt: graphAtA, symbols: symbolsA, areas: areaTableAtA } }) {
   const header = headerOf(await blobAt(repo, sha, file), langOf(file)), base = { file, header, source: header ? `${file}:${header.from}-${header.to}` : null };
-  const none = why => ({ ...base, owns: null, called_by: null, graph_why: why });
+  const none = why => ({ ...base, owns: null, called_by: null, owns_why: why, called_why: why });
   const g = repo ? await read.graphAt({ state, repo, at: sha, noIndex: true }) : { ok: false, why: 'no repo folder' };
-  if (!g.ok) return none(g.why);
+  if (!g.ok) return none(`no code graph (${g.why})`);
   const pre = g.prefix || '', gf = pre + file;
   if (!g.files.has(gf)) return none(`${file} is not in the code graph at ${String(g.stamp.commit).slice(0, 12)}`);
   const t = await read.areas(g), by = new Map();
   if (t.ok) for (const r of dependents(g, gf, { depth: 1, kinds: FAN_KINDS }).rows) if (r.file.startsWith(pre)) { const a = areaOf(r.file.slice(pre.length), t.rows); by.set(a, (by.get(a) ?? 0) + 1); }
   const called_by = t.ok ? [...by].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MEANING.areas).map(([area, files]) => ({ area, files })) : null;
   const s = await read.symbols({ state, repo, file: gf, at: g.stamp.commit });
-  return { ...base, owns: s.ok === false ? null : ownsOf(s.defs), called_by, graph_why: [s.ok === false ? s.why : null, t.ok ? null : `the area table: ${t.why}`].filter(Boolean).join('; ') || null };
+  return { ...base, owns: s.ok === false ? null : ownsOf(s.defs), called_by, owns_why: s.ok === false ? `not known (${s.why})` : null, called_why: t.ok ? null : `not grouped (the area table: ${t.why})` };
 }
 
 const filesWord = n => `${n} file${n === 1 ? '' : 's'}`;
 /** the printed form, one line a part (the drawer says the same) */
 export function meaningLines(m) {
   const head = m.header ? [`What it is for (${m.source})`, ...m.header.text.split('\n').map(l => `  ${l}`.replace(/\s+$/, ''))] : ['this file has no header comment'];
-  const why = m.graph_why ? `no code graph (${m.graph_why})` : 'no code graph';
-  return [...head, `Owns: ${m.owns === null ? why : m.owns.join(', ') || 'no exported name'}`,
-    `Called by: ${m.called_by === null ? why : m.called_by.map(x => `${x.area} (${filesWord(x.files)})`).join(', ') || 'no file imports it'}`].join('\n');
+  return [...head, `Owns: ${m.owns === null ? m.owns_why : m.owns.join(', ') || 'no exported name'}`,
+    `Called by: ${m.called_by === null ? m.called_why : m.called_by.map(x => `${x.area} (${filesWord(x.files)})`).join(', ') || 'no file imports it'}`].join('\n');
 }
 
 /** `norn code meaning <file> [--json]`; o.where(flags) -> { project, state }; shaOf(state): the index's sha (none: HEAD) -> exit code */

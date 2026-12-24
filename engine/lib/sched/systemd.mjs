@@ -5,7 +5,7 @@ const dq = s => `"${String(s).replace(/(["\\])/g, '\\$1')}"`;
 export function plan(o) {
   const dir = `${o.home}/.config/systemd/user`, svc = `${dir}/${o.name}.service`, tmr = `${dir}/${o.name}.timer`;
   const service = `[Unit]
-Description=${o.job === 'beat' ? 'Norn beat (main moved: fetch, latch the merged PRs, fill)' : 'Norn tick (norn status + one check-in per project)'}
+Description=${o.job === 'beat' ? 'Norn beat (main moved: fetch, latch the merged PRs, fill)' : 'Norn tick (the status of every project, a check-in where one is due)'}
 
 [Service]
 Type=oneshot

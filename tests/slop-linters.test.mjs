@@ -3,7 +3,9 @@
 // renders it inside the Rules view (still four views). Synthetic rows only; the rules dir and tools/ are the repo's own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { lintersView } from '../engine/lib/slop/linters.mjs';
+import { loadRules } from '../engine/lib/slop/check.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { GUARD_SUBS, guardPart, guardSummary } from '../engine/dash/guardparts.mjs';
 import { slopPage } from '../engine/dash/pages/slop.mjs';
@@ -18,14 +20,24 @@ const ROWS = () => guardRows({ holds: [hold([
 test('lintersView (S1): the real rules dir lists eslint 10.15.0 from tools/lint with a lock hash and LJ\'s levels', () => {
   const [t, ...more] = lintersView([]).tools;
   assert.deepEqual(more.map(m => m.tool), ['ast-grep', 'gitleaks'], 'the tool sets of TOOLS, then the pinned scanners (slop-secrets.test.mjs)');
-  assert.deepEqual([t.tool, t.set, t.version, t.rules], ['eslint', 'lint', '10.15.0', ['LJ']]);
+  assert.deepEqual([t.tool, t.set, t.version, t.rules], ['eslint', 'lint', '10.15.0', ['G1', 'LJ']], 'G1 measures each function with it');
   assert.match(t.lock, /^[0-9a-f]{12}$/);
   for (const r of ['no-unused-vars', 'no-duplicate-imports', 'no-debugger', 'no-console', 'no-warning-comments', 'no-restricted-properties']) assert.ok(t.levels.BLOCK.includes(r), r);
-  assert.deepEqual(t.levels.WARN, ['*']); assert.deepEqual(t.levels.shadow, ['*']);
+  assert.deepEqual(t.levels.WARN, ['G1', '*']); assert.deepEqual(t.levels.shadow, ['*']);
   assert.deepEqual([t.open.n, t.could_not_run], [0, []]);
 });
 
-test('lintersView (S2): a could-not-run row lands under its tool with its why; its other findings count per rule; a non-lint rule stays out', () => {
+// "ast-grep not pinned · rule none" stood there: npm calls the tool @ast-grep/cli, and the rules that run it are of kind ast, not lint
+test('the ast-grep set: its pinned version and every rule that runs it, each rule under its own level', () => {
+  const v = lintersView([{ id: 'S-a1', rule: 'K2', msg: 'an empty catch' }]), t = v.tools.find(x => x.tool === 'ast-grep');
+  const pinned = JSON.parse(fs.readFileSync(new URL('../tools/ast/package.json', import.meta.url), 'utf8')).dependencies['@ast-grep/cli'], ids = loadRules().filter(r => r.tool === 'ast-grep').map(r => r.id);
+  assert.deepEqual([t.version, t.rules, t.open.n], [pinned, ids, 1]); assert.ok(ids.length > 1);
+  assert.deepEqual([t.levels.BLOCK.includes('K2'), t.levels.WARN.includes('K19'), t.levels.shadow.includes('T4')], [true, true, true]);
+  const li = slopPage({ sub: 'rules', rules: { rows: [], n: 0, linters: v } }).split('id="slop-lint-ast-grep"')[1].split('id="slop-lint-gitleaks"')[0].replace(/<[^>]+>/g, '');
+  assert.match(li, new RegExp(`ast-grep ${pinned.replaceAll('.', '\\.')} \\(tools/ast, lock [0-9a-f]{8} · rules ${ids.join(', ')}\\)`));
+});
+
+test('lintersView (S2): a could-not-run row lands under its tool with its why; its other findings count per rule; a rule that runs no tool stays out', () => {
   const t = lintersView(ROWS()).tools[0];
   assert.deepEqual(t.could_not_run, [{ id: 'S-f3', rule: 'LJ', why: 'the eslint install failed (no network)', branch: 'norn/a/demo' }]);
   assert.equal(t.open.n, 2);

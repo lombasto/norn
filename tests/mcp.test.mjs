@@ -308,7 +308,7 @@ test('prompts: controller + checkin packs; norn_boot returns the pack and a stat
   assert.match(text(boot), /NORN CONTROLLER/); assert.equal(boot.structuredContent.digest.to_act, 1); assert.ok(!('needs_you' in boot.structuredContent.digest), 'one name: to_act, never needs_you');
   assert.deepEqual(boot.structuredContent.digest.running, []);
   assert.equal(boot.structuredContent.digest.digest.questions.length, 1, 'NORN-WATCH S1: the resume digest beside to_act');
-  assert.match(text(boot), /Ended without a clean successor/);
+  assert.match(text(boot), /without a clean successor/);
   await m.tool('norn_pause', { mode: 'all' });
   assert.ok(fs.existsSync(path.join(s, 'PAUSED')));
   await m.tool('norn_pause', { resume: 'all' });
@@ -373,8 +373,8 @@ test('settings get / dry-run / set through policy validation; ledger tail; check
   assert.ok(!set.isError, text(set));
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'local', 'budget.json'))).max_claude_workers, 3);
   const pol0 = JSON.parse(fs.readFileSync(pf, 'utf8')).policy;   // META-PROFILE-BUG R1: only the changed key, never the defaults
-  assert.ok(!(await m.tool('norn_settings', { set: { key: 'policy.cadence.checkin_interval_min', value: 20 } })).isError);
-  assert.deepEqual(JSON.parse(fs.readFileSync(pf, 'utf8')).policy, { ...pol0, cadence: { checkin_interval_min: 20 } });
+  assert.ok(!(await m.tool('norn_settings', { set: { key: 'policy.checkin.debounce_min', value: 20 } })).isError);
+  assert.deepEqual(JSON.parse(fs.readFileSync(pf, 'utf8')).policy, { ...pol0, checkin: { debounce_min: 20 } });
   const bad = await m.tool('norn_settings', { set: { key: 'no_such_setting', value: 1 } });
   assert.equal(bad.isError, true); assert.equal(bad.structuredContent.code, 2);
   assert.deepEqual((await m.tool('norn_status', { view: 'ledger', tail: 2 })).structuredContent.lines, ['l2', 'l3']);   // lane-collide S2a: norn_ledger is a view

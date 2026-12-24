@@ -7,14 +7,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { discover, matches, instructionsView, sessionsOn, harnessRows } from '../engine/lib/instructions.mjs';
+import { discover, matches, instructionsView, formatInstructions, sessionsOn, harnessRows } from '../engine/lib/instructions.mjs';
 import { staticChecks, CHECKS, memoryDir } from '../engine/lib/instrchecks.mjs';
 import { memoryOf, MEMORY_DEFAULT, memoryEnv, launchParts } from '../engine/lib/launchpolicy.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { insPart } from '../engine/dash/insparts.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { TIERS } from '../engine/lib/advisory.mjs';
 
+process.env.TZ = 'UTC';   // the managed line says local time: pin the zone these expectations are written in
 after(cleanTmp);
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
 const fwd = p => p.replace(/\\/g, '/');
@@ -110,7 +112,16 @@ test('memory checks 1-6: limit, encoding, long entries, pointers + names, frontm
   assert.ok(by(f, 4).some(x => /11-11/.test(x.why)), 'title and file name disagree');
   assert.ok(by(f, 4).some(x => /orphan\.md/.test(x.why)), 'a topic file in no index');
   assert.ok(by(f, 5).some(x => /orphan\.md|norn-paused/.test(x.why)));
-  assert.ok(by(f, 6).some(x => x.places[0].line === 7 && /AGENTS\.md/.test(x.why)));
+  // listed under both files: "AGENTS.md L9 restates AGENTS.md:9" named no memory file
+  assert.ok(by(f, 6).some(x => x.places[0].line === 7 && x.why.startsWith('MEMORY.md:7 restates AGENTS.md:9 (')), by(f, 6).map(x => x.why).join('\n'));
+});
+
+// "2 topic file(s) lack type or modified" named two files that have both: Claude Code writes them one level down, under metadata:
+test('memory check 5: a topic file holds its type and modified at the top or under metadata:, and counts as feedback either way', () => {
+  const { p, home, mem, items } = fx();
+  w(path.join(mem, 'nested.md'), '---\nname: nested\ndescription: "Short: one rule"\nmetadata: \n  node_type: memory\n  type: feedback\n  modified: 2026-11-17T19:17:29.080Z\n---\nNested.\n');
+  assert.deepEqual(by(staticChecks(discover(p, { home, git: false }), { project: p, home, items }), 5).map(x => x.why),
+    ['2 topic file(s) lack `type` or `modified`: norn-paused-2026-11-09.md, orphan.md', '2 feedback topic file(s) of 4']);
 });
 
 test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain, twins, Claude-only root, Moved: stubs', () => {
@@ -153,6 +164,16 @@ test('prose checks 14-19 and agents / hooks / harness checks 21-23 (keys only, n
   assert.ok(!f.some(x => x.check === 20), 'check 20 is P5');
 });
 
+// the worked example in prompts/CHECKIN.md stood among "3 history lines", and its three lane names were to be deleted: another project has closed lanes of those names
+test('checks 16 and 17 leave out an indented example under a list item, but no nested list; the count says what it counts', () => {
+  const { p, repo, home, items } = fx();
+  w(path.join(repo, 'AGENTS.md'), ['# Agents', '- Write ids bare (RUN-146). Example:', '', '      RUN-146 measured old-lane-7.', '      - old-lane-7: 2.4 s on 2026-01-02', '', '      Briefs: `notes/old-lane-7/`',
+    '  An open question is no longer asked twice.', '', '  - after a blank line, but no example: old-lane-7', ''].join('\n'));
+  const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items }), at = n => by(f, n).filter(x => fwd(x.places[0].file).endsWith('/repo/AGENTS.md')).map(x => [x.places.map(y => y.line), x.why]);
+  assert.deepEqual(at(16), [[[2, 8], '2 line(s) with a date, a run id, "was X" or "no longer" in an always-loaded file']]);
+  assert.deepEqual(at(17), [[[10], 'names lane old-lane-7, which the records show closed']]);
+});
+
 test('home checks 24-28 (H2): a rule in a note, a note no index names, an @-imported note, a misplaced nested rule, nested delivery not measured', () => {
   const root = mkTmp('meta-homechk-'), state = mkTmp('meta-homechk-state-'), home = mkTmp('meta-homechk-home-');
   w(path.join(root, 'CLAUDE.md'), '# Root\n@docs/agents/c.md\n\n- `docs/agents/a.md`: read it before you touch the queue.\n');
@@ -173,7 +194,10 @@ test('home checks 24-28 (H2): a rule in a note, a note no index names, an @-impo
   const mis = one(27);
   assert.match(mis.places[0].file, /web\/CLAUDE\.md$/); assert.equal(mis.places[0].line, 2, 'only the line that names a path outside web/; a path inside or one that exists nowhere is no finding');
   const nd = one(28, /web\/CLAUDE\.md$/);
-  assert.equal(nd.severity, 'count'); assert.match(nd.why, /not measured/);
+  assert.equal(nd.severity, 'count'); assert.equal(nd.why, 'not measured: no record says which runs changed files in web/');
+  // the load record counts the runs that got the file; the finding is the same one when the count moves
+  const seen = n => { const rows = discover(p, { home, git: false }); rows.find(r => /web\/CLAUDE\.md$/.test(r.path)).record = { loaded: n, runs: 30, days: 7 }; return staticChecks(rows, { project: p, home }).find(x => x.check === 28 && /web\/CLAUDE\.md$/.test(x.places[0].file)); };
+  assert.equal(seen(12).why, 'not measured: 12 of 30 runs got CLAUDE.md in 7 days, but no record says which runs changed files in web/'); assert.equal(seen(12).id, nd.id); assert.equal(seen(13).id, nd.id);
 });
 
 test('check 23 sits on the adapter that holds the rules, at its family line (bug 3: it sat on AGENTS.md L1)', () => {
@@ -186,14 +210,14 @@ test('check 23 sits on the adapter that holds the rules, at its family line (bug
   assert.match(by(f, 23).find(x => /Claude Code/.test(x.why)).places[0].file, /harness\/claude\.mjs$/);
 });
 
-test('Context (the checks page, Per file) shows findings in place (severity chips, counts, fix) and the managed line; fixed since last scan', () => {
+test('Context (the checks page, Per file) shows findings in place (severity chips, counts, fix) and the managed line: how many of the findings before the last change are gone, and since when', () => {
   const { p, home, repo } = fx();
-  const v = instructionsView(p, { home, git: false, standing: null, remember: true });
+  const scan = at => instructionsView(p, { home, git: false, standing: null, remember: true, now: Date.parse(at) }), v = scan('2026-11-14T10:00:00Z');
   assert.ok(v.findings.length > 10 && v.managed.files === v.rows.length);
   assert.equal(v.managed.memory.worker, 'off');
-  const html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');   // META-UX-BUILD S4: the checks page + Per file
+  const { rows } = insPart(v, 'files'), html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, rows, sub, limit: 1000 }, {})).join('');   // META-UX-BUILD S4: the checks page + Per file
   assert.match(html, /id="ins-managed"/);
-  assert.match(html, /files scanned/);
+  assert.match(html, /files scanned/); assert.doesNotMatch(html, /fixed since/, 'the first scan has nothing to compare with');
   assert.match(html, /memory loaded by/);
   assert.match(html, /chip bad">high/);
   assert.match(html, /id="ins-findings"/);
@@ -203,13 +227,19 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
   assert.ok(groups.size < v.findings.length, 'the toy has a check with several lines in one file');
   assert.match(html, /<details class="insgroup[^"]*"><summary>[\s\S]*?C\d+[\s\S]*?<\/summary>/);
   assert.ok(v.findings.every(f => f.surface), 'each finding carries its check title');
+  assert.ok(html.includes(`Checks 1-${Math.max(...Object.keys(CHECKS).map(Number), 20)} (free, no model call). Read-only: a finding names the fix, nothing is edited.`), 'the card names every check that runs, 20 (never read) too');
   // each file row names its open findings (a chip)
-  const r1 = v.rows.find(r => r.findings > 0);
+  const r1 = rows.find(r => r.findings > 0);
   assert.match(html, new RegExp(`id="ins-row-${r1.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${r1.findings} finding`));
   assert.ok(html.includes(v.findings[0].fix.action.slice(0, 20).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')));
   fs.writeFileSync(path.join(repo, 'AGENTS.md'), '# Agents\nRun the tests.\n');
-  const v2 = instructionsView(p, { home, git: false, standing: null, remember: true });
+  const v2 = scan('2026-11-20T10:00:00Z'), v3 = scan('2026-12-01T10:00:00Z');   // v3: nothing changed since v2
   assert.ok(v2.managed.fixed > 0 && v2.managed.open < v.managed.open);
+  // "2 fixed since the last scan (2026-12-08 18:11Z)" stood on a page whose last scan was minutes old: the time is that of the findings compared with
+  for (const x of [v2, v3]) {
+    assert.match(renderTab('context', { ...x, sub: 'checks' }, {}), new RegExp(` · ${x.managed.fixed} fixed since (?:2026-)?11-14 10:00 · memory loaded by `));
+    assert.match(formatInstructions(x), new RegExp(`findings open, ${x.managed.fixed} fixed since 14 Nov 10:00; memory: `));
+  }
 });
 
 // META-TEND P1-VISUAL (REPORT 5.3 views 2, 3, 5): the shared stack / bars widgets and the three pictures on real view data
@@ -240,8 +270,8 @@ test('Context sits in Health beside Usage; the tab draws what one session loads,
   const v = instructionsView(p, { home, git: false, standing, now: Date.parse('2026-11-14T12:00:00Z') });
   assert.deepEqual(MORE.find(g => g[0] === 'Health')[1], ['spend', 'slop', 'tests', 'code', 'context'], 'Context in Health beside Spend, Slop, Tests and Code (UX review 2)');
   assert.ok(!MORE.find(g => g[0] === 'History')[1].includes('context'));
-  // file map data: every row has loads per day and one state of four
-  assert.ok(v.rows.every(r => typeof r.loads_day === 'number' && ['fresh', 'stale', 'conflict', 'generated-stale'].includes(r.map_state)));
+  // file map data: every file a session's start loads has its loads per day, a file a run opens or gets later none without a record; one state of four
+  assert.ok(v.rows.every(r => (typeof r.loads_day === 'number') === !['on-read', 'on-demand'].includes(r.load) && ['fresh', 'stale', 'conflict', 'generated-stale'].includes(r.map_state)));
   assert.equal(v.rows.find(r => r.name === 'AGENTS.md' && /repo\/AGENTS\.md$/.test(r.path)).map_state, 'conflict', 'a memory line restates it (check 6)');
   // memory map: index -> topics, broken links, entries in no index, the gauge, last opened / changed
   const m = v.memory_map;

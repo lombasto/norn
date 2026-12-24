@@ -7,7 +7,8 @@
 //   role    a coordinator role (check-in major / minor by its tick class; the adopt read = audit)
 //   stage   the stage says it (MERGE; PLAN / SPEC; DIAG; REVIEW; DOCS / PUBLISH)
 //   agent   the role agent: *-planner = planning, *-runner = docs, *-implementer = implementation (critical on a policy critical lane)
-//   policy  the policy table routes the executor (+ model / effort) to this class (the first in table order when several)
+//   policy  the policy table names the run's agent for this class, or, for a run without a lane stage, its executor (+ model / effort; the first in
+//           table order when several). A stage's executor says nothing: seven runs that built something read "Review", for the review row names that CLI
 //   default none of these: implementation
 import { WORK_CLASSES } from './policy.mjs';
 import { isMergeStage } from './usageguard.mjs';
@@ -35,15 +36,20 @@ export function workClass(d = {}, pol = {}) {
   if (/(^|-)planner$/.test(a)) return { class: 'planning', basis: 'agent' };
   if (/(^|-)runner$/.test(a)) return { class: 'docs', basis: 'agent' };
   if (/(^|-)implementer$/.test(a)) return { class: (pol.critical_lanes || []).includes(d.lane) ? 'critical_implementation' : 'implementation', basis: 'agent' };
-  const names = [d.agent, d.executor].filter(Boolean), table = Object.entries(pol.executors || {}).filter(([k, e]) => Object.hasOwn(WORK_CLASSES, k) && names.includes(e?.executor));
+  const names = [d.agent, d.stage ? null : d.executor].filter(Boolean), table = Object.entries(pol.executors || {}).filter(([k, e]) => Object.hasOwn(WORK_CLASSES, k) && names.includes(e?.executor));
   const exact = table.filter(([, e]) => (!e.model || e.model === d.model) && (!e.effort || e.effort === d.effort));
   const hit = (exact.length ? exact : table)[0];
   if (hit) return { class: hit[0], basis: 'policy' };
   return { class: 'implementation', basis: 'default' };
 }
 
-/** The class of a recorded run's start data: { class, basis, inferred } (stamped = class_basis on the record, or a class given at launch). */
+/**
+ * The class of a recorded run's start data: { class, basis, inferred }: the one its launch stamped (class_basis) or was given, else inferred.
+ * One stamp is not taken: "policy" on a stage with no agent. Only the executor can have given it, and a stage's executor says nothing (above), so
+ * such a run is read by the rule of today: nine builds stood on their records as reviews, and Spend said "Review 3 of 3 done" of three of them
+ */
 export function classOfRun(d = {}, pol = {}) {
-  if (d.class) return { class: d.class, basis: d.class_basis || 'given', inferred: false };
-  return { ...workClass(d, pol), inferred: true };
+  const byExecutor = d.class_basis === 'policy' && d.stage && !d.agent;
+  if (d.class && !byExecutor) return { class: d.class, basis: d.class_basis || 'given', inferred: false };
+  return { ...workClass({ ...d, class: undefined }, pol), inferred: !d.class };
 }

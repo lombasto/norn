@@ -13,7 +13,7 @@
 import { crewState, crewActAsync, projectOf, CrewError, LOOK_LAYERS, DWARF_ROLES } from '../../lib/crew.mjs';
 import { EFFORT_ORDER } from '../../lib/floor.mjs';
 import { loadedLessons, openSnapshot, lessonRef, sinceLesson, FAULT_KINDS, MEMORY_CAP } from '../../lib/lessons.mjs';
-import { readEventsAsync, crewFile } from '../../lib/records.mjs';
+import { readEventsAsync, crewFile, homeOf, homeOfId } from '../../lib/records.mjs';
 import { mergeRoundsOf } from '../../lib/deliverables.mjs';
 import { runRows, groupStats, statWords, STATS, ENDED } from '../../lib/runstats.mjs';
 import { SUB_CAP } from '../subviews.mjs';
@@ -53,18 +53,19 @@ export default cx => {
   // a question a run asked, a merge, a refusal list. The refresher's step does the same between GETs once the page was asked
   // (o.dwarvesWantMs, 15 min), so a GET mostly finds it built.
   let kept = { ins: [], v: null }, box = { sig: null, refused: [], v: null }, asked = 0;
-  // every project's runs, questions, merged rounds (deliverables.jsonl, a log of its own) and refusals (runstats' src), the running dwarves and the lanes a pin can name
+  // every project's runs, questions, merged rounds (deliverables.jsonl, a log of its own) and refusals (runstats' src), the running dwarves and the lanes a pin can name: this home's
+  // (a pin reserves runs this machine starts; of another home's lanes, whose records stand here too, it starts none)
   async function gather() {
     const ps = cx.projects, ins = (await Promise.all(ps.map(async p => { const got = await Promise.all([stAsync(p), refusedOf(p)]); return [...got, mergeRoundsOf(p.state)]; }))).flat();
     if (same(ins, kept.ins)) return kept.v;
     const got = { runs: [], questions: [], merged: [] }, busy = {}, lanes = [], sig = [], refused = ins.filter((_, i) => i % 3 === 1);
-    ps.forEach((p, n) => { const pre = projectOf(p.state);
+    ps.forEach((p, n) => { const pre = projectOf(p.state), h = homeOf(p.state);
       for (const x of ins[3 * n + 2]) if (x.merged_at) for (const run of x.runs) { got.merged.push({ project: p.name, run }); sig.push(`${p.name}|${run}+`); }
       for (const i of Object.values(ins[3 * n].items)) {
         if (i.kind === 'run') { got.runs.push([p, i]); if (i.state === 'running' && i.data?.dwarf) busy[i.data.dwarf] = { run: i.id, project: p.name, lane: i.data.lane ?? null };
           if (ENDED.includes(i.state)) sig.push(`${p.name}|${i.id}|${i.state}|${i.history?.length}|${i.data?.dwarf_name}`); else if (i.data?.redo_of) sig.push(`${p.name}|${i.id}>${i.data.redo_of}`); }
         else if (i.kind === 'question') { got.questions.push([p, i]); if (i.data?.ask?.run) sig.push(`${p.name}|${i.id}?`); }
-        else if (i.kind === 'lane' && i.state !== 'archived') lanes.push(`${pre}/${i.data?.name ?? i.id.replace(/^L:/, '')}`);
+        else if (i.kind === 'lane' && i.state !== 'archived' && (!h || homeOfId(i.id, h.bare_home) === h.id)) lanes.push(`${pre}/${i.data?.name ?? i.id.replace(/^L:/, '')}`);
       }
     });
     const s = sig.join('\n');
@@ -87,9 +88,10 @@ export default cx => {
     if (want && !st.dwarves[want]) throw fail(404, `no dwarf ${want} in the crew`);
     const since = Date.now() - WEEK, all = Object.values(st.dwarves).sort((a, b) => a.order - b.order);
     const mineOf = id => byDwarf.get(id) ?? [];
-    const card = d => { const mine = mineOf(d.id);
+    // no_cost7: the week's runs the $ leaves out (one nudged or handed off without a figure, any run of an agent CLI that records none); when that is all of them the $ is not known
+    const card = d => { const mine = mineOf(d.id), week = mine.filter(r => Date.parse(r.at) >= since), none = week.filter(r => r.usd === null).length;
       return { id: d.id, name: d.name, state: d.state, look: d.look?.config ?? null, pins: d.pins, hired: d.hired, ...(d.retired ? { retired: d.retired, why: d.why } : {}),
-        busy: busy[d.id] ?? null, G: mine.length, avg: mine.length ? mine.filter(r => r.landed).length / mine.length : null, usd7: sum(mine.filter(r => Date.parse(r.at) >= since), r => r.usd ?? 0) }; };
+        busy: busy[d.id] ?? null, G: mine.length, avg: mine.length ? mine.filter(r => r.landed).length / mine.length : null, usd7: none && none === week.length ? null : sum(week, r => r.usd ?? 0), no_cost7: none }; };
     // the dwarf rows by name (runstats groups by the name a run shows); a run before the crew joins the crew's runs but is no row
     const ids = new Map(all.map(d => [d.name, d.id]));
     const dwarfRows = dwarves.filter(g => ids.has(g.group)).map(g => ({ ...g, id: ids.get(g.group) }));
@@ -101,7 +103,7 @@ export default cx => {
       const best = own ? Object.entries(own.stats).filter(([, x]) => x.shown).sort(([, a], [, b]) => b.runs - a.runs)[0] : null;
       return { ...card(d), prev_look: !!d.prev_look, of: d.of ? { id: d.of, name: st.dwarves[d.of]?.name ?? d.of } : null, memory: memoryView(d, mine), lanes, layers: LOOK_LAYERS, config: r0 ? { role: r0.role, model: r0.model, effort: r0.effort } : null,
         owner_config: d.config, config_back: !!d.prev_config, config_roles: DWARF_ROLES, config_efforts: EFFORT_ORDER,
-        numbers: { runs: mine.length, landed: mine.filter(r => r.landed).length, usd7: card(d).usd7, best: best ? { label: STATS.find(s => s.key === best[0]).label, index: Math.round(best[1].index), n: best[1].runs } : null },
+        numbers: { runs: mine.length, landed: mine.filter(r => r.landed).length, best: best ? { label: STATS.find(s => s.key === best[0]).label, index: Math.round(best[1].index), n: best[1].runs } : null },
         career: { places: [...places].map(([k, n]) => { const [project, lane] = k.split('\u0000'); return { project, lane, n }; }).sort((a, b) => b.n - a.n),
           rows: mine.slice(0, limit).map(r => ({ id: r.id, project: r.project, lane: r.lane, stage: r.stage, outcome: r.outcome, usd: r.usd, landed: r.landed, at: r.at })), n: mine.length },
         box: own }; })() : null;
@@ -117,7 +119,7 @@ export default cx => {
       lesson: verb ? { verb, n: Number(data.n), why: data.why ? String(data.why).slice(0, 600) : undefined, doc: data.doc ? String(data.doc).slice(0, 400) : undefined,
         ...(verb === 'edit' ? { text: str(data.text), where: str(data.where), fault: str(data.fault) } : {}) } : undefined,
       ...(how === 'config' ? { config: configOf(data) } : how === 'config-restore' ? { restore: true } : {}) };
-    if (req.act === 'pin' && !(await gather()).lanes.includes(req.lane)) throw fail(409, `no open lane ${JSON.stringify(req.lane ?? '')} in this machine's projects`);
+    if (req.act === 'pin' && !(await gather()).lanes.includes(req.lane)) throw fail(409, `no open lane ${JSON.stringify(req.lane ?? '')} on this machine`);
     return crewDo(p, req);
   }
   return {

@@ -1,8 +1,8 @@
 // META-PRACTICE-P1: the free static checks over the instruction files (REPORT meta-practice sec. 3.2, checks 1-19 + 21-23; check 20
-// is P5; 24-28 are the home checks of doc-findings-view PLAN-HOMES s.5 row 3, each title led by the plan's name). Pure text / file / git reads - never a model call. Each finding is ONE advisory record (advisory.mjs, META-TEND DEC-278):
+// is readev.mjs'; 24-28 are the home checks of doc-findings-view PLAN-HOMES s.5 row 3, each title led by the plan's name). Pure text / file / git reads - never a model call. Each finding is ONE advisory record (advisory.mjs, META-TEND DEC-278):
 // key instr-c<check>, severity high | medium | low | count, surface = the check's title, why = the finding, fix.action = the one-line
 // fix, row = the Instructions row id, other (check 6: the repo file the memory line restates - the second side of the conflict); its
-// id is stable across scans (the subject = the finding with its numbers masked), so "fixed since the last scan" diffs ids.
+// id is stable across scans (the subject = the finding with its numbers masked), so "N fixed since ..." compares ids.
 // Hooks and settings: event names, types and whether a script exists - never a value (settings can hold secrets).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +31,7 @@ export const CHECKS = {
   9: { family: 'imports', title: '@imports', fix: { kind: 'call', ways: ['Fix the import', 'Delete the line'] }, info: 'count' }, 10: { family: 'codex', title: 'Codex AGENTS.md chain over 32 KiB', fix: { kind: 'drafts' } },
   11: { family: 'parity', title: 'twin AGENTS.md / CLAUDE.md', fix: { kind: 'drafts' } }, 12: { family: 'parity', title: 'Claude-only root, no AGENTS.md', fix: { kind: 'drafts' } },
   13: { family: 'pointers', title: 'pointer to a Moved: stub or a renamed file', fix: { kind: 'drafts' } }, 14: { family: 'prose', title: 'emphasis density', fix: { kind: 'drafts' } },
-  15: { family: 'prose', title: 'dated-model phrases', fix: { kind: 'drafts' } }, 16: { family: 'prose', title: 'history in an always-loaded file', fix: { kind: 'drafts' } },
+  15: { family: 'prose', title: 'dated-model phrases', fix: { kind: 'drafts' } }, 16: { family: 'prose', title: 'reads like history, in an always-loaded file', fix: { kind: 'drafts' } },
   17: { family: 'prose', title: 'names a closed lane', fix: { kind: 'call', ways: ['Delete the line', 'Move it to the lane notes'] } }, 18: { family: 'prose', title: 'retired or non-policy model name', fix: { kind: 'drafts' } },
   19: { family: 'prose', title: '"never" with no named enforcement (a count)', fix: { kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } }, 21: { family: 'agents', title: 'agent model / effort vs policy; descriptions size', fix: { kind: 'call', ways: ['Let policy pick', 'Align the agent file'] } },
   22: { family: 'hooks', title: 'hooks: events, scripts, deterministic', fix: { kind: 'call', ways: ['Fix the hook', 'Delete the hook'] }, info: 'count' }, 23: { family: 'harness', title: 'harness rules carry a version', fix: { kind: 'drafts' } },
@@ -59,6 +59,7 @@ export function memoryDir(root, claudeConfig) {
 // ---------- frontmatter of a rule / topic / agent file (a small YAML subset: key: value, list items, [a, b]) ----------
 /** the one frontmatter parser (setup's role / skill files and agentDef read it too): text -> { has, ok, meta { key: string | [strings] },
  *  end (the line after the closing ---), body (the text from that line on, its line ends kept) }.
+ *  A field under `metadata:` counts as the file's own (Claude Code writes a memory file's type and modified there); one at the top wins.
  *  Without both markers the whole file is body, with no metadata (no opener is valid, no closer sets ok=false).
  *  Inside a closed header, bad lines set ok=false but skill installation and inventory still use the fields that parsed. */
 export function frontOf(text) {
@@ -66,25 +67,44 @@ export function frontOf(text) {
   if (lines[0]?.trim() !== '---') return { has: false, ok: true, meta: {}, end: 0, body: raw };
   const close = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
   if (close < 0) return { has: true, ok: false, meta: {}, end: 0, body: raw };
-  const meta = {};
+  const meta = {}, nested = {};
   let cur = null, ok = true;
   for (const l of lines.slice(1, close)) {
     if (!l.trim() || /^\s*#/.test(l)) continue;
-    const kv = l.match(/^([\w-]+):\s*(.*)$/), item = l.match(/^\s+-\s+(.*)$/);
+    const kv = l.match(/^([\w-]+):\s*(.*)$/), item = l.match(/^\s+-\s+(.*)$/), sub = cur === 'metadata' && l.match(/^\s+([\w-]+):\s*(.*)$/);
     const unq = s => s.trim().replace(/^["']|["']$/g, '');
     if (kv) {
       const v = kv[2].trim();
       if (v.startsWith('[')) { if (!v.endsWith(']')) { ok = false; continue; } meta[kv[1]] = v.slice(1, -1).split(',').map(unq).filter(Boolean); cur = null; }
       else if (!v) { meta[kv[1]] = []; cur = kv[1]; } else { meta[kv[1]] = unq(v); cur = null; }
     } else if (item && cur) meta[cur].push(unq(item[1]));
+    else if (sub) nested[sub[1]] = unq(sub[2]);
     else ok = false;
   }
-  return { has: true, ok, meta, end: close + 1, body: raw.split(/(?<=\n)/).slice(close + 1).join('') };
+  return { has: true, ok, meta: { ...nested, ...meta }, end: close + 1, body: raw.split(/(?<=\n)/).slice(close + 1).join('') };
 }
 export const rulePaths = text => { const f = frontOf(text); const p = f.ok ? f.meta.paths : null; return Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; };
 
 // ---------- shared ----------
-const proseLines = text => { let fence = false; const out = []; String(text).split(/\r?\n/).forEach((t, i) => { if (/^\s*(```|~~~)/.test(t)) { fence = !fence; return; } if (!fence) out.push({ n: i + 1, text: t }); }); return out; };
+/** the prose lines of a markdown text -> [{ n, text }]: without fenced code, and without an indented example (after a blank line, 4 or more deeper
+ *  than the text of the list item it stands in): prompts/CHECKIN.md shows one, and the lanes it names were to be deleted from it as closed */
+export function proseLines(text) {
+  const out = [];
+  let fence = false, blank = true, example = false, base = 0;   // base: where the text of the open list item starts
+  String(text).split(/\r?\n/).forEach((t, i) => {
+    if (/^\s*(```|~~~)/.test(t)) { fence = !fence; return; }
+    if (fence) return;
+    const at = t.search(/\S/), item = t.match(/^\s*(?:[-*+]|\d+[.)])\s+/);
+    if (at >= 0) {
+      example = (blank || example) && at >= base + 4;
+      if (example) return;
+      base = item ? item[0].length : blank ? Math.min(base, at) : base;
+    }
+    blank = at < 0;
+    out.push({ n: i + 1, text: t });
+  });
+  return out;
+}
 /** `@path` references of a file: [{ line, target, abs, exists }] (outside fenced code; a token with a file extension) */
 export function importRefs(text, file, home) {
   const out = [];
@@ -125,8 +145,8 @@ function homeChecks(hand, { T, add, byPath, home, root }) {
       const out2 = ps.filter(t => !isIn(t) && isFile(path.join(root, t)));
       if (out2.length && !ps.some(isIn)) add(27, 'medium', r, n, `a rule in ${F}/ that names only paths outside it (${out2.join(', ')}): a run working on them never gets it`, 'move it to the CLAUDE.md of the folder it names, or to the root file', { also: out2.map(t => path.join(root, t)) });
     }
-    // context-breakdown's per-run record holds turn 1 only: which runs changed files in F and whether F's file reached them is not recorded
-    add(28, 'info', r, 1, `not measured: the load record holds turn 1 only, so the runs that changed files in ${F}/ without ${r.name} reaching them are unknown`, `name ${F}/${r.name} in the briefs whose Scope is ${F}/`);
+    // context-breakdown's record holds which runs got F's file, no record holds which runs changed files in F
+    add(28, 'info', r, 1, `not measured: ${r.record ? `${r.record.loaded} of ${r.record.runs} runs got ${r.name} in ${r.record.days} days, but no` : 'no'} record says which runs changed files in ${F}/`, `name ${F}/${r.name} in the briefs whose Scope is ${F}/`, { said: `no record of the runs in ${F}/` });
   }
 }
 
@@ -138,7 +158,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   const out = [], text = new Map(), root = p.root;
   const T = r => { if (!text.has(r.path)) text.set(r.path, r.exists !== false && r.chars <= 2_000_000 ? readText(r.path) : null); return text.get(r.path); };
   // o.lines = every line of the finding (the first is line), o.also = the other files it names, as places; o.said = the text its id's
-  // subject hashes when the why changed shape (16 and 19 listed their lines in the why once: the id keeps hashing that list's shape)
+  // subject hashes when the why changed shape (16 and 19 listed their lines in the why once, 16 called them history: the id keeps hashing that)
   const add = (check, severity, r, line, msg, fix, o = {}) => { const file = fwd(r?.path ?? r), lines = o.lines?.length ? o.lines : [Math.max(1, line || 1)];
     const places = [...lines.map(n => placeOf(file, n)), ...(o.also || []).map(x => (typeof x === 'string' ? placeOf(fwd(x)) : { ...x, file: fwd(x.file) }))];
     const f = advisory({ phase: 'P1', check, key: `instr-c${check}`, severity: severity === 'info' ? 'count' : severity,
@@ -178,7 +198,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     for (const r of [idx, ...topics.filter(x => x.chars <= 64 * 1024)]) {
       for (const { n: ln, text: l } of proseLines(T(r))) {
         const w = words(l);
-        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { add(6, 'medium', r, ln, `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)] }); break; } }
+        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { const said = `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`; add(6, 'medium', r, ln, `${r.name}:${ln} ${said}`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)], said }); break; } }
       }
     }
   }
@@ -262,8 +282,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     // limits kept in characters (code-tokens S1): 5 per 1k at chars / 4 = 5 per 4,000 chars = 2.76 per 1k counted tokens; the floor 0.1k = 0.18k
     const t1k = tokensOf(T(r) ?? '') / 1000;
     if (shout >= 3 && shout / Math.max(t1k, 0.18) > 2.76) add(14, 'low', r, loud[0], `${shout} shouted words (~${(shout / Math.max(t1k, 0.18)).toFixed(0)} per 1k tokens)`, 'state the rule and its reason in plain case', { lines: loud });
-    const hm = `${hist.length} history line(s) in an always-loaded file (dates, run ids, "was X", "no longer")`, nm = `${never.length} "never" line(s) name no hook, deny rule, test or gate`;
-    if (hist.length) add(16, 'medium', r, hist[0], hm, 'move the history to a dated note; keep one rule line', { lines: hist, said: `${hm}: l.${hist.slice(0, 8).join(', ')}${hist.length > 8 ? ', ...' : ''}` });
+    const nm = `${never.length} "never" line(s) name no hook, deny rule, test or gate`;
+    if (hist.length) add(16, 'medium', r, hist[0], `${hist.length} line(s) with a date, a run id, "was X" or "no longer" in an always-loaded file`, 'move what is history to a dated note; keep the rules',
+      { lines: hist, said: `${hist.length} history line(s) in an always-loaded file (dates, run ids, "was X", "no longer"): l.${hist.slice(0, 8).join(', ')}${hist.length > 8 ? ', ...' : ''}` });
     if (never.length) add(19, 'info', r, never[0], nm, 'bind the rule with a hook / deny rule / gate, or accept it as prose', { lines: never, said: `${nm}: l.${never.slice(0, 8).join(', ')}` });
   }
   homeChecks(hand, { T, add, byPath, home, root });   // ---- 24-28: the homes ----

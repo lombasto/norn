@@ -5,7 +5,7 @@
 // Unlike livestate a line that does not parse is skipped, never a stop: the old readers skipped it too (scope.mjs refusals), and one
 // torn line of a hook's append must not hide every refusal after it. Only reads; the writers are host.mjs and the scope hook.
 import fs from 'node:fs';
-import { key } from '../fsnap.mjs';
+import { key, idStatA } from '../fsnap.mjs';
 
 const HEAD = 4096;   // the first bytes kept to tell an append from a rewrite of the same or a bigger size
 const logs = new Map(), kept = new Map();   // key(file) -> its entry; k -> { sig, v }
@@ -14,7 +14,7 @@ let ver = 0;
 const blank = () => ({ size: 0, mtimeMs: 0, ino: null, offset: 0, head: null, rows: [] });
 
 async function readOn(e) {
-  const st = await fs.promises.stat(e.file).catch(() => null);
+  const st = await idStatA(e.file);
   if (!st) { if (e.ino !== null || e.offset) Object.assign(e, blank(), { version: ++ver }); return; }   // gone: no rows, as the readers took a missing file
   if (st.size === e.size && st.mtimeMs === e.mtimeMs && st.ino === e.ino) return;
   const fh = await fs.promises.open(e.file, 'r');

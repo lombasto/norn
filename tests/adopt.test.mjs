@@ -53,7 +53,7 @@ test('scan: node repo - commands from the root manifest, backed by a CI line (fi
   assert.deepEqual(f.agent_files.map(a => a.file), ['AGENTS.md']);
   assert.deepEqual(f.plans, [{ file: 'ROADMAP.md', items: 3, themes: 1 }]);
   assert.deepEqual(f.branches.map(x => [x.name, x.merged]).sort(), [['feat/live', false], ['feat/sync', true]]);
-  assert.equal(f.path, 'adopt'); assert.match(f.path_why, /3 planning item\(s\) in 1 file\(s\).*1 branch\(es\) in flight/);
+  assert.equal(f.path, 'adopt'); assert.match(f.path_why, /3 planning item\(s\) in 1 file\(s\), 1 branch\(es\) in flight$/, 'no count of open issues: the scan reads git alone');
   assert.equal(f.default_branch, 'main'); assert.equal(f.docs.contributing, 'CONTRIBUTING.md');
 });
 
@@ -70,7 +70,7 @@ test('scan: python, rust, a monorepo with no root manifest, an empty repo; untra
   fs.writeFileSync(path.join(emptyDir, 'ROADMAP.md'), '- [ ] untracked item\n');
   const e = scan(emptyDir);
   assert.equal(e.history.commits, 0); assert.equal(e.size.files, 0); assert.deepEqual(e.plans, [], 'an untracked file is never opened');
-  assert.equal(e.path, 'new');
+  assert.equal(e.path, 'new'); assert.match(e.path_why, /no planning file, no branch in flight$/);
   fs.mkdirSync(path.join(b, 'plain'));
   assert.throws(() => scan(path.join(b, 'plain')), AdoptError);
 });
@@ -111,6 +111,9 @@ test('draftFacts: six parts from the facts; the profile is never decided; every 
   assert.deepEqual(d.parts.map(p => p.id), ['profile', 'commands', 'rules', 'instructions', 'roadmap', 'first']);
   const P = id => d.parts.find(p => p.id === id);
   assert.equal(P('profile').pick, true); assert.ok(P('profile').lines.some(l => l.id === 'try-it'));
+  assert.deepEqual(P('profile').lines.map(l => l.text), ['Try it: At most 1 Claude worker on Sonnet 5.5 or the worker minimum, no Codex runs, check-ins on Sonnet 5.5, weekly stop at 50 %.',
+    'Solo: At most 2 Claude workers on Sonnet 5.5 or the worker minimum, at most 1 Codex run if Codex is installed, check-ins on Sonnet 5.5, weekly stop at 80 %.',
+    'Heavy (overnight): At most 3 Claude workers on Opus 5.5 or the worker minimum, at most 5 Codex runs if Codex is installed, check-ins on Opus 5.5, weekly stop at 95 %.'], 'what Apply writes: no check-in interval, no word on the scheduled tick');
   assert.deepEqual(P('commands').lines.map(l => l.text), ['npm test', 'npm run lint']);
   assert.equal(P('roadmap').lines.length, 3);
   assert.equal(P('roadmap').lines[0].legacy.word, 'IN PROGRESS'); assert.deepEqual(P('roadmap').lines[0].links, ['branch:feat/sync']);

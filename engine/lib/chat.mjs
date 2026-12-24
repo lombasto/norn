@@ -65,7 +65,7 @@
 // longer first while the chat sits on the first, or BACK_MS on home after back close it (away removed).
 import fs from 'node:fs';
 import path from 'node:path';
-import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
+import { snap, readText, forget, addMarker, markOf, idStatA, idStatS } from './fsnap.mjs';
 import { atomicWriteAsync } from './atomic.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
@@ -89,6 +89,7 @@ import { readingOf, writeLive, liveFile } from './liveusage.mjs';
 import { metaRoot } from './config.mjs';
 import { usageUsd } from './livecost.mjs';
 import { watchDir } from './watchdir.mjs';
+import { localMidnight } from './clock.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // S10a: a move by Norn's cause in words, for the carry-over (the page has its own copy, home.mjs CANT: that module also runs in the browser)
@@ -157,13 +158,12 @@ function took(k, at, buf) {
   k.size = at + end;
 }
 async function keptA(f) {
-  const st = await fs.promises.stat(f).catch(() => null), k = keptFor(f, st);
+  const st = await idStatA(f), k = keptFor(f, st);
   if (st?.size > k.size) { const at = k.size, h = await fs.promises.open(f, 'r'); try { const b = Buffer.alloc(st.size - at), { bytesRead } = await h.read(b, 0, b.length, at); took(k, at, b.subarray(0, bytesRead)); } finally { await h.close(); } }
   return k;
 }
 function keptS(f) {
-  let st = null; try { st = fs.statSync(f); } catch { /* no thread yet */ }
-  const k = keptFor(f, st);
+  const st = idStatS(f), k = keptFor(f, st);   // null: no thread yet
   if (st?.size > k.size) { const at = k.size, h = fs.openSync(f, 'r'); try { const b = Buffer.alloc(st.size - at); took(k, at, b.subarray(0, fs.readSync(h, b, 0, b.length, at))); } finally { fs.closeSync(h); } }
   return k;
 }
@@ -439,7 +439,7 @@ async function waitingCards(state) {
   return out;
 }
 /**
- * The chat's cost (SPEC sec. 4 "a cost line in the pane"): the turns of one day (`day` = a UTC YYYY-MM-DD, or `since` = ms) ->
+ * The chat's cost (SPEC sec. 4 "a cost line in the pane"): the turns since a time (ms; left out: this PC's midnight, "chat today") ->
  * { turns, tokens, usd, weekly_pct, estimate }. Tokens = each turn's own usage (the result line sums its model calls; the assistant
  * lines repeat a call's usage per content block, so usage lines are never summed). usd = the CLI's per-PROCESS running total taken as
  * deltas (reset at each start; C2 finding: summing it would count a process's turns again and again) - API-equivalent, not money on a
@@ -447,8 +447,7 @@ async function waitingCards(state) {
  * line's; livecost.usageUsd, the meter's one pricer) / the calibration's usd_per_pct: an ESTIMATE (null without a calibration).
  * RM-b-106 S4: unreported = the turns whose turn line has no usage (a CLI that reports no tokens): their tokens are not 0, they are unknown.
  */
-export function chatCost(lines, { day = null, since = null, perPct = null } = {}) {
-  const today = day ?? (since === null ? new Date().toISOString().slice(0, 10) : null);
+export function chatCost(lines, { since = localMidnight(), perPct = null } = {}) {
   let prev = 0, turns = 0, tokens = 0, usd = 0, list = 0, model = null, unreported = 0;
   for (const l of lines) {
     if (l.kind === 'start') { prev = 0; model = l.model ?? null; continue; }
@@ -456,7 +455,7 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
     if (l.kind !== 'turn') continue;
     const c = Number.isFinite(l.cost_usd) ? l.cost_usd : null, d = c === null ? 0 : c >= prev ? c - prev : c;
     if (c !== null) prev = c;
-    if (today !== null ? String(l.ts ?? '').slice(0, 10) !== today : !(Date.parse(l.ts ?? '') >= since)) continue;
+    if (!(Date.parse(l.ts ?? '') >= since)) continue;
     turns++; usd += d;
     const u = l.usage;
     if (u) {
@@ -1323,7 +1322,7 @@ export async function createChat(o) {
       // S4: turns with no usage are not 0 tokens - none reported: no token figure; some: how many have none
       return say(name, (c.turns && c.unreported === c.turns ? `chat today: ${n} · tokens not reported by ${labelOf(cfg.executor)}`
         : `chat today: ${tok} tokens · ${n}${Number.isFinite(c.weekly_pct) ? ` · ~${c.weekly_pct.toFixed(2)} % of the week (estimate)` : ''}${c.unreported ? ` · ${c.unreported} without a token count` : ''}`)
-        + `${Number.isFinite(ctx) ? ` · this session's context ${kTok(ctx)} of the ${cfg.context.handoff_k}k hand-off` : ''}. Norn counts the chat per turn; workers and check-ins: the Runs page and the Usage column.`);
+        + `${Number.isFinite(ctx) ? ` · this session's context ${kTok(ctx)} of the ${cfg.context.handoff_k}k hand-off` : ''}. Norn counts the chat per turn; workers and check-ins: the Spend page.`);
     }
     const list = chatCommands(items());
     return say(name, ['Norn chat commands (answered by Norn, no model turn):', ...Object.entries(NORN_COMMANDS).map(([k, w]) => `/${k} - ${w}`),

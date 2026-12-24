@@ -22,7 +22,7 @@ function* stopSteps({ state, locksDir, run, by, intent, why }) {
   // OVERVIEW-TRUTH (6a): a withdraw always carries a why - with no free text beside the intent, the intent in words is the reason
   if (cur?.state === 'queued') return yield ['record', state, { kind: 'run', ev: 'withdraw', id: run, by, data: { intent, why: why || intentWords(intent) } }];
   const hb = readJson(hbPath(state, run)) || {};
-  const ev = yield ['record', state, { kind: 'run', ev: 'kill', id: run, by, data: drop({ intent, why, pid: hb.pid, supervisor_pid: hb.supervisor_pid }) }];
+  const ev = yield ['record', state, { kind: 'run', ev: 'kill', id: run, by, data: drop({ intent, why, pid: hb.pid, supervisor_pid: hb.supervisor_pid, cost_est_usd: hb.cost_est_usd }) }];
   const rc = { state, killer: `norn stop by ${by} (pid ${process.pid})`, reason: `stop ${run}${why ? `: ${why}` : ''}` };
   yield ['kill', hb.supervisor_pid, rc];
   yield ['kill', hb.pid, rc];
@@ -45,7 +45,7 @@ function* orphanSteps(state, { by = 'launcher' } = {}) {
     const p = byId[it.data.parent];
     if (p?.state === 'running') continue;
     const hb = readJson(hbPath(state, it.id)) || {}, why = `parent ${it.data.parent} ${p?.state ?? 'missing'}`;
-    try { yield ['record', state, { kind: 'run', ev: 'lost', id: it.id, by, data: { intent: { kind: 'withdrawn' }, why } }]; }   // S4b: a helper ends with its parent, for good
+    try { yield ['record', state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ intent: { kind: 'withdrawn' }, why, cost_est_usd: hb.cost_est_usd }) }]; }   // S4b: a helper ends with its parent, for good
     catch (e) { if (!raced(e)) throw e; continue; }
     const rc = { state, killer: `stopOrphans by ${by} (pid ${process.pid}${process.env.META_RUN_ID ? `, ${process.env.META_RUN_ID}` : ''})`, reason: `orphaned helper ${it.id}: ${why}` };
     yield ['kill', hb.supervisor_pid, rc];

@@ -9,6 +9,7 @@ import { fromUsage, transcriptUsage, usageOfRun, primeUsage, costRollup, runsTot
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-cost-');
+process.env.TZ = 'UTC';   // a run's day is this PC's (clock.mjs localDay): pin the zone these expectations are written in
 const u = (cr, cc, inp, out, split) => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: cc, input_tokens: inp, output_tokens: out,
   ...(split ? { cache_creation: { ephemeral_5m_input_tokens: split[0], ephemeral_1h_input_tokens: split[1] } } : {}) });
 const line = (id, req, usage, ts = '2026-11-08T10:00:00.000Z', model = 'claude-opus-5-5') => JSON.stringify({ type: 'assistant', timestamp: ts, requestId: req,
@@ -97,10 +98,10 @@ test('usageOfRun: Claude ended = its session in the account cache, running = liv
     const k = run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(400, 0, 0, 4) }, 'killed');
     const o = { projectsDir: pd, codexDir: path.join(d, 'codex'), cache: new Map(), memo: new Map(), sessions: onAccount([e1, e2, k]) };
     const ended = usageOfRun(e1, o);
-    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'session', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, thinking: 0, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160 });
+    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'session', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, thinking: 0, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160, main: { calls: 1, cache_read: 1000, model: 'claude-opus-5-5' } });
     near(ended.tokens.usd, OPUS(1000, 100, 10, 50), 'each call at its own model');
     near(usageOfRun(e2, o).tokens.usd, (1000 * 0.2 + 50 * 40) / 1e6, 'an ended run at the model its calls ran on');
-    const live = usageOfRun(run('RUN-2', 1, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }), o);
+    const live = usageOfRun(run('RUN-2', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }), o);
     assert.equal(live.src, 'live'); assert.equal(live.tokens.cache_read, 700); assert.equal(live.total, 778);
     const killed = usageOfRun(k, o);
     assert.equal(killed.src, 'session', 'a killed run has no final json: its session still counts');
@@ -189,8 +190,42 @@ test('costRollup: rows per day / lane / stage / executor; a row\'s %-of-week = i
   assert.deepEqual([c.last24h.ticks, c.last24h.cache_read, c.last24h.cache_create], [1, 2000, 50]);
   near(c.last24h.pct, OPUS(2000, 50, 1, 10) / 0.001, 'the last 24 h of check-ins: priced');
   near(c.per_tick.pct * 2, claude.filter(x => x.lane === 'checkin').reduce((a, x) => a + x.pct, 0));
-  assert.equal(r.cost.runs, 7); assert.ok(Number.isFinite(r.cost.ms));
+  assert.equal(r.cost.runs, 6, 'counted: the window\'s runs, as the rows have them, not every run on record'); assert.ok(Number.isFinite(r.cost.ms));
   assert.equal(costRollup(runs, { now: NOW, days: 7, usdPerPct: null, sessions }).totals.claude.pct, null, 'no calibration: no %');
+});
+
+// A queued start is recorded, and the run that takes it gets an id of its own: with both counted a week showed 726 "runs" for the 559 that ran
+test('costRollup: a queue entry (waiting, withdrawn or filled) is no run: in no row, no total and not "not measured"', () => {
+  const d = { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'S1' };
+  const runs = [run('RUN-1', 3, d, null, 'filled'), run('RUN-2', 3, { ...d, from_queue: 'RUN-1' }, { usage: u(1000, 0, 0, 0) }), run('RUN-3', 2, { ...d, stage: 'S2' }, null, 'withdrawn'),
+    run('RUN-4', 1, { ...d, stage: 'S2' }, null, 'queued')];
+  const r = costRollup(runs, { now: NOW, days: 7, sessions: onAccount(runs) });
+  assert.deepEqual(r.rows.map(x => [x.lane, x.stage, x.runs, x.unmeasured]), [['gen', 'S1', 1, 0]]);
+  assert.deepEqual([r.totals.claude.runs, r.totals.unmeasured, r.cost.runs], [1, 0, 1]);
+});
+
+// a week with 5 runs of a CLI that reports no tokens said "other providers 0 runs" and gave that CLI a row of 0k
+// At 20:00 on 23 December "By day" had a row 2026-12-24, and 21 December stood with 158 runs for its 110: the days were UTC's
+test('costRollup: a run stands under the day it started on this PC, not the UTC day', () => {
+  process.env.TZ = 'America/Chicago';   // UTC-6
+  try {
+    const d = { kind: 'worker', executor: 'claude', lane: 'gen' }, r = costRollup([run('RUN-1', 8, d), run('RUN-2', 5, d)], { now: NOW, days: 7 });   // 04:00Z and 07:00Z on 8 November
+    assert.deepEqual(r.rows.map(x => [x.day, x.runs]).sort(), [['2026-11-07', 1], ['2026-11-08', 1]]);
+  } finally { process.env.TZ = 'UTC'; }
+});
+
+test('costRollup: a CLI that reports no tokens counts under the other providers; what was not measured is null, never 0', () => {
+  const cli = id => run(id, 2, { kind: 'cli', executor: 'grok', lane: 'helper' }, { outcome: 'done' });
+  const runs = [cli('RUN-1'), cli('RUN-2'), run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'gone' }, { outcome: 'crash' }),
+    run('RUN-4', 2, { kind: 'provider', executor: 'glm', lane: 'gen' }, { usage: u(10, 0, 5, 5) })];
+  const o = { now: NOW, days: 7, usdPerPct: 1, sessions: onAccount(runs) }, r = costRollup(runs, o), row = x => r.rows.find(y => y.executor === x);
+  assert.deepEqual(r.totals.provider, { runs: 3, tokens: 20, unmeasured: 2 });
+  assert.deepEqual(r.totals.codex, { runs: 0, tokens: 0, unmeasured: 0 });
+  assert.deepEqual(costRollup(runs.slice(0, 2), o).totals.provider, { runs: 2, tokens: null, unmeasured: 2 });
+  for (const x of ['grok', 'claude']) assert.deepEqual([row(x).tokens, row(x).cache_read, row(x).output, row(x).usd, row(x).pct], [null, null, null, null, null], x);
+  assert.deepEqual([r.totals.claude.runs, r.secondary.rolling.runs, r.secondary.last24h.runs], [1, 1, 1], 'the crash is one Claude run in every window');
+  for (const s of [r.totals.claude, r.secondary.rolling, r.secondary.last24h]) assert.deepEqual([s.cache_read, s.usd, s.pct], [null, null, null], 'and what it used is not known in any of them');
+  assert.deepEqual([r.totals.claude.tokens, r.headline.pct], [null, null]);
 });
 
 // usage-priced S1 (DEC-a-879): the meter is priced spend, so the % follows the dollars, not the cache reads
@@ -224,7 +259,7 @@ test('costRollup: the same cache reads on two models read different % (each at i
     const pd = path.join(d, 'projects'), wt = path.join(pd, 'C--wt');
     fs.mkdirSync(wt, { recursive: true });
     fs.writeFileSync(path.join(wt, 'mix-sid.jsonl'), line('m1', 'r1', u(1e6, 0, 0, 0), undefined, 'claude-opus-5-5') + line('m2', 'r2', u(1e6, 0, 0, 0), undefined, 'claude-sonnet-5-5'));
-    const live = costRollup([run('RUN-9', 1, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'mix-sid' })], { ...o, projectsDir: pd, codexDir: path.join(d, 'codex') });
+    const live = costRollup([run('RUN-9', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'mix-sid' })], { ...o, projectsDir: pd, codexDir: path.join(d, 'codex') });
     assert.equal(live.totals.claude.cache_read, 2e6); near(live.totals.claude.pct, 3, 'opus $0.2 + sonnet $0.1');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
@@ -243,7 +278,7 @@ test('costRollup: with the budget reset the % of week is over the CURRENT weekly
   assert.equal(r.window, 'week');
   assert.equal(r.since, '2026-11-04T14:00:00.000Z'); assert.equal(r.next_reset, '2026-11-11T14:00:00.000Z');
   assert.ok(!r.rows.some(x => x.lane === 'old'), 'a run before the weekly reset is out of the headline and the lane rows');
-  assert.equal(r.totals.claude.cache_read, 4000); near(r.totals.claude.pct, 4);
+  assert.equal(r.totals.claude.cache_read, 4000); near(r.totals.claude.pct, 4); assert.equal(r.cost.runs, 2, 'counted: the runs since the reset');
   near(r.rows.filter(x => x.lane === 'gen').reduce((a, x) => a + x.pct, 0), 4, 'per-lane % over the same weekly window');
   assert.deepEqual([r.secondary.rolling.days, r.secondary.rolling.runs, r.secondary.rolling.cache_read], [7, 3, 9000]); near(r.secondary.rolling.pct, 9);
   assert.deepEqual([r.secondary.last24h.runs, r.secondary.last24h.cache_read], [1, 3000]); near(r.secondary.last24h.pct, 3);
@@ -267,6 +302,7 @@ test('a run\'s $ is its session\'s transcript plus its subagent files', () => {
   assert.deepEqual([m.tokens.cache_read, m.tokens.cache_create, m.tokens.input, m.tokens.output, m.tokens.thinking], [15000, 600, 15, 200, 30], 'main 2 calls + 2 subagent files');
   near(m.tokens.usd, want.reduce((a, t) => a + t.usd, 0), 'each call at its own model');
   assert.equal(m.total, 15000 + 600 + 15 + 200);
+  assert.deepEqual(m.main, { calls: 2, cache_read: 3000, model: 'claude-opus-5-5' }, 'its own thread\'s calls apart: the subagents\' are no turn of it');
   const byEnd = run('RUN-E', 3, { kind: 'worker', executor: 'claude', lane: 'gen', transcript: path.join(W, 'sid1.jsonl') }, { usage: u(1, 0, 0, 0), outcome: 'done' }, 'exited', 2 * 3600);
   assert.equal(usageOfRun(byEnd, o).tokens.cache_read, 15000, 'the session named by the transcript path');
 });
@@ -280,6 +316,16 @@ test('a session two runs share (a resumed session) is priced once: each run its 
   const o = { sessions: sessionUsage(cacheFile) }, d1 = { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid2' };
   const first = usageOfRun(run('RUN-A', 6, d1, { outcome: 'handoff' }, 'exited', 3600), o), second = usageOfRun(run('RUN-B', 3, d1, { outcome: 'done' }, 'exited', 3600), o);
   assert.deepEqual([first.tokens.cache_read, second.tokens.cache_read], [1000, 2400], 'the first its hour, the resume its hour with its subagent');
+});
+
+// A resumed run at work counted the whole session file, so its first leg stood in the totals twice until it ended; then the spend fell
+test('a resumed run at work counts its own leg of the session, the one it will count once it has ended', () => {
+  const d = tmp(), W = path.join(d, 'projects', 'C--wt'), sub = path.join(W, 'sid3', 'subagents');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(W, 'sid3.jsonl'), line('m1', 'r1', u(1000, 0, 0, 0), at(5.5), 'claude-fable-5-2') + line('m2', 'r2', u(2000, 0, 0, 0), at(2.5)));
+  fs.writeFileSync(path.join(sub, 'agent-a.jsonl'), line('a1', 'q1', u(70, 0, 0, 0), at(5.4))); fs.writeFileSync(path.join(sub, 'agent-b.jsonl'), line('b1', 'q2', u(400, 0, 0, 0), at(2.4)));
+  const m = usageOfRun(run('RUN-B', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid3', resume_of: 'RUN-A' }), { projectsDir: path.join(d, 'projects'), cache: new Map() });
+  assert.deepEqual([m.src, m.tokens.cache_read, m.main], ['live', 2400, { calls: 1, cache_read: 2000, model: 'claude-opus-5-5' }]);
 });
 
 test('a run with no transcript left falls back to nothing and says so (no guess)', () => {

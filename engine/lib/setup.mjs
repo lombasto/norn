@@ -346,7 +346,7 @@ export function projectNew(o) {
     // META-OOTB F-2: the engine's generic role agents, copied next to project.json (yours to edit) and installed from there
     install: { agents: '${project_dir}/agents' },
     policy: prof
-      ? { ...profilePolicy(prof, { found: allowedExecutors(exList, capsInForce(meta)), cost: o.cost, floor: floorOf(capsInForce(meta)) }), cadence: { auto_resume_handoff: true, auto_resume_max: 2, trigger_on_exit: false, checkin_interval_min: prof.scheduler.interval_min } }
+      ? { ...profilePolicy(prof, { found: allowedExecutors(exList, capsInForce(meta)), cost: o.cost, floor: floorOf(capsInForce(meta)) }), cadence: { auto_resume_handoff: true, auto_resume_max: 2, trigger_on_exit: false } }
       : { ...starterPolicy(exList, capsInForce(meta)), cadence: { auto_resume_handoff: true, auto_resume_max: 2, trigger_on_exit: false } },
   };
   const errs = validate(PROJECT_SCHEMA, draft);
@@ -485,7 +485,7 @@ export function notifyChoice({ old, choice, server, interactive = false, ask = r
   if (choice === undefined) {
     if (old) return { block: old, kept: true };
     if (!interactive) return { block: undefined };
-    out('Get a ping when Norn needs you? (a question for you, work finished, CI red on main)');
+    out('Get a ping when Norn needs you? (work merged, all queued work held, a login needed, lost runs, a stuck item)');
     out('  1) phone: the ntfy app - recommended (free, open source, no account; Norn makes a private topic)');
     out('  2) a desktop notification on this computer (nothing to install)');
     out('  3) phone: ntfy on your own server');
@@ -560,8 +560,8 @@ function applyBudgetProfile(meta, prof, cost, chosen, out, m) {
       for (const k of diff) out(`  ${k} ${cur[k] === undefined ? 'unset' : JSON.stringify(cur[k])} -> ${JSON.stringify(next[k])}`);
     }
   }
-  if (applied) out(prof.scheduler.on ? `profile ${prof.name}: check-ins every ${prof.scheduler.interval_min} min - install the scheduler with: norn sched install`
-    : `profile ${prof.name}: no scheduled check-ins - run \`norn tick\` by hand (norn sched install later runs them unattended)`);
+  if (applied) out(prof.scheduler.on ? `profile ${prof.name}: a tick every ${m.scheduler.interval_min} min, which starts a check-in when one is due - install the scheduler with: norn sched install`
+    : `profile ${prof.name}: schedules no check-ins - run \`norn tick\` by hand (norn sched install later runs them unattended)`);
   const list = capsInForce(meta).controller_executors ?? MACHINE_DEFAULTS.controller_executors;
   if (list.every(n => seatWhy(n, m))) out(`note: Controller executors (${list.join(', ')}) names no agent CLI found here that can run a check-in - set it in the dashboard Settings › Controller chat (found here: ${here.map(x => x.name).join(', ')})`);
   if (!m.claude) out('note: Claude Code was not found: the dashboard chat, the starter caps and the starter routing are set up for it (SETUP.md "Without Claude Code")');

@@ -9,11 +9,12 @@ import { spawn } from 'node:child_process';
 import { locReport, num, delta } from './loc.mjs';
 import { CLASSES, APART } from './classes.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
-import { hostWrite, slopReport, slopDir, slopHolds, openBlocks, findingLine, meterSeries, slopChecks, slopLandings, slopSeries } from './host.mjs';
+import { hostWrite, slopReport, slopDir, openHolds, findingLine, meterSeries, slopChecks, breakChecks, slopLandings, slopSeries } from './host.mjs';
 import { activeWaivers } from './waivers.mjs';
 import { spawnOutside } from '../jobguard.mjs';
 import { slopOn } from '../policy.mjs';
 import { inDir } from '../monorepo.mjs';
+import { localDay } from '../clock.mjs';
 import { readText } from '../fsnap.mjs';
 import { landedUnchecked, landedWords } from './landed.mjs';
 import { mainTip, projectSlop } from './runend.mjs';
@@ -27,8 +28,6 @@ import { landingPoints, growthOf, renderGrowth, hotspots, fanList, treeNumbers, 
 import { runTool } from './tools.mjs';
 import { loadDeliverables } from '../deliverables.mjs';
 import { readSignals, checkLine } from '../codesignals.mjs';
-
-const today = now => new Date(now).toISOString().slice(0, 10);
 
 /** what the gate could NOT see in the week's run-end checks (a stored check with `run`; the doors and `norn slop check` have no voice by
  * design): the run ends whose second voice could not run (an M* model rule's "could not run") by kind of why, most first, and those that
@@ -124,7 +123,7 @@ export function registerDrift({ repo, state, projectDir, tip, now = Date.now() }
   try {
     if (!loadRegister(projectDir)) return { error: 'no register (rules/slop/register.json in the project folder)' };
     const { moves, texts, reg } = followRegister({ repo, projectDir, tip });
-    const ps = projectSlop({ state, projectDir }), week = slopChecks(state).filter(c => Date.parse(c.at) > now - 7 * 864e5);
+    const ps = projectSlop({ state, projectDir }), week = breakChecks(state).filter(c => Date.parse(c.at) > now - 7 * 864e5);
     return { ...drift(reg, texts, week), followed: moves, due: tip ? dueDeferrals(repo, tip, ps.rules.find(r => r.id === 'K22'), ps.resolve) : [] };
   } catch (e) { return { error: `could not run: ${String(e.message).split('\n')[0].slice(0, 300)}` }; }
 }
@@ -152,9 +151,8 @@ export const slopResumes = (state, now = Date.now()) => readEvents(recordsFile(s
  * tool: the landed-unchecked list (landed.mjs), from the main the last report saw to main now */
 export function dailyReport({ repo, state, now = Date.now(), own = null, main = 'main', remote = 'origin', projectDir = null, rules = null, tool }) {
   const home = own ? inDir(repo, own.subdir) : repo;
-  const day = today(now), loc = locReport(home, { since: today(now - 7 * 864e5), until: day }), sw = sweep(repo, { state, now, own });
-  const holds = Object.entries(slopHolds(state)).map(([branch]) => ({ branch, blocks: openBlocks(state, branch, { now }) })).filter(h => h.blocks.length)
-    .map(h => ({ branch: h.branch, open: h.blocks.length, rules: [...new Set(h.blocks.map(b => b.rule))].join(' ') }));
+  const day = localDay(now), loc = locReport(home, { since: localDay(now - 7 * 864e5), until: day }), sw = sweep(repo, { state, now, own });
+  const holds = openHolds(state, { now }).map(h => ({ branch: h.branch, open: h.blocks.length, rules: [...new Set(h.blocks.map(b => b.rule))].join(' ') }));
   const tip = mainTip(repo, { main, remote });
   const landed = landedUnchecked({ repo, state, to: tip, since: slopReport(state)?.main ?? null, own, projectDir, rules, ...(tool ? { tool } : {}) });
   // slop-meter S1: the meter at the head the lines were counted at; a meter that throws is said in the report and the line, and the
@@ -189,7 +187,7 @@ function measureWeek({ home, state, loc, day, now, tool }) {
   try { tree = treeNumbers(home, loc.head, { tool }); fills = structureDays(home, loc.series.filter(p => p.day !== day && !have[p.day]?.structure), { tool, known: tree }); } catch (e) { tree = err(e); }
   try {
     const items = Object.fromEntries(Object.values(loadDeliverables(state)).filter(d => d.data?.branch).map(d => [d.data.branch, d.id]));
-    const fresh = landingPoints(home, loc.ref, today(now - 7 * 864e5), { tool, items, skip: new Set(points.map(p => p.sha)) });
+    const fresh = landingPoints(home, loc.ref, localDay(now - 7 * 864e5), { tool, items, skip: new Set(points.map(p => p.sha)) });
     if (fresh.length) hostWrite(state, { type: 'landings', points: fresh });
     points = [...points, ...fresh];
     growth = growthOf({ loc, points, hotspots: tree.error ? null : hotspots(home, loc.ref, { complexity: tree.complexity, now }), fan: fanList(home, loc.ref) });
@@ -206,7 +204,7 @@ const writeMissed = (state, m) => fs.writeFileSync(missedFile(state), JSON.strin
 /** the tick's hook: start `norn slop daily` detached once a day (not while one started in the last 30 min). -> the tick-log words | null */
 export function tickSlop(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file || !slopOn(p.policy)) return null;   // the one switch (policy.slop.enabled) off = no report
-  if (slopReport(state)?.day === today(now)) return null;
+  if (slopReport(state)?.day === localDay(now)) return null;
   const mark = path.join(slopDir(state), 'daily.started');
   const last = Number(readText(mark));
   if (last && now - last < 30 * 60e3) return null;
@@ -223,7 +221,7 @@ export function tickSlop(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
 /** the ONE digest row: the last daily line + the branches slop holds now */
 export function digestRow(state, now = Date.now()) {
   const rep = slopReport(state);
-  const held = Object.keys(slopHolds(state)).filter(b => openBlocks(state, b, { now }).length);
+  const held = openHolds(state, { now }).map(h => h.branch);
   const m = missedOf(state), dead = m && !(Date.parse(rep?.at) > Date.parse(m.since)) ? `; slop daily: ${m.n} start(s) since ${m.since} wrote no report (norn slop daily by hand shows why)` : '';
   if (!rep && !held.length && !dead) return null;
   return { id: 'slop', line: `${rep ? rep.line : 'slop: no daily report yet'}${dead}${held.length ? `; HELD by slop: ${held.join(', ')} (norn slop check / a waiver)` : ''}` };

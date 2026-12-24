@@ -193,7 +193,7 @@ export function graphMapAt(state) {
 /** GET /code-map/ (Code > Map): the drawn page under mapCsp, revalidated by ETag -> { status, headers, body } */
 export function graphMapPage(state, ifNoneMatch) {
   const m = readJsonS(path.join(graphMapDir(state), 'map.json')), file = path.join(graphMapDir(state), 'index.html');
-  if (!m?.sha || !fs.existsSync(file)) return { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: m?.na ? `Graph map n/a: ${m.na}` : 'No graph map yet: `norn code history` draws it (the tick starts it when HEAD moves).' };
+  if (!m?.sha || !fs.existsSync(file)) return { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: m?.na ? `Graph map n/a: ${m.na}` : 'No graph map yet: `norn code history` draws it (the next tick starts it).' };
   const headers = { 'content-type': 'text/html; charset=utf-8', 'Content-Security-Policy': mapCsp(m.csp), 'Cache-Control': 'no-cache', ETag: m.etag };
   if (ifNoneMatch && ifNoneMatch === m.etag) return { status: 304, headers, body: '' };
   return { status: 200, headers, body: fs.readFileSync(file) };

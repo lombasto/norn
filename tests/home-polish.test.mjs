@@ -1,5 +1,5 @@
 // META-HOME-POLISH R1 (DIR-17 follow-up): the chat Home reads at a glance. A check-in event is ONE line built from the record facts
-// the check-in wrote (reviewed runs, DECs ruled, runs dispatched, questions asked, "nothing to rule"), never the ledger prose; a tap
+// the check-in wrote (reviewed runs, DECs and alarms ruled, runs dispatched, questions asked, "nothing to rule"), never the ledger prose; a tap
 // expands the full ledger text. The Home opens on the viewer's last pick, else the first project that needs you, else the first one.
 // A live chat line repaints only the thread (no header fetch - /api/strip - no page). The README's picture is the Home.
 import test from 'node:test';
@@ -10,6 +10,7 @@ import { homeEvents, renderThread, checkinFacts, checkinLine, checkinFull, pickP
 import { parseLedgerLine } from '../engine/dash/ledger.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { icon } from '../engine/dash/icons.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { ENGINE, fixture } from './helpers/dash-fixture.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
@@ -34,10 +35,10 @@ const ITEMS = [
 ];
 const PROSE = 'DIR-3 (owner: keep the API stable) -> reviewed RUN-31 tide-api DONE (DLV-2) and RUN-33 charts DONE; a long paragraph of rationale nobody reads at a glance';
 
-test('checkinFacts: the records one check-in run wrote, grouped (reviewed / ruled / dispatched / asked / landed); a check-in reviewing a check-in is not counted', () => {
-  assert.deepEqual(checkinFacts('RUN-40', ITEMS), { reviewed: ['RUN-31', 'RUN-33'], ruled: ['DEC-9'], dispatched: ['RUN-41', 'RUN-42'], asked: ['Q-4'], landed: ['RUN-33'] });
-  assert.deepEqual(checkinFacts('RUN-50', ITEMS), { reviewed: [], ruled: [], dispatched: [], asked: [], landed: [] });
-  assert.deepEqual(checkinFacts('RUN-99', []), { reviewed: [], ruled: [], dispatched: [], asked: [], landed: [] });
+test('checkinFacts: the records one check-in run wrote, grouped (reviewed / ruled / alarms / dispatched / asked / landed); a check-in reviewing a check-in is not counted', () => {
+  assert.deepEqual(checkinFacts('RUN-40', ITEMS), { reviewed: ['RUN-31', 'RUN-33'], ruled: ['DEC-9'], alarms: [], dispatched: ['RUN-41', 'RUN-42'], asked: ['Q-4'], landed: ['RUN-33'] });
+  assert.deepEqual(checkinFacts('RUN-50', ITEMS), { reviewed: [], ruled: [], alarms: [], dispatched: [], asked: [], landed: [] });
+  assert.deepEqual(checkinFacts('RUN-99', []), { reviewed: [], ruled: [], alarms: [], dispatched: [], asked: [], landed: [] });
 });
 
 test('checkinLine: one short line from the facts; "nothing to rule" when the check-in wrote nothing; long id lists are cut with +n', () => {
@@ -47,22 +48,41 @@ test('checkinLine: one short line from the facts; "nothing to rule" when the che
   assert.equal(checkinLine(null), null, 'no check-in run found: no facts line');
 });
 
-test('homeEvents: a check-in ledger line is matched to the check-in run that wrote it (minute-precise ledger time) and carries its facts line; its full text comes from checkinFull (the expand, home-speed S1)', () => {
+// RUN-1960 ruled an alarm of the guard and nothing else, and its row read "nothing to rule": 10 of the 24 check-ins on that page did (23 December)
+test('a check-in that ruled alarms says how many, beside its decisions; an alarm it did not rule is not its work', () => {
+  const grd = (n, by) => ({ id: `GRD-${n}`, kind: 'guard', state: 'closed', data: { run: 'RUN-31', cls: 'tool-spam' }, history: [h('create', T(-9), 'launcher', null), ...(by ? [h('rule', T(1), 'checkin', by, { action: 'let-run' })] : []), h('close', T(20), 'launcher', null)] });
+  const said = run => checkinLine(checkinFacts(run, [...ITEMS, grd(7, 'RUN-50'), grd(8, 'RUN-50'), grd(9, 'RUN-40'), grd(10)]));
+  assert.equal(said('RUN-50'), 'ruled 2 alarms');
+  assert.equal(said('RUN-40'), 'reviewed RUN-31, RUN-33 · ruled DEC-9 · ruled 1 alarm · dispatched RUN-41, RUN-42 · asked Q-4 · landed RUN-33');
+});
+test('GET /api/home: the row of a check-in that only ruled alarms says so (the guard keeps them in a log of its own)', async () => {
+  const f = await fixture();
+  try {
+    const rec = (e, run = null) => record(f.pa.state, e, { views: false, run }).id, ck = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin' } });
+    for (const cls of ['tool-spam', 'runaway']) { const id = rec({ kind: 'guard', ev: 'create', by: 'launcher', data: { run: 'RUN-2', cls, why: 'half of what it reads is tool output' } }); rec({ kind: 'guard', ev: 'rule', id, by: 'checkin', data: { action: 'let-run', why: 'its own source files' } }, ck); }
+    rec({ kind: 'run', ev: 'end', id: ck, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    fs.appendFileSync(path.join(f.pa.root, 'progress.md'), `- meta ${new Date().toISOString().slice(0, 16)}Z: both alarms let run\n`);
+    assert.equal((await f.get('/api/home?project=kestrel')).data.events.find(e => e.ckrun === ck).line, 'ruled 2 alarms');
+  } finally { await f.done(); }
+});
+
+test('homeEvents: a check-in ledger line is matched to the check-in run that wrote it, whose own time and facts line the row carries; its full text comes from checkinFull (the expand, home-speed S1)', () => {
   const runs = ITEMS.filter(i => i.kind === 'run');
-  const ledger = [parseLedgerLine(`- meta ${T(2).slice(0, 16)}Z: ${PROSE}`), parseLedgerLine(`- meta ${T(16).slice(0, 16)}Z: idle pass; records none new`),
-    parseLedgerLine(`- meta ${T(40).slice(0, 16)}Z: a pass with no run record`)];
+  // the check-in types the line's minute itself: RUN-40 ended at 2 and wrote 9, RUN-50 at 16 and wrote 31. A line more than an hour after every check-in is nobody's
+  const ledger = [parseLedgerLine(`- meta ${T(9).slice(0, 16)}Z: ${PROSE}`), parseLedgerLine(`- meta ${T(31).slice(0, 16)}Z: idle pass; records none new`),
+    parseLedgerLine(`- meta ${T(90).slice(0, 16)}Z: a pass with no run record`)];
   const ev = homeEvents({ runs, items: ITEMS, ledger }).filter(e => e.kind === 'checkin');
-  assert.deepEqual(ev.map(e => [e.ckrun, e.line]), [['RUN-40', 'reviewed RUN-31, RUN-33 · ruled DEC-9 · dispatched RUN-41, RUN-42 · asked Q-4 · landed RUN-33'],
-    ['RUN-50', 'nothing to rule'], [null, null]]);
+  assert.deepEqual(ev.map(e => [e.ts, e.ckrun, e.line]), [[T(0), 'RUN-40', 'reviewed RUN-31, RUN-33 · ruled DEC-9 · dispatched RUN-41, RUN-42 · asked Q-4 · landed RUN-33'],
+    [T(15), 'RUN-50', 'nothing to rule'], [`${T(90).slice(0, 16)}Z`, null, null]]);
   assert.ok(!('headline' in ev[0]) && !('subs' in ev[0]), 'the row carries no ledger text');
-  assert.deepEqual(checkinFull(ledger, ev[0].ts), [{ headline: PROSE.split('; ')[0], subs: [{ label: null, text: 'a long paragraph of rationale nobody reads at a glance' }], images: [] }], 'the expand: the entries at its time');
+  assert.deepEqual(checkinFull(ledger, ev[0].entry), [{ headline: PROSE.split('; ')[0], subs: [{ label: null, text: 'a long paragraph of rationale nobody reads at a glance' }], images: [] }], 'the expand: the entries at its time');
   assert.deepEqual(checkinFull(ledger, T(99).slice(0, 16) + 'Z'), []);
 });
 
 test('renderThread: the check-in is ONE line (never the ledger prose) that expands to the full text; the open state round-trips through a repaint; same markup on the phone', () => {
   const runs = ITEMS.filter(i => i.kind === 'run');
-  const ledger = [parseLedgerLine(`- meta ${T(2).slice(0, 16)}Z: ${PROSE}`), parseLedgerLine(`- meta ${T(40).slice(0, 16)}Z: ${PROSE}`)], ev = homeEvents({ runs, items: ITEMS, ledger });
-  const full = new Map(ev.filter(e => e.kind === 'checkin').map(e => [e.ts, checkinFull(ledger, e.ts)])), html = renderThread(ev, { project: 'tidewatch', full });
+  const ledger = [parseLedgerLine(`- meta ${T(9).slice(0, 16)}Z: ${PROSE}`), parseLedgerLine(`- meta ${T(90).slice(0, 16)}Z: ${PROSE}`)], ev = homeEvents({ runs, items: ITEMS, ledger });
+  const full = new Map(ev.filter(e => e.kind === 'checkin').map(e => [e.entry, checkinFull(ledger, e.entry)])), html = renderThread(ev, { project: 'tidewatch', full });
   assert.match(renderThread(ev, { project: 'tidewatch' }), /<div class="ck-full"><div class="txt mute small">loading \.\.\.<\/div>/, 'not loaded yet: the expand waits for its first open');
   const lis = [...html.matchAll(/<li class="ev ev-checkin[^"]*"[^>]*data-key="([^"]+)">([\s\S]*?)<\/li>/g)];
   assert.equal(lis.length, 2);
@@ -76,8 +96,8 @@ test('renderThread: the check-in is ONE line (never the ledger prose) that expan
   }
   const first = lis[0][2].match(/<summary[^>]*>([\s\S]*?)<\/summary>/)[1].replace(/<[^>]+>/g, '');
   // the time is cells.mjs fmtTime (3d9472b3 / e3c98e3c): local wall time, a past day adds its date
-  assert.ok(first.startsWith(`check-in RUN-40 · ${fmtTime(T(2))} · reviewed RUN-31, RUN-33 · ruled DEC-9`), first);
-  assert.equal(lis[1][2].match(/<summary[^>]*>([\s\S]*?)<\/summary>/)[1].replace(/<[^>]+>/g, ''), `check-in · ${fmtTime(T(40))} · no run record`);
+  assert.ok(first.startsWith(`check-in RUN-40 · ${fmtTime(T(0))} · reviewed RUN-31, RUN-33 · ruled DEC-9`), first);
+  assert.equal(lis[1][2].match(/<summary[^>]*>([\s\S]*?)<\/summary>/)[1].replace(/<[^>]+>/g, ''), `check-in · ${fmtTime(T(90))} · no run record`);
   // the expand survives a repaint: the client keeps the open keys and hands them back
   const key = lis[0][1], again = renderThread(ev, { project: 'tidewatch', open: new Set([key]), full });
   assert.match(again, new RegExp(`data-key="${key}"><details class="ck" data-ck="[^"]+" open>`));
@@ -107,7 +127,7 @@ test('B5 a check-in row opens by the right / down chevron, the row titled "Show 
 test('readable-text S5: a check-in\'s line, headline and clauses carry the marks of S1 (id ranges, GRD, a home\'s lane, a sha after main) through the one renderer', () => {
   const line = parseLedgerLine(`- meta ${T(2).slice(0, 16)}Z: reviewed RUN-b-1959 (done: Q-b-138..145 answered); merged on main 0f38d14; next: GRD-b-239 on b/ci-fix`);
   const ev = homeEvents({ runs: ITEMS.filter(i => i.kind === 'run'), items: ITEMS, ledger: [line] }).filter(e => e.kind === 'checkin');
-  const html = renderThread(ev, { project: 'p', prose: { p: { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' } }, sanitize: x => x, full: new Map([[ev[0].ts, checkinFull([line], ev[0].ts)]]) });
+  const html = renderThread(ev, { project: 'p', prose: { p: { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' } }, sanitize: x => x, full: new Map([[ev[0].entry, checkinFull([line], ev[0].entry)]]) });
   const sum = html.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)[1], full = html.slice(html.indexOf('ck-full'));
   assert.match(sum, /<span class="prose pinline">reviewed <a class="rid r-run"[^>]*data-rid="RUN-31"/, 'the facts line: inline, chips');
   assert.match(full, /data-rid="Q-b-138"[\s\S]*data-rid="Q-b-145"/, 'a range is two chips');

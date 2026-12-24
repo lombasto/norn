@@ -5,14 +5,16 @@
 // proposal on the Rules part. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import path from 'node:path';
 import { existsS, readText, readJsonS, readdirA, statS, prime } from '../../lib/fsnap.mjs';
-import { placeFiles } from '../../lib/advisory.mjs';
-import { REFUSAL_DAYS, HOOK_RULES, hookRules } from '../../lib/scope.mjs';
-import { registerDraftCard, registerDraftFile, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
+import { HOOK_RULES, hookRules } from '../../lib/scope.mjs';
+import { slopLogs, breakChecks } from '../../lib/slop/host.mjs';
+import { logRows } from '../../lib/slop/store.mjs';
+import { firedOf } from '../../lib/slop/homes.mjs';
+import { registerDraftCard, registerDraftFile, draftFiles, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
 import { duplicateIn } from '../../lib/runs.mjs';
 import { loadRegister } from '../../lib/slop/register.mjs';
 import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
 import { paraMarks } from '../../lib/readev.mjs';
-import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
+import { docsList as docsListOf, findingsPerFile, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
@@ -26,15 +28,14 @@ export default cx => {
     const ev = v.evidence?.files?.[r.id] ?? null;   // META-TEND P5: read / cite marks per paragraph; the file's own findings (the list part is capped)
     const text = read(r.path, null);   // doc-findings-view S1: + each line's own age (the scan's runs) and the sections (a pure cut of the text)
     return { ...r, text, sections: text === null ? null : sectionsOf(text), ages: c.ages.get(r.id) ?? null, paras: c.paras.get(r.id)?.map(x => ({ ...x, ...paraMarks(x, ev) })) || null, evidence: ev, read_days: v.evidence?.window_days ?? null,
-      findings: (v.findings || []).filter(onFile(fwdLow(r.path))) };
+      findings: findingsOn(v, r.path) };
   }
   // META-UX-BUILD S3: Docs = the one reader. The list = the project's docs + every file of the ONE instruction scan (insCache: served at
   // once, never scanned in the request; pending before the first scan lands), grouped and capped (docparts.mjs). ?part=file&file=<key>:
-  // one file - a scan row (its paragraphs with ages + its findings and rule advisories) or a project doc (its paragraphs, findings by
-  // path). A project doc the scan also lists opens as that scan file.
+  // one file - a scan row (its paragraphs with ages) or a project doc (its paragraphs), with the findings that have a place in it, the
+  // same ones the list counts. A project doc the scan also lists opens as that scan file.
   const fwdLow = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
-  // doc-findings-view S2: a file shows every finding that has a place in it (a rule copy's file lists the finding too)
-  const onFile = at => x => placeFiles(x).includes(at);
+  const findingsOn = (v, file) => findingsPerFile(v).get(fwdLow(file)) ?? [];
   // RM-34: two more Docs keys (purpose.mjs writes them): brief:<file> = a file of the project's briefs_dir, doc:<path> = a file under the
   // project root (a roadmap item's doc: link). Anything that leaves those folders is no key (null: the plain lookup then 404s).
   function docKeyPath(p, key) {
@@ -43,13 +44,13 @@ export default cx => {
     return b ? inside(cx.use('lanes').briefsDirOf(p), path.join(cx.use('lanes').briefsDirOf(p), b[1])) : d && p.root ? inside(path.resolve(p.root), path.resolve(p.root, d[1])) : null;
   }
   const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what])), HOOK_FIXED = Object.keys(HOOK_RULES).filter(id => !HOOK_RULES[id].policy);
-  // doc-findings-view H4b: a PH- row's words are its file's explain (a file that does not load: the kind's words; the hook refuses naming it),
-  // its watch count the watch refusals of that rule in the last REFUSAL_DAYS (refusedOf: read once per change of the file)
+  // doc-findings-view H4b: a PH- row's words are its file's explain (a file that does not load: the kind's words; the hook refuses naming it);
+  // what a check stopped or found, and when last: the refusals and the stored slop checks, both logs followed in memory. The checks as the ledger
+  // counts them (breakChecks: without what came to main as it was): one rule had 97 here and 11 on Docs > Rules
   const ownWhat = p => { try { return Object.fromEntries(hookRules(p.project_dir).map(r => [r.id, r.explain])); } catch { return {}; /* see above */ } };
   async function guarantorsAt(p, v) {
-    const since = Date.now() - REFUSAL_DAYS * 86400000, watched = {};
-    for (const r of await refusedOf(p)) if (r.watch && r.rule && Date.parse(r.at) >= since) watched[r.rule] = (watched[r.rule] ?? 0) + 1;
-    return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, watched, fixed: HOOK_FIXED }).guarantors;
+    const [refusals, [rows]] = await Promise.all([refusedOf(p), logRows(slopLogs(p.state).slice(0, 1))]), checks = breakChecks(p.state, { checks: rows, facts: cx.use('lanes').worldOf(p) });
+    return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, fired: firedOf({ refusals, checks }), fixed: HOOK_FIXED }).guarantors;
   }
   async function docsAt(p, url) {
     // dash-process P3: the list, Rules, Guarantors and a Docs file ask for the scan (insAsk); a file a lane or a run links (path:, brief:,
@@ -60,7 +61,7 @@ export default cx => {
       pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: cx.use('context').insSig(p.name) };
     // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
     // H6: the register draft's card rides on Rules, the guarantor proposals' cards on Guarantors (fixer.mjs keeps them in the state folder)
-    if (name === 'rules') { const proposals = await proposalsAt(p); return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state), proposals }; }   // H6c: + each row's proposal
+    if (name === 'rules') { const proposals = await proposalsAt(p), draft = await draftAt(p); return { rules: c.v ? rulesPart(c.v) : null, draft, proposals }; }   // H6c: + each row's proposal
     if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null, proposals: proposalCards(p.state) };
     if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
     return { doc: await docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
@@ -70,8 +71,13 @@ export default cx => {
   const proposeRuns = p => runsOf(st(p)).filter(r => r.data?.lane === FIX_LANE && r.data.stage === PROPOSE_STAGE && r.data.brief);
   async function proposalsAt(p) {
     const runs = proposeRuns(p), dir = proposalsDir(p.state), kept = (await readdirA(dir)).filter(e => e.name.endsWith('.json')).map(e => path.join(dir, e.name));
-    await prime({ files: [registerDraftFile(p.state), ...kept, ...runs.map(r => jobFile(r.data.brief))] });
+    await prime({ files: [...kept, ...runs.map(r => jobFile(r.data.brief))] });
     return proposeStates(runs.map(r => ({ id: r.id, state: r.state, end: !!r.end, at: r.created, job: readJsonS(jobFile(r.data.brief)) })), kept.map(readJsonS));
+  }
+  // the register draft's card: the kept draft, then the files it quotes (its card counts what still stands in them), primed too
+  async function draftAt(p) {
+    const f = registerDraftFile(p.state); await prime({ files: [f] }); await prime({ files: [...draftFiles(p, readJsonS(f)).values()] });
+    return registerDraftCard(p);
   }
   // H6c (PLAN-HOMES s.4 "How a guarantor is proposed"): "Propose a guarantor" on a register row with no guarantor = `norn register propose
   // <row> --queue`: the CLI writes the brief and its job file and starts or queues ONE read-only run (detached: its end is the tick's
@@ -112,20 +118,15 @@ export default cx => {
   async function docFile(p, c, key) {
     if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...await docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
     const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
-    if (kp) { const text = readText(kp), at = fwdLow(kp); if (text === null) throw fail(404, 'No such file');
-      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(onFile(at)) }; }
+    if (kp) { const text = readText(kp); if (text === null) throw fail(404, 'No such file');
+      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: findingsOn(c.v, kp) }; }
     const m = key.match(/^doc-(\d+)$/), d = m ? docsList(p)[Number(m[1])] : null;
     if (m && !d?.exists) throw fail(404, 'No such doc');
     const row = (c.v?.rows || []).find(r => r.exists && (d ? fwdLow(r.path) === fwdLow(d.path) : r.id === key));
-    if (row) {
-      const f = insFile(p, row.id), seen = new Set(f.findings.map(x => x.id));
-      const adv = (c.v.rules?.advisories || []).filter(a => onFile(fwdLow(row.path))(a) && !seen.has(a.id));
-      return { ...f, key: row.id, findings: [...f.findings, ...adv] };
-    }
+    if (row) return { ...insFile(p, row.id), key: row.id };
     if (!d) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); throw fail(404, 'No such file'); }
-    const text = read(d.path, null) ?? '', at = fwdLow(d.path);
-    return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null),
-      findings: (c.v?.findings || []).filter(onFile(at)) };
+    const text = read(d.path, null) ?? '';
+    return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: findingsOn(c.v, d.path) };
   }
   return {
     routes: {

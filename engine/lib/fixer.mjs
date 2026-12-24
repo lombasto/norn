@@ -13,11 +13,12 @@ import { parseAudit } from './audit.mjs';
 import { readJsonS, readText as snapText } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
 import { LIVE, endEv } from './runchain.mjs';
+import { fixOrder } from './inforce.mjs';
 import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
-import { loadRegister, registerFile, rowLine, uncovered, sentences, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
-import { HARD_RE, guarantorKind } from './slop/homes.mjs';
+import { loadRegister, registerFile, rowLine, uncovered, sentences, suiteFile, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
+import { HARD_RE, guarantorKind, newFindings } from './slop/homes.mjs';
 
 export const FIX_LANE = 'fixall';
 export const fixerDir = state => path.join(state, 'fixer');
@@ -30,13 +31,6 @@ export const fixBatch = pol => Math.max(1, Number(pol?.fixer?.batch) || 40);
 /** the runs a send of n findings needs */
 export const runsFor = (n, batch) => Math.max(1, Math.ceil(n / batch));
 
-/** the fixer runs of directive id (oldest first): lane fixall, the brief named <DIR>-<stamp>.brief.md */
-// a queued run that the fill started is 'filled' (the started run is its own record) and a withdrawn one never ran: neither counts
-export const fixRuns = (items, id) => Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === FIX_LANE && !['filled', 'withdrawn'].includes(i.state) && path.basename(fwd(i.data.brief)).startsWith(`${id}-`)).sort(byCreated);
-
-/** the decisions on directive id's results (lane fixall-result: apply / skip / discard), oldest first */
-const verdicts = (items, id) => Object.values(items).filter(i => i.kind === 'decision' && i.data?.lane === 'fixall-result' && i.data.directive === id).sort(byCreated);
-
 /** a run's batch: the ids its brief names (the brief is the record of what ran) */
 export const briefIds = text => [...String(text ?? '').matchAll(/^- id: (\S+)/gm)].map(m => m[1]);
 
@@ -46,18 +40,14 @@ export const briefIds = text => [...String(text ?? '').matchAll(/^- id: (\S+)/gm
  * readBrief(run) -> the brief text of a run (its batch)
  */
 export function fixPlan(dir, items, { batch = 40, readBrief = () => '' } = {}) {
-  const ids = dir.data.findings || [], dec = items[dir.data.fixall];
-  const extra = Object.values(items).filter(i => i.kind === 'decision' && i.data?.lane === FIX_LANE && i.data.rest_of === dir.id && i.state === 'in-force');
-  const approved = (Number(dec?.data?.runs) || 1) + extra.reduce((n, d) => n + (Number(d.data.runs) || 1), 0);
-  const runs = fixRuns(items, dir.id), live = runs.find(r => LIVE.includes(r.state)) ?? null;
+  const ids = dir.data.findings || [], { runs, live, ran, approved, verdicts: vs } = fixOrder(dir, items);
   // a verdict's open ids (hunks that did not apply) go back to the rest: a later batch can take them
-  const vs = verdicts(items, dir.id), reopen = r => new Set(vs.filter(v => v.data.run === r.id).flatMap(v => v.data.open || []));
-  const took = new Set(runs.filter(r => r.end?.outcome !== 'crash' && r.state !== 'cancelled').flatMap(r => { const o = reopen(r); return briefIds(readBrief(r)).filter(x => !o.has(x)); }));
+  const reopen = r => new Set(vs.filter(v => v.data.run === r.id).flatMap(v => v.data.open || []));
+  const took = new Set(ran.flatMap(r => { const o = reopen(r); return briefIds(readBrief(r)).filter(x => !o.has(x)); }));
   const resolved = new Set(vs.flatMap(v => v.data.ids || []));
   const left = ids.filter(x => !took.has(x) && !resolved.has(x));
-  const counted = runs.filter(r => r.end?.outcome !== 'crash' && r.state !== 'cancelled').length;
-  const next = !live && dir.state === 'active' && left.length && counted < approved ? left.slice(0, batch) : null;
-  return { id: dir.id, dec: dec?.id ?? null, ids, approved, runs: runs.map(r => r.id), live: live?.id ?? null, done: [...took], resolved: [...resolved], left, next, more: left.length ? runsFor(left.length, batch) : 0 };
+  const next = !live && dir.state === 'active' && left.length && ran.length < approved ? left.slice(0, batch) : null;
+  return { id: dir.id, dec: items[dir.data.fixall]?.id ?? null, ids, approved, runs: runs.map(r => r.id), live: live?.id ?? null, done: [...took], resolved: [...resolved], left, next, more: left.length ? runsFor(left.length, batch) : 0 };
 }
 
 /** a path as the brief lists it: relative to the project root when it lies under it (the diff headers use it), else as it is */
@@ -334,8 +324,8 @@ export function fixCards(items, { batch = 40, readNotes = readText, readBrief = 
   fixCardsBuilds.n++;
   const out = [], all = Object.values(items);
   for (const d of all.filter(i => i.kind === 'directive' && i.data?.fixall)) {
-    const plan = fixPlan(d, items, { batch, readBrief }), judged = new Set(verdicts(items, d.id).map(v => v.data.run));
-    for (const r of fixRuns(items, d.id).filter(x => x.end && !judged.has(x.id) && x.state !== 'cancelled')) {
+    const plan = fixPlan(d, items, { batch, readBrief });
+    for (const r of fixOrder(d, items).waiting) {
       const bt = readBrief(r), ids = briefIds(bt), rows = briefRows(bt), files = new Map();
       const at = f => (path.isAbsolute(f) || /^[A-Za-z]:[\\/]/.test(f) ? f : root ? path.join(root, f) : f);   // a hunk's file: the brief lists it relative to the root
       const res = fixResult(r.data.notes ? readNotes(r.data.notes) : '', ids, { rows, readFile: f => readFile(at(f)) });
@@ -347,6 +337,14 @@ export function fixCards(items, { batch = 40, readNotes = readText, readBrief = 
     }
   }
   return out.sort((a, b) => String(b.created).localeCompare(String(a.created)));
+}
+
+/** where a Fix all order's fixer is: { at, run, fail? } - its live run (queued / running); else the card to decide, a ready one first ('card'), then a
+ *  failed one with the reason that its card shows, then a declined one; else 'starting' (a next batch is approved) or 'done' */
+export function fixerAt(plan, cards, items) {
+  if (plan.live) return { at: items[plan.live].state === 'queued' ? 'queued' : 'running', run: plan.live };
+  const c = ['ready', 'failed', 'declined'].map(s => cards.find(x => x.state === s)).find(Boolean);
+  return c ? { at: c.state === 'ready' ? 'card' : c.state, run: c.run, ...(c.fail ? { fail: c.fail } : {}) } : { at: plan.next ? 'starting' : 'done', run: null };
 }
 
 /** a verdict's ids: { ids (resolved by it), open (back to the rest: a later batch) }; a failed card resolves nothing; a declined card
@@ -387,15 +385,12 @@ const slopSchema = () => ['- `id`: P-<name> (its file name), `level`: one of ' +
   `- the pattern kind's parameters: patterns (regexes: one list, or lists by pack id), ${KIND_PARAMS.pattern.filter(k => k !== 'patterns').join(', ')}`,
   `- \`explain\`: { ${EXPLAIN.join(', ')} } in plain words`, '- `fixture`: { hit: { head: { "<file>": "<text>" } }, miss: { head: { "<file>": "<text>" } } }: hit holds the forbidden text, miss the near case'];
 const NO_HOME = /[A-Za-z]:[\\/]|\/(?:home|Users)\/|[\w.+-]+@[\w-]+\.[\w.]+/;
-const breakLine = b => `  - ${b.run ?? '?'}${b.at ? ` ${String(b.at).slice(0, 16)}` : ''}: ${b.tool ? `${b.tool} ` : ''}\`${oneLine(b.target)}\`${b.watch ? ' (watch: would have stopped)' : b.found ? ' (a slop finding)' : ' (refused)'}`;
+const breakLine = b => `  - ${b.run ?? '?'}${b.at ? ` ${String(b.at).slice(0, 16)}Z` : ''}: ${b.tool ? `${b.tool} ` : ''}\`${oneLine(b.target)}\`${b.watch ? ' (watch: would have stopped)' : b.found ? ' (a slop finding)' : ' (refused)'}`;
 const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').slice(0, 200);
 /** a slop row's breaks: the stored checks' new findings of its guarantor ids since a time, one per fingerprint (homes.mjs joinBreaks'
  *  count), newest first, in breakLine's form (found; a shadow finding would have stopped) */
-export function slopBreaks(checks, ids, since) {
-  const fps = new Set(), out = [];
-  for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && ids.includes(String(f.rule).split('/')[0]) && !fps.has(f.fp)) { fps.add(f.fp); out.push({ run: c.run ?? c.branch ?? null, at: c.at, target: `${f.file}:${f.line} ${f.snippet ?? ''}`.trim(), found: true, watch: !!f.shadow }); }
-  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-}
+export const slopBreaks = (checks, ids, since) => newFindings(checks, since).filter(x => ids.includes(x.id))
+  .map(({ run, at, would, f }) => ({ run, at, target: `${f.file}:${f.line} ${f.snippet ?? ''}`.trim(), found: true, watch: would })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 const isHard = row => !!row.hard || HARD_RE.test(String(row.text ?? '')) || HARD_RE.test(String(row.heading ?? ''));
 // the breaks part of the brief: null = not measured (no guarantor id leaves a record), which is not "none recorded"
 const breakLines = breaks => [`## Its breaks in the last 30 days (${breaks ? breaks.length : 'not measured'})${breaks?.length ? ': real cases, use them in the fixture' : ''}`,
@@ -557,12 +552,13 @@ export function draftId(text, taken) {
   taken.add(id); return id;
 }
 const FOUND_KIND = { test: 'test', lint: 'ci', hook: 'hook', deny: 'hook' };
-// a found link: an id the brief may name (known[kind]) that the sentence names in backticks, or the ledger's found enforcement of that line.
-// The ledger is line-grained (a rule = a line with a must / never word), the draft sentence-grained: only a line's one starting sentence
-// (alone) owns its found enforcement; with two or more the run classes each, or a history sentence beside a rule gets its test (DEC-b-373)
+// a found link: an id the brief may name (known[kind]; of the test files, one a suite runs) that the sentence names in backticks, or the
+// ledger's found enforcement of that line. The ledger is line-grained (a rule = a line with a must / never word), the draft sentence-grained:
+// only a line's one starting sentence (alone) owns its found enforcement; with two or more the run classes each, or a history sentence beside
+// a rule gets its test (DEC-b-373)
 function foundLink(s, source, rules, known, alone) {
   const named = [...String(s.text).matchAll(/`([^`\n]+)`/g)].map(m => m[1].trim());
-  for (const k of GUARANTOR_KINDS) { const ids = (known[k] || []).filter(id => named.includes(id)); if (ids.length) return { kind: k, ids }; }
+  for (const k of GUARANTOR_KINDS) { const ids = (known[k] || []).filter(id => named.includes(id) && (k !== 'test' || suiteFile(id))); if (ids.length) return { kind: k, ids }; }
   const r = alone && rules.find(x => x.unregistered && (x.homes || [x.home]).some(h => h && fwd(h.path).toLowerCase().endsWith(fwd(source).toLowerCase()) && h.line === s.line));
   const k = FOUND_KIND[r?.enforcement?.kind], id = r?.enforcement?.target;
   return k && (known[k] || []).includes(id) ? { kind: k, ids: [id] } : null;
@@ -650,10 +646,21 @@ export function openDrafts(state, project) {
 }
 export const draftAnswered = d => `${Object.keys(d.answers || {}).length} of ${d.draft.batches.length} answered`;
 export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n', { dir: true }); return f; }
-/** the register draft's ONE card: { at, rows (n), prose, dropped, sample (the first rows) } | null */
-export function registerDraftCard(state) {
-  const d = readJsonS(registerDraftFile(state));
-  return d?.rows ? { at: d.at, rows: d.rows.length, prose: Object.values(d.prose || {}).flat().length, dropped: d.dropped || [], sample: d.rows.slice(0, 5).map(w => ({ id: w.id, source: w.source, class: w.class, guarantor: w.guarantor ?? null, text: oneLine(w.text).slice(0, 160) })) } : null;
+/** where a register source lives: the project folder, or the repo */
+export const sideRoot = (project, side) => (side === 'project' ? project.project_dir : project.root);
+/** the files a kept draft quotes -> Map(source -> path) */
+export const draftFiles = (project, d) => new Map([...Object.keys(d?.prose || {}).map(s => [s, d.sides?.[s]]), ...(d?.rows || []).map(w => [w.source, w.side])].map(([s, side]) => [s, path.join(sideRoot(project, side), s)]));
+/** a kept draft less the rows and prose quotes whose sentence its file no longer has (a quote is one whole sentence, as sentences() cut it): the draft waits for the owner
+ *  while the file goes on, and 18 days after one was made 38 of its 106 rows and 298 of its 359 prose quotes stood nowhere */
+export function draftNow(project, d) {
+  const has = new Map([...draftFiles(project, d)].map(([s, f]) => [s, new Set(sentences(readText(f)).map(x => x.text))]));
+  return { ...d, rows: d.rows.filter(w => has.get(w.source).has(w.text)), prose: Object.fromEntries(Object.entries(d.prose || {}).map(([s, qs]) => [s, qs.filter(q => has.get(s).has(q))]).filter(([, qs]) => qs.length)) };
+}
+/** the register draft's ONE card: { at, rows, prose (the ones that still stand in their file: what Apply adds), of { rows, prose } (what it was made with), dropped, sample (the first rows) } | null */
+export function registerDraftCard(project) {
+  const d = readJsonS(registerDraftFile(project.state)); if (!d?.rows) return null;
+  const now = draftNow(project, d), count = x => ({ rows: x.rows.length, prose: Object.values(x.prose || {}).flat().length });
+  return { at: d.at, ...count(now), of: count(d), dropped: d.dropped || [], sample: now.rows.slice(0, 5).map(w => ({ id: w.id, source: w.source, class: w.class, guarantor: w.guarantor ?? null, text: oneLine(w.text).slice(0, 160) })) };
 }
 /** Apply: the draft's rows and prose ADDED to <project folder>/rules/slop/register.json (sources grow by the files the rows name; an existing
  *  row is never rewritten; an id already there refuses the whole Apply), checked by loadRegister before it stands; dry: the clash check alone (-> null) -> { added, prose, file } */

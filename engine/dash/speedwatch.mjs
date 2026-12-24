@@ -12,8 +12,8 @@
 // over it (its own code blocked the loop); a late tick with almost none is the machine's other work starving it: `starved` in GET
 // /api/speed, no breach (Q-b-156, DEC-b-356). A stall row names the refresher step in flight beside the requests. A breach clears
 // after clear_h of windows that judged it under (a route nobody asks is not under), and an open row carries its value now and its worst.
-// slow-now S1 (RM-b-22, TRIAGE-P9 2 (b)): the strip says "slow:" only for a breach over NOW on a judged window (strip(): over_now); an
-// open breach under now, or on a thin window, keeps its row and its clear clock without the header word. A path's warm-up answer is out
+// slow-now S1 (RM-b-22, TRIAGE-P9 2 (b)): the strip says "slow:" only for a time over NOW on a judged window (strip(): over_now); an open
+// breach under now or on a thin window, and a size or a count over now, keep their row and their clear clock without the header word. A path's warm-up answer is out
 // of the p95 as it is out of the counts, and a thin window (fewer answers than the open test needs) neither clears nor keeps (judge()).
 // perf-decay D3: decay is measured. The daily bench (engine/bin/dash-bench.mjs) appends its rows to dash-bench.jsonl beside the breach
 // log; decay() reads them and opens `decay <route>` (an event breach) for a route over its own 7-day median or its budget (decayOf).
@@ -72,7 +72,7 @@ function patchSync() {
 function unpatchSync() { if (--patched) return; fs.readFileSync = plainRead; syncBuiltinESMExports(); }
 const top = (xs, k, n = 10) => { const m = new Map(); for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([v, c]) => ({ [k]: v, n: c })); };
 const pct = (xs, q) => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.ceil(q * a.length) - 1)]; };
-const r1 = v => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
+const r1 = v => (v === null || v === undefined ? null : Math.round(v * 10) / 10), r2 = v => Math.round(v * 100) / 100;   // r2: a median of two numbers read "9.149999999999999 ms"
 
 // perf-decay D3: the daily bench's verdict (lib/dashbench.mjs writes the rows)
 const budgetOf = (B, route, k) => B.routes[route]?.now?.[k] ?? B.routes[route]?.[k];
@@ -97,20 +97,21 @@ function judgeBench(rows, { budgets: B = BUDGETS, time = true } = {}) {
     const hits = [], timed = time && quiet(x) && days(quiet).length >= D.min_days;
     for (const [k, unit] of [['starts', 'n'], ['log_reads', 'n'], ['kb', 'KB'], ...(timed ? [['median_ms', 'ms']] : [])]) {
       const l = budgetOf(B, x.route, k === 'median_ms' ? 'p95_ms' : k), b = base(k), grow = Math.round(b * (1 + D.pct / 100) * 10) / 10, u = unit === 'n' ? '' : ` ${unit}`;
-      if (l !== undefined && x[k] > l && b <= l) hits.push({ value: x[k], limit: l, unit, why: `${x.route} ${k} ${x[k]}${u} over its budget ${l}${u} (its ${D.days}-day median ${b}${u} was within)` });
-      else if (unit !== 'n' && b > 0 && x[k] > grow) hits.push({ value: x[k], limit: grow, unit, why: `${x.route} ${k === 'kb' ? 'KB' : 'median'} ${x[k]}${u}, more than ${D.pct} % over its ${D.days}-day median ${b}${u}` });
+      if (l !== undefined && x[k] > l && b <= l) hits.push({ value: x[k], limit: l, unit, why: `${x.route} ${k} ${x[k]}${u} over its budget ${l}${u} (its ${D.days}-day median ${r2(b)}${u} was within)` });
+      else if (unit !== 'n' && b > 0 && x[k] > grow) hits.push({ value: x[k], limit: grow, unit, why: `${x.route} ${k === 'kb' ? 'KB' : 'median'} ${x[k]}${u}, more than ${D.pct} % over its ${D.days}-day median ${r2(b)}${u}` });
     }
     out.push({ route: x.route, run, timed, hits });
   }
   return out;
 }
-/** slow-now S2: the leading open breach (breaches() rows): over now first, then furthest over its limit; null with none. The one home of
- *  that order: strip() names it only when over now, the Inbox's speed card (routes/inbox.mjs) leads with it either way. bs is not sorted
- *  in place: the card lists the others in the order breaches() gave them */
-export function leadOf(bs) {
-  const ratio = b => (b.limit ? b.value / b.limit : b.value > 0 ? Infinity : 0);
-  return [...bs].sort((a, b) => b.over_now - a.over_now || ratio(b) - ratio(a))[0] ?? null;
-}
+const isTime = b => b.unit === 'ms', overBy = b => b.value / (b.limit || 1);
+/** the order of the open breaches (breaches() rows), the worst first: over now, then a time before a size or a count (one log read over a
+ *  budget of 0 is not what makes a page slow), then furthest over its limit. The one home of that order: leadOf, and the fix lane's
+ *  target, the first that names a cause (routes/speed.mjs) */
+export const worse = (a, b) => b.over_now - a.over_now || isTime(b) - isTime(a) || overBy(b) - overBy(a);
+/** slow-now S2: the leading open breach; null with none. strip() names it only when it is a time over now, the Inbox's speed card
+ *  (routes/inbox.mjs) leads with it either way. bs is not sorted in place: the card lists the others in the order breaches() gave them */
+export const leadOf = bs => [...bs].sort(worse)[0] ?? null;
 /** the watcher. o: { file (the breach log, null = memory only), clock (ms, the test's), evalMs (0 = the caller evaluates),
  *  tickClock (the ticker's performance.now, the test's: it plants a stall of a known size where a loaded runner adds its own), cpuClock
  *  (the main thread's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
@@ -127,9 +128,9 @@ export function speedwatch(o = {}) {
     .then(() => fs.promises.appendFile(o.file, JSON.stringify(row) + '\n')).catch(() => { lost++; }); };
   // on restart the open breaches and the waivers come back from the file (nothing in it is deleted); the digest folds it the same way (speedfix.mjs).
   // slow-now S1: a breach a budget row measures comes back not over now (its window is empty) until a judged window is over; an event
-  // breach (event(), no window) is over while open, as before the restart
-  const measured = k => Object.hasOwn(B.process, k) || k.startsWith('paint ') || Object.hasOwn(B.routes, k.slice(0, k.lastIndexOf(' ')));
-  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { const f = foldSpeed(t); for (const [k, v] of f.open) open.set(k, { ...v, over_now: !measured(k) }); for (const [k, v] of f.waived) waived.set(k, v); })
+  // breach (event(), no window) is over while open, as before the restart; but what the daily bench found is of its night on its own sample, never now
+  const measured = k => Object.hasOwn(B.process, k) || k.startsWith('paint ') || Object.hasOwn(B.routes, k.slice(0, k.lastIndexOf(' '))), eventOver = k => !measured(k) && !k.startsWith('decay ');
+  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { const f = foldSpeed(t); for (const [k, v] of f.open) open.set(k, { ...v, over_now: eventOver(k) }); for (const [k, v] of f.waived) waived.set(k, v); })
     .catch(e => { if (e.code !== 'ENOENT') readError = String(e.message).slice(0, 200); }) : Promise.resolve();   // no file: no breach yet; else /api/speed says the read failed
 
   // a stall: the loop ran late past stallMs since the last check; it names the requests in flight then (one of them blocked the loop, or
@@ -161,7 +162,7 @@ export function speedwatch(o = {}) {
       requests: names((o.inFlight?.() ?? []).filter(near).map(r => r.url)), steps: names(steps.filter(ran).map(x => x.name)),
       waiting: names(steps.filter(x => near(x) && !ran(x)).map(x => x.name)) };
     o.onStall?.(row);
-    if (s.mine) { ownStalls.push({ ...row, t: now() }); if (ownStalls.length > 100) ownStalls.shift(); }   // D2: what a loop breach names as its cause (speedfix.mjs causeOf)
+    if (s.mine && evaluated !== null) { ownStalls.push({ ...row, t: now() }); if (ownStalls.length > 100) ownStalls.shift(); }   // D2: what a loop breach names as its cause (speedfix.mjs causeOf); the start's minute is judged by no budget (evaluate), so it causes none
   }
   /** run one refresher step (fn) under its name: a stall in its sync part (s1: fn returned) names it in `steps`, one later in its span
    *  (until its promise settles) in `waiting` */
@@ -207,23 +208,24 @@ export function speedwatch(o = {}) {
       for (const k of ['starts', 'log_reads']) row(k, warm.length ? Math.max(...warm.map(x => x[k])) : null, 'n');
     }
     out.push(...paintRows(t));
-    const P = B.process, ls = loop.filter(x => x.at > t - win), rss = rssLimit;
+    const P = B.process, mins = loop.filter(x => x.at > t - win), past = loop.filter(x => !x.start), ls = mins.filter(x => !x.start), rss = rssLimit;
     // p99 only over a minute with enough ticks to have one (6000 a minute): a short first minute is no sample
     const p99 = ls.filter(x => x.count >= 1000).map(x => x.p99);
     const proc = (k, value, limit, unit, over = value !== null && value > limit) => out.push({ budget: k, route: null, value, limit, unit, over, judged: value !== null });
     proc('loop_p99_ms', p99.length ? r1(Math.max(...p99)) : null, P.loop_p99_ms, 'ms');
     proc('loop_max_ms', ls.length ? r1(Math.max(...ls.map(x => x.max))) : null, P.loop_max_ms, 'ms');
-    proc('loop_over', loop.length ? loop.filter(x => x.at > t - P.loop_over_h * H).reduce((a, x) => a + x.over, 0) : null, P.loop_over_n, 'n');
+    proc('loop_over', past.length ? past.filter(x => x.at > t - P.loop_over_h * H).reduce((a, x) => a + x.over, 0) : null, P.loop_over_n, 'n');
     const m = mem.slice(-P.rss_samples);
     proc('rss_mb', mem.length ? Math.round(mem.at(-1).rss) : null, rss, 'MB', m.length === P.rss_samples && m.every(x => x.rss > rss));
-    proc('lock_sleeps', ls.length ? ls.reduce((a, x) => a + x.sleeps, 0) : null, P.lock_sleeps, 'n');
+    proc('lock_sleeps', mins.length ? mins.reduce((a, x) => a + x.sleeps, 0) : null, P.lock_sleeps, 'n');
     return out;
   }
   // one budget's value at t: open / still / clear its breach. An open breach has a still row each still_h, over or under (the restart
   // reads the value now, the worst and under_since back). The clear counts judged windows only (slow-now S1: a thin window counted as
   // under, so 24 h of them cleared a breach over all along): a judged window over resets it, a judged window under starts or advances it,
   // and a window that is not judged (no answer, or fewer than the open test needs) neither clears nor keeps, nor resets the clock.
-  // over_now: this window is over (the strip's word reads it); any other window, a thin one too, makes it false
+  // over_now: this window is over (the strip's word reads it); any other window, a thin one too, makes it false. judged: this window judged it, so
+  // its value is the value now (speedfix.mjs breachWords)
   function judge(v, t, at) {
     const b = open.get(v.budget), row = { budget: v.budget, route: v.route, value: v.value, limit: v.limit, unit: v.unit };
     const still = () => { if (t - b.last_still < B.alert.still_h * H) return; b.last_still = t; append({ ev: 'still', at, ...row, worst: b.worst, since: b.since, under_since: b.under_since ? new Date(b.under_since).toISOString() : null }); };
@@ -231,7 +233,7 @@ export function speedwatch(o = {}) {
       if (!b) { open.set(v.budget, { ...row, worst: v.value, since: at, under_since: null, last_still: t, last_over: t, over_now: true }); append({ ev: 'open', at, ...row, since: at }); }
       else { Object.assign(b, { value: v.value, worst: Math.max(b.worst, v.value), under_since: null, last_over: t, over_now: true }); still(); }
     } else if (b) {
-      b.over_now = false; if (v.value === null) return;
+      Object.assign(b, { over_now: false, judged: v.judged }); if (v.value === null) return;
       Object.assign(b, { value: v.value, under_since: v.judged ? b.under_since ?? t : b.under_since });
       if (v.judged && t - b.under_since >= B.alert.clear_h * H) { open.delete(v.budget); append({ ev: 'clear', at, ...row, since: b.since }); } else still();
     }
@@ -241,8 +243,10 @@ export function speedwatch(o = {}) {
    *  judges the block it plants and not a loaded runner's own stalls (CI 47563610500: a 90 ms block's window read max 284 ms, 4 stalls) */
   function evaluate(feed) {
     check();
+    // start: this process's first minute holds the module loads and the first fold of every log. The loop budgets do not judge it, as no count judges a path's first answer:
+    // each restart (every update of Norn) read "slow: loop max ms" for window_min, and its few blocks were over loop_over_n for loop_over_h
     const t = now(), mu = o.memory ? o.memory() : process.memoryUsage(); rssLimit = (() => { try { return o.rssMb?.(); } catch { return null; } })() ?? B.process.rss_mb;   // the setting could not be read (a bad budget file): the budgets.json default holds until it can
-    loop.push({ at: t, ...(feed ? { starved: 0, starved_max: 0, ...feed } : { count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: own.max, over: own.over, starved: starved.n, starved_max: starved.max }), sleeps: lockSleeps.n - sleeps0 });
+    loop.push({ at: t, ...(feed ? { starved: 0, starved_max: 0, ...feed } : { start: evaluated === null, count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: own.max, over: own.over, starved: starved.n, starved_max: starved.max }), sleeps: lockSleeps.n - sleeps0 });
     sleeps0 = lockSleeps.n; h.reset(); own = { max: 0, over: 0 }; starved = { n: 0, max: 0 };
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
     for (const a of [loop, mem]) while (a.length && a[0].at < t - B.process.loop_over_h * H) a.shift();
@@ -263,8 +267,8 @@ export function speedwatch(o = {}) {
   function event(budget, row) {
     const t = now(), at = new Date(t).toISOString(), b = open.get(budget), r = { budget, route: null, ...row };
     if (waived.get(budget) > t) return;
-    if (!b) { open.set(budget, { ...r, worst: r.value, since: at, under_since: null, last_still: t, last_over: t, over_now: true }); append({ ev: 'open', at, ...r, since: at }); return; }
-    Object.assign(b, { ...r, worst: Math.max(b.worst, r.value), last_over: t, over_now: true });
+    if (!b) { open.set(budget, { ...r, worst: r.value, since: at, under_since: null, last_still: t, last_over: t, over_now: eventOver(budget) }); append({ ev: 'open', at, ...r, since: at }); return; }
+    Object.assign(b, { ...r, worst: Math.max(b.worst, r.value), last_over: t, over_now: eventOver(budget) });
     if (t - b.last_still >= B.alert.still_h * H) { b.last_still = t; append({ ev: 'still', at, ...r, worst: b.worst, since: b.since, under_since: null }); }
   }
   /** D2: the owner's "Waive 7 days" (routes/speed.mjs, its decision dec): the open breach is dropped and judged again at until; a still-over
@@ -305,14 +309,14 @@ export function speedwatch(o = {}) {
   const starvedView = t => { const ls = loop.filter(x => x.at > t - B.process.loop_over_h * H); return { n: ls.reduce((a, x) => a + x.starved, 0), max_ms: ls.length ? r1(Math.max(...ls.map(x => x.starved_max))) : null, h: B.process.loop_over_h }; };
   /** D5: each tab's click-to-paint over keep_h (the window's p95 is its budget row): the day's figure beside the same tab's GET p95 */
   const paintView = t => [...paints].map(([tab, all]) => { const xs = all.filter(x => x.at > t - B.paint.keep_h * H).map(x => x.ms); return { tab, n: xs.length, p95_ms: r1(pct(xs, 0.95)) }; }).filter(p => p.n);
-  /** the strip's word (slow-now S1, RM-b-22): 'slow' only for an open breach over NOW on a judged window (over_now: a route's p95 with
-   *  min_answers answers past their warm-up, a process budget its own over, an event breach while open); an open breach that is not over
-   *  now keeps its row (breaches, GET /api/speed, the Inbox) and its clear clock, without the header word ("slow:" stood 6 days without a
-   *  break: 24 h after any breach, with the value of the first cold answers after a restart). worst: of the breaches over now the one
-   *  furthest over its limit (leadOf); with none, null and state 'ok' */
+  /** the strip's word (slow-now S1, RM-b-22): 'slow' only for a time over NOW on a judged window (over_now: a route's p95 with
+   *  min_answers answers past their warm-up, a loop budget its own over, an event breach while open but the daily bench's); an open breach that is not over
+   *  now, a size and a count keep their row (breaches, GET /api/speed, the Inbox) and their clear clock, without the header word ("slow:"
+   *  stood 6 days without a break: 24 h after any breach, with the value of the first cold answers after a restart; and read "slow: other
+   *  2" for two log reads). worst: of the times over now the one furthest over its limit (leadOf); with none, null and state 'ok' */
   function strip() {
-    const worst = leadOf(breaches());
-    return { state: worst?.over_now ? 'slow' : 'ok', worst: worst?.over_now ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
+    const b = leadOf(breaches()), slow = !!b?.over_now && isTime(b);
+    return { state: slow ? 'slow' : 'ok', worst: slow ? { budget: b.budget, route: b.route, value: b.value, worst: b.worst, limit: b.limit, unit: b.unit, since: b.since } : null };
   }
   /** D2: what the open breaches can name as their cause: the census and this process's own stalls over the window */
   const causes = () => { const t = now(); return { census: census(t), stalls: ownStalls.filter(s => s.t > t - win) }; };

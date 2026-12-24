@@ -11,6 +11,8 @@ import { fixResultCard } from '../engine/dash/pages/slop.mjs';
 import { auditCard } from '../engine/dash/cards.mjs';
 import { TESTS_SUBS } from '../engine/dash/testparts.mjs';
 
+process.env.TZ = 'UTC';   // the trend counts by this PC's days (clock.mjs): pin the zone these expectations are written in
+
 const adv = (o) => advisory({ source: 'test', fix: { tier: 'flag', kind: 'drafts', action: 'look' }, why: 'a finding', surface: 'x', severity: 'medium', ...o });
 
 test('guardRows: every phase and SloppaChoppa typed, each with the tab that fixes it', () => {
@@ -72,6 +74,16 @@ test('guardView: counts per type, new first, the trend = open findings by the da
   assert.deepEqual(v.ledger, { prose: 4, repeated: 1, enforced: 2, retired: 0 });
 });
 
+test('the trend\'s days are the reader\'s own: at 19:33 of 23 December in UTC-6 the last one is the 23rd, and what was first seen at 22:00 of the 22nd is on the 22nd', () => {
+  process.env.TZ = 'America/Chicago';
+  try {
+    const seen = (id, first_seen) => ({ id, type: 'memory', severity: 'low', first_seen, new: false });
+    const { days, series: [m] } = guardView([seen('a', '2026-12-23T04:00:00Z'), seen('b', '2026-12-23T14:00:00Z')], { now: Date.parse('2026-12-24T01:33:00Z'), days: 60 }).trend, y = d => m.points.find(p => p.x === d).y;
+    assert.deepEqual([days[0], days.at(-1), days.length, new Set(days).size], ['2026-10-25', '2026-12-23', 60, 60], 'one row a day, over the hour the clocks went back too');
+    assert.deepEqual([y('2026-12-21'), y('2026-12-22'), y('2026-12-23')], [0, 1, 2]);
+  } finally { process.env.TZ = 'UTC'; }
+});
+
 test('the worst pick: a low row (path not found), even a new one, never outranks a warn-level finding in the order, his line or the best action', () => {
   const rows = rankRows([
     { id: 'q', type: 'rules', severity: 'low', new: true, why: 'a rule names a path git never had: C:/x/.superpowers/QUIET does not exist', go: { tab: 'context' } },
@@ -108,6 +120,28 @@ test('the closed-findings store: a refusal leaving the view (its lane moved on) 
   assert.deepEqual([Object.keys(h.open), h.closed.length], [['S-a'], 1], 'the store drops every refusal id, open or still shown, and closes none');
   assert.deepEqual(histTypes(h, t0 + 86400000).types.code, { closed: 0, opened7: 1, closed7: 0, net7: 1 }, 'an old closed refusal line counts nothing');
   assert.equal(stepHist(h, [r('S-a')], { types: ['code'], now: t0 + 2 * 86400000 }).h.closed.length, 1, 'the next step closes nothing');
+});
+
+// the first look after the ended branches left the Slop page: 90 code findings "closed" in 7 days, 88 of them of branches that had landed or were archived up to four weeks before
+test('the closed-findings store: a finding that left with its branch is not a closed finding; one that was fixed is, and only a branch finding that is gone asks which left', () => {
+  const at = '2026-03-01T00:00:00Z', now = Date.parse(at) + 86400000, r = (id, type = 'code') => ({ id, type, first_seen: at }), all = ['S-fixed', 'S-left', 'S-stays'].map(id => r(id));
+  let asked = 0;
+  const left = () => { asked++; return new Set(['S-left', 'S-stays']); }, step = (h, rows) => stepHist(h, rows, { types: ['code', 'tests'], now, left }).h;
+  const h0 = step(null, [...all, r('T-1', 'tests')]), h1 = step(h0, all);
+  assert.deepEqual([asked, h1.closed.map(([id]) => id)], [0, ['T-1']], 'no branch finding is gone: nothing asked');
+  const h2 = step(h1, [r('S-stays')]);
+  assert.deepEqual([asked, Object.keys(h2.open), h2.closed.map(([id]) => id)], [1, ['S-stays'], ['T-1', 'S-fixed']]);
+  assert.deepEqual(histTypes(h2, now).types.code, { closed: 1, opened7: 2, closed7: 1, net7: 1 }, 'Per type: 1 closed · 7 days: +2 / -1');
+});
+
+test('the closed-findings store counts a lint hint and a tightening candidate like any finding: two new ones in a week are growth; a hint an edit above moved is neither closed nor opened', () => {
+  const at = d => new Date(Date.parse('2026-03-20T00:00:00Z') + d * 86400000).toISOString(), now = d => Date.parse(at(d));
+  const hint = (id, line, first_seen) => ({ id, type: 'instructions', surface: 'hint: missing-path', why: 'docs/a.md does not exist', places: [{ file: 'C:/r/CLAUDE.md', line }], first_seen });
+  const stale = (n, first_seen) => ({ id: `T-S-${n}`, type: 'instructions', first_seen });
+  const { h } = stepHist(null, [hint('H-a', 4, at(-19)), hint('H-b', 9, at(-19)), stale(1, at(-19)), stale(2, at(-1)), stale(3, at(-1))], { types: ['instructions'], now: now(0) });
+  assert.deepEqual(histTypes(h, now(0)).types.instructions, { closed: 0, opened7: 2, closed7: 0, net7: 2 });
+  const next = stepHist(h, [hint('H-c', 6, at(1)), hint('H-d', 11, at(1)), stale(2, at(-1)), stale(3, at(-1))], { types: ['instructions'], now: now(1) }).h;
+  assert.deepEqual(histTypes(next, now(1)).types.instructions, { closed: 1, opened7: 2, closed7: 1, net7: 1 }, 'the paragraph that was cut is the one closed finding');
 });
 
 // readable-text S6: the texts a finding carries go through the one inline renderer with the page's keys (ids chips, paths, values)

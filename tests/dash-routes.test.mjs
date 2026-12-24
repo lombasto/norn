@@ -11,8 +11,8 @@
 // instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (the Guard,
 // the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
 // controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
-// thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save with
-// its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
+// thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save,
+// the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
 // and Claims blocks Settings > Sync reads too) are the last: the REST table of the pages not moved yet is gone. W9D10, the end: the core
 // answers no /api path of its own outside the gate (the guarantor switch, phone access, the timings, the token, the served files and
 // the state stream are modules), primeFor reads only the core's files and asks each module's prime, pages/ and css/ are served by
@@ -222,7 +222,7 @@ test('the census counts every GET of the controller and Add a project (the chat\
   for (const k of [...CONTROLLER_KEYS, ...ADOPT_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D9: Settings (the page, the save with its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's
+// W9D9: Settings (the page, the save, the review, Undo, the models refresh, the notify test, Settings > Sync's
 // POSTs under /api/sync/) and the Ledger page (its Homes and Claims blocks; Settings > Sync builds its own Homes rows)
 const SETTINGS_KEYS = ['GET /api/settings', 'POST /api/models/refresh', 'POST /api/notify-test', 'POST /api/settings', 'POST /api/settings/capacity-undo', 'POST /api/settings/review', 'POST /api/sync/*'];
 const LEDGER_KEYS = ['GET /api/ledger'];
@@ -359,7 +359,7 @@ test('after a project is added the context sees it (a getter, not a copy) and th
     scheduler: { kind: 'cron', name: 'norn', interval_min: 30 }, dash: { port: 0, bind: '127.0.0.1' }, projects: names.map(n => ({ name: n, config: fwdp((n === 'kestrel' ? f.pa : f.pb).file) })) }, null, 2) + '\n');
   put(['kestrel']);
   const probe = await extra({ probe: "export default cx => ({ routes: { 'GET /api/probe': () => ({ names: cx.projects.map(p => p.name) }) } });\n" });
-  const app = createDashboard({ projects: [f.pa], machine: { home: f.root }, metaRoot: f.root, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }) },
+  const app = createDashboard({ projects: [f.pa], machine: { home: f.root }, metaRoot: f.root, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }) },
     projectsDir: path.join(f.root, 'claude-projects'), codexDir: path.join(f.root, 'codex-sessions'), artDir: path.join(f.root, 'art'), routes: [...ROUTES, ...probe] });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${app.server.address().port}`, get = async r => { const x = await fetch(url + r); return { status: x.status, data: await x.json() }; };

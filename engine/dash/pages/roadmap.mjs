@@ -1,6 +1,6 @@
 // The Roadmap page (moved from ui.mjs, ui-context-docs): the tree with a NOW line, the three Norns board, the edit drawer and the
 // hash helpers index.html routes with. ui.mjs keeps the dispatch line.
-import { esc, plural, fmtTime, homeChip, pendingChips } from '../cells.mjs';
+import { esc, plural, fmtTime, fmtDate, homeChip, pendingChips } from '../cells.mjs';
 import { idChip, pageProse, proseLine } from '../prose.mjs';
 
 // ---------- the Roadmap tab (META-ROADMAP S2, SPEC sec. 4 option A; owner Q-17): the tree with a NOW line ----------
@@ -13,10 +13,10 @@ import { idChip, pageProse, proseLine } from '../prose.mjs';
 export const RM_VIEWS = [['tree', 'Tree'], ['board', 'Board']];
 const rmView = f => (RM_VIEWS.some(v => v[0] === f?.view) ? f.view : RM_VIEWS[0][0]);
 export const RM_SCOPES = ['past', 'present', 'future'];
-const RM_ST = { shipped: ['shipped', 'ok'], dropped: ['dropped', 'idle'], building: ['building', 'running'], waiting: ['needs you', 'needs'], built: ['built, not merged', 'warn'],
+const RM_ST = { shipped: ['shipped', 'ok'], dropped: ['dropped', 'idle'], building: ['building', 'running'], started: ['started, nothing running', 'idle'], waiting: ['needs you', 'needs'], parked: ['parked', 'parked'], built: ['built, not merged', 'warn'],
   merged: ['merged, not installed', 'warn'], queued: ['queued', 'idle'], planned: ['planned', 'idle'], idea: ['idea', 'idle'] };
-const RM_SG = { done: 'ok', live: 'running', queued: 'idle', planned: 'plan', stopped: 'bad', handoff: 'warn', ended: 'warn', killed: 'bad', lost: 'bad' };
-const RM_WORDS = { norn: [['Urd', 'was'], ['Verdandi', 'is'], ['Skuld', 'shall be']], classic: [['Past', 'done'], ['Now', 'in flight'], ['Next', 'planned']] };
+const RM_SG = { done: 'ok', live: 'running', queued: 'idle', planned: 'plan', stopped: 'bad', handoff: 'warn', ended: 'warn', lost: 'bad' };
+const RM_WORDS = { norn: [['Urd', 'was'], ['Verdandi', 'is'], ['Skuld', 'shall be']], classic: [['Past', 'done'], ['Now', 'started'], ['Next', 'planned']] };
 const RM_NOW = 88;   // % of a time line: the theme window 0 .. 88, NOW at 88, the future side (stubs, no dates) 88 .. 100
 /** the scope after a tap: the tapped one, or all (null) when it was already active */
 export const rmScopeNext = (cur, tapped) => (cur === tapped ? null : tapped);
@@ -47,8 +47,7 @@ export function rmMatch(i, f = {}, theme = null) {
   return true;
 }
 const rmFiltered = f => !!(f.scope || f.theme || f.status || f.live || f.drift || String(f.q || '').trim());
-const rmAgo = (iso, now) => { if (!iso) return ''; const d = (now - Date.parse(iso)) / 864e5; return d < 1 ? `${Math.max(1, Math.round(d * 24))} h ago` : `${Math.round(d)} d ago`; };
-const rmDay = iso => (iso ? new Date(iso).toISOString().slice(5, 10) : '');
+const rmDay = t => (t ? fmtDate(new Date(t).toISOString()).slice(5) : '');   // the reader's day, 11-17
 const rmFlat = (ns, depth = 0) => ns.flatMap(n => [...(n.kind === 'item' ? [{ ...n, depth }] : []), ...rmFlat(n.children || [], n.kind === 'item' ? depth + 1 : depth)]);
 // readable-text S6: an item's free texts (its why, a drift line, an unplaced row's why) go through the inline renderer with the page's keys
 // of the item's project (ctx.project: under All projects each project's own); its ids are prose.mjs's idChip
@@ -61,7 +60,7 @@ function rmStages(i) {
   const real = (i.stages || []).filter(s => s.state !== 'planned'), plan = (i.stages || []).filter(s => s.state === 'planned');
   const cut = i.stages_cut || 0, shown = real.concat(plan);
   if (!shown.length) return '';
-  return `<div class="rmstages">${cut ? `<span class="mute small">+${cut} earlier</span>` : ''}${shown.map(s => `<span class="rmst sg-${RM_SG[s.state] || 'idle'}" title="${esc(s.lane ? `lane ${s.lane}, ` : '')}${s.runs || 0} run(s)${s.run ? `, latest ${s.run}` : ''}"><i></i>${esc(s.key)}<small>${esc(s.state)}</small></span>`).join('')}</div>`;
+  return `<div class="rmstages">${cut ? `<span class="mute small">+${cut} earlier</span>` : ''}${shown.map(s => `<span class="rmst sg-${RM_SG[s.state] || 'idle'}" title="${esc(s.lane ? `lane ${s.lane}, ` : '')}${s.runs || 0} run(s)${s.run ? `, latest ${s.run}` : ''}"><i></i>${esc(s.key)}<small>${esc(s.parts ?? s.state)}</small></span>`).join('')}</div>`;
 }
 function rmLinks(i, ctx) {
   const by = k => (i.links || []).filter(t => t.startsWith(k + ':')).map(t => t.slice(k.length + 1));
@@ -111,7 +110,7 @@ function rmLegend() {
 }
 // road-hardening S4: under All projects (ctx.rmPid = the project) RM ids repeat across projects, so a DOM id carries the project, and no edit button is drawn
 const rmDom = (ctx, id) => esc((ctx.rmPid ? ctx.rmPid + '.' : '') + id), rmEditOf = (n, ctx) => (ctx.rmPid ? '' : rmEditBtn(n));
-const rmHead = (i, ctx, par, compact) => `<div class="rmh">${rmChip(i)}${par}<b class="rmt">${esc(i.title)}</b><span class="id">${esc(i.id)}</span>${homeChip(i)}${pendingChips(i)}${i.horizon ? `<span class="tg tg-hz">${esc(i.horizon)}</span>` : ''}${rmLive(i, ctx)}${(i.flags?.drift || []).length ? '<span class="chip bad">drift</span>' : ''}${i.stuck?.flag ? `<span class="chip bad" title="${esc('stuck since ' + i.stuck.flag.ts.slice(0, 16) + 'Z: ' + i.stuck.flag.why.join(', ') + ' - further rounds wait for an approach review')}">stuck</span>` : ''}${compact ? '' : rmProg(i)}${rmEditOf(i, ctx)}</div>`;
+const rmHead = (i, ctx, par, compact) => `<div class="rmh">${rmChip(i)}${par}<b class="rmt">${esc(i.title)}</b><span class="id">${esc(i.id)}</span>${homeChip(i)}${pendingChips(i)}${i.horizon && i.phase !== 'past' ? `<span class="tg tg-hz">${esc(i.horizon)}</span>` : ''}${rmLive(i, ctx)}${(i.flags?.drift || []).length ? '<span class="chip bad">drift</span>' : ''}${i.stuck?.flag ? `<span class="chip bad" title="${esc('stuck since ' + fmtTime(i.stuck.flag.ts, ctx.now) + ': ' + i.stuck.flag.why.join(', ') + ' - further rounds wait for an approach review')}">stuck</span>` : ''}${compact ? '' : rmProg(i)}${rmEditOf(i, ctx)}</div>`;
 // stuck-rule S4a (RM-37): the item's $ over its ended runs on the muted line, the split in its title; none priced reads $?, never $0
 const rmUsd = c => (c.usd_runs ? '$' + c.usd.toFixed(0) : '$?');
 const rmCost = i => { const c = i.cost, s = i.stuck?.cost;
@@ -120,7 +119,7 @@ function rmRow(i, ctx, win, compact) {
   const f = ctx.rm || {}, hit = f.item === i.id ? ' hit' : '';
   const par = i.depth ? `<span class="rmpar mute small" title="nested item">${'&#8250; '.repeat(i.depth)}</span>` : '';
   const head = rmHead(i, ctx, par, compact);
-  const why = `<span class="mute">${rmLine(i.why, ctx)}${compact && i.last ? ' · ' + rmAgo(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.stuck?.runs ? ` · ${i.stuck.runs} rounds, ${i.stuck.days} days, ${i.stuck.stopped_row} stopped in a row` : ''}${i.cost?.runs ? ` · ${rmCost(i)}` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
+  const why = `<span class="mute">${rmLine(i.why, ctx)}${compact && i.last ? ' · last ' + fmtTime(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.phase !== 'past' && i.stuck?.runs ? ` · ${plural(i.stuck.runs, 'round')} without a merge, the first ${i.stuck.days} d ago, ${i.stuck.stopped_row} stopped in a row` : ''}${i.cost?.runs ? ` · ${rmCost(i)}` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
   const body = compact ? `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>`
     : `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>${rmStages(i)}${(i.flags?.drift || []).length || (i.flags?.gone || []).length ? `<div class="rmdrift">${(i.flags.drift || []).map(d => `<div>Drift: ${rmLine(d, ctx)}</div>`).join('')}${(i.flags.gone || []).map(g => `<div>Link gone: ${rmLine(g, ctx)}</div>`).join('')}</div>` : ''}`;
   return `<div class="rmi${compact ? ' c' : ''} ph-${esc(i.phase)}${hit}" id="rm-${rmDom(ctx, i.id)}" data-rm-row>${head}${rmTime(i, win)}${body}</div>`;   // desktop: the time line in its own column; phone: under the title
@@ -131,6 +130,7 @@ const rmFutOrder = i => ['queued', 'planned', 'idea'].indexOf(i.status) * 10 + (
 const RM_SORT = { past: (a, b) => String(b.last || '').localeCompare(String(a.last || '')), present: (a, b) => ((b.live || []).length - (a.live || []).length) || String(b.last || '').localeCompare(String(a.last || '')),
   future: (a, b) => rmFutOrder(a) - rmFutOrder(b) };
 const rmPhase = (xs, k) => xs.filter(i => i.phase === k).sort(RM_SORT[k]);
+const rmWinText = (win, all) => (win ? `time line ${rmDay(win.t0)} to now` : all.length ? 'no run yet' : 'no items');
 function rmTheme(t, d, ctx, nThemes) {
   const f = ctx.rm || {}, now = ctx.now, filtered = rmFiltered(f);
   const all = rmFlat(t.children || []), win = rmWindow(all, Date.parse(d.generated) || now);
@@ -141,12 +141,12 @@ function rmTheme(t, d, ctx, nThemes) {
   const live = all.filter(i => (i.live || []).length).length, c = t.counts || {}, tot = Math.max(1, all.length);
   const open = filtered || deep(f.item) >= 0 || live > 0 || (nThemes <= 5 && (c.present || 0) > 0);
   const rows = (xs, compact) => xs.map(i => rmRow(i, ctx, win, compact)).join('');
-  const fold = (xs, ph, isOpen) => (xs.length ? `<details class="rmfold f-${ph}"${isOpen ? ' open' : ''}><summary>${rmFoldText(xs, ph) || plural(xs.length, 'item')}${ph === 'past' ? `<span class="mute small"> · latest ${rmAgo(xs[0].last, now) || 'n/a'}</span>` : ''}</summary>${rows(xs, true)}</details>` : '');
-  const winText = win ? `time line ${rmDay(new Date(win.t0).toISOString())} to now` : 'no run yet';
+  const fold = (xs, ph, isOpen) => (xs.length ? `<details class="rmfold f-${ph}"${isOpen ? ' open' : ''}><summary>${rmFoldText(xs, ph) || plural(xs.length, 'item')}${ph === 'past' && xs[0].last ? `<span class="mute small"> · latest ${fmtTime(xs[0].last, now)}</span>` : ''}</summary>${rows(xs, true)}</details>` : '');
+  const none = all.some(i => i.phase === 'present') ? '' : '<div class="rmi c mute small">nothing in flight</div>';
   return `<details class="rmth" id="rmt-${rmDom(ctx, t.id)}"${open ? ' open' : ''}><summary><span class="tw"></span><b>${esc(t.title)}</b><span class="id">${esc(t.id)}</span>${t.state === 'dropped' ? '<span class="chip idle">dropped</span>' : ''}${rmEditOf(t, ctx)}
     <span class="rmthread mini" aria-hidden="true"><i class="th-past" style="flex:${(c.past || 0) / tot}"></i><i class="th-present" style="flex:${(c.present || 0) / tot}"></i><i class="th-future" style="flex:${(c.future || 0) / tot}"></i></span>
-    <span class="small mute">${c.past || 0} was · <b class="c-now">${c.present || 0} is</b> · ${c.future || 0} shall be · ${winText}</span>${live ? `<span class="chip running">${live} live</span>` : ''}</summary>
-    <div class="rmbody">${fold(past, 'past', filtered || deep(f.item) === 0)}<div class="nowline"><span>NOW</span></div>${f.scope === 'past' || f.scope === 'future' ? '' : rows(pres, false) || '<div class="rmi c mute small">nothing in flight</div>'}${fold(fut, 'future', filtered || deep(f.item) === 2 || fut.length <= 3)}</div></details>`;
+    <span class="small mute">${c.past || 0} was · <b class="c-now">${c.present || 0} is</b> · ${c.future || 0} shall be · ${rmWinText(win, all)}</span>${live ? `<span class="chip running">${live} live</span>` : ''}</summary>
+    <div class="rmbody">${fold(past, 'past', filtered || deep(f.item) === 0)}<div class="nowline"><span>NOW</span></div>${f.scope === 'past' || f.scope === 'future' ? '' : rows(pres, false) || none}${fold(fut, 'future', filtered || deep(f.item) === 2 || fut.length <= 3)}</div></details>`;
 }
 function rmTop(d, ctx) {
   const f = ctx.rm || {}, c = d.counts || {}, tot = Math.max(1, c.items || 0), words = RM_WORDS[ctx.look === 'norn' ? 'norn' : 'classic'];
@@ -169,7 +169,7 @@ function rmAudit(d, ctx) {
   const dr = rmFlat(d.themes).filter(i => (i.flags?.drift || []).length);
   return `${dr.length ? `<details class="tablecard rmaudit" id="rm-drift"><summary><h3>Drift <span class="chip bad">${dr.length}</span> <span class="mute small">typed text that disagrees with the records - shown, not trusted</span></h3></summary>
     ${dr.map(i => `<div class="rmau"><span class="id">${esc(i.id)}</span> <b>${esc(i.title)}</b><div class="small">${i.flags.drift.map(x => rmLine(x, ctx)).join('<br>')}</div></div>`).join('')}</details>` : ''}
-  ${(d.unplaced || []).length ? `<details class="tablecard rmaudit" id="rm-unplaced"><summary><h3>Unplaced work <span class="chip warn">${d.unplaced.length}</span> <span class="mute small">live lanes, finished branches and directives no roadmap item links</span></h3></summary>
+  ${(d.unplaced || []).length ? `<details class="tablecard rmaudit" id="rm-unplaced"><summary><h3>Unplaced work <span class="chip warn">${d.unplaced.length}</span> <span class="mute small">recent lanes, finished branches and directives no roadmap item links</span></h3></summary>
     ${d.unplaced.map(u => `<div class="rmau">${/^(DIR|DEC|Q|RUN|DLV|L:)/.test(u.id) ? idChip(u.id, ctx) : `<span class="id">${esc(u.id)}</span>`} <span class="small">${rmLine(u.why || u.text || '', ctx)}</span></div>`).join('')}</details>` : ''}`;
 }
 // ---------- view B (META-ROADMAP S2b, SPEC sec. 4 option B, owner Q-17): the three Norns board ----------

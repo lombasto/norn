@@ -32,7 +32,7 @@ test('the list: project docs + every scanned file, grouped by who loads it, each
   assert.deepEqual(l.groups.map(g => g.id), ['session', 'on-demand', 'checkin', 'chat', 'role', 'memory', 'skills', 'source', 'project'], 'the homes first (H3), then the existing groups');
   assert.deepEqual(l.groups.map(g => g.label), DOC_GROUPS.filter(([k]) => k !== 'on-read').map(x => x[1]), 'every group but in-a-folder (no nested file here), in order');
   const g = id => l.groups.find(x => x.id === id);
-  assert.deepEqual(g('session').rows.map(r => [r.key, r.findings, r.note]), [['s1', 2, ''], ['s2', 0, 'user, codex']]);
+  assert.deepEqual(g('session').rows.map(r => [r.key, r.findings, r.note]), [['s1', 2, 'Claude'], ['s2', 0, 'user, Codex']]);
   assert.equal(g('role').rows[0].note, 'role implementer');
   assert.equal(g('memory').n, 46); assert.equal(g('memory').rows.length, 40, 'capped (SUB_CAP)');
   assert.equal(g('memory').rows[0].key, 'm0', 'the index first'); assert.equal(g('memory').rows.find(r => r.key === 't7').linked, 0);
@@ -113,7 +113,7 @@ test('the reader numbers every line once in both modes; bands alternate at headi
   assert.equal(expandAges(SIXTY_DOC.ages).length, 60);
 });
 
-const FILE = { key: 's1', name: 'CLAUDE.md', path: 'C:/r/CLAUDE.md', load: 'session', tokens: 1234, lines: 7, text: '# Rules\n\nNever push to main.\n\nRun the tests.\n\nEnd.',
+const FILE = { key: 's1', name: 'CLAUDE.md', path: 'C:/r/CLAUDE.md', load: 'session', tokens: 1234, loads_day: 12, lines: 7, text: '# Rules\n\nNever push to main.\n\nRun the tests.\n\nEnd.',
   ages: [[2, 2], [70, 1], [null, 4]], sections: [{ line: 1, end: 7, depth: 1 }],
   paras: [{ anchor: 'p1', line: 1, end: 1, age_days: 2, changed: '2026-11-12T00:00:00Z' }, { anchor: 'p3', line: 3, end: 3, age_days: 70, stale: true, changed: '2026-09-01T00:00:00Z' }, { anchor: 'p5', line: 5, end: 5 }, { anchor: 'p7', line: 7, end: 7 }],
   findings: [{ id: 'A-1', check: 14, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'medium', surface: 'emphasis density', why: 'a never line nothing enforces', fix: { action: 'bind it with a hook', kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } },
@@ -135,7 +135,7 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /data-act="doc-fix" data-id="A-1" data-way="Bind it with a hook or gate"[^]*data-act="doc-fix" data-id="A-1" data-way="Accept it as prose"/, 'your call: one button per way');
   assert.match(html, /data-act="doc-fix" data-id="A-3"[^>]*>Send to the fixer</, 'a drafts finding: one button');
   assert.doesNotMatch(html, /data-act="doc-fix" data-id="A-9"/, 'a finding outside the project (tier flag) has no button');
-  assert.match(html, /id="ins-strip"[^]*loaded whole with every session: ~0 loads a day/, 'bug 4: an always-loaded file is read on every load');
+  assert.match(html, /id="ins-strip"[^]*loaded whole by every session: ~12 loads a day/, 'bug 4: an always-loaded file is read on every load');
   assert.doesNotMatch(html, /read 0x/);
   assert.match(html, /id="doc-file-findings"[^]*history in an always-loaded file/, 'a finding with no line: about the whole file');
   assert.match(html, /data-act="doc-view" data-view="md" aria-pressed="true"/);
@@ -213,7 +213,7 @@ test('the bar counts from the URL\'s line; a step in this file scrolls there; an
 
 // S4: Contents = the section table; the head line = tokens, loads per day, tokens per day
 const SECT = { ...FILE, text: 'Intro.\n# Rules\n\nNever push to main.\n\n## State\n\nRun the tests.', lines: 8, ages: [[5, 8]],
-  sections: [{ line: 1, end: 1, depth: 0 }, { line: 2, end: 5, depth: 1 }, { line: 6, end: 8, depth: 2 }], loads_day: 3.71, tokens_day: 4578, turn1: { loaded: 26, runs: 30, days: 7 },
+  sections: [{ line: 1, end: 1, depth: 0 }, { line: 2, end: 5, depth: 1 }, { line: 6, end: 8, depth: 2 }], loads_day: 3.71, tokens_day: 4578, record: { loaded: 26, runs: 30, days: 7 },
   measures: { days: 9, covered_days: 9, transcripts: 12, git: true, sections: [[1, 10, 40, null], [2, 300, 3, 0], [6, 690, 5, 1]] } };
 test('S4: Contents is the section table - tokens, share, age, findings and the cold mark per section; "not measurable" with no path; the head line\'s loads', () => {
   for (const src of [false, true]) {
@@ -225,13 +225,34 @@ test('S4: Contents is the section table - tokens, share, age, findings and the c
     assert.match(lis[1], /class="toc1" href="#docl-2">Rules<\/a><span class="dsecm small mute">~300 · 30% · 3 d · <b>2 findings<\/b><\/span>/, 'A-1 and A-3 (line 3) are in Rules; warm: no mark');
     assert.match(lis[2], /class="toc2" href="#docl-6">State<\/a>[^]*~690 · 69% · 5 d <span title="no commit on main and no run read or edited a path it names in 9 days \(the transcripts cover 9\)"><span class="chip warn">cold<\/span>/);
     assert.match(toc, /cold: no commit on main and no run read or edited a path it names in 9 days/, 'the window, said once');
-    assert.match(html, /id="doc-loads" title="measured: in turn 1 of 26 of 30 runs in 7 days \(the load record\)">3\.71 loads a day · ~4\.6k tokens a day<\/span>/);
+    assert.match(html, /id="doc-loads" title="measured: loaded by 26 of 30 runs in 7 days \(the load record\)">3\.71 loads a day · ~4\.6k tokens a day<\/span>/);
   }
-  const est = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc: { ...SECT, turn1: undefined, measures: undefined }, parts_loading: false }, { project: 'kestrel' });
+  const est = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc: { ...SECT, record: undefined, measures: undefined }, parts_loading: false }, { project: 'kestrel' });
   assert.match(est, /title="estimated: its load class x the sessions of the last 7 days">3\.71 loads a day · ~4\.6k tokens a day \(est\.\)/);
   assert.match(est, /href="#docl-2">Rules<\/a><span class="dsecm small mute"><b>2 findings<\/b><\/span>/, 'not measured yet: the title and the findings only');
-  const nested = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc: { ...SECT, load: 'on-demand', class_from: 'measured', turn1: { loaded: 0, runs: 30, days: 7 } }, parts_loading: false }, { project: 'kestrel' });
-  assert.match(nested, /id="doc-class" title="from the load record: in turn 1 of 0 of 30 runs"><span class="chip[^"]*">on demand<\/span>/, 'a nested CLAUDE.md: its class from the measurement');
+});
+test('who loads the open file: its chip and its strip say full or minor check-ins, the CLI, the memory that is on', () => {
+  const page = x => renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc: { ...FILE, loads_day: 5, ...x }, parts_loading: false }, { project: 'kestrel' });
+  for (const [load, spec, who] of [['checkin', { tick: 'major' }, 'every full check-in'], ['checkin', { tick: 'minor' }, 'every minor check-in'], ['session', { families: ['codex'] }, 'every Codex session'], ['session', { families: ['claude'], memory: true }, 'every Claude session with memory on']]) {
+    const html = page({ load, loads: [{ class: load, ...spec }] });
+    assert.match(html, new RegExp(`id="doc-head"[^]*?<span class="chip[^"]*">${who}</span>`)); assert.match(html, new RegExp(`id="ins-strip"[^]*loaded whole by ${who}: ~5 loads a day`));
+  }
+});
+test('a file a run gets in its folder: the strip, the class chip and the head line say who loads it and how often; one nothing counts is "not measured", never 0', () => {
+  const nest = { ...FILE, paras: FILE.paras.map(x => ({ ...x, tokens: 10 })), load: 'on-read', folder: 'web', class_from: 'measured', loads_day: 18.29, tokens_day: 22570, record: { loaded: 128, runs: 554, days: 7 } };
+  const page = doc => renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc, parts_loading: false }, { project: 'kestrel' });
+  const html = page(nest);
+  assert.match(html, /id="ins-strip"[^]*title="L1-1 [^"]*loaded by every run that reads in web\/ \(~18\.29 loads a day\)[^]*loaded whole by every run that reads in web\/: ~18\.29 loads a day/);
+  assert.match(html, /id="doc-class" title="128 of 554 runs got it in 7 days \(the load record\)"><span class="chip[^"]*">in a folder<\/span>/);
+  assert.match(html, /id="doc-loads" title="measured: loaded by 128 of 554 runs in 7 days \(the load record\)">18\.29 loads a day · ~22\.6k tokens a day<\/span>/);
+  const codex = page({ ...nest, name: 'AGENTS.md', class_from: undefined, record: undefined, loads_day: null, tokens_day: null });
+  assert.match(codex, /loaded whole by every run that reads in web\/: loads a day not measured/); assert.match(codex, /id="doc-loads">loads a day not measured<\/span>/);
+  const rule = page({ ...nest, folder: undefined, loads: [{ class: 'on-read', families: ['claude'], paths: ['web/**/*.js'] }] });
+  assert.match(rule, /loaded whole by every Claude run that reads in web\/\*\*\/\*\.js: /, 'a .claude/rules file: the paths it names');
+  // the page draws the scan kept on disk until the next one lands: one from before the row had its record (24 December) broke the page of that file
+  const kept = page({ ...nest, record: undefined, turn1: { loaded: 0, runs: 536, days: 7 } });
+  assert.match(kept, /id="doc-head"[^]*?<span class="chip[^"]*">in a folder<\/span>/); assert.doesNotMatch(kept, /id="doc-class"/, 'no share is told');
+  assert.doesNotMatch(html + codex + rule + kept, /undefined|[^.\d]0 loads/);
 });
 
 // S5 (PLAN 4 "Curation", Q3 A): "Curate this file" in the reader's head - a scan file or a project doc; the owner's home files and

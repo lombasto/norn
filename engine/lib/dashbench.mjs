@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnOutside } from './jobguard.mjs';
 import { readDash, pidAlive } from './dashlive.mjs';
 import { readCpu, cpuLogFile } from './cpu.mjs';
+import { localDay } from './clock.mjs';
 
 export const SIZES = { lanes: 300, runs: 2500, decisions: 1100, refs: 180, copy_mb: 6 };
 export const benchFile = meta => path.join(meta, 'local', 'dash-bench.jsonl');
@@ -90,7 +91,6 @@ export function prRepo(dir, { branches = 60, per = 4 } = {}) {
 
 export const median = xs => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
 const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dash-bench.mjs');
-const localDay = t => new Date(t).toLocaleDateString('en-CA');
 /** the tick's daily hook: `node engine/bin/dash-bench.mjs --meta <meta> --low --copy` detached, once a local day after 02:00 (the start
  *  counts: a bench that failed is tried the next night, not every tick), never while the last one runs (the mark has no `end`, the bench
  *  writes it as it exits, and its pid lives), and not while this PC was over BUSY_PCT busy for the last two minutes (the dashboard's CPU

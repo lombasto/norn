@@ -60,6 +60,12 @@ test('no warmed GET route makes a sync fs call', async () => {
     const brief = path.join(f.pa.state, 'fixer', 'G-D-x-20261206T000000000.brief.md'); fs.mkdirSync(path.dirname(brief), { recursive: true });
     fs.writeFileSync(brief, '# brief\n'); fs.writeFileSync(brief.replace(/\.brief\.md$/, '.job.json'), JSON.stringify({ kind: 'guarantor', row: { id: 'D-x' } }));
     record(f.pa.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'audit', executor: 'fake', lane: 'fixall', stage: 'guarantor', brief } });
+    // two workers at a stage: every page's lane world reads their NOTES.md, NOTES-<stage>.md (gen has one, render none) and brief
+    for (const lane of ['gen', 'render']) {
+      const dir = path.join(f.pa.state, 'notes', lane), at = n => path.join(dir, n); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(at('NOTES.md'), `# ${lane}\n## S2\n- [x] 1. one\n`); fs.writeFileSync(at('brief-S2.md'), '# brief\n1. one\n2. two\n'); if (lane === 'gen') fs.writeFileSync(at('NOTES-S2.md'), '# S2\n## Checklist\n- [x] 1. one\n');
+      record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage: 'S2', brief: at('brief-S2.md'), notes: at('NOTES.md') } });
+    }
     for (const r of ROUTES) {
       await fetch(f.url + r).then(x => x.text());   // warm: module loads, first folds
       const c = census();

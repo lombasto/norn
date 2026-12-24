@@ -42,8 +42,8 @@ writer's RUN id from env `META_RUN_ID` (null for the owner). State = fold of eve
   (verbatim; with answers it answers + applies the open Q in the same write), not_an_answer (true), notify (FYI to owner), on_runs
   [RUN-n]. notanswer: {q, why} (this DEC is not Q-n's answer). overrule (owner): {text, rework_lane}. supersede: {by: DEC-n, why}.
 - directive `DIR-n`: text verbatim, via (dashboard | talk | chat), scope [lanes] optional, expires_utc optional. An active one past its
-  expires_utc, or whose scope lanes are all archived, is over: it binds nobody and no list of what binds names it (inforce.mjs). Its
-  state stays active until somebody closes it.
+  expires_utc, or whose scope lanes were all archived after it was given, or a Fix all whose fixer runs are done and decided, is over: it
+  binds nobody and no list of what binds names it (inforce.mjs). Its state stays active until somebody closes it.
 - lane `L:<name>`: worktree, notes, branch, brief_dir, stage, executor_hint. park: {why, q}. done / archive.
 - run `RUN-n` (runs.jsonl): kind (worker | codex | agy | cli | provider | checkin | audit | fake), project, lane, stage, round,
   executor, agent, model, effort, worktree, brief, notes, log, final, session_id, transcript, pid, supervisor_pid, budget_min,
@@ -101,6 +101,7 @@ expires by age. A timestamped anonymous marker expires after 10 s. Reapers seria
 While holding the lock, append one line with
 fsync; regenerate views atomically (temp + rename, the dashboard's `atomic()` today). A view whose hash differs from the last
 generated hash is NOT overwritten: the dashboard Inbox shows it as a needs-you item ("Let Norn take it back" = a .bak of the hand
-text, then regenerated; "Keep my version" = recorded in views/kept.json, never overwritten).
+text, then regenerated; "Keep my version" = recorded in views/kept.json, never overwritten). A tick renders the views again too, unless
+everything is paused or a check-in runs (an order runs out with the day, an item turns idle), and writes a view only when its text differs.
 
 Never hand-edit a generated view; never infer state from prose.

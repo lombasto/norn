@@ -16,6 +16,9 @@ export const REG_CLASSES = ['mechanical', 'proxy', 'voice', 'unchecked'], GUARAN
 export const MIGRATE_REGISTER = 'norn migrate --register';
 export const registerFile = projectDir => path.join(projectDir, 'rules', 'slop', 'register.json');
 const matchAny = (globs, f) => globs.some(g => globToRe(g).test(f));
+/** a file a suite runs, by the name its runner looks for (x.test.mjs, test_x.py, x_test.go, XTest.java): the only one a scan takes for the test of a rule that
+ *  names it. A conftest.py or a helper beside the tests holds no test; one that does guard a rule is named in its row, with how */
+export const suiteFile = f => /[^/][._]test\.\w+$|(?:^|\/)test_[^/]+\.\w+$|[a-z0-9]Tests?\.\w+$/.test(f);
 
 /** a row's guarantor is fine: absent, or { kind, ids: [string] } (ids empty = the kind it needs, none yet) */
 const badGuarantor = g => g !== undefined && (!g || !GUARANTOR_KINDS.includes(g.kind) || !Array.isArray(g.ids) || g.ids.some(x => typeof x !== 'string' || !x.trim()));

@@ -14,6 +14,8 @@ import { laneIndex } from './laneindex.mjs';
 import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
 import { endEv, endMs } from './runchain.mjs';
 import { linkTip } from './after.mjs';
+import { isLandingStage } from './usageguard.mjs';
+import { hasRun } from './runcount.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -27,28 +29,30 @@ export function groupOf(rel) {
   return IMG.test(r) ? 'images' : top && BRIEF.test(base) ? 'briefs' : top && /\.(?:md|markdown)$/i.test(base) ? 'report' : 'data';
 }
 const MAX_FILES = 400, MAX_DEPTH = 3;
-/** every file under dir (depth 3, at most 400): [{ rel, path, size, mtime }]; a missing folder = [] */
+/** the files under dir, a folder's own before those of its sub-folders (the notes are at the top): { files [{ rel, path, size, mtime }], cut = the sentence that says
+ *  the folder holds more than these, null = these are all }; a missing folder = no files */
 export async function walkOutputs(dir, { fsp = fs.promises } = {}) {
-  const out = [];
+  const files = []; let full = false, deep = false;
+  const list = async d => { try { return await fsp.readdir(d, { withFileTypes: true }); } catch { return []; /* no such folder: the lane wrote nothing there */ } };
   async function walk(d, rel, depth) {
-    let es; try { es = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
-    for (const e of es.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (out.length >= MAX_FILES) return;
+    for (const e of (await list(d)).sort((a, b) => a.isDirectory() - b.isDirectory() || a.name.localeCompare(b.name))) {
       const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { if (depth < MAX_DEPTH) await walk(p, r, depth + 1); continue; }
+      if (e.isDirectory()) { if (depth < MAX_DEPTH) await walk(p, r, depth + 1); else deep ||= (await list(p)).length > 0; if (full) return; continue; }
       if (!e.isFile()) continue;
+      if (files.length >= MAX_FILES) { full = true; return; }
       const s = await fsp.stat(p).catch(() => null);
-      if (s) out.push({ rel: r, path: fwd(p), size: s.size, mtime: new Date(s.mtimeMs).toISOString() });
+      if (s) files.push({ rel: r, path: fwd(p), size: s.size, mtime: new Date(s.mtimeMs).toISOString() });
     }
   }
   await walk(dir, '', 1);
-  return out;
+  return { files, cut: full || deep ? `Not every file is listed: the list stops at ${MAX_FILES} files and ${MAX_DEPTH - 1} folders down.` : null };
 }
 const startOf = r => Date.parse(r.created ?? '');
-/** the run that wrote a file at mtime: the newest of the lane's runs whose window [start, end + 2 min] holds it; null = none */
+/** the run that wrote a file at mtime: the newest of the lane's runs whose window [start, end + 2 min] holds it; null = none. A queue entry (queued, filled into a
+ *  run, withdrawn) wrote nothing: it has no end, so its window never closed and every later file read as its own */
 export function writerOf(mtime, runs) {
   const t = Date.parse(mtime);
-  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
+  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => hasRun(r) && startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
 }
 /** the lane's runs (helpers aside), newest first, from a loadState fold's items; ix = laneIndex(items) (laneindex.mjs), passed by a caller
  *  that reads many lanes, else built here - the same for every reader below */
@@ -59,9 +63,10 @@ export function groupOutputs(files, runs = []) {
   const order = f => (f.group === 'report' && NOTESY.test(f.rel) ? 1 : 0);
   return GROUPS.map(([g, label]) => ({ group: g, label, files: fs2.filter(f => f.group === g).sort((a, b) => order(a) - order(b) || a.rel.localeCompare(b.rel)) })).filter(x => x.files.length);
 }
-/** the lane's notes folder: its newest run's NOTES folder, else <state>/notes/<lane> */
+/** the lane's notes folder: that of its newest run with notes, else <state>/notes/<lane>. A landing run's are not the lane's: a resolve run writes to
+ *  <state>/resolve/, beside every other lane's, and an opened lane listed 58 of those files as its own (23 December) */
 export function notesDirOf(state, lane, items, ix = laneIndex(items)) {
-  const n = laneRuns(lane, items, ix).find(r => r.data.notes)?.data.notes;
+  const n = laneRuns(lane, items, ix).find(r => r.data.notes && !isLandingStage(r.data.stage))?.data.notes;
   return path.resolve(n ? (/\.md$/i.test(n) ? path.dirname(n) : n) : path.join(state, 'notes', lane));
 }
 
@@ -70,15 +75,21 @@ const headsOf = lines => lines.map((l, i) => { const m = HEAD.exec(l); return m 
 const sectionEnd = (lines, heads, h) => heads.find(x => x.i > h.i && x.level <= h.level)?.i ?? lines.length;
 // 'Summary for the owner', 'For the owner, in ten lines', 'Summary for the owner (10 lines)' - never 'Open for the owner'
 const SUMMARY = /^(?:summary\s+)?for\s+the\s+owner\b|^summary\s+for\s+the\s+owner\b/i;
-/** the Findings card: the LAST 'Summary for the owner' / 'For the owner' section of a NOTES text (the newest run's), verbatim; null = none */
+/** the LAST 'Summary for the owner' / 'For the owner' section of a NOTES text (the newest run's), verbatim; null = none */
 export function ownerSummary(text) {
   const lines = String(text ?? '').split(/\r?\n/), heads = headsOf(lines), h = heads.filter(x => SUMMARY.test(x.text)).at(-1);
   if (!h) return null;
   const body = lines.slice(h.i + 1, sectionEnd(lines, heads, h)).join('\n').replace(/^\s*\n|\s+$/g, '');
   return body ? { heading: h.text, line: h.i + 1, text: body } : null;
 }
-/** the run's own last summary line: the summary section's last non-empty line, else null */
-export const summaryLine = text => ownerSummary(text)?.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).at(-1)?.replace(/^(?:[-*+]|\d+[.)])\s+/, '') ?? null;
+/** the Findings of a lane whose folder holds `files` (walkOutputs): that section of the newest of its notes files with one, the file, its time and the run that
+ *  wrote it; null = none. A stage writes a file of its own (NOTES-S4d.md): NOTES.md alone said "none" for 7 of 11 waiting lanes (23 December). read(path) -> text | null */
+export async function findingsOf(files, runs, read) {
+  for (const f of files.filter(x => /^NOTES[\w.-]*\.md$/i.test(x.rel)).sort((a, b) => b.mtime.localeCompare(a.mtime))) {
+    const s = ownerSummary(await read(f.path)); if (s) return { ...s, file: f.rel, at: f.mtime, run: writerOf(f.mtime, runs) };
+  }
+  return null;
+}
 
 // an owner ask, as a heading or as a lead-in line before a list
 export const ASK_RE = /open\s+for\s+the\s+owner|decisions?\s+for\s+(?:you|the\s+owner)|\byour\s+rulings?\b|owner\s+rulings?|rulings?\s+for\s+the\s+owner|owner\s+to\s+decide|questions?\s+for\s+the\s+owner|owner[\s-]+only\s+questions?/i;
@@ -213,30 +224,40 @@ export function laneAsks(items, lane, ix = laneIndex(items)) {
       ...(a ? { answer: { choice: a.data?.choice ?? null, text: o?.text ?? a.data?.text ?? null, by: a.by, at: a.ts } } : {}) };
   });
 }
-/** every PR of the lane's deliverables, newest first (deliverables rows' prs): [{ number, url, state, merged_at, dlv, branch }] */
-export function lanePrs(rows, lane) {
-  return rows.filter(r => r.lane === lane).flatMap(r => (r.prs ?? []).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
+/** every PR of the lane's deliverables, newest first (deliverables rows' prs): [{ number, url, state, merged_at, dlv, branch }]. A merge that git found names none: the branch scan knows the PR
+ *  that took the run (scan: branches.json runs), as the lane's own line reads it (lanestate.mjs tookBy). "DLV-b-199 on main, no pull request on record" stood beside "#553 merged", the PR that
+ *  landed it, and over 7 more such merges (23 December). With none known (7 of 43 went to main without one): { on_main: true, dlv, branch } - no commit: 3 of 51 were found by another commit than the record's */
+export function lanePrs(rows, lane, scan = {}) {
+  const mine = rows.filter(r => r.lane === lane), named = new Set(mine.flatMap(r => (r.prs ?? []).map(p => p.number)));
+  const found = r => { const g = scan[r.run], n = g?.on_main === 'yes' ? g.took?.pr ?? null : null;
+    if (g?.on_main === 'none' || (n != null && named.has(n))) return [];   // none: its run made no commit, so nothing of it went to main
+    if (n == null) return [{ on_main: true }];
+    named.add(n); return [{ number: n, url: null, state: 'merged', merged_at: g.took.at }]; };
+  return mine.flatMap(r => (r.prs?.length ? r.prs : ['merged', 'installed'].includes(r.state) ? found(r) : []).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
     .sort((a, b) => (b.number ?? 0) - (a.number ?? 0));
 }
 // where a stage's work is once its run ended, by the lane rule's place (lanestate.mjs workOn); another place = built, or how the run ended
 const PLACE = { landed: 'merged', review: 'on main, not reviewed yet', dropped: 'dropped', none: 'done, no commit', reverted: 'reverted on main' };
-/** where a proposed stage is now: waiting for the pick, queued / building / built as RUN-n, merged, on the roadmap as RM-n (horizon), dropped. The run is the
+/** where a proposed stage is now: not queued yet, queued / building / built as RUN-n, merged, on the roadmap as RM-n (horizon), dropped. The run is the
  *  one its queue entry became (linkTip): the entry itself never ends, and 21 of 64 stages read "RUN-n ended null" (22 December). work(run) =
  *  the lane rule's answer for it: the newest deliverable of the lane spoke for every older run here, and a stopped run whose commits landed never read merged */
 export function stageWhere(s, { items = {}, R = { items: {} }, work = () => null } = {}) {
-  if (s.state === 'open') return { ...s, where: 'waiting for your pick' };
+  if (s.state === 'open') return { ...s, where: 'not queued yet' };
   if (s.state === 'drop') return { ...s, where: 'dropped' };
   if (s.state === 'later') { const it = R.items?.[s.ref]; return { ...s, horizon: it?.horizon ?? null, where: `on the roadmap as ${s.ref ?? '?'}${it?.horizon ? `, horizon ${it.horizon}` : ''}` }; }
   const r = items[linkTip(items, s.ref)];
   if (!r) return { ...s, where: `queued as ${s.ref ?? '?'}` };
   const live = { queued: `queued as ${r.id}`, running: `building (${r.id})` }[r.state], o = outcomeOf(r);
   if (live || !o) return { ...s, where: live ?? `${r.state} (${r.id})` };   // a withdrawn entry never ran
-  const place = PLACE[work(r)?.where];
-  return { ...s, where: place ? `${place} (${r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
+  // the run that made the stage's commits is named (made_by); one that was stopped before the stage had any is not done
+  const w = work(r), place = w?.where === 'none' && o !== 'done' ? null : PLACE[w?.where];
+  return { ...s, where: place ? `${place} (${w.made_by ?? r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
 }
-/** the plan's decision: the 'Decide: <lane> plan' card's stages with who picked each and when (the decision records) and where each is now */
-export function lanePlan(prop, { items = {}, R = { items: {} }, work } = {}) {
+/** the lane's plan: where each of its stages is now, who picked one and when (the decision records), and what happens with the next one: the tick queues it by itself, or `hold`
+ *  keeps it (proposals.mjs planHold, stuck.mjs stuckHold). "Decide: <lane> plan" and "waiting for your pick" stood over 13 stages for 11 days while the tick queued them (December) */
+export function lanePlan(prop, { items = {}, R = { items: {} }, work, hold = null } = {}) {
   if (!prop) return null;
-  return { run: prop.run, title: `Decide: ${prop.lane} plan`, item: prop.item ?? null, plans: prop.plans || [], open: prop.open,
-    stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, work }), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
+  const next = prop.stages.find(s => s.state === 'open'), goes = hold ? `held: ${hold}` : 'not queued yet: Norn queues it when nothing runs on the lane';
+  return { run: prop.run, title: `Plan of ${prop.lane}`, item: prop.item ?? null, plans: prop.plans || [], open: prop.open,
+    stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, work }), ...(s === next ? { where: goes } : {}), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
 }

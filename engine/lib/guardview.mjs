@@ -9,6 +9,7 @@ import { ADVICE_FIX } from './advice.mjs';
 import { lintersView } from './slop/linters.mjs';
 import { placeOf } from './advisory.mjs';
 import { LIVE } from './runchain.mjs';
+import { localDay, localMidnight } from './clock.mjs';
 
 /** [type, label, the tab that owns it] in display order */
 export const GUARD_TYPES = [['code', 'code', 'runs'], ['tests', 'tests', 'tests'], ['instructions', 'instruction files', 'context'],
@@ -31,7 +32,7 @@ export const VOICE_FIX = {
   shadow: { kind: 'count', title: 'The second voice (shadow): is each finding right?', source: 'SloppaChoppa second voice (shadow: recorded, never holds)' },
   warn: { kind: 'count', title: 'The second voice warns: is each finding right?', source: 'SloppaChoppa second voice (warns in the PR, holds nothing)' } };
 /** the batch title of the advisory checks that are not instruction-file checks (those use CHECKS' title) */
-const BATCH_TITLE = { 'rule-several-homes': 'A rule with several homes', 'rule-drift-claim': 'Says it is enforced, nothing enforces it', 'rule-drift-policy': 'A policy line differs from Settings',
+const BATCH_TITLE = { 'rule-several-homes': 'A rule with several homes', 'rule-drift-claim': 'Says it is enforced, nothing names by what', 'rule-drift-policy': 'A policy line differs from Settings',
   'rule-drift-marker': 'A marked policy line no Save writes', 'rule-path-unknown': 'A rule names a path git never had', 'rule-drift-path': 'A rule points at code that is gone', 'enforcement-unexplained': 'Hooks and gates no rule explains',
   'rule-repeated': 'Said again: a repeated correction', 'tests-no-new-coverage': 'A test file adds no coverage', 'tests-copy-paste': 'Copy-pasted tests',
   'tests-suite-slower': 'The suite got slower', 'audit-hunk': 'An audit hunk to accept', 'audit-watch': 'After an applied audit hunk', 'never-read': 'Files no session reads' };
@@ -74,9 +75,10 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
       ...fixOf(a.key, a.fix, check?.title ?? BATCH_TITLE[a.key] ?? a.surface), ...(a.fix?.patch ? { patch: true } : {}), ...ownerOf(a),
       go: doc !== undefined ? { tab: 'docs', doc } : row ? { tab: 'docs', ins: row, ...(line ? { line } : {}) } : { tab: 'context', sub: 'checks' } });
   }
-  // the lint's hints and the tightening candidates of the same scan (META-UX-BUILD S5: they moved here from Context's checks page)
+  // the lint's hints and the tightening candidates of the same scan (META-UX-BUILD S5: they moved here from Context's checks page). The scan is kept on disk (instructions-view.json):
+  // after an update it can hold a hint of a check this version no longer has, and the Slop page and the header's count fell over it until the next scan
   for (const h of ins?.hints || []) {
-    const f = HINT_FIX[h.kind];
+    const f = HINT_FIX[h.kind]; if (!f) continue;
     out.push({ id: hintSlopId(h), type: 'instructions', severity: 'low', surface: `hint: ${h.kind}`, places: h.places, why: String(h.text).slice(0, 300),
       source: 'norn instructions (lint, read-only)', action: null, ...fixOf(`hint-${h.kind}`, f, f.title), ...ownerOf(h), go: { tab: 'docs', ins: h.id, ...(lineOf(h) ? { line: lineOf(h) } : {}) } });
   }
@@ -112,13 +114,13 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
 }
 
 // owner 11-24: a refusal asks for a decision (widen the Scope and resume, or leave it) that can change something only while its run may
-// still work, or while it is its lane's last run and that work has not landed. A lane that moved on (a later run) or landed (merged,
-// shipped) and a withdrawn run leave history: the run's drawer keeps it (scope.mjs refusalFeed), the rows and every count do not.
+// still work, or while it is its lane's last run and that work has not landed. A lane that moved on (a later run), landed (merged,
+// shipped) or was archived and a withdrawn run leave history: the run's drawer keeps it (scope.mjs refusalFeed), the rows and every count do not.
 // A refusal of a run this state does not hold stays open: nothing says it can no longer matter. A lost run may still work: the sweep
 // records `lost` for a beat that came late (`alive` follows), or Norn relaunches it.
 const MAY_WORK = [...LIVE, 'lost'], NOT_RUN = ['withdrawn', 'filled'], runNo = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
 const later = (a, b) => String(a.created).localeCompare(String(b.created)) || runNo(a.id) - runNo(b.id);
-/** openRefusals(refusals, runs (run items), { landed (lane, run) -> bool }) -> the refusals still open (pure) */
+/** openRefusals(refusals, runs (run items), { landed (lane, run) -> bool: its work is on main, or it is archived }) -> the refusals still open (pure) */
 export function openRefusals(refusals, runs, { landed = () => false } = {}) {
   const by = new Map(runs.map(r => [r.id, r])), last = new Map();
   for (const r of runs) { const l = r.data?.lane; if (l && !NOT_RUN.includes(r.state) && (!last.has(l) || later(r, last.get(l)) > 0)) last.set(l, r); }
@@ -132,11 +134,11 @@ export function rankRows(rows) {
   return [...rows].sort((a, b) => WARNS(b.severity) - WARNS(a.severity) || (b.new === true) - (a.new === true) || SEV_RANK[a.severity] - SEV_RANK[b.severity] || t[a.type] - t[b.type] || String(a.id).localeCompare(String(b.id)));
 }
 
-const DAY = 86400000, dayOf = ms => new Date(ms).toISOString().slice(0, 10);
 /**
  * guardView(rows with first_seen / new (crossings), { rules (the rule ledger counts), now, days = 30 }) ->
  * { types: [{ type, label, tab, open, warn, new }], rows (ranked), trend: { days, series: [{ key, label, points }] }, ledger, linters (slop/linters.mjs), total, new }
- * The trend counts, per type and day, the findings open now that were first seen on or before that day: how the open pile grew.
+ * The trend counts, per type and day, the findings open now that were first seen on or before that day: how the open pile grew. Its days
+ * are the reader's (clock.mjs): by UTC days its last one was tomorrow every evening.
  */
 export function guardView(rows, { rules = null, now = Date.now(), days = 30, slop = true } = {}) {
   // owner 11-24: each row carries its batch's oldest first_seen (batch_oldest) - a batch header shows it, past the rows it is capped to
@@ -148,10 +150,10 @@ export function guardView(rows, { rules = null, now = Date.now(), days = 30, slo
     const r = rows.filter(x => x.type === type);
     return { type, label, tab, open: r.length, warn: r.filter(x => WARNS(x.severity)).length, new: r.filter(x => x.new && WARNS(x.severity)).length };
   });
-  const axis = Array.from({ length: days }, (_, i) => dayOf(now - (days - 1 - i) * DAY));
+  const axis = Array.from({ length: days }, (_, i) => ({ day: localDay(localMidnight(now, i + 1 - days)), end: localMidnight(now, i + 2 - days) }));
   const series = GUARD_TYPES.filter(([type]) => rows.some(x => x.type === type)).map(([type, label]) => {
-    const firsts = rows.filter(x => x.type === type).map(x => (x.first_seen ? x.first_seen.slice(0, 10) : axis.at(-1)));
-    return { key: type, label, points: axis.map(d => ({ x: d, y: firsts.filter(f => f <= d).length })) };
+    const firsts = rows.filter(x => x.type === type).map(x => (x.first_seen ? Date.parse(x.first_seen) : now));
+    return { key: type, label, points: axis.map(d => ({ x: d.day, y: firsts.filter(t => t < d.end).length })) };
   });
-  return { types, rows: ranked, trend: { days: axis, series }, ledger: rules ? { ...rules } : null, linters: lintersView(rows), total: rows.length, new: types.reduce((n, t) => n + t.new, 0) };
+  return { types, rows: ranked, trend: { days: axis.map(d => d.day), series }, ledger: rules ? { ...rules } : null, linters: lintersView(rows), total: rows.length, new: types.reduce((n, t) => n + t.new, 0) };
 }

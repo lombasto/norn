@@ -111,6 +111,18 @@ test('rebase (new shas) and squash: the branch ref keeps the old tip, the DLV is
   assert.match(q[0].word, /^conflict/, 'Plan words it "needs a conflict fix first"');
 });
 
+// The dashboard gives `norn road` 120 s. On a busy PC the first answers about three old tips took 370 s, and nothing was stored before the end: each new try began with the same tip (23 December)
+test('a view that is stopped in the middle keeps the answers it has: the next one asks git for the rest alone', () => {
+  const s = setup({ one: { file: 'one.txt', text: '1' }, two: { file: 'two.txt', text: '2' } }), tip = n => g(s.repo, 'rev-parse', `feat/${n}`), [one, two] = ['one', 'two'].map(tip);
+  const real = makeGit(), asked = []; let stopAt = two;
+  const git = (repo, args, o) => { if (args[0] === 'cherry' && args.includes(stopAt)) throw new Error('stopped'); asked.push(args); return real(repo, args, o); };
+  const view = () => deliverablesView({ stateDir: s.state, project: s.project, now: NOW, git }).rows, cherries = t => asked.filter(a => a[0] === 'cherry' && a.includes(t)).length;
+  assert.throws(view, /stopped/); assert.ok(cherries(one) > 0, 'the first tip was asked about before the stop');
+  stopAt = null; asked.length = 0;
+  assert.deepEqual(view().map(r => r.state), ['done', 'done']);
+  assert.equal(cherries(one), 0, 'its answer was kept'); assert.ok(cherries(two) > 0, 'the second one goes on from there');
+});
+
 // git-perf S1: workOnMain asks ~16 git questions per tip and main moves with every merge. A tip's NOT-landed answer is kept across a
 // main move (a merge commit is still seen at once, by the batched ancestry check); the refresh (`norn branches --refresh`) asks again
 // and then sees a squash. A tip the repo lacks (recorded on another home) is found by one cat-file --batch-check and asked nothing else.

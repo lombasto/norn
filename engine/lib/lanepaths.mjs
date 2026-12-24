@@ -1,20 +1,23 @@
 // Path to main (lane norn-lifecycle item 9, MAIL-20): the tick's step that takes a lane's finished work to a PR - its own module, as it
 // stages a MERGE through checkins.mjs.
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
-// (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
+// (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once), and the lane's state reads there what holds a done run's merge up.
 import fs from 'node:fs';
 import { loadState, loadShared, readEvents, recordsFile, fold, laneNameIn, homeOf, holdOf, holdWho, hhmm } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { makeGit, landedTip } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
+import { noteMqWhy } from './mqwhy.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
+import { says as plural } from './collide.mjs';
 import { endTs } from './lifecycle.mjs';
 import { LIVE } from './runchain.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
 import { landableRun, onRuledDone, droppedIn, deliverableConfig } from './deliverables.mjs';
+import { verdictOf } from './dlvmerge.mjs';
 
 // Queued, withdrawn and filled entries never touch the worktree (a filled entry's run has its own record). Withdrawing or re-queuing
 // the next stage before a DONE run's push must not hide that run from tickPaths or followerPrs. Only a running run holds the path.
@@ -110,9 +113,10 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     if (drop) { set({ state: 'dropped', why: drop }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));
     if (live) { set({ state: 'staged', merge: live.id }); continue; }
-    // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it
-    const h = holdOf(holds[l.id], now);
-    if (h) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
+    // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it. The holder's accept of this tip is its word to land it (landing.mjs), and what is not on
+    // GitHub cannot land: 52 of 58 such accepts were followed by a release that only let Norn push (15 to 18 December)
+    const openOne = () => dlvs.find(d => d.state === 'open' && d.data.lane === name && (!d.data.branch || d.data.branch === branch)), h = holdOf(holds[l.id], now), word = h && openOne() ? verdictOf(openOne()) : null;
+    if (h && !(word?.ev === 'accept' && word.tip === tip)) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
     // Sappers fault 7: only a DONE run's work takes the path to main - a later STOPPED run's commits under a no-commit DONE started elsewhere are not
     // pushed nor staged; a close-out started at them, or a ruling counting them done, makes them its work (landableRun)
     const landable = landableRun(work, decisions);
@@ -120,20 +124,21 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // stat-dirty S1: a size-only ` M` (line ends turned back after the commit) is no uncommitted work: it held RUN-b-2687's push 36 min
     const st = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()) : [];
     const dirty = st.length - sizeOnly(st, args => git(wt, args, { allowFail: true })).size;
-    const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;
+    const risk = dirty ? `${plural(dirty, 'uncommitted file')} in ${wt}` : null;
     // land-push: the push comes before the deliverable check - the run end records a deliverable for every DONE branch, so an open one
     // ended this step unpushed, and nothing else pushes a lane branch (ui-shell, dwarf-names, ui-runs-lanes sat on home b, no PR)
     if (git(dir, ['merge-base', '--is-ancestor', tip, `refs/remotes/origin/${branch}`], { allowFail: true }) === null) {
-      // unpushed commits beside uncommitted files: the worker's end left work behind - the owner's call, never a push or a merge
+      // unpushed commits beside uncommitted files: the worker's end left work behind - the owner's call, never a push or a merge. A refused push is tried again at the next tick
       const ok = !dry && !dirty && git(dir, ['push', 'origin', `${tip}:refs/heads/${branch}`], { allowFail: true }) !== null;
-      if (!ok) { set({ state: 'at_risk', why: `${ahead} commit(s) on ${branch} not pushed${dirty || dry ? '' : ' (the push was refused)'}${risk ? ': ' + risk : ''}` }); found('at_risk'); continue; }
+      if (!ok) { set({ state: 'at_risk', why: `${plural(ahead, 'commit')} on ${branch} not pushed${risk ? ` because of ${risk}` : dry ? '' : ' because the push was refused'}`, ...(dirty ? {} : { again: true }) }); found('at_risk'); continue; }
       git(dir, ['fetch', '-q', 'origin', branch], { allowFail: true });
       tips.delete(tipKey(dir, branch));   // the walk's one write of this branch: another lane on it reads the ref again
+      noteMqWhy(state, { [branch]: null });   // the merge queue left it as not pushed: the next pass judges it again
       out.push({ id: l.id, act: 'pushed', note: `pushed ${branch} ${tip.slice(0, 7)} (${ahead} commit(s) of ${r.id}${ruled})` });
     }
     // ruling-lands S1: no DONE end wrote the ruled tip's deliverable `done`, so the tick does, before it reads the open deliverable
     if (ruling && !dry && onRuledDone(state, r.id, { tip, ruling, git })) dlvs = readDlvs();
-    const open = dlvs.find(d => d.state === 'open' && d.data.lane === name && (!d.data.branch || d.data.branch === branch));
+    const open = openOne();
     if (open) { set({ state: 'pr', dlv: open.id, pr: open.data.pr ?? null, risk }); continue; }
     const tried = merges.at(-1);
     const stuck = why => { set({ state: 'stuck', why, risk }); found('stuck'); };

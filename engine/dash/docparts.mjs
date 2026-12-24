@@ -7,7 +7,7 @@ import { LIVE } from '../lib/runchain.mjs';
 
 /** [id, label] in the order the list shows them: who loads the file. doc-findings-view H3 (PLAN-HOMES s.3): the list is a tree by home -
  * the three homes first (every run, in a folder, on demand), then the existing groups */
-export const DOC_GROUPS = [['session', 'Every run loads'], ['on-read', 'In a folder: a run gets it when it reads there'], ['on-demand', 'On demand: notes and files a run opens'],
+export const DOC_GROUPS = [['session', 'Every run loads, by CLI'], ['on-read', 'In a folder: a run gets it when it reads there'], ['on-demand', 'On demand: notes and files a run opens'],
   ['checkin', 'Check-ins read'], ['chat', 'The chat reads'], ['role', 'Roles load'], ['memory', 'Memory · the index and its topic files'], ['skills', 'Skills'], ['source', 'Sources (they generate files above)'],
   ['project', 'Project docs']];
 const fwd = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
@@ -20,12 +20,24 @@ export function groupOf(r) {
   if (r.kind === 'skill' || r.kind === 'skill-source') return 'skills';
   return DOC_GROUPS.some(([k]) => k === r.load) ? r.load : 'on-demand';
 }
+/** every file's findings -> Map(path, lower case -> [finding]): the checks' and the rule ledger's, each once, on every file it has a place in (a rule copy's
+ *  file lists the finding too). The reader shows a file's, the list and Context > Per file count them: one set, so all say one number */
+export function findingsPerFile(v) {
+  const m = new Map(), seen = new Set();
+  for (const f of [...(v?.findings || []), ...(v?.rules?.advisories || [])].filter(f => !seen.has(f.id) && seen.add(f.id)))
+    for (const at of new Set((f.places || []).filter(p => p.file).map(p => fwd(p.file)))) { if (!m.has(at)) m.set(at, []); m.get(at).push(f); }
+  return m;
+}
+/** the count per file of the same set -> (a scan row or a project doc) => n */
+export const findingCount = v => { const m = findingsPerFile(v); return r => m.get(fwd(r.path))?.length ?? 0; };
 // H3: a list row - its age (days since its last change), its rules (the ledger's homes in it); an in-a-folder file its folder, a note its
 // index line's "when", a memory topic how many index lines link it
 const ageOf = (r, now) => (r.changed ? Math.max(0, Math.floor((now - Date.parse(r.changed)) / 86400000)) : null);
-const fileRow = (r, { now, rules, linked }) => ({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists, age_days: ageOf(r, now), rules,
+const fileRow = (r, { now, rules, linked, findings }) => ({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings, exists: !!r.exists, age_days: ageOf(r, now), rules,
   ...(r.load === 'on-read' ? { folder: fwd(r.folder ?? '').replace(/\/$/, '') || '.' } : {}), ...(r.index?.when ? { when: r.index.when.slice(0, 120) } : {}), ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
-const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', (r.harness || []).length === 1 && r.harness[0] !== 'claude' ? r.harness[0] : ''].filter(Boolean).join(', ');
+// the note beside a name: what its group's heading leaves open - the CLIs of a file a run gets by itself, the one kind of check-in that reads a prompt
+const byCli = r => ['session', 'on-read'].includes(groupOf(r)) || ((r.harness || []).length === 1 && r.harness[0] !== 'claude');
+const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', r.load === 'checkin' && tickOf(r) ? `${tickOf(r)}check-ins` : '', byCli(r) ? (r.harness || []).map(cliWord).join(', ') : ''].filter(Boolean).join(', ');
 
 /**
  * docsList({ v (the instruction view or null while the first scan runs), docs (project docs [{ i, tab, path, exists }]), limit })
@@ -34,12 +46,11 @@ const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` :
  */
 export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now() } = {}) {
   const scanned = new Set((v?.rows || []).map(r => fwd(r.path)));
-  const perPath = new Map();
-  for (const f of v?.findings || []) for (const p of new Set(f.places.filter(x => x.file).map(x => fwd(x.file)))) perPath.set(p, (perPath.get(p) || 0) + 1);
+  const found = findingCount(v);
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []])), nRules = rulesPerRow(v);
-  for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked }));
-  for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: perPath.get(fwd(d.path)) || 0, exists: !!d.exists, age_days: null, rules: 0 });
+  for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked, findings: found(r) }));
+  for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: found(d), exists: !!d.exists, age_days: null, rules: 0 });
   const mem = all.get('memory'); mem.sort((a, b) => (a.linked === undefined ? -1 : b.linked === undefined ? 1 : 0));   // the index first
   all.get('on-read').sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));   // under their folder, one indent level (the page heads each folder once)
   const groups = DOC_GROUPS.filter(([k]) => all.get(k).length).map(([id, label]) => ({ id, label, ...capList(all.get(id), limit) }));
@@ -71,21 +82,41 @@ export function rulesPerRow(v) {
   return n;
 }
 const tokensOf = t => Math.ceil(String(t ?? '').length / 4);
-/** the summary numbers of the page: tokens every run loads, rules, rules with no guarantor that is on, rules broken in 30 days (the ledger's
+/** the tokens of instruction files (the CLAUDE.md chain + the memory) in the first request of the newest measured worker session; null = none measured.
+ *  The scan's own files give no such number: AGENTS.md is for Codex, CLAUDE.md for Claude, the memory for check-ins and the chat, so no run loads their sum */
+const workerFiles = v => { const ps = v.measured?.parts?.worker?.parts; return ps ? ps.filter(p => p.key === 'claude_md' || p.key === 'memory').reduce((n, p) => n + (p.tokens || 0), 0) : null; };
+/** the summary numbers of the page: workerFiles, rules, rules with no guarantor that is on, rules broken in 30 days (the ledger's
  *  breaks join; null while no rule's guarantor leaves a record) */
 export function docsSummary(v) {
   if (!v) return null;
   const rs = live(v);
-  return { every_run: (v.rows || []).filter(r => r.load === 'session' && r.exists).reduce((n, r) => n + (r.standing_tokens ?? r.tokens ?? 0), 0), rules: rs.length,
+  return { worker_files: workerFiles(v), rules: rs.length,
     unchecked: rs.filter(r => !r.register?.on).length, broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
 }
-// how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs)
-const DELIVER = { session: 'every run', 'on-demand': 'on demand: may not be read', checkin: 'every check-in', chat: 'the chat', source: 'not loaded: it generates a file' };
-function deliverOf(h, row) {
+/** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */
+const waitsIn = r => (r.folder ? `${fwd(r.folder).replace(/\/$/, '')}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
+const CLI_WORD = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini' }, cliWord = f => CLI_WORD[f] ?? f;   // an own-account executor: its id
+// "full " / "minor " when only that kind of check-in loads the file, else ''
+const tickOf = r => { const ts = new Set((r.loads || []).filter(s => s.class === 'checkin').map(s => s.tick)); return ts.size === 1 ? { major: 'full ', minor: 'minor ' }[[...ts][0]] ?? '' : ''; };
+/** who loads a file by itself, in words, from its load specs (instructions.mjs): AGENTS.md is no file of a Claude run, CHECKIN.md none of a minor check-in */
+export function whoLoads(r) {
+  const ss = (r.loads || []).filter(s => s.class === r.load), all = f => ss.length > 0 && ss.every(f);
+  const cli = all(s => s.families?.length) ? `${[...new Set(ss.flatMap(s => s.families))].map(cliWord).join(' or ')} ` : '';
+  if (r.load === 'checkin') return `every ${tickOf(r)}check-in`;
+  if (r.load === 'on-read') return `every ${cli}run that reads in ${waitsIn(r)}`;
+  return `every ${r.load === 'chat' ? 'chat ' : cli}${r.load === 'role' ? `${r.role ?? 'role'} ` : ''}session${all(s => s.memory) ? ' with memory on' : ''}${all(s => s.part === 'description') ? ' (its description)' : ''}`;
+}
+/** a file's measured loads in words, from the row's record (instructions.mjs measuredClass) */
+export const gotIt = n => `${n.loaded} of ${n.runs} runs got it in ${n.days} days`;
+// how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs; a
+// source: the files it generates)
+const DELIVER = { 'on-demand': 'on demand: may not be read', chat: 'the chat' };
+function deliverOf(h, row, byId) {
+  if (row?.load === 'source') return [...new Set((row.feeds || []).map(id => deliverOf(h, byId.get(id), byId)))].join(', ') || 'no run loads its file';
   if (!row) return String(h?.path ?? '').startsWith('records:') ? 'a record: on demand' : 'no run loads its file';
-  if (row.load === 'on-read') return `when working in ${fwd(row.folder ?? '').replace(/\/$/, '') || '.'}/${row.turn1 ? ` (in a folder: ${row.turn1.loaded} of ${row.turn1.runs} runs)` : ''}`;
+  if (row.load === 'on-read') return `when working in ${waitsIn(row)}${row.record ? ` (${gotIt(row.record)})` : ''}`;
   if (row.load === 'role') return `${row.role ?? 'a role'}'s runs`;
-  return DELIVER[row.load] ?? row.load ?? 'not loaded';
+  return ['session', 'checkin'].includes(row.load) ? whoLoads(row) : DELIVER[row.load] ?? row.load ?? 'not loaded';
 }
 // cold: the home line's section names paths and none was touched in the window (the scan's S4 measures); null = not measurable
 function coldOf(h, row) {
@@ -93,22 +124,26 @@ function coldOf(h, row) {
   const s = ss.filter(x => x[0] <= h.line).at(-1); return !s || s[3] === null || s[3] === undefined ? null : s[3] === 1;
 }
 const baseOf = p => String(p ?? '').replace(/\\/g, '/').split('/').at(-1);
+// a rule's guarantor in one word: on when one of its checks is, else the state nearest to it that one of them has
+const ruleState = ids => ['on', 'watch', 'off', 'gone'].find(s => ids.some(i => guarantorState(i) === s));
+// a register row's guarantor (g); needs = the kind of check it names with no check yet (it read "hook · off", as if a hook were switched off)
+const guarOf = reg => (reg?.ids?.length ? { g: { kind: reg.guarantor.kind, ids: reg.ids.map(i => i.id), state: ruleState(reg.ids) } } : reg?.guarantor?.kind ? { needs: reg.guarantor.kind } : reg ? { propose: true } : {});
 /** one ledger rule -> its Rules row (compact: 300 of them stay under the `other` budget's 100 kB, so a field at its default is left out -
- * g / found / tokens_day / cold null, breaks 0 or not measured, said 0, homes 1). H6c: propose = a register row with no guarantor (the
- * one row `norn register propose` takes: an unregistered R- rule has no row to propose for) */
+ * g / found / tokens_day / cold null, breaks not measured (a measured 0 is said), would (seen by a check in watch) 0, said 0, homes 1). H6c:
+ * propose = a register row with no guarantor (the one row `norn register propose` takes: an unregistered R- rule has no row to propose for) */
 function ruleRow(r, byId) {
   const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
   const t = String(r.text ?? ''), reg = r.register, homes = (r.homes || []).length || 1, cold = coldOf(h, row);
   return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
-    deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on } } : reg ? { propose: true } : {}),
+    deliver: deliverOf(h, row, byId), ...guarOf(reg),
     ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
-    ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(r.breaks > 0 ? { breaks: r.breaks } : {}) };
+    ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(Number.isFinite(r.breaks) ? { breaks: r.breaks } : {}), ...(r.would ? { would: r.would } : {}) };
 }
 const costlyIds = rs => new Set(rs.filter(r => r.tokens_day > 0).sort((a, b) => b.tokens_day - a.tokens_day).slice(0, COSTLY_N).map(r => r.id));
 /** the rows of one filter chip: unchecked (no guarantor that is on), broken lately (a break in 30 days, the ledger's breaks join), costly (the COSTLY_N most tokens
  * per day), cold (its section cold); all = every row */
 export function showRules(rows, show) {
-  if (show === 'unchecked') return rows.filter(r => !r.g?.on);
+  if (show === 'unchecked') return rows.filter(r => r.g?.state !== 'on');
   if (show === 'broken') return rows.filter(r => r.breaks > 0);
   if (show === 'costly') { const c = costlyIds(rows); return rows.filter(r => c.has(r.id)).sort((a, b) => b.tokens_day - a.tokens_day); }
   if (show === 'cold') return rows.filter(r => r.cold === true);
@@ -116,7 +151,7 @@ export function showRules(rows, show) {
 }
 /** GET /api/docs?part=rules: { rules: [row] (each rule once; broken first, then unchecked, then most tokens per day; capped at RULES_CAP),
  *  n (the full count), counts: { <show>: n | null (not measured) } over every rule } */
-const brokenFirst = (a, b) => (b.breaks ?? 0) - (a.breaks ?? 0), uncheckedFirst = (a, b) => !!a.g?.on - !!b.g?.on, costlyFirst = (a, b) => (b.tokens_day ?? -1) - (a.tokens_day ?? -1);
+const brokenFirst = (a, b) => (b.breaks ?? 0) - (a.breaks ?? 0), uncheckedFirst = (a, b) => (a.g?.state === 'on') - (b.g?.state === 'on'), costlyFirst = (a, b) => (b.tokens_day ?? -1) - (a.tokens_day ?? -1);
 const ruleOrder = (a, b) => brokenFirst(a, b) || uncheckedFirst(a, b) || costlyFirst(a, b) || a.id.localeCompare(b.id);
 export function rulesPart(v, { cap = RULES_CAP } = {}) {
   const byId = new Map((v?.rows || []).map(r => [r.id, r])), seen = new Set();
@@ -133,18 +168,29 @@ export const guarantorState = x => (x.gone ? 'gone' : x.mode === 'watch' ? 'watc
 // S2: shadow keeps it reporting; off and a level are Slop > Rules'); none for a gone one or a hook id with no switch of its own (o.fixed:
 // the server's list from scope.mjs HOOK_RULES)
 const switchTo = (x, fixed) => (!['hook', 'slop'].includes(x.kind) || x.state === 'gone' || x.unexplained || fixed.includes(x.id) ? null : x.kind === 'slop' ? (x.state === 'on' ? 'watch' : 'on') : /^PH-/.test(x.id) ? (x.state === 'watch' ? 'on' : 'watch') : x.state === 'on' ? 'off' : 'on');
-// one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, the rule among those it backs
-const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
+// one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, a slop rule's level below BLOCK, the rule among those it backs
+const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; if (i.level) x.level = i.level; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
+// what a check stops now: one in watch, off or gone stops nothing ("a new finding holds the lane's merge" stood beside "watch"), so its words say
+// what it does when on; the register does not carry the level of a slop rule that is off, so its row says no more
+const stopsOf = x => {
+  const w = x.level ? `a new finding is reported and holds no merge (level ${x.level})` : x.what;
+  if (x.state === 'gone') return 'nothing: the check is gone';
+  if (x.state === 'on') return x.level ? `nothing: ${w}` : w;
+  return x.state === 'off' && x.kind === 'slop' ? 'nothing while off' : `nothing while ${x.state === 'watch' ? 'in watch' : 'off'}; when on: ${w}`;
+};
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, mode?, state (guarantorState), to (the switch: null =
- *  none), watched (a hook row: its watch refusals in 30 days; null: not this record), rules (ids, BACKS_CAP), n, blocked, would, fired (null:
- *  not measured), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory - is a row with that
- *  mark) }. o: { what (a hook id's words: HOOK_RULES' what, a PH- file's explain), watched ({ id: n }), fixed (hook ids with no switch) } */
-export function guarantorsPart(v, { what = {}, watched = {}, fixed = [] } = {}) {
+ *  none), rules (ids, BACKS_CAP), n, stopped / would (what it stopped and would have stopped in 30 days, a slop rule's breaks and a watching
+ *  one's findings; null: it leaves no record), last (the newest of them), unexplained? }] (each check once; a check no rule explains - the
+ *  enforcement-unexplained advisory - is a row with that mark) }. o: { what (a hook id's words: HOOK_RULES' what, a PH- file's explain), fired (homes.mjs firedOf), fixed (hook ids
+ *  with no switch) } */
+export function guarantorsPart(v, { what = {}, fired = new Map(), fixed = [] } = {}) {
   const m = new Map();
-  const at = (kind, id, x = {}) => { const k = `${kind}:${id}`; if (!m.has(k)) m.set(k, { kind, id, what: (kind === 'hook' && what[id]) || G_WHAT[kind] || kind, binds: G_BINDS[kind] ?? '', on: false, gone: false, rules: [], n: 0, blocked: null, would: null, fired: null, ...x }); return m.get(k); };
+  const at = (kind, id, x = {}) => { const k = `${kind}:${id}`; if (!m.has(k)) m.set(k, { kind, id, what: (kind === 'hook' && what[id]) || G_WHAT[kind] || kind, binds: G_BINDS[kind] ?? '', on: false, gone: false, rules: [], n: 0, ...x }); return m.get(k); };
   for (const r of live(v)) if (r.register?.guarantor?.kind) for (const i of r.register.ids || []) backs(at(r.register.guarantor.kind, i.id), i, r.id);
   for (const a of v?.rules?.advisories || []) if (a.key === 'enforcement-unexplained' && a.subject) at(a.surface, a.subject, { unexplained: true, on: true });
-  for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed); x.watched = x.kind === 'hook' ? watched[x.id] ?? 0 : null; }
+  for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed); x.what = stopsOf(x);
+    const es = ['hook', 'slop'].includes(x.kind) ? fired.get(x.id) ?? [] : null;
+    Object.assign(x, { stopped: es && es.filter(e => !e.would).length, would: es && es.filter(e => e.would).length, last: es?.map(e => e.at).sort().at(-1) ?? null }); }
   return { guarantors: [...m.values()].sort((a, b) => b.n - a.n || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)) };
 }
 /** H6c: where each register row's guarantor proposal is, for its Docs > Rules row -> { <row>: { state, run?, id?, why? } }. runs: the propose

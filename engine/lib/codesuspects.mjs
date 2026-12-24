@@ -197,5 +197,5 @@ export function suspectsLines(r) {
       ...s.reasons.map(x => `      ${x}`)])]
     : [`no suspect found: ${[...(r.trace ? [r.trace.files.length ? 'no landing in the window changed a file the trace names or one of its partners' : 'the trace names no file of this repo'] : []),
       r.words.used.length ? 'no symptom word matched a landing\'s paths or subjects' : 'no symptom word left'].join(', and ')}`];
-  return [...head, ...rows, `${r.basis} from git at ${r.sha}, ${r.at.slice(0, 16)}`];
+  return [...head, ...rows, `${r.basis} from git at ${r.sha}, ${r.at.slice(0, 16)}Z`];
 }

@@ -15,9 +15,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expandLate } from '../../lib/config.mjs';
 import { SPEED_FIX_LANE, AUTO_QUEUE, WAIVE_DAYS, causeOf, stageOf, fixRuns, scopeOf, briefText, breachWords } from '../../lib/speedfix.mjs';
+import { worse } from '../speedwatch.mjs';
 
 const ROUTES_DIR = path.dirname(fileURLToPath(import.meta.url)), D = 864e5;
-const ratio = b => (b.limit ? b.value / b.limit : b.value > 0 ? Infinity : 0);
 /** dash-latency's timing log, the core's (server.mjs): the rings of the last 100 slow requests and stalls (recent: the last 50 requests,
  *  a stall names them), and file() (null before listen: the ring only, A-21). PR #646 CI (windows): a row is held in memory and appended
  *  on the dashboard's minute (everyMs: o.speedEvalMs, the watcher's clock; 0 = a test drives it: at close only) and at close, never on the
@@ -48,7 +48,7 @@ export default cx => {
    *  would. -> { live: { id, state } | null, target: { breach, cause, stage } | null, why, runs } */
   async function fixOf(p) {
     await cx.speed.ready;
-    const runs = fixRuns((await stAsync(p)).items), live = runs.live ? { id: runs.live.id, state: runs.live.state } : null, bs = cx.speed.breaches().sort((a, b) => ratio(b) - ratio(a));
+    const runs = fixRuns((await stAsync(p)).items), live = runs.live ? { id: runs.live.id, state: runs.live.state } : null, bs = cx.speed.breaches().sort(worse);
     if (!bs.length) { const s = cx.speed.starved(); return { live, target: null, runs, why: `no breach is open${s.n ? `; ${s.n} starved late ticks in ${s.h} h are the machine's other work, not Norn's code: no lane` : ''}` }; }
     const cs = cx.speed.causes(), judged = bs.map(b => ({ breach: b, ...causeOf(b, cs) })), hit = judged.find(x => x.cause);
     return { live, runs, target: hit ? { breach: hit.breach, cause: hit.cause, stage: stageOf(hit.breach) } : null, why: hit ? null : judged[0].why, judged };

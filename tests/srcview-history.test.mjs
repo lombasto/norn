@@ -16,6 +16,7 @@ import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
+process.env.TZ = 'UTC';   // the viewer prints the reader's own days (cells.mjs fmtDate): pin the zone these expectations are written in
 after(cleanTmp);
 const H = n => String(n).repeat(40).slice(0, 40);
 const C = (n, o) => ({ hash: H(n), short: H(n).slice(0, 7), date: '2026-11-30T10:00:00.000Z', author: 'Ann', subject: `subject ${n}`, added: 2, removed: 1, path: 'lib/b.mjs', ...o });
@@ -59,6 +60,15 @@ test('blameView: the lines as in the Code view, one margin entry per group spann
   assert.match(h, /<tr id="srcl-6"><td class="bl"><\/td>/, 'a line in no group: an empty margin');
   assert.match(h, /bl-subj">subject 2</); assert.match(h, /2222222/);
   assert.match(blameView({ file: 'a', text: 'x\n', groups: [{ from: 1, to: 1, ...C(0) }] }), /not committed yet/);
+});
+
+test('a commit\'s day is the reader\'s own, in History, on the one commit and in Blame (the entry and its tooltip)', () => {
+  const c = C(1, { date: '2026-12-24T05:05:00.000Z' }), days = h => [...h.matchAll(/\d{4}-\d\d-\d\d/g)].map(m => m[0]);
+  process.env.TZ = 'America/Chicago';   // made at 23:05 on 23 December; the viewer said the 24th
+  try {
+    assert.deepEqual([historyView({ file: 'lib/b.mjs', commits: [c] }), commitView({ file: 'lib/b.mjs', commit: c }), blameView({ file: 'lib/b.mjs', text: 'l1\n', groups: [{ from: 1, to: 1, ...c }] })].map(days),
+      [['2026-12-23'], ['2026-12-23'], ['2026-12-23', '2026-12-23']]);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 const git = (repo, ...a) => execFileSync('git', ['-C', repo, '-c', 'core.autocrlf=false', '-c', 'user.email=a@b.c', '-c', 'user.name=Ann', ...a], { encoding: 'utf8', windowsHide: true }).trim();

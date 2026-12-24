@@ -3,7 +3,7 @@
 // gates) and the runs that read "not recorded". Pure: records built in memory.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runRows, runStats, groupStats, statIndex, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
+import { runRows, runStats, groupStats, formatRunStats, statIndex, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
 import { mergeRounds } from '../engine/lib/dlvmerge.mjs';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
@@ -44,12 +44,34 @@ test('mergeRounds: a merge credits the runs of its own round, the round still op
   assert.deepEqual(rounds(['create', {}]), [], 'a branch no run made is no round of a run');
 });
 
+// PR #977 merged with STOP1 on 17 December once STOP1b had ended: no event names that merge, and the timeline said "STOP1, STOP1b merged as PR #978"; PR #977 had no row
+test('mergeRounds: a PR GitHub merged once the next run had ended keeps the runs it took, and the next PR is credited with its own alone', () => {
+  const url = n => `https://github.com/o/r/pull/${n}`, pr = n => ['pr', { number: n, url: url(n) }], merged = n => ['merged', { how: 'pr', pr: n, url: url(n), merged_at: at(90 + n) }];
+  const rounds = (late, ...evs) => mergeRounds({ id: 'DLV-1', history: evs.map(([ev, data], i) => ({ seq: i + 1, ev, ts: at(i), data })) }, late).map(x => [x.id, x.runs.join(' '), x.pr, x.merged_at]);
+  const two = [['create', { run: 'RUN-1', tip: 'a1' }], pr(7), ['done', { run: 'RUN-2', tip: 'b2' }]], late = { [url(7)]: { at: at(80), head: 'a1' } };
+  assert.deepEqual(rounds(late, ...two, pr(8), merged(8)), [['DLV-1#1', 'RUN-1', 7, at(80)], ['DLV-1#2', 'RUN-2', 8, at(98)]]);
+  assert.deepEqual(rounds(late, ...two), [['DLV-1#1', 'RUN-1', 7, at(80)], ['DLV-1#2', 'RUN-2', null, null]], 'and before PR #8 merges, RUN-1 has landed');
+  assert.deepEqual(rounds({}, ...two, pr(8), merged(8)), [['DLV-1#1', 'RUN-1 RUN-2', 8, at(98)]], 'PR #7 closed without a merge: PR #8 took both');
+  // PR #929 (15 December): F36 was pushed to the open PR of F35, and it merged at F36's tip
+  assert.deepEqual(rounds({ [url(7)]: { at: at(80), head: 'b2' } }, ...two, ['done', { run: 'RUN-3', tip: 'c3' }], pr(8), merged(8)), [['DLV-1#1', 'RUN-1 RUN-2', 7, at(80)], ['DLV-1#2', 'RUN-3', 8, at(98)]], 'a run whose work was in the PR when it merged is that PR\'s');
+  // the latch read the merge from git: its event names no PR, and no run overtook it. One merge, told once
+  assert.deepEqual(rounds(late, ['create', { run: 'RUN-1' }], pr(7), ['merged', { how: 'git' }], ['done', { run: 'RUN-2' }]), [['DLV-1#1', 'RUN-1', null, at(2)], ['DLV-1#2', 'RUN-2', null, null]]);
+});
+
 test('rows: the role is the start\'s agent_role when it holds one; a start without it derives the role and counts as "not recorded"', () => {
   const rec = run({ data: { agent_role: 'runner', agent: 'norn-planner' } }), old = run({ data: { agent: 'norn-planner' } });
   const [a, b] = runRows({ runs: [rec, old] });
   assert.equal(a.role, 'runner', 'the recorded field wins over the agent name'); assert.equal(a.agent_role, 'runner');
   assert.equal(b.role, 'planner'); assert.equal(b.agent_role, null);
   assert.equal(missingOf([a, b]).agent_role, 1);
+});
+
+// nine builds on the CLI that the review row names were stamped "review" from that alone: the view compared them with the crew's reviews, not with its builds
+test('rows: the class is the one that Spend reads: a stage that only its agent CLI made a review on the record is an implementation; no class on the record is not recorded', () => {
+  const cls = data => runRows({ runs: [run({ data })] })[0].class, byCli = { class: 'review', class_basis: 'policy' };
+  assert.equal(cls(byCli), 'implementation');
+  assert.equal(cls({ ...byCli, class_basis: 'stage', stage: 'S3-REVIEW' }), 'review'); assert.equal(cls({ ...byCli, class_basis: 'given' }), 'review');
+  assert.equal(cls({ class: undefined }), null);
 });
 
 test('rows: redo_by, reds, scope refusals (not watch ones) and ask.run questions are counted per run, per project', () => {
@@ -141,6 +163,14 @@ test('the stratum fallback: under 8 crew runs the last key (attempt) goes; --by 
   assert.equal(g.stats.done.fallback, 0, 'config is no stratum key when the groups are configs');
   assert.equal(g.stats.done.E, 10);
   assert.equal(prefixTable(runRows({ runs: cfg })).values().next().value.length, 7, 'depths 0..6');
+});
+
+test('the text says what a + number is compared with: by config, the runs on all other models, not on the same one', () => {
+  const runs = [['opus', 1], ['fable', 10]].flatMap(([model, cost_usd]) => Array.from({ length: 10 }, () => run({ data: { model }, end: { cost_usd } })));
+  const text = by => formatRunStats(runStats({ runs }, { by })).split('\n'), usd = xs => xs.filter(l => l.startsWith('  DONE+')).map(l => l.split('$+ ')[1].split(' ')[0]);
+  assert.deepEqual(usd(text('config')), ['14', '250'], 'ten runs at $10 against ten at $1, and the other way round');
+  assert.match(text('config').at(-1), /^Each \+ number compares the group with what the crew does on runs like its own: same role, class, brief size, files in scope, first run or a resume, on all other models \/ efforts \(/);
+  assert.match(text('lane').at(-1), /: same role and model \/ effort, class, brief size, files in scope, first run or a resume \(/);
 });
 
 test('runStats: the rows, the not-recorded counts and the groups in one view', () => {

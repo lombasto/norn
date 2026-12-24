@@ -98,6 +98,13 @@ test('mood colour on: the bubble shows the open count with its band class, and n
   const z = orcBadge({ rows: [], seenAt: 0, total: 0, voice: voiceOn });
   assert.deepEqual([z.n, z.badge, z.text, z.label], [0, '', 'ocl', 'SloppaChoppa: nothing open']);
 });
+test('the tooltip says when the instruction files were scanned last: their part of the count is as old as that scan', async () => {
+  const o = voice => orcBadge({ rows, seenAt: 0, total: 57, voice, scanned: '12-08 13:11' });
+  assert.deepEqual([o(voiceOn).label, o(voiceOn).title], ['SloppaChoppa: 57 open, one new', 'SloppaChoppa: 57 open, one new · instruction files last scanned 12-08 13:11']);
+  assert.equal(o({ ...voiceOn, mood_colour: false }).title, 'SloppaChoppa: call him up · instruction files last scanned 12-08 13:11');
+  const fs = await import('node:fs'), html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  assert.match(html, /orcBadge\(\{[^\n]*scanned: g\.scanned && fmtTime\(g\.scanned\)/, 'the header hands it the scan of its answer');
+});
 // RM-b-33 S2: his face follows the band (Settings policy.voice.mood_face): the desktop 32 bust and the phone's 16 axe, calm = today's art
 const faceOn = { ...voiceOn, mood_face: true };
 test('the face per band: calm orc-32, uneasy, angry, furious; mood_face off = orc-32 at every count', async () => {

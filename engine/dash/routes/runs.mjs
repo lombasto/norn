@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resultPath } from '../../lib/result.mjs';
 import { createFeeds, decodeCursor } from '../feed.mjs';
-import { briefItems, namedDone } from '../activity.mjs';
+import { briefItems } from '../activity.mjs';
+import { laneStages, notesFiles, stageNotes, statedTicks } from '../../lib/progress.mjs';
 import { RecordError, homeOf as homeIdOf, copyItemsAsync, RUN_ID_RE } from '../../lib/records.mjs';
 import { ADAPTERS, harnessOf } from '../../lib/harness/index.mjs';
 import { queueOf } from '../../lib/queueorder.mjs';
@@ -18,7 +19,7 @@ import { noteCpuA, cpuLogFile, loadPath, cpuTotals, busyPct } from '../../lib/cp
 import { parseIntent } from '../../lib/stopintent.mjs';
 import { isWorker, speedWords } from '../../lib/speed.mjs';
 import { subListA, subOneA, subRows, teamSpeedA } from '../../lib/subagents.mjs';
-import { loadDeliverables } from '../../lib/deliverables.mjs';
+import { loadDeliverables, mayDeliver } from '../../lib/deliverables.mjs';
 import { fixFacts } from '../../lib/prcache.mjs';
 import { lanesState, takenOver } from '../../lib/lanestate.mjs';
 import { agentsTree, primeAgents, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../../lib/agents.mjs';
@@ -143,14 +144,14 @@ export default cx => {
     const speedOf = id => { const s = sp.get(id), w = s?.last10 ?? s; return s?.requests ? { line: speedWords(w), rolling: !!s.last10, tok_s: w.tok_s, pct: w.pct } : null; };
     // lane_acts: what can be done to the run's lane (lanestate.mjs `acts`; an archived lane has no row here and no act) - its
     // finished run row offers Archive lane: an act, never advice
-    const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = isWorker(r) ? runClosure(r, cx) : null;
+    const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = mayDeliver(r) ? runClosure(r, cx) : null;
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
-    // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in or a merge is no work run.
+    // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in is no work run.
     // runs-size S2b: only GET /api/run hands in sv (DEC-b-575: the drawer's answer says it; no /api/agents row carries it)
-    const ok = wordable(sv), savedLine = n => (ok && n.ended && isWorker(byId.get(n.id)) ? { saved: runLine(sv, n.id, n.ended) } : {});
-    return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id), st(p).items), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
-      return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n), ...said(byId.get(n.id)), ...savedLine(n) }; }), ...away];
+    const ok = wordable(sv), savedLine = n => (ok && n.ended && isWorker(byId.get(n.id)) ? { saved: runLine(sv, n.id, n) } : {});
+    return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id), st(p).items), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id), c = closureOf(n), stop = stopSaid(byId.get(n.id), c.closure?.followed);
+      return { ...n, ...(stop ? { stop } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
+        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...c, ...said(byId.get(n.id)), ...savedLine(n) }; }), ...away];
   }
   // run-closure S4: the closure context (closure.mjs) of a project - the records, branches.json (one read), its branchesView rows, the
   // deliverables, the live runs, the acted-on run ids. No git, no file read per row.
@@ -162,20 +163,20 @@ export default cx => {
     const text = await readA(branchesFile(p.state), 'null'), s = st(p), items = s.items, runs = runsOf(s).filter(r => r.state === 'running'), live = new Set(runs.filter(r => hbAge(p)(r.id) < STALE_MS).map(r => r.id)), dlvs = Object.values(loadDeliverables(p.state));
     const wts = Object.values(items).filter(i => i.kind === 'lane' && i.state !== 'archived' && i.data?.worktree).map(i => i.data.worktree);
     await prime({ stats: wts });
-    const key = [text, [...live].sort().join(' '), JSON.stringify(dlvs), wts.map(w => (existsS(w) ? 1 : 0)).join('')].join('\n'), m = ctxMemo.get(p.state);
-    if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, now: Date.now() };
+    const key = [text, [...live].sort().join(' '), JSON.stringify(dlvs), wts.map(w => (existsS(w) ? 1 : 0)).join('')].join('\n'), m = ctxMemo.get(p.state), pr_rows = lanes().worldOf(p).dlv_rows.rows;   // GitHub's answers, as the Lanes rows have them: their own memo, never this one's minute
+    if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, pr_rows, now: Date.now() };
     let facts = null; try { facts = JSON.parse(text); } catch { facts = null; }
     // dash-process P5: its paths' canonical keys read on fs.promises first - keyed sync inside the build they were 2.2 s of 248 s of loop
     const view = branchesView({ facts, items, live, dlvs, project: p.name, home: homeIdOf(p.state)?.id ?? null, exists: existsS, keys: facts ? await viewKeysA(facts, items) : undefined });
-    const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
+    const cx = { items, facts, view, rows: view.rows, dlvs, pr_rows, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
   // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only
   // (no transcript): oldest first, at most LOOK_MAX; the last one listed carries look_more (the page's "n more": the client keeps only the tree)
   const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;
-  const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => isWorker(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
+  const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => mayDeliver(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
     .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
-      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r) ?? stopOf(r), started: r.created, ended: endedAt(r),
+      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r, c.followed) ?? stopOf(r), started: r.created, ended: endedAt(r),
       project: p.name, children: [], closure: c, look: true, ...said(r) }));
   // runs-size S1 (RM-b-81): each node carried its dwarf's whole 14-layer look - five dwarves said 189 times in a 24 h answer. A node
   // (any depth) and a queue entry name the dwarf by id, the answer says each once (dwarves, as GET /api/lanes): the first look it meets
@@ -269,14 +270,15 @@ export default cx => {
         return { run: r.id, ...doerOf(r), project: p.name, lane: d.lane ?? null, kind: d.kind ?? null, role: d.role ?? null, executor: d.executor ?? null,
           model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, started: r.created,
           elapsed_min: Math.max(0, Math.round((t1 - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null, ctx, ctx_peak: peak ?? null,
-          ...(({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy())), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
+          ...(({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy())), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d, stCached(p).items)), sub: sub?.id ?? null, subagents: await subsOf(r) };
       }),
     };
   }
-  // RM-36: the activity view's plan without a todo list - the brief's numbered items, and the ones the run's NOTES name as done
-  async function briefPlanOf(d) {
-    const [brief, notes] = await Promise.all([d.brief ? readA(d.brief) : '', d.notes ? readA(d.notes) : '']), items = briefItems(brief);
-    return { brief_items: items, notes_done: items.length ? namedDone(items, notes, { doneWord: true }) : [] };
+  // RM-36: the activity view's plan without a todo list - the brief's numbered items, and the ones the run's NOTES state done, as the Summary counts them
+  async function briefPlanOf(d, runs) {
+    const files = notesFiles(d.notes, d.stage), [brief, ...texts] = await Promise.all([d.brief ? readA(d.brief) : '', ...files.map(f => readA(f))]), items = briefItems(brief);
+    const n = stageNotes(d.notes, d.stage, f => texts[files.indexOf(f)]), { ticks } = statedTicks(n.notes, n.stage, laneStages(runs, d.lane));
+    return { brief_items: items, notes_done: items.filter(it => ticks.get(it.n)?.[0] === 'done').map(it => it.n) };
   }
   async function openFeed(req, res, url) {
     const p = one(url), id = url.searchParams.get('run') ?? '', r = stCached(p).items[id];
@@ -359,7 +361,7 @@ export default cx => {
     // the core's GET snapshot (primeFor) asks it: tick.lock, the machine load; each running run's result.json and heartbeat (handoffOf's
     // reads, hoHooks), its notes and brief (worldOf's progress fact, relative to the state dir), a running hand-off resume's transcript tail
     prime: (p, folded) => Promise.all([prime({ files: [path.join(p.state, 'tick.lock'), loadPath(p.state)], stats: [path.join(p.state, 'tick.lock')] }), folded.then(x => {
-      const live = runsOf(x).filter(r => r.state === 'running'), told = live.flatMap(r => [r.data.notes, r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f)), resumed = live.filter(r => r.data.resume_of);
+      const live = runsOf(x).filter(r => r.state === 'running'), told = live.flatMap(r => [...notesFiles(r.data.notes, r.data.stage), r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f)), resumed = live.filter(r => r.data.resume_of);
       return Promise.all([prime({ files: [...live.map(r => resultPath(p.state, r.id)), ...told], stats: [...live.map(r => hbPath(p.state, r.id)), ...told] }), txFind(resumed).then(() => primeAgents(resumed.map(txRun), { projectsDir, codexDir, cache }))]); })]),
     refresh: p => warmA(p),   // agents-speed S1: the boot build, once per project
     close: () => { clearInterval(cpuTimer); feeds.close(); },

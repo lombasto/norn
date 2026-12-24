@@ -104,6 +104,13 @@ test('explain: the standing context split into its parts from the first request,
   assert.equal(o.parts.reduce((n, p) => n + p.tokens, 0), 2002);
 });
 
+test('a run belongs to the day of this PC it started on: 19:05 in UTC-6 is not the next day of the growth chart', () => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'America/Chicago';
+  try { assert.equal(measureRun({ id: 'RUN-1', state: 'ended', created: '2026-12-24T01:05:00Z', updated: 'x', data: { kind: 'checkin' } }).day, '2026-12-23'); }
+  finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+});
+
 test('per role and per day: median standing context, cache create, the day\'s cache-read total (runs.jsonl + the chat\'s segments; codex rows from the rollout)', () => {
   const st = mkTmp('meta-sc-'), base = path.dirname(st), pdir = path.join(base, 'projects'), cdir = path.join(base, 'codex');
   transcriptFile(pdir, 'w1', { cr: [10000, 20000] }); transcriptFile(pdir, 'w2', { cr: [14000, 20000], create: 8000 }); transcriptFile(pdir, 'c1', { agent: null, cr: [30000], day: '2026-11-12' });
@@ -319,6 +326,17 @@ test('dropped-but-used: a role whose transcripts called Skill X and whose profil
   assert.match(d[0].why, /tight.*kestrel-tests.*skills: false/);
   assert.deepEqual(droppedButUsed({ name: 'tight', skills: false }, { role: 'worker', sessions: 3, tools: { Bash: { calls: 40, sessions: 3 } }, skills: {}, subagents: {}, mcp: {} }), []);
   assert.deepEqual(droppedButUsed({ name: 'tight', skills: false }, undefined), [], 'a role with no measured session: nothing listed');
+});
+
+// "lean drops the subagent implementer" stood over three calls that ran, on lean, in sessions of that very agent: a launch without the user setup gets the
+// run's own agent inline (launchpolicy.mjs inlineAgent)
+test('dropped-but-used: a run may call its own agent type without the user setup, no other user-level one; an agent type switched off is off for its own runs too', () => {
+  const run = (agent, subagents) => ({ role: 'worker', family: 'claude', agent, calls: { tools: {}, skills: {}, subagents, mcp: {} } }), lean = profileOf({ launch: { roles: { worker: 'lean' } } }, 'worker');
+  const said = (pr, ...runs) => droppedButUsed(pr, toolsUsed(runs).worker, { userAgents: ['implementer', 'runner'] }).map(x => x.why);
+  const own = [run('implementer', { implementer: 2 }), run('implementer', { implementer: 1 })], cross = run('runner', { implementer: 5 });
+  assert.deepEqual(said(lean, ...own), []);
+  assert.deepEqual(said(lean, ...own, cross), ['lean drops the subagent implementer (a user-level agent; user_setup: false) - role worker called it 5x in 1 of 3 sessions']);
+  assert.deepEqual(said({ name: 'tight', agent_types_off: ['implementer'] }, ...own, cross), ['tight drops the subagent implementer (agent_types_off) - role worker called it 8x in 3 of 3 sessions']);
 });
 
 test('start-up = turn 1 + the role\'s mandatory reads: the context of the first call after the prompt file (a check-in: + the rules read whole) is read', () => {

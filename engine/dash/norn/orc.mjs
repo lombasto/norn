@@ -53,15 +53,16 @@ export const moodBurst = ({ prev, n, band, on, motion }) => !!(on && motion && b
  * text = the classic look's .ocl classes, faces = the art of the two slots (orcFaces). voice = the header part's policy.voice. Mood colour on:
  * the open count (`total`, the Slop page's number) in its band class m0..m3; off: the warn-level count new since seenAt, amber, cyan (hot)
  * when one is high - the badge as it was before. Mood face on: the band's face, and the accessible name says the mood ("SloppaChoppa, angry: ...").
+ * scanned = the time of the instruction scan, in words: only a page that shows the scan starts a new one, so its part of the count can be days old.
  */
-export function orcBadge({ rows = [], seenAt = 0, total = 0, voice = {} } = {}) {
+export function orcBadge({ rows = [], seenAt = 0, total = 0, voice = {}, scanned = null } = {}) {
   const k = badgeCount(rows, seenAt), banded = voice.mood_colour || voice.mood_face;
   const m = banded ? moodBand(total, { top: voice.mood_top, edges: [voice.mood_uneasy, voice.mood_angry, voice.mood_furious] }) : 0;
-  const who = voice.mood_face ? `SloppaChoppa, ${MOODS[m]}` : 'SloppaChoppa', faces = orcFaces(voice.mood_face ? m : 0), mood = banded ? MOODS[m] : null;
+  const who = voice.mood_face ? `SloppaChoppa, ${MOODS[m]}` : 'SloppaChoppa', faces = orcFaces(voice.mood_face ? m : 0), mood = banded ? MOODS[m] : null, asOf = scanned ? ` · instruction files last scanned ${scanned}` : '';
   if (!voice.mood_colour) { const hot = k > 0 && rows.some(r => r.severity === 'high' && (r.new || Date.parse(r.first_seen) > seenAt));
-    return { n: k, badge: k ? `obadge${hot ? ' hot' : ''}` : '', text: 'ocl', label: badgeLabel(k, who), title: 'SloppaChoppa: call him up', mood, faces }; }
+    return { n: k, badge: k ? `obadge${hot ? ' hot' : ''}` : '', text: 'ocl', label: badgeLabel(k, who), title: 'SloppaChoppa: call him up' + asOf, mood, faces }; }
   const label = total ? `${who}: ${inWords(total)} open, ${inWords(k)} new` : `${who}: nothing open`;
-  return { n: total, badge: total ? `obadge m${m}` : '', text: total ? `ocl m${m}` : 'ocl', label, title: label, mood, faces };
+  return { n: total, badge: total ? `obadge m${m}` : '', text: total ? `ocl m${m}` : 'ocl', label, title: label + asOf, mood, faces };
 }
 
 /**

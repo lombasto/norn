@@ -20,7 +20,7 @@ import { CAPS_FILE } from '../../lib/homecaps.mjs';
 import { homeOf as homeIdOf, copyItems, copyFile, HOME_RE } from '../../lib/records.mjs';
 import { memo, heldEntry } from '../../lib/livestate.mjs';
 import { SHARE_KEY, CEILING, shareOf } from '../../lib/share.mjs';
-import { parsePause } from '../../lib/pausemode.mjs';
+import { parsePause, stopsCheckins } from '../../lib/pausemode.mjs';
 import { prime, statA, readdirA } from '../../lib/fsnap.mjs';
 import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
@@ -28,14 +28,16 @@ import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
 import { shapeWaits } from '../../lib/runasks.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
+import { gateFile, dueIn, isWork } from '../../lib/gate.mjs';
 import { LIFT_MIN } from '../../lib/ratelift.mjs';
+import { localMidnight } from '../../lib/clock.mjs';
 
 // model-limits S2e: the reading's model readings ({ family, label, pct, stale (S7e: rated off an older week's calibration; true only) }: STATUS's
 // `- model reading` lines; a fresh live weekly replaces only the weekly)
 const readingsOf = r => (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading, ...(x.stale ? { stale: true } : {}) }));
 
 export default cx => {
-  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE, fail, line } = cx;
+  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseOfP, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE, fail, line } = cx;
   // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
   const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await cx.use('spend').spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
   // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
@@ -53,40 +55,40 @@ export default cx => {
     if (bm?.type === 'api') {
       // gap #9: ended runs + running runs (live estimate) + the dashboard chats; live = the running runs' $ by run id
       const s = spend, cap = usdCap(m);   // dash-speed S13: the kept figures (spendDayOf), never computed per answer
-      return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
+      return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, est_runs: s.est_runs, no_cost_runs: s.no_cost_runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
     }
     return { ...parsed, source: live ? 'live' : 'estimate', billing: b, estimate: { weekly: parsed.weekly, rate: parsed.rate, cap: parsed.cap },
       weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(weekReset(m, live).iso),
       guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
   }
-  // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed today (deliverables.mjs landedSince),
-  // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the next check-in (the last check-in's
-  // start + the cadence; null = not known). lane-state S5: running and parked are counted from the lanes' states (laneCounts over
+  // RM-18 S2: the strip's counts, one set per Norn. Urd = what the lanes landed today (deliverables.mjs landedSince; a pull request made by
+  // hand is no lane's: "0 landed today" stood there on a day with three merges, so the word says whose they are),
+  // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the check-in (running: one that runs now, by the head
+  // count's rule - a fresh heartbeat: the record of one that died says "running" until a tick looks at it; due: the latest time of the next,
+  // as the last tick left it in the gate file, null = not known; paused: the check-ins of every project shown are. A paused project has no
+  // next one: its gate file keeps the time from before the pause). It was the last start + the interval in the settings,
+  // which no tick keeps: a project where nothing changes gets none, and its strip named a time hours past. lane-state S5: running and
+  // parked are counted from the lanes' states (laneCounts over
   // lanesState, the kept answer the Lanes rows read: no row is built) - the lane records' own "parked" counted a lane
   // that runs or has landed since, and the old Overview counted its table's runs where the strip counted lanes
   // strip-speed S1 (RM-b-82): a project's item counts once per fold - st(p) is a new object after any append (the store's memo), so a
   // WeakMap on it never answers from before a write; the walk over every item and its history was 20 ms of each warm answer
-  const itemCounts = new WeakMap(), evTs = (i, ev) => { for (let k = i.history.length - 1; k >= 0; k--) if (i.history[k].ev === ev) return i.history[k].ts ?? null; return null; };
+  const itemCounts = new WeakMap();
   function countsOf(p) {
     const s = st(p); let c = itemCounts.get(s); if (c) return c;
-    c = { questions: 0, queued: 0, ck: null };
+    c = { questions: 0, queued: 0 };
     for (const i of Object.values(s.items)) {
       if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
-      else if (i.kind === 'run') {
-        if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!c.ck || t > c.ck)) c.ck = t; continue; }
-        if (i.state === 'queued' && i.data.role !== 'helper') c.queued++;
-      }
+      else if (i.kind === 'run' && i.state === 'queued' && isWork(i.data)) c.queued++;
     }
     itemCounts.set(s, c); return c;
   }
-  function stripOf(ps, m) {
-    const day = new Date(); day.setHours(0, 0, 0, 0);
+  async function stripOf(ps, heads) {
     const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), ws = ps.map(worldOf), n = { ...laneCounts(ws.flatMap(w => lanesState(w))), questions: 0, queued: 0 };
-    let ck = null;
-    for (const c of cs) { n.questions += c.questions; n.queued += c.queued; if (c.ck && (!ck || c.ck > ck)) ck = c.ck; }
-    const every = m.policy?.cadence?.checkin_interval_min ?? null;
-    return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), day.getTime()), 0), ...n,
-      checkin: { every_min: every, next: Number.isFinite(every) && ck ? new Date(Date.parse(ck) + every * 60000).toISOString() : null } };
+    for (const c of cs) { n.questions += c.questions; n.queued += c.queued; }
+    const on = ps.filter(p => !stopsCheckins(pauseOfP(p))), dues = (await Promise.all(on.map(p => readA(gateFile(p.state), '')))).map(dueIn).filter(Boolean).sort();
+    return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), localMidnight()), 0), ...n,
+      checkin: { running: heads.norn.projects.some(r => r.checkin > 0 && ps.some(p => p.name === r.project)), due: dues[0] ?? null, paused: !on.length } };
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
   // run tree: it took 40-60 s on a big project), the needs-you count (terms.mjs), usage vs the guard and the hourly cap, the next
@@ -102,10 +104,10 @@ export default cx => {
     let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
-    const strip = stripOf(ps, m), names = await homeNamesOf();   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
+    const names = await homeNamesOf(), heads = await headcountOf(names), strip = await stripOf(ps, heads);   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs, running, home_names: names,
       model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
-      headcount: await headcountOf(names), reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
+      headcount: heads, reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,

@@ -21,15 +21,17 @@ import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
+import { whoLoads } from '../engine/dash/docparts.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
+import { threadFile } from '../engine/lib/chatact.mjs';
+import { checkinText, CHECKIN_PROMPT, CHECKIN_MINOR_PROMPT } from '../engine/lib/tick.mjs';
 
 after(cleanTmp);
 const HERE = path.dirname(fileURLToPath(import.meta.url)), META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
 const fwd = p => p.replace(/\\/g, '/');
 const DUP = 'Every lane writes only its own NOTES file and ends it with exactly one end marker; the launcher records the run, never the agent itself, and the check-in reads it back.';
-const OLD = new Date(Date.now() - 3 * 86400000);
 
 /** a fixture project: repo (CLAUDE.md importing AGENTS.md, GEMINI.md, a nested CLAUDE.md, a repo agent), a home (user files), the
  * project dir (rules, checkin_extra, an agent + a skill for norn gen) and a state with directives. */
@@ -46,8 +48,7 @@ function fx() {
   w(path.join(home, '.gemini', 'GEMINI.md'), '# user gemini\n');
   w(path.join(pd, 'rules', 'DECISION-RULES.md'), '# Decide\n' + 'x'.repeat(400) + '\n');
   w(path.join(pd, 'rules', 'CHECKIN-x.md'), '# Check-in extra\n');
-  const other = w(path.join(pd, 'rules', 'other.md'), `# Other\n\n${DUP}\n\nAlways run \`uv sync\` before a test.\n`);
-  fs.utimesSync(other, OLD, OLD);
+  w(path.join(pd, 'rules', 'other.md'), `# Other\n\n${DUP}\n`);
   w(path.join(pd, 'agents', 'implementer.md'), '---\nname: implementer\n---\nImplement the brief.\n');
   w(path.join(pd, 'skills', 'foo', 'SKILL.md'), '---\nname: foo\ndescription: Use when testing foo things\n---\nThe whole foo skill body, long enough to cost more than its description does in a session.\n');
   const pf = w(path.join(pd, 'project.json'), JSON.stringify({ schema: 1, name: 'kestrel', title: 'K', root: fwd(repo),
@@ -56,7 +57,7 @@ function fx() {
     install: { agents: '${project_dir}/agents', skills: '${project_dir}/skills' } }, null, 1));
   const p = { ...loadProject(pf, { home: fwd(home), meta: fwd(base) }), state: fwd(state) };
   const machine = { home: fwd(home), claude: { config_dir: fwd(path.join(home, '.claude')) }, codex: null, projects: [] };
-  return { state, base, repo, home, pd, p, machine, other };
+  return { state, base, repo, home, pd, p, machine };
 }
 const byName = (rows, rel) => rows.find(r => r.path.toLowerCase().endsWith(rel.toLowerCase()));
 
@@ -130,10 +131,10 @@ for (const [label, text, name, description, family, ok] of [
 
 test('daily cost from synthetic runs: tokens x the sessions that loaded it today; standing context per role', () => {
   const f = fx();
-  const day = new Date().toISOString().slice(0, 10);
+  const day = '2026-11-13';
   for (const d of [{ kind: 'worker', executor: 'claude', agent: 'implementer', lane: 'a' }, { kind: 'worker', executor: 'claude', agent: 'implementer', lane: 'b' },
     { kind: 'codex', executor: 'codex-sol', lane: 'c' }, { kind: 'checkin', executor: 'claude', lane: 'checkin', tick_class: 'major' }, { kind: 'cli', executor: 'gem', lane: 'g' }])
-    record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: d });
+    record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: d }, { now: () => new Date(`${day}T12:00:00Z`), run: null });
   const ses = sessionsOn(f.state, f.p, day);
   assert.equal(ses.length, 5);
   assert.equal(sessionsOn(f.state, f.p, '2001-01-01').length, 0, 'another day: none');
@@ -148,6 +149,9 @@ test('daily cost from synthetic runs: tokens x the sessions that loaded it today
   assert.equal(get('home/.claude/agents/implementer.md').loads_today, 2);
   assert.equal(get('sub/CLAUDE.md').loads_today, 0);
   assert.equal(get('proj/agents/implementer.md').cost_today, get('home/.claude/agents/implementer.md').cost_today, 'a source shows what its targets cost');
+  // per day too: "0 loads a day" stood on the source of a prompt that 29 runs a day started with
+  const v = instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse('2026-11-14T12:00:00Z') }), src = byName(v.rows, 'proj/agents/implementer.md');
+  assert.deepEqual([byName(v.rows, 'home/.claude/agents/implementer.md').loads_day, src.loads_day, src.tokens_day], [0.29, 0.29, Math.round(src.tokens * 0.29)], '2 runs in the 7 days before');
   const sk = get('home/.claude/skills/foo/SKILL.md');
   assert.equal(sk.cost_today, 3 * sk.standing_tokens);
   const total = c.rows.filter(r => r.load !== 'source').reduce((n, r) => n + r.cost_today, 0);
@@ -158,12 +162,40 @@ test('daily cost from synthetic runs: tokens x the sessions that loaded it today
   assert.ok(st['checkin:major'].tokens > st['worker:codex'].tokens);
 });
 
-test('lint hints (read-only): a missing path, an unknown norn command, a duplicated paragraph, a stale DIR citation, a clash with a newer directive', () => {
+// another project's RULES.md was said to be read by "every check-in", 38 times a day: a minor one is told to read no rules file, so it was 30
+test('the rules file is read by the full check-ins, the text of checkin_extra by both kinds: the prompts, the words, the loads', () => {
+  const f = fx(), prompt = template => checkinText(f.p, { template }), holds = t => [t.includes('/rules/DECISION-RULES.md'), t.includes('# Check-in extra')];
+  assert.deepEqual([holds(prompt(CHECKIN_PROMPT)), holds(prompt(CHECKIN_MINOR_PROMPT))], [[true, true], [false, true]]);
+  for (const [h, tick_class] of [['08', 'major'], ['09', 'minor'], ['10', 'minor']]) record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin', tick_class } }, { now: () => new Date(`2026-11-13T${h}:00:00Z`), run: null });
+  const v = instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse('2026-11-14T12:00:00Z') });
+  const said = rel => { const r = byName(v.rows, rel); return [whoLoads(r), r.loads_day]; };
+  assert.deepEqual([said('rules/DECISION-RULES.md'), said('rules/CHECKIN-x.md')], [['every full check-in', 0.14], ['every check-in', 0.43]], '1 and 3 runs in the 7 days before');
+});
+
+test('"today" is the day of this PC: the evening counts with its morning, the night before does not; the seven days before are its days too', () => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'America/Chicago';   // UTC-6: at 19:26 on 23 December the UTC day is the 24th, and the page said "~0 tokens loaded today by 0 sessions"
+  try {
+    const f = fx(), start = iso => record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin', tick_class: 'minor' } }, { now: () => new Date(iso), run: null });
+    for (const iso of ['2026-12-23T05:00:00Z', '2026-12-23T06:17:00Z', '2026-12-23T18:00:00Z', '2026-12-24T01:05:00Z', '2027-03-14T17:00:00Z']) start(iso);   // 22 Dec 23:00; 23 Dec 00:17, 12:00, 19:05
+    // the chat: started 22 Dec 23:50, first asked 23 Dec 18:30; then two processes an open window keeps warm: nobody asked them, so they loaded no file ("9 sessions" stood
+    // on a day with 5 check-ins and 4 such starts)
+    const chat = (kind, ts) => ({ kind, ts, seg: 1, ...(kind === 'start' ? { executor: 'claude' } : {}) });
+    w(threadFile(f.state), [chat('start', '2026-12-23T05:50:00Z'), chat('session', '2026-12-24T00:30:00Z'), chat('turn', '2026-12-24T00:31:00Z'), chat('turn', '2026-12-24T00:40:00Z'), chat('start', '2026-12-24T01:00:00Z'), chat('start', '2026-12-24T01:02:00Z')].map(l => JSON.stringify(l) + '\n').join(''));
+    const saved = new Date('2026-12-24T01:20:00Z'); fs.utimesSync(path.join(f.repo, 'CLAUDE.md'), saved, saved);
+    const at = now => instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse(now) }), v = at('2026-12-24T01:26:00Z'), loads = x => byName(x.rows, 'repo/CLAUDE.md').loads_day;
+    assert.deepEqual([v.day, v.sessions], ['2026-12-23', 4]); assert.match(formatInstructions(v), /^Instructions of kestrel - 2026-12-23: .* loaded today by 4 session\(s\)/);
+    assert.match(formatInstructions(v), / 2026-12-23 .*\/repo\/CLAUDE\.md$/m, 'changed at 19:20 of that day, not on the 24th');
+    assert.equal(loads(v), 0.14, 'the 22nd is one of the seven days before: 1 session / 7');
+    assert.equal(loads(at('2027-03-15T05:30:00Z')), 0.14, 'half an hour after midnight, the day before has 23 hours: it is not skipped');
+  } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+});
+
+test('lint hints (read-only): a missing path, an unknown norn command, a duplicated paragraph, a stale DIR citation', () => {
   const f = fx();
   const d1 = record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'check in every 15 min', via: 'chat' } });
   const d2 = record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'check in every 30 min', via: 'chat' } });
   record(f.state, { kind: 'directive', ev: 'supersede', id: d1.id, by: 'owner', data: { by: d2.id, why: 'slower' } });
-  record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'Never run `uv sync` in the main tree.', via: 'chat' } });
   const before = fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8');
   const rows = discover(f.p, { home: f.home, machine: f.machine });
   const hints = lint(rows, { project: f.p, commands: knownCommands() });
@@ -174,11 +206,18 @@ test('lint hints (read-only): a missing path, an unknown norn command, a duplica
   assert.equal(of('repo/CLAUDE.md', 'duplicate').length, 1); assert.match(of('repo/CLAUDE.md', 'duplicate')[0].text, /other\.md/);
   assert.equal(of('rules/other.md', 'duplicate').length, 1);
   assert.equal(of('repo/CLAUDE.md', 'stale-citation').length, 1); assert.match(of('repo/CLAUDE.md', 'stale-citation')[0].text, /DIR-1.*superseded.*DIR-2/);
-  const clash = of('rules/other.md', 'directive-clash');
-  assert.equal(clash.length, 1); assert.match(clash[0].text, /uv sync/); assert.match(clash[0].text, /DIR-3/);
   assert.ok(!hints.some(h => h.kind === 'unknown-command' && /norn gen/.test(h.text)), 'norn gen exists');
   assert.ok(!hints.some(h => /docs\/real\.md/.test(h.text)), 'an existing path is no hint');
   assert.equal(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8'), before, 'lint edits nothing');
+});
+
+test('lint: a path written from its package is found among the repo\'s files by its ending (whole folders), a token with "(" is code; a path no file ends with is still missing', () => {
+  const f = fx();
+  spawnSync('git', ['-C', f.repo, 'init', '-q'], { windowsHide: true });
+  w(path.join(f.repo, 'tool', 'shop', 'readers', 'mesh.py'), 'x = 1\n');
+  w(path.join(f.repo, 'tool', 'CLAUDE.md'), '# Tool\n\n| `readers\\mesh.py` | the mesh |\n\nOpen it with `data.path("deep/part.dat")`. `readers/gone.py` and `ers/mesh.py` are no files.\n');
+  const v = instructionsView(f.p, { home: f.home, machine: f.machine, git: false, ages: false, standing: null });
+  assert.deepEqual(v.hints.filter(h => h.kind === 'missing-path' && h.places[0].file.endsWith('tool/CLAUDE.md')).map(h => h.text), ['readers/gone.py does not exist', 'ers/mesh.py does not exist']);
 });
 
 test('lint: `meta frobnicate` is no command form (the CLI name `meta` is retired: RM-38); its path tokens are checked like any span', () => {
@@ -417,8 +456,8 @@ test('coldWindow (S4): no transcript and no git = the full 14 days, nothing touc
   assert.deepEqual({ ...c, touched: [...c.touched] }, { days: 14, covered_days: 0, transcripts: 0, git: false, touched: [] });
 });
 
-/** a measured summary (standingSummary's shape) whose worker runs loaded these instruction files in turn 1 */
-const MEAS = (files, runs = 10) => ({ window_days: 7, roles: [], parts: {}, items: { worker: { runs, n: files.length, items: files.map(([name, loaded_in, tokens]) => ({ kind: 'instruction file', name, tokens, loaded_in })) } } });
+/** a measured summary (standingSummary's shape) whose worker runs loaded these instruction files in turn 1, and nested ones when they first read in their folder */
+const MEAS = (files, runs = 10, nested = []) => ({ window_days: 7, roles: [], parts: {}, items: { worker: { runs, n: files.length, items: files.map(([name, loaded_in, tokens]) => ({ kind: 'instruction file', name, tokens, loaded_in })), nested: nested.map(([name, loaded_in, tokens]) => ({ name, loaded_in, tokens })) } } });
 test('the load record (S4): a nested CLAUDE.md takes its class from context-breakdown\'s turn-1 items, not the discover guess; loads and tokens per day measured', () => {
   const f = fx(), p = { ...f.p, subdir: 'sub' }, wt = `${fwd(f.state)}/wt/lane-a`;
   const guess = discover(p, { home: f.home, machine: f.machine, git: false });
@@ -428,12 +467,12 @@ test('the load record (S4): a nested CLAUDE.md takes its class from context-brea
   const rec = fileLoads(m, p);
   assert.equal(rec.runs, 10); assert.equal(rec.files.get('claude.md').loaded, 10, 'a worktree copy is the repo file');
   const rows = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), rec, p), sub = byName(rows, 'repo/sub/CLAUDE.md');
-  assert.equal(sub.load, 'on-read'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.turn1, { loaded: 0, runs: 10, days: 7 });
+  assert.equal(sub.load, 'on-read'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.record, { loaded: 0, runs: 10, days: 7 });
   assert.equal(byName(rows, 'repo/CLAUDE.md').load, 'session', 'a root file keeps its class'); assert.equal(byName(rows, 'repo/CLAUDE.md').class_from, undefined);
-  assert.equal(byName(rows, 'repo/AGENTS.md').turn1, undefined, 'a file other harnesses load too: the Claude record cannot see it all');
+  assert.equal(byName(rows, 'repo/AGENTS.md').record, undefined, 'a file other harnesses load too: the Claude record cannot see it all');
   // seen in turn 1 of 4 runs: still on-read, its share measured (4 of 10), never promoted to every session
   const on = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), fileLoads(MEAS([[`${wt}/sub/CLAUDE.md`, 4, 9]]), p), p);
-  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'on-read'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').turn1.loaded, 4);
+  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'on-read'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').record.loaded, 4);
   assert.equal(fileLoads({ items: {} }, p), null, 'no record: nothing measured');
   // the view: not in turn 1 = not counted in a worker's standing context; loads and tokens per day from the record
   const v = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: m });
@@ -442,8 +481,22 @@ test('the load record (S4): a nested CLAUDE.md takes its class from context-brea
   assert.equal(vr.loads_day, 1.43); assert.equal(vr.tokens_day, 1000, '10 loads x 700 tokens / 7 days');
   assert.deepEqual(vr.measures.sections.map(x => x[0]), [1], 'the section table: one per heading'); assert.equal(vr.measures.sections[0][3], 1, 'docs/real.md untouched in 14 days: cold');
   assert.equal(vr.measures.days, 14); assert.equal(vr.measures.transcripts, 0);
+  // the harness gives a run the nested file when it first reads there, after its first request: those runs loaded it too, in two lanes' copies
+  const w4 = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: MEAS([[`${wt}/CLAUDE.md`, 10, 700]], 10, [[`${wt}/sub/CLAUDE.md`, 3, 90], [`${fwd(f.state)}/wt/lane-b/sub/CLAUDE.md`, 1, 100]]) });
+  const got = byName(w4.rows, 'repo/sub/CLAUDE.md');
+  assert.deepEqual([got.record, got.loads_day, got.tokens_day], [{ loaded: 4, runs: 10, days: 7 }, 0.57, 53], '4 loads, 370 tokens / 7 days');
+  // no record sees the file, or a run only opens it: no figure, never 0
+  const none = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: null });
+  assert.deepEqual([byName(none.rows, 'repo/sub/CLAUDE.md').loads_day, byName(none.rows, 'repo/sub/CLAUDE.md').tokens_day, byName(none.rows, 'rules/other.md').loads_day], [null, null, null]);
   const rules = byName(v.rows, 'proj/rules/DECISION-RULES.md');
-  assert.equal(rules.turn1, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
+  assert.equal(rules.record, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
+});
+
+test('check 23 names the version the newest session ran on, not the one setup found once', () => {
+  const f = fx(), machine = { ...f.machine, claude: { ...f.machine.claude, version: '2.1.330' } };
+  const whys = standing => instructionsView(f.p, { home: f.home, machine, git: false, ages: false, standing }).findings.filter(x => x.check === 23 && / is installed; /.test(x.why)).map(x => x.why.split(';')[0]);
+  assert.deepEqual(whys({ ...MEAS([]), claude_version: '2.1.357' }), ['Claude Code 2.1.357 is installed']);
+  assert.deepEqual(whys(null), [], 'no session measured: nothing known');
 });
 
 // doc-findings-view H2 (PLAN-HOMES s.2): the three homes - every run (session), in a folder (on-read: a nested CLAUDE.md with its folder,

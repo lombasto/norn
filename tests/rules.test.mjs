@@ -11,8 +11,9 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { instructionsView } from '../engine/lib/instructions.mjs';
 import { repeats, onceTracked } from '../engine/lib/rules.mjs';
 import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
+import { guardRows } from '../engine/lib/guardview.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { rulesPart, docsList } from '../engine/dash/docparts.mjs';
+import { rulesPart, docsList, guarantorsPart } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
 import { record } from '../engine/lib/records.mjs';
 
@@ -89,6 +90,30 @@ test('the rule ledger: one home per rule, its enforcement linked to the real fil
   assert.ok(!v.rules.advisories.some(a => a.key === 'enforcement-unexplained' && /uv sync/.test(a.why)));
 });
 
+// one of "3 enforced" rules was a part of a sentence on a font folder: "found, not registered: test tests/conftest.py", and no test is in that file
+test('a rule is enforced by the test file it names, not by a conftest.py or a helper beside the tests: no suite runs those', () => {
+  const f = fx(), md = path.join(f.repo, 'AGENTS.md'), names = { 'The font folder must be set before a window opens': 'tests/conftest.py', 'Every clock must be a fake one': 'tests/helpers/testkit.mjs',
+    'A painted label must fit its box': 'tests/test_paint.py', 'Colours must come from the palette': 'src/paint.test.ts', 'A redraw must never move the camera': 'crates/a/src/paint_test.rs' };
+  for (const n of Object.values(names)) w(path.join(f.repo, n), 'x\n');
+  w(md, fs.readFileSync(md, 'utf8') + Object.entries(names).map(([t, n]) => `- ${t}: \`${n.replace(/\//g, '\\')}\`.\n`).join(''));
+  git(f.repo, 'add', '-A'); git(f.repo, 'commit', '-qm', 'paint');
+  const v = view(f), rows = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}).split('<tr class="drule"');
+  const said = t => rows.find(x => x.includes(t)).match(/data-k="guarantor">([^]*?)<\/td>/)[1].replace(/<[^>]+>/g, '');
+  assert.deepEqual(Object.keys(names).map(said), ['none', 'none', ...Object.values(names).slice(2).map(n => `none found, not registered: test ${n}`)]);
+});
+
+// two and four different orders stood on the Slop page as "the same rule in 2 / 4 places", with the fix "keep it in <the first>; replace each copy by a pointer": all they shared was the
+// relay's header in front of the owner's words
+test('the same rule in several places: an order is compared by the owner\'s words, not by the header it was relayed with; a true copy is still found, between two orders and in a file', () => {
+  const f = fx(), order = text => record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text, via: 'chat' } }).id, relay = at => `Owner 2026-12-01 ~${at} CST, chat with the directing session on home b, verbatim: `;
+  const own = [order(`The options come with the question. ${relay('11:55')}"I must be able to pick one, there were none"`), order(`A typed reply never waits for a check-in. ${relay('12:40')}"i wrote to the controller and nothing came back"`),
+    order(`The owner, 2026-11-30, in the Norn chat: a send must feel taken at once`), order(`The owner, 2026-11-30, in the Norn chat: the usage readings must match the account`)];
+  const twice = [order(`${relay('13:10')}"Never draw a chart without the unit on its axis"`), order('The owner, 2026-11-30, in the Norn chat: never draw a chart without the unit on its axis')], copy = order(`${relay('14:20')}"never run uv sync in the main tree"`);
+  const L = view(f).rules, places = L.advisories.filter(a => a.key === 'rule-several-homes').map(a => a.places.map(p => p.record ?? `${path.basename(p.file)}:${p.line}`));
+  assert.deepEqual(places.filter(ps => ps.some(p => [...own, ...twice, copy].includes(p))), [['AGENTS.md:3', copy], twice]);
+  assert.deepEqual(own.map(id => L.rules.find(r => r.home.path === `records:${id}`)?.homes.length), [1, 1, 1, 1], 'four orders, four rules');
+});
+
 test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a marked line the policy does not write, a rule pointing at a file that is gone', () => {
   const f = fx(), v = view(f), d = v.rules.advisories.filter(a => a.key.startsWith('rule-drift'));
   assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.places[0].line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
@@ -102,6 +127,17 @@ test('drift: a rule that says a hook with none found, a policy line the policy c
   assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['more.md:1', 'common.md:3']]]);
 });
 
+test('a line that says it is enforced: the writer lock of a worktree is known as what enforces it; a claim the scan finds nothing for says that nothing names it, not that nothing exists', () => {
+  const f = fx();
+  fs.appendFileSync(path.join(f.repo, 'AGENTS.md'), '- ONE writer per worktree is enforced by "norn run"; never bypass it.\n');   // 10
+  const v = view(f), claims = v.rules.advisories.filter(a => a.key === 'rule-drift-claim');
+  assert.deepEqual(claims.map(a => a.places[0].line), [6]);
+  assert.match(claims[0].why, /^says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "A hook blocks this/);
+  assert.deepEqual(guardRows({ ins: v }).filter(r => r.batch === 'rule-drift-claim|call').map(r => [r.title, r.ways]), [['Says it is enforced, nothing names by what', ['Name what enforces it', 'Drop the claim']]]);
+  const r = v.rules.rules.find(x => /ONE writer/.test(x.text));
+  assert.deepEqual([r.state, r.enforcement.kind, r.enforcement.target, path.basename(r.enforcement.path), r.fired], ['enforced', 'gate', 'norn run: one writer per worktree', 'wtlock.mjs', null]);
+});
+
 test('hole 4 asks git history: a path once tracked and deleted is gone (medium); a path never tracked is "path not found" (low, its own key + label)', () => {
   const f = fx(), v = view(f), adv = v.rules.advisories;
   const gone = adv.find(a => a.key === 'rule-drift-path' && /docs\/gone\.md/.test(a.why));
@@ -112,6 +148,16 @@ test('hole 4 asks git history: a path once tracked and deleted is gone (medium);
   assert.equal(nf.severity, 'low', 'lower than gone: it never warns');
   assert.match(nf.why, /QUIET/);
   // doc-findings-view H3: the ladder that labelled them is gone; they are Slop rows and the reader's findings on their file
+});
+
+// the check-in prompt's line {{policy}} shows what the policy writes there: the caps are the machine's, the accounts that are on the project's
+test('a {{policy}} placeholder shows the line in force: the caps of the machine budget and the accounts that are on; "unset" only for a cap no budget sets', () => {
+  const f = fx(); f.p.rules_read_whole.push(w(path.join(f.repo, 'rules', 'checkin.md'), '- {{policy}} <!-- policy:checkin -->\n'));
+  Object.assign(f.p, { executors: { ox: { type: 'cli' }, elk: { type: 'cli', enabled: false } }, policy: { ...f.p.policy, fallbacks: { fable_unavailable: 'wait' } } });   // short names: a rule's text is cut at 300 characters
+  const line = budget => view(f, { budget }).rules.rules.find(r => r.enforcement.policy === 'checkin')?.text;
+  assert.equal(line({ max_claude_workers: 7, max_codex: 0, max_astra: 0, max_sol: 0, weekly_stop_pct: 80, usage_rate_cap_pct_per_h: 1 }),
+    'POLICY (generated from the machine budget + project policy on Save): caps 7 Claude / 0 Codex (0 Astra, 0 Sol), 1 writer per lane; weekly guard 80 %, rate cap 1 %/h; a run past 2x its time budget wakes a check-in; critical lanes []; fallback: Fable unavailable -> wait; own-account executors on: ox.');
+  assert.match(line({ max_claude_workers: 7 }), /caps 7 Claude \/ unset \(no limit\) Codex/);
 });
 
 test('onceTracked: a file that lived only on a merged-in side branch counts (full history, not the simplified one); a never-tracked path does not', () => {
@@ -174,6 +220,13 @@ test('Docs > Rules: every rule once, its home opens the reader at its line; the 
   assert.match(html, new RegExp(`id="ins-row-${agents.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${agents.rules.total} rules`));
 });
 
+// "in Slop" beside a file's findings opens one of them; the scan named only a finding of the checks, so a file with none of those had no row to open
+test('a file that only the rule ledger has a finding on: Context counts it, and "in Slop" opens it', () => {
+  const f = fx(), solo = fwd(w(path.join(f.repo, '.claude', 'rules', 'solo.md'), `---\npaths: ["tests/**"]\n---\n- ${TRAILER}.\n`)).toLowerCase(), v = view(f);
+  const on = xs => xs.filter(a => a.places.some(p => fwd(p.file ?? '').toLowerCase() === solo)).map(a => a.id), r = insPart(v, 'files').rows.find(x => fwd(x.path).toLowerCase() === solo);
+  assert.equal(on(v.rules.advisories).length, 1); assert.deepEqual([on(v.findings), r.findings, r.slop.finding], [[], 1, on(v.rules.advisories)[0]]);
+});
+
 test('L-19: a corrupt rules.json throws and is not written back (the retired list is kept); a missing one is the first scan', () => {
   const f = fx(), file = path.join(f.state, 'instructions', 'rules.json');
   view(f, { remember: true });
@@ -228,6 +281,13 @@ test('H1 the ledger reads the register: a row is a rule (its id; one with no mus
   assert.match(found?.why || '', /^D-uv names no guarantor, but the scan finds deny/, 'the scan finds a deny rule the row does not name');
   assert.deepEqual(found.places.map(p => p.note), ['rule', 'row']);
   assert.match(found.places[1].file, /rules\/slop\/register\.json$/);
+});
+
+// M2, a model rule at level WARN, was said to hold the lane's merge
+test('a slop guarantor below BLOCK carries its level, and Docs > Guarantors says that its finding holds no merge', () => {
+  const L = view(withRegister([{ ...ROWS[0], guarantor: { kind: 'slop', ids: ['K16', 'M2'] } }])).rules;
+  assert.deepEqual(L.rules.find(r => r.id === 'D-lean').register.ids, [{ id: 'K16', on: true, gone: false }, { id: 'M2', on: true, gone: false, level: 'WARN' }]);
+  assert.deepEqual(guarantorsPart({ rules: L }).guarantors.map(g => [g.id, g.what]), [['K16', "a new finding holds the lane's merge"], ['M2', 'nothing: a new finding is reported and holds no merge (level WARN)']]);
 });
 
 test('H1 drift: a moved sentence is followed (no finding), an edited one is row-rotten with the drafted quote, an id that resolves to nothing is guarantor-gone', () => {
@@ -304,4 +364,17 @@ test('H5 the breaks join: a hook rule\'s refusals in 30 days are its breaks (wat
   assert.equal(P.rules[0].id, 'D-stash', 'broken first');
   assert.equal(P.rules[0].breaks, 2);
   assert.ok(typeof v.rules.folders === 'object');
+});
+
+test('breaks 30 d of a slop rule: what its check stopped - a block that came to main as it was is none (a waiver let it in, or the check was wrong); one fixed, one still open and one of a dropped lane are', () => {
+  const row = { id: 'D-commands', source: 'AGENTS.md', text: 'Never name a command that does not exist.', class: 'mechanical', guarantor: { kind: 'slop', ids: ['K9'] } };
+  const f = withRegister([row], '- Never name a command that does not exist.\n'), at = d => new Date(Date.now() - d * 864e5).toISOString();
+  const check = (d, run, branch, lane, ...fps) => JSON.stringify({ branch, lane, run, at: at(d), findings: fps.map(fp => ({ rule: 'K9', level: 'BLOCK', file: 'docs/a.md', line: 1, fp, new: true })) });
+  w(path.join(f.state, 'slop', 'checks.jsonl'), [check(9, 'RUN-1', 'feat/landed', 'landed', 'fixed', 'in-1', 'in-2'), check(8, 'RUN-2', 'feat/landed', 'landed', 'in-1', 'in-2'),
+    check(7, 'RUN-3', 'feat/dropped', 'dropped', 'never-in'), check(6, 'RUN-4', 'feat/open', 'open', 'open')].join('\n') + '\n');
+  w(path.join(f.state, 'branches.json'), JSON.stringify({ at: at(1), refs: [{ name: 'feat/landed', merged: true }, { name: 'feat/dropped', merged: false }, { name: 'feat/open', merged: false }] }));
+  for (const n of ['landed', 'dropped', 'open']) record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
+  for (const n of ['landed', 'dropped']) record(f.state, { kind: 'lane', ev: 'archive', id: `L:${n}`, by: 'owner', data: { why: 'over', override: 'a test' } });
+  const r = view(f).rules.rules.find(x => x.id === 'D-commands');
+  assert.deepEqual([r.breaks, r.broke], [3, ['RUN-4', 'RUN-3', 'RUN-1']]);
 });

@@ -11,7 +11,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 
 const FAKE_TOPIC = 'fake-topic-Zq81xY2';
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
-const lg = (cfg, ...a) => { const r = spawnSync('git', a, { env: { ...process.env, GIT_DIR: cfg.dir }, encoding: 'utf8', maxBuffer: 64 << 20 }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+const lg = (cfg, ...a) => { const r = spawnSync('git', a, { env: { ...process.env, GIT_DIR: cfg.dir }, encoding: 'utf8', maxBuffer: 64 << 20, windowsHide: true }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
 
 export function ledgerTree() {
   const t = mkTmp('meta-ledger-');

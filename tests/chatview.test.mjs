@@ -8,9 +8,11 @@ import assert from 'node:assert/strict';
 import { createChatView } from '../engine/dash/chatview.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 import { chatState } from '../engine/dash/home.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
+process.env.TZ = 'UTC';   // a row prints the reader's own times (cells.mjs fmtTime): pin the zone these expectations are written in
 class Text { constructor(d, w) { this._d = String(d); this.w = w; this.parentNode = null; } get data() { return this._d; } set data(v) { this._d = String(v); this.w.n++; } appendData(s) { this._d += s; this.w.n++; } get textContent() { return this._d; } }
 class El {
   constructor(tag, w) { this.tagName = tag.toUpperCase(); this.w = w; this.children = []; this.parentNode = null; this.dataset = {}; this.attrs = {}; this.className = ''; this.hidden = false; this.id = ''; this._html = ''; this.on = {}; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
@@ -240,6 +242,18 @@ test('I2 his message in Q-n shows in the conversation tagged Q-n, the reply too'
   assert.ok(!rows(h.ol).some(r => r.dataset.key === 'q:Q-1:8'), 'a closed question\'s thread is not among the open threads');
 });
 
+// a chat line is drawn as it comes and no feed read draws it again: "session open again since 20:07" stood in the thread the next morning, with no day
+test('the day changes: every line of the day before gets its day, and a row that reads the same is left alone', async () => {
+  const real = Date.now, h = mk([LINES[0], LINES[1], { ts: T(2), kind: 'stop', why: 'idle' }]);
+  try {
+    Date.now = () => Date.parse(T(60)); await h.view.open('p'); h.view.event({ project: 'p', i: 3, line: { ts: T(61), kind: 'start' } }); h.view.event({ project: 'p', i: 4, line: { ts: T(62), kind: 'owner', text: 'go on' } });
+    const says = () => rows(h.ol).map(r => r.innerHTML.replace(/<[^>]+>/g, '').trim()), day = (...t) => ['the conversation starts · ' + t[0], `you · ${t[0]}hello`, `chat idle - stopped; session open again since ${t[1]} · ${t[0]}`, `you · ${t[1]}go on`];
+    assert.deepEqual(says(), day('10:00', '10:01'));
+    Date.now = () => Date.parse('2026-12-08T06:30:00.000Z'); h.view.day(); assert.deepEqual(says(), day('12-07 10:00', '12-07 10:01'));
+    const was = rows(h.ol); Date.now = () => Date.parse('2026-12-09T06:30:00.000Z'); h.view.day(); assert.deepEqual(rows(h.ol).map((r, i) => r === was[i]), [true, true, true, true], 'the day after: nothing to say anew');
+  } finally { Date.now = real; }
+});
+
 // cw-scroll B9 (RM-b-99, the owner 9 Dec: "controller chat always starts scrolled to the very beginning"): the view owns the scroll place.
 // laid(h) lays the fake out as a browser would: each shown row of the thread ROW px tall, the scroller H px, scrollTop clamped to its
 // range, a row's box from its place (the scroller's top at y 0); scroll(y) is the reader's own scroll (its scroll event)
@@ -289,6 +303,29 @@ test('B9 older() keeps the row the reader looked at at the same place on the scr
   const now = rows(h.ol).find(li => li.dataset.key === look.dataset.key);
   assert.ok(rows(h.ol).indexOf(now) > 30, 'the older rows are above it'); assert.ok(Math.abs(now.getBoundingClientRect().top - y0) <= 2, `the same row at the same y: ${y0} -> ${now.getBoundingClientRect().top}`);
   assert.ok(L.gap() > 0 && L.r.scrollTop > 0, 'neither the end nor the top of the new rows');
+});
+
+// scrolled up, each row of the older lines was drawn as its own line left it: every call stood as running ("norn_boot 52009:55", 678 of them in one
+// thread) and four decided cards still offered "Approve once". What ended them came later, in the same lines or in those the view had already
+test('older lines are drawn as the later ones left them: a call that ended has its time, a card decided since has no button', async () => {
+  const all = [{ ts: T(1), kind: 'approval', id: 'AP-1', title: 'Merge now', text: 'x', timeout_min: 30 }, { ts: T(2), kind: 'tool', id: 't1', name: 'Read', input: { file_path: 'a.mjs' } }, { ts: T(2.5), kind: 'result', id: 't1' },
+    { ts: T(3), kind: 'tool', id: 't2', name: 'Read', input: { file_path: 'b.mjs' } }, { ts: T(5), kind: 'result', id: 't2' }, { ts: T(9), kind: 'verdict', id: 'AP-1', verdict: 'approve' }], tail = all.slice(4, 5);
+  const h = mk(all, { get: u => (/before=4$/.test(u) ? { cursor: 0, lines: all.slice(0, 4) } : { cursor: 4, lines: tail }) });
+  await h.view.open('p'); h.view.event({ project: 'p', i: 5, line: all[5] }); await h.view.older();
+  assert.deepEqual(rows(h.ol).map(li => [li.dataset.key, li.classList.contains('running'), li.innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()]),
+    [['c0', false, `YOUR OK Merge now AP-1 · ${fmtTime(T(1))} x approved once`], ['c1', false, '✓ Read a.mjs 500 ms'], ['c3', false, '✓ Read b.mjs 2.0 s']]);
+  assert.equal(tail.length, 1, 'the answer it was given is not written to');
+});
+
+// a line that came while the older ones were read was put aside for a first load that never came: the message was missing until the page was loaded
+// again, and after a read that failed so was every later one
+test('a line that comes while the older lines are read is in the thread, in its place; so is every line after a read that failed', async () => {
+  let land = null; const h = mk(LINES, { get: u => (/before=/.test(u) ? new Promise((yes, no) => { land = { yes, no }; }) : { cursor: 4, lines: [] }) }), keys = () => rows(h.ol).map(li => li.dataset.key);
+  let i = 4; const come = () => h.view.event({ project: 'p', i, line: { ts: T(5 + i++), kind: 'text', text: 'news' } });
+  await h.view.open('p'); let read = h.view.older(); await flush(); come(); land.no(new Error('HTTP 503')); await assert.rejects(read, /503/); come();
+  assert.deepEqual(keys(), ['c4', 'c5'], 'the read failed');
+  read = h.view.older(); await flush(); come(); land.yes({ cursor: 0, lines: LINES }); await read; come();
+  assert.deepEqual(keys(), ['c0', 'c1', 'c2', 'c4', 'c5', 'c6', 'c7'], 'asked again');
 });
 
 // cw-scroll B10 (RM-b-99): scrolled up, nothing pulls the reader down (B9), so a "newest" button says that lines came and takes him back.
@@ -483,6 +520,27 @@ test('S13 a failed tool ends the turn with one escaped reason line, live and on 
     assert.equal(h.ol.innerHTML.split('No one can approve').length, 2);
   }
   assert.equal(r.live(), ''); assert.deepEqual(r.reads, []);
+});
+// a window that opens on a sleeping chat starts its process with no message: under the row "chat idle - stopped; the next message resumes it" the
+// head said "session open", and each such start with its idle stop left one more row
+test('an idle stop with nothing said since is ONE row that says what the head says: open again after a start, stopped after the next idle stop; words said meanwhile end it', async () => {
+  const seen = [{ ts: T(1), kind: 'owner', text: 'hello' }, { ts: T(2), kind: 'turn', ok: true }], states = [], live = mk([...seen], { state: s => states.push(s) }); await live.view.open('p'); live.view.status({ busy: false, running: true });
+  const idle = s => ({ ts: T(s), kind: 'stop', why: 'idle', code: 0 }), start = s => ({ ts: T(s), kind: 'start', warm: true }), at = s => fmtTime(T(s));
+  const stopped = s => `chat idle - stopped; the next message resumes it · ${at(s)}`, open = s => `chat idle - stopped; session open again since ${at(s)} · ${at(900)}`;
+  for (const [l, said, head] of [[idle(900), [stopped(900)], 'idle'], [start(9000), [open(9000)], 'session open'], [idle(9900), [stopped(900)], 'idle'], [start(20000), [open(20000)], 'session open'],
+    [{ ts: T(20010), kind: 'owner', text: 'again' }, [open(20000)], null], [{ ts: T(20020), kind: 'turn', ok: true }, [open(20000)], 'session open'], [idle(21000), [open(20000), stopped(21000)], 'idle']]) {
+    seen.push(l); live.view.event({ project: 'p', i: seen.length - 1, line: l }); const saved = mk([...seen]); await saved.view.open('p');
+    for (const [h, how] of [[live, 'live'], [saved, 'on reload']]) assert.deepEqual(rows(h.ol).filter(li => li.classList.contains('ev-stop')).map(li => li.innerHTML.replace(/<[^>]+>/g, '')), said, `${l.kind} at ${at((Date.parse(l.ts) - Date.parse(T(0))) / 1000)}, ${how}`);
+    if (head) assert.equal(chatState(states.at(-1)), head, `the head after ${l.kind}`);
+  }
+});
+test('a done card offers Undo until the feed says what became of its run, then says that; the card of another project with the same line number does not', async () => {
+  const card = { ts: T(1), kind: 'done', title: 'RUN-7 queued', lines: ['QUEUED RUN-7 lane x position 1'], undo: { verb: 'stop', run: 'RUN-7' } }, drawn = [], h = mk([card], { added: (li, e, again) => { if (again) drawn.push(e.key); } });
+  const row = () => { const li = rows(h.ol).find(c => c.dataset.key === 'c0'); return [/data-act="undo"/.test(li.innerHTML), li.innerHTML.replace(/<[^>]+>/g, '').includes('RUN-7 started as RUN-9')]; }, ran = { key: 'rRUN-9', ts: T(5), cat: 'run', kind: 'run-start', run: 'RUN-9' };
+  await h.view.open('p'); h.view.side([], {}); assert.deepEqual(row(), [true, false], 'queued');
+  h.view.side([ran], { 0: 'RUN-7 started as RUN-9' }); assert.deepEqual(row(), [false, true], 'started'); assert.deepEqual(drawn, ['c0']);
+  h.view.side([ran], { 0: 'RUN-7 started as RUN-9' }); assert.deepEqual(drawn, ['c0'], 'the same words draw nothing');
+  await h.view.open('q'); assert.deepEqual([row(), rows(h.ol).map(li => li.dataset.key)], [[true, false], ['c0']], 'the other project: nothing of the first one\'s feed, its runs neither');
 });
 test('S10b (v) a failed turn line (not interrupted) and a stop at exit read once; an interrupted turn, an ok turn and an idle stop none', async () => {
   for (const [l, n] of [[{ kind: 'turn', ok: false }, 1], [{ kind: 'turn', ok: false, subtype: 'interrupted' }, 0], [{ kind: 'turn', ok: true }, 0], [{ kind: 'stop', why: 'exit', code: 1 }, 1], [{ kind: 'stop', why: 'idle', code: 0 }, 0]]) {

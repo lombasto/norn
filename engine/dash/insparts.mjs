@@ -1,8 +1,10 @@
 // META-UX-BUILD S1: the Instructions view in parts - the first answer is a small summary (the lists' counts, no list); each list is
 // its own part (GET /api/instructions?part=<name>), capped at what the page shows + its full count. Shared by the server (it cuts
 // the parts from the cached view) and the page. Pure, no I/O: the browser loads it too.
+import { whoLoads, findingCount } from './docparts.mjs';
+
 export const INS_PARTS = ['files', 'repeats', 'findings', 'hints', 'suggest', 'items'];
-// suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (the Guard lists every finding)
+// suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (Slop lists every finding)
 // context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>); S3: the biggest 20 never- and 20 rarely-called
 // items of each launch profile (the card "Loaded, never called"; the rest counted, and in the figures)
 export const INS_CAPS = { suggest: 30, hints: 60, findings: 120, items: 300, unused: 20 };
@@ -15,11 +17,13 @@ const slimMeasured = m => {
   const { items: _i, ...rest } = m;
   return { ...rest, parts: Object.fromEntries(Object.entries(m.parts || {}).map(([k, s]) => [k, { ...s, items_n: m.items?.[k]?.n ?? 0, parts: (s.parts || []).map(({ items, ...p }) => ({ ...p, n: (items || []).length })) }])) };
 };
+/** the files Per file lists: those a session can load or open, not a source that only generates one of them */
+export const listedFiles = rows => (rows || []).filter(r => r.load !== 'source');
 /** the view without its lists + { counts: { files, hints, suggest, findings, rules, advisories } } */
 export function insSummary(v) {
   const out = Object.fromEntries(Object.entries(v).filter(([k]) => !LISTS.includes(k)));
   if (out.measured) out.measured = slimMeasured(out.measured);
-  out.counts = { files: (v.rows || []).length, hints: (v.hints || []).length, suggest: (v.suggest || []).length, findings: (v.findings || []).length,
+  out.counts = { files: listedFiles(v.rows).length, hints: (v.hints || []).length, suggest: (v.suggest || []).length, findings: (v.findings || []).length,
     rules: (v.rules?.rules || []).length, advisories: (v.rules?.advisories || []).length };
   return out;
 }
@@ -31,7 +35,7 @@ export function insPart(v, name, { role = null } = {}) {
     const x = v.measured?.items?.[role] || { runs: 0, n: 0, items: [], use: null };
     return { [`items_${role}`]: { role, runs: x.runs, n: x.n, items: (x.items || []).slice(0, INS_CAPS.items), use: capUse(x.use) } };
   }
-  if (name === 'files') return { rows: v.rows || [] };
+  if (name === 'files') { const found = findingCount(v); return { rows: (v.rows || []).map(r => ({ ...r, findings: found(r) })) }; }
   if (name === 'suggest') return { suggest: (v.suggest || []).slice(0, INS_CAPS.suggest), suggest_n: (v.suggest || []).length };
   if (name === 'hints') return { hints: (v.hints || []).slice(0, INS_CAPS.hints), hints_n: (v.hints || []).length };
   if (name === 'findings') return { findings: (v.findings || []).slice(0, INS_CAPS.findings), findings_n: (v.findings || []).length };
@@ -52,26 +56,27 @@ export const CONTEXT_SUBS = [['role', 'Per role'], ['file', 'Per file'], ['growt
 export const ITEM_ROLES = ['chat', 'checkin', 'worker', 'merge'];
 export const contextParts = sub => (sub === 'file' ? ['files'] : sub === 'checks' ? INS_PARTS.filter(k => !['hints', 'suggest', 'items'].includes(k)) : sub === 'role' ? ITEM_ROLES.map(r => `items&role=${r}`) : []);
 const tk = n => (!Number.isFinite(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
-// Per file: which files to look at first, and what to do about each. A file's cost per day = its standing tokens x its loads per day
-// (the file map's measure); its problems = what the checks found. Advice is plain: one line per problem, the worst first.
+// Per file: which files to look at first, and what to do about each. A file's cost per day = the scan's tokens_day, the figure the Docs
+// reader prints too; its findings are the ones that reader shows. Advice is plain: one line per problem, the worst first.
 export const FILE_BUDGET = 3000;   // a file every session loads, past this many tokens, is a candidate to slim (audit.mjs AUDIT_BUDGET_TOKENS)
-export const perDay = r => Math.round((r.standing_tokens ?? r.tokens ?? 0) * (r.loads_day || 0));
-/** a file row -> [{ sev: bad | warn | idle, text, go?, finding? (the Slop row it opens at) }] (empty = nothing to do) */
-export function fileAdvice(r) {
+export const perDay = r => r.tokens_day ?? 0;
+/** a file row -> [{ sev: bad | warn | idle, text, go?, finding? (the Slop row it opens at) }] (empty = nothing to do); days = the view's
+ *  stale_days (r.stale counts paragraphs by age or by a cited record: no measure says whether a run read one) */
+export function fileAdvice(r, days = 30) {
   const out = [], st = r.standing_tokens ?? r.tokens ?? 0;
   if (!r.exists && !r.generated) out.push({ sev: 'bad', text: 'listed as loaded, but the file is missing: restore it or drop the reference' });
   if (r.generated && ['drift', 'missing', 'unmanaged'].includes(r.drift)) out.push({ sev: 'bad', text: 'a generated copy out of sync with its source: regenerate it' });
-  if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `every session loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
+  if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `${whoLoads(r)} loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
   if (r.map_state === 'conflict') out.push({ sev: 'warn', text: 'says something another loaded file also says: keep it in one place' });
-  if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} no run has read lately: delete or confirm ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
-  if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''} from the checks`, go: 'slop', finding: r.slop?.finding });
+  if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} older than ${days} days and not confirmed, or citing a replaced record: confirm or delete ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
+  if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''}`, go: 'slop', finding: r.slop?.finding });
   if (r.hints) out.push({ sev: 'idle', text: `${r.hints} lint hint${r.hints > 1 ? 's' : ''}`, go: 'slop', finding: r.slop?.hint });
   return out;
 }
 const SEV_W = { bad: 3, warn: 2, idle: 1 };
-/** the files to look at first: cost per day, then how bad its problems are; only files with something to do; at most n */
-export function worstFiles(rows = [], n = 5) {
-  const all = rows.filter(r => r.load !== 'source').map(r => ({ r, adv: fileAdvice(r), day: perDay(r) })).filter(x => x.adv.length);
+/** the files to look at first: cost per day, then how bad its problems are; only files with something to do; at most n (days: fileAdvice) */
+export function worstFiles(rows = [], days = 30, n = 5) {
+  const all = listedFiles(rows).map(r => ({ r, adv: fileAdvice(r, days), day: perDay(r) })).filter(x => x.adv.length);
   // strictly by tokens per day (what a fix saves), then how bad its problems are
   const sev = x => x.adv.reduce((k, a) => k + SEV_W[a.sev], 0);
   return all.sort((a, b) => b.day - a.day || sev(b) - sev(a)).slice(0, n);
@@ -89,7 +94,7 @@ export function contextNumbers(v) {
   const pts = (m?.trend?.rows || []).filter(r => r.key === 'checkin' && Number.isFinite(r.median_turn1) && r.median_turn1 > 0).sort((a, b) => a.day.localeCompare(b.day));
   const pct = pts.length > 1 ? Math.round(100 * (pts.at(-1).median_turn1 - pts[0].median_turn1) / pts[0].median_turn1) : null;
   return [{ n: tk(c?.median_turn1), label: 'tokens: one check-in, before any work', ...loadMark(c?.median_turn1) }, { n: tk(w?.median_turn1), label: 'tokens: one worker, before any work', ...loadMark(w?.median_turn1) },
-    { n: tk(v.total), label: `tokens loaded today by ${v.sessions ?? 0} sessions${each ? ` (${tk(Math.round(each))} each)` : ''}`, ...loadMark(each) },
+    { n: tk(v.total), label: `tokens: instruction files loaded today by ${v.sessions ?? 0} session${v.sessions === 1 ? '' : 's'}${each ? ` (${tk(Math.round(each))} each)` : ''}`, ...loadMark(each) },
     pct === null ? { n: '-', label: 'check-in load: no trend yet' } : { n: `${pct > 0 ? '+' : ''}${pct} %`, label: `check-in load since ${pts[0].day}`, mark: pct < 0 ? 'shrinking' : pct > 0 ? 'growing' : 'flat', cls: pct < 0 ? 'ok' : pct > 0 ? 'warn' : 'idle' }];
 }
 /** a part of turn 1 in words: whole per cent, under 1 % "<1 %", no total "" */

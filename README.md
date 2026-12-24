@@ -77,7 +77,7 @@ a second machine.
 | `norn slop check` | the slop checks on a lane or a diff |
 | `norn doctor`, `norn smoke` | check the install and every project; an end-to-end self-test in a temp clone |
 | `norn clean` | what Norn no longer needs on the disk, with sizes (`--apply` removes it) |
-| `norn sched show\|install\|remove` | the OS scheduler entry that runs the check-ins |
+| `norn sched show\|install\|remove` | the OS scheduler entry that runs `norn tick`, which starts the check-ins (`install --every <min>` sets how often) |
 | `norn shot <url> --out <png>` | a screenshot in a private, signed-out headless browser |
 
 ## The dashboard

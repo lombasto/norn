@@ -17,6 +17,8 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { crossings, crossingsAsync } from '../engine/lib/advisory.mjs';
 import { slopHist, histFile } from '../engine/lib/slophist.mjs';
 
+process.env.TZ = 'UTC';   // the page prints the reader's own days (cells.mjs fmtDate): pin the zone these expectations are written in
+
 const n = k => Array.from({ length: k }, (_, i) => i);
 // CI-49200816969: the 390 px rows went red once on the Windows runner only (457) and never here, so over 390 the row names its widest
 // boxes in the test log before the assert fails. Page side: null when it fits, else one JSON line (at most 1500 chars); it never throws
@@ -121,12 +123,18 @@ test('RM-42 S2 row 5: Slop > By age carries the structure series as one chart be
   assert.deepEqual(S.days, ['2026-11-16', '2026-12-06'], 'only the days with a structure point');
   assert.deepEqual(S.series.map(s => [s.key, s.points.map(p => p.y)]), [['st-over_any', [222, 488]], ['st-complexity', [200, 443]], ['st-lines', [30, 49]], ['st-depth', [20, 35]], ['st-params', [9, 14]]]);
   assert.equal(structureOf({ '2026-11-15': { loc: {} } }), null, 'no point yet');
+  const zero = { functions: 0, over: { complexity: 0, lines: 0, depth: 0, params: 0 }, over_any: 0, excess: 0, files_over: [], tests_per_code: 1.47 };
+  assert.equal(structureOf({ ...structDays(), '2026-11-14': { structure: zero } }).days[0], '2026-11-16', 'a day that measured no function is no point of the line');
+  const none = structureOf({ '2026-11-15': { structure: zero }, '2026-11-16': { loc: { totals: { code: 70896, tests: 104187 } }, structure: null } });
+  const page = renderTab('slop', { ...guardSummary(bigGuard()), limit: SUB_CAP, sub: 'age', age: { trend: bigGuard().trend, structure: none }, parts_loading: false }, {});
+  assert.match(page, /id="slop-structure-card">[^]*<p class="small mute">Not measured: this counts the functions of JavaScript code files, and this project has none\. Test lines per code line on 2026-11-16: 1\.47 \(non-blank lines\)\.<\/p>/, 'the Tests page counts every line: 1.50 of the same commit');
+  assert.doesNotMatch(page, /id="slop-structure"|id="slop-structure-now"|No point yet/);
   const g = { ...bigGuard(), structure: S }, s = guardSummary(g);
   assert.equal(s.structure, undefined, 'the summary carries no series');
   assert.equal(guardPart(g, 'age').age.structure, S);
   const html = renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', ...guardPart(g, 'age'), parts_loading: false }, { project: 'kestrel' });
   assert.ok(html.indexOf('id="slop-trend"') < html.indexOf('id="slop-structure"'), 'the age chart, then the structure chart');
-  assert.match(html, /id="slop-structure-now">2026-12-06: 488 of 16,974 functions over a cap · summed excess 11,268 · files over 1,500 code lines: <span class="mono">routes\/runs\.mjs<\/span> 1,681 · test lines per code line 1\.14</);
+  assert.match(html, /id="slop-structure-now">2026-12-06: 488 of 16,974 functions over a cap · summed excess 11,268 · files over 1,500 code lines: <span class="mono">routes\/runs\.mjs<\/span> 1,681 · test lines per code line 1\.14 \(non-blank lines\)</);
   assert.match(html, /id="slop-structure-help"/);
   assert.equal((html.match(/data-act="sub"/g) || []).length, 4, 'four views, no fifth');
   assert.match(renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', age: { trend: g.trend, structure: null }, parts_loading: false }, {}), /id="slop-structure-card">[^]*No point yet/);
@@ -212,6 +220,11 @@ test('Per type: the closed store (lib/slophist.mjs) adds closed and 7-day counts
   assert.match(html, /5 closed · 7 days: \+9 \/ -2/);
   assert.match(renderTab('slop', { ...base, sub: 'types', ...guardPart(g, 'types'), parts_loading: false }, {}), /id="slop-type-sum">Closed findings are counted from the next full scan/, 'no store yet: one line says so');
   assert.equal(guardPart({ ...g, hist }, 'types').types.hist, hist, 'the part carries it');
+  process.env.TZ = 'America/Chicago';
+  try { assert.match(renderTab('slop', { ...base, sub: 'types', types: { ...guardPart(g, 'types').types, hist: { ...hist, since: '2026-11-21T03:39:28Z' } }, parts_loading: false }, {}), /Nothing caught since 2026-11-20: code/, 'the store began at 21:39 of the reader\'s 20 November'); }
+  finally { process.env.TZ = 'UTC'; }
+  const refused = { ...g, hist, rows: [...g.rows, { id: 'R-1', type: 'code', severity: 'medium' }, { id: 'R-2', type: 'code', severity: 'medium' }] };
+  assert.match(renderTab('slop', { ...base, sub: 'types', ...guardPart(refused, 'types'), parts_loading: false }, {}), /0 closed · 7 days: \+0 \/ -0 \(2 refused calls not counted\)</, 'a refused call is open, and never counted as opened or closed');
 });
 
 test('GET /api/guard?part=: the summary + one part; header = the rows the header and the chips on other tabs read', { timeout: 180000 }, async () => {

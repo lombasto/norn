@@ -129,9 +129,10 @@ export function treeNumbers(repo, ref, { tool, n = 5 } = {}) {
   return { sha, functions, over, over_any: fns.length, excess: fns.reduce((s, f) => s + f.excess, 0), files_over: top(perFile.filter(p => p.lines > FILE_CAP.lines), 'lines').map(({ file, lines }) => ({ file, lines })),
     top: { fns: top(fns, 'excess').slice(0, n), files: top(perFile, 'excess').slice(0, n).map(({ file, excess }) => ({ file, excess })) }, complexity };
 }
-/** the day's point in series.json (structure): treeNumbers' counts without its lists, and test lines per code line (loc totals of the same head) */
-export const structurePoint = (t, totals) => ({ sha: t.sha.slice(0, 10), functions: t.functions, over: t.over, over_any: t.over_any, excess: t.excess, files_over: t.files_over,
-  tests_per_code: totals?.code ? Math.round(100 * (totals.tests || 0) / totals.code) / 100 : null });
+/** the day's point in series.json (structure): treeNumbers' counts without its lists, and test lines per code line (loc totals of the same head); null = the tree has no JavaScript
+ *  function: nothing was measured (a Python project's zeros read as "no file over 1,500 lines" beside four such files) */
+export const structurePoint = (t, totals) => (t.functions ? { sha: t.sha.slice(0, 10), functions: t.functions, over: t.over, over_any: t.over_any, excess: t.excess, files_over: t.files_over,
+  tests_per_code: totals?.code ? Math.round(100 * (totals.tests || 0) / totals.code) / 100 : null } : null);
 
 /** U3's churn half: commits in `days` per JS code file at ref times its complexity sum there (treeNumbers' complexity of the same ref), top n */
 export function hotspots(repo, ref, { complexity, days = 30, now = Date.now(), n = 5 } = {}) {
@@ -176,13 +177,14 @@ export function renderGrowth(g) {
 /** a landing's moves in words ('' = none, or not measured) */
 const movesWords = m => (!m ? '' : [[m.new, 'new over a cap'], [m.crossed, 'crossed a cap'], [m.grew, 'over a cap grew'], [m.file, `file over ${num(FILE_CAP.lines)} grew`]].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', '));
 /**
- * RM-42 S2: the daily's Structure section from { now (structurePoint of today), then: { day, point } | null (the series' point 7 days
+ * RM-42 S2: the daily's Structure section from { now (structurePoint of today, null = nothing to measure), then: { day, point } | null (the series' point 7 days
  * back), top (treeNumbers' top), points (the landing points of 7 days) } or { error }: the numbers with their change, the five functions
  * and files with the most excess, the merges that added a function over a cap. It prints numbers; nothing holds by them.
  */
 export function renderStructure(s) {
   if (!s) return [];
   if (s.error) return ['', '## Structure: could not run', '', s.error, ''];
+  if (!s.now) return ['', '## Structure: not measured (it counts the functions of JavaScript code files, and there are none)', ''];
   const { now: n, then } = s, b = { over: {}, files_over: {}, ...then?.point };   // no point 7 days back: every change is blank
   const rows = [['functions', n.functions, b.functions], ['over a cap (any)', n.over_any, b.over_any], ...Object.keys(CAPS).map(m => [`over ${m} ${CAPS[m]}`, n.over[m], b.over[m]]),
     ['summed excess over the caps', n.excess, b.excess], [`files over ${num(FILE_CAP.lines)} code lines`, n.files_over.length, b.files_over.length]];

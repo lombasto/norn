@@ -36,6 +36,9 @@ const FLAGS = ['project', 'state', 'repo', 'top', 'json!'], DAY_MS = 86400e3, CL
 const SUMS = ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us', 'unplaced_us'];
 /** the kind a line is summed under: node's kinds as they are; another source's `<kind>:<source>`, `:samples` when its line holds samples */
 const kindOf = line => { const k = String(line.kind || '?'); return !line.src || line.src === 'node' ? k : `${k}:${line.src}${line.unit === 'samples' ? ':samples' : ''}`; };
+/** one run in how many of a kind is timed (codetime.mjs TIME). Over 1, its sums are the timed runs' times that many: an estimate of all
+ *  runs, which the readers say and mark ~. A fed source's profile stands for itself */
+const everyOf = kind => TIME.kinds[kind]?.every ?? 1;
 /** the UTC day n days before now, 'YYYY-MM-DD' */
 const daysBack = (now, n) => new Date(now - n * DAY_MS).toISOString().slice(0, 10);
 /** the store's folders and files (sync.mjs's loop primes days/ before closedDays lists it) */
@@ -62,6 +65,9 @@ export function closedDays(state, now) {
 const contentOf = text => { text = text.replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
 const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, unplaced_us: 0, counted: true, interval_us: null, unit: 'us' });
 const newSkipped = () => ({ old_version: 0, torn: 0, stale_content: 0 });
+const newFile = () => ({ self_us: 0, total_us: 0, estimated: false });
+/** add E, a day's entry of a file under a kind in us, to the file's time T (newFile) */
+function addFile(T, E, kind) { T.self_us += E.self_us; T.total_us += E.total_us; T.estimated ||= everyOf(kind) > 1; }
 /** a day file of this version whose kinds carry every sum: a day folded before S8 has no unplaced_us, so it is read as another version */
 const current = D => D?.v === TIME_STORE.v && Object.values(D.kinds || {}).every(K => SUMS.every(k => Number.isFinite(K[k])));
 /** add a function's times at its line: two names on one line (a dense line) share the entry as "a, b" */
@@ -173,8 +179,9 @@ function windowOf(texts) {
 const noStore = o => `no code time store: nothing folded yet in ${o.d} (norn code time fold)`;
 
 /** the store as `norn code time` reads it (sync) -> { ok: true, v, window: { days, from, to }, since, as_of, lines_dropped: [days],
- *  kinds: { <kind>: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us, counted, interval_us } },
- *  fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first), files: Map<path, { self_us, total_us }>,
+ *  kinds: { <kind>: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us, counted, interval_us, every
+ *  (everyOf) } }, fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first), files: Map<path, { self_us, total_us,
+ *  estimated (a kind of it has every over 1) }>,
  *  skipped: { old_version, torn, stale_content }, homes: { <id>: { to } } (RM-a-93 S2: the other homes whose copied days are joined) } |
  *  { ok: false, why }. A function's times add up over the contents that ran, and over the computers. */
 export function timeAt({ state, now = Date.now() }) {
@@ -206,7 +213,7 @@ function sumOf(o, meta, wd, { texts, homes }) {
       e.self_us += self; e.total_us += total;
     }
     for (const [kind, F] of Object.entries(D.files)) for (const [file, E] of Object.entries(F)) {
-      if (D.kinds[kind]?.unit !== 'samples') { const T = files.get(file) || files.set(file, { self_us: 0, total_us: 0 }).get(file); T.self_us += E.self_us; T.total_us += E.total_us; }   // samples are no time
+      if (D.kinds[kind]?.unit !== 'samples') addFile(files.get(file) || files.set(file, newFile()).get(file), E, kind);   // samples are no time
       for (const C of Object.values(E.c)) for (const [line, [names, self, total]] of Object.entries(C.f)) {
         const k = `${kind}\n${file}\n${names}\n${line}`, e = fns.get(k) || fns.set(k, { kind, file, name: names, line: Number(line), self_us: 0, total_us: 0, share: null }).get(k);
         e.self_us += self; e.total_us += total;
@@ -214,7 +221,7 @@ function sumOf(o, meta, wd, { texts, homes }) {
     }
   }
   if (!Object.keys(kinds).length) return { ok: false, why: `no profile in the last ${TIME_STORE.window_days} days (${wd[0]} to ${wd.at(-1)}) in ${o.days}` };
-  for (const K of Object.values(kinds)) K.busy_us = K.wall_us - K.idle_us;
+  for (const [k, K] of Object.entries(kinds)) { K.busy_us = K.wall_us - K.idle_us; K.every = everyOf(k); }
   for (const e of [...fns.values(), ...unplaced.values()]) e.share = kinds[e.kind]?.busy_us > 0 ? e.self_us / kinds[e.kind].busy_us : null;
   const most = (a, b) => b.self_us - a.self_us || b.total_us - a.total_us;
   return { ok: true, v: TIME_STORE.v, window: { days: TIME_STORE.window_days, from: wd[0], to: wd.at(-1) }, homes, since: meta.since, as_of: meta.as_of, lines_dropped: meta.lines_dropped || [], kinds,
@@ -222,14 +229,15 @@ function sumOf(o, meta, wd, { texts, homes }) {
 }
 
 /** one file's time as the drawer reads it (a request path: fs.promises only) -> { measured: false, why } | { measured: true, kinds (the
- *  us kinds whose profiles hold the file), self_us, total_us, samples ({ kind: the file's self samples } of the kinds in samples, kept
- *  out of every time field: a count is no microseconds), stale (the file on disk is no content measured: totals only), fns: [[name, line,
- *  end_line (null: no graph is read here), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) } */
+ *  us kinds whose profiles hold the file), self_us, total_us, estimated (one of them has everyOf over 1), samples ({ kind: the file's self
+ *  samples } of the kinds in samples, kept out of every time field: a count is no microseconds), stale (the file on disk is no content
+ *  measured: totals only), fns: [[name, line, end_line (null: no graph is read here), self_us, total_us]] (most self first), lines:
+ *  [[line, self_us]] (most first) } */
 export async function timeFile({ state, repo, file, now = Date.now() }) {
   const o = dirs(state), read = f => fs.promises.readFile(f, 'utf8').catch(() => null);
   let meta = null; try { meta = JSON.parse(await read(o.meta)); } catch { /* none or torn: no store */ }
   if (!meta || meta.v !== TIME_STORE.v) return { measured: false, why: noStore(o) };
-  const w = windowOf((await homeWindowA(state, daysOf, windowDays(now))).texts), kinds = [], samples = {}, mine = { self_us: 0, total_us: 0 }, fns = {}, lines = {};
+  const w = windowOf((await homeWindowA(state, daysOf, windowDays(now))).texts), kinds = [], samples = {}, mine = newFile(), fns = {}, lines = {};
   const text = repo ? await read(path.join(repo, file)) : null, sha = text == null ? null : contentOf(text).sha;
   let seen = false;
   for (const D of w.days) for (const [kind, F] of Object.entries(D.files)) {
@@ -237,7 +245,7 @@ export async function timeFile({ state, repo, file, now = Date.now() }) {
     if (!E) continue;
     if (D.kinds[kind]?.unit === 'samples') { samples[kind] = (samples[kind] || 0) + E.self_us; continue; }   // as sumOf's files: samples are no time
     if (!kinds.includes(kind)) kinds.push(kind);
-    mine.self_us += E.self_us; mine.total_us += E.total_us;
+    addFile(mine, E, kind);
     const C = sha && E.c[sha];
     if (!C) continue;
     seen = true;
@@ -264,24 +272,25 @@ function parse(argv) {
   if (f.top !== undefined && !/^[1-9]\d*$/.test(f.top)) throw new Error('--top N: a whole number from 1');
   return f;
 }
-const sec = us => `${(us / 1e6).toFixed(1)} s`, ms = us => `${(us / 1000).toFixed(1)} ms`;
+const sec = us => `${(us / 1e6).toFixed(1)} s`, ms = us => `${(us / 1000).toFixed(1)} ms`, about = (us, estimated) => `${estimated ? '~' : ''}${ms(us)}`;
 /** the first line: what the numbers are */
 function headLine(t) {
   const kinds = Object.entries(t.kinds).map(([k, K]) => {
-    const head = `${k}: ${K.profiles} profile${K.profiles === 1 ? '' : 's'}`, rest = K.rest_us ? `, ${K.unit === 'samples' ? `${K.rest_us} samples` : ms(K.rest_us)} on no line (past a profile's bounds)` : '';
+    const n = `${K.profiles} profile${K.profiles === 1 ? '' : 's'}`, head = `${k}: ${n}`, rest = K.rest_us ? `, ${K.unit === 'samples' ? `${K.rest_us} samples` : ms(K.rest_us)} on no line (past a profile's bounds)` : '';
     const placed = K.unplaced_us ? `, not placed in a file ${K.unit === 'samples' ? `${K.unplaced_us} samples` : sec(K.unplaced_us)}` : '';
     if (K.unit === 'samples') return `${head}, busy ${K.busy_us} samples (no sampling rate given: shares only): the repo's code ${K.own_us}, other ${K.other_us}${placed}${rest}`;
     if (k.includes(':')) return `${head}, busy ${sec(K.busy_us)} (the repo's code ${sec(K.own_us)}, other ${sec(K.other_us)}${placed}), fed by norn code time add, one sample every ${K.interval_us / 1000} ms${rest}`;
-    return `${head}, busy ${sec(K.busy_us)} against idle ${sec(K.idle_us)} (Norn's own code ${sec(K.own_us)}, Node's ${sec(K.other_us)}, gc ${sec(K.gc_us)}, program ${sec(K.program_us)}), `
-      + `measured ${K.counted ? 'while the call counters are on' : 'with the call counters off'}, one sample every ${K.interval_us / 1000} ms asked${rest}`;
+    const busy = `${sec(K.busy_us)} against idle ${sec(K.idle_us)} (Norn's own code ${sec(K.own_us)}, Node's ${sec(K.other_us)}, gc ${sec(K.gc_us)}, program ${sec(K.program_us)})`;
+    return (K.every > 1 ? `${k}: busy about ${busy} in all runs, estimated from ${n} (one run in ${K.every}) taken` : `${head}, busy ${busy}, measured`)
+      + ` ${K.counted ? 'while the call counters are on' : 'with the call counters off'}, one sample every ${K.interval_us / 1000} ms asked${rest}`;
   });
   const s = t.skipped, sk = s.old_version + s.torn + s.stale_content ? `; skipped: ${s.old_version} of another version, ${s.torn} torn, ${s.stale_content} of another content (file totals only)` : '';
   const dropped = t.lines_dropped.length ? `; line times dropped for size: ${t.lines_dropped.join(', ')}` : '';
   return `code time on ${homesText(t.homes)}, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by sampling profilers: ${kinds.join('; ')}${sk}${dropped}; since ${t.since}, as of ${t.as_of}`;
 }
-/** a function's row; a kind in samples (no rate) reads samples, never ms. at: `file:line name`, or an unplaced name with its kind */
-const row = (e, unit, at = `${e.file}:${e.line} ${e.name}`) => { const v = n => (unit === 'samples' ? `${Math.round(n)} samples` : ms(n));
-  return `  ${`${v(e.self_us)} self`.padStart(18)}  ${`${v(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${at}`; };
+/** a function's row, K its kind: one in samples (no rate) reads samples, never ms. at: `file:line name`, or an unplaced name; its kind after it: a function has a row in each kind that runs it */
+const row = (e, K, at = `${e.file}:${e.line} ${e.name}`) => { const v = n => (K.unit === 'samples' ? `${Math.round(n)} samples` : about(n, K.every > 1));
+  return `  ${`${v(e.self_us)} self`.padStart(18)}  ${`${v(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${at} (${e.kind})`; };
 
 /** `norn code time fold [--json]`: the fold now, over the project's repo (--repo, else the project's home, else the working folder) */
 function foldCmd(f, w, { out, err, now }) {
@@ -314,10 +323,10 @@ export function timeCmd(argv, { out, err, where, now = Date.now() }) {
   const n = Number(f.top ?? TIME_STORE.top), unplaced = t.unplaced.slice(0, n);
   if (f.json) { out(JSON.stringify(file ? { file, time: t.files.get(file) ?? null, fns: top } : { ...t, fns: top, unplaced, files: Object.fromEntries(t.files) })); return 0; }
   out(headLine(t));
-  if (file) { const x = t.files.get(file); out(x ? `${file}: self ${ms(x.self_us)}, on the stack ${ms(x.total_us)} or more, in ${t.fns.filter(e => e.file === file).length} functions` : `${file}: no time measured in the last ${t.window.days} days`); }
-  for (const e of top) out(row(e, t.kinds[e.kind]?.unit));
+  if (file) { const x = t.files.get(file); out(x ? `${file}: self ${about(x.self_us, x.estimated)}, on the stack ${about(x.total_us, x.estimated)} or more, in ${t.fns.filter(e => e.file === file).length} functions` : `${file}: no time measured in the last ${t.window.days} days`); }
+  for (const e of top) out(row(e, t.kinds[e.kind]));
   if (file || !unplaced.length) return 0;
   out(`not placed in a file (the code graph has no single definition of the name): ${t.unplaced.length} functions`);
-  for (const e of unplaced) out(row(e, t.kinds[e.kind]?.unit, `${e.name} (${e.kind})`));
+  for (const e of unplaced) out(row(e, t.kinds[e.kind], e.name));
   return 0;
 }

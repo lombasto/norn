@@ -33,7 +33,9 @@ function summary() {
     managed: { files: 3, open: 4, fixed: 0, by_severity: { medium: 4 }, memory: { checkin: 'off', worker: 'off' } },
     memory_map: null, audits: { runs: [], triggers: [], cards: [], rule: { why: 'w', mode: 'manual' }, command: 'norn audit' } };
 }
-const row = (id, name, load, tokens, extra = {}) => ({ id, name, load, path: `C:/r/${name}`, exists: true, tokens, standing_tokens: tokens, loads_day: 3, loads_today: 2, cost_today: tokens * 2, harness: ['claude'], findings: 0, hints: 0, ...extra });
+/** a file row as the scan answers it: tokens_day = size x loads where the runs' requests give no figure of their own, null where nothing counts its loads */
+const row = (id, name, load, tokens, extra = {}) => { const r = { id, name, load, path: `C:/r/${name}`, exists: true, tokens, standing_tokens: tokens, loads_day: 3, loads_today: 2, cost_today: tokens * 2, harness: ['claude'], findings: 0, hints: 0, ...extra };
+  return { tokens_day: r.loads_day === null ? null : Math.round(r.standing_tokens * r.loads_day), ...r }; };
 const ROWS = Array.from({ length: 45 }, (_, i) => row(`f${i}`, `file-${i}.md`, i ? 'on-demand' : 'session', 100 + i));
 
 test('the tab is Context (label + URL id); the API route stays /api/instructions', () => {
@@ -70,10 +72,10 @@ test('4 numbers at most:one check-in, one worker, today by N sessions, the check
   const ns = contextNumbers(summary());
   assert.equal(ns.length, 4);
   assert.deepEqual(ns.map(x => x.n), ['~32.8k', '~21.1k', '~386.5k', '-40 %']);
-  assert.match(ns[2].label, /148 sessions/); assert.match(ns[3].label, /since 2026-11-09/);
+  assert.equal(ns[2].label, 'tokens: instruction files loaded today by 148 sessions (~2.6k each)'); assert.match(ns[3].label, /since 2026-11-09/);
+  assert.match(contextNumbers({ ...summary(), sessions: 1 })[2].label, /by 1 session \(/);
   assert.equal(ns[3].cls, 'ok', 'shrinking = ok'); assert.equal(ns[3].mark, 'shrinking');
   assert.deepEqual(ns.slice(0, 3).map(x => x.mark), ['medium', 'medium', 'low'], 'a load bubble is marked low / medium / high (today: its mean per session)');
-  assert.match(ns[2].label, /~2\.6k each/);
   const bare = contextNumbers({ total: 0, sessions: 0, measured: null });
   assert.equal(bare.length, 4); assert.equal(bare[0].n, '-');
 });
@@ -103,6 +105,9 @@ test('the default view: 4 numbers, 4 sub-views, Per role = what one session load
   for (const gone of ['ins-table', 'ins-findings', 'ins-hints', 'ins-suggest', 'ins-repeats', 'ins-audits', 'ins-memory', 'ins-managed', 'ins-filemap', 'ins-trend', 'ins-checkins'])
     assert.doesNotMatch(html, new RegExp(`id="${gone}"`), `${gone} is not in the default view`);
   assert.equal((html.match(/<tr class="ctxrole"/g) || []).length, 5, 'one row per role; its launch-profile estimates inside it');
+  // "check-ins, check-in (major), 66 runs" named 23 full and 43 minor ones: the one profile's name belongs to its estimate, not to the runs
+  const ci = html.match(/<tr class="ctxrole"><td><b>check-ins<\/b>[\s\S]*?<\/tr>/)[0];
+  assert.match(ci, /<b>check-ins<\/b><\/td><td class="num">347<\/td>/); assert.match(ci, /<td class="num">12<\/td><td class="num">~30\.0k<div class="small mute">check-in \(major\)<\/div><\/td><\/tr>$/);
   const many = renderTab('context', { ...summary(), standing: [...summary().standing, { key: 'worker:claude:runner', label: 'worker runner (claude)', sessions: 3, tokens: 5000 }], sub: 'role' });
   assert.match(many, /<td class="num">10<\/td><td class="num"><details class="ctxprofs"><summary>~5\.0k-20\.0k <span class="small mute">2 profiles<\/span><\/summary>[\s\S]*worker runner \(claude\) · 3 today · ~5\.0k/);
 });
@@ -132,12 +137,23 @@ test('each sub-view is its own part: Per file (count card, file map, most tokens
   assert.deepEqual(INS_CAPS, { suggest: 30, hints: 60, findings: 120, items: 300, unused: 20 }, 'no ladder caps left');
 });
 
+test('the audits table says when each audit started, in this PC\'s time', () => {
+  const tz = process.env.TZ; process.env.TZ = 'America/Chicago';
+  try {
+    const audits = { ...summary().audits, runs: [{ id: 'RUN-850', created: '2025-12-24T02:26:00.000Z', state: 'done', outcome: 'done', accepted: 0, declined: 0, open: 0, watch: [] }] };
+    assert.match(renderTab('context', { ...summary(), audits, sub: 'checks', parts_loading: false, rows: [], findings: [], repeats: { cards: [] } }), /<td class="id">RUN-850<\/td><td class="small">2025-12-23 20:26<\/td>/);
+  } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+});
+
 test('Per file: the map groups are its filter chips; every block and every name opens Docs; skills + MCP servers are measured rows; "in Slop" opens the finding', () => {
   const s = summary(), mcp = { run: 'chat', total: 3000, parts: [{ key: 'mcp', tokens: 900, servers: { norn: 600, gh: 200, '': 100 } }, { key: 'skills', label: 'skills list', tokens: 1200 }] };
   const measured = { ...s.measured, parts: { ...s.measured.parts, chat: mcp, worker: { ...s.measured.parts.worker, parts: [...s.measured.parts.worker.parts, { key: 'skills', tokens: 1500, items: [] }] } } };
   assert.deepEqual(measuredRows(measured).map(m => [m.name, m.tokens, m.roles.join(',')]), [['skills list (descriptions)', 1500, 'worker,chat'], ['MCP server norn', 600, 'chat'], ['MCP server gh', 200, 'chat'], ['MCP server instructions', 100, 'chat']]);
-  const rows = [row('cm', 'CLAUDE.md', 'session', 3000, { findings: 2, hints: 1, slop: { finding: 'A-1f', hint: 'H-2h' } }), row('od', 'notes.md', 'on-demand', 400, { loads_day: 0, reads: 3 }), row('wk', 'impl.md', 'role', 800, { role: 'worker' }), row('src', 'gen.md', 'source', 50)];
+  const rows = [row('cm', 'CLAUDE.md', 'session', 3000, { findings: 2, hints: 1, slop: { finding: 'A-1f', hint: 'H-2h' } }), row('od', 'notes.md', 'on-demand', 400, { loads_day: null, reads: 3 }), row('wk', 'impl.md', 'role', 800, { role: 'worker' }), row('src', 'gen.md', 'source', 50)];
   assert.deepEqual(fileAdvice(rows[0]).filter(a => a.go).map(a => a.finding), ['A-1f', 'H-2h'], 'each advice names the Slop row it opens');
+  // CHECKIN.md, read whole by every check-in, said "5 paragraphs no run has read lately: delete or confirm them": the count is of old paragraphs
+  assert.deepEqual([5, 1].map(stale => fileAdvice({ ...rows[0], findings: 0, hints: 0, stale }, 30).map(a => a.text)), [['5 paragraphs older than 30 days and not confirmed, or citing a replaced record: confirm or delete them'],
+    ['1 paragraph older than 30 days and not confirmed, or citing a replaced record: confirm or delete it']]);
   assert.deepEqual(filesOf(rows, 'top').map(r => r.id), ['cm', 'wk'], 'most tokens per day: the files that cost anything, the most first');
   assert.deepEqual(filesOf(rows, 'on-demand').map(r => r.id), ['od']); assert.deepEqual(filesOf(rows, 'all').map(r => r.id), ['cm', 'wk', 'od'], 'a generator source is not loaded');
   const page = () => renderTab('context', { ...s, measured, sub: 'file', rows, parts_loading: false });
@@ -146,6 +162,7 @@ test('Per file: the map groups are its filter chips; every block and every name 
     let html = page();
     assert.match(html, /class="fchips ctxshow" role="group" aria-label="Files"/);
     for (const [k, n] of [['session', 5], ['role', 1], ['on-demand', 1], ['top', 2], ['all', 7]]) assert.match(html, new RegExp(`data-act="ctx-show" data-show="${k}" aria-pressed="${k === 'all'}">[^<]+<b>${n}</b>`), k);
+    assert.match(renderTab('context', { ...s, measured, sub: 'file', rows: [row('one', 'a.md', 'session', 100, { findings: 1 })], parts_loading: false }), / · 1 finding">a\.md</);
     for (const id of ['cm', 'od', 'wk']) { assert.match(html, new RegExp(`class="fmblk[^"]*" data-ins="${id}"[^>]*>[^<]+</button>`), `the ${id} block carries its name`); assert.match(html, new RegExp(`<td><button class="lnk" data-ins="${id}"`)); }
     assert.match(html, /on demand<\/b> <span class="mute">1 file · opened 3x in 30 d/, 'on demand says how often a run opened one, never "0 tokens / day"');
     assert.doesNotMatch(html, /0 tokens \/ day/);
@@ -157,6 +174,37 @@ test('Per file: the map groups are its filter chips; every block and every name 
     ctxView.show = 'on-demand'; html = page();
     assert.deepEqual([...html.matchAll(/<tr id="ins-row-(\w+)"/g)].map(m => m[1]), ['od']);
   } finally { ctxView.show = 'all'; }
+});
+
+test('Per file: who loads a file - its chip, its line under "Look at these first" and its advice name the CLI, the full or the minor check-ins', () => {
+  const rows = [row('cx', 'AGENTS.md', 'session', 4000, { loads: [{ class: 'session', families: ['codex'] }, { class: 'session', families: ['agy'] }] }), row('full', 'CHECKIN.md', 'checkin', 12000, { stale: 5, loads: [{ class: 'checkin', tick: 'major' }] }),
+    row('minor', 'CHECKIN-MINOR.md', 'checkin', 1100, { loads: [{ class: 'checkin', tick: 'minor' }] }), row('both', 'RULES.md', 'checkin', 500, { loads: [{ class: 'checkin' }] }), row('chat', 'CHAT.md', 'chat', 3400, { loads: [{ class: 'chat' }] })];
+  const html = renderTab('context', { ...summary(), sub: 'file', rows, parts_loading: false }), chip = id => html.match(new RegExp(`<tr id="ins-row-${id}"[^]*?</td>\\s*<td><span class="chip[^"]*">([^<]*)</span>`))?.[1];
+  assert.deepEqual(['cx', 'full', 'minor', 'both', 'chat'].map(chip), ['every Codex or Antigravity session', 'every full check-in', 'every minor check-in', 'every check-in', 'chat']);
+  const worst = html.match(/id="ins-worst"[^]*?<\/ol>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(worst, /CHECKIN\.md ~[\d.]+k tokens \/ day · every full check-in /); assert.match(worst, /every Codex or Antigravity session loads it at ~4\.0k tokens \(budget 3\.0k\)/);
+});
+// Context said ~1.9k tokens a day for a memory file and the Docs reader ~5.6k: one multiplied the size it has now, the other read what the runs loaded
+test('Per file and the Docs reader give one figure of tokens a day for a file, the scan\'s', () => {
+  const mem = row('mem', 'MEMORY.md', 'session', 50, { loads_day: 38.14, tokens_day: 5643, record: { loaded: 267, runs: 300, days: 7 } });
+  const context = renderTab('context', { ...summary(), sub: 'file', rows: [mem], parts_loading: false }), docs = renderTab('docs', { groups: [], files: 1, file: 'mem', doc: { ...mem, lines: 1, text: 'a' } }, {});
+  assert.match(docs, />38\.14 loads a day · ~5\.6k tokens a day<\/span>/);
+  assert.match(context, /title="MEMORY\.md · ~50 tokens · 38\.14 loads\/day · ~5\.6k \/ day · fresh"/); assert.match(context, /<td class="num">~50<\/td><td class="num">~5\.6k<\/td>/);
+});
+test('Per file: a file a run gets in its folder has its measured loads and tokens; a file nothing counts says "not measured", one a run opens how often', () => {
+  const rows = [row('nest', 'web.md', 'on-read', 1000, { loads_day: 18.29 }), row('cx', 'AGENTS.md', 'on-read', 700, { loads_day: null, harness: ['codex'] }), row('od', 'notes.md', 'on-demand', 400, { loads_day: null, reads: 3 }),
+    row('sk', 'SKILL.md', 'session', 5000, { standing_tokens: 100, loads_day: 2 })];
+  const html = renderTab('context', { ...summary(), stale_days: 45, sub: 'file', rows: rows.map(r => (r.id === 'nest' ? { ...r, stale: 2 } : r)), parts_loading: false }), title = id => html.match(new RegExp(`data-ins="${id}" style="[^"]*" title="([^"]*)"`))?.[1];
+  assert.equal(title('nest'), 'web.md · ~1.0k tokens · 18.29 loads/day · ~18.3k / day · fresh');
+  assert.equal(title('cx'), 'AGENTS.md · ~700 tokens · loads not measured · fresh'); assert.equal(title('od'), 'notes.md · ~400 tokens · opened 3x in 30 d · fresh');
+  assert.equal(title('sk'), 'SKILL.md · ~100 tokens · 2 loads/day · ~200 / day · fresh', 'the size a session loads: a skill lists its description');
+  assert.match(html, /2 paragraphs older than 45 days and not confirmed/, 'the project\'s own limit');
+  assert.doesNotMatch(html, /[^.\d]0 loads|~0 \/ day/); assert.match(html, /in a folder<\/b> <span class="mute">2 files · ~18\.3k tokens \/ day/);
+  assert.match(html.match(/<tr id="ins-row-cx"[^]*?<\/tr>/)[0], /<span class="small mute">not measured<\/span>/); assert.doesNotMatch(html, /x 0 loads|= ~0 \/ day/);
+  // the group's own line said "opened 0x in 30 d" of a file every run in its folder gets, above the row that says "not measured"
+  const group = r => renderTab('context', { ...summary(), sub: 'file', rows: [r], parts_loading: false }).match(/<span class="mute">(1 file · [^<]*)<\/span>/)?.[1];
+  assert.deepEqual([group(rows[1]), group(rows[2]), group(row('ro', 'impl.md', 'role', 800, { role: 'worker', loads_day: 0 }))],
+    ['1 file · loads not measured', '1 file · opened 3x in 30 d', '1 file · 0 tokens / day'], 'only an on-demand file is opened; loads that were counted and were none are a true 0');
 });
 
 test('the loader: the summary alone for growth / check-ins; each role\'s items part for Per role; the files part for Per file; every list for the checks; keyed by sub', async () => {

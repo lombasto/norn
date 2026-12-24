@@ -117,7 +117,7 @@ test('interactive setup: "Get a ping?" - own ntfy server, test ping, "did it arr
   try {
     let r = await sb.run(['setup', '--no-scheduler'], { input: `3\n${srv.url}\ny\n`, extra: I });
     assert.equal(r.code, 0, r.err + r.out);
-    assert.match(r.out, /Get a ping when Norn needs you\?/); assert.match(r.out, /ntfy.*recommended/i); assert.match(r.out, /not now/i);
+    assert.match(r.out, /Get a ping when Norn needs you\? \(work merged, all queued work held, a login needed, lost runs, a stuck item\)/); assert.match(r.out, /ntfy.*recommended/i); assert.match(r.out, /not now/i);
     assert.match(r.out, /did it arrive\?/i);
     const n = sb.machine().notify;
     assert.equal(n.backend, 'ntfy'); assert.equal(n.server, srv.url); assert.equal(srv.got.length, 1); assert.equal(srv.got[0].body.topic, n.topic);
@@ -172,7 +172,15 @@ test('dashboard Settings: a Notifications row - backend, which events ping, batc
     assert.match(html, /data-act="notify-test"/);
     // shown in the default Basic view too (an info section with no setting rows would be hidden there)
     assert.match(html, /id="nav-notify" data-setcat="notify" data-basic="1"/); assert.match(html, /id="set-notify" data-basic="1"/);
-    for (const w of [/questions to you/i, /work finished/i, /CI red on main/i, /every 2 h/]) assert.match(html, w);
+    // the list is the senders' own (the notices of the tick, the beat, the mail poll and the clean-up, the chat's approval): it named a question, a red main and a crashed run, which send nothing
+    const rows = page => /<ul class="small ping-events">(.*?)<\/ul>/s.exec(page)[1].replace(/<li>/g, '\n').replace(/<[^>]+>/g, '').trim().split('\n');
+    assert.deepEqual(rows(html), ['Merged work, a PR that a merge run opened - at once',
+      'A login needed, a vendor outage, all queued work held, a run that does not pause, lost runs, a stuck item, a damaged record file - at once, high',
+      'Another PC gone quiet, urgent mail from it, mail to it with no answer - at once, high',
+      'A chat approval you did not answer in time, the first clean-up of old files (the day before) - at once', 'Usage alarms, a PR that the tick opened - batched: one digest every 2 h']);
+    assert.match(html, /A question to you sends none: it waits in the Inbox/);
+    const pushed = { ...d, settings: d.settings.map(s => (s.key === 'policy.guard.push' ? { ...s, value: true } : s)) };
+    assert.deepEqual(rows(renderTab('settings', pushed, { project: 'kestrel', setCat: 'notify' })).slice(4), ['Usage alarms - at once', 'A PR that the tick opened - batched: one digest every 2 h'], 'with usage alarms pushed to the phone');
     const r = await f.post('/api/notify-test', { project: 'kestrel' });
     assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.sent, true);
     assert.equal(sent.length, 1); assert.equal(sent[0].body.topic, 'norn-dashsecretdashsecret'); assert.match(sent[0].body.title, /test/i);
@@ -182,7 +190,7 @@ test('dashboard Settings: a Notifications row - backend, which events ping, batc
     const d = await loadTab('settings', 'kestrel', async r => (await g.get(r)).data);
     assert.equal(d.notify.backend, 'none');
     const html = renderTab('settings', d, { project: 'kestrel', setCat: 'notify' });
-    assert.match(html, /norn setup --notify ntfy/);
+    assert.match(html, /Off: nothing is sent\. Turn on with <span class="mono">norn setup --notify ntfy/); assert.doesNotMatch(html, /sit unseen/);
     const r = await g.post('/api/notify-test', { project: 'kestrel' });
     assert.equal(r.status, 409); assert.match(r.data.error, /off/);
   } finally { await g.done(); }

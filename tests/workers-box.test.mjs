@@ -45,17 +45,17 @@ test('idle: a project with nothing running reads idle, no cell used, its numbers
   assert.match(text(r), /prism 0\/9 merge 0 queue 0/);
 });
 
-test('at its max with home b stale: workers as n/max in the warn colour, a max tag; home b\'s line keeps its counts, its age in warn with why', () => {
+test('at its max with home b stale: workers as n/max in the warn colour, a max tag; home b\'s line keeps its counts, a stale tag with their age and why', () => {
   const html = workersBox(H, { now: NOW, project: 'coreengine', order: ORDER }), r = rowOf(html);
   assert.match(r, /<b class="mono wold">2\/2<\/b><span class="wtag">max<\/span>/);
   assert.match(r, /aria-label="Project coreengine: 2 workers of its max 2 \(at its max\), merge 0, 1 queued"/);
   const line = html.match(/<button type="button" class="wsh[\s\S]*?<\/button>/)[0];
   assert.match(line, /^<button type="button" class="wsh stale" data-home="b"/); assert.match(line, /laptop/); assert.match(line, /class="wmk running"/);
-  assert.match(line, /<span class="wold" title="laptop has not published for 42 min">42m<\/span><span class="wtag">stale<\/span>/);
+  assert.match(line, /<span class="wtag" title="laptop has not published for 42 min">stale 42m<\/span><\/button>$/);
   assert.match(line, /title="laptop: 2 running, 1 queued; as of 42m ago - stale: laptop has not published for 42 min - click to open laptop&#39;s panel"/);
   const [b] = homesOf(H, { now: NOW }); assert.equal(b.stale, true); assert.equal(b.age, '42m');
   const fresh = hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] });
-  assert.equal(homesOf(fresh, { now: NOW })[0].why, null); assert.match(workersBox(fresh, { now: NOW, project: 'prism', order: ORDER }), /<span class="mute">3m<\/span>/);
+  assert.equal(homesOf(fresh, { now: NOW })[0].why, null); assert.match(workersList(fresh, { now: NOW, order: ORDER }), /<span class="nm">laptop<\/span><span class="mute">seen 3m ago<\/span>/);
   assert.match(homesOf(hc(THREE, { homes: [homeB({ fetch_error: 'HTTP 502' })] }), { now: NOW })[0].why, /the last fetch failed: HTTP 502/);
 });
 
@@ -120,7 +120,7 @@ test('the open list: head, Total, the projects in the given order, home b and wh
   assert.match(list, /class="lr act" role="option" id="wk-opt-2"/);
   assert.equal((list.match(/ act"/g) || []).length, 1);
   assert.match(text(list), /Total all 3 projects 8\/9 1\/2 6 Claude 7\/8 Codex 1\/1/);
-  assert.match(list, /<span class="nm">laptop<\/span><span class="wold"[^>]*>42m ago<\/span>/);
+  assert.match(list, /<span class="nm">laptop<\/span><span class="wtag"[^>]*>stale 42m<\/span><\/span>/, 'a phone has 158 px for the name and this: "seen 42m ago" and a tag cut the name');
   assert.match(text(list), /Laptop has not published for 42 min: the last known numbers\. Its work on every project\./);
   assert.match(text(workersList(hc(THREE, { unsynced: ['hemline'] }), { now: NOW, order: ORDER })), /Its work on prism, coreengine only: hemline is not synced\./);
   assert.match(text(list), /\+ Add a project Capacity settings$/);
@@ -146,12 +146,16 @@ test('unknown forms: no headcount yet, a project absent from the count, home b\'
   assert.match(none, /class="mono wq" title="not counted yet: the dashboard waits for its first count">\?/);
   assert.match(none, /class="wktot" title="Total: not counted yet/);
   assert.match(text(rowOf(workersBox(null, { project: 'all', order: ORDER }))), /^Total 3 projects$/);
+  let early = ''; assert.doesNotThrow(() => { early = workersList(null, { project: 'prism', order: ORDER }); }, 'the list opened while the first strip answer is still on its way');
+  assert.equal((early.match(/class="mono wq" title="not counted yet: the dashboard waits for its first count">/g) || []).length, 12, 'Total and the three projects, three marks each');
   const absent = rowOf(workersBox(H, { now: NOW, project: 'kestrel', order: [...ORDER, 'kestrel'] }));
   assert.match(absent, /class="mono wq" title="kestrel is not in the last count yet">\?/);
   assert.match(workersList(H, { now: NOW, order: [...ORDER, 'kestrel'] }), /data-pick="kestrel"[\s\S]*?title="kestrel is not in the last count yet">\?/);
   const noAge = workersBox(hc(THREE, { homes: [homeB({ polled_at: null, stale: false })] }), { project: 'prism', order: ORDER });
   assert.match(noAge, /class="wsh"[\s\S]*?class="mono wq" title="laptop&#39;s heartbeat is not known \(an older Norn there\)[^"]*">\?/);
   assert.match(text(rowOf(workersBox(H, { now: NOW, project: null, order: [] }))), /^no project yet$/);
+  const empty = workersBox(null, { project: null, order: [], open: true });   // an install without a project: no count is on its way
+  assert.doesNotMatch(empty, /waits for its first count/); assert.match(empty, /title="Total: not counted: no project yet"/); assert.match(text(empty), /outside Norn: not counted: no project yet/);
   assert.match(rowOf(workersBox(hc([row('averyveryverylongname')]), { project: 'averyveryverylongname', order: ['averyveryverylongname'] })), /<span class="nm">averyveryve…<\/span>/);
   assert.deepEqual([ageShort(90e3), ageShort(96 * 60e3), ageShort(3 * 86400e3)], ['1m', '1h36', '3d']);
 });
@@ -215,11 +219,11 @@ const syncedOf = html => html.match(/<div class="wsync[\s\S]*?(?=<\/fieldset>|<d
 const lines = html => [...syncedOf(html).matchAll(/<button type="button" class="wsh[^"]*" data-home="(\w+)"[\s\S]*?<\/button>/g)].map(m => [m[1], text(m[0])]);
 const B1 = away('b', 'laptop', [pj('kestrel', 0, 4), pj('norn', 1, 2, [lane('b/code-use', 'S7'), lane('b/ui-pass', 'S2', 'queued')])]);
 
-test('S8 one other home: the sign, its line - n/max of its busiest project, the project and its lane, the age; the left row is this home\'s name', () => {
+test('S8 one other home: the sign, its line - n/max of its busiest project, the project and its lane; the left row is this home\'s name', () => {
   const h = hc(THREE, { homes: [B1], me: { home: 'a', name: 'desk' } }), html = workersBox(h, { now: NOW, project: 'prism', order: ORDER }), s = syncedOf(html);
   assert.match(s, /^<div class="wsync one" role="group" aria-label="Synced sessions, 1 other home: laptop: 1 running, 1 queued; kestrel 0\/4; norn 1\/2: code-use S7, ui-pass S2 \(queued\); as of 4m ago" title="Synced sessions\nlaptop: 1 running/);
   assert.match(text(s.match(/<div class="wsign">[\s\S]*?<\/div>/)[0]), /^⇄ Synced sessions 1$/);
-  assert.deepEqual(lines(html), [['b', 'laptop 1/2 norn code-use S7 4m']]);
+  assert.deepEqual(lines(html), [['b', 'laptop 1/2 norn code-use S7']]);
   assert.equal((s.match(/<i(?: class="use [a-z]+")?><\/i>/g) || []).length, 2, 'one cell per slot of its max');
   assert.equal((s.match(/<i class="use claude"><\/i>/g) || []).length, 1, 'its one worker in the Claude colour');
   assert.ok(html.indexOf('class="wsync') > html.indexOf('id="wk-row"'), 'beside the rows, after the combobox');
@@ -227,14 +231,14 @@ test('S8 one other home: the sign, its line - n/max of its busiest project, the 
   assert.match(text(workersBox(hc(THREE, { homes: [B1], me: { home: 'a', name: null } }), { now: NOW, project: 'prism', order: ORDER }).match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^Home a /);
   assert.doesNotMatch(html, /whb/, 'the old home chip is gone');
   const list = workersList(h, { now: NOW, order: ORDER });
-  assert.match(text(list.match(/<div class="wsyncl"[\s\S]*?(?=<div class="wsum")/)[0]), /^⇄ Synced sessions laptop 4m ago 1\/4 0 1 kestrel idle 0\/4 0 0 norn code-use S7, ui-pass S2 \(queued\) 1\/2 0 1 Its work on every project\.$/,
+  assert.match(text(list.match(/<div class="wsyncl"[\s\S]*?(?=<div class="wsum")/)[0]), /^⇄ Synced sessions laptop seen 4m ago 1\/4 0 1 kestrel idle 0\/4 0 0 norn code-use S7, ui-pass S2 \(queued\) 1\/2 0 1 Its work on every project\.$/,
     'the open list (the phone\'s form): every home, a row per synced project with its n/max and lanes');
 });
 
-test('S8 always n/max, also at 0; no caps published = the bare count; idle reads idle', () => {
+test('S8 always n/max, also at 0; no caps published = the bare count; idle reads idle, and no age stands beside it: "idle 4m" read as idle for 4 minutes', () => {
   const idle = away('b', 'laptop', [pj('norn', 0, 8)]), none = away('c', null, [pj('norn', 2, null, [lane('c/fix', null)])], { caps: null });
-  assert.deepEqual(lines(syncedArea(hc(THREE, { homes: [idle] }), { now: NOW })), [['b', 'laptop 0/8 norn idle 4m']]);
-  assert.deepEqual(lines(syncedArea(hc(THREE, { homes: [none] }), { now: NOW })), [['c', 'Home c 2 norn fix 4m']]);
+  assert.deepEqual(lines(syncedArea(hc(THREE, { homes: [idle] }), { now: NOW })), [['b', 'laptop 0/8 norn idle']]);
+  assert.deepEqual(lines(syncedArea(hc(THREE, { homes: [none] }), { now: NOW })), [['c', 'Home c 2 norn fix']]);
 });
 
 test('S8 two and three other homes: the busiest first, then stale, then idle; the rest behind +n more, amber with how many are stale', () => {
@@ -253,16 +257,15 @@ test('S8 two and three other homes: the busiest first, then stale, then idle; th
   assert.match(hidStale, /<button type="button" class="mono wsc late" data-all="1"[^>]*>4<\/button>/, 'the fold\'s count: amber when a home is stale'); assert.match(two, /<button type="button" class="mono wsc" data-all="1"[^>]*>2<\/button>/);
   assert.match(three, /title="Synced sessions\ntower: 3 running/, 'the area\'s tooltip names every home (the fold shows only the count)');
   const shownStale = syncedArea(hc(THREE, { homes: [late, idle] }), { now: NOW });
-  assert.deepEqual(lines(shownStale), [['e', 'old 0/4 norn idle 50m stale'], ['c', 'mini 0/4 norn idle 4m']], 'stale before idle; the stale line says so');
+  assert.deepEqual(lines(shownStale), [['e', 'old 0/4 norn idle stale 50m'], ['c', 'mini 0/4 norn idle']], 'stale before idle; the stale line says so');
 });
 
 // S11 (RM-b-82): the headcount carries no clock (a stamp in it made every /api/strip new, never 304); the page passes the time of the strip answer
 test('the Workers box ages another home\'s numbers from the clock it is given', () => {
   const h = hc(THREE, { homes: [away('b', 'laptop', [pj('norn', 0, 4)], { polled_at: ago(10) })] }), now = Date.parse(AT);
   assert.equal(homesOf(h, { now })[0].age, '10m');
-  assert.deepEqual(lines(syncedArea(h, { now })), [['b', 'laptop 0/4 norn idle 10m']]);
-  assert.deepEqual(lines(workersBox(h, { project: 'prism', order: ORDER, now })), [['b', 'laptop 0/4 norn idle 10m']]);
-  assert.match(text(workersList(h, { order: ORDER, now })), /laptop 10m ago/);
+  assert.match(syncedArea(h, { now }), /norn 0\/4; as of 10m ago - click/); assert.match(workersBox(h, { project: 'prism', order: ORDER, now }), /norn 0\/4; as of 10m ago - click/);
+  assert.match(text(workersList(h, { order: ORDER, now })), /laptop seen 10m ago/);
   assert.equal(homesOf(h, { now: now + 5 * 60e3 })[0].age, '15m', 'a later clock, an older number');
 });
 
@@ -272,10 +275,9 @@ test('S8 no other home: no synced area, the left row stays Total', () => {
   assert.match(text(html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^Total /);
 });
 
-test('S8 CSS: below 1280 px the area folds to the sync mark and the count on the box\'s top edge (after the base rules, so they lose), leaves the closed box on a phone; palette variables only', () => {
-  const css = dashCss(), fold = css.indexOf('@media (max-width:1279px){.wsync{position:absolute;');
-  assert.ok(fold > css.indexOf('.wsync.one .wsc{display:none}'), 'the fold comes after the rules it overrides');
-  assert.match(css.slice(fold), /^@media \(max-width:1279px\)\{\.wsync\{position:absolute;top:-17px;[^}]*\}\s*\.wsync \.wsh,\.wsync \.wsw,\.wsmore\{display:none\}\.wsync\.one \.wsc\{display:inline\}\.wsc\.late\{color:var\(--warn\)\}\}/);
+test('S8 CSS: folded, the area is the sync mark and the count on the box\'s top edge; it leaves the closed box on a phone; palette variables only', () => {
+  const css = dashCss();
+  assert.match(css, /\.fold \.wsync\{position:absolute;top:-17px;[^}]*\}\s*\.fold \.wsync \.wsh,\.fold \.wsw,\.fold \.wsmore\{display:none\}\.fold \.wsync\.one \.wsc\{display:inline\}\.fold \.wsc\.late\{color:var\(--warn\)\}/);
   assert.match(css, /\.wkbox \.wsync\{display:none\}/);
   assert.doesNotMatch(css, /\.whb\{/, 'the old home chip\'s rule is gone');
   const mine = css.match(/\.wsync\{[^}]*\}|\.wsyncl\{[^}]*\}/g).join('');
@@ -321,17 +323,16 @@ test('S9 +n more is a button; allPanel lists every other home in homesOf\'s rank
   const a = allPanel(h, { now: NOW });
   assert.ok(a.startsWith('<div class="wkpanel all" id="wk-panel" role="dialog" aria-label="Synced sessions, 4 other homes" tabindex="-1">'));
   const rows = [...a.matchAll(/<button type="button" class="wpa[^"]*" data-home="(\w+)"[^>]*>([\s\S]*?)<\/button>/g)].map(m => [m[1], text(m[2])]);
-  assert.deepEqual(rows, [['d', 'tower 3/4 norn, kestrel · a S1 4m'], ['b', 'laptop 1/4 norn · code-use S7 4m'], ['e', 'old 0/4 idle 50m stale'], ['c', 'mini 0/4 idle 4m']],
+  assert.deepEqual(rows, [['d', 'tower 3/4 norn, kestrel · a S1 seen 4m ago'], ['b', 'laptop 1/4 norn · code-use S7 seen 4m ago'], ['e', 'old 0/4 idle stale 50m'], ['c', 'mini 0/4 idle seen 4m ago']],
     'homesOf\'s rank; n/max = its running of its machine cap; the projects it works on (the busiest first), its lane, the age');
   assert.match(a, /data-home="d" title="tower: 3 running, 1 queued; [^"]* - click to open tower&#39;s panel"/);
   assert.equal(panelOf(workersBox(h, { now: NOW, project: 'prism', order: ORDER, panel: 'all' })), a, 'the box draws it when open');
 });
 
-test('S9 the folded count below 1280 px opens allPanel', () => {
+test('S9 the folded count opens allPanel', () => {
   const s = syncedArea(hc(THREE, { homes: [B2] }), { now: NOW });
   assert.match(s, /<button type="button" class="mono wsc" data-all="1" aria-haspopup="dialog" aria-expanded="false" aria-label="1 synced session - open every synced session" title="[^"]*">1<\/button>/);
-  const css = dashCss(), fold = css.slice(css.indexOf('@media (max-width:1279px){.wsync{position:absolute;'));
-  assert.match(fold, /\.wsync\.one \.wsc\{display:inline\}/, 'the fold shows the count, even with one home');
+  assert.match(dashCss(), /\.fold \.wsync\.one \.wsc\{display:inline\}/, 'the fold shows the count, even with one home');
 });
 
 test('S9 Esc closes the open panel and gives the focus back to the button that opened it (a pure key step, as listKey)', () => {

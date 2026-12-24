@@ -33,9 +33,9 @@ import { runsOf } from './delegate.mjs';
 import { fwd, pathKey } from './config.mjs';
 import { CI_FIX_LANE } from './usageguard.mjs';
 import { autoMergeOn } from './policy.mjs';
-import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, stopOf, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
+import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
 import { readBranches } from './branches.mjs';
-import { LIVE } from './runchain.mjs';
+import { LIVE, stopOf } from './runchain.mjs';
 
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
 
@@ -47,8 +47,8 @@ export const lanePolicy = (policy = {}) => ({ idleH: Number.isFinite(policy?.idl
 const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');   // a broken log throws: the tick must not act on a guess
 // the states the controller moves next with nothing queued or running: its run stopped, failed, left work off main or handed off with no
 // next session (refused, or never decided), or the lane sat with no run past its hours (lanestate.mjs noRun: state new in the Old group), or its pull request
-// waits for them - checks red, auto-merge held for their verdict, closed, a draft: PR #921 stood red for 12 h and no row said so (14 December).
-// An idle lane that waits for its next stage is not one, nor a landing they parked or hold themselves
+// waits for them - checks red, auto-merge held for their verdict, closed, a draft: PR #921 stood red for 12 h and no row said so (14 December) -
+// or its merge is held up by what Norn cannot clear, a file nobody committed. An idle lane that waits for its next stage is not one, nor a landing they parked or hold themselves
 const ACT_ON = ['stopped', 'failed', 'off-main', 'handoff'], landingToMove = s => s.state === 'landing' && !s.facts.some(f => f.parked || f.key === 'hold');
 /** the lanes of this home the check-in must act on this pass, from lanesState rows: [{ id, lane, rule (the state), run, why (the state's line) }] */
 export const lanesToActOn = (rows, items, home = null) => rows.filter(s => s.home === home && s.who === 'the controller' && (ACT_ON.includes(s.state) || (s.state === 'new' && s.group === 'old') || landingToMove(s)))
@@ -185,7 +185,7 @@ export function ciFixPlan(st, red, { landed = r => !!r.landed } = {}) {
   const live = runs.find(r => LIVE.includes(r.state))?.id ?? null, last = runs.at(-1);
   const round = Math.max(0, ...runs.filter(r => r.data.stage === stage).map(r => Number(r.data.round) || 1)) + 1;
   const reset = !!last && last.data.stage !== stage && landed(last);
-  const steps = [!l ? `META rec add lane --name ${CI_FIX_LANE}` : l.state === 'archived' ? `META rec unarchive L:${CI_FIX_LANE}` : l.state === 'parked' ? `unpark L:${CI_FIX_LANE} (or rule its Q)` : null,
+  const steps = [!l ? `norn rec add lane --name ${CI_FIX_LANE}` : l.state === 'archived' ? `norn rec unarchive L:${CI_FIX_LANE}` : l.state === 'parked' ? `unpark L:${CI_FIX_LANE} (or rule its Q)` : null,
     live ? `queue it after ${live} (--after run:${live}:ended)` : null, reset ? `the brief's first step: reset the lane branch from main (its last work ${last.id} landed)` : null].filter(Boolean);
   return { lane: CI_FIX_LANE, stage, round, create: !l, unarchive: l?.state === 'archived', live, reset,
     line: `fix it on lane ${CI_FIX_LANE} stage ${stage} round ${round}${steps.length ? ' - ' + steps.join('; ') : ''}` };
@@ -204,7 +204,7 @@ export function ciFixPlan(st, red, { landed = r => !!r.landed } = {}) {
 //   else -> its MERGE stage queued: merge-brief --sha <head> + norn run --queue --stage MERGE --priority P1 (checkins.mjs stageArgs).
 //   A MERGE run after it that ended without landing the work is not re-queued (a loop): a finding.
 // The paths go to lane-paths.json (lanestate.mjs lanePathsFile): tickPaths' own memory of what it staged. What the Lanes page, the digest and the archive guard say of such a lane is its state
-// (lanestate.mjs: off-main; a lane whose work is not on main is archived only with the owner's override).
+// (lanestate.mjs: off-main, or landing with what that file names in the way of its merge; a lane whose work is not on main is archived only with the owner's override).
 
 // ---------- lane-collide S2b: fold (SPEC 4A.4 fold, steps 1 to 6 and the undo) ----------
 // lane park / unpark are the check-in's and the controller's events (records.mjs KINDS.lane): an owner's fold writes them as the controller's step

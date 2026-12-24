@@ -128,7 +128,7 @@ function syncJoinCmd(argv, env, out, err) {
 }
 
 // ---------- RM-46 S1c + S4 + S5: norn sync status | publish | fetch | watch | ring | reconcile | cut (home/<id> on the ledger remote; SPEC 4.1-4.3) ----------
-export const SYNC_USAGE = 'norn sync status [--json] | publish | fetch | watch | ring | reconcile [--dry-run] [--as <role>]  [--machine F]    (multi-home sync: publish this home\'s shared logs to home/<id> of the ledger remote and ring the doorbell; fetch every other home\'s into <state>/<project>/homes/<h>/ and record the claims seen; watch = the dashboard\'s sync loop without the dashboard (ls-remote every 30 s, a moved head = a fetch; machine.json ledger.doorbell { server?, topic } adds the ntfy doorbell); ring = ring the doorbell with the pushed head; status = one row per home (last push, last poll, what it holds of ours, our mail unread there, mail waiting here), exit 1 on a broken rule (a heartbeat past policy.sync.heartbeat_min, our mail unacked past policy.mail.unacked_alert_min). On with machine.json ledger.remote and a synced project: home.json { id } names the home; reconcile: one keep / merge / drop owner card per likely duplicate item, directive or decision across homes, the answered ones apply)' + '\n       ' + SYNC_CUT_USAGE + '\n       ' + SYNC_JOIN_USAGE;
+export const SYNC_USAGE = 'norn sync status [--json] | publish | fetch | watch | ring | reconcile [--dry-run] [--as <role>]  [--machine F]    (multi-home sync: publish this home\'s shared logs to home/<id> of the ledger remote and ring the doorbell; fetch every other home\'s into <state>/<project>/homes/<h>/ and record the claims seen; watch = the dashboard\'s sync loop without the dashboard (ls-remote every 30 s, a moved head = a fetch; machine.json ledger.doorbell { server?, topic } adds the ntfy doorbell); ring = ring the doorbell with the pushed head; status = one row per home (last push, last poll, what it holds of ours, our mail not acknowledged there, mail waiting here), exit 1 on a broken rule (a heartbeat past policy.sync.heartbeat_min, our mail unacked past policy.mail.unacked_alert_min). On with machine.json ledger.remote and a synced project: home.json { id } names the home; reconcile: one keep / merge / drop owner card per likely duplicate item, directive or decision across homes, the answered ones apply)' + '\n       ' + SYNC_CUT_USAGE + '\n       ' + SYNC_JOIN_USAGE;
 
 export function syncCmd(argv, env, out, err) {
   if (argv[0] === 'cut') return syncCutCmd(argv, env, out, err);
@@ -157,11 +157,11 @@ export function syncCmd(argv, env, out, err) {
       out(s.fetched_at ? `fetched ${s.fetched_at}` : 'never fetched');
       if (s.fetch_error) out(`stale since ${s.fetched_at || 'never'}: the fetch at ${s.failed_at} failed (${s.fetch_error})`);
       if (s.gone.length) out(`gone (copies kept): ${s.gone.join(' ')}`);
-      const ago = (t, n) => t ? `${t}${n === null ? '' : ` (${n} min)`}` : 'unknown', box = b => `${b.count}${b.count ? ` (oldest ${b.oldest_min} min)` : ''}`;
+      const ago = (t, n) => t ? `${t}${n === null ? '' : ` (${n} min)`}` : 'unknown', box = b => `${b.count}${b.count ? ` (${b.unread} of them unread, oldest ${b.oldest_min} min)` : ''}`;
       for (const p of s.projects) for (const h of p.homes) out(`${p.project} home ${h.home}${h.own ? ' (this home)' : ''}: last push ${h.last_push || 'unknown'}, last poll ${ago(h.last_poll, h.heartbeat_min)}`
-        + (h.own ? '' : `, holds mail ${h.holds?.['mail.jsonl'] ?? 'unknown'} of our ${h.ours['mail.jsonl'] ?? 0}, our mail unread there ${box(h.unread_there)}, waiting here ${box(h.waiting_here)}${h.gone ? ' (gone)' : ''}`));
+        + (h.own ? '' : `, has ${h.holds?.['mail.jsonl'] ?? 'unknown'} of our mail log's ${h.ours['mail.jsonl'] ?? 0} entries, our mail not acknowledged there ${box(h.unacked_there)}, waiting here ${box(h.waiting_here)}${h.gone ? ' (gone)' : ''}`));
       for (const p of s.projects.filter(x => x.error)) out(`${p.project}: no home rows (${p.error})`);
-      for (const b of s.broken) out(`broken: ${b.project} ${b.why}`);
+      for (const b of s.broken) out(`${b.rule === 'mail' ? 'late' : 'broken'}: ${b.project} ${b.why}`);
       return s.broken.length ? 1 : 0;
     }
     if (sub === 'reconcile') {   // S5: the likely duplicate pairs across homes -> one owner card each; the answered cards apply first

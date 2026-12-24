@@ -340,8 +340,9 @@ rule (it is not in the summary's `ran:` list); every other check runs it. The fl
 - The daily report's "Rule register" section: `rules with no check: n` (rows of class `unchecked` + sentences with no row, each
   listed), the rows it followed, the rotten rows (a quote no longer in its source, with the edited sentence when one is near), the
   rows with no guarantor, the breaches per row in 7 days (the new findings of its slop guarantor in the week's stored checks, one
-  per fingerprint) and the deferrals that came due: a K22 deferral in the tree whose cited record is done or dropped, each with its
-  brief "do the deferred removal". The digest line ends `rules with no check: n`.
+  per fingerprint, less the BLOCK findings that came to main as they were: a waiver let them in, or the check was wrong) and
+  the deferrals that came due: a K22 deferral in the tree whose cited record is done or dropped, each with its brief "do the
+  deferred removal". The digest line ends `rules with no check: n`.
 - K26 (WARN) on a diff: a new sentence in a `CLAUDE.md`, an `AGENTS.md` or a repo source that no row covers. Say how it is checked
   (a row), or mark it unchecked. With no register every new sentence is one; the register's rows enter the rule-set hash.
 

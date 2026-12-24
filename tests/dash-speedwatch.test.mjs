@@ -15,8 +15,8 @@ import cp from 'node:child_process';
 import dc from 'node:diagnostics_channel';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
-import { causeOf } from '../engine/lib/speedfix.mjs';
+import { speedwatch, countsOf, cmdOf, leadOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { causeOf, breachWords } from '../engine/lib/speedfix.mjs';
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
@@ -70,10 +70,23 @@ test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 
   // a tick ms + 10 after the last one is ms late; the 20 ms sleep's timer is due after the 10 ms ticker's next run, so that run reads it
   const planted = async ms => { pt += ms + 10; cpu += ms; await sleep(20); t += MIN; return over(); };
   try {
-    await planted(300);
+    over(); await planted(300);   // the first: the start's minute, judged by no loop budget
     { const v = await planted(150); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
     for (const ms of [150, 150]) await planted(ms);
     { const v = await planted(150); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
+  } finally { await sw.stop(); }
+});
+
+// the start loads every module and folds every log: 0.7 to 1.2 s in a few blocks, once. After each update of Norn the header read "slow: loop max ms" for 15 minutes and
+// "loop over" for 3 hours, with nothing slow since
+test('the minute of the start is judged by no loop budget; the same blocks a minute later are', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  const minute = async (n, ms) => { for (let i = 0; i < n; i++) { pt += ms + 10; cpu += ms; await sleep(20); } t += MIN; const vs = sw.evaluate(); return ['loop_max_ms', 'loop_over'].map(k => vs.find(v => v.budget === k)).map(v => [v.value, v.over]); };
+  try {
+    assert.deepEqual(await minute(5, 662), [[null, false], [null, false]]); assert.equal(sw.strip().state, 'ok');
+    assert.deepEqual(await minute(1, 120), [[120, false], [1, false]], 'nor does it count later');
+    assert.deepEqual(await minute(5, 662), [[662, true], [6, true]]); assert.equal(sw.strip().state, 'slow');
   } finally { await sw.stop(); }
 });
 
@@ -84,7 +97,7 @@ test('a 300 ms late tick with CPU used opens loop_max_ms; the same lateness with
   let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
   const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu }), sleep = ms => new Promise(r => setTimeout(r, ms));
   try {
-    pt += 310; await sleep(20); t += MIN;
+    sw.evaluate(); pt += 310; await sleep(20); t += MIN;
     assert.deepEqual(loopBreach(sw.evaluate()), [], 'starved: no loop breach');
     assert.deepEqual([sw.view().starved.n, sw.breaches().length], [1, 0]);
     pt += 310; cpu += 300; await sleep(20); t += MIN;
@@ -134,7 +147,7 @@ test('a 300 ms late tick with 10 ms of main-thread CPU and 400 ms of process CPU
   process.cpuUsage = () => ({ user: all * 1000, system: 0 }); process.threadCpuUsage = () => ({ user: thread * 1000, system: 0 });
   const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, onStall: r => rows.push(r) });
   try {
-    pt += 310; thread += 10; all += 400; await sleep(20); sw.check(); t += MIN;
+    sw.evaluate(); pt += 310; thread += 10; all += 400; await sleep(20); sw.check(); t += MIN;
     assert.deepEqual(rows.map(r => [r.ms, r.cpu_ms, r.starved]), [[300, 10, true]]);
     assert.deepEqual([loopBreach(sw.evaluate()), sw.view().starved.n], [[], 1]);
   } finally { process.cpuUsage = p0; process.threadCpuUsage = t0; await sw.stop(); }
@@ -146,12 +159,24 @@ test('a step waiting on a promise through a planted block is not in steps, a ste
   let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0, release;
   const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu, onStall: r => rows.push(r) }), sleep = ms => new Promise(r => setTimeout(r, ms));
   try {
-    const waits = sw.step('waits', () => new Promise(r => { release = r; }));
+    sw.evaluate(); const waits = sw.step('waits', () => new Promise(r => { release = r; }));
     sw.step('blocks', () => { const a = performance.now(); while (performance.now() - a < 300) { /* the planted block */ } });
     pt += 310; cpu += 300; await sleep(20); sw.check(); release(); await waits; t += MIN;
     assert.deepEqual(rows.map(r => [r.steps, r.waiting]), [[['blocks'], ['waits']]], JSON.stringify(rows));
     const b = loopBreach(sw.evaluate())[0]; assert.ok(b, 'the own block opens a loop breach');
     assert.deepEqual(causeOf({ budget: b.budget, route: null }, sw.causes()).cause.steps, ['blocks']);
+  } finally { await sw.stop(); }
+});
+
+// no budget judges the minute of the start, yet its block stood as the cause of a breach open since before the restart, and a fix run was queued on it
+test('a block in the minute of the start is in the stall log and is no cause of an open breach; the same block a minute later is', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
+  const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu, onStall: r => rows.push(r.steps) });
+  const block = async () => { sw.step('blocks', () => { const a = performance.now(); while (performance.now() - a < 300) { /* the planted block */ } }); pt += 310; cpu += 300; await new Promise(r => setTimeout(r, 20)); sw.check(); };
+  const cause = () => causeOf({ budget: 'loop_max_ms', route: null }, sw.causes()).cause?.steps ?? null;
+  try {
+    await block(); t += MIN; sw.evaluate(); assert.deepEqual([rows, cause()], [[['blocks']], null]);
+    await block(); assert.deepEqual([rows, cause()], [[['blocks'], ['blocks']], ['blocks']]);
   } finally { await sw.stop(); }
 });
 
@@ -197,7 +222,7 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl; it
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual(sp, { state: 'ok', worst: null }, 'nothing over now: no worst (slow-now S2)');
     const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
-    assert.ok(row?.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms) since '), JSON.stringify(row));
+    assert.equal(row?.title, '/api/lanes p95_ms 2300 ms when last measured (budget 200 ms)', JSON.stringify(row));
     assert.deepEqual([row.value, row.worst, row.limit, row.since], [2300, 2300, 200, at], 'the Inbox row still leads with the open breach');
     const sw = f.app.speed; for (let i = 0; i <= BUDGETS.alert.min_answers; i++) sw.answer('/api/lanes', { ms: 900, bytes: 100, starts: 0, log_reads: 0 });
     sw.evaluate({ count: 0, p99: 0, max: 0, over: 0 });
@@ -219,7 +244,7 @@ test('event() opens a non-budget breach in dash-speed.jsonl; it clears after cle
     assert.deepEqual(sw.view().open.map(b => [b.budget, b.value, b.limit, b.since]), [['parity', 1, 0, new Date(t).toISOString()]]);
     const sw2 = speedwatch({ file, evalMs: 0, clock: () => t }); await sw2.ready;
     assert.deepEqual(sw2.breaches().map(b => b.budget), ['parity'], 'a restart reads it back open');
-    assert.equal(sw2.strip().state, 'slow', 'an event breach has no window: open is over now'); await sw2.stop();
+    assert.equal(sw2.breaches()[0].over_now, true, 'an event breach has no window: open is over now'); await sw2.stop();
     t += 20 * 60 * MIN; sw.event('parity', { value: 1, limit: 0, unit: 'n', project: 'kestrel' }); sw.evaluate();
     t += 20 * 60 * MIN; sw.evaluate(); await sw.flushed();
     assert.deepEqual(sw.breaches().map(b => b.budget), ['parity'], 'a new event keeps it open past 24 h from its open');
@@ -275,18 +300,21 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), o
     await f.restart();
     const items = (await f.get('/api/inbox?project=kestrel')).data.items.filter(i => i.type === 'speed');
     assert.equal(items.length, 1, JSON.stringify(items));
-    assert.ok(items[0].title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)') && items[0].title.endsWith('and 1 more budget, not over now'), items[0].title);   // after a restart nothing is measured yet
-    assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms (budget 1000 ms)']);
+    assert.deepEqual([items[0].title, items[0].since, items[0].more], ['/api/lanes p95_ms 2300 ms when last measured (budget 200 ms)', at, ' and 1 more, not over now']);   // after a restart nothing is measured yet
+    assert.deepEqual(items[0].others, [{ words: '/api/strip max_ms 1500 ms when last measured (budget 1000 ms)', measured_at: null }]);
     const ib = (await f.get('/api/inbox?project=kestrel')).data;
     assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')) + 1, 'the speed row is one need, not one per budget');
     assert.equal(needsYou(items), 1);
     const html = inboxPanel('needs', { items }, { now: Date.now() });
     assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /Nothing needs you/);
-    // the title counts what is over now apart from what only was: a breach of the daily bench is over while it is open
-    const title = async more => { fs.appendFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), more.join('\n') + '\n'); await f.restart(); return (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed').title; };
-    assert.match(await title([row('decay /api/home', '/api/home', 300, 100), row('decay /api/usage', '/api/usage', 40, 20)]), /^\/api\/home .* and 3 more budgets, 1 of them over now$/);
+    // the title counts what is over now apart from what only was; what the daily bench found is of its night, never of now
+    const title = async more => { fs.appendFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), more.join('\n') + '\n'); await f.restart(); const i = (await f.get('/api/inbox?project=kestrel')).data.items.find(x => x.type === 'speed'); return i.title + i.more; };
+    const bench = (route, value, limit, median) => JSON.stringify({ ...JSON.parse(row(`decay ${route}`, route, value, limit)), why: `${route} median ${value} ms, more than 25 % over its 7-day median ${median} ms`, run: at });
+    assert.match(await title([bench('/api/home', 300, 100, 80), bench('/api/usage', 40, 20, 16)]), /^\/api\/lanes p95_ms 2300 ms when last measured .* and 3 more, not over now$/);
+    assert.match(await title([row('parity', null, 1, 0), row('parity 2', null, 1, 0)]), /^The dashboard.* now .* and 5 more, 1 of them over now$/);
     const clear = b => JSON.stringify({ ev: 'clear', at, budget: b });
-    assert.match(await title([clear('/api/lanes p95_ms'), clear('/api/strip max_ms')]), /^\/api\/home .* and 1 more budget over now$/);
+    assert.equal(await title([clear('/api/lanes p95_ms'), clear('/api/strip max_ms'), clear('parity'), clear('parity 2')]), 'daily bench: /api/home median 300 ms, more than 25 % over its 7-day median 80 ms and 1 more, not over now');
+    assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok', 'no "slow:" in the header');
   } finally { await f.done(); }
 });
 
@@ -298,9 +326,9 @@ test('the Context flags are ONE Inbox information row per project (the worst in 
   try {
     const before = (await f.get('/api/inbox?project=kestrel')).data;
     assert.ok(!before.items.some(i => i.type === 'context'), 'no view kept: no row');
-    const flags = { worker: [{ kind: 'never', key: 'worker', never_tokens: 25200, words: 'worker workers load 25.2k tokens per run that 126 runs never called (59 % of turn 1), about $29 a week at API list prices' }],
+    const flags = { worker: [{ kind: 'never', key: 'worker', never_tokens: 25200, words: 'workers load 25.2k tokens per run that 126 runs never called (59 % of turn 1), about $29 a week at API list prices' }],
       checkin: [{ kind: 'dropped', key: 'checkin', what: 'tool', name: 'WebFetch', words: 'checkin runs called tool WebFetch that was not loaded (2 runs, 3 calls)' },
-        { kind: 'above', key: 'checkin', name: 'C:/w/repo/CLAUDE.md', words: 'checkin sessions load C:/w/repo/CLAUDE.md from a folder above the project (1.2k tokens)' }] };
+        { kind: 'above', key: 'checkin', name: 'C:/w/repo/CLAUDE.md', words: 'checkin sessions load C:/w/repo/CLAUDE.md from a folder above the one they run in (1.2k tokens)' }] };
     fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], ages: [], v: { project: 'kestrel', rows: [], hints: [], suggest: [], findings: [], rules: null, measured: { roles: [], parts: {}, items: {}, flags } } }));
     assert.equal((await f.get('/api/instructions?project=kestrel')).status, 200);
     const ib = (await f.get('/api/inbox?project=kestrel')).data, rows = ib.items.filter(i => i.type === 'context');
@@ -389,6 +417,17 @@ test('an open breach over now on a judged window: strip() says slow and names it
   } finally { await sw.stop(); }
 });
 
+// live: "5 of them over now" stood above a list that gave 11 of 18 budgets a value "now" over the budget; one of those values was 17 days old
+test('a breach says "now" for the value of a window that judged it; with no answer or too few it says when last measured', async () => {
+  const { sw, ask, next } = slowNow(), said = () => { sw.evaluate(QUIET); return breachWords(sw.breaches().find(b => b.budget === P95)); };
+  try {
+    ask(N + 1, 200); sw.evaluate(QUIET); next(); ask(N, 60); assert.equal(said(), '/api/strip p95_ms 60 ms now, worst 200 ms (budget 50 ms)', 'over now');
+    next(); assert.equal(said(), '/api/strip p95_ms 60 ms when last measured, worst 200 ms (budget 50 ms)', 'no answer in the window');
+    ask(4, 90); assert.equal(said(), '/api/strip p95_ms 90 ms when last measured, worst 200 ms (budget 50 ms)', '4 answers judge nothing');
+    next(); ask(N, 10); assert.equal(said(), '/api/strip p95_ms 10 ms now, worst 200 ms (budget 50 ms)', 'judged under');
+  } finally { await sw.stop(); }
+});
+
 test('two open breaches, only one over now: the word names that one', async () => {
   const { sw, ask, word, next } = slowNow();
   try {
@@ -434,13 +473,27 @@ test('judged-under windows for clear_h clear it, with thin windows between them'
   } finally { await sw.stop(); }
 });
 
-test('a process budget over now still says slow', async () => {
+// live: "slow: other 2 (budget 0)" was two log reads, while the loop had been blocked 59 times and a route took 3x its time: a count over a budget of 0 was infinitely
+// far over it, so it always led
+test('only a time over now puts "slow" in the header: log reads over a budget of 0 do not, alone or beside a slow route; the Inbox says what they count', async () => {
+  const { sw, ask, word, next } = slowNow(), read = () => { for (let i = 0; i < 3; i++) sw.answer('other', { ms: 5, bytes: 100, starts: 0, log_reads: 2 }, '/api/x'); };
+  try {
+    read(); sw.evaluate(QUIET);
+    assert.deepEqual(sw.breaches().map(b => [b.budget, b.over_now]), [['other log_reads', true]]);
+    assert.deepEqual([word(), breachWords(leadOf(sw.breaches()))], ['ok', 'other: 2 log reads now (budget 0)']);
+    next(); read(); ask(N + 1, 60); sw.evaluate(QUIET);
+    assert.deepEqual([word(), leadOf(sw.breaches()).budget], [P95, P95], '60 ms over a budget of 50 leads two log reads over one of 0');
+    for (const v of sw.evaluate(QUIET).filter(x => x.unit === 'n')) assert.match(breachWords({ ...v, value: 2, worst: 5, limit: 1 }), /^(\/api\/[\w/]+|other|The dashboard): 2 [a-z ]+s (now|when last measured), worst 5 \(budget 1\)$/, v.budget);
+  } finally { await sw.stop(); }
+});
+
+test('a process budget over now says slow when it is a time; memory over its own does not', async () => {
   let rss = 500;
   const { sw, isOpen, word } = slowNow({ memory: () => ({ rss: rss * 1048576, heapUsed: 0 }) });
   try {
     for (let i = 0; i < 3; i++) sw.evaluate(QUIET);
-    assert.equal(word(), 'rss_mb', 'over its own rss_samples now: slow');
-    rss = 160; sw.evaluate(QUIET); assert.equal(word(), 'ok', 'under now: no word'); assert.ok(isOpen('rss_mb'));
+    assert.deepEqual([word(), leadOf(sw.breaches())?.budget], ['ok', 'rss_mb'], 'memory over now: the Inbox leads with it, the header does not call it slow');
+    rss = 160; sw.evaluate(QUIET); assert.ok(isOpen('rss_mb'));
     sw.evaluate({ count: 0, p99: 0, max: 300, over: 1 }); assert.equal(word(), 'loop_max_ms', "the loop's own block over now: slow");
   } finally { await sw.stop(); }
 });

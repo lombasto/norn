@@ -18,6 +18,7 @@ import { main } from '../engine/bin/norn.mjs';
 import { settingsFor, sectionOf, withDefaults, applySettings, POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { homeEvents, renderThread, chatHead } from '../engine/dash/home.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { localMidnight } from '../engine/lib/clock.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 const MIN = 60000;
@@ -296,7 +297,7 @@ test('C5 cost: per-turn tokens (never the repeated per-message usage), per-proce
     { ts: `${day}T09:00:00Z`, kind: 'stop', why: 'idle' }, { ts: `${day}T10:00:00Z`, kind: 'start', model: 'opus' },
     { ts: `${day}T10:00:01Z`, kind: 'session', model: 'claude-fable-5-2' },   // the resolved model prices this process's turns
     { ts: `${day}T10:00:02Z`, kind: 'turn', cost_usd: 0.02, usage: u(20000) }];   // a new process: its own total
-  const c = chatCost(L, { day, perPct: 0.5 });
+  const c = chatCost(L, { since: Date.parse(day), perPct: 0.5 });
   assert.equal(c.turns, 3);
   assert.equal(c.tokens, (10 + 40000 + 10000 + 5) + (10 + 60000 + 5) + (10 + 20000 + 5));
   assert.equal(Math.round(c.usd * 1000) / 1000, 0.05);
@@ -304,7 +305,10 @@ test('C5 cost: per-turn tokens (never the repeated per-message usage), per-proce
   const opus = (10 * 4 + 5 * 20 + 40000 * 0.2 + 10000 * 8) + (10 * 4 + 5 * 20 + 60000 * 0.2), fable = 10 * 8 + 5 * 40 + 20000 * 0.2;
   assert.equal(Math.round(c.weekly_pct * 1e9), Math.round((opus + fable) / 1e6 / 0.5 * 1e9));
   assert.equal(c.estimate, true);
-  assert.equal(chatCost(L, { day }).weekly_pct, null, 'no calibration: no %');
+  assert.equal(chatCost(L, { since: Date.parse(day) }).weekly_pct, null, 'no calibration: no %');
+  // /cost began "chat today" at the UTC day: in UTC-6 it said 0 turns every evening from 18:00 on
+  const midnight = localMidnight(), turnAt = ms => ({ ts: new Date(ms).toISOString(), kind: 'turn' });
+  assert.equal(chatCost([turnAt(midnight - 1000), turnAt(midnight), turnAt(midnight + 1000)]).turns, 2, 'left out, it counts from this PC\'s midnight');
   const html = chatHead({ cost: { ...c, weekly_pct: 0.12 } });
   assert.match(html, /chat today[^<]*130\.0k tokens[^<]*~0\.12 % of the week[^<]*3 turns/);
   const none = chatHead({ cost: { turns: 0, tokens: 0, usd: 0, weekly_pct: null } });
@@ -319,7 +323,7 @@ test('C5 the fake chat reports per-turn usage on the turn line and a per-process
     assert.deepEqual(turns.map(t => t.cost_usd), [0.001, 0.002]);
     assert.deepEqual(turns[1].usage, { input: 10, cache_read: 2000, cache_write: 0, output: 5 });
     assert.equal(lines(p).filter(l => l.kind === 'usage').length, 4, 'two lines per model call (thinking + text), one usage each');
-    const c = chatCost(lines(p), { day: new Date().toISOString().slice(0, 10) });
+    const c = chatCost(lines(p));
     assert.equal(c.turns, 2); assert.equal(Math.round(c.usd * 1000) / 1000, 0.002);
     assert.equal(c.tokens, (10 + 1000 + 5) + (10 + 2000 + 5));
   } finally { await chat.close(); }

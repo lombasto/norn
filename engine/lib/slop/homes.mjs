@@ -37,20 +37,31 @@ export function folderOf(paths) {
   return dirs[0].slice(0, n).join('/');
 }
 
+/** the stored checks' new findings since a time, one per fingerprint -> [{ id (its guarantor's), run, at, would (a shadow finding), f }] (unrun: the slop rule could not run, it found nothing) */
+export function newFindings(checks, since) {
+  const fps = new Set();
+  return checks.filter(c => Date.parse(c?.at) >= since).flatMap(c => (c.findings || []).filter(f => f.new !== false && !f.unrun && f.rule && !fps.has(f.fp) && fps.add(f.fp))
+    .map(f => ({ id: String(f.rule).split('/')[0], run: c.run ?? c.branch ?? null, at: c.at, would: !!f.shadow, f })));
+}
+/** what the records of the last BREAK_DAYS days hold for each guarantor -> Map(id -> [{ run, at, would }]): the one reading of the breaks join and of Docs > Guarantors */
+export function firedOf({ refusals = [], checks = [], now = Date.now() } = {}) {
+  const since = now - BREAK_DAYS * DAY, hooks = refusals.filter(r => r?.rule && Date.parse(r.at) >= since).map(r => ({ id: r.rule, run: r.run ?? null, at: r.at, would: !!r.watch }));
+  return Map.groupBy([...hooks, ...newFindings(checks, since)], e => e.id);
+}
+
 /**
  * the breaks join: ledger rules + the records -> the same rules, each whose guarantor leaves a record (a hook: scope refusals; slop: the
- * stored checks' findings, one per fingerprint) with breaks (stopped in `days`), would (a watch hook / shadow slop finding: would have
- * stopped), last { run, at } (the newest break) and broke (its runs, capped). A rule no record can speak for keeps no breaks: not measured.
+ * findings of host.mjs breakChecks, one per fingerprint) with breaks (stopped in BREAK_DAYS days), would (a watch hook / shadow slop finding: would have
+ * stopped), last { run, at } (the newest break) and broke (its runs, capped). A rule no record can speak for (no such guarantor, or every
+ * check of it off or gone and nothing kept from before) keeps no breaks: not measured.
  */
-export function joinBreaks(rules, { refusals = [], checks = [], now = Date.now(), days = BREAK_DAYS } = {}) {
-  const since = now - days * DAY, ev = new Map(), put = (id, e) => { if (!ev.has(id)) ev.set(id, []); ev.get(id).push(e); };
-  for (const r of refusals) if (r?.rule && Date.parse(r.at) >= since) put(r.rule, { run: r.run ?? null, at: r.at, would: !!r.watch });
-  const fps = new Set();
-  for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && f.rule && !fps.has(f.fp)) { fps.add(f.fp); put(String(f.rule).split('/')[0], { run: c.run ?? c.branch ?? null, at: c.at, would: !!f.shadow }); }
+export function joinBreaks(rules, records = {}) {
+  const ev = firedOf(records);
   return rules.map(r => {
     const g = r.register?.guarantor;
     if (!g?.ids?.length || !['hook', 'slop'].includes(g.kind)) return r;
     const es = g.ids.flatMap(id => ev.get(id) || []), hits = es.filter(e => !e.would).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    if (!es.length && !r.register.on && !(r.register.ids || []).some(i => i.mode === 'watch')) return r;
     return { ...r, breaks: hits.length, would: es.length - hits.length, ...(hits.length ? { last: { run: hits[0].run, at: hits[0].at }, broke: [...new Set(hits.map(e => e.run).filter(Boolean))].slice(0, BROKE_CAP) } : {}) };
   });
 }
@@ -72,18 +83,18 @@ const homePlace = (r, note) => placeOf(r.home?.path ?? '', r.home?.line ?? null,
 const rec = (o, home, rule) => ({ ...advisory({ phase: 'P3', check: 'H5', source: SOURCE, ...o, key: home }), home, ...(rule ? { rule } : {}) });
 
 /** the tokens a rule costs per run where it lives (s.5's last paragraph): root = its tokens every run; nested = x the measured share of runs
- *  that loaded the file (row.turn1); on demand = x its reads per day (row.reads_day) -> { load, tokens, per_run | null (not measured), per_day? } */
+ *  that loaded the file (row.record); on demand = x its reads per day (row.reads_day) -> { load, tokens, per_run | null (not measured), per_day? } */
 function costOf(r, row) {
   const tokens = tokensOf(r.text), load = row?.load ?? null;
   if (load === 'session') return { load, tokens, per_run: tokens };
-  if (load === 'on-read') return { load, tokens, per_run: row.turn1?.runs ? Math.round(tokens * row.turn1.loaded / row.turn1.runs) : null };
+  if (load === 'on-read') return { load, tokens, per_run: row.record?.runs ? Math.round(tokens * row.record.loaded / row.record.runs) : null };
   if (load === 'on-demand') return { load, tokens, per_run: null, per_day: Number.isFinite(row.reads_day) ? Math.round(tokens * row.reads_day) : null };
   return { load, tokens, per_run: null };
 }
 
 /**
  * m: { rules (ledger rules, after joinBreaks; r.hard: its home line sits in a hard-stop / safety section), rows (the view's rows: load,
- * folder, turn1, measures.sections [[line, tokens, age, cold]]), checks (the scan's findings: its home checks 24-28 are taken as they
+ * folder, record, measures.sections [[line, tokens, age, cold]]), checks (the scan's findings: its home checks 24-28 are taken as they
  * are), folders ({ F: files tracked under F }), runs (the per-run record [{ run, files: changed, loaded: instruction files }] | null =
  * not measured), guarantors ({ id: { off_since, fixture: 'green' | 'red', replay: bool (inside PROVE), findings, waived } } - an id with no
  * entry is not measured), days (the window of runs), now }

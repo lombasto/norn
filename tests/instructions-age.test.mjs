@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { discover, lineDates, paragraphs, statedDates, confirmations, instructionsView, applySuggestion, lineAges, sectionsOf } from '../engine/lib/instructions.mjs';
+import { discover, lineDates, paragraphs, statedDates, confirmations, instructionsView, applySuggestion, lineAges, sectionsOf, lint } from '../engine/lib/instructions.mjs';
 import { cliPlan } from '../engine/lib/chatact.mjs';
 
 after(cleanTmp);
@@ -98,6 +98,8 @@ test('paragraph ages + STALE: older than stale_days and never confirmed, or citi
   assert.ok([...conf.values()].length === 1);
   ps = paragraphs(text, dates, { items, now: NOW, staleDays: 30, confirms: conf, file: cm.path });
   assert.equal(P(/^Old rule/).stale, false); assert.equal(P(/^Old rule/).confirmed, true); assert.equal(P(/^Old rule/).age_days, 0);
+  ps = paragraphs(text, dates, { items, now: NOW, staleDays: 30, confirms: new Map([[[...conf.keys()][0], new Date(NOW - 40 * 86400e3).toISOString()]]), file: cm.path });
+  assert.equal(P(/^Old rule/).why, 'older than 30 d (40 d since its confirmation)', 'a confirmation too old: not "never confirmed"');
   const bad = spawnSync(process.execPath, [META, 'instructions', 'confirm', `${cm.path}#pdeadbeef`, '--project', f.pf, '--as', 'owner'], { env, encoding: 'utf8' });
   assert.equal(bad.status, 2); assert.match(bad.stderr, /no paragraph/);
 });
@@ -159,6 +161,18 @@ test('suggest: stale, duplicated, superseded, one-role and large classes ranked 
   assert.equal(j.status, 0, j.stderr); assert.ok(JSON.parse(j.stdout).suggest.some(x => x.class === 'stale'));
   const t = spawnSync(process.execPath, [META, 'instructions', 'suggest', '--project', f.pf], { env, encoding: 'utf8' });
   assert.equal(t.status, 0, t.stderr); assert.match(t.stdout, /saved \/ day/); assert.match(t.stdout, /^@@ /m);
+});
+
+// 6 paragraphs of two twin files stood as 12 offers, each copy with "keep one copy, delete this one", and a 33-day-old agent file was offered without its name and description
+test('the offers never take the last copy of a paragraph, nor the header of a file; AGENTS.md and CLAUDE.md of one folder are no duplicates of each other', () => {
+  const f = fx(), v = instructionsView(f.p, { home: f.home, machine: f.machine, now: NOW }), dup = v.suggest.filter(x => x.class === 'duplicate');
+  assert.deepEqual(dup.map(x => path.basename(x.places[0].file)), ['other.md'], 'the copy every session loads stays');
+  assert.deepEqual(paragraphs('---\nname: x\ndescription: does one thing\n---\nIntro line.\n\nSecond.\n', null).map(p => [p.line, p.end, p.head]), [[5, 5, 'Intro line.'], [7, 7, 'Second.']]);
+  assert.deepEqual(paragraphs('---\n\nno header, a rule line\n', null).map(p => p.line), [1, 3], 'a line of dashes that nothing closes is text');
+  const dir = mkTmp('meta-twin-'), rows = ['AGENTS.md', 'CLAUDE.md', 'NOTES.md'].map((n, i) => ({ id: `f${i}`, name: n, path: w(path.join(dir, n), `# T\n\n${DUP}\n`), exists: true, chars: 300 }));
+  const found = rs => lint(rs).filter(h => h.kind === 'duplicate').map(h => h.places.map(p => path.basename(p.file)));
+  assert.deepEqual(found(rows.slice(0, 2)), [], 'no session reads both');
+  assert.deepEqual(found(rows), [['CLAUDE.md', 'NOTES.md'], ['NOTES.md', 'CLAUDE.md']], 'a third file is one');
 });
 
 test('apply: through the chat\'s tap tier only (suggest read / confirm act / apply tap); the paragraph must be unchanged; user files only by the owner', () => {

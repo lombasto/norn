@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { savingsOf, replay, callsOfRun, formatSavings, storeSavings, tickSavings, savingsFile, weeksFile, laneLine, runLine, weekLine, A_CENTRAL, W } from '../engine/lib/savings.mjs';
+import { savingsOf, rowOf, replay, callsOfRun, formatSavings, storeSavings, tickSavings, savingsFile, weeksFile, laneLine, runLine, weekLine, A_CENTRAL, W } from '../engine/lib/savings.mjs';
 import { savingsCmd } from '../engine/bin/cmd/quality.mjs';
 
 after(cleanTmp);
+process.env.TZ = 'UTC';   // the rows name local days
 const L = o => JSON.stringify(o), T0 = Date.parse('2026-11-20T10:00:00Z'), iso = s => new Date(T0 + s * 1000).toISOString();
 const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ''} ${a} != ${b}`);
 // one call: [second, cache_read, cache_create, input, output, tools?] -> transcript lines (tools: [[name, file_path, result text]])
@@ -104,8 +105,9 @@ test('drop removes the hand-off tail a shell heredoc writes (the trace keeps 400
 test('a run that resumes its predecessor\'s session is out of priced_ratio: its CLI cost covers the whole session', () => {
   const dir = mkTmp('savings-ratio-'), runs = chain(dir);
   runs[1].data.session_id = runs[0].data.session_id; runs[1].end.cost_usd = 1 + 0.22308;   // the CLI's figure: RUN-1's $1 again + its own
-  const p = savingsOf([{ project: 'p', items: runs }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
+  const s = savingsOf([{ project: 'p', items: runs }], { now: NOW, projectsDir: path.join(dir, 'none') }), p = s.projects[0];
   assert.equal(p.cli_usd, 2); close(p.priced_ratio, (0.24408 + 0.13048) / 2, 'RUN-1 and RUN-3 against their $1 each');
+  assert.match(formatSavings(s), /The work cost \$0\.60 in 3 runs\.[^]*priced \/ CLI cost: 0\.187, both over the runs with a CLI cost of their own \(the price table is an estimate; the CLI's own figure \$2\.00\)/);
 });
 
 test('a run with no transcript counts in unmeasured', () => {
@@ -123,7 +125,7 @@ test('`net` = `saved` - check-in cost, negative shown as it is', () => {
   close(p.checkins.usd, (40 + 20000 + 4000000) / 1e6); assert.equal(p.checkins.ticks, 1);
   for (const k of ['low', 'central', 'high']) close(p.net[k], p.saved[k] - p.checkins.usd, k);
   assert.ok(p.net.central < 0);
-  assert.match(formatSavings(s), /check-ins cost \$4\.02 \(1\) · net about -\$4 \(/);
+  assert.match(formatSavings(s), /check-ins cost \$4\.02 \(1\) · net about -\$4 \([^]* · 2 pieces of work, 1 continued in a later run\n/);
   assert.deepEqual(p.counts, { pieces: 2, chained: 1, auto_resumes: 1, refused: { cap: 1 }, slop_resumes: 0, orders: { no_new_step: 1, handoff: 0 }, alarms: { raised: 1, ruled: { mail: 1 } } });
 });
 
@@ -183,24 +185,41 @@ test('a unit row carries per_run for each of its runs', () => {
   close(u.per_run.reduce((a, r) => a + r.plain_usd, 0), u.plain_usd, 'the central plain cost, split by run');
 });
 
-test('laneLine sums a lane\'s two stages and keeps the range', () => {
+// an opened lane read its cost to date and right below it a smaller sum of "72 sessions": two totals, the second of the last 7 days
+test('laneLine names the days it covers, sums a lane\'s two stages and keeps the range', () => {
   const d1 = mkTmp('savings-lane-'), d2 = mkTmp('savings-lane2-'), t = transcript(path.join(d1, 't', 'o.jsonl'), [[310, 0, 20000, 10, 1000], [320, 20000, 5000, 10, 1000]]);
   const items = [...chain(d1), ...stage2(d2), run('RUN-30', { from: 300, to: 350, lane: 'other', transcript: t })];
-  const p = savingsOf([{ project: 'p', items, state: d1 }], { now: NOW, projectsDir: path.join(d1, 'none') }).projects[0], us = p.units.filter(u => u.lane === 'build');
+  const p = rowOf(savingsOf([{ project: 'p', items, state: d1 }], { now: NOW, projectsDir: path.join(d1, 'none') })), us = p.units.filter(u => u.lane === 'build');
   assert.equal(us.length, 2);
   const lo = us.reduce((a, u) => a + u.plain_low, 0), hi = us.reduce((a, u) => a + u.plain_high, 0), act = 2 * 0.59764;
-  assert.equal(laneLine(p, 'build'), `build: 6 sessions, $1.20. As one plain session per stage about $0.80 (${usd(lo)} to ${usd(hi)}); hand-offs saved about -$0.39 (${usd(lo - act)} to ${usd(hi - act)}). Context peaked at 25k; one session would have reached 40k.`);
-  assert.equal(laneLine(p, 'other'), 'other: 1 session, $0.24 · none: no hand-off');
-  assert.equal(laneLine(p, 'nope'), 'nope: no ended work run with a transcript in this reading');
+  assert.equal(laneLine(p, 'build'), `build, last 7 days: 6 sessions, $1.20. As one plain session per stage about $0.80 (${usd(lo)} to ${usd(hi)}); hand-offs saved about -$0.39 (${usd(lo - act)} to ${usd(hi - act)}). Context peaked at 25k; one session would have reached 40k.`);
+  assert.equal(laneLine(p, 'other'), 'other, last 7 days: 1 session, $0.24 · none: no hand-off');
+  assert.equal(laneLine(p, 'nope'), 'nope, last 7 days: no ended work run with a transcript');
 });
 
-test('runLine of a unit\'s first session and of a one-session unit reads none: no hand-off', () => {
+// RUN-2050 handed its work to RUN-2059 and read "none: no hand-off": every first session did
+test('runLine: only a unit of one session reads none: no hand-off; the first of more reads its own part of the plain session, less the hand-off it wrote', () => {
   const dir = mkTmp('savings-runline-'), t = transcript(path.join(dir, 't', 'o.jsonl'), [[310, 0, 20000, 10, 1000], [320, 20000, 5000, 10, 1000]]);
   const p = savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-30', { from: 300, to: 350, lane: 'other', transcript: t })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
-  assert.equal(runLine(p, 'RUN-1'), 'RUN-1 (build | S1, session 1 of 3): cost $0.24 · none: no hand-off');
+  assert.equal(runLine(p, 'RUN-1'), 'RUN-1 (build | S1, session 1 of 3): cost $0.24; its calls in one plain session about $0.24 ($0.24 to $0.24): saved about $0.00 ($0.00 to $0.00)');
   assert.equal(runLine(p, 'RUN-30'), 'RUN-30 (other | S1, session 1 of 1): cost $0.24 · none: no hand-off');
   const r = p.units.find(u => u.lane === 'build').per_run[1];
   assert.equal(runLine(p, 'RUN-2'), `RUN-2 (build | S1, session 2 of 3): cost $0.22; its calls in one plain session about $0.11 (${usd(r.plain_low)} to ${usd(r.plain_high)}): saved about -$0.11 (${usd(r.plain_low - r.actual_usd)} to ${usd(r.plain_high - r.actual_usd)})`);
+  // the second call writes the hand-off, the third ends the run: $0.07 of its $0.25, which one plain session does not spend
+  const wrote = transcript(path.join(dir, 't', 'w.jsonl'), [[410, 0, 20000, 10, 1000], [420, 20000, 5000, 10, 1000, [['Write', path.join(dir, 'HANDOFF.md'), 'ok']]], [430, 26010, 0, 10, 50]]);
+  const next = transcript(path.join(dir, 't', 'n.jsonl'), [[510, 0, 15000, 10, 500]]), o = { lane: 'hand' };
+  const q = savingsOf([{ project: 'p', items: [run('RUN-41', { ...o, from: 400, to: 450, outcome: 'handoff', transcript: wrote }), run('RUN-42', { ...o, from: 500, to: 550, resume_of: 'RUN-41', transcript: next })] }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
+  assert.equal(runLine(q, 'RUN-41'), 'RUN-41 (hand | S1, session 1 of 2): cost $0.25; its calls in one plain session about $0.18 ($0.18 to $0.25): saved about -$0.07 (-$0.07 to $0.00)');
+});
+
+// RUN-1582 read "session 2 of 18" and a saving: it was the lane's second merge of that week, and no merge goes on with another one's work
+test('two merges of one lane are two pieces of work of one session each; a resumed merge is session 2 of its own', () => {
+  const dir = mkTmp('savings-merge-'), t = (n, s) => transcript(path.join(dir, 't', n + '.jsonl'), [[s + 10, 0, 20000, 10, 1000], [s + 20, 20000, 5000, 10, 1000]]);
+  const m = (id, from, o) => run(id, { stage: 'MERGE', from, to: from + 50, transcript: t(id, from), ...o });
+  const p = savingsOf([{ project: 'p', items: [m('RUN-1', 0), m('RUN-2', 100), m('RUN-3', 200, { outcome: 'crash' }), m('RUN-4', 300, { resume_of: 'RUN-3' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
+  assert.deepEqual(p.units.map(u => u.runs.join(' ')).sort(), ['RUN-1', 'RUN-2', 'RUN-3 RUN-4']);
+  assert.equal(runLine(p, 'RUN-2'), 'RUN-2 (build | MERGE, session 1 of 1): cost $0.24 · none: no hand-off');
+  assert.match(runLine(p, 'RUN-4'), /^RUN-4 \(build \| MERGE, session 2 of 2\): cost \$0\.24; its calls in one plain session about /);
 });
 
 test('runLine of a run with no transcript reads not measured', () => {
@@ -210,13 +229,17 @@ test('runLine of a run with no transcript reads not measured', () => {
   assert.equal(runLine(p, 'RUN-99'), 'RUN-99: not in this reading (no ended work run with a transcript)');
 });
 
-// savings S3b (SAVINGS.md 7.3): the dashboard passes the run's end time; the stored reading (its `at`) is up to an hour old
-test('runLine: a run in no unit that ended after the reading reads not read yet; one that ended before it, not in this reading; an unmeasured run, not measured whatever its end time', () => {
-  const dir = mkTmp('savings-runat-'), at = new Date(NOW).toISOString(), after = new Date(NOW + 60e3).toISOString(), before = new Date(NOW - 60e3).toISOString();
-  const p = { ...savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-4', { from: 300, to: 350, lane: 'other' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0], at };
+// savings S3b (SAVINGS.md 7.3): the dashboard passes the run's start and end; the stored reading (its `at`) is up to an hour old and covers the runs of 7 days
+test('runLine: a run in no unit that ended after the reading reads not read yet; one that started before its 7 days, older; an unmeasured run, not measured whatever its times', () => {
+  const dir = mkTmp('savings-runat-'), started = new Date(NOW - 3600e3).toISOString(), after = { started, ended: new Date(NOW + 60e3).toISOString() }, before = { started, ended: new Date(NOW - 60e3).toISOString() };
+  const p = rowOf(savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-4', { from: 300, to: 350, lane: 'other' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }), 'p');
   assert.equal(runLine(p, 'RUN-99', after), 'RUN-99: not read yet (the tick reads the savings hourly)');
   assert.equal(runLine(p, 'RUN-99', before), 'RUN-99: not in this reading (no ended work run with a transcript)');
   for (const t of [after, before, undefined]) assert.equal(runLine(p, 'RUN-4', t), 'RUN-4: not measured (no transcript)');
+  // RUN-1112 ran, ended done and has its transcript: nothing is missing, it is only older than the window
+  const old = new Date(NOW - 8 * 86400e3).toISOString();
+  assert.equal(runLine(p, 'RUN-99', { started: old, ended: old }), 'RUN-99: older than the 7 days this reading covers');
+  assert.equal(rowOf({ projects: [] }, 'p'), null);
 });
 
 const WEEK = { week_to: '2026-11-23T00:00:00.000Z', since: '2026-11-16T00:30:00.000Z', now: '2026-11-23T00:30:00.000Z',
@@ -225,6 +248,7 @@ test('weekLine prints runs, check-ins, saved and net with their ranges', () => {
   assert.equal(weekLine(WEEK), 'Week to 2026-11-23: 97 work runs $130.10, 86 check-ins $21.84. Hand-offs saved about $17 ($3 to $29) against one session per task; net about -$5 (-$19 to +$7).');
   assert.equal(weekLine({ ...WEEK, projects: [{ ...WEEK.projects[0], unmeasured: 2 }] }), weekLine(WEEK) + ' Not measured (2): no transcript.');
   assert.equal(weekLine({ ...WEEK, projects: [{ ...WEEK.projects[0], runs: 0, actual_usd: 0, unmeasured: 0 }] }), 'Week to 2026-11-23: no ended work run with a transcript · check-ins $21.84 (86).');
+  try { process.env.TZ = 'America/Chicago'; assert.match(weekLine(WEEK), /^Week to 2026-11-22: /, 'the day here at which it ended'); } finally { process.env.TZ = 'UTC'; }
 });
 
 test('`norn savings --weeks` prints the stored weeks newest first and reads no transcript; no file: no closed week stored yet', () => {
@@ -244,9 +268,10 @@ test('`--lane` with `--run` is refused', () => {
     const r = cli(['--state', dir, ...a]); assert.equal(r.code, 2, a.join(' ')); assert.match(r.err, /error: --lane, --run, --weeks and --all exclude each other/);
   }
   writeRuns(dir, chain(dir));
-  const at = ['--now', new Date(NOW).toISOString()], p = savingsOf([{ project: path.basename(dir), items: chain(mkTmp('savings-flags2-')) }], { now: NOW }).projects[0];
+  const at = ['--now', new Date(NOW).toISOString()], p = rowOf(savingsOf([{ project: path.basename(dir), items: chain(mkTmp('savings-flags2-')) }], { now: NOW }));
   assert.deepEqual(cli(['--state', dir, ...at, '--lane', 'build']), { code: 0, out: laneLine(p, 'build'), err: '' });
   assert.deepEqual(cli(['--state', dir, ...at, '--run', 'RUN-2']), { code: 0, out: runLine(p, 'RUN-2'), err: '' });
+  assert.equal(cli(['--state', dir, '--now', new Date(NOW + 9 * 86400e3).toISOString(), '--run', 'RUN-2']).out, 'RUN-2: older than the 7 days this reading covers');
   assert.deepEqual(JSON.parse(cli(['--state', dir, ...at, '--lane', 'build', '--json']).out).map(u => u.key), ['build|S1'], 'with --json: the unit rows');
 });
 

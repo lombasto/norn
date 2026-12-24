@@ -92,6 +92,44 @@ test('spend with a running run: ended + running (estimate) + chats; the running 
   assert.match(billingLine({ billing: 'api' }, r.state, { now: r.now + 1000, projectsDir: r.pd }), /\$11\.50 \(2 runs\) \+ \$0\.00 running \+ \$0\.75 chats = \$12\.25; no daily cap/);
 });
 
+// a run that Norn cut off (a forced hand-off, a nudge, a stop) or that crashed has no figure of the CLI's: the spend shown, and the one the cap counts, fell by all it had cost
+test('a run that was cut off keeps its last estimate, marked as one: the spend, the cap and its lane do not fall at its end; a run with no figure at all is counted as left out', () => {
+  const r = root({ chat: false }), log = (at, id, ev, data) => fs.appendFileSync(path.join(r.state, 'runs.jsonl'), JSON.stringify({ ts: iso(at), id, kind: 'run', ev, data }) + '\n');
+  const T = r.now + 60e3, day = () => spendDay(r.stateRoot, T, { projectsDir: r.pd }), says = () => billingLine({ billing: 'api' }, r.state, { now: T, projectsDir: r.pd });
+  const claude = (id, lane, sid) => log(r.now, id, 'start', { kind: 'worker', executor: 'claude', lane, session_id: sid });
+  assert.equal(day().usd, 12.14, 'while it runs: $2 ended + $10.14 running');
+  log(r.now, 'RUN-2', 'end', { exit: 1, outcome: 'handoff', cost_est_usd: 10.144 });
+  let s = day();
+  assert.deepEqual([s.usd, s.ended_usd, s.runs, s.est_runs, s.no_cost_runs, s.live_runs], [12.14, 12.14, 2, 1, 0, 0], 'the same dollars after its end');
+  assert.equal(usageRefusal({ budget: { billing: 'api', api_usd_per_day: 5 }, projectsDir: r.pd }, r.state), 'api spend $12.14 in 24 h >= cap $5.00', 'the cap holds on');
+  assert.match(says(), /api spend last 24 h \$12\.14 \(2 runs, 1 by estimate\) \+ \$0\.00 running = \$12\.14; no daily cap/);
+  // its resume goes on in the same session: the CLI's figure there leaves out the leg that was cut off (five of five pairs on record), so nothing is taken off it
+  claude('RUN-4', 'b', SID); log(r.now, 'RUN-4', 'end', { exit: 0, outcome: 'done', cost_usd: 9.5 });
+  assert.equal(day().usd, 21.64);
+  // a stop and a lost run bring the estimate of their last beat; the end that the sweep writes for the lost run counts nothing twice
+  claude('RUN-5', 'c', 's5'); log(r.now, 'RUN-5', 'kill', { cost_est_usd: 1 });
+  claude('RUN-6', 'c', 's6'); log(r.now, 'RUN-6', 'lost', { cause: 'gone', cost_est_usd: 2 }); log(r.now, 'RUN-6', 'end', { exit: null, outcome: 'crash', outcome_source: 'sweep', cause: 'gone' });
+  assert.deepEqual([day().usd, day().est_runs], [24.64, 3]);
+  // no figure at all: left out of the dollars, and said. A run that never started spent nothing; another CLI's run is not on this account
+  claude('RUN-7', 'c', 's7'); log(r.now, 'RUN-7', 'end', { exit: 1, outcome: 'crash' });
+  claude('RUN-8', 'c', 's8'); log(r.now, 'RUN-8', 'lost', { cause: 'no-start' }); log(r.now, 'RUN-8', 'end', { exit: null, outcome: 'crash', cause: 'no-start' });
+  log(r.now, 'RUN-9', 'start', { kind: 'worker', executor: 'codex', lane: 'c', session_id: 's9' }); log(r.now, 'RUN-9', 'end', { exit: 0, outcome: 'done' });
+  s = day();
+  assert.deepEqual([s.usd, s.runs, s.est_runs, s.no_cost_runs], [24.64, 5, 3, 1]);
+  assert.match(says(), /\$24\.64 \(5 runs, 3 by estimate, without 1 run that recorded no cost\) \+ \$0\.00 running/);
+  const plan = cap => forecastOf({ api: s, budget: { billing: 'api', api_usd_per_day: cap } }).line;
+  assert.deepEqual([plan(0), plan(50), plan(5)], ['API billing: ~$24.64 in the last 24 h (without 1 run that recorded no cost), no daily cap',
+    'API billing: ~$24.64 of the $50.00 daily cap in the last 24 h (without 1 run that recorded no cost)',
+    'API daily cap reached: ~$24.64 of $5.00 in 24 h (without 1 run that recorded no cost) - new Claude work waits'], 'the forecast says it of the same sum');
+  // lost, then alive again: it runs, so its figure is the live one
+  claude('RUN-10', 'd', 's10'); log(r.now, 'RUN-10', 'lost', { cause: 'stale' }); log(r.now, 'RUN-10', 'alive', { why: 'heartbeat' });
+  assert.equal(day().no_cost_runs, 1);
+  const lanes = Object.fromEntries(spendBreakdown(r.stateRoot, { now: T, projectsDir: r.pd })[0].lanes.map(g => [g.lane, g]));
+  assert.deepEqual([lanes.b.total, lanes.b.est, lanes.b.no_cost], [19.64, { today: 1, week: 1, total: 1 }, { today: 0, week: 0, total: 0 }]);
+  assert.deepEqual([lanes.c.total, lanes.c.runs, lanes.c.est.total, lanes.c.no_cost.total], [3, 2, 2, 1]);
+  assert.deepEqual([lanes.a.est.total, lanes.a.no_cost.total], [0, 0]);
+});
+
 test('the daily cap refuses on live spend: a long run past the cap holds new Claude work before it ends', () => {
   const r = root({ chat: false }), spec = cap => ({ budget: { billing: 'api', api_usd_per_day: cap }, projectsDir: r.pd });
   assert.equal(usageRefusal(spec(20), r.state), null, '$12.14 < $20');
@@ -140,20 +178,43 @@ test('the dash in API mode: the strip carries the 24 h spend (running runs as an
     assert.equal(b.live_usd, 0.14); assert.equal(b.live_runs, 1); assert.equal(b.chat_usd, 0.4);
     assert.deepEqual(b.live.map(x => [x.id, x.usd]), [[id, 0.14]]);
     let html = renderTab('spend', await loadTab('spend', 'kestrel', ui, { sub: 'tokens' }), { now, project: 'kestrel', strip: ov });
-    assert.match(html, /id="burn-api-parts"[^>]*>\$0\.00 from 0 Claude runs ended in the last 24 h \(every project\) · \$0\.14 running \(1 run, estimate\) · \$0\.40 dashboard chats/);
+    assert.match(html, /id="burn-api-parts"[^>]*>\$0\.00 from 0 Claude runs ended in the last 24 h \(every project\), without 1 run that recorded no cost · \$0\.14 running \(1 run, estimate\) · \$0\.40 dashboard chats/);
     html = renderTab('lanes', await loadTab('lanes', 'kestrel', ui), { now, project: 'kestrel' });
     // the Lanes board: the figure sits in the lane's facts and says it sums every run of the lane (fair-slots item 2)
-    assert.match(html, /id="lane-gen"[\s\S]*?<span class="mono lane-usd" title="[^"]*every run of the lane[^"]*">~\$0\.14 to date, all runs<\/span>/, 'the figure says it sums every run of the lane (fair-slots item 2)');
+    assert.match(html, /id="lane-gen"[\s\S]*?<span class="mono lane-usd" title="[^"]*every run of the lane[^"]*">~\$0\.14 to date, all Claude runs<\/span>/, 'the figure says it sums every run of the lane (fair-slots item 2)');
     const render = html.match(/id="lane-render"[\s\S]*?<\/article>/)?.[0];
     assert.ok(render, 'the lane with no Claude spend is on the board'); assert.doesNotMatch(render, /lane-usd|to date/, 'a lane with no Claude spend shows no figure');
     html = renderTab('spend', await loadTab('spend', 'kestrel', ui, { sub: 'lane' }), { now, project: 'kestrel' });
-    assert.match(html, /id="spend-spend"><h3>API spend <b>\$0\.54<\/b> today/);
+    assert.match(html, /id="spend-spend"><h3>API spend <b>~\$0\.54<\/b> today/);
     assert.match(html, /<b>gen<\/b>[^<]*<span[^>]*>live<\/span><\/td><td class="mono">~\$0\.14<\/td><td class="mono">~\$0\.14<\/td>/);
     assert.match(html, /id="spend-spend-chats"><td><b>dashboard chats<\/b><\/td><td class="mono">\$0\.40<\/td>/);
     // CI-47706194942: Spend without the strip is plan-mode Spend (no #spend-burn, no $ tiles) and no later strip repaints it, so a page
     // load paints Spend only once the strip it fired beside the page's reads has come; Lanes paints at once (its strip cards refill)
     assert.doesNotMatch(renderTab('spend', await loadTab('spend', 'kestrel', ui, { sub: 'tokens' }), { now, project: 'kestrel' }), /spend-burn/);
     assert.equal(paintWaitsStrip('spend', null), true); assert.equal(paintWaitsStrip('spend', ov), false); assert.equal(paintWaitsStrip('lanes', null), false);
+  } finally { await f.done(); }
+});
+
+test('the dash in API mode: a run that was cut off counts by its estimate, marked ~, and a sum that leaves runs out says how many: the last 24 h, the tiles, the $ per lane, the lane\'s Cost line', async () => {
+  const { f, now } = await apiFixture();
+  try {
+    const S = f.pa.state, ui = async r => (await f.get(r)).data;
+    for (const [sid, end] of [['cut', { exit: 1, outcome: 'handoff', cost_est_usd: 3.2 }], ['none', { exit: 1, outcome: 'crash' }]]) {
+      const { id } = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'render', model: 'claude-opus-5-5', session_id: sid } });
+      record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: end });
+    }
+    const strip = (await f.get('/api/strip?project=kestrel')).data, tab = async (t, sub) => renderTab(t, await loadTab(t, 'kestrel', ui, { sub }), { now, project: 'kestrel', strip });
+    const tokens = await tab('spend', 'tokens');
+    assert.match(tokens, /id="burn-api-parts"[^>]*>~\$3\.20 from 1 Claude run ended in the last 24 h \(every project\), 1 by estimate, without 2 runs that recorded no cost · \$0\.14 running \(1 run, estimate\)/);
+    assert.match(tokens, /id="spend-24h"><b class="mono">~\$3\.74<\/b><span class="small mute">last 24 h · every project · cap \$20\.00 · without 2 runs that recorded no cost</);
+    assert.match(tokens, /id="spend-total"><b class="mono">~\$3\.74<\/b><span class="small mute">last 7 days · this project · without 2 runs that recorded no cost</);
+    const lane = await tab('spend', 'lane');
+    assert.match(lane, /id="spend-spend"><h3>API spend <b>~\$3\.74<\/b> today <span class="mute small">~\$3\.74 in 7 days · this project \(kestrel\) · ~ = part of it is an estimate: a run at work, or one that was cut off · without 2 runs that recorded no cost</);
+    assert.match(lane, /<b>render<\/b><\/td><td class="mono">~\$3\.20<\/td><td class="mono">~\$3\.20<\/td>/);
+    const lanes = await tab('lanes');
+    assert.match(lanes, /id="lane-render"[\s\S]*?<span class="mono lane-usd"[^>]*>~\$3\.20 to date, without 1 run that recorded no cost<\/span>/);
+    assert.match(lanes, /id="lane-seabed"[\s\S]*?<span class="mono lane-usd"[^>]*>not known: 1 run recorded no cost<\/span>/, 'the fixture\'s own run without a figure: never $0.00');
+    assert.match(lanes, /id="lane-gen"[\s\S]*?<span class="mono lane-usd"[^>]*>~\$0\.14 to date, all Claude runs<\/span>/);
   } finally { await f.done(); }
 });
 

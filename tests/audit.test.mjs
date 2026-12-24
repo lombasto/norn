@@ -122,11 +122,13 @@ test('triggers: never audited; a policy model change; a harness update; a repeat
   assert.deepEqual(auditTriggers(p, {}).map(t => t.key), ['never']);
   const stamp = { models: { checkin_model: 'claude-opus-5', 'executors.claude.model': 'claude-sonnet-5-5' }, harness: '2.1.300', sizes: { 'c:/r/agents.md': 900 } };
   const rows = [{ path: 'C:/r/CLAUDE.md', exists: true, load: 'session', tokens: 3200 }, { path: 'C:/r/AGENTS.md', exists: true, load: 'session', tokens: 1300 }, { path: 'C:/r/docs/x.md', exists: true, load: 'on-demand', tokens: 9000 }];
-  const t = auditTriggers(p, { rows, machine: { claude: { version: '2.1.314' } }, stamp, cards: [{ id: 'A-1', rule: 'R-1', why: 'said 3 times' }, { id: 'A-2', rule: null, why: 'no rule' }] });
+  const t = auditTriggers(p, { rows, claude: '2.1.314', stamp, cards: [{ id: 'A-1', rule: 'R-1', why: 'said 3 times' }, { id: 'A-2', rule: null, why: 'no rule' }] });
   assert.deepEqual(t.map(x => x.key), ['model', 'harness', 'repeat', 'budget', 'grown']);
   assert.match(t[0].why, /checkin_model claude-opus-5 -> claude-opus-5-5/);
   assert.match(t[1].why, /2\.1\.300 -> 2\.1\.314/);
-  assert.equal(auditTriggers(p, { stamp: { ...stamp, models: policyModels(p.policy), harness: '2.1.314' }, machine: { claude: { version: '2.1.314' } } }).length, 0, 'nothing moved = no trigger');
+  // "CHECKIN.md loads per checkin", with only minor check-ins that day, which load CHECKIN-MINOR.md
+  assert.equal(auditTriggers(p, { rows: [{ path: 'C:/n/CHECKIN.md', exists: true, load: 'checkin', tokens: 12367 }], stamp: { ...stamp, models: policyModels(p.policy) } })[0].why, 'CHECKIN.md costs ~12367 tokens at each load (budget 3000)');
+  assert.equal(auditTriggers(p, { stamp: { ...stamp, models: policyModels(p.policy), harness: '2.1.314' }, claude: '2.1.314' }).length, 0, 'nothing moved = no trigger');
 });
 
 test('the audit run kind: read-only, holds no tree lock, outcome = its exit, the final message becomes its report (notes)', async () => {

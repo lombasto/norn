@@ -12,6 +12,7 @@ import { repoIndex, depsOf, cacheDirOf } from '../engine/lib/testcache.mjs';
 import { testsPart, tickTests } from '../engine/lib/testscli.mjs';
 import { pickInRepo } from '../engine/lib/testpolicy.mjs';
 import { pickTests } from '../engine/lib/cisuite.mjs';
+import { CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 
 test.after(cleanTmp);
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
@@ -71,6 +72,7 @@ test('T1 norn tests index: cases.json (id, line, span, desc), impact.json = the 
   assert.deepEqual(im.sources, { 'engine/a.mjs': ['tests/one.test.mjs'], 'engine/b.mjs': ['tests/one.test.mjs', 'tests/three.test.mjs', 'tests/two.test.mjs'], 'engine/c.mjs': ['tests/two.test.mjs'] });
   assert.deepEqual([im.suite, im.sha, im.uncovered], ['node:test', w.sha, ['engine/d.mjs']]);
   assert.deepEqual(w.read('times.json').files, [{ file: 'tests/one.test.mjs', ms: 40 }, { file: 'tests/two.test.mjs', ms: 7 }], 'the median of the last 5 ran rows; reused rows and other repos\' files left out');
+  assert.deepEqual([w.read('times.json').tests, w.read('times.json').test_files], [5, 3], 'the index\'s counts, for the page\'s summary: every file, timed or not');
 });
 
 test('RM-a-55 buildIndex: one index - node cases carry runner node:test, a pytest / cargo part joins cases, sources and tests rows (all inferred); a graph n/a is said, never guessed', () => {
@@ -85,7 +87,13 @@ test('RM-a-55 buildIndex: one index - node cases carry runner node:test, a pytes
   assert.deepEqual([idx.impact.sources['py/a.py'], idx.impact.uncovered, idx.impact.graph.commit], [['py/tests/test_a.py'], ['engine/d.mjs', 'py/lone.py'], 'c'.repeat(40)]);
   assert.ok(Object.values(idx.impact.tests).every(r => r.basis === 'inferred') && idx.impact.tests['tests/two.test.mjs'].runner === 'node:test');
   const na = buildIndex({ ix, tests, code: ['engine/d.mjs'], sha: 'abc', graph: { na: 'norn-code is not built' } });
-  assert.deepEqual([na.impact.graph, na.impact.suite, na.cases.cases.length], [{ na: 'norn-code is not built' }, 'node:test', 5]);
+  assert.deepEqual([na.impact.graph, na.impact.suite, na.cases.cases.length], [{ v: CODE_STORE_SCHEMA, na: 'norn-code is not built' }, 'node:test', 5]);
+});
+
+// of the 55 files norn's page named, 9 held cargo tests and 28 were fixtures (2026-12-24)
+test('"not covered by any test" names source files alone: no file that holds tests, no helper of a test, no fixture', () => {
+  const w = world(), part = { cases: [], files: {}, tests: { 'rs/src/calls.rs': { runner: 'cargo', basis: 'inferred', dir: 'rs' } }, sources: {}, uncovered: ['py/lone.py', 'py/tests/helper.py', 'tests/fixtures/graph/x.py'], graph: { commit: 'c'.repeat(40), tree: 't'.repeat(40) }, partial: [] };
+  assert.deepEqual(buildIndex({ ix: repoIndex(w.repo), tests: ['tests/two.test.mjs'], code: ['engine/c.mjs', 'engine/d.mjs', 'rs/src/calls.rs'], sha: 'abc', graph: part }).impact.uncovered, ['engine/d.mjs', 'py/lone.py']);
 });
 
 test('T2 pickRun: the new impact.json leaves the light pick unchanged (static deps include every direct import); times.json orders it fastest-first', () => {
@@ -111,6 +119,9 @@ test('tickTests also starts tests index, detached, when impact.json is not at HE
   fs.writeFileSync(path.join(w.state, 'tests', 'impact.json'), JSON.stringify({ at: 'x', sha: w.sha, sources: {} }));
   assert.equal(tickTests(p, w.state, { metaCmd: 'norn.mjs', spawnFn, now: now + 30 * 60e3 }), null, 'the map is at HEAD: nothing to start');
   assert.deepEqual(calls, ['tests index', 'tests index']);
+  // the map of a pytest / cargo suite comes from the code graph: one that an older norn-code gave is made again, though HEAD stands still
+  const at = graph => { fs.writeFileSync(path.join(w.state, 'tests', 'impact.json'), JSON.stringify({ at: 'x', sha: w.sha, sources: {}, graph })); fs.rmSync(path.join(w.state, 'tests', 'index.started'), { force: true }); return tickTests(p, w.state, { metaCmd: 'norn.mjs', spawnFn, now: now + 60 * 60e3 }); };
+  assert.deepEqual([at({ v: CODE_STORE_SCHEMA }), at({ v: CODE_STORE_SCHEMA, na: 'norn-code cannot build' }), at({ commit: w.sha })], [null, null, 'tests index: started pid 1']);
 });
 
 // pytest-reader S1: a pytest suite (Solve Shack) gets its first index from the tick too; before, only a node:test suite or an existing impact.json did
@@ -174,6 +185,10 @@ test('T6 impact part: per test file what it reaches and is the sole guard of; th
   assert.deepEqual(im.files[0].areas, [['engine', 2]]);
   assert.deepEqual(im.uncovered, ['engine/d.mjs']);
   assert.deepEqual(im.impact.sources, ['engine/a.mjs', 'engine/b.mjs', 'engine/c.mjs'], 'the existing Impact fields stay');
+  const f = path.join(w.state, 'tests', 'impact.json'), map = w.read('impact.json');
+  fs.writeFileSync(f, JSON.stringify({ ...map, sources: { ...map.sources, 'docs/p.md': ['tests/two.test.mjs'], 'docs/p.png': ['tests/two.test.mjs'] } }));
+  const { covered, sources } = testsPart(w.state, 'impact', {}).impact;
+  assert.deepEqual([covered, sources.length], [3, 5], 'a doc and a picture a header names can be picked: no source file the suite covers');
 });
 
 test('T7 runtime part: per case its median and max over the last 7 days, for outliers()', () => {
@@ -265,7 +280,7 @@ test('impact: a stored pass whose reads name a doc gives doc -> test (recorded, 
   res('c', { at: now, file: 'tests/gone.test.mjs', reads: { files: { 'docs/q.md': 'h' }, dirs: {} } });
   const r = w.norn('index');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /1 non-code files with recorded readers/);
+  assert.match(r.stdout, /; 3 source files covered, 1 not; [^\n]*1 non-code files with recorded readers/);
   const im = w.read('impact.json');
   assert.deepEqual(im.sources['docs/p.md'], ['tests/one.test.mjs']);
   assert.deepEqual(im.recorded, { 'docs/p.md': { 'tests/one.test.mjs': { basis: 'recorded', key: 'a'.repeat(40), at: now } } });

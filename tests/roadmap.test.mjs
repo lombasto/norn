@@ -1,6 +1,7 @@
 // META-ROADMAP S1 (DIR-11; SPEC sec. 1-3, 6): roadmap records (kind item, RM-n, roadmap.jsonl, structure only), the derived
 // status (rule rows 1-14, first match wins), the drift detectors D1-D5, the generated view with its hand-edit guard, `norn road`.
 // Synthetic records only (never a project's own text); temp dirs only.
+process.env.TZ = 'UTC';   // the roadmap's words say this PC's day (clock.mjs): pin the zone these expectations are written in
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, loadState, readEvents, recordsFile, fold, RecordError } from '../engine/lib/records.mjs';
-import { loadRoadmap, foldRoadmap, childrenOf, derive, worldOf, detect, unplacedOf, goneLinks, buildTree, renderTree, renderRoadmapView,
+import { loadRoadmap, foldRoadmap, childrenOf, derive, worldOf, detect, unplacedOf, goneLinks, buildTree, treeOf, renderItem, renderTree, renderRoadmapView,
   ROADMAP_HEADER, writeRoadmapView, checkLinks, RoadmapError, linkForm, world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { roadmap as roadmapPage } from '../engine/dash/pages/roadmap.mjs';
@@ -120,12 +121,17 @@ const byId = xs => Object.fromEntries(xs.map(x => [x.id, x]));
 const dlvRow = (id, branch, state, { lane = null, days = 2, superseded = false, dropped = false, reverted = null } = {}) => ({ id, branch, lane, state, target: 'install', record_state: superseded ? 'superseded' : dropped ? 'dropped' : 'open',
   days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234' } } : {}), ...(dropped ? { dropped: { why: 'not wanted', by: 'owner', at: iso(NOW) } } : {}), ...(reverted ? { reverted } : {}) });
 const W = (o = {}) => worldOf({ now: NOW, items: byId(o.items || []), dlv: o.dlv || [], branches: o.branches || {}, shas: o.shas || {}, docs: o.docs || [],
-  hasInstall: !!o.install });
+  hasInstall: !!o.install, home: o.home ?? null, waits: o.waits });
 const node = (links = [], extra = {}) => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links, stages: [], horizon: null, caveat: null, legacy: null,
   state: 'open', dropped: null, parent: 'RM-1', created: iso(NOW - 9 * DAY), ...extra });
 const st = (n, w) => { const d = derive(n, w); return [d.row, d.status, d.phase]; };
 
-test('derive rows 1-3: dropped beats live; a live run = building; an open question or a parked lane = waiting', () => {
+/** the Roadmap page over these derived items -> [colour, words] of each row's state chip */
+const chips = (...ds) => { const at = i => `RM-${i + 2}`, rows = ds.map((d, i) => ({ ...node([], { id: at(i) }), ...d, children: [], flags: { claimed: null, drift: [], idle: null, gone: [] } }));
+  const h = roadmapPage({ project: 'p', generated: iso(NOW), themes: [rmSlim({ id: 'RM-1', kind: 'theme', title: 'T', state: 'open', counts: {}, children: rows })], unplaced: [], counts: {} }, { project: 'p', rm: {}, now: NOW });
+  return ds.map((_, i) => /<span class="chip ([^"]+)">([^<]*)</.exec(h.slice(h.indexOf(`id="rm-${at(i)}"`))).slice(1, 3)); };
+
+test('derive rows 1-3: dropped beats live; a live run = building; an open question = waiting; a parked lane = parked', () => {
   const live = runRec('RUN-1', 'a', { state: 'running', start: 0.1 });
   const dropped = node(['lane:a'], { state: 'dropped', dropped: { why: 'no', ref: 'DEC-1', by: 'owner', ts: iso(NOW) } });
   assert.deepEqual(st(dropped, W({ items: [live] })), [1, 'dropped', 'past']);
@@ -137,8 +143,34 @@ test('derive rows 1-3: dropped beats live; a live run = building; an open questi
   const d3 = derive(node(['q:Q-1', 'branch:feat/a']), W({ items: [recd('Q-1', 'question', 'open')], branches: merged }));
   assert.deepEqual([d3.row, d3.status, d3.phase], [3, 'waiting', 'present'], 'an open question beats a shipped branch');
   assert.match(d3.why, /Q-1/);
-  assert.deepEqual(st(node(['lane:a']), W({ items: [recd('L:a', 'lane', 'parked', { name: 'a' })] })), [3, 'waiting', 'present']);
+  assert.deepEqual(st(node(['lane:a']), W({ items: [recd('L:a', 'lane', 'parked', { name: 'a' })] })), [3, 'parked', 'present']);
   assert.deepEqual(st(node(['q:Q-1']), W({ items: [recd('Q-1', 'question', 'answered')] })).slice(1), ['idea', 'future'], 'an answered question is no wait');
+});
+
+// 23 December: four finished items read "needs you" for 19 days. Home a had parked their lanes as it handed them over, and home b had run the lanes of those names on and merged them
+test('a parked lane holds its item while work is left and nobody took the lane over', () => {
+  const park = (id, name, days) => ({ ...recd(id, 'lane', 'parked', { name }), park: { why: 'handed over' }, history: [{ ev: 'park', ts: iso(NOW - days * DAY), data: { why: 'handed over' } }] });
+  const own = park('L:a', 'a', 1), s1 = runRec('RUN-1', 'a', { stage: 'S1' }), two = { stages: ['S1 plan', 'S2 build'] }, on = { 'feat/a': { exists: true, merged: true, installed: false } };
+  const d = derive(node(['lane:a'], two), W({ items: [own, s1] }));
+  assert.deepEqual([d.row, d.status, d.phase, d.why], [3, 'parked', 'present', 'L:a parked: handed over'], 'S2 is left');
+  assert.deepEqual(st(node(['lane:a', 'branch:feat/a']), W({ items: [own, s1], branches: on })), [4, 'shipped', 'past'], 'its work is on main: nothing is left to hold');
+  assert.deepEqual(st(node(['lane:a']), W({ items: [own, s1] })), [11, 'shipped', 'past'], 'every stage done, no branch linked: the same');
+  assert.deepEqual(st(node(['lane:a'], two), W({ items: [own, s1, runRec('RUN-2', 'a', { state: 'queued', stage: 'S2', start: 0.1 })] })), [7, 'building', 'present'], 'a run queued in it starts by itself, the park does not stop it');
+  // home b reads home a's lane x as a/x; its own lane x is another lane
+  const theirs = [park('L:a/x', 'x', 5), runRec('RUN-a-1', 'a/x', { stage: 'S1', start: 7, end: 6 })], here = (start, o) => runRec('RUN-b-1', 'x', { stage: 'S9', start, end: start - 0.5, ...o });
+  const at = (...more) => st(node(['lane:a/x'], two), W({ home: 'b', items: [...theirs, ...more] })).slice(0, 2);
+  assert.deepEqual([at(), at(here(6)), at(here(4, { kind: 'checkin' })), at(here(4, { state: 'withdrawn' }))], Array(4).fill([3, 'parked']), 'no work of this home on lane x since the park');
+  assert.equal(at(here(4))[0], 10, 'this home ran lane x after the park: the park over there holds nothing');
+});
+
+test('the Roadmap says "needs you" of what the Inbox counts and of nothing else', () => {
+  const S = runRec('RUN-1', 'a', { stage: 'S1' }), n = node(['lane:a', 'q:Q-1'], { stages: ['S1 plan', 'S2 build'] }), q = (o = {}, days = 5) => ({ ...recd('Q-1', 'question', 'open', o), created: iso(NOW - days * DAY) });
+  const of = (item, o) => derive(n, W({ items: [S, item], ...o })), shape = { ask: { run: 'RUN-1', kind: 'ruling' } };
+  const d = of(q());
+  assert.deepEqual([d.row, d.status, d.why], [3, 'waiting', 'open Q-1']); assert.deepEqual(chips(d), [['needs', 'needs you']]);
+  assert.deepEqual(chips(derive(node(['lane:a'], { stages: ['S1 plan', 'S2 build'] }), W({ items: [S, recd('L:a', 'lane', 'parked', { name: 'a' })] }))), [['parked', 'parked']]);
+  assert.equal(of(q(), { waits: { 'Q-1': { home: 'a', choice: 'a', ts: iso(NOW - DAY), seq: 3 } } }).row, 10, 'answered here, waiting for its home to write it: the Inbox lists it as resolved');
+  assert.deepEqual([of(q(shape, 0.5)).row, of(q(shape, 1.5)).status], [10, 'waiting'], 'a ruling with no options is the controller\'s to shape for 24 h, then yours');
 });
 
 test('derive rows 4-5: every branch / DLV at the target = shipped; on main but the install target not reached = merged, not installed', () => {
@@ -153,11 +185,23 @@ test('derive rows 4-5: every branch / DLV at the target = shipped; on main but t
   // road-hardening S1: a reverted deliverable (state done) is off main: neither row 4 nor row 5, whatever its branch says in git
   const rv = { commit: 'abcdef0123456789', at: iso(NOW - DAY), why: 'broke main' };
   assert.deepEqual(st(node(['dlv:DLV-1', 'dlv:DLV-2']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { reverted: rv }), dlvRow('DLV-2', 'feat/d', 'installed')], install: true })), [8, 'built', 'present'], 'one reverted: not shipped');
-  const q = runRec('RUN-5', 'a', { state: 'queued', start: 0.1 });
-  assert.deepEqual(st(node(['branch:feat/a', 'lane:a']), W({ items: [q], branches: br })), [4, 'shipped', 'past'], 'row 4 beats a queued run');
+  // 24 December: with the last stage on main and the next one queued an item read shipped, for up to 56 minutes a time
+  const q = runRec('RUN-5', 'a', { state: 'queued', start: 0.1 }), next = items => derive(node(['branch:feat/a', 'lane:a']), W({ items, branches: br }));
+  assert.deepEqual([next([q]), next([q, runRec('RUN-4', 'a', { stage: 'S1' })])].map(d => [d.row, d.status, d.why]), [[6, 'queued', 'queued: RUN-5'], [7, 'building', 'queued: RUN-5; 1 earlier run']], 'a queued run beats row 4');
   const d5 = derive(node(['branch:feat/a', 'branch:feat/b']), W({ branches: br, install: true }));
   assert.deepEqual([d5.row, d5.status, d5.phase], [5, 'merged', 'present']);
   assert.match(d5.why, /not installed/);
+});
+
+// 23 December: a shipped item read "built, not merged" for 41 days: its design prototype had been parked at the other home with "never merge", its four builds had merged
+test('a deliverable parked at another home counts as a dropped one: it waits for no merge from here; one parked here does, and one that merged all the same is on main', () => {
+  const at = (o, more = []) => { const w = W({ dlv: [{ ...dlvRow('DLV-1', 'feat/proto', 'done', { lane: 'z', days: 41 }), record_state: 'parked', home: 'a', readonly: true, ...o }, ...more], items: [runRec('RUN-1', 'z', { stage: 'DESIGN' })] });
+    return [chips(derive(node(['dlv:DLV-1', 'dlv:DLV-2']), w))[0][1], unplacedOf([], w).filter(u => u.kind === 'dlv').map(u => u.id)]; };
+  const built = dlvRow('DLV-2', 'feat/real', 'merged');
+  assert.deepEqual(at({}, [built]), ['shipped', []]);
+  assert.deepEqual(at({ home: null, readonly: false }, [built]), ['built, not merged', ['DLV-1']], 'parked here: this home holds it');
+  assert.deepEqual(at({ state: 'merged' }), ['shipped', []], 'merged before or after the park');
+  assert.deepEqual(at({}), ['idea', []], 'nothing but the prototype');
 });
 
 test('derive rows 6-9: queued (none started) / queued after earlier runs / a DLV DONE not on main / an unmerged branch by its last run age', () => {
@@ -173,21 +217,25 @@ test('derive rows 6-9: queued (none started) / queued after earlier runs / a DLV
   assert.deepEqual([dr.row, dr.status, dr.why], [8, 'built', 'DLV-4 reverted on main (abcdef012)']);
   const both = derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-4', 'feat/r', 'done', { lane: 'a', reverted: rv }), dlvRow('DLV-3', 'feat/a', 'done', { lane: 'a', days: 4 })] }));
   assert.equal(both.why, 'DLV-4 reverted on main (abcdef012); DLV-3 DONE, not on main (4 d)');
+  // 24 December: "DONE, not on main" was also said of a deliverable whose branch is gone, of which the Deliverables list says "cannot tell if merged"
+  const lost = o => derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-5', 'feat/g', 'unknown', { lane: 'a', days: 9 }), ...o] }));
+  assert.deepEqual([lost([]).row, lost([]).status, lost([]).why], [8, 'built', 'DLV-5: cannot tell if merged']);
+  assert.equal(lost([dlvRow('DLV-3', 'feat/a', 'done', { lane: 'a', days: 4 })]).why, 'DLV-3 DONE, not on main (4 d); DLV-5: cannot tell if merged');
   const un = { 'feat/u': { exists: true, merged: false, installed: false } };
-  assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 2, end: 1 })], branches: un })), [9, 'building', 'present']);
+  assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 2, end: 1 })], branches: un })), [9, 'started', 'present']);
   assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 6, end: 5 })], branches: un })), [9, 'built', 'present']);
   assert.deepEqual(st(node(['branch:feat/u']), W({ branches: un })), [9, 'built', 'present'], 'no run at all: built');
 });
 
-test('derive rows 10-14: runs not all DONE = building; all DONE and no branch = shipped / built; a sha on main; planned; idea', () => {
+test('derive rows 10-14: runs not all DONE = started; all DONE and no branch = shipped / built; a sha on main; planned; idea', () => {
   const stopped = runRec('RUN-7', 'a', { outcome: 'stopped', start: 2, end: 1 });
   const d10 = derive(node(['lane:a']), W({ items: [stopped] }));
-  assert.deepEqual([d10.row, d10.status, d10.phase], [10, 'building', 'present']);
+  assert.deepEqual([d10.row, d10.status, d10.phase], [10, 'started', 'present']);
   assert.match(d10.why, /RUN-7 ended stopped/);
   // a planned stage with no run yet keeps it open (S1 DONE, S2 planned): 1 / 2
   const s1 = runRec('RUN-8', 'a', { stage: 'S1', start: 2, end: 1 });
   const dS = derive(node(['lane:a'], { stages: ['S1 records', 'S2 tab'] }), W({ items: [s1] }));
-  assert.deepEqual([dS.row, dS.status], [10, 'building']);
+  assert.deepEqual([dS.row, dS.status], [10, 'started']);
   assert.deepEqual(dS.progress, { done: 1, total: 2 });
   assert.deepEqual(dS.stages.map(s => [s.key, s.state]), [['S1', 'done'], ['S2 tab', 'planned']], 'a planned stage a run carries is not listed twice');
   // a HANDOFF then its successor DONE on the same stage: the stage is DONE
@@ -207,6 +255,24 @@ test('derive rows 10-14: runs not all DONE = building; all DONE and no branch = 
   // checkin runs and withdrawn / filled queue entries are never the item's work
   assert.deepEqual(st(node(['lane:a']), W({ items: [runRec('RUN-11', 'a', { state: 'running', kind: 'checkin' })] })).slice(1), ['idea', 'future']);
   assert.deepEqual(st(node(['lane:a']), W({ items: [runRec('RUN-12', 'a', { state: 'withdrawn' })] })).slice(1), ['idea', 'future']);
+});
+
+// 23 December: 22 items read "building" in the colour of a running run while nothing ran and nothing was queued in either project
+test('the Roadmap says "building" of an item with a run live or queued; one that was started and has none reads so, in no running colour', () => {
+  const was = runRec('RUN-1', 'a', { stage: 'S1' }), n = node(['lane:a'], { stages: ['S1 x', 'S2 y'] }), at = (...items) => derive(n, W({ items }));
+  assert.deepEqual(chips(at(was, runRec('RUN-2', 'a', { state: 'running', start: 0.1 })), at(was, runRec('RUN-2', 'a', { state: 'queued', start: 0.1 })), at(was)),
+    [['running', 'building'], ['running', 'building'], ['idle', 'started, nothing running']]);
+});
+
+// 23 December: an item whose three items had shipped read "no spec, no run, no branch". What is under an item does not end it: the owner had ruled that a second one like it stays an idea,
+// weeks after the one wish filed under it had shipped
+test('an item with no work of its own says so when all that is under it is over, and stays an idea or planned', () => {
+  const kid = (id, o) => node([], { id, parent: 'RM-2', history: [], ...o }), done = id => kid(id, { links: ['sha:abc1234'] }), gone = id => kid(id, { state: 'dropped', dropped: { why: 'no', by: 'owner' } });
+  const why = (kids, o = {}) => { const xs = [node([], { id: 'RM-1', kind: 'theme', parent: null, history: [] }), node([], { id: 'RM-2', history: [], ...o }), ...kids];
+    const p = treeOf({ items: byId(xs), kids: { '': ['RM-1'], 'RM-1': ['RM-2'], 'RM-2': kids.map(k => k.id) } }, W({ shas: { abc1234: true } })).themes[0].children[0]; return [p.status, p.why]; };
+  assert.deepEqual(why([done('RM-3'), done('RM-4')]), ['idea', 'no spec, no run, no branch; under it: 2 shipped']);
+  assert.deepEqual(why([done('RM-3'), gone('RM-4')], { horizon: 'next' }), ['planned', 'horizon next, no run yet; under it: 1 shipped, 1 dropped']);
+  assert.deepEqual(why([done('RM-3'), kid('RM-4')]), ['idea', 'no spec, no run, no branch'], 'one is open: the tree shows it below');
 });
 
 test('derive spans (S2 time line): one stretch per started run, oldest first, start -> end (live: open), the run word; first = the oldest start', () => {
@@ -241,11 +307,19 @@ test('D2 contradiction: the legacy word disagrees with the derived status, or th
   assert.equal(a.drift.length, 1); assert.match(a.drift[0], /legacy says SHIPPED; records say built/);
   assert.match(flagsOf(node(['branch:feat/m'], { legacy: legacy('BUILDING') }), W({ branches: un })).drift[0], /legacy says BUILDING; records say shipped/);
   assert.deepEqual(flagsOf(node(['branch:feat/m'], { legacy: legacy('SHIPPED') }), W({ branches: un })).drift, [], 'agreeing word');
+  assert.deepEqual(flagsOf(node(['lane:a'], { legacy: legacy('WIP') }), W({ items: [runRec('RUN-1', 'a', { outcome: 'stopped' })] })).drift, [], 'work in progress is what started work is, a run live or not');
   assert.deepEqual(flagsOf(node([], { legacy: legacy('SHIPPED') }), W()).drift, [], 'no evidence = D1, not D2');
   const r = runRec('RUN-1', 'a', { start: 3, end: 2 });
   const old = flagsOf(node(['lane:a'], { caveat: { text: 'default off', by: 'checkin', ts: iso(NOW - 5 * DAY) } }), W({ items: [r] }));
   assert.match(old.drift[0], /caveat "default off" is older than the newest evidence/);
   assert.deepEqual(flagsOf(node(['lane:a'], { caveat: { text: 'default off', by: 'checkin', ts: iso(NOW - DAY) } }), W({ items: [r] })).drift, []);
+  // the days are the reader's: a caveat of the evening of 4 January and a run that ended on the evening of the 7th, both past midnight in UTC
+  process.env.TZ = 'America/Chicago';
+  try {
+    const n = node(['lane:a'], { caveat: { text: 'default off', by: 'checkin', ts: '2030-01-05T03:00:00Z' } }), w = W({ items: [runRec('RUN-1', 'a', { start: 3, end: 2.4 })] }), d = derive(n, w), f = detect(n, d, w);
+    assert.deepEqual(renderItem({ ...n, ...d, flags: f, children: [] }).filter(l => l.includes('caveat')).map(l => l.trim()),
+      ['! drift: caveat "default off" is older than the newest evidence (2030-01-07)', '! caveat (checkin, 2030-01-04): default off']);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('D3 unplaced: recent / live lanes, DONE-not-merged DLVs and active directives that no item links', () => {
@@ -259,7 +333,16 @@ test('D3 unplaced: recent / live lanes, DONE-not-merged DLVs and active directiv
   assert.deepEqual(u.map(x => x.id).sort(), ['DIR-1', 'DLV-1', 'L:u'].sort());
   assert.match(u.find(x => x.id === 'L:u').why, /live now/);
   assert.match(u.find(x => x.id === 'DLV-1').why, /feat\/x DONE 2 d, not on main/);
+  assert.deepEqual(unplacedOf([], W({ dlv: [dlvRow('DLV-6', 'feat/g', 'unknown')] })), [{ kind: 'dlv', id: 'DLV-6', why: 'feat/g: cannot tell if merged' }]);
   assert.deepEqual(unplacedOf([node(['lane:u', 'dlv:DLV-1', 'dir:DIR-1', 'dir:DIR-2', 'lane:a', 'lane:byrun'])], w), []);
+});
+
+// 23 December: the page said 5 unplaced, the digest 1. Four were queue entries of the other home, paused since 12 December: "1 run in 3 d", and none had ever started
+test('D3 unplaced: this home\'s work only, as the digest lists it (another home places its own), and a queue entry is no run', () => {
+  const q = (id, lane) => runRec(id, lane, { state: 'queued', start: 8 }), away = r => ({ ...r, home: 'a' });
+  const items = [away(q('RUN-a-1', 'a/x')), away(runRec('RUN-a-2', 'a/y', { state: 'running', start: 0.1 })), q('RUN-b-1', 'wait'), runRec('RUN-b-2', 'mix', { start: 1, end: 0.5 }), q('RUN-b-3', 'mix')];
+  const w = W({ home: 'b', items, dlv: [{ ...dlvRow('DLV-a-1', 'feat/far', 'done'), home: 'a', readonly: true }] });
+  assert.deepEqual(unplacedOf([], w).map(u => [u.id, u.why]), [['L:b/wait', 'queued since 2 Jan'], ['L:b/mix', '1 run in 3 d; queued since 2 Jan']]);
 });
 
 test('D4 idle: a present item with no run for 7 d (horizon now: 3 d); live, queued and future items are never idle', () => {
@@ -332,12 +415,24 @@ test('buildTree: themes -> items with derived status + flags, counts and unplace
   assert.match(md, /## Unplaced \(0\)/);
 });
 
+// 23 December: "Order (horizon)" listed 154 items under now, 145 of them shipped, and every shipped row still carried its tag now, next or later
+test('the horizon is said of open items only: the written view\'s order, norn road show and the page; the record keeps it for the editor', () => {
+  const s = seedState(), run = record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', lane: 'beta', stage: 'S1' } }, { views: false }).id;
+  record(s, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { views: false });
+  const done = rec(s, 'create', { title: 'Shipped work', kind: 'item', parent: 'RM-1', horizon: 'now', links: ['lane:beta'] }).id, open = rec(s, 'create', { title: 'Open work', kind: 'item', parent: 'RM-1', horizon: 'now' }).id;
+  const tr = buildTree({ stateDir: s }), page = roadmapPage({ ...tr, themes: tr.themes.map(rmSlim) }, { project: 'p', rm: {}, now: Date.now() });
+  assert.match(renderRoadmapView(tr), new RegExp(`\n- now: ${open} Open work\n- next: \\(none\\)\n- later: RM-3 Later idea\n`));
+  assert.deepEqual(renderTree(tr).split('\n').flatMap(l => /^ *(RM-\d+) .*\[(\w+)\]$/.exec(l)?.slice(1).join(' ') ?? []), ['RM-3 later', `${open} now`]);
+  assert.deepEqual(['RM-3', done, open].map(id => /tg-hz">(\w+)</.exec(page.slice(page.indexOf(`id="rm-${id}"`)).split('class="rmi ')[0])?.[1] ?? null), ['later', null, 'now']);
+  assert.deepEqual(tr.themes[0].children.filter(n => n.id === done).map(n => [n.status, n.horizon]), [['shipped', 'now']]);
+});
+
 test('the ROADMAP view: written, unchanged, rewritten, and a hand edit refused (the views hash guard)', () => {
   const s = seedState();
   const p = path.join(s, 'views', 'ROADMAP.md');
-  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s }), p), 'written');
-  assert.ok(fs.readFileSync(p, 'utf8').startsWith(ROADMAP_HEADER));
-  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s }), p), 'unchanged');
+  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s, now: NOW }), p), 'written');
+  assert.ok(fs.readFileSync(p, 'utf8').startsWith(ROADMAP_HEADER)); assert.match(fs.readFileSync(p, 'utf8'), /, as of 2030-01-10; it is never typed\./);
+  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s, now: NOW + 3600e3 }), p), 'unchanged', 'the same day: the same bytes');
   rec(s, 'edit', { title: 'Alpha work, renamed' }, 'RM-2');
   assert.equal(writeRoadmapView(s, buildTree({ stateDir: s }), p), 'written');
   assert.match(fs.readFileSync(p, 'utf8'), /Alpha work, renamed/);
@@ -527,16 +622,18 @@ test('norn road next: the planned rows in order, one line each, the first starta
   rec(s, 'create', { title: 'Now work', kind: 'item', parent: 'RM-1', horizon: 'now', stages: ['S1 build it', 'S2 wire it'] });
   rec(s, 'create', { title: 'On alpha', kind: 'item', parent: 'RM-4', links: ['lane:alpha'] });   // alpha runs RUN-1: a running item, no row
   rec(s, 'create', { title: 'Plain item', kind: 'item', parent: 'RM-4' });
+  rec(s, 'create', { title: 'By hand', kind: 'item', parent: 'RM-1', horizon: 'next', stages: ['Owner pastes the setup checklist', 'S2 read it'] });
   let o = meta(['road', 'next', '--state', s]);
   assert.equal(o.code, 0, o.err);
   assert.deepEqual(o.out.split('\n'), [
-    '> 1  now    RM-5  S1 (2 left)  no lane yet  Now work',
-    '  2  none   RM-7  -            no lane yet  Plain item',
-    '  3  later  RM-3  -            no lane yet  Later idea'], 'RM-2 and RM-6 run: no row; horizon now, none, later; the first startable marked');
+    '> 1  now    RM-5  S1 (2 left)       no lane yet  Now work',
+    '  2  next   RM-8  "Owner pastes the setup checklist" (2 left)  no lane yet  By hand',
+    '  3  none   RM-7  -                 no lane yet  Plain item',
+    '  4  later  RM-3  -                 no lane yet  Later idea'], 'RM-2 and RM-6 run: no row; horizon now, next, none, later; the first startable marked; a stage without a code whole, and no other row padded to it');
   o = meta(['road', 'next', '--json', '--state', s]);
   const rows = JSON.parse(o.out);
-  assert.deepEqual(rows.map(r => [r.place, r.item, r.horizon, r.stage, r.left, r.next, r.reason]), [[1, 'RM-5', 'now', 'S1', 2, true, 'no lane yet'],
-    [2, 'RM-7', null, null, 0, false, 'no lane yet'], [3, 'RM-3', 'later', null, 0, false, 'no lane yet']]);
+  assert.deepEqual(rows.map(r => [r.place, r.item, r.horizon, r.stage, r.left, r.next, r.reason]), [[1, 'RM-5', 'now', 'S1', 2, true, 'no lane yet'], [2, 'RM-8', 'next', 'Owner', 2, false, 'no lane yet'],
+    [3, 'RM-7', null, null, 0, false, 'no lane yet'], [4, 'RM-3', 'later', null, 0, false, 'no lane yet']]);
   assert.deepEqual([rows[0].title, rows[0].parent, rows[0].lanes, rows[0].startable], ['Now work', 'RM-1', [], true]);
   assert.equal(meta(['road', 'next', 'RM-5', '--state', s]).code, 2, 'next takes no id');
   const e = mkTmp('meta-rm-none-');
@@ -639,12 +736,13 @@ test('S4a: the Roadmap row adds the item $ to its muted line, the split (runs, n
   const item = (id, o) => ({ id, kind: 'item', title: `item ${id}`, phase: 'present', status: 'building', why: `why ${id}`, links: [], live: [], queued: [], stages: [], branches: [], spans: [],
     first: null, progress: { done: 0, total: 0 }, flags: { claimed: null, drift: [], idle: null, gone: [] }, children: [], ...o });
   const zero = cost(0, 0, 0), th = { id: 'RM-1', kind: 'theme', title: 'T', state: 'open', counts: { past: 0, present: 3, future: 0 },
-    children: [item('RM-2', { cost: cost(5, 7.2, 3), stuck: { runs: 3, days: 0, stopped_row: 1, flag: null, cost: cost(3, 1.5, 1) } }),
+    children: [item('RM-2', { cost: cost(5, 7.2, 3), stuck: { runs: 3, days: 1, stopped_row: 1, flag: null, cost: cost(3, 1.5, 1) } }),
       item('RM-3', { cost: cost(2, 0, 0), stuck: { runs: 0, days: 0, stopped_row: 0, flag: null, cost: zero } }), item('RM-4', { cost: zero, stuck: { runs: 0, days: 0, stopped_row: 0, flag: null, cost: zero } })] };
   const slim = rmSlim(th);
   assert.deepEqual([slim.children[0].cost, slim.children[0].stuck.cost, slim.children[2].cost], [{ runs: 5, usd: 7.2, usd_runs: 3 }, { runs: 3, usd: 1.5, usd_runs: 1 }, undefined], 'the GET carries $, runs and priced runs; none for no ended run');
   const h = roadmapPage({ project: 'p', title: 'P', generated: new Date(now).toISOString(), themes: [slim], unplaced: [], counts: { items: 3, past: 0, present: 3, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 } },
     { project: 'p', look: 'norn', rm: {}, now }), row = id => h.slice(h.indexOf(`id="rm-${id}"`)).split('data-rm-row')[1];
+  assert.match(row('RM-2'), / · 3 rounds without a merge, the first 1 d ago, 1 stopped in a row · /);
   assert.match(row('RM-2'), / · <span title="\$7 over 5 ended runs, 2 not priced; since the last merge \$2 over 3">\$7<\/span><\/span>/);
   assert.match(row('RM-3'), / · <span title="\$\? over 2 ended runs, 2 not priced">\$\?<\/span>/, 'none priced: $?, never $0');
   assert.doesNotMatch(row('RM-4'), /\$/, 'no ended run: no $');

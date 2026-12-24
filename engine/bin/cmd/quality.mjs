@@ -9,8 +9,8 @@ import { ConfigError, loadProject, loadMachine, metaRoot, fwd, pickProject } fro
 import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile, PROPOSE_STAGE, REGISTER_STAGE, KIND_WORDS, jobFile, keepStamp, answerPrompt,
-  floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun, openDrafts, draftAnswered } from '../../lib/fixer.mjs';
-import { slopChecks } from '../../lib/slop/host.mjs';
+  floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun, openDrafts, draftAnswered, sideRoot } from '../../lib/fixer.mjs';
+import { breakChecks } from '../../lib/slop/host.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/slop/register.mjs';
 import { guarantorKind } from '../../lib/slop/homes.mjs';
 import { effectiveRules, replay } from '../../lib/slop/check.mjs';
@@ -26,7 +26,7 @@ import { readCpu, cpuLogFile } from '../../lib/cpu.mjs';
 import { RunRefused, RunError } from '../../lib/runerrors.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchpolicy.mjs';
 import { setupOf, keepUsed, setupLines, setupDecision } from '../../lib/ctxsetup.mjs';
-import { insViewFile } from '../../lib/ctxitems.mjs';
+import { insViewFile, openStore, claudeVersion } from '../../lib/ctxitems.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../../lib/models.mjs';
 import { atomicWrite } from '../../lib/atomic.mjs';
 import { withDefaults } from '../../lib/policy.mjs';
@@ -40,7 +40,7 @@ import { stageSizes, verdict, sizingThresholds, agentSizes, startupNeed, rowFor,
 import { ctxLimits } from '../../lib/ctxlimit.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { accountCacheFile } from '../../lib/cost.mjs';
-import { savingsOf, formatSavings, laneLine, runLine, weekLine, weeksFile } from '../../lib/savings.mjs';
+import { savingsOf, rowOf, formatSavings, laneLine, runLine, weekLine, weeksFile } from '../../lib/savings.mjs';
 import { readingsNow } from '../../lib/calib.mjs';
 import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs';
 import { threadFile } from '../../lib/chatact.mjs';
@@ -88,7 +88,7 @@ export function instructionsCmd(argv, env, out, err) {
     }
     const mf = flags.machine || path.join(metaRoot(env), 'local', 'machine.json');
     const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: metaRoot(env) }) : null;
-    const v = instructionsView({ ...project, state }, { machine, home: machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() });
+    const v = instructionsView({ ...project, state }, { machine, budget: budgetOf(flags, env), home: machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() });
     if (verb === 'apply') {
       let r;
       try { r = applySuggestion(v, arg, { role, dryRun: !!flags['dry-run'] }); } catch (e) { throw new RunError(e.message); }
@@ -156,13 +156,13 @@ export function auditCmd(argv, env, out, err) {
     const mf = flags.machine || path.join(metaRoot(env), 'local', 'machine.json');
     const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: metaRoot(env) }) : null;
     const p = { ...project, state }, home = machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
-    const rows = discover(p, { home, machine });
+    const rows = discover(p, { home, machine }), claude = claudeVersion(openStore(state).runs.values());
     if (verb === 'list') {
-      const items = loadState(state).items, v = auditsView(p, items, { rows, cards: openCards(state, items), machine });
+      const items = loadState(state).items, v = auditsView(p, items, { rows, cards: openCards(state, items), claude });
       if (flags.json) { out(JSON.stringify(v, null, 1)); return 0; }
       out(`${v.rule.mode}: ${v.rule.why}`);
       for (const t of v.triggers) out(`trigger ${t.key}: ${t.why}`);
-      for (const a of v.runs) out(`${a.id} ${a.created.slice(0, 16)} ${a.state}${a.outcome ? ' ' + a.outcome : ''}: ${a.accepted + a.declined + a.open} hunks (${a.accepted} accepted, ${a.declined} declined, ${a.open} open)`);
+      for (const a of v.runs) out(`${a.id} ${a.created.slice(0, 16)}Z ${a.state}${a.outcome ? ' ' + a.outcome : ''}: ${a.accepted + a.declined + a.open} hunks (${a.accepted} accepted, ${a.declined} declined, ${a.open} open)`);
       if (!v.runs.length) out('no audit has run yet: ' + v.command);
       return 0;
     }
@@ -174,7 +174,7 @@ export function auditCmd(argv, env, out, err) {
     fs.writeFileSync(brief, `# Audit of ${project.name} (read-only, the vendor prompt audit)\n\nprompt: ${auditPrompt(scope)}\n\nscope (${scope.length} files):\n${scope.map(f => `- ${f}`).join('\n')}\n`);
     const o = runSpec({ executor: 'claude', lane: 'audit', stage: 'audit', brief, worktree: project.root, notes, model: AUDIT_MODEL, effort: AUDIT_EFFORT, machine: flags.machine, budget: flags.budget, as: flags.as }, env, w);
     const r = startRun({ ...o, kind: 'audit', readonly: true, promptText: auditPrompt(scope), ...(flags.queue ? { queue: true } : {}) });
-    writeStamp(state, { ...auditStamp(p, rows, { machine, run: r.run }), scope });
+    writeStamp(state, { ...auditStamp(p, rows, { claude, run: r.run }), scope });
     out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} audit of ${project.name}: ${scope.length} steering files, read-only, ${AUDIT_MODEL} ${AUDIT_EFFORT}; report -> ${notes.replace(/\\/g, '/')}`);
     return 0;
   } catch (e) {
@@ -253,7 +253,6 @@ const knownIds = (pdir, tracked) => ({ hook: [...Object.keys(HOOK_RULES), ...hoo
   test: tracked.filter(f => /(^|\/)tests?\/|[._]test\.|(^|\/)test_/.test(f) && /\.(?:m?js|cjs|ts|py|rs|go)$/.test(f)), ci: [] });
 // the last scan's rule ledger (<state>/instructions/rules.json, a cache): an R- rule is one no register row covers, its found enforcement a found link
 const ledgerRules = state => Object.entries(readJsonS(path.join(state, 'instructions', 'rules.json'))?.rules || {}).map(([id, r]) => ({ id, ...r, unregistered: id.startsWith('R-') }));
-const sideRoot = (project, side) => (side === 'project' ? project.project_dir : project.root);
 function refuseHeld(state, stage, who) {
   const hold = duplicateOf({ state, lane: FIX_LANE, stage, kind: 'audit' });
   if (hold) throw new RunRefused(`${who}: ${stage} run ${hold.id} is ${hold.state} (one at a time): start it again after that run`, 3);
@@ -292,7 +291,7 @@ function proposeStart({ w, flags, env, out }, id) {
   // with no guarantor id, or one of another kind: not measured (null), never "none recorded"
   const g = row.guarantor, ids = g?.ids || [], since = Date.now() - 30 * DAY, kindOf = ids.length ? g.kind : null;
   const breaks = kindOf === 'hook' ? refusals(state, { since }).filter(x => ids.includes(x.rule)).map(x => ({ run: x.run, at: x.at, tool: x.tool, target: x.target, watch: !!x.watch }))
-    : kindOf === 'slop' ? slopBreaks(slopChecks(state), ids, since) : null;
+    : kindOf === 'slop' ? slopBreaks(breakChecks(state), ids, since) : null;
   const floor = floorOf(budgetOf(flags, env)), kind = guarantorKind(row.text);
   const text = guarantorBrief({ project: project.name, row: input.row, places: input.places, breaks, root: project.root, floor });
   const brief = path.join(fixerDir(state), `G-${id.replace(/[^\w-]/g, '_')}-${stampNow()}.brief.md`);
@@ -445,8 +444,8 @@ export function savingsCmd(argv, env, out, err) {
     if (flags.all && !m.machine?.projects?.length) throw new RunError(`--all needs a machine.json with projects (${m.mf})`);
     const targets = flags.all ? m.machine.projects.map(p => loadProject(p.config, { meta: m.root })).map(p => ({ name: p.name, state: p.state })) : [where(flags, env)].map(t => ({ name: t.project?.name, state: t.state }));
     const parts = targets.map(t => ({ project: t.name || path.basename(path.resolve(t.state)), items: Object.values(loadState(t.state).items), state: t.state }));
-    const s = savingsOf(parts, { now, days, projectsDir: projectsDirOf(m.machine, env) }), p = s.projects[0];
-    if (flags.lane || flags.run) out(flags.json ? JSON.stringify(p.units.filter(u => (flags.lane ? u.lane === flags.lane : u.runs.includes(flags.run))), null, 1) : flags.lane ? laneLine(p, flags.lane) : runLine(p, flags.run));
+    const s = savingsOf(parts, { now, days, projectsDir: projectsDirOf(m.machine, env) }), p = rowOf(s);
+    if (flags.lane || flags.run) out(flags.json ? JSON.stringify(p.units.filter(u => (flags.lane ? u.lane === flags.lane : u.runs.includes(flags.run))), null, 1) : flags.lane ? laneLine(p, flags.lane) : runLine(p, flags.run, { started: parts[0].items.find(i => i.id === flags.run)?.created }));
     else out(flags.json ? JSON.stringify(s, null, 1) : formatSavings(s));
     return 0;
   } catch (e) {

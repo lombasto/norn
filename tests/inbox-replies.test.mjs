@@ -49,7 +49,7 @@ test('a typed message keeps the Q open; a reply revises the options and proposes
   let it = loadState(d).items[q];
   assert.equal(it.state, 'open', 'a message is no ruling');
   assert.equal(unanswered(it).length, 1);
-  assert.match(threadStatus(it)[0], /owner wrote \(1, dashboard\): "what does this mean\?" -> reply in the thread: META rec reply Q-1/);
+  assert.match(threadStatus(it)[0], /owner wrote \(1, dashboard\): "what does this mean\?" -> reply in the thread: norn rec reply Q-1/);
   assert.throws(() => rec(d, { kind: 'question', ev: 'say', id: q, by: 'checkin', data: { text: 'x', via: 'dashboard' } }), RecordError, 'say is the owner\'s');
   // the controller replies: the options revised (a third, real one) and a ruling proposed from the owner's words
   const r = rec(d, { kind: 'question', ev: 'reply', id: q, by: 'checkin', data: { text: 'a = one db file; b = a file per kind; c is new.',
@@ -141,7 +141,7 @@ test('dashboard: a typed clarification stays open and starts a reply; an explici
     assert.match(html, /3 options/);
     // restart: a new dashboard on the same state shows the same thread
     await f.app.close();
-    const app2 = createDashboard({ projects: [f.pa, f.pb], machine: { home: f.root }, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }) } });
+    const app2 = createDashboard({ projects: [f.pa, f.pb], machine: { home: f.root }, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }) } });
     await new Promise(res => app2.server.listen(0, '127.0.0.1', res));
     const url2 = `http://127.0.0.1:${app2.server.address().port}`;
     try {

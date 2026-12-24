@@ -169,14 +169,12 @@ pub struct Ctx<'a> {
     pub dirs: HashSet<String>,
     pub facts: &'a HashMap<String, Value>,
     pub text: &'a HashMap<String, String>,
-    pub python_roots: &'a [String],
 }
 impl<'a> Ctx<'a> {
     pub fn new(
         files: &'a HashMap<String, String>,
         facts: &'a HashMap<String, Value>,
         text: &'a HashMap<String, String>,
-        python_roots: &'a [String],
     ) -> Ctx<'a> {
         let mut dirs = HashSet::new();
         dirs.insert(String::new());
@@ -191,7 +189,6 @@ impl<'a> Ctx<'a> {
             dirs,
             facts,
             text,
-            python_roots,
         }
     }
     pub fn is_file(&self, p: &str) -> bool {

@@ -8,8 +8,8 @@
 // strongest class), role?, loads [specs { class, families?, role?, tick?, part? }], tokens, standing_tokens, lines, chars, changed,
 // changed_by, generated, source?, drift?, feeds?, machine_only, exists, folder? (an on-read file's folder), index? (a note's index line
 // { file, line, when } | null) }. The view adds per row (doc-findings-view S4): loads_day and
-// tokens_day (from context-breakdown's load record for a file the harness loads by itself: turn1 { loaded, runs, days }), class_from
-// (measured: a nested CLAUDE.md's share of runs) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
+// tokens_day (from context-breakdown's load record for a file the harness loads by itself: record { loaded, runs, days }; null = nothing
+// counts its loads), class_from (measured: a nested CLAUDE.md's share of runs) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
 // loads: engine/bin/cmd/*.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,21 +21,21 @@ import { atomicWrite } from './atomic.mjs';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates } from './setup.mjs';
 import { loadState } from './records.mjs';
-import { ordersInForce } from './inforce.mjs';
 import { NID } from './nid.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
-import { openStore, inventoryOf, flagsOf } from './ctxitems.mjs';
+import { openStore, inventoryOf, flagsOf, claudeVersion } from './ctxitems.mjs';
 import { placeFiles, placeText, placeOf } from './advisory.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
-import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
+import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened, proseLines } from './instrchecks.mjs';
 import { memoryOf, roleOfSpec } from './launchpolicy.mjs';
 import { ruleLedger, rowCounts } from './rules.mjs';
 import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { tokensOf, TOKEN_METHOD } from './tokens.mjs';
+import { dayWord, localDay, localMidnight, localTime } from './clock.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ENGINE = path.join(HERE, '..');
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -200,8 +200,9 @@ export function discover(p, { home, machine = null, git = true } = {}) {
     let es = []; try { es = fs.readdirSync(mem).sort(); } catch { /* unreadable memory folder: only MEMORY.md is listed, no topic rows */ }
     for (const n of es) { const f = path.join(mem, n); if (/\.md$/i.test(n) && n !== 'MEMORY.md' && isFile(f)) add(f, { kind: 'memory-topic' }, [{ class: 'on-demand', families: ['claude'], memory: true }]); }
   }
-  // 3. the project's rules: rules_read_whole + checkin_extra every check-in, the rest of the rules folder on demand
-  for (const f of p.rules_read_whole || []) if (isFile(f)) add(f, { kind: 'rules' }, [{ class: 'checkin' }]);
+  // 3. the project's rules: rules_read_whole every full check-in (a minor one is told to read no rules file), checkin_extra every
+  // check-in (its text goes into both prompts), the rest of the rules folder on demand
+  for (const f of p.rules_read_whole || []) if (isFile(f)) add(f, { kind: 'rules' }, [{ class: 'checkin', tick: 'major' }]);
   if (p.checkin_extra && isFile(p.checkin_extra)) add(p.checkin_extra, { kind: 'checkin_extra' }, [{ class: 'checkin' }]);
   const ruleDirs = new Set([...(p.rules_read_whole || []), p.checkin_extra].filter(Boolean).map(f => path.dirname(f)));
   if (p.project_dir) ruleDirs.add(path.join(p.project_dir, 'rules'));
@@ -285,14 +286,14 @@ function indexLines(rows, root) {
 const idOf = p => createHash('sha1').update(key(p)).digest('hex').slice(0, 10);
 
 // ---------- sessions + daily cost ----------
-/** the sessions of project p on UTC day (YYYY-MM-DD) from runs.jsonl (every run that started) + the chat thread's process starts:
+/** the sessions of project p on one day of this PC (YYYY-MM-DD) from runs.jsonl (every run that started) + the chat thread's processes that were asked something:
  * [{ run?, kind: worker | checkin | chat, family, executor, agent, tick }] */
-export function sessionsOn(state, p, day = new Date().toISOString().slice(0, 10)) {
+export function sessionsOn(state, p, day = localDay(Date.now())) {
   const out = [];
   const items = loadState(state).items;
   const cliFam = ADAPTERS.cli.instructions || {};
   for (const it of Object.values(items)) {
-    if (it.kind !== 'run' || it.history?.[0]?.ev !== 'start' || String(it.created).slice(0, 10) !== day) continue;
+    if (it.kind !== 'run' || it.history?.[0]?.ev !== 'start' || localDay(it.created) !== day) continue;
     const d = it.data || {}, ex = d.executor || 'claude', entry = p?.executors?.[ex];
     let fam = harnessOf(ex, entry) ?? (entry?.preset || entry?.exe ? 'cli' : null);
     if (fam === 'fake' || !fam) continue;   // the test double loads nothing
@@ -300,10 +301,15 @@ export function sessionsOn(state, p, day = new Date().toISOString().slice(0, 10)
     out.push({ run: it.id, kind: d.kind === 'checkin' ? 'checkin' : 'worker', family: fam, executor: ex, agent: d.agent ?? null, tick: d.tick_class || 'major', role: roleOfSpec(d), memory: d.memory !== 'off' });
   }
   const segEx = new Map();   // RM-b-106 S1: a chat process is counted under its segment's executor (the segment line names it; a typed one's family by its entry)
+  // it loads its files with its first request (the first session or turn line after its start), on that day; one an open window only keeps warm loads none
+  let warm = null;
   for (const l of (readText(threadFile(state)) || '').split('\n')) {
     let j; try { j = JSON.parse(l); } catch { continue; }
     if (j?.kind === 'segment') segEx.set(j.n, j.executor);
-    if (j?.kind === 'start' && String(j.ts).slice(0, 10) === day) { const ex = segEx.get(j.seg) ?? null; out.push({ kind: 'chat', family: ex && harnessOf(ex, p?.executors?.[ex]), executor: ex, agent: null, tick: null }); }
+    if (j?.kind === 'start') warm = j;
+    if (!warm || (j?.kind !== 'session' && j?.kind !== 'turn')) continue;
+    if (localDay(j.ts) === day) { const ex = segEx.get(warm.seg) ?? null; out.push({ kind: 'chat', family: ex && harnessOf(ex, p?.executors?.[ex]), executor: ex, agent: null, tick: null }); }
+    warm = null;
   }
   return out;
 }
@@ -351,7 +357,6 @@ export function dailyCost(rows, sessions, { policy = null } = {}) {
 export const HINT_FIX = {
   'missing-path': { kind: 'drafts', title: 'Names a path that does not exist' }, 'unknown-command': { kind: 'drafts', title: 'Names a norn command that does not exist' },
   'stale-citation': { kind: 'drafts', title: 'Cites a revoked or superseded record' }, duplicate: { kind: 'drafts', title: 'The same paragraph twice' },
-  'directive-clash': { kind: 'call', ways: ['Follow the newer directive', 'Keep this line'], title: 'Says the opposite of a newer directive' },
 };
 /** the top-level norn commands: the keys of every command module's COMMANDS (engine/bin/cmd/*.mjs, the table norn.mjs merges; W9B)
  *  and `help`, the one name the help frame answers itself. Loaded with require so lint stays synchronous: an import would await norn.mjs's
@@ -362,16 +367,13 @@ export function knownCommands() {
   return new Set([...names, 'help']);
 }
 
-const NEG = /\b(never|no longer|don'?t|do not|stop|not|without|forbid(?:den)?|ban(?:ned)?|instead of)\b/i;
 const paraNorm = s => s.replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '').replace(/\s+/g, ' ').trim().toLowerCase();
-/** the lines of text outside fenced code: [{ n (1-based), text }] */
-const proseLines = text => { let fence = false; return String(text).split(/\r?\n/).map((t, i) => ({ n: i + 1, t })).filter(({ t }) => { if (/^\s*(```|~~~)/.test(t)) { fence = !fence; return false; } return !fence; }).map(({ n, t }) => ({ n, text: t })); };
 
 function pathCandidate(tok, vars) {
   let t = tok.replace(/^[('"]+/, '').replace(/[.,:;)!'"]+$/, '').replace(/:\d+(?:-\d+)?$/, '').replace(/\\/g, '/');
   if (t.startsWith('/')) return null;   // a literal /token (a URL path, a flag); a POSIX root reached through ${root} / ~/ is checked below
   t = t.replace(/\$\{(\w+)\}/g, (a, v) => vars[v] ?? a);
-  if (!t || /[*?<>{}|$%]|\.\.\.|:\/\/|^-|^@/.test(t)) return null;
+  if (!t || /[*?<>{}|$%()]|\.\.\.|:\/\/|^-|^@/.test(t)) return null;   // a "(" left inside is a call: data.path("a/b.dat")
   if (t.startsWith('~/')) t = vars.home + t.slice(1);
   const abs = /^[A-Za-z]:\//.test(t) || t.startsWith('/');
   if (!abs && !(t.includes('/') && /\.[A-Za-z0-9]{1,8}$/.test(t.split('/').pop()))) return null;
@@ -380,17 +382,16 @@ function pathCandidate(tok, vars) {
 
 /**
  * Read-only hints over the hand-written rows (a generated target is linted through its source): missing-path, unknown-command,
- * duplicate (a paragraph of >= 120 chars in two files), stale-citation (a DIR- / DEC- id that was revoked / superseded / overruled),
- * directive-clash (a directive in force newer than the file shares a `term` with a line of opposite polarity - never / always).
- * o: { project, commands (Set), home } -> [{ id, path, kind, line, text }]
+ * duplicate (a paragraph of >= 120 chars in two files), stale-citation (a DIR- / DEC- id that was revoked / superseded / overruled).
+ * o: { project, commands (Set), home, repo (projectFiles: a path written from its package, "readers/mesh.py" in a module table, is one of them by its ending) }
+ * -> [{ id, path, kind, line, text }]
  */
-export function lint(rows, { project: p = {}, commands = knownCommands(), home } = {}) {
+export function lint(rows, { project: p = {}, commands = knownCommands(), home, repo = [] } = {}) {
   const hints = [], files = rows.filter(r => r.exists && !r.generated && r.chars <= 2_000_000);
   home = fwd(home || process.env.USERPROFILE || process.env.HOME || '');
   const vars = { home, root: p.root, meta: p.meta, project_dir: p.project_dir, state: p.state, dev: p.dev, name: p.name };
   const bases = [p.root, p.project_dir, p.meta, p.dev, home].filter(Boolean);
-  const items = p.state ? loadState(p.state).items : {}, directives = ordersInForce(items, Date.now());
-  const paras = new Map();
+  const items = p.state ? loadState(p.state).items : {}, paras = new Map();
   for (const r of files) {
     const text = readText(r.path) || '', lines = proseLines(text), hint = (kind, line, t, x = {}) => hints.push({ id: r.id, places: [placeOf(r.path, line)], kind, text: t, ...x });
     const seen = new Set();
@@ -406,18 +407,11 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
         if (!c || seen.has(c.t)) continue;
         seen.add(c.t);
         const cands = c.abs ? [c.t] : [path.dirname(r.path), ...bases].map(b => fwd(path.join(b, c.t)));
-        if (!cands.some(x => fs.existsSync(x))) hint('missing-path', n, `${c.t} does not exist`, { cands }); // cands: where it was looked for
+        if (!cands.some(x => fs.existsSync(x)) && !repo.some(f => `/${f}`.endsWith(`/${path.posix.normalize(c.t)}`))) hint('missing-path', n, `${c.t} does not exist`, { cands }); // cands: where it was looked for
       }
       for (const m of l.matchAll(CITES)) {
         const it = items[m[1]];
         if (it && ['revoked', 'superseded', 'overruled'].includes(it.state)) hint('stale-citation', n, `cites ${m[1]}, which is ${it.state}${it.superseded_by ? ` (by ${it.superseded_by})` : ''}`);
-      }
-      const ts = Date.parse(r.changed ?? '');
-      for (const d of directives) {
-        if (!Number.isFinite(ts) || !(Date.parse(d.created) > ts)) continue;
-        const terms = [...String(d.data?.text || '').matchAll(/`([^`\n]{3,})`|"([^"\n]{3,})"/g)].map(m => (m[1] || m[2]).toLowerCase());
-        const t = terms.find(x => l.toLowerCase().includes(x));
-        if (t && NEG.test(d.data.text) !== NEG.test(l)) hint('directive-clash', n, `"${l.trim().slice(0, 120)}" vs the newer ${d.id} (${String(d.created).slice(0, 10)}): ${String(d.data.text).replace(/\s+/g, ' ').slice(0, 160)}`);
       }
     }
     // paragraphs (blank-line separated, outside fences) for the duplicate check
@@ -426,8 +420,10 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
     for (const { n, text: l } of lines) { if (!l.trim()) { flush(); continue; } if (start === null) start = n; buf.push(l); }
     flush();
   }
+  // AGENTS.md and CLAUDE.md of one folder count as one file: other programs read each and no session reads both. How to make them one is the twin check's to say (instrchecks 11), once
+  const fileOf = r => (/^(?:agents|claude)\.md$/i.test(path.basename(r.path)) ? fwd(path.dirname(r.path)) : r.id);
   for (const [t, at] of paras) {
-    const distinct = [...new Map(at.map(a => [a.r.id, a])).values()];
+    const distinct = [...new Map(at.map(a => [fileOf(a.r), a])).values()];
     if (distinct.length < 2) continue;
     // a duplicate names the other copies with their lines
     for (const a of distinct) hints.push({ id: a.r.id, places: [a, ...distinct.filter(b => b !== a)].map(b => placeOf(b.r.path, b.line)), kind: 'duplicate',
@@ -437,12 +433,12 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
 }
 
 // ---------- the view (dashboard / CLI / MCP) ----------
-/** the mean loads per day of each row over the 7 UTC days before now's day: Map id -> { loads, byRole { worker | checkin | chat: n } } */
+/** the mean loads per day of each row over the 7 days before now's day: Map id -> { loads, byRole { worker | checkin | chat: n } } */
 export function loadsPerDay(rows, p, now = Date.now(), days = 7) {
   const out = new Map(rows.map(r => [r.id, { loads: 0, byRole: {} }]));
   if (!p.state) return out;
   for (let d = 1; d <= days; d++) {
-    const ss = sessionsOn(p.state, p, new Date(now - d * DAY_MS).toISOString().slice(0, 10));
+    const ss = sessionsOn(p.state, p, localDay(localMidnight(now, -d)));
     for (const r of rows) for (const s of ss) if (r.loads.some(sp => matches(sp, s))) {
       const x = out.get(r.id), role = s.kind === 'checkin' ? 'checkin' : s.kind === 'chat' ? 'chat' : 'worker';
       x.loads += 1 / days; x.byRole[role] = (x.byRole[role] || 0) + 1 / days;
@@ -453,7 +449,8 @@ export function loadsPerDay(rows, p, now = Date.now(), days = 7) {
 }
 const tailCache = new Map();
 export const TREND_DAYS = 30;
-/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days, + used (what each role called: toolsUsed).
+/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days, + used (what each role called: toolsUsed),
+ *  + claude_version (the newest session's).
  *  context-breakdown S2: through the project's item store (ctxitems openStore) - an ended run on record is not read again, so a rebuild
  *  reads only the runs that are new or still running; the items' sources from this home's inventory (o.inventory: a test's own) */
 export function measuredStanding(p, { machine = null, home, now = Date.now(), days = 7, inventory } = {}) {
@@ -463,10 +460,11 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
     codexDir: machine?.codex?.sessions_dir || path.join(h, '.codex', 'sessions'), now, days: Math.max(days, TREND_DAYS), cache: tailCache,
     store: openStore(p.state), inventory: inventory ?? (h ? inventoryOf(h) : undefined) });
   const since = now - days * 86400000, win = runs.filter(r => Date.parse(r.created) >= since);
-  // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 days
-  const sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
+  // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 whole days (30 days
+  // back to the minute cut the first one: its last hours, one run, were the base of "check-in load since")
+  const first = localDay(localMidnight(now, 1 - TREND_DAYS)), sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
   const flags = Object.fromEntries(Object.entries(sum.items || {}).map(([k, it]) => [k, flagsOf(k, it, { fresh: sigs[k]?.find(x => x.now)?.fresh ?? null })]).filter(([, f]) => f.length));
-  return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }), sigs, flags };
+  return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days.filter(r => r.day >= first) }, used: toolsUsed(win, { cache: tailCache }), sigs, flags, claude_version: claudeVersion(runs) };
 }
 const med = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b), m = v.length >> 1; return !v.length ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 /** context-breakdown S7 (PLAN 4.5): the window's runs per role key and launch_sig (the run record's; kept state, no transcript) -> { key: [{ sig,
@@ -486,30 +484,34 @@ function sigsOf(win, items) {
   }));
 }
 
-/** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (turn 1 of the window's runs: loads and tokens) */
+/** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (the window's runs: loads and tokens) and a source from the files it
+ *  generates, as its cost today is (dailyCost): agents/implementer.md is in the prompt of every implementer run */
 function measuredPerDay(rows, rec, p, now) {
   const perDay = loadsPerDay(rows, p, now);
   for (const r of rows) {
-    if (!r.turn1) continue;
+    if (!r.record) continue;
     const m = rec.files.get(touchKey(r.path, p));
     perDay.set(r.id, { ...perDay.get(r.id), loads: Math.round((100 * (m?.loaded || 0)) / rec.days) / 100, tokens_day: Math.round((m?.tokens || 0) / rec.days) });
   }
+  for (const r of rows) if (r.feeds) perDay.set(r.id, { ...perDay.get(r.id), loads: Math.round(100 * r.feeds.reduce((n, id) => n + (perDay.get(id)?.loads || 0), 0)) / 100 });
   return perDay;
 }
-/** a row's loads_day + tokens_day: measured, else its standing tokens x its loads per day */
-const dayFigures = (r, pd) => { const ld = pd?.loads ?? 0; return { loads_day: ld, tokens_day: pd?.tokens_day ?? Math.round((r.standing_tokens ?? r.tokens ?? 0) * ld) }; };
+/** a row's loads_day + tokens_day: measured, else its standing tokens x its loads per day; null = nothing counts them: no session's start
+ *  loads the file (a run gets it in its folder or opens it) and the load record does not see it (a Codex file, no record yet) */
+const dayFigures = (r, pd) => { if (!r.record && ['on-read', 'on-demand'].includes(r.load)) return { loads_day: null, tokens_day: null };
+  const ld = pd?.loads ?? 0; return { loads_day: ld, tokens_day: pd?.tokens_day ?? Math.round((r.standing_tokens ?? r.tokens ?? 0) * ld) }; };
 /** the Docs reader's section table of one file: the window once + [line, tokens, age_days, cold 1 | 0 | null (names no path)] per section */
 const rowMeasures = (text, ages, cold, o) => ({ days: cold.days, covered_days: cold.covered_days, transcripts: cold.transcripts, git: cold.git,
   sections: sectionMeasures(text, { ...o, ages, touched: cold.touched }).map(s => [s.line, s.tokens, s.age_days, s.cold === null ? null : s.cold ? 1 : 0]) });
 
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
  * (+ non-enumerable `paras`: Map id -> paragraphs, and `ages`: Map id -> lineAges runs, for the file view). o.standing: a measured summary (tests); else measured here. */
-export function instructionsView(p, { home, machine = null, now = Date.now(), day = new Date(now).toISOString().slice(0, 10), git = true, ages = true, standing, remember = false } = {}) {
+export function instructionsView(p, { home, machine = null, budget = {}, now = Date.now(), day = localDay(now), git = true, ages = true, standing, remember = false } = {}) {
   const measured = standing !== undefined ? standing : measuredStanding(p, { machine, home, now });
   const rec = fileLoads(measured, p), rows = measuredClass(discover(p, { home, machine, git }), rec, p);   // doc-findings-view S4: the record before the cost
   const sessions = p.state ? sessionsOn(p.state, p, day) : [];
   const c = dailyCost(rows, sessions, { policy: p.policy });
-  const hints = lint(rows, { project: p, home: home || machine?.home });
+  const files = projectFiles(p), hints = lint(rows, { project: p, home: home || machine?.home, repo: files });
   const count = new Map();
   for (const h of hints) count.set(h.id, (count.get(h.id) || 0) + 1);
   const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = measuredPerDay(rows, rec, p, now), measures = new Map();
@@ -532,12 +534,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
     checkins: p.state ? checkinDays(p.state, { now }) : [] };   // META-CHECKIN-DIET R1: per day check-ins: n (m mechanical, k minor, j full)
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys
   const items = p.state ? loadState(p.state).items : {};
-  v.findings = staticChecks(rows, { project: p, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), items, harness: harnessRows(), versions: { claude: machine?.claude?.version } });
-  // a finding counts on its own row and on every file it has a place in (a rule copy's file lists the finding too)
-  const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), rowsOf = f => [...new Set([f.row, ...placeFiles(f).map(x => rowAt.get(x))].filter(Boolean))];
-  const fc = new Map();
-  for (const f of v.findings) for (const id of rowsOf(f)) fc.set(id, (fc.get(id) || 0) + 1);
-  for (const r of v.rows) r.findings = fc.get(r.id) || 0;
+  v.findings = staticChecks(rows, { project: p, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), items, harness: harnessRows(), versions: { claude: measured?.claude_version } });
   // META-TEND P1-VISUAL: the file map's colour per file + the memory map (REPORT 5.3 views 3 and 5)
   const conflict = new Set();
   for (const f of v.findings) if (CONFLICT_CHECKS.has(f.check)) for (const x of placeFiles(f)) conflict.add(x);
@@ -545,7 +542,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   const memRow = rows.find(r => r.kind === 'memory');
   v.memory_map = memoryMap(rows, { opened: memRow ? memoryOpened(path.dirname(memRow.path), { now }) : new Map() });
   // META-TEND P3: the rule ledger (every must / never rule, its one home, its enforcement, when it last fired) + the repeat cards
-  v.rules = ruleLedger(rows, { project: p, items, hints, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), files: projectFiles(p), remember, now });
+  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), files, remember, now });
   const rc = rowCounts(v.rules.rules);
   for (const r of v.rows) r.rules = rc.get(r.id) || { total: 0, prose: 0, repeated: 0, enforced: 0 };
   // META-TEND P5: check 20 (read evidence: opened / cited per file; never read + never cited = a prune advisory) + the audit runs
@@ -553,15 +550,14 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
     const h = home || machine?.home || '';
     v.evidence = readEvidence(v.rows, p, { items, projectsDir: machine?.claude?.projects_dir || path.join(h, '.claude', 'projects'), now });
     for (const r of v.rows) { const e = v.evidence.files[r.id]; if (e) { r.reads = e.reads; r.read_last = e.last; r.cites = e.cites.length; } }
-    v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, machine });
+    v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, claude: measured?.claude_version });
     v.findings.push(...v.evidence.advisories, ...v.audits.advisories);
-    for (const a of [...v.evidence.advisories, ...v.audits.advisories]) for (const id of rowsOf(a)) { const r = v.rows.find(x => x.id === id); if (r) r.findings = (r.findings || 0) + 1; }
   }
-  // the Slop rows a file's advice links to (Context's "in Slop" opens Slop at &finding=<id>): its worst finding, its first hint, its
-  // first stale paragraph (a tightening row)
-  const slop = new Map(v.rows.map(r => [r.id, {}]));
+  // the Slop rows a file's advice links to (Context's "in Slop" opens Slop at &finding=<id>): the worst finding of the checks with a place in it, else
+  // the rule ledger's first; its first hint; its first stale paragraph (a tightening row)
+  const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), slop = new Map(v.rows.map(r => [r.id, {}]));
   const put = (id, k, sid) => { const s = id && slop.get(id); if (s && !s[k]) s[k] = sid; };
-  for (const f of v.findings) for (const id of rowsOf(f)) put(id, 'finding', f.id);
+  for (const f of [...v.findings, ...v.rules.advisories]) for (const x of placeFiles(f)) put(rowAt.get(x), 'finding', f.id);
   for (const h of hints) put(h.id, 'hint', hintSlopId(h));
   for (const x of sug) if (x.class === 'stale' && x.places.length) put(rowAt.get(fwd(x.places[0].file).toLowerCase()), 'stale', 'T-' + x.id);
   for (const r of v.rows) r.slop = slop.get(r.id);
@@ -576,7 +572,8 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
 const CONFLICT_CHECKS = new Set([6, 11, 13]);
 const mapState = (r, conflict) => (r.generated && !['ok', 'same'].includes(r.drift) ? 'generated-stale' : conflict.has(fwd(r.path).toLowerCase()) ? 'conflict' : r.stale ? 'stale' : 'fresh');
 /** { files, open, by_severity, fixed, since, memory { role: on | off } }; remember: keep the scan's finding keys in <state>/instructions-scan.json
- * (a cache, not a record): "fixed" = the keys of the last scan that changed and are gone now */
+ * (a cache, not a record), written when they changed. fixed = how many of the findings before the last change are gone now, since = the scan that
+ * first had those (null: no change seen yet) - days ago, while the last scan is minutes old */
 function managedLine(p, v, { remember, now }) {
   const keys = [...new Set(v.findings.map(f => f.id))].sort(), sev = {};
   for (const f of v.findings) sev[f.severity] = (sev[f.severity] || 0) + 1;
@@ -601,7 +598,7 @@ const callsText = (d, of) => `${d.calls} calls in ${d.sessions} of ${of} session
 /** the view as text (norn instructions) */
 export function formatInstructions(v) {
   const rows = [['load', 'harness', 'size', 'today', 'changed', 'gen', 'hints', 'file'],
-    ...v.rows.map(r => [loadText(r), r.harness.join(',') || 'any', k(r.tokens), r.cost_today ? k(r.cost_today) + (r.via ? ' via' : '') : '-', (r.changed || '-').slice(0, 10),
+    ...v.rows.map(r => [loadText(r), r.harness.join(',') || 'any', k(r.tokens), r.cost_today ? k(r.cost_today) + (r.via ? ' via' : '') : '-', r.changed ? localDay(r.changed) : '-',
       r.generated ? (r.drift || 'yes') : '-', String(r.hints || '-'), r.path])];
   const w = rows[0].map((_, i) => Math.max(...rows.map(c => c[i].length)));
   const table = rows.map(c => c.map((s, i) => (i === c.length - 1 ? s : s.padEnd(w[i]))).join('  ').trimEnd());
@@ -609,7 +606,7 @@ export function formatInstructions(v) {
     `(${v.method})`, '', ...formatMeasured(v.measured), ...formatDropped(v.suggest), ...table, '', 'Standing context per role from the files alone (tokens one session of it loads before any work):',
     ...v.standing.map(s => `  ${s.label.padEnd(32)} ${k(s.tokens).padStart(8)}   ${s.sessions} session(s) today`), '',
     `Hints (${v.hints.length}, read-only - nothing is edited):`, ...v.hints.map(h => `  ${h.kind.padEnd(16)} ${h.places.map(placeText).join(', ')}  ${h.text}`), '',
-    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open, ${v.managed.fixed} fixed since the last scan; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}`).join(', ')}`] : []),
+    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open${v.managed.since ? `, ${v.managed.fixed} fixed since ${dayWord(v.managed.since)} ${localTime(v.managed.since)}` : ''}; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}`).join(', ')}`] : []),
     ...(v.findings || []).map(f => `  C${String(f.check).padEnd(3)} ${f.severity.padEnd(6)} ${f.places.map(placeText).join(', ')}  ${f.why}  -> ${f.fix.action}`)].join('\n');
 }
 
@@ -687,8 +684,10 @@ export function confirmations(state) {
 
 const SUPERSEDED = ['revoked', 'superseded', 'overruled'];
 const FENCE = /^\s*(```|~~~)/;
+/** the index of the first line after a text's frontmatter (0 = it has none) */
+const bodyAt = lines => 1 + (lines[0].trimEnd() === '---' ? lines.findIndex((l, i) => i > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l)) : -1);
 /**
- * The paragraphs of a file (blank-line separated; a fenced block stays whole) with their age:
+ * The paragraphs of a file (blank-line separated; a fenced block stays whole; the frontmatter is not one: an agent file without it is no agent) with their age:
  * [{ anchor (p<sha8> of the text), line, end, tokens, head, changed (newest line date), stated (newest stated date), since, age_days,
  *   confirmed, cites [{ id, state, by }], stale, why }]. o: { items, now, staleDays, confirms, file }
  */
@@ -706,18 +705,17 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
     const cites = [...new Set([...t.matchAll(CITES)].map(m => m[1]))].map(id => items[id]).filter(it => it && SUPERSEDED.includes(it.state))
       .map(it => ({ id: it.id, state: it.state, by: it.superseded_by ?? null }));
     const old = age !== null && age > staleDays;
-    const src = stated ? 'its stated date' : conf ? 'its confirmation' : dates?.by === 'git' ? 'its last commit' : 'first seen';
-    const why = [...cites.map(c => `cites ${c.id}, which is ${c.state}${c.by ? ` (by ${c.by})` : ''}`), ...(old ? [`older than ${staleDays} d (${age} d since ${src}), never confirmed`] : [])];
+    const src = conf && since === conf ? 'its confirmation' : stated ? 'its stated date' : dates?.by === 'git' ? 'its last commit' : 'first seen';
+    const why = [...cites.map(c => `cites ${c.id}, which is ${c.state}${c.by ? ` (by ${c.by})` : ''}`), ...(old ? [`older than ${staleDays} d (${age} d since ${src})${conf ? '' : ', never confirmed'}`] : [])];
     out.push({ anchor, line: start + 1, end, tokens: tokensOf(t), head: t.trim().replace(/\s+/g, ' ').slice(0, 100), changed, stated, since, age_days: age,
       confirmed: !!conf, cites, stale: why.length > 0, why: why.join('; ') });
     start = null;
   };
-  lines.forEach((l, i) => {
-    const f = FENCE.test(l);
+  for (let i = bodyAt(lines); i < lines.length; i++) {
+    const f = FENCE.test(lines[i]);
     if (f) fence = !fence;
-    if (!fence && !f && !l.trim()) { flush(i); return; }
-    if (start === null) start = i;
-  });
+    if (!fence && !f && !lines[i].trim()) flush(i); else if (start === null) start = i;
+  }
   flush(lines.length);
   return out;
 }
@@ -746,8 +744,7 @@ export function lineAges(text, dates, paras = [], { items = {}, now = Date.now()
 export function sectionsOf(text) {
   const lines = String(text).split(/\r?\n/), out = [];
   if (lines.length > 1 && lines.at(-1) === '') lines.pop();
-  let fence = null, i = 0;
-  if (lines.length > 1 && lines[0].trimEnd() === '---') { const j = lines.findIndex((l, k) => k > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l)); if (j > 0) i = j + 1; }
+  let fence = null, i = bodyAt(lines);
   const at = (line, depth) => { if (out.length) out.at(-1).end = line - 1; out.push({ line, end: lines.length, depth }); };
   if (lines.length) at(1, 0);
   for (; i < lines.length; i++) {
@@ -807,31 +804,30 @@ export function coldWindow(p, { items = {}, projectsDir = null, now = Date.now()
 }
 
 // The per-file load record is context-breakdown's (ctxitems roleItems over the measured runs, standingSummary items): each role's turn-1
-// items name the instruction files the harness loaded, with tokens and loaded_in of its runs. A file the harness loads by itself is
-// counted from it (loads and tokens per day); a nested CLAUDE.md stays on-read and takes its share of runs from it (in turn 1 of K of
-// N runs: a run that starts in its folder), never promoted to every session (doc-findings-view H2).
+// items name the instruction files the harness loaded at the start, its nested list the ones it gave a run later, both with tokens and
+// loaded_in of its runs. A file the harness loads by itself is counted from it (loads and tokens per day); a nested CLAUDE.md stays on-read
+// and takes its share of runs from it (K of N runs got it), never promoted to every session (doc-findings-view H2).
 const SEEN_KINDS = new Set(['repo', 'user', 'rule', 'memory', 'import']);
 const claudeOnly = r => r.loads.length > 0 && r.loads.every(s => (s.families || []).length && s.families.every(f => f === 'claude'));
-/** measured (standingSummary + window_days) -> { runs, days, files: Map(touchKey -> { loaded, tokens_day, roles { key: loaded_in } }) } | null (no item record) */
+/** measured (standingSummary + window_days) -> { runs, days, files: Map(touchKey -> { loaded, tokens (of all those loads), roles { key: loaded_in } }) } | null (no item record) */
 export function fileLoads(measured, p = {}) {
   const roles = Object.entries(measured?.items || {}), runs = roles.reduce((n, [, x]) => n + (x.runs || 0), 0);
   if (!runs) return null;
   const files = new Map(), days = measured.window_days || 7;
-  for (const [k, ri] of roles) for (const x of ri.items || []) {
-    if (x.kind !== 'instruction file') continue;
+  for (const [k, ri] of roles) for (const x of [...(ri.items || []).filter(i => i.kind === 'instruction file'), ...(ri.nested || [])]) {
     const key = touchKey(x.name, p), f = files.get(key) ?? { loaded: 0, tokens: 0, roles: {} };
     f.loaded += x.loaded_in; f.tokens += x.loaded_in * (x.tokens || 0); f.roles[k] = (f.roles[k] || 0) + x.loaded_in; files.set(key, f);
   }
   return { runs, days, files };
 }
-/** rows (discover) + the record -> the same rows: every file the record can see gets its turn1 { loaded, runs, days }, a nested Claude
- *  instruction file (on-read) class_from: measured - its share is turn1.loaded / turn1.runs; nothing changes without a record */
+/** rows (discover) + the record -> the same rows: every file the record can see gets its record { loaded, runs, days }, a nested Claude
+ *  instruction file (on-read) class_from: measured - its share is record.loaded / record.runs; nothing changes without a record */
 export function measuredClass(rows, rec, p = {}) {
   if (!rec) return rows;
   for (const r of rows) {
     if (!SEEN_KINDS.has(r.kind) || !claudeOnly(r)) continue;
     const k = touchKey(r.path, p), loaded = rec.files.get(k)?.loaded || 0;
-    r.turn1 = { loaded, runs: rec.runs, days: rec.days };
+    r.record = { loaded, runs: rec.runs, days: rec.days };
     if (r.kind === 'repo' && r.load === 'on-read') r.class_from = 'measured';   // a nested repo file only
   }
   return rows;
@@ -878,8 +874,10 @@ const trimAction = why => `trim it in place: shorten the wording, keep it in thi
  *   userAgents, keepMcp (droppedButUsed) }
  */
 export function suggest({ rows, hints = [], paras, perDay, standing = null, profiles = {}, userAgents = [], keepMcp = [] }) {
-  const out = [], dupAt = new Map();
-  for (const h of hints) if (h.kind === 'duplicate') dupAt.set(`${h.id}#${h.places[0].line}`, h.text);
+  // of a paragraph in several files the copy that is loaded most stays: a deletion offered for every copy would leave none
+  const out = [], dupAt = new Map(), loads = new Map(rows.map(r => [r.path, perDay.get(r.id)?.loads ?? 0]));
+  const most = h => h.places.reduce((a, p) => (loads.get(p.file) > loads.get(a.file) || (loads.get(p.file) === loads.get(a.file) && p.file < a.file) ? p : a));
+  for (const h of hints) if (h.kind === 'duplicate' && most(h) !== h.places[0]) dupAt.set(`${h.id}#${h.places[0].line}`, h.text);
   for (const r of rows) {
     const ps = paras.get(r.id);
     if (!ps) continue;

@@ -5,7 +5,8 @@
 import { execFile } from 'node:child_process';
 import { runSpeedA, isWorker } from '../../lib/speed.mjs';
 import { runEnd } from '../../lib/runchain.mjs';
-import { lanePaths } from '../../lib/lanenew.mjs';
+import { LaneError, lanePaths } from '../../lib/lanenew.mjs';
+import { homeOf, laneNameIn } from '../../lib/records.mjs';
 import { existsA, prime } from '../../lib/fsnap.mjs';
 import { testsView, testsFiles, suiteOf, testsPart, runtimePart, RUNTIME_DAYS } from '../../lib/testscli.mjs';
 import { cacheLog, cacheDirOf } from '../../lib/testcache.mjs';
@@ -14,7 +15,7 @@ import { storedFindings } from '../../lib/advisory.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
-  const { one, stAsync, runsOf, policyOf, projectsDir, cache, fwdP } = cx;
+  const { one, stAsync, runsOf, policyOf, projectsDir, cache, foreign, fwdP } = cx;
   // doc-findings-view S2: the tests view with its stored advisories (tests/advisories.json) held to the places form - an old-form copy throws, naming the migration
   const testedView = (state, suite) => { const t = testsView(state, suite); storedFindings(t.advisories?.list, 'tests/advisories.json'); return t; };
   // TESTS-RUNTIME: the Tests tab = a summary (testsView + the open Inbox questions the test machinery raised: data.area 'tests') and the
@@ -22,7 +23,8 @@ export default cx => {
   // its worktree against the merge base with the main branch, uncommitted work included).
   const gitCwd = (cwd, args) => new Promise((ok, no) => execFile('git', ['-C', cwd, ...args], { timeout: 10000, windowsHide: true, maxBuffer: 16 << 20 }, (e, out) => (e ? no(e) : ok(String(out).trim()))));
   async function laneFiles(p, lane) {
-    const at = lanePaths(p, lane), wt = inDir(at.worktree, subdirOf(p)), main = p.ci?.branch || 'main';
+    let at; try { at = lanePaths(p, lane); } catch (e) { if (e instanceof LaneError) return { error: e.message }; throw e; }   // no lane_defaults.worktree in project.json
+    const wt = inDir(at.worktree, subdirOf(p)), main = p.ci?.branch || 'main';
     if (!(await existsA(at.worktree))) return { error: `lane ${lane} has no worktree (${fwdP(at.worktree)})` };
     try { const mb = await gitCwd(wt, ['merge-base', main, 'HEAD']); return { files: (await gitCwd(wt, ['diff', '--name-only', '--relative', mb])).split('\n').filter(Boolean).map(fwdP) }; }
     catch (e) { return { error: `git diff of lane ${lane} failed: ${String(e.message).split('\n')[0].slice(0, 200)}` }; }
@@ -36,7 +38,8 @@ export default cx => {
       return { project: p.name, ...testedView(p.state, await suiteOf(p)), alerts };
     }
     if (name === 'impact') {
-      const lanes = Object.values((await stAsync(p)).items).filter(i => i.kind === 'lane' && i.state !== 'archived').map(i => i.id.slice(2)).sort();
+      // this home's lanes, by the name their folder goes by (b/x is x here): another home's have no folder on this machine
+      const s = await stAsync(p), home = homeOf(p.state)?.id, lanes = Object.values(s.items).filter(i => i.kind === 'lane' && i.state !== 'archived' && !foreign(p, s, i.id).home).map(i => laneNameIn(i.id, home)).sort();
       const lane = url.searchParams.get('lane'), files = (url.searchParams.get('files') || '').split(',').map(s => s.trim()).filter(Boolean);
       const lf = lane ? (lanes.includes(lane) ? await laneFiles(p, lane) : { error: `no lane ${lane} in ${p.name}` }) : null;
       return testsPart(p.state, 'impact', { picked: { lanes, lane, files: lf ? lf.files ?? [] : files, error: lf?.error ?? null } });

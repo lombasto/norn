@@ -2,12 +2,11 @@
 // (the proposal record folded + the facts it saw + the read run + the setup gaps), or for Add a project { project: null, repos }.
 // The step is DERIVED from that data (adoptStep), never stored: close the page, come back next week, it opens where you were.
 // Pure render (no fetch, no DOM): index.html wires the data-act buttons to the POST /api/adopt/* routes. Node built-ins only.
-import { exClass } from './cells.mjs';
+import { exClass, fmtDate } from './cells.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const chip = (cls, txt) => `<span class="chip ${esc(cls)}">${esc(txt)}</span>`;
 const src = s => (s ? `<span class="adp-src" title="where this line comes from">${esc(s)}</span>` : '');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : /(ch|sh|s|x)$/.test(w) ? 'es' : 's'}`;
-const day = s => String(s ?? '').slice(0, 10);
 const proj = d => esc(d.project ?? d.facts?.name ?? 'this repository');
 
 export const ADOPT_STEPS = [['add', 'Repository'], ['scan', 'What is there'], ['progress', 'Reading'], ['review', 'Review'], ['done', 'Set up']];
@@ -63,22 +62,24 @@ export const ADOPT_CSS = `
 @media (max-width:480px){.adp-facts{grid-template-columns:minmax(0,1fr)}}
 `;
 
-const steps = now => {
+const byRead = P => /^RUN-/.test(P.draft?.source ?? '');
+// why the step Reading has no tick (null: a read gave a draft): nobody ran one, or it failed (the draft's note says why) or was stopped (no note)
+const unread = ({ proposal: P, read }) => (byRead(P) || read?.drafted ? null : P.draft?.note || read ? 'gave no draft' : 'skipped');
+const steps = (now, why) => {
   const at = ADOPT_STEPS.findIndex(s => s[0] === now);
-  return `<ol class="adp-steps">${ADOPT_STEPS.map(([, t], i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${i < at ? '&#10003; ' : `${i + 1}. `}${esc(t)}</li>`).join('')}</ol>`;
+  return `<ol class="adp-steps">${ADOPT_STEPS.map(([id, t], i) => (why && id === 'progress' ? `<li class="">${esc(t)}: ${why}</li>` : `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${i < at ? '&#10003; ' : `${i + 1}. `}${esc(t)}</li>`)).join('')}</ol>`;
 };
-const wrap = (step, title, lead, body) => `<style>${ADOPT_CSS}</style><div class="adp" id="adopt-${step}">${steps(step)}<h1>${title}</h1><p class="lead">${lead}</p>${body}</div>`;
+const wrap = (step, title, lead, body, why) => `<style>${ADOPT_CSS}</style><div class="adp" id="adopt-${step}">${steps(step, why)}<h1>${title}</h1><p class="lead">${lead}</p>${body}</div>`;
 
 // 1. Add a project: a path (a browser cannot hand a folder path to a local server) + the git repos found beside the known ones
 function add(d) {
-  const repos = d.repos || [], none = !(d.projects || []).length;
+  const repos = d.repos || [], none = !(d.projects || []).length, where = none ? 'in your home folder' : 'beside your other projects';   // where routes/adopt.mjs reposNear looked
   const sug = repos.map(r => `<div class="adp-sug"><div><b>${esc(r.name)}</b> ${r.registered ? chip('ok', 'already a project') : ''}<span class="mono mute">${esc(r.path)}</span></div>${r.registered
-    ? `<button class="ghost" data-act="adopt-goto" data-project="${esc(r.registered)}">Open</button>` : `<button data-act="adopt-use" data-root="${esc(r.path)}">Use</button>`}</div>`).join('')
-    || '<p class="small mute">No git repository found beside your projects. Type the folder above.</p>';
+    ? `<button class="ghost" data-act="adopt-goto" data-project="${esc(r.registered)}">Open</button>` : `<button data-act="adopt-use" data-root="${esc(r.path)}">Use</button>`}</div>`).join('');
   return wrap('add', 'Add a project', `${none ? '<b>No project yet.</b> ' : ''}Point Norn at a git repository on this computer. It looks first and writes nothing into your repository: workers get their own worktrees and branches.`,
     `<div class="adp-half"><section class="card"><h2>Repository folder</h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="text" data-adopt="root" value="${esc(d.root ?? '')}" placeholder="C:/code/my-app or ~/code/my-app" style="flex:1;min-width:200px" aria-label="Repository folder"><button class="primary" data-act="adopt-scan">Look at it</button></div>
-      <p class="small mute" style="margin:8px 0 4px">Type or paste the folder. Or pick one found beside your other projects:</p>${sug}</section>
+      <p class="small mute" style="margin:8px 0 4px">Type or paste the folder${sug ? `, or pick one found ${where}:` : `. No git repository was found ${where}.`}</p>${sug}</section>
      <section class="card"><h2>What happens next</h2>
       <div class="item">${chip('ok', '1')}<div><b>Look</b> <span class="small mute">a few seconds, free</span><div class="small mute">Git and tracked files only: test commands, CI, plans, branches in flight. No model; nothing leaves this computer.</div></div></div>
       <div class="item">${chip('ok', '2')}<div><b>Draft</b> <span class="small mute">your choice</span><div class="small mute">A read-only agent run turns what is there into a roadmap, rules and a first task. Or skip the read and start from the facts.</div></div></div>
@@ -88,7 +89,7 @@ function add(d) {
 const factCards = f => {
   const live = (f.branches || []).filter(b => !b.merged), planned = (f.plans || []).reduce((n, p) => n + p.items, 0), h = f.history || {};
   return `<div class="adp-facts">
-   <div class="card"><h2>History</h2><b>${plural(h.commits ?? 0, 'commit')}</b><span class="small mute">${h.first ? `${esc(day(h.first))} to ${esc(day(h.last))} · ` : ''}${plural(h.authors ?? 0, 'author')} · ${plural(f.size?.files ?? 0, 'file')}</span></div>
+   <div class="card"><h2>History</h2><b>${plural(h.commits ?? 0, 'commit')}</b><span class="small mute">${h.first ? `${fmtDate(h.first)} to ${fmtDate(h.last)} · ` : ''}${plural(h.authors ?? 0, 'author')} · ${plural(f.size?.files ?? 0, 'file')}</span></div>
    <div class="card"><h2>Tests and CI</h2><b>${(f.commands || []).length ? f.commands.map(c => `<span class="adp-cmd">${esc(c.cmd)}</span>`).join(' ') : 'none found'}</b><span class="small mute">${(f.ci || []).map(c => esc(c.file)).join(', ') || 'no CI file'} · ${plural(f.size?.tests ?? 0, 'test file')}</span></div>
    <div class="card"><h2>Plans</h2><b>${planned} planned lines</b><span class="small mute">${(f.plans || []).map(p => `${esc(p.file)} ${p.items}`).join(' · ') || 'no ROADMAP / TODO file'}</span></div>
    <div class="card"><h2>In flight</h2><b>${plural(live.length, 'branch')}</b><span class="small mute">${live.slice(0, 6).map(b => `${esc(b.name)}${b.ahead !== undefined ? ` (${b.ahead} ahead${b.days !== undefined ? `, ${b.days} d` : ''})` : ''}`).join(' · ') || 'none'}${live.length > 6 ? ` · ${live.length - 6} more` : ''}</span></div></div>`;
@@ -98,7 +99,7 @@ const factCards = f => {
 function scan(d) {
   const f = d.facts || {}, c = d.consent || {}, isNew = f.path === 'new';
   const qs = (d.interview || []).map(q => `<div style="margin-bottom:10px"><b>${esc(q.text)}</b><input type="text" data-answer="${esc(q.id)}" value="${esc(d.proposal?.answers?.[q.id] ?? '')}" aria-label="${esc(q.text)}" style="margin-top:4px"></div>`).join('');
-  const reg = d.project ? '' : `<p class="small mute" style="margin:0 0 12px">Choosing a draft registers it as project <b>${esc(f.name)}</b>: a project.json beside your other projects, outside the repository.</p>`;
+  const reg = d.project ? '' : `<p class="small mute" style="margin:0 0 12px">Choosing a draft registers it as project <b>${esc(f.name)}</b>: a project.json in Norn's projects folder, outside the repository.</p>`;
   return wrap('scan', `What Norn found in ${proj(d)}`, `${isNew ? `<b>This looks like a new project</b> (${esc(f.path_why)}): three optional questions draft its roadmap. ` : `${esc(f.path_why ?? '')}. `}Looked at ${plural(f.size?.files ?? 0, 'tracked file')} in ${((f.scan_ms ?? 0) / 1000).toFixed(1)} s. Nothing was sent anywhere and nothing was written.`,
     `${d.scan_error ? `<div class="card" style="margin-bottom:14px">${chip('bad', 'scan failed')} ${esc(d.scan_error)}</div>` : ''}${factCards(f)}
      <div class="item card" style="margin-bottom:14px">${chip('ok', 'instructions')}<div><b>${(f.agent_files || []).map(a => esc(a.file)).join(', ') || 'No agent instruction file'}</b> <span class="small mute">${(f.agent_files || []).length ? 'is in the repository. Workers start inside a worktree of it, so their own tool reads it. Norn keeps it as it is.' : 'Norn will offer to write one as a first task (a branch you merge).'}</span></div></div>${reg}
@@ -117,7 +118,7 @@ function scan(d) {
 // 3. Reading: the read is an ordinary recorded run - its live feed is the progress, and closing the page loses nothing
 function progress(d) {
   const r = d.read || {}, f = d.facts || {}, mins = r.started ? Math.max(0, Math.round((Date.now() - Date.parse(r.started)) / 60000)) : null;
-  const rows = [['done', 'Registered', `${d.project ?? f.name}: project.json beside your other projects, outside the repository`], ['done', 'Looked', `${plural(f.size?.files ?? 0, 'tracked file')}, ${((f.scan_ms ?? 0) / 1000).toFixed(1)} s`],
+  const rows = [['done', 'Registered', `${d.project ?? f.name}: project.json in Norn's projects folder, outside the repository`], ['done', 'Looked', `${plural(f.size?.files ?? 0, 'tracked file')}, ${((f.scan_ms ?? 0) / 1000).toFixed(1)} s`],
     ['running', 'Reading', `${r.id ?? 'starting'}${r.name ? ' ' + r.name : ''}${r.attempt > 1 ? ` (retry ${r.attempt})` : ''}${mins !== null ? ` · ${mins} min of ${d.consent?.cap_min ?? 15}` : ''}`],
     ['idle', 'Draft checked', 'every command and link is checked against the facts'], ['idle', 'Your review', 'nothing is applied before it']];
   return wrap('progress', `Reading ${proj(d)}`, 'You can close this page. The read is a recorded run; the draft waits for you in Needs you when it is ready.',
@@ -166,11 +167,11 @@ function partCard(p, ctx) {
 function review(d, ctx = {}) {
   const P = d.proposal, parts = P.parts || [], todo = parts.filter(p => p.status === 'approved' && !p.applied).length;
   const approved = parts.filter(p => p.status === 'approved').length, open = parts.filter(p => p.status === 'to review').length, dr = P.draft || {};
-  const rail = `<aside class="adp-rail"><div class="card"><h2>${esc(P.id)} <span class="small mute" style="text-transform:none;letter-spacing:0">${/^RUN-/.test(dr.source ?? '') ? `drafted by the read ${esc(dr.source)}` : 'drafted from the facts'}</span></h2><div class="items">${parts.map(p => `<div class="item"><b>${esc(PART_LABEL[p.type] ?? p.title)}</b>${statusChip(p)}</div>`).join('')}</div></div>
+  const rail = `<aside class="adp-rail"><div class="card"><h2>${esc(P.id)} <span class="small mute" style="text-transform:none;letter-spacing:0">${byRead(P) ? `drafted by the read ${esc(dr.source)}` : 'drafted from the facts'}</span></h2><div class="items">${parts.map(p => `<div class="item"><b>${esc(PART_LABEL[p.type] ?? p.title)}</b>${statusChip(p)}</div>`).join('')}</div></div>
     ${dr.summary ? `<p class="small mute" style="margin:10px 2px">${esc(dr.summary)}</p>` : ''}${dr.note ? `<p class="small" style="margin:10px 2px">${chip('warn', 'note')} ${esc(dr.note)}</p>` : ''}</aside>`;
   return wrap('review', `Review the draft for ${proj(d)}`, 'Every line says where it came from. Untick what is wrong, approve what is right. Nothing below exists in Norn until you press Apply; each decision is saved as you make it.',
     `<div class="adp-two">${rail}<div>${parts.map(p => partCard(p, { ...ctx, facts: d.facts || dr.facts })).join('')}
-      <div class="adp-bar"><b>${approved} of ${parts.length} parts approved</b><span class="small mute">${open ? `${open} still to review` : 'every part decided'}</span><span class="spacer"></span><button class="ghost" data-act="adopt-later">Save and finish later</button><button class="ghost" data-act="adopt-notnow" data-project="${esc(d.project)}">Not now</button><button class="primary" data-act="adopt-apply"${todo ? '' : ' disabled'}>Apply ${plural(todo, 'approved part')}</button></div></div></div>`);
+      <div class="adp-bar"><b>${approved} of ${parts.length} parts approved</b><span class="small mute">${open ? `${open} still to review` : 'every part decided'}</span><span class="spacer"></span><button class="ghost" data-act="adopt-later">Save and finish later</button><button class="ghost" data-act="adopt-notnow" data-project="${esc(d.project)}">Not now</button><button class="primary" data-act="adopt-apply"${todo ? '' : ' disabled'}>Apply ${plural(todo, 'approved part')}</button></div></div></div>`, unread(d));
 }
 
 const HOME = { roadmap: ['roadmap', 'Open the roadmap'], first: ['lanes', 'Open the lane'], profile: ['settings', 'Open Settings'], commands: ['settings', 'Open Settings'], rules: ['docs', 'Open the docs'], instructions: ['docs', 'Open the docs'] };
@@ -179,17 +180,17 @@ function done(d) {
   const P = d.proposal, parts = P.parts || [], l = d.lane;
   const rows = parts.filter(p => p.applied).map(p => `<div class="item">${chip('ok', PART_LABEL[p.type] ?? p.id)}<div>${(p.applied.wrote || []).map(w => `<div class="small">${esc(w)}</div>`).join('') || '<div class="small mute">nothing new to write</div>'}</div><span class="spacer"></span><button class="ghost small" data-tab="${HOME[p.type]?.[0] ?? 'records'}">${esc(HOME[p.type]?.[1] ?? 'Open')}</button></div>`).join('')
     || '<p class="small mute">Nothing was applied.</p>';
-  const later = [...parts.filter(p => p.status !== 'approved').map(p => [p.status === 'skipped' ? 'skipped' : 'not decided', PART_LABEL[p.type] ?? p.id, 'Draft again any time: Add a project or the Overview setup card.']),
+  const later = [...parts.filter(p => p.status !== 'approved').map(p => [p.status === 'skipped' ? 'skipped' : 'not decided', PART_LABEL[p.type] ?? p.id, 'Draft again any time: below, or later from Add a project.']),
     ['when it repeats', 'Decision rules', 'Grow from the rulings you repeat; nothing to write today.'], ['after the first runs', 'Known-red tests', 'A baseline lane runs the tests once on the main branch.']];
   const lane = l ? `<section class="card needs"><h2>Your first lane is ready</h2><p style="margin:0 0 6px"><b>${esc(l.task)}</b></p>
        <div class="kv small"><span class="mute">lane</span><span class="mono">${esc(l.name)}</span><span class="mute">worktree</span><span class="mono">${esc(l.worktree)}</span><span class="mute">branch</span><span class="mono">${esc(l.branch)}</span><span class="mute">brief</span><span class="mono">${esc(l.brief)}</span></div>
        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="primary" data-act="adopt-start" data-lane="${esc(l.name)}">Start the run</button><button data-act="adopt-rehearse" data-lane="${esc(l.name)}">Rehearse first (free)</button><button class="ghost" data-tab="roadmap">Open the roadmap</button></div>
        <p class="small mute" style="margin:10px 0 0">Start the run starts a check-in now: it dispatches the lane inside your caps. Rehearse runs the fake executor: it spends nothing and shows the whole path.</p></section>`
     : `<section class="card"><h2>No first lane</h2><p class="small mute">No first task was applied. Give Norn one on Lanes, or <button class="ghost small" data-tab="roadmap">open the roadmap</button>.</p></section>`;
-  return wrap('done', `${proj(d)} is set up`, 'Everything below is a record or a file beside your project.json. Your repository was not touched.',
+  return wrap('done', `${proj(d)} is set up`, `Everything below is a record or a file beside your project.json. No file of your repository was changed${l ? '; the first lane has a branch and a worktree of its own' : ''}.`,
     `<div class="adp-half"><section class="card"><h2>What was applied</h2>${rows}</section>${lane}</div>
      <section class="card" style="margin-top:14px"><h2>Left for later <span class="small mute" style="text-transform:none;letter-spacing:0">Norn brings each one up when it matters, never as a form</span></h2>${later.map(([w, t, x]) => `<div class="item">${chip('idle', w)}<div><b>${esc(t)}</b><div class="small mute">${esc(x)}</div></div></div>`).join('')}
-     <div style="margin-top:10px"><button class="ghost" data-act="adopt-again">Draft again</button></div></section>`);
+     <div style="margin-top:10px"><button class="ghost" data-act="adopt-again">Draft again</button></div></section>`, unread(d));
 }
 
 export function renderAdopt(step, d, ctx = {}) {

@@ -78,13 +78,13 @@ test('(c) a no-result run with commits, its tip merged into main by hand: landed
   b.land('--no-ff');
   const x = await b.read();
   merged(x, r);
-  assert.equal(x.R.stages[0].landed?.how, `${r.head.slice(0, 8)} on main`);
+  assert.equal(x.R.stages[0].settled?.how, `${r.head.slice(0, 8)} on main`);
 });
 
 test('(d) guard: a no-result run with commits NOT on main is landed nowhere and counts as a round of the stuck fold', async () => {
   const b = box(), r = b.work(10, 'no-result');
   surfaces(await b.read(), {
-    R: ({ R }) => { assert.deepEqual([R.stages[0].state, R.stages[0].landed], ['no-result', undefined]); assert.deepEqual([R.stuck.runs, R.stuck.last_merge], [1, null]); },
+    R: ({ R }) => { assert.deepEqual([R.stages[0].state, R.stages[0].settled], ['no-result', undefined]); assert.deepEqual([R.stuck.runs, R.stuck.last_merge], [1, null]); },
     D: ({ D }) => assert.deepEqual(lane(D, 'ended'), [r.id]),
     'S runs': x => assert.notEqual(x.closure[r.id].state, 'closed'), 'S lane': x => assert.doesNotMatch(x.line, /landed|on main \(/, x.line) });
 });
@@ -92,7 +92,7 @@ test('(d) guard: a no-result run with commits NOT on main is landed nowhere and 
 test('(e) pin: a no-result run that made no commit (its head = its base, on main) is not landed', async () => {
   const b = box(), r = b.work(10, 'no-result', { commit: false });
   surfaces(await b.read(), {
-    R: ({ R }) => { assert.deepEqual([R.stages[0].state, R.stages[0].landed, R.stuck.last_merge], ['no-result', undefined, null]); },
+    R: ({ R }) => { assert.deepEqual([R.stages[0].state, R.stages[0].settled, R.stuck.last_merge], ['no-result', undefined, null]); },
     D: ({ D }) => assert.deepEqual(lane(D, 'ended'), [r.id]),
     'S runs': x => assert.equal(x.closure[r.id].own.on_main, 'none'), 'S lane': x => assert.doesNotMatch(x.line, /landed/, x.line) });
 });
@@ -110,8 +110,8 @@ test('(f) ten no-result runs of one item in a row, each landed by hand: the item
 // MC1-r2: a run the scan has no line for (another home's; ended past the scan's window on an archived lane) - its end head on main, asked
 // through the world's ancestry batch, lands it; no line in the scan never reads "not landed" by itself
 const noLine = (x, b, r) => assert.equal(readBranches(b.state).runs?.[r.id], undefined, 'the scan has a line for it');
-const landedR = ({ R }, r) => { assert.deepEqual([R.stages[0].state, R.stages[0].landed?.how], ['done', `${r.head.slice(0, 8)} on main`]); assert.equal(R.progress.done, R.progress.total); };
-const notLanded = ({ R }) => { assert.deepEqual([R.stages[0].state, R.stages[0].landed], ['stopped', undefined]); assert.ok(R.progress.done < R.progress.total); };
+const landedR = ({ R }, r) => { assert.deepEqual([R.stages[0].state, R.stages[0].settled?.how], ['done', `${r.head.slice(0, 8)} on main`]); assert.equal(R.progress.done, R.progress.total); };
+const notLanded = ({ R }) => { assert.deepEqual([R.stages[0].state, R.stages[0].settled], ['stopped', undefined]); assert.ok(R.progress.done < R.progress.total); };
 
 test('(g) a run of another home (no line in this home\'s scan), ended stopped, with commits, its end head on main: its stage reads done and landed in R', async () => {
   const b = box(), r = b.work(10, 'stopped', { away: 'z' });

@@ -5,6 +5,7 @@
 import { gitRun, blobs } from './check.mjs';
 import { CLASSES, APART, classOf } from './classes.mjs';
 import { testRegions } from './lang/rs.mjs';
+import { localDay, localMidnight } from '../clock.mjs';
 
 export const BIG_LANDING = 1500;
 const LANG = { mjs: 'JavaScript', js: 'JavaScript', cjs: 'JavaScript', ts: 'TypeScript', py: 'Python', rs: 'Rust', md: 'Markdown', json: 'JSON', html: 'HTML',
@@ -47,7 +48,6 @@ export function mainRef(repo, { main = 'main', remote = 'origin' } = {}) {
   for (const ref of [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`]) if (gitRun(repo, ['rev-parse', '--verify', '--quiet', ref], { ok: [0, 1] }).trim()) return ref;
   throw new Error(`no ${main} branch (local or ${remote}/${main}) in ${repo}`);
 }
-const dayOf = t => new Date(t).toISOString().slice(0, 10);
 
 /** churn of each first-parent commit since a day: [{ sha, day, subject, added: { class: n }, deleted, code_changed, big }].
  * repo = a folder below the top (a monorepo project's subdir): only the changes inside it count, paths relative to it, and a commit
@@ -56,7 +56,7 @@ export function landings(repo, ref, since) {
   const below = gitRun(repo, ['rev-parse', '--show-prefix']).trim() !== '';
   // ONE git log (the slop meter reads 30 days of landings in its 3 s budget): each commit is \x01<header>\0\n<numstat>\0<numstat>\0...,
   // a merge diffed against its first parent, the root commit against the empty tree (log.showRoot)
-  const log = gitRun(repo, ['-c', 'log.showRoot=true', 'log', '--first-parent', '--diff-merges=first-parent', '--numstat', '-z', '--no-renames', '--relative', '--format=%x01%H%x09%cI%x09%s', `--since=${since}T00:00:00Z`, ref]).split('\x01').filter(Boolean);
+  const log = gitRun(repo, ['-c', 'log.showRoot=true', 'log', '--first-parent', '--diff-merges=first-parent', '--numstat', '-z', '--no-renames', '--relative', '--format=%x01%H%x09%cI%x09%s', `--since=${new Date(localMidnight(`${since} 00:00`)).toISOString()}`, ref]).split('\x01').filter(Boolean);
   return log.map(chunk => {
     const cut = chunk.indexOf('\0'), [sha, at, subject] = (cut < 0 ? chunk : chunk.slice(0, cut)).split('\t');
     const added = {}, deleted = {};
@@ -69,28 +69,29 @@ export function landings(repo, ref, since) {
       add(added, c, Number(a)); add(deleted, c, Number(d));
     }
     const code_changed = (added.code || 0) + (deleted.code || 0);
-    return { sha, day: dayOf(at), subject, added, deleted, code_changed, big: code_changed > BIG_LANDING };
+    return { sha, day: localDay(at), subject, added, deleted, code_changed, big: code_changed > BIG_LANDING };
   }).filter(Boolean);
 }
 
 /**
  * repo = the repo's top level, or a monorepo project's folder in it: git grep then counts only that folder (paths relative to it)
  * and the landings only its changes.
- * locReport(repo, { since (YYYY-MM-DD; default the first commit's day), until (default today, UTC), ref (default main) }) ->
+ * locReport(repo, { since (YYYY-MM-DD; default the first commit's day), until (default today), ref (default main) }) ->
  * { ref, head, ...snapshot(head), series: [{ day, sha, totals, areas }], landings }
  */
 export function locReport(repo, { since = null, until = null, ref = null } = {}) {
   ref ||= mainRef(repo);
   const log = gitRun(repo, ['log', '--first-parent', '--format=%H %cI', ref]).split('\n').filter(Boolean).map(l => { const [sha, at] = l.split(' '); return { sha, t: Date.parse(at) }; });
-  const first = dayOf(log[log.length - 1].t), last = until || dayOf(Date.now());
+  const first = localDay(log[log.length - 1].t), last = until || localDay(Date.now());
   since ||= first;
   const series = [], snaps = new Map();
-  for (let d = Date.parse(since + 'T00:00:00Z'); d <= Date.parse(last + 'T00:00:00Z'); d += 86400e3) {
-    const at = log.find(c => c.t < d + 86400e3);   // the last commit of the day (newest first)
+  for (let d = since, end; d <= last; d = localDay(end)) {
+    end = localMidnight(`${d} 00:00`, 1);
+    const at = log.find(c => c.t < end);   // the last commit of the day (newest first)
     if (!at) continue;
     if (!snaps.has(at.sha)) snaps.set(at.sha, snapshot(repo, at.sha));
     const s = snaps.get(at.sha);
-    series.push({ day: dayOf(d), sha: at.sha, totals: s.totals, areas: s.areas });
+    series.push({ day: d, sha: at.sha, totals: s.totals, areas: s.areas });
   }
   const head = log[0].sha;
   return { ref, head, ...(snaps.get(head) || snapshot(repo, head)), series, landings: landings(repo, ref, since) };

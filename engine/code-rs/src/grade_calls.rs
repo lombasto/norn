@@ -695,7 +695,7 @@ pub fn calls(a: &Args, o: &Opts) -> Result<Value, String> {
             })
             .collect();
         let empty = HashMap::new();
-        let ctx = lang::Ctx::new(&tree_files, &empty, &text, &a.python_roots);
+        let ctx = lang::Ctx::new(&tree_files, &empty, &text);
         let py = of(&["python"]);
         let mut froms: Vec<&str> = py
             .iter()

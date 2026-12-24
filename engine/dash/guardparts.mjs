@@ -56,17 +56,19 @@ const kindsOf = rows => Object.fromEntries(KIND_ORDER.map(k => [k, rows.filter(r
 export const HEAD_WHY = 160;
 const headRow = ({ id, type, severity, new: fresh, first_seen, why, go, run, cls }, i) => ({ id, type, severity, new: !!fresh, ...(i === 0 || WARN(severity) ? { first_seen, go } : {}),
   why: typeof why === 'string' && why.length > HEAD_WHY ? why.slice(0, HEAD_WHY - 1) + '…' : why, ...(run ? { run } : {}), ...(cls ? { cls } : {}) });
-export const guardHead = g => ({ project: g.project, pending: g.pending, slop: g.slop, voice: g.voice, total: g.total, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(headRow) });
+export const guardHead = g => ({ project: g.project, pending: g.pending, scanned: g.scanned, slop: g.slop, voice: g.voice, total: g.total, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(headRow) });
 
 // RM-42 S2: By age's second chart - the structure series the daily stores per day (series.json days[d].structure, lib/slop/measure.mjs
 // structurePoint): functions over any cap and over each cap, one line each, and the last day's numbers. The caps are named in the labels
 // (lib/slop/measure.mjs CAPS; this file is served to the page, which cannot load lib/).
 const STRUCT_LINES = [['over_any', 'over a cap'], ['complexity', 'complexity over 20'], ['lines', 'lines over 80'], ['depth', 'depth over 4'], ['params', 'params over 6']];
 export const STRUCT_DAYS = 90;
-/** series.json's days -> { days, series: [{ key, label, points }], last: { day, ...structure } } over the last STRUCT_DAYS days with a structure point | null (none yet) */
+/** series.json's days -> { days, series: [{ key, label, points }], last: { day, ...structure } } over the last STRUCT_DAYS days that measured a function | { none: true, day,
+ *  tests_per_code } (a daily ran and the project has no JavaScript function: only the last day's ratio of its lines) | null (no point yet) */
 export function structureOf(days = {}) {
-  const pts = Object.entries(days).filter(([, p]) => p?.structure).sort(([a], [b]) => (a < b ? -1 : 1)).slice(-STRUCT_DAYS).map(([day, p]) => ({ day, ...p.structure }));
-  if (!pts.length) return null;
+  const ran = Object.entries(days).filter(([, p]) => p?.structure !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)), pts = ran.filter(([, p]) => p.structure?.functions).slice(-STRUCT_DAYS).map(([day, p]) => ({ day, ...p.structure }));
+  if (!ran.length) return null;
+  if (!pts.length) { const [day, p] = ran.at(-1), t = p.loc?.totals; return { none: true, day, tests_per_code: t?.code ? (t.tests || 0) / t.code : null }; }
   const y = (p, k) => (k === 'over_any' ? p.over_any : p.over?.[k] ?? 0);
   return { days: pts.map(p => p.day), series: STRUCT_LINES.map(([k, label]) => ({ key: 'st-' + k, label, points: pts.map(p => ({ x: p.day, y: y(p, k) })) })), last: pts.at(-1) };
 }
@@ -152,7 +154,7 @@ export function guardPart(g, name, limit = SUB_CAP, batch = null, finding = null
       return { ...b, rows: (miss ? [...x.rows, b.rows.find(r => r.id === finding)] : x.rows).map(capPlaces) }; });
     return { fix: { batches, nb: c.n, n: (g.rows || []).length, ...(open ? { open } : {}), ...(finding ? { finding, found: !!home } : {}) } };
   }
-  if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null } };   // hist: lib/slophist.mjs histTypes
+  if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null, refused: (g.rows || []).filter(r => String(r.id).startsWith('R-')).length } };   // hist: lib/slophist.mjs histTypes, which counts no refused call
   // slop-rules-ui S1: table = every rule of the project (check.mjs ruleTable, the route adds it for this part only); a model row carries its thumbs.
   // S3: files = the rule files' store (lib/slop/rulestore.mjs storeView: the hand-edit notices, each rule's history), beside the table
   if (name === 'rules') return { rules: { ledger: g.ledger ?? null, table: g.table ?? [], files: g.rulefiles ?? null, linters: g.linters ?? null, ...((c) => ({ ...c, rows: c.rows.map(capPlaces) }))(capList(ruleRows(g), limit)) } };

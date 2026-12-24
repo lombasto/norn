@@ -91,7 +91,7 @@ export default cx => {
         .sort((a, b) => Number(a.id.split('-').pop()) - Number(b.id.split('-').pop()));
       const r = runs.at(-1), hist = readEvents(recordsFile(p.state, 'proposal')).filter(e => e.id === P.id);
       if (r) rd = { id: r.id, dwarf: dwarfOf(r), state: r.state, executor: r.data.executor ?? null, model: r.data.model ?? null, started: r.created,
-        attempt: runs.length, ingested: hist.some(h => h.ev === 'draft' && h.data?.run === r.id) };
+        attempt: runs.length, ingested: hist.some(h => h.ev === 'draft' && h.data?.run === r.id), drafted: hist.some(h => h.ev === 'draft' && h.data?.source === r.id) };   // a read that failed is ingested as a draft from the facts
     }
     let lane = null;
     const fp = P?.parts.find(x => x.id === 'first'), fl = fp?.applied && fp.lines.find(l => !l.already && !(fp.decision?.off || []).includes(l.id));

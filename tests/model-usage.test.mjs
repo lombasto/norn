@@ -120,7 +120,7 @@ test('(b) Fable calibrated at 40 % with $120 of Fable spend in [week start, T) =
   assert.equal(line(s.text, /^- model reading fable:/), `- model reading fable: Fable ~50.0 % (calib 40 % at ${iso(T)}; Fable $30.00 list price since then at $3.00 per 1 %); reset ${utcMin(ws + 7 * D)}`);
   assert.equal(line(s.text, /^- model readings not calibrated:/), '- model readings not calibrated: haiku, sonnet, opus (norn calib --pct N --model <family>, or Settings > Usage calibration)');
   const L = s.text.split('\r\n'), at = re => L.findIndex(l => re.test(l));
-  assert.ok(at(/^- estimated weekly now/) < at(/^- model reading fable/) && at(/^- model readings not/) < at(/^- dashboard chat/), 'after the weekly line, before the chat line');
+  assert.ok(at(/^- estimated weekly now/) < at(/^- model reading fable/) && at(/^- model readings not/) < at(/^- top keys/), 'after the weekly line, before the top keys line');
   // after T: Fable $30 + Opus 20M cache reads at $0.2 / M = $4: $34 over $2 per 1 %
   assert.match(line(s.text, /^- since calibration/), /= 17\.00 % at \$2\.00 per 1 %; by model: Fable \$30\.00, Opus \$4\.00$/, 'the weekly since line: the families with spend, biggest first');
 });
@@ -147,7 +147,7 @@ test('(d) no model_calib: every model "not calibrated", the weekly lines as with
   const b = budget(weekly(T)), sp = status(plain, b, now).text, sm = status(modeled, b, now).text;
   assert.equal(line(sp, /^- model readings not calibrated:/), '- model readings not calibrated: haiku, sonnet, opus, fable (norn calib --pct N --model <family>, or Settings > Usage calibration)');
   assert.doesNotMatch(sp, /^- model reading /m);
-  for (const re of [/^- trailing 2 h/, /^- estimated weekly now/, /^RATE_OK=/, /^- dashboard chat/]) assert.equal(line(sm, re), line(sp, re), re + ' unchanged');
+  for (const re of [/^- trailing 2 h/, /^- estimated weekly now/, /^RATE_OK=/]) assert.equal(line(sm, re), line(sp, re), re + ' unchanged');
   assert.equal(line(sp, /^- since calibration/), `- since calibration ${iso(T)}: transcripts $10.60 (+ check-ins $0.00) = 5.30 % at $2.00 per 1 %`, 'no model recorded: priced at the default model, no by-model part');
   assert.equal(line(sm, /^- since calibration/), line(sp, /^- since calibration/) + '; by model: Opus $10.00, Fable $0.60');
   const api = status(modeled, budget({ ...weekly(T), ...fableCalib(40, T), billing: 'api' }), now).text;

@@ -121,16 +121,14 @@ test('lane type from the roadmap: the item\'s words, then its theme\'s; a word i
   assert.equal(ccType('fix(queue): x'), 'fix'); assert.equal(ccType('feat!: y'), 'feat'); assert.equal(ccType('Merge pull request #17'), null);
 });
 
-test('lane output: code -> a PR to the repo, linked to the newest deliverable\'s PR, never its state (that is the lane\'s); a design lane -> its notes, not in git', () => {
-  const row = (id, state, pr) => ({ id, state, repo: 'C:/repos/norn-public', lane: 'lane-purpose', pr });
-  assert.deepEqual(laneOutput('build', { deliverables: [] }), { kind: 'code', text: 'code → PR to the repo', href: null });
-  assert.deepEqual(laneOutput('build', { deliverables: [row('DLV-20', 'done', null)] }), { kind: 'code', text: 'code → PR to norn-public', href: null });
-  assert.deepEqual(laneOutput('build', { deliverables: [row('DLV-3', 'merged', null), row('DLV-20', 'done', { url: 'https://github.com/kestrel/prism/pull/18', number: 18 })] }),
-    { kind: 'code', text: 'code → PR to kestrel/prism', href: 'https://github.com/kestrel/prism/pull/18' }, 'the newest deliverable');
-  assert.deepEqual(laneOutput('bug fix', { deliverables: [row('DLV-20', 'merged', { url: 'https://github.com/kestrel/prism/pull/18', number: 18 })] }),
-    { kind: 'code', text: 'code → PR to kestrel/prism', href: 'https://github.com/kestrel/prism/pull/18' }, 'merged or open: the same words');
+test('lane output: code -> a PR to the repository origin names, never the checkout\'s folder and never its state (that is the lane\'s); a design lane -> its notes, not in git', () => {
+  const row = (id, state, pr) => ({ id, state, repo: 'C:/repos/prism-public', lane: 'lane-purpose', pr }), code = to => ({ kind: 'code', text: `code → PR to ${to}` });
+  assert.deepEqual(laneOutput('build', { deliverables: [] }), code('the repo'));
+  assert.deepEqual([null, 'kestrel/prism'].map(repo => laneOutput('build', { deliverables: [row('DLV-20', 'done', null)], repo })), [code('the repo'), code('kestrel/prism')], 'its folder is called prism-public');
+  assert.deepEqual(laneOutput('build', { deliverables: [row('DLV-3', 'merged', null), row('DLV-20', 'done', { url: 'https://github.com/kestrel/other/pull/18', number: 18 })], repo: 'kestrel/prism' }), code('kestrel/other'), 'the newest deliverable\'s PR names its own');
+  assert.deepEqual(laneOutput('bug fix', { deliverables: [row('DLV-20', 'merged', { url: 'https://github.com/kestrel/prism/pull/18', number: 18 })] }), code('kestrel/prism'), 'merged or open: the same words');
   assert.deepEqual(laneOutput('design', { notes: 'state/norn/notes/dwarves/' }),
-    { kind: 'documents', text: 'documents → state/norn/notes/dwarves/ (not in git; backed up only if the ledger is on)', href: null });
+    { kind: 'documents', text: 'documents → state/norn/notes/dwarves/ (not in git; backed up only if the ledger is on)' });
   assert.equal(laneOutput('check-in', {}), null);
   assert.equal(laneOutput(null, {}), null);
 });

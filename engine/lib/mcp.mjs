@@ -29,6 +29,7 @@ import { globToRe } from './dlvgit.mjs';
 import { readThread } from './chat.mjs';
 import { planOrder, recordOrder, orderResult, markAttached } from './orders.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
+import { localDay, localTime } from './clock.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll } from './pause.mjs';
 import { PAUSE_MODES, MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
@@ -811,7 +812,7 @@ async function approveTool(a, ctx) {
 const CLI_CARD = { collide: 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.',
   deploy: "Runs the project's deploy command for main's tip, or for the commit the command names.",
   instructions: 'Applies the suggested change to the instruction file.',
-  mergeq: 'One pass of the merge queue: it merges main into the idle branches behind it, then opens pull requests for finished branches; a conflict, a red check or a slop block queues a MERGE run instead. GitHub merges a pull request when its checks pass, unless policy.pr.auto_merge is off.' };
+  mergeq: 'One pass of the merge queue: it merges main into the idle branches behind it, then opens pull requests for finished branches; a conflict queues a resolve run instead, a red check or a slop block a MERGE run. GitHub merges a pull request when its checks pass, unless policy.pr.auto_merge is off.' };
 // what a tier-2 card says (a Settings change shows its diff first: a dry run)
 function cardOf(t, a, ctx) {
   const who = ctx.project?.name ?? 'the project';
@@ -834,7 +835,7 @@ function cardOf(t, a, ctx) {
 function doneCard(t, a, r, ctx) {
   if (t.name === 'norn_directive') return emit(ctx.state, { kind: 'done', title: `${r.data.id} saved in your words`, lines: [a.text], undo: { verb: 'revoke', id: r.data.id } });
   if (t.name === 'norn_answer') return emit(ctx.state, { kind: 'done', title: `${a.q} answered in your words`, lines: [a.text] });
-  if (t.name === 'norn_remind' && r.data?.at) return emit(ctx.state, { kind: 'done', title: `${r.data.id}: the controller looks again at ${r.data.at}`, lines: [r.data.text] });
+  if (t.name === 'norn_remind' && r.data?.at) return emit(ctx.state, { kind: 'done', title: `${r.data.id}: the controller looks again on ${localDay(r.data.at)} at ${localTime(r.data.at)}`, lines: [r.data.text] });
   if (t.name === 'norn_order' && r.data?.lane) return emit(ctx.state, { kind: 'done', title: `${r.data.run}: ${a.kind === 'pictures' ? 'pictures' : 'a bench pair'} ordered`, lines: [r.data.brief], undo: { verb: 'stop', run: r.data.run } });
   if (t.name !== 'norn_cli') return undefined;
   const out = r.data.out ?? '', q = out.match(new RegExp(`^QUEUED (${NID('RUN')})`, 'm')), rq = out.match(new RegExp(`^REQUEUED (${NID('RUN')}) -> (${NID('RUN')})`, 'm')), d = out.match(new RegExp(`^directive (${NID('DIR')}).*$`, 'm'));

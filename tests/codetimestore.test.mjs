@@ -91,8 +91,8 @@ test('a file edited since its profile keeps its totals and loses its functions a
   const r = foldTime({ state, repo, now: NOW });
   assert.equal(r.skipped.stale_content, 1);
   assert.deepEqual(dayFile(state, '2026-12-02').files.dash['lib/x.mjs'], { self_us: 250000, total_us: 250000, c: {} });
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, samples: {}, stale: true, fns: [], lines: [] });
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, estimated: false, samples: {}, stale: true, fns: [], lines: [] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, estimated: false, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
   fs.writeFileSync(path.join(repo, 'lib/y.mjs'), Y + '// edited after the fold\n');   // the disk moved on after the fold
   const y = await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW });
   assert.deepEqual([y.stale, y.self_us, y.fns, y.lines], [true, 50000, [], []]);
@@ -107,9 +107,9 @@ test('timeFile keeps a samples kind out of self_us, total_us, functions and line
   handOverTime(state, line(at));
   handOverTime(state, line(at, { src: 'py-spy', kind: 'file', unit: 'samples', interval_us: null, files: { 'lib/x.mjs': { ...hashOf(X), f: [['a', 2, 7, 9], ['b', 5, 3, 3]], l: [[3, 7], [6, 3]] } } }));
   foldTime({ state, repo, now: NOW });
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, samples: { 'file:py-spy:samples': 10 }, stale: false,
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, estimated: false, samples: { 'file:py-spy:samples': 10 }, stale: false,
     fns: [['a', 2, null, 200000, 250000], ['b', 5, null, 50000, 50000]], lines: [[3, 200000], [6, 50000]] }, 'the counts are no microseconds: apart, never added');
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, estimated: false, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
 });
 
 test('keeping: the day 30 days before today is removed at the next fold, the one 29 days before stays', () => {
@@ -152,7 +152,7 @@ test('timeAt over two days adds per function and re-ranks; share by the kind\'s 
   assert.deepEqual([t.ok, t.window, t.since, t.lines_dropped], [true, { days: 7, from: '2026-11-26', to: '2026-12-02' }, '2026-11-24', []]);
   assert.deepEqual(t.kinds.dash.busy_us, 800000);
   assert.deepEqual(t.fns.filter(e => e.file === 'lib/x.mjs'), [{ kind: 'dash', file: 'lib/x.mjs', name: 'b', line: 5, self_us: 500000, total_us: 550000, share: 0.625 }, { kind: 'dash', file: 'lib/x.mjs', name: 'a', line: 2, self_us: 300000, total_us: 300000, share: 0.375 }]);
-  assert.deepEqual(t.files.get('lib/x.mjs'), { self_us: 800000, total_us: 750000 });
+  assert.deepEqual(t.files.get('lib/x.mjs'), { self_us: 800000, total_us: 750000, estimated: false });
 });
 
 test('timeTop (code-heat S3, the Code page\'s async read) answers as timeAt, its functions cut to the top 20; no store: not ok', async () => {
@@ -165,6 +165,20 @@ test('timeTop (code-heat S3, the Code page\'s async read) answers as timeAt, its
   assert.deepEqual([t.ok, t.window, t.as_of, t.kinds], [true, a.window, a.as_of, a.kinds]);
   assert.deepEqual(t.fns, a.fns.slice(0, TIME_STORE.top));
   assert.equal(t.fns.length, 20); assert.deepEqual(t.fns.slice(0, 2).map(e => e.name), ['c', 'f24']);
+});
+
+test('a kind of which one run in N is timed: its times are an estimate of all runs, and the readers, the first line and the rows of norn code time say so', async () => {
+  const { repo, state } = setup(), at = NOW - 60 * MIN;
+  handOverTime(state, line(at));
+  handOverTime(state, line(at, { kind: 'tick', cmd: 'tick', w: 4, interval_us: 1000, counted: false }, { f: [['a', 2, 100000, 100000]] }));
+  foldTime({ state, repo, now: NOW });
+  const o = run(state, repo).out;
+  assert.match(o[0], /: dash: 1 profile, busy 0\.4 s against idle 0\.6 s \([^)]*\), measured while the call counters are on, one sample every 10 ms asked; tick: busy about 1\.6 s against idle 2\.4 s \([^)]*\) in all runs, estimated from 1 profile \(one run in 4\) taken with the call counters off, one sample every 1 ms asked;/);
+  assert.deepEqual(o.slice(1, 4).map(l => l.trim().split(/\s{2,}/).slice(0, 2)), [['~400.0 ms self', '~400.0 ms total'], ['200.0 ms self', '250.0 ms total'], ['~200.0 ms self', '~200.0 ms total']]);
+  assert.equal(run(state, repo, 'lib/x.mjs').out[1], 'lib/x.mjs: self ~650.0 ms, on the stack ~650.0 ms or more, in 3 functions', 'a file of a timed kind and an estimated one: an estimate');
+  const t = timeAt({ state, now: NOW });
+  assert.deepEqual([t.kinds.dash.every, t.kinds.tick.every, t.files.get('lib/x.mjs').estimated], [1, 4, true]);
+  assert.equal((await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW })).estimated, true);
 });
 
 test('norn code time fold [--json] folds now; the tick starts it detached when a slot can be folded, once in 15 minutes', () => {

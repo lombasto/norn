@@ -58,7 +58,8 @@ function weightCell(w) {
 export const recAct = (r, project) => (r.state === 'active' && r.kind === 'directive' ? `<button class="ghost" data-act="revoke" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Revoke ${r.id}: the check-in no longer reads it (asks first; can't be undone)`)}">Revoke</button>`
   : r.state === 'in-force' && r.kind === 'decision' ? `<button class="ghost" data-act="overrule" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Overrule ${r.id}: a new decision you type replaces it; this one ends`)}">Overrule</button>` : '');
 const stateChip = r => (r.over ? `${chip('idle', 'over')} <span class="small mute">${esc(r.over)}</span>` : chip(r.state));   // over: active in the records, but it binds nobody any more (lib/inforce.mjs)
-const states = r => `${stateChip(r)}${r.data.fyi ? ' ' + chip('needs', 'FYI') : ''}${r.kind === 'decision' ? decMark(r) : ''} ${homeChip(r)}${pendingChips(r)}`;
+// the home that wrote it comes first: behind the reason it read as part of it ("over its lane usage-priced is archived on a": it was archived on b)
+const states = r => `${homeChip(r)}${stateChip(r)}${r.data.fyi ? ' ' + chip('needs', 'FYI') : ''}${r.kind === 'decision' ? decMark(r) : ''} ${pendingChips(r)}`;
 function row(r, d, ctx) {
   const by = r.kind === 'directive' ? r.data.via ?? r.by : r.by;
   return `<tr id="rec-${esc(r.id)}" data-state="${esc(r.state)}"><td class="id rnw"><button class="lnk" data-act="rec-open" data-id="${esc(r.id)}" title="Open ${esc(r.id)}: who cites it, its history">${esc(r.id)}</button></td>
@@ -89,7 +90,7 @@ function mailTable(m, d, ctx) {
     ${more ? `<div style="padding:10px 14px"><button class="ghost" data-act="sub-more">Show older (${int(Math.min(SUB_CAP, left))} more of ${int(left)})</button></div>` : ''}</div>`;
 }
 const HELP = `<details class="lhelp"><summary aria-label="About the records">?</summary><div class="small">Only <b>active</b> directives and <b>in-force</b> decisions bind the check-in.
-  A directive is <b>over</b> once its expiry has passed or the lanes it was given to are archived: it binds nobody, though nobody closed it.
+  A directive is <b>over</b> once its expiry has passed, the lanes it was given to have been archived since or, for a Fix all, its fixer runs are done and their results decided: it binds nobody, though nobody closed it.
   <b>Weight</b>: <b>cited</b> counts the other records, runs, run notes and ledger lines that name the record; <b>conflicts</b> are possible duplicate directives and owner overrules;
   <b>stood</b> is how long it was in force; a <b>violation</b> shows only where a guard or Norn's scope hook recorded one citing it. Tap an id for who cites it.
   <b>Mail</b> is what the agents wrote to each other, newest first: to read, nothing to answer.</div></details>`;
@@ -117,7 +118,7 @@ export function records(d, ctx) {
 function history(r, ctx, px) {
   return `<ol class="small mono rhist">${(r.history || []).map(h => `<li>${esc(h.seq)} ${fmtTime(h.ts, ctx.now)} ${esc(h.ev)} by ${esc(h.by)}${h.data?.text && h.ev !== 'create' ? ': ' + proseLine(h.data.text, px) : ''}</li>`).join('')}</ol>`;
 }
-export function recordHead(r) { return `<b>${esc(r.id)}</b> <span class="small">${stateChip(r)} ${r.kind}</span>`; }
+export function recordHead(r) { return `<b>${esc(r.id)}</b> <span class="small">${r.kind} ${stateChip(r)}</span>`; }
 export function renderRecord(r, d, ctx = {}) {
   if (!r) return '<p class="small mute">record not found (refresh the page)</p>';
   const w = r.weight, p = d.project, px = proseCx(d, ctx), kv = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`, list = (xs, f) => (xs.length ? xs.map(f).join(' ') : '<span class="mute">none</span>');
@@ -147,13 +148,11 @@ export function ledgerRows(entries, d, ctx) {
 }
 // RM-46 S3: a synced project's Homes + Claims blocks, above the ledger lines on the same page (no new tab); secs = a duration in words
 const secs = v => v == null ? '-' : v < 120 ? `${v} s` : v < 7200 ? `${Math.round(v / 60)} min` : `${Math.round(v / 3600)} h`;
-// dash-process P4: a home's lag counted here from its newest record time - the answer carries no clock field of its own, so it stays 304
-const lagOf = (r, now) => (r.newest_at ? Math.max(0, Math.round(((now ?? Date.now()) - Date.parse(r.newest_at)) / 1000)) : null);
 function syncBlocks(d, ctx) {
   if (!d.homes) return '';
   const h = d.homes, c = d.claims || { work: [] };
   const homes = `<div class="tablecard" id="ledger-homes"><h3>Homes <span class="mute small">this home: ${esc(h.home)} · last fetch ${h.fetched_at ? fmtTime(h.fetched_at, ctx.now) : 'never'}${h.fetch_error ? ` · ${esc(h.fetch_error)}` : ''}</span></h3>
-   <table><thead><tr><th>home</th><th>head</th><th>lag</th><th>clock ahead</th></tr></thead><tbody>${h.rows.map(r => `<tr><td>${homeChip(r)}</td><td class="id">${esc(String(r.head).slice(0, 10))}</td><td>${secs(lagOf(r, ctx.now))}</td><td>${secs(r.ahead_s)}</td></tr>`).join('') || '<tr><td colspan="4" class="mute">no other home fetched yet</td></tr>'}</tbody></table></div>`;
+   <table><thead><tr><th>home</th><th>head</th><th>last record</th><th>clock ahead</th></tr></thead><tbody>${h.rows.map(r => `<tr><td>${homeChip(r)}</td><td class="id">${esc(String(r.head).slice(0, 10))}</td><td>${esc(fmtTime(r.newest_at, ctx.now))}</td><td>${secs(r.ahead_s)}</td></tr>`).join('') || '<tr><td colspan="4" class="mute">no other home fetched yet</td></tr>'}</tbody></table></div>`;
   const work = c.work.map(w => `<tr><td>${homeChip(w)}<b>${esc(w.lane)}</b></td><td class="id">${esc(w.run ?? '-')} n=${esc(w.n)}</td><td class="small">${w.renewed_at ? fmtTime(w.renewed_at, ctx.now) : '-'}</td>
     <td>${w.stale ? `${chip('bad', 'stale')} <button class="ghost" data-act="claim-take" data-project="${esc(ctx.project ?? '')}" data-lane="${esc(`${w.home}/${w.lane}`)}" title="${esc(`Take over ${w.home}/${w.lane}: its home stops the run at its next renew and this home claims the lane (asks first)`)}">Take over</button>` : chip('ok', 'active')}</td></tr>`).join('');
   const claims = `<div class="tablecard" id="ledger-claims"><h3>Claims <span class="mute small">merge leader: ${c.leader ? `${esc(c.leader.home)} · renewed ${fmtTime(c.leader.renewed_at, ctx.now)}` : 'none'}</span></h3>

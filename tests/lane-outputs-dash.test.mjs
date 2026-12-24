@@ -37,7 +37,8 @@ test('GET /api/lane: Findings verbatim, Outputs grouped with their run, the file
     assert.ok(data.outputs.flatMap(g => g.files).every(x => x.run === run && x.size > 0 && x.mtime), 'each file: its run, size and time');
     assert.deepEqual([data.st.state, data.st.run, data.line], ['failed', run, `${run} failed: ended without a result (no-result) - the controller moves it next`]);
     assert.equal(data.written.length, 5, 'every file the run wrote');
-    assert.deepEqual(data.cutoff, ['Measure test time']); assert.match(data.status_line, /col a/);
+    assert.deepEqual(data.cutoff, ['Measure test time']); assert.equal(data.status_line, null, 'the run left no summary line of its own: no line of the notes stands in for it');
+    assert.deepEqual([data.findings.file, data.findings.run], ['NOTES.md', run]);
     assert.equal(data.runs[0].outcome, 'no-result');
     assert.equal((await f.get('/api/lane?project=kestrel&lane=nope')).status, 404);
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, row = lanes.find(l => l.name === 'audit');
@@ -53,6 +54,28 @@ test('GET /api/lane: Findings verbatim, Outputs grouped with their run, the file
     try {
       for (const p of [outside, path.join(dir, '..', '..', '..', '..', path.basename(outside))]) assert.equal((await doc(p)).status, 403, p);
     } finally { fs.rmSync(outside, { force: true }); }
+  } finally { await f.done(); }
+});
+
+// for 11 days of December an opened lane read "Decide: <lane> plan", "13 stages to pick" and "waiting for your pick": nobody picks, the tick queues one stage after the other (proposals.mjs tickProposals)
+test('GET /api/lane: a finished plan names the stage Norn queues next, or what holds it as the tick\'s rule has it: the pause, the lane\'s park, a claim, a stuck item, a withdrawn run', { timeout: 120000 }, async () => {
+  const f = await fixture(), S = f.pa.state;
+  try {
+    const { dir } = audit(f, { outcome: 'done' }); fs.writeFileSync(path.join(dir, 'brief-S2.md'), '# audit / S2: the rest\n');
+    const plan = async () => { const { plan: p } = (await f.get('/api/lane?project=kestrel&lane=audit')).data; return [p.title, p.open, ...p.stages.map(s => s.where)]; }, next = async () => (await plan())[2];
+    const lane = (ev, data) => record(S, { kind: 'lane', ev, id: 'L:audit', by: 'controller', data }), goes = 'not queued yet: Norn queues it when nothing runs on the lane';
+    assert.deepEqual(await plan(), ['Plan of audit', 2, goes, 'not queued yet']);
+    fs.writeFileSync(path.join(S, 'PAUSED'), JSON.stringify({ mode: 'all', by: 'owner' })); assert.equal(await next(), 'held: everything is paused');
+    fs.rmSync(path.join(S, 'PAUSED'));
+    lane('park', { why: 'x' }); assert.equal(await next(), 'held: the lane is parked');
+    lane('unpark', { why: 'x' }); lane('claim', { until: '2099-01-01T18:30:00Z' }); assert.equal(await next(), 'held: the controller holds the lane until 18:30Z');
+    lane('release', {}); assert.equal(await next(), goes);
+    // the launcher refuses a further round on a stuck item: five ticks tried for 2.5 h while the row said that Norn queues it (8 December)
+    const stuck = o => fs.writeFileSync(path.join(S, 'stuck.json'), JSON.stringify({ 'RM-7': { ts: '2026-11-19T12:00:00Z', why: ['3 days without a merge'], words: '2 runs, 3 days, 0 stopped in a row', lanes: ['audit'], rounds: [], ...o } }));
+    stuck({}); assert.equal(await next(), 'held: approach review owed on RM-7 (3 days without a merge; 2 runs, 3 days, 0 stopped in a row)');
+    stuck({ cleared: true }); assert.equal(await next(), goes);
+    const r = record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'audit', stage: 'S1', brief: path.join(dir, 'brief-S1.md') } }).id;
+    record(S, { kind: 'run', ev: 'withdraw', id: r, by: 'controller', data: { why: 'not this one' } }); assert.equal(await next(), `held: ${r} was withdrawn, the controller decides`);
   } finally { await f.done(); }
 });
 

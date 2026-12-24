@@ -23,8 +23,9 @@ export const runLane = n => n.kind === 'checkin' ? 'check-in' : !n.lane ? dash
 export const RUNS_STATES = [['running', 'running'], ['look', 'need a look'], ['queued', 'queued'], ['finished', 'finished'], ['failed', 'failed']];
 export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['helper', 'helper']];
 export const RUNS_WINDOWS = [['2h', '2 h'], ['12h', '12 h'], ['24h', '24 h'], ['today', 'all today']];   // the server's RUN_WINDOWS
+const endedIn = k => `ended ${k === 'today' ? 'today' : `in the last ${RUNS_WINDOWS.find(w => w[0] === k)[1]}`}`;
 const RUN_FAILED = ['crash', 'stopped', 'no-result', 'limit', 'auth'];   // an end outcome that did not finish the work
-// what became of a run that ended badly, by its closure (closure.mjs; a helper, a check-in or another home's run has none): a run that went on from it, a
+// what became of a run that ended badly, by its closure (closure.mjs; a helper, a check-in, an audit or another home's run has none): a run that went on from it, a
 // ruling, its stopper's own word, its work landed or dropped. 198 of 202 "failed" runs had one (22 December); the outcome chip still says how it ended
 const settled = c => !!c && (['closed', 'dropped'].includes(c.state) || !['nothing', undefined].includes(c.followed?.kind));
 /** a tree root's (or a queue entry's) state: running / queued / failed (lost, killed or a failed outcome, and nothing came of it) / finished */
@@ -53,10 +54,10 @@ export const lookOf = n => runStateOf(n) === 'running' ? [URGENT[paceOf(n)] != n
 /** runs-look S1 (DIR-a-112): every status a root carries, the primary (its runStateOf) first, then 'look' when it needs one: a running run
  *  that needs a look is both, and counts under (and matches) both state chips */
 export const runShowsOf = n => [runStateOf(n), ...(lookOf(n).length ? ['look'] : [])];
-/** the order: live (stalled, slow, the rest; newest start first in each), then queued (longest waiting first: the fill order), then ended (latest end first) */
+/** the order: live (stalled, slow, the rest; newest start first in each), then queued (as the server sends them, queueorder.mjs's fill order: the sort is stable), then ended (latest end first) */
 export function runsOrder(roots) {
   const g = n => ({ running: 0, queued: 1 })[runStateOf(n)] ?? 2, t = x => isoMs(x) ?? 0, u = n => g(n) === 0 ? URGENT[paceOf(n)] ?? 2 : 0;
-  const key = n => g(n) === 0 ? -t(n.started ?? n.first) : g(n) === 1 ? t(n.queued) : -t(n.ended ?? n.last ?? n.started);
+  const key = n => g(n) === 0 ? -t(n.started ?? n.first) : g(n) === 1 ? 0 : -t(n.ended ?? n.last ?? n.started);
   return [...roots].sort((a, b) => g(a) - g(b) || u(a) - u(b) || key(a) - key(b));
 }
 const RUN_ID = /^RUN-(?:[a-z][a-z0-9]{0,15}-)?\d+$/;
@@ -133,12 +134,18 @@ function items(n) {
 // launcher is the default: not named). A hand-off and what came next follow
 const stopWords = s => !s ? '' : s.ev === 'pause' ? s.says : s.ev === 'lost' && !s.says ? `lost: ${s.why ?? 'no heartbeat'}` : [s.says ?? s.why, s.by && s.by !== 'launcher' ? `by ${s.by}` : null].filter(Boolean).join(' · ');
 const whyEnded = (n, px) => [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, n.handoff ? hoChip(n.handoff, n.id) : ''].filter(Boolean).join(' ');
-// run-closure S4: an ended worker's closure line (closure.mjs): why it ended · reviewed by which refs (or "waits for review") · what followed
-const reviewWords = c => c.reviewed.kind !== 'none' ? `reviewed ${[...(c.reviewed.refs.length ? c.reviewed.refs : [c.reviewed.by])].filter(Boolean).join(', ')}`.trim() : c.state === 'waits-for-review' ? 'waits for review' : '';
+// run-closure S4: an ended worker's closure line (closure.mjs): why it ended · who reviewed it (or "waits for review") · what followed. The ids alone read as
+// what the run reviewed: "reviewed RUN-2079" stood on RUN-2079. The launcher closes a routine end by Norn's own rule (checkins.mjs handleRoutineEnds)
+const REVIEWER = { launcher: "Norn's rule", controller: 'the controller', checkin: 'a check-in' };
+function reviewWords({ id, closure: { state, reviewed: { kind, by, refs }, followed } }) {
+  if (kind === 'none') return state === 'waits-for-review' ? 'waits for review' : '';
+  const names = refs.filter(x => ![id, by, followed.id].includes(x));   // what followed is named beside it
+  return `reviewed${by ? ` by ${REVIEWER[by] ?? by}` : ''}${names.length ? ` (names ${names.join(', ')})` : ''}`;
+}
 const runBtn = (id, n) => `<button class="lnk" data-act="run-open" data-run="${esc(id)}" data-project="${esc(n.project)}" title="Open ${esc(id)}">${esc(id)}</button>`;
 const followedHtml = (c, n) => { const w = c.followed.words, id = c.followed.id; if (!id || !RUN_ID.test(id) || !w.includes(id)) return esc(w); const [a, ...b] = w.split(id); return `${esc(a)}${runBtn(id, n)}${esc(b.join(id))}`; };
 const closureLine = (n, px) => { const c = n.closure;
-  return [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, reviewWords(c) && `<span class="mute">${proseLine(reviewWords(c), px)}</span>`, `<span class="mute">${followedHtml(c, n)}</span>`].filter(Boolean).join(' · ')
+  return [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, reviewWords(n) && `<span class="mute">${proseLine(reviewWords(n), px)}</span>`, c.followed.words && `<span class="mute">${followedHtml(c, n)}</span>`].filter(Boolean).join(' · ')
     + (n.handoff && c.followed.kind !== 'resumed' ? ` ${hoChip(n.handoff, n.id)}` : ''); };
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
@@ -227,7 +234,7 @@ const FOLD = 3;   // the Summary's checklist: the first 3 items, the rest behind
 // a skipped item (the worker stated "N. not done - <why>") shows its why
 const itemLi = i => `<li class="it-${esc(i.state)}"><span class="small mute">${esc(i.state === 'done' ? 'done' : i.state === 'doing' ? 'now' : i.state === 'skipped' ? 'not done' : '')}</span> ${esc(i.title)}${i.state === 'skipped' && i.evidence ? ` <span class="small">- ${esc(i.evidence)}</span>` : ''}</li>`;
 // run-closure S4: the closure's facts in the drawer's Result block (closure.mjs runClosure)
-const ON_MAIN = { yes: 'on main', no: 'not on main', gone: 'on no branch', none: 'on main', unknown: 'not checked against git' };
+const ON_MAIN = { yes: 'on main', no: 'not on main', gone: 'on no branch', none: 'on main', unknown: 'not known' };
 const ownWords = (o, now) => o.n == null ? ON_MAIN[o.on_main] ?? o.on_main : o.n === 0 ? 'none of its own'
   : `${plural(o.n, 'commit')}, ${ON_MAIN[o.on_main] ?? o.on_main}${o.took?.pr ? `, taken by PR #${o.took.pr}` : o.took?.sha ? `, taken by ${o.took.sha.slice(0, 8)}` : ''}${o.took?.at ? ` ${fmtTime(o.took.at, now)}` : ''}`;
 const branchWords = b => `${b.name} · ${b.exists ? `+${b.ahead ?? '?'} / -${b.behind ?? '?'}` : 'gone'}${b.pr ? ` · PR #${b.pr.number} (${b.pr.state ?? 'state not read'})` : ''}`;
@@ -236,8 +243,8 @@ const wtWords = w => `${w.path} · ${!w.exists ? 'gone' : w.dirty == null ? 'not
 // check time come from the loaded details only (dc, runDoc) - while they load or failed to, S2a's line stands where they go
 function closureKv(n, dc) {
   const c = n.closure, kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '';
-  return kv('work', closureCell(c)) + kv('reviewed', esc(reviewWords(c) || 'not reviewed')) + kv('followed', followedHtml(c, n)) + (!dc ? '' : kv('own commits', esc(ownWords(dc.own)))
-    + kv('branch', dc.branch ? `<span class="mono">${esc(branchWords(dc.branch))}</span>` : 'none') + kv('worktree', dc.worktree ? `<span class="mono">${esc(wtWords(dc.worktree))}</span>` : 'none')
+  return kv('work', closureCell(c)) + kv('reviewed', esc(reviewWords(n) || 'not reviewed')) + kv('followed', followedHtml(c, n)) + (!dc ? '' : kv('own commits', esc(ownWords(dc.own)))
+    + kv('branch', dc.branch ? `<span class="mono">${esc(branchWords(dc.branch))}</span>` : dc.detached ? 'none' : 'not recorded') + kv('worktree', dc.worktree ? `<span class="mono">${esc(wtWords(dc.worktree))}</span>` : 'none')
     + kv('checked', dc.checked_at?.stale ? esc(`checked ${fmtMin(dc.checked_at.age_ms / 60000)} ago`) : ''));
 }
 // runs-look S1 (DIR-a-112): each reason a run needs a look is one card - what was measured, compared with what, why it may be fine, the
@@ -356,7 +363,7 @@ export function runs(d, ctx) {
     return c ? { ...n, lane_card: { ...c, stage: n.progress ? [n.stage, n.id].filter(Boolean).join(' · ') : null } } : n; };
   // the live part (running + queue) and the history part (the ended runs in the window) may both name a run: history wins
   const seen = new Map(); for (const n of [...(d.tree || []).map(placed(d.dwarves)).map(carded(d.lane_cards)), ...(d.ended || []).map(placed(d.ended_dwarves)).map(carded(d.ended_lane_cards))]) seen.set(`${n.project}|${n.id}`, n);
-  const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = (RUNS_WINDOWS.find(w => w[0] === (d.window ?? v.window)) ?? RUNS_WINDOWS[0])[1];
+  const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = endedIn(d.window ?? v.window);
   const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, picked = pick ? drawerRun(pick, all, ctx, placed) : null;
   const cks = shown.filter(n => runKindOf(n) === 'checkin' && !['running', 'queued'].includes(runStateOf(n))), fold = cks.length > 1 && !v.ck;
   // the age column's one shared axis: 0 .. the widest track (2x the largest budget shown); every bar is drawn on its scale
@@ -366,12 +373,12 @@ export function runs(d, ctx) {
   // projects (when the tree spans more than one), the lane box
   const chips = (group, l, of) => filterChips(group, l.map(([k, t]) => ({ act: 'runs-show', data: { group, show: k }, text: t, n: all.filter(n => [of(n)].flat().includes(k)).length, on: v[group].has(k) })));
   const projs = [...new Set(all.map(n => n.project).filter(Boolean))].sort();
-  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order, then the runs that ended in the last ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order${projs.length > 1 ? ', project by project' : ''}, then the runs that ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
   const bar = `<div class="filters runs-filters">${chips('state', RUNS_STATES, runShowsOf)}${chips('kind', RUNS_KINDS, runKindOf)}
-    ${filterChips('window', RUNS_WINDOWS.map(([k, t]) => ({ act: 'runs-window', data: { window: k }, text: t, on: k === v.window, title: `ended runs from the last ${t}` })))}
+    ${filterChips('window', RUNS_WINDOWS.map(([k, t]) => ({ act: 'runs-window', data: { window: k }, text: t, on: k === v.window, title: `the runs that ${endedIn(k)}` })))}
     ${projs.length > 1 ? chips('proj', projs.map(p => [p, p]), n => n.project) : ''}<input type="search" data-runs-lane aria-label="Filter by lane" placeholder="lane" value="${esc(v.lane)}">${help}</div>`;
   const msg = t => `<tr class="rnone"><td colspan="${COLS.length}" class="small mute">${esc(t)}</td></tr>`;
-  const empty = shown.length ? '' : msg(all.length ? 'No runs under these filters.' : `No running, queued or recent (${win}) sessions.`);
+  const empty = shown.length || (loading && !d.ended) ? '' : msg(all.length ? 'No runs under these filters.' : `No run is running or queued, and none ${win}.`);
   const more = Math.max(0, ...all.map(n => n.look_more ?? 0)), lookMore = more ? msg(`${more} more ended runs need a look (older)`) : '';
   const wait = loading ? msg(d.ended ? 'refreshing the ended runs ...' : 'loading the ended runs ...') : '';
   // the shared axis: a second head row, the axis under the age head (the head names stay plain text)

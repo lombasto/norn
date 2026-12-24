@@ -35,18 +35,22 @@ export function readGate(state) {
   try { return JSON.parse(fs.readFileSync(gateFile(state), 'utf8')); } catch { return null; }
 }
 function writeGate(state, g) { atomicWrite(gateFile(state), JSON.stringify(g, null, 1), { dir: true }); }
-const keep = g => ({ skips: g?.skips || 0, skips_by_day: g?.skips_by_day || {}, ...(g?.paused_at ? { paused_at: g.paused_at } : {}) });
 /** the check-in `run` (started at `start`) is the new baseline; live = { band, rate_ok, quiet } it was launched under; forced / quiet_n = the
- * gate verdict it ran on (piece 3 backoff: a woken check-in stores quiet_n 0); mail = the verdict's mailFacts (open mail only: small) */
-export function noteCheckin(state, { run, start, live = {}, budget = {}, forced = false, quiet_n = 0, mail = [] }) {
-  const g = readGate(state);
-  writeGate(state, { ...keep(g), run, start, live, caps: capsOf(budget), forced: !!forced, quiet_n: forced ? quiet_n : 0, mail, last: { ts: start, verdict: 'checkin' } });
+ * gate verdict it ran on (piece 3 backoff: a woken check-in stores quiet_n 0); mail = the verdict's mailFacts (open mail only: small);
+ * due = the time the next one keeps, a skip has it too (tick.mjs: the end of the verdict's wait + the tick that finds it over): what the dashboard says */
+export function noteCheckin(state, { run, start, live = {}, budget = {}, forced = false, quiet_n = 0, mail = [], due = null }) {
+  const { paused_at, scheduled_at } = readGate(state) ?? {};
+  writeGate(state, { paused_at, scheduled_at, run, start, live, caps: capsOf(budget), forced: !!forced, quiet_n: forced ? quiet_n : 0, mail, last: { ts: start, verdict: 'checkin', due } });
 }
-export function noteSkip(state, why, now = new Date()) {
-  const g = readGate(state) || {}, day = now.toISOString().slice(0, 10);
-  writeGate(state, { ...g, skips: (g.skips || 0) + 1, skips_by_day: { ...(g.skips_by_day || {}), [day]: ((g.skips_by_day || {})[day] || 0) + 1 },
-    last: { ts: now.toISOString(), verdict: 'skip', why } });
+export function noteSkip(state, why, due = null) {
+  writeGate(state, { ...readGate(state), last: { ts: new Date().toISOString(), verdict: 'skip', why, due } });
 }
+/** a tick of the scheduler came: the interval in machine.json does not say that one does, it stays there without a scheduler (norn setup --no-scheduler, norn sched remove) */
+export const noteScheduled = state => writeGate(state, { ...readGate(state), scheduled_at: new Date().toISOString() });
+/** do they come, every so many minutes? One was here within two intervals: what the last one wrote stays after the schedule is gone. The one rule for a named next check-in */
+export const ticksCome = (gate, every, now = Date.now()) => every > 0 && now - Date.parse(gate?.scheduled_at) <= 2 * every * 60000;
+/** the due time in a gate file's text (noteCheckin, noteSkip); null = not known: no tick yet, or its last one could not say */
+export const dueIn = text => { try { return JSON.parse(text)?.last?.due ?? null; } catch { return null; /* no gate file yet, or a torn one: the next tick writes it */ } };
 /** META-CHECKIN-DIET R1: a debounce tick is spawned for `until` (one per window; the next check-in clears it) */
 export function noteDebounce(state, until) {
   writeGate(state, { ...(readGate(state) || {}), debounce_at: until });
@@ -235,27 +239,30 @@ const quietOf = (g, E, maxQ, capQ) => {
 /**
  * The gate verdict for one tick. o: { state, budget (machine: checkin_gate, checkin_max_quiet_min, max_*), policy (project:
  * iteration.wall_time_multiplier, mail.checkin_take_min), live { band, rate_ok, rate_band, quiet }, now }. Returns { run: bool, why, forced?,
- * mail (when it runs: the mail facts the check-in is launched with, for noteCheckin) }.
+ * mail (when it runs: the mail facts the check-in is launched with, for noteCheckin), due (when the wait for the next one ends, with no
+ * change: after a skip the end of this quiet window, after a check-in the end of its own - a forced one that then does nothing doubles it -
+ * and with the gate off now: every tick runs one) }.
  */
 export function checkinGate(o) {
-  const B = o.budget || {}, now = (o.now || new Date()).getTime();
+  const B = o.budget || {}, now = (o.now || new Date()).getTime(), maxQ = Number(B.checkin_max_quiet_min ?? GATE_DEFAULTS.checkin_max_quiet_min), capQ = Number(B.checkin_quiet_max_min ?? GATE_DEFAULTS.checkin_quiet_max_min);
+  const after = (from, min) => { const d = new Date(from + min * 60000); return Number.isFinite(d.getTime()) ? d.toISOString() : null; }, due = after(now, maxQ);   // null: a window that is no number
   const g = readGate(o.state), { mail, fresh } = mailNews(o, g, now);
-  if ((B.checkin_gate ?? GATE_DEFAULTS.checkin_gate) === false) return { run: true, why: 'gate off', mail };
-  if (!g?.run || !g.start) return { run: true, why: 'no earlier check-in seen by the gate', mail };
+  if ((B.checkin_gate ?? GATE_DEFAULTS.checkin_gate) === false) return { run: true, why: 'gate off', mail, due: after(now, 0) };
+  if (!g?.run || !g.start) return { run: true, why: 'no earlier check-in seen by the gate', mail, due };
   const E = loadEvents(o.state);
   const baseItem = fold(E.run).items[g.run];
-  if (!baseItem) return { run: true, why: `baseline ${g.run} not in runs.jsonl`, mail };
-  const startMs = Date.parse(g.start), age = (now - startMs) / 60000, maxQ = Number(B.checkin_max_quiet_min ?? GATE_DEFAULTS.checkin_max_quiet_min);
-  const capQ = Number(B.checkin_quiet_max_min ?? GATE_DEFAULTS.checkin_quiet_max_min);
+  if (!baseItem) return { run: true, why: `baseline ${g.run} not in runs.jsonl`, mail, due };
+  const startMs = Date.parse(g.start), age = (now - startMs) / 60000;
   const esc = majorNeededOf(baseItem);
-  if (esc) return { run: true, cls: wakeClass({ escalated: true }), why: `escalated by ${g.run}: ${esc.slice(0, 120)}`, mail };
+  if (esc) return { run: true, cls: wakeClass({ escalated: true }), why: `escalated by ${g.run}: ${esc.slice(0, 120)}`, mail, due };
   const fu = followUpOf(baseItem);
-  if (fu) return { run: true, cls: wakeClass({ followUp: true }), why: `follow-up asked by ${g.run}: ${fu.slice(0, 120)}`, mail };
+  if (fu) return { run: true, cls: wakeClass({ followUp: true }), why: `follow-up asked by ${g.run}: ${fu.slice(0, 120)}`, mail, due };
   const changes = [...compare(E, g.run, startMs, now, { caps: capsOf(B), baseCaps: g.caps, mult: Number(o.policy?.iteration?.wall_time_multiplier ?? 2),
     live: o.live, baseLive: g.live, pausedFlip: g.paused_at && Date.parse(g.paused_at) > startMs, probes: o.probes, levelOf: o.levelOf }), ...fresh];
   // The deadline skips debounce, not the facts: a minor check-in would advance the baseline past unhandled major work.
   const { qn, win } = quietOf(g, E, maxQ, capQ), forced = age > win;
-  if (!forced && !changes.length) return { run: false, why: `no change since ${g.run}` };
+  if (!forced && !changes.length) return { run: false, why: `no change since ${g.run}`, due: after(startMs, win) };
   const why = forced ? `forced: last check-in ${g.run} ${Math.floor(age)} min ago (max quiet ${win})${changes.length ? `; ${changed(changes)}` : ''}` : changed(changes);
-  return { run: true, cls: wakeClass({ forced, changes }), changes, why, mail, ...(forced ? { forced, quiet_n: changes.length ? 0 : qn } : {}) };
+  const quiet_n = forced && !changes.length ? qn : 0;
+  return { run: true, cls: wakeClass({ forced, changes }), changes, why, mail, due: after(now, quietWindow(forced ? nextQuietN(quiet_n, true, false, maxQ, capQ) : 0, maxQ, capQ)), ...(forced ? { forced, quiet_n } : {}) };
 }

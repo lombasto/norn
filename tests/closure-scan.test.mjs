@@ -92,6 +92,24 @@ test('refreshBranches writes the runs section from the records (ended runs of th
   assert.equal(runsToScan({ [old.id]: old, 'L:o': { id: 'L:o', kind: 'lane', state: 'active', data: { name: 'o' } } }, { now: Date.parse('2026-11-30T00:00:00Z') }).length, 1);
 });
 
+// 23 December: eleven lanes of another home, paused for weeks, read "home a moves it next" over work main had since November. Their runs are copies here: the early ones hold no
+// start commit, and a MERGE run's end commit was never pushed. Such a run is on main by its end commit, or it has no answer: a head on main's own line may be main as it found it
+test('refreshBranches also reads the newest run that built on each open lane of another home', async () => {
+  const f = setup(), state = path.join(f.root, 'state'), A = path.join(f.root, 'a'), there = path.join(state, 'homes', 'a'), [a2, o1, f1] = [0, 4, 5].map(i => f.runs[i].end.head);
+  for (const d of [A, path.join(there, 'copy')]) fs.mkdirSync(d, { recursive: true });
+  for (const [d, id] of [[state, 'b'], [A, 'a']]) fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a' }));
+  const lane = (ev, name) => record(A, { kind: 'lane', ev, id: `L:a/${name}`, by: 'owner', data: ev === 'create' ? { name } : { why: 'over', override: 'a test' } });
+  const ran = (name, stage, head, base) => { const id = record(A, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: name, stage, ...(base ? { base } : {}) } }).id;
+    record(A, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'stopped', head } }); return id; };
+  for (const n of ['landed', 'open', 'plan', 'main', 'over']) lane('create', n);
+  const landed = ran('landed', 'S1', a2); ran('landed', 'MERGE', 'f'.repeat(40)); const open = ran('open', 'S1', o1); ran('plan', 'PLAN', f.main, f.main); const onLine = ran('main', 'S1', f1); ran('over', 'S1', a2);
+  lane('archive', 'over');
+  fs.copyFileSync(path.join(A, 'records.jsonl'), path.join(there, 'records.jsonl')); fs.copyFileSync(path.join(A, 'runs.jsonl'), path.join(there, 'copy', 'runs.jsonl'));
+  await refreshBranches({ name: 'p', root: f.repo, state, file: path.join(f.root, 'project.json'), deliverables: { repo: f.repo } }, { gh: null });
+  const none = { own: null, on_main: 'unknown', how: null, took: null, reachable: null };
+  assert.deepEqual(readBranches(state).runs, { [landed]: { own: null, on_main: 'yes', how: 'on main', took: { sha: f.took, at: '2026-11-25T10:00:00.000Z', pr: 5 }, reachable: true }, [open]: none, [onLine]: none });
+});
+
 // a scan line lives 30 days: RM-b-82's stopped stage S3 (its run only took main) would have read done from the day its line went
 test('refreshBranches: a run that leaves the window without a commit of its own stays named in `none`, one that made commits does not', async () => {
   const f = setup(), state = path.join(f.root, 'state'), DAY = 864e5, now = Date.now();
@@ -122,6 +140,10 @@ test('leftHeads: a run stopped from outside left the start commit of the next ru
   const got = await scanRuns(f.repo, [killed, silent], { git: gitA, main_sha: f.main, left: { 'RUN-20': a.end.head } });
   assert.deepEqual([got['RUN-20'].own, got['RUN-20'].on_main, got['RUN-20'].left], [2, 'yes', a.end.head]);
   assert.deepEqual([got['RUN-21'].on_main, 'left' in got['RUN-21']], ['unknown', false]);
+  // RUN-b-1187, killed after 4 min, read "77 commits, on main, taken by ca2df814": the next run of its worktree started on main's own line, at the merge of another lane
+  const next = await scanRuns(f.repo, [killed, { ...silent, data: { ...killed.data, base: a.end.head } }], { git: gitA, main_sha: f.main, left: { 'RUN-20': f.took, 'RUN-21': f.took } });
+  assert.deepEqual([next['RUN-20'].own, next['RUN-20'].on_main, 'left' in next['RUN-20']], [null, 'unknown', false]);
+  assert.deepEqual([next['RUN-21'].own, next['RUN-21'].on_main, next['RUN-21'].left], [0, 'none', f.took], 'none counted stays an answer: RUN-b-2572, killed after a minute, made no commit');
 });
 
 test('a run start records its worktree HEAD as data.base; no git worktree = no base', async () => {

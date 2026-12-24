@@ -27,10 +27,10 @@ import { providersOf } from './executors.mjs';
 import { capsOf, checkinBar, noExeWhy } from './harness/index.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal, openLimits } from './limitgate.mjs';
-import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords, mendLogs } from './records.mjs';
+import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords, mendLogs, refreshViews } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { LIVE } from './runchain.mjs';
-import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
+import { checkinGate, noteCheckin, noteScheduled, noteSkip, notePaused, noteDebounce, readGate, ticksCome, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
 import { MACHINE_DEFAULTS, capText, syncPolicy, withDefaults, checkinSeat } from './policy.mjs';
@@ -67,7 +67,7 @@ import { gitOut, dirtyLines } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
 import { floorOf, floorText } from './floor.mjs';
 import { isApi, usdCap } from './billing.mjs';
-import { loadRoadmap, buildTree, itemsOf, setCaveat } from './roadmap.mjs';
+import { loadRoadmap, buildTree, itemsOf, setCaveat, writeRoadmapView, roadmapViewPath } from './roadmap.mjs';
 import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
 import { tickLanes, lanesProbe, foldPass, lanePolicy } from './lifecycle.mjs';
@@ -96,7 +96,7 @@ export const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state
 // tick-limit S1 (RM-a-124): the phases a tick past policy.tick.limit_min skips at the next phase border - each can wait one tick, as
 // the next tick does the same work from the same state. Every phase off this table runs past the limit (the dead-run sweep, the orphan
 // stop, the guard, the claims, the merge queue start, the merge latch, the questions, the owner asks, the refill, the status, the
-// controller step, the notices, the ledger, the sync, the lock release); so do the routine ends (one left over wakes a model check-in)
+// controller step, the views, the notices, the ledger, the sync, the lock release); so do the routine ends (one left over wakes a model check-in)
 // and the stuck sweep (STATUS's lane lines read its tree). automerge starts the landing of finished work and takes under a second;
 // on a busy machine every tick runs over the limit, so skipping it would leave green PRs open indefinitely.
 export const CAN_WAIT = new Set([
@@ -403,7 +403,7 @@ const EVENT_MS = 72 * 3600e3;
 // for good: the home that leads lands the lane
 function stopForClaim(state, run, why, kill, intent = { kind: 'blocked', lane: run.data.lane }) {
   const hb = (() => { try { return JSON.parse(fs.readFileSync(hbPath(state, run.id), 'utf8')); } catch { return {}; } })();
-  try { record(state, { kind: 'run', ev: 'lost', id: run.id, by: 'launcher', data: { intent: stopIntent(intent), why } }); } catch (e) { if (!(e instanceof RecordError)) throw e; return false; }
+  try { record(state, { kind: 'run', ev: 'lost', id: run.id, by: 'launcher', data: { intent: stopIntent(intent), why, cost_est_usd: hb.cost_est_usd } }); } catch (e) { if (!(e instanceof RecordError)) throw e; return false; }
   const rc = { state, killer: `tick pid ${process.pid}`, reason: `claim: ${run.id} ${why}` };   // DEC-1088: receipted (killTree)
   kill(hb.supervisor_pid, rc); kill(hb.pid, rc);
   try { fs.unlinkSync(hbPath(state, run.id)); } catch { /* gone */ }
@@ -714,6 +714,7 @@ function tickPass(o, g = {}) {
   ph.lap('lock');
   if (held) return { code: 0, msg: `${tag}: ${held}` };
   g.upkeep = true;   // a pass that held the lock (not paused, not locked out): tick() runs its upkeep after the lock is let go
+  if (o.reason === 'schedule') noteScheduled(state);   // before a running check-in ends this pass: it is a tick that came all the same
   try {
     // META-CATCH S1: dead runs by code, no model - recorded lost at once (machine boot after the start / supervisor gone / never
     // started), then the HANDOFF auto-resume policy relaunches them (relaunch.mjs relaunchLost); before the orphan stop, so their helpers go too
@@ -788,10 +789,20 @@ function tickPass(o, g = {}) {
     // idle lane queued by code, no owner card (a parked lane waits); never fails the tick
     if (!ph.skip('plans') && !o.dry) try { const st = loadState(state); for (const x of tickProposals(state, st.items, loadRoadmap(state), { cli: o.cli || metaCli(META_CMD), loc: [...(p.file ? ['--project', p.file] : []), '--state', state, '--as', 'launcher'] })) tickLog(state, `${tag}: plan of ${x.run} ${x.stage} on ${x.lane}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: plan stages: ${e.message}`); }
     ph.lap('plans');
+    // the generated views are rendered by every pass that comes this far, as STATUS.md is: their words follow the day and this engine's rules too, not the records alone.
+    // DIRECTIVES.md, six days old, called 145 orders active where STATUS.md said 115 (23 December 2026). The same text is not written again, and a
+    // hand-edited file stays (the Inbox tells of it)
+    const view = write => { try { write(); } catch (e) { tickLog(state, `${tag}: views: ${e.message}`); } };
     // tick-limit S2: the roadmap tree once per tick (buildTree asks git): the lanes walk's stages left and the stuck sweep's items. null = no
-    // roadmap item; an Error = it did not build (the stuck sweep logs it)
+    // roadmap item; an Error = it did not build (the stuck sweep logs it). ROADMAP.md is written from it at once, before a run that ends meanwhile
+    // writes a newer one
     let tree;
-    const treeOf = () => { if (tree === undefined) try { tree = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; } catch (e) { tree = e; } return tree; };
+    const treeOf = () => {
+      if (tree !== undefined) return tree;
+      try { tree = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; } catch (e) { return tree = e; }
+      if (tree) view(() => writeRoadmapView(state, tree, roadmapViewPath(state, p)));
+      return tree;
+    };
     // lane norn-lifecycle item 5 (lifecycle.mjs): no lane sits - the orphan / stopped-and-landed / done-merged-and-old lanes archived by code
     // before the digest (which then lists the idle and stopped ones for the check-in); never fails the tick. tick-limit S2: the roadmap's
     // stages left go in (a tree that did not build: null, the probe of every quiet lane), so its probe skips a lane whose archive day is ahead
@@ -828,14 +839,20 @@ function tickPass(o, g = {}) {
     // renderer `norn tick` passes in (writeController); never fails the tick
     if (o.boot) try { writeController(state, p, o.boot, { resume }); } catch (e) { tickLog(state, `${tag}: controller file: ${e.message}`); }
     ph.lap('controller');
+    view(() => refreshViews(state, p.views || {}));
+    ph.lap('views');
     if (!s) return { code: 1, msg: `${tag}: the status was not written (tick.log says why) - no check-in: it would read the old one` };
     { const pz = readPause(paused); if (stopsCheckins(pz)) { notePaused(state); tickLog(state, `${tag}: ${pz.label} - no check-in`); return { code: 0, msg: `${tag}: ${s.line}; PAUSED (${pz.label}) - no check-in` }; } }
     // META-CHECKIN-GATE: wake the LLM only on a material change since the last real check-in (or past checkin_max_quiet_min)
     const live = { band: Number.isFinite(s.weekly) ? Math.floor(s.weekly / 5) : null, rate_ok: s.rateOk, rate_band: rateBand(s.rate, B.usage_rate_cap_pct_per_h),
       quiet: fs.existsSync(quietFlag(p)) };
     const gate = checkinGate({ state, budget: B, policy: p.policy, live, probes: gateProbes(p, machine), levelOf: lane => laneLevel(cp, lane), ...(o.now ? { now: o.now() } : {}) });
+    // the time the page names is one that is kept: only a tick asks the gate, so a wait is found over at the first tick after its end, and a tick works
+    // a minute or two before it asks. The end alone was "due since" for the last quarter of an hour of every quiet window.
+    // No scheduled ticks come (none is installed): no time
+    const every = machine.scheduler?.interval_min, comes = ticksCome(readGate(state), every), by = end => (comes && end ? new Date(Date.parse(end) + (every + 1) * 60000).toISOString() : null);
     if (!gate.run) {
-      noteSkip(state, gate.why);
+      noteSkip(state, gate.why, by(gate.due));
       tickLog(state, `${tag}: skip: ${gate.why}`);
       return { code: 0, msg: `${tag}: ${s.line}; skip: ${gate.why}` };
     }
@@ -848,7 +865,7 @@ function tickPass(o, g = {}) {
         const args = [META_CMD, 'tick', '--reason', 'debounce', '--at', db.until, ...(p.file ? ['--project', p.file] : []), '--state', state];
         try { (o.spawnTick || (a => spawn(process.execPath, a, { detached: true, stdio: 'ignore', windowsHide: true }).unref()))(args); } catch (e) { tickLog(state, `${tag}: debounce tick failed: ${e.message}`); }
       }
-      noteSkip(state, why); tickLog(state, `${tag}: skip: ${why}`);
+      noteSkip(state, why, by(db.until)); tickLog(state, `${tag}: skip: ${why}`);
       return { code: 0, msg: `${tag}: ${s.line}; skip: ${why}` };
     }
     // CHECKIN-V2 piece 2 (GT-3 ruling): a MINOR wake runs the reduced prompt on checkin_minor_model / _effort ('' = the full tick)
@@ -870,8 +887,7 @@ function tickPass(o, g = {}) {
       policy: { auto_resume_handoff: false, trigger_on_exit: false }, tick: null, budget: B, paused, ...(o.ledger ? { git_ledger: o.ledger } : {}), projectsDir: machine.claude?.projects_dir,
       ...(o.hbMs ? { hbMs: o.hbMs } : {}), staleMs,
     });
-    fs.writeFileSync(path.join(state, 'last-tick.txt'), start);
-    noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail });
+    noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail, due: by(gate.due) });
     const msg = `check-in ${r.run} ${executor} ${model} ${effort} supervisor pid ${r.pid} (gate: ${gate.cls ? gate.cls + ' ' : ''}${gate.why})${passed.length ? ` (passed over ${passed.map(x => `${x.name}: ${x.why}`).join('; ')})` : ''}`;
     tickLog(state, `${tag}: ${msg}`);
     return { code: 0, msg: `${tag}: ${s.line}; ${msg}` };

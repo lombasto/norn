@@ -40,7 +40,7 @@ const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">co
  *  or redrawn (again: its marks only), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed,
  *  rolled () a line may have ended what the held status says waits (the window reads its feed: status() answers),
  *  opened () open() swapped in the fresh thread (CI-49044869201: the page paints its outbox again, a send made before the tail answered),
- *  watch (fn) -> a ResizeObserver calling fn (B9: a size change of the thread or the scroller) } -> { root, open, event, side, status, filter, sent, older, back, turns, project, last } */
+ *  watch (fn) -> a ResizeObserver calling fn (B9: a size change of the thread or the scroller) } -> { root, open, event, side, status, filter, sent, older, back, day, turns, project, last } */
 export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {}, rolled = () => {}, opened = () => {}, watch = fn => new globalThis.ResizeObserver(fn) } = {}) {
   const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
   const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = icon('up', 14) + '<span>older messages</span>';   // B12: the rows above, as "newest" points down
@@ -79,14 +79,14 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   root.addEventListener('keydown', e => { if (e.target !== root && e.target !== foot) return his();   // End in a row's field moves its caret
     if (e.key === 'End' && !e.shiftKey && !e.altKey) { e.preventDefault(); latest(); return; } his(); if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); });
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
-  let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
+  let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], gone = {}, have = [], seq = 0;   // have: the thread's lines from cursor on
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null, asked = false, late = false, seats = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers; seats: a seat line (seatLine) came while a read was out
   const holds = s => !!(s.rolling || s.handing_off || s.queued);   // a status that says something waits: a line may have ended it
   const seatLine = l => (l.kind === 'segment' && l.why === 'takeover') || (l.kind === 'turn' && !l.ok && !['interrupted', 'tool_failed'].includes(l.subtype)) || (l.kind === 'stop' && ['exit', 'spawn'].includes(l.why));
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
-  const cx = () => ({ ...ctx(), project, filter, now: now() });
+  const cx = () => ({ ...ctx(), project, filter, now: now(), gone });
   const rowHtml = e => { const h = threadRow(e, cx()); return e.q && e.kind === 'controller' ? h.split(QWHO).join(qTag(e.q)) : h; };
   const said = e => e.kind === 'qsay' && [...rows.values()].some(r => !r.side && r.e?.kind === 'qsay' && r.e.q === e.q && r.e.text === e.text);   // a wake's line has his words
   const fromHtml = h => { const t = doc.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; };
@@ -144,7 +144,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   function busy(doing) { if (!st.busy || st.doing !== doing) setState({ ...st, busy: true, since: st.since ?? now(), doing }); }
   // ---- a thread line (i: its number in the thread file)
   function line(l, i) {
-    if (i < next) return; next = i + 1;
+    if (i < next) return; next = i + 1; have.push(l);
     const was = !!st.busy, r = fold.line(l, i); draw(l, r);
     if (l.kind === 'owner' && was && r.add) { waits.add(r.add.key); const li = rows.get(r.add.key)?.li; if (li) chip(li); }   // W3: written while a turn runs
     mark(l, r);
@@ -163,6 +163,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   function mark(l, r) {   // the chat's state and the turn's record
     if (l.kind === 'start' || (l.kind === 'segment' && l.why === 'handoff')) { if (holds(st) && !asked) { asked = true; late = false; rolled(); } else late = true; }
     if (seatLine(l)) { if (asked) seats = true; else { asked = true; late = false; rolled(); } }   // S8b / S10b r2: the seat or its rows may differ
+    if (l.kind === 'start' && l.warm) setState({ ...st, running: true });   // a window opened: the head's "session open" by the line that says it in the thread (a seat that chats in turns has no warm start: nothing runs between its turns)
     if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
     else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
     else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)
@@ -170,7 +171,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
       if (l.kind === 'stop') for (const k of [...waits]) unwait(k);   // the process went: what it never took shows as written (no chip that never clears)
       // W3: a line still waiting goes in next (an interrupt keeps it too): the chat stays busy until it is taken and answered
       if (waits.size) { if (l.kind !== 'interrupt') setState({ ...st, busy: true, since: now(), doing: 'thinking' }); return; }   // the stopped turn's own end, then a new start: the next turn (cwindow's one Esc per turn)
-      setState({ ...st, busy: false, since: null, doing: null });
+      setState({ ...st, busy: false, since: null, doing: null, ...(l.kind === 'stop' ? { running: false } : {}) });
       if (turn && turn.idle === undefined && turn.own !== undefined) { turn.idle = now() - turn.enter; turned(turn); turn = null; }
     }
   }
@@ -190,8 +191,10 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     const e = { key: `t:${id}`, ts: new Date(since ?? now()).toISOString(), cat: 'chat', kind: 'tool', id, name: String(name ?? 'tool').replace(/^mcp__norn__/, ''), arg: '', since: since ?? now(), ms: null, done: false, error: false };
     liveTools.set(id, e.key); put(e, tail()); empty(); clock();
   }
-  // ---- the page's side events (runs, check-ins, merges, needs: GET /api/home's events that are not chat lines), put by their time
-  function setSide(events) {
+  // ---- the page's side events (runs, check-ins, merges, needs: GET /api/home's events that are not chat lines), put by their time; and what
+  // became of the runs and orders its done cards could undo (past, home.mjs): a card whose words changed is drawn again
+  function setSide(events, past = gone) {
+    const was = gone; gone = past; for (const { e } of [...rows.values()]) if (e.kind === 'done' && was[e.line] !== gone[e.line]) redraw(e);
     side = events.filter(e => !/^c\d+$/.test(e.key)).flatMap(e => [e, ...qRows(e)]).filter(e => !said(e));
     const want = new Set(side.map(e => e.key));
     for (const [k, r] of rows) if (r.side && !want.has(k)) { r.li.remove(); rows.delete(k); }
@@ -201,29 +204,34 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     empty(); follow();
   }
   // ---- first load and scroll-up
+  const caught = () => { const wait = early; early = []; for (const x of wait) event(x); };   // the lines that came while a read was out, drawn after it (event)
   async function open(p) {
+    if (p !== project) { side = []; gone = {}; }   // the old project's: its runs stood in the new one's thread until the new feed came, its line numbers are not these
     const my = ++seq; project = p; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}`);
     const d = await loading; if (my !== seq) return; loading = null;
-    fold = chatFold(); rows.clear(); liveTools.clear(); waits.clear(); stream = null; cursor = d.cursor; next = d.cursor;
+    fold = chatFold(); rows.clear(); liveTools.clear(); waits.clear(); stream = null; cursor = d.cursor; next = d.cursor; have = [...d.lines];
     const evs = []; d.lines.forEach((l, j) => { const r = fold.line(l, d.cursor + j); if (r.add) evs.push(r.add); }); next = d.cursor + d.lines.length;
     const fresh = fromHtml(renderThread(evs, { ...cx(), status: null })); ol.replaceWith(fresh); sized.unobserve(ol); sized.observe(fresh); ol = fresh;
     const by = new Map(evs.map(e => [e.key, e])); for (const li of kids()) if (keyed(li)) rows.set(li.dataset.key, { e: by.get(li.dataset.key), li, html: null });
     pin = { top: 0, end: true }; badge();   // B9: the first fill (a page load, a project switch) shows the newest, wherever the old thread stood
     more.hidden = cursor === 0; setSide(side); setState(st);
     if (evs.some(e => e.kind === 'tool' && !e.done)) clock();
-    const wait = early; early = []; for (const x of wait) event(x);
+    caught();
     opened(); toEnd();   // CI-49044869201: what the page paints there (its outbox) is part of what the first fill shows
   }
   async function older() {
     if (!project || cursor === 0 || loading) return;
     const p = project, my = seq; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}&before=${cursor}`);
-    const d = await loading; loading = null; if (my !== seq) return;
-    const f = chatFold(), first = kids().find(keyed) ?? tail();
+    let d; try { d = await loading; } catch (e) { if (my === seq) { loading = null; caught(); } throw e; }
+    if (my !== seq) return; loading = null;
+    // a row is drawn once every line after it is read, those the view has too: drawn line by line, each call stood as running for good, a decided card kept its buttons
+    const f = chatFold(), evs = d.lines.map((l, j) => f.line(l, d.cursor + j).add), first = kids().find(keyed) ?? tail(); have.forEach((l, j) => f.line(l, cursor + j));
     // B9: the row he reads (the first whose bottom is under the scroller's top, read now: he may have scrolled while the lines came) keeps its y
     const y = root.getBoundingClientRect().top, look = kids().find(li => keyed(li) && !li.hidden && li.getBoundingClientRect().bottom > y), was = look?.getBoundingClientRect().top;
-    d.lines.forEach((l, j) => { const r = f.line(l, d.cursor + j); if (r.add && !rows.has(r.add.key)) put(r.add, first); });
-    cursor = d.cursor; more.hidden = cursor === 0; empty();
+    for (const e of evs) if (e && !rows.has(e.key)) put(e, first);
+    have = [...d.lines, ...have]; cursor = d.cursor; more.hidden = cursor === 0; empty();
     if (look) root.scrollTop += look.getBoundingClientRect().top - was;
+    caught();
   }
   more.addEventListener('click', () => older());
   // B9: his scroll sets the place; a hidden root (display: none, minimized or the sheet's other tab) reads 0 and is not his scroll. In End's
@@ -241,6 +249,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     root, turns, open, older, event, side: setSide,
     /** B9: put the scroll place back after the root was hidden or moved (it lost its offset): the window asks this when the chat shows again */
     back() { root.scrollTop = pin.end ? root.scrollHeight : pin.top; },
+    /** this PC's day changed (index.html dayTurn): a time of the day before is printed with its day, and no feed read draws the chat's own lines again. A row that reads the same is left alone */
+    day() { for (const r of [...rows.values()]) if (rowHtml(r.e) !== r.html) redraw(r.e); follow(); },
     get project() { return project; },
     /** the newest words (W1's minimized bar): the answer being written, else the newest row of the owner, the controller or Norn */
     get last() { if (stream) return stream.node.data + stream.buf; for (const li of kids().reverse()) { const e = rows.get(li.dataset?.key)?.e; if (e && WORDS.has(e.kind)) return e.text ?? ''; } return ''; },

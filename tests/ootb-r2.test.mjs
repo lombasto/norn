@@ -75,7 +75,7 @@ test('N-5 an auth exit: the CLI line names the login command; Overview counts a 
   assert.match(r.out, /^RUN-1 exited: auth\b.*claude auth login/m, r.all);
   const machine = loadMachine(path.join(sb.root, 'local', 'machine.json'), { meta: sb.root });
   const app = createDashboard({ projects: [], machine, metaRoot: sb.root, env: sb.env, budgetFile: path.join(sb.root, 'local', 'budget.json'),
-    platform: { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }), ask: async () => ({ result: '', usage: {} }) },
+    platform: { tick: async () => ({ pid: 1 }), ask: async () => ({ result: '', usage: {} }) },
     projectsDir: path.join(sb.t, 'cp'), codexDir: path.join(sb.t, 'cx'), sessionsDir: path.join(sb.t, 'sessions'), artDir: path.join(sb.t, 'art') });
   await new Promise(res => app.server.listen(0, '127.0.0.1', res));
   try {

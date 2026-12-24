@@ -16,6 +16,7 @@ import { codeCmd, codeAt } from '../engine/lib/codecli.mjs';
 import { rankLines, renderDaily } from '../engine/lib/slop/daily.mjs';
 import { CLASSES, APART } from '../engine/lib/slop/classes.mjs';
 
+process.env.TZ = 'UTC';   // the signals name this PC's days (clock.mjs localDay): pin the zone these expectations are written in
 test.after(cleanTmp);
 const NOW = Date.parse('2026-11-20T12:00:00Z');
 function world(typed = true) {
@@ -36,6 +37,17 @@ function world(typed = true) {
   land(['src/a.mjs', 'src/b.mjs', ...Array.from({ length: 30 }, (_, i) => `gen/z${String(i).padStart(2, '0')}.txt`)], 'chore: format everything', '2026-11-01T10:00:00Z');
   land(['src/c.mjs'], 'Revert "feat: c"', '2026-11-10T10:00:00Z');
   return { repo, state, g, merge: g(['rev-parse', '--short=12', 'HEAD~2']).trim() };
+}
+
+/** landings: [[files, subject, time]], oldest first -> the repo they make */
+function repoOf(landings) {
+  const repo = mkTmp('meta-land-'), g = (args, at) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { windowsHide: true, env: { ...process.env, ...(at ? { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } : {}) } });
+  g(['init', '-q', '-b', 'main']);
+  for (const [files, msg, at] of landings) {
+    for (const f of files) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.appendFileSync(path.join(repo, f), `// ${msg}\n`); }
+    g(['add', '-A']); g(['commit', '-q', '-m', msg], at);
+  }
+  return repo;
 }
 
 test('typeOf: the conventional types (scope and ! allowed), git\'s Revert "...", nothing else', () => {
@@ -62,6 +74,16 @@ test('fix history: fix and revert landings per file, 90 / 365 days, newest first
   assert.ok(ff['src/a.mjs'] > ff['src/c.mjs'] && ff['src/c.mjs'] > ff['src/b.mjs'] && ff['src/b.mjs'] > ff['gen/z00.txt'] && ff['gen/z00.txt'] > ff['notes.md'], JSON.stringify(ff));
   assert.ok(Object.values(ff).every(v => Number.isInteger(v) && v >= 0 && v <= 100));
   assert.equal(f['src/a.mjs'].importance, ix.files.find(x => x.file === 'src/a.mjs').importance, 'importance stays beside it');
+});
+
+test('the days of the signals are this PC\'s: in UTC-6 a landing of 01:00Z is of the evening before, and at 19:00 the window ends today', () => {
+  const repo = repoOf([[['a.mjs'], 'feat: start', '2026-11-11T01:00:00Z'], [['a.mjs'], 'fix: a', '2026-11-12T02:00:00Z']]), now = Date.parse('2026-11-21T01:00:00Z');
+  process.env.TZ = 'America/Chicago';
+  try {
+    const s = codeSignals(repo, codeIndex(repo, { now }), { now });
+    assert.deepEqual([s.files['a.mjs'].fixes.last[0].day, s.window.from, s.window.to], ['2026-11-11', '2025-11-20', '2026-11-20']);
+    assert.deepEqual([s.check.as_of, s.check.reason], ['2026-08-22', 'the history starts 2026-11-10: under 180 days']);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('a history without conventional-commit types: fixes and fix_first read n/a with the reason; partners still measured', () => {
@@ -160,6 +182,11 @@ test('rank check: too little history, an untyped history or no fix since reads n
   assert.equal(checkLine(null, 'importance'), 'importance check: not built yet (`norn code history` writes it)');
   const few = sigOf(world()[`repo`]).check;
   assert.deepEqual([few.status, few.reason], ['n/a', '5 files 90 days ago: the top 20 is every file']);
+});
+
+test('rank check: a project that is a folder of a larger repo has its own history: an older commit beside the folder does not start it', () => {
+  const repo = repoOf([[['other/x.txt'], 'feat: another project', '2026-09-25T10:00:00Z'], [['app/a.mjs'], 'feat: start', '2026-11-11T10:00:00Z']]), app = path.join(repo, 'app');
+  assert.equal(codeSignals(app, codeIndex(app, { now: NOW }), { now: NOW }).check.reason, 'the history starts 2026-11-11: under 180 days');
 });
 
 test('rank check: the past importance ranks from the code graph AT the ranked landing; that graph not ok: importance n/a with its reason, fix-first still measured', () => {

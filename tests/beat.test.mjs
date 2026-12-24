@@ -15,6 +15,8 @@ import { record, loadState, fold, readEvents, recordsFile } from '../engine/lib/
 import { parseAfter } from '../engine/lib/after.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { beat } from '../engine/lib/beat.mjs';
+import { s5Cmd, S5_USAGE } from '../engine/bin/cmd/ops.mjs';
+import { SETTINGS } from '../engine/lib/policy.mjs';
 import { ADAPTERS, adapterFor, beatName, schedName, schedJobs, schedApply, beatSchedLines } from '../engine/lib/sched/index.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -162,4 +164,45 @@ test('norn sched: the beat is a second task beside the tick, its cadence from th
   assert.deepEqual(beatSchedLines({ machine, meta, budget: {}, io: io(['norn-tick-1', beatName(meta)]) }), [`ok scheduler: beat '${beatName(meta)}' every 1 min`]);
   assert.deepEqual(beatSchedLines({ machine, meta, budget: { beat_min: 0 }, io: io(['norn-tick-1']) }), ['note scheduler: no beat (beat_min 0): a merge waits for the next tick']);
   assert.deepEqual(beatSchedLines({ machine, meta, budget: {}, io: io([]) }), []);
+});
+
+// an install of its own (temp root) whose OS scheduler is a fake: every command that names `refuses` fails. sched(...args) -> the lines norn sched prints
+function schedInstall({ kind = 'windows-task', ledger, refuses = null } = {}) {
+  const root = mkTmp('meta-beat-sched-'), mf = path.join(root, 'local', 'machine.json'), beatTask = beatName(fwd(root)), lines = [];
+  fs.mkdirSync(path.dirname(mf));
+  fs.writeFileSync(mf, JSON.stringify({ schema: 1, home: fwd(root), node: '/n/node', claude: { exe: '/n/claude', config_dir: '/h/c', projects_dir: '/h/c/p' }, codex: null, git: { exe: '/n/git' },
+    scheduler: { kind, name: 'norn-tick-1', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [{ name: 'x', config: '${norn}/local/x.json' }], ...(ledger ? { ledger } : {}) }));
+  fs.writeFileSync(path.join(root, 'local', 'budget.json'), JSON.stringify({ max_claude_workers: 1, max_codex: 1, weekly_stop_pct: 50, usage_rate_cap_pct_per_h: 1 }));
+  const bad = refuses === 'beat' ? beatTask : refuses === 'tick' ? 'norn-tick-1' : null;
+  const io = { run: (cmd, args, input = '') => ({ status: bad && [...args, input].join(' ').includes(bad) ? 1 : 0, stdout: '', stderr: 'refused' }), write: () => {}, rm: () => {}, exists: () => false, read: () => null };
+  return { beatTask, lines, interval: () => JSON.parse(fs.readFileSync(mf, 'utf8')).scheduler.interval_min,
+    sched: (...args) => { lines.length = 0; s5Cmd(['sched', ...args], { META_ROOT: root }, s => lines.push(s), s => lines.push(s), { io }); return lines; } };
+}
+
+// Settings, the check-in times and the next plain install read the tick's interval from machine.json: it is the one the installed tick runs at
+test('norn sched install --every: the beat\'s step fails after the tick\'s: machine.json holds the interval of the tick that is installed; a tick that fails leaves the old one', () => {
+  for (const kind of Object.keys(ADAPTERS)) for (const [refuses, min] of [['beat', 30], ['tick', 15]]) {
+    const s = schedInstall({ kind, refuses });
+    assert.throws(() => s.sched('install', '--every', '30'), /refused/, kind);
+    assert.deepEqual(s.lines, refuses === 'beat' ? [`scheduler ${kind} 'norn-tick-1' installed (every 30 min)`] : [], kind);
+    assert.equal(s.interval(), min, `${kind}: the ${refuses}'s step failed`);
+  }
+});
+
+// a home with no open dashboard polls the ledger with its tick alone: the other homes told a healthy one as silent once its tick came every 30 min
+test('a tick over 20 min on a machine with a synced project: norn sched install says the limit every home needs, and so do the setting and --every', () => {
+  const installed = (s, min) => [`scheduler windows-task 'norn-tick-1' installed (every ${min} min)`, `scheduler windows-task '${s.beatTask}' installed (every 1 min)`];
+  const note = (min, lim) => `note: a tick every ${min} min: set policy.sync.heartbeat_min (Settings: Tell me: a home silent after) to ${lim} or more on every home of a synced project, or a healthy home with no open dashboard is told as silent between two of its ticks`;
+  const s = schedInstall({ ledger: { remote: 'https://example.com/ledger.git', home_id: 'b' } });
+  assert.deepEqual(s.sched('install', '--every', '30'), [...installed(s, 30), note(30, 40)]);
+  assert.deepEqual(s.sched('install'), [...installed(s, 30), note(30, 40)], 'a plain install keeps the interval, and the limit it needs');
+  assert.deepEqual(s.sched('install', '--every', '120'), [...installed(s, 120), note(120, 130)]);
+  assert.deepEqual(s.sched('install', '--every', '20'), installed(s, 20), 'the default limit, 30 min, is enough');
+  assert.ok(!s.sched('remove').some(l => /heartbeat/.test(l)));
+  const solo = schedInstall(); assert.deepEqual(solo.sched('install', '--every', '30'), installed(solo, 30), 'no synced project: no home to tell');
+  const row = SETTINGS.find(x => x.key === 'policy.sync.heartbeat_min');
+  assert.match(row.help, /polls with its tick, every 15 min unless norn sched install --every set another interval there/);
+  assert.match(row.help, /keep this at least 10 min above the longest tick interval of any home, on every home/);
+  assert.match(row.cost, /Under a home's tick interval \+ 10 min \(25 with a tick every 15 min\) that home reads as silent between two of its ticks/);
+  assert.match(S5_USAGE.sched, /over 20 on a machine with a synced project: every home needs policy\.sync\.heartbeat_min at least 10 min above it/);
 });

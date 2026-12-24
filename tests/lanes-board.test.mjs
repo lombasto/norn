@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
-import { LANE_SHOW, lanes, lanesPage, laneDetail } from '../engine/dash/pages/lanes.mjs';
+import { LANE_SHOW, lanes, lanesPage, laneDetail, strip } from '../engine/dash/pages/lanes.mjs';
 import { pageActions } from '../engine/dash/shell.mjs';
 import { pageState } from '../engine/dash/ui.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -62,6 +62,39 @@ test('the run strip: oldest left, at most 6, each bead says what it continues (a
   assert.equal(l.runs.at(-1).by, null, 'started by hand, not by a check-in');
 });
 
+// a plan, the tests written from it and, ten hours later, a fix of something else: three runs of one lane that name no stage read "round 2" and "round 3" of the plan (23 December)
+test('runs that name no stage are rounds of one work only where they had the same brief; any other is a fresh start on a line of its own', () => {
+  const s = mkTmp('lanes-board-'), id = n => `RUN-${n}`; record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });
+  for (const brief of ['plan.md', 's0.md', 'fix.md', 'fix.md']) end(s, run(s, 'reef', { brief }), 'done');
+  const l = { ...rowsOf(s)[0], project: 'p' }, h = lanes({ lanes: [l] }, ctx({ laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set(['p:reef']) }));
+  assert.deepEqual(l.runs.map(r => [r.id, r.link, r.of, r.round]), [[id(1), null, null, 1], [id(2), null, null, 1], [id(3), null, null, 1], [id(4), 'round', id(3), 2]]);
+  assert.deepEqual([...h.matchAll(/<div class="lflow"[^>]*>([^]*?)<\/div>/g)].map(m => [...m[1].matchAll(/(fresh start|round \d of RUN-\d)<|<b>(RUN-\d)</g)].map(x => x[1] ?? x[2]).join(' ')), ['fresh start RUN-1', 'fresh start RUN-2', 'fresh start RUN-3 round 2 of RUN-3 RUN-4']);
+});
+
+// a lane lands one pull request after another, and each has its own MERGE run: the run that opened PR #346 read "round 21" of the one that opened PR #212 five days before (21 December)
+test('a MERGE or resolve run is a later round only of one whose work had not landed before it started: after a landing it is a fresh start; any other stage is one work, landed or not', () => {
+  const s = mkTmp('lanes-board-'), T0 = Date.parse('2026-12-01T00:00:00Z'), at = h => ({ now: () => new Date(T0 + h * 36e5) });
+  for (const stage of ['MERGE', 'resolve', 'S1']) {
+    const lane = stage.toLowerCase(), go = (h, ev = 'start') => record(s, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage } }, at(h)).id;
+    record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: lane } }, at(0));
+    const d = record(s, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${lane}`, lane, delivers: lane } }, at(0)).id, lands = (pr, h) => record(s, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr } }, at(h));
+    for (const f of [() => go(1), () => lands(1, 2), () => go(3), () => go(4), () => go(5, 'queue'), () => lands(2, 6)]) f();
+  }
+  const rows = laneRows(laneWorld(s, { now: T0 + 7 * 36e5 })), of = n => { const rs = rows.find(l => l.name === n).runs; return rs.map(r => `${r.link ?? 'fresh start,'} ${r.round}${r.of ? ` of run ${rs.findIndex(x => x.id === r.of) + 1}` : ''}`); };
+  for (const n of ['merge', 'resolve']) assert.deepEqual(of(n), ['fresh start, 1', 'fresh start, 1', 'round 2 of run 2', 'fresh start, 1'], `${n}: PR #1 landed before the second run, PR #2 after the third; the queued one starts after both`);
+  assert.deepEqual(of('s1'), ['fresh start, 1', 'round 2 of run 1', 'round 3 of run 1', 'round 4 of run 1']);
+});
+
+// a lane of 27 runs drew six conflict fixes: they were the end of its chain, and the builds of the same day stood before them. Its opened row said nothing of the other 21 (23 December)
+test('a lane with more than six runs: the strip holds its six newest, by stage, and the opened row says how many ran before them', () => {
+  const s = mkTmp('lanes-board-'), id = n => `RUN-${n}`; record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });
+  for (const stage of ['resolve', 'S1', 'resolve', 'S2', 'resolve', 'S3', 'resolve', 'resolve', 'resolve']) end(s, run(s, 'reef', { stage }), 'done');
+  const l = { ...rowsOf(s).find(x => x.name === 'reef'), project: 'p' }, ran = x => text(/<div class="ls-ran"><dt>Ran<\/dt><dd>([^]*?)<\/dd>/.exec(lanes({ lanes: [x] }, ctx({ laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set(['p:reef']) })))[1]);
+  assert.deepEqual([l.runs.map(r => r.id), l.runs_total], [[4, 6, 5, 7, 8, 9].map(id), 9], 'S2, S3, then the resolve runs since');
+  assert.match(ran(l), /^3 earlier runs not shown/); assert.match(strip(l), /title="3 more runs before these">\+3</);
+  assert.doesNotMatch(ran({ ...l, runs_total: 6 }), /earlier run/, 'all of them drawn: nothing to say');
+});
+
 test('the run strip: a killed or lost run\'s minutes stop where it ended, a running one\'s go on', () => {
   const s = mkTmp('lanes-board-'), at = min => ({ now: () => new Date(Date.now() - min * 60000) }), rec = (ev, id, min, data) => record(s, { kind: 'run', ev, ...(id ? { id } : {}), by: ev === 'kill' ? 'controller' : 'launcher', data }, at(min)).id;
   record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } }, at(200));
@@ -81,7 +114,7 @@ test('dash-speed S13: pick builds rows only for the lanes it takes, the same row
   assert.ok(seen.length === 3 && seen.every(k => k === 'lane'), 'pick is asked once per lane record');
 });
 
-// away-lanes S1: home b's state dir with home a's lanes ship (a landed DLV copy) and open (an open one)
+// away-lanes S1: home b's state dir with home a's lanes ship (a landed DLV copy), open (an open one) and wait (its one run still queued there)
 function awayDir() {
   const S = mkTmp('away-b-'), A = mkTmp('away-a-');
   for (const [dir, id] of [[S, 'b'], [A, 'a']]) fs.writeFileSync(path.join(dir, 'home.json'), JSON.stringify({ id, bare_home: 'a' }) + '\n');
@@ -90,8 +123,12 @@ function awayDir() {
   const d = record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: 'feat/ship-x', lane: 'ship', delivers: 'ship' } }).id;
   record(A, { kind: 'deliverable', ev: 'merged', id: d, by: 'controller', data: { how: 'pr', pr: 51 } });
   record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: 'feat/open-x', lane: 'open', delivers: 'open' } });
+  for (const stage of ['S1', 'MERGE']) end(A, run(A, 'ship', { stage }), 'done');
+  record(A, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'wait' } });
+  record(A, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'wait', stage: 'S1' } });
+  record(A, { kind: 'run', ev: 'withdraw', id: record(A, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'ship', stage: 'S2' } }).id, by: 'controller', data: { why: 'not now', intent: { kind: 'withdrawn' } } });
   const to = path.join(S, 'homes', 'a');
-  for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
+  for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl'], ['runs.jsonl', 'copy/runs.jsonl']]) {
     fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
   }
   return { S, ship };
@@ -102,6 +139,20 @@ test('away-lanes S1: another home\'s lane reads landed there by its deliverable 
   assert.ok(loadState(S).items[ship], 'home a\'s lane is shared');
   const old = lanesState(laneWorld(S)).filter(s => s.state === 'away' && s.group === 'old').map(s => ({ lane: s.lane, home: s.home, reason: s.reason, group: s.group }));
   assert.deepEqual(old, [{ lane: 'a/ship', home: 'a', reason: 'At home a: landed there as PR #51', group: 'old' }], 'the landed copy lands it; the open one does not');
+});
+
+// 45 open lanes of another home read "no runs" and "no Claude spend"; 39 of them had run there, and their notes were named in a folder this PC does not have (23 December). Four whose
+// only run still waited in that home's queue then read "1 run at home a"
+test('a lane of another home: its runs are counted there, and its opened row says that cost, pull requests and notes are there, never that there are none', () => {
+  const rows = rowsOf(awayDir().S).map(l => ({ ...l, project: 'p', home: 'a' })), by = n => rows.find(l => l.name === n);
+  const det = { project: 'p', lane: 'a/ship', home: 'a', dir: null, outputs: [], written: [], asks: [], prs: [], output: null, saved: null, driver: null };
+  const h = lanes({ lanes: rows }, ctx({ laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set(['p:a/ship', 'p:a/open']), laneDetail: 'p:a/ship', laneDet: det }));
+  const line = (n, k) => text(new RegExp(`<div class="ls-${k}"><dt>\\w+</dt><dd>([^]*?)</dd>`).exec(rowHtml(h, n))[1]);
+  assert.deepEqual(['a/ship', 'a/open', 'a/wait'].map(n => [by(n).runs_total, text(strip(by(n)))]), [[2, '2 runs at home a'], [0, 'no runs'], [0, 'no runs']]);
+  assert.deepEqual(['asked', 'ran', 'cost', 'landed'].map(k => line('a/ship', k)), ['at home a, not read here', '2 runs at home a, none here', 'at home a, not counted here', 'at home a, not listed here']);
+  assert.deepEqual(['a/open', 'a/wait'].map(n => line(n, 'ran')), Array(2).fill('no run here: a lane of home a'));
+  const d = text(/<section class="lane-det" id="lane-det">([^]*?)<\/section>/.exec(rowHtml(h, 'a/ship'))[1]).replace(/\s+/g, ' ').trim();
+  assert.equal(d, 'FindingsThe lane\'s notes and outputs are at home a, not on this PC.');
 });
 
 // one lane per place on the track; in's project installs (the deliverables child's row: install, installed) - the fourth pip
@@ -189,21 +240,22 @@ test('the page: Archive leads, primary, iff st.acts holds archive; otherwise the
   assert.deepEqual(actsOf(rowHtml(h, 'd')).map(x => x[0]), ['Feed', 'Stop']);
 });
 
-test('the page: an open row\'s story counts the open rulings from its ask facts (said) and says a lane at another home runs there', () => {
-  const asks = ROW('a', { group: 'needs', state: 'waits-you' }, { said: [{ key: 'ask', tone: 'needs', words: 'Q-1 open' }, { key: 'ask', tone: 'needs', words: 'Q-2 open' }] });
+test('the page: an open row\'s story counts the questions beside the one it names from its ask facts (said), and says a lane at another home runs there', () => {
+  const ask = q => ({ key: 'ask', tone: 'needs', words: `the lane asks you ${q} "which"` }), asks = ROW('a', { group: 'needs', state: 'waits-you' }, { ask: 'Q-2', said: [ask('Q-12'), ask('Q-2')] });
   const away = ROW('b', { group: 'away', state: 'away', reason: 'At home b: no run of it known here' }, { home: 'b' });
   const h = lanes({ lanes: [asks, away] }, ctx({ laneOpen: new Set(['p:a', 'p:b']) }));
-  assert.match(rowHtml(h, 'a'), /2 open rulings/);
+  assert.match(rowHtml(h, 'a'), />Q-2<\/a> open question · <button [^>]*>1 more open question<\/button><\/dd>/);
+  assert.match(rowHtml(h, 'a'), /<li class="bd t-needs ask" title="Q-2: open question">/, 'a question parks no lane by itself: a running lane has one too');
   assert.match(rowHtml(h, 'b'), /no run here: a lane of home b/); assert.match(rowHtml(h, 'b'), /At home b: no run of it known here/, 'the facts line says st.reason');
 });
 
 // savings S3b (SAVINGS.md 7.2): the lane's savings line (GET /api/lane saved, worded by the route) inside the story's Cost line, under the $ figure
 const DET = { project: 'p', lane: 'a', dir: 'notes/a', outputs: [], written: [], asks: [], prs: [], output: null };
 test('savings S3b: an open row whose details carry saved prints the line in the story\'s Cost line; the story\'s labels stay six', () => {
-  const r = ROW('a', { group: 'today', state: 'finished', run: 'RUN-1' }, { usd: { total: 3.5, live: 0, runs: 2 } }), line = 'a: 3 sessions, $1.20. As one plain session per stage about $0.80 <b>';
+  const r = ROW('a', { group: 'today', state: 'finished', run: 'RUN-1' }, { usd: { total: 3.5, runs: 2, est: 0, no_cost: 0 } }), line = 'a, last 7 days: 3 sessions, $1.20. As one plain session per stage about $0.80 <b>';
   const h = rowHtml(lanes({ lanes: [r] }, ctx({ laneOpen: new Set(['p:a']), laneDetail: 'p:a', laneDet: { ...DET, saved: { line, at: '2026-11-20T09:00:00.000Z' } } })), 'a');
   const cost = h.match(/<div class="ls-cost"><dt>Cost<\/dt><dd>([^]*?)<\/dd><\/div>/)?.[1] ?? '';
-  assert.match(cost, /\$3\.50 to date, all runs<\/span><div class="ls-saved small mute" title="[^"]*read 3 h 00 ago[^"]*">a: 3 sessions, \$1\.20\. As one plain session per stage about \$0\.80 &lt;b&gt;<\/div>$/, 'a second block under the $ figure, escaped, the reading\'s age in its title');
+  assert.match(cost, /\$3\.50 to date, all Claude runs<\/span><div class="ls-saved small mute" title="[^"]*read 3 h 00 ago[^"]*">a, last 7 days: 3 sessions, \$1\.20\. As one plain session per stage about \$0\.80 &lt;b&gt;<\/div>$/, 'a second block under the $ figure, escaped, the reading\'s age in its title');
   assert.deepEqual([...h.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open']);
 });
 test('savings S3b: saved null, and details not loaded: no savings text in the row', () => {
@@ -232,20 +284,20 @@ test('lanes-planned S2: a row whose driver has a roadmap source has one a[data-r
 // lanes-planned S3 (PLAN 5.1 and 5.3 step 1, red rows of sec 6 S3): the Planned group after Waiting over GET /api/lanes planned (planned.mjs
 // plannedRows' shape + project) - its count and order line, horizon now drawn and next / no horizon / later folded with their counts, S2's
 // item chip and L: lane chips on each row, the filter chip, the text filter's words, the roadmap not read yet, All projects' order
-const PR = (item, horizon, place, o = {}) => ({ item, title: `title of ${item}`, parent: 'RM-1', horizon, rev: 3, status: 'planned', stage: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place, next: place === 1, project: 'p', ...o });
-const PLANNED = [PR('RM-10', 'now', 1, { stage: 'S2', left: 3, lanes: [{ lane: 'seabed', group: 'archived' }, { lane: 'gen', group: 'needs' }], reason: 'lane seabed is archived' }), PR('RM-11', 'now', 2),
-  PR('RM-12', 'next', 3), PR('RM-13', 'next', 4), PR('RM-14', null, 5, { stage: null, left: 0 }), PR('RM-15', 'later', 6)];
+const PR = (item, horizon, place, o = {}) => ({ item, title: `title of ${item}`, parent: 'RM-1', horizon, rev: 3, status: 'planned', stage: 'S1', says: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place, next: place === 1, project: 'p', ...o });
+const PLANNED = [PR('RM-10', 'now', 1, { stage: 'S2', says: 'S2', left: 3, lanes: [{ lane: 'seabed', group: 'archived' }, { lane: 'gen', group: 'needs' }], reason: 'lane seabed is archived' }), PR('RM-11', 'now', 2, { stage: 'Owner', says: '"Owner pastes the checklist"', left: 2 }),
+  PR('RM-12', 'next', 3), PR('RM-13', 'next', 4), PR('RM-14', null, 5, { stage: null, says: null, left: 0 }), PR('RM-15', 'later', 6)];
 const groupHtml = (h, k) => { const i = h.indexOf(`<section class="lgroup g-${k}"`); assert.ok(i >= 0, k); return h.slice(i, h.indexOf('</section>', i)); };
 const text = h => h.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
 
 test('lanes-planned S3: Planned after Waiting with its count and order line; now drawn, next / no horizon / later folded with counts; each row the item chip and its L: chips', () => {
-  const rows = [ROW('w', { group: 'waiting', state: 'held' }), ROW('l', { group: 'land', state: 'landing' })], h = lanes({ lanes: rows, planned: PLANNED }, ctx());
+  const rows = [ROW('w', { group: 'waiting', state: 'held' }, { position: 1 }), ROW('l', { group: 'land', state: 'landing' })], h = lanes({ lanes: rows, planned: PLANNED }, ctx());
   assert.deepEqual([...h.matchAll(/<section class="lgroup g-(\w+)"/g)].map(m => m[1]), ['waiting', 'planned', 'land'], 'Planned right after Waiting');
   const g = groupHtml(h, 'planned');
   // S6 (5.3 step 2): the order binds, so the heading says start order and the first startable row is marked next
-  assert.match(g, /<h2 class="lgh" id="lg-planned">Planned <b>6<\/b><\/h2><p class="lorder small mute">in start order: horizon now first, then the roadmap&#39;s order\. Not queued: the controller or a check-in starts it; a first run past place 3 needs a why<\/p>/);
+  assert.match(g, /<h2 class="lgh" id="lg-planned">Planned <b>6<\/b><\/h2><p class="lorder small mute">in start order: horizon now first, then the roadmap&#39;s order\. Not queued: Norn queues the next stage of a finished plan; the controller or a check-in starts any other, unless it waits on a person or another home; a first run past place 3 needs a why<\/p>/);
   assert.deepEqual([...g.matchAll(/id="plan-p\.(RM-\d+)"[^]*?<\/article>/g)].filter(m => /class="chip ok plan-next"/.test(m[0])).map(m => m[1]), ['RM-10'], 'the first row marked next, no other');
-  assert.match(g, /<span class="chip ok plan-next" title="the first row to start \(norn road next marks it\)">next<\/span>/);
+  assert.match(g, /<span class="chip ok plan-next" title="the first row in the start order \(norn road next marks it\)">next<\/span>/, 'its next stage can be a person\'s own step: nothing to start');
   assert.match(groupHtml(h, 'waiting'), /<p class="lorder small mute">in fill order: a fix for a red main, then priority \(landing first\), then oldest<\/p>/);
   const drawn = g.split('<details')[0];
   assert.deepEqual([...drawn.matchAll(/<article class="lrow lplan" id="plan-p\.(RM-\d+)"/g)].map(m => m[1]), ['RM-10', 'RM-11'], 'horizon now drawn');
@@ -254,9 +306,39 @@ test('lanes-planned S3: Planned after Waiting with its count and order line; now
   assert.equal([...r10.matchAll(/<a class="rid r-rm plan-rm" data-rid="RM-10" data-project="p" href="\?project=p&amp;tab=roadmap#rm-RM-10" title="title of RM-10">RM-10<\/a>/g)].length, 1, 'S2\'s item chip, titled');
   assert.match(r10, /<a class="rid r-l" href="#" data-rid="L:seabed" data-project="p" title="lane seabed: archived">L:seabed<\/a> <a class="rid r-l" href="#" data-rid="L:gen" data-project="p" title="lane gen: needs">L:gen<\/a>/, 'its lanes as L: chips of its project (prose.mjs idChip), the group in the title');
   assert.match(r10, /<div class="lnow small" title="S2 next, 3 stages left - lane seabed is archived">/, 'the next stage, how many left, why not started');
+  assert.match(g, /id="plan-p\.RM-11"[^]*?<div class="lnow small" title="&quot;Owner pastes the checklist&quot; next, 2 stages left - no lane yet">/, 'a stage without a code, whole');
   assert.match(g, /id="plan-p\.RM-14"[^]*?no stage named - no lane yet/);
   assert.doesNotMatch(g, /class="rowacts"|class="lstrip|class="ltrack/, 'no LANE record: no action, strip or track');
-  assert.match(lanes({ lanes: [] }, ctx()), /<b>Planned<\/b> = roadmap items with work left and no run queued or running\. They are not lanes yet\./, 'the help line of 5.1');
+  assert.match(lanes({ lanes: [] }, ctx()), /<b>Planned<\/b> = roadmap items, not lanes, with work left and no run queued or running; a row names the lanes its item has\./, 'the help line of 5.1');
+  assert.deepEqual([...g.matchAll(/aria-label="(Planned, [^"]+)" title="([^"]+)"/g)].map(m => [m[1], m[2]]).at(-2), ['Planned, no horizon', 'Planned, no horizon']);
+});
+
+// eleven lanes with nothing queued stood under "in fill order: ... then priority (landing first), then oldest", newest activity first (23 December)
+test('the page: the line over Waiting says the order its rows stand in - the fill order of the queued ones, newest activity first for the rest', () => {
+  const queued = (n, position) => ROW(n, { group: 'waiting', state: 'held', run: 'RUN-1' }, { position }), idle = n => ROW(n, { group: 'waiting', state: 'idle' });
+  const over = rows => { const g = groupHtml(lanes({ lanes: rows }, ctx()), 'waiting'); return [g.match(/<p class="lorder small mute">([^<]*)<\/p>/)[1], [...g.matchAll(/id="lane-(\w+)"/g)].map(m => m[1])]; };
+  assert.deepEqual(over([idle('c'), idle('a'), idle('b')]), ['none is queued: newest activity first', ['c', 'a', 'b']]);
+  assert.deepEqual(over([queued('b', 2), queued('a', 1)]), ['in fill order: a fix for a red main, then priority (landing first), then oldest', ['a', 'b']]);
+  assert.deepEqual(over([idle('d'), queued('b', 2), idle('c'), queued('a', 1)]), ['the queued ones first, in fill order: a fix for a red main, then priority (landing first), then oldest; then the others, newest activity first', ['a', 'b', 'd', 'c']]);
+});
+
+// one open question held eleven lanes for two days: the page said "Needs you 0" beside the header's "2 need you", and each lane's story "nothing open" (23 December).
+// The question names no lane it holds, so it is a row of its own, once, and the lanes stay under Waiting
+test('a question every idle lane waits for is one row under Needs you, counted once, and the Open line of each lane it holds names it', () => {
+  const s = mkTmp('lanes-board-'); for (const n of ['reef', 'kelp']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
+  const q = record(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'gone', title: 'What runs next?', options: [{ key: 'a', text: 'reef' }, { key: 'b', text: 'kelp' }] } }).id;
+  const draw = () => { const rows = rowsOf(s).map(l => ({ ...l, project: 'p' })), h = lanes({ lanes: rows }, ctx({ now: Date.now(), laneOpen: new Set(['p:reef', 'p:kelp']) })); return { h, groups: ['reef', 'kelp'].map(n => rows.find(l => l.name === n).st.group), open: ['reef', 'kelp'].map(n => text(/<div class="ls-open"><dt>Open<\/dt><dd>([^]*?)<\/dd>/.exec(rowHtml(h, n))[1])) }; };
+  const a = draw(), g = groupHtml(a.h, 'needs');
+  assert.deepEqual(a.groups, ['waiting', 'waiting'], 'the lanes stay where they are');
+  assert.match(g, /<h2 class="lgh" id="lg-needs">Needs you <b>1<\/b><\/h2>/); assert.match(a.h, /data-show="needs"[^>]*>[^]*?Needs you[^]*?1/, 'and its chip');
+  assert.equal(text(g.slice(g.indexOf('<div class="lmain">'))).replace(/\s+/g, ' '), `${q} What runs next? 2 lanes wait for this answer: nothing runs or is queued Answer`);
+  assert.match(g, new RegExp(`<button class="primary" data-act="cw-panel" data-id="${q}">Answer</button>`));
+  assert.deepEqual(a.open, Array(2).fill(`${q} open question: every idle lane waits for it`));
+  record(s, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { text: 'a', via: 'chat' } });
+  const b = draw(); assert.doesNotMatch(b.h, /g-needs/, 'answered: no row'); assert.deepEqual(b.open, ['nothing open', 'nothing open']);
+  const own = record(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'reef', title: 'Which reef?', options: [{ key: 'a', text: 'north' }, { key: 'b', text: 'south' }] } }).id, c = draw(), needs = groupHtml(c.h, 'needs');
+  assert.deepEqual([c.groups, [...needs.matchAll(/<article [^>]*id="([^"]+)"/g)].map(m => m[1])], [['needs', 'waiting'], ['lane-reef']], 'a lane that asks it is its row: no second one');
+  assert.match(needs, /Needs you <b>1<\/b>/); assert.match(c.open[0], new RegExp(`^${own} open question`)); assert.equal(c.open[1], 'nothing open', 'it is about that lane: no other waits for it');
 });
 
 test('lanes-planned S3: the Planned chip hides and shows the group (on by default, in &show=); the text filter reads title, id and lanes; null = not read yet; never "No LANE records." alone', () => {
@@ -355,7 +437,7 @@ test('readable-text S4: the row line, the rulings and the status line inline; Fi
   assert.match(decided, /<span class="mute">→ <span class="prose pinline">\(a\) yes, after <a class="rid r-run" href="#" data-rid="RUN-b-9" data-project="p">RUN-b-9<\/a> <span class="chip done">DONE<\/span>/);
   assert.match(h.match(/<div class="ls-open">[^]*?<\/div>/)?.[0] ?? '', /<a class="rid r-q" href="#" data-rid="Q-b-8" data-project="p">Q-b-8<\/a> open question/, 'the open question: an idChip');
   const findings = '## Summary\n\n- **D-06 fixed.** `Pause` refused home-prefixed run ids (RUN-b-12) with a 400; see engine/dash/routes/runs.mjs:263.';
-  const d = laneDetail({ findings: { text: findings }, outputs: [], dir: 'notes/a', status_line: 'RM-b-9 contract: K16 31->0, tests green; pushed bc77b18' }, { project: 'p', prose: { p: { repo: 'o/r' } } });
+  const d = laneDetail({ findings: { text: findings, file: 'NOTES.md', at: '2026-12-02T10:00:00Z', run: 'RUN-b-12' }, outputs: [], dir: 'notes/a', status_line: 'RM-b-9 contract: K16 31->0, tests green; pushed bc77b18' }, { project: 'p', prose: { p: { repo: 'o/r' } } });
   const find = d.match(/<div class="lane-find">([^]*?)<\/div><\/div>\s*<div class="lane-det-sec" id="lane-outputs">/)?.[1] ?? '';
   assert.match(find, /^<div class="prose"><p class="ph"><b>Summary<\/b><\/p>/, 'Findings: the renderer, a heading as a bold line');
   assert.match(find, /<li><strong>D-06 fixed\.<\/strong> <code>Pause<\/code> refused home-prefixed run ids <span class="pnb">\(<a class="rid r-run" href="#" data-rid="RUN-b-12" data-project="p">RUN-b-12<\/a><\/span>\)/);

@@ -50,7 +50,7 @@ test('rm29: a parked lane whose PR merged reads Parked with its landing and asks
   assert.deepEqual(factOf(state, 'rm29', 'delivery'), ['landed as PR #29', 'green'], 'its work is on main');
   // a park set after the work reached main stands (PLAN scenario 44, C1 F16): the lane reads Parked by its parker, no archive act - the
   // tick archives it no more; its work is on main, so Norn has it (who) and the check-in's own archive passes the guard
-  assert.deepEqual(stateOf(state, 'rm29'), ['parked', 'Parked by the check-in, indefinitely: DEC-b-31 ruled RUN-b-418; r2 brief ready - start it when merge backlog row 0c clears; its work is on main', 'Norn', []]);
+  assert.deepEqual(stateOf(state, 'rm29'), ['parked', 'Parked by the check-in: DEC-b-31 ruled RUN-b-418; r2 brief ready - start it when merge backlog row 0c clears; its work is on main', 'Norn', []]);
   assert.equal(todo(state, 'L:rm29'), null, 'LANE-TRUTH (20 November): a parked lane whose PR merged asks nothing - norn_inbox lists no park of it');
   assert.equal(controllerTodo(loadState(state).items['L:rm29']), 'parked lane', 'without the lanes\' states: as before');
   assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), []); assert.equal(loadState(state).items['L:rm29'].state, 'parked');
@@ -131,7 +131,7 @@ test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier wo
   assert.equal(loadState(state).items['L:p1'].state, 'archived');
 });
 
-test('a deliverable copy: another home\'s merged DLV is merged and at its target, never DONE-not-merged', () => {
+test('a deliverable copy: another home\'s merged DLV is merged and at its target, never DONE-not-merged; a superseded one has ended', () => {
   const copy = (evs, state = 'open') => ({ id: 'DLV-a-7', home: 'a', state, created: '2026-11-19T10:00:00Z', data: { branch: 'norn/a/x', lane: 'x', delivers: 'x' },
     history: [{ ev: 'create', ts: '2026-11-19T10:00:00Z' }, ...evs] });
   const m = dlvCopyRow(copy([{ ev: 'merged', ts: 't', data: { how: 'pr', pr: 7 } }]));
@@ -142,7 +142,7 @@ test('a deliverable copy: another home\'s merged DLV is merged and at its target
   assert.equal(mergeBacklog([m]).n, 0, 'a merged copy is not in the done-not-merged count');
   assert.equal(dlvCopyRow(copy([]), Date.parse('2026-11-22T10:00:00Z')).days, 3, 'its age from its DONE, as this home\'s own rows');
   const sup = dlvCopyRow(copy([{ ev: 'supersede', ts: 't', data: { by: 'DLV-b-7', why: 'home b landed it' } }], 'superseded'));
-  assert.deepEqual([sup.superseded, sup.at_target], [{ by: 'DLV-b-7', why: 'home b landed it', at: 't' }, true]);
+  assert.deepEqual([sup.superseded, sup.at_target, sup.ended], [{ by: 'DLV-b-7', why: 'home b landed it', at: 't' }, false, true]);
 });
 
 // LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of a
@@ -220,8 +220,7 @@ test('git: a cherry-equal branch is on main; the tick latches it and the lane sh
   assert.deepEqual(factOf(state, 'x', 'delivery'), ['awaits its merge', 'blue'], 'nor the lane\'s state');
   latchMerged(state, { project: project(repo), nowMs: NOW });
   assert.equal(landedOf(loadDeliverables(state)[d]).how, 'git');
-  const [words, tone] = factOf(state, 'x', 'delivery');   // the latch names the commit that took it: a new sha each run
-  assert.match(words, /^landed on main \(merge [0-9a-f]{7}\)$/, 'the latch lands the lane\'s work'); assert.equal(tone, 'green');
+  assert.deepEqual(factOf(state, 'x', 'delivery'), [`landed on main (its last commit ${tip.slice(0, 7)})`, 'green'], 'the latch lands the lane\'s work, by the branch\'s own commit: it knows no other');
 });
 
 test('git: the branch deleted after its merged PR - still shipped (the latch), merged in the listing', () => {
@@ -287,7 +286,7 @@ test('dlv-latch: a DONE run with no commit off main records no deliverable and i
   assert.deepEqual(loadDeliverables(state), {}, 'no deliverable record');
   park(state, 'plan', 'plan done, the build is held by its predecessor');
   // the records alone (no deliverable, no scan): the lane is its park, never a landing - no rule of the tick, no archive act
-  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in, indefinitely: plan done, the build is held by its predecessor', 'the controller', []], 'a parked lane, nothing landed');
+  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in: plan done, the build is held by its predecessor', 'the controller', []], 'a parked lane, nothing landed');
   write(wt, 'b.txt', 'b'); const tip = commitAll(wt, 'feat: b');
   const r2 = run(state, 'plan', -3, 'done', { worktree: wt, brief: 'x.md' }), d = onRunDone(state, r2, { now: at(-2) });
   assert.equal(d.ev, 'create', 'one commit off main: a deliverable, as today');

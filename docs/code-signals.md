@@ -20,7 +20,7 @@ parsed throws: the reader never answers with a guess. From the shell, the same d
 - File: `<state>/code/signals.json`, beside `<state>/code/index.json` (the `norn code history` index).
 - Written by `norn code history`, in the same run as the index and from the same commit. The tick starts `norn code history`
   detached when HEAD is not the index's commit, or when the index's `tokens_v` is not the token counter's version (`TOKENS_V`,
-  engine/lib/tokens.mjs), so the signals follow the index. The index holds per file `tokens` and `test_tokens` (codeindex.mjs header).
+  engine/lib/tokens.mjs) or its `graph_v` not the code graph's (`CODE_STORE_SCHEMA`, rustbin.mjs), so the signals follow the index. The index holds per file `tokens` and `test_tokens` (codeindex.mjs header).
 - Stamp: `sha` (the indexed commit, 12 hex) and `at` (ISO time of the run). A consumer that needs HEAD's answer compares `sha` with
   `git rev-parse --short=12 HEAD`; a different sha means the signals describe that older commit.
 - A monorepo project indexes its own folder: every path is relative to that folder, and only changes inside it count.
@@ -54,7 +54,7 @@ parsed throws: the reader never answers with a guess. From the shell, the same d
 | `typed_min_share` | 0.25 | below this share of typed commits the fix history is n/a |
 | `check_days` | 90 | the rank check re-ranks as of this many days ago and counts the fixes since |
 | `check_top` | 20 | the rank check scores the top this many files of each ranking |
-| `check_min_history_days` | 180 | a history younger than this (its oldest commit to now): the rank check is n/a |
+| `check_min_history_days` | 180 | a history younger than this (the oldest commit that touches the indexed folder, to now): the rank check is n/a |
 
 ## The stored object
 
@@ -84,7 +84,7 @@ FileSignals:
 |---|---|---|
 | `landings` | int | the file's non-batch landings in the window |
 | `partners` | array | `{ file, shared, share, landings }`: `shared` = non-batch landings changing both; `share` = `shared / this file's landings` (2 decimals); `landings` = the partner's own non-batch landings. Kept when `shared >= min_shared` and `share >= min_share`; sorted by `shared`, then `share`, then path; at most `max_partners`. `[]` = none over the thresholds |
-| `fixes` | object \| null | `{ n_90d, n_365d, last }`: fix landings in the last `fix_short_days` and `window_days` days; `last` = up to `last_fixes` of them, newest first, each `{ sha (the landing, 12 hex), day (UTC), subject (the fix commit's), type }`. `null` = n/a (see the top-level `fixes.reason`) |
+| `fixes` | object \| null | `{ n_90d, n_365d, last }`: fix landings in the last `fix_short_days` and `window_days` days; `last` = up to `last_fixes` of them, newest first, each `{ sha (the landing, 12 hex), day (this PC's), subject (the fix commit's), type }`. `null` = n/a (see the top-level `fixes.reason`) |
 | `fix_first` | int 0-100 \| null | the fix-first rank (below); `null` = n/a |
 | `importance` | int 0-100 | index.json's importance, copied: the Borda rank of fan-in and churn |
 | `churn_90d` | int | index.json's: lines added + deleted over 90 days |

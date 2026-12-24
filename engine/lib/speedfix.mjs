@@ -21,21 +21,27 @@ export function foldSpeed(text) {
   for (const l of String(text).split('\n')) { let r; try { r = JSON.parse(l); } catch { continue; /* a torn line (a crash mid-append) or the empty last one: the rows around it stand */ }
     const at = Date.parse(r.at), b = open.get(r.budget);
     if (r.ev === 'open') open.set(r.budget, { ...r, worst: r.value, under_since: null, last_still: at, last_over: at });
-    else if (r.ev === 'still' && b) Object.assign(b, { value: r.value, worst: Math.max(b.worst, r.value, r.worst || 0), under_since: r.under_since ? Date.parse(r.under_since) : null, last_still: at, last_over: r.under_since ? b.last_over : at });
+    else if (r.ev === 'still' && b) Object.assign(b, { ...r, worst: Math.max(b.worst, r.value, r.worst || 0), under_since: r.under_since ? Date.parse(r.under_since) : null, last_still: at, last_over: r.under_since ? b.last_over : at });
     else if (r.ev === 'clear') open.delete(r.budget);
     else if (r.ev === 'waive') { waived.set(r.budget, Date.parse(r.until)); open.delete(r.budget); } }
   return { open, waived };
 }
-/** the digest's read: the open breaches of the log, worst first (none when the file is missing). -> [{ budget, route, value, worst, limit, unit, since }] */
+/** the digest's read: the open breaches of the log, worst first (none when the file is missing). -> [{ budget, route, value, worst, limit, unit, since, and of the daily bench's:
+ *  why, measured_at (the time of that bench) }] */
 export function openBreaches(file) {
   let t; try { t = fs.readFileSync(file, 'utf8'); } catch { return []; /* no breach log (no dashboard ran here yet) or unreadable: the digest lists none, the page still shows them */ }
   const ratio = b => (b.limit ? b.worst / b.limit : 0);
-  return [...foldSpeed(t).open.values()].sort((a, b) => ratio(b) - ratio(a)).map(b => ({ budget: b.budget, route: b.route ?? null, value: b.value, worst: b.worst, limit: b.limit, unit: b.unit, since: b.since }));
+  return [...foldSpeed(t).open.values()].sort((a, b) => ratio(b) - ratio(a)).map(b => ({ budget: b.budget, route: b.route ?? null, value: b.value, worst: b.worst, limit: b.limit, unit: b.unit, since: b.since, ...(b.run ? { why: b.why, measured_at: b.run } : {}) }));
 }
-/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)" */
+// what a count (unit n) counts
+const COUNTED = { starts: 'process start', log_reads: 'log read', loop_over: 'stall', lock_sleeps: 'lock wait', parity: 'store drift' };
+/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/guard: 2 process starts now (budget 0)".
+ *  now: over in the watcher's present window, or judged there; a row read back from the log, and one whose window has no or too few answers, holds an older value.
+ *  A route the daily bench found slower says what the bench measured against what: a time of its night on its own sample, over the route's own week and not over its budget */
 export function breachWords(b) {
-  const u = b.unit === 'n' || !b.unit ? '' : ' ' + b.unit;
-  return `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${u}${b.worst > b.value ? ` now, worst ${b.worst}${u}` : ''} (budget ${b.limit}${u})`;
+  if (b.budget.startsWith('decay ')) return `daily bench: ${b.why}`;
+  const who = b.route ?? 'The dashboard', k = b.budget.replace(`${b.route} `, ''), of = COUNTED[k], u = b.unit === 'n' || !b.unit ? '' : ' ' + b.unit;
+  return `${who}${of ? `: ${b.value} ${of}${b.value === 1 ? '' : 's'}` : ` ${k} ${b.value}${u}`} ${b.over_now || b.judged ? 'now' : 'when last measured'}${b.worst > b.value ? `, worst ${b.worst}${u}` : ''} (budget ${b.limit}${u})`;
 }
 
 // a refresher step's module (server.mjs refresh: `agents`, `spend`, then per project `deliverables <p>`, `plan <p>` and `<route module> <p>`)

@@ -52,7 +52,7 @@ const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 const within = (t, time, span) => { const d = t - Date.parse(time ?? ''); return d >= 0 && d < span; };
 // the log never stops a removal: a full disk is when the space is needed most
 const note = (state, row) => { try { appendLines(logFile(state), [row]); } catch { /* the folder goes all the same */ } };
-/** the log's removals: [{ ts, step, path, note, bytes, by, lane, branch, head, end (gone | left | null: the pass stopped in it), over (when it ended), why (it was left) }]. Two passes at
+/** the log's removals: [{ ts, step, path, note, bytes, more (true: they are a lower bound), by, lane, branch, head, end (gone | left | null: the pass stopped in it), over (when it ended), why (it was left) }]. Two passes at
  *  once both begin on a path, and one that was killed leaves its start open: until a removal has ended a further start on its path is the same one, and gone ends it whatever else was said */
 export function removals(state) {
   const out = [], open = new Map();
@@ -68,7 +68,7 @@ function settle(x, step, { remove, size, ...r }, { apply, by, sized }) {
   if (sized || !r.why) Object.assign(row, (size ?? (() => dirSize(r.path)))());
   if (!apply || r.why) return row;
   const ts = () => iso(x.now());
-  note(x.state, { ts: ts(), step, path: r.path, act: 'start', note: r.note, bytes: row.bytes, ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
+  note(x.state, { ts: ts(), step, path: r.path, act: 'start', note: r.note, bytes: row.bytes, ...(row.more ? { more: true } : {}), ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
   let end; try { end = remove(); } catch (e) { end = e.message; }
   const said = typeof end === 'string' ? { act: 'left', why: end } : { act: 'gone', ...end };
   note(x.state, { ts: ts(), path: r.path, ...said });
@@ -110,6 +110,8 @@ export function cleanPass(p, { apply = false, by = null, sized = !apply, only = 
   return { rows, errors, cut, ran };
 }
 
+// a look that was cut, or in which a step failed, has not listed everything: its count and its size are lower bounds
+const partly = ({ cut, errors }) => !!cut || errors.length > 0;
 const sum = rows => ({ n: rows.reduce((a, r) => a + (r.n ?? 1), 0), bytes: rows.reduce((a, r) => a + (r.bytes ?? 0), 0), more: rows.some(r => r.more) });
 // the machine's steps, in the state root: { begun: { step: when a pass took it }, ran: { step: when one did it to its end } }. edit(them) -> what changes | null
 const marks = (root, edit) => withLock(path.join(root, 'clean.lock'), () => {
@@ -139,7 +141,7 @@ export function tickClean(p, { now = () => Date.now(), steps = STEPS, root = pat
     if (!later) atomicWrite(cleanFile(p.state), JSON.stringify({ at, first: told ? last.first : goes.n ? at : null, ms: now() - t0, cut: r.cut, errors: r.errors, held, ran: { ...last.ran, ...ended(false) } }, null, 1) + '\n'); kept = !later;
     const done = ended(true); if (Object.keys(done).length) marks(root, m => ({ ran: { ...m.ran, ...done } }));
   } catch (e) { r.errors.push(`clean.json: ${e.message}`); }   // the work is done all the same: what has no mark is done again
-  return { ...r, notice: kept && !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more)} of ` : ''}old files from tomorrow`,
+  return { ...r, notice: kept && !told && goes.n ? { title: `Norn will clear ${goes.bytes ? `${human(goes.bytes, goes.more || partly(r))} of ` : ''}old files from tomorrow`,
     body: `${p.name}: work folders of finished lanes, old builds and other leftovers that nothing uses any more. "norn clean --project ${p.name}" lists them with their sizes and says what stays. Settings, "Remove a finished lane's worktree after (days)": 0 keeps the work folders.` } : null };
 }
 
@@ -168,9 +170,9 @@ const SAYS = { goes: r => `would go: ${r.note}`, gone: r => `removed: ${r.note}`
 export const cleanLine = r => (r.inUse ? null : `${r.step}  ${r.path}  ${r.bytes === undefined ? '-' : human(r.bytes, r.more)}  ${SAYS[r.act](r)}`);
 /** the pass's last lines: the sums, a step that failed, the limit. flags: the look's own, for the command that removes what it showed */
 export function cleanEnd({ rows, errors, cut }, flags) {
-  const of = act => rows.filter(r => r.act === act && !r.inUse), goes = sum(of('goes')), gone = sum(of('gone')), size = s => human(s.bytes, s.more), used = rows.filter(r => r.inUse).length;
-  const parts = [goes.n && `${goes.n} files and folders would go (${size(goes)})`, gone.n && `${gone.n} files and folders removed (${size(gone)})`, of('left').length && `${of('left').length} not removed`, of('stays').length && `${of('stays').length} stay`, used && `${used} in use`].filter(Boolean);
-  return [parts.length ? `${parts.join(', ')}${goes.n ? `; norn clean ${flags} --apply --as owner removes them` : ''}` : 'nothing to clean up', ...errors.map(e => `failed: ${e}`), ...(cut ? [`stopped at the time limit in ${cut}: the next pass goes on`] : [])];
+  const of = act => rows.filter(r => r.act === act && !r.inUse), goes = sum(of('goes')), gone = sum(of('gone')), part = partly({ cut, errors }), used = rows.filter(r => r.inUse).length;
+  const parts = [goes.n && `${part ? 'at least ' : ''}${goes.n} would go (${human(goes.bytes, goes.more || part)})`, gone.n && `${gone.n} removed (${human(gone.bytes, gone.more)})`, of('left').length && `${of('left').length} not removed`, of('stays').length && `${of('stays').length} stay${of('stays').length === 1 ? 's' : ''}`, used && `${used} in use`].filter(Boolean);
+  return [parts.length ? `${parts.join(', ')}${goes.n ? `; norn clean ${flags} --apply --as owner removes ${goes.n === 1 ? 'it' : 'them'}` : ''}` : part ? 'nothing found so far' : 'nothing to clean up', ...errors.map(e => `failed: ${e}`), ...(cut ? [`stopped at the time limit in ${cut}: the next pass goes on`] : [])];
 }
 
 /** norn doctor's line for a project: the last pass, what went in 7 days, when the first removals begin, what git did not do, the folders that hold work */

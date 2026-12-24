@@ -97,18 +97,18 @@ test('done-not-merged is counted by mergeBacklog: the one N and oldest the Lanes
 });
 
 // ---------- (6) run counts and the withdraw why ----------
-test('run counts: queue bookkeeping apart, a hand-off chain is one piece of work, unfinished = stopped + lost + crash + no-result with cost', () => {
+test('run counts: queue bookkeeping apart, runs that continue one another are one piece of work whatever ended them (a hand-off, a lost run), unfinished = stopped + lost + crash + no-result with cost', () => {
   const rs = [run(1, { outcome: 'handoff', end: { cost_usd: 2 } }), run(2, { data: { resume_of: 'RUN-1' }, outcome: 'handoff', end: { cost_usd: 1 } }), run(3, { data: { resume_of: 'RUN-2' }, end: { cost_usd: 1 } }),
-    run(4, { lane: 'b', outcome: 'stopped', end: { cost_usd: 1.5 } }), run(5, { state: 'lost' }), run(6, { outcome: 'crash', end: { cost_usd: 0.25 } }), run(7, { outcome: 'no-result' }), run(8, { state: 'running' }),
+    run(4, { lane: 'b', outcome: 'stopped', end: { cost_usd: 1.5 } }), run(5, { state: 'lost' }), run(6, { outcome: 'crash', end: { cost_usd: 0.25 } }), run(7, { outcome: 'no-result' }), run(8, { state: 'running', data: { resume_of: 'RUN-5' } }),
     run(9, { state: 'withdrawn', withdraw: {} }), run(10, { state: 'withdrawn', withdraw: { why: 'landed by hand: PR #12' } }), run(11, { state: 'withdrawn', withdraw: { why: 'owner bump to P0', next: 'RUN-12' } }),
-    run(13, { state: 'withdrawn', withdraw: { why: 'priority P0 by the owner' } }), run(14, { state: 'filled', fill: { next: 'RUN-4' } })];
+    run(13, { state: 'withdrawn', withdraw: { why: 'priority P0 by the owner' } }), run(14, { state: 'filled', fill: { next: 'RUN-4' } }), run(15, { state: 'queued' })];
   const c = runCounts(rs, r => r.end?.cost_usd ?? 0);   // the caller's measure (usage-context S1b: the runs table's $)
-  assert.equal(c.runs, 8, 'withdrawn and filled are not runs');
-  assert.deepEqual(c.work, { pieces: 6, sessions: 8, chained: 1 });
+  assert.equal(c.runs, 8, 'withdrawn and filled are not runs, one that still waits neither');
+  assert.deepEqual(c.work, { pieces: 5, sessions: 8, chained: 2 });
   assert.equal(c.unfinished.n, 4); assert.equal(c.unfinished.usd, 1.75); assert.equal(c.unfinished.on, 3, 'RUN-8 goes on with lane a\'s stage; nothing followed RUN-4 on lane b');
   assert.deepEqual(Object.fromEntries(Object.entries(c.unfinished.by).map(([k, x]) => [k, x.n])), { stopped: 1, lost: 1, crash: 1, 'no-result': 1 });
   assert.deepEqual(c.bookkeeping, { withdrawn: 4, filled: 1, why: { 'no reason recorded': 1, 'landed another way': 1, 're-queued': 1, 'priority / hold': 1 } });
-  assert.equal(countsLine(c), '8 runs as 6 pieces of work (1 continued by hand-off) · unfinished 4 ($1.75: 1 stopped, 1 lost, 1 crash, 1 no-result; 3 went on in a later run) · queue bookkeeping, not runs: 4 withdrawn before start (1 no reason recorded, 1 landed another way, 1 re-queued, 1 priority / hold), 1 filled');
+  assert.equal(countsLine(c), '8 runs as 5 pieces of work (2 continued in a later run) · unfinished 4 ($1.75: 1 stopped, 1 lost, 1 crash, 1 no-result; 3 went on in a later run) · queue bookkeeping, not runs: 4 withdrawn before start (1 no reason recorded, 1 landed another way, 1 re-queued, 1 priority / hold), 1 filled');
   assert.equal(withdrawClass({ history: [{ ev: 'withdraw', data: { why: 'mergeq lands DLV-3 mechanically' } }] }), 'landed another way');
 });
 

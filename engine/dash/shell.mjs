@@ -94,10 +94,13 @@ export const renderReachPop = (r, o = {}) => `<div id="reach-pop" class="ppop rp
 /** norn-version S1: the header's last item, small and muted right of the cog: v<version> of the code the dashboard runs (v = /api/strip
  *  .version; null = not come yet), its sha and date in the title; `update` when the checkout's HEAD is newer (a restart runs it) */
 export const renderVersion = v => v?.version ? `<span id="nver" class="nver" title="norn ${esc(v.version)} (${v.sha ? `${esc(v.sha)}, ${esc(v.date)}` : 'no git'})">v${esc(v.version)}${v.update ? `<span class="nup" title="restart to run ${esc(v.update)}">update</span>` : ''}</span>` : '<span id="nver" class="nver" hidden></span>';
+// the pause in the check-ins box: the project's mode; on the page of all projects how many of them are paused (ov.pause is the first one's)
+const pauseWords = ov => { const rows = ov.projects?.length > 1 ? ov.headcount.norn.projects : null, n = rows?.filter(r => r.pause).length;
+  return n ? `<b>${n} of ${rows.length} projects paused</b>` : !rows && ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'; };
 /** the check-ins group box's status line (ov = the /api/strip answer): the status time (local), check-ins on / the pause mode, a
  *  tick running, the stream live; o: { live, remote (a remote viewer's name) }. It does not name the project: the Workers row beside it
  *  and both buttons do (header-agents S5: the box stays one line at 1440 px) */
-export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
+export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${pauseWords(ov)}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
 /** the More sheet (hidden until More opens it): the phone's go-to box, then every page not on the bar under its group heading; the open page marked */
 export function renderMore(tab, o = {}) {
   const h = o.health || {};
@@ -108,7 +111,7 @@ export function renderMore(tab, o = {}) {
 // ---- the status strip: the page project's n running (its cap, reserve and merge slot are the header's Workers box's: header-agents S6,
 // SPEC F7 - the strip never repeats them), usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count, the slop meter. Each
 // field shows "…" until /api/strip answers (index.html keeps the last answer while a newer one loads). Norn look: the three Norns -
-// Urd what was (landed today, usage spent), Verdandi what is (running, parked), Skuld what shall be (needs you, queued, next check-in).
+// Urd what was (landed by the lanes today, usage spent), Verdandi what is (running, parked), Skuld what shall be (needs you, queued, next check-in).
 // OVERVIEW-TRUTH (4): the strip names its scope - the counts are the page's project(s), the usage is the account's (every project)
 const WAIT = '<span class="mute">…</span>';
 const besideWeekly = (ms = []) => ms.map(x => ` · ${esc(x.label)} <b>${pct(x.pct)}</b>`).join('');   // model-limits S2e: each model reading after the weekly
@@ -119,17 +122,18 @@ function fields(s, ctx) {
   // rate-override S3 (DEC-b-200): a lift in force keeps the measured rate and says until when the hold is lifted (who: the Pause menu)
   const usage = u.billing?.type === 'api' ? esc(u.billing.label ?? 'API billing')
     : `usage <b>${pct(u.weeklyUsed)}</b>${besideWeekly(u.models)} of ${pct(u.weeklyStopPct, 0)}${fin(u.rate) ? ` · ${u.rate.toFixed(2)} %/h of ${fin(u.cap) ? u.cap.toFixed(2) : '-'}` : ''}${u.lift ? ` · hold lifted until <b>${esc(fmtTime(u.lift.until, ctx.now))}</b>` : ''}`;
-  const checkin = s.pause?.checkins ? 'check-ins paused' : ck.next ? `next check-in <b>${esc(fmtTime(ck.next, ctx.now))}</b>` : fin(ck.every_min) ? `check-in every ${int(ck.every_min)} min` : 'next check-in -';
+  // due: the latest time (a change brings one at the next tick); past = no tick has come since, for the tick that finds the wait over is in it (tick.mjs)
+  const due = ck.due ? `<b>${esc(fmtTime(ck.due, ctx.now))}</b>` : null;
+  const checkin = ck.paused ? 'check-ins paused' : ck.running ? 'check-in <b>running</b>' : !due ? 'next check-in: not known yet' : Date.parse(ck.due) > ctx.now ? `next check-in by ${due}` : `check-in due since ${due}`;
   // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)
   const m = s.slop, turn = fin(m?.delta) && Math.round(m.delta) ? ` ${m.delta > 0 ? '↑' : '↓'}${int(Math.abs(Math.round(m.delta)))}` : '';
   return { running: `${who}<b>${int(s.running)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
     slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '', slow: slowWord(s.speed) };
 }
-// dash-speed S2: the speed breach over now furthest over its budget (speedwatch.mjs strip), "slow: lanes 2.3 s (budget 0.2 s)"; both in seconds from
-// a value of 1 s up, else both in ms (a 331 ms loop in seconds read "0.3 s (budget 0.3 s)")
-const amount = (v, unit, s) => (unit === 'ms' ? (s ? `${(v / 1000).toFixed(1)} s` : `${int(Math.round(v))} ms`) : unit === 'n' ? int(v) : `${v} ${esc(unit)}`);
-const slowWord = sp => { const w = sp?.worst; if (!w) return '';
-  return `slow: <b>${esc(w.route ? w.route.replace(/^\/api\//, '') : w.budget.replace(/_/g, ' '))}</b> ${amount(w.value, w.unit, w.value >= 1000)} (budget ${amount(w.limit, w.unit, w.value >= 1000)})`; };
+// dash-speed S2: the time over now furthest over its budget (speedwatch.mjs strip: never a size or a count), "slow: lanes 2.3 s (budget 0.2 s)"; both in
+// seconds from a value of 1 s up, else both in ms (a 331 ms loop in seconds read "0.3 s (budget 0.3 s)")
+const slowWord = sp => { const w = sp?.worst; if (!w) return ''; const ms = v => (w.value >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${int(Math.round(v))} ms`);
+  return `slow: <b>${esc(w.route ? w.route.replace(/^\/api\//, '') : w.budget.replace(/_/g, ' '))}</b> ${ms(w.value)} (budget ${ms(w.limit)})`; };
 /** s: the /api/strip answer (null = not come yet); ctx: { look, project, now } */
 export function renderStatus(s, ctx = {}) {
   const f = fields(s, { now: ctx.now ?? Date.now(), project: ctx.project }), st = s?.strip, slop = f.slop ? `<a href="${href(ctx.project, 'slop')}" data-tab="slop" id="strip-slop" title="the slop meter: 0-100, higher is sloppier; the arrow is the change in 7 days">${f.slop}</a>` : '', scope = ` title="counts for ${esc(scopeWords(ctx))}; usage: your Claude account (every project)"`, link = (id, html) => `<a href="${href(ctx.project, id)}" data-tab="${id}">${html}</a>`,
@@ -138,11 +142,20 @@ export function renderStatus(s, ctx = {}) {
     slow = f.slow ? `<button type="button" class="lnk" data-act="cw-panel" data-id="inbox-speed" id="strip-slow" title="a dashboard speed budget is over: its row in the inbox says since when">${f.slow}</button>` : '';
   if (ctx.look === 'norn') {
     const part = (tone, name, html) => `<span class="np tone-${tone}"><b>${name}</b><span>${html}</span></span>`;
-    return `<div class="sstrip norns" id="status-strip" aria-label="Status"${scope}>${part('urd', 'Urd', `${st ? `${int(st.landed_today)} landed today · ` : ''}${f.usage}`)}`
+    return `<div class="sstrip norns" id="status-strip" aria-label="Status"${scope}>${part('urd', 'Urd', `${st ? `${int(st.landed_today)} landed by lanes today · ` : ''}${f.usage}`)}`
       + `${part('verd', 'Verdandi', `${link('runs', f.running)}${st ? ` · ${int(st.parked)} parked` : ''}${slop ? ` · ${slop}` : ''}${slow ? ` · ${slow}` : ''}`)}`
       + `${part('skuld', 'Skuld', `${needs}${st ? ` · ${int(st.queued)} queued` : ''} · ${f.checkin}`)}</div>`;
   }
   return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${needs}${slop}${slow}</div>`;
+}
+
+/** the strip on the page: paint(answer, { look, project }) draws an answer, tick() the held one again. Its words change with the clock too - "next check-in
+ * by 21:05" is "check-in due since 21:05" a minute later - and the answer of an idle project stays the same for hours, which repaints nothing (a 304): so
+ * index.html calls tick() on the page's clock. put(html) is called only when the html differs from the one shown: a focused link in it stays */
+export function stripPainter(put) {
+  let ov = null, ctx = {}, shown = null;
+  const tick = (now = Date.now()) => { const h = ctx.project ? renderStatus(ov, { ...ctx, now }) : '<div class="sstrip" id="status-strip" hidden></div>'; if (h !== shown) put(shown = h); };
+  return { tick, paint: (s, c, now) => { ov = s; ctx = c; tick(now); } };
 }
 
 // ---- keyed refetch (SPEC 4.1 item 2, concepts/AUDIT.md A-02): the state stream's events as keys - 'strip' (the status strip), a

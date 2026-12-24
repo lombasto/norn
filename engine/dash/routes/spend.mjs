@@ -17,11 +17,11 @@ import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../.
 import { usagePool } from '../../lib/usageweek.mjs';
 import { modelInfo, BUILT_IN } from '../../lib/models.mjs';
 import { replayReportFile } from '../../lib/floor.mjs';
-import { savingsFile } from '../../lib/savings.mjs';
+import { savingsFile, rowOf } from '../../lib/savings.mjs';
 
 export default cx => {
   const { o, fail, hash, track, st, stAsync, stCached, runsOf, readA, policyOf, rec, projectsDir, codexDir, metaRootDir, firstP, asRefresher } = cx;
-  // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
+  // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, a running or cut-off one = an estimate)
   const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
   // dash-speed S13: the API-billing spend ($ of the last 24 h on the strip, $ per lane on the Lanes rows) is kept: a request reads the
   // last figures and never computes them - billing.mjs reads runs.jsonl whole and sync on each change of it, which was 1 strip or
@@ -120,18 +120,18 @@ export default cx => {
   // rows summed over stage (the page groups them by lane, agent CLI and day), the week's lane / stage rows, its top 5, its counts line
   // and its key rows (usage-context S7d: the Agent CLI view lists them under the CLI whose plan runs the model, the catalogue's harness;
   // BUILT_IN, the catalogue usageWeek keys them by); the cross table and the model and $ per lane row were 60 % of the answer, shown nowhere
-  const ROW = ['runs', 'running', 'tokens', 'cache_read', 'cache_create', 'input', 'output', 'pct'];
+  const ROW = ['runs', 'running', 'tokens', 'cache_read', 'cache_create', 'input', 'output', 'pct'], ENDS = ['done', 'stopped', 'handoff', 'other'];
   function costRows(rows) { const m = new Map();
     for (const r of rows) { const k = [r.day, r.lane, r.executor, r.family].join('|'), g = m.get(k);
       if (!g) m.set(k, { ...pick(r, ['day', 'lane', 'executor', 'family']), ...pick(r, ROW) }); else for (const f of ROW) g[f] = g[f] === null && r[f] === null ? null : (g[f] ?? 0) + (r[f] ?? 0); }
     return [...m.values()]; }
   const weekOf = w => (w.error ? w : { window: w.window, totals: pick(w.totals, ['runs', 'pct', 'merged']), counts: { text: w.counts.text },
-    rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
-      outcomes: pick(r.outcomes, ['done', 'stopped', 'handoff']), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
-    top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'cache_read', 'why'])),
+    rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: r.tokens && pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
+      outcomes: pick(r.outcomes, ENDS), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
+    top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'usd', 'cache_read', 'why'])),
     // S1c: the runs' key rows only - the hand / chat sessions (kind hand | chat) are the outside line's split, not a CLI's runs
     models: w.models.filter(m => m.kind === 'run').map(m => ({ key: pick(m.key, ['label', 'window', 'effort']), cli: m.key.model ? modelInfo(BUILT_IN, m.key.model).harness : null,
-      ...pick(m, ['runs', 'turns', 'ctx_mean', 'usd', 'pct', 'per_done']), outcomes: pick(m.outcomes, ['done', 'stopped', 'handoff']) })) });
+      ...pick(m, ['runs', 'running', 'turns', 'ctx_mean', 'usd', 'pct', 'per_done']), outcomes: pick(m.outcomes, ENDS) })) });
   const ENDED = ['done', 'stages', 'stop_rate', 'merged_rate', 'cost_per_done', 'label', 'src'];
   const classesOf = c => (c.error ? c : { open: c.open, inferred_runs: c.inferred_runs, fable: pick(c.fable, ['count', 'runs']),
     byClass: c.byClass.map(r => pick(r, [...ENDED, 'class', 'runs_per_done'])), byClassModel: c.byClassModel.map(r => pick(r, [...ENDED, 'model'])),
@@ -174,8 +174,7 @@ export default cx => {
     kept.set(k, c); return c.run;
   }
   // savings.json (savings.mjs storeSavings) -> this project's row with the reading's window and method, or null: none yet (the page says not measured yet, never a zero)
-  const savingsPart = (txt, name) => { let s; try { s = txt === null ? null : JSON.parse(txt); } catch { return null; /* hand-edited: as none until the tick writes it again */ }
-    const x = s?.projects?.find(q => q.project === name); return x ? { ...x, at: s.now, since: s.since, days: s.days, method: s.method } : null; };
+  const savingsPart = (txt, name) => { try { return txt === null ? null : rowOf(JSON.parse(txt), name); } catch { return null; /* hand-edited: as none until the tick writes it again */ } };
   // savings S3b: the one reader of savings.json - Spend's line, the lane's (GET /api/lane) and the runs' (GET /api/agents), each once per request
   // (savings S2: the tick's reading, read on fs.promises; a replay of the transcripts never runs in a request, RM-b-82)
   const savedOf = async p => savingsPart(await readA(savingsFile(p.state), null), p.name);
@@ -186,7 +185,7 @@ export default cx => {
     const stored = await Promise.all(ps.map(savedOf));
     const parts = got.map(({ v }, i) => { let replay = null; try { replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
       return { ...v, replay, savings: stored[i] }; });
-    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = pick(await spendOf(p), ['project', 'chats', 'lanes']); parts[i].spend.lanes = parts[i].spend.lanes.map(g => pick(g, ['lane', 'today', 'week', 'live'])); } catch (e) { parts[i].spend = err(e); } }));   // gap #9
+    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = pick(await spendOf(p), ['project', 'chats', 'lanes']); parts[i].spend.lanes = parts[i].spend.lanes.map(g => pick(g, ['lane', 'today', 'week', 'live', 'est', 'no_cost'])); } catch (e) { parts[i].spend = err(e); } }));   // gap #9
     return { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, cached: got.every(x => x.cached), account_refresh: refresh };
   }
   return {

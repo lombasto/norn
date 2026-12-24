@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { ledgerConfig, ledgerFiles } from '../engine/lib/ledger.mjs';
 import { publishHome, fetchHomes, syncStatus, syncStep, publishDue, HOME_FILES } from '../engine/lib/sync.mjs';
 import { sendMail, listMail } from '../engine/lib/mail.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { homeCaps } from '../engine/lib/homecaps.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -370,19 +371,19 @@ test('receipts: a publish where only polled_at moved is a heartbeat and rings no
 const seenAt = (h, of, ms, held = {}) => w(path.join(h.st, 'homes', of, 'seen.json'), JSON.stringify({ polled_at: new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'), held }) + '\n');
 const fetchedAt = (h, ms) => { const f = path.join(h.cfg.dir, 'sync-fetch.json'); w(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), fetched_at: new Date(ms).toISOString() })); };
 
-test('norn sync status: one row per home; exit 1 naming home b when its heartbeat is 20 min old; fresh = exit 0; no receipt = unknown', () => {
+test('norn sync status: one row per home; exit 1 naming home b when its heartbeat is 40 min old; fresh = exit 0; no receipt = unknown', () => {
   const { a } = mailHomes(), now = Date.now();
   const run = (...args) => spawnSync(process.execPath, [META, 'sync', 'status', ...args, '--machine', a.mf], { env: { ...process.env, META_ROOT: a.meta, META_STATE: '', META_PROJECT: '' }, encoding: 'utf8', windowsHide: true });
-  fetchedAt(a, now); seenAt(a, 'b', now - 20 * 60000);
+  fetchedAt(a, now); seenAt(a, 'b', now - 40 * 60000);
   let r = run();
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /home b: heartbeat 20 min old/);
+  assert.match(r.stdout, /home b: heartbeat 40 min old/);
   assert.match(r.stdout, /demo home b: last push 20\d\d-.*last poll 20\d\d-/);
   r = run('--json');
   assert.equal(r.status, 1);
   const s = JSON.parse(r.stdout), rows = s.projects[0].homes;
   assert.deepEqual(rows.map(x => [x.home, x.own]), [['a', true], ['b', false]]);
-  assert.equal(rows[1].heartbeat_min, 20); assert.ok(rows[1].last_push, 'the commit time of the fetched tip');
+  assert.equal(rows[1].heartbeat_min, 40); assert.ok(rows[1].last_push, 'the commit time of the fetched tip');
   assert.deepEqual(s.broken.map(x => [x.rule, x.home]), [['heartbeat', 'b']]);
   seenAt(a, 'b', now - 2 * 60000);
   assert.equal(run().status, 0);
@@ -390,6 +391,21 @@ test('norn sync status: one row per home; exit 1 naming home b when its heartbea
   r = run();
   assert.equal(r.status, 0, 'a home on the old version breaks no rule');
   assert.match(r.stdout, /demo home b: .*last poll unknown/);
+});
+
+// "our mail unread there 112" and 112 lines "broken: ..." while 97 of the 112 were delivered there, only not acknowledged, and the sync worked; "holds mail 2451 of our 2451" counted log entries
+test('norn sync status: mail another home has not acknowledged is called that, the unread ones apart, each on a `late:` line; the exit code stays 1', () => {
+  const { a, b } = mailHomes(), now = Date.now(), old = { now: () => new Date(now - 40.5 * 60000) };   // half a minute over: a record is stamped a second after the other home's newest event
+  const mail = subject => record(a.st, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller@a', to: 'role:controller@b', subject, body: 'x' } }, old).id;
+  const taken = mail('one'); fs.copyFileSync(path.join(a.st, 'mail.jsonl'), path.join(b.st, 'homes', 'a', 'mail.jsonl'));
+  record(b.st, { kind: 'mail', ev: 'deliver', id: taken, by: 'controller', data: { via: 'cli' } }, old); fs.copyFileSync(path.join(b.st, 'mail.jsonl'), path.join(a.st, 'homes', 'b', 'mail.jsonl'));
+  const unread = mail('two');
+  fetchedAt(a, now); seenAt(a, 'b', now - 2 * 60000, { a: { 'mail.jsonl': 2 } });
+  const r = spawnSync(process.execPath, [META, 'sync', 'status', '--machine', a.mf], { env: { ...process.env, META_ROOT: a.meta, META_STATE: '', META_PROJECT: '' }, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^demo home b: .*, has 2 of our mail log's 2 entries, our mail not acknowledged there 2 \(1 of them unread, oldest 40 min\), waiting here 0$/m);
+  assert.deepEqual(r.stdout.split('\n').filter(l => /^(late|broken): /.test(l)).map(l => l.replace(/ \(at b, .*\)/, '')), [
+    `late: demo ${taken} to role:controller@b unacked 40 min (limit 30): delivered at b, not acked`, `late: demo ${unread} to role:controller@b unacked 40 min (limit 30): b holds it; nobody there has read it: its controller runs norn mail check`]);
 });
 
 test('tickFetch: a stale own poll (or none) runs one fetch pass; a fresh one none; sync off none', async () => {
@@ -404,18 +420,38 @@ test('tickFetch: a stale own poll (or none) runs one fetch pass; a fresh one non
   assert.deepEqual(real.homes, ['a'], 'the default pass is the real fetch');
 });
 
-test('syncAlerts: a home whose heartbeat passes 15 min is told once per episode; unknown is never told', async () => {
-  const { syncAlerts } = await import('../engine/lib/sync.mjs');
+// a home with no open dashboard polls with its tick (every 15 min, or what norn sched install --every set there), its stamp is rounded down to 5 min and arrives a minute or two
+// later: with a limit of 15 min a healthy one was told as silent up to 24 times a day ("heartbeat 16 min old: it fetches nothing"). The texts say the limit: the interval + 10 min
+test('syncAlerts: a home that polls with its tick only is never silent between two ticks; one that missed a tick is told once per episode; unknown is never told', async () => {
+  const { syncAlerts, alertLimits } = await import('../engine/lib/sync.mjs');
   const { a } = mailHomes(), T = T0 + 3600e3;
-  seenAt(a, 'b', T - 10 * 60000);
+  seenAt(a, 'b', T - (15 + 5 + 4) * 60000);
   assert.deepEqual(syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() }), []);
-  seenAt(a, 'b', T - 16 * 60000);
+  for (const every of [30, 60, 120]) {
+    seenAt(a, 'b', T - (every + 5 + 4) * 60000);
+    assert.deepEqual(syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString(), limits: { ...alertLimits(), heartbeat_min: every + 10 } }), [], `a tick every ${every} min`);
+  }
+  seenAt(a, 'b', T - 31 * 60000);
   const [n] = syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() });
-  assert.match(n.title, /home b: heartbeat 16 min old/);
+  assert.match(n.title, /home b: heartbeat 31 min old/);
   assert.deepEqual(syncAlerts(a.st, { now: T + 60000, polledAt: new Date(T).toISOString() }), [], 'once per episode');
   seenAt(a, 'b', T); syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() });
-  seenAt(a, 'b', T - 20 * 60000);
+  seenAt(a, 'b', T - 40 * 60000);
   assert.equal(syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() }).length, 1, 'a new episode is told again');
   fs.rmSync(path.join(a.st, 'homes', 'b', 'seen.json'));
   assert.deepEqual(syncAlerts(a.st, { now: T + 9e6, polledAt: new Date(T + 9e6).toISOString() }), []);
+});
+
+// all this home knows of b is the copy its last fetch took: aged up to now, a home that polls as planned read as "it fetches nothing"
+test('the heartbeat of another home is judged at this home\'s last fetch: two healthy homes between two ticks break no rule, and with no fetch for 50 min only this home is told', async () => {
+  const { homesStatus, syncAlerts } = await import('../engine/lib/sync.mjs'), a = { st: mkTmp('sync-beat-') }, at = min => new Date(T0 + min * 60000).toISOString();
+  w(path.join(a.st, 'home.json'), JSON.stringify({ id: 'a', bare_home: 'a' }));
+  const told = min => homesStatus(a.st, { now: T0 + min * 60000, polledAt: at(0) }).broken.map(b => b.why);
+  seenAt(a, 'b', T0 - 20 * 60000);   // a tick every 15 min on b, its stamp rounded down to 5
+  assert.deepEqual(told(14), [], 'the stamp is 34 min old, and no fetch since could have brought a newer one');
+  assert.deepEqual(syncAlerts(a.st, { now: T0 + 50 * 60000, polledAt: at(0) }).map(n => n.title), ['home a: heartbeat 50 min old']);
+  w(path.join(a.st, 'seen.json'), JSON.stringify({ polled_at: at(0), held: {} }));
+  assert.deepEqual(homesStatus(a.st, { now: T0 + 14 * 60000 }).broken, [], 'the digest names no fetch: this home\'s own receipt says when it was');
+  seenAt(a, 'b', T0 - 31 * 60000);
+  assert.deepEqual(told(5), ['home b: heartbeat 36 min old (last polled 2026-11-20T09:29:00Z; limit 30): it fetches nothing, so it reads no mail'], 'silent at the fetch: told, with its age now');
 });

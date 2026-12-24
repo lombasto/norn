@@ -89,7 +89,7 @@ export function endEvidence(state, run, { exitLine = true } = {}) {
     if (r.why != null) data.why = r.why;
     if (r.summary != null) data.summary = r.summary;
     if (r.handoff) data.handoff = fwd(r.handoff);
-    if (r.checklist != null) data.checklist = r.checklist;
+    if (r.stated != null) data.stated = r.stated;
     return { data, from: 'its result.json' };
   }
   return m && exitLine ? { data: { exit: code, outcome: code === 0 ? NO_RESULT : 'crash', outcome_source: 'exit' }, from: `its log's exit line (exit=${m[1]})` } : null;

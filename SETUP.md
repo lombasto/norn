@@ -8,9 +8,9 @@ Agents: follow the steps in order. Do not skip a check. Where a step says "ask t
 
 ## 0. What you get, and what it never does
 
-You get a controller for YOUR repo: a scheduler tick runs a check-in agent every N minutes. The agent reads the project's
-records, starts or resumes worker runs in git worktrees, and keeps the decision and question records. A local dashboard shows
-it all.
+You get a controller for YOUR repo: a scheduler tick looks at the project every N minutes and starts a check-in agent when one
+is due. The agent reads the project's records, starts or resumes worker runs in git worktrees, and keeps the decision and
+question records. A local dashboard shows it all.
 
 Norn never installs software. When a prerequisite is missing, it prints the vendor's install command and stops. It never writes
 into your repo's main tree (workers use worktrees on their own branches). It never stores API keys: a project names environment
@@ -68,10 +68,10 @@ dashboard chat. Usage readings and the weekly stop are read from Claude Code onl
 `max-20x`, `ultra`) the account has a weekly limit. The mode then also sets the worker cap, weekly stop and rate cap that fit the
 plan, and the weekly stop needs the calibration above. On API billing (`api`, pay per token) there is no weekly limit, so the
 weekly stop and the rate cap are off and no calibration is asked for. Set a daily cap in dollars instead: Norn starts no new
-Claude work once the Claude runs of the last 24 hours cost that much (each run's cost as the Claude CLI reports it). Run
-`norn billing` to see the mode in force, or set it with `norn billing max-20x` or `norn billing api --usd-per-day 50`. You can
-also set it in the dashboard (Settings > Billing). Runs already queued pick up the change. With no mode set, Norn treats the
-account as a plan.
+Claude work once the Claude runs and the dashboard chats of the last 24 hours cost that much (the cost the Claude CLI reports, or
+an estimate for a run at work or one that was cut off). Run `norn billing` to see the mode in force, or set it with
+`norn billing max-20x` or `norn billing api --usd-per-day 50`. You can also set it in the dashboard (Settings > Billing). Runs
+already queued pick up the change. With no mode set, Norn treats the account as a plan.
 
 ## 2. Check the install
 
@@ -93,8 +93,11 @@ node engine/bin/norn.mjs smoke
    | Profile | Claude workers | Codex runs | Check-in | Weekly stop | Scheduler |
    |---|---|---|---|---|---|
    | `try-it` (default) | 1 | 0 | Sonnet, medium | 50 % | off: run `norn tick` by hand |
-   | `solo` | 2 | 1 if Codex was found | Sonnet, medium, every 15 min | 80 % | on |
-   | `heavy` | 3 | 5 if Codex was found | Opus, medium, every 15 min | 95 % | on |
+   | `solo` | 2 | 1 if Codex was found | Sonnet, medium | 80 % | on: a tick every 15 min |
+   | `heavy` | 3 | 5 if Codex was found | Opus, medium | 95 % | on: a tick every 15 min |
+
+   The interval is that of a new machine: one that `local/machine.json` already holds stays until
+   `norn sched install --every <min>` sets another.
 
 3. Should Norn read the repo with an agent to draft its setup? `--read` is one read-only agent run on the human's account (at most
    15 minutes; the text of the files it reads goes to that model's provider, the same one their workers use). `--no-read` drafts
@@ -102,8 +105,9 @@ node engine/bin/norn.mjs smoke
 4. A few optional questions. For a new or nearly empty repo: what is the project for (`--answer "goal=..."`), what should exist in a
    month (`--answer "month=..."`) and the first small thing to do (`--answer "first=..."`). For a repo with history: which piece of
    work matters most now (`priority`) and anything a worker must never do in it (`never`). A blank answer is fine.
-5. Should the scheduler be installed? It starts a headless agent on the human's account every 15 minutes. That spends their
-   usage. Install it only on a clear yes (step 7).
+5. Should the scheduler be installed? It looks at every project every 15 minutes and starts a headless agent on the human's
+   account when something changed, and after an hour or more without a change. That spends their usage. Install it only on a clear
+   yes (step 7).
 
 Executors: setup listed what it found (each only if found). Others (an API model, another agent CLI) are added by
 hand later in the project's `project.json` `executors` (see `projects/example/project.json`). A key is always an environment
@@ -204,7 +208,8 @@ More tasks: `node engine/bin/norn.mjs lane new docs --task "..." --project <proj
 node engine/bin/norn.mjs sched install
 ```
 
-It installs two tasks: the tick (every `interval_min` minutes of `local/machine.json`'s `scheduler`) and the beat (`norn beat`,
+It installs two tasks: the tick (every `interval_min` minutes of `local/machine.json`'s `scheduler`; `sched install --every <min>`
+sets it, from 5 to 120) and the beat (`norn beat`,
 every `beat_min` minutes of `local/budget.json`, default 1). Each beat asks origin for main's sha with one `git ls-remote`.
 Only when main moved does it fetch main, record the merged PRs and start the queued runs that waited for them. So work that
 waits on a merge starts about a minute after it, not at the next tick. `beat_min: 0` turns the beat off; run `sched install`
@@ -233,8 +238,9 @@ detached and hidden, or reports the one already running. `norn dash restart` res
 
 ### Get a ping when Norn needs you
 
-Ask the human: "Get a ping on your phone or desktop when Norn needs you (a question for you, work finished, CI red on main)?"
-Without it, questions can sit unseen for hours. Interactive `setup` asks this itself; scripted:
+Ask the human: "Get a ping on your phone or desktop when Norn needs you (work merged, all queued work held, a login needed, lost
+runs, a stuck item)?" A question to them sends no ping: it waits in the dashboard's Inbox. Interactive `setup` asks this itself;
+scripted:
 
 <!-- guide:skip reason=sends a real test ping to ntfy.sh -->
 ```

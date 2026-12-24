@@ -19,6 +19,8 @@ import { causeOf, scopeOf, foldSpeed, SPEED_FIX_LANE, AUTO_QUEUE } from '../engi
 import { digest } from '../engine/lib/digest.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { threadRow } from '../engine/dash/home.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { laneCmd } from '../engine/bin/cmd/lanes.mjs';
 
 const MIN = 60000, D = 864e5;
@@ -174,8 +176,19 @@ test("the check-in's digest lists the open breaches of the machine's breach log"
   fs.writeFileSync(file, [row('open', '/api/lanes starts'), row('open', '/api/guard log_reads'), row('clear', '/api/guard log_reads')].join('\n') + '\n');
   const g = () => null;
   const dg = digest(S, {}, { now: Date.parse('2026-12-06T11:00:00Z'), git: g, dlv: [], speedFile: file });
-  assert.deepEqual(dg.sections.speed, [{ budget: '/api/lanes starts', route: '/api/lanes', value: 2, worst: 2, limit: 0, unit: 'n', since: at, words: '/api/lanes starts 2 (budget 0)' }]);
+  assert.deepEqual(dg.sections.speed, [{ id: '/api/lanes starts', budget: '/api/lanes starts', route: '/api/lanes', value: 2, worst: 2, limit: 0, unit: 'n', since: at, words: '/api/lanes: 2 process starts when last measured (budget 0)' }]);
   assert.equal(digest(S, {}, { now: Date.parse('2026-12-06T11:00:00Z'), git: g, dlv: [], speedFile: path.join(d, 'none.jsonl') }).sections.speed, undefined, 'no breach: no section');
+});
+
+test('a fix lane goes to the breach the Inbox leads with: a route at 11x its time, not one process start over a budget of 0', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    const at = new Date().toISOString(), row = (budget, value, limit, unit) => JSON.stringify({ ev: 'open', at, budget, route: budget.split(' ')[0], value, limit, unit, since: at }) + '\n';
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), row('/api/guard starts', 1, 0, 'n') + row('/api/lanes p95_ms', 2300, 200, 'ms'));
+    await f.restart();
+    const i = (await f.get('/api/inbox?project=kestrel')).data.items.find(x => x.type === 'speed');
+    assert.deepEqual([i.budget, i.target, i.others], ['/api/lanes p95_ms', '/api/lanes p95_ms', [{ words: '/api/guard: 1 process start when last measured (budget 0)', measured_at: null }]]);
+  } finally { await f.done(); }
 });
 
 // row 5 (CI's browser case): the inbox panel's speed row with its two acts fits a phone; the fake CLI refuses, so no lane is queued and both acts show
@@ -197,10 +210,26 @@ test('the inbox panel\'s speed row with its two acts does not scroll sideways at
   } finally { await f.done(); }
 });
 
+// the title held the hour of the UTC text: "since 17:25" stood for 11:25 on this PC, sixteen days before
+test('the speed row says since when in the reader\'s own time, with the day; so does its row in the timeline', () => {
+  const zone = process.env.TZ, since = '2026-12-07T17:25:13.270Z', row = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/strip p95_ms', title: '/api/strip p95_ms 689.9 ms (budget 50 ms)', more: ' and 19 more, 3 of them over now', since, others: [], ask: true, can_fix: false, why: 'x', fix: null };
+  try {
+    process.env.TZ = 'America/Chicago';
+    assert.match(inboxPanel('needs', { items: [row] }, { now: Date.parse('2026-12-24T01:33:00Z') }), /<b>\/api\/strip p95_ms 689\.9 ms \(budget 50 ms\) since 12-07 11:25 and 19 more, 3 of them over now<\/b>/);
+    // what the daily bench found has the time of that bench in place of a "since", and its own way to clear
+    const html = inboxPanel('needs', { items: [{ ...row, title: 'daily bench: /api/home median 300 ms, more than 25 % over its 7-day median 80 ms', measured_at: '2026-12-23T08:00:20Z', more: ' and 1 more, not over now', others: [{ words: 'daily bench: other', measured_at: '2026-12-23T08:00:20Z' }] }] }, { now: Date.parse('2026-12-24T01:33:00Z') });
+    assert.match(html, /7-day median 80 ms, measured 02:00 and 1 more, not over now<\/b>/); assert.match(html, />daily bench: other, measured 02:00</);
+    assert.match(html, /it clears when a later bench finds nothing over/); assert.doesNotMatch(html, /speed budgets|judged under budget/);
+    const li = threadRow({ ...row, key: 'nspeed', ts: since, cat: 'needs', kind: 'speed' }, { project: 'kestrel' });
+    assert.match(fmtTime(since), /12-07 11:25$/); assert.ok(li.includes(`<span class="mute small">${fmtTime(since)}</span>`), li);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});
+
 test('the inbox panel draws the speed row with its acts: queue when none was queued, waive always; with a lane queued, the lane', () => {
-  const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB) since 10:00', others: [], created: '2026-12-06T10:00:00Z' };
+  const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB)', more: '', since: '2026-12-06T10:00:00Z', others: [], created: '2026-12-06T10:00:00Z' };
   const show = { now: Date.now() };
   const a = inboxPanel('needs', { items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);
+  assert.match(a, /<span class="chip warn">speed<\/span>/, 'the card holds a size as well, over now or not: its label is what the budgets are about');
   assert.match(a, /data-act="speed-fix"[^>]*data-project="kestrel"/); assert.match(a, /data-act="speed-waive"[^>]*data-budget="\/api\/lanes kb"/); assert.match(a, /Queue a fix lane/); assert.match(a, /Waive 7 days/);
   const b = inboxPanel('needs', { items: [{ ...base, ask: false, can_fix: false, cause: 'the answers of /api/lanes', fix: { id: 'RUN-7', state: 'queued' } }] }, show);
   assert.doesNotMatch(b, /data-act="speed-fix"/); assert.match(b, /RUN-7/); assert.match(b, /data-act="speed-waive"/);

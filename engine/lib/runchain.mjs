@@ -26,6 +26,11 @@ export const endMs = r => Date.parse(endAt(r) ?? '');
 export const runEnd = r => (r?.end?.outcome_source === 'sweep' ? r.history?.findLast(h => h.ev === 'lost') : null) ?? endEv(r);
 /** the same in ms | NaN: how long a run ran, wherever that is told */
 export const runEndMs = r => Date.parse(runEnd(r)?.ts ?? '');
+/** the event that stopped run r from outside, with who, why and the intent it carries (stopintent.mjs stopIntent): its kill, or Norn's own `lost`, the one with no cause. null: it ended
+ * by itself, or died: the sweep found it gone and wrote its cause, an early one only its supervisor's pid (RUN-b-33: heartbeat 878 s old). One rule for the lane's line, the Runs row,
+ * the digest and the Roadmap: "killed" read as work discarded (RM-a-134) */
+export const stopOf = r => { const of = ev => r.history?.findLast(h => h.ev === ev) ?? null, lost = r.state === 'lost' || r.end?.outcome_source === 'sweep' ? of('lost') : null;
+  return r.state === 'killed' ? of('kill') : lost?.data?.why && !lost.data.cause && !lost.data.supervisor_pid ? lost : null; };
 // parent has two meanings: a helper / check-in names the run that started it (its work, not a continuation); a run beside a parent that
 // is still live is its child (it may mail it, records.mjs mailGuard), not its resume
 const helperish = r => r?.data?.role === 'helper' || r?.data?.kind === 'checkin';

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { transcriptEvents } from '../engine/lib/harness/claude.mjs';
 import { clip, slimInput } from '../engine/lib/harness/common.mjs';
-import { activityInit, activityAdd, activityView, activityOf, sentence, shell, stripCd, parseTests, briefItems, namedDone, relPath, fmtDur } from '../engine/dash/activity.mjs';
+import { activityInit, activityAdd, activityView, activityOf, sentence, shell, stripCd, parseTests, briefItems, relPath, fmtDur } from '../engine/dash/activity.mjs';
 
 const FX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'feed-activity');
 const events = name => fs.readFileSync(path.join(FX, name), 'utf8').trim().split('\n').flatMap(l => transcriptEvents(l));
@@ -105,7 +105,7 @@ test('commits: from the commit result ([branch sha] subject), else the -m messag
   assert.equal(w.cmds.find(c => c.id === 'c').outcome, 'error'); assert.equal(w.cmds.find(c => c.id === 'c').exit, 1);
 });
 
-test('plan: the todo list when the worker keeps one, else the brief\'s ## Checklist items done when the NOTES (with a done word) or a commit name them', () => {
+test('plan: the todo list when the worker keeps one, else the brief\'s ## Checklist items, done when the NOTES state it - a commit that names one does not', () => {
   const todos = [{ content: 'Write the test', status: 'completed', activeForm: 'Writing the test' }, { content: 'Build it', status: 'in_progress', activeForm: 'Building it' }, { content: 'Ship', status: 'pending', activeForm: 'Shipping' }];
   const t = activityOf(transcriptEvents(JSON.stringify({ type: 'assistant', timestamp: '2026-11-18T10:00:00Z', message: { content: [{ type: 'tool_use', id: 'x', name: 'TodoWrite', input: { todos } }] } })));
   assert.deepEqual(t.plan, { source: 'todos', items: [{ text: 'Write the test', state: 'done' }, { text: 'Building it', state: 'current' }, { text: 'Ship', state: 'next' }] });
@@ -113,10 +113,9 @@ test('plan: the todo list when the worker keeps one, else the brief\'s ## Checkl
   const items = briefItems(brief);
   assert.deepEqual(items, [{ n: 1, title: 'Now' }, { n: 2, title: 'Plan' }, { n: 3, title: 'Files' }, { n: 4, title: 'Edits live' }]);
   assert.deepEqual(briefItems('# task\n## Build\n1. **Now**, one plain sentence\n2. **Plan**: the todo list\n'), [], 'only the list under ## Checklist (run-closure S5): a first list elsewhere is no plan');
-  assert.deepEqual(namedDone(items, '- Now: done\n- Plan: started\n- step 4 landed\n- the files view is next', { doneWord: true }), [1, 4], 'the NOTES need a done word');
   const commit = { ts: '2026-11-18T10:00:02Z', kind: 'tool', id: 'c', done: true, text: '[b 1a2b3c4] feat(dash): the Files group of the activity view' };
   const v = activityOf([{ ts: '2026-11-18T10:00:00Z', kind: 'tool', name: 'Bash', id: 'c', input: { command: 'git commit -m "x"' } }, commit], { brief: items, notesDone: [1] });
-  assert.deepEqual(v.plan.items.map(i => [i.n, i.state]), [[1, 'done'], [2, 'current'], [3, 'done'], [4, 'next']]);
+  assert.deepEqual(v.plan.items.map(i => [i.n, i.state]), [[1, 'done'], [2, 'current'], [3, 'next'], [4, 'next']], 'the Summary counts 1 of 4 from the same NOTES');
   assert.equal(activityOf([], {}).plan.source, null);
 });
 

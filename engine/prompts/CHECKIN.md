@@ -6,13 +6,14 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 
 ## 1. Read (in this order, nothing else unless a step needs it)
 - STATUS {{status}}, once, whole; do not grep it again (fresh, from "norn status"; its "## Records" block lists open /
-  answered-unapplied questions, directives in force, parked lanes, unreviewed runs; "## Runs" shows running, NEW and unreviewed runs
-  in full, every other run on one line, paths relative to STATE) and the BUDGET file {{budget}} (a cap of 0 = dispatch nothing on that executor).
+  answered-unapplied questions, directives in force, parked lanes, unreviewed runs; "## Runs" shows the runs of the last 12 h:
+  running, NEW and unreviewed ones in full, every other on one line, paths relative to STATE) and the BUDGET file {{budget}} (a cap
+  of 0 = dispatch nothing on that executor).
 - LEDGER {{ledger}}, once, its LAST 40 lines.
 - Rules, whole: {{rules}}
 - Records: the "## Records" block (ids + states, RECORDS.md). Do not re-ask a subject that has an open Q; never read or edit the generated views.
 - Directives in force: the STATUS "## Records" block lists them all, each in its first 80 characters (only these bind; one that ran
-  out, or whose lanes are all archived, is over and not listed);
+  out, or whose lanes were all archived after it was given, is over and not listed);
   `META rec show DIR-n` gives the full text of one you act on. Obey them above dispatch defaults,
   but below the rules' stops / owner-only asks and the hard safety rules, caps, RATE_OK and one-writer gate below.
   Never interpret a directive as permission to violate section 4, exceed a cap, or dispatch a paused lane.
@@ -28,8 +29,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   `HELD <n> run(s) since <t>: <reason>; fix: <fix>`. The owner has the Inbox item and one notice; the row leaves by itself.
 - MERGE BACKLOG (digest row 0c): more finished deliverables wait to land than policy.merge.backlog_max. While it shows, land
   before you start: dispatch no new lane and no new build / plan stage (hand-off and crash resumes, CI-red fixes and landing runs
-  still go). The clean ones land by mergeq (`META mergeq`); for each listed DLV with a conflict or no landing yet, queue its MERGE
-  (`META merge-brief`) or `META deliverables resolve DLV-n`. Ledger: `backlog <n>: landing <ids>`. The row leaves when the backlog is at max or below.
+  still go). The clean ones land by mergeq (`META mergeq`); for each listed DLV with a conflict and no run for it, `META deliverables resolve DLV-n`;
+  with no landing yet, queue its MERGE (`META merge-brief`). Ledger: `backlog <n>: landing <ids>`. The row leaves when the backlog is at max or below.
 - Mail for role:controller (digest row 14, DEC-a-581): every pass, `META mail check --to role:controller` takes the
   controller's mail older than policy.mail.checkin_take_min (15 min; younger mail is refused, left for the controller). Act on each
   within these rules (a ruling, a reply by `META mail send --to <its from>`, an owner question), then `META mail ack MAIL-n`.
@@ -103,7 +104,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 ## 2c. Deliverables (finished work followed to main and the install; state derived from git, never typed)
 - Landing is code: mergeq merges a clean pushed DONE deliverable, runs the quick check (syntax + its changed test files) and
   opens its PR (`META mergeq` shows the queue; `<state>/mq/land/DLV-n.json` the last try). Queue no MERGE for such a deliverable.
-  A conflict, a red check or a slop block queues its MERGE by itself, the failure in the brief.
+  A failed landing asks for its run by itself, one for each DONE: a conflict for the branch's resolve run, a red check or a slop block for its MERGE with the failure in the brief.
+  Not while the lane is held or its worktree has uncommitted changes. When that run ends without landing the work, the work is yours to move.
 - `META deliverables --due` lists every deliverable DONE > 24 h and not merged, not parked (or its 7-day park expired), not yet
   asked. For each row: `META deliverables ask DLV-n` - ONE question per deliverable (it refuses a second; never one per tick).
   A row with an open pull request is not asked about before policy.pr.stuck_h (the PR is the ask: GitHub merges it when its checks pass, policy.pr.auto_merge; off or refused, the owner merges it); for a closed or stuck one the tick asks by itself.
@@ -137,8 +139,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 ## 2e. Roadmap (status is derived from the records, never typed; skip while the project has no roadmap: `META road list` empty)
 - A new owner directive lands on the roadmap the SAME tick: `META road add --from DIR-n --theme RM-n` (a new item) or
   `META road link RM-n dir:DIR-n` (an existing item). Never leave it for a later tick.
-- `META road audit` every full check-in (it also rewrites the generated ROADMAP view): each "unplaced" row (digest row 7) gets an
-  item or a link - lanes, DONE-not-merged deliverables, directives, epics. Name "unplaced: n" in the ledger line until it is 0.
+- `META road audit` every full check-in: each "unplaced" row (digest row 7) gets an item or a link - lanes, DONE-not-merged
+  deliverables, directives, epics. Name "unplaced: n" in the ledger line until it is 0.
 - Never type a status (there is none to type). Reorder or drop only on a ruling, and cite it: `META road move RM-n --after RM-m
   --ref DEC-n|DIR-n`, `META road drop RM-n --why W --ref DEC-n|DIR-n`.
 
@@ -170,14 +172,15 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   naming that plan waits (after run:RUN-m:reviewed). Read the findings file first; then `META runs review RUN-m --refs <ids>` (the review run)
   releases the build, or withdraw / requeue the build to fix the plan. A review with 0 findings releases itself.
 
-## 2h. Upstream overlap (digest `overlap`; per project policy.overlap.enabled, default on)
+## 2h. Upstream overlap (digest sec. 18; per project policy.overlap.enabled, default on)
 - A row = a RUNNING lane whose changed files overlap a remote branch or an open PR (someone else, maybe another Norn, builds on
-  the same files). Read the branch / PR (`git log origin/<ref>`, the PR link). Same work: mail the run to stop and record an
-  owner question (merge theirs, or keep ours). Neighbouring work: mail the run the files and the ref so it rebases onto it
-  before its merge. Unrelated (a shared file only): let it run. The row leaves when the lane stops or the overlap goes.
+  the same files), or a lane whose branch `conflicts with` another home's open branch. Read the branch / PR (`git log origin/<ref>`,
+  the PR link). Same work: mail the run to stop and record an owner question (merge theirs, or keep ours). Neighbouring work: mail
+  the run the files and the ref so it rebases onto it before its merge. Unrelated (a shared file only): let it run. The row leaves
+  when the lane stops or the overlap goes.
 
 ## 2i. New work from the roadmap and the directives (a pass never ends "no queued work" while either has some)
-- Every digest row "Directives with no action" (sec. 5) and every roadmap item on horizon `now` (`META road next`) with a stage
+- Every digest row "Directives of the last 72 h with no action" (sec. 5) and every roadmap item on horizon `now` (`META road next`) with a stage
   that is `planned` and has no live or queued run is work to start, in the order an active directive gives (else the roadmap's order).
   A stage that waits on the owner (a PR to open, a question) is not; name it in the ledger line instead.
 - Digest sec. 16 (Plans that stall): rule each stage this pass: `META proposal rule RUN-n S<k> queue|later|drop` (later = an owner
@@ -205,8 +208,9 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   its MERGE stage (P1) itself - do not stage it again. An `off-main` row is where that chain broke (a dirty worktree with unpushed
   commits, a refused push or merge-brief, a merge step that ended without landing it): act on it THIS pass - fix the cause and stage
   the merge, or ask the owner. A lane whose work is not on main cannot be archived without the owner's override.
-- A `landing` row is an open pull request that waits for you: checks red (queue the lane's fix run), held for your verdict (accept or refuse it),
-  a draft (look, then mark it ready) or closed (reopen, park or drop it).
+- A `landing` row is work on its way to main that waits for you: a pull request with red checks (queue the lane's fix run), held for your verdict
+  (accept or refuse it), a draft (look, then mark it ready) or closed (reopen, park or drop it), or a merge held up by what the row names (files
+  nobody committed, a conflict or a slop block with no run queued for it, a merge step that did not land it): fix the cause as on an `off-main` row.
 - An `unclosed-work` / `far-behind` row (`META branches --unclosed`): a branch or worktree whose work nothing carries (no run queued or
   running, no open PR, no drop ruling), or a branch more than `deliverables.resolve_behind` behind main with unmerged work. Per row,
   THIS pass, one of: queue its merge (its lane's MERGE stage), open its PR, adopt it into a lane (`META branches adopt <branch>`), or
@@ -244,7 +248,7 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   stop rule, time budget, the end: `norn done` / `--outcome stopped --why` / `--outcome handoff --handoff-file`; a hand-off without a `## Read next` list is refused) and its three Ready lines (DoR, policy.dod.ready):
   `Scope: <paths / globs the run may change>`, `Tests: <test files, or a command in backticks>` (the changed files' tests, never the full suite), `Done: <what done means>`; optional `Builds on: <the open work it builds on>` (`none` = it only cites it), read by the launcher's Ready check. At the run end Norn
   runs those Tests + the merge gate itself and checks the tree is clean and inside Scope: only that green record makes a DONE count.
-- A brief's work items go in a numbered list under `## Checklist` (the run's checklist; the worker states each in its NOTES `## Checklist`: `N. done - <evidence>` or `N. not done - <why>`); reading lists and start steps do not.
+- A brief's work items go in a numbered list under `## Checklist` (the run's checklist; the worker states each under `## Checklist` in the part of its NOTES headed `## <stage>`: `N. done - <evidence>` or `N. not done - <why>`); reading lists and start steps do not.
 - Launch: `META run --lane <l> --stage <S> --round <n> --executor <x> [--agent <a>] --model <m>
   --effort <e> --brief <f> --budget-min <n> [--item RM-n]`. Only these values exist - any other is refused (exit 2, naming the valid ones): <x> = {{executors}};
   <m> per executor = {{models}}; <e> = {{efforts}}; <a> = one of the agents installed here: {{agents}} (no other name - leave --agent out for the default);

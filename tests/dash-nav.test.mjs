@@ -83,7 +83,7 @@ test('the status strip: running (never the machine sum of the caps), usage vs gu
   const none = renderStatus(null, { look: 'classic' });
   assert.match(none, /id="status-strip"/); assert.equal((none.match(/…/g) || []).length, 4);
   const s = { needs_you: 2, running: 2, usage: { weeklyUsed: 40, weeklyStopPct: 95, rate: 0.2, cap: 0.43, guard: 'ok' },
-    checkin: { next: '2030-01-10T12:30:00.000Z', every_min: 30 }, strip: { landed_today: 3, running: 2, parked: 1, questions: 2, queued: 4 } };
+    checkin: { running: false, due: '2030-01-10T12:30:00.000Z' }, strip: { landed_today: 3, running: 2, parked: 1, questions: 2, queued: 4 } };
   const txt = h => h.replace(/<[^>]+>/g, '');
   const c = txt(renderStatus(s, { look: 'classic', project: 'p', now: Date.parse('2030-01-10T12:00:00.000Z') }));
   assert.match(c, /2 running/); assert.doesNotMatch(c, /running \/ 7/, 'never claude cap + codex cap (dash-owner-1123 s.9)'); assert.match(c, /40\.0 % of 95 %/); assert.match(c, /0\.20 %\/h of 0\.43/); assert.match(c, /next check-in/); assert.match(c, /2 need you/);
@@ -117,12 +117,19 @@ test('the header: the cog links Settings, the check-ins status line, the worker 
   } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; }
 });
 
-test("agentSessions: the Claude Code and Codex CLI sessions on the machine, Norn's apart from the others; one per process tree; the desktop app is not a session", () => {
+test("agentSessions: the Claude Code and Codex CLI sessions on the machine, Norn's apart from the others; one per process tree; the desktop apps and their helpers are not sessions", () => {
   assert.equal(agentOf({ name: 'claude.exe', cmd: 'C:\\u\\x\\.local\\bin\\claude.exe -p' }), 'claude');
   assert.equal(agentOf({ name: 'node.exe', cmd: 'node C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js' }), 'claude');
   assert.equal(agentOf({ name: 'Claude.exe', cmd: '"C:\\u\\x\\AppData\\Local\\AnthropicClaude\\app-1.0\\Claude.exe"' }), null, 'the desktop app');
   assert.equal(agentOf({ name: 'codex', cmd: '/usr/bin/codex exec' }), 'codex'); assert.equal(agentOf({ name: 'node', cmd: 'node /x/@openai/codex/bin/codex.js' }), 'codex');
   assert.equal(agentOf({ name: 'node.exe', cmd: 'node server.mjs' }), null);
+  // both apps from the Microsoft Store, open with no session in them: the header counted "outside Norn: Claude 1, Codex 2" for as long as they were open
+  assert.equal(agentOf({ name: 'claude.exe', cmd: '"C:\\Program Files\\WindowsApps\\Claude_19.1.0.0_x64__abc\\app\\claude.exe" ' }), null, 'the Claude app');
+  const codex = '"C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1.0.0_x64__abc\\app\\resources\\codex.exe" -c features.x=true';
+  assert.equal(agentOf({ name: 'codex.exe', cmd: `${codex} app-server --analytics-default-enabled -c features.y=true` }), null, 'the Codex app\'s server');
+  assert.equal(agentOf({ name: 'codex.exe', cmd: `${codex} -c "login=\\"chatgpt\\"" exec-server --concurrent-requests 32` }), null, 'and its other one');
+  assert.equal(agentOf({ name: 'node', cmd: 'node /x/@openai/codex/bin/codex.js app-server' }), null, 'an editor\'s, started through npm');
+  assert.equal(agentOf({ name: 'codex.exe', cmd: `${codex} exec "look at the app-server"` }), 'codex', 'a session whose words name one');
   const procs = [
     { pid: 10, ppid: 1, name: 'node.exe', cmd: 'node engine/bin/supervisor.mjs' },        // a Norn run's supervisor
     { pid: 11, ppid: 10, name: 'claude.exe', cmd: 'claude -p' },                           // its executor: Norn's
@@ -314,6 +321,24 @@ test('the browser: the phone-access icon and the cog share the first header row 
       } finally { await pg.close(); }
     }
   } finally { await f.done(); }
+});
+
+// the synced homes' lines folded at a fixed 1,280 px, but the header needs 1,290 to 1,660 px for them (the project's name, the lane, the look): between, "Run kestrel's tick now" lay over the phone icon
+test('the browser: the synced homes\' lines show where the header has room for them, and fold to their sign where its buttons would run out of their box', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), at = m => new Date(Date.now() - m * 60e3).toISOString(), running = { workers: 1, merge: 0, codex: 0, own: 0 };
+  const home = (home, name) => ({ home, name, running, queued: 0, by_project: [{ project: 'kestrel', running, queued: 0, max: 4, runs: [{ lane: `${home}/api-split`, stage: 'S3', state: 'running', at: at(41) }] }], polled_at: at(5), fetched_at: null, fetch_error: null, stale: false, caps: null });
+  rewrite(f, /^\/api\/strip\b/, d => ({ ...d, headcount: { ...d.headcount, homes: [home('b', 'laptop'), home('c', 'tower')] } }));
+  const pg = await openPage([2000, 900]), click = q => pg.ev(`document.querySelector('${q}').click(), true`), width = w => pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+  const seen = () => pg.ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50)))).then(() => { const b = document.querySelector('#ckbox'), shown = q => !!document.querySelector(q).getClientRects().length; return { lines: shown('.wsync .wsh'), sign: shown('.wsync .wsc'), past: b.scrollWidth - b.clientWidth }; })`);
+  // the window's width less the free room in the header and what the status can still give: other fonts, another number
+  const need = `(() => { const r = q => document.querySelector(q).getBoundingClientRect(), least = parseFloat(getComputedStyle(document.querySelector('#status')).minWidth); return Math.ceil(innerWidth - (r('#orc').left - r('#workers').right - 12) - (r('#status').width - least)); })()`;
+  try {
+    await width(2000); await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=norn`, 90000); assert.ok(await pg.until(`document.querySelectorAll('.wsync .wsh').length === 2 && !document.querySelector('#orc').hidden`, 30000));
+    await click('#cwin .cw-head [data-cw=minimized]'); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, '2,000 px: the lines');
+    const px = await pg.ev(need); await width(px + 20); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, `${px} px is what it needs: 20 px more, the lines`);
+    await width(px - 20); assert.deepEqual(await seen(), { lines: false, sign: true, past: 0 }, `${px} px is what it needs: 20 px less, the sign alone, and the buttons inside their box`);
+    await click('#cwin .cw-bar'); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, 'the chat docked: the header wraps, the lines have room again');
+  } finally { await pg.close(); await f.done(); }
 });
 
 // ui-pass S2 round 4: the box has its own breakpoint - the bar from 900 px of page up (208 px), the More sheet below (the desktop dropdown

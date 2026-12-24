@@ -45,11 +45,11 @@ test('held-reply: the Inbox line of a reply on a held lane names the holder and 
 
 test('held-reply: a lane that is not held, or a hold that ended, reads as today', () => {
   const { s, q } = setup({ held: false });
-  assert.match(line(s, q, T0 + 6 * MIN), /^Not seen yet: the controller is not connected\. Waiting for a check-in to start · next check-in due /);
+  assert.match(line(s, q, T0 + 6 * MIN), /^Not seen yet\. Waiting for a check-in to start · next check-in due /);
   const h = setup();
   assert.equal(line(h.s, h.q, T0 + 61 * MIN), line(h.s, h.q, T0 + 61 * MIN, false), 'the hold ended at T0 + 60 min: the check-in line (here overdue)');
   rec(h.s, { kind: 'lane', ev: 'release', id: 'L:water', by: 'controller', data: { why: 'done' } }, T0 + 10 * MIN);
-  assert.match(line(h.s, h.q, T0 + 11 * MIN), /^Not seen yet: the controller is not connected\. Waiting for a check-in to start/, 'released');
+  assert.match(line(h.s, h.q, T0 + 11 * MIN), /^Not seen yet\. Waiting for a check-in to start/, 'released');
   // the page re-words the line each second from data-reply: a hold that ends while it is open reads as the check-in line
   const a = { since: iso(T0 + MIN), runs: [], due: DUE }, r0 = answererOf(a), rh = answererOf({ ...a, hold: { who: 'the owner', until: iso(T0 + 60 * MIN), why: null } });
   assert.match(replyParts(rh, T0 + 59 * MIN, STALE).html, /^the owner holds this lane/);
@@ -67,7 +67,7 @@ test('held-reply: heldReplies lists each waiting reply on a held lane; a reply i
 test('held-reply: the digest and norn status list the reply for the holder (id, lane, who, minutes waiting)', () => {
   const { s, q } = setup(), now = T0 + 13 * MIN;
   const d = renderDigest(digest(s, { name: 'demo', state: s }, { now, git: () => '', dlv: [], evalAfter: () => ({ met: null, gone: false }), ready: [] }));
-  const row = new RegExp(`${q}.*water.*the controller chat.*12 min`);
+  const row = new RegExp(`${q}.*water.*the controller chat.*12 min.*the holder replies: norn rec reply ${q} --text T`);
   assert.match(d, row, d);
   const st = buildStatus({ state: s, project: 'demo', budget: {}, projectsDir: path.join(s, 'none'), usageJson: {}, cacheFile: path.join(s, 'uc.json'), now: new Date(now) });
   assert.match(st.text, row, st.text);

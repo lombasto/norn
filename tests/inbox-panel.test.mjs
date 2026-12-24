@@ -12,6 +12,7 @@ import { acts, proseKeys } from '../engine/dash/pages/inbox-acts.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
+process.env.TZ = 'UTC';   // a row names a local time
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 const NOW = Date.parse('2026-12-07T11:00:00Z'), ctx = { now: NOW, sanitize: x => x, projects: [], project: 'p' };
 const Q = { type: 'question', id: 'Q-4', project: 'p', lane: 'gen', title: 'which door', created: '2026-12-07T10:00:00Z', options: [{ key: 'a', text: 'one door' }, { key: 'b', text: 'two doors', cost: '1 h' }], recommend: { key: 'a', why: 'small', from: 'source' },
@@ -207,6 +208,15 @@ test('B3 an Orders row: the order\'s words first, the "Owner <date> ... verbatim
   const o = inboxPanel('orders', { orders: [{ id: 'DIR-7', text: "Owner 12-02 ~7:35 PM CST, Norn chat, verbatim: 'land green lanes without asking'", created: '2026-12-02T10:00:00Z' }, { id: 'DIR-8', text: 'keep it short' }] }, ctx);
   assert.match(o, /DIR-7[^]*?land green lanes without asking - Owner 12-02 ~7:35 PM CST, Norn chat, verbatim</);
   assert.match(o, /DIR-8[^]*?keep it short</, 'an order with no preamble as written');
+  // "Your standing orders" stood over one-time orders carried out two and three weeks before (23 December): nobody had closed them, and that is all the list knows
+  assert.match(o, /<h4>Your newest orders that nobody closed<\/h4>/); assert.match(inboxPanel('orders', {}, ctx), />no open order</);
+});
+
+// an order given at 20:58 in Chicago on the 16th stood in the list with "12-17", the day of the UTC text, above rulings in his own time
+test('an Orders row says when he gave the order in the reader\'s own time, as the rulings beside it do', () => {
+  process.env.TZ = 'America/Chicago';
+  try { assert.match(inboxPanel('orders', { orders: [{ id: 'DIR-7', text: 'keep it short', created: '2026-12-17T02:58:34Z' }] }, ctx), /DIR-7<\/a>[^]*?>(2026-)?12-16 20:58</); }
+  finally { process.env.TZ = 'UTC'; }
 });
 
 test('B3 CHOICE 7: in the window a card has a plain 2 px edge; one that waits for an answer a 6 px --bad band; a note none', () => {

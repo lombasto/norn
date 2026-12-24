@@ -109,17 +109,19 @@ test('setup writes the profile budget when none exists (none named = try-it, the
   assert.deepEqual(b, profileBudget(getProfile('try-it'), { found: ['claude'] }));
   for (const [k, v] of Object.entries(STARTER_CAPS)) assert.equal(b[k], v, `the starter caps are try-it's: ${k}`);
   assert.match(r.out, /wrote .*budget\.json \(starter caps: 1 Claude worker, 0 Codex, weekly stop 50 %, rate cap 0\.3 %\/h/);
-  assert.match(r.out, /profile try-it: no scheduled check-ins - run `norn tick` by hand/);
+  assert.match(r.out, /profile try-it: schedules no check-ins - run `norn tick` by hand/);
   assert.equal(a.machine().scheduler.interval_min, 15, 'no profile named: the discovered interval');
   const s = sandbox(), x = s.run('setup', '--non-interactive', '--no-scheduler', '--profile', 'solo', '--cost', 'cheap');
   assert.equal(x.code, 0, x.err + x.out);
   assert.deepEqual(JSON.parse(fs.readFileSync(s.budgetFile, 'utf8')), profileBudget(getProfile('solo'), { found: ['claude'], cost: 'cheap' }));
   assert.match(x.out, /profile solo, cost cheap/);
-  assert.match(x.out, /profile solo: check-ins every 15 min - install the scheduler with: norn sched install/);
+  assert.match(x.out, /profile solo: a tick every 15 min, which starts a check-in when one is due - install the scheduler with: norn sched install/);
   assert.equal(s.machine().scheduler.interval_min, 15);
   const t = sandbox();   // a named profile sets a new machine's interval
   assert.equal(t.run('setup', '--non-interactive', '--no-scheduler', '--profile', 'try-it').code, 0);
   assert.equal(t.machine().scheduler.interval_min, 30);
+  const again = t.run('setup', '--non-interactive', '--no-scheduler', '--profile', 'heavy');   // an install keeps its interval: the line said the profile's 15
+  assert.equal(t.machine().scheduler.interval_min, 30); assert.match(again.out, /profile heavy: a tick every 30 min, which starts a check-in when one is due - install the scheduler with: norn sched install/);
 });
 
 test('setup with an existing budget: no --profile = byte-identical ("kept"); an explicit --profile merges only the profile keys and keeps a backup', () => {
@@ -167,7 +169,7 @@ test('profiles are data: try-it (the default), solo, heavy; each sets every requ
   for (const p of profiles) {
     for (const k of [...REQUIRED_CAPS, 'checkin_model', 'checkin_effort']) assert.ok({ ...p.budget, ...p.codex }[k] !== undefined, `${p.name} sets ${k}`);
     assert.equal(typeof p.scheduler.on, 'boolean'); assert.ok(Number.isInteger(p.scheduler.interval_min));
-    assert.ok(p.label && p.summary, `${p.name} has a label + summary`);
+    assert.ok(p.label, `${p.name} has a label`);
     for (const c of Object.keys(p.routing)) assert.ok(Object.hasOwn(WORK_CLASSES, c), `${p.name} routes a known class ${c}`);
   }
   assert.deepEqual(Object.keys(cost).sort(), [...COSTS].sort(), 'every cost has its model / effort table');
@@ -212,10 +214,9 @@ test('profileChanges = Settings keys only (every key a real Settings row) and va
       assert.ok(rows[k], `${p.name}: ${k} is a Settings row`);
       if (rows[k].type === 'enum') assert.ok(rows[k].options.includes(v), `${p.name}: ${k}=${v} in ${rows[k].options}`);
     }
-    assert.equal(ch['policy.cadence.checkin_interval_min'], p.scheduler.interval_min);
   }
   for (const k of BASIC_KEYS) assert.ok(rows[k], `basic ${k} is a Settings row`);
-  for (const k of [...REQUIRED_CAPS, 'checkin_model', 'checkin_effort', 'policy.cadence.checkin_interval_min']) assert.ok(BASIC_KEYS.includes(k), `basic has ${k}`);
+  for (const k of [...REQUIRED_CAPS, 'checkin_model', 'checkin_effort']) assert.ok(BASIC_KEYS.includes(k), `basic has ${k}`);
 });
 
 test('install never overwrites an unmanaged file that differs', () => {

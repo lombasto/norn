@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { buildFixture, tickBench, benchFile, SIZES, BUSY_PCT } from '../engine/lib/dashbench.mjs';
 import { noteCpu, cpuLogFile } from '../engine/lib/cpu.mjs';
-import { speedwatch, decayOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { speedwatch, decayOf, leadOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { breachWords, openBreaches } from '../engine/lib/speedfix.mjs';
 import { loadState, readEvents, recordsFile } from '../engine/lib/records.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), BENCH = path.join(REPO, 'engine', 'bin', 'dash-bench.mjs');
@@ -130,4 +131,20 @@ test('row 7: a newer run that judged a route and found nothing over ends its bre
     now += H; run(3, 100, 4); assert.deepEqual(await open(), []); await sw.flushed();
     assert.deepEqual(fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(r => [r.ev, r.budget]), [['open', 'decay /api/lanes'], ['clear', 'decay /api/lanes']], 'one open and one clear row');
   } finally { await sw.stop(); }
+});
+
+// live: the header read "slow: deliverables 15 ms (budget 12 ms)" and the Inbox "15.1 ms now (budget 12.1 ms)": last night's time on the bench's sample, 25 % over the
+// route's own week, by day and with a budget of 100 ms
+test('row 8: a route the bench found slower is not "slow" now; the Inbox and the digest say what the bench measured, when, and against what', async () => {
+  const dir = mkTmp('meta-bench-w-'), file = path.join(dir, 'local', 'dash-speed.jsonl'), odd = history(4, 9.1, 13.6).map((x, i) => (i % 4 === 0 && x.route === '/api/lanes' && x.median_ms === 9.1 ? { ...x, median_ms: 9.2 } : x));
+  const says = 'daily bench: /api/lanes median 13.6 ms, more than 25 % over its 7-day median 9.15 ms', ran = new Date(T0).toISOString(), watch = () => speedwatch({ file, evalMs: 0, clock: () => T0 + 6 * 36e5, tickClock: () => 0, cpuClock: () => 0 });
+  fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(benchFile(dir), odd.map(r => JSON.stringify(r) + '\n').join(''));
+  for (const at of ['found', 'read back after a restart']) {
+    const sw = watch();
+    try { await sw.ready; if (at === 'found') await sw.decay(); sw.evaluate({ count: 6000, p99: 1, max: 1, over: 0 }); assert.deepEqual([sw.strip().state, breachWords(leadOf(sw.breaches())), leadOf(sw.breaches()).run], ['ok', says, ran], at); } finally { await sw.stop(); }
+    assert.deepEqual(openBreaches(file).map(b => [breachWords(b), b.measured_at]), [[says, ran]], `the digest, ${at}`);
+  }
+  // a later bench's row carries its own words: the log keeps the first one's `open` row
+  fs.appendFileSync(file, JSON.stringify({ ev: 'still', at: ran, budget: 'decay /api/lanes', route: '/api/lanes', value: 20, limit: 11.5, unit: 'ms', why: '/api/lanes median 20 ms, more than 25 % over its 7-day median 9.15 ms', run: ran, worst: 20 }) + '\n');
+  assert.equal(breachWords(openBreaches(file)[0]), 'daily bench: /api/lanes median 20 ms, more than 25 % over its 7-day median 9.15 ms');
 });

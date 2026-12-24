@@ -1,5 +1,5 @@
-// NORN-WATCH S1 (DIR-83, DEC-684): `norn digest` - the level-triggered resume digest. A row is in the digest while its STATE needs
-// action and leaves only when the target state is reached, never because someone looked at it. Temp state dirs + fake git only.
+// NORN-WATCH S1 (DIR-83, DEC-684): `norn digest` - the resume digest. A row is in it while its STATE needs action (one about an ended run
+// or a directive for 72 h at most), never gone because someone looked at it. Temp state dirs + fake git only.
 // `norn status` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
 // reads: engine/lib/status.mjs
 import test from 'node:test';
@@ -10,9 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, recordsFile, loadState } from '../engine/lib/records.mjs';
 import { plansProbe } from '../engine/lib/proposals.mjs';
-import { digest, tryDigest } from '../engine/lib/digest.mjs';
+import { digest, digestIds, tryDigest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { sendMail, checkMail, ackMail } from '../engine/lib/mail.mjs';
+import { homesStatus } from '../engine/lib/sync.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -142,6 +143,15 @@ test('digest sec 3 + 5: owner_only open questions first (oldest first), then ope
   assert.deepEqual(ids(dg(state).sections.directives), []);
 });
 
+// one given to a lane three days after its archive read as over from its first minute, so no check-in would have been told of it (17 December)
+test('digest sec 5: an order given to a lane before its archive is over; one given after it is listed until somebody acts on it', () => {
+  const state = path.join(tmp('meta-dg4o-'), 'state', 'demo'), rec = (e, min) => record(state, e, { now: at(min), run: null }).id;
+  const order = (text, min) => rec({ kind: 'directive', ev: 'create', by: 'owner', data: { text, via: 'chat', scope: ['x'] } }, min);
+  rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } }, 0);
+  order('land it by hand', 10); rec({ kind: 'lane', ev: 'archive', id: 'L:x', by: 'owner', data: { why: 'landed' } }, 20); const after = order('take its last change out again', 30);
+  assert.deepEqual(ids(dg(state).sections.directives), [after]);
+});
+
 test('digest sec 2: a queued run is listed with its after / inputs; renderDigest names every section and row', () => {
   const state = path.join(tmp('meta-dg5-'), 'state', 'demo');
   const qd = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'meta-b', not_before: null, after: [{ kind: 'q', id: 'Q-9', state: 'answered' }], inputs: ['DLV-3'] } }, { now: at(0), run: null });
@@ -149,8 +159,18 @@ test('digest sec 2: a queued run is listed with its after / inputs; renderDigest
   assert.deepEqual(ids(d.sections.queued), [qd.id]);
   assert.deepEqual(d.sections.queued[0].inputs, ['DLV-3']);
   const text = renderDigest(d);
-  for (const h of ['Finished, not on main', 'Queued + triggers', 'Questions', 'Ended without a clean successor', 'Directives with no action']) assert.match(text, new RegExp(h.replace(/[+]/g, '\\+')));
+  for (const h of ['Finished, not on main', 'Queued + triggers', 'Questions', 'Ended in the last 72 h without a clean successor', 'Directives of the last 72 h with no action']) assert.match(text, new RegExp(h.replace(/[+]/g, '\\+')));
   assert.match(text, new RegExp(qd.id));
+});
+
+// "Directives with no action (0) - (none)" stood there while 32 orders in force had none, under a title that said a row leaves only when its target state is reached
+test('renderDigest: a section that looks back 72 h says so, and the title does not promise that a row stays until it is settled', () => {
+  const state = path.join(tmp('meta-dg5w-'), 'state', 'demo'), w = start(state, 0, { lane: 'l-old', stage: 'S1' }), DONE = start(state, 0, { lane: 'l-done', stage: 'S1' });
+  end(state, w.id, 30, { outcome: 'crash', exit: 1 }); end(state, DONE.id, 30, { branch: 'feat/old' });
+  record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'an order nobody acted on', via: 'chat' } }, { now: at(30), run: null });
+  const L = renderDigest(dg(state, { min: 74 * 60 })).split('\n').filter(l => !l.startsWith('- '));
+  assert.deepEqual([L[0], L[1], ...L.slice(4, 6)], ['## Digest 2026-11-12T02:00Z (from the records now; reading a row does not clear it)',
+    '### 1 Finished, not on main (runs: the last 72 h) (0)', '### 4 Ended in the last 72 h without a clean successor (0)', '### 5 Directives of the last 72 h with no action (0)']);
 });
 
 test('digest replay: the 11-09 records (anonymised replay fixture: synthetic prose, real shape / ids / times) list RUN-1604/1636/1637/1638/1640 and DLV-19 as finished, not on main', () => {
@@ -181,7 +201,7 @@ test('norn digest --state D [--json]: the CLI prints the digest (read-only: no r
   assert.deepEqual(JSON.parse(r.stdout).sections.ended.map(x => x.id), [w.id]);
   const t = spawnSync(process.execPath, [META, 'digest', '--state', state], { encoding: 'utf8', env });
   assert.equal(t.status, 0, t.stderr);
-  assert.match(t.stdout, /Ended without a clean successor/);
+  assert.match(t.stdout, /without a clean successor/);
   const h = spawnSync(process.execPath, [META, 'digest', '--state', state, '--hook'], { encoding: 'utf8', env });
   assert.equal(h.status, 0, h.stderr);
   assert.equal(JSON.parse(h.stdout).hookSpecificOutput.hookEventName, 'SessionStart');
@@ -269,9 +289,9 @@ test('digest collisions: each open row carries the real command - the remedy whe
   const row = (col, kind, grade, remedy) => ({ col, kind, grade, verdict: 'warn', lane: 'web-runs', run: null, other: 'web-nav', why: 'synthetic', files: [], files_n: 0, pick: { remedy, why: 'w' } });
   fs.writeFileSync(path.join(d, 'collide.json'), JSON.stringify({ at: new Date().toISOString(), rows: [row('COL-1', 'territory', 'covers', 'narrow'), row('COL-2', 'territory', 'exclusive', 'narrow'), row('COL-3', 'item', null, 'fold'), row('COL-4', 'item', null, 'part')], handled: [], wide: [] }));
   const dos = p => digest(d, p).sections.collisions.map(r => r.do);
-  assert.deepEqual(dos({}), ['META collide narrow COL-1 --as checkin --why W', 'META collide ask COL-2 --want narrow --as checkin --why W',
-    'META collide ask COL-3 --want fold --as checkin --why W', 'META collide part COL-4 --as checkin --why W']);
-  assert.equal(dos({ policy: { collide: { apply_by: { exclusive: { narrow: 'checkin' } } } } })[1], 'META collide narrow COL-2 --as checkin --why W', 'apply_by lowers the cell');
+  assert.deepEqual(dos({}), ['norn collide narrow COL-1 --as checkin --why W', 'norn collide ask COL-2 --want narrow --as checkin --why W',
+    'norn collide ask COL-3 --want fold --as checkin --why W', 'norn collide part COL-4 --as checkin --why W']);
+  assert.equal(dos({ policy: { collide: { apply_by: { exclusive: { narrow: 'checkin' } } } } })[1], 'norn collide narrow COL-2 --as checkin --why W', 'apply_by lowers the cell');
 });
 
 // HOME-MAIL S2 (REPORT 3.2): mail waiting for this home's controller is a row with its age until the ack
@@ -294,33 +314,47 @@ test('digest mail: each unacked mail for role:controller@<own home> is a row wit
   assert.equal(mailRows(), undefined, 'the row leaves at the ack');
 });
 
-// HOME-MAIL S3 (REPORT 3.3): a broken sync rule (a home's heartbeat past 15 min, our mail unacked past 30) is a row while it holds
-test('digest sync: a stale heartbeat of home b and our mail unacked there are rows; a fresh receipt clears its row', () => {
-  const t = tmp('meta-digest-sync-'), a = path.join(t, 'a');
-  fs.mkdirSync(path.join(a, 'homes', 'b'), { recursive: true }); fs.writeFileSync(path.join(a, 'home.json'), JSON.stringify({ id: 'a', bare_home: 'a' }));
-  const m = sendMail(a, { by: 'controller', to: 'role:controller@b', subject: 'ping', body: 'x' }), T = Date.parse(m.ts) + 40 * 60000;
+// HOME-MAIL S3 (REPORT 3.3): a broken sync rule (a home's heartbeat past 30 min, our mail unacked past 30) is a row while it holds
+test('digest sync: a silent home is a row, its late mails are one row together with the unread ones counted, and the text prints both; a fresh receipt clears its row', () => {
+  const t = tmp('meta-digest-sync-'), [a, b] = ['a', 'b'].map(id => { const s = path.join(t, id); fs.mkdirSync(path.join(s, 'homes', id === 'a' ? 'b' : 'a'), { recursive: true }); fs.writeFileSync(path.join(s, 'home.json'), JSON.stringify({ id, bare_home: 'a' })); return s; });
+  const send = subject => sendMail(a, { by: 'controller', to: 'role:controller@b', subject, body: 'x' }), copy = (from, to, id) => fs.copyFileSync(path.join(from, 'mail.jsonl'), path.join(to, 'homes', id, 'mail.jsonl'));
+  const read = send('read there'); copy(a, b, 'a'); checkMail(b, { by: 'controller', to: 'role:controller', via: 'cli' }); copy(b, a, 'b');
+  const m = send('ping'), T = Date.parse(m.ts) + 40 * 60000;
   const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const seen = (ms, held = {}) => fs.writeFileSync(path.join(a, 'homes', 'b', 'seen.json'), JSON.stringify({ polled_at: iso(ms), held }));
   fs.writeFileSync(path.join(a, 'seen.json'), JSON.stringify({ polled_at: iso(T), held: {} }));
-  seen(T - 20 * 60000);
-  const rows = () => digest(a, {}, { now: T, git: fakeGit(), dlv: [] }).sections.sync;
-  assert.deepEqual(rows().map(r => [r.rule, r.home, r.id ?? null]), [['heartbeat', 'b', null], ['mail', 'b', m.id]]);
-  const [hb, ml] = rows();
-  assert.match(hb.why, /^home b: heartbeat 20 min old/);
-  assert.ok(ml.what === `${m.id} to role:controller@b unacked 40 min`, ml.what);
+  seen(T - 35 * 60000);
+  const dig = () => digest(a, {}, { now: T, git: fakeGit(), dlv: [] }), late = () => homesStatus(a, { now: T }).broken.filter(r => r.rule === 'mail').map(r => r.why);
+  const mails = '- home b: 2 mails of ours not acknowledged there in time (1 of them unread), the oldest 0.7 h: norn sync status names them';
+  const L = renderDigest(dig()).split('\n'), h = L.indexOf('### 19 Sync between homes (2)');
+  assert.ok(h > 0 && L[h + 1].startsWith('- home b: heartbeat 35 min old (last polled ') && L[h + 2] === mails, L.join('\n'));
+  assert.deepEqual(digestIds(dig()).sync, ['b heartbeat', 'b mail']);
   seen(T, { a: { 'mail.jsonl': m.seq } });
-  assert.deepEqual(rows().map(r => r.rule), ['mail'], 'fresh heartbeat: that row leaves');
-  assert.match(rows()[0].why, /b holds it/);
+  assert.deepEqual(dig().sections.sync.map(r => `- ${r.why}`), [mails], 'fresh heartbeat: that row leaves');
+  assert.match(late()[0], new RegExp(`^${read.id} to role:controller@b unacked 40 min .*delivered at b, not acked$`)); assert.match(late()[1], /b holds it/);
   fs.rmSync(path.join(a, 'homes', 'b', 'seen.json'));
-  assert.match(rows()[0].why, /b sends no receipts/);
+  assert.match(late()[1], /b sends no receipts/);
+});
+
+// norn_boot's JSON held "speed": [null, null, ...], 112 mail ids of one home and three keys of which no text says what they mean; CHECKIN.md 2h asked for an act on rows no text printed
+test('the boot digest names each row, a section that only `norn digest --json` words is not in it, and every section the check-in prompt names is printed under its number', () => {
+  const none = ['held', 'hold', 'stranded', 'backlog', 'finished', 'queued', 'questions', 'ended', 'directives', 'ci', 'roadmap', 'guard', 'slop', 'advice', 'critique', 'dupdirs', 'lanes', 'stalled', 'stale_decisions', 'split', 'overlap', 'sync'];
+  const breach = path.join(tmp('meta-dgs-'), 'dash-speed.jsonl'), at0 = '2026-11-09T00:00:00.000Z';
+  fs.writeFileSync(breach, JSON.stringify({ ev: 'open', at: at0, budget: '/api/lanes p95_ms', route: '/api/lanes', value: 90, limit: 50, unit: 'ms', since: at0 }) + '\n');
+  const { speed } = digest(path.join(tmp('meta-dgs-'), 'state', 'demo'), {}, { now: T0 + 60000, git: fakeGit(), dlv: [], speedFile: breach }).sections, row = id => [{ id, why: 'w' }];
+  const d = { project: 'demo', at: at0, window_h: 72, sections: { ...Object.fromEntries(none.map(k => [k, []])), speed, claims: row('work/demo/b/x.json'), homes: row('Q-a-9'), collisions: row('COL-1'), mail: [{ ...row('MAIL-1')[0], to: 'role:controller' }] } };
+  assert.deepEqual(digestIds(d), { ...Object.fromEntries(none.map(k => [k, []])), speed: ['/api/lanes p95_ms'], mail: ['MAIL-1'] });
+  const printed = [...renderDigest(d).matchAll(/^### (\d+[a-z]?) (.+?) \(\d+\)$/gm)].map(m => m[1]), prompt = fs.readFileSync(path.join(HERE, '..', 'engine', 'prompts', 'CHECKIN.md'), 'utf8');
+  assert.match(prompt, /## 2h\. Upstream overlap \(digest sec\. 18;/); assert.ok(printed.includes('18'), String(printed));
+  assert.deepEqual([...prompt.matchAll(/digest (?:sec\.|rows?) (\d+[a-z]?)\b/gi)].map(m => m[1]).filter(n => !printed.includes(n)), []);
 });
 
 test('renderDigest prints the stale_decisions section (RM-a-58): id, title, the changed path, sha and age, in the order given', () => {
-  const d = { project: 'demo', at: '2026-11-09T00:00:00Z', sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
+  const d = { project: 'demo', at: '2026-11-09T00:00:00Z', window_h: 72, sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
     stale_decisions: [{ id: 'DEC-9', title: 'newer rule? -> keep', lane: 'x', stale_at: '2026-11-08T20:00:00Z', age_h: 4, path: 'engine/a.mjs', sha: 'abc123def456' },
       { id: 'DEC-3', title: 'older rule? -> cut', lane: null, stale_at: '2026-11-07T00:00:00Z', age_h: 48, path: 'docs/x.md', sha: '0123456789ab' }] } };
   const text = renderDigest(d), L = text.split('\n');
-  const h = L.findIndex(l => /^### \d+ Decisions gone stale.* \(2\)$/.test(l));
+  const h = L.indexOf('### 15 Decisions gone stale in the last 72 h (a governed path changed on main since) (2)');
   assert.ok(h >= 0, text);
   assert.equal(L[h + 1], '- DEC-9 stale: engine/a.mjs changed in abc123def456 (4 h ago): newer rule? -> keep');
   assert.equal(L[h + 2], '- DEC-3 stale: docs/x.md changed in 0123456789ab (48 h ago): older rule? -> cut');
@@ -329,7 +363,7 @@ test('renderDigest prints the stale_decisions section (RM-a-58): id, title, the 
 
 // usage-context S5b (RM-a-102): the split? rows (digest.mjs splitRows) printed as sec. 17: id, lane, stage and the row's line; only while any
 test('renderDigest prints the split section (S5b): id, lane, stage and line under 17 Stages worth splitting; none, no heading', () => {
-  const d = { project: 'demo', at: '2026-12-08T00:00:00Z', sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
+  const d = { project: 'demo', at: '2026-12-08T00:00:00Z', window_h: 72, sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
     split: [{ id: 'RUN-7', lane: 'big', stage: 'S2', median: 90, p75: 140, split_turns: 120, basis: 'lane+stage', peers: ['RUN-3', 'RUN-5'], line: 'split? p75 140 turns > 120 (peers RUN-3, RUN-5)' }] } };
   const text = renderDigest(d), L = text.split('\n'), h = L.indexOf('### 17 Stages worth splitting (split?) (1)');
   assert.ok(h >= 0, text);

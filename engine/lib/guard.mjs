@@ -188,8 +188,8 @@ export function guardScan(state, p = {}, o = {}) {
   return { at, policy: G, runs: out };
 }
 
-// a records error throws (the tick logs it): read as none, the watch would close every alarm as "run gone" or raise each one again
-const guards = state => Object.values(fold(readEvents(recordsFile(state, 'guard'))).items);
+/** every GRD record. A records error throws (the tick logs it): read as none, the watch would close every alarm as "run gone" or raise each one again */
+export const guards = state => Object.values(fold(readEvents(recordsFile(state, 'guard'))).items);
 /** open GRD records (the digest rows) */
 export const openGuards = state => guards(state).filter(g => g.state === 'open');
 

@@ -100,7 +100,7 @@ test('digest: "Q-n open, possibly answered by DEC-m" - same lane, later DEC, own
   const dec = legacyDec(s);
   const rows = dg(s).sections.questions;
   assert.equal(rows.find(r => r.id === q).answered_by, dec);
-  assert.match(renderDigest(dg(s)), new RegExp(`${q} open, possibly answered by ${dec}`));
+  assert.match(renderDigest(dg(s)), new RegExp(`${q} open, possibly answered by ${dec} .*close it with norn rec answer ${q} --from ${dec}, or norn rec not-an-answer ${dec} --q ${q}`));
   // the Q's evidence path alone (no owner words) also matches
   const b = setup();
   const d2 = legacyDec(b.s, { lane: 'night', question: 'night default', choice: 'physical + night vision', why: 'from sheet-night-coast.png' });

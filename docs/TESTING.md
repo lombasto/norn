@@ -198,7 +198,7 @@ point back here.
 
 `norn tests index` writes one index (`<state>/tests/cases.json`, `impact.json`) for every runner a repo has; each case and each test
 row names its `runner` (`node:test`, `pytest`, `cargo`). The tick starts it for a pytest suite as for a node:test one (a cargo index, once
-made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and cargo part:
+made by hand, is kept at HEAD), when HEAD moves and when norn-code's store schema does. engine/lib/testimpact.mjs finds the pytest and cargo part:
 
 - **Discovery.** pytest: the files `test_*.py` / `*_test.py`, their module-level `test*` functions and the `test*` methods of `Test*`
   classes (nested too), id = the pytest node id (`file::Class::test_x`). cargo: every `#[test]` / `#[<path>::test]` function in a
@@ -209,7 +209,10 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   package `__init__.py` reached only by its implicit `package-init` edge (a test imports `pkg.a`, so the package's `__init__.py` runs) is covered
   but is a leaf: what it re-exports is not pulled in. One a test imports itself (`from pkg import B`) is walked as usual. Each source
   lists its tests nearest first. Every test row says `basis: 'inferred'` (static imports); `measured` is kept for a coverage report,
-  not built. impact.json carries the graph's commit (`graph`), or `graph: { na: why }` when the graph cannot be had.
+  not built. impact.json carries the graph's schema and commit (`graph`), or `graph: { v, na: why }` when the graph cannot be had.
+- **Covered, not covered.** The two counts of `norn tests index` and of the Impact view are of source files: code alone, no file that
+  holds tests itself, no helper of a test, no fixture. A doc or a picture a test reads is in `sources`, so it can be picked, and is
+  not counted.
 - **Commands per group.** pytest: one `<python> -m pytest <node ids>` per pytest root (the folder of the nearest pytest.ini /
   pyproject.toml / tox.ini / setup.cfg). `<python>` is the project's own interpreter: the first word of its merge gate command when
   that is a python, else its `.venv`'s, else the `python` on PATH; the output says which (`pytest runs on ... (from ...)`). cargo: `cargo test -p <crate>` with `--test <x>` for an integration test, `--bin <x>`,
@@ -256,7 +259,7 @@ carries `file`; xunit2 has no `file` and gives no row). In the workflow, two add
 `path` is from the top of the repository, not the step's `working-directory`. Norn needs nothing else: project.json's `ci: {repo}`
 (the same key as the `CI main:` line; `ci.workflow` when the workflow's file is neither `ci.yml` nor named after the project).
 
-- `norn tests ci-sync --project P` (the tick starts it every 10 minutes for a project with `ci`; engine/lib/ciwatch.mjs `ciJunit`)
+- `norn tests ci-sync --project P` (the tick starts it at each pass, at most every 10 minutes, for a project with `ci`; engine/lib/ciwatch.mjs `ciJunit`)
   lists the workflow's last 30 runs, reads each completed run of main or of a pull request once, newest first, at most 3 per call
   (a first sync of a long history spreads over ticks), with `gh run download <run> --name norn-junit` into a folder under `<temp>/norn` it then
   removes (never a repo). A run without the artifact (never uploaded, or deleted by GitHub after its retention time) is remembered and
@@ -267,6 +270,7 @@ carries `file`; xunit2 has no `file` and gives no row). In the workflow, two add
 - The runner is another machine: its times are never in one median with this machine's. The Tests tab shows them apart (Suite: CI
   last and CI runs per test; the test's drawer: its CI runs; Run time: the last CI run of main, its slowest files and tests first).
   pytest writes one time per case, setup and teardown included: no split is shown.
-- `times.json` (the fastest-first order of `norn tests run`) reads this machine's `ran` rows of the cache log only, never a CI row.
+- `times.json` (the fastest-first order of `norn tests run`) reads this machine's `ran` rows of the cache log only, never a CI row. It
+  also holds how many cases and test files `cases.json` has: the two numbers at the top of the Tests tab.
 - A project with no time at all says why in one line on Suite (no run here and no CI run read; or its workflow uploads no
   `norn-junit` artifact) instead of a row of zeros per test.

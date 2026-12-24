@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { handle, context } from '../engine/lib/mcp.mjs';
-import { tierOf } from '../engine/lib/chatact.mjs';
+import { tierOf, drain } from '../engine/lib/chatact.mjs';
 import { remindAt, fireDue, eventsSince } from '../engine/lib/chatevents.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { record, loadState, readEvents, recordsFile } from '../engine/lib/records.mjs';
@@ -29,6 +29,9 @@ test('H4 norn_remind { in | at, text } writes a reminder record (the controller,
   assert.deepEqual([rem.by, rem.data.via, rem.data.text], ['controller', 'chat:chat', 're-evaluate the rate hold']);
   assert.ok(Math.abs(Date.parse(rem.data.at) - (t0 + 360 * MIN)) < 2 * MIN, rem.data.at);
   assert.match(txt(r), new RegExp(`${rem.id} .*${rem.data.at}`));
+  // the owner's card: "looks again at 2026-12-16T19:56:33Z" stood there, six hours off what their clock would show
+  const at = new Date(rem.data.at), two = k => String(k).padStart(2, '0');
+  assert.deepEqual((await drain(s)).filter(l => l.kind === 'done').map(l => l.title), [`${rem.id}: the controller looks again on ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} at ${two(at.getHours())}:${two(at.getMinutes())}`]);
   for (const a of [{ in: '6h' }, { text: 'x' }, { in: '6h', at: iso(t0 + 60 * MIN), text: 'x' }, { in: 'soon', text: 'x' }, { at: iso(t0 - 60 * MIN), text: 'x' },
     { in: '45d', text: 'x' }, { at: 'tomorrow', text: 'x' }, { at: '2030-01-01T10:00', text: 'x' }, { in: '6h', text: '   ' }]) {
     const b = await call(ctx, a);

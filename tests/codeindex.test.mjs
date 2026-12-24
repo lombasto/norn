@@ -13,8 +13,9 @@ import { tokensOf, readTokens, TOKENS_V } from '../engine/lib/tokens.mjs';
 import { graphAt } from '../engine/lib/codegraph.mjs';
 import { rustReady } from './helpers/rust.mjs';
 import { codeCmd, codeAt, tickCode, tickRust } from '../engine/lib/codecli.mjs';
-import { binOf } from '../engine/lib/rustbin.mjs';
+import { binOf, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 
+process.env.TZ = 'UTC';   // the index names this PC's days (clock.mjs localDay): pin the zone these expectations are written in
 test.after(cleanTmp);
 test.before(rustReady);   // fan_in is the code graph's: norn-code built
 const DAY = 86400e3, NOW = Date.parse('2026-11-20T12:00:00Z');
@@ -27,10 +28,11 @@ function world() {
   w('engine/a.mjs', "import { b } from './b.mjs';\nimport { c } from './c.mjs';\nexport const a = b + c;\n"); w('engine/b.mjs', 'export const b = 1;\n// b\n'); w('engine/c.mjs', 'export const c = 1;\n');
   w('README.md', '# fixture\ntext');   // no final newline: still 2 lines
   w('vendor/lib.js', "import { b } from '../engine/b.mjs';\n1\n2\n3\n4\n"); w('img.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1, 2, 10, 0, 10]));
+  w('old/gone.mjs', 'g\n'.repeat(40)); w('vendor/old.js', 'v\n'.repeat(9));   // both deleted in C3
   g(['add', '-A']); g(['commit', '-q', '-m', 'one'], C1);
-  w('engine/b.mjs', 'export const b = 2;\n// b\n// more\n// more\n'); w('engine/d.mjs', "import { b } from './b.mjs';\nexport const d = b;\n");
+  w('engine/b.mjs', 'export const b = 2;\n// b\n// more\n// more\n'); w('engine/d.mjs', "import { b } from './b.mjs';\nexport const d = b;\n"); w('old/gone.mjs', 'g\n'.repeat(60));
   g(['add', '-A']); g(['commit', '-q', '-m', 'two'], C2);
-  w('engine/a.mjs', "import { b } from './b.mjs';\nimport { c } from './c.mjs';\nexport const a = b + c;\n// one\n// two\n"); w('engine/b.mjs', 'export const b = 3;\n// b\n// more\n// more\n');
+  w('engine/a.mjs', "import { b } from './b.mjs';\nimport { c } from './c.mjs';\nexport const a = b + c;\n// one\n// two\n"); w('engine/b.mjs', 'export const b = 3;\n// b\n// more\n// more\n'); for (const f of ['old/gone.mjs', 'vendor/old.js']) fs.rmSync(path.join(repo, f));
   g(['add', '-A']); g(['commit', '-q', '-m', 'three: grow a'], C3);
   return { repo, state, g, sha: g(['rev-parse', '--short=12', 'HEAD']).trim() };
 }
@@ -47,19 +49,30 @@ test('K1 K2 codeIndex: lines, born, churn, growth weeks and fan-in exact; import
   assert.equal(f['engine/a.mjs'].lang, 'javascript'); assert.equal(f['README.md'].lang, 'markdown');
   assert.equal(f['engine/a.mjs'].born, '2026-07-01'); assert.equal(f['engine/d.mjs'].born, '2026-10-15');
   assert.equal(f['engine/a.mjs'].bytes, fs.statSync(path.join(repo, 'engine/a.mjs')).size);
-  assert.equal(ix.added_30d, 3, 'the last 30 days: a +2, b +1');
+  assert.equal(ix.net_30d, -58, 'the last 30 days: a +2, b +1 -1, old/gone.mjs -60');
   assert.equal(ix.weeks.length, 26); assert.equal(ix.weeks.at(-1), '2026-11-20'); assert.equal(ix.weeks[0], new Date(NOW - 25 * 7 * DAY).toISOString().slice(0, 10));
   const ends = ix.weeks.map((_, i) => NOW - (25 - i) * 7 * DAY), at = (e, xs) => xs.findLast(([t]) => Date.parse(t) <= e)?.[1] ?? 0;
   assert.deepEqual(f['engine/a.mjs'].growth, ends.map(e => at(e, [[C1, 3], [C3, 5]])));
   assert.deepEqual(f['engine/b.mjs'].growth, ends.map(e => at(e, [[C1, 2], [C2, 4]])));
   assert.deepEqual(f['engine/d.mjs'].growth, ends.map(e => at(e, [[C2, 2]])));
+  assert.deepEqual(ix.gone, { old: ends.map(e => at(e, [[C1, 40], [C2, 60], [C3, 0]])) }, 'the lines of a file deleted since, in the weeks it was there; a vendored one is left out as vendor/ is now');
   assert.deepEqual(f['engine/a.mjs'].last.map(c => [c.day, c.subject, c.added, c.deleted]), [['2026-11-10', 'three: grow a', 2, 0], ['2026-07-01', 'one', 3, 0]]);
   // Borda over fan_in (null = 0) and churn_90d, scaled to 0-100: b leads both, README trails both, a / c / d tie
   assert.deepEqual(Object.fromEntries(ix.files.map(x => [x.file, x.importance])), { 'README.md': 19, 'engine/a.mjs': 44, 'engine/b.mjs': 100, 'engine/c.mjs': 44, 'engine/d.mjs': 44 });
 });
 
+test('the days of the index are this PC\'s: a commit of 01:00Z is of the evening before in UTC-6, and at 19:00 the last week ends today', () => {
+  const { repo, g } = world();
+  fs.appendFileSync(path.join(repo, 'engine/d.mjs'), '// more\n'); g(['add', '-A']); g(['commit', '-q', '-m', 'four'], '2026-11-11T01:00:00Z');
+  process.env.TZ = 'America/Chicago';
+  try {
+    const ix = codeIndex(repo, { now: Date.parse('2026-11-21T01:00:00Z') });
+    assert.deepEqual([byFile(ix)['engine/d.mjs'].last[0].day, ix.weeks.at(-1), ix.weeks.at(-2)], ['2026-11-10', '2026-11-20', '2026-11-13']);
+  } finally { process.env.TZ = 'UTC'; }
+});
+
 test('kill check: every week\'s rebuilt size equals the line count of `git show <rev>:<file>` at that week\'s first-parent rev', () => {
-  const { repo, g } = world(), ix = codeIndex(repo, { now: NOW });
+  const { repo, g } = world(), ix = codeIndex(repo, { now: NOW }), tree = rev => g(['ls-tree', '-r', '--name-only', rev]).trim().split('\n'), head = new Set(tree('HEAD'));
   ix.weeks.forEach((_, i) => {
     const e = Math.floor((NOW - (25 - i) * 7 * DAY) / 1000), rev = g(['rev-list', '--first-parent', '-1', `--before=@${e}`, 'HEAD']).trim();
     for (const x of ix.files) {
@@ -67,6 +80,9 @@ test('kill check: every week\'s rebuilt size equals the line count of `git show 
       if (rev) { try { n = lineCount(execFileSync('git', ['-C', repo, 'show', `${rev}:${x.file}`], { stdio: ['ignore', 'pipe', 'ignore'] })); } catch { n = 0; /* not there yet */ } }
       assert.equal(x.growth[i], n, `${x.file} week ${ix.weeks[i]}`);
     }
+    const gone = {};   // no graph, so nothing is excluded: the vendored file counts as vendor/lib.js does
+    for (const f of rev ? tree(rev).filter(x => !head.has(x)) : []) gone[f.split('/')[0]] = lineCount(execFileSync('git', ['-C', repo, 'show', `${rev}:${f}`], { windowsHide: true }));
+    assert.deepEqual(Object.fromEntries(Object.entries(ix.gone).map(([a, s]) => [a, s[i]]).filter(([, n]) => n)), gone, `the files gone since, week ${ix.weeks[i]}`);
   });
 });
 
@@ -82,7 +98,7 @@ test('codecli: history writes <state>/code/index.json; codeAt serves the summary
   assert.match(txt.join('\n'), new RegExp(`^code history: 5 files, 14 lines, ~${T} tokens \\(0\\.0 x a 1M window; tests 0 %\\) at ${sha} in `));
   assert.equal(codeCmd(['bogus'], { out: () => {}, err: s => err.push(s), where }), 2);
   const p = { name: 'kestrel', state, root: repo }, at = q => codeAt(p, new URL(`http://x/api/code?project=kestrel${q}`));
-  assert.deepEqual((await at('')).total, { files: 5, lines: 14, tokens: T, test_tokens: 0, w1m: T / 1e6, w200k: T / 2e5, added_30d: 3, hotspot: 'engine/b.mjs' });
+  assert.deepEqual((await at('')).total, { files: 5, lines: 14, tokens: T, test_tokens: 0, w1m: T / 1e6, w200k: T / 2e5, net_30d: -58, hotspot: 'engine/b.mjs' });
   const ET = ['a', 'b', 'c', 'd'].reduce((n, k) => n + tokensOf(fs.readFileSync(path.join(repo, `engine/${k}.mjs`))), 0);
   assert.deepEqual((await at('&part=files&folder=engine')).list.size, { files: 4, lines: 12, tokens: ET, test_tokens: 0, tests_pct: 0, per_line: Math.round(10 * ET / 12) / 10, w1m: ET / 1e6, w200k: ET / 2e5 }, 'the folder filter\'s total');
   const byTok = (await at('&part=files&sort=tokens')).list.rows;
@@ -98,7 +114,8 @@ test('codecli: history writes <state>/code/index.json; codeAt serves the summary
   assert.deepEqual([fl.list.matched, fl.list.shown, fl.list.sort, fl.list.folder], [4, 2, 'lines', 'engine']);
   assert.deepEqual(fl.list.folders, [['engine', 4]]);
   const gr = await at('&part=growth');
-  assert.deepEqual(gr.areas.map(a => [a.key, a.points.at(-1).y]), [['engine', 12], ['.', 2]]);
+  assert.deepEqual(gr.areas.map(a => [a.key, a.points.at(-1).y]), [['engine', 12], ['.', 2], ['old', 0]]);
+  assert.deepEqual(['2026-08-28', '2026-10-30', '2026-11-13'].map(day => gr.areas[2].points.find(p => p.x === day).y), [40, 60, 0], 'an area that is gone stands in the weeks it had lines');
   assert.deepEqual(gr.fastest.map(r => r.file), ['engine/a.mjs', 'engine/b.mjs', 'README.md', 'engine/d.mjs', 'engine/c.mjs']);
   const ht = await at('&part=heat');
   assert.deepEqual(ht.size.find(x => x.id === 'engine/a.mjs'), { id: 'engine/a.mjs', label: 'engine/a.mjs', value: 5 });
@@ -108,6 +125,8 @@ test('codecli: history writes <state>/code/index.json; codeAt serves the summary
   assert.equal((await at('&part=file&file=nope.mjs')).file, null);
   const mp = (await at('&part=map')).map;   // history redraws the import-graph map: drawn, or n/a with the reason (no graph tool)
   assert.ok(mp && (mp.sha || mp.na), 'the map part is the import-graph map history drew');
+  fs.writeFileSync(path.join(state, 'code', 'index.json'), JSON.stringify({ ...ixf, gone: undefined }));
+  assert.deepEqual(await at('&part=growth'), { days: null }, 'an index from before the files gone since were counted: not built yet, never the lower past');
   const none = { name: 'empty', state: path.join(path.dirname(state), 'empty') };
   assert.deepEqual((await codeAt(none, new URL('http://x/api/code'))).index, null);
   assert.deepEqual(await codeAt(none, new URL('http://x/api/code?part=files')), { list: null });
@@ -143,13 +162,27 @@ test('tickCode: starts `norn code history` (which redraws the map too) detached 
   const rk = path.join(state, 'code', 'rank.json'), later = new Date(Date.now() + 86400e3);   // a rank newer than every index below: no rank start (coderank.test.mjs covers tickRank)
   fs.writeFileSync(rk, '{}'); fs.utimesSync(rk, later, later);
   const head = g(['rev-parse', '--short=12', 'HEAD']).trim(), ixAt = o => fs.writeFileSync(path.join(state, 'code', 'index.json'), JSON.stringify({ sha: head, files: [], ...o }));
-  ixAt({ tokens_v: TOKENS_V });
+  const graph_v = CODE_STORE_SCHEMA;
+  ixAt({ tokens_v: TOKENS_V, graph_v });
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 60 * 60e3 }), null, 'the index is at HEAD');
   assert.equal(calls.length, 1, 'history once');
-  ixAt({ tokens_v: 'bc6-00000000' });
+  ixAt({ tokens_v: 'bc6-00000000', graph_v });
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 120 * 60e3 }), 'code history: started pid 7', 'another counter version: history again');
-  ixAt({});
+  ixAt({ graph_v });
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 180 * 60e3 }), 'code history: started pid 7', 'no tokens_v (an index from before the tokens): history again');
+  ixAt({ tokens_v: TOKENS_V, graph_v: graph_v - 1 });
+  assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 240 * 60e3 }), 'code history: started pid 7', 'the graph of an older norn-code: history again, though HEAD stands still');
+});
+
+// nothing else builds it before the next run starts, and a commit is indexed once: after an update the pages said "run norn setup", also when somebody had
+test('code history builds norn-code first when its sources changed since; a build that fails is the reason its fan-in gives', () => {
+  const { repo, state } = world(), said = [], ran = [];
+  const build = { store: path.join(state, 'rust'), cc: () => null, run: (cmd, args) => { ran.push([cmd, args[0]]); return { status: 101, stdout: '', stderr: 'error: no toolchain here' }; } };
+  assert.equal(codeCmd(['history', '--repo', repo, '--state', state], { out: () => {}, err: s => said.push(s), where: f => ({ project: null, state: f.state }), now: NOW, build }), 0);
+  assert.deepEqual([ran, said[0]], [[['cargo', 'build']], 'building norn-code: its sources changed (a cold build takes minutes)']);
+  const ix = JSON.parse(fs.readFileSync(path.join(state, 'code', 'index.json'), 'utf8'));
+  assert.equal(ix.graph_v, CODE_STORE_SCHEMA, 'the tick does not try the same commit again');
+  for (const x of ix.files) assert.match(`${x.fan_in} ${x.fan_in_why}`, /^null norn-code .* did not build \(cargo exit 101: error: no toolchain here\)/, x.file);
 });
 
 test('S2 tokens: per file tokens (tokensOf of the blob) and test_tokens (a test file all; a Rust file its #[cfg(test)] items, not to EOF; a `#[cfg(test)] mod x;` file all); tokens_v on top', () => {

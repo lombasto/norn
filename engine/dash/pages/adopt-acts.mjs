@@ -57,7 +57,7 @@ export const acts = {
   },
   'adopt-apply': (b, { S, act, post }) => {
     const n = (S.last?.proposal?.parts || []).filter(x => x.status === 'approved' && !x.applied).length;
-    if (!confirmAct({ does: `Apply ${n} approved part(s): Norn writes the records and the files beside project.json. Your repository is not touched.` })) return;
+    if (!confirmAct({ does: `Apply ${n} approved part(s): Norn writes the records and the files beside project.json. No file of your repository changes; a first task gets a branch and a worktree of its own.` })) return;
     b.disabled = true; return act(async () => { await post('/api/adopt/apply', { project: b.dataset.project || S.project }); S.adoptAsk = null; });
   },
   'adopt-notnow': ({ dataset: d }, { S, act, post }) => { const why = prompt('Not now: why? (recorded; the draft is offered again only when you ask)', 'not now'); if (why === null) return; act(() => post('/api/adopt/close', { project: d.project || S.project, why: why.trim() || 'not now' })); },

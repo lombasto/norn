@@ -10,7 +10,7 @@ import { spawnSync, spawn, execFile } from 'node:child_process';
 import { fwd } from './config.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { globToRe } from './dlvgit.mjs';
-import { binOf, covOf, buildOf, partProblem, CODE_STORE_SCHEMA as STORE_SCHEMA } from './rustbin.mjs';
+import { binOf, covOf, buildOf, ensurePart, partProblem, CODE_STORE_SCHEMA as STORE_SCHEMA } from './rustbin.mjs';
 import { rustUse } from './codeuse.mjs';
 
 /** every edge kind norn-code writes; LOAD_KINDS order loading (cycles' default); FAN_KINDS count for fan-in / fan-out */
@@ -138,6 +138,12 @@ function graphOf(snap, stamp, root, prefix, indexed) {
  * Graph.indexed: what the norn-code run this call made did ({ parsed, reused, ms }), null when the store already held the snapshot.
  */
 export const graphAt = (o = {}) => drive(graphBody(o));
+/** graphAt with norn-code built first when its sources changed since (err says so): for the two commands the tick starts in the background, `norn code history` and `norn tests
+ *  index`. Nothing else builds it before the next run starts. A build that fails is the answer's why. build: ensurePart's options */
+export function builtGraphAt({ err = () => {}, build = {}, ...o }) {
+  const b = ensurePart('code', { err, start: () => err('building norn-code: its sources changed (a cold build takes minutes)'), ...build });
+  return b.ok ? graphAt(o) : no(b.why);
+}
 /** graphAt on fs.promises and async child processes (the dashboard's GET) */
 export const graphAtA = (o = {}) => driveA(graphBody(o));
 function* graphBody({ state = null, repo, at = 'HEAD', worktree = false, noIndex = false }) {

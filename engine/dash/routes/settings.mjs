@@ -1,5 +1,5 @@
 // The Settings page's routes (PLAN-W9 3.4, stage D9): the page (budget + policy rows, profiles, capacity, routing, Settings > Sync), the
-// save with its schedule step, the review, the capacity Undo, the models refresh, the notify test (`free`: outside the serial POST queue,
+// save, the review, the capacity Undo, the models refresh, the notify test (`free`: outside the serial POST queue,
 // as before) and Settings > Sync's POSTs. Shares the save path (the chat's default, the advice tap, the guarantor switch) and the
 // profile / catalogue helpers Context and the shell read. The sync loop itself is the core's (close awaits its step before the kids).
 // server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { genWhyNot } from '../../lib/setup.mjs';
 import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from '../../lib/profiles.mjs';
-import { billingChoices } from '../../lib/billing.mjs';
+import { billingChoices, isApi } from '../../lib/billing.mjs';
 import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
 import { settingsView, applySettings, generatedLines, policyMark, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, isSetting, WORK_CLASSES } from '../../lib/policy.mjs';
@@ -25,7 +25,7 @@ import { ledgerConfig } from '../../lib/ledger.mjs';
 import { syncWork as syncWorker } from '../syncwork.mjs';
 
 export default cx => {
-  const { o, fail, hash, str, st, stAsync, runsOf, rec, read, readA, one, projectOf, settingsState, metaCli, machine, machineFile, metaRootDir, platform } = cx;
+  const { o, fail, hash, str, st, stAsync, runsOf, rec, read, readA, one, projectOf, settingsState, metaCli, machine, machineFile, metaRootDir } = cx;
   // configured typed executors: names, cap defaults, enabled (META-EXEC-S1, META-AGNOSTIC-EXEC); fair-slots item 8: projects = every
   // registered project (they share this machine's Claude pool): Settings > Capacity has a reserve + a ceiling row for each, on one
   // screen, whichever project's Settings is open
@@ -79,9 +79,9 @@ export default cx => {
   }
   // RM-b-106 S12: what checkinNotJudged reads - the replay scores (the route reads the report first through readA: a lookup here) and the project's own executors
   const unjudgedOf = p => ({ scores: replayScoresOf(p.state), executors: p.executors });
-  // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun: the
-  // stamped class, else inferred), grouped by the model they ran on (the end record's resolved id, else the model the launch asked
-  // for), and whether the most used one differs from what the row names or resolves to. The records on fs.promises (stAsync).
+  // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun), grouped
+  // by the model they ran on (the end record's resolved id, else the model the launch asked for), and whether the most used one differs
+  // from what the row names or resolves to. The records on fs.promises (stAsync).
   // settings-speed S1: each class's last RAN_N models once per fold and settings version (an append makes a new fold, a save a new
   // version): the sort of every ended run was 7 ms of each warm GET live (2,500 runs)
   const RAN_N = 20, rowOf = (pol, c) => { const e = pol.executors?.[c] ?? {}; return { executor: e.executor ?? '', model: e.model ?? '', effort: e.effort ?? '' }; };
@@ -138,7 +138,8 @@ export default cx => {
   const CODEX_EX = ['codex-sol', 'codex-astra'];
   // foundOf alone for Context's setup gaps (dash-speed S11g): they need no agents, whose folder exExtra reads sync
   const foundOf = (p, s) => { const gone = retiredExecutors(s.budget); return ['claude', ...CODEX_EX.filter(x => machine.codex?.exe && p.executors?.[x]?.enabled !== false && !gone.includes(x))]; };
-  const profileFor = (p, s = settingsState(p)) => ({ found: foundOf(p, s), agents: exExtra(p).agents, floor: floorOf(s.budget) });   // the worker floor: a profile is raised to it (profiles.mjs)
+  // the worker floor: a profile is raised to it; the model names and the billing are for its words (profiles.mjs)
+  const profileFor = (p, s = settingsState(p)) => { const x = exExtra(p); return { found: foundOf(p, s), agents: x.agents, floor: floorOf(s.budget), cat: x.catalogue, api: isApi(s.budget) }; };
   const capsRec = i => i.kind === 'decision' && i.state !== 'overruled' && /caps profile$/.test(i.data?.question ?? '');
   // dash-speed S11g: the profile in force once per fold and settings version (WeakMap on the fold, as ranByClass): every item was walked
   // on each call, and the strip (setupOf) and Settings ask it on every answer
@@ -266,7 +267,7 @@ export default cx => {
     if (topic && !TOPIC.test(topic)) throw fail(400, 'doorbell topic: 1-64 letters, digits, _ or -');
     const bare = data.bare === true, apply = route === '/api/sync/apply';
     const r = await syncWork('join', { home: data.home, remote, topic, machineFile, metaRoot: metaRootDir, projects: bare ? [p] : cx.projects, bare, dry: !apply, by: 'dashboard', iCheckedPrivate: data.checked === true });
-    if (apply && !r.refused.length && !cx.syncL) { try { cx.startSyncLoop(JSON.parse(await fs.promises.readFile(machineFile, 'utf8'))); } catch { /* the tick syncs every 15 min */ } }
+    if (apply && !r.refused.length && !cx.syncL) { try { cx.startSyncLoop(JSON.parse(await fs.promises.readFile(machineFile, 'utf8'))); } catch { /* the next tick syncs */ } }
     return { ok: !r.refused.length, refused: r.refused, lines: r.lines, noop: !!r.noop, dry: !!r.dry };
   }
   // the Settings save path (the Settings tab, and the advice card's one tap with the version it read just now)
@@ -291,7 +292,6 @@ export default cx => {
     }
     const asked = changes; changes = floorChanges(s.view, changes, exExtra(p)).changes;   // the worker floor: raises ride in the same save
     const updated = applySettings(s.view, changes, exExtra(p)), next = onlyChanged(s.view, changes, updated), parts = split(next), written = [];
-    const was = withDefaults(s.view).policy.cadence.checkin_interval_min, now = updated.policy.cadence.checkin_interval_min;
     if (await writeBudgetAsync(o.budgetFile, s.budget, next)) written.push(o.budgetFile);
     // GAP-2: a budget change reaches the runs already queued by itself - the queue fill reads the budget in force (runs.mjs liveBudget)
     if (JSON.stringify(parts.policy) !== JSON.stringify(s.proj.policy ?? {})) { await cx.writeProject(p.file, JSON.stringify({ ...s.proj, policy: parts.policy }, null, 2) + '\n'); written.push(p.file); }
@@ -308,19 +308,13 @@ export default cx => {
       capacity = (await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'settings', question: CAP_Q, choice: capWords(from, to),
         why: undoes ? `Undo of ${undoes} from Settings > Capacity` : 'saved from Settings > Capacity', from, to, ...(undoes ? { undoes } : {}) } })).id;
     }
-    return { ok: true, written, decision, capacity, regenerated: await regenerate(p, updated), gen: await genA(p), interval: now !== was ? now : null };   // DEC-362: sources, then norn gen
+    return { ok: true, written, decision, capacity, regenerated: await regenerate(p, updated), gen: await genA(p) };   // DEC-362: sources, then norn gen
   }
 
   return {
     routes: {
-      'GET /api/settings': async ({ url }) => { const p = one(url); await catalogueOf(p); await readA(replayReportFile(p.state), null); const info = settingsInfo(p); return { ...info, sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }; },
-      // the save, then its schedule step: a changed check-in interval asks the platform's scheduler (in the serial queue, as the save)
-      'POST /api/settings': async ({ data }) => {
-        const r = await saveSettings(projectOf(data), data.changes, data.version, data.profile);
-        if (r.interval !== null) { try { r.schedule = await platform.setInterval(r.interval); } catch (e) { r.schedule = { ok: false, error: e.message }; } }
-        else r.schedule = null;
-        return r;
-      },
+      'GET /api/settings': async ({ url }) => { const p = one(url); await catalogueOf(p); await readA(replayReportFile(p.state), null); const info = settingsInfo(p); return { ...info, tick_min: await cx.tickMin(), sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }; },
+      'POST /api/settings': ({ data }) => saveSettings(projectOf(data), data.changes, data.version, data.profile),
       'POST /api/settings/review': async ({ data }) => { const p = projectOf(data); await readA(replayReportFile(p.state), null); return reviewSettings(p, data.changes, data.version); },
       'POST /api/models/refresh': ({ data }) => modelsRefresh(projectOf(data)),   // settings-models S5: Settings > Executors & models, Refresh now
       'POST /api/settings/capacity-undo': ({ data }) => capUndo(projectOf(data), String(data.id ?? '')),   // fair-slots item 8d

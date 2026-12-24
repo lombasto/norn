@@ -11,7 +11,7 @@ import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekR
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
-import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
+import { ADAPTERS, adapterFor, realIo } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { STALE_MS } from '../engine/lib/heartbeat.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -75,6 +75,12 @@ function project(t, extra = {}) {
     rules_read_whole: [rules], checkin_extra: extraF, checkin: { cwd: root, add_dirs: [t] }, views: {}, ...extra };
 }
 
+// a check-in that started at ms and ended a minute later
+function checkinAt(state, ms) {
+  const { id } = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin' } }, { now: () => new Date(ms) });
+  record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { now: () => new Date(ms + 60000) });
+}
+
 function startPools(state) {
   for (const [kind, executor, harness] of [['codex', 'codex-sol', 'codex'], ['agy', 'agy', 'agy'], ['provider', 'acme', 'codex'], ['provider', 'beta', 'agy']])
     record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind, executor, harness, lane: executor } });
@@ -98,7 +104,7 @@ test('status strip: stored provider harnesses do not add to Codex or agy counts'
   } finally { await f.done(); }
 });
 
-test('status: runs of all projects vs caps, NEW since the last tick, Records block, lost sweep', async () => {
+test('status: runs of all projects vs caps, NEW since the last check-in, Records block, lost sweep', async () => {
   const t = tmp('meta-st2-');
   const p = project(t);
   const other = path.join(t, 'state', 'other'); fs.mkdirSync(other, { recursive: true });
@@ -109,7 +115,7 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   record(p.state, { kind: 'run', ev: 'end', id: ended.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
   const dead = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'z', worktree: t, brief: 'b' } }, { now: () => new Date(Date.now() - 600000) });
   record(p.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'pick one', lane: 'y', options: [], blocks: [] } });
-  fs.writeFileSync(path.join(p.state, 'last-tick.txt'), new Date(Date.now() - 3600000).toISOString());
+  checkinAt(p.state, Date.now() - 3600000);
   const s = buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 3 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') });
   assert.match(s.text, /^- claude workers alive: 1 \/ cap 3$/m);
   assert.match(s.text, /^- codex exec runs: 0 \/ cap 2$/m);
@@ -126,9 +132,11 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   const fresh = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'v', worktree: t, brief: path.join(p.state, 'briefs', 'v.md'), log: path.join(p.state, 'logs', 'v.log'), notes: path.join(t, 'none.md') } });
   fs.mkdirSync(path.join(p.state, 'hb'), { recursive: true }); fs.writeFileSync(path.join(p.state, 'hb', fresh.id + '.hb'), '{}');
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'x'.repeat(200) + '\nsecond line', via: 'cli' } });
-  record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gone' } }); record(p.state, { kind: 'lane', ev: 'archive', id: 'L:gone', by: 'controller', data: { why: 'landed' } });
+  record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'held' } }); record(p.state, { kind: 'lane', ev: 'park', id: 'L:held', by: 'controller', data: { why: 'waits for the design' } });
+  record(p.state, { kind: 'lane', ev: 'claim', id: 'L:held', by: 'controller', data: { until: new Date(Date.now() + 1800000).toISOString(), why: 'norn_decision_add on lane held' } });
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'ran out long ago', via: 'cli', expires_utc: '2026-01-01T00:00:00Z' } });
-  record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'for a lane that is archived', via: 'cli', scope: ['gone'] } });
+  const gone = (kind, ev, by, data, ago) => record(p.state, { kind, ev, by, data, ...(ev === 'archive' ? { id: 'L:gone' } : {}) }, { now: () => new Date(Date.now() - ago * 60000) });
+  gone('lane', 'create', 'controller', { name: 'gone' }, 9); gone('directive', 'create', 'owner', { text: 'for a lane that is archived', via: 'cli', scope: ['gone'] }, 9); gone('lane', 'archive', 'controller', { why: 'landed' }, 1);
   const s2 = buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 3 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') });
   assert.match(s2.text, new RegExp(`^- ${old.id} w exited/done\\r?$`, 'm'));
   assert.doesNotMatch(s2.text, new RegExp(`\\*\\*${old.id}\\*\\*`));
@@ -138,6 +146,32 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   assert.match(s2.text, new RegExp(`^- DIR-\\d+ active: ${'x'.repeat(80)}\\r?$`, 'm'));
   assert.match(s2.text, /^- directives in force: 1 \(listed under ## Records; [^)]*\); 2 more are over, /m, 'one ran out, one was given to a lane that is archived');
   assert.doesNotMatch(s2.text, /ran out long ago|for a lane that is archived/, 'what binds nobody is not listed as binding');
+  assert.equal(s2.text.match(/^- L:held parked: (.*?)\r?$/m)?.[1], 'waits for the design', 'why it is parked, not why somebody claimed it since');
+});
+
+test('STATUS caps: the usage rate cap is listed where it holds a start, not under API billing, which has no weekly limit to run into', () => {
+  const t = tmp('meta-st-caps-'), p = project(t);
+  const caps = b => buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), ...b }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') }).text.match(/^- caps: (.*?)\r?$/m)[1];
+  assert.equal(caps({}), 'max_claude_workers=8; max_codex=2; max_astra=0; max_sol=2; usage_rate_cap_pct_per_h=0.43');
+  assert.equal(caps({ billing: 'api' }), 'max_claude_workers=8; max_codex=2; max_astra=0; max_sol=2');
+});
+
+// the header said "since the last tick 12-23 17:05" for hours: that was the last check-in, the tick ran every 15 min; and "full: ... unreviewed" over 3 of 10 unreviewed runs
+test('STATUS ## Runs: the header names the 12 h it looks back and the last check-in, whose start decides what is NEW; an older unreviewed run stands under ## Records', () => {
+  const t = tmp('meta-st-runs-'), p = project(t), T = Date.parse('2026-12-07T12:00:00Z'), h = 3600000;
+  const ended = ago => { const r = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'w', worktree: t, brief: 'b' } }, { now: () => new Date(T - (ago + 1) * h) });
+    record(p.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { now: () => new Date(T - ago * h) }); return r.id; };
+  const old = ended(20), before = ended(5), after = ended(3);
+  const st = () => buildStatus({ state: p.state, project: 'demo', budget: readBudget(), projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'), now: new Date(T) }).text;
+  const head = last => `## Runs (running, or touched in the last 12 h; NEW = ended since the last check-in ${last}; in full: running, NEW, unreviewed; an older unreviewed run: ## Records; paths relative to STATE; caps count the live runs of every project)`;
+  const runs = text => text.split('\r\n## Runs')[1].split('\r\n- claude workers')[0].split('\r\n').filter(l => l.includes(' w claude: ')).map(l => l.split(' w claude: ')[0]);
+  assert.ok(st().includes(head('(none yet)')), st().match(/^## Runs.*$/m)[0]);
+  assert.deepEqual(runs(st()), [`- NEW **${before}**`, `- NEW **${after}**`]);
+  checkinAt(p.state, T - 4.5 * h);
+  assert.ok(st().includes(head('2026-12-07T07:30Z')), st().match(/^## Runs.*$/m)[0]);
+  assert.deepEqual(runs(st()), [`- **${before}**`, `- NEW **${after}**`]);
+  assert.match(st(), new RegExp(`^- ${old} exited unreviewed w done\\r?$`, 'm'));
+  assert.match(fs.readFileSync(path.join(HERE, '..', 'engine', 'prompts', 'CHECKIN.md'), 'utf8'), /"## Runs" shows the runs of the last 12 h:/, 'the prompt says the same');
 });
 
 test('STATUS prints the speed reading\'s verdict with its age under the workers line; no reading, no line', () => {
@@ -179,7 +213,7 @@ test('CHECKIN rendering: generic prompt + project extra, every placeholder fille
   for (const s of ['OVERNIGHT', 'Fable', 'kestrel', 'worker.ps1', 'codex-impl.sh', 'OWNER-QUESTIONS.md']) assert.ok(!gen.includes(s), `generic CHECKIN.md mentions ${s}`);
   // a pass with every lane done must still start the roadmap's `now` stages and the directives with no action (it said "no queued work")
   assert.match(txt, /^## 2i\. New work from the roadmap and the directives/m);
-  assert.match(txt, /Directives with no action/); assert.match(txt, /horizon `now`/); assert.match(txt, /--queue/);
+  assert.match(txt, /Directives of the last 72 h with no action/); assert.match(txt, /horizon `now`/); assert.match(txt, /--queue/);
   assert.match(txt, /The critical path = .*policy\.critical_lanes/);
 });
 
@@ -207,7 +241,6 @@ test('tick: PAUSED exits first; dry tick launches the check-in as RUN kind check
   r = tick({ ...base, fakeMs: 1500 });
   assert.equal(r.code, 0, r.msg); assert.match(r.msg, /RUN-1/);
   assert.ok(fs.existsSync(path.join(p.state, 'STATUS.md')));
-  assert.ok(fs.existsSync(path.join(p.state, 'last-tick.txt')));
   const run = loadState(p.state).items['RUN-1'];
   assert.equal(run.data.kind, 'checkin'); assert.equal(run.data.executor, 'fake'); assert.equal(run.data.lane, 'checkin');
   assert.equal(run.data.worktree, p.root);
@@ -299,7 +332,7 @@ test('scheduler install / remove go through the injected runner (cron keeps fore
   const calls = [], files = {};
   let tab = '0 1 * * * /usr/bin/backup\n';
   const io = { run: (cmd, args, input) => { calls.push([cmd, ...args].join(' ')); if (cmd === 'crontab' && args[0] === '-l') return { status: 0, stdout: tab }; if (cmd === 'crontab' && args[0] === '-') tab = input; return { status: 0, stdout: '' }; },
-    write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; } };
+    write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, read: f => files[f] ?? null };
   const cron = adapterFor('cron');
   cron.install(SCHED, io);
   assert.match(tab, /^0 1 \* \* \* \/usr\/bin\/backup\n\*\/15 \* \* \* \* .*tick --reason schedule .*# norn:norn-tick\n$/);
@@ -313,6 +346,53 @@ test('scheduler install / remove go through the injected runner (cron keeps fore
   sd.remove(SCHED, io);
   assert.deepEqual(files, {});
   assert.ok(calls.includes('systemctl --user enable --now norn-tick.timer') && calls.includes('systemctl --user disable --now norn-tick.timer'));
+});
+
+// INJECTED CALLS ONLY (no macOS machine). launchctl as its manual says: a job that is loaded stays as it is under a second load, with exit 0
+const launchd = ({ miss = 0 } = {}) => {   // miss: the exit code of an unload with nothing to unload
+  const files = {}, loaded = {}, minutes = f => Number(files[f].match(/<key>StartInterval<\/key><integer>(\d+)</)[1]) / 60;
+  const m = { files, loaded, refuses: null, io: { write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, exists: f => f in files, read: f => files[f] ?? null,
+    run: (cmd, args) => { const f = args.at(-1), job = path.posix.basename(f, '.plist'), had = job in loaded;
+      if (args[0] === 'list') return { status: had ? 0 : 113, stdout: '' };
+      if (args[0] === 'unload') { delete loaded[job]; return { status: had ? 0 : miss, stdout: '', stderr: '' }; }
+      if (minutes(f) === m.refuses) return { status: 5, stdout: '', stderr: 'Load failed' };
+      if (!had) loaded[job] = minutes(f);
+      return { status: 0, stdout: '' }; } } };
+  return m;
+};
+test('macOS (injected calls only): an install over a loaded job unloads it first, so the new interval is in force at once; a first install has nothing to unload and goes through', () => {
+  const a = adapterFor('launchd');
+  for (const miss of [0, 5]) {
+    const m = launchd({ miss });
+    a.install(SCHED, m.io); assert.deepEqual(m.loaded, { 'norn-tick': 15 }, `first install, unload exits ${miss}`);
+    a.install({ ...SCHED, interval_min: 30 }, m.io); assert.deepEqual(m.loaded, { 'norn-tick': 30 }, 'the loaded job runs at the new interval');
+  }
+});
+
+// systemd and launchd read these files by themselves at the next login or reload: after an install that failed machine.json keeps the old interval, so the files must say it too
+test('an install that fails leaves the scheduler as it was: the old files are back and the old job is in force; a first install that fails leaves no file', () => {
+  const longer = { ...SCHED, interval_min: 30 }, sd = adapterFor('systemd'), ld = adapterFor('launchd');
+  for (const refused of ['daemon-reload', 'enable']) {
+    const files = {}, timer = '/srv/hm/.config/systemd/user/norn-tick.timer'; let refuses = null, read = null;   // read: the interval systemd took in at its last reload
+    const io = { write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, read: f => files[f] ?? null, run: (cmd, args) => {
+      if (args[1] === refuses) return { status: 1, stdout: '', stderr: 'Failed to connect to bus' };
+      if (args[1] === 'daemon-reload') read = Number(files[timer].match(/OnUnitActiveSec=(\d+)min/)[1]);
+      return { status: 0, stdout: '' }; } };
+    sd.install(SCHED, io); const before = { ...files }; refuses = refused;
+    assert.throws(() => sd.install(longer, io), /Failed to connect to bus/);
+    assert.deepEqual(files, before, `systemd, ${refused} refused: the files`); assert.equal(read, 15, `systemd, ${refused} refused: what it runs`);
+    for (const f of Object.keys(files)) delete files[f];
+    assert.throws(() => sd.install(longer, { ...io, run: (cmd, args) => ({ status: args[1] === refused ? 1 : 0, stdout: '', stderr: 'no' }) }), /exit 1/);
+    assert.deepEqual(files, {}, 'a first install that fails');
+  }
+  const m = launchd(); ld.install(SCHED, m.io); const plist = { ...m.files }; m.refuses = 30;
+  assert.throws(() => ld.install(longer, m.io), /Load failed/);
+  assert.deepEqual(m.files, plist, 'launchd: the file'); assert.deepEqual(m.loaded, { 'norn-tick': 15 }, 'launchd: the job that was unloaded for the new one is loaded again');
+  // windows-task: the task that stays installed runs the .vbs, UTF-16 with its mark: the same bytes on the real disk
+  const win = adapterFor('windows-task'), o = { ...SCHED, meta: tmp('meta-sched-').split(path.sep).join('/'), user: 'H\\o' }, bytes = () => win.plan(o).files.map(f => fs.readFileSync(f.path).toString('hex'));
+  win.install(o, { ...realIo, run: () => ({ status: 0, stdout: '' }) }); const was = bytes();
+  assert.throws(() => win.install({ ...o, node: 'C:/other/node.exe', interval_min: 30 }, { ...realIo, run: () => ({ status: 1, stdout: '', stderr: 'Access is denied.' }) }), /Access is denied/);
+  assert.deepEqual(bytes(), was, 'windows-task: the bytes');
 });
 
 test('status: CI main line from gh run list, cached 10 min, a gh failure reads unknown', () => {
@@ -557,14 +637,14 @@ test('accountSpend: transcripts, check-ins and chat only - no nodes key, even wi
 // META-CONTROLLER C1 (C0 finding: norn_status took ~58 s on an empty state): with no usage calibration the status shows no usage
 // figure, so it reads no transcript - a cold state (no usage-cache.json) used to parse every transcript under projects_dir since the
 // epoch (the anchor of an unset calibration is no date), ~5.5 GB on the owner's machine, for a number it then did not print.
-test('status: no usage calibration = no transcript read (no usage-cache written), the chat spend line still there', () => {
+test('status: no usage calibration = no transcript read (no usage-cache written), and no chat spend it never measured', () => {
   const t = tmp('meta-status-uncal-'), state = path.join(t, 'state', 'p'), projects = path.join(t, 'projects');
   transcript(path.join(projects, 'C--x', 'a.jsonl'), 10);
   fs.mkdirSync(state, { recursive: true });
   const cacheFile = path.join(state, 'usage-cache.json');
   const r = buildStatus({ state, project: 'p', budget: { usage_rate_cap_pct_per_h: 1 }, projectsDir: projects, usageJson: {}, cacheFile });
   assert.match(r.text, /usage not estimated: no usage calibration yet/);
-  assert.match(r.text, /dashboard chat spend included: \$0\.00/);
+  assert.doesNotMatch(r.text, /chat spend/, 'read "$0.00" on every tick: it counted only the files that a key of machine.json names, and the chats cost money');
   assert.equal(r.weekly, null);
   assert.ok(!fs.existsSync(cacheFile), 'no transcript scan: the usage cache is not even created');
 });

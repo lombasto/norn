@@ -75,7 +75,7 @@
 <script type="module">
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl, pageFn, pageState, pageQuery, selectPage } from '/ui.mjs';
 import { rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
-import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
+import { esc, fmtTime, setHomeNames, setModelAliases, setPauses } from '/cells.mjs';
 import { useCounter } from '/usecount.mjs';
 // RM-a-95 S2: the page's own use (the page it rendered, the action it ran) leaves at most every 15 minutes and at pagehide. A keepalive
 // fetch, not sendBeacon: the post must carry the token header, and keepalive lets the last one outlive the page. Its own poster renews a stale token
@@ -83,7 +83,7 @@ const useP = createPost({ fetch: (u, o) => fetch(u, { ...o, keepalive: true }), 
 addEventListener('pagehide', useCount.hide);
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
-import { matchText, setHead, SETK, valueOf, changed, invalidateReview } from '/pages/settings.mjs';
+import { matchText, setHead, SETK, valueOf, changed, invalidateReview, tickWords, profileNote } from '/pages/settings.mjs';
 import { LANE_SHOW } from '/pages/lanes.mjs';
 import { laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
 import { runLoad } from '/pages/runs-acts.mjs';
@@ -102,7 +102,7 @@ import { confirmAct, doneLine, undoOf } from '/confirm.mjs';
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
 import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects, MOODS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
-import { routeTab, pageActions, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
+import { routeTab, pageActions, renderBar, renderMore, stripPainter, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
 import { createPicFail } from '/pics.mjs';   // pictures-view S4
@@ -117,7 +117,7 @@ step('imports');
 for (const x of document.querySelectorAll('i[data-close]')) x.outerHTML = closeBtn(x.dataset.close);
 const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs markdown: defence in depth over docs.mjs escaping
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
-const S = { ...pageState(routeTab(qs.get('tab')), qs), homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneOpen: new Set(), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, docPop: null, docHover: null, docSrc: false, pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
+const S = { ...pageState(routeTab(qs.get('tab')), qs), homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), project: qs.get('project') || null, laneOpen: new Set(), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, docPop: null, docHover: null, docSrc: false, pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
   quiet: false,
   testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null, parts: {}, partsBusy: {},
   wk: { open: false, active: 0, query: '', at: 0 },   // header-agents S5: the Workers box's list (open, its active option, the typed letters)
@@ -178,7 +178,7 @@ async function header(g = get, keep = false) {
   if (same) { statusLine(ov); return ov; }
   S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; pausePaint(); reachPaint(); paintStrip(); paintNav(); paintStripCards(); $('#nver').outerHTML = renderVersion(ov.version); cwin.count(S.needs);
   document.title = pageTitle(S.needs, S.project, look());
-  statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
+  statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {}); setPauses(ov.headcount?.norn.projects ?? [], document.querySelectorAll('[data-next-tick]'));
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs; $('#needs-btn').innerHTML = needsMark(S.needs); $('#needs-btn').setAttribute('aria-label', `${S.needs} need you`);   // META-CONTROLLER C2: phone header; cw-looks B8: the bar's bell + count (the words cut the wordmark), the words its name
   return ov;
@@ -190,7 +190,8 @@ function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: n
 // open, the day's appearances and the findings he already showed. /api/guard never blocks a render (fetched beside it). ----
 const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) ?? 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } return v; };
 const orcKey = k => `meta-orc-${k}:${S.project}`;
-const typing = () => { const a = document.activeElement; return !!a?.matches?.('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]') || Date.now() - (S.keyAt || 0) < 4000; };
+const keyed = () => Date.now() - (S.keyAt || 0) < 4000;   // a key pressed a moment ago
+const typing = () => { const a = document.activeElement; return !!a?.matches?.('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]') || keyed(); };
 document.addEventListener('keydown', () => { S.keyAt = Date.now(); }, true);
 const ORC = createStage({ url: n => assetUrl('orc-96-' + n), still: () => stillOnly(S.guard?.voice?.popups ?? 'off', motion()), onAct: g => goTo(g),
   avoid: () => avoidRects([$('[data-act="chat-send"]'), $('#bbar'), $('#cwin')]) });
@@ -204,7 +205,7 @@ function paintOrc() {
   const b = $('#orc'), g = S.guard;
   b.hidden = !g || g.slop === false || !S.project || S.project === 'all';   // META-BETA-PREP: the project's SloppaChoppa switch off = no orc
   if (b.hidden) { yellStop(); H.key = ''; return; }
-  const o = orcBadge({ rows: g.rows, seenAt: Number(ls(orcKey('seen'))) || 0, total: g.total ?? 0, voice: g.voice ?? {} });   // RM-b-33: the count, classes, words and face (orc.mjs)
+  const o = orcBadge({ rows: g.rows, seenAt: Number(ls(orcKey('seen'))) || 0, total: g.total ?? 0, voice: g.voice ?? {}, scanned: g.scanned && fmtTime(g.scanned) });   // RM-b-33: the count, classes, words and face (orc.mjs)
   const n = g.total ?? 0, prev = ls(orcKey('n')), key = `${S.project}|${o.mood}|${look()}`;
   if (key !== H.key) yellStop(); H.key = key; if (prev !== n) ls(orcKey('n'), n);
   b.setAttribute('aria-label', o.label); b.title = o.title;
@@ -225,7 +226,8 @@ function paintNav() { const o = { project: S.project, needs: S.needs, health: he
   if (had && !a.isConnected) { const n = document.querySelector(had); n?.focus(); if (n?.matches('input') && a.selectionStart != null) n.setSelectionRange(a.selectionStart, a.selectionEnd); } }   // the go-to box keeps its caret
 // the page cards that read the strip (Lanes onboarding): repainted in place when a newer strip lands, never the page
 function paintStripCards() { const c = $('#strip-cards'); if (c) c.outerHTML = stripCards(S.tab, S.ov ?? null); }
-function paintStrip() { $('#status-strip').outerHTML = S.project ? renderStatus(S.ov ?? null, { look: look(), project: S.project }) : '<div class="sstrip" id="status-strip" hidden></div>'; }
+const strip = stripPainter(h => { $('#status-strip').outerHTML = h; });
+function paintStrip() { strip.paint(S.ov ?? null, { look: look(), project: S.project }); }
 // a phone keeps the check-ins box behind More (the Workers box stays on its own header row): body.more shows it while the sheet is open
 function moreShow(on, back = true) { S.moreOpen = on; $('#more-sheet').hidden = !on; document.body.classList.toggle('more', on);
   const r = $('#tab-more').getBoundingClientRect(), st = document.documentElement.style; st.setProperty('--more-top', r.bottom + 'px'); st.setProperty('--more-left', r.left + 'px'); $('#tab-more').setAttribute('aria-expanded', String(on));
@@ -292,6 +294,7 @@ document.addEventListener('focusout', e => { if (S.tab === 'docs' && !e.relatedT
 // UI redesign item 2: Settings is an overlay (#setview) over the page you were on - the header's cog, any "Settings" link or a
 // setting's own link opens it; the page under it keeps its state, and Close (Esc) puts that page's URL back (S.setFrom)
 function settingsOpen(q) {
+  if (!S.project) { err('Settings need a project: add one first.'); return; }
   if (S.moreOpen) moreShow(false, false); if (S.tab !== 'settings') S.setFrom = location.search;
   S.tab = 'settings'; if (q) { S.setQ = q; S.jump = 'set-' + q; }
   history.pushState(null, '', `?project=${encodeURIComponent(S.project)}&tab=settings${q ? '&setq=' + encodeURIComponent(q) : ''}`); render();
@@ -345,7 +348,7 @@ async function render(force = false, why = []) {
     if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; staleMark(false); err(''); document.body.dataset.ready = S.tab; return; }
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
-      if (d.version === S.setVersion) { err(''); return; }
+      if (d.version === S.setVersion) { const t = $('#set-tick-min'); if (t) t.innerHTML = tickWords(d); err(''); return; }   // the tick's interval is machine.json's: in place, so edits and half-typed forms stay
       if (S.setDirty) { invalidateReview(S, $); err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; if (S.tab !== 'settings') { staleMark(false); S.mainKey = hk; } paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
@@ -419,7 +422,6 @@ function paintMain(d) {
   const lx = a?.closest?.('#main .lrow .lexp'), lxSel = lx ? (a.dataset.act ? `[data-act="${a.dataset.act}"]` : a.tagName.toLowerCase()) : null, lxKeep = lx ? [lx.id, [...lx.querySelectorAll(lxSel)].indexOf(a)] : null;   // CI-46564601718: ... and so does a control inside an open lane row (else Esc lands on body and the row stays open)
   const whys = S.tab === 'lanes' ? [...document.querySelectorAll('#main details.lane-why[open]')].map(x => x.closest('[id^="lane-"]')?.id).filter(Boolean) : [];   // ... and a tapped-open objective
   const edits = S.tab === 'dwarves' ? [...document.querySelectorAll('#main details.dwedit[open] input[id^="dwarf-edit-text-"]')].map(x => x.id) : [];   // CI-47695247032: a lesson's open Edit (Memory, by its text box) stays open under a stream repaint
-  const form = S.tab === 'adopt' ? adoptForm() : null, focus = a?.closest?.('#main .adp') && a.matches('input[type=text]') ? (a.dataset.answer ? `[data-answer="${a.dataset.answer}"]` : '[data-adopt="root"]') : null;
   const rs = S.tab === 'runs' ? ['#run-doc'].map(k => [k, $(k)?.dataset.run ?? '', $(k)?.scrollTop ?? 0]) : [], rrow = a?.matches?.('#main .rrow') ? a.id : null;   // the run drawer keeps its scroll (the same run's document only), a focused row its focus
   // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
   // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
@@ -441,12 +443,6 @@ function paintMain(d) {
   if (lxKeep) { const x = document.getElementById(lxKeep[0]); if (x && !x.hidden && !x.contains(document.activeElement)) x.querySelectorAll(lxSel)[lxKeep[1]]?.focus({ preventScroll: true }); }   // a draft box or a lane card in the row has its focus back already
   for (const id of whys) { const w = document.getElementById(id)?.querySelector('details.lane-why'); if (w) w.open = true; }
   for (const id of edits) { const w = document.getElementById(id)?.closest('details.dwedit'); if (w) w.open = true; }
-  if (form) {
-    for (const x of document.querySelectorAll('#main [data-answer], #main [data-adopt]')) { const k = x.dataset.answer ? 'a:' + x.dataset.answer : 'p:' + x.dataset.adopt; if (form[k] !== undefined && form[k] !== '') x.value = form[k]; }
-    for (const x of document.querySelectorAll('#main .adp-part input[data-line]')) { const k = `l:${x.closest('[data-part]').dataset.sha}:${x.dataset.line}`; if (form[k] !== undefined && !x.disabled) x.checked = form[k]; }
-    S.adoptForm = form;
-    if (focus) document.querySelector('#main ' + focus)?.focus();
-  }
   if (fx) { const q = document.querySelector(fxSel); if (q) { q.focus(); q.setSelectionRange(...fx); } }   // a filter box keeps its focus and caret
   if (S.tab === 'roadmap') document.documentElement.style.setProperty('--rm-top', ($('header')?.offsetHeight || 0) + 'px');   // S2b: the board's heads stick under the header
   if (S.tab === 'slop' && S.findScroll && $('#main .grow.hit')) { S.findScroll = false; $('#main .grow.hit').scrollIntoView({ block: 'center' }); }   // &finding=: its row, once its part has painted
@@ -618,7 +614,15 @@ const act = async (fn, okMsg) => { const by = S.by; S.by = null; $('#done').hidd
 // ---- state stream (META-VISUAL-B S1, the #4 push channel): the page re-renders when the project's records / flags change,
 // never on a timer; a hidden tab defers to one catch-up render when shown; a reconnect re-renders (it may have missed some) ----
 const poked = createScheduler({ render: why => render(false, why), hidden: () => document.hidden }), sched = { ...poked, poke: why => { stale(); poked.poke(why); } };   // a poke = something changed: no read already out covers it
-liveTick();   // inbox-live S2: the one clock of the lines of a reply on its way (text only, it fetches nothing)
+liveTick(() => { strip.tick(); dayTurn(); });   // inbox-live S2: the page's one clock: the lines of a reply on its way, the strip's times (text only, it fetches nothing)
+// a time of the day is printed without its day (cells.mjs fmtTime), and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's.
+// One paint when this PC's day changes ('rec' paints whatever the reads say), held while keys are pressed or a box or setting has words nobody saved. The cursor alone does not hold
+// it: the chat box keeps it after a send, and the page then kept the times of the day before until the first record of the new day, up to 4 h later. The controller window is painted
+// too: "RULED FOR YOU TODAY DEC-575 ..." stood in it as long, and "session open again since 20:07" in its thread until a reload
+function dayTurn() {
+  const day = new Date(Date.now()).toDateString(); S.day ??= day; if (day === S.day || keyed() || S.setDirty || unsaved()) return;
+  S.day = day; S.setVersion = null; for (const k of ['all', 'rec']) sched.poke(k); cwin.feedPoke(); cwin.inboxPoke(); chatView.day();
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;
 const feedKey = x => x === 'all' || FEED_KEYS.includes(x);   // X2a: a stream event the window reads its feed again for (cwindow.mjs feedPoke)
@@ -677,7 +681,7 @@ document.addEventListener('input', e => { if (e.target.matches('[data-filter],[d
   if (e.target.matches('[data-set-search]')) { S.setQ = e.target.value; setFilter(); } if (e.target.matches(SETK)) dirty(); });
 document.addEventListener('change', e => {
   if (e.target.matches('[data-set-billing]')) { const o = e.target.selectedOptions[0]; $('#set-billing-note').textContent = o ? o.title : ''; }
-  if (e.target.matches('[data-set-profile]')) { const o = e.target.selectedOptions[0]; $('#set-profile-note').textContent = o ? o.title : ''; }
+  if (e.target.matches('[data-set-profile], [data-set-cost]')) $('#set-profile-note').textContent = profileNote($);
   if (e.target.matches('[data-filter-state]')) applyFilters();
   if (e.target.matches(SETK)) dirty();
   if (e.target.dataset.act) ACTS[e.target.dataset.act](e.target, C, e);
@@ -932,17 +936,21 @@ function choose(id) {
   S.adoptAdd = false; S.adoptScan = null; S.adoptAsk = null;
   S.project = id; S.doc = null; S.docLine = null; S.docFind = null; if (S.project && S.project !== 'all') { try { localStorage.setItem('meta-project', S.project); } catch { /* private mode */ } } history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); openStream(); render(); }
 const wkOrder = () => S.projects.map(p => p.name);
+// header-agents S8: the synced homes' lines fold to their sign (base.css .fold) below 1280 px and where the header has no room for them: the Check-ins
+// buttons then run out of their box, over the phone icon. Measured, since the project's name, the lane and the look decide how much it takes
+function foldSynced() { const c = $('#workers').classList, b = $('#ckbox'); c.remove('fold'); c.toggle('fold', innerWidth < 1280 || b.scrollWidth > b.clientWidth); }
+{ const room = new ResizeObserver(() => setTimeout(foldSynced)); for (const q of ['header', '#orc']) room.observe($(q)); }   // the window, the docked chat, the look; the orc comes with the guard's answer. Not in the observer's own step: a fold changes the height it watches
 function paintWorkers() {
   const w = $('#workers'), t = document.createElement('template'); if (!w) return;
   if (S.wkPanel && S.wkFrom?.project !== S.project) { S.wkPanel = null; S.wkFrom = null; }   // header-agents S9: a project change closes the panel
   t.innerHTML = workersBox(S.ov?.headcount ?? null, { project: S.project, order: wkOrder(), open: S.wk.open, active: S.wk.active, panel: S.wkPanel, now: S.at }); const nw = t.content.firstElementChild;   // S11: another home's age on the clock of the strip answer (the headcount carries none)
   const row = w.querySelector('#wk-row');
-  if (!row) { w.replaceWith(nw); return; }
+  if (!row) { w.replaceWith(nw); foldSynced(); return; }
   const nr = nw.querySelector('#wk-row'), sc = w.querySelector('.scr')?.scrollTop ?? 0;   // the row stays the same element: it keeps the focus
   for (const x of [...row.attributes]) if (!nr.hasAttribute(x.name)) row.removeAttribute(x.name);
   for (const x of nr.attributes) row.setAttribute(x.name, x.value);
   row.innerHTML = nr.innerHTML; w.querySelector('.wktot').replaceWith(nw.querySelector('.wktot'));
-  w.querySelector('.wsync')?.remove(); const sy = nw.querySelector('.wsync'); if (sy) w.querySelector('.wkg').after(sy);   // header-agents S8: the synced sessions
+  w.querySelector('.wsync')?.remove(); const sy = nw.querySelector('.wsync'); if (sy) w.querySelector('.wkg').after(sy); foldSynced();   // header-agents S8: the synced sessions
   const ol = w.querySelector('#wk-list'), nl = nw.querySelector('#wk-list');
   if (ol) ol.remove(); if (nl) { w.append(nl); nl.querySelector('.scr').scrollTop = sc; }
   const op = w.querySelector('#wk-panel'), np = nw.querySelector('#wk-panel'), had = op?.contains(document.activeElement);   // S9: a new count redraws the panel; it keeps the focus in it

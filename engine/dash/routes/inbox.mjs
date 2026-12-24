@@ -20,7 +20,7 @@ import { githubRepo } from '../../lib/overlap.mjs';
 import { tailA } from '../../lib/agents.mjs';
 import { workInit, onWork } from '../../lib/progress.mjs';
 import { loginHolds } from '../../lib/authguard.mjs';
-import { gateFile } from '../../lib/gate.mjs';
+import { gateFile, ticksCome } from '../../lib/gate.mjs';
 import { newLaneAsync, LaneError } from '../../lib/lanenew.mjs';
 import { proposalOf } from '../../lib/adopt.mjs';
 import { readHoldAsync, holdItem, noticeMin } from '../../lib/holds.mjs';
@@ -50,7 +50,7 @@ export default cx => {
   // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
   // inbox-live S2: what answererOf (home.mjs) needs to say who answers a waiting Inbox message - the run records, a running
   // check-in's heartbeat time (the .hb file, as the Runs page) and its last tool (its transcript's open call: the progress tail, cached),
-  // when the next check-in is due (the last tick or check-in + the cadence) and the reason none runs (a pause that stops check-ins, else
+  // when the next check-in is due (the last tick or check-in + the scheduler's interval: a waiting message wakes the next tick; none while they are paused, nor where no scheduler ticks) and the reason none runs (a pause that stops check-ins, else
   // the skip of a tick newer than the message - the tick's own words). Every part it cannot read is null.
   const lazy = fn => { let v; return () => (v ??= fn()); };
   async function answerParts(p, s) {
@@ -62,10 +62,9 @@ export default cx => {
         doing = o ? `running ${o.name}` : w?.last ? 'thinking' : null; } catch { doing = null; }
     } else {
       const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
-      const every = policyOf(p).policy?.cadence?.checkin_interval_min, t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
-      if (Number.isFinite(every) && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString();
-      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';
-      else if (g?.last?.verdict === 'skip') last = g.last;
+      const every = await cx.tickMin(), t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
+      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';   // and none is due
+      else { if (ticksCome(g, every) && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString(); if (g?.last?.verdict === 'skip') last = g.last; }
     }
     return { runs, beat: () => beat, doing: () => doing, due, why, last };
   }
@@ -81,10 +80,10 @@ export default cx => {
     await cx.speed.ready;
     const bs = cx.speed.breaches(), w = leadOf(bs);
     if (!w) return [];
-    const f = await cx.use('speed').fixView(p), others = bs.filter(b => b.budget !== w.budget), n = others.length, over = others.filter(b => b.over_now).length, more = ` and ${n} more budget${n > 1 ? 's' : ''}`;
+    const f = await cx.use('speed').fixView(p), others = bs.filter(b => b.budget !== w.budget), n = others.length, over = others.filter(b => b.over_now).length;
     return [{ type: 'speed', id: 'speed', project: p.name, budget: w.budget, route: w.route, value: w.value, worst: w.worst, limit: w.limit, unit: w.unit, since: w.since, created: w.since,
-      title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${!n ? '' : over === n ? `${more} over now` : `${more}, ${over ? `${over} of them` : 'not'} over now`}`,
-      others: others.map(breachWords),
+      title: breachWords(w), measured_at: w.run ?? null, more: n ? ` and ${n} more${over === n ? '' : over ? `, ${over} of them` : ', not'} over now` : '',
+      others: others.map(b => ({ words: breachWords(b), measured_at: b.run ?? null })),
       ask: !f.live, can_fix: f.can_fix, fix: f.live, target: f.target, cause: f.cause, why: f.why, last: f.last, refused: f.refused }];
   }
   // context-breakdown S7 (PLAN 5): ONE information row per project while a role of its Context view has an open flag - the worst in the

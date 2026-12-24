@@ -25,14 +25,14 @@ import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { withDefaults } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
-import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
+import { codeIndex, areaOf, sizeOf, tokWord } from './codeindex.mjs';
 import { TOKENS_V, readTokens } from './tokens.mjs';
 import { num as int } from './slop/loc.mjs';
 import { ctxLimits } from './ctxlimit.mjs';
 import { graphMapAt } from './codemapgraph.mjs';
 import { drawMap } from './codemapdata.mjs';
 import { codeSignals, writeSignals, readSignals, readSignalsA, checkLine } from './codesignals.mjs';
-import { graphAt, graphStatus, dependencies, dependents, cycles, reach, symbols, defsByHash, references, callers, ALL_KINDS, LIMITS } from './codegraph.mjs';
+import { graphAt, builtGraphAt, graphStatus, dependencies, dependents, cycles, reach, symbols, defsByHash, references, callers, ALL_KINDS, LIMITS } from './codegraph.mjs';
 import { refreshLinks, whyOf, linksSummary, linksFresh } from './declinks.mjs';
 import { deliverableConfig } from './deliverables.mjs';
 import { suspects, suspectsLines } from './codesuspects.mjs';
@@ -44,11 +44,12 @@ import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { fail } from './clierr.mjs';
+import { pauseFiles, readPause, stopsTick } from './pausemode.mjs';
 import { foldable } from './codeusestore.mjs';
 import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
 import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
 import { useDir, rustDir, RUST_PROFILE_NAME } from './codeuse.mjs';
-import { RUST_PARTS, covOf } from './rustbin.mjs';
+import { RUST_PARTS, covOf, CODE_STORE_SCHEMA } from './rustbin.mjs';
 import { timeDir } from './codetime.mjs';
 import { meaningCmd, meaningOf, MEANING_USAGE } from './codemeaning.mjs';
 import { summaryCmd, SUMMARY_USAGE, readAreas, nextArea, inputsFile, summaryFile, triedFile } from './codesummary.mjs';
@@ -95,8 +96,8 @@ function parse(verb, argv) {
   if (verb === 'why' && !f.file) throw new Error('why needs a file');
   return f;
 }
-/** o: { out, err, where(flags) -> { project, state }, now } -> exit code */
-export function codeCmd(argv, { out, err, where, now } = {}) {
+/** o: { out, err, where(flags) -> { project, state }, now, build (codegraph.mjs builtGraphAt) } -> exit code */
+export function codeCmd(argv, { out, err, where, now, build } = {}) {
   const verb = argv[0];
   if (verb === 'graph') return graphCmd(argv.slice(1), { out, err, where });
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
@@ -119,7 +120,7 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   if (verb === 'targets') return targetsCmd(f, w.state, dir, { out, err });
   let ix, sig, graph;
   // the graph first: fan_in is its fan-in (norn-code indexes HEAD when the store does not hold it yet)
-  try { graph = graphAt({ state: w.state, repo: dir }); ix = codeIndex(dir, { now: now ?? Date.now(), graph }); sig = codeSignals(dir, ix, { now: now ?? Date.now(), state: w.state }); } catch (e) { err(`error: code history: ${String(e.stderr || e.message).trim()} (${dir})`); return 2; }
+  try { graph = builtGraphAt({ state: w.state, repo: dir, err, build }); ix = codeIndex(dir, { now: now ?? Date.now(), graph }); sig = codeSignals(dir, ix, { now: now ?? Date.now(), state: w.state }); } catch (e) { err(`error: code history: ${String(e.stderr || e.message).trim()} (${dir})`); return 2; }
   const file = indexOf(w.state), ms = Date.now() - t0, s = sizeOf(ix.files), lines = s.lines;
   const gm = drawMap({ state: w.state, graph, index: ix, now: now ?? Date.now() });   // the import-graph map from the same graph and index (n/a stored as n/a)
   writeSignals(w.state, sig); writeWarnTable(w.state, sig); atomicWrite(file, JSON.stringify(ix));   // the index last: its sha and tokens_v are what the tick checks
@@ -152,9 +153,9 @@ function signalsCmd(f, state, { out, err }) {
   if (top === null ? !f._.length : f._.length || !(Number.isInteger(top) && top > 0)) return fail(err, 'code signals: name files, or --top N (N > 0)', CODE_USAGE);
   let s;
   try { s = readSignals(state); } catch (e) { err(`error: code signals: ${e.message}`); return 2; }
-  if (!s) { err('error: code signals: none stored yet (`norn code history` writes them; the tick starts it when the sha moves)'); return 2; }
+  if (!s) { err(`error: code signals: none stored yet (\`norn code history\` writes them; the ${stopsTick(readPause(pauseFiles(state))) ? 'first tick after the pause' : 'next tick'} starts it)`); return 2; }
   const head = { sha: s.sha, at: s.at, basis: s.basis, window: s.window, fixes: s.fixes }, na = s.fixes.status === 'measured' ? null : `n/a (${s.fixes.reason})`;
-  const stamp = `${s.basis} from git at ${s.sha}, ${s.at.slice(0, 16)} · window ${s.window.days} days (${s.window.from} to ${s.window.to}) · ${s.landings} landings, ${s.batches_skipped} batches skipped`;
+  const stamp = `${s.basis} from git at ${s.sha}, ${s.at.slice(0, 16)}Z · window ${s.window.days} days (${s.window.from} to ${s.window.to}) · ${s.landings} landings, ${s.batches_skipped} batches skipped`;
   if (top) {
     const rows = Object.entries(s.files).filter(([, x]) => x.fix_first !== null).sort(([a, x], [b, y]) => y.fix_first - x.fix_first || y.importance - x.importance || (a < b ? -1 : 1)).slice(0, top);
     if (f.json) { out(JSON.stringify({ ...head, files: rows.map(([file, x]) => ({ file, ...x })) })); return 0; }
@@ -268,7 +269,7 @@ function graphArgs(verb, argv) {
 }
 const stampLine = s => `at ${s.commit.slice(0, 12)} (${ageOf(s.age_s)}), ${s.exact ? 'exact' : `asked ${s.asked}`}${s.worktree ? `, worktree (${s.dirty.length} changed)` : ''}`;
 const statusLines = s => [`norn-code: ${s.built ? 'built' : `not usable: ${s.why}`} (${s.binary}), store schema ${s.store_schema} at ${s.store}`, `head: ${s.head ?? 'none indexed'}`,
-  ...s.indexed.map(e => `  ${e.commit.slice(0, 12)} ${e.indexed_at.slice(0, 16)} ${e.counts?.files ?? '?'} files, ${e.counts?.edges ?? '?'} edges, parsed ${e.parsed}, ${e.ms} ms`)].join('\n');
+  ...s.indexed.map(e => `  ${e.commit.slice(0, 12)} ${e.indexed_at.slice(0, 16)}Z ${e.counts?.files ?? '?'} files, ${e.counts?.edges ?? '?'} edges, parsed ${e.parsed}, ${e.ms} ms`)].join('\n');
 const callerLine = x => `${String(x.depth).padStart(3)}  ${x.file}:${x.line}:${x.col}  ${x.how}${x.candidates > 1 ? ` of ${x.candidates}: ${x.targets.join(', ')}${x.more ? ` +${x.more} more` : ''}` : ''}  in ${x.caller ? x.caller.qual : '(top level)'}`;
 /** `norn code graph <verb>` -> exit code (0 answer, 2 usage, 3 n/a) */
 function graphCmd(argv, { out, err, where }) {
@@ -318,7 +319,7 @@ function graphCmd(argv, { out, err, where }) {
   return 0;
 }
 
-/** the tick's hook: `norn code history` detached when HEAD is not the index's sha or its tokens_v is not the counter's TOKENS_V (not while one started in the last 10 min; the mark is
+/** the tick's hook: `norn code history` detached when HEAD is not the index's sha, or the index is of another counter or code graph (tokens_v, graph_v; not while one started in the last 10 min; the mark is
  *  the start time; history redraws the map too), and `norn code links` when main or the records moved -> the tick-log words | null */
 export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file || !p.root) return null;
@@ -329,7 +330,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
   const ix = readJsonS(indexOf(state));
-  if (head === ix?.sha && ix?.tokens_v === TOKENS_V) return null;   // a new counter (or an index from before the tokens) re-counts, as a new commit does
+  if (head === ix?.sha && ix?.tokens_v === TOKENS_V && ix.graph_v === CODE_STORE_SCHEMA) return null;   // a new counter or code graph, or an index from before either was named, re-counts as a new commit does
   const mark = path.join(state, 'code', 'history.started');
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < START_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
@@ -398,7 +399,6 @@ function tickLinks(p, state, { metaCmd, spawnFn, now }) {
 }
 
 // ---- the Code tab's parts ----
-const areaOf = f => (f.includes('/') ? f.split('/')[0] : '.');
 const rowOf = (x, sg) => { const g = x.growth, d = g.at(-1) - g[0];   // sg: the file's signals (none stored for this index: null)
   return { file: x.file, lines: x.lines, tokens: x.tokens ?? null, test_tokens: x.test_tokens ?? null, per_line: x.tokens != null && x.lines ? Math.round(10 * x.tokens / x.lines) / 10 : null, lang: x.lang, growth: g, delta: d, pct: g[0] ? Math.round(100 * d / g[0]) : null, churn_90d: x.churn_90d, rel_churn: x.rel_churn, commits_90d: x.commits_90d, fan_in: x.fan_in, fan_in_why: x.fan_in_why ?? null, importance: x.importance,
     fix_first: sg?.fix_first ?? null, fixes_365d: sg?.fixes?.n_365d ?? null }; };
@@ -430,7 +430,7 @@ export async function codeAt(p, url) {
   if (part === null) {
     if (!ix) return { project: p.name, index: null, total: null, commands: { history: 'norn code history' } };
     const top = sorted(ix.files.map(rowOf), 'importance')[0], s = sizeOf(ix.files, Boolean(ix.tokens_v));
-    return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: s.files, lines: s.lines, tokens: s.tokens, test_tokens: s.test_tokens, w1m: s.w1m, w200k: s.w200k, added_30d: ix.added_30d, hotspot: top?.file ?? null },
+    return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: s.files, lines: s.lines, tokens: s.tokens, test_tokens: s.test_tokens, w1m: s.w1m, w200k: s.w200k, net_30d: ix.net_30d, hotspot: top?.file ?? null },
       commands: { history: 'norn code history' } };
   }
   if (part === 'map') {   // RM-a-66: the import-graph map's line (codemapgraph.mjs); code-heat S11: the areas' summary cards (codesummary.mjs readAreas) and the switch
@@ -448,11 +448,11 @@ export async function codeAt(p, url) {
       checks: ['fix_first', 'importance'].map(k => ({ rank: k, status: sig?.check?.status === 'measured' ? sig.check[k].status : sig?.check?.status ?? null, line: checkLine(sig?.check ?? null, k) })) } };
   }
   if (part === 'growth') {
-    if (!rows) return { days: [], areas: [], fastest: [] };
-    const by = new Map();
+    if (!ix?.gone) return { days: null };   // no index yet, or one that left the deleted files out of the past weeks: the tick writes it again
+    const by = new Map(Object.entries(ix.gone));
     for (const x of ix.files) { const a = areaOf(x.file), s = by.get(a) ?? ix.weeks.map(() => 0); x.growth.forEach((n, i) => { s[i] += n; }); by.set(a, s); }
     const areas = [...by].sort((a, b) => b[1].at(-1) - a[1].at(-1) || (a[0] < b[0] ? -1 : 1)).map(([a, s]) => ({ key: a, label: a, points: s.map((y, i) => ({ x: ix.weeks[i], y })) }));
-    const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) }));   // the chart's areas, in its order
+    const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) })).filter(s => s.files);   // the chart's areas that still hold a file, in its order
     return { days: ix.weeks, areas, sizes, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
   }
   if (part === 'heat') {   // code-heat S3/S7: where the time goes (timeTop; null = no store yet), the stored rank (its rows with a reading; null = none written), the sessions

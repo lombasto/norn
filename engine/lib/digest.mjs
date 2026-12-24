@@ -1,6 +1,7 @@
 // NORN-WATCH S1 (DIR-83, DEC-684; NORN-WATCH-SPEC.md sec. 3): the resume digest. LEVEL-triggered:
 // every row comes from STATE on every call (DONE and not merged, a crash with no successor, an open Q, a directive nothing cites)
-// and leaves only when the target state is reached - never because someone read it; a bad end also leaves once a ruling answers it. Read-only: writes no record.
+// and leaves when the target state is reached, never because someone read it; a bad end also leaves once a ruling answers it. A row about an ended
+// run, a directive or a stale decision also leaves with the window (WINDOW_H): its section's title says the hours. Read-only: writes no record.
 // Sections: finished (not on main; and a possible partial revert of a merged deliverable the tick found, road-hardening S2), queued (+ after / inputs, evaluated by S4), questions, ended (no clean successor), directives,
 // ci (META-CIWATCH: the project's main CI is red - the run, its sha, its failing tests; leaves when a LATER main run is green),
 // overlap (GAP-12: a running lane's changed files overlap a remote branch or open PR; leaves when the lane stops or the overlap goes),
@@ -10,7 +11,7 @@
 // stale_decisions (RM-a-58: decisions whose governed paths changed on main in the window - stated / runs links only, LINKS.stale_sources -
 // declinks.mjs's stored index; read only; views.mjs renderDigest prints it as section 15).
 // mail (HOME-MAIL S2: each mail for this home's controller not acked yet, with its age; leaves at the ack),
-// sync (HOME-MAIL S3: a home's heartbeat past the limit, our mail unacked at another home past the limit; leaves when the rule holds).
+// sync (HOME-MAIL S3: a home's heartbeat past the limit, our mails unacked at another home past the limit, one row per home; leaves when the rule holds).
 // split (usage-context S5: a queued run whose peers' p75 turns pass policy.sizing.split_turns, its peers named; leaves when it starts or the line moves).
 import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneId, SHARED_KINDS, KINDS, roleAddr } from './records.mjs';
 import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
@@ -36,14 +37,14 @@ import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mj
 import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
-import { laneWorld, lanesState, stopOf } from './lanestate.mjs';
+import { laneWorld, lanesState } from './lanestate.mjs';
 import { notesDirOf } from './laneout.mjs';
 import { readSync } from './claims.mjs';
 import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
-import { LIVE, endEv, runEnd } from './runchain.mjs';
+import { LIVE, endEv, runEnd, stopOf } from './runchain.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
@@ -182,7 +183,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // ruling) - one row each, first in the digest and in norn status, while any is there: none of them starts until the check-in rules on it
   // perf-decay D2: the dashboard's open speed breaches (the machine's <meta>/local/dash-speed.jsonl, waived ones left out), worst first,
   // while any is open: a controller sees them without the page; the dashboard queues their one speed-fix lane (routes/speed.mjs)
-  const speed = openBreaches(speedFile).map(b => ({ ...b, words: breachWords(b) }));
+  const speed = openBreaches(speedFile).map(b => ({ id: b.budget, ...b, words: breachWords(b) }));
   if (speed.length) sections.speed = speed;
   const stranded = sections.queued.filter(q => q.after.some(a => a.gone));
   if (stranded.length) sections.stranded = stranded.map(q => ({ id: q.id, lane: q.lane, stage: q.stage, gone: q.after.filter(a => a.gone).map(a => `${a.cond}: ${a.gone}`) }));
@@ -259,7 +260,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   if (ml.length) sections.mail = ml.map(m => ({ ...m, to: roleAddr('controller', stateDir) }));
   // HOME-MAIL S3 (REPORT 3.3): a broken sync rule - a home's heartbeat past policy.sync.heartbeat_min, our mail unacked there past
   // policy.mail.unacked_alert_min - is a row while it holds (the tick told the owner once; norn sync status shows every home)
-  const sy = homesStatus(stateDir, { now, limits: alertLimits(project?.policy) }).broken;
+  const sy = syncRows(homesStatus(stateDir, { now, limits: alertLimits(project?.policy) }).broken);
   if (sy.length) sections.sync = sy;
   // usage-context S5 (RM-a-102): a queued run predicted over policy.sizing.split_turns (sizing.mjs predictTurns: its peers' p75) - one split? row
   // each, its peers named: the check-in may split the brief before it starts. A row, never a hold; only while any
@@ -275,6 +276,11 @@ const splitRows = (items, policy) => Object.values(items).filter(r => r.kind ===
   const p = predictTurns(null, { lane: r.data.lane, stage: r.data.stage, agent: r.data.agent ?? null, cls: r.data.class ?? null }, { items }), line = splitLine(p, policy);
   return line ? [{ id: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, median: p.median, p75: p.p75, split_turns: sizingThresholds(policy).split_turns, basis: p.basis, peers: p.peers.map(x => x.run), line }] : [];
 });
+
+// a silent home in its own words; the mails a home has not acknowledged as one row: a paused home had 112 of them, one row each
+const syncRows = broken => [...broken.filter(b => b.rule === 'heartbeat').map(b => ({ id: `${b.home} heartbeat`, ...b })),
+  ...[...Map.groupBy(broken.filter(b => b.rule === 'mail'), b => b.home)].map(([home, rows]) => { const n = rows.length, unread = rows.filter(r => r.unread).length, age_min = Math.max(...rows.map(r => r.age_min));
+    return { id: `${home} mail`, rule: 'mail', home, n, unread, age_min, why: `home ${home}: ${n} mail${n === 1 ? '' : 's'} of ours not acknowledged there in time (${unread} of them unread), the oldest ${+(age_min / 60).toFixed(1)} h: norn sync status names them` }; })];
 
 const cleanSoon = (stateDir, project, now) => [cleanBegins(stateDir, project?.name ?? path.basename(stateDir), now)].filter(Boolean).map(why => ({ id: 'clean-up', lane: null, rule: 'notice', run: null, why }));
 
@@ -314,12 +320,12 @@ function claimRows(stateDir, items) {
 
 // lane-collide S2a: the card's "Do:" line - the pick itself when a check-in may apply it (policy.collide.apply_by), else the ask that hands it on
 const doOf = (r, policy) => { const p = r.pick?.remedy; if (!r.col || !p) return null;
-  return applyNeed(p, r.kind, r.grade, policy) === 'checkin' ? `META collide ${p} ${r.col} --as checkin --why W` : `META collide ask ${r.col} --want ${p} --as checkin --why W`; };
+  return applyNeed(p, r.kind, r.grade, policy) === 'checkin' ? `norn collide ${p} ${r.col} --as checkin --why W` : `norn collide ask ${r.col} --want ${p} --as checkin --why W`; };
 // S3: a demoted class is said once - one line, for a day from the pass that first saw it
 function collideRows(stateDir, policy, now = Date.now()) {
   const c = readCollide(stateDir);
   return [...(c.rows || []).map(r => ({ id: r.col, kind: r.kind, grade: r.grade, verdict: r.verdict, lane: r.lane, run: r.run, other: r.other, why: r.why, files: r.files, files_n: r.files_n, pick: r.pick, do: doOf(r, policy) })),
-    ...(c.handled || []).map(h => ({ id: h.col, kind: 'handled', of: h.kind, grade: h.grade, action: h.action, at: h.at, lane: h.lane, why: h.why, undo: h.undo ? `META collide undo ${h.col} --why W` : null })),
+    ...(c.handled || []).map(h => ({ id: h.col, kind: 'handled', of: h.kind, grade: h.grade, action: h.action, at: h.at, lane: h.lane, why: h.why, undo: h.undo ? `norn collide undo ${h.col} --why W` : null })),
     ...(c.wide || []).map(w => ({ id: w.key, kind: 'wide-claim', home: w.home, lane: w.lane, why: w.why })),
     ...(c.demoted || []).filter(d => now - Date.parse(d.since) < 864e5).map(d => ({ id: `demoted:${d.cls}`, kind: 'demoted', cls: d.cls, why: demotedWhy(d) }))];
 }
@@ -339,8 +345,10 @@ function homeRows(stateDir) {
 export function tryDigest(stateDir, project = {}, opts = {}) {
   try { return digest(stateDir, project || {}, opts); } catch (e) { return { error: e.message }; }
 }
+// the sections only `norn digest --json` puts in words: their ids alone (a claim's file, a record's id) tell a reader nothing
+const JSON_ONLY = ['claims', 'homes', 'collisions'];
 /** { section: [ids] } - the compact form for norn_boot's state digest */
-export const digestIds = d => Object.fromEntries(Object.entries(d.sections).map(([k, v]) => [k, v.map(r => r.id)]));
+export const digestIds = d => Object.fromEntries(Object.entries(d.sections).filter(([k]) => !JSON_ONLY.includes(k)).map(([k, v]) => [k, v.map(r => r.id)]));
 
 // META-GUARD R1 item 3: the brief drift of each run that ended (exited) in the window and has no review yet - a hint row for the
 // check-in (digest row 8), only when an item is not mentioned or a file lies outside the brief's areas. Read-only (git diff).

@@ -33,7 +33,6 @@ import { endEv } from './runchain.mjs';
 const pad = n => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const utcMin = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}Z`;
-const localMd = d => `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 // .NET "N<d>" (en-US): grouped thousands, d decimals
 const N = (x, d) => Number(x).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const ps = v => (v === undefined || v === null ? '' : String(v));   // PowerShell renders $null as ''
@@ -172,19 +171,20 @@ const usd = x => `$${N(x, 2)}`;   // list-price dollars, as STATUS prints them
 const byModel = bf => { const e = Object.entries(bf).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   return e.length ? `; by model: ${e.map(([k, v]) => `${famLabel(k)} ${usd(v)}`).join(', ')}` : ''; };
 
+const RUNS_H = 12;   // how far ## Runs looks back: each check-in reads STATUS, so it stays small; ## Records names every unreviewed run
 // DEC-a-679 (oh-checkin-diet S7): the ## Runs lines - running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
 function runLines(items, state, now, lastCk) {
   const rel = p => { if (!p) return '-'; const r = path.relative(state, p); return (r.startsWith('..') || path.isAbsolute(r) ? p : r).replace(/\\/g, '/'); };
-  const cut = now.getTime() - 12 * 3600000;
+  const cut = now.getTime() - RUNS_H * 3600000;
   const mine = items.filter(i => i.kind === 'run' && i.data.role !== 'helper' && (i.state === 'running' || Date.parse(i.updated) >= cut));
   return mine.length ? mine.sort((a, b) => a.created.localeCompare(b.created)).flatMap(r => runLine(r, lastCk, rel)) : ['- (none)'];
 }
 
-// one run: a single line when it is settled (ended before the last tick and reviewed), else the full entry with NOTES and log
+// one run: a single line when it is settled (ended before the last check-in and reviewed), else the full entry with NOTES and log
 function runLine(r, lastCk, rel) {
   const d = r.data, last = r.history.at(-1);
   const end = endEv(r), ed = end?.data || {};
-  const isNew = end && Date.parse(end.ts) > lastCk.getTime() ? 'NEW ' : '';
+  const isNew = end && !(Date.parse(end.ts) <= lastCk) ? 'NEW ' : '';
   const unrev = ['exited', 'lost', 'killed'].includes(r.state) && !r.review;   // the Records block's "unreviewed"
   if (r.state !== 'running' && !isNew && !unrev) return [`- ${r.id} ${dash(d.lane)} ${r.state}/${ed.outcome ?? r.state}`];
   const what = r.state === 'running' ? `RUNNING since ${r.created}` : r.state === 'exited'
@@ -208,10 +208,10 @@ function runLine(r, lastCk, rel) {
 function steeringLines(B, pz, dirs, over, state, now) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   const L = ['## Steering (BUDGET; future dispatch only)'];
-  L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}${B.max_agy !== undefined ? `; max_agy=${cs(B.max_agy)}` : ''}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
+  L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}${B.max_agy !== undefined ? `; max_agy=${cs(B.max_agy)}` : ''}${isApi(B) ? '' : `; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`}`);   // API billing: no weekly limit, so no rate cap (policy.mjs API_FREE_CAPS)
   L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}${B.agy_model || B.agy_effort || B.max_agy !== undefined ? `; agy_model=${B.agy_model || BUILT_IN.defaults.agy}; agy_effort=${B.agy_effort || 'high'}` : ''}`);
   L.push(`- pause: ${pz ? `${pz.label}${pz.by ? ` by ${pz.by}` : ''}${pz.at ? ` since ${pz.at.slice(0, 16)}Z` : ''}${pz.why ? ` (${pz.why})` : ''} - ${PAUSE_MODES[pz.mode].says}` : 'none'}`);
-  L.push(`- directives in force: ${dirs.length} (listed under ## Records; below DECISION-RULES stops and owner-only asks)${over ? `; ${over} more are over, their expiry passed or their lanes archived: not listed, they bind nobody` : ''}`);
+  L.push(`- directives in force: ${dirs.length} (listed under ## Records; below DECISION-RULES stops and owner-only asks)${over ? `; ${over} more are over, their expiry passed, their lanes archived or their fixer runs decided: not listed, they bind nobody` : ''}`);
   const lanes = Object.entries(B.lanes || {});
   if (lanes.length) for (const [k, v] of lanes) L.push(`- lane override ${k}: executor=${ps(v.executor)}; effort=${v.effort || '(executor default)'}`);
   else L.push('- lane overrides: none (auto)');
@@ -220,7 +220,7 @@ function steeringLines(B, pz, dirs, over, state, now) {
   return L;
 }
 
-function runCountsSection(o, B, items, now, lastCk, staleMs) {
+function runCountsSection(o, B, items, now, staleMs) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   const missed = [], live = liveRuns(o.state, { staleMs, skip: s => missed.push(path.basename(s)) }).filter(r => r.data.kind !== 'checkin');
   const alive = live.filter(r => r.data.executor === 'claude' || r.data.executor === 'fake').length;
@@ -228,7 +228,8 @@ function runCountsSection(o, B, items, now, lastCk, staleMs) {
   const sol = cx.filter(r => r.data.executor === 'codex-sol').length, astra = cx.filter(r => r.data.executor === 'codex-astra').length;
   const agy = live.filter(r => runPool(r.data) === 'agy').length;
   // DEC-a-679 (oh-checkin-diet S7): only running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
-  const L = [`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`,
+  const lastCk = Date.parse(items.findLast(i => i.kind === 'run' && i.data.kind === 'checkin')?.created);   // NaN: none yet, every ended run is NEW
+  const L = [`## Runs (running, or touched in the last ${RUNS_H} h; NEW = ended since the last check-in ${lastCk ? utcMin(new Date(lastCk)) : '(none yet)'}; in full: running, NEW, unreviewed; an older unreviewed run: ## Records; paths relative to STATE; caps count the live runs of every project)`,
     ...runLines(items, o.state, now, lastCk),
     `- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`,
     ...missed.map(p => `- not counted: the runs of ${p} - its run log does not read (its tick.log says where), and no project starts a run until it does`),
@@ -249,7 +250,7 @@ function recordLines(st, items, dirs, state, now) {
     ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${i.data.lane ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),
     ...heldReplies(st.items, now.getTime(), homeOf(state)?.bare_home).map(heldReplyLine),
     ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),
-    ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.history.at(-1).data.why ?? ''}`),
+    ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.park?.why ?? ''}`),
     ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.role !== 'helper')
       .map(i => `- ${i.id} ${i.state} unreviewed ${i.data.lane ?? '-'} ${i.end?.outcome ?? i.state}`),
   ];
@@ -297,7 +298,7 @@ function usageSection(sources, B, now, items) {
   }
   const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings
   if (mr) L.push(...modelLines(mr, B));   // model-limits S2a: after the weekly line, so its parsers never meet them
-  L.push(topKeysLine(o, B, now, items), `- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${held ? 0 : 1}`);
+  L.push(topKeysLine(o, B, now, items), `RATE_OK=${held ? 0 : 1}`);
   // usage-onereading S1: the same numbers as the account's one reading (usageReading), stamped with the budget they were counted under;
   // rate-override S2: with the lift in force (who, until), so its readers (plan.mjs forecastOf, the dash) never parse the STATUS line
   const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !held,
@@ -309,15 +310,14 @@ function usageSection(sources, B, now, items) {
 
 export function buildStatus(o) {
   const B = o.budget || {}, now = o.now || new Date(), staleMs = o.staleMs ?? STALE_MS;
-  const paused = o.paused || pauseFiles(o.state), lastTickF = path.join(o.state, 'last-tick.txt');
-  const lastCk = fs.existsSync(lastTickF) ? new Date(fs.readFileSync(lastTickF, 'utf8').trim()) : new Date(now.getTime() - 12 * 3600000);
+  const paused = o.paused || pauseFiles(o.state);
   sweepLost(o.state, { staleMs, by: 'status', ...o.sweep });
   const st = loadState(o.state), items = Object.values(st.items), dirs = ordersInForce(items, now.getTime());
   const pz = readPause(paused);
   const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
   if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), name: o.project, ...o.ci }), '');
   L.push(...steeringLines(B, pz, dirs, ordersOver(items, now.getTime()).size, o.state, now), '');
-  const rc = runCountsSection(o, B, items, now, lastCk, staleMs);
+  const rc = runCountsSection(o, B, items, now, staleMs);
   L.push(...rc.lines, '');
   L.push(...recordLines(st, items, dirs, o.state, now), '');
   L.push('## Lanes (is it running; if not, why, and who moves it next)', ...laneLines(o, pz), '');

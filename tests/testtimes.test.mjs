@@ -25,19 +25,19 @@ test('classify: tests by path convention (tests/, *.test.*, test_*.py, *_test.rs
     .map(classify), ['test', 'code', 'test', 'test', null, null, null]);
 });
 
-test('gitHistory: per day the last first-parent commit -> test cases, test lines, code lines', () => {
+test('gitHistory: per day the last first-parent commit -> test cases, test lines, code lines, the files that hold a case (a helper under tests/ does not)', () => {
   const repo = mkTmp('meta-tt-git-');
   const g = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: process.env.D, GIT_COMMITTER_DATE: process.env.D } });
   g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
   fs.mkdirSync(path.join(repo, 'tests')); fs.mkdirSync(path.join(repo, 'src'));
   const commit = (day, files) => { for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(repo, f), t); process.env.D = `${day}T12:00:00Z`; g('add', '-A'); g('commit', '-q', '-m', day); };
   commit('2026-01-01', { 'src/a.mjs': 'a\nb\n', 'tests/a.test.mjs': "test('x', () => {});\n" });
-  commit('2026-01-02', { 'tests/a.test.mjs': "test('x', () => {});\ntest('y', () => {});\n", 'tests/b.py': 'def test_z():\n  pass\n' });
+  commit('2026-01-02', { 'tests/a.test.mjs': "test('x', () => {});\ntest('y', () => {});\n", 'tests/b.py': 'def test_z():\n  pass\n', 'tests/helper.mjs': 'export const h = 1;\n' });
   commit('2026-01-02', { 'src/a.mjs': 'a\nb\nc\n' });
   delete process.env.D;
   assert.deepEqual(gitHistory(repo).map(({ sha, ...x }) => x), [
     { day: '2026-01-01', tests: 1, test_lines: 1, code_lines: 2, test_files: 1 },
-    { day: '2026-01-02', tests: 3, test_lines: 4, code_lines: 3, test_files: 2 }]);
+    { day: '2026-01-02', tests: 3, test_lines: 5, code_lines: 3, test_files: 2 }]);
 });
 
 test('copyPaste: the share of tokens in a repeated 50-token run, in the file itself or in another file, with the clone lines', () => {
@@ -238,13 +238,15 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
     assert.doesNotMatch(s.html, /id="tests-scope"/, 'git history there: no banner');
     assert.match(s.html, /id="tests-adv"[^]*\d\d:\d\d · def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
     const i = await view('impact', 'files:engine/z.mjs,engine/none.mjs');
-    assert.match(i.html, /from impact\.json \(2026-11-19T10:00, abc123\)/);
+    assert.match(i.html, /from impact\.json \(10:00, abc123\)/);
     assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">not in the impact map/);
     assert.match(i.html, /data-act="test-src" data-file="tests\/a\.test\.mjs"/);
     assert.match(i.html, /norn tests for engine\/z\.mjs engine\/none\.mjs/);
     const nl = await view('impact', 'lane:nope');
     assert.match(nl.html, /refused<\/span> no lane nope in kestrel/);
+    fs.writeFileSync(path.join(f.pa.state, 'tests', 'times.json'), JSON.stringify({ at: '2026-11-19T10:00:00Z', sha: 'abc123', tests: 790, test_files: 7, files: [] }));
     const rt = await view('runtime');
+    assert.match(rt.html, /id="tests-sum"[^]*<b class="mono">790<\/b><span class="small mute">tests<[^]*<b class="mono">7<\/b><span class="small mute">test files</, 'the index\'s counts, from its small file');
     assert.match(rt.html, /id="tests-runtime"[^]*aria-pressed="true"[^>]*>24 h[^]*over budget[^]*In force: <b>policy\.tests: mode light, budget 3 min, browser ci, full suite deny<\/b>/);
     assert.match(rt.html, /data-act="open-setting" data-setting="policy\.tests\.run_budget_min"/);
     assert.match(rt.html, /id="tests-rt-rows"><li data-run="RUN-\d+"/, "the fixture's worker run is listed");

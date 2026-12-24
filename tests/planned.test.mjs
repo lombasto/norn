@@ -16,8 +16,17 @@ const item = (id, o = {}) => ({ id, title: `title of ${id}`, parent: 'RM-T', hor
 test('an open item with a planned stage and no run: one row, its next stage the first word of the first planned stage, with the count left', () => {
   const rows = plannedRows([item('RM-1', { horizon: 'now', stages: [ran('S1', 'x'), plan('S2 wire the reader'), plan('S3b the page')], status: 'building' })]);
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { item: 'RM-1', title: 'title of RM-1', parent: 'RM-T', horizon: 'now', rev: 7, status: 'building', stage: 'S2', left: 2, lanes: [{ lane: 'x', group: 'no record' }], reason: 'lane x has no record', startable: true, place: 1, next: true });
+  assert.deepEqual(rows[0], { item: 'RM-1', title: 'title of RM-1', parent: 'RM-T', horizon: 'now', rev: 7, status: 'building', stage: 'S2', says: 'S2', left: 2, lanes: [{ lane: 'x', group: 'no record' }], reason: 'lane x has no record', startable: true, place: 1, next: true });
   assert.deepEqual(nextStage({ stages: [plan('  PLAN  the plan ')] }), { key: 'PLAN', left: 1 });
+});
+
+// 23 December: "Owner next, 2 stages left" stood on an item whose next stage is "Owner pastes the setup checklist"
+test('a stage is said by its code; a declared line without one is said whole, in the row and in what the lane waits for, and a run is matched by its first word all the same', () => {
+  const says = key => plannedRows([item('RM-1', { stages: [plan(key)] })]).map(r => [r.stage, r.says])[0];
+  assert.deepEqual(['S3 the page', 'B2a', 'X8b1  parts', 'CI-507 the red', 'PLAN the plan', 'audit'].map(says), [['S3', 'S3'], ['B2a', 'B2a'], ['X8b1', 'X8b1'], ['CI-507', 'CI-507'], ['PLAN', 'PLAN'], ['audit', 'audit']]);
+  assert.deepEqual(['Owner pastes the checklist ', 'A self-test of its own', 'build the fix'].map(says), [['Owner', '"Owner pastes the checklist"'], ['A', '"A self-test of its own"'], ['build', '"build the fix"']]);
+  const split = item('RM-2', { links: ['lane:x'], stages: [plan('Split the panel'), plan('Split the tab'), plan('S3 the page')] });
+  assert.deepEqual(roadmapLeft([split]).x.map(l => l.stage), ['"Split the panel"', '"Split the tab"', 'S3'], 'two stages that begin with one word are two');
 });
 
 test('an item with no stage, planned or an idea: one row, stage null; with no stage and another status: none', () => {
@@ -33,9 +42,9 @@ test('an item with a queued or live run, or shipped or dropped: no row (a queued
   assert.deepEqual(rows.map(r => r.item), ['RM-7']);
 });
 
-test('status waiting: the reason names the open question or the parked lane, and the row is not startable; next is the first startable row', () => {
+test('an item that waits for an answer or whose lane is parked: the reason names it, and the row is not startable; next is the first startable row', () => {
   const rows = plannedRows([item('RM-1', { horizon: 'now', status: 'waiting', why: 'open Q-b-9', stages: [plan('S1')] }),
-    item('RM-2', { horizon: 'now', status: 'waiting', why: 'x parked: tests red', links: ['lane:x'], stages: [plan('S2')] }), item('RM-3', { horizon: 'now', stages: [plan('S1')] })],
+    item('RM-2', { horizon: 'now', status: 'parked', why: 'x parked: tests red', links: ['lane:x'], stages: [plan('S2')] }), item('RM-3', { horizon: 'now', stages: [plan('S1')] })],
     { lanes: [{ lane: 'x', state: 'parked', group: 'parked' }] });
   assert.deepEqual(rows.map(r => [r.item, r.reason, r.startable, r.next]), [['RM-1', 'waits: open Q-b-9', false, false], ['RM-2', 'waits: x parked: tests red', false, false], ['RM-3', 'no lane yet', true, true]]);
   assert.deepEqual(plannedRows([item('RM-1', { status: 'waiting', why: 'open Q-1', stages: [plan('S1')] })]).map(r => r.next), [false], 'no startable row: none is next');
@@ -50,6 +59,14 @@ test('each lane link carries its lane\'s group, archived, or no record; the reas
     [[{ lane: 'y', group: 'archived' }, { lane: 'gone', group: 'no record' }], 'lane y is archived'],
     [[{ lane: 'gone', group: 'no record' }], 'lane gone has no record'],
     [[{ lane: 'a/z', group: 'away' }], 'lane a/z is away']]);
+});
+
+// 23 December: "no lane yet" on an item whose first stage two lanes had built, and "lane a/x is away" of a lane this home had taken over and finished
+test('an item with no lane open for it names the lane that ran it last, not "no lane yet" and not a lane that is through', () => {
+  const at = (key, lane, day) => ({ ...ran(key, lane), ts: `2030-01-0${day}T12:00:00.000Z` }), stages = [at('S1', 'x', 2), at('S1', 'y', 4), at('S0', 'a/z', 3), plan('S2 the rest')];
+  const why = (links, lanes) => plannedRows([item('RM-1', { status: 'started', links, stages })], { lanes, here: 'b' }).map(r => r.reason), old = { lane: 'a/z', state: 'away', group: 'old' }, gone = { lane: 'x', state: 'archived', group: 'archived' };
+  assert.deepEqual([why([], []), why(['lane:a/z', 'lane:x'], [old, gone])], [['last ran on lane y'], ['last ran on lane y']]);
+  assert.deepEqual([why(['lane:a/z', 'lane:w'], [old, { lane: 'w', state: 'idle', group: 'waiting' }]), why(['lane:new'], [])], [['lane w is idle'], ['lane new has no record']], 'one that is open, or not made yet, says so');
 });
 
 test('order: horizon now, next, none, later, then the input order; place from 1', () => {

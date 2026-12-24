@@ -21,12 +21,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState } from './records.mjs';
 import { makeGit } from './dlvgit.mjs';
+import { broughtIn, lines } from './gitfacts.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { NID } from './nid.mjs';
 
 export const LINKS = { landing_before_h: 48, landing_after_h: 168, why_cap: 10, digest_cap: 10, stale_sources: ['stated', 'runs'] };
 export const LINKS_FILE = 'declinks.json';
-const FORM = 2;   // the index's own form: raise it when buildLinks writes or decides something else, and the stored index is built anew once
+const FORM = 3;   // the index's own form: raise it when buildLinks writes or decides something else, and the stored index is built anew once
 const H = 3600e3, SHA = 12, short = s => s.slice(0, SHA);
 const fileOf = state => path.join(state, 'code', LINKS_FILE);
 /** a path as the index keys it: forward slashes, no leading ./ */
@@ -70,7 +71,7 @@ function mainLog(git, repo, main) {
 }
 
 // a named run: its first-parent, non-merge commits on its head inside its start..end window, and the main commit that landed the head
-function runFiles(git, repo, main, run, mainShas) {
+function runFiles(git, repo, main, run, log) {
   if (!run || run.kind !== 'run') return { na: 'no such run on this machine' };
   const end = run.history.find(h => h.ev === 'end'), head = end?.data?.head;
   if (!head) return { na: 'no recorded head (the run has no end with a head)' };
@@ -79,14 +80,14 @@ function runFiles(git, repo, main, run, mainShas) {
   if (out === null) return { na: `head ${short(head)} is not in this repo` };
   const shas = [], files = new Set();
   for (const line of out.split('\n')) { if (line.startsWith('\x01')) shas.push(line.slice(1)); else if (line.trim()) files.add(normPath(line)); }
-  if (!mainShas.has(head)) { const l = git(repo, ['rev-list', '--first-parent', '--ancestry-path', `${head}..${main}`], { allowFail: true })?.trim().split('\n').filter(Boolean).at(-1); if (l) shas.push(l); }
+  if (!log.some(c => c.sha === head)) { const by = broughtIn(log, lines(git(repo, ['rev-list', '--ancestry-path', `${head}..${main}`], { allowFail: true }))); if (by) shas.push(by.sha); }
   return files.size ? { files: [...files], shas } : { na: `no commits in its ${run.created}..${end.ts} window`, shas };
 }
 
 /** { state, repo, main = 'main', now, git } -> the index { form, at, main, sha, sig, window, records: [{ id, kind, title, created, lanes, na, source, from,
  *  landed, links: [{ path, stale }], stale_at }] }; landed = the merge that carried out a ruling about a run, else null */
 export function buildLinks({ state, repo, main = 'main', now = Date.now(), git = makeGit() }) {
-  const items = loadState(state).items, all = Object.values(items), log = mainLog(git, repo, main), mainShas = new Set(log.map(c => c.sha));
+  const items = loadState(state).items, all = Object.values(items), log = mainLog(git, repo, main);
   const landings = (lanes, t) => log.filter(c => c.lane && lanes.includes(c.lane) && c.t >= t - LINKS.landing_before_h * H && c.t <= t + LINKS.landing_after_h * H);
   const records = all.filter(governs).sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id)).map(i => {
     const t = Date.parse(i.created), lanes = (i.kind === 'decision' ? [i.data.lane] : i.data.scope || []).map(laneOf).filter(Boolean), na = [];
@@ -95,7 +96,7 @@ export function buildLinks({ state, repo, main = 'main', now = Date.now(), git =
     if (Array.isArray(i.data.paths) && i.data.paths.length) { source = 'stated'; paths = i.data.paths.map(normPath); }
     if (!source && (i.data.on_runs || []).length) {
       const got = new Set(), used = [];
-      for (const id of i.data.on_runs) { const r = runFiles(git, repo, main, items[id], mainShas); for (const s of r.shas || []) exclude.add(s); if (r.na) na.push(`${id}: ${r.na}`); else { r.files.forEach(f => got.add(f)); used.push(id); } }
+      for (const id of i.data.on_runs) { const r = runFiles(git, repo, main, items[id], log); for (const s of r.shas || []) exclude.add(s); if (r.na) na.push(`${id}: ${r.na}`); else { r.files.forEach(f => got.add(f)); used.push(id); } }
       if (got.size) { source = 'runs'; paths = [...got]; from = used; }
     }
     if (!source) {

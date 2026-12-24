@@ -106,16 +106,15 @@ export function laneType(name, { items = {}, roadmap = { items: {} }, briefTitle
 }
 
 /**
- * laneOutput(type, { deliverables, notes, repo }) -> { kind: 'code' | 'documents', text, href } | null: where the lane's work goes.
- * code: a PR to <repo>, linked when the lane's newest deliverables row has one (the dash's cache, never git in a GET) - the kind and
- * the link only: whether that work is merged, open or not yet a PR is the lane's state (lanestate.mjs, its delivery fact), and a
- * word of it here was a fourth answer to "is it on main". documents (a design or audit lane with no deliverable): its notes folder,
- * which is not in git. A check-in or a lane of no type and no deliverable: null.
+ * laneOutput(type, { deliverables, notes, repo }) -> { kind: 'code' | 'documents', text } | null: where the lane's work goes.
+ * code: a PR to the repository its newest deliverable's PR is in, else repo (origin's name by the branch scan: the checkout's folder
+ * can be called anything) - the kind only: whether that work is merged, open or not yet a PR is the lane's state (lanestate.mjs, its
+ * delivery fact), and a word of it here was a fourth answer to "is it on main". documents (a design or audit lane with no
+ * deliverable): its notes folder, which is not in git. A check-in or a lane of no type and no deliverable: null.
  */
 export function laneOutput(type, { deliverables = [], notes = null, repo = null } = {}) {
   const row = [...deliverables].sort((a, b) => num(b.id) - num(a.id))[0];
-  if (!row && (type === 'design' || type === 'audit')) return { kind: 'documents', text: `documents → ${notes ?? 'the lane notes'} (not in git; backed up only if the ledger is on)`, href: null };
+  if (!row && (type === 'design' || type === 'audit')) return { kind: 'documents', text: `documents → ${notes ?? 'the lane notes'} (not in git; backed up only if the ledger is on)` };
   if (!row && (!type || type === 'check-in')) return null;
-  const to = row?.pr?.url?.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? (row?.repo ? base(row.repo) : repo);
-  return { kind: 'code', text: `code → PR to ${to ?? 'the repo'}`, href: row?.pr?.url ?? null };
+  return { kind: 'code', text: `code → PR to ${row?.pr?.url?.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? repo ?? 'the repo'}` };
 }

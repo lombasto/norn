@@ -10,12 +10,13 @@ import { spendGroup, forecastCard } from '../engine/dash/pages/spend.mjs';
 import { fixture, SID, localReset } from './helpers/dash-fixture.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek } from '../engine/lib/usageweek.mjs';
-import { weekStart } from '../engine/lib/cost.mjs';
+import { costRollup, weekStart } from '../engine/lib/cost.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { SAVINGS_METHOD } from '../engine/lib/savings.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { fileURLToPath } from 'node:url';
 
+process.env.TZ = 'UTC';   // the page prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 const HERE_CSS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash', 'css');
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };
@@ -86,6 +87,91 @@ test('Spend page: one screen (tiles, top 5, the check-ins line), the drawer view
   } finally { await f.done(); }
 });
 
+// a project's figures as /api/usage answers them, at a fixed time: a view's words alone, no dashboard
+const AT = Date.parse('2026-12-23T20:00:00Z'), tok = (o = {}) => ({ runs: 0, tokens: 0, cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, ...o });
+const fixed = (o = {}) => ({ project: 'x', window: 'rolling', days: 7, since: '2026-12-16T20:00:00Z', next_reset: null, rows: [], totals: { claude: tok({ runs: 2, cache_read: 3e6, usd: 0.6 }), codex: tok(), agy: tok(), provider: tok(), unmeasured: 0 },
+  checkins: { ticks: 0 }, calib: { usd_per_pct: null }, cost: { runs: 2, ms: 1, bytesRead: 0 }, secondary: { rolling: { days: 7, pct: null, runs: 2, cache_read: 3e6 }, last24h: { pct: null, runs: 1, cache_read: 1e6 } },
+  headline: { source: 'runs', provider: null, pct: null }, account: null, week: null, ...o });
+const words = (sub, part, usage = null) => renderTab('spend', { parts: [part], sub }, { project: 'x', now: AT, strip: usage && { usage } }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+// the same part from Claude runs made here: rolled(runs, got) is their roll-up; got = { run id: [cache read, cache write, input, output] }, a run not in it has no transcript left
+const claudeRun = (id, h, kind = 'worker', secs = 60) => { const at = s => new Date(AT - h * 3600e3 + s * 1000).toISOString();
+  return { id, kind: 'run', state: 'exited', created: at(0), updated: at(secs), data: { kind, executor: 'claude', lane: kind, session_id: id }, end: { outcome: 'done' }, history: [{ ev: 'start', ts: at(0) }, { ev: 'end', ts: at(secs) }] }; };
+const rolled = (runs, got, o = {}) => ({ ...costRollup(runs, { now: AT, days: 7, project: 'x', ...o,
+  sessions: new Map(Object.entries(got).map(([id, t]) => [id, { e: [[Date.parse(runs.find(r => r.id === id).created), ...t, 0, 0.5, 'opus', 0, 'claude-opus-5-5']], main: [] }])) }), week: null });
+const API = { billing: { type: 'api' } };
+
+// "38.1 (267 in 7.0 days)" stood beside the 268 check-in runs of By lane: one whose transcript was gone was left out of the count
+test('Spend: every check-in is counted; its tokens are the measured ones\', and how many were not measured is said', () => {
+  const runs = [claudeRun('RUN-1', 1, 'checkin', 100), claudeRun('RUN-2', 30, 'checkin', 200), claudeRun('RUN-3', 2, 'checkin', 60)], got = { 'RUN-1': [2e6, 5e4, 10, 1e4], 'RUN-2': [4e6, 15e4, 30, 3e4] };
+  const part = rolled(runs, got), scaled = rolled(runs, got, { usdPerPct: 1 }), bare = rolled(runs.slice(2), {});
+  assert.match(words(null, part, API), /Check-ins details 2 in 24 h · 0\.4 a day · 2\.0 min each$/);
+  assert.match(words('checkins', part, API), /last 24 h 2 check-ins · 2\.0M cache read · 50k cache write · 1 not measured check-ins per day 0\.4 \(3 in 7\.0 days\) · 2\.0 min each on average per check-in, on average 3\.0M cache read · 100k cache write · 20 input · 20k output · 1 not measured$/);
+  assert.match(words('lane', part, API), /Antigravity \/ other tokens checkin 3 claude /, 'as many as By lane has');
+  assert.match(words(null, scaled), /Check-ins details 2 in 24 h · 0\.50 % of week · 0\.4 a day · 2\.0 min each · 0\.14 % of the week a day · 1 not measured$/, 'on a plan: a share of the week leaves it out too');
+  assert.match(words('checkins', scaled), /last 24 h 2 check-ins · 2\.0M cache read · 50k cache write · 0\.50 % of week · 1 not measured .* 20k output · 0\.50 % of week · 1 not measured % of week per day 0\.14 % · 1 not measured$/);
+  assert.match(words(null, bare, API), /Check-ins details 1 in 24 h · 0\.1 a day · 60 s each$/);
+  assert.match(words('checkins', bare, API), /last 24 h 1 check-in · tokens not known check-ins per day 0\.1 \(1 in 7\.0 days\) · 60 s each on average per check-in, on average tokens not known$/);
+  assert.match(words(null, rolled([], {}), API), /Check-ins details none in this window$/);
+  assert.match(words('checkins', rolled([], {}), API), /No check-in in this window\.$/);
+});
+
+// two Claude runs whose transcripts were gone read "0.00 % of your weekly Claude limit" and "0k cache read" beside "not measured 2 runs"
+test('Spend: what Claude runs that nobody measured used is not known, never 0k or 0.00 %; no run in the window is a true 0', () => {
+  const runs = [claudeRun('RUN-1', 2), claudeRun('RUN-2', 30)], scaled = rolled(runs, {}, { usdPerPct: 10 }), bare = rolled(runs, {});
+  for (const p of [scaled, bare]) for (const sub of [null, 'tokens']) assert.doesNotMatch(words(sub, p), /\b0k (cache|input|output)|0\.00 %/, `${sub} ${p.calib.usd_per_pct}`);
+  for (const p of [scaled, bare]) assert.match(words(null, p), / - last 24 h · tokens not known · 1 run - tokens not known · Norn runs · last 7 days 2 runs · last 7 days /);
+  assert.match(words('tokens', scaled), /Weekly share not known: none of these runs was measured the runs Norn started, the last 7 days .* rolling 7 days % of week not known · 2 runs · tokens not known last 24 h % of week not known · 1 run · tokens not known Claude tokens 2 runs · tokens not known Codex tokens 0 runs .* not measured 2 runs /);
+  assert.match(words('tokens', bare), /Weekly share not known: set it in Settings > Usage calibration /, 'no scale: that is the reason');
+  assert.match(words('tokens', bare, API), / Tokens the runs Norn started, the last 7 days rolling 7 days 2 runs · tokens not known last 24 h 1 run · tokens not known Claude tokens 2 runs · tokens not known /);
+  const tick = rolled([claudeRun('RUN-1', 2, 'checkin')], {}, { usdPerPct: 10 });
+  assert.match(words(null, tick), /Check-ins details 1 in 24 h · % of week not known · 0\.1 a day · 60 s each$/);
+  assert.match(words('checkins', tick), /last 24 h 1 check-in · tokens not known .* per check-in, on average tokens not known % of week per day not known$/);
+  const some = rolled([...runs, claudeRun('RUN-3', 3)], { 'RUN-3': [2e6, 0, 0, 0] }, { usdPerPct: 10 });
+  assert.match(words(null, some), / 0\.050 % last 24 h · of the week · 2 runs · 1 not measured /);
+  assert.match(words('tokens', some), /0\.050 % of your weekly Claude limit .* rolling 7 days 0\.050 % of week · 3 runs · 2\.0M cache read · 2 not measured last 24 h 0\.050 % of week · 2 runs · 2\.0M cache read · 1 not measured Claude tokens 3 runs · 2\.0M cache read /);
+  const none = rolled([], {}, { usdPerPct: 10 });
+  assert.match(words(null, none), / 0\.00 % last 24 h · of the week · 0 runs 0\.00 % of the week · Norn runs · last 7 days 0 runs · last 7 days /);
+  assert.match(words('tokens', none), /0\.00 % of your weekly Claude limit .* rolling 7 days 0\.00 % of week · 0 runs · 0k cache read last 24 h 0\.00 % of week · 0 runs · 0k cache read Claude tokens 0 runs · 0k cache read /);
+});
+
+test('Spend: By day says from when its first day counts: the window starts in the middle of it', () => {
+  assert.match(words('day', fixed()), /By day the day the run started · from 12-16 20:00 on /);
+});
+
+// the report's time was cut out of its ISO text: 2026-12-22T01:05 (UTC) for the evening of 21 December
+test('Spend: the replay test card says when it ran in this PC\'s time', () => {
+  const total = { arm: 'claude:claude-haiku-4-5:low', ticks: 3, agree: 3, harmless: 0, refused: 0, recoverable: 0, harmful: 0, errors: 0, tokens: 1000 };
+  const part = fixed({ replay: { at: '2026-12-22T01:05:00.000Z', project: 'x', arms: [total.arm], arms_total: [total], classes: [], ticks: [], choices: [] } });
+  const at = tz => { process.env.TZ = tz; try { return words('checkins', part).match(/re-run offline on the same inputs · x · (.*?) Ticks that agree/)?.[1]; } finally { process.env.TZ = 'UTC'; } };
+  assert.deepEqual([at('UTC'), at('America/Chicago')], ['12-22 01:05', '12-21 19:05']);
+});
+
+// the Tokens view read "none weekly: API billing has no weekly limit" and right below it "Weekly share not known: set it in Settings > Usage calibration"
+test('Spend under API billing: no share of a weekly limit is shown, asked for or called unknown, also with an old calibration; the top spenders show dollars', () => {
+  const pct = 0.3, t = { input: 10, cache_create: 1e4, cache_read: 3e6, output: 5e3 }, outcomes = { done: 2, stopped: 0, handoff: 0 };
+  const part = fixed({ calib: { usd_per_pct: 2 }, headline: { source: 'runs', provider: null, pct }, secondary: { rolling: { days: 7, pct, runs: 2, cache_read: 3e6 }, last24h: { pct, runs: 1, cache_read: 1e6 } },
+    rows: [{ day: '2026-12-23', lane: 'build', executor: 'claude', family: 'claude', runs: 2, running: 0, tokens: 3e6, ...t, pct }],
+    checkins: { ticks: 14, days: 7, ticks_per_day: 2, mean_s: 60, pct_per_day: pct, per_tick: { ...t, pct }, last24h: { ticks: 2, ...t, pct } },
+    week: { window: 'rolling', totals: { runs: 2, pct, merged: 1 }, counts: { text: '2 runs as 2 pieces of work' }, rows: [{ lane: 'build', stage: 'S1', runs: 2, running: 0, pct, merged: 1, tokens: t, outcomes, per_merged: { cache_read: 3e6, output: 5e3, pct } }],
+      top: [{ id: 'RUN-7', lane: 'build', stage: 'S1', state: 'exited', outcome: 'done', pct, usd: 0.6, cache_read: 3e6, why: '30 turns x ~100k context' }],
+      models: [{ key: { label: 'Opus 5.5', window: 'std', effort: 'medium' }, cli: 'claude', runs: 2, turns: 30, ctx_mean: 1e5, usd: 0.6, pct, per_done: 0.3, outcomes }] } });
+  const api = { billing: { type: 'api', usd: 3, cap: 20, runs: 2, ended_usd: 3, live_usd: 0 } }, SHARE = /of (the |your )?week\b|weekly (share|Claude)|claude\.ai usage page|Claude %/i;
+  for (const sub of [null, 'lane', 'stage', 'cli', 'day', 'checkins', 'tokens']) { assert.match(words(sub, part), SHARE, `${sub}: a plan's page shows it`); assert.doesNotMatch(words(sub, part, api), SHARE, `${sub}`); }
+  // dollars stood here for a run that the total beside the card counts among those "that recorded no cost": these are its tokens at list price
+  assert.match(words(null, part, api), /Top 5 spenders last 7 days · \$ at list price RUN-7 build S1 done \$0\.60 · 3\.0M cache read .*Check-ins details 2 in 24 h · 2\.0 a day · 60 s each/);
+  assert.match(words(null, part), /Top 5 spenders last 7 days RUN-7 build S1 done ~0\.30 % /, 'a plan shows its share of the week, no $');
+  assert.match(words('checkins', part, api), /last 24 h 2 check-ins · 3\.0M cache read · 10k cache write check-ins per day 2\.0 \(14 in 7\.0 days\) · 60 s each on average per check-in, on average 3\.0M cache read · 10k cache write · 10 input · 5k output/);
+  assert.match(words('tokens', part, api), /none weekly: API billing has no weekly limit Tokens the runs Norn started, the last 7 days rolling 7 days 2 runs · 3\.0M cache read last 24 h 1 run · 1\.0M cache read Claude tokens 2 runs /);
+  assert.match(words('lane', part, api), /By lane .* input output Codex tokens Antigravity \/ other tokens build 2 claude 3\.0M 10k 0k 5k - -/);
+});
+
+// it read "88 runs · 9 merges into main" in a week in which main got 14: three were made by hand that day
+test('Spend: Lane and stage counts the merges that its runs\' work landed in, and says so', () => {
+  const head = merged => words('stage', fixed({ week: { window: 'rolling', totals: { runs: 88, pct: null, merged }, counts: null, rows: [] } }), { billing: { type: 'api' } }).match(/Lane and stage (last 7 days .*?) lane stage runs/)[1];
+  assert.equal(head(9), 'last 7 days · 88 runs · 9 merges of their work into main');
+  assert.equal(head(1), 'last 7 days · 88 runs · 1 merge of their work into main');
+});
+
 test('spendGroup: Claude types and % summed per key, Codex / provider tokens apart, executors listed', () => {
   const rows = [
     { lane: 'gen', stage: 'S1', executor: 'claude', day: 'd1', family: 'claude', runs: 2, running: 1, tokens: 160, cache_read: 100, cache_create: 10, input: 0, output: 50, weighted: 2850, pct: 0.5 },
@@ -140,25 +226,45 @@ test('/api/usage account headline (META-OPS-R3): never scanned inline - a backgr
 
 // usage-context S7d (RM-a-102): the Agent CLI view lists each CLI's key rows (usageweek cellSum by runKey: model version x window x
 // effort) under the executor table - one row per key, grouped under the CLI whose plan runs that model
-test('Spend: the Agent CLI view shows Opus 5.5 std high and xhigh as two rows under claude', async () => {
+// "3 runs" stood beside "1 done · 0 stopped · 1 handoff": a run that crashed, or that the nudge ended, was in none of the three
+test('Spend: the Agent CLI view shows Opus 5.5 std high and xhigh as two rows under claude; how the runs ended adds up to the runs, there and per stage', async () => {
   const f = await fixture();
   try {
-    const run = (effort, cr) => { const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'keys', stage: 'S1', model: 'claude-opus-5-5', effort } });
-      record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', model: 'claude-opus-5-5',
-        usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: 2000 } } }); };
-    run('high', 2e6); run('xhigh', 6e6); run('xhigh', 1e6);
+    const run = (effort, cr, outcome = 'done') => { const sid = `key-${cr}`, r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'keys', stage: 'S1', model: 'claude-opus-5-5', effort, session_id: sid } });
+      onSession(f, r.id, sid, crOnly(cr)); record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome, model: 'claude-opus-5-5' } }); };
+    run('high', 2e6); run('xhigh', 6e6); run('xhigh', 1e6); run('xhigh', 5e5, 'crash'); assert.ok((await f.app.accountRefresh()).ok);
     const d = await loadTab('spend', 'kestrel', getter(f)), w = d.parts[0].week;
     const ks = w.models.filter(m => m.key.label === 'Opus 5.5');
-    assert.deepEqual(ks.map(m => [m.cli, m.key.window, m.key.effort, m.runs]).sort(), [['claude', 'std', 'high', 1], ['claude', 'std', 'xhigh', 2]]);
-    assert.deepEqual(Object.keys(ks[0]).sort(), ['cli', 'ctx_mean', 'key', 'outcomes', 'pct', 'per_done', 'runs', 'turns', 'usd'], 'only what the view shows');
+    assert.deepEqual(ks.map(m => [m.cli, m.key.window, m.key.effort, m.runs]).sort(), [['claude', 'std', 'high', 1], ['claude', 'std', 'xhigh', 3]]);
+    assert.deepEqual(Object.keys(ks[0]).sort(), ['cli', 'ctx_mean', 'key', 'outcomes', 'pct', 'per_done', 'running', 'runs', 'turns', 'usd'], 'only what the view shows');
     const html = renderTab('spend', { ...d, sub: 'cli' }, { project: 'kestrel' }), txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     assert.ok(html.includes('id="spend-executor"') && html.includes('id="spend-keys"'), 'the executor table, then the key rows');
     const keys = html.slice(html.indexOf('id="spend-keys"')), rows = [...keys.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(m => txt(m[1]));
     const at = rows.indexOf('claude'), opus = rows.slice(at + 1).filter(r => r.startsWith('Opus 5.5'));
     assert.ok(at > 0, 'a claude group row: ' + rows.join(' | '));
     assert.equal(opus.length, 2, opus.join(' | '));
-    assert.match(opus.find(r => / high /.test(r)), /^Opus 5\.5 std high 1 /);
-    assert.match(opus.find(r => / xhigh /.test(r)), /^Opus 5\.5 std xhigh 2 .*\$[\d.]+ .*2 done/);
+    assert.match(opus.find(r => / high /.test(r)), /^Opus 5\.5 std high 1 .* 1 done · 0 stopped · 0 handoff$/);
+    assert.match(opus.find(r => / xhigh /.test(r)), /^Opus 5\.5 std xhigh 3 .*\$1\.50 .*\$0\.75 2 done · 0 stopped · 0 handoff · 1 other$/);
+    assert.equal(rows.at(-1), '- std - 2 1 live - - - - - 0 done · 1 stopped · 0 handoff', 'the run still at work is named beside the count, as per stage');
+    assert.match(txt(renderTab('spend', { ...d, sub: 'stage' }, { project: 'kestrel' })), / keys S1 4 .*? 3 done · 0 stopped · 0 handoff · 1 other 0 /);
+  } finally { await f.done(); }
+});
+
+// "other providers 0 runs · 0k tokens" stood beside five runs of a CLI that reports no tokens, and that CLI's own row read 0k four times
+test('Spend: a CLI that reports no tokens has its runs counted and its tokens said not known, never 0k', async () => {
+  const f = await fixture();
+  try {
+    onSession(f, 'RUN-1', SID, crOnly(2e6)); assert.ok((await f.app.accountRefresh()).ok);
+    for (const stage of ['R1', 'R2']) { const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'cli', executor: 'grok', lane: 'reviews', stage, model: 'gpt-6.3-astra' } });
+      record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); }
+    const d = await loadTab('spend', 'kestrel', getter(f)), txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), view = sub => renderTab('spend', { ...d, sub }, { project: 'kestrel' });
+    const rows = (sub, id) => { const h = view(sub), t = h.slice(h.indexOf(`id="${id}"`)); return [...t.slice(0, t.indexOf('</table>')).matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(m => txt(m[1])); };
+    assert.equal(rows('cli', 'spend-executor').find(r => r.startsWith('grok')), 'grok 2 grok - - - - - - -');
+    assert.equal(rows('lane', 'spend-lane').find(r => r.startsWith('reviews')), 'reviews 2 grok - - - - - - -');
+    assert.match(rows('stage', 'spend-stage').find(r => r.startsWith('reviews R1')), /^reviews R1 1 - - - - - 1 done/);
+    assert.match(txt(view('tokens')), /other providers 2 runs · tokens not known \(/);
+    const all = d.parts[0].rows.reduce((a, r) => a + r.runs, 0);
+    assert.match(txt(view(null)), new RegExp(`\\b${all} runs · since the weekly reset`), 'the runs tile counts them');
   } finally { await f.done(); }
 });
 
@@ -270,6 +376,14 @@ test('Spend: the page\'s head carries one line - hand-offs, last 7 days: saved a
   } finally { await f.done(); }
 });
 
+// a reading of five days ago stood there word for word as one of this hour, above By lane's $ for the same check-ins, counted now
+test('Spend: the hand-offs line says when the tick read it', () => {
+  const [x] = reading('x', { low: -19, central: -5, high: 7 }).projects, front = (at, o) => words(null, fixed({ savings: { ...x, days: 7, at, ...o } }));
+  assert.match(front('2026-12-23T19:43:16.144Z'), /Hand-offs, last 7 days: saved about \$17 \(\$3 to \$29\) · check-ins cost \$21\.84 · net about -\$5 \(-\$19 to \+\$7\) · read 19:43 details /);
+  assert.match(front('2026-12-18T19:43:16.144Z'), / net about -\$5 \(-\$19 to \+\$7\) · read 12-18 19:43 details /);
+  assert.match(front('2026-12-18T19:43:16.144Z', { runs: 0 }), /Hand-offs, last 7 days: no ended work run with a transcript · not measured \(2\) · read 12-18 19:43 /);
+});
+
 test('Spend: the Saved chip opens the table per lane and stage, largest saving first, the what-if as one labelled sentence, counted, not priced, and the method fold-out', async () => {
   const f = await fixture();
   try {
@@ -285,8 +399,10 @@ test('Spend: the Saved chip opens the table per lane and stage, largest saving f
     const wi = text(v).match(/What if[^.]*\./g) || [];
     assert.equal(wi.length, 1, 'the what-if is one sentence');
     assert.match(wi[0], /^What if \(not a saving Norn made\): one plain session per lane would have cost \$741 to \$1472 more; one for the whole project \$900 to \$2100 more \(compacting at 570k to 967k\)\.$/);
-    assert.match(text(v), /Counted, not priced: 28 auto-resumes after a hand-off · resumes refused 1 cap · 2 sent back by the slop check/);
+    assert.match(text(v), /Counted, not priced: 28 auto-resumes after a hand-off · resumes refused 1 cap · 2 sent back by the slop check .* · 5 pieces of work, 2 continued in a later run /);
     assert.match(text(v), /not measured \(2\): no transcript/);
+    // beside "The work cost $130.10 in 97 runs" a ratio over other runs reads as wrong: 1.000 stood next to two sums 4 % apart
+    assert.match(text(v), /0\.993 priced \/ CLI cost, both over the runs with a CLI cost of their own · the CLI's own figure \$131\.00/);
     assert.match(v, /<details class="spend-method"><summary>How this is estimated<\/summary><p class="small">saved = the cost of the same work/);
     for (const s of ['about', ' to ']) assert.ok(text(v).includes(s), s);
   } finally { await f.done(); }

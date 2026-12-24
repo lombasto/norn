@@ -22,7 +22,7 @@ import { laneWorld, lanesState, queueOfWalk } from './lanestate.mjs';
 import { lanePolicy } from './lifecycle.mjs';
 import { waitWords, prFixWords, MAIN_FIX_WORDS } from './waitwords.mjs';
 import { fromUsage } from './cost.mjs';
-import { isApi, usdCap, spendDay } from './billing.mjs';
+import { isApi, usdCap, spendDay, noCostWords } from './billing.mjs';
 
 const MIN = 60000, DAY = 24 * 3600000;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -173,8 +173,8 @@ export function forecastOf({ reading = null, api = null, budget = {}, now = Date
   const at = (pre, ms, post = '') => { f.lineAt = new Date(ms).toISOString(); f.linePre = pre; f.linePost = post; f.line = `${pre}${dayClock(ms, now)}${post}`; };
   // API billing: the last 24 h of spend (the total the daily cap counts) against that cap; no weekly limit to forecast
   if (isApi(budget)) { f.api = { usd: known(api?.usd), cap: usdCap(budget) }; f.over = null; f.weekly = null; f.stop = null; f.headroom = null;
-    const $ = v => `$${(v ?? 0).toFixed(2)}`;
-    f.line = f.api.cap === null ? `API billing: ${$(f.api.usd)} in the last 24 h, no daily cap` : f.api.usd >= f.api.cap ? `API daily cap reached: ${$(f.api.usd)} of ${$(f.api.cap)} in 24 h - new Claude work waits` : `API billing: ${$(f.api.usd)} of the ${$(f.api.cap)} daily cap in the last 24 h`;
+    const $ = v => `$${(v ?? 0).toFixed(2)}`, out = noCostWords(api?.no_cost_runs), sum = `${api?.est_runs || api?.live_runs ? '~' : ''}${$(f.api.usd)}`, day = `24 h${out ? ` (${out})` : ''}`;   // ~ = part of it is an estimate
+    f.line = f.api.cap === null ? `API billing: ${sum} in the last ${day}, no daily cap` : f.api.usd >= f.api.cap ? `API daily cap reached: ${sum} of ${$(f.api.cap)} in ${day} - new Claude work waits` : `API billing: ${sum} of the ${$(f.api.cap)} daily cap in the last ${day}`;
     return f; }
   if (weekly === null) f.line = 'usage not measured yet';
   else if (stop === null) f.line = 'no weekly stop set';

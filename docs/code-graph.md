@@ -148,8 +148,9 @@ The git-tracked blobs at the commit, minus (and each listed in `files` with `exc
   package.json `imports` (`config`); a workspace package or the package itself by name / `exports`, and tsconfig / jsconfig
   `paths` (`config`); any other bare name `external`; a non-literal `import(x)` `unresolved` / 'dynamic'.
 - **Python**: roots per pyproject.toml (`[tool.maturin] python-source`, `[tool.setuptools.packages.find] where`, else `src/` when it
-  holds a package, else the pyproject folder), then the repo root; a test folder with `conftest.py` is a root for its own loose
-  modules. `import a.b.c` by the PathFinder rule (`.py`, `__init__.py`, `.pyi`, namespace folders), the importing file's own
+  holds a package, else the pyproject folder), then the repo root. The folders a start puts on `sys.path` need no pyproject.toml: one
+  with `conftest.py`, and one that holds a package or `tests/` and is no package itself, are roots for the files under them, the
+  nearest first. `import a.b.c` by the PathFinder rule (`.py`, `__init__.py`, `.pyi`, namespace folders), the importing file's own
   project's roots first: one hit `probed`, several `ambiguous`; relative imports `exact`. `from a.b import c` is the submodule `c`
   when it exists, else `a.b`. Each import also gives `package-init` edges to the ancestor `__init__.py` files. A Rust extension
   module through maturin `module-name` (`native`, `config`) or a `#[pymodule]` name (`native`, `name`). Anything else `external`.
@@ -403,8 +404,8 @@ with no wrong definition and no wrong chosen call edge (tests/code-graph-grade.t
 
 ```
 <state>/code/graph/
-  blobs/v6/<grammar>/<aa>/<blob sha>.json   parser facts: imports, defs (with bases), names, calls, binds
-  trees/v6/<tree sha>.json                  one resolved snapshot per root tree: files, edges, unresolved, the name index
+  blobs/v7/<grammar>/<aa>/<blob sha>.json   parser facts: imports, defs (with bases), names, calls, binds
+  trees/v7/<tree sha>.json                  one resolved snapshot per root tree: files, edges, unresolved, the name index
   commits.json                              the newest 200 indexed commits: { commit, tree, indexed_at (unix s), ms, parsed, reused, counts }
   HEAD                                      the newest indexed commit
 ```
@@ -412,12 +413,12 @@ with no wrong definition and no wrong chosen call edge (tests/code-graph-grade.t
 - Two commits with the same root tree share a snapshot. Commits and worktrees share parser facts by schema, grammar and blob SHA.
   The indexer reads each missing source blob's bytes once, even when several grammars need them. The extension selects the grammar
   (`js`, `ts`, `tsx`, `py` or `rs`): a rename from `.js` to `.ts` needs TypeScript facts, while `.ts` to `.mts` reuses them.
-- `v6` is the store schema (`norn-code version` prints it, beside the hash of its sources; rustbin.mjs `CODE_STORE_SCHEMA`).
+- `v7` is the store schema (`norn-code version` prints it, beside the hash of its sources; rustbin.mjs `CODE_STORE_SCHEMA`).
   Facts and snapshots from older schemas are never read, and the clean-up removes them. The indexer rebuilds them on demand.
 - Writes are atomic (tmp then rename); a tree has a lock, and a second writer waits for it, then reads the snapshot. A lock older than `LOCK_STALE_S` belongs to an indexer that was killed: the next writer takes it over.
 - `--worktree` answers are resolved in memory and never stored as a tree.
 - Freshness: an answer is always for the commit asked (indexed on demand) unless `noIndex` is given, and then `stamp.exact` says
-  so. `norn code history` (run by the tick when HEAD moves) indexes HEAD first, because its `fan_in` is `fans()`.
+  so. `norn code history` (run by the tick when HEAD moves or the store's schema does) indexes HEAD first, because its `fan_in` is `fans()`.
 - The clean-up (`norn clean`, step `graph`: CONCEPTS.md "What Norn removes from the disk") keeps the newest 40 snapshots, the ones `HEAD` and
   `index.json` name, and every fact a kept snapshot needs: `norn-code` answers a stored snapshot from its files' facts and fails without one.
   An index run in the middle of that step can store a snapshot whose facts then go: the next query of that commit drops the snapshot and
@@ -506,7 +507,9 @@ machine without cargo. Measured: ~11 ms over a direct start, against ~30 ms for 
   check, through `ensurePart` / `ensureParts`. A part that cannot be had (no cargo, no C compiler, a failed build) is ONE reason
   naming the part, the cause and the build command: the run does not start, the branch is held "could not check". A lane
   worktree's own engine parts are built at the run start too, but one that cannot be had there (a branch behind main's part
-  contract, a build error) is logged and the run starts, so it can merge main; the Done check names it at the end.
+  contract, a build error) is logged and the run starts, so it can merge main; the Done check names it at the end. `norn code
+  history` and `norn tests index`, which the tick starts in the background, build norn-code too (`builtGraphAt`), so an update
+  that changes its sources needs no hand; a build that fails is the reason their answers give.
 - Measured on a 20-core Windows machine: a cold build 224 s and 166 MB of target/, an incremental one 114 s (lto, one codegen
   unit), a no-op 0.4 s; the binary is 7.3 MB.
 - A part's coverage variant `bin/<bin>-<sha12>-cov` (its own `target/<part>-cov` and `<part>-cov.lock`) is built by the same
@@ -525,7 +528,7 @@ norn-code's, in engine/code-rs/src/limits.rs:
 
 | name | value | meaning |
 |---|---|---|
-| `STORE_SCHEMA` | 6 | the store's extractor schema |
+| `STORE_SCHEMA` | 7 | the store's extractor schema |
 | `SPEC_MAX` | 120 | an edge's `spec` keeps at most this many characters |
 | `GENERATED_LINES` | 5 | the header lines exclusion rule (c) reads |
 | `LOCK_WAIT_MS` | 30000 | a second writer of a tree waits this long for the first one's lock |

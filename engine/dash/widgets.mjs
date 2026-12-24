@@ -180,7 +180,8 @@ export function homesOf(h, o = {}) {
       age: age === null ? null : ageShort(age), stale: !!x.stale, why, unknown: `${name}'s heartbeat is not known (an older Norn there): these are the numbers of its last copy` };
   }).sort((a, b) => rankOf(a) - rankOf(b) || b.running - a.running || String(a.home).localeCompare(String(b.home)));
 }
-const ageCell = (b, suffix = '') => (b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}"${b.why ? ` title="${esc(b.why)}"` : ''}>${esc(b.age + suffix)}</span>`);
+// the age of a home's numbers: its last poll of the ledger. A bare "12m" read as the end of "idle 12m", for a home whose last run was 11 days ago
+const ageCell = b => (b.stale ? `<span class="wtag"${b.why ? ` title="${esc(b.why)}"` : ''}>stale${b.age === null ? '' : ` ${esc(b.age)}`}</span>` : b.age === null ? unk(b.unknown) : `<span class="mute">seen ${esc(b.age)} ago</span>`);
 const runMk = n => (n ? mk('running', 'running') : mk('idle', 'idle'));
 const nMax = (n, max) => (max === null ? String(n) : `${n}/${max}`);
 // a lane of another home is stored under its home's prefix (b/code-use): the line already names the home
@@ -194,7 +195,8 @@ const opens = (o, id, t) => ` aria-haspopup="dialog" aria-expanded="${o.panel ==
 const homeOpens = (o, b) => opens(o, b.home, `${homeWords(b)} - click to open ${b.name}'s panel`);
 /** the synced sessions (DIR-a-105, mock D): the sign (sync mark + "Synced sessions", the count, "+n more" - amber with "n stale" when a hidden
  *  home is stale), then a line for each of the two first homes (homesOf's rank): mark, name, the busiest project's n/max and slots, the
- *  project and its lane, the age of the numbers. No other home: nothing. Below 1280 px the CSS folds it to the sync mark and the count
+ *  project and its lane; the age of the numbers only when they are stale or it is not known (the header has no room for more: the tooltip,
+ *  the list and the panel have it). No other home: nothing. Where the header has no room for them, only the sync mark and the count
  *  (amber when a home is stale; the area's tooltip names every home). A line opens its home's panel, "+n more" and the count every session's. */
 export function syncedArea(h, o = {}) {
   const bs = homesOf(h, o); if (!bs.length) return '';
@@ -204,7 +206,7 @@ export function syncedArea(h, o = {}) {
     return `<button type="button" class="wsh${b.stale ? ' stale' : ''}" data-home="${esc(b.home)}"${homeOpens(o, b)}>${runMk(b.running)}<b class="wsn">${esc(cut(b.name))}</b>`
       + `<span class="wn">${nb(t ? nMax(t.n, t.max) : '0')}${t ? cells(segsOfRow(t.r), t.max ?? t.n) : ''}</span>`
       + `<span class="wsp">${t ? `<span class="mute">${esc(t.project)}</span> ${l ? esc(laneW(b, l)) : '<span class="mute">idle</span>'}` : '<span class="mute">no synced project</span>'}</span>`
-      + `${ageCell(b)}${b.stale ? '<span class="wtag">stale</span>' : ''}</button>`; };
+      + `${b.stale || b.age === null ? ageCell(b) : ''}</button>`; };
   const aria = `Synced sessions, ${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}: ${words.join('; ')}`;
   return `<div class="wsync${bs.length === 1 ? ' one' : ''}" role="group" aria-label="${esc(aria)}" title="${esc(['Synced sessions', ...words].join('\n'))}"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span class="wsw">Synced sessions</span>`
     + `<button type="button" class="mono wsc${bs.some(b => b.stale) ? ' late' : ''}" data-all="1" aria-haspopup="dialog" aria-expanded="${o.panel === 'all'}" aria-label="${many(bs.length, 'synced session')} - open every synced session" title="${esc(['Synced sessions', ...words].join('\n'))}">${bs.length}</button>${more}</div>`
@@ -230,12 +232,13 @@ export function allPanel(h, o = {}) {
   const bs = homesOf(h, o); if (!bs.length) return '';
   const row = b => { const at = [...b.projects].sort(mostWork).filter(p => p.runs.length).map(p => p.project);
     return `<button type="button" class="wpa${b.stale ? ' stale' : ''}" data-home="${esc(b.home)}" title="${esc(`${homeWords(b)} - click to open ${b.name}'s panel`)}">${runMk(b.running)}<b class="wsn">${esc(b.name)}</b>`
-      + `<span class="wn">${nb(nMax(allWorkers(b.r), b.cap))}</span><span class="wsp">${at.length ? `<span class="mute">${esc(at.join(', '))}</span>${b.lane ? ` · ${esc(laneW(b, b.lane))}` : ''}` : '<span class="mute">idle</span>'}</span>${ageCell(b)}${b.stale ? '<span class="wtag">stale</span>' : ''}</button>`; };
+      + `<span class="wn">${nb(nMax(allWorkers(b.r), b.cap))}</span><span class="wsp">${at.length ? `<span class="mute">${esc(at.join(', '))}</span>${b.lane ? ` · ${esc(laneW(b, b.lane))}` : ''}` : '<span class="mute">idle</span>'}</span>${ageCell(b)}</button>`; };
   return `<div class="wkpanel all" id="wk-panel" role="dialog" aria-label="Synced sessions, ${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}" tabindex="-1">`
     + `${panelHead(`<b>Synced sessions</b><span class="mute">${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}</span>`, false)}${bs.map(row).join('')}</div>`;
 }
 const rowOf = (h, name) => h?.norn?.projects?.find(r => r.project === name) ?? null;
-const NOT_YET = 'not counted yet: the dashboard waits for its first count';
+// why nothing is counted. An install without a project (an empty order) asks for no count: none is on its way
+const uncounted = o => (o.order?.length === 0 ? 'not counted: no project yet' : 'not counted yet: the dashboard waits for its first count');
 const cut = s => (s.length > 12 ? s.slice(0, 11) + '…' : s);
 // header-agents S6 (SPEC section 3, the merged S3): the split by kind and why queued work waits, in words - each list row's tooltip, the
 // phone sheet's visible line under a row with queued work, Total's tooltip and the list's foot line. The reasons follow the fill's own
@@ -271,7 +274,7 @@ const hm = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ?
  *  answer (the refresher samples each minute; the headcount carries no sample time, dash-speed S11) */
 export function outsideWords(x, o = {}) {
   const at = o.now ?? Date.now();
-  if (!x) return `outside Norn: ${NOT_YET}`;
+  if (!x) return `outside Norn: ${uncounted(o)}`;
   if (!('unknown' in x)) return `outside Norn: Claude ${x.claude}, Codex ${x.codex}${x.agy ? `, Antigravity ${x.agy}` : ''} at ${hm(at)}`;
   const failed = /^the sample failed: ([\s\S]*)$/.exec(x.unknown);
   return `outside Norn: ${failed ? `sample failed at ${hm(at)}: ${failed[1]}` : x.unknown}`;
@@ -284,7 +287,7 @@ export function footWords(h, o = {}) {
 /** the closed box: legend Workers, the harness-agnostic totals line (named after this home while other homes are synced) and the combobox
  *  row (the picked project, Total, or no project yet), the synced sessions beside them; o.panel (a home id or 'all'): that open panel */
 export function workersBox(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, why = n ? null : uncounted(o);
   const self = h?.homes?.length && h.me ? h.me.name || `Home ${h.me.home}` : label;
   const tp = n ? totalPool(n) : null;
   const tot = n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(segsOfTotal(n), tp.cap) : ''}</span>${st('merge', nb(nOf(n.merge)), 'px')}${st('queue', nb(n.queued))}`
@@ -317,21 +320,20 @@ export const listOpts = (order = [], label = 'Total') => [...(order.length > 1 ?
  *  (every other home, ranked, a row each and a row per synced project under it: n/max and its lanes at work; the phone's form of the
  *  box's area), the foot line, the foot */
 export function workersList(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, bs = homesOf(h, o), opts = listOpts(order, label), why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, bs = homesOf(h, o), opts = listOpts(order, label), why = n ? null : uncounted(o);
   const tp = n ? totalPool(n) : null;
   const opt = (id, cls, inner, title) => { const i = opts.findIndex(x => x.id === id); return `<div class="lr${cls}${i === o.active ? ' act' : ''}" role="option" id="wk-opt-${i}" data-pick="${esc(id)}" aria-selected="${id === pick}"${title ? ` title="${esc(title)}"` : ''}>${inner}</div>`; };
   const num = v => `<span class="n mono">${esc(v)}</span>`, unk3 = w => `<span class="wn">${unk(w)}</span>${['', ''].map(() => `<span class="n">${unk(w)}</span>`).join('')}`;
   const prow = name => {
     const r = rowOf(h, name);
     if (!r) return opt(name, '', `<span></span><span class="who"><span class="nm">${esc(name)}</span></span>${unk3(n ? `${name} is not in the last count yet` : why)}`, name);
-    const mx = atMax(r);
-    const why = rowWhy(n, r);
-    return opt(name, '', `<span>${mark(r)}</span><span class="who"><span class="nm">${esc(name)}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${mx ? '<span class="wtag">max</span>' : ''}</span><span class="wn">${slotsOf(n, r, false)}</span>${num(r.merge)}${num(r.queued)}${modelChips(r)}${r.queued ? `<span class="wwhy">${esc(why)}</span>` : ''}`, why);
+    const mx = atMax(r), words = rowWhy(n, r);
+    return opt(name, '', `<span>${mark(r)}</span><span class="who"><span class="nm">${esc(name)}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${mx ? '<span class="wtag">max</span>' : ''}</span><span class="wn">${slotsOf(n, r, false)}</span>${num(r.merge)}${num(r.queued)}${modelChips(r)}${r.queued ? `<span class="wwhy">${esc(words)}</span>` : ''}`, words);
   };
   const total = order.length > 1 ? opt('all', ' fix', `<span></span><span class="who"><span class="nm">${esc(label)}</span><span class="mute">all ${order.length} projects</span></span>${n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(segsOfTotal(n), tp.cap) : ''}</span>${num(nOf(n.merge))}${num(n.queued)}${poolChips(n)}` : unk3(why)}`, n ? `${label}: ${totalWhy(n)}` : `${label}: ${why}`) : '';
   const off = order.filter(x => (h?.unsynced ?? []).includes(x)), on = order.filter(x => !off.includes(x));
   const covers = !off.length ? 'Its work on every project.' : !on.length ? 'No project is synced: its work is not known.' : `Its work on ${on.join(', ')} only: ${off.length > 3 ? 'the other projects are' : `${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'}`} not synced.`;
-  const homeRow = x => `<button type="button" class="lr fix info wsh" data-home="${esc(x.home)}" aria-haspopup="dialog" title="${esc(`${homeWords(x)} - click to open ${x.name}'s panel`)}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x, ' ago')}${x.stale ? '<span class="wtag">stale</span>' : ''}</span><span class="wn">${nb(nMax(allWorkers(x.r), x.cap))}${cells(segsOfRow(x.r), x.cap ?? allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</button>`
+  const homeRow = x => `<button type="button" class="lr fix info wsh" data-home="${esc(x.home)}" aria-haspopup="dialog" title="${esc(`${homeWords(x)} - click to open ${x.name}'s panel`)}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x)}</span><span class="wn">${nb(nMax(allWorkers(x.r), x.cap))}${cells(segsOfRow(x.r), x.cap ?? allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</button>`
     + x.projects.map(p => `<div class="lr fix info wsj"><span></span><span class="who"><span class="nm">${esc(p.project)}</span><span class="mute">${esc(p.runs.length ? p.runs.map(r => laneW(x, r)).join(', ') : 'idle')}</span></span><span class="wn">${nb(nMax(p.n, p.max))}${cells(segsOfRow(p.r), p.max ?? p.n)}</span>${num(p.merge)}${num(p.queued)}</div>`).join('')
     + staleNote(x);
   const home = bs.length ? `<div class="wsyncl" role="group" aria-label="Synced sessions"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span>Synced sessions</span></div>${bs.map(homeRow).join('')}<div class="wnote">${esc(covers)}</div></div>` : '';

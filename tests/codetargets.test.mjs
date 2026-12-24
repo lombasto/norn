@@ -178,6 +178,9 @@ test('stored for the Slop page and printed by `norn code targets`', async () => 
   const pg = pageTargets(state);   // the Slop page's slice: at most TARGET_LIMITS.page, each with the brief text it copies
   assert.ok(pg.list.length <= TARGET_LIMITS.page); assert.deepEqual(pg.list.map(t => t.text), r.targets.slice(0, TARGET_LIMITS.page).map(t => t.text));
   assert.deepEqual(Object.keys(pg.list[0]).sort(), ['kind', 'rank', 'scope', 'text', 'title']); assert.equal(pageTargets(path.join(d, 'none')), null);
+  // older than the code index: of another commit and made before it (warn.json carries the index's commit)
+  const older = (sha, at) => { fs.writeFileSync(path.join(state, 'code', 'warn.json'), JSON.stringify({ sha, at, files: {} })); return pageTargets(state).older; };
+  assert.deepEqual([pg.older, older('fedcba987654', '2099-01-01T00:00:00.000Z'), older(r.stamp.graph, '2099-01-01T00:00:00.000Z'), older('fedcba987654', '2020-01-01T00:00:00.000Z')], [false, true, false, false]);
   const out = [], err = [];
   const code = await codeCmd(['targets', '--top', 'x'], { out: s => out.push(s), err: s => err.push(s), where: () => ({ state }) });
   assert.equal(code, 2); assert.match(err.join('\n'), /--top/);
@@ -187,7 +190,7 @@ test('stored for the Slop page and printed by `norn code targets`', async () => 
 // code-heat S12: the targets read the ranked list (docs/code-rank.md) through readRank and nothing else of it. A rank fixture in the
 // stored object's shape: lib/dead.mjs reads delete and only its test imports it; lib/long.mjs is hot (use step 4).
 const DEAD = 'lib/dead.mjs', DEAD_TEST = 'tests/dead.test.mjs';
-const useRow = o => ({ listed: false, source: 'node', runs: 900, called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null, fns_total: null, fns_never: null, data_only: null, browser: false, ...o });
+const useRow = o => ({ listed: false, source: 'node', runs: 900, called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null, fns_total: null, fns_never: null, data_only: null, browser: false, since: '2026-10-01', ...o });
 const rankRow = (file, readings, o = {}) => ({ file, lines: 300, tokens: null, readings, use: useRow(), time: null, change: null, hot_fns: [], unexplained: [], why: null, ...o });
 const rankOf = (rows, commit = SHA.slice(0, 12)) => ({ v: 1, commit, as_of: '2026-11-20T10:00:00Z',
   measured: { files: rows.length, not_measured: 0, why: {}, use: { since: '2026-10-01', as_of: '2026-11-20', days: 50, runs: { node: 900 } }, time: null, signals: null, graph: commit, why_none: [] }, rows });
@@ -209,9 +212,11 @@ test('a delete file only tests import is one remove target: its lines, never cal
   const rm = r.targets.filter(t => t.kind === 'remove');
   assert.equal(rm.length, 1); const [t] = rm;
   assert.equal(t.file, DEAD); assert.equal(t.lines, 300); assert.deepEqual(t.tests_importing, [DEAD_TEST]);
-  assert.match(t.text, /^## Remove lib\/dead\.mjs/); assert.match(t.text, /300 lines/); assert.match(t.text, /never called since 2026-10-01/);
+  assert.match(t.text, /^## Remove lib\/dead\.mjs/); assert.match(t.text, /300 lines/); assert.match(t.text, /never called since 2026-10-01, when the use store began \(50 days, 900 runs of node in the last 7 of them; this computer;/);
   assert.match(t.text, /tests\/dead\.test\.mjs/); assert.match(t.text, /`norn code graph dependents lib\/dead\.mjs`/); assert.match(t.text, /`git log -1 -- lib\/dead\.mjs`/);
   assert.deepEqual(parseReady(t.text).missing, []); assert.deepEqual(parseReady(t.text).scope, [DEAD, DEAD_TEST]);
+  const late = (await run(deadWorld(), { top: 10, rank: deadRank({ use: useRow({ since: '2026-11-01' }) }) })).targets.find(x => x.kind === 'remove');
+  assert.match(late.text, /never called since 2026-11-01, when the file came \(19 days, 900 runs of node in the last 7 of them;/, 'younger than the store: its own first day');
   assert.deepEqual(r.targets.map(x => [x.kind, x.rank]), [['extract', 90], ['remove', null], ...TODAY.slice(1)], 'after the hot file (long.mjs), before the cold ones');
   assert.equal(r.stamp.use, SHA.slice(0, 12)); assert.match(targetLines(r)[0], /use from the rank at a{12}/);
 });

@@ -15,7 +15,7 @@ import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { lanePathsFile } from '../engine/lib/lanestate.mjs';
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
-import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
+import { loadMqWhy, noteMqWhy } from '../engine/lib/mqwhy.mjs';
 import { landLane } from '../engine/bin/cmd/lanes.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -56,8 +56,10 @@ const fakeGh = () => { const calls = []; const gh = args => { calls.push(args); 
 
 test('a DONE end pushes its branch and starts the merge queue pass that opens its PR, with no tick; the tick then finds nothing to do', () => {
   const r = rig(), a = r.lane('a', 2), b = r.lane('b', 1), mq = spawns();
+  noteMqWhy(r.state, { [a.branch]: { tip: a.head, kind: 'unpushed', why: `not pushed at ${a.head.slice(0, 7)}: the tick's path to main pushes it` } });
   const lines = landLane(r.project, r.state, { lane: 'a', now: T0 + 2 * H, spawnMergeq: mq });
   assert.equal(r.onOrigin(a.branch), a.head, 'the end pushed the lane branch');
+  assert.equal(loadMqWhy(r.state)[a.branch], undefined, 'the queue left it as not pushed: its row said so for up to 43 min after the push, until the next pass');
   assert.equal(r.onOrigin(b.branch), null, 'only the ended run\'s lane: another DONE lane waits for its own end or the tick');
   assert.deepEqual(lines, [`path to main L:a: pushed - pushed lane/a ${a.head.slice(0, 7)} (2 commit(s) of ${a.run})`, 'mergeq: started pid 4242']);
   assert.equal(mq.calls.length, 1); assert.deepEqual(mq.calls[0].slice(1, 3), ['mergeq', '--run'], 'the pass whose landing opens the PR');
@@ -85,12 +87,25 @@ test('a home that only opens PRs: the end opens the lane\'s PR itself (followerP
 test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step, and says the tick\'s words', () => {
   const r = rig(), d = r.lane('d', 1), h = r.lane('h', 1), mq = spawns();
   fs.writeFileSync(path.join(d.wt, 'wip.txt'), 'half');
-  assert.deepEqual(landLane(r.project, r.state, { lane: 'd', now: T0 + 2 * H, spawnMergeq: mq }), [`path to main L:d: at_risk - 1 commit(s) on lane/d not pushed: 1 uncommitted file(s) in ${d.wt}`]);
+  assert.deepEqual(landLane(r.project, r.state, { lane: 'd', now: T0 + 2 * H, spawnMergeq: mq }), [`path to main L:d: at_risk - 1 commit on lane/d not pushed because of 1 uncommitted file in ${d.wt}`]);
   rec(r.state, { kind: 'lane', ev: 'claim', id: 'L:h', by: 'controller', data: { until: new Date(T0 + 5 * H).toISOString().replace(/\.\d{3}Z$/, 'Z') } });
   assert.deepEqual(landLane(r.project, r.state, { lane: 'h', now: T0 + 2 * H, spawnMergeq: mq }), ['path to main L:h: held - lane h is held by the controller until 15:00Z: no push, no merge step']);
   assert.equal(r.onOrigin(d.branch), null); assert.equal(r.onOrigin(h.branch), null); assert.equal(mq.calls.length, 0);
   // the tick reads the same rows: it says nothing again (a lane that stays so with the same why is said once)
   assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H }), []);
+});
+
+// the holder's accept at the done tip is its word to land the work under the hold (landing.mjs), and a branch that is not on GitHub cannot land: 52 of 58 such accepts were followed by a release
+// that only let Norn push (15 to 18 December)
+test('a held lane\'s branch is pushed once its holder accepted that tip, and no merge step is queued; a commit after it is the holder\'s again', () => {
+  const r = rig(), a = r.lane('a', 1), look = ms => tickPaths(r.state, { project: r.project, now: ms, cli: () => assert.fail('a run was asked for') }).map(x => [x.id, x.act]);
+  rec(r.state, { kind: 'lane', ev: 'claim', id: 'L:a', by: 'controller', data: { until: new Date(T0 + 9 * H).toISOString().replace(/\.\d{3}Z$/, 'Z') } });
+  assert.deepEqual([look(T0 + 2 * H), r.onOrigin(a.branch)], [[['L:a', 'held']], null]);
+  rec(r.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip: a.head } });
+  assert.deepEqual([look(T0 + 3 * H), r.onOrigin(a.branch)], [[['L:a', 'pushed']], a.head]);
+  assert.equal(JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths.a.state, 'pr');
+  later(r, a, 1, T0 + 4 * H);
+  assert.deepEqual([look(T0 + 6 * H), r.onOrigin(a.branch)], [[['L:a', 'held']], a.head], 'the accept was for the tip before');
 });
 
 // stat-dirty S1 (RUN-b-2687): the lane's commit took a CRLF file under eol=lf (git stores LF), then the worker turned it back to LF:
@@ -177,7 +192,7 @@ test('a HEAD behind or diverged from origin is never force-pushed', () => {
   assert.equal(r.onOrigin(a.branch), remote.a, 'behind: origin keeps its commit'); assert.equal(r.onOrigin(b.branch), remote.b, 'diverged: origin keeps its commit');
   assert.notEqual(remote.b, f.head);
   const paths = JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths;
-  assert.equal(paths.b.state, 'at_risk'); assert.match(paths.b.why, /not pushed \(the push was refused\)/);
+  assert.equal(paths.b.state, 'at_risk'); assert.match(paths.b.why, /^\d+ commits? on lane\/b not pushed because the push was refused$/); assert.equal(paths.b.again, true, 'the next tick pushes again by itself');
 });
 
 // controller-window H1b (D7, RUN-b-1948): the check-in parked lane lanes-planned while S1 ran; S1 ended DONE and neither its end nor the

@@ -56,7 +56,7 @@ export function globToRe(glob) {
 }
 
 /**
- * scanRepo(repo, { main, remote, cache, git, native, installed, history }) -> { mainSha, refs, tipOf(branch), info(branch, fallbackTip, doneMs), onBase(commit, base),
+ * scanRepo(repo, { main, remote, cache, git, native, installed, history }) -> { mainSha, refs, tipOf(branch), info(branch, fallbackTip, doneMs, own), onBase(commit, base),
  *   rehearse(tip), rehearseMany(tips) (one merge-tree for every uncached tip; then rehearse() reads the cache), installed, history }
  * cache: a plain object (persisted by the caller), mutated in place. native: path globs (null = unknown). installed: commit ids.
  * history: commit-ish of EARLIER main lines (a repo whose main was restarted, e.g. moved to a new repo without its old history): a
@@ -161,9 +161,10 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
   // moves), kept by pruneCache while both ids are live: every road / deliverables read re-asked them, ~0.5 s of git each
   const ownsWork = (r, doneTip, doneMs) => r.sha === doneTip || pair(doneTip, r.sha) || (r.date > doneMs && !pair(r.sha, doneTip));
   const holding = (branch, doneTip, doneMs) => [refs.get(`refs/remotes/${remote}/${branch}`), refs.get('refs/heads/' + branch)].find(r => r && ownsWork(r, doneTip, doneMs)) || null;
-  const info = (branch, fallbackTip = null, doneMs = NaN) => {
+  // own: the DONE tip itself is asked about, whatever the branch holds now (an ended deliverable's: dlvmerge.mjs judge)
+  const info = (branch, fallbackTip = null, doneMs = NaN, own = false) => {
     const named = refs.get(`refs/remotes/${remote}/${branch}`) || refs.get('refs/heads/' + branch) || null, ren = named ? null : renamed(branch);
-    const ref = fallbackTip ? holding(branch, fallbackTip, doneMs) : named || ren, tip = ref?.sha || fallbackTip || null;
+    const ref = own ? null : fallbackTip ? holding(branch, fallbackTip, doneMs) : named || ren, tip = ref?.sha || fallbackTip || null;
     const merged = onBase(tip, mainSha) || hist.some(h => onBase(tip, h));
     const installedHit = inst.some(s => onBase(tip, s));
     const r = { branch, tip, ref_date: ref?.date ?? null, subject: ref?.subject ?? null, exists: !!(named || ren), merged, installed: installedHit, behind: null, ahead: null, native: null, native_files: [] };

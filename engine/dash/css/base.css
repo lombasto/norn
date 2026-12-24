@@ -50,8 +50,8 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wmk.parked{width:9px;height:10px;border-left:3px solid var(--warn);border-right:3px solid var(--warn)}
 .wtag{font:600 10.5px/1 system-ui,sans-serif;padding:2px 4px;border:1px solid var(--warn);color:var(--warn);flex:none}
 /* header-agents S8 (mock D): the synced sessions, a section of the box beside this home's rows (never under them: the header keeps its
-   height) - its own sign, a dashed divider, a darker ground; one line per shown home. Below 1280 px it folds to the sync mark and the
-   count (amber when a home is stale) on the box's top edge, opposite the legend: at 1100 px the header has no width to spare */
+   height) - its own sign, a dashed divider, a darker ground; one line per shown home. Where the header has no room for them (.fold,
+   index.html foldSynced) the sync mark and the count (amber when a home is stale) stay, on the box's top edge, opposite the legend */
 .wkg{flex:none}
 .wsync{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;margin:0 -6px -5px 8px;padding:0 8px 3px;border-left:1px dashed var(--field-line);background:var(--bg);border-radius:0 0 5px 0;font-size:11.5px;line-height:18px;white-space:nowrap;cursor:default}
 .wsign{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--mute)}.wsyn{color:var(--accent);font-size:12px;line-height:1}.wsign b{color:var(--ink)}
@@ -70,8 +70,8 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wpj{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 2px}.wpj .nm{font-weight:650}
 .wpr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:1px 12px 1px 28px;min-width:0;overflow-wrap:anywhere}.wpl{min-width:0}
 .wpa{display:flex;align-items:center;gap:6px;width:100%;padding:6px 12px;min-width:0}.wkbox .wkpanel .wpa:hover{background:var(--bg)}.wpa .wsp{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:1279px){.wsync{position:absolute;top:-17px;right:10px;margin:0;padding:0 5px;border:0;border-radius:0;background:var(--panel);line-height:16px}
- .wsync .wsh,.wsync .wsw,.wsmore{display:none}.wsync.one .wsc{display:inline}.wsc.late{color:var(--warn)}}
+.fold .wsync{position:absolute;top:-17px;right:10px;margin:0;padding:0 5px;border:0;border-radius:0;background:var(--panel);line-height:16px}
+.fold .wsync .wsh,.fold .wsw,.fold .wsmore{display:none}.fold .wsync.one .wsc{display:inline}.fold .wsc.late{color:var(--warn)}
 /* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
 .wklist{position:absolute;left:-1px;top:100%;margin-top:6px;z-index:5;width:max(100%,540px);background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:nowrap}
 .lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}
@@ -557,7 +557,11 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
    with no pulse (a start row is history) and 2 px each side so .runline's overflow:hidden does not cut the ring */
 .ev-runline{margin-left:14px;min-width:0}
 .runline{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;color:var(--mute)}.runline b{color:var(--ink);font-weight:600}
-.runline>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.runline>svg,.runline>.id,.runline>.rtime{flex:none}.runline .rnote{flex:1 1 0;text-overflow:ellipsis}.runline .rnote .prose{display:inline}
+.runline>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.runline>svg,.runline>.id,.runline>.rtime{flex:none}.runline .rnote{flex:1 1 0;min-width:4.5em;text-overflow:ellipsis}.runline .rnote .prose{display:inline}
+/* in the narrow window the worker's name gives way first, down to its face: the lane and how the run ended (the note's first word) stay readable */
+.runline>.aname{flex-shrink:9999;min-width:18px}
+/* a path in the note is part of the one line: its own box (.ppath .pp: at most the line less 3em) has no width left beside a long stage name, and its name broke after every letter into a row 330 px tall */
+@media (min-width:701px){.runline .ppath .pp{max-width:none}.runline .ppath :is(.pw,.ps){white-space:inherit}}
 .runline .rtime{margin-left:auto;font-variant-numeric:tabular-nums}.runline .rdot{flex:none;width:8px;height:8px;margin:0 2px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}.rout.bad{color:var(--bad)}.rout.ok{color:var(--ok)}.rout.run{color:var(--run)}
 /* B5 (LOOK F10): the thread's question is the panel card's option rows and Answer inside a .q (the page's pick reads it) with no frame of its own */
 .chatview .ev .q.tq{margin:8px 0 0;padding:0;border:0;border-image:none;background:none;box-shadow:none}.ev .qanswer button,.ev .head button,.ev .acts button{display:inline-flex;align-items:center;gap:5px}
@@ -570,7 +574,6 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 .chatview .tag{font-size:10.5px;letter-spacing:.14em;padding:2px 6px;font-weight:700;background:var(--soft);color:var(--mute)}
 .chatview .tag-ok{background:var(--ok-bg);color:var(--ok)}.chatview .tag-bad,.chatview .tag-needs{background:var(--bad-bg);color:var(--bad)}
 .ev .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}.ev .acts button{min-width:0;white-space:normal;text-align:left;padding:6px 10px}
-.ev .hold{border:1px solid var(--run);color:var(--run);padding:2px 8px;overflow-wrap:anywhere}
 .ev .approve{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}.ev .deny{background:var(--bad-bg);border-color:var(--bad);color:var(--bad)}
 .ev .excerpt{margin:6px 0 0;padding:8px;max-height:240px;overflow:auto;background:var(--bg);border:1px solid var(--line);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .pics{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.pic{margin:0;border:1px solid var(--line);background:var(--bg);min-width:0;max-width:100%}
@@ -598,7 +601,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 @media (max-width:700px){
  .hpop{left:10px;width:calc(100vw - 20px)}.ppop{right:10px}.pm-mode{flex-direction:column;gap:2px}.slashmenu{left:10px;right:10px}
  /* B6: a run row's note wraps on a phone instead of being cut (its title holds the whole line for a mouse) */
- .runline{flex-wrap:wrap}.runline .rnote{white-space:normal;text-overflow:clip;overflow-wrap:anywhere}
+ .runline{flex-wrap:wrap}.runline .rnote{flex-basis:14em;white-space:normal;text-overflow:clip;overflow-wrap:anywhere}
  .hnote,.heff,.hlim{display:none}.hctx .hbar{width:54px}
  .hscroll{overflow:visible;padding:10px 10px 4px}.ev-card{margin-left:0;padding:9px 10px}
  .pic img{width:150px;height:92px}

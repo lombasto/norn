@@ -8,7 +8,7 @@ import { CONTEXT_SUBS, contextParts } from './insparts.mjs';
 import { SUB_CAP, pickSub } from './subviews.mjs';
 import { GUARD_SUBS } from './guardparts.mjs';
 import { firstDoc, DOCS_SUBS } from './docparts.mjs';
-import { esc, fin, plural, chip, pauseAct, fmtTime } from './cells.mjs';
+import { esc, fin, plural, chip, pauseAct, fmtTime, nextTick } from './cells.mjs';
 import { lanesPage, LANES_SUBS, LANE_SHOW, LANE_SHOW_DEFAULT } from './pages/lanes.mjs';
 import { runs, runsViewOf, runsViewQs } from './pages/runs.mjs';
 import { context } from './pages/context.mjs';
@@ -264,7 +264,7 @@ export function pauseMenu(o, ctx = {}) {
 
 const onMain = r => r.state === 'merged' || r.state === 'installed';
 // DLV-MERGED-TRUTH: why Norn cannot tell, and the one Inbox ruling that settles it (its chip and the question's: prose.mjs idChip, readable-text S6)
-const dlvWhy = r => r.state === 'unknown' ? `<div class="small mute">${esc(r.unknown_why ?? '')}${r.ruling ? ` · ruling ${idChip(r.ruling, { project: r.project })} in the Inbox` : ' · the next check-in asks you'}</div>` : '';
+const dlvWhy = r => r.state === 'unknown' ? `<div class="small mute">${esc(r.unknown_why ?? '')}${r.ruling ? ` · ruling ${idChip(r.ruling, { project: r.project })} in the Inbox` : ` · ${nextTick(r.project)} asks you`}</div>` : '';
 // OVERVIEW-TRUTH (2): why a DONE row is not merged (deliverablesView why_not, dlvwhy.mjs), in words with its link: the run opens in the
 // live feed drawer, the PR on GitHub; 'no merge queued' and a stopped merge are warn chips
 const whyLink = (w, r) => w.url ? ` <a href="${esc(w.url)}" target="_blank" rel="noopener">open</a>`
@@ -281,25 +281,25 @@ export function renderDeliverable(r, ctx = {}) {
   const reached = { done: 1, unknown: 1, merged: 2, installed: 3 }[r.state] ?? 0;
   const steps = ['done', 'merged', 'installed'].map((s, i) => chip(i < reached ? 'ok' : 'idle', s.toUpperCase())).join(' <span class="mute">&rarr;</span> ');
   const kv = (k, v) => `<span class="mute small">${esc(k)}</span><div>${v}</div>`;
-  const nat = r.native === null ? '<span class="mute">unknown (no native globs for this repo)</span>' : r.native
+  const nat = r.native == null ? '<span class="mute">not known</span>' : r.native
     ? `${chip('bad', 'native')}<div class="mono small">${(r.native_files || []).map(esc).join('<br>')}</div>` : 'no native code';
   return `<div class="dlvd"><h3 style="margin:10px 0 4px"><span class="id">${esc(r.id)}</span> ${esc(r.branch)}</h3><div class="small" style="margin-bottom:8px">${esc(r.delivers ?? '')}</div>
    <div style="margin:6px 0 12px">${steps} <span class="small mute">target ${esc(r.target)}${r.at_target ? ' · reached' : ''}</span></div>
    <div class="kv">${kv('repo', `<span class="mono small">${esc(r.repo)}</span>`)}${kv('tip', `<span class="mono">${esc(String(r.tip ?? '-').slice(0, 9))}</span>${r.branch_exists === false ? ' <span class="small mute">(branch gone: the tip recorded at DONE)</span>' : ''}`)}
    ${kv('lane / run', `${esc(r.lane ?? '-')} · ${esc(r.run ?? '-')}`)}${kv('done', `${esc(fmtTime(r.done_utc, ctx.now ?? Date.now()))} · ${fin(r.days) ? r.days.toFixed(1) + ' d ago' : '-'}`)}
    ${kv('vs main', fin(r.behind) ? `${r.behind} behind · ${r.ahead ?? '?'} ahead` : onMain(r) ? 'on main' : '-')}${kv('native', nat)}
-   ${onMain(r) ? kv('merged', `${esc(r.state_word ?? r.state)}${r.merge_commit ? ` · <span class="mono">${esc(String(r.merge_commit).slice(0, 9))}</span>` : ''}${r.merged_at ? ` · ${esc(fmtTime(r.merged_at, ctx.now ?? Date.now()))}` : ''}`) : ''}
+   ${onMain(r) ? kv('merged', `${esc(r.state_word ?? r.state)}${r.merge_commit ? ` · ${r.merge_commit === r.merge_tip ? 'its last commit' : 'merge commit'} <span class="mono">${esc(String(r.merge_commit).slice(0, 9))}</span>` : ''}${r.merged_at ? ` · ${esc(fmtTime(r.merged_at, ctx.now ?? Date.now()))}` : ''}`) : ''}
    ${r.state === 'unknown' && !r.superseded && !r.dropped ? kv('merged?', `${chip('needs', 'cannot tell')} ${dlvWhy(r)}`) : ''}
    ${r.rehearsal ? kv('merge rehearsal', r.rehearsal.clean ? chip('ok', 'clean') : `${chip('bad', 'conflict')}<div class="mono small">${r.rehearsal.files.map(esc).join('<br>')}</div>`) : ''}
    ${r.dropped ? kv('dropped', `${chip('dropped', 'dropped')} ${esc(r.dropped.why)} <span class="small mute">by ${esc(r.dropped.by ?? '-')}: ended, not merged; nothing to ask</span>`) : ''}
    ${r.superseded ? kv('superseded', `${chip('dropped', 'superseded')} by <span class="mono">${esc(r.superseded.by ?? '-')}</span>: ${esc(r.superseded.why ?? '')} <span class="small mute">ended: that carries its work; nothing to ask</span>`) : ''}
-   ${kv('park', r.park ? `${chip('parked', `parked ${Math.floor(r.park.days)} d`)} ${esc(r.park.why)} <span class="small mute">by ${esc(r.park.by ?? '-')}${r.park.expired ? ' · expired: back on the list' : ''}</span>` : '<span class="mute">not parked</span>')}
-   ${r.why_not ? kv('not merged', dlvWhyNot(r)) : ''}${r.pr ? kv('pull request', dlvPr(r.pr)) : ''}${kv('question', r.asked ? `${idChip(r.asked, { project: r.project })} (one per deliverable)` : r.due ? chip('open', 'question due: the next check-in asks') : '<span class="mute">none</span>')}</div>
-   ${r.dropped || r.superseded ? '' : `<h3 style="margin:14px 0 4px">Move it</h3><div class="mono small" style="white-space:pre-wrap">norn deliverables park ${esc(r.id)} --why "&lt;the owner's reason&gt;"
+   ${kv('park', r.park ? `${chip('parked', `parked ${Math.floor(r.park.days)} d`)} ${esc(r.park.why)} <span class="small mute">by ${esc(r.park.by ?? '-')}${r.park.expired ? ' · expired: back on the list' : ''}</span>` : `<span class="mute">${r.record_state === 'parked' ? `parked at home ${esc(r.home ?? '-')}` : 'not parked'}</span>`)}
+   ${r.why_not ? kv('not merged', dlvWhyNot(r)) : ''}${r.pr ? kv('pull request', dlvPr(r.pr)) : ''}${r.readonly ? '' : kv('question', r.asked ? `${idChip(r.asked, { project: r.project })} (one per deliverable)` : r.due ? `${chip('open', 'question due')} ${r.pr?.state === 'closed' || r.pr?.stuck ? nextTick(r.project) : 'the next check-in'} asks` : '<span class="mute">none</span>')}</div>
+   ${r.ended || r.readonly ? '' : `<h3 style="margin:14px 0 4px">Move it</h3><div class="mono small" style="white-space:pre-wrap">norn deliverables park ${esc(r.id)} --why "&lt;the owner's reason&gt;"
 norn deliverables unpark ${esc(r.id)}
-norn deliverables ask ${esc(r.id)}      (the check-in: one question per deliverable)${r.resolve ? `
+norn deliverables ask ${esc(r.id)}      (one question per deliverable)${r.resolve ? `
 norn deliverables resolve ${esc(r.id)}  (${esc(r.resolve.why)}; native = door work)` : ''}</div>`}
-   <div class="small mute" style="margin-top:8px">MERGED comes from the PR on GitHub, else git, else the change itself found on main (equivalent); INSTALLED from the last install receipt. Only a 'cannot tell' asks you.</div></div>`;
+   <div class="small mute" style="margin-top:8px">MERGED comes from the PR on GitHub, else git, else the change itself found on main (equivalent); INSTALLED from the last install receipt.</div></div>`;
 }
 
 /**

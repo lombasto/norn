@@ -133,14 +133,14 @@ A lane whose branch is predicted to conflict with another home's open branch car
   the lane restarts that clock, even if the observer missed the release. A takeover rechecks both values before deleting the claim.
   `norn claim list` shows every claim; `norn claim allow a/x b/y --project demo` lets two claims overlap.
   The tick releases a home's own claim when its lane is done or archived, or, with no run live or queued on the lane, when the lane's
-  work has landed (merged on main, or a `norn runs landed` ruling) or the lane has had no run for longer than the lease. The digest's
-  claims rows say why. A new run on the lane claims again.
+  work has landed (merged on main, or a `norn runs landed` ruling) or the lane has had no run for longer than the lease. The claims
+  rows of `norn digest --json` say why. A new run on the lane claims again.
   An allow lasts until one of its two lanes is done or archived: a release or a take over deletes the claim only, so the lane's next stage
-  still passes. The home of the ended lane deletes the allow at its next tick (no run live on the lane) and the digest's claims rows say
-  "allow ended". `norn claim release x --project demo` lists the allows it kept; `--with-allow` deletes them too.
+  still passes. The home of the ended lane deletes the allow at its next tick (no run live on the lane) and the claims rows of
+  `norn digest --json` say "allow ended". `norn claim release x --project demo` lists the allows it kept; `--with-allow` deletes them too.
 - **Combined views.** Roadmap, Records, the inbox panel, Lanes and Runs show the other homes' rows with a home chip ("on b"). Their runs and
   deliverables are read-only. Answering another home's question from here is allowed: it shows "answered on a, pending b" until home b
-  takes it. The Ledger page has a Homes block (head, last fetch, lag) and a Claims block. `norn runs --homes` lists the other homes' runs.
+  takes it. The Ledger page has a Homes block (head, last fetch, last record) and a Claims block. `norn runs --homes` lists the other homes' runs.
 - **Roadmap lane links.** On home a, type this home's lane as `lane:x` or `lane:a/x`, and home b's as `lane:b/x`. The link is stored
   the way the item's home types its lanes: its own lanes bare, another home's with the prefix. A lane that is not known here is refused.
 - **Mail.** `norn mail --to RUN-b-12`, `lane:b/x` or `role:checkin@b` reaches the other home's run, lane or check-in at its next sync
@@ -159,20 +159,25 @@ A lane whose branch is predicted to conflict with another home's open branch car
 - **Freshness and the doorbell.** The dashboard polls the ledger every 30 s (`norn sync watch` does the same without the dashboard).
   Each tick publishes this home's logs, and when this home has not fetched for `policy.sync.tick_fetch_min` (2 min: the dashboard
   and `sync watch` are down), the tick runs the fetch pass itself before it publishes. So with neither running a home still hears
-  the others at every tick (every 15 min). With `ledger.doorbell.topic` set, a home rings the doorbell after each push and the
-  others fetch within seconds. The doorbell carries only the home id and a commit id; when it is down, polling still works and nothing is
-  lost.
+  the others at every tick (every 15 min unless `norn sched install --every` set another interval). With `ledger.doorbell.topic`
+  set, a home rings the doorbell after each push and the others fetch within seconds. The doorbell carries only the home id and a
+  commit id; when it is down, polling still works and nothing is lost.
+- **The heartbeat limit and a longer tick.** A home is silent when its last poll was older than `policy.sync.heartbeat_min` (30 min)
+  at the time this home last fetched it. A home with no open dashboard polls with its tick, every 15 min unless
+  `norn sched install --every` set another interval on it. Keep the limit at least 10 min above the longest tick interval of any
+  home, on every home: for a tick every 60 min set 70 or more. Under that a healthy home is told as silent between two of its ticks.
 - **A refused push.** A publish never force-pushes. When the remote refuses it, Norn asks the remote for the tip of `home/<id>`: a
   tip that is not in this home's history means another install uses the same id, so publishing stops (`home-stopped.txt` in the
   ledger dir; remove it once the id is unique). Any other refusal (the remote was busy with another push, or unreachable) keeps the
   commit local and the next pass pushes it.
 - **Status and alerts.** `norn sync status [--json]` shows the last publish and fetch, then one row per home: last push, last poll
-  (its heartbeat: the time it last polled the ledger, rounded to 5 min), how much of our mail log it holds, our mail unread there
-  (with the oldest age) and its mail waiting here. It exits 1 on a broken rule, named on a `broken:` line: a home whose heartbeat is
-  older than `policy.sync.heartbeat_min` (15 min), or a mail of ours that home has not acked after `policy.mail.unacked_alert_min`
+  (its heartbeat: the time it last polled the ledger, rounded to 5 min), how many entries of our mail log it has, our mail not
+  acknowledged there (how many of them unread, and the oldest age) and its mail waiting here. It exits 1 on a broken rule. A
+  `broken:` line names a silent home. A `late:` line names a mail of ours that home has not acked after `policy.mail.unacked_alert_min`
   (30 min; URGENT: `policy.mail.urgent_alert_min`, 10). The tick tells the owner once per broken rule (one notice per mail, one per
-  silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked. Each broken rule is also a
-  digest row while it holds. A home on an older Norn publishes no poll time: its row reads "unknown" and breaks no rule.
+  silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked. The digest has a row for a
+  silent home and one row for all the mails a home has not acked in time. A home on an older Norn publishes no poll time: its row
+  reads "unknown" and breaks no rule.
 
 ## Duplicates: norn sync reconcile
 
@@ -191,8 +196,10 @@ over automatically.
 Use `norn run --queue --json` or `norn deliverables resolve DLV-n --json` to read a dispatch result. Parse stdout as one JSON object;
 stderr can contain warnings. A successful dispatch returns `{"status":"queued","run":"RUN-b-27"}` or, for an immediate start
 (`norn run --json`), status `started`. A refusal returns `status: "refused"`, the exit `code` and a `reason` with `kind`, `retry`,
-optional `resource` and display `text`. Only `kind: "leader"` with `retry: false` sends a failed landing to resolve on this home.
-A temporary loss of leadership does not. Exit 3 alone can also mean a duplicate run.
+optional `resource` and display `text`. A landing that fails on a conflict asks for the branch's resolve run on every home. One that fails on a
+red check or a slop block asks for a MERGE run; only `kind: "leader"` with `retry: false` sends it to resolve on this home instead.
+A temporary loss of leadership does not. An ask refused with `retry: true` is made again at the next pass, and no second run is asked for
+until the work is DONE again. Exit 3 alone can also mean a duplicate run.
 
 ## Security
 

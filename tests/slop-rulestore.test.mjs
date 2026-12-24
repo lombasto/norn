@@ -19,6 +19,8 @@ import { SUB_CAP } from '../engine/dash/subviews.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
+process.env.TZ = 'UTC';   // the page prints the reader's own days (cells.mjs fmtDate): pin the zone these expectations are written in
+
 const HERE = path.dirname(fileURLToPath(import.meta.url)), PROJ = path.join(HERE, 'fixtures', 'slop-project');
 const ovFile = dir => path.join(dir, 'rules', 'slop', 'overrides.json'), ovText = dir => fs.readFileSync(ovFile(dir), 'utf8');
 const decisions = state => Object.values(loadState(state).items).filter(i => i.kind === 'decision' && ['slop-rules', 'guarantors'].includes(i.data?.lane)).sort((a, b) => a.history[0].seq - b.history[0].seq);
@@ -54,9 +56,9 @@ test('S3 row 1: a file changed outside Norn shows the notice on its rows; Accept
   await act(f, { act: 'found' });
   const was = ovText(dir), edited = JSON.stringify({ ...JSON.parse(was), K16: { level: 'TREND' } }, null, 2) + '\n';
   fs.writeFileSync(ovFile(dir), edited);
-  const part = await rulesPart(f), day = new Date().toISOString().slice(0, 10);
-  assert.deepEqual(part.files.notices, [{ file: 'overrides.json', day, rules: ['K16'] }]);
-  assert.deepEqual(part.files.edited.K16, { file: 'overrides.json', day }, 'the notice is on the rule\'s row, with the day');
+  const part = await rulesPart(f), at = new Date(fs.statSync(ovFile(dir)).mtimeMs).toISOString();
+  assert.deepEqual(part.files.notices, [{ file: 'overrides.json', at, rules: ['K16'] }]);
+  assert.deepEqual(part.files.edited.K16, { file: 'overrides.json', at }, 'the notice is on the rule\'s row, with the time of the edit');
   assert.equal(part.files.edited.K11, undefined, 'an entry the edit left alone has no notice');
   const n = decisions(f.pa.state).length, r = await act(f, { act: 'accept', file: 'overrides.json', why: 'I set K16 to TREND by hand' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -133,18 +135,21 @@ test('S3 row 4: a P- file replaced by a second proposal keeps its earlier text i
 // the page: the notice with its Accept, a row's history with its Undo, the one Record as found before the first run (data-act slop-store)
 const tablePart = files => ({ ledger: null, rows: [], n: 0, linters: null, table: [
   { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', patch: ['level'], params: [], pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 0, waivers: 0 }],
-  files: { ...files, edited: files.notices.length ? { K11: { file: 'overrides.json', day: '2026-12-06' } } : {}, made: { K11: 'DEC-b-351' },
-    history: { K11: [{ dec: 'DEC-b-400', at: '2026-12-06T10:00:00Z', by: 'dashboard', what: 'found', from: 'no patch', to: '{"level":"WARN"}', why: 'first run', cite: 'DEC-b-351', undo: false },
+  files: { ...files, edited: files.notices.length ? { K11: { file: 'overrides.json', at: '2026-12-06T02:10:00Z' } } : {}, made: { K11: 'DEC-b-351' },
+    history: { K11: [{ dec: 'DEC-b-400', at: '2026-12-06T03:00:00Z', by: 'dashboard', what: 'found', from: 'no patch', to: '{"level":"WARN"}', why: 'first run', cite: 'DEC-b-351', undo: false },
       { dec: 'DEC-b-401', at: '2026-12-06T11:00:00Z', by: 'controller', what: 'change', from: '{"level":"WARN"}', to: 'no patch', why: 'back', undo: true }] } } });
 const page = files => renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(files), parts_loading: false }, { project: 'kestrel' });
 
 test('S3 page: a row says it was edited by hand (Accept), opens its history (Undo on a change), and Record as found comes before the first run', async () => {
-  const html = page({ recorded: true, notices: [{ file: 'overrides.json', day: '2026-12-06', rules: ['K11'] }] }), k11 = html.slice(html.indexOf('id="slop-rule-K11"'));
+  const F = { recorded: true, notices: [{ file: 'overrides.json', at: '2026-12-06T02:10:00Z', rules: ['K11'] }, { file: 'P-old.json', at: '2026-12-06T02:10:00Z', rules: ['P-old'] }] }, html = page(F), k11 = html.slice(html.indexOf('id="slop-rule-K11"'));
   assert.match(k11, /edited by hand 2026-12-06[^]*data-act="slop-store" data-store="accept" data-file="overrides\.json"/);
   assert.match(k11, /id="slop-hist-K11"[^]*DEC-b-400[^]*as found[^]*DEC-b-351[^]*DEC-b-401[^]*controller/);
   assert.match(k11, /data-act="slop-store" data-store="undo" data-id="K11" data-dec="DEC-b-401"/);
   assert.doesNotMatch(k11, /data-dec="DEC-b-400"/, 'as found has no earlier state to go back to');
   assert.doesNotMatch(html, /data-store="found"/);
+  process.env.TZ = 'America/Chicago';
+  try { const days = [...page(F).matchAll(/edited by hand (\S+?)<|DEC-b-40\d<\/span> (\S+) ·/g)].map(m => m[1] ?? m[2]); assert.deepEqual(days, ['2026-12-05', '2026-12-05', '2026-12-05', '2026-12-06'], 'the evening of the 5th is the 5th: the file with no row, the row, its first decision'); }
+  finally { process.env.TZ = 'UTC'; }
   assert.match(page({ recorded: false, notices: [] }), /data-act="slop-store" data-store="found"/);
   const { acts } = await import('../engine/dash/pages/slop-acts.mjs');
   assert.equal(typeof acts['slop-store'], 'function');

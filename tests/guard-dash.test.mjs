@@ -129,3 +129,25 @@ test('GET /api/guard: a refusal of a lane that moved on is in no row and no coun
     assert.deepEqual(feed.events.map(e => e.summary), ['refused by Norn: outside the run'], 'still in RUN-1\'s drawer');
   } finally { await f.done(); }
 });
+
+// an archived lane is settled: nothing is fixed on its branch and no run of it resumed. 352 of one project's 682 open findings were about lanes archived up to four weeks before
+test('GET /api/guard: a finding on two lines of a held branch is one row with both; once the lane is archived, neither its blocks nor its refused calls are in any row or count, and none is counted as closed', { timeout: 180000 }, async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, at = new Date().toISOString(), block = line => ({ rule: 'R2', level: 'BLOCK', file: 'engine/a.mjs', line, msg: '`norn beat` is not a norn command', fp: 'fp1' });
+    fs.mkdirSync(path.join(S, 'slop'), { recursive: true });
+    fs.writeFileSync(path.join(S, 'slop', 'holds.json'), JSON.stringify({ 'feat/x': { lane: 'seabed', run: 'RUN-1', base: 'a', head: 'b', at, blocks: [block(4), block(9)] } }));
+    fs.writeFileSync(path.join(S, 'slop', 'checks.jsonl'), JSON.stringify({ branch: 'feat/x', lane: 'seabed', run: 'RUN-1', base: 'a', head: 'b', at, findings: [block(4), block(9)] }) + '\n');
+    fs.mkdirSync(path.dirname(refusalsFile(S)), { recursive: true });
+    fs.writeFileSync(refusalsFile(S), JSON.stringify({ at, run: 'RUN-1', lane: 'seabed', tool: 'Write', target: 'C:/x/y.txt', why: 'outside the run' }) + '\n');   // the lane's last run, ended
+    const code = async () => { const g = await guardGet(f, 'header'); return [g.rows.filter(r => r.type === 'code').map(r => r.id.replace(/^R-.*/, 'R')), (await guardGet(f, 'types')).types.rows.find(t => t.type === 'code').open, g.total]; };
+    await guardGet(f, 'summary'); for (let i = 0; i < 1200 && (await guardGet(f, 'header')).pending; i++) await sleep(100);   // the closed findings are counted once the instruction scan has landed
+    const [ids, open, total] = await code(), past = async () => { const { opened7, closed7 } = (await guardGet(f, 'types')).types.hist.types.code ?? { opened7: 0, closed7: 0 }; return [opened7, closed7]; };
+    assert.deepEqual(await past(), [1, 0], 'Per type: 7 days: +1 / -0');
+    assert.deepEqual([ids, open], [['S-fp1', 'R'], 2], 'one finding, though it stands on two lines, and the refused call');
+    assert.deepEqual((await guardRow(f, 'S-fp1')).places, [{ file: 'engine/a.mjs', line: 4 }, { file: 'engine/a.mjs', line: 9 }], 'the row names both lines');
+    record(S, { kind: 'lane', ev: 'archive', id: 'L:seabed', by: 'owner', data: { why: 'over', override: 'a test' } });
+    assert.deepEqual(await code(), [[], 0, total - 2], 'the archived lane left the rows, its type and the badge');
+    assert.deepEqual(await past(), [0, 0], 'its finding left with the branch: nobody fixed it, so it is not a closed one');
+  } finally { await f.done(); }
+});

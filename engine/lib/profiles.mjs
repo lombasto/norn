@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORK_CLASSES } from './policy.mjs';
 import { raiseToFloor } from './floor.mjs';
-import { BUILT_IN } from './models.mjs';
+import { BUILT_IN, modelInfo } from './models.mjs';
 
 export const PROFILES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets', 'profiles');
 export const COSTS = ['cheap', 'balanced', 'quality'];
@@ -75,12 +75,31 @@ export function profileChanges(p, o = {}) {
   const { executors, fallbacks } = profilePolicy(p, o), ch = { ...profileBudget(p, o) };
   for (const [cls, r] of Object.entries(executors)) for (const k of ['executor', 'model', 'effort']) ch[`policy.executors.${cls}.${k}`] = r[k];
   for (const [k, v] of Object.entries(fallbacks)) ch[`policy.fallbacks.${k}`] = v;
-  ch['policy.cadence.checkin_interval_min'] = p.scheduler.interval_min;
   return ch;
 }
 
-/** The dashboard's profile list: name, label, summary and the changes per cost level. */
+/**
+ * What a profile's values (profileChanges, profileBudget) put in, in words made from the values: a sentence kept by hand promised Sonnet where the
+ * worker minimum makes it Opus, Codex runs on a PC without Codex and a check-in interval that no profile sets. The default model is not every worker's:
+ * a work class whose row gives it another Claude model is named beside it. o: { cat (the model names), api (API billing: no weekly limit to stop at),
+ * anyPc (this PC is not looked at: Codex if it is there, the model or the worker minimum) }
+ */
+export function profileSays(v, { cat = BUILT_IN, api = false, anyPc = false } = {}) {
+  const most = (n, what) => `at most ${n} ${what}${n === 1 ? '' : 's'}`, name = m => modelInfo(cat, m).label, own = c => v[`policy.executors.${c}.model`];
+  const other = Object.keys(WORK_CLASSES).filter(c => own(c) && own(c) !== v.claude_model && modelInfo(cat, own(c)).harness === 'claude');
+  const besides = [...Map.groupBy(other, own)].map(([m, cs]) => `${name(m)} for ${new Intl.ListFormat('en').format(cs.map(c => WORK_CLASSES[c].toLowerCase()))}`);
+  const s = [`${most(v.max_claude_workers, 'Claude worker')} on ${name(v.claude_model)}${anyPc ? ' or the worker minimum' : ''}${besides.length ? ` (${besides.join(', ')})` : ''}`,
+    v.max_codex ? `${most(v.max_codex, 'Codex run')}${anyPc ? ' if Codex is installed' : ''}` : 'no Codex runs',
+    `check-ins on ${name(v.checkin_model)}`, `weekly stop at ${v.weekly_stop_pct} %${api ? ' (no effect with API billing)' : ''}`].join(', ');
+  return `${s[0].toUpperCase()}${s.slice(1)}.`;
+}
+/** a profile before the PC is known (the adoption draft): its caps, every executor counted as found */
+export const profileLine = p => profileSays(profileBudget(p, { found: ['claude', ...CODEX] }), { anyPc: true });
+
+/** The dashboard's profile list: name, label and per cost level the changes and what they are in words (o: profileChanges' + profileSays'). */
 export function profileChoices(o = {}) {
-  return loadProfiles().profiles.map(p => ({ name: p.name, label: p.label, summary: p.summary, default: !!p.default,
-    changes: Object.fromEntries(COSTS.map(c => [c, profileChanges(p, { ...o, cost: c })])) }));
+  return loadProfiles().profiles.map(p => {
+    const changes = Object.fromEntries(COSTS.map(c => [c, profileChanges(p, { ...o, cost: c })]));
+    return { name: p.name, label: p.label, default: !!p.default, changes, says: Object.fromEntries(COSTS.map(c => [c, `${profileSays(changes[c], o)} The scheduled tick stays as it is.`])) };
+  });
 }

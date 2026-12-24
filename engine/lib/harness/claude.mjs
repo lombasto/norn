@@ -122,11 +122,12 @@ export function parseModels(text) {
 const num = v => (Number.isFinite(v) ? v : null);
 const n0 = v => (Number.isFinite(v) ? v : 0);
 /**
- * usage-context S7a: a final's modelUsage -> { model, models }. model = the key the run resolved to whose costUSD is largest (a Haiku
- * helper listed first named the wrong main model on 5 of 430 runs; no $ anywhere = the first key). models = one row per canonicalModel
+ * usage-context S7a: a final's modelUsage -> { model, models }. model = the billed key of the model the run was started on (asked: an alias or an
+ * id; the subagents' can cost more: 11 runs on Fable stood as Opus runs), else the key whose costUSD is largest (a Haiku helper listed first
+ * named the wrong main model on 5 of 430 runs; no $ anywhere = the first key). models = one row per canonicalModel
  * { usd, input, cache_read, cache_create, output, thinking } (two keys of one model, a window alias, add up). parse and endData both read it.
  */
-export function modelSplit(j) {
+export function modelSplit(j, asked = null) {
   const mu = Object.entries(j?.modelUsage || {}).filter(([, u]) => u && typeof u === 'object');
   if (!mu.length) return { model: null, models: null };
   const models = {};
@@ -134,7 +135,8 @@ export function modelSplit(j) {
     const r = models[u.canonicalModel || k] ??= { usd: 0, input: 0, cache_read: 0, cache_create: 0, output: 0, thinking: 0 };
     r.usd += n0(u.costUSD); r.input += n0(u.inputTokens); r.cache_read += n0(u.cacheReadInputTokens); r.cache_create += n0(u.cacheCreationInputTokens); r.output += n0(u.outputTokens); r.thinking += n0(u.thinkingTokens);
   }
-  return { model: mu.reduce((a, b) => (n0(b[1].costUSD) > n0(a[1].costUSD) ? b : a))[0], models };
+  const own = asked ? mu.filter(([k]) => k.includes(asked.replace(/\[1m\]$/i, ''))) : [];
+  return { model: (own.length ? own : mu).reduce((a, b) => (n0(b[1].costUSD) > n0(a[1].costUSD) ? b : a))[0], models };
 }
 /** normalized: { session_id, model, is_error, usage { input, cache_read, cache_write, output }, cost_usd } */
 function parse(text) {
@@ -149,11 +151,11 @@ function parse(text) {
 
 /**
  * the run `end` record fields: the raw claude usage (not parse's normalised one: the records keep what claude wrote) + cost_usd when
- * known + settings-models S6: model = the id the run resolved to when the final names one + usage-context S7a: models, the per-model
- * split (modelSplit, the rule parse reads too)
+ * known + settings-models S6: model = the id the run resolved to when the final names one (asked: the model it was started on) + usage-context
+ * S7a: models, the per-model split (modelSplit, the rule parse reads too)
  */
-function endData({ final }) {
-  const j = jsonObject(readText(final)), { model, models } = modelSplit(j);
+function endData({ final, model: asked }) {
+  const j = jsonObject(readText(final)), { model, models } = modelSplit(j, asked);
   return { usage: j?.usage ?? null, ...(j?.total_cost_usd != null ? { cost_usd: j.total_cost_usd } : {}), ...(model ? { model, models } : {}) };
 }
 

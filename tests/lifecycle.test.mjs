@@ -263,7 +263,7 @@ test('CI reds on main: two successive reds -> one lane (ci-fix), two runs; the s
   end(state, b, T0 + 3 * H, 'done');
   rec(state, { kind: 'run', ev: 'landed', id: b, by: 'checkin', data: { why: 'DEC-4 merged' } });
   rec(state, { kind: 'lane', ev: 'archive', id: 'L:ci-fix', by: 'tick', data: { why: 'done, merged, old' } });
-  assert.match(ciFixPlan(loadState(state), { run: 103 }).line, /META rec unarchive L:ci-fix/, 'archived by the rules: unarchived, never a new lane');
+  assert.match(ciFixPlan(loadState(state), { run: 103 }).line, /norn rec unarchive L:ci-fix/, 'archived by the rules: unarchived, never a new lane');
 });
 
 // ---------- item 9 (MAIL-20): finished work always reaches a PR, by code ----------

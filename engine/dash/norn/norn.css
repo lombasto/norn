@@ -139,6 +139,7 @@
 .rmthread.mini { width: 120px; height: 4px; margin: 0 4px; flex: none; }
 .rmfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
 .rmfilters input[type=search] { min-width: 0; flex: 0 1 260px; }
+.rmfilters select { min-width: 0; max-width: 100%; }
 .rmsrc { margin-bottom: 12px; }
 .chip.claimed { background: transparent; border: 1px dashed currentColor; }
 .tg-hz { color: var(--rm-fut); }
