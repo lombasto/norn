@@ -15,11 +15,13 @@ const slimMeasured = m => {
   const { items: _i, ...rest } = m;
   return { ...rest, parts: Object.fromEntries(Object.entries(m.parts || {}).map(([k, s]) => [k, { ...s, items_n: m.items?.[k]?.n ?? 0, parts: (s.parts || []).map(({ items, ...p }) => ({ ...p, n: (items || []).length })) }])) };
 };
+/** the files Per file lists: those a session can load or open, not a source that only generates one of them */
+export const listedFiles = rows => (rows || []).filter(r => r.load !== 'source');
 /** the view without its lists + { counts: { files, hints, suggest, findings, rules, advisories } } */
 export function insSummary(v) {
   const out = Object.fromEntries(Object.entries(v).filter(([k]) => !LISTS.includes(k)));
   if (out.measured) out.measured = slimMeasured(out.measured);
-  out.counts = { files: (v.rows || []).length, hints: (v.hints || []).length, suggest: (v.suggest || []).length, findings: (v.findings || []).length,
+  out.counts = { files: listedFiles(v.rows).length, hints: (v.hints || []).length, suggest: (v.suggest || []).length, findings: (v.findings || []).length,
     rules: (v.rules?.rules || []).length, advisories: (v.rules?.advisories || []).length };
   return out;
 }
@@ -72,7 +74,7 @@ export function fileAdvice(r, days = 30) {
 const SEV_W = { bad: 3, warn: 2, idle: 1 };
 /** the files to look at first: cost per day, then how bad its problems are; only files with something to do; at most n (days: fileAdvice) */
 export function worstFiles(rows = [], days = 30, n = 5) {
-  const all = rows.filter(r => r.load !== 'source').map(r => ({ r, adv: fileAdvice(r, days), day: perDay(r) })).filter(x => x.adv.length);
+  const all = listedFiles(rows).map(r => ({ r, adv: fileAdvice(r, days), day: perDay(r) })).filter(x => x.adv.length);
   // strictly by tokens per day (what a fix saves), then how bad its problems are
   const sev = x => x.adv.reduce((k, a) => k + SEV_W[a.sev], 0);
   return all.sort((a, b) => b.day - a.day || sev(b) - sev(a)).slice(0, n);

@@ -6,7 +6,7 @@
 import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
 import { bars, stack, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
-import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
+import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, listedFiles, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
 import { SEV_CHIP, auditCard, enforceCard } from '../cards.mjs';
 import { pageProse, proseLine } from '../prose.mjs';
 
@@ -52,7 +52,7 @@ const TOP_N = 10;
 const stOf = r => (MAP_STATE[r.map_state] ? r.map_state : 'fresh');
 /** the files of one group: a load class, the most tokens per day (the TOP_N that cost anything), or all; most tokens per day first */
 export function filesOf(rows, show) {
-  const xs = (rows || []).filter(r => r.load !== 'source').sort((a, b) => perDay(b) - perDay(a) || (b.tokens ?? 0) - (a.tokens ?? 0));
+  const xs = listedFiles(rows).sort((a, b) => perDay(b) - perDay(a) || (b.tokens ?? 0) - (a.tokens ?? 0));
   return show === 'top' ? xs.filter(r => perDay(r) > 0).slice(0, TOP_N) : SHOW_LOADS[show] ? xs.filter(r => SHOW_LOADS[show].includes(r.load)) : xs;
 }
 // a file's cost in words: the size a session loads x its loads; nothing counts its loads (null): how often a run opened it, or not measured
@@ -73,7 +73,7 @@ function ctxFile(d, now) {
   const chips = filterChips('Files', FILE_SHOWS.map(([k, text]) => ({ act: 'ctx-show', data: { show: k }, text, n: filesOf(d.rows, k).length + (k === 'session' || k === 'all' ? measuredRows(d.measured).length : 0), on: k === show })), 'ctxshow');
   const map = show === 'all' ? [['every run', 'session'], ['per role', 'role'], ['in a folder', 'on-read'], ['on demand', 'on-demand']].map(([n, k]) => fmGroup(n, filesOf(d.rows, k))).join('') : fmGroup('', xs);
   const mblk = meas.length ? `<div class="fmgroup"><div class="small"><b>measured</b> <span class="mute">skills and MCP servers, per session</span></div><div class="fmblocks">${meas.map(m => `<span class="fmblk st-measured" style="flex-basis:${(100 * m.tokens / meas.reduce((n, x) => n + x.tokens, 0)).toFixed(2)}%" title="${esc(`${m.name} · ${tk(m.tokens)} tokens per session · ${m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', ')}`)}">${esc(m.name)}</span>`).join('')}</div></div>` : '';
-  const n = k => (d.rows || []).filter(r => r.exists && r.load !== 'source' && stOf(r) === k).length;
+  const n = k => all.filter(r => r.exists && stOf(r) === k).length;
   const legend = `<div class="stklegend small">${Object.entries(MAP_STATE).map(([k, w]) => `<span><i class="stkdot st-${k}"></i>${esc(w)} <b>${int(n(k))}</b></span>`).join('')}</div>`;
   const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = size x loads per day (last 7 days); today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it, a file in a folder when a run first reads there: neither has a figure for today. Measured = the skills list and MCP servers in the newest first request of each role.</div></details>`;
   const load = r => r.load === 'role' ? `role ${r.role}` : r.load === 'session' && r.standing_tokens < r.tokens ? 'every session (description)' : INS_LOAD[r.load] ?? r.load;

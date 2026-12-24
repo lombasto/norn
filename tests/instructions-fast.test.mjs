@@ -35,6 +35,7 @@ test('the summary carries no list, only its count; each part is capped at what t
   const v = bigView(), s = insSummary(v);
   for (const k of ['rows', 'hints', 'suggest', 'findings', 'rules', 'evidence']) assert.equal(s[k], undefined, `${k} is a part, not in the first answer`);
   assert.deepEqual(s.counts, { files: 3, hints: 200, suggest: 700, findings: 300, rules: 220, advisories: 90 });
+  assert.equal(insSummary({ ...v, rows: [...v.rows, { ...v.rows[0], id: 'src', load: 'source' }] }).counts.files, 3, 'the tab Per file counts the files it lists: a source that only generates one is not among them');
   assert.equal(s.managed.open, 300);
   assert.deepEqual(INS_PARTS, ['files', 'repeats', 'findings', 'hints', 'suggest', 'items']);
   assert.equal(insPart(v, 'files').rows.length, 3);
