@@ -389,6 +389,18 @@ test('buildTree: themes -> items with derived status + flags, counts and unplace
   assert.match(md, /## Unplaced \(0\)/);
 });
 
+// 23 December: "Order (horizon)" listed 154 items under now, 145 of them shipped, and every shipped row still carried its tag now, next or later
+test('the horizon is said of open items only: the written view\'s order, norn road show and the page; the record keeps it for the editor', () => {
+  const s = seedState(), run = record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', lane: 'beta', stage: 'S1' } }, { views: false }).id;
+  record(s, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { views: false });
+  const done = rec(s, 'create', { title: 'Shipped work', kind: 'item', parent: 'RM-1', horizon: 'now', links: ['lane:beta'] }).id, open = rec(s, 'create', { title: 'Open work', kind: 'item', parent: 'RM-1', horizon: 'now' }).id;
+  const tr = buildTree({ stateDir: s }), page = roadmapPage({ ...tr, themes: tr.themes.map(rmSlim) }, { project: 'p', rm: {}, now: Date.now() });
+  assert.match(renderRoadmapView(tr), new RegExp(`\n- now: ${open} Open work\n- next: \\(none\\)\n- later: RM-3 Later idea\n`));
+  assert.deepEqual(renderTree(tr).split('\n').flatMap(l => /^ *(RM-\d+) .*\[(\w+)\]$/.exec(l)?.slice(1).join(' ') ?? []), ['RM-3 later', `${open} now`]);
+  assert.deepEqual(['RM-3', done, open].map(id => /tg-hz">(\w+)</.exec(page.slice(page.indexOf(`id="rm-${id}"`)).split('class="rmi ')[0])?.[1] ?? null), ['later', null, 'now']);
+  assert.deepEqual(tr.themes[0].children.filter(n => n.id === done).map(n => [n.status, n.horizon]), [['shipped', 'now']]);
+});
+
 test('the ROADMAP view: written, unchanged, rewritten, and a hand edit refused (the views hash guard)', () => {
   const s = seedState();
   const p = path.join(s, 'views', 'ROADMAP.md');

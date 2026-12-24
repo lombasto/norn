@@ -563,7 +563,7 @@ const head = tr => `${tr.title}: ${tr.counts.items} items - past ${tr.counts.pas
 /** one item (and its children) as text lines */
 export function renderItem(n, depth = 0) {
   const pad = '  '.repeat(depth), out = [];
-  out.push(`${pad}${n.id}  ${n.status.padEnd(8)}  ${n.progress.done}/${n.progress.total}  ${n.title}${n.horizon ? ` [${n.horizon}]` : ''}${n.home ? `  (on ${n.home})` : ''}`);
+  out.push(`${pad}${n.id}  ${n.status.padEnd(8)}  ${n.progress.done}/${n.progress.total}  ${n.title}${n.horizon && n.phase !== 'past' ? ` [${n.horizon}]` : ''}${n.home ? `  (on ${n.home})` : ''}`);
   for (const e of n.pending || []) out.push(`${pad}      pending: ${e.ev} on ${e.home}, not yet committed on ${e.primary}`);   // RM-46 S3
   out.push(`${pad}      ${n.why}`);
   if (n.proof) out.push(`${pad}      ${lookWords(n)}`);   // META-CATCH S2
@@ -646,12 +646,12 @@ export function renderRoadmapView(tr) {
   const out = [ROADMAP_HEADER, `# Roadmap - ${tr.title}`, '',
     'Status is derived from runs, lanes, deliverables, git and questions at write time; it is never typed. Edit with `norn road`.', '', head(tr)];
   // META-ROADMAP S4 (SPEC sec. 5 step 4): the sections a hand-kept file typed are generated - the present, the work built but not at
-  // the project's target, and the horizon order (record order within now / next / later)
+  // the project's target, and the horizon order (record order within now / next / later) of what is not over: 145 of the 154 items under "now" had shipped (23 December)
   const xs = itemsOf(tr).filter(n => n.state !== 'dropped'), line = n => `- ${n.id} ${cell(n.title)} - ${n.status}: ${cell(n.why)}`;
   const list = ns => (ns.length ? ns.map(line) : ['- (none)']);
   out.push('', '## Now (present)', '', ...list(xs.filter(n => n.phase === 'present')));
   out.push('', '## Built, not at the target', '', ...list(xs.filter(n => n.status === 'built' || n.status === 'merged')));
-  out.push('', '## Order (horizon)', '', ...['now', 'next', 'later'].map(h => `- ${h}: ${xs.filter(n => n.horizon === h).map(n => `${n.id} ${cell(n.title)}`).join('; ') || '(none)'}`));
+  out.push('', '## Order (horizon)', '', ...['now', 'next', 'later'].map(h => `- ${h}: ${xs.filter(n => n.horizon === h && n.phase !== 'past').map(n => `${n.id} ${cell(n.title)}`).join('; ') || '(none)'}`));
   const rows = (n, depth) => [`| ${n.status} | ${'↳ '.repeat(depth)}${n.id} ${cell(n.title)} | ${n.progress.done}/${n.progress.total} | ${cell(n.why)} | ${cell(flagWords(n).join('; '))} |`,
     ...n.children.flatMap(c => rows(c, depth + 1))];
   for (const t of tr.themes) {
