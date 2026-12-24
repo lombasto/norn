@@ -54,12 +54,22 @@ test('three views: Files, Rules, Guarantors in one subviewPage (no fourth); the 
     assert.equal((html.match(/data-act="sub" data-sub="/g) || []).length, 3, `${sub}: three view buttons`);
     assert.match(html, new RegExp(`id="docs-sub-${sub}"[^>]*aria-pressed="true"`));
     assert.match(html, new RegExp(`id="${id}"`), `${sub} draws its view`);
-    assert.match(html, /id="docs-sum"[^]*tokens in every run[^]*>rules<[^]*rules with no guarantor[^]*not measured[^]*rules broken in 30 days/);
+    assert.match(html, /id="docs-sum"[^]*not measured[^]*tokens of instruction files a worker starts with[^]*>rules<[^]*rules with no guarantor[^]*not measured[^]*rules broken in 30 days/);
   }
   const s = docsSummary(v);
-  assert.equal(s.every_run, 2400 + 1600); assert.equal(s.rules, 20); assert.equal(s.broken, null);
+  assert.equal(s.worker_files, null, 'no worker run measured'); assert.equal(s.rules, 20); assert.equal(s.broken, null);
   assert.equal(s.unchecked, v.rules.rules.filter(r => r.state !== 'retired' && !r.register?.on).length);
   assert.match(renderTab('docs', { ...list, sub: 'nope' }, {}), /id="docs-sub-files"[^>]*aria-pressed="true"/, 'no alias: an unknown view opens Files');
+});
+
+// the first number was the sum of the files "every run loads": AGENTS.md (Codex) + CLAUDE.md (Claude) + the memory (check-ins and the chat), 3.0k that no
+// run loads, and 50 where the workers load another folder's CLAUDE.md; what the newest measured worker session got is one number, not a sum of CLIs
+test('the first number: the tokens of instruction files the newest measured worker session started with, never the sum of the files of several CLIs', () => {
+  const parts = (...ps) => ({ measured: { parts: { worker: { run: 'RUN-9', total: 21860, parts: [{ key: 'base', tokens: 13457 }, ...ps] }, checkin: { run: 'RUN-10', total: 22568, parts: [{ key: 'claude_md', tokens: 99000 }] } } } });
+  const num = o => { const v = scan(20, o); return renderTab('docs', { ...docsList({ v }), sub: 'files' }, {}).match(/id="docs-sum"[^]*?rules with no guarantor/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
+  assert.match(num(parts({ key: 'claude_md', tokens: 1481 }, { key: 'memory', tokens: 0 })), /~1\.5k tokens of instruction files a worker starts with/);
+  assert.match(num(parts({ key: 'claude_md', tokens: 1481 }, { key: 'memory', tokens: 600 })), /~2\.1k tokens of instruction files a worker starts with/, 'a worker with its memory on: the memory too');
+  assert.match(num({}), /not measured tokens of instruction files a worker starts with/);
 });
 
 test('Files: a tree by home - every run, in a folder (each folder once, its files one indent under it), on demand (a note with its "when"), then the rest', () => {

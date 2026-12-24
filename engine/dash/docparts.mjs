@@ -71,12 +71,15 @@ export function rulesPerRow(v) {
   return n;
 }
 const tokensOf = t => Math.ceil(String(t ?? '').length / 4);
-/** the summary numbers of the page: tokens every run loads, rules, rules with no guarantor that is on, rules broken in 30 days (the ledger's
+/** the tokens of instruction files (the CLAUDE.md chain + the memory) in the first request of the newest measured worker session; null = none measured.
+ *  The scan's own files give no such number: AGENTS.md is for Codex, CLAUDE.md for Claude, the memory for check-ins and the chat, so no run loads their sum */
+const workerFiles = v => { const ps = v.measured?.parts?.worker?.parts; return ps ? ps.filter(p => p.key === 'claude_md' || p.key === 'memory').reduce((n, p) => n + (p.tokens || 0), 0) : null; };
+/** the summary numbers of the page: workerFiles, rules, rules with no guarantor that is on, rules broken in 30 days (the ledger's
  *  breaks join; null while no rule's guarantor leaves a record) */
 export function docsSummary(v) {
   if (!v) return null;
   const rs = live(v);
-  return { every_run: (v.rows || []).filter(r => r.load === 'session' && r.exists).reduce((n, r) => n + (r.standing_tokens ?? r.tokens ?? 0), 0), rules: rs.length,
+  return { worker_files: workerFiles(v), rules: rs.length,
     unchecked: rs.filter(r => !r.register?.on).length, broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
 }
 /** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */

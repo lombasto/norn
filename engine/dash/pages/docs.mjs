@@ -17,7 +17,7 @@ import { idChip, pageProse, proseLine } from '../prose.mjs';
 const NOT_MEASURED = 'not measured';
 function docsNumbers(s) {
   if (!s) return [];
-  return [{ n: tk(s.every_run), label: 'tokens in every run' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor', cls: s.unchecked ? 'warn' : '' },
+  return [{ n: fin(s.worker_files) ? tk(s.worker_files) : NOT_MEASURED, label: 'tokens of instruction files a worker starts with' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor', cls: s.unchecked ? 'warn' : '' },
     { n: s.broken === null || s.broken === undefined ? NOT_MEASURED : int(s.broken), label: 'rules broken in 30 days' }];
 }
 const docsWait = d => (d.pending ? `<div class="small" id="docs-pending" style="margin:0 0 6px">${chip('run', 'refreshing')} <span class="mute">the first scan of the instruction files is running: they join this list when it lands</span></div>`
