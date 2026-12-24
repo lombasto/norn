@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadState, record } from '../engine/lib/records.mjs';
+import { writeGuarded } from '../engine/lib/views.mjs';
 import { tick, phaseClock, writeController, CAN_WAIT } from '../engine/lib/tick.mjs';
 import { bootText, BOOT_TOKENS } from '../engine/lib/mcp.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -135,7 +136,7 @@ const settle = async state => {   // the fake check-in a full pass started
 const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches clean overlap deploy prq paths plans lanes collide fold savings prune';
 
 // F45: a lap happens even when its job did not run. Trace the actual calls as well, including which side of the lock they ran on.
-const FULL_PASS = 'pause fill remind lock lost orphans derelicts guard claims mergeq prs fix slop models tests speed code bench branches clean routine overlap latch deploy questions prq automerge asks paths plans lanes collide fold refill stuck status controller rest savings prune notices';
+const FULL_PASS = 'pause fill remind lock lost orphans derelicts guard claims mergeq prs fix slop models tests speed code bench branches clean routine overlap latch deploy questions prq automerge asks paths plans lanes collide fold refill stuck status controller views rest savings prune notices';
 const UPKEEP = 'derelicts mergeq slop models tests speed branches clean controller prune:unlocked';
 for (const [mode, calls] of [['normal', UPKEEP], ['paused', ''], ['dry', 'mergeq speed controller'], ['skipped', 'mergeq controller'], ['failure', UPKEEP]]) {
   test(`maintenance trace: ${mode} pass`, t => {
@@ -206,6 +207,24 @@ test('a STATUS.md that refuses the write is said in tick.log: the pass goes on w
   fs.rmSync(out, { recursive: true });
   fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'checkins' }));
   assert.equal(tick({ ...base, reason: 'schedule' }).code, 0); assert.ok(fs.statSync(out).isFile());
+});
+
+// 23 December: DIRECTIVES.md called 145 orders active while STATUS.md said 115, and ROADMAP.md called a shipped item "building": the rule had changed, no record since
+test('a pass writes a generated view again when its words changed and no record did; the same words and a hand edit are left alone', () => {
+  const { state, base } = limitBase('meta-tickviews-'), V = f => path.join(state, 'views', f), read = f => fs.readFileSync(V(f), 'utf8');
+  const files = ['DIRECTIVES.md', 'DECISIONS-LOG.md', 'OWNER-QUESTIONS.md', 'ROADMAP.md'], at = () => files.map(f => fs.statSync(V(f)).mtimeMs), pass = () => assert.equal(tick({ ...base, reason: 'schedule' }).code, 0);
+  const add = (kind, data) => record(state, { kind, ev: 'create', by: 'controller', data }, { views: false }).id;
+  record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'small commits', via: 'chat' } }, { views: false });
+  add('item', { title: 'Alpha work', kind: 'item', parent: add('item', { title: 'Core', kind: 'theme' }) });
+  for (const f of files) writeGuarded(V(f === 'ROADMAP.md' ? 'roadmap-hashes.json' : 'hashes.json'), V(f), 'as last week\'s engine wrote it\n');
+  fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'checkins' }));   // no check-in at the end of the pass
+  pass();
+  assert.match(read('DIRECTIVES.md'), /^## Active \(1\)\n\n- DIR-1 /m); assert.match(read('ROADMAP.md'), /^\| idea \| RM-2 Alpha work \|/m);
+  for (const f of files) assert.doesNotMatch(read(f), /last week/, f);
+  fs.appendFileSync(V('DIRECTIVES.md'), 'my note\n');
+  const was = at(); pass();
+  assert.deepEqual(at(), was); assert.match(read('DIRECTIVES.md'), /my note$/m);
+  assert.deepEqual(logOf(state).filter(l => /: views: /.test(l)), [], 'the Inbox tells of a hand edit, not every pass');
 });
 
 test('a pass mends a record log that ends in half a line before anything reads it, and hands on one notice', () => {

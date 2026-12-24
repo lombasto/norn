@@ -423,9 +423,9 @@ test('the horizon is said of open items only: the written view\'s order, norn ro
 test('the ROADMAP view: written, unchanged, rewritten, and a hand edit refused (the views hash guard)', () => {
   const s = seedState();
   const p = path.join(s, 'views', 'ROADMAP.md');
-  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s }), p), 'written');
-  assert.ok(fs.readFileSync(p, 'utf8').startsWith(ROADMAP_HEADER));
-  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s }), p), 'unchanged');
+  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s, now: NOW }), p), 'written');
+  assert.ok(fs.readFileSync(p, 'utf8').startsWith(ROADMAP_HEADER)); assert.match(fs.readFileSync(p, 'utf8'), /, as of 2030-01-10; it is never typed\./);
+  assert.equal(writeRoadmapView(s, buildTree({ stateDir: s, now: NOW + 3600e3 }), p), 'unchanged', 'the same day: the same bytes');
   rec(s, 'edit', { title: 'Alpha work, renamed' }, 'RM-2');
   assert.equal(writeRoadmapView(s, buildTree({ stateDir: s }), p), 'written');
   assert.match(fs.readFileSync(p, 'utf8'), /Alpha work, renamed/);

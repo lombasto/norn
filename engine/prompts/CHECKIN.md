@@ -137,8 +137,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 ## 2e. Roadmap (status is derived from the records, never typed; skip while the project has no roadmap: `META road list` empty)
 - A new owner directive lands on the roadmap the SAME tick: `META road add --from DIR-n --theme RM-n` (a new item) or
   `META road link RM-n dir:DIR-n` (an existing item). Never leave it for a later tick.
-- `META road audit` every full check-in (it also rewrites the generated ROADMAP view): each "unplaced" row (digest row 7) gets an
-  item or a link - lanes, DONE-not-merged deliverables, directives, epics. Name "unplaced: n" in the ledger line until it is 0.
+- `META road audit` every full check-in: each "unplaced" row (digest row 7) gets an item or a link - lanes, DONE-not-merged
+  deliverables, directives, epics. Name "unplaced: n" in the ledger line until it is 0.
 - Never type a status (there is none to type). Reorder or drop only on a ruling, and cite it: `META road move RM-n --after RM-m
   --ref DEC-n|DIR-n`, `META road drop RM-n --why W --ref DEC-n|DIR-n`.
 

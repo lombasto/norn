@@ -27,7 +27,7 @@ import { providersOf } from './executors.mjs';
 import { capsOf, checkinBar, noExeWhy } from './harness/index.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal, openLimits } from './limitgate.mjs';
-import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords, mendLogs } from './records.mjs';
+import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords, mendLogs, refreshViews } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { LIVE } from './runchain.mjs';
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
@@ -67,7 +67,7 @@ import { gitOut, dirtyLines } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
 import { floorOf, floorText } from './floor.mjs';
 import { isApi, usdCap } from './billing.mjs';
-import { loadRoadmap, buildTree, itemsOf, setCaveat } from './roadmap.mjs';
+import { loadRoadmap, buildTree, itemsOf, setCaveat, writeRoadmapView, roadmapViewPath } from './roadmap.mjs';
 import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
 import { tickLanes, lanesProbe, foldPass, lanePolicy } from './lifecycle.mjs';
@@ -96,7 +96,7 @@ export const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state
 // tick-limit S1 (RM-a-124): the phases a tick past policy.tick.limit_min skips at the next phase border - each can wait one tick, as
 // the next tick does the same work from the same state. Every phase off this table runs past the limit (the dead-run sweep, the orphan
 // stop, the guard, the claims, the merge queue start, the merge latch, the questions, the owner asks, the refill, the status, the
-// controller step, the notices, the ledger, the sync, the lock release); so do the routine ends (one left over wakes a model check-in)
+// controller step, the views, the notices, the ledger, the sync, the lock release); so do the routine ends (one left over wakes a model check-in)
 // and the stuck sweep (STATUS's lane lines read its tree). automerge starts the landing of finished work and takes under a second;
 // on a busy machine every tick runs over the limit, so skipping it would leave green PRs open indefinitely.
 export const CAN_WAIT = new Set([
@@ -788,10 +788,20 @@ function tickPass(o, g = {}) {
     // idle lane queued by code, no owner card (a parked lane waits); never fails the tick
     if (!ph.skip('plans') && !o.dry) try { const st = loadState(state); for (const x of tickProposals(state, st.items, loadRoadmap(state), { cli: o.cli || metaCli(META_CMD), loc: [...(p.file ? ['--project', p.file] : []), '--state', state, '--as', 'launcher'] })) tickLog(state, `${tag}: plan of ${x.run} ${x.stage} on ${x.lane}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: plan stages: ${e.message}`); }
     ph.lap('plans');
+    // the generated views are rendered on every pass, as STATUS.md is: their words follow the day and this engine's rules too, not the records alone.
+    // DIRECTIVES.md, six days old, called 145 orders active where STATUS.md said 115 (23 December 2026). The same text is not written again, and a
+    // hand-edited file stays (the Inbox tells of it)
+    const view = write => { try { write(); } catch (e) { tickLog(state, `${tag}: views: ${e.message}`); } };
     // tick-limit S2: the roadmap tree once per tick (buildTree asks git): the lanes walk's stages left and the stuck sweep's items. null = no
-    // roadmap item; an Error = it did not build (the stuck sweep logs it)
+    // roadmap item; an Error = it did not build (the stuck sweep logs it). ROADMAP.md is written from it at once, before a run that ends meanwhile
+    // writes a newer one
     let tree;
-    const treeOf = () => { if (tree === undefined) try { tree = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; } catch (e) { tree = e; } return tree; };
+    const treeOf = () => {
+      if (tree !== undefined) return tree;
+      try { tree = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; } catch (e) { return tree = e; }
+      if (tree) view(() => writeRoadmapView(state, tree, roadmapViewPath(state, p)));
+      return tree;
+    };
     // lane norn-lifecycle item 5 (lifecycle.mjs): no lane sits - the orphan / stopped-and-landed / done-merged-and-old lanes archived by code
     // before the digest (which then lists the idle and stopped ones for the check-in); never fails the tick. tick-limit S2: the roadmap's
     // stages left go in (a tree that did not build: null, the probe of every quiet lane), so its probe skips a lane whose archive day is ahead
@@ -828,6 +838,8 @@ function tickPass(o, g = {}) {
     // renderer `norn tick` passes in (writeController); never fails the tick
     if (o.boot) try { writeController(state, p, o.boot, { resume }); } catch (e) { tickLog(state, `${tag}: controller file: ${e.message}`); }
     ph.lap('controller');
+    view(() => refreshViews(state, p.views || {}));
+    ph.lap('views');
     if (!s) return { code: 1, msg: `${tag}: the status was not written (tick.log says why) - no check-in: it would read the old one` };
     { const pz = readPause(paused); if (stopsCheckins(pz)) { notePaused(state); tickLog(state, `${tag}: ${pz.label} - no check-in`); return { code: 0, msg: `${tag}: ${s.line}; PAUSED (${pz.label}) - no check-in` }; } }
     // META-CHECKIN-GATE: wake the LLM only on a material change since the last real check-in (or past checkin_max_quiet_min)

@@ -521,7 +521,7 @@ export function roadCmd(argv, env, out, err) {
         else for (const n of xs) out(`${n.id}  ${n.status}  ${n.phase}  ${n.progress.done}/${n.progress.total}  ${n.title}`);
         return 0;
       }
-      view(tr);   // audit: each major tick refreshes the generated view with the derived status
+      view(tr);   // audit: its tree is at hand, so the generated view is written from it (every tick does the same)
       out(flags.json ? JSON.stringify(auditOf(tr), null, 1) : renderAudit(tr));
       return tr.unplaced.length ? 1 : 0;
     }
