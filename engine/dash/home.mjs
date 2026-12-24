@@ -365,7 +365,7 @@ function card(e, ctx) {
       : live ? `<button class="approve" data-act="approve" data-id="${esc(e.id)}" data-verdict="approve" data-project="${pj}">${icon('tick')}Approve once</button><button class="deny" data-act="approve" data-id="${esc(e.id)}" data-verdict="deny" data-project="${pj}">${icon('close')}Deny</button>`
       : `<button class="approve" disabled title="no approval id: nothing to decide">${icon('tick')}Approve once</button><button class="deny" disabled title="no approval id: nothing to decide">${icon('close')}Deny</button>`;
     return `<div class="head">${tag('ok', 'YOUR OK')}<b class="ttl">${line(e.title, ctx)}</b>${e.id ? `<span class="spacer"></span><span class="mute small">${esc(e.id)} · ${at}</span>` : ''}</div><div class="txt">${line(e.text, ctx)}${e.command ? ` <code>${esc(e.command)}</code>` : ''}</div>
-    <div class="acts">${acts}${live && fin(e.timeout_min) ? `<span class="mute">waits ${e.timeout_min} min, then denies + pings you</span>` : ''}</div>`; }
+    <div class="acts">${acts}${live && fin(e.timeout_min) ? `<span class="mute">waits ${e.timeout_min} min, then denies</span>` : ''}</div>`; }
   if (e.kind === 'done') { const gone = ctx.gone?.[e.line], undo = e.undone ? '<span class="mute">undone</span>' : gone ? `<span class="mute">${line(gone, ctx)}</span>`
       : e.undo && Number.isInteger(e.line) ? `<button data-act="undo" data-line="${e.line}" data-project="${esc(e.project ?? ctx.project)}" title="${esc(UNDO_SAID[e.undo.verb] ?? 'undo')}">${icon('undo')}Undo</button>`
       : `<button disabled title="this act has no undo verb">${icon('undo')}Undo</button>`;

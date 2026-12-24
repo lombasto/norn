@@ -114,6 +114,12 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   assert.match(renderThread([], { project: 'kestrel' }), /class="thread-empty/);
 });
 
+// the ping goes out only with notifications on (Settings says which are sent): with them off, three approvals ran out and nothing reached the owner
+test('a waiting approval card says how long it waits and that it denies then, and promises no ping', () => {
+  const h = renderThread([{ key: 'a2', ts: T(1), cat: 'needs', kind: 'approval', id: 'A-1', state: 'pending', title: 't', text: 'x', timeout_min: 30 }], { project: 'p' });
+  assert.equal(/<span class="mute">(waits[^<]*)<\/span>/.exec(h)?.[1], 'waits 30 min, then denies');
+});
+
 // cw-scroll B12 (RM-b-99): the thread's and the panel's buttons that were words only carry one icon before their words, live and disabled
 test('B12 the act buttons each lead with an <svg: Approve once and Deny (live, disabled), Undo (live, disabled), Got it, retryBtn, reloadBtn', () => {
   const svgThen = (h, w) => assert.match(h, new RegExp(`<button[^>]*><svg[^>]*>(?:(?!</svg>).)*</svg>${w.replace(/[()]/g, '\\$&')}</button>`), w);
