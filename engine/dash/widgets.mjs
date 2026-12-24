@@ -176,7 +176,7 @@ export function homesOf(h, o = {}) {
     const why = x.fetch_error ? `the last fetch failed: ${x.fetch_error}` : x.stale && age !== null ? `${name} has not published for ${ageLong(age)}` : null;
     const projects = (x.by_project ?? []).map(p => ({ project: p.project, r: p.running ?? {}, n: allWorkers(p.running ?? {}), merge: p.running?.merge ?? 0, max: fin(p.max) ? p.max : null, queued: p.queued ?? 0, runs: p.runs ?? [] }));
     const top = [...projects].sort(mostWork)[0] ?? null;
-    return { home: x.home, name, running: ran(x.running), queued: x.queued, r: x.running, cap: fin(x.caps?.claude) ? x.caps.claude : null, projects, top, lane: top?.runs[0] ?? null,
+    return { home: x.home, name, running: ran(x.running), queued: x.queued, taken: x.taken ?? 0, r: x.running, cap: fin(x.caps?.claude) ? x.caps.claude : null, projects, top, lane: top?.runs[0] ?? null,
       age: age === null ? null : ageShort(age), stale: !!x.stale, why, unknown: `${name}'s heartbeat is not known (an older Norn there): these are the numbers of its last copy` };
   }).sort((a, b) => rankOf(a) - rankOf(b) || b.running - a.running || String(a.home).localeCompare(String(b.home)));
 }
@@ -188,7 +188,7 @@ const nMax = (n, max) => (max === null ? String(n) : `${n}/${max}`);
 const laneName = (b, r) => { const l = String(r.lane ?? '?'), pre = `${b.home}/`; return l.startsWith(pre) ? l.slice(pre.length) : l; };
 const laneW = (b, r) => `${laneName(b, r)}${r.stage ? ` ${r.stage}` : ''}${r.state === 'queued' ? ' (queued)' : ''}`;
 /** a synced home in words (its line's tooltip, the area's aria): `laptop: 1 running, 1 queued; norn 1/2: code-use S7, ui-pass S2 (queued); as of 4m ago` */
-export const homeWords = b => `${b.name}: ${b.running} running, ${b.queued} queued${b.projects.map(p => `; ${p.project} ${nMax(p.n, p.max)}${p.runs.length ? `: ${p.runs.map(r => laneW(b, r)).join(', ')}` : ''}`).join('')}${b.age === null ? '' : `; as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
+export const homeWords = b => `${b.name}: ${b.running} running, ${b.queued} queued${b.taken ? ` (${b.taken} more, taken over here)` : ''}${b.projects.map(p => `; ${p.project} ${nMax(p.n, p.max)}${p.runs.length ? `: ${p.runs.map(r => laneW(b, r)).join(', ')}` : ''}`).join('')}${b.age === null ? '' : `; as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
 const SHOWN = 2;   // the lines the closed box draws; the rest is "+n more"
 // header-agents S9: what opens a panel - a home (data-home: its own panel) or every synced session (data-all); o.panel = the open one
 const opens = (o, id, t) => ` aria-haspopup="dialog" aria-expanded="${o.panel === id}" title="${esc(t)}"`;

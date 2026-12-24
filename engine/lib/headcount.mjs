@@ -53,7 +53,7 @@ function outsideOf(s) {
  * { now, staleMs, budget, projects: [{ name, runs, executors (optional: the own executors its other runs name - strip-speed S1: the dashboard
  * hands in only the runs at work, queued or running, and names the own executors of the rest, each listed at 0), beats: { id: ms | null }, share: { reserve, ceiling } | null, pause (its effective pause
  * mode: checkins | queue | all, or null; queue and all hold its queued runs), synced (it has a home.json), deploy (deploy.mjs deployFactA: its newest finished deploy, null / absent = nothing to say) }], homes: [{ home, name, polled_at (its receipt's), heartbeat_min (the limit), projects
- * (the synced projects' names), runs (its copies, each with .project), caps ({ project: its caps.json copy }) }], sync: { fetch_error }, sessions: { sample
+ * (the synced projects' names), runs (its copies, each with .project), taken (how many of its copies at work this home took over: not in runs), caps ({ project: its caps.json copy }) }], sync: { fetch_error }, sessions: { sample
  * (agentprocs.mjs agentSessions), why }, me: { home, name } (this home, when synced) } -> { me, norn, homes, unsynced, outside } (plain JSON-safe data; inputs untouched; no clock:
  * dash-speed S11 - a stamp here made every /api/strip answer new, so it never repeated as 304; the page ages a home by its own clock).
  * This home (DEC-a-747): a running run counts only with a fresh beat (no beat = its created time, as capacityOf). Another home: its
@@ -99,7 +99,7 @@ export function headcount({ now = Date.now(), staleMs, budget, projects = [], ho
     }
     for (const p of per.values()) p.runs.sort(atWork);
     const polled = time(h.polled_at), late = polled !== null && Number.isFinite(h.heartbeat_min) && now - Date.parse(polled) > h.heartbeat_min * 60e3;
-    return { home: h.home, name: h.name ?? null, running, queued, by_project: [...per.values()].sort((a, b) => String(a.project).localeCompare(String(b.project))),
+    return { home: h.home, name: h.name ?? null, running, queued, ...(h.taken ? { taken: h.taken } : {}), by_project: [...per.values()].sort((a, b) => String(a.project).localeCompare(String(b.project))),
       polled_at: polled, ...fetched, stale: late || fetched.fetch_error !== null, caps: capsOf(newest(h.caps)) };
   });
   return { me: me?.home ? { home: me.home, name: me.name ?? null } : null,

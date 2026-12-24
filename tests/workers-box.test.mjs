@@ -57,6 +57,8 @@ test('at its max with home b stale: workers as n/max in the warn colour, a max t
   const fresh = hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] });
   assert.equal(homesOf(fresh, { now: NOW })[0].why, null); assert.match(workersList(fresh, { now: NOW, order: ORDER }), /<span class="nm">laptop<\/span><span class="mute">seen 3m ago<\/span>/);
   assert.match(homesOf(hc(THREE, { homes: [homeB({ fetch_error: 'HTTP 502' })] }), { now: NOW })[0].why, /the last fetch failed: HTTP 502/);
+  // 24 December: "0 queued" stood over a home whose queue still held four runs this one had taken over
+  assert.match(workersBox(hc(THREE, { homes: [homeB({ taken: 4 })] }), { now: NOW, project: 'coreengine', order: ORDER }), /title="laptop: 2 running, 1 queued \(4 more, taken over here\); as of /);
 });
 
 // header-agents S7 (RM-a-100 stage 1): every project row reads n/max with one cell per slot - max = the project's own max (ceiling), else

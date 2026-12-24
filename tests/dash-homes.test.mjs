@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { homesOf } from '../engine/dash/widgets.mjs';
 import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -113,16 +114,18 @@ test('Tests > Impact offers this home\'s open lanes by their own name; one whose
   } finally { await f.done(); }
 });
 
-test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row', { timeout: 120000 }, async () => {
+test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row, and the header counts it apart', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
     const B = path.join(f.root, 'home-b', 'kestrel'), data = { kind: 'worker', executor: 'claude', lane: 'slop', stage: 'S9' };
     const id = record(B, { kind: 'run', ev: 'queue', by: 'launcher', data }, { views: false, now: () => new Date(Date.now() - 600e3) }).id;
     fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl'));
     const row = async () => (await f.get('/api/agents?project=kestrel&window=24h')).data.tree.find(n => n.id === id), q = await row();
+    const head = async () => { const h = homesOf((await f.get('/api/strip?project=kestrel')).data.headcount).find(x => x.home === 'b'); return [h.queued, h.taken]; }, [waits] = await head();
     assert.deepEqual([q?.home, q?.state, Number.isFinite(Date.parse(q?.queued)), q?.started], ['b', 'queued', true, undefined]);
     record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data });
     assert.equal(await row(), undefined, 'its stage ran here since');
+    assert.deepEqual(await head(), [waits - 1, 1], 'no longer among the queued ones there, and said to be left out');
   } finally { await f.done(); }
 });
 

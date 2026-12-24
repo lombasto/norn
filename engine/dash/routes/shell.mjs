@@ -144,10 +144,11 @@ export default cx => {
         const limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copiesAtWork(p, hs);
         for (const id of hs.filter(x => x !== me)) {
           const [seen, caps] = await Promise.all(['seen.json', CAPS_FILE].map(x => js(path.join(p.state, 'homes', id, x))));
-          const h = away.get(id) ?? away.set(id, { home: id, name: names[id] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(id);
+          const h = away.get(id) ?? away.set(id, { home: id, name: names[id] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], taken: 0, caps: {} }).get(id);
           h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
           if (caps) h.caps[p.name] = caps;
-          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id && !takenOver(r, runsOf(fold))).map(r => ({ ...r, project: p.name })));
+          const its = copies.filter(r => r.home === id), left = its.filter(r => !takenOver(r, runsOf(fold)));
+          h.projects.push(p.name); h.taken += its.length - left.length; h.runs.push(...left.map(r => ({ ...r, project: p.name })));
         }
       }
       return { name: p.name, runs: rs, executors: w.executors, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced, deploy: await deployFactA(p, p.state) };
