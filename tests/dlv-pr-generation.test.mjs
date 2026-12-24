@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { record } from '../engine/lib/records.mjs';
-import { latchMerged, loadDeliverables, deliverablesView, prRows } from '../engine/lib/deliverables.mjs';
+import { latchMerged, loadDeliverables, deliverablesView, prRows, mergeNotices } from '../engine/lib/deliverables.mjs';
+import { mergeRounds, mergeNews, mergeWords } from '../engine/lib/dlvmerge.mjs';
 import { workByRecords } from '../engine/lib/lanestate.mjs';
 import { derive, worldOf } from '../engine/lib/roadmap.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
@@ -32,12 +33,16 @@ test('A merges between DONE B and its push: only a later PR containing B lands t
   const r = rig();
   assert.deepEqual(r.latch(A), []);
   assert.equal(r.where(), 'dlv'); assert.equal(r.row().state, 'done');
-  assert.equal(r.row().pr, null); assert.deepEqual(r.rows(), { late: { 'https://github.com/o/r/pull/2': t(7).toISOString() } }, 'no PR for DONE B; the merge no event names is A\'s');
+  assert.equal(r.row().pr, null); assert.deepEqual(r.rows(), { late: { 'https://github.com/o/r/pull/2': { at: t(7).toISOString(), head: A } } }, 'no PR for DONE B; the merge no event names is A\'s');
   assert.equal(r.row().prs[0].state, 'merged', 'A remains in history');
   assert.equal(r.road([r.row()]), 'built');
   r.pr(5); r.latch(C);
-  assert.deepEqual(r.rows().late, { 'https://github.com/o/r/pull/2': t(7).toISOString() }, 'PR 5 has its merged event, PR 2 never gets one');
+  assert.deepEqual(r.rows().late, { 'https://github.com/o/r/pull/2': { at: t(7).toISOString(), head: A } }, 'PR 5 has its merged event, PR 2 never gets one');
   assert.equal(r.row().merge_pr, 5); assert.equal(r.where(), 'landed'); assert.equal(r.road([r.row()]), 'shipped');
+  // as people are told: each PR with the stage it took. "PR #5 merged: lane x, S1, S2" stood alone, and PR 2 was told nowhere
+  for (const [id, stage] of [['RUN-1', 'S1'], ['RUN-2', 'S2']]) record(r.state, { kind: 'run', ev: 'start', id, data: { kind: 'worker', lane: 'x', stage }, by: 'launcher' }, { views: false, now: () => t(1) });
+  assert.deepEqual(mergeNews(mergeRounds(loadDeliverables(r.state)[r.id], r.rows().late), id => ({ 'RUN-1': 'S1', 'RUN-2': 'S2' })[id]).map(mergeWords), ['PR #2 merged: lane x, S1', 'PR #5 merged: lane x, S2']);
+  assert.deepEqual(mergeNotices(r.state, [{ dlv: r.id, ev: 'merged' }], { now: +t(9) }).map(n => n.title), ['PR #5 merged: lane x, S2']);
 });
 
 test('a missing head or a new DONE during the read cannot inherit the merge, even in the same second', () => {

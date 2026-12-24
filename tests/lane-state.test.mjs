@@ -609,6 +609,9 @@ export const SCENARIOS = [
     row('idle', 'Awaiting queue assignment by the controller: stage B3 of RM-1; B2 landed as PR #352 (RUN-1)', 'the controller', 'RUN-2', 'fixci-pr352-r2', 'waiting', [['delivery', 'RUN-2', 'landed as PR #352'], ['before', 'RUN-1', 'done, landed as PR #352']])],
   ['65c five stages on one pull request', b => { b.lane('x'); let d; for (let i = 1; i <= 5; i++) { const r = b.run('x', 'done', { stage: `S${i}`, h: -20 + 3 * i }); if (d) b.done(d, r, -19.4 + 3 * i); else d = b.dlv('x', r, { h: -16.4 }); } b.pr(d, 9, -4); b.merged(d, 9, -3); b.stages('x', ['S6'], 'RM-1'); },
     row('idle', 'Awaiting queue assignment by the controller: stage S6 of RM-1; S3, S4, S5 and 2 earlier landed as PR #9 (RUN-3, RUN-4, RUN-5)', 'the controller', 'RUN-5', 'S5', 'waiting', [['delivery', 'RUN-5', 'landed as PR #9'], ['before', 'RUN-4', 'done, landed as PR #9']])],
+  // one project, 17 December: PR #977 merged with STOP1 once STOP1b had ended, so no event names that merge, and "STOP1, STOP1b landed as PR #978" credited the next PR with both
+  ['65d PR #7 merged once the next stage had ended, PR #8 merged with that stage', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.merged(d, 8, -1); scan(b, { [r2]: [1, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: S2 landed as PR #8 (RUN-2)', 'Norn', 'RUN-2', 'S2', 'today', [['delivery', 'RUN-2', 'landed as PR #8'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
   // ---- S7 (DEC-b-328, the owner's answers of 5 December). LANE-TRUTH (Q-b-122 b, lane-truth rm29): a lane the check-in or the controller
   // parked after its PR merged moves to Norn and asks nothing (only those two may park: records.mjs refuses the owner's role); its PR
   // still open, the park is its parker's to lift (7a)

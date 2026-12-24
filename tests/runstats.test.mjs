@@ -44,6 +44,20 @@ test('mergeRounds: a merge credits the runs of its own round, the round still op
   assert.deepEqual(rounds(['create', {}]), [], 'a branch no run made is no round of a run');
 });
 
+// PR #977 merged with STOP1 on 17 December once STOP1b had ended: no event names that merge, and the timeline said "STOP1, STOP1b merged as PR #978"; PR #977 had no row
+test('mergeRounds: a PR GitHub merged once the next run had ended keeps the runs it took, and the next PR is credited with its own alone', () => {
+  const url = n => `https://github.com/o/r/pull/${n}`, pr = n => ['pr', { number: n, url: url(n) }], merged = n => ['merged', { how: 'pr', pr: n, url: url(n), merged_at: at(90 + n) }];
+  const rounds = (late, ...evs) => mergeRounds({ id: 'DLV-1', history: evs.map(([ev, data], i) => ({ seq: i + 1, ev, ts: at(i), data })) }, late).map(x => [x.id, x.runs.join(' '), x.pr, x.merged_at]);
+  const two = [['create', { run: 'RUN-1', tip: 'a1' }], pr(7), ['done', { run: 'RUN-2', tip: 'b2' }]], late = { [url(7)]: { at: at(80), head: 'a1' } };
+  assert.deepEqual(rounds(late, ...two, pr(8), merged(8)), [['DLV-1#1', 'RUN-1', 7, at(80)], ['DLV-1#2', 'RUN-2', 8, at(98)]]);
+  assert.deepEqual(rounds(late, ...two), [['DLV-1#1', 'RUN-1', 7, at(80)], ['DLV-1#2', 'RUN-2', null, null]], 'and before PR #8 merges, RUN-1 has landed');
+  assert.deepEqual(rounds({}, ...two, pr(8), merged(8)), [['DLV-1#1', 'RUN-1 RUN-2', 8, at(98)]], 'PR #7 closed without a merge: PR #8 took both');
+  // PR #929 (15 December): F36 was pushed to the open PR of F35, and it merged at F36's tip
+  assert.deepEqual(rounds({ [url(7)]: { at: at(80), head: 'b2' } }, ...two, ['done', { run: 'RUN-3', tip: 'c3' }], pr(8), merged(8)), [['DLV-1#1', 'RUN-1 RUN-2', 7, at(80)], ['DLV-1#2', 'RUN-3', 8, at(98)]], 'a run whose work was in the PR when it merged is that PR\'s');
+  // the latch read the merge from git: its event names no PR, and no run overtook it. One merge, told once
+  assert.deepEqual(rounds(late, ['create', { run: 'RUN-1' }], pr(7), ['merged', { how: 'git' }], ['done', { run: 'RUN-2' }]), [['DLV-1#1', 'RUN-1', null, at(2)], ['DLV-1#2', 'RUN-2', null, null]]);
+});
+
 test('rows: the role is the start\'s agent_role when it holds one; a start without it derives the role and counts as "not recorded"', () => {
   const rec = run({ data: { agent_role: 'runner', agent: 'norn-planner' } }), old = run({ data: { agent: 'norn-planner' } });
   const [a, b] = runRows({ runs: [rec, old] });

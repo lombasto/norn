@@ -13,8 +13,8 @@ import { stopRunAsync } from '../../lib/stop.mjs';
 import { realPath } from '../../lib/config.mjs';
 import { dwarfOf, doerOf } from '../../lib/crew.mjs';
 import { limitLines, openLimits, limitKey } from '../../lib/limitgate.mjs';
-import { mergeRoundsOf, openedBy } from '../../lib/deliverables.mjs';
-import { mergeNews } from '../../lib/dlvmerge.mjs';
+import { openedBy } from '../../lib/deliverables.mjs';
+import { mergeRounds, mergeNews } from '../../lib/dlvmerge.mjs';
 import { LIVE } from '../../lib/runchain.mjs';
 import { lanesState, stateLine } from '../../lib/lanestate.mjs';
 import { ordersInForce } from '../../lib/inforce.mjs';
@@ -176,7 +176,7 @@ export default cx => {
     const s = st(p), runs = runsOf(s), lines = readThread(p.state).items, seg = threadState(lines).seg;
     // a card with no created time sits in the thread at its record's last event
     const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
-    const merges = mergeNews(mergeRoundsOf(p.state), id => s.items[id]?.data?.stage);
+    const world = cx.use('lanes').worldOf(p), merges = mergeNews(Object.values(world.dlvs).flatMap(d => mergeRounds(d, world.dlv_rows.rows[d.id]?.late)), id => s.items[id]?.data?.stage);
     const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), merges, opened: openedBy(p.state), ledger: await ledgerOf(p), needs });
     const gone = Object.fromEntries(lines.flatMap((l, i) => { const w = l.kind === 'done' && l.undo ? undoGone(l.undo, s.items) : null; return w ? [[i, w]] : []; }));   // by thread line, of the whole thread: the window loads cards older than the events
     // home-speed S1: each dwarf of the thread once (its rows carry the id): name and look, as crew.mjs dwarfOf gives them
@@ -204,7 +204,7 @@ export default cx => {
     const nodes = await cx.use('runs').nowOf(p), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
     // + what waits for its turn and what is on its way to main, in its lane's own line (the answer the strip and the Lanes page keep: nothing is computed twice). Runs alone read "no run is
     // running or queued" for 174 of the 386 min of a gated task (one project, 21 December) while its stages waited for their checks, and "queued" whatever a stage waited for
-    const lanes = new Map(lanesState(cx.use('lanes').worldOf(p)).filter(x => ['starting', 'held', 'landing'].includes(x.state)).map(x => [x.run, x]));
+    const lanes = new Map(lanesState(world).filter(x => ['starting', 'held', 'landing'].includes(x.state)).map(x => [x.run, x]));
     // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
     const now = runs.filter(r => (LIVE.includes(r.state) || lanes.has(r.id) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
       .map(r => { const n = nodes.get(r.id) ?? {}, l = lanes.get(r.id), at = l?.state === 'held' ? 'queued' : l?.state ?? (LIVE.includes(r.state) ? r.state : 'starting');

@@ -157,15 +157,29 @@ export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
   return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, ...roundPrs(round), dropped };
 }
 
+/** the PRs of a deliverable that GitHub merged and no `merged` event names -> { <url>: { at: its merge, head: the commit it merged } }. The latch is for the newest DONE alone
+ *  (deliverables.mjs latchMerged), so a PR that merged once the next stage had ended has none: PR #977's run read "PR #978: checks running" for 49 min after its own merge (17 December).
+ *  prs: GitHub's answers by URL (prcache.mjs) */
+export function lateMerges(it, prs) {
+  const of = ev => it.history.filter(h => h.ev === ev).map(h => h.data?.url), named = of('merged');
+  return Object.fromEntries(of('pr').filter(u => prs[u]?.state === 'MERGED' && !named.includes(u)).map(u => [u, { at: prs[u].merged_at, head: prs[u].head ?? null }]));
+}
 /** a deliverable's rounds, as the statistics count them: each merge with the runs whose work it landed (named by its create / done since the merge before it), then the
  *  round still open. One deliverable lives through a lane's stages and is merged once a stage. The Dwarves page credited none of its runs, norn runstats the first and the
  *  Spend page the last DONE one: "7 % landed" stood where 95 % of the DONE runs were merged (22 December). A revert or a still-open ruling takes the last merge back.
- *  -> [{ id: 'DLV-n#1', runs, merged_at (ISO) | null: not merged, dlv, lane, and of its `merged` event (null: none): seq, pr, url }] */
-export function mergeRounds(it) {
-  const out = []; let runs = [];
-  const close = h => { const d = h?.data; out.push({ id: `${it.id}#${out.length + 1}`, runs, merged_at: h ? d?.merged_at ?? h.ts : null, dlv: it.id, lane: it.data?.lane ?? null, seq: h?.seq ?? null, pr: d?.pr ?? null, url: d?.url ?? null }); runs = []; };
-  for (const h of it.history ?? []) {
-    if (['create', 'done'].includes(h.ev) && h.data?.run) { if (!runs.includes(h.data.run)) runs.push(h.data.run); }
+ *  late (lateMerges): such a PR closes its round at the DONE that overtook it, the first after the tip it merged. "STOP1, STOP1b merged as PR #978" credited the next PR with both, and
+ *  PR #977 had no row (17 December). Whoever names a PR passes it; a count of merged runs is the same without
+ *  -> [{ id: 'DLV-n#1', runs, merged_at (ISO) | null: not merged, dlv, lane, and of its `merged` event, or the late PR's `pr` one (null: none): seq, pr, url }] */
+export function mergeRounds(it, late = {}) {
+  const out = [], hist = it.history ?? [], done = h => ['create', 'done'].includes(h.ev) && !!h.data?.run; let runs = [], over = null;
+  const close = h => { const d = h?.data; out.push({ id: `${it.id}#${out.length + 1}`, runs, merged_at: h ? d?.merged_at ?? h.ts : null, dlv: it.id, lane: it.data?.lane ?? null, seq: h?.seq ?? null, pr: d?.pr ?? null, url: d?.url ?? null }); runs = []; over = null; };
+  for (const h of hist) {
+    if (done(h)) { if (over && h.seq > over.upto) close(over); if (!runs.includes(h.data.run)) runs.push(h.data.run); }
+    else if (h.ev === 'pr' && late[h.data?.url]) {
+      const { url, number } = h.data, { at, head } = late[url];
+      if (over) close(over);
+      over = { seq: h.seq, upto: hist.findLast(x => done(x) && head && x.data.tip === head)?.seq ?? 0, data: { pr: number, url, merged_at: at } };
+    }
     else if (h.ev === 'merged') close(h);
     else if (['revert', 'still_open'].includes(h.ev) && !runs.length && out.length) runs = out.pop().runs;
   }
@@ -179,7 +193,7 @@ const CARRIES = /^merge|^resolve$|(?:fix-?(?:ci|main)|(?:ci|main)-?fix)/i;
 export const landedRuns = (runs, stageOf) => { const own = runs.filter(id => !CARRIES.test(stageOf(id) ?? '')); return own.length ? own : runs; };
 /** the runs a deliverable that is not merged yet names in its events: their work is not over (collide.mjs dead). A merged one keeps its state `open` */
 export const openDlvRuns = dlvs => new Set(Object.values(dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !mergeLatch(x)?.merged).flatMap(x => (x.history || []).map(e => e.data?.run).filter(Boolean)));
-/** the merges of a project's rounds (deliverables.mjs mergeRoundsOf) as people are told of them, by the one event that is a merge: the window's feed (home.mjs homeEvents), the chat's
+/** the merges of a project's rounds (mergeRounds, with its late merges) as people are told of them, by the one event that is a merge: the window's feed (home.mjs homeEvents), the chat's
  *  news (chatevents.mjs) and the notices. All three told a landing at the end of the MERGE run, which only opens the PR: 186 of 197 notices of one project came before the merge, by 28 min
  *  at the median, and the merge itself was told nowhere (1 to 22 December) -> [{ id, seq, dlv, lane, at (ISO), pr, url, stages }] */
 export const mergeNews = (rounds, stageOf) => rounds.filter(r => r.merged_at).map(({ id, seq, dlv, lane, merged_at, pr, url, runs }) => ({ id, seq, dlv, lane, at: merged_at, pr, url, stages: [...new Set(landedRuns(runs, stageOf).map(stageOf).filter(Boolean))] }));

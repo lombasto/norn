@@ -13,7 +13,9 @@
 // controller-window H4: a reminder the chat set (norn_remind) is due -> the tick's fireDue writes its one fire event, a wake here.
 import { readEventsAsync, readEvents as readLog, record, RecordError, isoSec, recordsFile, fold, heldLanes, loadStateAsync, OWNER } from './records.mjs';
 import { controllerMail } from './mail.mjs';
-import { mergeRounds, mergeNews, mergeWords, openedPrs } from './dlvmerge.mjs';
+import { mergeRounds, lateMerges, mergeNews, mergeWords, openedPrs } from './dlvmerge.mjs';
+import { prFile } from './prcache.mjs';
+import { readTextA } from './fsnap.mjs';
 
 export const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n) + ' ...' : String(s));
 const RUN_VERB = { start: 'started', queue: 'queued', kill: 'killed', withdraw: 'withdrew', rewire: 'rewired', landed: 'marked landed', review: 'reviewed' };
@@ -58,11 +60,11 @@ export function classRun(e, { ck, item, held, opened }) {
 }
 /**
  * The events since cursor { seq, runs_seq, dlv_seq, mail } (mail: the urgent mail ids already told) -> { events [{ cls, line, thread?, at }], cursor }.
- * l: { recs, runs, dlvs (the question, run and deliverable logs' events), mail (controllerMail rows), held (Set of lane names the chat holds; default:
- * the chat's holds in recs) }. No cursor = the chat's first look: nothing is news (norn_boot carries the state), the cursor starts here; so for a log the
+ * l: { recs, runs, dlvs (the question, run and deliverable logs' events), prs (GitHub's answers by URL: dlvmerge.mjs lateMerges), mail (controllerMail rows), held (Set of lane names the
+ * chat holds; default: the chat's holds in recs) }. No cursor = the chat's first look: nothing is news (norn_boot carries the state), the cursor starts here; so for a log the
  * cursor does not name yet.
  */
-export function eventsSince(cursor, { recs, runs, dlvs, mail = [], held = null }) {
+export function eventsSince(cursor, { recs, runs, dlvs, prs = {}, mail = [], held = null }) {
   const urgent = mail.filter(m => m.urgent).map(m => m.id), last = es => es.reduce((m, e) => Math.max(m, e.seq), 0);
   const now = { seq: last(recs), runs_seq: last(runs), dlv_seq: last(dlvs), mail: urgent };
   if (!cursor) return { events: [], cursor: now };
@@ -71,17 +73,18 @@ export function eventsSince(cursor, { recs, runs, dlvs, mail = [], held = null }
   const events = [], told = new Set(cursor.mail ?? []), ds = Object.values(fold(dlvs).items), opened = openedPrs(ds);
   for (const e of recs) if (e.seq > cursor.seq) { const c = classRec(e, ck); if (c) events.push({ ...c, at: e.ts }); }
   for (const e of runs) if (e.seq > cursor.runs_seq) { const c = classRun(e, { ck, item: items[e.id], held: hs, opened }); if (c) events.push({ ...c, at: e.ts }); }
-  for (const m of mergeNews(ds.flatMap(mergeRounds), id => items[id]?.data?.stage)) if (m.seq > (cursor.dlv_seq ?? now.dlv_seq)) events.push({ cls: hs.has(m.lane) ? 'wake' : 'ride', line: `- ${mergeWords(m)}${hs.has(m.lane) ? YOURS : ''}`, at: m.at });
+  for (const m of mergeNews(ds.flatMap(d => mergeRounds(d, lateMerges(d, prs))), id => items[id]?.data?.stage)) if (m.seq > (cursor.dlv_seq ?? now.dlv_seq)) events.push({ cls: hs.has(m.lane) ? 'wake' : 'ride', line: `- ${mergeWords(m)}${hs.has(m.lane) ? YOURS : ''}`, at: m.at });
   for (const m of mail) if (m.urgent && !told.has(m.id)) events.push({ cls: 'wake', line: `- ${m.id} URGENT mail from ${m.from}: ${clip(m.subject, 200)}`, at: null });
   return { events, cursor: now };
 }
 /** eventsSince over the project's logs (fs.promises), the chat's holds and the controller's open mail */
 export async function readEvents(state, cursor) {
-  const [recs, runs, dlvs, st] = await Promise.all([...['question', 'run', 'deliverable'].map(k => readEventsAsync(recordsFile(state, k))), loadStateAsync(state).catch(() => null)]);
+  const [recs, runs, dlvs, st, prs] = await Promise.all([...['question', 'run', 'deliverable'].map(k => readEventsAsync(recordsFile(state, k))), loadStateAsync(state).catch(() => null),
+    readTextA(prFile(state)).then(t => JSON.parse(t ?? '{}')).catch(() => ({}))]);   // none yet, or torn mid-write: no late merge is known
   let mail = [];
   try { mail = controllerMail(state); } catch { /* no mail log yet */ }
   const held = new Set(heldLanes(st?.items ?? {}).filter(h => h.holder === 'chat').map(h => h.lane));
-  return eventsSince(cursor, { recs, runs, dlvs, mail, held });
+  return eventsSince(cursor, { recs, runs, dlvs, prs, mail, held });
 }
 
 // ---------- controller-window H4: the reminder (PLAN sec. 1 "waited: 235 sleep loops and background jobs" - a promise kept in a head) ----------

@@ -266,9 +266,9 @@ function whereOf(r, s) {
     // opened it before its own done), it takes r along. "awaits its merge" stood there for 179 of 1,004 done runs, 20 to 29 min each (22 December)
     const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : by?.pr != null && by.pr !== a.pr.n ? { n: by.pr, url: null } : a.pr;
     const track = (step, p = { n, url }) => ({ track: { step, pr: p.n, url: /^https:\/\//.test(p.url ?? '') ? p.url : null, install: !!row?.install } });
-    // its own PR merged once the next stage had ended: no event names that merge, GitHub's answer does (deliverables.mjs prRows late)
+    // its own PR merged once the next stage had ended: no event names that merge, GitHub's answer does (dlvmerge.mjs lateMerges)
     const late = a.opened ? row?.late?.[a.opened.url] : null;
-    if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
+    if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late.at, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && by.words ? `; ${by.words}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
     if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(a.dropped?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('dropped') });
@@ -335,7 +335,7 @@ const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tai
  *  name: "resolve landed as PR #352 (RUN-2072)" stood for stage B2 on 19 of 93 archived lanes (November and December) */
 function landedLine(c, r, w) {
   if (!w.round) return fullOf(r, w);
-  const ids = mergeRounds(w.round.d).find(x => x.seq === w.round.seq)?.runs ?? [], of = landedRuns(ids.includes(r.id) ? ids : [...ids, r.id], id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
+  const ids = mergeRounds(w.round.d, c.s.dlv_rows?.rows[w.round.d.id]?.late).find(x => x.seq === w.round.seq)?.runs ?? [], of = landedRuns(ids.includes(r.id) ? ids : [...ids, r.id], id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
   const last = of.slice(-3), names = xs => [...new Set(xs.map(x => x.data.stage))], more = names(of).length - names(last).length;
   return last.length ? `${names(last).join(', ')}${more ? ` and ${more} earlier` : ''} ${w.what} (${last.map(x => x.id).join(', ')}${w.tail ?? ''})` : fullOf(r, w);
 }

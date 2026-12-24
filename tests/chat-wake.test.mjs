@@ -198,6 +198,10 @@ test('what becomes of a run and its work: the merge, a death and a hand-off noth
     '- RUN-15 handed off (lane other)', '- RUN-15 is not resumed (lane other): cap 6/6', '- RUN-16 was killed by the controller (lane other): wrong brief', '- RUN-17 was killed by the owner (lane other): not now', '- PR #346 merged: lane other, S4']);
   assert.deepEqual(eventsSince(cursor, l).events, [], 'told once');
   assert.deepEqual(eventsSince({ seq: 0, runs_seq: cursor.runs_seq }, l).events, [], 'a cursor written before the chat read this log: its first look, the old merges are no news');
+  // S4's PR merged once S5 had ended, so no event names that merge (dlvmerge.mjs lateMerges): each PR is told with the stage it took
+  n = 0; const url = k => `https://github.com/o/r/pull/${k}`, two = [['create', { lane: 'mine', branch: 'mine', repo: 'C:/r', run: 'RUN-2', delivers: 'x' }], ['pr', { number: 345, url: url(345) }], ['done', { run: 'RUN-5' }], ['pr', { number: 346, url: url(346) }],
+    ['merged', { how: 'pr', pr: 346, url: url(346), merged_at: T(52) }]].map(([e, data]) => ({ seq: ++n, ts: T(20 + n), kind: 'deliverable', id: 'DLV-1', ev: e, by: 'launcher', data }));
+  assert.deepEqual(eventsSince({ seq: 0, runs_seq: cursor.runs_seq, dlv_seq: 0 }, { ...l, dlvs: two, prs: { [url(345)]: { state: 'MERGED', merged_at: T(51) } } }).events.map(e => e.line), ['- PR #345 merged: lane mine, S4, a lane you hold', '- PR #346 merged: lane mine, S5, a lane you hold']);
   // a run that only stalled: lost, then heard of again, and its real end still counts
   n = 0; const back = [start('RUN-1', 'mine', 'S1'), ev('RUN-1', 'lost', {}, { by: 'status' }), ev('RUN-1', 'alive'), ev('RUN-1', 'end', { outcome: 'crash' })];
   assert.deepEqual(eventsSince({ seq: 0, runs_seq: 2, dlv_seq: 0 }, { ...l, runs: back, dlvs: [] }).events.map(e => [e.cls, e.line]), [['ride', '- RUN-1 runs after all (lane mine), a lane you hold: it had only stalled'], ['wake', '- RUN-1 ended CRASH (lane mine), a lane you hold']]);

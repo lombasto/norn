@@ -14,7 +14,7 @@ import { idNum } from './nid.mjs';
 import { makeGit, isAncestor, refTip, branchWorktree } from './dlvgit.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { autoMergeOn, POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, mergeNews, mergeWords, openedPrs, prWaits, rerunOf } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf, answerOf, mergeRounds, lateMerges, mergeNews, mergeWords, openedPrs, prWaits, rerunOf } from './dlvmerge.mjs';
 import { memo } from './livestate.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
@@ -45,8 +45,8 @@ export const loadDeliverables = stateDir => {
   return Object.fromEntries(Object.entries(items).filter(([, i]) => i.kind === 'deliverable'));
 };
 /** every round of a project's deliverables (dlvmerge.mjs mergeRounds): what norn runstats, norn cv, norn usage, the Dwarves and the Spend page count as merged. The same array until the log grows
- *  under the dashboard's store */
-export const mergeRoundsOf = stateDir => memo(`rounds ${path.resolve(stateDir)}`, () => Object.values(loadDeliverables(stateDir)).flatMap(mergeRounds));
+ *  under the dashboard's store. A count asks for no late merge: whichever PR took a run, it is merged */
+export const mergeRoundsOf = stateDir => memo(`rounds ${path.resolve(stateDir)}`, () => Object.values(loadDeliverables(stateDir)).flatMap(d => mergeRounds(d)));
 /** dlvmerge.mjs openedPrs of a project's deliverables, kept as mergeRoundsOf is */
 export const openedBy = stateDir => memo(`opened ${path.resolve(stateDir)}`, () => openedPrs(Object.values(loadDeliverables(stateDir))));
 
@@ -141,14 +141,13 @@ function lastPr(it, prs, tries, landed = false) {
  *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
  *  state open | approved | merged | closed, auto, draft, held, refused, wait (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
  *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr).
- *  late: { <url>: merge time } - the PRs GitHub merged that no `merged` event names. The latch is for the newest DONE alone (latchMerged), so a PR that merged once the next stage had
- *  ended has none: PR #977's run read "PR #978: checks running" for 49 min after its own merge (17 December) */
+ *  late: the PRs GitHub merged that no `merged` event names (dlvmerge.mjs lateMerges) */
 export function prRows(stateDir, items = loadDeliverables(stateDir)) {
   const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
   for (const it of Object.values(items)) {
-    const l = lastPr(it, prs, tries), of = ev => it.history.filter(h => h.ev === ev).map(h => h.data?.url), named = of('merged'), late = of('pr').filter(u => prs[u]?.state === 'MERGED' && !named.includes(u));
+    const l = lastPr(it, prs, tries), late = lateMerges(it, prs);
     if (l?.c) { const { url, since, ...pr } = l.pr; out[it.id] = pr; }
-    if (late.length) (out[it.id] ??= {}).late = Object.fromEntries(late.map(u => [u, prs[u].merged_at]));
+    if (Object.keys(late).length) (out[it.id] ??= {}).late = late;
   }
   return out;
 }
@@ -726,8 +725,8 @@ export function revertRows(stateDir, now = Date.now()) {
 export function mergeNotices(stateDir, rows, { now = Date.now() } = {}) {
   const done = [...new Set(rows.filter(r => r.ev === 'merged').map(r => r.dlv))];
   if (!done.length) return [];
-  const all = loadDeliverables(stateDir), runs = loadState(stateDir).items;
-  return done.filter(id => mergeLatch(all[id])?.merged?.data?.how !== 'ruling').map(id => mergeNews(mergeRounds(all[id]), run => runs[run]?.data?.stage).at(-1))
+  const all = loadDeliverables(stateDir), prs = readPrs(stateDir), runs = loadState(stateDir).items;
+  return done.filter(id => mergeLatch(all[id])?.merged?.data?.how !== 'ruling').map(id => mergeNews(mergeRounds(all[id], lateMerges(all[id], prs)), run => runs[run]?.data?.stage).at(-1))
     .filter(m => m && now - Date.parse(m.at) < DAY).map(m => ({ title: mergeWords(m), body: `${m.dlv} is on main${m.url ? `: ${m.url}` : ''}` }));
 }
 
