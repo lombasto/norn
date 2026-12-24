@@ -62,8 +62,9 @@ export default cx => {
       guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
   }
   // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed today (deliverables.mjs landedSince),
-  // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the check-in (run: one that runs now; due: the latest
-  // time of the next, as the last tick left it in the gate file; null = not known). It was the last start + the interval in the settings,
+  // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the check-in (running: one that runs now, by the head
+  // count's rule - a fresh heartbeat: the record of one that died says "running" until a tick looks at it; due: the latest time of the next,
+  // as the last tick left it in the gate file, null = not known). It was the last start + the interval in the settings,
   // which no tick keeps: a project where nothing changes gets none, and its strip named a time hours past. lane-state S5: running and
   // parked are counted from the lanes' states (laneCounts over
   // lanesState, the kept answer the Lanes rows read: no row is built) - the lane records' own "parked" counted a lane
@@ -73,22 +74,19 @@ export default cx => {
   const itemCounts = new WeakMap();
   function countsOf(p) {
     const s = st(p); let c = itemCounts.get(s); if (c) return c;
-    c = { questions: 0, queued: 0, ck: null };
+    c = { questions: 0, queued: 0 };
     for (const i of Object.values(s.items)) {
       if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
-      else if (i.kind === 'run') {
-        if (i.data.kind === 'checkin') { if (i.state === 'running') c.ck = i.id; continue; }
-        if (i.state === 'queued' && i.data.role !== 'helper') c.queued++;
-      }
+      else if (i.kind === 'run' && i.state === 'queued' && i.data.kind !== 'checkin' && i.data.role !== 'helper') c.queued++;
     }
     itemCounts.set(s, c); return c;
   }
-  async function stripOf(ps) {
+  async function stripOf(ps, heads) {
     const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), ws = ps.map(worldOf), n = { ...laneCounts(ws.flatMap(w => lanesState(w))), questions: 0, queued: 0 };
     for (const c of cs) { n.questions += c.questions; n.queued += c.queued; }
     const dues = (await Promise.all(ps.map(p => readA(gateFile(p.state), '')))).map(dueIn).filter(Boolean).sort();
     return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), localMidnight()), 0), ...n,
-      checkin: { run: cs.find(c => c.ck)?.ck ?? null, due: dues[0] ?? null } };
+      checkin: { running: heads.norn.projects.some(r => r.checkin > 0 && ps.some(p => p.name === r.project)), due: dues[0] ?? null } };
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
   // run tree: it took 40-60 s on a big project), the needs-you count (terms.mjs), usage vs the guard and the hourly cap, the next
@@ -104,10 +102,10 @@ export default cx => {
     let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
-    const strip = await stripOf(ps), names = await homeNamesOf();   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
+    const names = await homeNamesOf(), heads = await headcountOf(names), strip = await stripOf(ps, heads);   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs, running, home_names: names,
       model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
-      headcount: await headcountOf(names), reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
+      headcount: heads, reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,

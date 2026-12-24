@@ -83,7 +83,7 @@ test('the status strip: running (never the machine sum of the caps), usage vs gu
   const none = renderStatus(null, { look: 'classic' });
   assert.match(none, /id="status-strip"/); assert.equal((none.match(/…/g) || []).length, 4);
   const s = { needs_you: 2, running: 2, usage: { weeklyUsed: 40, weeklyStopPct: 95, rate: 0.2, cap: 0.43, guard: 'ok' },
-    checkin: { run: null, due: '2030-01-10T12:30:00.000Z' }, strip: { landed_today: 3, running: 2, parked: 1, questions: 2, queued: 4 } };
+    checkin: { running: false, due: '2030-01-10T12:30:00.000Z' }, strip: { landed_today: 3, running: 2, parked: 1, questions: 2, queued: 4 } };
   const txt = h => h.replace(/<[^>]+>/g, '');
   const c = txt(renderStatus(s, { look: 'classic', project: 'p', now: Date.parse('2030-01-10T12:00:00.000Z') }));
   assert.match(c, /2 running/); assert.doesNotMatch(c, /running \/ 7/, 'never claude cap + codex cap (dash-owner-1123 s.9)'); assert.match(c, /40\.0 % of 95 %/); assert.match(c, /0\.20 %\/h of 0\.43/); assert.match(c, /next check-in/); assert.match(c, /2 need you/);

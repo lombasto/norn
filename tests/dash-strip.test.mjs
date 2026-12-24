@@ -18,7 +18,7 @@ test('the strip counts landed, running, parked, questions, queued and says when 
   const f = await fixture();
   try {
     const S = f.pa.state, s0 = (await f.get('/api/strip?project=kestrel')).data.strip;   // the fixture's own parked lane + question
-    assert.equal(s0.landed_today, 0); assert.deepEqual(s0.checkin, { run: null, due: null }, 'no tick yet: no next time');
+    assert.equal(s0.landed_today, 0); assert.deepEqual(s0.checkin, { running: false, due: null }, 'no tick yet: no next time');
     // what landed: a merge the queue or GitHub made (no run of Norn's), and a run ruled landed that no deliverable answers for. A MERGE run whose
     // deliverable merged is that one merge, and yesterday's merge is not today's
     const run = (lane, stage, more = {}) => { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage, ...more } }).id; record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); return id; };
@@ -34,10 +34,10 @@ test('the strip counts landed, running, parked, questions, queued and says when 
     const ln = (await f.get('/api/lanes?project=kestrel')).data.lanes;
     assert.deepEqual([s0.running, s.running, ln.filter(l => l.st.state === 'running').map(l => l.name)], [1, 1, ['render']], 'Verdandi counts the running lanes Lanes lists: a run queued on render behind its running one hides nothing');
     assert.equal(s.parked, s0.parked + 1); assert.equal(s.questions, s0.questions); assert.equal(s.queued, s0.queued + 1);
-    assert.deepEqual(s.checkin, { run: ck.id, due: null }, 'the one that runs now');
+    assert.deepEqual(s.checkin, { running: true, due: null }, 'the one that runs now');
     // it ended an hour ago and every tick since has skipped: the time is the one the last tick left
     const due = new Date(Date.now() + 3600e3).toISOString(); record(S, { kind: 'run', ev: 'end', id: ck.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
-    noteSkip(S, 'no change since RUN-1', due); assert.deepEqual((await f.get('/api/strip?project=kestrel')).data.strip.checkin, { run: null, due });
+    noteSkip(S, 'no change since RUN-1', due); assert.deepEqual((await f.get('/api/strip?project=kestrel')).data.strip.checkin, { running: false, due });
     const h = renderStatus(ov, { look: 'norn', project: 'kestrel', now: Date.parse(ov.now) });
     assert.match(h, /<span class="np tone-verd"><b>[A-Za-z]+<\/b><span><a href="\?project=kestrel&amp;tab=runs" data-tab="runs"/, 'verd links to runs');
     assert.match(h, /<span class="np tone-skuld"><b>[A-Za-z]+<\/b><span><button type="button" class="lnk" data-act="cw-panel" title="[^"]+"><b>\d+<\/b> need you<\/button>/, 'X2d: skuld\'s needs open the panel on Needs you');
@@ -47,24 +47,38 @@ test('the strip counts landed, running, parked, questions, queued and says when 
   } finally { await f.done(); }
 });
 
+// a PC was restarted under a check-in and no tick has looked at it since: its record says running, its heartbeat is three hours old. The header said
+// "check-in running" for as long as no tick came, which hid that none came
+test('the strip: a check-in runs only with a fresh heartbeat; one that died leaves the time of the next', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, old = new Date(Date.now() - 3 * 3600e3), due = new Date(Date.now() - 2 * 3600e3).toISOString(), ck = async () => (await f.get('/api/strip?project=kestrel')).data.strip.checkin;
+    const { id } = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'fake', lane: 'checkin' } }, { now: () => old }), hb = path.join(S, 'hb', `${id}.hb`);
+    noteSkip(S, 'no change since RUN-1', due); fs.writeFileSync(hb, '{}'); fs.utimesSync(hb, old, old);
+    assert.deepEqual(await ck(), { running: false, due });
+    fs.utimesSync(hb, new Date(), new Date()); assert.equal((await ck()).running, true, 'a beat a moment ago: it runs');
+    fs.unlinkSync(hb); assert.equal((await ck()).running, false, 'no heartbeat at all, and it started hours ago');
+  } finally { await f.done(); }
+});
+
 test('the strip\'s check-in: running, the latest time of the next one, a time that has passed, not known, paused', () => {
   const now = Date.parse('2030-01-10T12:00:00Z'), says = (checkin, more = {}) => ['norn', 'classic'].map(look => renderStatus({ running: 0, checkin, ...more }, { look, project: 'kestrel', now }).replace(/<[^>]+>/g, '')), all = (hs, re) => { for (const h of hs) assert.match(h, re); };
-  all(says({ run: null, due: '2030-01-10T13:30:00Z' }), /next check-in by \d\d:\d\d/);
-  all(says({ run: null, due: '2030-01-10T11:30:00Z' }), /check-in due since \d\d:\d\d/);
-  for (const h of says({ run: null, due: '2030-01-10T11:30:00Z' })) assert.doesNotMatch(h, /next check-in/, 'a time that has passed is not the next');
-  all(says({ run: 'RUN-7', due: '2030-01-10T11:30:00Z' }), /check-in running/);
-  all(says({ run: null, due: null }), /next check-in: not known yet/);
-  all(says({ run: null, due: '2030-01-10T13:30:00Z' }, { pause: { checkins: true } }), /check-ins paused/);
+  all(says({ running: false, due: '2030-01-10T13:30:00Z' }), /next check-in by \d\d:\d\d/);
+  all(says({ running: false, due: '2030-01-10T11:30:00Z' }), /check-in due since \d\d:\d\d/);
+  for (const h of says({ running: false, due: '2030-01-10T11:30:00Z' })) assert.doesNotMatch(h, /next check-in/, 'a time that has passed is not the next');
+  all(says({ running: true, due: '2030-01-10T11:30:00Z' }), /check-in running/);
+  all(says({ running: false, due: null }), /next check-in: not known yet/);
+  all(says({ running: false, due: '2030-01-10T13:30:00Z' }, { pause: { checkins: true } }), /check-ins paused/);
 });
 
 // the answer of an idle project stays the same for hours and an answer that stays the same repaints nothing: a page left open read "next check-in by
 // 17:05" at 19:00
 test('an open page says "check-in due since" once the time has passed, with no new answer; a second in which no word changes draws nothing', () => {
   const T = Date.parse('2030-01-10T12:00:00Z'), drawn = [], strip = stripPainter(h => drawn.push(h.replace(/<[^>]+>/g, '').match(/next check-in by|check-in due since|check-in running/)?.[0] ?? h));
-  const ov = { running: 0, projects: ['kestrel'], checkin: { run: null, due: '2030-01-10T12:00:30Z' } }, ctx = { look: 'classic', project: 'kestrel' };
+  const ov = { running: 0, projects: ['kestrel'], checkin: { running: false, due: '2030-01-10T12:00:30Z' } }, ctx = { look: 'classic', project: 'kestrel' };
   strip.paint(ov, ctx, T); for (let s = 1; s <= 90; s++) strip.tick(T + s * 1000);
   assert.deepEqual(drawn, ['next check-in by', 'check-in due since']);
-  strip.paint({ ...ov, checkin: { run: 'RUN-7', due: null } }, ctx, T + 91000); strip.tick(T + 92000);
+  strip.paint({ ...ov, checkin: { running: true, due: null } }, ctx, T + 91000); strip.tick(T + 92000);
   assert.deepEqual(drawn.slice(2), ['check-in running'], 'a new answer is drawn at once');
   strip.paint(null, { look: 'classic', project: null }, T + 93000); strip.tick(T + 94000);
   assert.deepEqual(drawn.slice(3), ['<div class="sstrip" id="status-strip" hidden></div>'], 'no project: no strip');
