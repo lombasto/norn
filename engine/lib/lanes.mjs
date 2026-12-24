@@ -42,7 +42,7 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
     const pq = l.state === 'parked' ? l.history.findLast(h => h.ev === 'park')?.data?.q : null;
     return { name: st.lane, id: l.id, state: l.state, data: l.data, created: l.created, run: st.run, ...(r ? doerOf(r) : { dwarf: null, kind_word: null }), executor: r?.data.executor ?? null, agent: r?.data.agent ?? null,
       model: r ? r.end?.model ?? r.data.model ?? null : null, effort: r ? r.end?.effort ?? r.data.effort ?? null : null, run_state: r?.state ?? null, started: r?.created ?? null, budget_min: r?.data.budget_min ?? null,
-      at: r && LIVE.includes(r.state) ? r.created : st.since ?? l.updated, runs: (strips[st.lane] ?? []).slice(-STRIP), runs_total: strips[st.lane]?.length ?? 0,
+      at: r && LIVE.includes(r.state) ? r.created : st.since ?? l.updated, runs: newest(strips[st.lane] ?? []), runs_total: strips[st.lane]?.length ?? 0,
       ask: pq && world.items[pq]?.state === 'open' ? pq : asks[st.lane] ?? null, inbox: world.needs?.[st.lane]?.[0] ?? null, priority: priorityOf(r), position: pos[st.run] ?? null,
       st, line: stateLine(st), said: st.facts.map(f => ({ key: f.key, tone: f.tone, words: factWords(f, st), ...(st.reason.includes(f.words) ? { in_line: true } : {}), ...(f.track ? { track: f.track } : {}) })) };
   }));
@@ -56,8 +56,10 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
 // handoff), 'round' = a later round of its stage (round n, of = the stage's first run), null = no run before it on its stage - a
 // fresh start; a check-in or an audit continues nothing (its standing lane has one stage). round = which round of its stage it is in
 // (a hand-off stays in its round). min = the minutes it ran, null for a queued run: it has not started (PLAN 2.3 rule 6). by = the
-// run (a check-in) that started or queued it. The row keeps the last STRIP.
+// run (a check-in) that started or queued it. The row keeps the lane's STRIP newest runs, in the chain's order: the chain's end alone was six
+// resolve runs of one lane, and none of the builds that ran between them (23 December).
 export const STRIP = 6;
+const newest = chain => { const from = chain.map(r => runNum(r.id)).sort((a, b) => b - a)[STRIP - 1] ?? 0; return chain.filter(r => runNum(r.id) >= from); };
 const STANDING = ['checkin', 'audit'];
 function stripsOf(items, now) {
   const helpers = {}, by = {};

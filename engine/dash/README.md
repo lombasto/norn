@@ -102,7 +102,7 @@ setup --apply` beside it) is taken the same way. No restart.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane; a question every idle lane waits for is a row of its own),
   Running, Stopped, Waiting (the queued lanes in fill order, then the others, newest activity first), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there; on main they read shipped, under Old), Parked and Done
   today folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
-  bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),
+  bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, the six newest runs by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),
   the PR track (done -> PR -> merged -> installed) and at most 3 actions. The chevron opens the lane in place (its run chain, one line per stage, each run
   marked hand-off, round n or fresh start; the brief checklist, why slow, the goal and its links); Esc closes it. No strip legend: the words are in the bead titles and the ? popover. Under 700 px a row is a card.
   A new project's first task and setup gaps on top.

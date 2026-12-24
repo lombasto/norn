@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
-import { LANE_SHOW, lanes, lanesPage, laneDetail } from '../engine/dash/pages/lanes.mjs';
+import { LANE_SHOW, lanes, lanesPage, laneDetail, strip } from '../engine/dash/pages/lanes.mjs';
 import { pageActions } from '../engine/dash/shell.mjs';
 import { pageState } from '../engine/dash/ui.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -60,6 +60,16 @@ test('the run strip: oldest left, at most 6, each bead says what it continues (a
   assert.equal(l.ask, q, 'the open question on the lane');
   assert.equal(l.runs_total, 7, 'the strip says how many runs it left out');
   assert.equal(l.runs.at(-1).by, null, 'started by hand, not by a check-in');
+});
+
+// a lane of 27 runs drew six conflict fixes: they were the end of its chain, and the builds of the same day stood before them. Its opened row said nothing of the other 21 (23 December)
+test('a lane with more than six runs: the strip holds its six newest, by stage, and the opened row says how many ran before them', () => {
+  const s = mkTmp('lanes-board-'), id = n => `RUN-${n}`; record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });
+  for (const stage of ['resolve', 'S1', 'resolve', 'S2', 'resolve', 'S3', 'resolve', 'resolve', 'resolve']) end(s, run(s, 'reef', { stage }), 'done');
+  const l = { ...rowsOf(s).find(x => x.name === 'reef'), project: 'p' }, ran = x => text(/<div class="ls-ran"><dt>Ran<\/dt><dd>([^]*?)<\/dd>/.exec(lanes({ lanes: [x] }, ctx({ laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set(['p:reef']) })))[1]);
+  assert.deepEqual([l.runs.map(r => r.id), l.runs_total], [[4, 6, 5, 7, 8, 9].map(id), 9], 'S2, S3, then the resolve runs since');
+  assert.match(ran(l), /^3 earlier runs not shown/); assert.match(strip(l), /title="3 more runs before these">\+3</);
+  assert.doesNotMatch(ran({ ...l, runs_total: 6 }), /earlier run/, 'all of them drawn: nothing to say');
 });
 
 test('the run strip: a killed or lost run\'s minutes stop where it ended, a running one\'s go on', () => {
