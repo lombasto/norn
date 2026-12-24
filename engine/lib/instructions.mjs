@@ -251,6 +251,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
   const out = [], when = changedOf([...rows.values()].filter(r => isFile(r.path)).map(r => r.path), git);
   for (const r of rows.values()) {
     const disk = readText(r.path), exists = disk != null, text = disk ?? r.planned ?? null;   // a missing gen target: the size it will have
+    if (exists && !disk.trim() && !r.generated && !r.loads.some(s => s.class === 'source')) continue;   // nothing in it: no run gets a word from it (an emptied target or source of norn gen is drift, and stays)
     const fm = text != null && /SKILL\.md$/i.test(r.path) ? frontOf(text).meta : null;
     const tokens = tokensOf(text ?? ''), desc = fm ? tokensOf(`${fm.name || ''}: ${fm.description || ''}`) : tokens;
     const load = LOADS.find(c => r.loads.some(s => s.class === c)) || 'on-demand';
@@ -259,7 +260,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
     const role = r.loads.find(s => s.class === 'role')?.role;
     const { harness0, planned, ...rest } = r;
     out.push({ ...rest, id: r.id || idOf(r.path), name: path.basename(r.path), where, harness: [...new Set([harness0, ...r.loads.flatMap(s => s.families || [])].filter(Boolean))],
-      load, ...(role ? { role } : {}), tokens, desc_tokens: desc, standing_tokens: full ? tokens : desc, lines: text != null ? text.split(/\r?\n/).length - (text.endsWith('\n') ? 1 : 0) : 0,
+      load, ...(role ? { role } : {}), tokens, desc_tokens: desc, standing_tokens: full ? tokens : desc, lines: text ? text.split(/\r?\n/).length - (text.endsWith('\n') ? 1 : 0) : 0,
       chars: text != null ? text.length : 0, ...(when.get(key(r.path)) || { changed: null, changed_by: null }), machine_only: where === 'home', ...(where === 'engine' ? { norn_file: true } : {}), exists });
   }
   const notes = out.filter(r => r.kind === 'note');
@@ -630,13 +631,15 @@ function blame(file, nowIso) {
   }
   return dates;
 }
-/** Norn's first-seen snapshot of a file outside git: <state>/instructions/seen/<id>.json { path, lines { sha1(line): iso } } */
+/** since when each line of a file outside git is known to stand in it: the scan that first saw it (<state>/instructions/seen/<id>.json { path, lines { sha1(line):
+ *  iso } }) or, where that is earlier, the file's last write: what it says was in it then */
 function seenDates(r, lines, state, nowIso) {
   if (!state) return lines.map(() => r.changed || nowIso);
   const f = path.join(state, 'instructions', 'seen', `${r.id}.json`);
   let snap; try { snap = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { snap = { path: r.path, lines: {} }; }
-  let dirty = false;
-  const dates = lines.map(l => { const h = sha(l); if (!snap.lines[h]) { snap.lines[h] = nowIso; dirty = true; } return snap.lines[h]; });
+  let dirty = false, last = nowIso;
+  try { const t = fs.statSync(r.path).mtime.toISOString(); if (t < last) last = t; } catch { /* gone since it was read: the time of this scan */ }
+  const dates = lines.map(l => { const h = sha(l); if (!(snap.lines[h] <= last)) { snap.lines[h] = last; dirty = true; } return snap.lines[h]; });
   if (dirty) atomicWrite(f, JSON.stringify(snap), { dir: true });
   return dates;
 }
@@ -707,8 +710,8 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
     const cites = [...new Set([...t.matchAll(CITES)].map(m => m[1]))].map(id => items[id]).filter(it => it && SUPERSEDED.includes(it.state))
       .map(it => ({ id: it.id, state: it.state, by: it.superseded_by ?? null }));
     const old = age !== null && age > staleDays;
-    const src = conf && since === conf ? 'its confirmation' : stated ? 'its stated date' : dates?.by === 'git' ? 'its last commit' : 'first seen';
-    const why = [...cites.map(c => `cites ${c.id}, which is ${c.state}${c.by ? ` (by ${c.by})` : ''}`), ...(old ? [`older than ${staleDays} d (${age} d since ${src})${conf ? '' : ', never confirmed'}`] : [])];
+    const src = conf && since === conf ? 'its confirmation' : stated ? 'its stated date' : dates?.by === 'git' ? 'its last commit' : null;
+    const why = [...cites.map(c => `cites ${c.id}, which is ${c.state}${c.by ? ` (by ${c.by})` : ''}`), ...(old ? [`older than ${staleDays} d (${src ? `${age} d since ${src}` : `in the file for ${age} d or more`})${conf ? '' : ', never confirmed'}`] : [])];
     out.push({ anchor, line: start + 1, end, tokens: tokensOf(t), head: t.trim().replace(/\s+/g, ' ').slice(0, 100), changed, stated, since, age_days: age,
       confirmed: !!conf, cites, stale: why.length > 0, why: why.join('; ') });
     start = null;

@@ -114,6 +114,16 @@ test('a test\'s expected output or fixture is no instruction file, in the repo a
   put('sub'); assert.deepEqual(nested({ ...f.p, subdir: 'sub' }), ['sub', 'sub/tests']);
 });
 
+// an empty ~/.codex/AGENTS.md stood under "Every run loads", with "1 lines" and an age
+test('an instruction file with nothing in it is in no list; a generated one stays, with 0 lines (its drift is the news)', () => {
+  const f = fx();
+  w(path.join(f.home, '.codex', 'AGENTS.md'), ''); w(path.join(f.repo, 'GEMINI.md'), '\n  \n'); w(path.join(f.home, '.claude', 'agents', 'implementer.md'), '');
+  const rows = discover(f.p, { home: f.home, machine: f.machine, git: false });
+  assert.deepEqual(['home/.codex/AGENTS.md', 'repo/GEMINI.md'].map(x => byName(rows, x)), [undefined, undefined]);
+  const gen = byName(rows, 'home/.claude/agents/implementer.md');
+  assert.deepEqual([gen.exists, gen.drift !== 'ok', gen.lines], [true, true, 0]);
+});
+
 for (const [label, text, name, description, family, ok] of [
   ['plain', '---\nname: foo\ndescription: Run tests\n---\nBody', 'foo', 'Run tests', 'claude', true],
   ['quoted description', '---\nname: foo\ndescription: "Run: tests"\n---\nBody', 'foo', 'Run: tests', 'claude', true],
