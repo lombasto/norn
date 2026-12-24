@@ -13,6 +13,7 @@ import { relayPass } from '../engine/lib/sync.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
 import { qShown, asksOwner } from '../engine/lib/qshown.mjs';
 import { controllerTodo } from '../engine/lib/mcp.mjs';
+import { laneNeedsOf } from '../engine/lib/lanestate.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -236,6 +237,12 @@ test('T2: the count: a waiting question leaves to_act on the answering home and 
   copy(a, 'a', b);
   const va2 = loadState(a), vb2 = loadState(b);
   assert.deepEqual([controllerTodo(va2.items[q], null, a, va2), controllerTodo(vb2.items[q], null, b, vb2)], ['answered, not applied', 'answered, not applied']);
+});
+
+// 24 December: S3 and S4 had never been built: the digest told the check-in of the question as open, and its lane stood under "Needs you"
+test('S3/S4: a waiting question is no row of the digest on the answering home and holds no lane there; the owning home has both until it commits', () => {
+  const { a, b, q } = waitingPair(), of = d => { const v = loadState(d); return [tryDigest(d, { name: 'demo' }, { dlv: [], evalAfter: () => ({ met: true, gone: false }), ready: [] }).sections.questions.map(r => r.id), laneNeedsOf(Object.values(v.items), Date.now(), v)]; };
+  assert.deepEqual([of(b), of(a)], [[[], {}], [[q], { gen: [q] }]]);
 });
 
 test('T9: QUESTIONS.md lists a waiting question under Open without counting it, with its line; norn status prints the short words, never STALE', () => {

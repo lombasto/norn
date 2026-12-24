@@ -77,6 +77,7 @@ function qThread(q, now, px, stale) {
 // "Answer" - it sends the picked card ("Answer (c)", pickPaint writes the key in) or the words in the field; off with neither, saying why
 // cw-looks B5: the option rows and the Answer are home.mjs's (qOpts, answerBtn): the thread's question draws the same ones
 const answerRow = q => `<div class="qanswer"><label class="qfield">${icon('pencil', 14)}<textarea id="ans-${esc(q.id)}" rows="1" placeholder="or answer in your words" title="Enter sends, Shift+Enter for a new line" aria-label="Answer ${esc(q.id)} in your words"></textarea></label>${answerBtn(q)}</div>`;
+const sentLine = q => `<div class="small mute qpending">Answer sent: home ${esc(q.home)} applies it at its next sync.</div>`;
 function question(q, d, ctx) {
   if (q.resolved) return closedQ(q, ctx);
   const { key: rk = null } = q.recommend ?? {}, opts = q.options || [], px = proseCx(ctx, q.project);
@@ -88,7 +89,7 @@ function question(q, d, ctx) {
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
       ${q.answered_by.words ? `<button class="primary" data-act="answer-from" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-from="${esc(q.answered_by.id)}">Yes - already answered in ${esc(q.answered_by.id)}</button>` : ''}</div>` : ''}
-    ${answered ? `<div class="small mute qpending">Answer sent: home ${esc(q.home)} applies it at its next sync.</div>` : answerRow(q)}</article>`;
+    ${answered ? sentLine(q) : answerRow(q)}</article>`;
 }
 // the answer that closed a question (its option, its words). B3 (LOOK F22): a picked card's words already start "(a) ", so the key
 // is printed once, bold, in front of the rest
@@ -103,11 +104,11 @@ function closedQ(q, ctx) {
     ${q.origin || q.options.length ? optsHead(q) : ''}${ansLine(q, px)}${qThread({ ...q, waiting: 0, proposal: null }, ctx.now ?? Date.now(), px)}
     <div class="qanswer"><span class="small mute">Closed with a reply to you.</span> <button class="primary" data-act="got-it" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-seen="${esc(q.closing.seq)}">${icon('tick')}Got it</button></div></article>`;
 }
-// a resolved (answered / applied) question, newest first, its thread kept
+// a resolved (answered / applied) question, newest first, its thread kept; one answered here whose home has not written it yet says so
 function resolved(r, ctx) {
   const px = proseCx(ctx, r.project);
-  return `<article class="q" id="qr-${esc(r.id)}"><div class="qhead">${chip(r.state, `${r.id} ${r.state}`)}<b class="qtitle">${line(r.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, r.project)}${esc(r.lane ?? '-')} · ${fmtTime(r.updated, ctx.now)}</span></div>
-    ${r.origin || r.options.length ? optsHead(r) : ''}${ansLine(r, px)}${(r.thread || []).some(x => x.ev !== 'answer') ? qThread({ ...r, waiting: 0, proposal: null }, ctx.now, px) : ''}</article>`;
+  return `<article class="q" id="qr-${esc(r.id)}"><div class="qhead">${chip(r.state, `${r.id} ${r.state}`)}${homeChip(r)}${pendingChips(r)}<b class="qtitle">${line(r.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, r.project)}${esc(r.lane ?? '-')} · ${fmtTime(r.updated, ctx.now)}</span></div>
+    ${r.origin || r.options.length ? optsHead(r) : ''}${ansLine(r, px)}${(r.thread || []).some(x => x.ev !== 'answer') ? qThread({ ...r, waiting: 0, proposal: null }, ctx.now, px) : ''}${r.pending ? sentLine(r) : ''}</article>`;
 }
 // the owner cards: the machine rows (hold, login, hand edit, setup) in one card, then the audit hunks, fixer results and enforce cards
 function cards(items, ctx) {

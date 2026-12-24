@@ -27,6 +27,7 @@ import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
 import { shapeWaits } from '../../lib/runasks.mjs';
+import { asksOwner } from '../../lib/qshown.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
 import { gateFile, dueIn, isWork } from '../../lib/gate.mjs';
 import { LIFT_MIN } from '../../lib/ratelift.mjs';
@@ -78,7 +79,7 @@ export default cx => {
     const s = st(p); let c = itemCounts.get(s); if (c) return c;
     c = { questions: 0, queued: 0 };
     for (const i of Object.values(s.items)) {
-      if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
+      if (i.kind === 'question' && asksOwner(s, i)) c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
       else if (i.kind === 'run' && i.state === 'queued' && isWork(i.data)) c.queued++;
     }
     itemCounts.set(s, c); return c;

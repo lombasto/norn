@@ -129,7 +129,7 @@ export default cx => {
     const text = readText(branchesFile(p.state)), away = memo(`lanes away ${dir}`, () => awayOf(p)), dlvs = memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state));
     // the PR rows' inputs: the deliverables (a new fold object when they change: its number here) and the two files GitHub's answers live in
     const prKey = `${keepW(p, 'dlvs_n', dlvs, () => ++dlvsN)}|${dl?.at ?? ''}|${readText(prFile(p.state))}|${readText(path.join(p.state, AUTO_FILE))}`;
-    const w = { now, home, items: s.items, holds: {}, conflicts: {}, live, policy: lanePolicy(policyOf(p).policy), pause: pauseOfP(p), needs: laneNeeds.get(p.name) ?? laneNeedsOf(Object.values(s.items), now),   // before the first Inbox of this project: laneWorld's
+    const w = { now, home, items: s.items, holds: {}, conflicts: {}, live, policy: lanePolicy(policyOf(p).policy), pause: pauseOfP(p), needs: laneNeeds.get(p.name) ?? laneNeedsOf(Object.values(s.items), now, s),   // before the first Inbox of this project: laneWorld's
       dlvs, away: Object.keys(away).length ? away : NO_AWAY,
       git: keepW(p, 'git', text, () => { let br = null; try { br = JSON.parse(text); } catch { /* not scanned yet, or torn mid-write: not read */ }
         return br?.at ? { at: br.at, github: br.github ?? null, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null; }),

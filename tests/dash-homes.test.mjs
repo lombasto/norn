@@ -11,6 +11,7 @@ import { readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { homesOf } from '../engine/dash/widgets.mjs';
+import { needsYou } from '../engine/dash/terms.mjs';
 import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -159,6 +160,7 @@ function record_dir_b(f) {
 test('an answer on a foreign Q is a pending event in the own log ("answered on a, pending b"); a second answer is refused', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
+    const need = async () => { const x = (await f.get('/api/inbox?project=kestrel')).data; return [needsYou(x.items), x.items.find(i => i.id === 'Q-b-1')?.type]; }, [asks, was] = await need();
     const r = await f.post('/api/answer', { project: 'kestrel', id: 'Q-b-1', choice: 'a', text: '(a) one door' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const own = readEvents(recordsFile(f.pa.state, 'question')).filter(e => e.id === 'Q-b-1');
@@ -166,9 +168,11 @@ test('an answer on a foreign Q is a pending event in the own log ("answered on a
     assert.equal(readEvents(path.join(f.pa.state, 'homes', 'b', 'records.jsonl')).filter(e => e.ev === 'answer').length, 0, 'the copy is never edited');
     const inbox = (await f.get('/api/inbox?project=kestrel')).data, q = inbox.items.find(i => i.id === 'Q-b-1');
     assert.deepEqual(q?.pending?.map(p => [p.ev, p.home]), [['answer', 'a']], JSON.stringify(q));
-    const html = inboxPanel('needs', inbox, { now: Date.now() });
-    has(html, /answered on a, pending b/, 'the card says where the answer waits');
-    assert.doesNotMatch(html.match(/<article class="q openq" id="q-Q-b-1">[\s\S]*?<\/article>/)[0], /data-act="answer"/, 'no Answer button on a pending question');
+    // 24 December: it stayed among the open ones as "Q-b-1 open" beside "answered on a, pending b", and counted as one that needs the owner
+    assert.deepEqual([[was, asks], await need()], [['question', asks], [asks - 1, 'resolved']], 'answered: it asks nobody any more, though its home has not written it yet');
+    assert.doesNotMatch(inboxPanel('needs', inbox, { now: Date.now() }), /Q-b-1/, 'it left the open questions');
+    const card = inboxPanel('resolved', inbox, { now: Date.now() }).match(/<article class="q" id="qr-Q-b-1">[\s\S]*?<\/article>/)?.[0] ?? '';
+    for (const [re, what] of [[/Q-b-1 answered</, 'its state'], [/answered on a, pending b/, 'where the answer waits'], [/<b>\(a\)<\/b>.*one door/, 'the answer'], [/home b applies it at its next sync/, 'what follows']]) has(card, re, what);
     const again = await f.post('/api/answer', { project: 'kestrel', id: 'Q-b-1', choice: 'b', text: '(b) two doors' });
     assert.equal(again.status, 409, 'a second answer is refused (SPEC 3.8)');
   } finally { await f.done(); }

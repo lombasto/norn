@@ -24,6 +24,7 @@ import { projectCi } from './ciwatch.mjs';
 import { unplacedNow, loadRoadmap } from './roadmap.mjs';
 import { possibleAnswers } from './qreconcile.mjs';
 import { unshaped } from './runasks.mjs';
+import { asksOwner } from './qshown.mjs';
 import path from 'node:path';
 import { guardRows } from './guard.mjs';
 import { runDrift } from './drift.mjs';
@@ -119,8 +120,9 @@ function ended(runs, { now, facts, items, cited }) {
   return rows;
 }
 
-function questions(items, { now, byId, bare }) {
-  const qs = items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state));
+// v: the view - one answered here that its home has not written yet (qshown.mjs) asks nothing of this home's check-in
+function questions(items, { now, byId, bare, v }) {
+  const qs = items.filter(i => i.kind === 'question' && (i.state === 'answered' || asksOwner(v, i)));
   // AS4 (RM-b-122): an unshaped one (runasks.mjs unshaped: a run's ruling with no options) first, as its state: the check-in gives it options, rules it or withdraws it
   const rank = q => (unshaped(q) ? -1 : q.state === 'open' ? (q.data.owner_only ? 0 : 1) : 2);
   // META-Q-RECONCILE R1: an open Q a later DEC on its lane may already answer (owner words / OWNER PICK / its evidence paths)
@@ -174,7 +176,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const sections = {
     finished: [...finished(runs, dlvRows, { now, git, facts, cited })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),
-    questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home }),
+    questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home, v: st }),
     ended: ended(runs, { now, facts, items: st.items, cited }),
     directives: directives(items, { now }),
     ci: ciRed({ ...project, state: stateDir }, { now, st }),

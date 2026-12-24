@@ -41,6 +41,7 @@ import { FLAG_RANK } from '../../lib/ctxitems.mjs';
 import { breachWords } from '../../lib/speedfix.mjs';
 import { leadOf } from '../speedwatch.mjs';
 import { unshaped, shapeWaits, UNSHAPED_WORDS } from '../../lib/runasks.mjs';
+import { asksOwner } from '../../lib/qshown.mjs';
 
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; the speed watch and the check-in flag are
@@ -157,7 +158,7 @@ export default cx => {
     // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
     // AS4 (RM-b-122): a run's ruling with no options is the controller's to shape first (runasks.mjs shapeWaits): no row, so no count
     // either (needsYou, the lanes' needs); past UNSHAPED_MAX_MS it is listed as it is, its head saying so
-    for (const q of qs.open) { if (shapeWaits(q)) continue; const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
+    for (const q of qs.open) { if (shapeWaits(q) || !asksOwner(s, q)) continue; const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
       origin: q.data.origin ?? null, ...(unshaped(q) ? { unshaped: UNSHAPED_WORDS } : {}), ...await qPics(q, roots), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
       ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
     // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
@@ -175,6 +176,10 @@ export default cx => {
     const fi = fixInputs(s.items), batch = fixBatch(policyOf(p).policy);
     const fixes = await keep(`fix ${p.state}`, `${p.root} ${batch}\n${fi.key}`, fi.files, read => fixCards(s.items, { batch, root: p.root, readNotes: f => read(f) ?? '', readBrief: r => (r?.data?.brief ? read(r.data.brief) ?? '' : ''), readFile: read }));
     for (const c of fixes) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
+    // answered here, its home has not written it yet (qshown.mjs): it asks nobody any more, so it stands first among the resolved ones and says what it waits for. In the open list it read
+    // "open" and counted as a question that needs the owner, who had just answered it
+    for (const q of qs.open.filter(q => !asksOwner(s, q))) { const e = s.pending[q.id].findLast(x => x.ev === 'answer');
+      out.push({ type: 'resolved', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, state: 'answered', origin: q.data.origin ?? null, answer: e.data, ...await qPics(q, roots), updated: e.ts }); }
     // INBOX-REPLIES: the Resolved view - answered / applied Qs, newest first, each with its thread kept (for information: never a need)
     for (const q of qs.resolved)
       out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, origin: q.data.origin ?? null, answer: q.answer, ...await qPics(q, roots), updated: q.updated });

@@ -36,6 +36,7 @@ import { endWords, loadRoadmap, shownWord } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, madeNone, reviewKind, uncarried } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
+import { asksOwner } from './qshown.mjs';
 import { ofPlan, planHold } from './proposals.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
@@ -893,8 +894,8 @@ export function roadmapLeft(items, here = null) {
   }
   return out;
 }
-/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one (the Inbox's skip): laneWorld's needs, and the dashboard's before its first Inbox read */
-export const laneNeedsOf = (all, now) => { const n = {}; for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
+/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one and one answered here that its home has not written yet (the Inbox's skips; v: the view): laneWorld's needs, and the dashboard's before its first Inbox read */
+export const laneNeedsOf = (all, now, v) => { const n = {}; for (const q of all) if (q.kind === 'question' && asksOwner(v, q) && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
 /** the notes ({ path: { text, mtime } }) and briefs ({ path: text }) of the running runs. at: a path as the run names it -> absolute; read(path) -> text | null; mtime(path) -> ms | null */
 export function runFiles(running, at, read, mtime) {
   const notes = {}, briefs = {};
@@ -915,13 +916,13 @@ export function runFiles(running, at, read, mtime) {
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
 export function laneWorld(state, extra = {}) {
-  const now = extra.now ?? Date.now(), items = loadState(state).items, all = Object.values(items), at = p => path.resolve(state, p);
+  const now = extra.now ?? Date.now(), st = loadState(state), items = st.items, all = Object.values(items), at = p => path.resolve(state, p);
   // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)
   const quiet = f => { try { return f(); } catch { return null; } };
   const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
   const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), { notes, briefs } = runFiles(running, at, read, mtime);
   const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
-  const needs = laneNeedsOf(all, now);
+  const needs = laneNeedsOf(all, now, st);
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   const dlvs = loadDeliverables(state);
