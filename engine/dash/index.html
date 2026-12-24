@@ -117,7 +117,7 @@ step('imports');
 for (const x of document.querySelectorAll('i[data-close]')) x.outerHTML = closeBtn(x.dataset.close);
 const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs markdown: defence in depth over docs.mjs escaping
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
-const S = { ...pageState(routeTab(qs.get('tab')), qs), homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneOpen: new Set(), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, docPop: null, docHover: null, docSrc: false, pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
+const S = { ...pageState(routeTab(qs.get('tab')), qs), homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), project: qs.get('project') || null, laneOpen: new Set(), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, docPop: null, docHover: null, docSrc: false, pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
   quiet: false,
   testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null, parts: {}, partsBusy: {},
   wk: { open: false, active: 0, query: '', at: 0 },   // header-agents S5: the Workers box's list (open, its active option, the typed letters)
@@ -420,7 +420,6 @@ function paintMain(d) {
   const lx = a?.closest?.('#main .lrow .lexp'), lxSel = lx ? (a.dataset.act ? `[data-act="${a.dataset.act}"]` : a.tagName.toLowerCase()) : null, lxKeep = lx ? [lx.id, [...lx.querySelectorAll(lxSel)].indexOf(a)] : null;   // CI-46564601718: ... and so does a control inside an open lane row (else Esc lands on body and the row stays open)
   const whys = S.tab === 'lanes' ? [...document.querySelectorAll('#main details.lane-why[open]')].map(x => x.closest('[id^="lane-"]')?.id).filter(Boolean) : [];   // ... and a tapped-open objective
   const edits = S.tab === 'dwarves' ? [...document.querySelectorAll('#main details.dwedit[open] input[id^="dwarf-edit-text-"]')].map(x => x.id) : [];   // CI-47695247032: a lesson's open Edit (Memory, by its text box) stays open under a stream repaint
-  const form = S.tab === 'adopt' ? adoptForm() : null, focus = a?.closest?.('#main .adp') && a.matches('input[type=text]') ? (a.dataset.answer ? `[data-answer="${a.dataset.answer}"]` : '[data-adopt="root"]') : null;
   const rs = S.tab === 'runs' ? ['#run-doc'].map(k => [k, $(k)?.dataset.run ?? '', $(k)?.scrollTop ?? 0]) : [], rrow = a?.matches?.('#main .rrow') ? a.id : null;   // the run drawer keeps its scroll (the same run's document only), a focused row its focus
   // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
   // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
@@ -442,12 +441,6 @@ function paintMain(d) {
   if (lxKeep) { const x = document.getElementById(lxKeep[0]); if (x && !x.hidden && !x.contains(document.activeElement)) x.querySelectorAll(lxSel)[lxKeep[1]]?.focus({ preventScroll: true }); }   // a draft box or a lane card in the row has its focus back already
   for (const id of whys) { const w = document.getElementById(id)?.querySelector('details.lane-why'); if (w) w.open = true; }
   for (const id of edits) { const w = document.getElementById(id)?.closest('details.dwedit'); if (w) w.open = true; }
-  if (form) {
-    for (const x of document.querySelectorAll('#main [data-answer], #main [data-adopt]')) { const k = x.dataset.answer ? 'a:' + x.dataset.answer : 'p:' + x.dataset.adopt; if (form[k] !== undefined && form[k] !== '') x.value = form[k]; }
-    for (const x of document.querySelectorAll('#main .adp-part input[data-line]')) { const k = `l:${x.closest('[data-part]').dataset.sha}:${x.dataset.line}`; if (form[k] !== undefined && !x.disabled) x.checked = form[k]; }
-    S.adoptForm = form;
-    if (focus) document.querySelector('#main ' + focus)?.focus();
-  }
   if (fx) { const q = document.querySelector(fxSel); if (q) { q.focus(); q.setSelectionRange(...fx); } }   // a filter box keeps its focus and caret
   if (S.tab === 'roadmap') document.documentElement.style.setProperty('--rm-top', ($('header')?.offsetHeight || 0) + 'px');   // S2b: the board's heads stick under the header
   if (S.tab === 'slop' && S.findScroll && $('#main .grow.hit')) { S.findScroll = false; $('#main .grow.hit').scrollIntoView({ block: 'center' }); }   // &finding=: its row, once its part has painted

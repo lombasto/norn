@@ -11,6 +11,8 @@ import { SERVED } from '../engine/lib/dashserved.mjs';
 import { TABS, PAGES, loadTab, pageState, pageQuery, changeSubview, selectPage } from '../engine/dash/ui.mjs';
 import { PAGE_KEYS, routeTab, pageActions, refetchFor, keysOf } from '../engine/dash/shell.mjs';
 import { acts as inbox } from '../engine/dash/pages/inbox-acts.mjs';
+import { masked } from '../engine/lib/slop/lang/index.mjs';
+import lint from '../eslint.config.mjs';
 
 test('every tab and setup page keeps its primary request, project scope and stream inputs', async () => {
   const routes = { lanes: 'lanes', runs: 'agents', spend: 'usage', slop: 'guard', tests: 'tests', code: 'code', context: 'instructions',
@@ -105,6 +107,19 @@ test('every emitted dashboard action has one counted handler, including change c
   assert.deepEqual(Object.keys(table).sort(), [...emitted].sort());
   const html = fs.readFileSync(new URL('index.html', dash), 'utf8');
   assert.doesNotMatch(html, /\.act\s*===|\.act\?\.startsWith/, 'no second dispatcher after the table');
+});
+
+// The page's script stands in index.html, where no lint reads it: a merge of 19 November kept a call of adoptForm() without the function, and the
+// setup page, the first one of a new install, was never drawn. masked() blanks the comments and the strings (a template's ${ } stays); a name counts as
+// there when anything in the script declares it, whatever its scope
+test('every function the page script calls is declared in it, imported or the browser\'s own', () => {
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8'), code = masked(/<script type="module">([^]*)<\/script>/.exec(html)[1], ['code'], 'page.mjs');
+  const there = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'typeof', 'async', 'await', ...Object.getOwnPropertyNames(globalThis), ...Object.keys(lint.find(c => c.files[0] === 'engine/dash/**').languageOptions.globals)]);
+  // a function, an import list, a name set with =, a parameter list or a destructuring
+  for (const re of [/\bfunction\s+([\w$]+)/g, /\bimport\s*\{([^}]*)\}/g, /(?<![\w$.])([\w$]+)\s*=(?![=>])/g, /[({]([^(){}]*)[)}]\s*=/g]) for (const m of code.matchAll(re)) for (const n of m[1].match(/[\w$]+/g) ?? []) there.add(n);
+  const calls = new Set([...code.matchAll(/(?<![\w$]|(?<!\.\.)\.)([A-Za-z_$][\w$]*)\s*\(/g)].map(m => m[1]));
+  assert.ok(calls.size > 200 && calls.has('paintMain') && calls.has('renderTab'), `${calls.size} names read`);
+  assert.deepEqual([...calls].filter(n => !there.has(n)), []);
 });
 
 test('Set it on the setup card posts the found gate once, with the project and version on the card', async () => {
