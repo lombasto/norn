@@ -50,7 +50,7 @@ test('rm29: a parked lane whose PR merged reads Parked with its landing and asks
   assert.deepEqual(factOf(state, 'rm29', 'delivery'), ['landed as PR #29', 'green'], 'its work is on main');
   // a park set after the work reached main stands (PLAN scenario 44, C1 F16): the lane reads Parked by its parker, no archive act - the
   // tick archives it no more; its work is on main, so Norn has it (who) and the check-in's own archive passes the guard
-  assert.deepEqual(stateOf(state, 'rm29'), ['parked', 'Parked by the check-in, indefinitely: DEC-b-31 ruled RUN-b-418; r2 brief ready - start it when merge backlog row 0c clears; its work is on main', 'Norn', []]);
+  assert.deepEqual(stateOf(state, 'rm29'), ['parked', 'Parked by the check-in: DEC-b-31 ruled RUN-b-418; r2 brief ready - start it when merge backlog row 0c clears; its work is on main', 'Norn', []]);
   assert.equal(todo(state, 'L:rm29'), null, 'LANE-TRUTH (20 November): a parked lane whose PR merged asks nothing - norn_inbox lists no park of it');
   assert.equal(controllerTodo(loadState(state).items['L:rm29']), 'parked lane', 'without the lanes\' states: as before');
   assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), []); assert.equal(loadState(state).items['L:rm29'].state, 'parked');
@@ -287,7 +287,7 @@ test('dlv-latch: a DONE run with no commit off main records no deliverable and i
   assert.deepEqual(loadDeliverables(state), {}, 'no deliverable record');
   park(state, 'plan', 'plan done, the build is held by its predecessor');
   // the records alone (no deliverable, no scan): the lane is its park, never a landing - no rule of the tick, no archive act
-  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in, indefinitely: plan done, the build is held by its predecessor', 'the controller', []], 'a parked lane, nothing landed');
+  assert.deepEqual(stateOf(state, 'plan'), ['parked', 'Parked by the check-in: plan done, the build is held by its predecessor', 'the controller', []], 'a parked lane, nothing landed');
   write(wt, 'b.txt', 'b'); const tip = commitAll(wt, 'feat: b');
   const r2 = run(state, 'plan', -3, 'done', { worktree: wt, brief: 'x.md' }), d = onRunDone(state, r2, { now: at(-2) });
   assert.equal(d.ev, 'create', 'one commit off main: a deliverable, as today');

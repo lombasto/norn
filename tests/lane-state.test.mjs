@@ -106,7 +106,7 @@ const DIRTY6 = '6 uncommitted files in wt/x (a.rs, b.rs, c.rs, ...) at the 17:00
 const NO_GIT = 'not checked against git yet (no git facts read)', OFF = '2 commits not on main: no pull request, no run - open a pull request, or drop them';
 // the tick's rule (the rule fact lifecycle.mjs tickLanes acts on): a finished lane archives 7 days after its run's end, whatever became of its work; a check-in's orphan at the next tick
 const ARCHIVES = ['rule', null, 'the lane archives at the next tick'], IN = (n, day) => ['rule', null, `the lane archives in ${n} days (${day} Dec)`], IN7 = IN(7, 10);
-const SAYS_PARKED = ['record', null, 'the lane record says parked by the controller, indefinitely: wait for the design'];
+const SAYS_PARKED = ['record', null, 'the lane record says parked by the controller: wait for the design'];
 // C1's faults (CHECK-C1.md section 7): a run the controller paused, with its why
 const SLOT = 'free a slot for lane y', paused1 = b => { b.lane('x'); const r1 = b.run('x', null, { h: -0.4 }); b.pauseRun(r1, SLOT, -0.3); return r1; };
 // scenario 28 (dash-speed): S5 = RUN-1 stopped, RUN-2 handoff, RUN-3 its resume stopped, RUN-6 queued (round 3); S13 = RUN-4 stopped by
@@ -125,6 +125,8 @@ const NOTHING = 'stopped before it did anything; nothing lost', DIRTY2 = 'it mad
 const sappers = (b, wt) => { b.lane('x'); const r1 = b.run('x', 'handoff', { stage: 'A1r', h: -3, end: -2 }), au = other(b, 'audit'), r3 = b.run('x', null, { stage: 'A1r', resume_of: r1, data: { resumes: 1 }, h: -1 });
   b.resume(r1, r3, -1); b.kill(r3, { kind: 'paused', run: au }, { why: 'the Fable audit goes first', h: -0.995 }); scan(b, { [r1]: [3, 'no'], [r3]: [0, 'none'] }, wt); };
 const first29 = b => { b.lane('x', { h: -3 }); const r1 = b.run('x', 'handoff', { h: -2, end: -1.5 }); const r2 = b.run('x', null, { resume_of: r1, data: { resumes: 1 }, h: -1.4 }); b.resume(r1, r2, -1.4); b.live(r2, { hb_age_ms: 5000 }); };
+
+const PARKED45 = 'S1 is a report only; the pings (S2 and S3) go back to the owner after a week of its readings, which is about 13 December.\nUntil then nothing starts';
 
 export const SCENARIOS = [
   ['1 the 3 December lane: S2 queued behind the slots, S1 landed', dec3,
@@ -151,9 +153,9 @@ export const SCENARIOS = [
     b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'patches on main', took: null, reachable: null } }); b.review(r1, ['DEC-b-9']); b.noRoadmap(); },
   row('idle', 'Idle: S1 landed on main (RUN-1, stopped; DEC-b-9); next stage unknown (the roadmap is not read yet)', 'the controller', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', 'landed on main (stopped; DEC-b-9)']])],
   ['7a a parked lane with an open PR, auto-merge off', parked7,
-    row('parked', 'Parked by the controller, indefinitely: wait for the design', 'the controller', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
+    row('parked', 'Parked by the controller: wait for the design', 'the controller', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
   ['7b the same while the Inbox holds the approval', b => { const d = parked7(b); b.needs('x', [d]); },
-    row('parked', 'Parked by the controller, indefinitely: wait for the design', 'the controller', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
+    row('parked', 'Parked by the controller: wait for the design', 'the controller', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
   ['8 the same lane once PR #12 merged', b => { const d = parked7(b); b.merged(d, 12, -0.5); b.stages('x', []); b.git(-0.4, {}); },
     row('finished', 'Finished: S1 landed as PR #12 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #12'], IN7, SAYS_PARKED], ['archive'])],
   ['9 a reused lane between stages (claim-orphan)', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 5); b.merged(d, 5);
@@ -290,7 +292,7 @@ export const SCENARIOS = [
   ['26b the same once it handed off', b => { const r1 = paused1(b); b.end(r1, 'handoff', -0.1, { handoff: 'C:/s/results/RUN-1/HANDOFF.md', paused: { mail: 'MAIL-1', why: SLOT } }); },
     row('paused', `RUN-1 paused by the controller until resumed (norn resume RUN-1): ${SLOT}; nothing queued: it resumes from HANDOFF.md at the front`, 'the controller', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]], ['resume'])],
   ['26c the same when the sweep recorded it lost first', b => { const r1 = paused1(b); b.lost(r1, 'heartbeat 201 s old', -0.1, 'stale'); },
-    row('paused', `RUN-1 paused by the controller, indefinitely: ${SLOT}; its hand-off was not recorded (its heartbeat stopped at 17:54Z); nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'waiting',
+    row('paused', `RUN-1 paused by the controller: ${SLOT}; its hand-off was not recorded (its heartbeat stopped at 17:54Z); nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'waiting',
       [['work', 'RUN-1', NO_GIT]], ['resume'])],
   // F15, MAIL-b-406 (RUN-b-1438): the tick stopped it for its claim, the sweep wrote the end 23 min later as a crash
   ['27 a run Norn stopped: its claim taken over, the sweep\'s end says crash', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, `claim taken over on ${iso(-0.3)}`, -0.29);
@@ -351,7 +353,7 @@ export const SCENARIOS = [
   ['37d the same, only another stage run here since', b => { b.awayLane('x', 'a'); b.awayQueue('x', 'a', -5); b.lane('x'); b.run('x', 'done', { stage: 'S2', h: -4 }); },
     row('away', 'At home a: 1 run queued there', 'home a', null, null, 'away'), 'a/x'],
   ['37e another home\'s lane parked there', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -3 }); b.awayPark('x', 'a', 'waits for the summer'); },
-    row('away', 'At home a: parked by the controller, indefinitely: waits for the summer', 'nobody', null, null, 'away'), 'a/x'],
+    row('away', 'At home a: parked by the controller: waits for the summer', 'nobody', null, null, 'away'), 'a/x'],
   ['37f the same, this home ran on its lane of that name after the park', b => { b.awayLane('x', 'a'); b.awayPark('x', 'a', 'moves to home b', -6); b.lane('x'); b.run('x', 'done', { stage: 'S2', h: -4 }); },
     row('away', 'Taken over here: lane x, RUN-1 (S2)', 'nobody', null, null, 'old'), 'a/x'],
   ['37g a run queued there by a copy nine days old', b => { b.awayLane('x', 'a', -230); b.awayQueue('x', 'a', -220); },
@@ -395,15 +397,21 @@ export const SCENARIOS = [
     b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'abc1234', last: NOW - 30 * H }, ahead: 0, behind: 3, merged: true, how: 'ancestor' }] }); },
     row('away', 'At home a: its branch norn/a/x is on main', 'nobody', null, null, 'old'), 'a/x'],
   // F16 (rate-override): the check-in reviewed the stopped run (git: its commits on main), then parked the lane - the park stands; its
-  // work landed, so Norn has it and it asks no one (LANE-TRUTH, Q-b-122 b)
+  // work landed, so Norn has it and no to-do lists it (LANE-TRUTH, Q-b-122 b)
   ['44 a lane parked after its stopped run was reviewed', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'prerequisite missing', h: -2 });
     b.git(-1, { [r1]: { own: 164, on_main: 'yes', how: 'on main', took: null, reachable: true } }); b.review(r1, ['DEC-1'], -0.2); b.park('x', 'waits for lane-words S1 on main', { h: -0.1, by: 'checkin' }); b.stages('x', []); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for lane-words S1 on main; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
+    row('parked', 'Parked by the check-in: waits for lane-words S1 on main; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
   // F17 (speed-inbox): parked by the check-in with no run, before and after the idle rule's hour
   ['45a a parked lane with no run, 2 h after it was made', b => { b.lane('x', { h: -2 }); b.park('x', 'waits for dash-speed S13', { h: -1.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits for dash-speed S13', 'the controller', null, null, 'parked')],
   ['45b the same 10 h after it was made', b => { b.lane('x', { h: -10 }); b.park('x', 'waits for dash-speed S13', { h: -9.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits for dash-speed S13', 'the controller', null, null, 'parked')],
+  // 22 December, cache-warm: "Parked by the check-in, indefinitely: ... go back to the owner after a week of nor..." - the end of a park's reason is what it waits for, here a date ten days past
+  ['45c a park whose reason names what it waits for at its end: the whole of it, in one line', b => { b.lane('x', { h: -10 }); b.park('x', PARKED45, { h: -9.9, by: 'checkin' }); },
+    row('parked', 'Parked by the check-in: S1 is a report only; the pings (S2 and S3) go back to the owner after a week of its readings, which is about 13 December. Until then nothing starts', 'the controller', null, null, 'parked')],
+  ['45d the same park, set beside a run that runs', b => { b.lane('x', { h: -10 }); b.live(b.run('x', null, { h: -0.5 }), { hb_age_ms: 5000 }); b.park('x', PARKED45, { h: -0.4, by: 'checkin' }); },
+    row('running', 'RUN-1 running stage S1 (claude opus high)', 'nobody', 'RUN-1', 'S1', 'running',
+      [['record', null, 'the lane record says parked by the check-in: S1 is a report only; the pings (S2 and S3) go back to the owner after a week of its readings, which is about 13 December. Until then nothing starts']])],
   // ---- S2a (PLAN section 7, checklist items 2 and 4 to 7): F18 and lane-words' rules (closure.mjs laneSays, PR #407; CHECK-C1 R6) moved here ----
   // F18 (stuck-rule): the drop is stamped before the MERGE run's end - a record's event time, never a probe's read time, so Archive is offered
   ['33b the same, the drop stamped before the merge run\'s end (F18)', b => { b.lane('x', { h: -70 }); const r1 = b.run('x', 'done', { h: -60 }); const d = b.dlv('x', r1, { h: -59 }); b.pr(d, 352, -58); b.merged(d, 352, -57);
@@ -587,20 +595,20 @@ export const SCENARIOS = [
   // parked after its PR merged moves to Norn and asks nothing (only those two may park: records.mjs refuses the owner's role); its PR
   // still open, the park is its parker's to lift (7a)
   ['62a parked by the check-in after its PR merged', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 29); b.merged(d, 29, -1); b.park('x', 'r2 brief ready', { h: -0.5, by: 'checkin' }); b.stages('x', []); },
-    row('parked', 'Parked by the check-in, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
+    row('parked', 'Parked by the check-in: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
   ['62b the same parked by the controller', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 29); b.merged(d, 29, -1); b.park('x', 'r2 brief ready', { h: -0.5 }); b.stages('x', []); },
-    row('parked', 'Parked by the controller, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
+    row('parked', 'Parked by the controller: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
   // ---- S2 (lane-pr-wait): a park that names its questions only in its why (no data.q; ctx-1m on 9 Dec, "waits on the owner's Q-b-135
   // ... and Q-b-136", both ruled on 5 Dec) says they are ruled, with the records that ruled them - the parker un-parks or archives it, the
   // owner waits on nothing. One still open keeps today's words; an id no question of the lane has changes nothing
   ['63a parked by the check-in on two questions its why names, both ruled since', b => { b.lane('x', { h: -30 }); const q1 = b.question('x', 'close RM-1?', -29), q2 = b.question('x', 'interim runs?', -29);
     b.park('x', `waits on the owner's ${q1} and ${q2}`, { h: -28, by: 'checkin' }); rule(b, q1, 'a', -5); rule(b, q2, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the controller', null, null, 'parked')],
   ['63b the same, its why naming one open question', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29); b.park('x', `waits for ${q}`, { h: -28, by: 'checkin' }); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1', 'the controller', null, null, 'needs', [['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
+    row('parked', 'Parked by the check-in: waits for Q-1', 'the controller', null, null, 'needs', [['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
   ['63c the same, one question answered on the dashboard and an id the lane has no question of', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29);
     b.park('x', `waits for ${q} and Q-99`, { h: -28, by: 'checkin' }); b.answer(q, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1 and Q-99; Q-1 is ruled', 'the controller', null, null, 'parked')],
+    row('parked', 'Parked by the check-in: waits for Q-1 and Q-99; Q-1 is ruled', 'the controller', null, null, 'parked')],
   // ---- 22 December: what a queued stage waits for, by the run it is now and what holds its merge (lanestate.mjs waitsOf)
   ['64a a stage that waits for the merge of another lane, parked', b => { const d = doneY(b); b.parkDlv(d, 'my own check first'); waitsY(b, 'after run:RUN-1:merged unmet'); },
     HELD64('waits for RUN-1 (S1) of lane y to merge; its merge is parked by the controller until it is unparked: my own check first', 'the controller')],
@@ -683,7 +691,7 @@ test('lane-pr-wait: a Needs you row opens its Inbox row when the Inbox holds one
 
 test('lane state 63a at a home whose id holds a digit: the questions its why names (Q-b2-n) are read like any other', () => {
   const world = JSON.parse(JSON.stringify(laneFixture(SCENARIOS.find(s => s[0].startsWith('63a '))[1]).world).replace(/\b(Q|DEC|RM)-(?=\d)/g, '$1-b2-'));
-  assert.equal(laneState(laneSnap(world, 'x')).reason, 'Parked by the check-in, indefinitely: waits on the owner\'s Q-b2-1 and Q-b2-2; Q-b2-1 and Q-b2-2 are ruled (DEC-b2-1, DEC-b2-2)');
+  assert.equal(laneState(laneSnap(world, 'x')).reason, 'Parked by the check-in: waits on the owner\'s Q-b2-1 and Q-b2-2; Q-b2-1 and Q-b2-2 are ruled (DEC-b2-1, DEC-b2-2)');
 });
 
 // S4a (PLAN 2.3 rules 3 to 5): a run's progress is its own. An ended run's count is the one its `norn done` wrote into its result and
@@ -1006,8 +1014,11 @@ test('archiveHeld: a run not checked against git holds the archive; a caller\'s 
 });
 
 // R6 row 23: the reason and who moves it next, one line - the Lanes row and STATUS.md print this and nothing else
-test('stateLine joins the reason and who moves it next (R6 row 23)', () => {
+// a parked lane names its parker and the reason, and that says what it waits for: "it asks no one" stood over one whose question to the owner was ten days due, "the controller moves it
+// next" over one that waited for a red test to come back (22 December)
+test('stateLine joins the reason and who moves it next (R6 row 23), and names no one after a park', () => {
   const line = (state, who) => stateLine({ state, who, reason: 'R' });
+  assert.deepEqual([line('parked', 'the controller'), line('parked', 'Norn'), line('parked', 'you')], ['R', 'R', 'R']);
   assert.deepEqual([line('running', 'nobody'), line('held', 'Norn'), line('stopped', 'the controller'), line('waits-you', 'you'), line('paused', 'whoever set the PAUSED file')],
     ['R', 'R - Norn starts it by itself', 'R - the controller moves it next', 'R - you move it next', 'R - whoever set the PAUSED file resumes it']);
   assert.deepEqual([line('paused', 'you'), line('paused', 'the controller'), line('finished', 'Norn'), line('finished', 'you'), line('idle', 'Norn (the next scan)'), line('away', 'home a'), line('applying', 'the check-in')],

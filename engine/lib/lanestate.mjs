@@ -57,9 +57,10 @@ export const ts = t => Date.parse(t ?? '') || 0;
 const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or the scan spelled it
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
 const endOf = r => runEnd(r)?.ts ?? r.updated;
-// a why is one line of at most 100 characters: the row has one line, a record's why may be a paragraph (lane-words)
-const short = (s, n = 100) => { const t = String(s).split(/\r?\n/)[0].replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
-const whyOf = why => short(why ?? 'no reason given');
+// a why is one line of at most 100 characters: the row has one line, a record's why may be a paragraph (lane-words). Not the why of a hold (LANE_WORDS.set): what it waits for often stands at its
+// end ("... go back to the owner after a week of nor..." hid a date ten days past, 22 December). The closed row clips it, its title and the opened row hold all of it
+const oneLine = s => String(s).replace(/\s+/g, ' ').trim(), short = (s, n = 100) => { const t = oneLine(String(s).split(/\r?\n/)[0]); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
+const NO_WHY = 'no reason given', whyOf = why => short(why ?? NO_WHY);
 // a ruling's id: a decision or a directive, with or without a home letter (DEC-b-9, DIR-12)
 const RULING = /\b(?:DEC|DIR)-(?:[a-z][a-z0-9]{0,15}-)?\d+\b/;
 /** what the calls since the last reset cost: laneState calls, records the index visited, whereOf answers (tests/lane-state-speed.test.mjs) */
@@ -67,11 +68,12 @@ export const laneStateCounts = { calls: 0, scans: 0, work: 0 };
 
 // The owner's rulings on the words, in this one map. DEC-b-224 (Q-b-106): "parked" is never said of work Norn holds - a queued run reads
 // "Queued: ..." with its reason; planned work not queued yet reads "Awaiting queue assignment by the controller" with the stage it waits
-// to queue; every pause or park names who, how long (indefinitely, or until a named condition), why, and the follow-up when there is
-// one. DEC-b-225 (Q-b-107 = b): an idle lane sits in Waiting until its next stage is queued or it finishes. The group ids are the Lanes page's (LANE_SHOW).
+// to queue; every pause or park names who, until when (a named condition; a record that holds none says nothing of an end: "indefinitely" stood over parks whose own reason
+// names one), the whole why, and the follow-up when there is one. DEC-b-225 (Q-b-107 = b): an idle lane sits in Waiting until its next stage is queued or it finishes. The group ids are the
+// Lanes page's (LANE_SHOW).
 export const LANE_WORDS = {
   queued: (r, why) => `Queued: ${r.id}${tag(r, 'stage ')}, ${why}`,
-  set: (verb, who, until, why, then = null) => `${verb}${who ? ` by ${who}` : ''}${until ? ` until ${until}` : ', indefinitely'}: ${why}${then ? `; ${then}` : ''}`,
+  set: (verb, who, until, why, then = null) => `${verb}${who ? ` by ${who}` : ''}${until ? ` until ${until}` : ''}: ${oneLine(why ?? NO_WHY)}${then ? `; ${then}` : ''}`,
   unqueued: (next, what) => `Awaiting queue assignment by the controller: ${next}; ${what}`,
   idle: what => `Idle: ${what}`,
   halt: q => `nothing runs or is queued, and ${q.id} is open`,
@@ -173,7 +175,7 @@ function keptOf(d, n = null) {
   const no = wontLand(d);
   if (!no || no.kind === 'dropped') return null;
   const parked = no.kind === 'parked', e = lastEv(d, [parked ? 'park' : 'refuse']), by = byWho(e.by);
-  return { words: LANE_WORDS.set(`${n == null ? 'its merge' : `PR #${n}`} is ${no.kind}`, by, parked ? 'it is unparked' : 'a newer done commit is accepted', whyOf(no.why)), who: parked ? mover(by) : 'the controller', at: e.ts, parked };
+  return { words: LANE_WORDS.set(`${n == null ? 'its merge' : `PR #${n}`} is ${no.kind}`, by, parked ? 'it is unparked' : 'a newer done commit is accepted', no.why), who: parked ? mover(by) : 'the controller', at: e.ts, parked };
 }
 const WAIT_IDS = new RegExp(`\\b(?:${['RUN', 'DLV', 'Q'].map(NID).join('|')})\\b`, 'g');
 // what the lane's queued runs wait for, by each id their walk rows name -> { id: { run: the run it is now (after.mjs follow: a queue entry starts under a new
@@ -409,7 +411,7 @@ function beside(c) {
   const bf = r ? work.findLast(x => x.id !== r.id && x.id !== build?.id && !LIVE.includes(x.state) && x.data?.stage !== r.data?.stage) : null;
   if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
   for (const { run: x } of c.next) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F('next', x, at, 'records', `in lane ${x.data.lane}, ${x.state} since ${hhmm(at)}`, 'muted'); }
-  if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why))}`, 'muted');
+  if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why)}`, 'muted');
   for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${whoAnswers(q, s.now)} ${q.id} "${q.data?.title ?? ''}"`);
 }
 
@@ -423,10 +425,11 @@ export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} with
 export const tickArchives = (st, now) => st.acts.includes('archive') && st.facts.some(f => f.key === 'rule' && !f.after && !(ts(f.due) > now));
 /** who moves the lane next, as words ('' = nobody: it runs, or the reason names Norn's act already; unknown: an answer not read yet decides it); a paused lane says who
  *  resumes it, one Norn's rule archives says when (the rule fact's day); a run stopped until another run ends or a PR merges (S4b) waits for that - who is then the run or
- *  the PR; a park Norn has (its work on main, LANE-TRUTH) asks no one. Norn's act is the state's: "awaits its merge - Norn resumes it by itself" named the wrong one */
+ *  the PR; a parked lane names none: who parked it and why is the reason, and only that says what it waits for ("the controller moves it next" stood over a lane that waits for a red
+ *  test to come back). Norn's act is the state's: "awaits its merge - Norn resumes it by itself" named the wrong one */
 const MOVES = { 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' }, NORN = { landing: 'merges', held: 'starts', starting: 'starts' };
-const nornMoves = st => { const rule = st.facts?.find(f => f.key === 'rule'); return st.state === 'parked' ? 'it asks no one' : rule ? rule.words.replace(/^the lane archives/, 'Norn archives it') : st.state === 'finished' ? 'Norn archives it by itself' : /\bNorn \w+s\b/.test(st.reason) ? '' : `Norn ${NORN[st.state] ?? 'resumes'} it by itself`; };
-export const whoWords = st => (['nobody', 'unknown'].includes(st.who) ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.who === 'Norn' ? nornMoves(st)
+const nornMoves = st => { const rule = st.facts?.find(f => f.key === 'rule'); return rule ? rule.words.replace(/^the lane archives/, 'Norn archives it') : st.state === 'finished' ? 'Norn archives it by itself' : /\bNorn \w+s\b/.test(st.reason) ? '' : `Norn ${NORN[st.state] ?? 'resumes'} it by itself`; };
+export const whoWords = st => (st.state === 'parked' || ['nobody', 'unknown'].includes(st.who) ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.who === 'Norn' ? nornMoves(st)
   : st.state === 'paused' ? `${st.who} resume${st.who === 'you' ? '' : 's'} it` : MOVES[st.who] ?? `${st.who} moves it next`);
 /** a lane state as one line: the reason, then who moves it next - the Lanes row and STATUS.md print this (lane-words' line) */
 export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason} - ${w}` : st.reason; };
@@ -500,7 +503,7 @@ function away(c) {
   const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayWord(s.copied)})` : '';
   if (live.length && !aged) c.until.push(s.copied + D);
   for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
-  if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why)), park.ts);
+  if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);
   const on = landedThere(a, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
   return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
@@ -556,7 +559,7 @@ function running(c) {
   // a run asked to pause (pause.mjs: it hands off at a clean point, and that hand-off is never auto-resumed) says who, how long, why and
   // what follows (DEC-b-224 (3), C1 F9) - also once its beat goes quiet over the hand-off: the sweep's `lost` is the record's word, not ours
   if (pz) { const who = byWho(pz.by);
-    return c.out('running', LANE_WORDS.set('Paused', who, pauseUntil(pz, r, who, s), whyOf(pz.data?.why), `${r.id} hands off, then resumes at the front`), 'nobody', since); }
+    return c.out('running', LANE_WORDS.set('Paused', who, pauseUntil(pz, r, who, s), pz.data?.why, `${r.id} hands off, then resumes at the front`), 'nobody', since); }
   const late = silent ? ` - no heartbeat for ${Math.round(age / MIN)} min; Norn's sweep judges it at the next tick` : lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
   const ho = handoffOf(r, byId, { talked: () => lv.talked ?? true, now });
   return c.out('running', ho?.step === 'starting' ? `Hand-off in progress - session ${ho.session} starting${late}` : `${r.id} running${r.data?.stage ? ` stage ${r.data.stage}` : ''} (${whoRan(r)})${late}`, 'nobody', since);
@@ -566,7 +569,7 @@ function running(c) {
 function heldByPause(c, then, at) {
   const { pause } = c.s, who = pause?.by == null ? null : byWho(pause.by);
   c.acts.push('resume');
-  return c.out('paused', LANE_WORDS.set(who ? 'Paused' : 'Paused (the PAUSED file names no one)', who, `${who === 'you' ? 'you resume' : 'resumed'} (norn resume)`, whyOf(pause?.why), then), who ? mover(who) : 'whoever set the PAUSED file', pause?.at ?? at);
+  return c.out('paused', LANE_WORDS.set(who ? 'Paused' : 'Paused (the PAUSED file names no one)', who, `${who === 'you' ? 'you resume' : 'resumed'} (norn resume)`, pause?.why, then), who ? mover(who) : 'whoever set the PAUSED file', pause?.at ?? at);
 }
 // a queued subject (the run that starts next: 2.2): paused by a person, the merge of a done build, held by the fill walk's first reason,
 // or ready
@@ -632,7 +635,7 @@ function byPark(c) {
   const landed = ['the check-in', 'the controller'].includes(who) && c.facts.some(f => f.where === 'landed');
   // its questions ruled, the park waits on nothing of yours: its parker un-parks or archives it (lane-pr-wait S2)
   const then = [park.data?.q ? null : ruledOf(c), landed ? 'its work is on main' : null].filter(Boolean).join('; ') || null;
-  return c.out('parked', LANE_WORDS.set('Parked', who, null, whyOf(park.data?.why), then), landed ? 'Norn' : mover(who), park.ts);
+  return c.out('parked', LANE_WORDS.set('Parked', who, null, park.data?.why, then), landed ? 'Norn' : mover(who), park.ts);
 }
 
 // the subject ended: where its work is decides, the records' rulings first (2.5). A park outranks landing, waits-you, stopped and
@@ -664,7 +667,7 @@ function ended(c) {
   if (pz) {
     const by = byWho(pz.by), lost = r.state === 'lost' ? lastEv(r, ['lost']) : null, file = String(r.end?.handoff ?? '').split(/[\\/]/).pop();
     c.acts.push('resume');
-    return c.out('paused', LANE_WORDS.set(`${r.id} paused`, by, lost ? null : pauseUntil(pz, r, by, s), whyOf(pz.data?.why),
+    return c.out('paused', LANE_WORDS.set(`${r.id} paused`, by, lost ? null : pauseUntil(pz, r, by, s), pz.data?.why,
       lost ? `its hand-off was not recorded (its heartbeat stopped at ${hhmm(lost.ts)}); ${follow(r)}` : `nothing queued: it resumes${file ? ` from ${file}` : ''} at the front`), lost ? 'the controller' : mover(by), at);
   }
   // its work goes on in another lane: that run moves it, whatever word this one ended on
