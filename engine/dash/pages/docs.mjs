@@ -67,9 +67,11 @@ function guarCell(r, d = {}) {
 }
 const homeChip = r => (r.home.key ? `<button class="lnk dhome" ${goAttrs({ tab: 'docs', ins: r.home.key, line: r.home.line })} title="open it in the reader at its line">${chip('idle', `${r.home.name}${r.home.line ? `:${r.home.line}` : ''}`)}</button>`
   : chip('idle', r.home.name || 'no home'));
+// what a rule's checks stopped, and what one in watch saw: it stops nothing, so 9 of one rule's 16 breaches were in no count
+const breaksOf = r => (r.breaks === null || r.breaks === undefined ? NOT_MEASURED : [(r.breaks || !r.would) && int(r.breaks), r.would && `${int(r.would)} seen in watch`].filter(Boolean).join(' + '));
 const ruleTr = d => r => `<tr class="drule" id="drule-${esc(r.id)}"><td class="drtext"><span class="small mono mute">${esc(r.id)}</span> ${esc(r.text)}${r.said ? ` ${chip('bad', `said again ${r.said}x`)}` : ''}${r.homes > 1 ? ` ${chip('warn', `in ${r.homes} places`)}` : ''}${r.cold ? ` ${chip('warn', 'cold')}` : ''}</td>
   <td data-k="home">${homeChip(r)}</td><td class="small" data-k="delivered">${esc(r.deliver)}</td><td data-k="guarantor">${guarCell(r, d)}</td>
-  <td class="small mute" data-k="breaks 30 d">${r.breaks === null || r.breaks === undefined ? NOT_MEASURED : int(r.breaks)}</td><td class="num" data-k="tokens / day">${r.tokens_day === null || r.tokens_day === undefined ? '-' : tk(r.tokens_day)}</td></tr>`;
+  <td class="small mute" data-k="breaks 30 d">${breaksOf(r)}</td><td class="num" data-k="tokens / day">${r.tokens_day === null || r.tokens_day === undefined ? '-' : tk(r.tokens_day)}</td></tr>`;
 function docsRules(d, want) {
   const P = d.rules;
   if (!P) return `<p class="small mute" id="docs-rules-none">${d.pending ? 'the first scan is running: the rules come with it' : 'The rule ledger is not scanned yet.'}</p>`;

@@ -164,10 +164,10 @@ test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what t
 });
 
 // "not measured" stood for a count of 0: the light-tests hook had refused nothing in 30 days, as its own row on Guarantors said
-test('breaks 30 d: a rule whose check stopped nothing says 0, a rule that no record can speak for says not measured', () => {
-  const v = scan(7); for (const [id, breaks] of [['D-rule-0', 0], ['D-rule-3', 2]]) v.rules.rules.find(r => r.id === id).breaks = breaks;
+test('breaks 30 d: a rule whose check stopped nothing says 0, one whose check only watches what it saw, a rule that no record can speak for says not measured', () => {
+  const v = scan(7); for (const [id, breaks, would] of [['D-rule-0', 0, 0], ['D-rule-3', 2, 1], ['D-rule-6', 0, 12]]) Object.assign(v.rules.rules.find(r => r.id === id), { breaks, would });
   const html = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}), said = id => html.match(new RegExp(`id="drule-${id}">[^]*?data-k="breaks 30 d">([^<]*)<`))[1];
-  assert.deepEqual(['D-rule-0', 'D-rule-3', 'R-00000001'].map(said), ['0', '2', 'not measured']);
+  assert.deepEqual(['D-rule-0', 'D-rule-3', 'D-rule-6', 'R-00000001'].map(said), ['0', '2 + 1 seen in watch', '12 seen in watch', 'not measured']);
 });
 
 // a draft was offered 18 days after it was made as "106 new rows", with no date: 38 of them quoted sentences that its file no longer had
