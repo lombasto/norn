@@ -577,7 +577,7 @@ export function renderItem(n, depth = 0) {
   for (const e of n.pending || []) out.push(`${pad}      pending: ${e.ev} on ${e.home}, not yet committed on ${e.primary}`);   // RM-46 S3
   out.push(`${pad}      ${n.why}`);
   if (n.proof) out.push(`${pad}      ${lookWords(n)}`);   // META-CATCH S2
-  if (n.stuck?.runs) out.push(`${pad}      ${stuckWords(n.stuck)}${n.stuck.flag ? ` - STUCK since ${n.stuck.flag.ts.slice(0, 16)}Z: ${n.stuck.flag.why.join(', ')}` : ''}`);
+  if (n.phase !== 'past' && n.stuck?.runs) out.push(`${pad}      ${stuckWords(n.stuck)}${n.stuck.flag ? ` - STUCK since ${n.stuck.flag.ts.slice(0, 16)}Z: ${n.stuck.flag.why.join(', ')}` : ''}`);
   if (n.reviews?.length) out.push(`${pad}      reviews: ${n.reviews.map(reviewWords).join(', ')}`);   // S3b: the item's approach reviews
   const cost = costLine(n.cost, n.stuck?.cost);   // S4a: none without an ended run
   if (cost) out.push(`${pad}      ${cost}`);

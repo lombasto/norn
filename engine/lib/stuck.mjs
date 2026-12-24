@@ -100,7 +100,7 @@ export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
   const { episode: ep, lastMerge } = stuckTimeline(runs, merges, pol, now, { own });
   const fired = Object.entries(ep?.fired || {}).sort((a, b) => a[1] - b[1]);
   const words = { stopped_rounds: `${ep?.row} stopped in a row`, runs_without_merge: `${ep?.runs} rounds without a merge`, days_without_merge: `${pol.days_without_merge} days without a merge` };
-  return { runs: ep?.runs ?? 0, days: ep?.first ? Math.floor((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null, last: ep?.last ? iso(ep.last) : null,
+  return { runs: ep?.runs ?? 0, days: ep?.first ? Math.round((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null, last: ep?.last ? iso(ep.last) : null,
     last_merge: lastMerge ? iso(lastMerge) : null, reasons: (ep?.reasons || []).slice(-3), rounds: ep?.rounds || [], cost: costOf(ep?.started || []),
     flag: !past && fired.length ? { ts: iso(fired[0][1]), why: fired.map(([k]) => words[k]) } : null };
 }
@@ -112,7 +112,8 @@ export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
 export const mergesOf = (runs, branches, answers = () => false) => [...branches.flatMap(b => b.merges.length ? b.merges : b.on_main ? [b.ts ?? b.on_main_ts] : []),
   ...runs.filter(r => isMergeRun(r.data) && r.state === 'exited' && r.end?.outcome === 'done' && !answers(r.data.lane)).map(endOf)].filter(Boolean);
 
-export const stuckWords = s => `${s.runs} rounds, ${s.days} days, ${s.stopped_row} stopped in a row`;
+/** what the fold counted and since when; days are rounded as "ended stopped 2 d ago" is on the line above it. The Roadmap row says the same words */
+export const stuckWords = s => `${s.runs} round${s.runs === 1 ? '' : 's'} without a merge${s.runs ? `, the first ${s.days} d ago` : ''}, ${s.stopped_row} stopped in a row`;
 
 // S4a (RM-37, DEC-b-395 'show'): what the runs cost, from their end records. Ended runs only: a live run's figure is in its transcript,
 // which a tree build never reads. A run with no figure counts in runs and not in usd_runs / token_runs ("not recorded", never 0).

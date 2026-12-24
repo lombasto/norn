@@ -735,7 +735,7 @@ test('S4a: the Roadmap row adds the item $ to its muted line, the split (runs, n
   assert.deepEqual([slim.children[0].cost, slim.children[0].stuck.cost, slim.children[2].cost], [{ runs: 5, usd: 7.2, usd_runs: 3 }, { runs: 3, usd: 1.5, usd_runs: 1 }, undefined], 'the GET carries $, runs and priced runs; none for no ended run');
   const h = roadmapPage({ project: 'p', title: 'P', generated: new Date(now).toISOString(), themes: [slim], unplaced: [], counts: { items: 3, past: 0, present: 3, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 } },
     { project: 'p', look: 'norn', rm: {}, now }), row = id => h.slice(h.indexOf(`id="rm-${id}"`)).split('data-rm-row')[1];
-  assert.match(row('RM-2'), / · 3 rounds, 1 day, 1 stopped in a row · /);
+  assert.match(row('RM-2'), / · 3 rounds without a merge, the first 1 d ago, 1 stopped in a row · /);
   assert.match(row('RM-2'), / · <span title="\$7 over 5 ended runs, 2 not priced; since the last merge \$2 over 3">\$7<\/span><\/span>/);
   assert.match(row('RM-3'), / · <span title="\$\? over 2 ended runs, 2 not priced">\$\?<\/span>/, 'none priced: $?, never $0');
   assert.doesNotMatch(row('RM-4'), /\$/, 'no ended run: no $');

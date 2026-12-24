@@ -120,15 +120,15 @@ test('fold: a merge resets the episode (no flag after it until a threshold is cr
   assert.equal(stuckOf(rs, [], POL, T0 + 10 * H, { past: true }).flag, null);
 });
 
-test('roadmap: derive carries the fold (policy.stuck from the world) and road show prints "n rounds, d days, k stopped in a row"', () => {
+test('roadmap: derive carries the fold (policy.stuck from the world); road show prints "n rounds without a merge, the first d d ago, k stopped in a row", and of a past item nothing', () => {
   const rs = [run(0, 'stopped'), run(2, 'stopped'), run(4, 'stopped')];
   const items = Object.fromEntries(rs.map(r => [r.id, r]));
   const node = { id: 'RM-7', kind: 'item', title: 'water picture', state: 'open', links: ['lane:water'], stages: [] };
-  const W = worldOf({ now: T0 + 50 * H, items, policy: { stuck: { stopped_rounds: 3 } } });
-  const d = derive(node, W);
+  const W = worldOf({ now: T0 + 40 * H, items, policy: { stuck: { stopped_rounds: 3 } } });
+  const d = derive(node, W), show = o => renderItem({ ...node, ...d, ...o, flags: { claimed: null, drift: [], idle: null, gone: [] }, children: [] }).join('\n');
   assert.equal(d.stuck.flag.ts, iso(T0 + 5 * H));
-  const lines = renderItem({ ...node, ...d, flags: { claimed: null, drift: [], idle: null, gone: [] }, children: [] });
-  assert.ok(lines.some(l => /3 rounds, 2 days, 3 stopped in a row - STUCK since 2030-01-06T13:00Z: 3 stopped in a row/.test(l)), lines.join('\n'));
+  assert.match(show(), /\n {6}3 rounds without a merge, the first 2 d ago, 3 stopped in a row - STUCK since 2030-01-06T13:00Z: 3 stopped in a row\n/, 'days rounded as in "ended stopped 1 d ago" above it: 40 hours are 2');
+  assert.doesNotMatch(show({ phase: 'past', stuck: { ...d.stuck, flag: null } }), /in a row/);
   const off = derive(node, worldOf({ now: T0 + 50 * H, items, policy: { stuck: { stopped_rounds: 0, runs_without_merge: 0, days_without_merge: 0 } } }));
   assert.equal(off.stuck.flag, null, 'every threshold 0 = no flag');
 });
@@ -183,7 +183,7 @@ test('gate: an open flag is the fact stuck:RM-n; the wake text carries the last 
   stuckSweep(state, [flagged()]);
   assert.deepEqual(stuckProbe(state)(), ['stuck:RM-7']);
   const w = stuckWake(state, 'changed: stuck:RM-7');
-  assert.match(w, /RM-7 stuck \(3 stopped in a row; 3 rounds, 2 days, 3 stopped in a row\); last stops:\n {2}RUN-1 .*: a\n {2}RUN-2 .*: b\n {2}RUN-3 .*: c/);
+  assert.match(w, /RM-7 stuck \(3 stopped in a row; 3 rounds without a merge, the first 2 d ago, 3 stopped in a row\); last stops:\n {2}RUN-1 .*: a\n {2}RUN-2 .*: b\n {2}RUN-3 .*: c/);
   assert.equal(stuckWake(state, 'changed: run:RUN-9'), '', 'no stuck fact in the wake = no lines');
 });
 
@@ -298,10 +298,10 @@ test('S4a: the stuck notice, the wake text and the review brief\'s first line ca
   const W = worldOf({ now: T0 + 10 * H, items: Object.fromEntries(rs.map(r => [r.id, r])), policy: { stuck: POL } }), n = { ...node, ...derive(node, W) };
   const clause = 'since the last merge 3 ended runs, 1.2M tokens, $3';
   const { state } = sandbox(), { notices } = stuckSweep(state, [n]);
-  assert.ok(notices[0].body.startsWith(`RM-7 water picture: 3 rounds, 0 days, 3 stopped in a row; ${clause}. Further rounds`), notices[0].body);
+  assert.ok(notices[0].body.startsWith(`RM-7 water picture: 3 rounds without a merge, the first 0 d ago, 3 stopped in a row; ${clause}. Further rounds`), notices[0].body);
   assert.equal(readStuck(state)['RM-7'].cost, clause);
   const w = stuckWake(state, 'changed: stuck:RM-7');
-  assert.ok(w.includes(`RM-7 stuck (3 stopped in a row; 3 rounds, 0 days, 3 stopped in a row; ${clause}); last stops`), w);
+  assert.ok(w.includes(`RM-7 stuck (3 stopped in a row; 3 rounds without a merge, the first 0 d ago, 3 stopped in a row; ${clause}); last stops`), w);
   const b = reviewBrief('RM-7', n, reach(node, W).runs).split('\n');
-  assert.equal(b[2], `RM-7 water picture is stuck: 3 stopped in a row; 3 rounds, 0 days, 3 stopped in a row; ${clause}; last merge never.`);
+  assert.equal(b[2], `RM-7 water picture is stuck: 3 stopped in a row; 3 rounds without a merge, the first 0 d ago, 3 stopped in a row; ${clause}; last merge never.`);
 });
