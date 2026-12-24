@@ -155,6 +155,7 @@ test('a parked lane holds its item while work is left and nobody took the lane o
   assert.deepEqual([d.row, d.status, d.phase, d.why], [3, 'parked', 'present', 'L:a parked: handed over'], 'S2 is left');
   assert.deepEqual(st(node(['lane:a', 'branch:feat/a']), W({ items: [own, s1], branches: on })), [4, 'shipped', 'past'], 'its work is on main: nothing is left to hold');
   assert.deepEqual(st(node(['lane:a']), W({ items: [own, s1] })), [11, 'shipped', 'past'], 'every stage done, no branch linked: the same');
+  assert.deepEqual(st(node(['lane:a'], two), W({ items: [own, s1, runRec('RUN-2', 'a', { state: 'queued', stage: 'S2', start: 0.1 })] })), [7, 'building', 'present'], 'a run queued in it starts by itself, the park does not stop it');
   // home b reads home a's lane x as a/x; its own lane x is another lane
   const theirs = [park('L:a/x', 'x', 5), runRec('RUN-a-1', 'a/x', { stage: 'S1', start: 7, end: 6 })], here = (start, o) => runRec('RUN-b-1', 'x', { stage: 'S9', start, end: start - 0.5, ...o });
   const at = (...more) => st(node(['lane:a/x'], two), W({ home: 'b', items: [...theirs, ...more] })).slice(0, 2);
@@ -184,8 +185,9 @@ test('derive rows 4-5: every branch / DLV at the target = shipped; on main but t
   // road-hardening S1: a reverted deliverable (state done) is off main: neither row 4 nor row 5, whatever its branch says in git
   const rv = { commit: 'abcdef0123456789', at: iso(NOW - DAY), why: 'broke main' };
   assert.deepEqual(st(node(['dlv:DLV-1', 'dlv:DLV-2']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { reverted: rv }), dlvRow('DLV-2', 'feat/d', 'installed')], install: true })), [8, 'built', 'present'], 'one reverted: not shipped');
-  const q = runRec('RUN-5', 'a', { state: 'queued', start: 0.1 });
-  assert.deepEqual(st(node(['branch:feat/a', 'lane:a']), W({ items: [q], branches: br })), [4, 'shipped', 'past'], 'row 4 beats a queued run');
+  // 24 December: with the last stage on main and the next one queued an item read shipped, for up to 56 minutes a time
+  const q = runRec('RUN-5', 'a', { state: 'queued', start: 0.1 }), next = items => derive(node(['branch:feat/a', 'lane:a']), W({ items, branches: br }));
+  assert.deepEqual([next([q]), next([q, runRec('RUN-4', 'a', { stage: 'S1' })])].map(d => [d.row, d.status, d.why]), [[6, 'queued', 'queued: RUN-5'], [7, 'building', 'queued: RUN-5; 1 earlier run']], 'a queued run beats row 4');
   const d5 = derive(node(['branch:feat/a', 'branch:feat/b']), W({ branches: br, install: true }));
   assert.deepEqual([d5.row, d5.status, d5.phase], [5, 'merged', 'present']);
   assert.match(d5.why, /not installed/);

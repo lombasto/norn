@@ -22,6 +22,7 @@ import { asksOwner } from './qshown.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { wentOnAs } from './closure.mjs';
 import { openStages } from './planned.mjs';
+import { isLandingStage } from './usageguard.mjs';
 import { dayWord, localDay } from './clock.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
@@ -270,7 +271,8 @@ export function reach(node, W) {
  * Row 10 covers every started run set that is not all DONE: the SPEC names the newest-ended-without-DONE case; a stage still planned
  * or an older stall is the same "started, not finished" (D4 idle flags the stall); so is every linked branch on main with a declared
  * stage no run carried (DEC-a-790), started or not - its why adds the branches on main. Row 3 is what holds an item: a question of yours
- * holds it whatever else is done, a parked lane only the work that is left (after rows 4 and 5). kids: its derived items (treeOf). Pure.
+ * holds it whatever else is done, a parked lane only the work that is left (after rows 4 and 5). Rows 6 and 7 come before all three of them: a queued
+ * run starts by itself, a park does not stop it. kids: its derived items (treeOf). Pure.
  */
 export function derive(node, W, kids = []) {
   const { L, runs, branches, settled, open, merges } = reach(node, W), now = W.now;
@@ -293,11 +295,14 @@ export function derive(node, W, kids = []) {
     const ps = ran.filter(s => counts(d, s) && isPart(d.word, wordOf(s)) && !declared.some(x => x.word === wordOf(s)));
     return { key: d.key, lane: d.lane, runs: ps.reduce((n, s) => n + s.runs, 0), state: 'planned', ...(ps.length ? { parts: partWords(ps) } : {}) };
   });
-  const stages = [...ran, ...planned], finished = !planned.length && !ran.some(s => s.on_main === false), done = stages.filter(s => s.state === 'done'), left = stages.filter(s => !['done', 'dropped'].includes(s.state));
+  // the newest stage whose worker said how it stands: stopped or handed off with nothing merged since, the item is not finished either. A stop with no start on record says nothing once its commit is on main
+  const said = ran.filter(s => s.settled || SPOKEN.includes(s.state)).reduce((a, s) => (a && Date.parse(a.ts) >= Date.parse(s.ts) ? a : s), null), by = said && W.items[said.run];
+  const halted = ['stopped', 'handoff'].includes(said?.state) && !isLandingStage(by.data.stage) && ![...merges, ...branches.map(b => b.on_main_ts)].some(t => t > Date.parse(said.ts)) && !(madeCommit(by, W.own(by.id)) === null && W.sha(by.end?.head) === true);
+  const stages = [...ran, ...planned], finished = !planned.length && !halted && !ran.some(s => s.on_main === false), done = stages.filter(s => s.state === 'done'), left = stages.filter(s => !['done', 'dropped'].includes(s.state));
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open'), asks = qOpen.filter(id => W.asks(W.items[id]));
   const parked = L.lane.filter(l => holds(l, W)), parkWords = parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`);
-  const over = finished && done.length > 0 && !left.length && !B.length && !queued.length;   // row 11's shipped, with nothing behind it for a parked lane to hold
+  const over = finished && done.length > 0 && !left.length && !B.length;   // row 11's shipped, with nothing behind it for a parked lane to hold
   const shaOk = L.sha.filter(s => W.sha(s) === true);
   const ago = ts => Math.round((now - ts) / DAY);
   const ids = xs => xs.map(r => r.id).join(', ');
@@ -305,12 +310,13 @@ export function derive(node, W, kids = []) {
   if (node.state === 'dropped' || node.dropped) { row = 1; status = 'dropped'; const d = node.dropped || {}; why = `dropped${d.by ? ' by ' + d.by : ''}: ${d.why ?? ''}${d.ref ? ` (${d.ref})` : ''}`; }
   else if (live.length) { row = 2; status = 'building'; why = `${plural(live.length, 'run')} live: ${ids(live)}`; }
   else if (asks.length) { row = 3; status = 'waiting'; why = [`open ${asks.join(', ')}`, ...parkWords].join('; '); }
+  // with its last stage on main and the next one queued an item read shipped, for up to 56 minutes a time (24 December)
+  else if (queued.length && !started.length) { row = 6; status = 'queued'; why = `queued: ${ids(queued)}`; }
+  else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads started (row 10)
   else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
   else if (finished && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
   else if (parked.length && !over) { row = 3; status = 'parked'; why = parkWords.join('; '); }
-  else if (queued.length && !started.length) { row = 6; status = 'queued'; why = `queued: ${ids(queued)}`; }
-  else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
     const d = B.filter(b => b.dlv && (b.state === 'done' || b.state === 'unknown')); row = 8; status = 'built';
     // road-hardening S1: a reverted DLV (merged, then reverted on main) is named as such; the rest keep their DONE words

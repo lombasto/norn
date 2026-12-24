@@ -139,7 +139,21 @@ test('a lane carrying stages one after another: an EARLIER merge never marks a l
   const d = derive(node(['lane:a'], ['S1 plan', 'S2 build', 'S3 more']), Wl({ items: [S1, S2d, S3], dlv: [dlvRow('DLV-1', [1.2])], scan: { 'RUN-3': { own: 1, on_main: 'no' } } }));
   const s3 = d.stages.find(s => s.key === 'S3');
   assert.equal(s3.state, 'stopped'); assert.equal(s3.settled, undefined);
-  assert.deepEqual(d.progress, { done: 3, total: 4 }, 'S1, S2 and the branch; not S3');   // row 4 (a branch on main, no planned stage) is today's rule, apart
+  assert.deepEqual([d.status, d.progress], ['started', { done: 3, total: 4 }], 'S1, S2 and the branch; not S3');
+});
+
+// 24 December: with every branch on main and no declared stage left an item read shipped while its newest stage had stopped or handed off: 20 times in six weeks here, for up to 6 days,
+// and every one of them went on
+test('every branch on main, and the newest stage stopped or handed off with nothing merged since: started, that run named', () => {
+  const at = (r, { merged = 1.2, dlv = {}, scan = {}, shas = {} } = {}) => { const d = derive(node(['lane:a']), worldOf({ now: NOW, items: Object.fromEntries([S1, r].map(x => [x.id, x])), dlv: [{ ...dlvRow('DLV-1', [merged]), ...dlv }], scan, shas })); return [d.row, d.status, d.why]; };
+  const S2of = (out, o) => ended('RUN-2', 'S2', out, { start: 1, end: 0.4, head: HEAD, ...o }), shipped = [4, 'shipped', '1 branch on main'];
+  for (const [out, w] of [['stopped', 'ended stopped'], ['handoff', 'handed off']]) assert.deepEqual(at(S2of(out), { scan: { 'RUN-2': { own: 1, on_main: 'no' } } }), [10, 'started', `RUN-2 ${w} 0 d ago`]);
+  assert.deepEqual(at(S2of('stopped', { head: BASE })), [10, 'started', 'RUN-2 ended stopped 0 d ago'], 'a plan that stopped without a commit');
+  assert.deepEqual(at(S2of('stopped'), { merged: 0.2 }), shipped, 'its lane merged after it');
+  assert.deepEqual(at({ ...S2of('stopped', { head: BASE }), data: { lane: 'b', stage: 'S2', base: BASE } }, { dlv: { state: 'done', merges: [], superseded: { by: 'DLV-9', at: iso(NOW - 0.2 * DAY) } } }), shipped, 'the work of the item reached main after it by another deliverable');
+  assert.deepEqual(at({ ...S2of('stopped'), state: 'killed' }), shipped, 'a killed run says nothing of its stage');
+  for (const step of ['MERGE', 'resolve']) assert.deepEqual(at(ended('RUN-2', step, 'stopped', { start: 1, end: 0.4, head: BASE })), shipped, 'a merge step that found nothing left to do');
+  assert.deepEqual(at(S2of('stopped', { base: null }), { shas: { [HEAD]: true } }), shipped, 'an old run without its start on record, its commit on main');
 });
 
 test('a stopped stage whose work is NOT on main reads as today: stopped, row 10, its run named, one stopped in a row', () => {
