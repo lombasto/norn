@@ -174,12 +174,12 @@ test('dashboard Settings: a Notifications row - backend, which events ping, batc
     assert.match(html, /id="nav-notify" data-setcat="notify" data-basic="1"/); assert.match(html, /id="set-notify" data-basic="1"/);
     // the list is the senders' own (the tick's and the beat's notices, the chat's approval): it named a question, a red main and a crashed run, which send nothing
     const rows = page => /<ul class="small ping-events">(.*?)<\/ul>/s.exec(page)[1].replace(/<li>/g, '\n').replace(/<[^>]+>/g, '').trim().split('\n');
-    assert.deepEqual(rows(html), ['Merged work - at once',
+    assert.deepEqual(rows(html), ['Merged work, a PR that a merge run opened - at once',
       'A login needed, all queued work held, a run that does not pause, lost runs, a stuck item, a damaged record file, mail with no answer - at once, high',
-      'A chat approval you did not answer in time - at once', 'Usage alarms, opened PRs - batched: one digest every 2 h']);
+      'A chat approval you did not answer in time - at once', 'Usage alarms, a PR that the tick opened - batched: one digest every 2 h']);
     assert.match(html, /A question to you sends none: it waits in the Inbox/);
     const pushed = { ...d, settings: d.settings.map(s => (s.key === 'policy.guard.push' ? { ...s, value: true } : s)) };
-    assert.deepEqual(rows(renderTab('settings', pushed, { project: 'kestrel', setCat: 'notify' })).slice(3), ['Usage alarms - at once', 'Opened PRs - batched: one digest every 2 h'], 'with usage alarms pushed to the phone');
+    assert.deepEqual(rows(renderTab('settings', pushed, { project: 'kestrel', setCat: 'notify' })).slice(3), ['Usage alarms - at once', 'A PR that the tick opened - batched: one digest every 2 h'], 'with usage alarms pushed to the phone');
     const r = await f.post('/api/notify-test', { project: 'kestrel' });
     assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.sent, true);
     assert.equal(sent.length, 1); assert.equal(sent[0].body.topic, 'norn-dashsecretdashsecret'); assert.match(sent[0].body.title, /test/i);
