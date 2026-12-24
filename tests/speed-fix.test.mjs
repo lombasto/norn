@@ -176,7 +176,7 @@ test("the check-in's digest lists the open breaches of the machine's breach log"
   fs.writeFileSync(file, [row('open', '/api/lanes starts'), row('open', '/api/guard log_reads'), row('clear', '/api/guard log_reads')].join('\n') + '\n');
   const g = () => null;
   const dg = digest(S, {}, { now: Date.parse('2026-12-06T11:00:00Z'), git: g, dlv: [], speedFile: file });
-  assert.deepEqual(dg.sections.speed, [{ budget: '/api/lanes starts', route: '/api/lanes', value: 2, worst: 2, limit: 0, unit: 'n', since: at, words: '/api/lanes: 2 process starts (budget 0)' }]);
+  assert.deepEqual(dg.sections.speed, [{ budget: '/api/lanes starts', route: '/api/lanes', value: 2, worst: 2, limit: 0, unit: 'n', since: at, words: '/api/lanes: 2 process starts when last measured (budget 0)' }]);
   assert.equal(digest(S, {}, { now: Date.parse('2026-12-06T11:00:00Z'), git: g, dlv: [], speedFile: path.join(d, 'none.jsonl') }).sections.speed, undefined, 'no breach: no section');
 });
 
@@ -187,7 +187,7 @@ test('a fix lane goes to the breach the Inbox leads with: a route at 11x its tim
     fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), row('/api/guard starts', 1, 0, 'n') + row('/api/lanes p95_ms', 2300, 200, 'ms'));
     await f.restart();
     const i = (await f.get('/api/inbox?project=kestrel')).data.items.find(x => x.type === 'speed');
-    assert.deepEqual([i.budget, i.target, i.others], ['/api/lanes p95_ms', '/api/lanes p95_ms', ['/api/guard: 1 process start (budget 0)']]);
+    assert.deepEqual([i.budget, i.target, i.others], ['/api/lanes p95_ms', '/api/lanes p95_ms', ['/api/guard: 1 process start when last measured (budget 0)']]);
   } finally { await f.done(); }
 });
 

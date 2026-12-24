@@ -224,7 +224,8 @@ export function speedwatch(o = {}) {
   // reads the value now, the worst and under_since back). The clear counts judged windows only (slow-now S1: a thin window counted as
   // under, so 24 h of them cleared a breach over all along): a judged window over resets it, a judged window under starts or advances it,
   // and a window that is not judged (no answer, or fewer than the open test needs) neither clears nor keeps, nor resets the clock.
-  // over_now: this window is over (the strip's word reads it); any other window, a thin one too, makes it false
+  // over_now: this window is over (the strip's word reads it); any other window, a thin one too, makes it false. judged: this window judged it, so
+  // its value is the value now (speedfix.mjs breachWords)
   function judge(v, t, at) {
     const b = open.get(v.budget), row = { budget: v.budget, route: v.route, value: v.value, limit: v.limit, unit: v.unit };
     const still = () => { if (t - b.last_still < B.alert.still_h * H) return; b.last_still = t; append({ ev: 'still', at, ...row, worst: b.worst, since: b.since, under_since: b.under_since ? new Date(b.under_since).toISOString() : null }); };
@@ -232,7 +233,7 @@ export function speedwatch(o = {}) {
       if (!b) { open.set(v.budget, { ...row, worst: v.value, since: at, under_since: null, last_still: t, last_over: t, over_now: true }); append({ ev: 'open', at, ...row, since: at }); }
       else { Object.assign(b, { value: v.value, worst: Math.max(b.worst, v.value), under_since: null, last_over: t, over_now: true }); still(); }
     } else if (b) {
-      b.over_now = false; if (v.value === null) return;
+      Object.assign(b, { over_now: false, judged: v.judged }); if (v.value === null) return;
       Object.assign(b, { value: v.value, under_since: v.judged ? b.under_since ?? t : b.under_since });
       if (v.judged && t - b.under_since >= B.alert.clear_h * H) { open.delete(v.budget); append({ ev: 'clear', at, ...row, since: b.since }); } else still();
     }

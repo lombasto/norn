@@ -210,7 +210,7 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl; it
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual(sp, { state: 'ok', worst: null }, 'nothing over now: no worst (slow-now S2)');
     const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
-    assert.equal(row?.title, '/api/lanes p95_ms 2300 ms (budget 200 ms)', JSON.stringify(row));
+    assert.equal(row?.title, '/api/lanes p95_ms 2300 ms when last measured (budget 200 ms)', JSON.stringify(row));
     assert.deepEqual([row.value, row.worst, row.limit, row.since], [2300, 2300, 200, at], 'the Inbox row still leads with the open breach');
     const sw = f.app.speed; for (let i = 0; i <= BUDGETS.alert.min_answers; i++) sw.answer('/api/lanes', { ms: 900, bytes: 100, starts: 0, log_reads: 0 });
     sw.evaluate({ count: 0, p99: 0, max: 0, over: 0 });
@@ -288,8 +288,8 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), o
     await f.restart();
     const items = (await f.get('/api/inbox?project=kestrel')).data.items.filter(i => i.type === 'speed');
     assert.equal(items.length, 1, JSON.stringify(items));
-    assert.deepEqual([items[0].title, items[0].since, items[0].more], ['/api/lanes p95_ms 2300 ms (budget 200 ms)', at, ' and 1 more budget, not over now']);   // after a restart nothing is measured yet
-    assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms (budget 1000 ms)']);
+    assert.deepEqual([items[0].title, items[0].since, items[0].more], ['/api/lanes p95_ms 2300 ms when last measured (budget 200 ms)', at, ' and 1 more budget, not over now']);   // after a restart nothing is measured yet
+    assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms when last measured (budget 1000 ms)']);
     const ib = (await f.get('/api/inbox?project=kestrel')).data;
     assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')) + 1, 'the speed row is one need, not one per budget');
     assert.equal(needsYou(items), 1);
@@ -402,6 +402,17 @@ test('an open breach over now on a judged window: strip() says slow and names it
   } finally { await sw.stop(); }
 });
 
+// live: "5 of them over now" stood above a list that gave 11 of 18 budgets a value "now" over the budget; one of those values was 17 days old
+test('a breach says "now" for the value of a window that judged it; with no answer or too few it says when last measured', async () => {
+  const { sw, ask, next } = slowNow(), said = () => { sw.evaluate(QUIET); return breachWords(sw.breaches().find(b => b.budget === P95)); };
+  try {
+    ask(N + 1, 200); sw.evaluate(QUIET); next(); ask(N, 60); assert.equal(said(), '/api/strip p95_ms 60 ms now, worst 200 ms (budget 50 ms)', 'over now');
+    next(); assert.equal(said(), '/api/strip p95_ms 60 ms when last measured, worst 200 ms (budget 50 ms)', 'no answer in the window');
+    ask(4, 90); assert.equal(said(), '/api/strip p95_ms 90 ms when last measured, worst 200 ms (budget 50 ms)', '4 answers judge nothing');
+    next(); ask(N, 10); assert.equal(said(), '/api/strip p95_ms 10 ms now, worst 200 ms (budget 50 ms)', 'judged under');
+  } finally { await sw.stop(); }
+});
+
 test('two open breaches, only one over now: the word names that one', async () => {
   const { sw, ask, word, next } = slowNow();
   try {
@@ -454,10 +465,10 @@ test('only a time over now puts "slow" in the header: log reads over a budget of
   try {
     read(); sw.evaluate(QUIET);
     assert.deepEqual(sw.breaches().map(b => [b.budget, b.over_now]), [['other log_reads', true]]);
-    assert.deepEqual([word(), breachWords(leadOf(sw.breaches()))], ['ok', 'other: 2 log reads (budget 0)']);
+    assert.deepEqual([word(), breachWords(leadOf(sw.breaches()))], ['ok', 'other: 2 log reads now (budget 0)']);
     next(); read(); ask(N + 1, 60); sw.evaluate(QUIET);
     assert.deepEqual([word(), leadOf(sw.breaches()).budget], [P95, P95], '60 ms over a budget of 50 leads two log reads over one of 0');
-    for (const v of sw.evaluate(QUIET).filter(x => x.unit === 'n')) assert.match(breachWords({ ...v, value: 2, worst: 5, limit: 1 }), /^(\/api\/[\w/]+|other|The dashboard): 2 [a-z ]+s now, worst 5 \(budget 1\)$/, v.budget);
+    for (const v of sw.evaluate(QUIET).filter(x => x.unit === 'n')) assert.match(breachWords({ ...v, value: 2, worst: 5, limit: 1 }), /^(\/api\/[\w/]+|other|The dashboard): 2 [a-z ]+s (now|when last measured), worst 5 \(budget 1\)$/, v.budget);
   } finally { await sw.stop(); }
 });
 

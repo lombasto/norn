@@ -34,10 +34,11 @@ export function openBreaches(file) {
 }
 // what a count (unit n) counts
 const COUNTED = { starts: 'process start', log_reads: 'log read', loop_over: 'stall', lock_sleeps: 'lock wait', parity: 'store drift' };
-/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/guard: 2 process starts (budget 0)" */
+/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/guard: 2 process starts now (budget 0)".
+ *  now: over in the watcher's present window, or judged there; a row read back from the log, and one whose window has no or too few answers, holds an older value */
 export function breachWords(b) {
   const who = b.route ?? 'The dashboard', k = b.budget.replace(`${b.route} `, ''), of = COUNTED[k], u = b.unit === 'n' || !b.unit ? '' : ' ' + b.unit;
-  return `${who}${of ? `: ${b.value} ${of}${b.value === 1 ? '' : 's'}` : ` ${k} ${b.value}${u}`}${b.worst > b.value ? ` now, worst ${b.worst}${u}` : ''} (budget ${b.limit}${u})`;
+  return `${who}${of ? `: ${b.value} ${of}${b.value === 1 ? '' : 's'}` : ` ${k} ${b.value}${u}`} ${b.over_now || b.judged ? 'now' : 'when last measured'}${b.worst > b.value ? `, worst ${b.worst}${u}` : ''} (budget ${b.limit}${u})`;
 }
 
 // a refresher step's module (server.mjs refresh: `agents`, `spend`, then per project `deliverables <p>`, `plan <p>` and `<route module> <p>`)
