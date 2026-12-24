@@ -162,7 +162,7 @@ export function speedwatch(o = {}) {
       requests: names((o.inFlight?.() ?? []).filter(near).map(r => r.url)), steps: names(steps.filter(ran).map(x => x.name)),
       waiting: names(steps.filter(x => near(x) && !ran(x)).map(x => x.name)) };
     o.onStall?.(row);
-    if (s.mine) { ownStalls.push({ ...row, t: now() }); if (ownStalls.length > 100) ownStalls.shift(); }   // D2: what a loop breach names as its cause (speedfix.mjs causeOf)
+    if (s.mine && evaluated !== null) { ownStalls.push({ ...row, t: now() }); if (ownStalls.length > 100) ownStalls.shift(); }   // D2: what a loop breach names as its cause (speedfix.mjs causeOf); the start's minute is judged by no budget (evaluate), so it causes none
   }
   /** run one refresher step (fn) under its name: a stall in its sync part (s1: fn returned) names it in `steps`, one later in its span
    *  (until its promise settles) in `waiting` */

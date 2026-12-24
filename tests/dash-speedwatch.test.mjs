@@ -168,6 +168,18 @@ test('a step waiting on a promise through a planted block is not in steps, a ste
   } finally { await sw.stop(); }
 });
 
+// no budget judges the minute of the start, yet its block stood as the cause of a breach open since before the restart, and a fix run was queued on it
+test('a block in the minute of the start is in the stall log and is no cause of an open breach; the same block a minute later is', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
+  const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu, onStall: r => rows.push(r.steps) });
+  const block = async () => { sw.step('blocks', () => { const a = performance.now(); while (performance.now() - a < 300) { /* the planted block */ } }); pt += 310; cpu += 300; await new Promise(r => setTimeout(r, 20)); sw.check(); };
+  const cause = () => causeOf({ budget: 'loop_max_ms', route: null }, sw.causes()).cause?.steps ?? null;
+  try {
+    await block(); t += MIN; sw.evaluate(); assert.deepEqual([rows, cause()], [[['blocks']], null]);
+    await block(); assert.deepEqual([rows, cause()], [[['blocks'], ['blocks']], ['blocks']]);
+  } finally { await sw.stop(); }
+});
+
 // row 3: a breach clears after 24 h of windows that judged it under, not 24 h of no value: a KB budget nobody asks is not under
 test('a KB breach whose route gets no answer for 25 h is still open; 24 h of judged windows under clear it', async () => {
   let t = Date.parse('2026-12-01T10:00:00Z');
