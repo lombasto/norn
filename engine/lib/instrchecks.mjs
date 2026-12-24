@@ -173,6 +173,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     subject: `${lc(file)}|${(o.said ?? msg).replace(/\d+/g, '#')}`, row: r?.id ?? undefined, fix: { tier: !root || under(file, root) ? 'card' : 'flag', action: fix, kind: severity === 'info' ? CHECKS[check].info ?? CHECKS[check].fix.kind : CHECKS[check].fix.kind, ways: CHECKS[check].fix.ways } }); out.push(f); return f; };
   const hand = rows.filter(r => r.exists !== false && !r.generated && T(r) != null);
   const byPath = new Map(rows.map(r => [lc(r.path), r]));
+  // a file the project's git does not hold is on this computer alone: no lane worktree, CI or other clone gets it, so no advice may leave a rule only there. No git: false for all
+  let inGit = null;
+  const loose = f => { inGit ??= new Set(((root && gitOut(root, ['ls-files', '--cached', '-z'])) || '').split('\0').filter(Boolean).map(x => lc(path.join(root, x)))); return inGit.size > 0 && !inGit.has(lc(f)); };
 
   // ---- memory: 1-6 ----
   const idx = hand.find(r => r.kind === 'memory'), topics = hand.filter(r => r.kind === 'memory-topic');
@@ -198,9 +201,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     if (noFm.length) add(5, 'low', idx, 1, `${noFm.length} topic file(s) lack \`type\` or \`modified\`: ${noFm.slice(0, 5).map(r => r.name).join(', ')}${noFm.length > 5 ? ', ...' : ''}`, 'add `type` and `modified` to each topic file\'s frontmatter', { also: noFm.map(r => r.path) });
     const fb = topics.filter(r => frontOf(T(r)).meta.type === 'feedback').length;
     if (fb) add(5, 'info', idx, 1, `${fb} feedback topic file(s) of ${topics.length}`, 'feedback that became a rule moves to a repo file');
-    // 6: a memory line that shares a 7-word run with a repo file (two sources drift)
+    // 6: a memory line that shares a 7-word run with a repo file (two sources drift); of two files that hold the rule the one in git is its place
     const shingles = new Map();
-    for (const r of hand.filter(x => ['repo', 'import', 'rule', 'rules', 'checkin_extra'].includes(x.kind)))
+    for (const r of hand.filter(x => ['repo', 'import', 'rule', 'rules', 'checkin_extra'].includes(x.kind)).sort((a, b) => loose(a.path) - loose(b.path)))
       for (const { n: ln, text: l } of proseLines(T(r))) { const w = words(l); for (let i = 0; i + SHINGLE <= w.length; i++) { const k = w.slice(i, i + SHINGLE).join(' '); if (!shingles.has(k)) shingles.set(k, { r, ln }); } }
     for (const r of [idx, ...topics.filter(x => x.chars <= 64 * 1024)]) {
       for (const { n: ln, text: l } of proseLines(T(r))) {
@@ -254,8 +257,11 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
       for (;;) { const f = path.join(d, 'AGENTS.md'); if (isFile(f)) { sum += fs.statSync(f).size; if (lc(f) !== lc(r.path)) chain.push(f); } if (lc(d) === lc(root) || !under(d, root)) break; d = path.dirname(d); }
       if (sum > 32 * 1024) add(10, 'high', r, 1, `the Codex chain for a launch here is ${(sum / 1024).toFixed(1)} KiB: past 32 KiB the tail is dropped silently`, 'cut the chain under 32 KiB (move long parts to on-demand files)', { also: chain });
       const c = path.join(path.dirname(r.path), 'CLAUDE.md');
-      if (isFile(c) && !importRefs(readText(c), c, home).some(x => lc(x.abs) === lc(r.path)) && !importRefs(T(r) || '', r.path, home).some(x => lc(x.abs) === lc(c)))
-        add(11, 'medium', byPath.get(lc(c)) || c, 1, 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources', 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines', { also: [r.path] });
+      if (isFile(c) && !importRefs(readText(c), c, home).some(x => lc(x.abs) === lc(r.path)) && !importRefs(T(r) || '', r.path, home).some(x => lc(x.abs) === lc(c))) {
+        const said = 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources', local = loose(r.path) && !loose(c);
+        add(11, 'medium', byPath.get(lc(c)) || c, 1, local ? `${said}. AGENTS.md is not in git: a new lane worktree, CI and other clones do not get it` : said,
+          local ? 'delete AGENTS.md once CLAUDE.md has every rule of it that still applies, or put AGENTS.md in git first' : 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines', { also: [r.path], said });
+      }
     }
     const claudeRoot = [path.join(root, 'CLAUDE.md'), path.join(root, '.claude', 'CLAUDE.md')].find(isFile);
     if (claudeRoot && !isFile(path.join(root, 'AGENTS.md'))) add(12, 'medium', byPath.get(lc(claudeRoot)) || claudeRoot, 1, 'a Claude-only root file and no AGENTS.md: other harnesses get none of it', 'move the shared rules to AGENTS.md; CLAUDE.md = `@AGENTS.md`');

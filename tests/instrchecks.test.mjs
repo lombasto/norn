@@ -144,6 +144,18 @@ test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain,
   assert.ok(by(staticChecks(discover(c.p, { home: c.home, git: false }), { project: c.p, home: c.home, items: {} }), 12).length === 1);
 });
 
+// AGENTS.md was ignored by git and missing in 55 of 105 lane worktrees; "make CLAUDE.md `@AGENTS.md`" would have left those, CI and every other clone with no rules
+test('checks 6 and 11: of a CLAUDE.md in git and an AGENTS.md that is not, the second is the one to go (or to put in git first), and a memory line is to point to the first; both in git: the import', () => {
+  const { p, repo, home, mem } = fx({ claudeOnly: true }), said = () => { const f = staticChecks(discover(p, { home, git: false }), { project: p, home }); return [...by(f, 11), ...by(f, 6)].map(x => [x.id, x.why.replace(/ \(.*\)/, ''), x.fix.action]); };
+  for (const n of ['AGENTS.md', 'CLAUDE.md']) w(path.join(repo, n), `# ${n}\nRule: ${RULE}.\n`);
+  w(path.join(repo, '.gitignore'), '/AGENTS.md\n'); w(path.join(mem, 'MEMORY.md'), `- Notes: ${RULE}\n`); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'rules');
+  const [[id, ...twin], [, ...line]] = said(), two = 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources';
+  assert.deepEqual(twin, [`${two}. AGENTS.md is not in git: a new lane worktree, CI and other clones do not get it`, 'delete AGENTS.md once CLAUDE.md has every rule of it that still applies, or put AGENTS.md in git first']);
+  assert.deepEqual(line, ['MEMORY.md:1 restates CLAUDE.md:2', 'keep the rule in CLAUDE.md; let the memory line point to it']);
+  git(repo, 'add', '-f', 'AGENTS.md');
+  assert.deepEqual(said(), [[id, two, 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines'], [said()[1][0], 'MEMORY.md:1 restates AGENTS.md:2', 'keep the rule in AGENTS.md; let the memory line point to it']]);
+});
+
 test('prose checks 14-19 and agents / hooks / harness checks 21-23 (keys only, never a hook value)', () => {
   const { p, home, items } = fx();
   const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items, harness: [{ family: 'claude', label: 'Claude Code', verified: { version: '2.1.314', date: '2026-11-13' } }, { family: 'codex', label: 'Codex' }], versions: { claude: '2.1.400' } });
