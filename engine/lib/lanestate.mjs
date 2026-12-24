@@ -40,7 +40,7 @@ import { ofPlan, planHold } from './proposals.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
-import { answerOf, mergeLatch, mergeRounds, landedRuns, carries, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
+import { answerOf, mergeRounds, landedRuns, carries, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { loadMqWhy } from './mqwhy.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, LIVE, endMs, runEnd, stopOf } from './runchain.mjs';
@@ -108,6 +108,8 @@ const asksYou = (q, now) => !!q.data?.owner_only && !shapeWaits(q, now), whoAnsw
 // who lets it go: it read "waits for RUN-1916 to merge - Norn resumes it by itself" for 226 min in 8 cases (17 to 21 December). A question is
 // yours only while it is open: answered, the check-in applies it
 const SLOTS = ['kept', 'ceiling', 'reserved', 'share', 'cap', 'busy'];
+// a question the walk's term names, answered since: it holds nothing any more, and what is left of the row does ("Q-1 is answered: it starts at the next fill" stood over a second question)
+const metSince = (t, waits) => { const [, id, state] = /^after q:(\S+?):(\w+)/.exec(t) ?? [], q = waits[id]?.q; return !!q && q.state !== 'open' && !(state === 'applied' && q.state === 'answered'); };
 function queueHold(f, waits, now) {
   const [, id, state] = (['after', 'order'].includes(f.code) && /\b(?:run|dlv|q):(\S+?):(\w+)\b/.exec(f.term)) || [], on = waits[id] ?? {}, lane = f.code === 'collide' && /^collide: \w+(?: \(([^)]*)\))?.*\blane (\S+)/.exec(f.term);
   if (on.kept && state === 'merged') return { why: `${f.text}; ${on.kept.words}`, who: on.kept.who };
@@ -151,7 +153,7 @@ function indexOf(world) {
   for (const m of [ix.runs, ix.dlvs]) for (const a of m.values()) a.sort((x, y) => idNum(x.id) - idNum(y.id));
   // the live runs of other lanes behind a run of this one: each by the runs it continues (carries: the work itself goes on there) or waits for (its gates and
   // inputs, a deliverable by the run that made it: an order between two lanes, no stage of this one) - each as the run it is now (after.mjs follow)
-  const run = id => (id && world.items[id]?.kind === 'run' ? tipOf(world.items, world.items[id]).id : null), made = id => world.dlvs?.[id]?.history.findLast(h => ['create', 'done'].includes(h.ev) && h.data?.run)?.data.run;
+  const run = id => (id && world.items[id]?.kind === 'run' ? tipOf(world.items, world.items[id]).id : null), made = id => madeBy(world.dlvs?.[id]);
   for (const x of live) {
     const from = new Set(CONTINUES.map(k => world.items[x.data[k]]).filter(p => p?.kind === 'run' && p.data?.lane !== x.data.lane).map(p => p.id)), after = x.data.after ?? [];
     const gates = new Set([...after.filter(g => g.kind === 'run').map(g => run(g.id)), ...[...after.filter(g => g.kind === 'dlv').map(g => g.id), ...(x.data.inputs ?? [])].map(d => run(made(d)))].filter(id => id && !from.has(id) && world.items[id].data?.lane !== x.data.lane));
@@ -187,13 +189,18 @@ function keptOf(d, n = null) {
 const NORN_CLEARS = ['busy', 'unpushed', 'after'];
 const skipOf = (d, s) => { const e = s.mq?.[d.data?.branch]; return e && e.kind !== 'held' && ts(e.at) >= Math.max(ts(d.updated), ...workOf(s.runs).map(r => ts(endOf(r)))) ? { words: `its merge is held up: ${short(e.why, 300)}`, who: NORN_CLEARS.includes(e.kind) ? 'Norn' : 'the controller' } : null; };
 const WAIT_IDS = new RegExp(`\\b(?:${['RUN', 'DLV', 'Q'].map(NID).join('|')})\\b`, 'g');
+// the run that finished a deliverable's work, the last of its rounds
+const madeBy = d => d?.history.findLast(h => ['create', 'done'].includes(h.ev) && h.data?.run)?.data.run;
+// what keeps finished work from main that Norn does not clear by itself (w: whereOf's answer for it, runs: its lane's) -> { words, who } | null: parked, refused, left by the merge queue, its PR
+// closed, red or yours to approve. A run queued there to bring it in clears all but the first two
+const keptBy = (w, runs) => (['pr', 'dlv'].includes(w.where) && ![undefined, 'Norn', 'unknown'].includes(w.mover) && (w.parked !== undefined || !runs.some(x => LIVE.includes(x.state) && carries(x.data?.stage))) ? { words: w.what, who: w.mover } : null);
 // what the lane's queued runs wait for, by each id their walk rows name -> { id: { run: the run it is now (after.mjs follow: a queue entry starts under a new
-// id, a hand-off goes on in another), kept: why nothing merges its work (keptOf), q: the question } }
+// id, a hand-off goes on in another), kept: who clears the way of its work to main (keptBy), as its own lane's line has it, q: the question } }
 function waitsOf(world, ix, runs) {
   const out = {};
   for (const r of runs) if (r.state === 'queued') for (const t of world.queue?.rows?.[r.id]?.terms ?? []) for (const id of t.match(WAIT_IDS) ?? []) if (!out[id]) {
-    const i = world.items[id], run = i?.kind === 'run' ? tipOf(world.items, i) : null, a = run?.end?.outcome === 'done' ? answerOf(run, ix.dlvs.get(run.data?.lane) ?? []) : null, d = world.dlvs?.[id] ?? null;
-    out[id] = { run, q: i?.kind === 'question' ? i : null, kept: a && !a.merged ? keptOf(a.d, a.pr.n) : d && !mergeLatch(d)?.merged ? keptOf(d, lastEv(d, ['pr'])?.data?.number) : null };
+    const i = world.items[id], run = i?.kind === 'run' ? tipOf(world.items, i) : null, by = run ?? world.items[madeBy(world.dlvs?.[id])], lane = by?.data?.lane;
+    out[id] = { run, q: i?.kind === 'question' ? i : null, kept: by?.end?.outcome === 'done' ? keptBy(whereOf(by, laneSnap(world, lane, ix, false)), ix.runs.get(lane) ?? []) : null };
   }
   return out;
 }
@@ -202,8 +209,8 @@ function waitsOf(world, ix, runs) {
  *  of the same name; copied: that home's newest record here), the tick's archive
  *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none), the auth episodes (world.auth: authguard.mjs
  *  readAuth - LC2: an open one words a run that ended auth); a source the caller did not read stays null.
- *  ix: the world's index, when the caller asks for many lanes */
-export function laneSnap(world, lane, ix = indexOf(world)) {
+ *  ix: the world's index, when the caller asks for many lanes; waits: what its queued runs wait for (waitsOf), not asked of a lane that is only waited for */
+export function laneSnap(world, lane, ix = indexOf(world), waits = true) {
   const here = ix.here, record = ix.lanes.get(lane) ?? null, runs = ix.runs.get(lane) ?? [], dlvs = ix.dlvs.get(lane) ?? [];
   const pick = (o, ids) => Object.fromEntries(ids.filter(k => o && k in o).map(k => [k, o[k]])), ids = runs.map(r => r.id);
   const wts = [...new Set(runs.map(r => key(r.data?.worktree)).filter(Boolean))].map(k => ix.wts.get(k)).filter(Boolean), home = record ? homeOfId(record.id, here) : here, away = ix.away.get(lane) ?? null;
@@ -220,7 +227,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
   return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs, next: Object.fromEntries(ids.filter(id => ix.next.has(id)).map(id => [id, ix.next.get(id)])),
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [], halt: ix.halt,
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, [...ids, ...(away?.runs ?? []).map(r => r.id)]), worktrees: wts, branches } : null,
-    queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waitsOf(world, ix, runs),
+    queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waits ? waitsOf(world, ix, runs) : {},
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null, mq: pick(world.mq, dlvs.map(d => d.data.branch)),
     // the tick's last look at the way of the lane's work to main (lanepaths.mjs tickPaths); a run queued since is the step after it, and that look says nothing of it
     path: runs.some(r => ts(r.created) > ts(world.paths?.at)) ? null : world.paths?.paths?.[lane] ?? null, looked: world.paths?.at ?? null,
@@ -602,39 +609,37 @@ function heldByPause(c, then, at) {
 // a queued subject (the run that starts next: 2.2): paused by a person, the merge of a done build, held by the fill walk's first reason,
 // or ready
 function queued(c) {
-  const { s, r, now, byId, build } = c, at = r.created, row = s.queue?.rows[r.id] ?? null, label = id => { const t = s.waits[id]?.run; return t ? `${t.id}${tag(t)}${t.data?.lane && t.data.lane !== s.lane ? ` of lane ${t.data.lane}` : ''}` : id; }, f = row && !row.ready ? firstReason(row, { label }) : null;
+  const { s, r, now, byId, build } = c, at = r.created, row = s.queue?.rows[r.id] ?? null, label = id => { const t = s.waits[id]?.run; return t ? `${t.id}${tag(t)}${t.data?.lane && t.data.lane !== s.lane ? ` of lane ${t.data.lane}` : ''}` : id; };
+  const left = (row?.terms ?? []).filter(t => !metSince(t, s.waits)), f = row && !row.ready ? firstReason(left.length ? { ...row, terms: left } : row, { label }) : null;
   // a PAUSED file holds every start: read by the caller, or said by the walk's row (its first reason `paused`) when the file was not
   if (holdsStarts(s.pause) || f?.code === 'paused') {
     c.F('hold', null, s.pause?.at ?? s.queue?.at ?? null, 'queue', `the lane's queued run waits behind the PAUSED file${s.pause ? ` (mode ${s.pause.mode})` : ''}`);
     return heldByPause(c, `then ${r.id}${tag(r, 'stage ')} starts at a fill`, at);
   }
+  // what holds its start, and who clears it: the walk's first reason. OOTB-R2 N-5 (the rule lanesView's run text had): a run re-queued after an auth exit waits
+  // for that login until the walk says it is ready or names the login itself. The walk asks the login gate last, of a run nothing else holds (runs.mjs walkQueue), so its row
+  // for a run another term holds never names it. A vendor outage clears by itself (PLAN 2.4 row 4); the open episode's class wins (LC2)
+  const prev = byId[r.data?.requeue_of], vendor = !!prev && authClassOf(prev, s.auth) === 'vendor';
+  const h = prev?.end?.outcome === 'auth' && !row?.ready && f?.code !== 'login' ? { why: vendor ? `held for a vendor outage (${prev.id} exited: auth), no login needed` : `held for login (${prev.id} exited: auth) - run \`${loginCommand(r.data?.executor)}\``, who: vendor ? 'Norn' : 'you', at: lastEv(prev, ['end'])?.ts, src: 'records' }
+    : f ? { ...queueHold(f, s.waits, now), at: s.queue.at, src: 'queue' } : null, held = () => { c.read(s.queue?.at, 'queue'); c.F('hold', r, h.at, h.src, h.why); };
   if (build?.end?.outcome === 'done') {
-    const w = whereOf(build, s);
+    const w = whereOf(build, s), over = SETTLED.includes(w.where);
     progressOf(c, build);
     if (w.until) c.until.push(w.until);
     if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}), ...(w.parked ? { parked: true } : {}) });
-    // parked by hand, or refused: nothing merges it, whatever is queued for it, and whoever holds it moves it. What the merge queue met (skip) is this merge's to clear
+    // parked by hand, or refused: nothing merges it, whatever is queued for it, and whoever holds it moves it. What the merge queue met (skip) is this merge's to clear.
+    // Its work on main already (a PR merged by hand, RUN-b-387's for 37 min): nothing is left to merge, and the run waits as any other does
     const kept = w.where === 'dlv' && w.mover && !w.skip ? w : null;
-    return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is queued${kept ? `; ${kept.what}` : ''}`, kept?.mover ?? 'Norn', at);
+    if (h && !kept) held();
+    return c.out(over ? 'held' : 'landing', `${build.id} done${tag(build)}${over ? `, ${w.what}` : ''}; its merge ${r.id} is queued${kept ? `; ${kept.what}` : h ? `, ${h.why}` : ''}`, kept?.mover ?? h?.who ?? 'Norn', at);
   }
+  if (h) { held(); return c.out('held', LANE_WORDS.queued(r, h.why), h.who, at); }
   const ho = handoffOf(r, byId, { now });
   c.read(s.queue?.at, 'queue');
-  // OOTB-R2 N-5 (the rule lanesView's run text had): a run re-queued after an auth exit waits for that login until the walk says it is
-  // ready or names the login itself. The walk asks the login gate last, of a run nothing else holds (runs.mjs walkQueue), so its row
-  // for a run another term holds never names it. A vendor outage clears by itself (PLAN 2.4 row 4); the open episode's class wins (LC2)
-  const prev = byId[r.data?.requeue_of];
-  if (prev?.end?.outcome === 'auth' && !row?.ready && f?.code !== 'login') {
-    const vendor = authClassOf(prev, s.auth) === 'vendor', why = vendor ? `held for a vendor outage (${prev.id} exited: auth), no login needed` : `held for login (${prev.id} exited: auth) - run \`${loginCommand(r.data?.executor)}\``;
-    c.F('hold', r, lastEv(prev, ['end'])?.ts, 'records', why);
-    return c.out('held', LANE_WORDS.queued(r, why), vendor ? 'Norn' : 'you', at);
-  }
   // no row yet of the next session: the walk is minutes old, and the hand-off goes on
   if (!row && ho?.step === 'queued') return c.out('starting', `Hand-off in progress - session ${ho.session} queued`, 'Norn', at);
   if (!row) return c.out('held', LANE_WORDS.queued(r, s.queue ? 'queued after the last look at the queue' : 'nobody has looked at the queue yet'), 'Norn', at);
-  if (row.ready) return c.out('starting', ho?.step === 'queued' ? `Hand-off in progress - session ${ho.session} queued` : LANE_WORDS.queued(r, 'starts at the next fill'), 'Norn', at);
-  const h = queueHold(f, s.waits, now);
-  c.F('hold', r, s.queue.at, 'queue', h.why);
-  return c.out('held', LANE_WORDS.queued(r, h.why), h.who, at);
+  return c.out('starting', ho?.step === 'queued' ? `Hand-off in progress - session ${ho.session} queued` : LANE_WORDS.queued(r, 'starts at the next fill'), 'Norn', at);
 }
 
 // the lane's park as the state (PLAN 2.4 row 11): on its question still open, on your answer the next check-in applies, else Parked with

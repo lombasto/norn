@@ -105,6 +105,9 @@ const stopThenMerge = (b, head) => { b.lane('x'); const d = b.dlv('x', b.run('x'
   const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'culprit not named', h: -5, data: { base: 'c1' }, head }); b.pr(d, 5, -3.6, b.run('x', 'done', { stage: 'MERGE', h: -4, end: -3.5 })); b.prRow(d, { checks: 'pending' }); return r2; };
 // 64: lane y's S1 done with a deliverable, and lane x's S2 queued behind it with the walk's one term
 const doneY = b => { b.lane('y'); return b.dlv('y', b.run('y', 'done')); }, waitsY = (b, term) => { b.lane('x'); b.walk(b.queue('x', { stage: 'S2' }), false, [term]); };
+// 57: a done build whose queued merge the walk holds by one term
+const mergeHeld = (b, term) => { b.dlv('x', done1(b)); b.walk(b.queue('x', { stage: 'MERGE' }), false, [term]); };
+const MERGE_HELD = (why, who) => row('landing', `RUN-1 done (S1); its merge RUN-2 is queued, ${why}`, who, 'RUN-2', 'MERGE', 'land', [['delivery', 'RUN-1', 'awaits its merge'], ['hold', 'RUN-2', why]]);
 const HELD64 = (why, who) => row('held', `Queued: RUN-2 (stage S2), ${why}`, who, 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', why]]);
 // facts as [key, run, words]: the words are the fact's own (factWords adds another run's name)
 // a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
@@ -282,6 +285,10 @@ export const SCENARIOS = [
     row('held', 'Queued: RUN-2 (stage S2), waits for the check-in to apply your answer to Q-1', 'the check-in', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'waits for the check-in to apply your answer to Q-1'], ['before', 'RUN-1', `done, ${NO_GIT}`]])],
   ['15d answered since the walk', b => { done1(b); const q = b.question('x', 'which of the two layouts?', -2, { owner_only: true }); const r2 = b.queue('x', { stage: 'S2' }); b.walk(r2, false, [`after q:${q}:answered unmet`]); b.answer(q, 'b', -0.1); },
     row('held', 'Queued: RUN-2 (stage S2), Q-1 is answered: it starts at the next fill', 'Norn', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'Q-1 is answered: it starts at the next fill'], ['before', 'RUN-1', `done, ${NO_GIT}`]])],
+  // the walk's row names all it waited for: what is met since is no reason any more, what is left is
+  ['15f one of its two answers came since the walk', b => { done1(b); const [q, q2] = ['which of the two layouts?', 'which size?'].map(t => b.question('x', t, -2, { owner_only: true })), r2 = b.queue('x', { stage: 'S2' });
+    b.walk(r2, false, [`after q:${q}:answered unmet`, `after q:${q2}:answered unmet`]); b.answer(q, 'b', -0.1); },
+    row('held', 'Queued: RUN-2 (stage S2), waits for your answer to Q-2', 'you', 'RUN-2', 'S2', 'needs', [['hold', 'RUN-2', 'waits for your answer to Q-2'], ['before', 'RUN-1', `done, ${NO_GIT}`], ['ask', null, 'the lane asks you Q-2 "which size?"']], ['answer'])],
   ['16 parked on a question you answered', b => { done1(b); const q = b.question('x', 'which of the two layouts?'); b.park('x', 'waits for Q-1', { q, h: -1.5 }); b.answer(q, 'b'); },
     row('applying', 'Your ruling is being applied: you chose b on Q-1; parked by the controller until the next check-in applies it', 'the check-in', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', NO_GIT]])],
   ['17 done, the git facts older than the run\'s end', b => { b.lane('x'); const r1 = b.run('x', 'done', { h: -4.5, end: -(3 + 55 / 60) });
@@ -630,6 +637,16 @@ export const SCENARIOS = [
   ['57g a merge queued for a parked deliverable', b => { const r1 = done1(b); b.parkDlv(b.dlv('x', r1), 'my own check first'); b.queue('x', { stage: 'MERGE' }); },
     row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued; its merge is parked by the controller until it is unparked: my own check first', 'the controller', 'RUN-2', 'MERGE', 'land',
       [['delivery', 'RUN-1', 'its merge is parked by the controller until it is unparked: my own check first']])],
+  // a queued merge waits for what the walk says, as any queued run: "its merge RUN-2 is queued - Norn merges it by itself" stood over a login only you can renew
+  ['57h a queued merge behind a login', b => mergeHeld(b, 'auth: claude login down since 2026-12-03T17:00:00Z (HTTP 401)'), MERGE_HELD('held: the claude login is down since 2026-12-03 17:00Z; run claude auth login', 'you')],
+  ['57i a queued merge that needs a ruling', b => mergeHeld(b, 'needs a ruling: its base is gone'), MERGE_HELD('needs a ruling (the check-in repairs it): its base is gone', 'the controller')],
+  ['57j a queued merge that waits for a slot', b => mergeHeld(b, CAP), MERGE_HELD('waits for a free slot', 'Norn')],
+  ['57k a queued merge that ended without its login', b => { b.dlv('x', done1(b)); const r2 = b.run('x', null, { stage: 'MERGE', h: -1 }); b.end(r2, 'auth', -0.5, { exit: 1, auth_class: 'login' }); b.queue('x', { stage: 'MERGE', data: { requeue_of: r2 }, h: -0.4 }); },
+    row('landing', 'RUN-1 done (S1); its merge RUN-3 is queued, held for login (RUN-2 exited: auth) - run `claude auth login`', 'you', 'RUN-3', 'MERGE', 'land',
+      [['delivery', 'RUN-1', 'awaits its merge'], ['hold', 'RUN-3', 'held for login (RUN-2 exited: auth) - run `claude auth login`']])],
+  // RUN-b-387 stood queued for 37 min after its build had landed: nothing is left to merge
+  ['57l a merge still queued once its build has landed', b => { const d = b.dlv('x', done1(b)); b.pr(d, 5); b.merged(d, 5, -0.2); b.queue('x', { stage: 'MERGE' }); },
+    row('held', 'RUN-1 done (S1), landed as PR #5; its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'waiting', [['delivery', 'RUN-1', 'landed as PR #5']])],
   ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
     row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
   // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11). 59: a done lane that made no
@@ -715,6 +732,13 @@ export const SCENARIOS = [
   ['64e an automatic lane order behind a parked merge', b => { const d = doneY(b); b.parkDlv(d, 'my own check first'); waitsY(b, 'after (auto): run:RUN-1:merged - 3 files overlap'); },
     HELD64('waits for RUN-1 (S1) of lane y to merge first (an automatic lane order: 3 files overlap); its merge is parked by the controller until it is unparked: my own check first', 'the controller')],
   ['64f the queue entry it waits for runs as RUN-3', b => { b.lane('y'); const q = b.queue('y', { h: -2 }); waitsY(b, `after run:${q}:done unmet`); const r3 = b.run('y', null, { data: { from_queue: q }, h: -0.4 }); b.fill(q, r3, -0.4); }, HELD64('waits for RUN-3 (S1) of lane y to finish', 'Norn')],
+  // what the pull request waited for needs, and who does it: "Norn starts it by itself" stood there whatever it was
+  ...[['64g', 'closed', { state: 'closed' }, ' closed without a merge: reopen, park or drop it', 'the controller'], ['64h', 'red', { checks: 'red' }, ': checks red, the controller queues its fix run', 'the controller'],
+    ['64i', 'yours to approve', {}, ' open, awaits your approval', 'you', { pr: { auto_merge: false } }]].map(([id, what, said, words, who, policy = {}]) =>
+    [`${id} a stage that waits for a merge whose PR is ${what}`, b => { b.policy(policy); const d = doneY(b); b.pr(d, 9); b.prRow(d, said); waitsY(b, 'after run:RUN-1:merged unmet'); }, HELD64(`waits for RUN-1 (S1) of lane y to merge; PR #9${words}`, who)]),
+  ['64j the same red, by its deliverable, the fix run queued', b => { const d = doneY(b); b.pr(d, 9); b.prRow(d, { checks: 'red' }); waitsY(b, 'after dlv:DLV-1:merged unmet'); b.queue('y', { stage: 'fix-ci' }); }, HELD64('waits for finished work DLV-1 to reach main', 'Norn')],
+  ['64k a stage that waits for a merge the queue met a conflict in', b => { b.skip(doneY(b), 'conflict', `${CONFLICT1}; no MERGE queued`); waitsY(b, 'after dlv:DLV-1:merged unmet'); },
+    HELD64(`waits for finished work DLV-1 to reach main; its merge is held up: ${CONFLICT1}; no MERGE queued`, 'the controller')],
 ];
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
