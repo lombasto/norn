@@ -159,5 +159,5 @@ export function laneFixture(build, { home = 'b' } = {}) {
   // the roadmap's lanes as items a STATUS.md caller derives (roadItems): one item per stage left, linked to its lane (roadmapLeft reads them back)
   const roadItems = w.roadmap && Object.entries(w.roadmap).flatMap(([l, left]) => left.map((x, i) => ({ id: x.item ?? `RM-${l}-${i}`, links: [`lane:${l}`], status: 'building', stages: [{ key: x.stage, state: 'planned' }] })));
   const dlvs = loadDeliverables(state);
-  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state), ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), probe: null, holds: {}, conflicts: {} } };
+  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state), ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW, st), ...w.needs }, policy: lanePolicy(policy), probe: null, holds: {}, conflicts: {} } };
 }

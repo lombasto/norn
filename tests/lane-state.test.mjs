@@ -491,10 +491,10 @@ export const SCENARIOS = [
   ['37f the same, this home ran on its lane of that name after the park', b => { b.awayLane('x', 'a'); b.awayPark('x', 'a', 'moves to home b', -6); b.lane('x'); b.run('x', 'done', { stage: 'S2', h: -4 }); },
     row('away', 'Taken over here: lane x, RUN-1 (S2)', 'nobody', null, null, 'old'), 'a/x'],
   ['37g a run queued there by a copy nine days old', b => { b.awayLane('x', 'a', -230); b.awayQueue('x', 'a', -220); },
-    row('away', 'At home a: 1 run queued there (no run or delivery has moved there since 24 Nov)', 'home a', null, null, 'away'), 'a/x'],
+    row('away', 'At home a: 1 run queued there (no run or delivery from there later than 24 Nov is known here)', 'home a', null, null, 'away'), 'a/x'],
   // 24 December: "its newest run there ended done on 2 Dec - home a moves it next" stood over a lane of a home that had written nothing for ten days
   ['37g2 its newest run there, by a copy nine days old', b => { b.awayLane('x', 'a', -230); b.awayRun('x', 'a', 'done', { h: -220 }); },
-    row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 24 Nov (no run or delivery has moved there since 24 Nov)', 'home a', null, null, 'away'), 'a/x'],
+    row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 24 Nov (no run or delivery from there later than 24 Nov is known here)', 'home a', null, null, 'away'), 'a/x'],
   // 23 December: eleven lanes of home a from before the deliverables read "home a moves it next" over work merged as PR #18 to #71: the scan has their newest run that built on main
   // (its line: branches.mjs builtThere). Their MERGE run's end commit was never pushed, and a run that ended where it started built nothing
   ['37h another home\'s lane whose newest run that built is on main, by no deliverable', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -9, head: 'ace9ece' }); b.awayRun('x', 'a', 'done', { stage: 'MERGE', h: -8, head: 'fffffff' });
@@ -915,6 +915,7 @@ test('lane-pr-wait: a Needs you row opens its Inbox row when the Inbox holds one
 
 test('lane state 63a at a home whose id holds a digit: the questions its why names (Q-b2-n) are read like any other', () => {
   const world = JSON.parse(JSON.stringify(laneFixture(SCENARIOS.find(s => s[0].startsWith('63a '))[1]).world).replace(/\b(Q|DEC|RM)-(?=\d)/g, '$1-b2-'));
+  world.home.id = 'b2';
   assert.equal(laneState(laneSnap(world, 'x')).reason, 'Parked by the check-in: waits on the owner\'s Q-b2-1 and Q-b2-2; Q-b2-1 and Q-b2-2 are ruled (DEC-b2-1, DEC-b2-2)');
 });
 

@@ -16,7 +16,7 @@ process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin
 test.after(cleanTmp);
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
 const NORN = path.join(REPO, 'engine', 'bin', 'norn.mjs');
-const gitIn = repo => (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' });
+const gitIn = repo => (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', windowsHide: true }).trim();
 // what a check leaves for the Tests page
 const leftBy = st => { const f = path.join(st, 'tests', 'advisories.json'); assert.ok(fs.existsSync(f), 'a check that ran leaves its result'); return JSON.parse(fs.readFileSync(f, 'utf8')); };
 const initRepo = repo => { const g = gitIn(repo); g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('add', '-A'); g('commit', '-q', '-m', 'base'); return g; };
@@ -66,9 +66,9 @@ test('norn tests check: no test file changed says so; a changed test file that r
   const norn = (...a) => spawnSync(process.execPath, [NORN, 'tests', ...a, '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo });
   fs.mkdirSync(path.join(repo, 'tests'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'tests', 'x.test.mjs'), "import test from 'node:test';\ntest('x', () => {});\n");
-  const g = initRepo(repo);
+  const g = initRepo(repo), first = g('rev-parse', '--short=12', 'HEAD');
   let r = norn('check', '--base', 'HEAD');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: no test file changed/); const none = leftBy(st); assert.deepEqual([none.base, none.files, none.list], ['HEAD', [], []]);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: no test file changed/); const none = leftBy(st); assert.deepEqual([none.base, none.files, none.list], [first, [], []], 'the base is kept as its commit: HEAD is another one tomorrow');
   const dup = "test('y', () => { const r = run(['a', 'b', 'c'], { cwd: dir, env: { A: 1, B: 2 } }); assert.equal(r.code, 0); assert.match(r.out, /ok/); });\n";
   fs.writeFileSync(path.join(repo, 'tests', 'y.test.mjs'), dup + dup);
   g('add', '-A'); g('commit', '-q', '-m', 'y');
@@ -76,7 +76,7 @@ test('norn tests check: no test file changed says so; a changed test file that r
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 changed test file\(s\), 1 advisory finding\(s\) - advisory, never a merge block/);
   assert.match(r.stdout, /NEW tests-copy-paste tests\/y\.test\.mjs, tests\/y\.test\.mjs:\d+: \d+(\.\d)?% of its tokens/);
   const adv = JSON.parse(fs.readFileSync(path.join(st, 'tests', 'advisories.json'), 'utf8'));
-  assert.deepEqual([adv.base, adv.files, adv.list.map(a => [a.key, a.phase, a.fix.tier])], ['HEAD~1', ['tests/y.test.mjs'], [['tests-copy-paste', 'TESTS', 'card']]]);
+  assert.deepEqual([adv.base, adv.files, adv.list.map(a => [a.key, a.phase, a.fix.tier])], [first, ['tests/y.test.mjs'], [['tests-copy-paste', 'TESTS', 'card']]]);
   assert.equal(norn('check').status, 2, 'check needs --base');
   for (const gone of ['measure', 'lean', 'gate', 'mutation']) assert.match(norn(gone).stderr, new RegExp(`unknown verb ${gone}`));
 });

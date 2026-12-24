@@ -38,7 +38,7 @@ import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mj
 import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
-import { laneWorld, lanesState } from './lanestate.mjs';
+import { laneWorld, lanesState, laneHere } from './lanestate.mjs';
 import { notesDirOf } from './laneout.mjs';
 import { readSync } from './claims.mjs';
 import { readCollide } from './intents.mjs';
@@ -121,7 +121,7 @@ function ended(runs, { now, facts, items, cited }) {
 }
 
 // v: the view - one answered here that its home has not written yet (qshown.mjs) asks nothing of this home's check-in
-function questions(items, { now, byId, bare, v }) {
+function questions(items, { now, byId, home, v }) {
   const qs = items.filter(i => i.kind === 'question' && (i.state === 'answered' || asksOwner(v, i)));
   // AS4 (RM-b-122): an unshaped one (runasks.mjs unshaped: a run's ruling with no options) first, as its state: the check-in gives it options, rules it or withdraws it
   const rank = q => (unshaped(q) ? -1 : q.state === 'open' ? (q.data.owner_only ? 0 : 1) : 2);
@@ -130,10 +130,10 @@ function questions(items, { now, byId, bare, v }) {
   // item 8 (MAIL-9 c): the check-ins that started after the owner's answer and ended without applying it (RUN-61, RUN-68 on Q-1) - a miss
   const checkins = items.filter(i => i.kind === 'run' && i.data?.kind === 'checkin' && !LIVE.includes(i.state));
   // held-reply S1 (DIR-b-39): the owner's words on a Q whose lane is held - a check-in skips it, the holder replies
-  const hr = new Map(heldReplies(byId, now, bare).map(x => [x.id, x]));
+  const hr = new Map(heldReplies(byId, now, home?.bare_home).map(x => [x.id, x]));
   const missed = q => { const at = q.history.findLast(h => h.ev === 'answer')?.ts; return at ? checkins.filter(r => r.created >= at).map(r => r.id) : []; };
   return qs.sort((a, b) => rank(a) - rank(b) || Date.parse(a.created) - Date.parse(b.created))
-    .map(q => ({ id: q.id, state: unshaped(q) ? 'unshaped' : q.state, owner_only: !!q.data.owner_only, lane: q.data.lane ?? null, title: q.data.title ?? '', hours: age(now, q.created),
+    .map(q => ({ id: q.id, state: unshaped(q) ? 'unshaped' : q.state, owner_only: !!q.data.owner_only, lane: laneHere(q, home) ?? null, title: q.data.title ?? '', hours: age(now, q.created),
       ...(pa.has(q.id) ? { answered_by: pa.get(q.id).dec, answered_why: pa.get(q.id).why } : {}), ...(q.state === 'answered' ? { missed: missed(q) } : {}),
       ...(hr.has(q.id) ? { held_reply: { who: hr.get(q.id).who, until: hr.get(q.id).until, min: hr.get(q.id).min } } : {}) }));
 }
@@ -176,7 +176,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const sections = {
     finished: [...finished(runs, dlvRows, { now, git, facts, cited })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),
-    questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home, v: st }),
+    questions: questions(items, { now, byId: st.items, home: homeOf(stateDir), v: st }),
     ended: ended(runs, { now, facts, items: st.items, cited }),
     directives: directives(items, { now }),
     ci: ciRed({ ...project, state: stateDir }, { now, st }),

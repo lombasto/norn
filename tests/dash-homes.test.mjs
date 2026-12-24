@@ -127,6 +127,10 @@ test('a run that waits at home b is a row with the time it was queued; once this
     record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data });
     assert.equal(await row(), undefined, 'its stage ran here since');
     assert.deepEqual(await head(), [waits - 1, 1], 'no longer among the queued ones there, and said to be left out');
+    // the copy still says that a run of b goes on whose stage this home has started since: none of the queued ones, so it is not counted as one of them
+    record(B, { kind: 'run', ev: 'start', by: 'launcher', data: { ...data, stage: 'S8' } }, { views: false, now: () => new Date(Date.now() - 600e3) });
+    fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl')); record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { ...data, stage: 'S8' } });
+    assert.deepEqual(await head(), [waits - 1, 1]);
   } finally { await f.done(); }
 });
 
@@ -175,6 +179,21 @@ test('an answer on a foreign Q is a pending event in the own log ("answered on a
     for (const [re, what] of [[/Q-b-1 answered</, 'its state'], [/answered on a, pending b/, 'where the answer waits'], [/<b>\(a\)<\/b>.*one door/, 'the answer'], [/home b applies it at its next sync/, 'what follows']]) has(card, re, what);
     const again = await f.post('/api/answer', { project: 'kestrel', id: 'Q-b-1', choice: 'b', text: '(b) two doors' });
     assert.equal(again.status, 409, 'a second answer is refused (SPEC 3.8)');
+  } finally { await f.done(); }
+});
+
+// 24 December: every idle lane here stood under "waits for this answer" until b had written it, minutes to days after the owner had given it
+test('a question of b\'s controller that every idle lane here waits for: answered here, it is no row of Needs you, holds no lane and is not counted', { timeout: 120000 }, async () => {
+  const f = await fx();
+  try {
+    const S = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(S, e, { views: false });
+    R({ kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } }); R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'free' } });
+    const q = record(B, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'What runs next', lane: 'ops', options: [{ key: 'a', text: 'this' }, { key: 'b', text: 'that' }] } }, { views: false, now: () => new Date(Date.now() + 5e3) }).id;
+    fs.copyFileSync(path.join(B, 'records.jsonl'), path.join(S, 'homes', 'b', 'records.jsonl'));
+    const said = async () => { const { lanes } = (await f.get('/api/lanes?project=kestrel')).data, { questions } = (await f.get('/api/strip?project=kestrel')).data.strip; return { held: lanes.filter(l => l.st.halt?.id === q).map(l => l.name), row: renderTab('lanes', { lanes }, { now: Date.now(), project: 'kestrel' }).includes('What runs next'), questions }; };
+    const was = await said(); assert.ok(was.row && was.held.includes('free'), JSON.stringify(was));
+    assert.equal((await f.post('/api/answer', { project: 'kestrel', id: q, choice: 'a', text: '(a) this' })).status, 200);
+    assert.deepEqual(await said(), { held: [], row: false, questions: was.questions - 1 });
   } finally { await f.done(); }
 });
 

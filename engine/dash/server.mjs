@@ -14,7 +14,7 @@ import { createStore, digestOf } from '../lib/livestate.mjs';
 import { withDefaults, merged } from '../lib/policy.mjs';
 import { gated, gatedRead, writeProject, projectArg } from './projgate.mjs';
 import { run, endKid } from './kid.mjs';
-import { recordAsync, refreshViewsAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
+import { recordAsync, refreshViewsAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { hbPath, STALE_MS } from '../lib/heartbeat.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
@@ -203,8 +203,6 @@ export function createDashboard(o) {
     const w = homeOfId(id, h.bare_home), pd = s.pending?.[id] || [];
     return { ...(w && w !== h.id ? { home: w } : {}), ...(pd.length ? { pending: pd.map(e => ({ ev: e.ev, home: e.home, ts: e.ts, primary: w })) } : {}) };
   }
-  // a lane name another home wrote (its own x) as this home types it (b/x)
-  const laneFrom = (p, id, lane) => { const h = homeIdOf(p.state); return !h || typeof lane !== 'string' ? lane : laneNameIn(laneIdIn(lane, homeOfId(id, h.bare_home)), h.id); };
   // dash-speed S5 (PLAN.md 2.1): one state store per project (livestate.mjs) over every event log a GET reads: the records files, the
   // crew store, relay and each other home's records files / relay / copies (S13: every shared kind's file under homes/<h>, not
   // records.jsonl alone - a fold of the roadmap, the mail or the waivers read the other home's log sync in a request at each change
@@ -229,7 +227,7 @@ export function createDashboard(o) {
   const cx = { o, fail, hash, kid, writeProject, track, pick, one, st, stAsync, runsOf, hbAge, viewsA, wroteHandoff, hoOfA, metaCli, readA, iso, line, projectsDir, codexDir, cache, metaRootDir, META_CLI, RECORD_FILES,
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
-    firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
+    firstP, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
     machine, home, read, tickMin, reloadProjects, reloadProjectsA, pauseView: ps => pauseView(ps), settingsState: p => settingsState(p),
     token, boot, get remote() { return remote; }, get pairing() { return pairing; }, get remoteRaw() { return remoteRaw; }, setRemote, listenPort: () => server.address()?.port, kids, statSig: f => statSig(f), pollStore: p => pollStore(p), hooks: (k, ...a) => hooks(k, ...a), primeFor: ps => primeFor(ps), timingView: () => timingView(),   // files, remote, stream, speed
     get syncL() { return syncL; }, startSyncLoop: m => startSyncLoop(m),   // Settings > Sync starts the loop after a join applied

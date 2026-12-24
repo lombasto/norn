@@ -38,7 +38,7 @@ import { actedOn, madeNone, reviewKind, uncarried } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { asksOwner } from './qshown.mjs';
 import { ofPlan, planHold } from './proposals.mjs';
-import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { laneNameIn, laneIdIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
 import { answerOf, mergeRounds, landedRuns, carries, wontLand, verdictOf, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
@@ -125,6 +125,8 @@ function queueHold(f, waits, now) {
   return { why: f.text, who: 'Norn' };
 }
 
+/** the lane a shared record names, as this home types it: each home writes its own lanes bare, so the lane x of a question of home a is a/x here, never this home's own lane x; home: { id, bare_home } | null (a solo dir) */
+export const laneHere = (it, home) => (home && typeof it.data?.lane === 'string' ? laneNameIn(laneIdIn(it.data.lane, homeOfId(it.id, home.bare_home)), home.id) : it.data?.lane);
 // one pass over the records: each lane's record, its runs and deliverables (oldest first), its questions, the worktrees by path.
 // lanesState asks it once per world: a filter of every record per lane was lanes x records
 function indexOf(world) {
@@ -139,15 +141,15 @@ function indexOf(world) {
       if (i.data.role === 'helper' || i.data.kind === 'checkin' || BOOKKEEPING.includes(i.state)) continue;
       if (LIVE.includes(i.state)) live.push(i); else ended = Math.max(ended, ts(endOf(i)));
     } else if (i.kind === 'question') {
-      if (i.data?.lane) put(ix.qs, i.data.lane, i);
-      if (i.state === 'open' && i.history?.[0]?.by === 'controller') asked.push(i);
+      if (i.data?.lane) put(ix.qs, laneHere(i, world.home), i);
+      if (asksOwner(world, i) && i.history?.[0]?.by === 'controller') asked.push(i);   // not one answered here that its home has not written yet (world.waits)
     }
     else if (i.kind === 'decision' || i.kind === 'directive') rulings.push(i);
   }
   // The controller has asked something since the last run ended, and nothing runs or is queued: every idle lane waits for that answer. One project stood so for two days behind "What runs
   // next", and 7 of its 17 rows said "the controller moves it next" (22 December). A question on an open lane is about that lane, which shows it, and holds no
   // other: one on the wording of a file list stood on four lanes that had nothing to do with it
-  const own = q => (ix.lanes.get(q.data?.lane)?.state ?? 'archived') !== 'archived';
+  const own = q => (ix.lanes.get(laneHere(q, world.home))?.state ?? 'archived') !== 'archived';
   if (!live.length) ix.halt = asked.filter(q => ts(q.created) >= ended && !own(q)).sort((a, b) => ts(a.created) - ts(b.created)).at(-1) ?? null;
   ix.cited = actedOn(rulings);   // the runs a decision or a directive names: acted on, whatever their review says (closure.mjs)
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
@@ -562,7 +564,7 @@ function away(c) {
   const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), here = live.length ? null : wentOnHere(c, last);
   if (here) return here;
   // what that home is to move rests on this machine's copy of its runs and deliverables: when none of them has changed for a day, the line says since when
-  const age = () => { const old = !!s.copied && now - s.copied > D; if (s.copied && !old) c.until.push(s.copied + D); return old ? ` (no run or delivery has moved there since ${dayWord(s.copied)})` : ''; };
+  const age = () => { const old = !!s.copied && now - s.copied > D; if (s.copied && !old) c.until.push(s.copied + D); return old ? ` (no run or delivery from there later than ${dayWord(s.copied)} is known here)` : ''; };
   for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age()}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);
   const on = landedThere(a, s.git);
@@ -894,8 +896,8 @@ export function roadmapLeft(items, here = null) {
   }
   return out;
 }
-/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one and one answered here that its home has not written yet (the Inbox's skips; v: the view): laneWorld's needs, and the dashboard's before its first Inbox read */
-export const laneNeedsOf = (all, now, v) => { const n = {}; for (const q of all) if (q.kind === 'question' && asksOwner(v, q) && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
+/** the lanes' open questions by lane (laneHere), { lane: [ids] }, but an unshaped one and one answered here that its home has not written yet (the Inbox's skips; v: the view): laneWorld's needs, and the dashboard's before its first Inbox read */
+export const laneNeedsOf = (all, now, v, home) => { const n = {}; for (const q of all) if (q.kind === 'question' && asksOwner(v, q) && q.data?.lane && !shapeWaits(q, now)) (n[laneHere(q, home)] ??= []).push(q.id); return n; };
 /** the notes ({ path: { text, mtime } }) and briefs ({ path: text }) of the running runs. at: a path as the run names it -> absolute; read(path) -> text | null; mtime(path) -> ms | null */
 export function runFiles(running, at, read, mtime) {
   const notes = {}, briefs = {};
@@ -916,17 +918,17 @@ export function runFiles(running, at, read, mtime) {
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
 export function laneWorld(state, extra = {}) {
-  const now = extra.now ?? Date.now(), st = loadState(state), items = st.items, all = Object.values(items), at = p => path.resolve(state, p);
+  const now = extra.now ?? Date.now(), st = loadState(state), home = homeOf(state), items = st.items, all = Object.values(items), at = p => path.resolve(state, p);
   // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)
   const quiet = f => { try { return f(); } catch { return null; } };
   const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
   const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), { notes, briefs } = runFiles(running, at, read, mtime);
   const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
-  const needs = laneNeedsOf(all, now, st);
+  const needs = laneNeedsOf(all, now, st, home);
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   const dlvs = loadDeliverables(state);
-  return { now, home: homeOf(state), items, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state),
+  return { now, home, items, waits: st.waits, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state),
     git: br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null,
     paths: readJsonS(lanePathsFile(state)), probe: readJsonS(laneRulesFile(state)), queue: null,
     pause: quiet(() => readPause(pauseFiles(state))), roadmap: road, needs, holds: {}, conflicts: {}, auth: readAuth(state),

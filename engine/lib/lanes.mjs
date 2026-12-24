@@ -7,7 +7,8 @@ import { doerOf } from './crew.mjs';
 import { laneNameIn } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { runWord } from './map.mjs';
-import { lanesState, stateLine, factWords } from './lanestate.mjs';
+import { lanesState, laneHere, stateLine, factWords } from './lanestate.mjs';
+import { asksOwner } from './qshown.mjs';
 import { LIVE, runEndMs } from './runchain.mjs';
 import { BOOKKEEPING, hasRun } from './runcount.mjs';
 import { landedBetween } from './dlvmerge.mjs';
@@ -34,7 +35,7 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
  * pick (lane record, name) -> boolean: rows are built only for the lanes it takes (the strip: the lanes with a running run)
  */
 export function laneRows(world, { all = false, pick = null, fixes = null } = {}) {
-  const here = world.home?.id ?? null, items = Object.values(world.items), strips = stripsOf(items, world), asks = asksOf(items);
+  const here = world.home?.id ?? null, items = Object.values(world.items), strips = stripsOf(items, world), asks = asksOf(items, world);
   // another home's lane ran there: its runs are in the copies of that home's records, counted and never drawn. A strip of 27 such runs read "no runs" (23 December)
   const there = {}; for (const a of Object.values(world.away ?? {})) for (const r of a.runs) if (inChain(r) && hasRun(r)) there[r.data.lane] = (there[r.data.lane] ?? 0) + 1;
   const recs = new Map(items.filter(i => i.kind === 'lane').map(i => [laneNameIn(i.id, here), i]));
@@ -46,7 +47,7 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
     return { name: st.lane, id: l.id, state: l.state, data: l.data, created: l.created, run: st.run, ...(r ? doerOf(r) : { dwarf: null, kind_word: null }), executor: r?.data.executor ?? null, agent: r?.data.agent ?? null,
       model: r ? r.end?.model ?? r.data.model ?? null : null, effort: r ? r.end?.effort ?? r.data.effort ?? null : null, run_state: r?.state ?? null, started: r?.created ?? null, budget_min: r?.data.budget_min ?? null,
       at: r && LIVE.includes(r.state) ? r.created : st.since ?? l.updated, runs: newest(strips[st.lane] ?? []), runs_total: strips[st.lane]?.length ?? there[st.lane] ?? 0,
-      ask: pq && world.items[pq]?.state === 'open' ? pq : asks[st.lane] ?? null, inbox: world.needs?.[st.lane]?.[0] ?? null, priority: priorityOf(r), position: pos[st.run] ?? null,
+      ask: pq && world.items[pq] && asksOwner(world, world.items[pq]) ? pq : asks[st.lane] ?? null, inbox: world.needs?.[st.lane]?.[0] ?? null, priority: priorityOf(r), position: pos[st.run] ?? null,
       st, line: stateLine(st), said: st.facts.map(f => ({ key: f.key, tone: f.tone, words: factWords(f, st), ...(st.reason.includes(f.words) ? { in_line: true } : {}), ...(f.track ? { track: f.track } : {}) })) };
   }));
 }
@@ -83,5 +84,5 @@ function stripsOf(items, world) {
         return { id: r.id, ...doerOf(r), cls, word, stage: r.data.stage ?? null, min: r.state === 'queued' ? null : Math.max(0, Math.round(((e || now) - Date.parse(r.created)) / 60000)),
           link, of: link === 'handoff' ? p.id : link ? first.id : null, round: round.get(r.id), helpers: helpers[r.id] ?? 0, by: r.history.find(h => h.ev === 'start' || h.ev === 'queue')?.run ?? null }; }); })]; }));
 }
-// a lane's open question (the strip's "!" bead): the newest open question that names the lane
-const asksOf = items => { const o = {}; for (const q of items) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && (!o[q.data.lane] || runNum(q.id) > runNum(o[q.data.lane]))) o[q.data.lane] = q.id; return o; };
+// a lane's open question (the strip's "!" bead): the newest question that names the lane (laneHere) and still waits for its answer
+const asksOf = (items, world) => { const o = {}; for (const q of items) if (q.kind === 'question' && q.data?.lane && asksOwner(world, q)) { const l = laneHere(q, world.home); if (!o[l] || runNum(q.id) > runNum(o[l])) o[l] = q.id; } return o; };

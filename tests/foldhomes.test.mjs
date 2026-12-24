@@ -13,7 +13,8 @@ import { relayPass } from '../engine/lib/sync.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
 import { qShown, asksOwner } from '../engine/lib/qshown.mjs';
 import { controllerTodo } from '../engine/lib/mcp.mjs';
-import { laneNeedsOf } from '../engine/lib/lanestate.mjs';
+import { laneWorld } from '../engine/lib/lanestate.mjs';
+import { laneRows } from '../engine/lib/lanes.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -239,10 +240,18 @@ test('T2: the count: a waiting question leaves to_act on the answering home and 
   assert.deepEqual([controllerTodo(va2.items[q], null, a, va2), controllerTodo(vb2.items[q], null, b, vb2)], ['answered, not applied', 'answered, not applied']);
 });
 
-// 24 December: S3 and S4 had never been built: the digest told the check-in of the question as open, and its lane stood under "Needs you"
-test('S3/S4: a waiting question is no row of the digest on the answering home and holds no lane there; the owning home has both until it commits', () => {
-  const { a, b, q } = waitingPair(), of = d => { const v = loadState(d); return [tryDigest(d, { name: 'demo' }, { dlv: [], evalAfter: () => ({ met: true, gone: false }), ready: [] }).sections.questions.map(r => r.id), laneNeedsOf(Object.values(v.items), Date.now(), v)]; };
-  assert.deepEqual([of(b), of(a)], [[[], {}], [[q], { gen: [q] }]]);
+// 24 December: S3 and S4 had never been built: the digest told the check-in of the question as open, its lane stood under "Needs you", and every idle lane here still waited for the answer.
+// Each home writes its own lane bare, so home a's gen is a/gen on home b, never b's own lane of that name (44 of the 175 lanes home a's questions name have such a twin on the other PC)
+test('S3/S4: a waiting question is no row of the digest on the answering home and holds no lane there, neither its own nor the idle ones; before the answer it is a/gen that asks, not b\'s own lane gen', () => {
+  const { a, b, q } = waitingPair(), asked = homeDir('b'); copy(a, 'a', asked);
+  for (const d of [b, asked]) record(d, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gen' } }, { views: false });
+  const of = d => { const w = laneWorld(d); return { digest: tryDigest(d, { name: 'demo' }, { dlv: [], evalAfter: () => ({ met: true, gone: false }), ready: [] }).sections.questions.map(r => [r.id, r.lane]), needs: w.needs, rows: laneRows(w).map(l => [l.name, l.st.group, l.ask, l.st.halt?.id ?? null]).sort() }; };
+  assert.deepEqual(of(a), { digest: [[q, 'gen']], needs: { gen: [q] }, rows: [] }, 'the owning home, until it commits');
+  assert.deepEqual(of(asked), { digest: [[q, 'a/gen']], needs: { 'a/gen': [q] }, rows: [['gen', 'waiting', null, q]] }, 'not answered: nothing runs here, so the idle lane waits for it');
+  assert.deepEqual(of(b), { digest: [], needs: {}, rows: [['gen', 'waiting', null, null]] }, 'answered here');
+  // with a record of a's lane the question is that lane's own: it holds no other
+  record(a, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gen' } }, { views: false }); for (const d of [b, asked]) copy(a, 'a', d);
+  assert.deepEqual([of(asked).rows, of(b).rows], [[['a/gen', 'needs', q, null], ['gen', 'waiting', null, null]], [['a/gen', 'away', null, null], ['gen', 'waiting', null, null]]]);
 });
 
 test('T9: QUESTIONS.md lists a waiting question under Open without counting it, with its line; norn status prints the short words, never STALE', () => {
@@ -255,6 +264,6 @@ test('T9: QUESTIONS.md lists a waiting question under Open without counting it, 
   assert.match(renderQuestions(va), /## Open \(1\)/, 'the owning home counts it');
   assert.doesNotMatch(renderQuestions(va), /waiting for home/);
   const now = new Date('2026-12-01T12:00:00Z'), line = d => buildStatus({ state: d, now, budget: {} }).text.split(/\r?\n/).find(l => l.startsWith(`- ${q} `));
-  assert.equal(line(b), `- ${q} answered here (b), waiting for home a gen: Which basin?`);
+  assert.equal(line(b), `- ${q} answered here (b), waiting for home a a/gen: Which basin?`);
   assert.equal(line(a), `- ${q} open STALE gen: Which basin?`, 'the owning home: open, stale after a day');
 });
