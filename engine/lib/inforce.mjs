@@ -21,7 +21,7 @@ export function fixOrder(d, items) {
   return { runs, live: runs.find(r => LIVE.includes(r.state)) ?? null, ran: runs.filter(r => r.end?.outcome !== 'crash' && r.state !== 'cancelled'),
     approved: taps.reduce((n, t) => n + (Number(t?.data?.runs) || 1), 0), verdicts, waiting: runs.filter(r => r.end && r.state !== 'cancelled' && !judged.has(r.id)) };
 }
-const fixerDone = f => !f.live && !f.waiting.length && f.ran.length >= f.approved;
+const fixerDone = f => f.ran.length >= f.approved && !f.waiting.length && !f.runs.some(r => LIVE.includes(r.state) || r.state === 'lost');   // a lost run may come back, or be started again
 
 /** the active orders that are over at `now` (ms), of the folded items ({ id: item } or a list) -> Map id -> why, in words */
 export function ordersOver(items, now) {

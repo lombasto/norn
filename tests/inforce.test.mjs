@@ -38,9 +38,10 @@ test('a Fix all is over once the fixer runs its taps approved have ended and eac
   const order = (n, runs, ...rest) => [dir(`DIR-${n}`, { fixall: `DEC-${n}`, findings: ['F-1', 'F-2'] }), dec(`DEC-${n}`, { lane: 'fixall', runs }), ...rest];
   const run = (n, end = { outcome: 'done' }) => ({ id: `RUN-${n}`, kind: 'run', state: end ? 'exited' : 'running', created: '2026-12-01T01:00:00Z', ...(end ? { end } : {}), data: { lane: 'fixall', brief: `C:\\s\\fixer\\DIR-${n}-20261201T010000.brief.md` } });
   const said = n => dec(`DEC-${n}0`, { lane: 'fixall-result', directive: `DIR-${n}`, run: `RUN-${n}`, choice: 'discard', ids: ['F-1'] });
-  const items = fold(...order(1, 1), ...order(2, 1, run(2, null)), ...order(3, 1, run(3)), ...order(4, 1, run(4), said(4)), ...order(5, 2, run(5), said(5)), ...order(6, 1, run(6, { outcome: 'crash' }), said(6)));
+  const items = fold(...order(1, 1), ...order(2, 1, run(2, null)), ...order(3, 1, run(3)), ...order(4, 1, run(4), said(4)), ...order(5, 2, run(5), said(5)), ...order(6, 1, run(6, { outcome: 'crash' }), said(6)),
+    ...order(8, 1, { ...run(8, null), state: 'lost' }));
   assert.deepEqual([...ordersOver(items, NOW)], [['DIR-4', 'its fixer runs are done, their results decided']],
-    'binds: no run yet, a run at work, a result that waits on its card, a second approved run to come, a crash (the tick starts it again)');
+    'binds: no run yet, a run at work, a result that waits on its card, a second approved run to come, a crash (the tick starts it again), a lost run (it may come back)');
   items['DEC-7'] = dec('DEC-7', { lane: 'fixall', rest_of: 'DIR-4', runs: 1 });
   assert.equal(ordersOver(items, NOW).size, 0, 'the owner sends the fixer for the rest');
 });
