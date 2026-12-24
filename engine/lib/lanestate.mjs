@@ -237,6 +237,12 @@ function subjectOf(work, byId, rows = {}, now = Date.now()) {
   return tip;
 }
 
+/** what brought merged work to main -> { pr, words (what a line says when no PR is known; '' = nothing) }: the PR of its `merged` event m, else what the scan knows of the run it landed (r, its line g).
+ *  A merge the tick found through git names no PR and holds the branch's own last commit: "landed on main (merge 6d08b1b)" stood for PR #553, and on eleven more lanes (23 December) */
+function tookBy(m, g, r) {
+  const t = g?.on_main === 'yes' ? g.took : null, own = m?.data?.how === 'git' ? m.data.tip ?? m.data.merge_commit : null, merge = t?.sha && t.sha !== r?.end?.head ? t.sha : null;
+  return { pr: m?.data?.pr ?? t?.pr ?? null, words: merge ? `merge ${String(merge).slice(0, 7)}` : own ? `its last commit ${String(own).slice(0, 7)}` : '' };
+}
 // 2.3 rule 3 + 2.5 rules 3-5: where run r's work is, from the one source allowed to speak for it -> { where, what (the words, no run or
 // stage in them), tail (what its full line adds after the run id), key + src + at (the fact: at = the source's time), since, tone }
 //   where: dropped | landed | pr | dlv | reverted | off | gone | none | nocommit | review | unchecked
@@ -252,20 +258,19 @@ function whereOf(r, s) {
   // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
   const a = answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
   if (a) {
-    const { d, merged: m, reverted: rv } = a, sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7);
+    const { d, merged: m, reverted: rv } = a, by = m ? tookBy(m, g, r) : null;
     // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
     // says whether the project installs and the install has this work (the deliverables child's receipts): the track's fourth pip
     const row = s.dlv_rows?.rows[d.id] ?? null;
     // no PR since r's done, yet the deliverable's row names an open one: opened before it (the next stage ended while the lane's PR waited, or a run
     // opened it before its own done), it takes r along. "awaits its merge" stood there for 179 of 1,004 done runs, 20 to 29 min each (22 December)
-    const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : a.pr;
+    const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : by?.pr != null && by.pr !== a.pr.n ? { n: by.pr, url: null } : a.pr;
     const track = (step, p = { n, url }) => ({ track: { step, pr: p.n, url: /^https:\/\//.test(p.url ?? '') ? p.url : null, install: !!row?.install } });
     // its own PR merged once the next stage had ended: no event names that merge, GitHub's answer does (deliverables.mjs prRows late)
     const late = a.opened ? row?.late?.[a.opened.url] : null;
     if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
-    // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
-    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
+    if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && by.words ? `; ${by.words}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
     if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(a.dropped?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('dropped') });
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it
@@ -292,8 +297,8 @@ function whereOf(r, s) {
   const ruling = (r.review?.refs || []).find(x => RULING.test(x)) ?? null, ruled = !!ruling || reviewKind(r, s.cited) === 'acted', how = `, ${outcomeWord(r)}${ruling ? `; ${ruling}` : ''}`;
   // merge-credit MC1: a no-result run left no words to review - its work on main (branches.mjs runOnMain) is all there is: landed
   if (g.on_main === 'yes' && !done && !ruled && !(r.end?.outcome === 'no-result' && runOnMain(g, r))) return git('review', `its ${plural(own, 'commit')} are on main (${g.how ?? 'on main'}); waits for the check-in's review`);
-  // a git landing names what took it: the commit on main (8 characters), or the PR (the scan's took)
-  const took = g.took?.sha ? String(g.took.sha).slice(0, 8) : g.took?.pr != null ? `PR #${g.took.pr}` : null;
+  // a git landing names what took it: the PR, else the commit on main (8 characters)
+  const took = g.took?.pr != null ? `PR #${g.took.pr}` : g.took?.sha ? String(g.took.sha).slice(0, 8) : null;
   if (g.on_main === 'yes') return git('landed', took ? `landed as ${took}` : 'landed on main', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: done ? (ruling ? `; ${ruling}` : '') : how });
   // a run that ended without DONE before it made a commit is closed once ruled: nothing of it is off main (rate-override, RUN-b-1505)
   if (g.on_main === 'none' && (done || ruled)) return done ? git('none', 'no commit', { tone: 'green' }) : git('none', 'made no commit', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: how, ruled: true });
@@ -485,11 +490,10 @@ function wentOnHere(c, last) {
 // away, 4: its work landed there -> { what, since } | null. Its newest merged deliverable, not reverted since; where no copy says it, the scan: its newest run that built is on main (branches.mjs
 // builtThere: eleven lanes of November had no deliverable and read "home a moves it next" over merged work, 23 December), or its branch is (C1 round 2 F10, a/hand-landing)
 function landedThere({ runs, dlvs }, git) {
-  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = dlvs.map(merged).findLast(Boolean), as = (n, sha) => (n != null ? `landed there as PR #${n}` : `landed there on main${sha ? ` (merge ${String(sha).slice(0, 7)})` : ''}`);
-  if (m) return { what: as(m.data?.pr, m.data?.merge_commit), since: m.ts };
-  if (!git || dlvs.some(x => lastEv(x, ['revert']))) return null;   // a reverted deliverable is off main though git ancestry still reads it merged (road-hardening S5)
-  const g = git.runs[builtThere(runs)?.id], b = git.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
-  if (g?.on_main === 'yes') return { what: as(g.took?.pr, g.took?.sha), since: g.took?.at ?? git.at };
+  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = dlvs.map(merged).findLast(Boolean);
+  const scan = dlvs.some(x => lastEv(x, ['revert'])) ? null : git;   // a reverted deliverable is off main though git ancestry still reads it merged (road-hardening S5)
+  const r = builtThere(runs), g = scan?.runs[r?.id], by = tookBy(m, g, r), b = scan?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
+  if (m || g?.on_main === 'yes') return { what: by.pr != null ? `landed there as PR #${by.pr}` : `landed there on main${by.words ? ` (${by.words})` : ''}`, since: m?.ts ?? g.took?.at ?? git.at };
   return b ? { what: `its branch ${b.name} is on main`, since: tip ? new Date(tip).toISOString() : git.at } : null;
 }
 // a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2), first match wins: 1. its work went on here, and nothing else runs or waits

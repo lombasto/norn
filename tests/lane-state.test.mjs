@@ -76,7 +76,7 @@ const dec3 = b => {
   const r2 = b.queue('x', { stage: 'S2', brief: 'briefs/x-S2.md' }); b.walk(r2, false, [CAP]); b.stages('x', ['S2'], 'RM-1'); return r2;
 };
 const parked7 = b => { b.policy({ pr: { auto_merge: false } }); b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); b.park('x', 'wait for the design'); return d; };
-const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
+const done1 = (b, o) => { b.lane('x'); return b.run('x', 'done', o); };
 // lane-pr-wait: a DONE run's PR #12 open, GitHub auto-merge not on, not approved, with GitHub's answer (said: prRow's) under the project's pr policy
 // the owner's answer on q, then the check-in's apply citing the decision it wrote -> the decision's id (the 5 Dec acts on Q-b-135 / 136)
 const rule = (b, q, choice, h) => { b.answer(q, choice, h); const at = { views: false, now: () => new Date(NOW + (h + 0.01) * H) };
@@ -324,9 +324,19 @@ export const SCENARIOS = [
   ['31c stopped with commits, another lane goes on from them', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'the design changed', h: -3 }); b.git(-1, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } });
     b.lane('y'); b.run('y', null, { stage: 'S1', h: -0.5, data: { parent: r1 } }); },
   row('idle', 'Idle: RUN-1 stopped: the design changed; its work goes on in lane y (RUN-2)', 'RUN-2', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', OFF], ['next', 'RUN-2', 'in lane y, running since 17:30Z']])],
-  // F2 (ci-fix): the tick latched the merge from git - a merge commit, no PR number
+  // F2 (ci-fix): the tick latched the merge from git - no PR number, and the commit it holds is the branch's own last one, not the merge: "landed on main (merge 6d08b1b)" stood for PR #553, and on eleven
+  // more lanes (23 December). The scan knows what took the run: its PR, or the commit of main
   ['32 landed by git, no PR', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6aa6434d4110f24655bf376e79074fd107'); b.stages('x', []); b.git(-5, {}); },
-    row('finished', 'Finished: S1 landed on main (RUN-1; merge 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (merge 8e221c6)'], IN7], ['archive'])],
+    row('finished', 'Finished: S1 landed on main (RUN-1; its last commit 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (its last commit 8e221c6)'], IN7], ['archive'])],
+  ['32b the same, the scan knows the PR', b => { const r1 = done1(b, { head: '8e221c6' }); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6'); b.stages('x', []);
+    b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '7ecb520d', at: iso(-6), pr: 553 }, reachable: true } }); },
+    row('finished', 'Finished: S1 landed as PR #553 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #553'], IN7], ['archive'])],
+  ['32c the same, a merge that names no PR', b => { const r1 = done1(b, { head: '8e221c6' }); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6'); b.stages('x', []);
+    b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '7ecb520d', at: iso(-6), pr: null }, reachable: true } }); },
+    row('finished', 'Finished: S1 landed on main (RUN-1; merge 7ecb520)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (merge 7ecb520)'], IN7], ['archive'])],
+  ['32d the same, main fast-forwarded to it', b => { const r1 = done1(b, { head: '8e221c6' }); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6'); b.stages('x', []);
+    b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '8e221c6', at: iso(-6), pr: null }, reachable: true } }); },
+    row('finished', 'Finished: S1 landed on main (RUN-1; its last commit 8e221c6)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (its last commit 8e221c6)'], IN7], ['archive'])],
   // F4 (stuck-rule): no event names the MERGE run, so its work is the build's - the deliverable S2's done names, ruled dropped
   ['33 an ended merge run over a dropped deliverable', b => { b.lane('x', { h: -70 }); const r1 = b.run('x', 'done', { h: -60 }); const d = b.dlv('x', r1, { h: -59 }); b.pr(d, 352, -58); b.merged(d, 352, -57);
     const r2 = b.run('x', 'done', { stage: 'S2', h: -50 }); b.done(d, r2, -49.4); b.pr(d, 363, -49); const r3 = b.run('x', 'done', { stage: 'MERGE', h: -48 }); b.dropDlv(d, 'DEC-a-840: S2 dropped, PR #363 closed', -40); b.stages('x', []);
@@ -368,6 +378,12 @@ export const SCENARIOS = [
     row('away', 'At home a: landed there on main (merge faba3be)', 'nobody', null, null, 'old'), 'a/x'],
   ['37j the same, the scan has no answer for that run', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'done', { h: -9, head: 'ace9ece' }); b.git(-5, { 'RUN-1': { own: null, on_main: 'unknown', how: null, took: null, reachable: null } }); },
     row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
+  // three lanes of home a read "landed there on main (merge 831e7c5)": the commit is the branch's own, PR #449 took it
+  ['37l another home\'s lane whose merge was latched from git, the scan knows the PR', b => { b.awayLane('x', 'a'); const r = b.awayRun('x', 'a', 'done', { h: -9, head: '831e7c5' }); b.awayMergedGit('x', 'a', r, '831e7c5');
+    b.git(-5, { 'RUN-1': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'e18207bf', at: iso(-8.2), pr: 449 }, reachable: true } }); },
+    row('away', 'At home a: landed there as PR #449', 'nobody', null, null, 'old'), 'a/x'],
+  ['37m the same, no scan of that run', b => { b.awayLane('x', 'a'); const r = b.awayRun('x', 'a', 'done', { h: -9, head: '831e7c5' }); b.awayMergedGit('x', 'a', r, '831e7c5'); },
+    row('away', 'At home a: landed there on main (its last commit 831e7c5)', 'nobody', null, null, 'old'), 'a/x'],
   // F3 (land-waits-for-checks, ci-junit-tests): a run with no stage is named by its id alone
   ['38a a queued run with no stage', b => { b.lane('x', { h: -1 }); const r1 = b.queue('x', { stage: null }); b.walk(r1, false, [CAP]); },
     row('held', 'Queued: RUN-1, waits for a free slot', 'Norn', 'RUN-1', null, 'waiting', [['hold', 'RUN-1', 'waits for a free slot']])],
@@ -445,11 +461,13 @@ export const SCENARIOS = [
   // R6 row 12 (rate-override once the scan is fixed): stopped before it made a commit, ruled - closed
   ['47c a stopped run that made no commit, ruled', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'prerequisite missing' }); b.git(-5, { [r1]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.review(r1, ['DEC-b-238']); b.stages('x', []); },
     row('finished', 'Finished: S1 made no commit (RUN-1, stopped; DEC-b-238)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'made no commit (stopped; DEC-b-238)'], IN7], ['archive'])],
-  // R6 row 13: a git landing names what took it - the commit (8 characters), or the PR
+  // R6 row 13: a git landing names what took it - the PR, else the commit (8 characters)
   ['47d landed by git: the commit that took it', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '29902d64aa6434d4110f24655bf376e79074fd10', at: iso(-6), pr: null }, reachable: true } }); b.stages('x', []); },
     row('finished', 'Finished: S1 landed as 29902d64 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'landed as 29902d64'], IN7], ['archive'])],
   ['47e landed by git: the PR that took it', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'PR merged', took: { sha: null, at: null, pr: 8 }, reachable: null } }); b.stages('x', []); },
     row('finished', 'Finished: S1 landed as PR #8 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'landed as PR #8'], IN7], ['archive'])],
+  ['47f landed by git: the merge of a PR', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: '29902d64aa6434d4110f24655bf376e79074fd10', at: iso(-6), pr: 9 }, reachable: true } }); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #9 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'landed as PR #9'], IN7], ['archive'])],
   // R6 row 14: only a question marked owner_only waits for you; a check-in rules any other (DIR-47), so it waits for the controller
   ['48a a stopped run, an open question a check-in may rule', b => { b.lane('x'); b.run('x', 'stopped', { why: 'tests red' }); b.question('x', 'which of the two layouts?'); },
     row('stopped', `RUN-1 stopped: tests red; ${NO_GIT}; Q-1 "which of the two layouts?" is open`, 'the controller', 'RUN-1', 'S1', 'needs', [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you or the controller Q-1 "which of the two layouts?"']], ['answer'])],
@@ -821,8 +839,9 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
 // home's lane (3, 37, 43) - the lease frees those that sit. An open question stands over no landing: its answer starts a new run,
 // which claims the lane again (48c2 the owner's, 48c3, 48c4 one the controller may rule)
 const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) landed as PR #9 (its branch was rewritten before the merge)', '6b idle: RUN-1 (S1) landed on main (stopped; DEC-b-9)',
-  '8 finished: RUN-1 (S1) landed as PR #12', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (merge 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
-  '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '48c idle: RUN-1 (S1) landed as PR #418',
+  '8 finished: RUN-1 (S1) landed as PR #12', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (its last commit 8e221c6)',
+  '32b finished: RUN-1 (S1) landed as PR #553', '32c finished: RUN-1 (S1) landed on main (merge 7ecb520)', '32d finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
+  '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '47f finished: RUN-1 (S1) landed as PR #9', '48c idle: RUN-1 (S1) landed as PR #418',
   '48c2 waits-you: RUN-1 (S1) landed as PR #418', '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
   '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9'];
 test('lane claim: a claim is released as landed exactly where nothing is left but a next stage or an answer after a landing of its subject run (check 4, claims)', () => {

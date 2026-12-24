@@ -220,8 +220,7 @@ test('git: a cherry-equal branch is on main; the tick latches it and the lane sh
   assert.deepEqual(factOf(state, 'x', 'delivery'), ['awaits its merge', 'blue'], 'nor the lane\'s state');
   latchMerged(state, { project: project(repo), nowMs: NOW });
   assert.equal(landedOf(loadDeliverables(state)[d]).how, 'git');
-  const [words, tone] = factOf(state, 'x', 'delivery');   // the latch names the commit that took it: a new sha each run
-  assert.match(words, /^landed on main \(merge [0-9a-f]{7}\)$/, 'the latch lands the lane\'s work'); assert.equal(tone, 'green');
+  assert.deepEqual(factOf(state, 'x', 'delivery'), [`landed on main (its last commit ${tip.slice(0, 7)})`, 'green'], 'the latch lands the lane\'s work, by the branch\'s own commit: it knows no other');
 });
 
 test('git: the branch deleted after its merged PR - still shipped (the latch), merged in the listing', () => {

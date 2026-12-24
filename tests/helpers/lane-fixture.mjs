@@ -50,6 +50,9 @@ export function laneFixture(build, { home = 'b' } = {}) {
     awayQueue: (name, h2, h = -0.5) => rec2(h2, { kind: 'run', ev: 'queue', by: 'launcher', data: runData(name, {}) }, h).id,
     awayRun: (name, h2, outcome, { stage, h = -1, base, head } = {}) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, { stage, data: base ? { base } : {} }) }, h).id;
       rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome, ...(head ? { head } : {}) } }, h + 0.5); return r; },
+    /** its work latched from git there, as mergedGit does here */
+    awayMergedGit: (name, h2, r, commit, h = -8) => { const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: commit, run: r, delivers: name } }, h - 0.4).id;
+      rec2(h2, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'git', tip: commit, merge_commit: commit } }, h); },
     awayPark: (name, h2, why, h = -0.5) => rec2(h2, { kind: 'lane', ev: 'park', id: `L:${name}`, by: 'controller', data: { why } }, h),
     awayLanded: (name, h2, n, h = -30) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, {}) }, h).id; rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } }, h + 0.5);
       const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: 'abc1234', run: r, delivers: name } }, h + 0.6).id;
@@ -89,7 +92,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     done: (d, r, h, tip = 'def5678') => dlvEv('done', d, { run: r, tip }, h),
     pr: (d, n, h = -8) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n }, h),
     merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h),
-    /** merged by git with no PR (the tick's latch: how git, the merge commit), a deliverable ruled dropped, one superseded by another */
+    /** merged by git with no PR (the tick's latch: how git, and the branch's own last commit as the merge commit), a deliverable ruled dropped, one superseded by another */
     mergedGit: (d, commit, h = -6) => dlvEv('merged', d, { how: 'git', tip: commit, merge_commit: commit }, h),
     /** a deliverable held back by hand (norn deliverables park --why), and let go again */
     parkDlv: (d, why, h = -3, by = 'controller') => dlvEv('park', d, { why }, h, by),

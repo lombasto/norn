@@ -110,7 +110,7 @@ test('S3 (b): a dropped deliverable beside newer open work (same branch, another
   // Finished on its open work's landing - the dropped deliverable before it is closed, as if it were not there - and archives at its day
   latchMerged(f.state, { project: f.project, now: () => at(1) });
   f.scan(1.5, {}, [ws, w2]);
-  const fin = x => `Finished: ${x.run} landed on main (merge ${x.tip.slice(0, 7)})`;
+  const fin = x => `Finished: ${x.run} landed on main (its last commit ${x.tip.slice(0, 7)})`;
   assert.deepEqual([f.stateOf('s', NOW + 2 * 3600e3), f.stateOf('o', NOW + 2 * 3600e3)], [['finished', fin(b), 'Norn', ['archive']], ['finished', fin(d), 'Norn', ['archive']]]);
   const out = tickLanes(f.state, { project: f.project, now: NOW + 8 * D });
   assert.deepEqual(out.map(x => [x.id, x.rule, x.why]).sort(), [['L:o', 'finished', `${fin(d)} - by the tick`], ['L:s', 'finished', `${fin(b)} - by the tick`]]);
