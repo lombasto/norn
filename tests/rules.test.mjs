@@ -14,6 +14,7 @@ import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { rulesPart, docsList } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
+import { guarantorsPart } from '../engine/dash/docparts.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 after(cleanTmp);
@@ -238,6 +239,13 @@ test('H1 the ledger reads the register: a row is a rule (its id; one with no mus
   assert.match(found?.why || '', /^D-uv names no guarantor, but the scan finds deny/, 'the scan finds a deny rule the row does not name');
   assert.deepEqual(found.places.map(p => p.note), ['rule', 'row']);
   assert.match(found.places[1].file, /rules\/slop\/register\.json$/);
+});
+
+// M2, a model rule at level WARN, was said to hold the lane's merge
+test('a slop guarantor below BLOCK carries its level, and Docs > Guarantors says that its finding holds no merge', () => {
+  const L = view(withRegister([{ ...ROWS[0], guarantor: { kind: 'slop', ids: ['K16', 'M2'] } }])).rules;
+  assert.deepEqual(L.rules.find(r => r.id === 'D-lean').register.ids, [{ id: 'K16', on: true, gone: false }, { id: 'M2', on: true, gone: false, level: 'WARN' }]);
+  assert.deepEqual(guarantorsPart({ rules: L }).guarantors.map(g => [g.id, g.what]), [['K16', "a new finding holds the lane's merge"], ['M2', 'nothing: a new finding is reported and holds no merge (level WARN)']]);
 });
 
 test('H1 drift: a moved sentence is followed (no finding), an edited one is row-rotten with the drafted quote, an id that resolves to nothing is guarantor-gone', () => {

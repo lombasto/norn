@@ -153,8 +153,8 @@ export const guarantorState = x => (x.gone ? 'gone' : x.mode === 'watch' ? 'watc
 // S2: shadow keeps it reporting; off and a level are Slop > Rules'); none for a gone one or a hook id with no switch of its own (o.fixed:
 // the server's list from scope.mjs HOOK_RULES)
 const switchTo = (x, fixed) => (!['hook', 'slop'].includes(x.kind) || x.state === 'gone' || x.unexplained || fixed.includes(x.id) ? null : x.kind === 'slop' ? (x.state === 'on' ? 'watch' : 'on') : /^PH-/.test(x.id) ? (x.state === 'watch' ? 'on' : 'watch') : x.state === 'on' ? 'off' : 'on');
-// one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, the rule among those it backs
-const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
+// one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, a slop rule's level below BLOCK, the rule among those it backs
+const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; if (i.level) x.what = `nothing: a new finding is reported and holds no merge (level ${i.level})`; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, mode?, state (guarantorState), to (the switch: null =
  *  none), rules (ids, BACKS_CAP), n, stopped / would (what it stopped and would have stopped in 30 days, a slop rule's findings; null: it leaves
  *  no record), last (the newest of them), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory -

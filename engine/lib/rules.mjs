@@ -238,7 +238,7 @@ export function onceTracked(abs) {
 }
 
 // ---------- the register (H1) ----------
-/** a row's guarantor -> { on, ids: [{ id, on, gone, mode? }], path } read from each guarantor's own switch: a slop rule enabled and not
+/** a row's guarantor -> { on, ids: [{ id, on, gone, mode?, level? }], path } read from each guarantor's own switch: a slop rule enabled and not
  * shadow, a built-in hook rule (scope.mjs HOOK_RULES) on by its policy, a project hook rule (PH-, scope.mjs hookRules) by its mode (watch =
  * off; a path or content one also needs policy.dod.scope on: only then does the hook see Edit / Write), a test or CI file tracked in the
  * repo. No guarantor or no ids: off. A hook rule file that does not load: off, not gone (the scope hook refuses naming it) */
@@ -249,7 +249,7 @@ function guarantorOf(g, { p, files, slop }) {
   // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
   const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
-    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}) }; }   // a shadow rule reports, never holds: watch
+    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && r.level !== 'BLOCK' ? { level: r.level } : {}) }; }   // a shadow rule reports, never holds: watch; one below BLOCK holds nothing either: its level
     if (g.kind === 'hook' && /^PH-/.test(id)) {
       const m = ph(), r = m === 'bad' ? null : m.get(id);
       return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOn(p.policy)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
