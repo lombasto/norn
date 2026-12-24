@@ -1,6 +1,6 @@
 // The Records and Ledger pages (UI redesign 2026-11-20). Records: the directives and decisions in one table each, toggled by the
 // filter-chip row (Directives / Decisions) and filtered by state, age and lane; each row (GET /api/records: one page of the view, the
-// newest or most cited first, and every count the page shows; the title, the weight's counts) shows how much the record matters now (lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded
+// newest or most cited first, and every count the page shows; the title, the weight's counts) shows how much the record matters now (lib/recordweight.mjs: cited where, conflicts, how long it stood, recorded
 // violations) and opens its drawer (GET /api/record: the record whole, the runs, lanes and records that cite it, its history,
 // Revoke / Overrule). X2d: a third kind chip, Mail (off by default) - the agents' mail, read-only, newest first (GET /api/mail, readable-text S8). Ledger: the project's ledger lines, newest first, a chip per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
 import { renderProse, idChip, proseLine, pageProse } from '../prose.mjs';
@@ -46,10 +46,10 @@ const days = n => (n === null || n === undefined ? '-' : `${int(n)} d`);
 /** a record's text as markdown: a directive's text; a decision's question, its choice (bold label) and its why */
 export const recMarkdown = r => (r.kind === 'directive' ? recordMarkdown(r.data.text)
   : [recordMarkdown(r.data.question), r.data.choice ? `**choice** ${recordMarkdown(r.data.choice)}` : '', r.data.why ? `**why** ${recordMarkdown(r.data.why)}` : ''].filter(Boolean).join('\n\n'));
-// the weight in one line from a row's counts (routes/records.mjs: a zero is left out): cited n, edits, conflicts, how long it stood, violations (recorded only)
+// the weight in one line from a row's counts (routes/records.mjs: a zero is left out): cited n, conflicts, how long it stood, violations (recorded only)
 function weightCell(w) {
   if (!w) return '<span class="mute">-</span>';
-  const bits = [`cited <b>${int(w.cited ?? 0)}</b>`, w.edits ? plural(w.edits, 'edit') : '', w.supersedes ? `supersedes ${int(w.supersedes)}` : '',
+  const bits = [`cited <b>${int(w.cited ?? 0)}</b>`, w.supersedes ? `supersedes ${int(w.supersedes)}` : '',
     w.conflicts ? chip('warn', plural(w.conflicts, 'conflict')) : '', `stood ${days(w.stood_days)}`,
     w.violations ? chip('bad', `${plural(w.violations, 'violation')} recorded`) : ''].filter(Boolean);
   return `<span class="rweight small">${bits.join(' · ')}</span>`;
@@ -124,7 +124,7 @@ export function renderRecord(r, d, ctx = {}) {
   const w = r.weight, p = d.project, px = proseCx(d, ctx), kv = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`, list = (xs, f) => (xs.length ? xs.map(f).join(' ') : '<span class="mute">none</span>');
   const fids = Array.isArray(r.data.findings) && r.data.findings.length ? kv('findings', `<details class="small"><summary>${int(r.data.findings.length)} finding ids${r.data.fixall ? ` · ${esc(r.data.fixall)}` : ''}</summary><span class="mono">${esc(r.data.findings.join(' '))}</span></details>`) : '';
   const nums = w ? `${kv('cited', `${int(w.cited.total)} <span class="mute">(records ${int(w.cited.records)} · runs ${int(w.cited.runs)} · notes ${int(w.cited.notes)} · ledger lines ${int(w.cited.ledger)})</span>`)}
-    ${kv('edits', int(w.edits))}${kv('supersedes', list(w.supersedes, x => idChip(x, px)))}${w.superseded_by ? kv('superseded by', idChip(w.superseded_by, px)) : ''}
+    ${kv('supersedes', list(w.supersedes, x => idChip(x, px)))}${w.superseded_by ? kv('superseded by', idChip(w.superseded_by, px)) : ''}
     ${kv('conflicts', w.conflicts.length ? `<ul class="rlist">${w.conflicts.map(c => `<li>${/^(DIR|DEC)-/.test(c.id) ? idChip(c.id, px) : esc(c.id)}: ${proseLine(c.why, px)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}
     ${kv('age', `${days(w.age_days)} · stood ${days(w.stood_days)}${IN_FORCE.includes(r.state) && !r.over ? ' (still in force)' : ''}`)}
     ${kv('violations', w.violations.length ? `<ul class="rlist">${w.violations.map(x => `<li>${esc(x.source)}${x.run ? ` ${idChip(x.run, px)}` : ''}${x.at ? ` · ${fmtTime(x.at, ctx.now)}` : ''}: ${proseLine(x.why, px)}</li>`).join('')}</ul>` : '<span class="mute">none recorded</span>')}

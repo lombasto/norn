@@ -1,5 +1,5 @@
 // Record weight (UI redesign 2026-11-20, the Records page): how much each directive and decision matters NOW - where it is cited
-// (other records, runs, run notes, ledger lines), the runs / lanes / records that cite it, its edits and supersedes, its conflicts
+// (other records, runs, run notes, ledger lines), the runs / lanes / records that cite it, what it supersedes, its conflicts
 // (a possible duplicate directive, an owner overrule), its age and how long it stood in force (an order that ended by itself: until
 // that end, inforce.mjs), and its recorded violations (only what a guard or Norn's scope hook wrote down, citing it - nothing is
 // guessed). Pure over the folded items and the texts the caller read (the dash reads the ledger, the notes and the refusals on
@@ -33,7 +33,7 @@ const ledgerIds = new WeakMap(), idsOfLines = ls => ledgerIds.get(ls) ?? ledgerI
  * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache })
  * items = the folded records ({ id: item } or a list, every kind); cache = a Map the caller keeps per project (each record's tokens by
  * version; a record gone from items leaves it). -> { <DIR|DEC id>: { cited: { records, runs, notes, ledger, total },
- * by: { runs: [id], lanes: [name], records: [id], notes: [path] }, edits, supersedes: [id], superseded_by, conflicts: [{ id, why }],
+ * by: { runs: [id], lanes: [name], records: [id], notes: [path] }, supersedes: [id], superseded_by, conflicts: [{ id, why }],
  * age_days, stood_days, violations: [{ source, run?, why, at? }] } }
  */
 export function recordWeights(items, { ledger = [], notes = [], refusals = [], now = Date.now(), cache = new Map() } = {}) {
@@ -41,7 +41,7 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
   keep(cache, all);
   const targets = all.filter(i => i.kind === 'directive' || i.kind === 'decision'), over = ordersOver(items, now, { closed: true });
   for (const t of targets) out[t.id] = { cited: { records: 0, runs: 0, notes: 0, ledger: 0, total: 0 }, by: { runs: new Set(), lanes: new Set(), records: new Set(), notes: new Set() },
-    edits: (t.history || []).filter(h => h.ev !== 'create').length, supersedes: [], superseded_by: t.superseded_by ?? null, conflicts: [], violations: [],
+    supersedes: [], superseded_by: t.superseded_by ?? null, conflicts: [], violations: [],
     age_days: ageOf(t.created, now), stood_days: ageOf(t.created, Math.min(over.get(t.id)?.end ?? now, endOf(t) ?? now)) };
   const hit = (id, f) => { const w = out[id]; if (w) f(w); };
   for (const i of all) {

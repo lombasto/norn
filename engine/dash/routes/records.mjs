@@ -14,7 +14,7 @@ export const recordsBuilds = { n: 0, why: [] };
 
 export default cx => {
   const { one, stAsync, runsOf, foreign, readA, tail, refusedOf, rec, str, fail } = cx;
-  // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, edits, conflicts, age,
+  // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, conflicts, age,
   // recorded violations) over the ledger lines, the newest NOTES_MAX runs' notes (read once per file version) and the scope refusals
   const NOTES_MAX = 400, noteIds = new Map(), NOTE_IDS = new RegExp(`\\b${NID('(?:DIR|DEC)')}\\b`, 'g');   // path -> { m: mtime, text: the DIR / DEC ids it names, DIR-a-12 too (NID) }
   // the runs with notes, newest first, once per fold (runsOf's array is the fold's, frozen); sig = each note's run and mtime, what the ids were read from
@@ -42,7 +42,7 @@ export default cx => {
   const TITLE = 160, ROW_DATA = ['lane', 'fyi', 'via'], KINDS = ['directive', 'decision'], IN_FORCE = ['active', 'in-force'];
   const titleOf = i => { const t = String((i.kind === 'directive' ? i.data?.text : i.data?.question ?? i.data?.choice) ?? '').split('\n').map(x => x.trim()).find(Boolean) ?? '';
     return t.length > TITLE ? t.slice(0, TITLE - 1) + '…' : t; };
-  const counts = w => (w ? Object.fromEntries([['cited', w.cited.total], ['edits', w.edits], ['supersedes', w.supersedes.length], ['conflicts', w.conflicts.length], ['violations', w.violations.length]].filter(([, n]) => n)) : null);
+  const counts = w => (w ? Object.fromEntries([['cited', w.cited.total], ['supersedes', w.supersedes.length], ['conflicts', w.conflicts.length], ['violations', w.violations.length]].filter(([, n]) => n)) : null);
   const rowOf = (p, S, W, i, over) => { const w = W[i.id], d = Object.fromEntries(ROW_DATA.filter(x => i.data?.[x]).map(x => [x, i.data[x]]));
     if (i.data?.made_under?.below_floor || i.data?.made_under?.judged === 'none') d.made_under = i.data.made_under;
     return { id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, title: titleOf(i), data: d, ...(over ? { over } : {}), ...(i.superseded_by ? { superseded_by: i.superseded_by } : {}),
