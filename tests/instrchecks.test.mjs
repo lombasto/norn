@@ -115,6 +115,14 @@ test('memory checks 1-6: limit, encoding, long entries, pointers + names, frontm
   assert.ok(by(f, 6).some(x => x.places[0].line === 7 && x.why.startsWith('MEMORY.md:7 restates AGENTS.md:9 (')), by(f, 6).map(x => x.why).join('\n'));
 });
 
+// "2 topic file(s) lack type or modified" named two files that have both: Claude Code writes them one level down, under metadata:
+test('memory check 5: a topic file holds its type and modified at the top or under metadata:, and counts as feedback either way', () => {
+  const { p, home, mem, items } = fx();
+  w(path.join(mem, 'nested.md'), '---\nname: nested\ndescription: "Short: one rule"\nmetadata: \n  node_type: memory\n  type: feedback\n  modified: 2026-11-17T19:17:29.080Z\n---\nNested.\n');
+  assert.deepEqual(by(staticChecks(discover(p, { home, git: false }), { project: p, home, items }), 5).map(x => x.why),
+    ['2 topic file(s) lack `type` or `modified`: norn-paused-2026-11-09.md, orphan.md', '2 feedback topic file(s) of 4']);
+});
+
 test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain, twins, Claude-only root, Moved: stubs', () => {
   const { p, home, items } = fx();
   const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items });

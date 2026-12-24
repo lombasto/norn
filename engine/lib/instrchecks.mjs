@@ -59,6 +59,7 @@ export function memoryDir(root, claudeConfig) {
 // ---------- frontmatter of a rule / topic / agent file (a small YAML subset: key: value, list items, [a, b]) ----------
 /** the one frontmatter parser (setup's role / skill files and agentDef read it too): text -> { has, ok, meta { key: string | [strings] },
  *  end (the line after the closing ---), body (the text from that line on, its line ends kept) }.
+ *  A field under `metadata:` counts as the file's own (Claude Code writes a memory file's type and modified there); one at the top wins.
  *  Without both markers the whole file is body, with no metadata (no opener is valid, no closer sets ok=false).
  *  Inside a closed header, bad lines set ok=false but skill installation and inventory still use the fields that parsed. */
 export function frontOf(text) {
@@ -66,20 +67,21 @@ export function frontOf(text) {
   if (lines[0]?.trim() !== '---') return { has: false, ok: true, meta: {}, end: 0, body: raw };
   const close = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
   if (close < 0) return { has: true, ok: false, meta: {}, end: 0, body: raw };
-  const meta = {};
+  const meta = {}, nested = {};
   let cur = null, ok = true;
   for (const l of lines.slice(1, close)) {
     if (!l.trim() || /^\s*#/.test(l)) continue;
-    const kv = l.match(/^([\w-]+):\s*(.*)$/), item = l.match(/^\s+-\s+(.*)$/);
+    const kv = l.match(/^([\w-]+):\s*(.*)$/), item = l.match(/^\s+-\s+(.*)$/), sub = cur === 'metadata' && l.match(/^\s+([\w-]+):\s*(.*)$/);
     const unq = s => s.trim().replace(/^["']|["']$/g, '');
     if (kv) {
       const v = kv[2].trim();
       if (v.startsWith('[')) { if (!v.endsWith(']')) { ok = false; continue; } meta[kv[1]] = v.slice(1, -1).split(',').map(unq).filter(Boolean); cur = null; }
       else if (!v) { meta[kv[1]] = []; cur = kv[1]; } else { meta[kv[1]] = unq(v); cur = null; }
     } else if (item && cur) meta[cur].push(unq(item[1]));
+    else if (sub) nested[sub[1]] = unq(sub[2]);
     else ok = false;
   }
-  return { has: true, ok, meta, end: close + 1, body: raw.split(/(?<=\n)/).slice(close + 1).join('') };
+  return { has: true, ok, meta: { ...nested, ...meta }, end: close + 1, body: raw.split(/(?<=\n)/).slice(close + 1).join('') };
 }
 export const rulePaths = text => { const f = frontOf(text); const p = f.ok ? f.meta.paths : null; return Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; };
 
