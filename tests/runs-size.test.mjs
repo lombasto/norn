@@ -140,7 +140,7 @@ test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane c
     }
     const res = result(open({ key, v: await get(`/api/run?project=kestrel&run=${one.id}`) })), fb = full.closure.branch;
     assert.match(res, /<span class="mute">own commits<\/span><span>[^<]+<\/span>/, 'loaded: own commits from the details');
-    assert.match(res, fb ? new RegExp(`<span class="mute">branch</span><span><span class="mono">${fb.name}`) : /<span class="mute">branch<\/span><span>none/, 'loaded: the branch with its name');
+    assert.match(res, fb ? new RegExp(`<span class="mute">branch</span><span><span class="mono">${fb.name}`) : /<span class="mute">branch<\/span><span>not recorded/, 'loaded: the branch with its name, or that its end names none');
     assert.match(res, /<span class="mute">worktree<\/span>/, 'loaded: the worktree'); assert.ok(!res.includes('undefined') && !res.includes('rd-loading'), 'loaded: no undefined, no loading line');
   } finally { await f.done(); }
 });

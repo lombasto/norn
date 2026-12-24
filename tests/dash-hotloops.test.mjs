@@ -95,8 +95,10 @@ test('the answers are the ones before the change: branchesView, every runClosure
   // archived lanes read stale (was awaiting merge), PR #9, in no list, has no state (was open: its branch and that lane's 7 runs), and the 14 runs a
   // resume went on from read carried, 'goes on as RUN-n' (was waits-for-review); nothing else moved;
   // the second look of 23 December re-pinned it (was 81f341ec...): a row says whether its PR was read (pr_unread), lane l5's branch, ruled dropped, reads stale (was
-  // lost), and the 42 runs of archived lanes no longer wait for a review: 39 closed, 3 with no start commit on record; nothing else moved
-  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'a440b9d1629e01f2e4e2cc189bf137a0b5b38d0d409142d066c84d44b94704ed');
+  // lost), and the 42 runs of archived lanes no longer wait for a review: 39 closed, 3 with no start commit on record; nothing else moved;
+  // the closure's words of 24 December re-pinned it (was a440b9d1...): each answer says whether its run stood on no branch (detached), 48 rulings leave their reviewer to
+  // reviewed.by, and 68 runs that ended DONE or closed no longer say 'nothing followed'; nothing else moved
+  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'a6e2b4b2604b014c622e06ad422d44b436fb34ad93cc994ce98afbde4f35ab90');
 });
 
 // dash-process P5: the keys read on fs.promises (viewKeysA) build the same view with no sync realpath
