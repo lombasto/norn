@@ -264,7 +264,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
       }
     }
     const claudeRoot = [path.join(root, 'CLAUDE.md'), path.join(root, '.claude', 'CLAUDE.md')].find(isFile);
-    if (claudeRoot && !isFile(path.join(root, 'AGENTS.md'))) add(12, 'medium', byPath.get(lc(claudeRoot)) || claudeRoot, 1, 'a Claude-only root file and no AGENTS.md: other harnesses get none of it', 'move the shared rules to AGENTS.md; CLAUDE.md = `@AGENTS.md`');
+    if (claudeRoot && !isFile(path.join(root, 'AGENTS.md'))) add(12, 'medium', byPath.get(lc(claudeRoot)) || claudeRoot, 1, 'a Claude-only root file and no AGENTS.md: other harnesses get none of it', 'move the shared rules to an AGENTS.md that git holds; CLAUDE.md = `@AGENTS.md`');
   }
   // ---- 13-19: prose (13-15 + 18 on every hand-written file but memory topics; 16, 17, 19 on always-loaded files) ----
   let renames = null;

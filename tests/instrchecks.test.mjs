@@ -142,7 +142,7 @@ test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain,
   assert.ok(!by(f, 11).some(x => fwd(x.places[0].file) === `${p.root}/CLAUDE.md`), 'the root CLAUDE.md imports AGENTS.md: no twin');
   assert.ok(by(f, 13).some(x => /rules\/NEW\.md/.test(x.fix.action) && x.severity === 'high'));
   const c = fx({ claudeOnly: true });
-  assert.ok(by(staticChecks(discover(c.p, { home: c.home, git: false }), { project: c.p, home: c.home, items: {} }), 12).length === 1);
+  assert.deepEqual(by(staticChecks(discover(c.p, { home: c.home, git: false }), { project: c.p, home: c.home, items: {} }), 12).map(x => x.fix.action), ['move the shared rules to an AGENTS.md that git holds; CLAUDE.md = `@AGENTS.md`']);   // one git does not hold reaches no lane worktree (check 11)
 });
 
 // AGENTS.md was ignored by git and missing in 55 of 105 lane worktrees; "make CLAUDE.md `@AGENTS.md`" would have left those, CI and every other clone with no rules
