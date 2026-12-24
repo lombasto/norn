@@ -21,9 +21,11 @@ import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
+import { whoLoads } from '../engine/dash/docparts.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
+import { checkinText, CHECKIN_PROMPT, CHECKIN_MINOR_PROMPT } from '../engine/lib/tick.mjs';
 
 after(cleanTmp);
 const HERE = path.dirname(fileURLToPath(import.meta.url)), META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
@@ -158,6 +160,16 @@ test('daily cost from synthetic runs: tokens x the sessions that loaded it today
   assert.equal(st['worker:claude:implementer'].sessions, 2);
   assert.equal(st['worker:claude:implementer'].tokens, ['repo/CLAUDE.md', 'repo/AGENTS.md', 'home/.claude/CLAUDE.md', 'home/.claude/agents/implementer.md'].reduce((n, r) => n + get(r).tokens, 0) + sk.standing_tokens);
   assert.ok(st['checkin:major'].tokens > st['worker:codex'].tokens);
+});
+
+// another project's RULES.md was said to be read by "every check-in", 38 times a day: a minor one is told to read no rules file, so it was 30
+test('the rules file is read by the full check-ins, the text of checkin_extra by both kinds: the prompts, the words, the loads', () => {
+  const f = fx(), prompt = template => checkinText(f.p, { template }), holds = t => [t.includes('/rules/DECISION-RULES.md'), t.includes('# Check-in extra')];
+  assert.deepEqual([holds(prompt(CHECKIN_PROMPT)), holds(prompt(CHECKIN_MINOR_PROMPT))], [[true, true], [false, true]]);
+  for (const [h, tick_class] of [['08', 'major'], ['09', 'minor'], ['10', 'minor']]) record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin', tick_class } }, { now: () => new Date(`2026-11-13T${h}:00:00Z`), run: null });
+  const v = instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse('2026-11-14T12:00:00Z') });
+  const said = rel => { const r = byName(v.rows, rel); return [whoLoads(r), r.loads_day]; };
+  assert.deepEqual([said('rules/DECISION-RULES.md'), said('rules/CHECKIN-x.md')], [['every full check-in', 0.14], ['every check-in', 0.43]], '1 and 3 runs in the 7 days before');
 });
 
 test('"today" is the day of this PC: the evening counts with its morning, the night before does not; the seven days before are its days too', () => {

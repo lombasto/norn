@@ -200,8 +200,9 @@ export function discover(p, { home, machine = null, git = true } = {}) {
     let es = []; try { es = fs.readdirSync(mem).sort(); } catch { /* unreadable memory folder: only MEMORY.md is listed, no topic rows */ }
     for (const n of es) { const f = path.join(mem, n); if (/\.md$/i.test(n) && n !== 'MEMORY.md' && isFile(f)) add(f, { kind: 'memory-topic' }, [{ class: 'on-demand', families: ['claude'], memory: true }]); }
   }
-  // 3. the project's rules: rules_read_whole + checkin_extra every check-in, the rest of the rules folder on demand
-  for (const f of p.rules_read_whole || []) if (isFile(f)) add(f, { kind: 'rules' }, [{ class: 'checkin' }]);
+  // 3. the project's rules: rules_read_whole every full check-in (a minor one is told to read no rules file), checkin_extra every
+  // check-in (its text goes into both prompts), the rest of the rules folder on demand
+  for (const f of p.rules_read_whole || []) if (isFile(f)) add(f, { kind: 'rules' }, [{ class: 'checkin', tick: 'major' }]);
   if (p.checkin_extra && isFile(p.checkin_extra)) add(p.checkin_extra, { kind: 'checkin_extra' }, [{ class: 'checkin' }]);
   const ruleDirs = new Set([...(p.rules_read_whole || []), p.checkin_extra].filter(Boolean).map(f => path.dirname(f)));
   if (p.project_dir) ruleDirs.add(path.join(p.project_dir, 'rules'));
