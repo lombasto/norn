@@ -462,7 +462,7 @@ test('S4 r2 Landed needs no deliverables answer: the delivery fact\'s track whil
     const h = at([merged, quiet, none], backlog), w = backlog.pending ? 'pending' : 'answered';
     assert.match(lineOf(expOf(h, 'stage-landed'), 'Landed'), /^<span class="ltrack"[^>]*aria-label="PR track: merged \(PR #374\)"/, `${w}: the merged PR, from the delivery fact`);
     assert.equal(lineOf(expOf(at([merged, quiet, none], backlog, QUIET_DET), 'bare'), 'Landed'), '<span class="mute">no pull request on record</span>', `${w}: no delivery fact and no PR - a lane that made no commit read "code → PR to" its repository`);
-    assert.equal(lineOf(expOf(at([quiet], backlog, { ...QUIET_DET, prs: [{ on_main: true, dlv: 'DLV-4', branch: 'norn/bare' }] }), 'bare'), 'Landed').replace(/<[^>]+>/g, ''), 'DLV-4 on main, no pull request on record', `${w}: git found its work on main, and no record names a PR`);
+    assert.equal(lineOf(expOf(at([quiet], backlog, { ...QUIET_DET, prs: [{ on_main: true, dlv: 'DLV-4', branch: 'norn/bare' }] }), 'bare'), 'Landed').replace(/<[^>]+>/g, ''), 'DLV-4 on main, its pull request is not known', `${w}: git found its work on main, and neither a record nor the scan names a PR`);
     assert.equal(lineOf(expOf(h, 'typeless'), 'Landed'), '<span class="mute">not loaded</span>', `${w}: no fact, no output, its PRs not loaded - nothing is claimed`);
     for (const n of ['bare', 'typeless']) assert.equal(lineOf(expOf(h, n), 'Ran'), '<span class="mute">no run</span>', `${w} ${n}: by hand or nothing built is not known before its PRs are loaded`);
     assert.doesNotMatch(h, /no PR yet|nothing landed/, `${w}: no row states it, open or closed`);

@@ -183,6 +183,13 @@ test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / d
   assert.deepEqual(lanePrs(rows, 'a').map(p => [p.number, p.state, p.dlv]), [[14, 'open', 'DLV-2'], [12, 'merged', 'DLV-1'], [9, 'closed', 'DLV-1']]);
   // the work of 37 archived lanes is on main with no PR on record: git found it there, and no event names the PR that brought it
   assert.deepEqual(lanePrs(['merged', 'installed', 'reverted', 'done'].map((state, i) => ({ id: `DLV-${4 + i}`, lane: 'c', branch: 'norn/c', state, prs: [] })), 'c'), ['DLV-4', 'DLV-5'].map(dlv => ({ on_main: true, dlv, branch: 'norn/c' })));
+  // 23 December, cache-warm: "#553 merged" and beside it "DLV-b-199 on main, no pull request on record", which #553 had landed: the tick latched that merge from git, and the branch scan knows its PR
+  const got = { id: 'DLV-9', lane: 'd', branch: 'norn/d', state: 'merged', run: 'RUN-9', merged_at: '2026-12-06T03:02:37Z', prs: [] }, unknown = { on_main: true, dlv: 'DLV-9', branch: 'norn/d' };
+  const scan = (pr, on_main = 'yes') => ({ 'RUN-9': { own: 4, on_main, took: on_main === 'yes' ? { sha: '7ecb520d', at: '2026-12-06T03:01:50.000Z', pr } : null } });
+  assert.deepEqual(lanePrs([got], 'd', scan(553)), [{ number: 553, url: null, state: 'merged', merged_at: '2026-12-06T03:01:50.000Z', dlv: 'DLV-9', branch: 'norn/d' }], 'the PR and its merge, as the scan has them');
+  assert.deepEqual([lanePrs([got], 'd', scan(null)), lanePrs([got], 'd', scan(553, 'no')), lanePrs([got], 'd')], [[unknown], [unknown], [unknown]], 'no source knows it');
+  assert.deepEqual(lanePrs([got, { ...got, id: 'DLV-8', run: 'RUN-8', prs: [{ number: 553, url: 'u', state: 'merged' }] }], 'd', scan(553)).map(p => [p.number, p.dlv]), [[553, 'DLV-8']], 'a PR that another deliverable of the lane names is listed once');
+  assert.deepEqual(lanePrs([got], 'd', scan(null, 'none')), [], 'its run made no commit: nothing of it went to main');
 });
 
 // ---------- the asks reach the Inbox ----------

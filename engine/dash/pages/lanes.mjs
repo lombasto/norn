@@ -191,7 +191,7 @@ const laneUsd = l => { const u = l.usd; return u?.runs || u?.no_cost ? `<span cl
 const laneSaved = (s, now) => (s ? `<div class="ls-saved small mute" title="${esc(`the hand-off savings, from the tick's hourly reading: read ${fmtMin((now - Date.parse(s.at)) / 60e3)} ago`)}">${esc(s.line)}</div>` : '');
 // Landed = the track of the state's delivery fact (lanestate.mjs: read from the records, so it needs no child's answer), else the folder of
 // a design or audit lane that holds documents (where a code lane's work would go is not what landed: a lane stopped before its first commit
-// read "code → PR to" its repository); then the lane's other PRs and what is on main without one (GET /api/lane: a list, not state). A lane with no run says so; "committed by hand"
+// read "code → PR to" its repository); then the lane's other PRs, and what is on main by a PR no source knows (GET /api/lane: a list, not state). A lane with no run says so; "committed by hand"
 // only once its PRs are loaded and there is one. With none of these the line says what the loaded list says, "no pull request on record", and
 // before it is loaded only that: "nothing landed" was a claim no source made, beside a `before` fact that reads "landed as PR #8"
 function story(l, ctx) {
@@ -205,7 +205,7 @@ function story(l, ctx) {
     : prs.length ? '<span>no run: committed by hand</span>' : `<span class="mute">${det ? 'nothing built yet' : 'no run'}</span>`;
   const dv = trackOf(l), mine = dv && prs.find(p => p.number === dv.pr), more = prs.filter(p => p !== mine);
   const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : det?.output?.kind === 'documents' && det.outputs.length ? `<span class="lane-out">${esc(det.output.text)}</span>` : '',
-    ...more.map(p => p.on_main ? `${idChip(p.dlv, px)} on main, no pull request on record` : `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || (there?.('not listed here') ?? `<span class="mute">${det ? 'no pull request on record' : unread}</span>`);   // another PR's chip already says merged: the time alone
+    ...more.map(p => p.on_main ? `${idChip(p.dlv, px)} on main, its pull request is not known` : `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || (there?.('not listed here') ?? `<span class="mute">${det ? 'no pull request on record' : unread}</span>`);   // another PR's chip already says merged: the time alone
   const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';

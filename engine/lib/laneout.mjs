@@ -224,11 +224,14 @@ export function laneAsks(items, lane, ix = laneIndex(items)) {
       ...(a ? { answer: { choice: a.data?.choice ?? null, text: o?.text ?? a.data?.text ?? null, by: a.by, at: a.ts } } : {}) };
   });
 }
-/** every PR of the lane's deliverables, newest first (deliverables rows' prs): [{ number, url, state, merged_at, dlv, branch }]; one that is on main with no
- *  PR on record (git found its work there): { on_main: true, dlv, branch } - no commit: 3 of 51 were found by another commit than the record's */
-export function lanePrs(rows, lane) {
-  const how = r => (r.prs?.length ? r.prs : ['merged', 'installed'].includes(r.state) ? [{ on_main: true }] : []);
-  return rows.filter(r => r.lane === lane).flatMap(r => how(r).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
+/** every PR of the lane's deliverables, newest first (deliverables rows' prs): [{ number, url, state, merged_at, dlv, branch }]. A merge that git found names none: the branch scan knows the PR
+ *  that took the run (scan: branches.json runs), as the lane's own line reads it (lanestate.mjs tookBy). "DLV-b-199 on main, no pull request on record" stood beside "#553 merged", the PR that
+ *  landed it, and over 7 more such merges (23 December). One that no source knows: { on_main: true, dlv, branch } - no commit: 3 of 51 were found by another commit than the record's */
+export function lanePrs(rows, lane, scan = {}) {
+  const mine = rows.filter(r => r.lane === lane), named = new Set(mine.flatMap(r => (r.prs ?? []).map(p => p.number)));
+  const found = r => { const g = scan[r.run], n = g?.on_main === 'yes' ? g.took?.pr ?? null : null;
+    return g?.on_main === 'none' || (n != null && named.has(n)) ? [] : n == null ? [{ on_main: true }] : [{ number: n, url: null, state: 'merged', merged_at: g.took.at }]; };   // none: its run made no commit, so nothing of it went to main
+  return mine.flatMap(r => (r.prs?.length ? r.prs : ['merged', 'installed'].includes(r.state) ? found(r) : []).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
     .sort((a, b) => (b.number ?? 0) - (a.number ?? 0));
 }
 // where a stage's work is once its run ended, by the lane rule's place (lanestate.mjs workOn); another place = built, or how the run ended
