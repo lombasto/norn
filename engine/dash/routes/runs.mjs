@@ -361,7 +361,7 @@ export default cx => {
     // the core's GET snapshot (primeFor) asks it: tick.lock, the machine load; each running run's result.json and heartbeat (handoffOf's
     // reads, hoHooks), its notes and brief (worldOf's progress fact, relative to the state dir), a running hand-off resume's transcript tail
     prime: (p, folded) => Promise.all([prime({ files: [path.join(p.state, 'tick.lock'), loadPath(p.state)], stats: [path.join(p.state, 'tick.lock')] }), folded.then(x => {
-      const live = runsOf(x).filter(r => r.state === 'running'), told = live.flatMap(r => [r.data.notes, r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f)), resumed = live.filter(r => r.data.resume_of);
+      const live = runsOf(x).filter(r => r.state === 'running'), told = live.flatMap(r => [...notesFiles(r.data.notes, r.data.stage), r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f)), resumed = live.filter(r => r.data.resume_of);
       return Promise.all([prime({ files: [...live.map(r => resultPath(p.state, r.id)), ...told], stats: [...live.map(r => hbPath(p.state, r.id)), ...told] }), txFind(resumed).then(() => primeAgents(resumed.map(txRun), { projectsDir, codexDir, cache }))]); })]),
     refresh: p => warmA(p),   // agents-speed S1: the boot build, once per project
     close: () => { clearInterval(cpuTimer); feeds.close(); },
