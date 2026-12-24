@@ -155,6 +155,11 @@ test('the Scheduled tick row says its interval and never that a tick runs: that 
   assert.equal(tickText(tickPane(null)), `Scheduled tick machine · all projects interval not known ${rest}`, 'no machine.json');
 });
 
+test('a search for the scheduler finds the Scheduled tick row', () => {
+  const text = tickPane(30).match(/id="set-tick"[^>]*data-search="([^"]*)"/)[1];
+  for (const q of ['scheduler', 'Task Scheduler', 'interval', 'tick']) assert.ok(matchText(text, q, false), q);
+});
+
 // settings-models S1: the Basic / All bar is the first thing on Settings, with the counts Basic hides; the page and its rows name the project
 test('the Basic / All bar heads Settings with the counts; the profile card lost its buttons; the title and the tags name the project', async () => {
   const f = await fixture();
