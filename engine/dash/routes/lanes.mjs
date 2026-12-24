@@ -27,13 +27,14 @@ import { tailA } from '../../lib/agents.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf, notesFiles, stageNotes } from '../../lib/progress.mjs';
 import { loadMail } from '../../lib/mail.mjs';
 import { branchesFile, prUrl, spawnRefresh, BRANCH_STATES } from '../../lib/branches.mjs';
-import { proposalsOf, primeProposals } from '../../lib/proposals.mjs';
+import { proposalsOf, primeProposals, planHold } from '../../lib/proposals.mjs';
 import { lanePlan, laneAsks, lanePrs, findingsOf, walkOutputs, groupOutputs, laneRuns, notesDirOf, outcomeOf } from '../../lib/laneout.mjs';
 import { loadRoadmap, itemsOf, dlvCopyRow } from '../../lib/roadmap.mjs';
 import { plannedRows } from '../../lib/planned.mjs';
 import { snap, readText, readTextA, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
+import { stopsTick } from '../../lib/pausemode.mjs';
 import { sha } from '../../lib/views.mjs';
 import { laneLine, wordable } from '../../lib/savings.mjs';
 
@@ -238,7 +239,7 @@ export default cx => {
   /**
    * GET /api/lane?project=&lane=: a lane's details - its Findings (the newest 'Summary for the owner' of its notes files, verbatim, with
    * the file, its time and the run that wrote it), its Outputs (the files under its notes folder, grouped, with the same; outputs_cut: the sentence that says there are more; a file opens in the Docs reader
-   * by its path - pathDoc / GET /api/file, the one path guard), the plan's decision and where each stage is now, the owner questions
+   * by its path - pathDoc / GET /api/file, the one path guard), its plan (where each stage is now, what holds the next one), the owner questions
    * on the lane with their answers, every PR it produced, its state (`st`: lanestate.mjs laneState, `line`: its one line, as on its
    * row), of its subject run, once ended, the summary line it left itself (null = none) and the background work its CLI cut off, and the open row's
    * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row -
@@ -253,7 +254,7 @@ export default cx => {
     const [sv] = await Promise.all([home ? null : cx.use('spend').savedOf(p), primeProposals(items), primeBriefs(p, [lane])]);
     const R = loadRoadmap(p.state), { files, cut } = home ? { files: [], cut: null } : await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
-    return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: await findingsOf(files, runs, readTextA), outputs: groupOutputs(files, runs), outputs_cut: cut, plan: lanePlan(prop, { items, R, work: workOn(world) }),
+    return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: await findingsOf(files, runs, readTextA), outputs: groupOutputs(files, runs), outputs_cut: cut, plan: lanePlan(prop, { items, R, work: workOn(world), hold: prop && (stopsTick(world.pause) ? 'everything is paused' : planHold(prop, items[laneId(lane, p.state)], items)) }),
       asks: laneAsks(items, lane), prs: lanePrs(dl, lane, world.git?.runs), st: s, line: stateLine(s), status_line: (o && r.end?.summary) || null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: home && pu.driver.finding ? null : pu.driver, output: home ? null : pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }

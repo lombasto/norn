@@ -12,7 +12,7 @@
 // per stage) - read by the tick and the digest only, never by a dash GET. Node built-ins.
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
-import { laneId, laneIdIn, heldLanes } from './records.mjs';
+import { laneId, laneIdIn, heldLanes, holdOf, holdWho, hhmm } from './records.mjs';
 import { dispatchRun } from './checkins.mjs';
 import { linkTip } from './after.mjs';
 import { LIVE, endAt } from './runchain.mjs';
@@ -109,22 +109,28 @@ export function openStage(props, run, key) {
 export const queueArgv = (p, s) => ['run', '--queue', '--executor', p.executor || 'claude', '--lane', p.lane, '--stage', s.key, '--brief', s.brief,
   '--notes', fwd(path.join(p.dir, `NOTES-${s.key}.md`)), '--plan-stage', `${p.run}:${s.key}`, ...(p.worktree ? ['--worktree', p.worktree] : []), ...(p.item ? ['--item', p.item] : [])];
 
+/** what holds the first open stage of plan p on its lane record, as the tick has it and the opened lane row says it; null = nothing: the tick queues it once no run is live on the
+ *  lane. The owner approved an ACTIVE lane; a parked or archived one waits, and so does one held by `norn lane claim` until the hold ends or is released: the holder works the lane
+ *  by hand. A stage whose run was withdrawn holds the plan: someone stopped it on purpose, so the rest waits for a ruling (norn proposal rule) */
+export function planHold(p, lane, items) {
+  if (lane?.state !== 'active') return `the lane is ${lane?.state ?? 'not on record'}`;
+  const h = holdOf(lane), brief = p.stages.find(x => x.state === 'open')?.brief, w = brief && Object.values(items).find(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, brief));
+  return h ? `${holdWho(h)} holds the lane until ${hhmm(h.until)}` : w ? `${w.id} was withdrawn, the controller decides` : null;
+}
+
 /**
  * The tick's step (UI redesign 2026-11-20, owner: "the agent plans, then executes"): a lane's plan goes ahead inside its lane, no owner
- * card. Per proposal of an ACTIVE lane (the owner approved the lane; a parked or archived one waits, and so does one held by `norn lane
- * claim` until the hold ends or is released: the holder works the lane by hand) with nothing live on it, its first
+ * card. Per proposal that nothing holds (planHold), of a lane with nothing live on it, its first
  * open stage is queued (queueArgv: `norn run --queue`); the run's brief marks the stage launched, so the next stage goes when the lane
- * is idle again - one stage at a time, in number order. A stage whose run was withdrawn holds the plan: someone stopped it on purpose,
- * so the rest waits for a ruling (norn proposal rule). o: { cli (args) -> { code, stdout, out } (none = nothing is queued), loc (the CLI's
+ * is idle again - one stage at a time, in number order. o: { cli (args) -> { code, stdout, out } (none = nothing is queued), loc (the CLI's
  * --project / --state args; default --state <state>), dry, read, list }.
  * -> [{ lane, run, stage, act: queued | refused, note }]
  */
 export function tickProposals(state, items, R, { cli = null, loc = ['--state', state], dry = false, ...o } = {}) {
   const xs = Object.values(items), out = [], busy = lane => xs.some(i => i.kind === 'run' && i.data?.lane === lane && LIVE.includes(i.state));
-  const held = new Set(heldLanes(items).map(h => h.id));
   for (const p of proposalsOf(items, R, o)) {
     const s = p.stages.find(x => x.state === 'open');
-    if (!s || !p.lane || items[laneId(p.lane, state)]?.state !== 'active' || held.has(laneId(p.lane, state)) || busy(p.lane) || xs.some(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, s.brief))) continue;
+    if (!s || !p.lane || planHold(p, items[laneId(p.lane, state)], items) || busy(p.lane)) continue;
     if (dry || !cli) { out.push({ lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `would queue ${s.key} (dry)` }); continue; }
     const r = dispatchRun(cli, [...queueArgv(p, s), ...loc], { state });
     out.push(r.run ? { lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `${r.run} launches ${path.basename(s.brief)} (plan of ${p.run})` }

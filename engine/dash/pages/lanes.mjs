@@ -210,9 +210,9 @@ function story(l, ctx) {
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
   // the questions beside the one the line names first (l.ask): "Q-81 open question · 1 open ruling" read as two
-  const beside = x => !l.ask || !new RegExp(`\\b${l.ask}\\b`).test(x), asks = (det ? det.asks.filter(a => a.open).map(a => a.id) : saidOf(l, 'ask').map(f => f.words)).filter(beside).length, pick = det?.plan?.open ?? 0;
+  const beside = x => !l.ask || !new RegExp(`\\b${l.ask}\\b`).test(x), asks = (det ? det.asks.filter(a => a.open).map(a => a.id) : saidOf(l, 'ask').map(f => f.words)).filter(beside).length, left = det?.plan?.open ?? 0;
   const h = l.st.halt, open = [l.ask ? `${idChip(l.ask, px)} open question` : '', h && h.id !== l.ask ? `${idChip(h.id, px, { title: h.title })} open question: every idle lane waits for it` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for an answer, in the controller window's inbox">${plural(asks, `${l.ask ? 'more ' : ''}open question`)}</button>` : '',
-    pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
+    left ? `${plural(left, 'plan stage')} not queued yet` : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
   return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', (laneUsd(l) || there?.('not counted here') || '<span class="mute">no Claude spend</span>') + laneSaved(det?.saved, now ?? Date.now()))}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
 }
@@ -321,14 +321,14 @@ const PR_CLS = { open: 'needs', approved: 'running', merged: 'ok', closed: 'idle
 /**
  * lane-outputs: a lane's details (GET /api/lane), inside its open row under the story (ui-pass S4: never above the board; the rulings are
  * the story's Decided line, the PRs its Landed line, what happens next the row's now line) - Findings (the lane's newest 'Summary for the
- * owner', verbatim, under the file, its time and the run that wrote it, below the subject run's own last summary line and the background work its CLI cut off) on top, the follow-up (the plan's decision, who picked each stage and when, where each stage is now), and the Outputs:
+ * owner', verbatim, under the file, its time and the run that wrote it, below the subject run's own last summary line and the background work its CLI cut off) on top, the follow-up (the lane's plan: where each stage is now, what holds the next one, who picked one and when), and the Outputs:
  * the files its runs wrote to the notes folder (outputs_cut: said when it holds more), grouped, with size, time and the run that wrote it; a tap opens it in place (fileViewer).
  * `file` = the open file.
  */
 export function laneDetail(d, ctx = {}, file = null) {
   const t = iso => (iso ? esc(fmtTime(iso, ctx.now)) : '?'), px = pageProse(ctx, d.project ?? ctx.project);
   const find = d.home ? `<p class="small mute">The lane's notes and outputs are at home ${esc(d.home)}, not on this PC.</p>` : d.findings ? `<p class="small mute">${esc(d.findings.file)} · ${t(d.findings.at)} · ${esc(d.findings.run ?? 'no run')}</p><div class="lane-find">${renderProse(d.findings.text, px)}</div>` : `<p class="small mute">No 'Summary for the owner' in the lane's notes.</p>`;
-  const plan = !d.plan ? '' : `<h4>${esc(d.plan.title)} <span class="small mute">(${esc(d.plan.run)}${d.plan.open ? `, ${plural(d.plan.open, 'stage')} to pick` : ''})</span></h4><ul class="small lane-stages">${d.plan.stages.map(s => `<li><b>${esc(s.key)}</b> ${esc(s.title || '')} - ${esc(s.where)}${s.by ? ` <span class="mute">(picked by ${esc(s.by)}, ${t(s.at)})</span>` : ''}</li>`).join('')}</ul>`;
+  const plan = !d.plan ? '' : `<h4>${esc(d.plan.title)} <span class="small mute">(${esc(d.plan.run)}${d.plan.open ? `, ${plural(d.plan.open, 'stage')} not queued yet` : ''})</span></h4><ul class="small lane-stages">${d.plan.stages.map(s => `<li><b>${esc(s.key)}</b> ${esc(s.title || '')} - ${esc(s.where)}${s.by ? ` <span class="mute">(picked by ${esc(s.by)}, ${t(s.at)})</span>` : ''}</li>`).join('')}</ul>`;
   const open = file?.path;
   const outs = !d.outputs?.length ? `<p class="small mute">Nothing in ${esc(d.dir)}.</p>` : d.outputs.map(g => `<h4>${esc(g.label)} <span class="small mute">${int(g.files.length)}</span></h4><ul class="small lane-files">${g.files.map(f => `<li${f.path === open ? ' class="on"' : ''}><button class="lnk" data-act="lane-file" data-path="${esc(f.path)}">${esc(f.rel)}</button> <span class="mute">${kb(f.size)} · ${t(f.mtime)} · ${esc(f.run ?? 'no run')}</span></li>`).join('')}</ul>`).join('');
   const nr = d.written?.length ? `<div class="small">${chip('warn', 'written by the run that ended without a result')} ${esc(d.written.join(', '))}</div>` : '';

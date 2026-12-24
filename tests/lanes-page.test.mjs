@@ -356,7 +356,7 @@ const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', usd
   said: [dlvFact('merged', 350, 'green', 'landed as PR #350')] });
 const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-reader',   // lanes-size S1: the driver comes with the details
   driver: { objective: 'Read pytest output', sources: [{ kind: 'brief', id: 'task-reader-brief', title: 'Read pytest output into the run record', doc: 'brief:task-reader-brief', href: '?tab=docs' }] }, findings: { text: 'The reader parses **every** pytest line.' }, outputs: [], written: [],
-  plan: { run: 'RUN-136', title: 'Decide: pytest-reader plan', open: 1, stages: [{ key: 'S2', title: 'xdist', where: 'waiting for your pick' }] },
+  plan: { run: 'RUN-136', title: 'Plan of pytest-reader', open: 1, stages: [{ key: 'S2', title: 'xdist', where: 'not queued yet: Norn queues it when nothing runs on the lane' }] },
   asks: [{ id: 'Q-81', title: 'reader: keep xfail?', open: true, state: 'open' }, { id: 'Q-80', title: 'reader: where the parse lives', open: false, state: 'answered', answer: { choice: 'a', text: 'in lib', by: 'owner', at: '2026-11-30T10:00:00Z' } }],
   prs: [{ number: 350, url: 'https://example.invalid/pr/350', state: 'merged', merged_at: '2026-11-30T12:00:00Z', dlv: 'DLV-b-139', branch: 'norn/b/pytest-reader' }, { number: 349, url: 'https://example.invalid/pr/349', state: 'closed', dlv: 'DLV-b-138', branch: 'norn/b/pytest-reader' }] };
 // a lane with no run has no delivery fact (the state's facts are its subject run's): its PR is known from GET /api/lane's list only
@@ -393,9 +393,9 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.doesNotMatch(dec, /Q-81/, 'an open question is not decided');
   const open = lineOf(x, 'Open');
   assert.match(open, /<a class="rid r-q" href="#" data-rid="Q-81"[^>]*>Q-81<\/a> open question/, 'Open: the open question');
-  assert.match(open, />Q-81<\/a> open question · 1 stage to pick$/, 'one question is said once: "Q-81 open question · 1 open ruling" read as two');
+  assert.match(open, />Q-81<\/a> open question · 1 plan stage not queued yet$/, 'one question is said once: "Q-81 open question · 1 open ruling" read as two');
   assert.ok(h.indexOf('class="lboard"') < h.indexOf('id="lane-det"'), 'Details no longer renders above the board');
-  assert.match(x, /<section class="lane-det" id="lane-det">[^]*id="lane-findings"[^]*every<\/strong> pytest line[^]*id="lane-follow"[^]*S2<\/b> xdist[^]*id="lane-outputs"/, 'findings, the plan and outputs inside the open row');
+  assert.match(x, /<section class="lane-det" id="lane-det">[^]*id="lane-findings"[^]*every<\/strong> pytest line[^]*id="lane-follow"[^]*Plan of pytest-reader <span class="small mute">\(RUN-136, 1 stage not queued yet\)[^]*S2<\/b> xdist - not queued yet: Norn queues it[^]*id="lane-outputs"/, 'findings, the plan and outputs inside the open row');
   assert.doesNotMatch(x, /Rulings asked on this lane/, 'the rulings are the Decided line, not a second list');
   const css = fs.readFileSync(path.join(DASH, 'css', 'lanes.css'), 'utf8');
   assert.match(css, /\.lrow:has\(>\.lopen\[aria-expanded=true\]\)>\.ltrack\{visibility:hidden\}/, 'the row\'s own track steps back while the story says it');

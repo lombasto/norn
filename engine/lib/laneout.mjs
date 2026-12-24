@@ -238,11 +238,11 @@ export function lanePrs(rows, lane, scan = {}) {
 }
 // where a stage's work is once its run ended, by the lane rule's place (lanestate.mjs workOn); another place = built, or how the run ended
 const PLACE = { landed: 'merged', review: 'on main, not reviewed yet', dropped: 'dropped', none: 'done, no commit', reverted: 'reverted on main' };
-/** where a proposed stage is now: waiting for the pick, queued / building / built as RUN-n, merged, on the roadmap as RM-n (horizon), dropped. The run is the
+/** where a proposed stage is now: not queued yet, queued / building / built as RUN-n, merged, on the roadmap as RM-n (horizon), dropped. The run is the
  *  one its queue entry became (linkTip): the entry itself never ends, and 21 of 64 stages read "RUN-n ended null" (22 December). work(run) =
  *  the lane rule's answer for it: the newest deliverable of the lane spoke for every older run here, and a stopped run whose commits landed never read merged */
 export function stageWhere(s, { items = {}, R = { items: {} }, work = () => null } = {}) {
-  if (s.state === 'open') return { ...s, where: 'waiting for your pick' };
+  if (s.state === 'open') return { ...s, where: 'not queued yet' };
   if (s.state === 'drop') return { ...s, where: 'dropped' };
   if (s.state === 'later') { const it = R.items?.[s.ref]; return { ...s, horizon: it?.horizon ?? null, where: `on the roadmap as ${s.ref ?? '?'}${it?.horizon ? `, horizon ${it.horizon}` : ''}` }; }
   const r = items[linkTip(items, s.ref)];
@@ -253,9 +253,11 @@ export function stageWhere(s, { items = {}, R = { items: {} }, work = () => null
   const w = work(r), place = w?.where === 'none' && o !== 'done' ? null : PLACE[w?.where];
   return { ...s, where: place ? `${place} (${w.made_by ?? r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
 }
-/** the plan's decision: the 'Decide: <lane> plan' card's stages with who picked each and when (the decision records) and where each is now */
-export function lanePlan(prop, { items = {}, R = { items: {} }, work } = {}) {
+/** the lane's plan: where each of its stages is now, who picked one and when (the decision records), and what happens with the next one: the tick queues it by itself, or `hold`
+ *  keeps it (proposals.mjs planHold). "Decide: <lane> plan" and "waiting for your pick" stood over 13 stages for 11 days while the tick queued them (December) */
+export function lanePlan(prop, { items = {}, R = { items: {} }, work, hold = null } = {}) {
   if (!prop) return null;
-  return { run: prop.run, title: `Decide: ${prop.lane} plan`, item: prop.item ?? null, plans: prop.plans || [], open: prop.open,
-    stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, work }), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
+  const next = prop.stages.find(s => s.state === 'open'), goes = hold ? `held: ${hold}` : 'not queued yet: Norn queues it when nothing runs on the lane';
+  return { run: prop.run, title: `Plan of ${prop.lane}`, item: prop.item ?? null, plans: prop.plans || [], open: prop.open,
+    stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, work }), ...(s === next ? { where: goes } : {}), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
 }

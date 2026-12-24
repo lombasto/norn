@@ -57,7 +57,25 @@ test('GET /api/lane: Findings verbatim, Outputs grouped with their run, the file
   } finally { await f.done(); }
 });
 
-test('the browser at 390 px: Details opens the lane\'s findings and outputs; a Markdown file, an image and data open in place; never a sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
+// for 11 days of December an opened lane read "Decide: <lane> plan", "13 stages to pick" and "waiting for your pick": nobody picks, the tick queues one stage after the other (proposals.mjs tickProposals)
+test('GET /api/lane: a finished plan names the stage Norn queues next, or what holds it as the tick\'s rule has it: the pause, the lane\'s park, a claim, a withdrawn run', { timeout: 120000 }, async () => {
+  const f = await fixture(), S = f.pa.state;
+  try {
+    const { dir } = audit(f, { outcome: 'done' }); fs.writeFileSync(path.join(dir, 'brief-S2.md'), '# audit / S2: the rest\n');
+    const plan = async () => { const { plan: p } = (await f.get('/api/lane?project=kestrel&lane=audit')).data; return [p.title, p.open, ...p.stages.map(s => s.where)]; }, next = async () => (await plan())[2];
+    const lane = (ev, data) => record(S, { kind: 'lane', ev, id: 'L:audit', by: 'controller', data }), goes = 'not queued yet: Norn queues it when nothing runs on the lane';
+    assert.deepEqual(await plan(), ['Plan of audit', 2, goes, 'not queued yet']);
+    fs.writeFileSync(path.join(S, 'PAUSED'), JSON.stringify({ mode: 'all', by: 'owner' })); assert.equal(await next(), 'held: everything is paused');
+    fs.rmSync(path.join(S, 'PAUSED'));
+    lane('park', { why: 'x' }); assert.equal(await next(), 'held: the lane is parked');
+    lane('unpark', { why: 'x' }); lane('claim', { until: '2099-01-01T18:30:00Z' }); assert.equal(await next(), 'held: the controller holds the lane until 18:30Z');
+    lane('release', {}); assert.equal(await next(), goes);
+    const r = record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'audit', stage: 'S1', brief: path.join(dir, 'brief-S1.md') } }).id;
+    record(S, { kind: 'run', ev: 'withdraw', id: r, by: 'controller', data: { why: 'not this one' } }); assert.equal(await next(), `held: ${r} was withdrawn, the controller decides`);
+  } finally { await f.done(); }
+});
+
+test('the browser at 390 px: Details opens the lane\'s findings and outputs; a Markdown file, an image and data open in place; never a sideways scroll',{ skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
     audit(f);
