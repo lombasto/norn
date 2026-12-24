@@ -25,8 +25,9 @@ test('the strip counts landed, running, parked, questions, queued and says when 
     const run = (lane, stage, more = {}) => { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage, ...more } }).id; record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); return id; };
     const dlv = (lane, when) => { const id = record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${lane}`, lane, tip: 'abc1234', run: run(lane, 'S1'), delivers: lane } }).id;
       run(lane, 'MERGE'); record(S, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr: 7, url: 'https://github.com/o/r/pull/7', merged_at: when } }); };
-    dlv('gen', new Date().toISOString()); dlv('old', new Date(Date.now() - 48 * 3600e3).toISOString());
+    // ruled landed first: the deliverable another lane made after it does not answer for it
     record(S, { kind: 'run', ev: 'landed', id: run('hand', 'S1'), by: 'controller', data: { why: 'its commit is on main' } });
+    dlv('gen', new Date().toISOString()); dlv('old', new Date(Date.now() - 48 * 3600e3).toISOString());
     record(S, { kind: 'lane', ev: 'park', id: 'L:seabed', by: 'controller', data: { why: 'waits on the owner' } });
     record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'render', not_before: '2099-01-01T00:00:00Z' } });
     const ck = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'fake', lane: 'checkin' } });
