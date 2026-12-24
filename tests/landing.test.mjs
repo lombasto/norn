@@ -219,7 +219,7 @@ test('a DONE branch the queue skips says why on its deliverable: not pushed; a l
   assert.match(r.why, new RegExp(`DLV-1: not pushed at ${tip.slice(0, 7)}`));
   assert.deepEqual([loadMqWhy(f.state)['feat/d'].kind, loadMqWhy(f.state)['feat/d'].tip], ['unpushed', tip]);
   const rows = deliverablesView({ stateDir: f.state, project: f.project, git: ghGit() }).rows;
-  assert.match(rows[0].why_not.text, /^not pushed at [0-9a-f]{7}: the tick's path to main pushes it$/); assert.equal(rows[0].why_not.warn, true);
+  assert.match(rows[0].why_not.text, /^not pushed at [0-9a-f]{7}: the tick's path to main pushes it, or the lane's line says why not$/); assert.equal(rows[0].why_not.warn, true);
   g(wt, 'push', '-q', 'origin', 'feat/d');   // the tick's path to main pushes it: the next pass lands it and the skip goes
   const r2 = await pass(f, x);
   assert.deepEqual(r2.land.landed, ['DLV-1'], r2.why);

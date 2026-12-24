@@ -95,7 +95,7 @@ const RED12 = 'PR #12: checks red, the controller queues its fix run';
 const REFUSED1 = 'its merge is refused by the controller until a newer done commit is accepted: the empty file is not handled';
 const HELD_UP = '2 commits on norn/b/x not pushed because of 1 uncommitted file in wt/x';
 const NO_COMMIT = { own: 0, on_main: 'none', how: null, took: null, reachable: true };
-const CONFLICT1 = 'merge conflict at abc1234: merging norn/b/x abc1234 into main conflicts in CHANGELOG.md', UNPUSHED1 = 'not pushed at abc1234: the tick\'s path to main pushes it',
+const CONFLICT1 = 'merge conflict at abc1234: merging norn/b/x abc1234 into main conflicts in CHANGELOG.md', UNPUSHED1 = 'not pushed at abc1234: the tick\'s path to main pushes it, or the lane\'s line says why not',
   AFTER2 = 'lands after DLV-2 (lane y): CHANGELOG.md - their tips conflict (git merge-tree): the automatic after of its DONE', AFTER3 = AFTER2.split('DLV-2 (lane y)').join('DLV-3 (lane z)');
 const SLOP1 = `slop BLOCK at abc1234: 8 open slop BLOCK finding(s) at abc1234 - fix them or waive each: ${'K25 a.py:1 a suppression with no reason on it; '.repeat(8)}no run is queued for it`;
 const landed418 = b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {}); };

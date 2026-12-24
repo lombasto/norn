@@ -15,7 +15,7 @@ import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { lanePathsFile } from '../engine/lib/lanestate.mjs';
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
-import { loadMqWhy, noteMqWhy } from '../engine/lib/mqwhy.mjs';
+import { loadMqWhy, noteMqWhy, unpushedWhy } from '../engine/lib/mqwhy.mjs';
 import { landLane } from '../engine/bin/cmd/lanes.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -56,7 +56,7 @@ const fakeGh = () => { const calls = []; const gh = args => { calls.push(args); 
 
 test('a DONE end pushes its branch and starts the merge queue pass that opens its PR, with no tick; the tick then finds nothing to do', () => {
   const r = rig(), a = r.lane('a', 2), b = r.lane('b', 1), mq = spawns();
-  noteMqWhy(r.state, { [a.branch]: { tip: a.head, kind: 'unpushed', why: `not pushed at ${a.head.slice(0, 7)}: the tick's path to main pushes it` } });
+  noteMqWhy(r.state, { [a.branch]: { tip: a.head, kind: 'unpushed', why: unpushedWhy(a.head) } });
   const lines = landLane(r.project, r.state, { lane: 'a', now: T0 + 2 * H, spawnMergeq: mq });
   assert.equal(r.onOrigin(a.branch), a.head, 'the end pushed the lane branch');
   assert.equal(loadMqWhy(r.state)[a.branch], undefined, 'the queue left it as not pushed: its row said so for up to 43 min after the push, until the next pass');

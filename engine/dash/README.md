@@ -26,7 +26,8 @@ page only when the page reads that file.
 `/api/strip` also carries `headcount`, the one count of the agents at work (`engine/lib/headcount.mjs`, pure; the server reads what
 it counts over, `headcountOf`): `norn` = this home over every registered project, whatever the page shows (workers / merge / Codex
 n of cap, own-account executors, queued, held, one row per project with its pause mode or `null`), `me` = this home's id and name (`null`
-when nothing is synced), `homes` = each other home from its read-only run copy with
+when nothing is synced), `homes` = each other home from its read-only run copy (without the runs whose work goes on here; `taken` =
+how many queued ones of these this home took over, left out when none) with
 its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed), its
 machine caps (the newest of its published `caps.json`) and `by_project`: per synced project its running and queued counts, its `max`
 (that project's published ceiling, else that home's machine cap; `null` when it published no caps for it) and `runs`, its lanes at work

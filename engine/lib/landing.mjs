@@ -19,6 +19,7 @@ import { checkinPolicy, isMergeRun, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { landableRun } from './deliverables.mjs';
 import { triedMerges } from './dlvwhy.mjs';
+import { unpushedWhy } from './mqwhy.mjs';
 import { RESULT_OUTCOMES } from './result.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
@@ -121,7 +122,7 @@ export async function landPass(o) {
       if (last.status !== 'landed') out.skips[r.branch] = failSkip(r, last.status, last.why, next ? runWords(next) : last.words ?? NO_RUN);
       continue;
     }
-    if (git(cfg.repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/${cfg.remote}/${r.branch}`], { allowFail: true })?.trim() !== r.tip) { skip(r, 'unpushed', `not pushed at ${s7(r.tip)}: the tick's path to main pushes it`); continue; }
+    if (git(cfg.repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/${cfg.remote}/${r.branch}`], { allowFail: true })?.trim() !== r.tip) { skip(r, 'unpushed', unpushedWhy(r.tip)); continue; }
     const live = laneWriter({ state: stateDir, locksDir, lane: r.lane, worktree: null });
     if (live) { skip(r, 'busy', live); continue; }
     if (lr.some(x => x.state !== 'queued')) { skip(r, 'busy', `landing run ${lr.find(x => x.state !== 'queued').id} is live`); continue; }

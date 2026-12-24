@@ -67,10 +67,10 @@ function fixture(mode, branch = 'feat/x', { lane = 'x', outcome = 'done', byHand
   return { follower, land, state, run, tip, rec, ran, later };
 }
 
-test('a follower names the unpushed branch and the tick that will push it', () => {
+test('a follower names the unpushed branch, who pushes it and where it says why it was not', () => {
   const { pr, skip } = fixture('unpushed').follower();
   assert.equal(pr.why, 'feat/x is not on origin: push the lane branch first');
-  assert.deepEqual([skip.kind, skip.why], ['unpushed', "not pushed at aaaaaaa: the tick's path to main pushes it, then its PR opens"]);
+  assert.deepEqual([skip.kind, skip.why], ['unpushed', "not pushed at aaaaaaa: the tick's path to main pushes it, or the lane's line says why not; once it is there its PR opens"]);
 });
 
 async function checkRefusal(f, words, slop) {
