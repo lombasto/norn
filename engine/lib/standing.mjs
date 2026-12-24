@@ -519,7 +519,8 @@ function useOf(file, t0, P, cache) {
 }
 /**
  * The measured runs' calls per role (Claude-harness transcripts; a codex rollout is not read) -> { [role key]: { role, sessions,
- * tools, skills, subagents, mcp: { name: { calls, sessions } } } }. o: { cache (a Map kept across views) }
+ * tools, skills, subagents, mcp: { name: { calls, sessions } } } }; a subagent's own_calls, own_sessions: those of the runs that have it as their
+ * own agent. o: { cache (a Map kept across views) }
  */
 export function toolsUsed(runs, { cache = null } = {}) {
   const by = {};
@@ -529,7 +530,10 @@ export function toolsUsed(runs, { cache = null } = {}) {
     if (!c) continue;
     const g = by[keyOf(r)] ??= { role: r.role, sessions: 0, tools: {}, skills: {}, subagents: {}, mcp: {} };
     g.sessions++;
-    for (const k of KINDS) for (const [n, v] of Object.entries(c[k])) { const x = g[k][n] ??= { calls: 0, sessions: 0 }; x.calls += v; x.sessions++; }
+    for (const k of KINDS) for (const [n, v] of Object.entries(c[k])) {
+      const x = g[k][n] ??= { calls: 0, sessions: 0 }; x.calls += v; x.sessions++;
+      if (k === 'subagents' && n === r.agent) { x.own_calls = (x.own_calls ?? 0) + v; x.own_sessions = (x.own_sessions ?? 0) + 1; }
+    }
   }
   return by;
 }
@@ -544,8 +548,8 @@ const pluginsIn = p => { const ids = Array.isArray(p.plugins) ? p.plugins : p.us
  * a tool denied (the profile's list and the role's tools_off) or not on the allow list; every skill (skills: false), one in skills_off, a
  * user-level one (o.userSkills: ~/.claude/skills) without the user setup (Claude Code 2.1.334, probe P4), a plugin's (name:skill) when its
  * plugin does not load; a subagent type in agent_types_off, a user-level (o.userAgents: userOnlyAgents) or plugin subagent without the
- * user setup or its plugin (built-ins stay); an MCP server the profile's MCP switch leaves out (Norn's own stays under "norn"; o.keepMcp:
- * the servers the policy names) or a plugin's.
+ * user setup or its plugin (built-ins stay, and a run's own agent: the launch passes it inline, launchpolicy.mjs inlineAgent); an MCP
+ * server the profile's MCP switch leaves out (Norn's own stays under "norn"; o.keepMcp: the servers the policy names) or a plugin's.
  */
 export function droppedButUsed(profile, used, { userAgents = [], userSkills = [], keepMcp = [] } = {}) {
   if (!profile || !used) return [];
@@ -562,9 +566,9 @@ export function droppedButUsed(profile, used, { userAgents = [], userSkills = []
     if (why) add('skill', n, x, `drops the skill ${n} (${why})`);
   }
   for (const [n, x] of Object.entries(used.subagents || {})) {
-    const why = types.has(n) ? 'agent_types_off' : plugGone(n) || (noUser && !plugins && n.includes(':')) ? `a plugin agent; ${plugWhy}`
-      : noUser && userAgents.includes(n) && !profile.agents?.[n] ? 'a user-level agent; user_setup: false' : null;
+    const why = types.has(n) ? 'agent_types_off' : plugGone(n) || (noUser && !plugins && n.includes(':')) ? `a plugin agent; ${plugWhy}` : null, others = { calls: x.calls - (x.own_calls ?? 0), sessions: x.sessions - (x.own_sessions ?? 0) };
     if (why) add('subagent', n, x, `drops the subagent ${n} (${why})`);
+    else if (others.calls && noUser && userAgents.includes(n) && !profile.agents?.[n]) add('subagent', n, others, `drops the subagent ${n} (a user-level agent; user_setup: false)`);
   }
   for (const [n, x] of Object.entries(used.mcp || {})) {
     const strict = (profile.mcp === 'none' || (profile.mcp === 'norn' && n !== 'norn')) && !keepMcp.includes(n);

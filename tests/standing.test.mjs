@@ -328,6 +328,17 @@ test('dropped-but-used: a role whose transcripts called Skill X and whose profil
   assert.deepEqual(droppedButUsed({ name: 'tight', skills: false }, undefined), [], 'a role with no measured session: nothing listed');
 });
 
+// "lean drops the subagent implementer" stood over three calls that ran, on lean, in sessions of that very agent: a launch without the user setup gets the
+// run's own agent inline (launchpolicy.mjs inlineAgent)
+test('dropped-but-used: a run may call its own agent type without the user setup, no other user-level one; an agent type switched off is off for its own runs too', () => {
+  const run = (agent, subagents) => ({ role: 'worker', family: 'claude', agent, calls: { tools: {}, skills: {}, subagents, mcp: {} } }), lean = profileOf({ launch: { roles: { worker: 'lean' } } }, 'worker');
+  const said = (pr, ...runs) => droppedButUsed(pr, toolsUsed(runs).worker, { userAgents: ['implementer', 'runner'] }).map(x => x.why);
+  const own = [run('implementer', { implementer: 2 }), run('implementer', { implementer: 1 })], cross = run('runner', { implementer: 5 });
+  assert.deepEqual(said(lean, ...own), []);
+  assert.deepEqual(said(lean, ...own, cross), ['lean drops the subagent implementer (a user-level agent; user_setup: false) - role worker called it 5x in 1 of 3 sessions']);
+  assert.deepEqual(said({ name: 'tight', agent_types_off: ['implementer'] }, ...own, cross), ['tight drops the subagent implementer (agent_types_off) - role worker called it 8x in 3 of 3 sessions']);
+});
+
 test('start-up = turn 1 + the role\'s mandatory reads: the context of the first call after the prompt file (a check-in: + the rules read whole) is read', () => {
   const st = mkTmp('meta-sc-'), base = path.dirname(st), pdir = path.join(base, 'projects');
   const ck = path.join(st, 'CHECKIN.rendered.md'), rules = path.join(base, 'rules', 'RULES.md');
