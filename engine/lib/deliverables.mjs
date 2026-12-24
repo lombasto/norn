@@ -208,7 +208,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   const items = Object.values(loadDeliverables(stateDir));
   const cache = readCache(stateDir), before = JSON.stringify(cache), prCache = readPrs(stateDir), tries = readAutoTries(stateDir);
   const install = lastInstall(cfg);
-  const scanner = repoScanner({ cfg, cache, git, install });
+  const scanner = repoScanner({ cfg, cache, git, install, keep: () => writeCache(stateDir, cache, before) });
   const qs = questions || Object.values(loadShared(stateDir, 'question').items).filter(i => i.kind === 'question');
   const rulingOf = id => qs.find(q => q.data?.deliverable === id && q.data?.ruling && q.state === 'open')?.id ?? null;   // the open 'cannot tell' ruling
   scanner.prime(items);

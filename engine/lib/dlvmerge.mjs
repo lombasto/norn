@@ -36,7 +36,7 @@ export function wontLand(it) {
 
 // the scanner for one repo, cached in cache[repo]; returns the scan + prime(items) (git-perf S1: the tips of every item asked about
 // in one batch per repo, before the rows are judged one by one) + a finish() that prunes
-export function repoScanner({ cfg, cache, git, install }) {
+export function repoScanner({ cfg, cache, git, install, keep }) {
   const scans = new Map();
   const get = repo => {
     const key = fwd(repo).toLowerCase();
@@ -45,7 +45,7 @@ export function repoScanner({ cfg, cache, git, install }) {
       const c = cache[key] ||= {};
       let s = null;
       try { s = scanRepo(repo, { main: own ? cfg.main : 'main', remote: cfg.remote, cache: c, git, native: own ? cfg.native : null, installed: own && install ? install.commits : [], history: own ? cfg.history || [] : [] }); } catch { s = null; }
-      scans.set(key, { repo, s, c, tips: [], want: [] });
+      scans.set(key, { repo, s, c, tips: [], want: [], keep });
     }
     return scans.get(key);
   };
@@ -64,12 +64,14 @@ const mainOf = (cfg, repo) => (sameRepo(repo, cfg.repo) ? cfg.main : 'main');
 // The one rule of dlvgit.mjs workOnMain, cached per tip with the (main, origin main) it was asked against.
 // git-perf S1: that rule asks ~16 git questions per tip, and main moves with every merge: a "not on main" answer is kept when main moves
 // - a fresh ancestry check (cached, batched by prime) still sees a merge at once - and asked again only by the refresh (refresh: the
-// detached `norn branches --refresh`, at most every BRANCHES_TTL_MS). A tip never asked is asked now.
+// detached `norn branches --refresh`, at most every BRANCHES_TTL_MS). A tip never asked is asked now, and its answer is stored at once (keep): the first look at
+// three old tips, 4,000 to 6,000 commits behind main, took 370 s on a busy PC, and a reader that is stopped after 120 s never got past them (23 December).
 function landedOn(sc, repo, tip, main, remote, git, refresh) {
   const o = sc.s.refs.get(`refs/remotes/${remote}/${main}`)?.sha || '', mk = `${sc.s.mainSha}:${o}`, w = (sc.c.work ||= {}), e = w[tip];
   if (e?.mk === mk) return e.on;
   if (e && !e.on && !refresh) { if (!o || !sc.s.onBase(tip, o)) return false; w[tip] = { mk, on: true }; return true; }
   w[tip] = { mk, on: workOnMain(repo, tip, main, { git }) };
+  sc.keep?.();
   return w[tip].on;
 }
 
@@ -281,6 +283,7 @@ function equivMain(sc, repo, tip, main, git, refresh) {
   const q = (sc.c.equivMain ||= {}), e = q[tip], base = sc.s.mainSha;
   if (e && (e.base === base || (e.on !== true && !refresh))) return e;
   q[tip] = { base, ...contentOnMain(repo, tip, main, { git }) };
+  sc.keep?.();
   return q[tip];
 }
 // the content check of a tip against one install's commit, cached per (tip, base) in the repo's cache
