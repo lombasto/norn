@@ -417,8 +417,8 @@ test('coldWindow (S4): no transcript and no git = the full 14 days, nothing touc
   assert.deepEqual({ ...c, touched: [...c.touched] }, { days: 14, covered_days: 0, transcripts: 0, git: false, touched: [] });
 });
 
-/** a measured summary (standingSummary's shape) whose worker runs loaded these instruction files in turn 1 */
-const MEAS = (files, runs = 10) => ({ window_days: 7, roles: [], parts: {}, items: { worker: { runs, n: files.length, items: files.map(([name, loaded_in, tokens]) => ({ kind: 'instruction file', name, tokens, loaded_in })) } } });
+/** a measured summary (standingSummary's shape) whose worker runs loaded these instruction files in turn 1, and nested ones when they first read in their folder */
+const MEAS = (files, runs = 10, nested = []) => ({ window_days: 7, roles: [], parts: {}, items: { worker: { runs, n: files.length, items: files.map(([name, loaded_in, tokens]) => ({ kind: 'instruction file', name, tokens, loaded_in })), nested: nested.map(([name, loaded_in, tokens]) => ({ name, loaded_in, tokens })) } } });
 test('the load record (S4): a nested CLAUDE.md takes its class from context-breakdown\'s turn-1 items, not the discover guess; loads and tokens per day measured', () => {
   const f = fx(), p = { ...f.p, subdir: 'sub' }, wt = `${fwd(f.state)}/wt/lane-a`;
   const guess = discover(p, { home: f.home, machine: f.machine, git: false });
@@ -428,12 +428,12 @@ test('the load record (S4): a nested CLAUDE.md takes its class from context-brea
   const rec = fileLoads(m, p);
   assert.equal(rec.runs, 10); assert.equal(rec.files.get('claude.md').loaded, 10, 'a worktree copy is the repo file');
   const rows = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), rec, p), sub = byName(rows, 'repo/sub/CLAUDE.md');
-  assert.equal(sub.load, 'on-read'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.turn1, { loaded: 0, runs: 10, days: 7 });
+  assert.equal(sub.load, 'on-read'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.record, { loaded: 0, runs: 10, days: 7 });
   assert.equal(byName(rows, 'repo/CLAUDE.md').load, 'session', 'a root file keeps its class'); assert.equal(byName(rows, 'repo/CLAUDE.md').class_from, undefined);
-  assert.equal(byName(rows, 'repo/AGENTS.md').turn1, undefined, 'a file other harnesses load too: the Claude record cannot see it all');
+  assert.equal(byName(rows, 'repo/AGENTS.md').record, undefined, 'a file other harnesses load too: the Claude record cannot see it all');
   // seen in turn 1 of 4 runs: still on-read, its share measured (4 of 10), never promoted to every session
   const on = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), fileLoads(MEAS([[`${wt}/sub/CLAUDE.md`, 4, 9]]), p), p);
-  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'on-read'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').turn1.loaded, 4);
+  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'on-read'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').record.loaded, 4);
   assert.equal(fileLoads({ items: {} }, p), null, 'no record: nothing measured');
   // the view: not in turn 1 = not counted in a worker's standing context; loads and tokens per day from the record
   const v = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: m });
@@ -442,8 +442,15 @@ test('the load record (S4): a nested CLAUDE.md takes its class from context-brea
   assert.equal(vr.loads_day, 1.43); assert.equal(vr.tokens_day, 1000, '10 loads x 700 tokens / 7 days');
   assert.deepEqual(vr.measures.sections.map(x => x[0]), [1], 'the section table: one per heading'); assert.equal(vr.measures.sections[0][3], 1, 'docs/real.md untouched in 14 days: cold');
   assert.equal(vr.measures.days, 14); assert.equal(vr.measures.transcripts, 0);
+  // the harness gives a run the nested file when it first reads there, after its first request: those runs loaded it too, in two lanes' copies
+  const w4 = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: MEAS([[`${wt}/CLAUDE.md`, 10, 700]], 10, [[`${wt}/sub/CLAUDE.md`, 3, 90], [`${fwd(f.state)}/wt/lane-b/sub/CLAUDE.md`, 1, 100]]) });
+  const got = byName(w4.rows, 'repo/sub/CLAUDE.md');
+  assert.deepEqual([got.record, got.loads_day, got.tokens_day], [{ loaded: 4, runs: 10, days: 7 }, 0.57, 53], '4 loads, 370 tokens / 7 days');
+  // no record sees the file, or a run only opens it: no figure, never 0
+  const none = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: null });
+  assert.deepEqual([byName(none.rows, 'repo/sub/CLAUDE.md').loads_day, byName(none.rows, 'repo/sub/CLAUDE.md').tokens_day, byName(none.rows, 'rules/other.md').loads_day], [null, null, null]);
   const rules = byName(v.rows, 'proj/rules/DECISION-RULES.md');
-  assert.equal(rules.turn1, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
+  assert.equal(rules.record, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
 });
 
 // doc-findings-view H2 (PLAN-HOMES s.2): the three homes - every run (session), in a folder (on-read: a nested CLAUDE.md with its folder,

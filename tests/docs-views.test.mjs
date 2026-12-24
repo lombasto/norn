@@ -28,10 +28,10 @@ function scan(n = 300, o = {}) {
     { id: 'r-root', name: 'CLAUDE.md', path: `${base}/CLAUDE.md`, load: 'session', kind: 'repo', exists: true, tokens: 2400, standing_tokens: 2400, loads_day: 10, changed: '2026-12-01T00:00:00Z',
       measures: { days: 30, sections: [[1, 400, 2, 0], [40, 300, 3, 1]] } },
     { id: 'r-rules', name: 'RULES.md', path: `${base}/RULES.md`, load: 'session', kind: 'rules', exists: true, tokens: 1600, loads_day: 10, changed: '2026-10-01T00:00:00Z' },
-    { id: 'r-tests', name: 'CLAUDE.md', path: `${base}/tests/CLAUDE.md`, load: 'on-read', folder: 'tests', kind: 'repo', exists: true, tokens: 500, loads_day: 0, turn1: { loaded: 3, runs: 30, days: 7 } },
-    { id: 'r-apps', name: 'CLAUDE.md', path: `${base}/apps/ui/CLAUDE.md`, load: 'on-read', folder: 'apps/ui', kind: 'repo', exists: true, tokens: 300, loads_day: 0 },
-    { id: 'r-apps2', name: 'AGENTS.md', path: `${base}/apps/ui/AGENTS.md`, load: 'on-read', folder: 'apps/ui', kind: 'repo', exists: true, tokens: 200, loads_day: 0 },
-    { id: 'r-note', name: 'testing.md', path: `${base}/docs/agents/testing.md`, load: 'on-demand', kind: 'note', exists: true, tokens: 900, loads_day: 0, index: { file: `${base}/CLAUDE.md`, line: 12, when: 'before you write a test' } },
+    { id: 'r-tests', name: 'CLAUDE.md', path: `${base}/tests/CLAUDE.md`, load: 'on-read', folder: 'tests', kind: 'repo', exists: true, tokens: 500, loads_day: 0.43, record: { loaded: 3, runs: 30, days: 7 } },
+    { id: 'r-apps', name: 'CLAUDE.md', path: `${base}/apps/ui/CLAUDE.md`, load: 'on-read', folder: 'apps/ui', kind: 'repo', exists: true, tokens: 300, loads_day: null },
+    { id: 'r-apps2', name: 'AGENTS.md', path: `${base}/apps/ui/AGENTS.md`, load: 'on-read', folder: 'apps/ui', kind: 'repo', exists: true, tokens: 200, loads_day: null },
+    { id: 'r-note', name: 'testing.md', path: `${base}/docs/agents/testing.md`, load: 'on-demand', kind: 'note', exists: true, tokens: 900, loads_day: null, index: { file: `${base}/CLAUDE.md`, line: 12, when: 'before you write a test' } },
     { id: 'r-role', name: 'impl.md', path: `${base}/roles/impl.md`, load: 'role', role: 'worker', kind: 'role', exists: true, tokens: 700, loads_day: 4 },
   ];
   const at = i => rows[i % rows.length];
@@ -88,7 +88,7 @@ test('Rules: every rule once (retired left out), capped at 300 with the full cou
   assert.match(html, /<tr class="drule" id="drule-R-00000001">[^]*?<button class="lnk dhome" data-go="docs" data-goins="r-rules" data-goline="4"/, 'the home chip: the reader, the file, the line');
   const by = id => P.rules.find(r => r.id === id).deliver;
   assert.equal(by('R-00000001'), 'every run');
-  assert.equal(by('R-00000002'), 'when working in tests/ (in a folder: 3 of 30 runs)');
+  assert.equal(by('R-00000002'), 'when working in tests/ (3 of 30 runs got it in 7 days)');
   assert.equal(by('R-00000004'), 'when working in apps/ui/');
   assert.equal(by('R-00000005'), 'on demand: may not be read');
   assert.equal(by('D-rule-6'), "worker's runs");

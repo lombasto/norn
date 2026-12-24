@@ -8,8 +8,8 @@
 // strongest class), role?, loads [specs { class, families?, role?, tick?, part? }], tokens, standing_tokens, lines, chars, changed,
 // changed_by, generated, source?, drift?, feeds?, machine_only, exists, folder? (an on-read file's folder), index? (a note's index line
 // { file, line, when } | null) }. The view adds per row (doc-findings-view S4): loads_day and
-// tokens_day (from context-breakdown's load record for a file the harness loads by itself: turn1 { loaded, runs, days }), class_from
-// (measured: a nested CLAUDE.md's share of runs) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
+// tokens_day (from context-breakdown's load record for a file the harness loads by itself: record { loaded, runs, days }; null = nothing
+// counts its loads), class_from (measured: a nested CLAUDE.md's share of runs) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
 // loads: engine/bin/cmd/*.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -486,18 +486,20 @@ function sigsOf(win, items) {
   }));
 }
 
-/** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (turn 1 of the window's runs: loads and tokens) */
+/** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (the window's runs: loads and tokens) */
 function measuredPerDay(rows, rec, p, now) {
   const perDay = loadsPerDay(rows, p, now);
   for (const r of rows) {
-    if (!r.turn1) continue;
+    if (!r.record) continue;
     const m = rec.files.get(touchKey(r.path, p));
     perDay.set(r.id, { ...perDay.get(r.id), loads: Math.round((100 * (m?.loaded || 0)) / rec.days) / 100, tokens_day: Math.round((m?.tokens || 0) / rec.days) });
   }
   return perDay;
 }
-/** a row's loads_day + tokens_day: measured, else its standing tokens x its loads per day */
-const dayFigures = (r, pd) => { const ld = pd?.loads ?? 0; return { loads_day: ld, tokens_day: pd?.tokens_day ?? Math.round((r.standing_tokens ?? r.tokens ?? 0) * ld) }; };
+/** a row's loads_day + tokens_day: measured, else its standing tokens x its loads per day; null = nothing counts them: no session's start
+ *  loads the file (a run gets it in its folder or opens it) and the load record does not see it (a Codex file, no record yet) */
+const dayFigures = (r, pd) => { if (!r.record && ['on-read', 'on-demand'].includes(r.load)) return { loads_day: null, tokens_day: null };
+  const ld = pd?.loads ?? 0; return { loads_day: ld, tokens_day: pd?.tokens_day ?? Math.round((r.standing_tokens ?? r.tokens ?? 0) * ld) }; };
 /** the Docs reader's section table of one file: the window once + [line, tokens, age_days, cold 1 | 0 | null (names no path)] per section */
 const rowMeasures = (text, ages, cold, o) => ({ days: cold.days, covered_days: cold.covered_days, transcripts: cold.transcripts, git: cold.git,
   sections: sectionMeasures(text, { ...o, ages, touched: cold.touched }).map(s => [s.line, s.tokens, s.age_days, s.cold === null ? null : s.cold ? 1 : 0]) });
@@ -807,9 +809,9 @@ export function coldWindow(p, { items = {}, projectsDir = null, now = Date.now()
 }
 
 // The per-file load record is context-breakdown's (ctxitems roleItems over the measured runs, standingSummary items): each role's turn-1
-// items name the instruction files the harness loaded, with tokens and loaded_in of its runs. A file the harness loads by itself is
-// counted from it (loads and tokens per day); a nested CLAUDE.md stays on-read and takes its share of runs from it (in turn 1 of K of
-// N runs: a run that starts in its folder), never promoted to every session (doc-findings-view H2).
+// items name the instruction files the harness loaded at the start, its nested list the ones it gave a run later, both with tokens and
+// loaded_in of its runs. A file the harness loads by itself is counted from it (loads and tokens per day); a nested CLAUDE.md stays on-read
+// and takes its share of runs from it (K of N runs got it), never promoted to every session (doc-findings-view H2).
 const SEEN_KINDS = new Set(['repo', 'user', 'rule', 'memory', 'import']);
 const claudeOnly = r => r.loads.length > 0 && r.loads.every(s => (s.families || []).length && s.families.every(f => f === 'claude'));
 /** measured (standingSummary + window_days) -> { runs, days, files: Map(touchKey -> { loaded, tokens_day, roles { key: loaded_in } }) } | null (no item record) */
@@ -817,21 +819,20 @@ export function fileLoads(measured, p = {}) {
   const roles = Object.entries(measured?.items || {}), runs = roles.reduce((n, [, x]) => n + (x.runs || 0), 0);
   if (!runs) return null;
   const files = new Map(), days = measured.window_days || 7;
-  for (const [k, ri] of roles) for (const x of ri.items || []) {
-    if (x.kind !== 'instruction file') continue;
+  for (const [k, ri] of roles) for (const x of [...(ri.items || []).filter(i => i.kind === 'instruction file'), ...(ri.nested || [])]) {
     const key = touchKey(x.name, p), f = files.get(key) ?? { loaded: 0, tokens: 0, roles: {} };
     f.loaded += x.loaded_in; f.tokens += x.loaded_in * (x.tokens || 0); f.roles[k] = (f.roles[k] || 0) + x.loaded_in; files.set(key, f);
   }
   return { runs, days, files };
 }
-/** rows (discover) + the record -> the same rows: every file the record can see gets its turn1 { loaded, runs, days }, a nested Claude
- *  instruction file (on-read) class_from: measured - its share is turn1.loaded / turn1.runs; nothing changes without a record */
+/** rows (discover) + the record -> the same rows: every file the record can see gets its record { loaded, runs, days }, a nested Claude
+ *  instruction file (on-read) class_from: measured - its share is record.loaded / record.runs; nothing changes without a record */
 export function measuredClass(rows, rec, p = {}) {
   if (!rec) return rows;
   for (const r of rows) {
     if (!SEEN_KINDS.has(r.kind) || !claudeOnly(r)) continue;
     const k = touchKey(r.path, p), loaded = rec.files.get(k)?.loaded || 0;
-    r.turn1 = { loaded, runs: rec.runs, days: rec.days };
+    r.record = { loaded, runs: rec.runs, days: rec.days };
     if (r.kind === 'repo' && r.load === 'on-read') r.class_from = 'measured';   // a nested repo file only
   }
   return rows;

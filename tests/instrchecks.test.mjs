@@ -173,7 +173,10 @@ test('home checks 24-28 (H2): a rule in a note, a note no index names, an @-impo
   const mis = one(27);
   assert.match(mis.places[0].file, /web\/CLAUDE\.md$/); assert.equal(mis.places[0].line, 2, 'only the line that names a path outside web/; a path inside or one that exists nowhere is no finding');
   const nd = one(28, /web\/CLAUDE\.md$/);
-  assert.equal(nd.severity, 'count'); assert.match(nd.why, /not measured/);
+  assert.equal(nd.severity, 'count'); assert.equal(nd.why, 'not measured: no record says which runs changed files in web/');
+  // the load record counts the runs that got the file; the finding is the same one when the count moves
+  const seen = n => { const rows = discover(p, { home, git: false }); rows.find(r => /web\/CLAUDE\.md$/.test(r.path)).record = { loaded: n, runs: 30, days: 7 }; return staticChecks(rows, { project: p, home }).find(x => x.check === 28 && /web\/CLAUDE\.md$/.test(x.places[0].file)); };
+  assert.equal(seen(12).why, 'not measured: 12 of 30 runs got CLAUDE.md in 7 days, but no record says which runs changed files in web/'); assert.equal(seen(12).id, nd.id); assert.equal(seen(13).id, nd.id);
 });
 
 test('check 23 sits on the adapter that holds the rules, at its family line (bug 3: it sat on AGENTS.md L1)', () => {
@@ -240,8 +243,8 @@ test('Context sits in Health beside Usage; the tab draws what one session loads,
   const v = instructionsView(p, { home, git: false, standing, now: Date.parse('2026-11-14T12:00:00Z') });
   assert.deepEqual(MORE.find(g => g[0] === 'Health')[1], ['spend', 'slop', 'tests', 'code', 'context'], 'Context in Health beside Spend, Slop, Tests and Code (UX review 2)');
   assert.ok(!MORE.find(g => g[0] === 'History')[1].includes('context'));
-  // file map data: every row has loads per day and one state of four
-  assert.ok(v.rows.every(r => typeof r.loads_day === 'number' && ['fresh', 'stale', 'conflict', 'generated-stale'].includes(r.map_state)));
+  // file map data: every file a session's start loads has its loads per day, a file a run opens or gets later none without a record; one state of four
+  assert.ok(v.rows.every(r => (typeof r.loads_day === 'number') === !['on-read', 'on-demand'].includes(r.load) && ['fresh', 'stale', 'conflict', 'generated-stale'].includes(r.map_state)));
   assert.equal(v.rows.find(r => r.name === 'AGENTS.md' && /repo\/AGENTS\.md$/.test(r.path)).map_state, 'conflict', 'a memory line restates it (check 6)');
   // memory map: index -> topics, broken links, entries in no index, the gauge, last opened / changed
   const m = v.memory_map;

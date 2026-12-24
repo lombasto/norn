@@ -55,12 +55,15 @@ export function filesOf(rows, show) {
   const xs = (rows || []).filter(r => r.load !== 'source').sort((a, b) => perDay(b) - perDay(a) || (b.tokens ?? 0) - (a.tokens ?? 0));
   return show === 'top' ? xs.filter(r => perDay(r) > 0).slice(0, TOP_N) : SHOW_LOADS[show] ? xs.filter(r => SHOW_LOADS[show].includes(r.load)) : xs;
 }
+// a file's cost in words: the size a session loads x its loads; nothing counts its loads (null): how often a run opened it, or not measured
+const costWords = r => (fin(r.loads_day) ? `${tk(r.standing_tokens ?? r.tokens)} tokens x ${r.loads_day} loads/day = ${tk(perDay(r))} / day` : `${tk(r.tokens)} tokens · ${r.load === 'on-demand' ? `opened ${int(r.reads || 0)}x in 30 d` : 'loads not measured'}`);
+const NO_COST = r => (r.load === 'on-demand' && r.reads ? `opened ${int(r.reads)}x` : r.load === 'on-read' && !fin(r.loads_day) ? 'not measured' : null);
 // one group's blocks: sized by tokens per day; a group nothing loaded today (on demand) by size, and its line says how often a run opened one
 function fmGroup(name, xs) {
   const live = xs.filter(r => r.exists);
   if (!live.length) return '';
   const sum = live.reduce((n, r) => n + perDay(r), 0), tsum = live.reduce((n, r) => n + (r.tokens ?? 0), 0) || 1, reads = live.reduce((n, r) => n + (r.reads || 0), 0);
-  const blk = r => `<button class="fmblk st-${esc(stOf(r))}" data-ins="${esc(r.id)}" style="flex-basis:${(100 * (sum > 0 ? perDay(r) / sum : (r.tokens ?? 0) / tsum)).toFixed(2)}%" title="${esc(`${r.name} · ${tk(r.tokens)} tokens x ${r.loads_day || 0} loads/day = ${tk(perDay(r))} / day · ${MAP_STATE[stOf(r)]}${r.findings ? ` · ${r.findings} findings` : ''}`)}">${esc(r.name)}</button>`;
+  const blk = r => `<button class="fmblk st-${esc(stOf(r))}" data-ins="${esc(r.id)}" style="flex-basis:${(100 * (sum > 0 ? perDay(r) / sum : (r.tokens ?? 0) / tsum)).toFixed(2)}%" title="${esc(`${r.name} · ${costWords(r)} · ${MAP_STATE[stOf(r)]}${r.findings ? ` · ${r.findings} findings` : ''}`)}">${esc(r.name)}</button>`;
   return `<div class="fmgroup"><div class="small">${name ? `<b>${esc(name)}</b> ` : ''}<span class="mute">${plural(live.length, 'file')} · ${sum > 0 ? `${tk(sum)} tokens / day` : `opened ${int(reads)}x in 30 d`}</span></div><div class="fmblocks">${live.map(blk).join('')}</div></div>`;
 }
 const MEASURED_ROLES = { chat: 'chat', checkin: 'check-ins', worker: 'workers', merge: 'merge runs' };
@@ -72,11 +75,11 @@ function ctxFile(d, now) {
   const mblk = meas.length ? `<div class="fmgroup"><div class="small"><b>measured</b> <span class="mute">skills and MCP servers, per session</span></div><div class="fmblocks">${meas.map(m => `<span class="fmblk st-measured" style="flex-basis:${(100 * m.tokens / meas.reduce((n, x) => n + x.tokens, 0)).toFixed(2)}%" title="${esc(`${m.name} · ${tk(m.tokens)} tokens per session · ${m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', ')}`)}">${esc(m.name)}</span>`).join('')}</div></div>` : '';
   const n = k => (d.rows || []).filter(r => r.exists && r.load !== 'source' && stOf(r) === k).length;
   const legend = `<div class="stklegend small">${Object.entries(MAP_STATE).map(([k, w]) => `<span><i class="stkdot st-${k}"></i>${esc(w)} <b>${int(n(k))}</b></span>`).join('')}</div>`;
-  const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = size x loads per day (last 7 days); today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it. Measured = the skills list and MCP servers in the newest first request of each role.</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = size x loads per day (last 7 days); today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it, a file in a folder when a run first reads there: neither has a figure for today. Measured = the skills list and MCP servers in the newest first request of each role.</div></details>`;
   const load = r => r.load === 'role' ? `role ${r.role}` : r.load === 'session' && r.standing_tokens < r.tokens ? 'every session (description)' : INS_LOAD[r.load] ?? r.load;
   const rows = shown.map(r => `<tr id="ins-row-${esc(r.id)}"${hot.has(r.id) ? ' class="ins-hot"' : ''}>
     <td><button class="lnk" data-ins="${esc(r.id)}"${r.exists ? '' : ' disabled'}>${esc(r.name)}</button>${r.exists || r.generated ? '' : ` ${chip('bad', 'missing')}`}${r.generated ? ` ${chip(DRIFT_CHIP[r.drift] ?? 'idle', `generated · ${r.drift || '?'}`)}` : ''}${r.stale ? ` ${chip('warn', `${r.stale} stale`)}` : ''}${r.findings ? ` ${chip('warn', `${r.findings} finding${r.findings > 1 ? 's' : ''}`)}` : ''}${insRuleChips(r.rules)}<div class="inspath mute">${esc(r.path)}</div></td>
-    <td>${chip(INS_CHIP[r.load] ?? 'idle', load(r))}</td><td class="num">${tk(r.tokens)}</td><td class="num">${perDay(r) ? tk(perDay(r)) : r.load === 'on-demand' && r.reads ? `<span class="small mute">opened ${int(r.reads)}x</span>` : dash}</td>
+    <td>${chip(INS_CHIP[r.load] ?? 'idle', load(r))}</td><td class="num">${tk(r.tokens)}</td><td class="num">${perDay(r) ? tk(perDay(r)) : NO_COST(r) ? `<span class="small mute">${NO_COST(r)}</span>` : dash}</td>
     <td class="num insopt">${r.cost_today ? `${tk(r.cost_today)}${r.via ? ' <span class="mute small">via</span>' : ''}<div class="small mute">${int(r.loads_today)} load(s)</div>` : dash}</td>
     <td class="insopt">${r.changed ? `${esc(fmtTime(r.changed, now))} <span class="small mute">${esc(r.changed_by)}</span>` : dash}</td></tr>`).join('');
   const mrows = meas.map(m => `<tr class="ctxmeas"><td>${esc(m.name)}<div class="inspath mute">${esc(m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', '))}</div></td><td>${chip('idle', 'measured')}</td><td class="num">${tk(m.tokens)}</td><td class="num">${dash}</td><td class="num insopt">${dash}</td><td class="insopt">${dash}</td></tr>`).join('');

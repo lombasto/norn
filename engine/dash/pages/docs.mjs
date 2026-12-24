@@ -3,7 +3,7 @@
 import { renderMarkdown, renderUnits } from '../docs.mjs';
 import { esc, fin, int, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
 import { subMore, subviewPage } from '../subviews.mjs';
-import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules } from '../docparts.mjs';
+import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules, waitsIn, gotIt } from '../docparts.mjs';
 import { LIVE } from '../../lib/runchain.mjs';
 import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
 import { SEV_CHIP, baseName } from '../cards.mjs';
@@ -116,21 +116,23 @@ function docsGuarantors(d) {
 }
 
 // META-TEND P5 (REPORT 5.3 view 4): per file - a strip of its paragraphs (width = tokens) coloured by age, with read and cite marks.
-// A file the harness loads by itself (every session, a check-in, the chat, a role) is read whole on every load, so each of its paragraphs
-// is read: its loads per day say how often (bug 4: such a file said "read 0x" on every line - a tool read is the only read counted)
+// A file the harness loads by itself (every session, a check-in, the chat, a role, a run that reads in its folder) is read whole on every
+// load, so each of its paragraphs is read: its loads per day say how often (bug 4: such a file said "read 0x" on every line - a tool read
+// is the only read counted)
 const AGE_BANDS = [[7, 'age-new', 'under 7 d'], [30, 'age-mid', '7-30 d'], [Infinity, 'age-old', 'over 30 d']];
+const NO_LOADS = 'loads a day not measured';
 const autoLoaded = f => !!f.load && !['on-demand', 'source'].includes(f.load) && !(f.load === 'session' && f.standing_tokens < f.tokens);
 function insStrip(f) {
   if (!f.paras?.length) return '';
-  const tot = f.paras.reduce((n, p) => n + Math.max(1, p.tokens), 0), ev = f.evidence, auto = autoLoaded(f), lpd = fin(f.loads_day) ? f.loads_day : 0;
-  const who = { session: 'every session', checkin: 'every check-in', chat: 'every chat session', role: `every ${f.role ?? 'role'} session` }[f.load];
-  const readWords = p => (auto ? `loaded with ${who} (~${lpd} a day)${p.read ? ` · opened by a tool ${p.read}x` : ''}` : `read ${p.read ?? 0}x`);
+  const tot = f.paras.reduce((n, p) => n + Math.max(1, p.tokens), 0), ev = f.evidence, auto = autoLoaded(f), lpd = fin(f.loads_day) ? `~${f.loads_day} loads a day` : NO_LOADS;
+  const who = { session: 'every session', checkin: 'every check-in', chat: 'every chat session', role: `every ${f.role ?? 'role'} session`, 'on-read': `every run that reads in ${waitsIn(f)}` }[f.load];
+  const readWords = p => (auto ? `loaded with ${who} (${lpd})${p.read ? ` · opened by a tool ${p.read}x` : ''}` : `read ${p.read ?? 0}x`);
   const segs = f.paras.map(p => {
     const cls = p.age_days === null || p.age_days === undefined ? 'age-unk' : AGE_BANDS.find(([d]) => p.age_days < d)[1], cited = p.cited || [];
     return `<a class="psg ${cls}${p.stale ? ' stale' : ''}" href="#docl-${esc(p.line)}" style="flex-basis:${(100 * Math.max(1, p.tokens) / tot).toFixed(2)}%" title="${esc(`L${p.line}-${p.end} · ${p.age_days ?? '?'} d · ~${p.tokens} tokens · ${readWords(p)}${cited.length ? ` · cited by ${cited.join(', ')}` : ''}${p.stale ? ' · STALE' : ''}`)}">${auto || p.read ? '<i class="pread"></i>' : ''}${cited.length ? '<i class="pcite"></i>' : ''}</a>`;
   }).join('');
   const cites = [...new Set((ev?.cites || []).map(c => c.id))], cite = cites.length ? `cited by ${cites.join(', ')}` : 'cited by no decision';
-  const said = auto ? `loaded whole with ${who}: ~${lpd} loads a day${ev?.reads ? ` · opened by a tool ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days` : ''} · ${cite}`
+  const said = auto ? `loaded whole with ${who}: ${lpd}${ev?.reads ? ` · opened by a tool ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days` : ''} · ${cite}`
     : ev ? `read ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days${ev.last ? ` (last ${fmtTime(ev.last)})` : ''} · ${cite}` : 'no read evidence';
   return `<div id="ins-strip" class="small" style="margin:0 0 8px"><div class="pstrip" role="img" aria-label="${esc(`${f.paras.length} paragraphs by age; ${said}`)}">${segs}</div>
     <div class="stklegend">${AGE_BANDS.map(([, c, w]) => `<span><i class="stkdot ${c}"></i>${esc(w)}</span>`).join('')}<span><i class="pread inl"></i>read</span><span><i class="pcite inl"></i>cited (its line)</span><b>${esc(said)}</b></div></div>`;
@@ -230,19 +232,18 @@ function sideCol(lined, by, contents) {
   const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
   return `<div class="doctoc" id="doc-side">${finds}<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${contents}</nav></div>`;
 }
-// the head's load class; a nested CLAUDE.md's class is measured (the load record), and says so
+// the head's load class; a nested CLAUDE.md says how many runs got it (the load record)
 function loadChip(f) {
   if (!f.load) return '';
   const c = chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load);
-  const share = `${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`;   // H3: an in-a-folder file's share is worded as its home
-  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(f.load === 'on-read' ? `in a folder: ${share} (the load record, turn 1)` : `from the load record: in turn 1 of ${share}`)}">${c}</span>` : ` ${c}`;
+  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`${gotIt(f.record)} (the load record)`)}">${c}</span>` : ` ${c}`;
 }
-// the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: turn 1 of the window's runs) or,
-// for a file the record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
+// the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: the window's runs) or, for a file the
+// record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
 function loadFacts(f) {
-  if (!fin(f.loads_day)) return '';
-  const t1 = f.turn1, how = t1 ? `measured: in turn 1 of ${t1.loaded} of ${t1.runs} runs in ${t1.days} days (the load record)` : 'estimated: its load class x the sessions of the last 7 days';
-  return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${t1 ? '' : ' (est.)'}</span>`;
+  if (!fin(f.loads_day)) return f.load === 'on-read' ? ` · <span id="doc-loads">${NO_LOADS}</span>` : '';
+  const n = f.record, how = n ? `measured: loaded by ${n.loaded} of ${n.runs} runs in ${n.days} days (the load record)` : 'estimated: its load class x the sessions of the last 7 days';
+  return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${n ? '' : ' (est.)'}</span>`;
 }
 // doc-findings-view S5 (PLAN 4 "Curation", Q3 A): "Curate this file" - a markdown file of the scan or a project doc; it sends ONE read-only
 // fixer run (POST /api/fixall { curate }) whose one result card is the file's whole diff. The owner's home files, Norn's prompts and its role

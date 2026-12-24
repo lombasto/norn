@@ -255,8 +255,9 @@ export const setHash = set => createHash('sha256').update(JSON.stringify([set.me
 // ---------- the store: a record per ended run, each item set once ----------
 export const ctxStoreDir = state => path.join(state, 'context-items');
 /** the record format: 2 = S3 (calls by item + the cost of one standing token); 3 = S4 (DEC-b-236: one item per tool loaded up front -
- *  an older record's set holds them as one block, so its run is measured once more) */
-export const STORE_V = 3;
+ *  an older record's set holds them as one block, so its run is measured once more); 4 = the files a run got when it first read in their
+ *  folder (nested) */
+export const STORE_V = 4;
 /** state -> { runs: Map(run id -> record), set(hash) -> set | null, put(record, set|null) }; a read-only state keeps nothing */
 export function openStore(state) {
   const dir = ctxStoreDir(state), runsFile = path.join(dir, 'runs.jsonl'), sets = new Map(), runs = new Map();
@@ -322,7 +323,8 @@ function cellUse(profile, rs, items, toks, wk) {
  * over the ENDED runs (a live run's calls are not known yet). use (PLAN 3.3, 3.4): per cell the items at least half its runs loaded and none
  * called (never) and those called in at most RARE of its runs (rarely: apart, not counted); never_tokens = the never-called tokens per run,
  * share = of turn 1, usd_week = each run's never-called tokens x its cost of one standing token, x 7 / days; rate_1k_week = $ per 1k standing
- * tokens a week; standing_usd_week = the whole turn 1's. The role: every ended run by its own cell's never-called set.
+ * tokens a week; standing_usd_week = the whole turn 1's. The role: every ended run by its own cell's never-called set. nested: the files its
+ * runs got after their first request (nestedOf).
  */
 export function roleItems(runs, { days = 7 } = {}) {
   const withSet = runs.filter(r => r.items && Number.isFinite(r.turn1)), by = new Map(), toks = new Map(), wk = 7 / days;
@@ -352,7 +354,14 @@ export function roleItems(runs, { days = 7 } = {}) {
   cells.sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
   const use = { runs: all.runs, never_tokens: all.runs ? Math.round(all.never / all.runs) : 0, share: all.turn1 ? rnd(all.never / all.turn1, 4) : 0, usd_week: rnd(all.usd * wk, 2), cells,
     now: withSet.at(-1)?.profile || 'none' };
-  return { runs: withSet.length, n: items.length, items, use, asked: askedOf(withSet, toks) };
+  return { runs: withSet.length, n: items.length, items, use, asked: askedOf(withSet, toks), nested: nestedOf(withSet) };
+}
+/** the files the runs got when they first read in their folder -> [{ name (its path), tokens (the newest run's), loaded_in }]; one a run also
+ *  had in its first request is an item of it, not counted twice */
+function nestedOf(runs) {
+  const by = new Map(), atStart = (r, name) => r.items.items.some(x => x.kind === 'instruction file' && x.name === name);
+  for (const r of runs) for (const [name, tokens] of Object.entries(r.nested || {})) if (!atStart(r, name)) by.set(name, { name, tokens, loaded_in: (by.get(name)?.loaded_in ?? 0) + 1 });
+  return [...by.values()];
 }
 
 // ---------- S7 (PLAN 4.5): "asked for, not there" - a call for a name the run's first request did not carry ----------

@@ -125,8 +125,8 @@ function homeChecks(hand, { T, add, byPath, home, root }) {
       const out2 = ps.filter(t => !isIn(t) && isFile(path.join(root, t)));
       if (out2.length && !ps.some(isIn)) add(27, 'medium', r, n, `a rule in ${F}/ that names only paths outside it (${out2.join(', ')}): a run working on them never gets it`, 'move it to the CLAUDE.md of the folder it names, or to the root file', { also: out2.map(t => path.join(root, t)) });
     }
-    // context-breakdown's per-run record holds turn 1 only: which runs changed files in F and whether F's file reached them is not recorded
-    add(28, 'info', r, 1, `not measured: the load record holds turn 1 only, so the runs that changed files in ${F}/ without ${r.name} reaching them are unknown`, `name ${F}/${r.name} in the briefs whose Scope is ${F}/`);
+    // context-breakdown's record holds which runs got F's file, no record holds which runs changed files in F
+    add(28, 'info', r, 1, `not measured: ${r.record ? `${r.record.loaded} of ${r.record.runs} runs got ${r.name} in ${r.record.days} days, but no` : 'no'} record says which runs changed files in ${F}/`, `name ${F}/${r.name} in the briefs whose Scope is ${F}/`, { said: `no record of the runs in ${F}/` });
   }
 }
 

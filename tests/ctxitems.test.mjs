@@ -11,6 +11,7 @@ import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
 import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, flagLines, ADVISE } from '../engine/lib/ctxitems.mjs';
 import { splitParts, standingRuns, standingSummary, toolsUsed } from '../engine/lib/standing.mjs';
 import { memoryBlock } from '../engine/lib/lessons.mjs';
+import { tokensOf } from '../engine/lib/tokens.mjs';
 
 after(cleanTmp);
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
@@ -193,6 +194,26 @@ test('store: one record per ended run and each item set once; a second rebuild r
   const c = readsUnder(pdir, rebuild), w3 = path.join(pdir, 'proj-x', 'w3.jsonl');
   assert.ok(c.reads > 0); assert.equal(readsUnder(w3, rebuild).reads, 0, 'and after it is recorded, not again');
   assert.equal(c.out.length, 3);
+});
+
+// Claude Code writes a folder's CLAUDE.md into the session when it first reads there: a nested_memory entry after the first request
+test('nested loads: a CLAUDE.md a run got when it first read in its folder is a load of that run - once, in its own chain, a live run too - and rides in its record', () => {
+  const h = homeWith(), st = mkTmp('ctxi-nest-'), pdir = path.join(path.dirname(st), 'projects-' + path.basename(st)), inv = inventoryOf(h.home);
+  const NEST = path.join(h.cwd, 'web', 'CLAUDE.md'), TEXT = '# Web\n' + 'w'.repeat(400);
+  const got = (f, at, o = {}) => L({ type: 'attachment', isSidechain: false, timestamp: `2026-11-13T${at}:00.000Z`, attachment: { type: 'nested_memory', path: f, content: { path: f, type: 'Project', content: TEXT }, displayPath: 'CLAUDE.md' }, ...o }) + '\n';
+  const run = (sid, at, lines, ended = true) => { const f = transcript(pdir, sid, h); fs.appendFileSync(f, lines.join(''));
+    const r = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'water', session_id: sid, kind: 'worker', launch_profile: 'lean' } }, { now: () => new Date(at), run: null });
+    if (ended) record(st, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', transcript: f, usage: { cache_read_input_tokens: 32000 } } }, { now: () => new Date('2026-11-13T11:00:00Z'), run: r.id });
+    return r.id; };
+  const a = run('n1', '2026-11-13T09:00:00Z', [got(NEST, '10:03'), got(NEST, '10:30')]);   // sent again after a compaction: one load
+  run('n2', '2026-11-13T09:01:00Z', [got(NEST, '10:03', { isSidechain: true }), got(path.join(h.cwd, 'CLAUDE.md'), '10:04')]);   // a subagent's own; one it had from the start
+  run('n3', '2026-11-13T09:02:00Z', [got(NEST, '10:03')], false);
+  const rebuild = () => standingRuns(st, { executors: {} }, { projectsDir: pdir, now: Date.parse('2026-11-13T12:00:00Z'), days: 7, store: openStore(st), inventory: inv });
+  const its = standingSummary(rebuild()).items.worker;
+  assert.deepEqual([its.runs, its.nested], [3, [{ name: NEST, tokens: tokensOf(TEXT), loaded_in: 2 }]]);
+  assert.ok(!its.items.some(x => x.name === NEST), 'no item of the first request');
+  const recs = fs.readFileSync(path.join(ctxStoreDir(st), 'runs.jsonl'), 'utf8');
+  assert.deepEqual(recs.trim().split('\n').map(l => JSON.parse(l)).find(r => r.run === a).nested, { [NEST]: tokensOf(TEXT) }, 'path and size'); assert.ok(!recs.includes('wwww'), 'no text');
 });
 
 test('cells: per role and launch profile - N, the median, the range, per model; resumed runs apart and out of the median; "loaded in N of M"', () => {

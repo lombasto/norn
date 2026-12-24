@@ -79,11 +79,15 @@ export function docsSummary(v) {
   return { every_run: (v.rows || []).filter(r => r.load === 'session' && r.exists).reduce((n, r) => n + (r.standing_tokens ?? r.tokens ?? 0), 0), rules: rs.length,
     unchecked: rs.filter(r => !r.register?.on).length, broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
 }
+/** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */
+export const waitsIn = r => (r.folder ? `${fwd(r.folder).replace(/\/$/, '')}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
+/** a file's measured loads in words, from the row's record (instructions.mjs measuredClass) */
+export const gotIt = n => `${n.loaded} of ${n.runs} runs got it in ${n.days} days`;
 // how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs)
 const DELIVER = { session: 'every run', 'on-demand': 'on demand: may not be read', checkin: 'every check-in', chat: 'the chat', source: 'not loaded: it generates a file' };
 function deliverOf(h, row) {
   if (!row) return String(h?.path ?? '').startsWith('records:') ? 'a record: on demand' : 'no run loads its file';
-  if (row.load === 'on-read') return `when working in ${fwd(row.folder ?? '').replace(/\/$/, '') || '.'}/${row.turn1 ? ` (in a folder: ${row.turn1.loaded} of ${row.turn1.runs} runs)` : ''}`;
+  if (row.load === 'on-read') return `when working in ${waitsIn(row)}${row.record ? ` (${gotIt(row.record)})` : ''}`;
   if (row.load === 'role') return `${row.role ?? 'a role'}'s runs`;
   return DELIVER[row.load] ?? row.load ?? 'not loaded';
 }

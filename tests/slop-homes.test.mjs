@@ -8,7 +8,7 @@ import { recommend, joinBreaks, namedOf, folderOf, renderHomes, homesOfView, HOM
 const NOW = Date.parse('2026-12-05T12:00:00Z'), ago = d => new Date(NOW - d * 864e5).toISOString();
 const ROOT = 'C:/r/CLAUDE.md', NEST = 'C:/r/engine/CLAUDE.md', NOTE = 'C:/r/docs/agents/build.md';
 const ROWS = [{ id: 'root', path: ROOT, load: 'session', exists: true, measures: { sections: [[1, 50, 3, 0], [10, 520, 40, 0], [30, 80, 90, 1], [40, 60, 2, 0]] } },
-  { id: 'nest', path: NEST, load: 'on-read', folder: 'engine/', exists: true, turn1: { loaded: 3, runs: 12 } },
+  { id: 'nest', path: NEST, load: 'on-read', folder: 'engine/', exists: true, record: { loaded: 3, runs: 12 } },
   { id: 'note', path: NOTE, load: 'on-demand', kind: 'note', exists: true }];
 const rule = (id, text, line, o = {}) => ({ id, text, home: { path: ROOT, line, row: 'root' }, homes: [{ path: ROOT, line, row: 'root' }], state: 'prose', repeats: 0, ...o });
 const LIB = [rule('R-a', 'Never import `engine/lib/x.mjs` from `engine/lib/y.mjs`.', 3), rule('R-b', 'You must keep `engine/lib/z.mjs` pure.', 4), rule('R-c', 'Never call git from `engine/lib/w.mjs`.', 5)];

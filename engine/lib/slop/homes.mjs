@@ -72,18 +72,18 @@ const homePlace = (r, note) => placeOf(r.home?.path ?? '', r.home?.line ?? null,
 const rec = (o, home, rule) => ({ ...advisory({ phase: 'P3', check: 'H5', source: SOURCE, ...o, key: home }), home, ...(rule ? { rule } : {}) });
 
 /** the tokens a rule costs per run where it lives (s.5's last paragraph): root = its tokens every run; nested = x the measured share of runs
- *  that loaded the file (row.turn1); on demand = x its reads per day (row.reads_day) -> { load, tokens, per_run | null (not measured), per_day? } */
+ *  that loaded the file (row.record); on demand = x its reads per day (row.reads_day) -> { load, tokens, per_run | null (not measured), per_day? } */
 function costOf(r, row) {
   const tokens = tokensOf(r.text), load = row?.load ?? null;
   if (load === 'session') return { load, tokens, per_run: tokens };
-  if (load === 'on-read') return { load, tokens, per_run: row.turn1?.runs ? Math.round(tokens * row.turn1.loaded / row.turn1.runs) : null };
+  if (load === 'on-read') return { load, tokens, per_run: row.record?.runs ? Math.round(tokens * row.record.loaded / row.record.runs) : null };
   if (load === 'on-demand') return { load, tokens, per_run: null, per_day: Number.isFinite(row.reads_day) ? Math.round(tokens * row.reads_day) : null };
   return { load, tokens, per_run: null };
 }
 
 /**
  * m: { rules (ledger rules, after joinBreaks; r.hard: its home line sits in a hard-stop / safety section), rows (the view's rows: load,
- * folder, turn1, measures.sections [[line, tokens, age, cold]]), checks (the scan's findings: its home checks 24-28 are taken as they
+ * folder, record, measures.sections [[line, tokens, age, cold]]), checks (the scan's findings: its home checks 24-28 are taken as they
  * are), folders ({ F: files tracked under F }), runs (the per-run record [{ run, files: changed, loaded: instruction files }] | null =
  * not measured), guarantors ({ id: { off_since, fixture: 'green' | 'red', replay: bool (inside PROVE), findings, waived } } - an id with no
  * entry is not measured), days (the window of runs), now }
