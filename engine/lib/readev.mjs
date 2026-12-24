@@ -73,7 +73,7 @@ export function sessionTranscripts(state, items, { projectsDir, now = Date.now()
 }
 
 /** a file of a lane's worktree (state/<project>/wt/<lane>/docs/x.md) or a Claude Code one (.claude/worktrees/<name>/...) -> its path in the repo | null */
-const wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
+export const wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
 const relOf = (r, p) => { for (const d of [p.root, p.project_dir].filter(Boolean)) { const D = lc(d).replace(/\/+$/, '') + '/'; if (lc(r.path).startsWith(D)) return lc(r.path).slice(D.length); } return null; };
 const skillOf = r => fwd(r.path).match(/\/skills\/([^/]+)\/SKILL\.md$/i)?.[1]?.toLowerCase() ?? null;
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

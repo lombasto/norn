@@ -30,12 +30,12 @@ import { runCounts, countsLine, hasRun } from './runcount.mjs';
 import { loadCatalogue, runKey } from './models.mjs';
 import { runChurn } from './sizing.mjs';
 import { median } from './plan.mjs';
+import { wtRel } from './readev.mjs';
 
 const DAY = 86400000;
 const OUTS = ['done', 'stopped', 'handoff'];
 const zero = () => ({ input: 0, cache_create: 0, cache_read: 0, output: 0, thinking: 0 });
 // code-tokens S7: a file a run read -> the project's file: relative to the run's worktree, else a lane / Claude Code worktree copy (readev.mjs), else the full path
-const wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
 function projectFile(file, wt) {
   const f = fwd(file), W = wt ? fwd(wt).replace(/\/+$/, '').toLowerCase() + '/' : null;
   return wtRel(f) ?? (W && f.toLowerCase().startsWith(W) ? f.slice(W.length) : f);   // a lane copy first: a main-checkout run reading state/<p>/wt/<lane>/x
