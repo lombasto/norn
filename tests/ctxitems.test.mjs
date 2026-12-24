@@ -206,6 +206,9 @@ test('store: one record per ended run and each item set once; a second rebuild r
   assert.ok(c.reads > 0); assert.equal(readsUnder(w3, rebuild).reads, 0, 'and after it is recorded, not again');
   assert.equal(c.out.length, 3);
   assert.equal(measuredStanding({ state: st }, { machine: { claude: { projects_dir: pdir } }, home: h.home, now: Date.parse('2026-11-13T12:00:00Z') }).claude_version, '2.1.334', 'the version of the sessions rides in the summary');
+  // 30 days back to the minute is 13 November 09:15: two of its three runs, and their median was the base of "check-in load since"
+  const trend = now => measuredStanding({ state: st }, { machine: { claude: { projects_dir: pdir } }, home: h.home, now: Date.parse(now) }).trend.rows.map(r => [r.day, r.runs]);
+  assert.deepEqual([trend('2026-12-12T09:15:00Z'), trend('2026-12-13T09:15:00Z')], [[['2026-11-13', 3]], []], 'the trend holds whole days: today and the 29 before it');
 });
 
 test('claudeVersion: the version the newest Claude session ran on, from the rows or the records', () => {

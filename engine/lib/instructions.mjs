@@ -471,10 +471,11 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
     codexDir: machine?.codex?.sessions_dir || path.join(h, '.codex', 'sessions'), now, days: Math.max(days, TREND_DAYS), cache: tailCache,
     store: openStore(p.state), inventory: inventory ?? (h ? inventoryOf(h) : undefined) });
   const since = now - days * 86400000, win = runs.filter(r => Date.parse(r.created) >= since);
-  // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 days
-  const sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
+  // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 whole days (30 days
+  // back to the minute cut the first one: its last hours, one run, were the base of "check-in load since")
+  const first = localDay(localMidnight(now) + DAY_MS / 2 - (TREND_DAYS - 1) * DAY_MS), sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
   const flags = Object.fromEntries(Object.entries(sum.items || {}).map(([k, it]) => [k, flagsOf(k, it, { fresh: sigs[k]?.find(x => x.now)?.fresh ?? null })]).filter(([, f]) => f.length));
-  return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }), sigs, flags, claude_version: claudeVersion(runs) };
+  return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days.filter(r => r.day >= first) }, used: toolsUsed(win, { cache: tailCache }), sigs, flags, claude_version: claudeVersion(runs) };
 }
 const med = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b), m = v.length >> 1; return !v.length ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 /** context-breakdown S7 (PLAN 4.5): the window's runs per role key and launch_sig (the run record's; kept state, no transcript) -> { key: [{ sig,
