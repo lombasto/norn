@@ -304,6 +304,17 @@ test('older lines are drawn as the later ones left them: a call that ended has i
   assert.equal(tail.length, 1, 'the answer it was given is not written to');
 });
 
+// a line that came while the older ones were read was put aside for a first load that never came: the message was missing until the page was loaded
+// again, and after a read that failed so was every later one
+test('a line that comes while the older lines are read is in the thread, in its place; so is every line after a read that failed', async () => {
+  let land = null; const h = mk(LINES, { get: u => (/before=/.test(u) ? new Promise((yes, no) => { land = { yes, no }; }) : { cursor: 4, lines: [] }) }), keys = () => rows(h.ol).map(li => li.dataset.key);
+  let i = 4; const come = () => h.view.event({ project: 'p', i, line: { ts: T(5 + i++), kind: 'text', text: 'news' } });
+  await h.view.open('p'); let read = h.view.older(); await flush(); come(); land.no(new Error('HTTP 503')); await assert.rejects(read, /503/); come();
+  assert.deepEqual(keys(), ['c4', 'c5'], 'the read failed');
+  read = h.view.older(); await flush(); come(); land.yes({ cursor: 0, lines: LINES }); await read; come();
+  assert.deepEqual(keys(), ['c0', 'c1', 'c2', 'c4', 'c5', 'c6', 'c7'], 'asked again');
+});
+
 // cw-scroll B10 (RM-b-99): scrolled up, nothing pulls the reader down (B9), so a "newest" button says that lines came and takes him back.
 // The view makes it (it owns the place): shown only while the place is not at the end, a count of the owner's, the controller's and Norn's
 // rows added since he left it (not a redraw, a tool, nor the words being written), a press = toEnd()

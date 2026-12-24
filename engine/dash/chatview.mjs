@@ -204,6 +204,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     empty(); follow();
   }
   // ---- first load and scroll-up
+  const caught = () => { const wait = early; early = []; for (const x of wait) event(x); };   // the lines that came while a read was out, drawn after it (event)
   async function open(p) {
     if (p !== project) { side = []; gone = {}; }   // the old project's: its runs stood in the new one's thread until the new feed came, its line numbers are not these
     const my = ++seq; project = p; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}`);
@@ -215,13 +216,14 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     pin = { top: 0, end: true }; badge();   // B9: the first fill (a page load, a project switch) shows the newest, wherever the old thread stood
     more.hidden = cursor === 0; setSide(side); setState(st);
     if (evs.some(e => e.kind === 'tool' && !e.done)) clock();
-    const wait = early; early = []; for (const x of wait) event(x);
+    caught();
     opened(); toEnd();   // CI-49044869201: what the page paints there (its outbox) is part of what the first fill shows
   }
   async function older() {
     if (!project || cursor === 0 || loading) return;
     const p = project, my = seq; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}&before=${cursor}`);
-    const d = await loading; loading = null; if (my !== seq) return;
+    let d; try { d = await loading; } catch (e) { if (my === seq) { loading = null; caught(); } throw e; }
+    if (my !== seq) return; loading = null;
     // a row is drawn once every line after it is read, those the view has too: drawn line by line, each call stood as running for good, a decided card kept its buttons
     const f = chatFold(), evs = d.lines.map((l, j) => f.line(l, d.cursor + j).add), first = kids().find(keyed) ?? tail(); have.forEach((l, j) => f.line(l, cursor + j));
     // B9: the row he reads (the first whose bottom is under the scroller's top, read now: he may have scrolled while the lines came) keeps its y
@@ -229,6 +231,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     for (const e of evs) if (e && !rows.has(e.key)) put(e, first);
     have = [...d.lines, ...have]; cursor = d.cursor; more.hidden = cursor === 0; empty();
     if (look) root.scrollTop += look.getBoundingClientRect().top - was;
+    caught();
   }
   more.addEventListener('click', () => older());
   // B9: his scroll sets the place; a hidden root (display: none, minimized or the sheet's other tab) reads 0 and is not his scroll. In End's
