@@ -85,8 +85,10 @@ test('Files: a tree by home - every run, in a folder (each folder once, its file
   const root = list.groups[0].rows.find(r => r.key === 'r-root');
   assert.equal(root.age_days, 4); assert.ok(root.rules > 0, 'a file row counts its rules');
   assert.match(html, /id="docf-r-root"[^]*?rules?<\/span>[^]*?under 7 d/);
-  // "every file the agents read": they read code too, and a worktree inside another checkout gets that one's CLAUDE.md, which is no row here
-  assert.match(html, /id="docs-files-lead">the instruction files the scan finds, and the project's own docs · 7 files · by home/);
+  // "every file the agents read": they read code too, and a worktree inside another checkout gets that one's CLAUDE.md, which is no row here;
+  // "and the project's own docs" only when project.json names some
+  const lead = docs => renderTab('docs', { ...docsList({ v, docs }), sub: 'files' }, {}).match(/id="docs-files-lead">([^<]*?) · by home/)[1];
+  assert.deepEqual([[], [{ i: 0, tab: 'Guide', path: 'C:/p/docs/GUIDE.md', exists: true }]].map(lead), ['the instruction files the scan finds · 7 files', "the instruction files the scan finds, and the project's own docs · 8 files"]);
 });
 
 test('Rules: every rule once (retired left out), capped at 300 with the full count; its home chip opens the reader at the line; delivery in words', () => {

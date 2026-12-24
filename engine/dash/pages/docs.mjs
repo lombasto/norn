@@ -41,7 +41,7 @@ function docsFiles(d, ctx) {
     <ul>${rows(g)}</ul>${subMore(g.rows.length, g.n)}</div>`;
   const list = `<div class="card doclist" id="docs-list" role="navigation" aria-label="Files">${(d.groups || []).map(grp).join('') || '<p class="small mute">no files yet</p>'}</div>`;
   const reader = !d.file ? '<p class="small mute" id="docs-none">Pick a file on the left.</p>' : d.parts_loading ? `<p class="small mute" id="docs-loading">${chip('idle', 'loading')} the file ...</p>` : d.doc ? docReader(d.doc, ctx, d) : '';
-  return `<div class="small mute" id="docs-files-lead">the instruction files the scan finds, and the project's own docs · ${int(d.files ?? 0)} files · by home: every run, in a folder, on demand, then the rest</div>
+  return `<div class="small mute" id="docs-files-lead">the instruction files the scan finds${(d.groups || []).some(g => g.id === 'project') ? ", and the project's own docs" : ''} · ${int(d.files ?? 0)} files · by home: every run, in a folder, on demand, then the rest</div>
    <div class="docsplit${d.picked ? ' picked' : ''}" id="docs-split">${list}<section class="docread" id="docs-reader">${reader}</section></div>`;
 }
 // Rules: every rule once (docparts rulesPart; broken first, then unchecked, then most tokens per day). Its home is a chip that opens the
