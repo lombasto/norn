@@ -561,13 +561,13 @@ function away(c) {
   const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
   const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), here = live.length ? null : wentOnHere(c, last);
   if (here) return here;
-  const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayWord(s.copied)})` : '';
-  if (live.length && !aged) c.until.push(s.copied + D);
-  for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
+  // what that home is to move rests on this machine's copy of its records: once that is a day old the line says how old, and until then it can change
+  const age = () => { const old = !!s.copied && now - s.copied > D; if (s.copied && !old) c.until.push(s.copied + D); return old ? ` (home ${h}'s newest record here: ${dayWord(s.copied)})` : ''; };
+  for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age()}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);
   const on = landedThere(a, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
-  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(shownWord(last))} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
+  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(shownWord(last))} on ${dayWord(endOf(last))}${age()}`, last.updated, home) : said(`no run of it known here${age()}`, undefined, home);
 }
 
 // when the tick looks next: Pause everything ends it before its sweep, its archives and its merges
