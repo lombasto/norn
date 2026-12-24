@@ -315,7 +315,7 @@ function syncPane(x, d, ctx = {}) {
     const st = s.home ? chip('ok', `home ${s.home}`) : chip('idle', 'solo');
     const pub = s.stopped ? chip('bad', `stopped: ${s.stopped}`) : s.head ? `published ${esc(String(s.head).slice(0, 8))}${s.pushed ? ' · pushed' : ' · not pushed yet'}` : 'nothing published yet';
     const fetched = s.fetch_error ? chip('bad', `fetch failed: ${s.fetch_error}`) : s.fetched_at ? `fetched ${esc(fmtTime(s.fetched_at))}` : 'not fetched yet';
-    const lag = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">last record ${esc(ago(lagOf(h, ctx.now)))} ago${h.ahead_s ? ` · ${esc(ago(h.ahead_s))} not merged here yet` : ''}</span></li>`).join('');
+    const lag = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">last record ${esc(ago(lagOf(h, ctx.now)))} ago${h.ahead_s ? ` · its clock is ${esc(ago(h.ahead_s))} ahead` : ''}</span></li>`).join('');
     return wrap(`<div class="sl"><b>This machine</b> <span class="tag">machine</span> ${st} ${s.doorbell ? chip('ok', 'doorbell on') : chip('idle', 'doorbell off')}
       <span class="help">${s.home ? `${pub} · ${fetched}` : 'Solo: this project is built on this machine only. Set up / join below makes it a home.'}</span>
       ${lag ? `<ul class="small">${lag}</ul>` : ''}${s.home ? computers(s, { ...ctx, project: d.project }) : ''}</div>

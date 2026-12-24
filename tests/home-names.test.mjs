@@ -92,6 +92,9 @@ test('Settings > Sync: the Computers block has one row per home with a name inpu
     assert.match(block, /maxlength="24"/);
     assert.match(block, /data-act="home-names-save"/);
     assert.match(block, /id="sync-names-out"/);
+    // ahead_s = that home's newest record is dated after the file it came in: "2m not merged here yet" stood there, and nothing waited to be merged
+    const row = ahead_s => settings({ sections: SECTIONS.filter(c => c.id === 'sync'), settings: [], sync: { ...sync, homes: [{ ...sync.homes[0], ahead_s }] }, project: 'demo', version: 'v1' }, { setCat: 'sync', now: T0 }).match(/<li>home <b>b<\/b> <span class="mute">([^<]*)</)[1];
+    assert.deepEqual([0, 120].map(row), ['last record 5 min ago', 'last record 5 min ago · its clock is 2 min ahead']);
     const solo = settings({ sections: SECTIONS.filter(c => c.id === 'sync'), settings: [], sync: { home: null }, project: 'demo', version: 'v1' }, { setCat: 'sync' });
     assert.ok(!solo.includes('id="sync-homes"'), 'solo: no Computers block');
   } finally { setHomeNames({}); }
