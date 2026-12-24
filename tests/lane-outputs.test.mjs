@@ -73,6 +73,13 @@ test('notesDirOf: a landing run\'s notes are not the lane\'s - the folder of its
   assert.deepEqual(['a', 'b'].map(l => notesDirOf('/s', l, items)), [path.resolve('/s/notes/a'), path.resolve('/s/notes/b')]);
 });
 
+test('writerOf: a queue entry wrote nothing - the run whose window holds the file, else none', () => {
+  const end = ts => [{ ev: 'end', ts }], q = (id, state) => ({ id, state, created: '2026-12-21T11:00:00Z', history: [] });
+  const runs = [{ id: 'RUN-1993', state: 'exited', created: '2026-12-21T10:50:00Z', history: end('2026-12-21T11:30:00Z') }, q('RUN-1997', 'filled'), q('RUN-1998', 'withdrawn'), q('RUN-1999', 'queued')];
+  assert.equal(writerOf('2026-12-21T11:23:00Z', runs), 'RUN-1993', 'its window holds the file: an entry has no end, so its own never closed');
+  assert.equal(writerOf('2026-12-21T18:00:00Z', runs), null, 'after the last run: no run wrote it');
+});
+
 // ---------- the summary ----------
 test('ownerSummary: the LAST "Summary for the owner" / "For the owner" section, verbatim (markdown kept); never "Open for the owner"', () => {
   const s = ownerSummary(NOTES);

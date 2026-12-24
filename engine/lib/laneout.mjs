@@ -15,6 +15,7 @@ import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
 import { endEv, endMs } from './runchain.mjs';
 import { linkTip } from './after.mjs';
 import { isLandingStage } from './usageguard.mjs';
+import { BOOKKEEPING } from './runcount.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -46,10 +47,11 @@ export async function walkOutputs(dir, { fsp = fs.promises } = {}) {
   return out;
 }
 const startOf = r => Date.parse(r.created ?? '');
-/** the run that wrote a file at mtime: the newest of the lane's runs whose window [start, end + 2 min] holds it; null = none */
+/** the run that wrote a file at mtime: the newest of the lane's runs whose window [start, end + 2 min] holds it; null = none. A queue entry (queued, filled into a
+ *  run, withdrawn) wrote nothing: it has no end, so its window never closed and every later file read as its own */
 export function writerOf(mtime, runs) {
   const t = Date.parse(mtime);
-  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
+  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => r.state !== 'queued' && !BOOKKEEPING.includes(r.state) && startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
 }
 /** the lane's runs (helpers aside), newest first, from a loadState fold's items; ix = laneIndex(items) (laneindex.mjs), passed by a caller
  *  that reads many lanes, else built here - the same for every reader below */
