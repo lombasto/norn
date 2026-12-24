@@ -75,7 +75,7 @@ test('GET /api/lane: a finished plan names the stage Norn queues next, or what h
   } finally { await f.done(); }
 });
 
-test('the browser at 390 px: Details opens the lane\'s findings and outputs; a Markdown file, an image and data open in place; never a sideways scroll',{ skip: skipWhy, timeout: 180000 }, async () => {
+test('the browser at 390 px: Details opens the lane\'s findings and outputs; a Markdown file, an image and data open in place; never a sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
     audit(f);

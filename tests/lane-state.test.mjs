@@ -458,6 +458,14 @@ export const SCENARIOS = [
     row('away', 'At home a: landed there as PR #449', 'nobody', null, null, 'old'), 'a/x'],
   ['37m the same, no scan of that run', b => { b.awayLane('x', 'a'); const r = b.awayRun('x', 'a', 'done', { h: -9, head: '831e7c5' }); b.awayMergedGit('x', 'a', r, '831e7c5'); },
     row('away', 'At home a: landed there on main (its last commit 831e7c5)', 'nobody', null, null, 'old'), 'a/x'],
+  // 1 December: "landed there as PR #334" stood over a lane whose next stage was done there, and whose PR #335 a run had just fixed
+  ['37n another home\'s lane with a stage done there since its merge, and a fix of that stage\'s red checks', b => { b.awayLane('x', 'a'); b.awayLanded('x', 'a', 420); b.awayRun('x', 'a', 'done', { stage: 'S2', h: -9, base: 'c1', head: 'c2' }); b.awayRun('x', 'a', 'done', { stage: 'fix-ci', h: -5, base: 'c2', head: 'c3' }); },
+    row('away', 'At home a: its newest run there, RUN-3 (fix-ci), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
+  ['37o the same, the scan finds them on main', b => { b.awayLane('x', 'a'); b.awayLanded('x', 'a', 420); b.awayRun('x', 'a', 'done', { stage: 'S2', h: -5, base: 'c1', head: 'c2' });
+    b.git(-1, { 'RUN-2': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'e18207bf', at: iso(-2), pr: 421 }, reachable: true } }); },
+    row('away', 'At home a: landed there as PR #421', 'nobody', null, null, 'old'), 'a/x'],
+  ['37p another home\'s lane whose pull request merged half a minute before the run that fixed its checks ended', b => { b.awayLane('x', 'a'); b.awayLanded('x', 'a', 420); b.awayRun('x', 'a', 'done', { stage: 'fix-ci', h: -29.4, base: 'c1', head: 'c2' }); },
+    row('away', 'At home a: landed there as PR #420', 'nobody', null, null, 'old'), 'a/x'],
   // F3 (land-waits-for-checks, ci-junit-tests): a run with no stage is named by its id alone
   ['38a a queued run with no stage', b => { b.lane('x', { h: -1 }); const r1 = b.queue('x', { stage: null }); b.walk(r1, false, [CAP]); },
     row('held', 'Queued: RUN-1, waits for a free slot', 'Norn', 'RUN-1', null, 'waiting', [['hold', 'RUN-1', 'waits for a free slot']])],

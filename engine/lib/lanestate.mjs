@@ -518,10 +518,11 @@ function wentOnHere(c, last) {
   const { s, park } = c, took = (last && takenOver(last, s.mine)) ?? (park ? workSince(s.mine, park.ts) : null), twice = last?.state === 'queued' ? last.id : null;
   return took ? c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}${twice ? `; ${twice} still waits in home ${s.home}'s queue: withdraw it there before that home runs again` : ''}`, 'nobody', took.created, twice ? 'away' : 'old') : null;
 }
-// away, 4: its work landed there -> { what, since } | null. Its newest merged deliverable, not reverted since; where no copy says it, the scan: its newest run that built is on main (branches.mjs
-// builtThere: eleven lanes of November had no deliverable and read "home a moves it next" over merged work, 23 December), or its branch is (C1 round 2 F10, a/hand-landing)
+// away, 4: its work landed there -> { what, since } | null. Its newest merged deliverable, not reverted since, unless a stage was built there after that merge; where no copy says it, the scan:
+// its newest run that built is on main (branches.mjs builtThere: eleven lanes of November had no deliverable and read "home a moves it next" over merged work, 23 December), or its branch is
+// (C1 round 2 F10, a/hand-landing)
 function landedThere({ runs, dlvs }, git) {
-  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = dlvs.map(merged).findLast(Boolean);
+  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, last = dlvs.map(merged).findLast(Boolean), stage = builtThere(runs.filter(x => !carries(x.data.stage))), m = last && stage && ts(endOf(stage)) > ts(last.ts) ? null : last;
   const scan = dlvs.some(x => lastEv(x, ['revert'])) ? null : git;   // a reverted deliverable is off main though git ancestry still reads it merged (road-hardening S5)
   const r = builtThere(runs), g = scan?.runs[r?.id], by = tookBy(m, g, r), b = scan?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
   if (m || g?.on_main === 'yes') return { what: by.pr != null ? `landed there as PR #${by.pr}` : `landed there on main${by.words ? ` (${by.words})` : ''}`, since: m?.ts ?? g.took?.at ?? git.at };
