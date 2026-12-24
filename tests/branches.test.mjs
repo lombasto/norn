@@ -37,12 +37,15 @@ test('branchState: one fixture per state, in plain words', () => {
   assert.equal(s({ lane: { name: 'x', state: 'archived' } }), 'stale', 'archived lane, work not on main');
   assert.equal(s({ lane: { name: 'x', state: 'archived' }, done: true, dlv: true }), 'stale', 'an archived lane waits for no merge, though its last run was DONE');
   const landed = { words: 'PR #7' };
-  assert.equal(s({ landed, lane, done: true, dlv: true }), 'merged', 'its record has this tip merged: a commit git still counts off main was ruled dropped');
+  assert.equal(s({ landed, lane, done: true, dlv: true }), 'merged', 'its record has this tip merged, whatever git still counts off main');
   assert.equal(s({ landed, lane: { name: 'x', state: 'archived' }, dlv: true }), 'stale', 'landed, lane archived: prunable');
   const dropped = { dec: 'DEC-7', why: 'rebuilt by PR #307' };
   assert.deepEqual([{}, { lane, done: true, dlv: true }, { lost: 'lane x has runs but no LANE record' }, { lane: { name: 'x', state: 'archived' } }].map(f => branchState({ ...f, dropped, last: NOW - DAY }, { now: NOW })),
     Array(4).fill({ state: 'stale', why: 'ruled dropped (DEC-7): rebuilt by PR #307' }), 'given up by a ruling: it is not unknown, waits for no merge and is not lost');
   assert.equal(s({ dropped, landed, lane }), 'merged', 'what landed is said, not the ruling on the rest');
+  // 24 December: "was ruled dropped" stood on a branch of two commits squashed by hand: git counts both off main, and no ruling was ever made
+  assert.deepEqual([{ landed, dropped, lane }, { landed, lane }].map(f => branchState({ ...f, last: NOW - DAY }, { now: NOW }).why),
+    ['it landed (PR #7); what git still counts off main was ruled dropped', 'it landed (PR #7); git counts its commits off main (squashed)']);
   assert.equal(s({ lost: 'lane x has runs but no LANE record' }), 'lost');
   assert.equal(s({ lost: 'last run lost', done: true }), 'lost', 'lost wins over DONE');
   assert.equal(s({}), 'unknown', 'no lane, no deliverable: a hand branch');

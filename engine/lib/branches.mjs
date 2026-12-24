@@ -66,7 +66,7 @@ export function branchState(f, { now = Date.now(), staleDays = STALE_DAYS } = {}
     : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : f.lane ? `, lane ${f.lane.name} archived` : ', no open lane'}: prunable` };
   if (f.dropped && !f.landed) return { state: 'stale', why: `ruled dropped (${f.dropped.dec}): ${f.dropped.why}` };
   if (f.lost) return { state: 'lost', why: f.lost };
-  if (f.landed) return { state: open ? 'merged' : 'stale', why: `it landed (${f.landed.words}); what git still counts off main was ruled dropped` };
+  if (f.landed) return { state: open ? 'merged' : 'stale', why: `it landed (${f.landed.words}); ${f.dropped ? 'what git still counts off main was ruled dropped' : 'git counts its commits off main (squashed)'}` };
   if (f.lane?.state === 'archived') return { state: 'stale', why: `lane ${f.lane.name} is archived and its work is not on main` };
   if (f.done || f.dlv) return { state: 'awaiting merge', why: f.done ? 'its lane finished DONE; the work is not on main yet' : 'a deliverable tracks it; the work is not on main yet' };
   if (f.detached) return { state: 'unknown', why: 'a detached worktree no run names' };
@@ -459,7 +459,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     if (rec) return { name: laneNameIn(rec.id, home), rec };
     return known(wt && newest((runsOfWt.get(keyOf(wt.path)) || []).filter(onLane))?.data.lane) ?? known(named(r.name)) ?? (r.ran ? { name: r.ran, rec: laneByName.get(r.ran) ?? null } : null);
   };
-  // a merge the record holds for exactly this tip: what git still counts off main is a commit ruled dropped, not work that waits
+  // a merge the record holds for exactly this tip: what git still counts off main is no work that waits - a squash gave it another patch, or a ruling dropped it
   const landedAt = (dv, sha) => (dv?.via === 'branch' && dv.d.data?.tip === sha ? landedOf(dv.d) : null);
   const runBrief = r => (r ? { id: r.id, state: r.state, outcome: r.end?.outcome ?? null } : null);
   const rows = facts.refs.map(r => {
