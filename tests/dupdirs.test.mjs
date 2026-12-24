@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { dupMatch, dupOf, dupPairs, dupMessage, refsOf, wordsOf } from '../engine/lib/dupdirs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { digest } from '../engine/lib/digest.mjs';
+import { verdictText } from '../engine/lib/fixer.mjs';
+import { acceptText } from '../engine/lib/audit.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
@@ -69,6 +71,16 @@ test('dupPairs: oldest pair first; a pair the owner kept with --new (distinct_fr
   assert.deepEqual(dupPairs(items).map(r => r.id), ['DIR-2~DIR-6', 'DIR-4~DIR-7']);
   items['DIR-7'].data.distinct_from = ['DIR-4'];
   assert.deepEqual(dupPairs(items).map(r => r.id), ['DIR-2~DIR-6']);
+});
+
+// one project's digest told every check-in for two weeks to fold DIR-21, DIR-27 and DIR-68: the hunks of three fixer runs for three files, none applied
+test('the orders a tap on a card writes share its sentence, not a subject: never a pair, and no order of the owner restates one', () => {
+  const hunks = (run, file) => verdictText({ run, directive: 'DIR-8', dec: 'DEC-1', notes: `/s/fixer/${run}.md`, files: [{ file, hunks: [{ line: 3, applies: true }] }] }, { choice: 'apply' });
+  const audit = (id, file) => acceptText({ id, run: 'RUN-7', why: 'the rule stands twice.', places: [{ file, line: 3 }], fix: { patch: '@@ -3 +3 @@' } });
+  const items = dirs({ 'DIR-1': hunks('RUN-35', 'RULES.md'), 'DIR-2': hunks('RUN-84', 'notes.md'), 'DIR-3': audit('A-1f', 'CLAUDE.md'), 'DIR-4': audit('A-2e', 'AGENTS.md'), 'DIR-5': REAL['DIR-2'], 'DIR-6': REAL['DIR-6'] });
+  assert.ok(dupMatch(items['DIR-2'].data.text, { id: 'DIR-1', text: items['DIR-1'].data.text }), 'by their words alone the two would be one');
+  assert.deepEqual(dupPairs(items).map(r => r.id), ['DIR-5~DIR-6']);
+  assert.equal(dupOf(items, hunks('RUN-905', 'claude.mjs')), null);
 });
 
 const cli = (state, ...args) => {

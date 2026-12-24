@@ -27,7 +27,7 @@ import { frontOf } from './instrchecks.mjs';
 import { generatedLines, merged, policyMark } from './policy.mjs';
 import { executorExtra } from './executors.mjs';
 import { readText, readTextA } from './fsnap.mjs';
-import { dupMatch } from './dupdirs.mjs';
+import { dupMatch, machineMade, APPROVAL_RE } from './dupdirs.mjs';
 import { NID } from './nid.mjs';
 import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
@@ -162,13 +162,7 @@ export function repeats(texts) {
   }).filter(c => c.members.length >= 3 || (c.members.length >= 2 && c.repeat_words > 0))
     .sort((a, b) => b.members.length - a.members.length || b.repeat_words - a.repeat_words);
 }
-// Norn's own directives hold no owner words (each read where it is created): a card approval (data.card, approvalText), Fix all
-// (data.fixall, server /api/fixall), an audit hunk accept (audit.mjs acceptText), a fixer verdict (fixer.mjs verdictText). They share
-// their boilerplate, so they would cluster with each other.
-const APPROVAL_RE = /^(?:Enforce|Fold) \(advisory A-[0-9a-f]+/;
 const LEAD_ID = new RegExp(`^(${NID('[A-Z]+')}):`), ONE_ID = new RegExp(`^${NID('[A-Z]+')}$`);   // the id a card's item starts with; one id of an approval's list
-const MACHINE_RE = /^(?:Apply audit hunk \(advisory A-|Apply the fixer hunks of |Then close DIR-)/;
-const machineMade = i => !!(i.data.card || i.data.fixall) || APPROVAL_RE.test(i.data.text) || MACHINE_RE.test(i.data.text);
 // what the owner still means, once: a revoked or expired directive is no longer the owner's wish (an enforcement drafted from it would outlive
 // it), and a directive superseded by a newer DIR is an older wording of that DIR, which stands for the chain (done = carried out, still said)
 const stillMeant = (i, now) => i.state !== 'revoked' && !(i.data.expires_utc && Date.parse(i.data.expires_utc) <= now) && !/^DIR-/.test(i.superseded_by || '');
