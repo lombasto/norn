@@ -1323,7 +1323,7 @@ export async function createChat(o) {
       // S4: turns with no usage are not 0 tokens - none reported: no token figure; some: how many have none
       return say(name, (c.turns && c.unreported === c.turns ? `chat today: ${n} · tokens not reported by ${labelOf(cfg.executor)}`
         : `chat today: ${tok} tokens · ${n}${Number.isFinite(c.weekly_pct) ? ` · ~${c.weekly_pct.toFixed(2)} % of the week (estimate)` : ''}${c.unreported ? ` · ${c.unreported} without a token count` : ''}`)
-        + `${Number.isFinite(ctx) ? ` · this session's context ${kTok(ctx)} of the ${cfg.context.handoff_k}k hand-off` : ''}. Norn counts the chat per turn; workers and check-ins: the Runs page and the Usage column.`);
+        + `${Number.isFinite(ctx) ? ` · this session's context ${kTok(ctx)} of the ${cfg.context.handoff_k}k hand-off` : ''}. Norn counts the chat per turn; workers and check-ins: the Spend page.`);
     }
     const list = chatCommands(items());
     return say(name, ['Norn chat commands (answered by Norn, no model turn):', ...Object.entries(NORN_COMMANDS).map(([k, w]) => `/${k} - ${w}`),

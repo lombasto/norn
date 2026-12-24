@@ -107,6 +107,7 @@ test('R1 /clear = a new segment (fresh session, the records stay); /compact = th
     chat.send('/cost'); chat.send('/usage'); chat.send('/help');
     assert.equal(lines(p).filter(l => l.kind === 'turn').length, turns, 'no model turn for /cost /usage /help');
     assert.match(said(p).at(-3), /chat today: \d+(\.\d)?k tokens · \d+ turns/); assert.equal(said(p).at(-2), said(p).at(-3));
+    assert.match(said(p).at(-3), /workers and check-ins: the Spend page\.$/, 'the page that has them');
     for (const k of Object.keys(NORN_COMMANDS)) assert.ok(said(p).at(-1).includes('/' + k), `/help names /${k}`);
   } finally { await chat.close(); }
 });
