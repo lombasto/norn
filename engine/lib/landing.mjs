@@ -4,7 +4,7 @@
 // test files; never the full suite) and opens the lane branch's PR with merge-land's openProjectPrs (it records the PR and runs the
 // slop door). Only a failed one asks for a run (askRun): a conflict for the branch's resolve run, a red check or a refused PR (a slop block) for
 // an LLM MERGE - the staged merge brief with the failure attached. One check per pass; <state>/mq/land/<DLV>.json remembers the tip tried, so a failed tip is never retried, a new tip is
-// (only an ask for its run that was refused for now is made again).
+// (an ask for its run that was refused, but not for good, is made again).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, record, loadShared, holdOf, holdWho, hhmm, laneId, noteRed } from './records.mjs';
@@ -210,7 +210,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
  *  run: main merged into the lane branch, settled and pushed, and the queue lands that tip. A MERGE would settle it in its merge worktree, which nobody pushes, and open the pull
  *  request of a branch that conflicts as before. A red check, a slop block or a refused PR takes the MERGE run with the failure in its brief.
  *  One run for each DONE of the work: the queue's own update moves a waiting branch's tip whenever main moves, and a slop block that only the owner can waive got a new MERGE each time. None on
- *  a held lane, whose holder may be at work in the folder a resolve run works in. An ask that waits for that, or was refused for now, is due: the next pass makes it again */
+ *  a held lane, whose holder may be at work in the folder a resolve run works in. An ask that waits for that, or was refused but not for good, is due: the next pass makes it again */
 function askFor({ stateDir, project, row: r, runs, held, cli }, f) {
   const ran = triedMerge(runs.filter(x => x.data?.lane === r.lane), r.done_utc);
   if (ran) return { words: runWords(ran) };
