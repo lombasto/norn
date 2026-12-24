@@ -18,7 +18,7 @@ export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.
  *   merging  merging now as RUN-n (a landing run of the lane is running)
  *   queued   merge queued as RUN-n (#k) (k = its place in the fill order), and the merge queue's skip that queued it
  *   mq       the merge queue's (or a follower's PR step's) skip at this tip, in words: not pushed, slop BLOCK, a conflict or red
- *            check and its MERGE, busy, door work (land-push, mqwhy.mjs) - a done lane never sits with no reason
+ *            check and its run, busy, door work (land-push, mqwhy.mjs) - a done lane never sits with no reason
  *   stopped  merge stopped by RUN-n: <the STOPPED line of its MERGE-NOTES> (the newest landing run since the DONE ended STOPPED)
  *   build    waits for build RUN-n on the same lane (a build run of the lane is live: the DONE is not its last word yet)
  *   outside  not a Norn lane: branch made outside Norn - land it by hand, or adopt it (no LANE record, no run of Norn's made it)

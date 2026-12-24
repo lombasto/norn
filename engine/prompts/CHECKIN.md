@@ -29,8 +29,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   `HELD <n> run(s) since <t>: <reason>; fix: <fix>`. The owner has the Inbox item and one notice; the row leaves by itself.
 - MERGE BACKLOG (digest row 0c): more finished deliverables wait to land than policy.merge.backlog_max. While it shows, land
   before you start: dispatch no new lane and no new build / plan stage (hand-off and crash resumes, CI-red fixes and landing runs
-  still go). The clean ones land by mergeq (`META mergeq`); for each listed DLV with a conflict or no landing yet, queue its MERGE
-  (`META merge-brief`) or `META deliverables resolve DLV-n`. Ledger: `backlog <n>: landing <ids>`. The row leaves when the backlog is at max or below.
+  still go). The clean ones land by mergeq (`META mergeq`); for each listed DLV with a conflict and no run for it, `META deliverables resolve DLV-n`;
+  with no landing yet, queue its MERGE (`META merge-brief`). Ledger: `backlog <n>: landing <ids>`. The row leaves when the backlog is at max or below.
 - Mail for role:controller (digest row 14, DEC-a-581): every pass, `META mail check --to role:controller` takes the
   controller's mail older than policy.mail.checkin_take_min (15 min; younger mail is refused, left for the controller). Act on each
   within these rules (a ruling, a reply by `META mail send --to <its from>`, an owner question), then `META mail ack MAIL-n`.
@@ -104,7 +104,7 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 ## 2c. Deliverables (finished work followed to main and the install; state derived from git, never typed)
 - Landing is code: mergeq merges a clean pushed DONE deliverable, runs the quick check (syntax + its changed test files) and
   opens its PR (`META mergeq` shows the queue; `<state>/mq/land/DLV-n.json` the last try). Queue no MERGE for such a deliverable.
-  A conflict, a red check or a slop block queues its MERGE by itself, the failure in the brief.
+  A failed landing asks for its run by itself: a conflict for the branch's resolve run, a red check or a slop block for its MERGE with the failure in the brief.
 - `META deliverables --due` lists every deliverable DONE > 24 h and not merged, not parked (or its 7-day park expired), not yet
   asked. For each row: `META deliverables ask DLV-n` - ONE question per deliverable (it refuses a second; never one per tick).
   A row with an open pull request is not asked about before policy.pr.stuck_h (the PR is the ask: GitHub merges it when its checks pass, policy.pr.auto_merge; off or refused, the owner merges it); for a closed or stuck one the tick asks by itself.
@@ -209,7 +209,7 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   the merge, or ask the owner. A lane whose work is not on main cannot be archived without the owner's override.
 - A `landing` row is work on its way to main that waits for you: a pull request with red checks (queue the lane's fix run), held for your verdict
   (accept or refuse it), a draft (look, then mark it ready) or closed (reopen, park or drop it), or a merge held up by what the row names (files
-  nobody committed, a conflict or a slop block with no MERGE queued, a merge step that did not land it): fix the cause as on an `off-main` row.
+  nobody committed, a conflict or a slop block with no run queued for it, a merge step that did not land it): fix the cause as on an `off-main` row.
 - An `unclosed-work` / `far-behind` row (`META branches --unclosed`): a branch or worktree whose work nothing carries (no run queued or
   running, no open PR, no drop ruling), or a branch more than `deliverables.resolve_behind` behind main with unmerged work. Per row,
   THIS pass, one of: queue its merge (its lane's MERGE stage), open its PR, adopt it into a lane (`META branches adopt <branch>`), or

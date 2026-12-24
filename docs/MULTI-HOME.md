@@ -196,7 +196,8 @@ over automatically.
 Use `norn run --queue --json` or `norn deliverables resolve DLV-n --json` to read a dispatch result. Parse stdout as one JSON object;
 stderr can contain warnings. A successful dispatch returns `{"status":"queued","run":"RUN-b-27"}` or, for an immediate start
 (`norn run --json`), status `started`. A refusal returns `status: "refused"`, the exit `code` and a `reason` with `kind`, `retry`,
-optional `resource` and display `text`. Only `kind: "leader"` with `retry: false` sends a failed landing to resolve on this home.
+optional `resource` and display `text`. A landing that fails on a conflict asks for the branch's resolve run on every home. One that fails on a
+red check or a slop block asks for a MERGE run; only `kind: "leader"` with `retry: false` sends it to resolve on this home instead.
 A temporary loss of leadership does not. Exit 3 alone can also mean a duplicate run.
 
 ## Security

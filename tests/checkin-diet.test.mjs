@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { checkinGate, noteCheckin, wakeClass, routineIds, gateFile } from '../engine/lib/gate.mjs';
-import { routineOf, handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, checkinDays, checkinDoctorLines, metaCli, CLI_MS, RUN_CLI_MS } from '../engine/lib/checkins.mjs';
+import { routineOf, handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, checkinDays, checkinDoctorLines, metaCli, cliMs, dispatchRun } from '../engine/lib/checkins.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { applySettings, withDefaults, settingsFor, sectionOf } from '../engine/lib/policy.mjs';
@@ -168,7 +168,17 @@ test('a norn command its caller cuts off says so first; one that answers keeps i
   const cut = metaCli(slow, process.env, { ms: 1500 })(['run', '--queue', 'RUN-1']);
   assert.equal(cut.code, 1); assert.match(cut.out, /^norn run had no answer after 2 s: stopped/);
   assert.deepEqual(metaCli(quick)(['deliverables']), { code: 3, stdout: '{}\n', out: '{}\na warning' });
-  assert.ok(RUN_CLI_MS > CLI_MS);
+  assert.ok(cliMs(['run', '--queue']) > cliMs(['deliverables']));
+  assert.equal(cliMs(['deliverables', 'resolve', 'DLV-1']), cliMs(['run', '--queue']), 'it starts its run in the same call');
+});
+
+test('dispatchRun: a call whose answer is lost is answered by the run on record since then, a resolve run by the lane and stage its caller names', () => {
+  const state = path.join(mkTmp('meta-diet-lost-'), 'state'), queued = stage => record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', stage } }, { views: false }).id;
+  const lost = make => () => { make?.(); return { code: 1, stdout: '', out: 'norn deliverables had no answer after 300 s: stopped' }; }, args = ['deliverables', 'resolve', 'DLV-1'];
+  let id = null;
+  assert.deepEqual(dispatchRun(lost(() => { id = queued('resolve'); queued('build'); }), args, { state, lane: 'a', stage: 'resolve' }), { code: 0, run: id });
+  assert.deepEqual(dispatchRun(lost(), args, { state, lane: 'b', stage: 'resolve' }), { code: 1, out: 'norn deliverables had no answer after 300 s: stopped' }, 'no run of that lane');
+  assert.deepEqual(dispatchRun(() => ({ code: 0, out: '', stdout: JSON.stringify({ status: 'started', run: 'RUN-7' }) }), args), { code: 0, run: 'RUN-7', started: true });
 });
 
 // the oldest row was a cut day shown as a whole one (now minus 7 x 24 h: 38 of the 41 check-ins of 17 December), and its days were UTC days
