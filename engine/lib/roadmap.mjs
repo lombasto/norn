@@ -308,9 +308,10 @@ export function derive(node, W, kids = []) {
   // the newest stage whose worker said how it stands: stopped or handed off with nothing merged since, the item is not finished either. A stop with no start on record says nothing once its commit is on main
   const said = ran.filter(s => s.settled || SPOKEN.includes(runWord(W.items[s.run]))).reduce((a, s) => (a && Date.parse(a.ts) >= Date.parse(s.ts) ? a : s), null), by = said && W.items[said.run];
   const halted = ['stopped', 'handoff'].includes(said?.state) && !isLandingStage(by.data.stage) && ![...merges, ...branches.map(b => b.on_main_ts)].some(t => t > Date.parse(said.ts)) && !(madeCommit(by, W.own(by.id)) === null && W.sha(by.end?.head) === true);
-  // done and left are of the item's own stages: a merge, a resolve and a fix of a red check only brought them to main (landedRuns, as the lane rule). RM-89 read "5/9 stages DONE" with 3 of 7 done
-  const stages = [...ran, ...planned], finished = !planned.length && !halted && !ran.some(s => s.on_main === false), own = landedRuns(stages, s => W.items[s.run]?.data?.stage);
-  const done = own.filter(s => s.state === 'done'), left = own.filter(s => !['done', 'dropped'].includes(s.state));
+  // done and left are of the item's own stages: a merge, a resolve and a fix of a red check only brought them to main (landedRuns, as the lane rule), unless its list names one: the count had
+  // it before it ran. RM-22 read "3/5 stages DONE" with 2 of 4 done
+  const stages = [...ran, ...planned], finished = !planned.length && !halted && !ran.some(s => s.on_main === false), listed = s => !s.run || declared.some(d => counts(d, s) && d.word === wordOf(s));
+  const own = landedRuns(stages, s => (listed(s) ? null : W.items[s.run].data.stage)), done = own.filter(s => s.state === 'done'), left = own.filter(s => !['done', 'dropped'].includes(s.state));
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open'), asks = qOpen.filter(id => W.asks(W.items[id]));
   const parked = L.lane.filter(l => holds(l, W)), parkWords = parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`);
