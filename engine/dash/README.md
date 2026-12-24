@@ -99,7 +99,7 @@ setup --apply` beside it) is taken the same way. No restart.
   S2c of S2) names them in place of "planned" and stays open until the item's stages say otherwise: no record tells which
   part was the last. An item with no work of its own whose items are all over says so ("under it: 3 shipped") and stays open
   too: what is filed under it need not be the whole of it.
-- Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane),
+- Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane; a question every idle lane waits for is a row of its own),
   Running, Stopped, Waiting (the queued lanes in fill order, then the others, newest activity first), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there; on main they read shipped, under Old), Parked and Done
   today folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
   bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),

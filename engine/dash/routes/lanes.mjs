@@ -199,7 +199,7 @@ export default cx => {
     const dwarves = {}, rm_titles = {}, who = d => { if (!d) return null; dwarves[d.id] = { ...d, ...dwarves[d.id] }; return d.id; };   // another home's run has no look: the first with one keeps it
     const bead = ({ dwarf, ...r }) => ({ ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v !== null && !(k === 'helpers' && v === 0))), ...(dwarf ? { dwarf: who(dwarf) } : {}) });
     const lanes = rows.map(({ card, data, created, at, driver, output, dwarf, runs, st: s, ...l }) => ({ ...l, dwarf: who(dwarf), runs: runs.map(bead),
-      st: { state: s.state, group: s.group, reason: s.reason, who: s.who, run: s.run, stage: s.stage, acts: s.acts },
+      st: { state: s.state, group: s.group, reason: s.reason, who: s.who, run: s.run, stage: s.stage, acts: s.acts, halt: s.halt },
       rm: (driver?.sources ?? []).filter(x => x.kind === 'rm').map(x => { rm_titles[x.id] = x.title; return x.id; }) }));
     return { lanes, dwarves, rm_titles };
   }

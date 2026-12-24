@@ -268,6 +268,25 @@ test('the page: the line over Waiting says the order its rows stand in - the fil
   assert.deepEqual(over([idle('d'), queued('b', 2), idle('c'), queued('a', 1)]), ['the queued ones first, in fill order: a fix for a red main, then priority (landing first), then oldest; then the others, newest activity first', ['a', 'b', 'd', 'c']]);
 });
 
+// one open question held eleven lanes for two days: the page said "Needs you 0" beside the header's "2 need you", and each lane's story "nothing open" (23 December).
+// The question names no lane it holds, so it is a row of its own, once, and the lanes stay under Waiting
+test('a question every idle lane waits for is one row under Needs you, counted once, and the Open line of each lane it holds names it', () => {
+  const s = mkTmp('lanes-board-'); for (const n of ['reef', 'kelp']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
+  const q = record(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'gone', title: 'What runs next?', options: [{ key: 'a', text: 'reef' }, { key: 'b', text: 'kelp' }] } }).id;
+  const draw = () => { const rows = rowsOf(s).map(l => ({ ...l, project: 'p' })), h = lanes({ lanes: rows }, ctx({ now: Date.now(), laneOpen: new Set(['p:reef', 'p:kelp']) })); return { h, groups: rows.map(l => l.st.group), open: ['reef', 'kelp'].map(n => text(/<div class="ls-open"><dt>Open<\/dt><dd>([^]*?)<\/dd>/.exec(rowHtml(h, n))[1])) }; };
+  const a = draw(), g = groupHtml(a.h, 'needs');
+  assert.deepEqual(a.groups, ['waiting', 'waiting'], 'the lanes stay where they are');
+  assert.match(g, /<h2 class="lgh" id="lg-needs">Needs you <b>1<\/b><\/h2>/); assert.match(a.h, /data-show="needs"[^>]*>[^]*?Needs you[^]*?1/, 'and its chip');
+  assert.equal(text(g.slice(g.indexOf('<div class="lmain">'))).replace(/\s+/g, ' '), `${q} What runs next? 2 lanes wait for this answer: nothing runs or is queued Answer`);
+  assert.match(g, new RegExp(`<button class="primary" data-act="cw-panel" data-id="${q}">Answer</button>`));
+  assert.deepEqual(a.open, Array(2).fill(`${q} open question: every idle lane waits for it`));
+  record(s, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { text: 'a', via: 'chat' } });
+  const b = draw(); assert.doesNotMatch(b.h, /g-needs/, 'answered: no row'); assert.deepEqual(b.open, ['nothing open', 'nothing open']);
+  const own = record(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'reef', title: 'Which reef?', options: [{ key: 'a', text: 'north' }, { key: 'b', text: 'south' }] } }).id, c = draw(), needs = groupHtml(c.h, 'needs');
+  assert.deepEqual([c.groups, [...needs.matchAll(/<article [^>]*id="([^"]+)"/g)].map(m => m[1])], [['needs', 'waiting'], ['lane-reef']], 'a lane that asks it is its row: no second one');
+  assert.match(needs, /Needs you <b>1<\/b>/); assert.deepEqual(c.open.map(o => o.split(' ')[0]), [own, own]); assert.equal(c.open[1], `${own} open question: every idle lane waits for it`);
+});
+
 test('lanes-planned S3: the Planned chip hides and shows the group (on by default, in &show=); the text filter reads title, id and lanes; null = not read yet; never "No LANE records." alone', () => {
   const run = ROW('go', { group: 'running', state: 'running', run: 'RUN-1' }, { run_state: 'running' }), two = PLANNED.slice(0, 2);
   const h = lanes({ lanes: [run], planned: two }, ctx());

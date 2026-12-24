@@ -135,15 +135,17 @@ export function track(d) {
 /** the Undo bar after an Archive (S.laneUndo), on Lanes and on Runs (Archive lane on a run's row) alike */
 export const laneUndoBar = undo => undo ? `<div class="banner lane-undo" id="lane-undo">Archived ${esc(undo.lane)}. <button data-act="lane-undo" data-project="${esc(undo.project)}" data-lane="${esc(undo.lane)}">Undo</button></div>` : '';
 const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${cls}"` : ''} data-act="${act}" data-project="${esc(l.project)}" ${act === 'archive' || act === 'lane-undo' ? `data-lane="${esc(l.name)}"` : `data-run="${esc(l.run)}"`}${extra}>${word}</button>`;
+// X2d: the controller window's inbox panel, on that row
+const inboxBtn = (word, id) => `<button class="primary" data-act="cw-panel" data-id="${esc(id)}">${word}</button>`;
 function actions(l) {
   const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)}'s live feed in this row">Feed</button>` : '';   // S5: opens this row, the feed inside
   const pa = pauseAct(l.pause, l.project, l.run).replace('data-act="run-resume"', 'class="primary" data-act="run-resume"');   // RM-37: Pause / pausing / Resume
-  const arch = btn('archive', l, 'Archive', 'ghost'), inbox = (word, id = l.ask) => `<button class="primary" data-act="cw-panel"${id ? ` data-id="${esc(id)}"` : ''}>${word}</button>`;   // X2d: the controller window's inbox panel, on the lane's question
+  const arch = btn('archive', l, 'Archive', 'ghost');
   const url = trackOf(l)?.url, pr = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open PR</a>` : '';
   // lane-pr-wait (owner, 8 Dec: "says open inbox but no message in inbox"): Needs you and Parked lead where the owner's part is - the
   // lane's question, else its Inbox row (lanes.mjs laneRows inbox), else the PR that waits for approval; no Open Inbox onto nothing of
   // it. One act for both groups, so they cannot drift apart again (S2: parked rows still led with Open Inbox onto nothing)
-  const owner = l.ask ? inbox('Answer') : l.inbox ? inbox('Open Inbox', l.inbox) : pr;
+  const owner = l.ask ? inboxBtn('Answer', l.ask) : l.inbox ? inboxBtn('Open Inbox', l.inbox) : pr;
   const a = { needs: [owner, feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks what is meant by it; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [owner, feed, arch], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.st.group] ?? [feed, arch];
   // only a lane whose acts (lanestate.mjs) hold archive leads with Archive, the primary act - an act, never advice
@@ -207,7 +209,7 @@ function story(l, ctx) {
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
   const asks = det ? det.asks.filter(a => a.open).length : saidOf(l, 'ask').length, pick = det?.plan?.open ?? 0;
-  const open = [l.ask ? `${idChip(l.ask, px)} open question` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for your answer, in the controller window's inbox">${plural(asks, 'open ruling')}</button>` : '',
+  const h = l.st.halt, open = [l.ask ? `${idChip(l.ask, px)} open question` : '', h && h.id !== l.ask ? `${idChip(h.id, px, { title: h.title })} open question: every idle lane waits for it` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for your answer, in the controller window's inbox">${plural(asks, 'open ruling')}</button>` : '',
     pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
   return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', (laneUsd(l) || '<span class="mute">no Claude spend</span>') + laneSaved(det?.saved, now ?? Date.now()))}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
@@ -251,6 +253,15 @@ function row(l, ctx, up = null) {
     <button class="lopen" data-act="lane-open" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" aria-expanded="${!!open}" aria-controls="lx-${esc(l.name)}" aria-label="${esc(`${open ? 'Close' : 'Open'} ${l.name}`)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
     ${expand(l, ctx, open)}</article>`;
 }
+// the open question every idle lane waits for (st.halt), one row under Needs you. It names no lane it holds, so no Inbox row put them there: "Needs you 0" stood beside the header's
+// "2 need you" while one question held eleven lanes (23 December). A lane that asks it and stands in the group already is its row
+const haltsOf = all => { const asked = new Set(all.filter(l => l.st.group === 'needs').flatMap(l => [l.ask, l.inbox].map(q => laneKey(l.project, q)))), by = new Map();
+  for (const l of all) { const h = l.st.halt, k = h && laneKey(l.project, h.id); if (!h || asked.has(k)) continue; const x = by.get(k); if (x) x.n++; else by.set(k, { ...h, project: l.project, n: 1 }); }
+  return [...by.values()]; };
+const haltRow = (h, ctx) => `<article class="lrow lhalt" id="halt-${esc(h.project)}.${esc(h.id)}"><span class="ltile t-needs" role="img" aria-label="Needs you" title="Needs you">${shape('needs')}</span>
+    <div class="lmain"><div class="lhead">${projTag(ctx, h.project)}${idChip(h.id, pageProse(ctx, h.project))} <b class="lname">${esc(h.title)}</b></div>
+      <div class="lnow small">${plural(h.n, 'lane')} ${h.n === 1 ? 'waits' : 'wait'} for this answer: nothing runs or is queued</div></div>
+    <div class="rowacts">${inboxBtn('Answer', h.id)}</div></article>`;
 // lanes-planned S3 (PLAN 5.1 and 5.3 step 1, DEC-b-345): the Planned group after Waiting - roadmap items with work left and no run queued
 // or running (GET /api/lanes planned: planned.mjs plannedRows), never a LANE record, so no strip, track or action. Horizon now is drawn;
 // next, no horizon and later each fold under one line with its count, in the roadmap's order (plannedRows); under All projects each
@@ -332,17 +343,17 @@ export function lanes(d, ctx) {
   const show = new Set(ctx.laneShow ?? LANE_SHOW_DEFAULT), hide = ctx.archiving ?? new Set(), undo = ctx.laneUndo;
   // dash-speed S13: the archived rows load only when shown (ui.mjs loadTab); not loaded, the answer's archived_n keeps their count true
   const left = d.archived_loaded ? 0 : d.archived_n ?? 0;
-  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))).map(l => rowOf(l, d)), n = k => (k === 'planned' ? (d.planned || []).length : all.filter(l => l.st.group === k).length + (k === 'archived' ? left : 0));
+  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))).map(l => rowOf(l, d)), halts = haltsOf(all), n = k => (k === 'planned' ? (d.planned || []).length : all.filter(l => l.st.group === k).length + (k === 'archived' ? left : k === 'needs' ? halts.length : 0));
   // MAIL-29: the type filter - one type at a time (none = all); its chips count the types of the rows the groups show ("no type" once, here)
   const kind = ctx.laneType ?? null, typeOf = l => l.lane_type?.type ?? 'no type', shown = all.filter(l => show.has(l.st.group));
   const kinds = [...new Set([...shown.map(typeOf), ...(kind ? [kind] : [])])].sort();
   const rows = shown.filter(l => !kind || typeOf(l) === kind);
   // Waiting: the queued lanes in the order they will start (their place in the fill order), then the others (waitOrder says so)
   const fill = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity);
-  const groups = LANE_SHOW.filter(([k]) => show.has(k)).map(([k, w]) => { if (k === 'planned') return plannedGroup(d.planned, ctx); const rs = rows.filter(l => l.st.group === k); if (k === 'waiting') rs.sort(fill);
-    return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${k === 'waiting' ? orderLine(waitOrder(rs)) : ''}${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
+  const groups = LANE_SHOW.filter(([k]) => show.has(k)).map(([k, w]) => { if (k === 'planned') return plannedGroup(d.planned, ctx); const rs = rows.filter(l => l.st.group === k), hs = k === 'needs' ? halts : []; if (k === 'waiting') rs.sort(fill);
+    return !rs.length && !hs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length + hs.length}</b></h2>${k === 'waiting' ? orderLine(waitOrder(rs)) : ''}${hs.map(h => haltRow(h, ctx)).join('')}${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
   const link = ([k, w]) => `<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="${show.has(k)}">${esc(w)} <b>${n(k)}</b></button>`;
-  const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's line says what it is doing, why, and who moves it next, whatever executor owns its runs. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = finished before today, or idle too long. <b>Waiting</b> = the lanes that wait to start or go on, the queued ones in the order they start. <b>Planned</b> = roadmap items with work left and no run queued or running. They are not lanes yet. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs by stage, each stage oldest first (joined = the next session after a hand-off, a gap = another round or a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's line says what it is doing, why, and who moves it next, whatever executor owns its runs. <b>Needs you</b> holds only the lanes an Inbox row names, and a question every idle lane waits for; <b>Old</b> = finished before today, or idle too long. <b>Waiting</b> = the lanes that wait to start or go on, the queued ones in the order they start. <b>Planned</b> = roadmap items with work left and no run queued or running. They are not lanes yet. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs by stage, each stage oldest first (joined = the next session after a hand-off, a gap = another round or a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
   return `${backlogLine(d.backlog)}
    ${laneUndoBar(undo)}
    <div class="filters lfilters">${filterChips('Show lane groups', LANE_SHOW.filter(g => !LINKS.includes(g[0])).map(([k, w]) => ({ act: 'lane-show', data: { show: k }, text: w, n: n(k), on: show.has(k) })))}

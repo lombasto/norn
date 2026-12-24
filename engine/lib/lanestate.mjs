@@ -6,7 +6,7 @@
 // no git, no clock but world.now. laneWorld is the one reader: the world from a state dir's files, for the CLI and the tick.
 //   laneWorld(state, extra)    -> the world, each file read once, no git
 //   laneSnap(world, lane)      -> the slice of the world for one lane
-//   laneState(snap)            -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until }
+//   laneState(snap)            -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until, halt? }
 //   lanesState(world, { all }) -> one laneState per lane, kept until an input or a time rule changes it (PLAN 5)
 //   factWords(fact, state)     -> a fact's words as a page prints them: another run's fact leads with its run and stage (2.3 rule 2)
 // S2b: the row's fact cells are these facts and nothing else - the work fact's tone is its mark (green: on main, blue: on its way,
@@ -431,12 +431,12 @@ export const whoWords = st => (['nobody', 'unknown'].includes(st.who) ? '' : /^(
 /** a lane state as one line: the reason, then who moves it next - the Lanes row and STATUS.md print this (lane-words' line) */
 export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason} - ${w}` : st.reason; };
 
-/** snap (laneSnap) -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until }: the table of
+/** snap (laneSnap) -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until, halt? }: the table of
  *  PLAN 2.4, first match wins (S4b adds state blocked beside paused: a run stopped to wait, group Waiting). facts: { key, run, stage, at, src, words, tone } (2.3; a rule fact with a date also carries due, the
  *  moment the tick acts; a work or delivery fact where (whereOf's: landed, off, ... - what a reader asks, never the words; tick.mjs
  *  claimFree) and a delivery fact track { step, pr, url, install }: where it is on the PR track); as_of: the oldest source time the
  *  state rests on; acts: archive | answer | open-pr | resume; valid_until:
- *  the next moment a time rule can change the answer | null */
+ *  the next moment a time rule can change the answer | null; halt: the open question every idle lane waits for { id, title }, only on a lane it holds */
 export function laneState(s) {
   laneStateCounts.calls++;
   const { now, record: l } = s, byId = Object.fromEntries(s.runs.map(r => [r.id, r])), work = workOf(s.runs), r = subjectOf(work, byId, s.queue?.rows, now);
@@ -447,7 +447,8 @@ export function laneState(s) {
   // a source the state rests on, with its time: a probe (git, GitHub) is as old as its read; a record is read whole at every world build
   c.read = (at, src) => { c.rest.push(at); if (src === 'git' || src === 'github') c.probed.push(at); };
   c.out = (state, reason, who, since = null, group = LANE_WORDS.group[state]) => {
-    if (s.halt && who === 'the controller' && (state === 'idle' || (state === 'new' && group !== 'old'))) { reason += `; ${LANE_WORDS.halt(s.halt)}`; who = whoAnswers(s.halt, now); }
+    const halt = who === 'the controller' && (state === 'idle' || (state === 'new' && group !== 'old')) ? s.halt : null;
+    if (halt) { reason += `; ${LANE_WORDS.halt(halt)}`; who = whoAnswers(halt, now); }
     if (!['archived', 'away'].includes(state)) beside(c);
     const read = c.rest.filter(Boolean), as_of = read.length ? read.reduce((a, b) => (ts(b) < ts(a) ? b : a)) : since, due = c.until.filter(t => t > now);
     // 2.5 rule 9: an act on the lane only when every probe it rests on was read at or after its subject's end. A record's event time is
@@ -459,7 +460,7 @@ export function laneState(s) {
     // which only a fact beside it named (4,110 of the sampled minutes, one project, 17 to 22 December). A running lane's line is its run's
     const needs = s.needs.length > 0 && state !== 'archived', ask = needs && !['running', 'away'].includes(state) && !s.needs.some(id => reason.includes(id)) ? s.questions.findLast(q => q.state === 'open' && s.needs.includes(q.id)) : null;
     return { lane: s.lane, home: s.home, state, reason: ask ? `${reason}; ${ask.id} "${ask.data?.title ?? ''}" is open` : reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: needs ? 'needs' : group,
-      since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? new Date(Math.min(...due)).toISOString() : null };
+      since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? new Date(Math.min(...due)).toISOString() : null, ...(halt ? { halt: { id: halt.id, title: halt.data?.title ?? '' } } : {}) };
   };
   if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', `Archived ${localDay(a.ts)} by ${a.by}: ${whyOf(a.data?.why)}`, 'nobody', a.ts); }
   return !r ? noRun(c) : r.state === 'running' ? running(c) : r.state === 'queued' ? queued(c) : ended(c);
