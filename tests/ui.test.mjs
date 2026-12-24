@@ -185,7 +185,7 @@ test('roadmap time line on every row: first activity -> now, run stretches by ru
   assert.match(row('RM-3'), /<div class="rmtlw"><b class="sg-running">live<\/b> RUN-3 · 2 runs since 01-06<\/div>/, 'the latest run state, its id, the count');
   assert.match(row('RM-4'), /<div class="rmtlw">planned, no dates yet<\/div>/, 'no run: the label alone');
   assert.equal((h.match(/class="rmlegend"/g) || []).length, 1, 'one key per page');
-  assert.match(h, /class="rmsw sg-bad"><\/i>stopped \/ killed \/ lost[^]*class="rmsw sg-warn"><\/i>handed off \/ ended[^]*rmsw-now[^]*rmsw-stub/);
+  assert.match(h, /class="rmsw sg-bad"><\/i>stopped \/ lost[^]*class="rmsw sg-warn"><\/i>handed off \/ ended[^]*rmsw-now[^]*rmsw-stub/);
   assert.match(row('RM-3'), /<b class="rmt">Building thing with a long title that must wrap and never be cut by the time line<\/b>/, 'the title is whole');
 });
 

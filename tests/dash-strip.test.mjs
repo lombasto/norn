@@ -220,8 +220,8 @@ test('the strip\'s slow word wraps on a phone with no sideways scroll', async t 
   const f = await fixture();
   try {
     // slow-now S1: a breach a budget row measures comes back from the file not over now (no judged window yet), so the seed is an
-    // event breach (decay(): `decay <route>`, over while open) on the same route: the strip draws the same word, "slow: lanes 2.3 s (budget 0.2 s)"
-    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at: new Date().toISOString(), ...SLOW.worst, budget: 'decay /api/lanes', since: new Date().toISOString() }) + '\n');
+    // event breach (over while open; what the daily bench found is not) with a time on the same route: the strip draws the same word, "slow: lanes 2.3 s (budget 0.2 s)"
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at: new Date().toISOString(), ...SLOW.worst, budget: 'parity', since: new Date().toISOString() }) + '\n');
     await f.restart();
     for (const look of ['norn', 'classic']) {
       const pg = await openPage([390, 844]);

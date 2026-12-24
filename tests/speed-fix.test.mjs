@@ -187,7 +187,7 @@ test('a fix lane goes to the breach the Inbox leads with: a route at 11x its tim
     fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), row('/api/guard starts', 1, 0, 'n') + row('/api/lanes p95_ms', 2300, 200, 'ms'));
     await f.restart();
     const i = (await f.get('/api/inbox?project=kestrel')).data.items.find(x => x.type === 'speed');
-    assert.deepEqual([i.budget, i.target, i.others], ['/api/lanes p95_ms', '/api/lanes p95_ms', ['/api/guard: 1 process start when last measured (budget 0)']]);
+    assert.deepEqual([i.budget, i.target, i.others], ['/api/lanes p95_ms', '/api/lanes p95_ms', [{ words: '/api/guard: 1 process start when last measured (budget 0)', measured_at: null }]]);
   } finally { await f.done(); }
 });
 
