@@ -269,6 +269,26 @@ test('the lane of a branch: norn/<home>/<lane> of this home or another one, with
     'norn/ci-fix-45': ['a/ci-fix active', 'its work is on main; lane a/ci-fix is still active'], 'norn/b/w1-runs': ['w1-runs gone', none], 'fix/reland': ['a/relands gone', none] });
 });
 
+// 24 December: "its work is on main" stood on 25 branches that never had a commit: lanes whose runs were all withdrawn, plans, audits
+test('scan + view: a branch that never had a commit of its own does not say its work is on main; one that moved on to main after its work landed does', async () => {
+  const root = mkTmp('brv-'), repo = path.join(root, 'repo'); fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  commit(repo, 'a.txt', 'a\n', 'init'); g(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
+  g(repo, 'checkout', '-q', '-b', 'norn/landed'); commit(repo, 'b.txt', 'b\n', 'feat: b'); g(repo, 'checkout', '-q', 'main'); g(repo, 'merge', '-q', '--no-ff', '-m', 'merge b', 'norn/landed');
+  for (const n of ['norn/parked', 'norn/fresh', 'norn/planned', 'norn/by-pr', 'norn/by-hand', 'norn/unread', 'hand/x']) g(repo, 'branch', n);
+  const head = g(repo, 'rev-parse', 'main'), prs = [{ number: 7, state: 'MERGED', headRefName: 'norn/by-pr', headRefOid: 'b'.repeat(40), url: 'u' }], memo = { prs: [] };
+  const facts = await scanBranches(repo, { gh: async a => (a.includes('--head') ? null : JSON.stringify(prs)), memo, now: NOW });
+  facts.refs.find(r => r.name === 'norn/unread').pr_unread = true;   // GitHub did not answer for it
+  const lane = (n, state) => [`L:${n}`, { id: `L:${n}`, kind: 'lane', state, data: { name: n, branch: `norn/${n}` }, history: [] }];
+  const run = (id, ln, base, end, state = 'exited') => [id, { id, kind: 'run', state, data: { lane: ln, executor: 'claude', base }, history: [], ...(end ? { end: { head: end, outcome: 'done' } } : {}) }];
+  const items = Object.fromEntries([lane('landed', 'archived'), lane('parked', 'parked'), lane('fresh', 'active'), lane('planned', 'archived'), lane('by-pr', 'archived'), lane('by-hand', 'archived'), lane('unread', 'archived'),
+    run('RUN-1', 'parked', null, null, 'withdrawn'), run('RUN-2', 'planned', head, head), run('RUN-3', 'by-hand', head, 'c'.repeat(40))]);
+  const why = Object.fromEntries(branchesView({ facts, items, now: NOW, exists: () => true }).rows.filter(r => r.kind === 'branch').map(r => [r.name, [r.state, r.why]]));
+  assert.deepEqual(why, {
+    'norn/parked': ['stale', 'no commit of its own, lane parked parked: prunable'], 'norn/fresh': ['in progress', 'no commit on it yet; lane fresh is active'], 'norn/planned': ['stale', 'no commit of its own, lane planned archived: prunable'],
+    'hand/x': ['stale', 'no commit of its own, no open lane: prunable'], 'norn/landed': ['stale', 'its work is on main, lane landed archived: prunable'], 'norn/by-pr': ['stale', 'its work is on main, lane by-pr archived: prunable'],
+    'norn/by-hand': ['stale', 'its work is on main, lane by-hand archived: prunable'], 'norn/unread': ['stale', 'its work is on main, lane unread archived: prunable'] });
+});
+
 // 22 December: 16 branches whose work was ruled dropped read "not part of a lane" or "its work is not on main", with Open PR and Adopt into a lane
 test('view: a branch ruled dropped at its tip says so and offers neither a pull request nor a lane; a ruling at an older tip counts no more', () => {
   const sha = 'a'.repeat(40), ref = name => ({ name, local: null, remote: { sha, last: NOW - DAY, author: 'ann', subject: 'feat: x' }, merged: false, how: null, ahead: 3, behind: 9 });
