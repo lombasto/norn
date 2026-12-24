@@ -101,7 +101,8 @@ test('the launch env waits on a background subagent with no ceiling, for every r
 });
 
 test('memory checks 1-6: limit, encoding, long entries, pointers + names, frontmatter, a rule restated from a repo file', () => {
-  const { p, home, items } = fx();
+  const { p, home, mem, items } = fx();
+  w(path.join(mem, 'points.md'), `---\ntype: project\nmodified: 2026-11-01\n---\nNotes files: see AGENTS.md, "${RULE}".\n`);   // the pointer check 6 asks for
   const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items });
   for (const x of f) { assert.ok(CHECKS[x.check], `check ${x.check} known`); assert.ok(['high', 'medium', 'low', 'count'].includes(x.severity)); assert.ok(x.fix.action && x.places[0].file && x.places[0].line >= 1);
     assert.match(x.id, /^A-[0-9a-f]{10}$/, 'META-TEND DEC-278: each finding is one advisory record'); assert.equal(x.phase, 'P1'); assert.ok(TIERS.includes(x.fix.tier) && x.why && x.source); }
@@ -113,7 +114,7 @@ test('memory checks 1-6: limit, encoding, long entries, pointers + names, frontm
   assert.ok(by(f, 4).some(x => /orphan\.md/.test(x.why)), 'a topic file in no index');
   assert.ok(by(f, 5).some(x => /orphan\.md|norn-paused/.test(x.why)));
   // listed under both files: "AGENTS.md L9 restates AGENTS.md:9" named no memory file
-  assert.ok(by(f, 6).some(x => x.places[0].line === 7 && x.why.startsWith('MEMORY.md:7 restates AGENTS.md:9 (')), by(f, 6).map(x => x.why).join('\n'));
+  assert.deepEqual(by(f, 6).map(x => [x.places[0].line, x.why.split(' (')[0]]), [[7, 'MEMORY.md:7 restates AGENTS.md:9']]);
 });
 
 // "2 topic file(s) lack type or modified" named two files that have both: Claude Code writes them one level down, under metadata:

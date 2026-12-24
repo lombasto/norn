@@ -121,6 +121,11 @@ const words = s => String(s).toLowerCase().match(/[a-z0-9]+/g) || [];
 // a line without what stands in brackets, also where the bracket opens or closes on another line: there a rule names the case it comes from
 const outsideBrackets = l => { let s = l; for (let t; (t = s.replace(/\([^()]*\)/g, '')) !== s;) s = t; return s.replace(/^[^()]*\)|\([^()]*$/g, ''); };
 const RULE_RE = /\b(?:must|never)\b/i;   // a rule sentence, as the rule ledger reads one (rules.mjs)
+/** does a line only point to `file` (see <file>, "<the rule's heading>")? It is what the findings on a rule told twice ask for: no copy, though it quotes the heading */
+export function pointsTo(text, file) {
+  const own = text.replace(/["“][^"”]*(?:["”]|$)/g, ''), to = own.match(/\bsee\s+`?((?:[\w.~-]+[\\/])*[\w.-]+\.md)\b/i)?.[1];
+  return !!to && !RULE_RE.test(own) && `/${lc(file)}`.endsWith(`/${lc(to).replace(/^(?:\.{1,2}\/)+/, '')}`);
+}
 const SHINGLE = 7;
 const MOJIBAKE = /â€|Ã[\u0080-¿]|Â[ -¿]|�/;
 const DATED = [[/\bthink (?:step[- ]by[- ]step|harder|deeply)\b/i, 'think step by step / harder'], [/\bdouble[- ]check\b/i, 'double-check'], [/\bbe thorough\b/i, 'be thorough'],
@@ -200,7 +205,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     for (const r of [idx, ...topics.filter(x => x.chars <= 64 * 1024)]) {
       for (const { n: ln, text: l } of proseLines(T(r))) {
         const w = words(l);
-        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { const said = `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`; add(6, 'medium', r, ln, `${r.name}:${ln} ${said}`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)], said }); break; } }
+        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit && !pointsTo(l, hit.r.path)) { const said = `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`; add(6, 'medium', r, ln, `${r.name}:${ln} ${said}`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)], said }); break; } }
       }
     }
   }

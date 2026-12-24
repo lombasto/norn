@@ -23,7 +23,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
 import { atomicWrite } from './atomic.mjs';
-import { frontOf, proseLines } from './instrchecks.mjs';
+import { frontOf, proseLines, pointsTo } from './instrchecks.mjs';
 import { generatedLines, merged, policyMark } from './policy.mjs';
 import { executorExtra } from './executors.mjs';
 import { readText, readTextA } from './fsnap.mjs';
@@ -340,10 +340,12 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
   const gEnf = (x, g) => ({ kind: x.w.guarantor?.kind ?? 'prose', target: x.w.guarantor?.ids.join(', ') || null, path: g.path, guarantor: true });
   const gens = generatedLines(merged(budget, p.policy), executorExtra(p));   // as a Save of Settings writes them
   for (const ix of groups(lines)) {
-    const ls = ix.map(i => lines[i]).sort((a, b) => rank(a) - rank(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
+    const all = ix.map(i => lines[i]).sort((a, b) => rank(a) - rank(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
     // a group a register row covers is that row's rule (its id, its home first, its guarantor); else an unregistered rule (R-<hash>)
-    const x = R?.rows ? ls.map(l => rowFor(R, l)).find(r => r && !taken.has(r.w.id)) : null;
-    if (x) { taken.add(x.w.id); const i = ls.findIndex(l => rowFor(R, l) === x); ls.unshift(...ls.splice(i, 1)); }
+    const x = R?.rows ? all.map(l => rowFor(R, l)).find(r => r && !taken.has(r.w.id)) : null;
+    if (x) { taken.add(x.w.id); const i = all.findIndex(l => rowFor(R, l) === x); all.unshift(...all.splice(i, 1)); }
+    // a line that only points to where another one says the rule is no place of it, and no home (a register row's own line stays its home)
+    const says = all.filter((l, i) => (x && !i) || !all.some(o => o !== l && pointsTo(l.text, o.path))), ls = says.length ? says : all;
     const home0 = ls[0], found = enforcementOf(ls, E, p, gens), g = x ? gOf(x.w) : null, { e, fired } = x ? { e: gEnf(x, g), fired: null } : found;
     const homes = [...new Map(ls.map(l => [lc(l.path), l])).values()].map(l => ({ path: l.path, line: l.line, row: l.row, kind: l.kind }));
     // a policy-marked placeholder line ({{policy}}) shows the line the policy generates

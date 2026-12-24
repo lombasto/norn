@@ -114,6 +114,16 @@ test('the same rule in several places: an order is compared by the owner\'s word
   assert.deepEqual(own.map(id => L.rules.find(r => r.home.path === `records:${id}`)?.homes.length), [1, 1, 1, 1], 'four orders, four rules');
 });
 
+// a rules file held the one-line pointer that the fix asks for, and the row stood on: "the same rule in 2 places, home CLAUDE.md:29"
+test('a line that only points to the rule (see <file>, "<its heading>") is the fix, not a second place, and the file it names is the home; a line that says the rule again beside its pointer is a copy', () => {
+  const f = fx(), md = path.join(f.repo, 'AGENTS.md'), common = f.p.rules_read_whole[0], add = (file, ...ls) => fs.writeFileSync(file, fs.readFileSync(file, 'utf8') + ls.map(l => `- ${l}\n`).join(''));
+  add(md, 'Never read or write the real settings folders when testing.', 'Fixtures: see `rules/common.md`, "Never make a fixture folder by hand in a test".', 'Never write a password into a log or a report.');
+  add(common, 'Settings folders when testing or launching: see repo/AGENTS.md, "Never read or write the real settings folders".', 'Never make a fixture folder by hand in a test: the helper removes it.', 'Passwords (see AGENTS.md, "Passwords"): never write a password into a log or a report.');
+  const L = view(f).rules, at = p => `${path.basename(p.path ?? p.file)}:${p.line}`, homes = s => L.rules.filter(r => r.text.includes(s)).map(r => r.homes.map(at));
+  assert.deepEqual([homes('real settings folders'), homes('fixture folder by hand'), homes('into a log')], [[['AGENTS.md:10']], [['common.md:5']], [['AGENTS.md:12', 'common.md:6']]]);
+  assert.deepEqual(L.advisories.filter(a => a.key === 'rule-several-homes').map(a => a.places.map(at)).filter(ps => ps.some(p => /AGENTS\.md:1[012]|common\.md:[456]/.test(p))), [['AGENTS.md:12', 'common.md:6']]);
+});
+
 test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a marked line the policy does not write, a rule pointing at a file that is gone', () => {
   const f = fx(), v = view(f), d = v.rules.advisories.filter(a => a.key.startsWith('rule-drift'));
   assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.places[0].line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
