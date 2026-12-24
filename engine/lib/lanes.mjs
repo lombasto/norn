@@ -9,12 +9,11 @@ import { idNum as runNum } from './nid.mjs';
 import { runWord } from './map.mjs';
 import { lanesState, stateLine, factWords } from './lanestate.mjs';
 import { LIVE, runEndMs } from './runchain.mjs';
+import { BOOKKEEPING, hasRun } from './runcount.mjs';
 
 // fair-slots item 3 + owner 2026-11-23: the priority of the lane's subject run (data.priority; none = the fill's default P2, said so);
 // live = queued or running: only then can it be changed; no run = null
 export const priorityOf = r => !r ? null : { p: r.data?.priority ?? DEFAULT_PRIORITY, dflt: !r.data?.priority, live: LIVE.includes(r.state) };
-// queue bookkeeping, not a run of the lane: withdrawn before it started, or a queue entry filled into the real run
-const BOOKKEEPING = ['withdrawn', 'filled'];
 
 // the page groups the rows by st.group, so the one order is newest first (row.at: a live run's start, else since when the state holds)
 export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
@@ -35,7 +34,7 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
 export function laneRows(world, { all = false, pick = null, fixes = null } = {}) {
   const here = world.home?.id ?? null, items = Object.values(world.items), strips = stripsOf(items, world.now), asks = asksOf(items);
   // another home's lane ran there: its runs are in the copies of that home's records, counted and never drawn. A strip of 27 such runs read "no runs" (23 December)
-  const there = {}; for (const a of Object.values(world.away ?? {})) for (const r of a.runs) if (inChain(r)) there[r.data.lane] = (there[r.data.lane] ?? 0) + 1;
+  const there = {}; for (const a of Object.values(world.away ?? {})) for (const r of a.runs) if (inChain(r) && hasRun(r)) there[r.data.lane] = (there[r.data.lane] ?? 0) + 1;
   const recs = new Map(items.filter(i => i.kind === 'lane').map(i => [laneNameIn(i.id, here), i]));
   const pos = Object.fromEntries(queueOf(items, {}, fixes).map(q => [q.id, q.position]));
   return sortLanes(lanesState(world, { all }).filter(st => !pick || pick(recs.get(st.lane), st.lane)).map(st => {
