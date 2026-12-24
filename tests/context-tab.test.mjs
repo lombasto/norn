@@ -132,6 +132,14 @@ test('each sub-view is its own part: Per file (count card, file map, most tokens
   assert.deepEqual(INS_CAPS, { suggest: 30, hints: 60, findings: 120, items: 300, unused: 20 }, 'no ladder caps left');
 });
 
+test('the audits table says when each audit started, in this PC\'s time', () => {
+  const tz = process.env.TZ; process.env.TZ = 'America/Chicago';
+  try {
+    const audits = { ...summary().audits, runs: [{ id: 'RUN-850', created: '2025-12-24T02:26:00.000Z', state: 'done', outcome: 'done', accepted: 0, declined: 0, open: 0, watch: [] }] };
+    assert.match(renderTab('context', { ...summary(), audits, sub: 'checks', parts_loading: false, rows: [], findings: [], repeats: { cards: [] } }), /<td class="id">RUN-850<\/td><td class="small">2025-12-23 20:26<\/td>/);
+  } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+});
+
 test('Per file: the map groups are its filter chips; every block and every name opens Docs; skills + MCP servers are measured rows; "in Slop" opens the finding', () => {
   const s = summary(), mcp = { run: 'chat', total: 3000, parts: [{ key: 'mcp', tokens: 900, servers: { norn: 600, gh: 200, '': 100 } }, { key: 'skills', label: 'skills list', tokens: 1200 }] };
   const measured = { ...s.measured, parts: { ...s.measured.parts, chat: mcp, worker: { ...s.measured.parts.worker, parts: [...s.measured.parts.worker.parts, { key: 'skills', tokens: 1500, items: [] }] } } };
