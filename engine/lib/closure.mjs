@@ -26,7 +26,7 @@ import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
-import { answerOf, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
+import { answerOf, carries, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { isWork } from './gate.mjs';
 import { intentWords } from './stopintent.mjs';
@@ -123,12 +123,16 @@ function heirOf(r, ix) {
 const namedOf = (r, ix) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWork(x.data)).map(x => became(x, ix)).find(Boolean) ?? null;
 /** the run that went on with r's work: the one that took its place, or - r left nothing behind (empty) - the one its review names; null: none */
 export const wentOnAs = (r, items, empty) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (empty ? namedOf(r, ix) : null); };
-function followedOf(r, ix) {
+// the pull request a merge or resolve run was for, by its deliverable; null: another kind of stage, or none on record
+const mergedPr = (r, dlvs) => (carries(r.data?.stage) ? answerOf(r, dlvsOf(dlvs, r.data.lane))?.pr.n ?? null : null);
+function followedOf(r, ix, dlvs) {
   const goesOn = (kind, how, x) => ({ kind, id: x.id, outcome: x.end?.outcome ?? x.state, words: `${how} by ${x.id} (${x.end?.outcome ?? x.state})` });
   const heir = heirOf(r, ix), by = endEv(r)?.data?.intent;
   if (heir) return goesOn(heir.kind, heir.kind, heir.x);
   const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWork(x.data)).map(x => became(x, ix)).find(Boolean) : null;
-  if (later) return goesOn('later', 'followed', later);
+  // every merge run of a lane has one stage name: RUN-1922 opened PR #321 and read "followed by RUN-1949", which opened #328
+  const pr = later && mergedPr(r, dlvs), to = pr && mergedPr(later, dlvs);
+  if (later && !(to && pr !== to)) return goesOn('later', 'followed', later);
   const ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
   if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}` };
   if (r.landed) return { kind: 'landed', id: null, outcome: null, words: `ruled landed: ${r.landed.why ?? ''}`.trim() };
@@ -186,8 +190,10 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const worktree = wk ? { path: run.data.worktree, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null, live: liveIn?.id ?? null } : null;
   const at = Date.parse(facts?.at ?? ''), checked_at = Number.isFinite(at) ? { at: facts.at, age_ms: now - at, stale: now - at > CHECK_STALE_MS } : null;
   const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { ix, branch: row, dlvs, live, rows }) : null;
-  const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix);
-  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed, own, branch, worktree, carried_by, checked_at });
+  const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix, dlvs);
+  // "nothing followed" is a word for work a badly ended run left open. RUN-2059 ended DONE, RUN-2064 merged it, and its row said it too
+  const settled = state => done || ['closed', 'dropped', 'carried'].includes(state);
+  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followed.kind === 'nothing' && settled(state) ? { ...followed, words: '' } : followed, own, branch, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
   if (run.landed) return out('closed', `ruled landed: ${run.landed.why ?? 'no reason given'}`);

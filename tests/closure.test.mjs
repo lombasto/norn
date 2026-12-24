@@ -187,6 +187,28 @@ test('what followed names the run that went on, never the queue entry it was, an
   assert.deepEqual(said(killed('RUN-70', { kind: 'discarded', ruling: 'DEC-4' })), ['meant', 'DEC-4', 'discarded by DEC-4']);
 });
 
+// 743 runs of two projects said "nothing followed", 712 of them DONE with their work on main: of 139 the merge came next (RUN-2059, then RUN-2064 with its PR)
+test('"nothing followed" is said of a badly ended run whose work is open, never of a DONE one or of work that landed, was dropped or is carried', () => {
+  const words = (o, f = {}, more = {}) => { const r = run('RUN-70', { review: { run: 'RUN-90', data: { refs: ['RUN-70'] } }, ...o }), c = close(r, { items: items(r), facts: facts({ 'RUN-70': f }), ...more }); return [c.state, c.followed.kind, c.followed.words]; };
+  const main = { own: 2, on_main: 'yes', how: 'on main', took: null }, off = { own: 2, on_main: 'no', how: null, took: null, reachable: true };
+  assert.deepEqual(words({ outcome: 'done' }, main), ['closed', 'nothing', '']);
+  assert.deepEqual(words({ outcome: 'done' }, off), ['off-main', 'nothing', ''], 'DONE: no run has to follow');
+  assert.deepEqual(words({}, main), ['closed', 'nothing', '']);
+  assert.deepEqual(words({ drop: { why: 'not wanted' } }, off)[2], 'dropped: not wanted');
+  assert.deepEqual(words({}, off, { rows: [branchRow({ ahead: 2, merged: false, pr: { number: 12, state: 'open', url: null } })] }), ['carried', 'nothing', '']);
+  assert.deepEqual([words({}, off), words({}, { own: 0, on_main: 'none' })], [['off-main', 'nothing', 'nothing followed'], ['waits-for-review', 'nothing', 'nothing followed']]);
+});
+
+// every merge run of a lane has the one stage name: RUN-1922 opened PR #321 and read "followed by RUN-1949", which opened #328 (70 of 115 such pairs of two projects)
+test('a merge run is followed by the next one of its own pull request, not by the merge of another', () => {
+  const pr = (id, number) => later(1, 'pr', { run: id, number, url: `https://example.test/pull/${number}` }), m = (id, o = {}) => run(id, { stage: 'MERGE', outcome: 'done', review: { run: 'RUN-90', data: { refs: [id] } }, ...o });
+  const says = (r, next, ...evs) => { const { kind, id, words } = close(r, { items: items(r, next), facts: facts({}), dlvs: [dl('DLV-1', 'open', 'RUN-69', evs, 'S1')] }).followed; return [kind, id, words]; };
+  const two = [pr('RUN-70', 321), later(2, 'merged', { how: 'pr', pr: 321 }), later(3, 'done', { run: 'RUN-75' }), pr('RUN-79', 328)];
+  assert.deepEqual(says(m('RUN-70'), m('RUN-79'), ...two), ['nothing', null, '']);
+  assert.deepEqual(says(m('RUN-70', { outcome: 'stopped' }), m('RUN-71'), pr('RUN-70', 321)), ['later', 'RUN-71', 'followed by RUN-71 (done)'], 'the second try for the same one');
+  assert.deepEqual(says(m('RUN-70', { outcome: 'crash', stage: 'S1' }), m('RUN-79', { stage: 'S1' }), ...two)[1], 'RUN-79', 'any other stage: its next round');
+});
+
 // 84 hand-offs of both projects read "waits for review" from their end to the next merge of their lane, 82 min at the median (8 to 21 December)
 test('a run that was resumed goes on as its next session, under the id that session runs as; nobody reviews it. Not resumed, it waits for review', () => {
   const entry = { ...run('RUN-71', { state: 'filled' }), fill: { next: 'RUN-79' } }, next = run('RUN-79', { state: 'running' });

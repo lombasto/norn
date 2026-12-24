@@ -154,6 +154,10 @@ test('reviewed says who did it and what else that review names: never the run it
   assert.equal(said('RUN-8', ['RUN-1', 'RUN-7', 'RUN-9']), 'reviewed by RUN-8 (names RUN-7)');
   assert.equal(said('RUN-8', ['DEC-7'], { kind: 'ruling', id: 'DEC-7', words: 'ruled in DEC-7' }), 'reviewed by RUN-8');
   assert.deepEqual([said('controller', ['DEC-7']), said('checkin', [])], ['reviewed by the controller (names DEC-7)', 'reviewed by a check-in']);
+  // no word of what followed (a DONE run): the row's line ends with the review, the drawer has no "followed"
+  const d = data(); d.tree[1] = { ...d.tree[1], closure: { state: 'closed', mark: null, words: '1 commit on main', reviewed: { kind: 'acted', by: 'controller', refs: [] }, followed: { kind: 'nothing', id: null, words: '' }, own: { n: 1, on_main: 'yes' }, branch: null, worktree: null } };
+  const h = renderTab('runs', d, { ...S4_CTX, run: 'RUN-1' });
+  assert.equal(cell(rowOf(h, 'RUN-1'), 'pace').replace(/<[^>]+>/g, '').trim(), 'reviewed by the controller'); assert.doesNotMatch(docOf(h), />followed</);
 });
 
 // runs-size S2b round 2: the row's children are cut to { id, kind, state }; a loaded drawer's Facts list each subagent's words from the details

@@ -144,7 +144,7 @@ function reviewWords({ id, closure: { state, reviewed: { kind, by, refs }, follo
 const runBtn = (id, n) => `<button class="lnk" data-act="run-open" data-run="${esc(id)}" data-project="${esc(n.project)}" title="Open ${esc(id)}">${esc(id)}</button>`;
 const followedHtml = (c, n) => { const w = c.followed.words, id = c.followed.id; if (!id || !RUN_ID.test(id) || !w.includes(id)) return esc(w); const [a, ...b] = w.split(id); return `${esc(a)}${runBtn(id, n)}${esc(b.join(id))}`; };
 const closureLine = (n, px) => { const c = n.closure;
-  return [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, reviewWords(n) && `<span class="mute">${proseLine(reviewWords(n), px)}</span>`, `<span class="mute">${followedHtml(c, n)}</span>`].filter(Boolean).join(' · ')
+  return [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, reviewWords(n) && `<span class="mute">${proseLine(reviewWords(n), px)}</span>`, c.followed.words && `<span class="mute">${followedHtml(c, n)}</span>`].filter(Boolean).join(' · ')
     + (n.handoff && c.followed.kind !== 'resumed' ? ` ${hoChip(n.handoff, n.id)}` : ''); };
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
