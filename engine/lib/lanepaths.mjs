@@ -1,7 +1,7 @@
 // Path to main (lane norn-lifecycle item 9, MAIL-20): the tick's step that takes a lane's finished work to a PR - its own module, as it
 // stages a MERGE through checkins.mjs.
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
-// (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
+// (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once), and the lane's state reads there what holds a done run's merge up.
 import fs from 'node:fs';
 import { loadState, loadShared, readEvents, recordsFile, fold, laneNameIn, homeOf, holdOf, holdWho, hhmm } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
@@ -10,6 +10,7 @@ import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
+import { says as plural } from './collide.mjs';
 import { endTs } from './lifecycle.mjs';
 import { LIVE } from './runchain.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
@@ -120,13 +121,13 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // stat-dirty S1: a size-only ` M` (line ends turned back after the commit) is no uncommitted work: it held RUN-b-2687's push 36 min
     const st = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()) : [];
     const dirty = st.length - sizeOnly(st, args => git(wt, args, { allowFail: true })).size;
-    const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;
+    const risk = dirty ? `${plural(dirty, 'uncommitted file')} in ${wt}` : null;
     // land-push: the push comes before the deliverable check - the run end records a deliverable for every DONE branch, so an open one
     // ended this step unpushed, and nothing else pushes a lane branch (ui-shell, dwarf-names, ui-runs-lanes sat on home b, no PR)
     if (git(dir, ['merge-base', '--is-ancestor', tip, `refs/remotes/origin/${branch}`], { allowFail: true }) === null) {
-      // unpushed commits beside uncommitted files: the worker's end left work behind - the owner's call, never a push or a merge
+      // unpushed commits beside uncommitted files: the worker's end left work behind - the owner's call, never a push or a merge. A refused push is tried again at the next tick
       const ok = !dry && !dirty && git(dir, ['push', 'origin', `${tip}:refs/heads/${branch}`], { allowFail: true }) !== null;
-      if (!ok) { set({ state: 'at_risk', why: `${ahead} commit(s) on ${branch} not pushed${dirty || dry ? '' : ' (the push was refused)'}${risk ? ': ' + risk : ''}` }); found('at_risk'); continue; }
+      if (!ok) { set({ state: 'at_risk', why: `${plural(ahead, 'commit')} on ${branch} not pushed${risk ? ` because of ${risk}` : dry ? '' : ' because the push was refused'}`, ...(dirty ? {} : { again: true }) }); found('at_risk'); continue; }
       git(dir, ['fetch', '-q', 'origin', branch], { allowFail: true });
       tips.delete(tipKey(dir, branch));   // the walk's one write of this branch: another lane on it reads the ref again
       out.push({ id: l.id, act: 'pushed', note: `pushed ${branch} ${tip.slice(0, 7)} (${ahead} commit(s) of ${r.id}${ruled})` });

@@ -213,6 +213,8 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, [...ids, ...(away?.runs ?? []).map(r => r.id)]), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waitsOf(world, ix, runs),
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
+    // the tick's last look at the way of the lane's work to main (lanepaths.mjs tickPaths); a run queued since is the step after it, and that look says nothing of it
+    path: runs.some(r => ts(r.created) > ts(world.paths?.at)) ? null : world.paths?.paths?.[lane] ?? null,
     live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, mine: home === here ? [] : ix.runs.get(laneNameIn(lane, home)) ?? [], copied: ix.copied.get(home) ?? null, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {}, auth: world.auth ?? null };
 }
@@ -279,6 +281,9 @@ function whereOf(r, s) {
     // A park alone holds nothing of the lane's archive (archiveHeld)
     const kept = keptOf(d, n);
     if (kept) return dlv('dlv', kept.words, kept.at, { tone: 'amber', parked: kept.parked, mover: kept.who, ...track(n == null ? 'done' : 'pr') });
+    // the tick found its branch cannot go on to main: a file nobody committed lies beside it, or a rule holds it back. Somebody has to clear that; only a push it tries again is Norn's
+    const held = n == null && s.path?.run === r.id && ['at_risk', 'stuck'].includes(s.path.state) ? s.path : null;
+    if (held) return dlv('dlv', `its merge is held up: ${held.why}${held.again ? '; Norn tries again at its next tick' : ''}`, end, { tone: 'amber', mover: held.again ? 'Norn' : 'the controller', ...track('done') });
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
     // what the open PR waits for and who moves it (dlvmerge.mjs prWaits). The fact's time is when GitHub gave the answer (the tick's ask), never when a reader
     // rebuilt its rows: an answer read 5 min after the PR merged is as old as it is (C3 3.1, PR #501)

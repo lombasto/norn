@@ -85,7 +85,7 @@ test('a home that only opens PRs: the end opens the lane\'s PR itself (followerP
 test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step, and says the tick\'s words', () => {
   const r = rig(), d = r.lane('d', 1), h = r.lane('h', 1), mq = spawns();
   fs.writeFileSync(path.join(d.wt, 'wip.txt'), 'half');
-  assert.deepEqual(landLane(r.project, r.state, { lane: 'd', now: T0 + 2 * H, spawnMergeq: mq }), [`path to main L:d: at_risk - 1 commit(s) on lane/d not pushed: 1 uncommitted file(s) in ${d.wt}`]);
+  assert.deepEqual(landLane(r.project, r.state, { lane: 'd', now: T0 + 2 * H, spawnMergeq: mq }), [`path to main L:d: at_risk - 1 commit on lane/d not pushed because of 1 uncommitted file in ${d.wt}`]);
   rec(r.state, { kind: 'lane', ev: 'claim', id: 'L:h', by: 'controller', data: { until: new Date(T0 + 5 * H).toISOString().replace(/\.\d{3}Z$/, 'Z') } });
   assert.deepEqual(landLane(r.project, r.state, { lane: 'h', now: T0 + 2 * H, spawnMergeq: mq }), ['path to main L:h: held - lane h is held by the controller until 15:00Z: no push, no merge step']);
   assert.equal(r.onOrigin(d.branch), null); assert.equal(r.onOrigin(h.branch), null); assert.equal(mq.calls.length, 0);
@@ -177,7 +177,7 @@ test('a HEAD behind or diverged from origin is never force-pushed', () => {
   assert.equal(r.onOrigin(a.branch), remote.a, 'behind: origin keeps its commit'); assert.equal(r.onOrigin(b.branch), remote.b, 'diverged: origin keeps its commit');
   assert.notEqual(remote.b, f.head);
   const paths = JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths;
-  assert.equal(paths.b.state, 'at_risk'); assert.match(paths.b.why, /not pushed \(the push was refused\)/);
+  assert.equal(paths.b.state, 'at_risk'); assert.match(paths.b.why, /^\d+ commits? on lane\/b not pushed because the push was refused$/); assert.equal(paths.b.again, true, 'the next tick pushes again by itself');
 });
 
 // controller-window H1b (D7, RUN-b-1948): the check-in parked lane lanes-planned while S1 ran; S1 ended DONE and neither its end nor the

@@ -13,7 +13,7 @@ import path from 'node:path';
 import { record, loadState } from '../../engine/lib/records.mjs';
 import { loadDeliverables, prRows } from '../../engine/lib/deliverables.mjs';
 import { lanePolicy } from '../../engine/lib/lifecycle.mjs';
-import { laneNeedsOf } from '../../engine/lib/lanestate.mjs';
+import { laneNeedsOf, lanePathsFile } from '../../engine/lib/lanestate.mjs';
 import { prFile } from '../../engine/lib/prcache.mjs';
 import { hbPath } from '../../engine/lib/heartbeat.mjs';
 import { parsePause } from '../../engine/lib/pausemode.mjs';
@@ -38,7 +38,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
   const rec = (ev, h, run = undefined) => record(state, ev, { views: false, now: () => new Date(NOW + h * H), ...(run ? { run } : {}) });
   const run = (ev, id, data, h, by = 'launcher') => rec({ kind: 'run', ev, ...(id ? { id } : {}), by, data }, h);
   const dlvEv = (ev, id, data, h, by = 'launcher') => rec({ kind: 'deliverable', ev, id, by, data }, h);
-  const w = { git: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
+  const w = { git: null, paths: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
   // resume_of = the run whose hand-off (or round) this one continues: the pace's sessions and the run chain's links read it
   let policy = {}, prs = {};
   const runData = (lane, o) => ({ kind: 'worker', ...WHO, lane, ...(o.stage === null ? {} : { stage: o.stage ?? 'S1' }), worktree: o.worktree ?? `wt/${lane}`, ...(o.brief ? { brief: o.brief } : {}), ...(o.resume_of ? { resume_of: o.resume_of } : {}), ...(o.data || {}) });
@@ -112,6 +112,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
       const url = loadDeliverables(state)[d].history.findLast(x => x.ev === 'pr').data.url;
       prs[url] = { at: iso(h), state: { merged: 'MERGED', closed: 'CLOSED' }[said] ?? 'OPEN', merged_at: merged == null ? null : iso(merged), merge_commit: null, review: approved ? 'APPROVED' : null, closed_at: null, draft, auto, head: null, merge_state: null, checks };
       fs.writeFileSync(prFile(b.state), JSON.stringify(prs)); },
+    /** what the tick's look at h found in the way of run r's merge (lanepaths.mjs tickPaths writes lane-paths.json); again = it tries once more by itself */
+    path: (lane, r, stateOf, why, { h = -0.1, again = false } = {}) => { w.paths = { at: iso(h), paths: { [lane]: { lane, run: r, state: stateOf, why, ...(again ? { again } : {}) } } }; fs.writeFileSync(lanePathsFile(state), JSON.stringify(w.paths)); },
     /** the project's policy (its lane rules: idle_lanes.hours, done_lanes.archive_days) */
     policy: p => { policy = p; },
     /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable; a
@@ -149,5 +151,5 @@ export function laneFixture(build, { home = 'b' } = {}) {
   // the roadmap's lanes as items a STATUS.md caller derives (roadItems): one item per stage left, linked to its lane (roadmapLeft reads them back)
   const roadItems = w.roadmap && Object.entries(w.roadmap).flatMap(([l, left]) => left.map((x, i) => ({ id: x.item ?? `RM-${l}-${i}`, links: [`lane:${l}`], status: 'building', stages: [{ key: x.stage, state: 'planned' }] })));
   const dlvs = loadDeliverables(state);
-  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), paths: null, probe: null, holds: {}, conflicts: {} } };
+  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), probe: null, holds: {}, conflicts: {} } };
 }

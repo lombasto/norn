@@ -92,6 +92,7 @@ const LOOK_HOLD = 'RM-2 look: no look verdict newer than its head', HELD12 = `PR
 const holdAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, held: true, why: LOOK_HOLD, at: iso(-0.2) });
 const RED12 = 'PR #12: checks red, the controller queues its fix run';
 const REFUSED1 = 'its merge is refused by the controller until a newer done commit is accepted: the empty file is not handled';
+const HELD_UP = '2 commits on norn/b/x not pushed because of 1 uncommitted file in wt/x';
 const landed418 = b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {}); };
 // 65: a stage done and its PR #352 open, a second run (how) that only brings it to main, then the merge -> that run
 const carried = (b, stage, how) => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { stage, h: -10 })); b.pr(d, 352, -8); const r2 = b.run('x', 'done', { stage: how, h: -5 }); b.done(d, r2, -4.4); b.merged(d, 352, -3); return r2; };
@@ -199,6 +200,15 @@ export const SCENARIOS = [
     row('landing', `RUN-1 done (S1): ${REFUSED1.replace('its merge', 'PR #7')}`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', REFUSED1.replace('its merge', 'PR #7')]])],
   ['12k a newer commit done and accepted', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.refuseDlv(d, 'the empty file is not handled'); const r2 = b.run('x', 'done', { h: -2.5 }); b.done(d, r2, -1.9, 'd'.repeat(40)); b.acceptDlv(d, 'd'.repeat(40)); },
     row('landing', 'RUN-2 done (S1): awaits its merge', 'Norn', 'RUN-2', 'S1', 'land', [['delivery', 'RUN-2', 'awaits its merge']])],
+  // ---- the tick's last look found its branch not on the way to main: "awaits its merge - Norn merges it by itself" stood for 48 min over a branch Norn never pushed, one stray notes file
+  // beside it, until a run removed the file (21 December)
+  ['12q S1 and S2 done, a file nobody committed beside their commits', b => { const d = b.dlv('x', done1(b)), r2 = b.run('x', 'done', { stage: 'S2', h: -1 }); b.done(d, r2, -0.45); b.path('x', r2, 'at_risk', HELD_UP); },
+    row('landing', `RUN-2 done (S2): its merge is held up: ${HELD_UP}`, 'the controller', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', `its merge is held up: ${HELD_UP}`], ['before', 'RUN-1', 'done, awaits its merge']])],
+  ['12r done, its push refused: the tick tries again', b => { const r1 = done1(b); b.dlv('x', r1); b.path('x', r1, 'at_risk', '2 commits on norn/b/x not pushed because the push was refused', { again: true }); },
+    row('landing', 'RUN-1 done (S1): its merge is held up: 2 commits on norn/b/x not pushed because the push was refused; Norn tries again at its next tick', 'Norn', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', 'its merge is held up: 2 commits on norn/b/x not pushed because the push was refused; Norn tries again at its next tick']])],
+  ['12s its merge queued since that look', b => { const r1 = done1(b); b.dlv('x', r1); b.path('x', r1, 'at_risk', HELD_UP, { h: -1 }); b.queue('x', { stage: 'MERGE' }); },
+    row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
   // ---- the run's own end speaks until its deliverable is recorded or a scan has read it (dlvmerge.mjs ownSays)
   ['12l done 30 s ago with 3 files changed, no deliverable yet', b => { b.lane('x'); b.run('x', 'done', { h: -1, end: -30 / 3600, files: 3 }); },
     row('landing', 'RUN-1 done (S1): its delivery is being recorded', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'its delivery is being recorded']])],
