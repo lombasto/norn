@@ -65,7 +65,7 @@ test('renderActivity: Now with its duration and words, Plan, Files by group (eac
   assert.match(html, /Thinking \/ writing/); assert.match(html, /5 pass, 0 fail/); assert.match(html, /feat\(policy\): policy\.done_lanes/);
   assert.match(html, /data-act="feed-doc" data-path="\/fx\/wt\/engine\/lib\/policy\.mjs"/);
   assert.match(html, /class="dvbox fxdiff"/, 'edits drawn by the shared diff component (RM-35)'); assert.match(html, /class="dv-row dv-add"/);
-  assert.match(html, /2 of 2 done/, 'Now from the NOTES, policy from the commit');
+  assert.match(html, /1 of 2 done · the brief's items \(done = stated in its NOTES\)/, 'Now from the NOTES; policy is only named in a commit');
   const ended = renderActivity(activityOf(evs, { ended: true }), { ended: true });
   assert.match(ended, /The run has ended/); assert.ok(!ended.includes('id="fa-dur"'), 'no ticking duration once ended');
   clean(renderActivity(activityOf([], {})), 'empty');

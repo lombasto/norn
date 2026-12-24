@@ -193,7 +193,7 @@ export function sentence(call, root) {
   return `${call.name}${call.summary ? `: ${call.summary}` : ''}`;
 }
 
-// ---- the plan without a todo list: the brief's numbered items, done when the run's NOTES state it or a commit names them ----
+// ---- the plan without a todo list: the brief's numbered items, done when the run's NOTES state it ----
 /**
  * The numbered list under the brief's heading "Checklist" -> [{ n, title }] (the bold lead when there is one, else the first words).
  * The same lines as progress.mjs briefPlan (any heading level, the word alone, any case, up to the next heading; the browser loads this
@@ -212,19 +212,9 @@ export function briefItems(text) {
   }
   return out;
 }
-const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** The numbers of the items the commits' subjects name: a line with the item's title (whole words) or "item / step / part N" */
-export function namedDone(items, text) {
-  const lines = String(text ?? '').split(/\r?\n/), out = [];
-  for (const it of items || []) {
-    const re = new RegExp(`(?:^|[^\\w])(?:${reEsc(it.title)}|(?:item|step|part)\\s*#?${it.n})(?![\\w])`, 'i');
-    if (it.title && lines.some(l => re.test(l))) out.push(it.n);
-  }
-  return out;
-}
 
 /**
- * The view. o: { now (ms), root (the worktree: paths shown relative), brief ([{ n, title }]), notesDone ([n]), ended (the run is over) } ->
+ * The view. o: { now (ms), root (the worktree: paths shown relative), brief ([{ n, title }]), notesDone ([n]: the items its NOTES state done), ended (the run is over) } ->
  * { now { text, since, secs, busy } | null, words { text, ts } | null, plan { source, items [{ text, state done | current | next }] },
  *   files { read, edited, created } (rows newest first), cmds (newest first), commits (newest first) }
  */
@@ -238,7 +228,7 @@ export function activityView(s, o = {}) {
   if (s.todos?.length) {
     plan = { source: 'todos', items: s.todos.map(t => ({ text: t.status === 'in_progress' && t.activeForm ? t.activeForm : t.content, state: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'current' : 'next' })) };
   } else if (o.brief?.length) {
-    const done = new Set([...(o.notesDone || []), ...namedDone(o.brief, s.commits.map(c => c.subject).join('\n'))]);
+    const done = new Set(o.notesDone || []);
     const cur = o.brief.find(it => !done.has(it.n))?.n;
     plan = { source: 'brief', items: o.brief.map(it => ({ n: it.n, text: it.title, state: done.has(it.n) ? 'done' : it.n === cur ? 'current' : 'next' })) };
   } else plan = { source: null, items: [] };
