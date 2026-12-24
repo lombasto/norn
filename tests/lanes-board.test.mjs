@@ -290,7 +290,8 @@ test('lanes-planned S3: Planned after Waiting with its count and order line; now
   assert.match(r10, /<div class="lnow small" title="S2 next, 3 stages left - lane seabed is archived">/, 'the next stage, how many left, why not started');
   assert.match(g, /id="plan-p\.RM-14"[^]*?no stage named - no lane yet/);
   assert.doesNotMatch(g, /class="rowacts"|class="lstrip|class="ltrack/, 'no LANE record: no action, strip or track');
-  assert.match(lanes({ lanes: [] }, ctx()), /<b>Planned<\/b> = roadmap items with work left and no run queued or running\. They are not lanes yet\./, 'the help line of 5.1');
+  assert.match(lanes({ lanes: [] }, ctx()), /<b>Planned<\/b> = roadmap items, not lanes, with work left and no run queued or running; a row names the lanes its item has\./, 'the help line of 5.1');
+  assert.deepEqual([...g.matchAll(/aria-label="(Planned, [^"]+)" title="([^"]+)"/g)].map(m => [m[1], m[2]]).at(-2), ['Planned, no horizon', 'Planned, no horizon']);
 });
 
 // eleven lanes with nothing queued stood under "in fill order: ... then priority (landing first), then oldest", newest activity first (23 December)

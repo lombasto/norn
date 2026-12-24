@@ -100,8 +100,8 @@ setup --apply` beside it) is taken the same way. No restart.
   part was the last. An item with no work of its own whose items are all over says so ("under it: 3 shipped") and stays open
   too: what is filed under it need not be the whole of it.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane; a question every idle lane waits for is a row of its own),
-  Running, Stopped, Waiting (the queued lanes in fill order, then the others, newest activity first), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there, and their runs, cost and notes are not read here; on main they read shipped, under Old), Parked and Done
-  today folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
+  Running, Stopped, Waiting (the queued lanes in fill order, then the others, newest activity first), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there, and their runs, cost and notes are not read here; on main they read shipped, under Old), Parked and Done,
+  last 24 h folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
   bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, the six newest runs by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),
   the PR track (done -> PR -> merged -> installed) and at most 3 actions. The chevron opens the lane in place (its run chain, one line per stage, each run
   marked hand-off, round n or fresh start; the brief checklist, why slow, the goal and its links); Esc closes it. No strip legend: the words are in the bead titles and the ? popover. Under 700 px a row is a card.
@@ -109,7 +109,7 @@ setup --apply` beside it) is taken the same way. No restart.
   Planned (lanes-planned S3) = roadmap items with work left and no run queued or running, in the roadmap's order (horizon now, next, none,
   later): horizon now drawn, the others folded one line each with its count; a row is the item's chip (opens it in the Roadmap), its title,
   its lanes as `L:` chips, its next stage and why it has not started (the state of a lane open for it, else the lane that ran it
-  last). No strip, track or action: it is not a lane yet.
+  last). No strip, track or action: it is an item, not a lane.
 - Runs: every running, queued and recent run as a tree (main session + subagents, Codex runs), tokens and context from the transcripts.
   Running first (newest start first), then queued, then ended (latest end first). Columns `ran` (start to end, or to now while it
   runs; `queued for` on a queued run) and `ended` (how long ago). Chips filter by state (running / queued / finished / failed),

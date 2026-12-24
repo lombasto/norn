@@ -1,5 +1,5 @@
 // Stage LANES (SPEC 4.2, Tests): the attention board as the page draws it - every group with its count (Old / Archived as links,
-// Parked / Done today off until asked), "Needs you" = the lanes the Inbox's isNeed rows name, the run strip (no legend footer: titles and the ? popover), the PR
+// Parked / Done, last 24 h off until asked), "Needs you" = the lanes the Inbox's isNeed rows name, the run strip (no legend footer: titles and the ? popover), the PR
 // track per step, no timer in the page module, and in a private headless browser: 390 px
 // with no sideways scroll and 44 px actions in both looks on both grounds. Synthetic rows and the shared dash fixture only.
 import test from 'node:test';
@@ -45,13 +45,14 @@ test('lane-live-work C1: an older delivery lights no pip; the stage before is a 
   assert.match(ship, /<a class="btn primary" href="https:\/\/example\.invalid\/pr\/12" target="_blank" rel="noopener">Open PR<\/a>/, 'Open PR is the track\'s url');
 });
 
-test('every group from rows: its heading and count in page order; Old and Archived are links with counts; Parked and Done today start off', () => {
+test('every group from rows: its heading and count in page order; Old and Archived are links with counts; Parked and Done, last 24 h start off', () => {
   const h = page();
   const heads = [...h.matchAll(/<h2 class="lgh" id="lg-(\w+)">([^<]+) <b>(\d+)<\/b>/g)].map(m => `${m[1]}:${m[2]}:${m[3]}`);
   assert.deepEqual(heads, LANE_SHOW.map(([k, w]) => `${k}:${w}:1`), 'one panel per group, in LANE_SHOW order');
+  assert.ok(heads.includes('today:Done, last 24 h:1'), 'a lane that finished yesterday evening stands here this morning'); assert.match(h, /<b>Old<\/b> = finished more than 24 h ago, or idle too long\./);
   for (const k of ['old', 'archived']) assert.match(h, new RegExp(`<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="true">[^<]+ <b>1</b>`), k);
   for (const k of ['needs', 'running', 'stopped', 'waiting', 'planned', 'land', 'away', 'parked', 'today']) assert.match(h, new RegExp(`<button class="hf" data-act="lane-show" data-show="${k}"`), k);
-  assert.deepEqual(LANE_SHOW_DEFAULT, ['needs', 'running', 'stopped', 'waiting', 'planned', 'land'], 'At another home, Parked, Done today, Old and Archived are off by default; Planned is on (lanes-planned S3)');
+  assert.deepEqual(LANE_SHOW_DEFAULT, ['needs', 'running', 'stopped', 'waiting', 'planned', 'land'], 'At another home, Parked, Done, last 24 h, Old and Archived are off by default; Planned is on (lanes-planned S3)');
   const d = page(LANE_SHOW_DEFAULT);
   for (const k of ['far', 'rest', 'fresh', 'dusty', 'gone']) assert.ok(!d.includes(`id="lane-${k}"`), `${k} is folded away by default`);
   assert.match(d, /data-show="parked" aria-pressed="false">Parked <b>1<\/b>/, 'a folded group still shows its count');
