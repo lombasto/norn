@@ -15,7 +15,7 @@ import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
 import { endEv, endMs } from './runchain.mjs';
 import { linkTip } from './after.mjs';
 import { isLandingStage } from './usageguard.mjs';
-import { BOOKKEEPING } from './runcount.mjs';
+import { hasRun } from './runcount.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -52,7 +52,7 @@ const startOf = r => Date.parse(r.created ?? '');
  *  run, withdrawn) wrote nothing: it has no end, so its window never closed and every later file read as its own */
 export function writerOf(mtime, runs) {
   const t = Date.parse(mtime);
-  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => r.state !== 'queued' && !BOOKKEEPING.includes(r.state) && startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
+  return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => hasRun(r) && startOf(r) - 60e3 <= t && t <= (endMs(r) || Infinity) + 120e3)?.id ?? null;
 }
 /** the lane's runs (helpers aside), newest first, from a loadState fold's items; ix = laneIndex(items) (laneindex.mjs), passed by a caller
  *  that reads many lanes, else built here - the same for every reader below */

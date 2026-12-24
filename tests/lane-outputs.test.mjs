@@ -49,7 +49,7 @@ test('walkOutputs + groupOutputs: every file with size, time and the run whose w
   const { files, cut } = await walkOutputs(dir);
   assert.equal(files.length, 6); assert.equal(cut, null, 'every file is listed');
   assert.equal(files.find(f => f.rel === 'data/raw.csv').size, 3);
-  const runs = [{ id: 'RUN-1', created: '2026-11-01T10:00:00Z', history: [{ ev: 'end', ts: '2026-11-01T11:00:00Z' }] }, { id: 'RUN-2', created: new Date(Date.now() - 60e3).toISOString(), history: [] }];
+  const runs = [{ kind: 'run', id: 'RUN-1', created: '2026-11-01T10:00:00Z', history: [{ ev: 'end', ts: '2026-11-01T11:00:00Z' }] }, { kind: 'run', id: 'RUN-2', created: new Date(Date.now() - 60e3).toISOString(), history: [] }];
   const g = groupOutputs(files, runs);
   assert.deepEqual(g.map(x => x.group), ['report', 'briefs', 'images', 'data']);
   assert.deepEqual(g[0].files.map(f => f.rel), ['AUDIT.md', 'NOTES.md']);
@@ -86,8 +86,8 @@ test('notesDirOf: a landing run\'s notes are not the lane\'s - the folder of its
 });
 
 test('writerOf: a queue entry wrote nothing - the run whose window holds the file, else none', () => {
-  const end = ts => [{ ev: 'end', ts }], q = (id, state) => ({ id, state, created: '2026-12-21T11:00:00Z', history: [] });
-  const runs = [{ id: 'RUN-1993', state: 'exited', created: '2026-12-21T10:50:00Z', history: end('2026-12-21T11:30:00Z') }, q('RUN-1997', 'filled'), q('RUN-1998', 'withdrawn'), q('RUN-1999', 'queued')];
+  const end = ts => [{ ev: 'end', ts }], q = (id, state) => ({ kind: 'run', id, state, created: '2026-12-21T11:00:00Z', history: [] });
+  const runs = [{ kind: 'run', id: 'RUN-1993', state: 'exited', created: '2026-12-21T10:50:00Z', history: end('2026-12-21T11:30:00Z') }, q('RUN-1997', 'filled'), q('RUN-1998', 'withdrawn'), q('RUN-1999', 'queued')];
   assert.equal(writerOf('2026-12-21T11:23:00Z', runs), 'RUN-1993', 'its window holds the file: an entry has no end, so its own never closed');
   assert.equal(writerOf('2026-12-21T18:00:00Z', runs), null, 'after the last run: no run wrote it');
 });
@@ -107,7 +107,7 @@ test('ownerSummary: the LAST "Summary for the owner" / "For the owner" section, 
 test('findingsOf: the summary of the newest notes file of the lane that holds one, with the file, its time and the run that wrote it', async () => {
   const at = h => `2026-12-16T${h}:30:00.000Z`, sum = t => `# x\n## For the owner\n${t}\n`, texts = { 'NOTES.md': sum('old'), 'NOTES-S2.md': sum('newer'), 'NOTES-S3.md': '# nothing for the owner\n', 'PLAN.md': sum('a plan'), 'data/NOTES.md': sum('data') };
   const files = [['NOTES.md', '10'], ['NOTES-S2.md', '12'], ['NOTES-S3.md', '14'], ['PLAN.md', '15'], ['data/NOTES.md', '16']].map(([rel, h]) => ({ rel, path: `/n/${rel}`, size: 1, mtime: at(h) })), read = async p => texts[p.slice(3)] ?? null;
-  const run = (id, h) => ({ id, state: 'exited', created: `2026-12-16T${h}:00:00Z`, history: [{ ev: 'end', ts: `2026-12-16T${h}:50:00Z` }] }), f = await findingsOf(files, [run('RUN-7', '10'), run('RUN-8', '12'), run('RUN-9', '14')], read);
+  const run = (id, h) => ({ kind: 'run', id, state: 'exited', created: `2026-12-16T${h}:00:00Z`, history: [{ ev: 'end', ts: `2026-12-16T${h}:50:00Z` }] }), f = await findingsOf(files, [run('RUN-7', '10'), run('RUN-8', '12'), run('RUN-9', '14')], read);
   assert.deepEqual([f.text, f.file, f.at, f.run], ['newer', 'NOTES-S2.md', at('12'), 'RUN-8']);
   assert.equal(await findingsOf(files.slice(2), [], read), null, 'no notes file of the lane holds one');
 });

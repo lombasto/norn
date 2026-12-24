@@ -26,6 +26,7 @@ import { fwd, landedOf } from './dlvmerge.mjs';
 import { madeCommit } from './stuck.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { endMs } from './runchain.mjs';
+import { isWork } from './gate.mjs';
 import { removeWorktreeDir } from './mergewt.mjs';
 
 export const BRANCHES_TTL_MS = 10 * 60000;
@@ -211,8 +212,8 @@ export function runsToScan(items, { now = Date.now(), days = RUNS_DAYS } = {}) {
 }
 /** the one of another home's runs on a lane (copies: records.mjs copyItems) that says whether its work landed: the newest ended one that built. A MERGE run's end commit was made in a scratch
  *  folder there and never pushed; a run that ended on the commit it started from built nothing -> the run | null */
-export const builtThere = runs => runs.filter(r => ENDED_RUN.includes(r.state) && r.end?.head && r.data?.role !== 'helper' && r.data?.kind !== 'checkin' && !isMergeStage(r.data?.stage) && madeCommit(r, null) !== false)
-  .reduce((a, b) => (a && idNum(a.id) > idNum(b.id) ? a : b), null);
+export const builtThere = runs => newest(runs.filter(r => ENDED_RUN.includes(r.state) && r.end?.head && isWork(r.data) && !isMergeStage(r.data.stage) && madeCommit(r, null) !== false));
+const newest = xs => xs.sort((a, b) => idNum(b.id) - idNum(a.id))[0] || null;
 /** A run stopped from outside (a kill, the sweep's end) recorded no end commit, so no scan could ever answer for it: "not checked against git yet" for good, and its lane's
  * archive refused. The commit it left: the start commit of the next run in its worktree, else that worktree's head now. Commits made by hand in
  * between count as its own - the question is whether anything is off main. -> { RUN-n: sha } */
@@ -335,7 +336,7 @@ export const runOnMain = (g, r, sha = null) => { const h = r.end?.head ?? g?.lef
   return (g ? g.on_main === 'yes' && g.own : madeCommit(r, null) && sha?.(h) === true) ? `${String(h ?? '').slice(0, 8)} on main` : null; };
 
 // a run whose branch is its lane's: not a check-in's or a helper's, which end on whatever the checkout they read stands on (branch audit-state read lane "checkin")
-const onLane = r => !!r.data?.lane && r.data.kind !== 'checkin' && r.data.role !== 'helper';
+const onLane = r => !!r.data?.lane && isWork(r.data);
 /** `norn branches --refresh` (and the detached spawns of the tick and the beat): scan the project's repo, write <state>/branches.json. Two may run at
  *  once - the beat starts one when main moved while the tick's still runs: the facts of the one that started later stay. Never throws. */
 export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(), items = null } = {}) {
@@ -350,14 +351,14 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
     // run-closure S1: the per-run facts (closure.mjs reads them); records unreadable = no runs section this pass, the branch facts still land
     let runs, none = old?.none ?? [];
     try {
-      const its = items || loadState(p.state).items, h = homeOf(p.state)?.id;   // a lane's branch by the name its runs type (this home's lanes bare)
+      const its = items || loadState(p.state).items, copied = copyItems(p.state, 'run'), h = homeOf(p.state)?.id;   // a lane's branch by the name its runs type (this home's lanes bare)
       // refs[].ran: the lane whose run ended on the branch last, at any home (the copies are 7 MB: read here, never on a page's request) - what names the lane of a
       // branch whose name does not (norn/ci-fix-45272302117 is lane a/ci-fix's)
-      const ran = new Map([...Object.values(its), ...copyItems(p.state, 'run')].filter(r => r.kind === 'run' && r.end?.branch && onLane(r)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created)).map(r => [r.end.branch, r.data.lane]));
+      const ran = new Map([...Object.values(its), ...copied].filter(r => r.kind === 'run' && r.end?.branch && onLane(r)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created)).map(r => [r.end.branch, r.data.lane]));
       for (const r of facts.refs) if (ran.has(r.name)) r.ran = ran.get(r.name);
       const lanes = Object.fromEntries(Object.values(its).filter(l => l.kind === 'lane' && l.data?.branch).map(l => [laneNameIn(l.id, h), l.data.branch]));
       // + the one run of each open lane of another home that says whether its work landed: that home may be paused, and then nobody there writes down that it did
-      const copied = copyItems(p.state, 'run'), there = Object.values(its).filter(l => l.kind === 'lane' && l.state !== 'archived').map(l => builtThere(copied.filter(r => r.data?.lane === laneNameIn(l.id, h)))).filter(Boolean);
+      const there = Object.values(its).filter(l => l.kind === 'lane' && l.state !== 'archived').map(l => builtThere(copied.filter(r => r.data?.lane === laneNameIn(l.id, h)))).filter(Boolean);
       runs = await scanRuns(repo, [...runsToScan(its, { now }), ...there], { git, main_sha: facts.main_sha, main_log: `refs/remotes/${facts.remote}/${facts.main}`, prs: facts.prs, memo, lanes, refs: facts.refs, left: leftHeads(its, facts.worktrees), progress });
       // a line that leaves the window takes the one answer with it that the record alone gets wrong: no commit of its own though its head moved (it only
       // took main) - its stage read done from then on. Those ids stay (about 170 a month; the roadmap's world reads them)
@@ -412,7 +413,6 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   // read on fs.promises beforehand (viewKeysA), so its build realpaths nothing; the CLI's one-shot view keys here
   const keyOf = p => { if (!keys.has(p)) keys.set(p, pathKey(p)); return keys.get(p); };
   const laneByName = new Map(laneRecs.map(l => [laneNameIn(l.id, home), l]));
-  const newest = xs => xs.sort((a, b) => idNum(b.id) - idNum(a.id))[0] || null;
   const runsOfLane = new Map(), runsOfWt = new Map();
   for (const r of runs) {
     if (r.data?.lane) (runsOfLane.get(r.data.lane) || runsOfLane.set(r.data.lane, []).get(r.data.lane)).push(r);

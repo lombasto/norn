@@ -28,7 +28,7 @@ import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
 import { shapeWaits } from '../../lib/runasks.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
-import { gateFile, dueIn } from '../../lib/gate.mjs';
+import { gateFile, dueIn, isWork } from '../../lib/gate.mjs';
 import { LIFT_MIN } from '../../lib/ratelift.mjs';
 import { localMidnight } from '../../lib/clock.mjs';
 
@@ -79,7 +79,7 @@ export default cx => {
     c = { questions: 0, queued: 0 };
     for (const i of Object.values(s.items)) {
       if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
-      else if (i.kind === 'run' && i.state === 'queued' && i.data.kind !== 'checkin' && i.data.role !== 'helper') c.queued++;
+      else if (i.kind === 'run' && i.state === 'queued' && isWork(i.data)) c.queued++;
     }
     itemCounts.set(s, c); return c;
   }
