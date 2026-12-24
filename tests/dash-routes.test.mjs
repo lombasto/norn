@@ -11,8 +11,8 @@
 // instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (the Guard,
 // the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
 // controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
-// thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save with
-// its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
+// thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save,
+// the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
 // and Claims blocks Settings > Sync reads too) are the last: the REST table of the pages not moved yet is gone. W9D10, the end: the core
 // answers no /api path of its own outside the gate (the guarantor switch, phone access, the timings, the token, the served files and
 // the state stream are modules), primeFor reads only the core's files and asks each module's prime, pages/ and css/ are served by
@@ -222,7 +222,7 @@ test('the census counts every GET of the controller and Add a project (the chat\
   for (const k of [...CONTROLLER_KEYS, ...ADOPT_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D9: Settings (the page, the save with its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's
+// W9D9: Settings (the page, the save, the review, Undo, the models refresh, the notify test, Settings > Sync's
 // POSTs under /api/sync/) and the Ledger page (its Homes and Claims blocks; Settings > Sync builds its own Homes rows)
 const SETTINGS_KEYS = ['GET /api/settings', 'POST /api/models/refresh', 'POST /api/notify-test', 'POST /api/settings', 'POST /api/settings/capacity-undo', 'POST /api/settings/review', 'POST /api/sync/*'];
 const LEDGER_KEYS = ['GET /api/ledger'];
