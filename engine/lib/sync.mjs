@@ -375,7 +375,7 @@ function mailWhy(r, dest) {
 /**
  * homesStatus(state, { now, polledAt?, pushedAt?: { h: iso }, ownPushedAt?, gone?: [h], limits? }): per home of this synced dir (own first)
  * { home, own, last_push, last_poll, heartbeat_min, holds (of our shared logs, by log), ours (our last seq, by log), unread_there, waiting_here, gone }
- * and broken: [{ rule: heartbeat | mail, home, id?, age_min, what (one line), why }]. polledAt = this home's last fetch (else its own seen.json). Solo: none.
+ * and broken: [{ rule: heartbeat | mail, home, id?, unread? (nobody there took the mail), age_min, what (one line), why }]. polledAt = this home's last fetch (else its own seen.json). Solo: none.
  */
 export function homesStatus(state, o = {}) {
   const home = homeOf(state), out = { homes: [], broken: [] };
@@ -397,7 +397,7 @@ export function homesStatus(state, o = {}) {
     if (late(minsSince(poll, asOf), L.heartbeat_min)) out.broken.push({ rule: 'heartbeat', home: h, age_min: age, what: `home ${h}: heartbeat ${age} min old`, why: `home ${h}: heartbeat ${age} min old (last polled ${poll}; limit ${L.heartbeat_min}): it fetches nothing, so it reads no mail` });
     for (const r of there) {
       const lim = r.urgent ? L.urgent_min : L.unacked_min;
-      if (r.age_min > lim) out.broken.push({ rule: 'mail', home: h, id: r.id, age_min: r.age_min, what: `${r.id} to ${qualifyTo(r.to, bare)} unacked ${r.age_min} min`, why: `${r.id} to ${qualifyTo(r.to, bare)}${r.urgent ? ' URGENT' : ''} unacked ${r.age_min} min (limit ${lim}): ${mailWhy(r, h)}` });
+      if (r.age_min > lim) out.broken.push({ rule: 'mail', home: h, id: r.id, age_min: r.age_min, unread: r.state === 'queued', what: `${r.id} to ${qualifyTo(r.to, bare)} unacked ${r.age_min} min`, why: `${r.id} to ${qualifyTo(r.to, bare)}${r.urgent ? ' URGENT' : ''} unacked ${r.age_min} min (limit ${lim}): ${mailWhy(r, h)}` });
     }
   }
   return out;

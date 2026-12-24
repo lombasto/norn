@@ -10,9 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, recordsFile, loadState } from '../engine/lib/records.mjs';
 import { plansProbe } from '../engine/lib/proposals.mjs';
-import { digest, tryDigest } from '../engine/lib/digest.mjs';
+import { digest, digestIds, tryDigest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { sendMail, checkMail, ackMail } from '../engine/lib/mail.mjs';
+import { homesStatus } from '../engine/lib/sync.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -305,24 +306,38 @@ test('digest mail: each unacked mail for role:controller@<own home> is a row wit
 });
 
 // HOME-MAIL S3 (REPORT 3.3): a broken sync rule (a home's heartbeat past 30 min, our mail unacked past 30) is a row while it holds
-test('digest sync: a stale heartbeat of home b and our mail unacked there are rows; a fresh receipt clears its row', () => {
-  const t = tmp('meta-digest-sync-'), a = path.join(t, 'a');
-  fs.mkdirSync(path.join(a, 'homes', 'b'), { recursive: true }); fs.writeFileSync(path.join(a, 'home.json'), JSON.stringify({ id: 'a', bare_home: 'a' }));
-  const m = sendMail(a, { by: 'controller', to: 'role:controller@b', subject: 'ping', body: 'x' }), T = Date.parse(m.ts) + 40 * 60000;
+test('digest sync: a silent home is a row, its late mails are one row together with the unread ones counted, and the text prints both; a fresh receipt clears its row', () => {
+  const t = tmp('meta-digest-sync-'), [a, b] = ['a', 'b'].map(id => { const s = path.join(t, id); fs.mkdirSync(path.join(s, 'homes', id === 'a' ? 'b' : 'a'), { recursive: true }); fs.writeFileSync(path.join(s, 'home.json'), JSON.stringify({ id, bare_home: 'a' })); return s; });
+  const send = subject => sendMail(a, { by: 'controller', to: 'role:controller@b', subject, body: 'x' }), copy = (from, to, id) => fs.copyFileSync(path.join(from, 'mail.jsonl'), path.join(to, 'homes', id, 'mail.jsonl'));
+  const read = send('read there'); copy(a, b, 'a'); checkMail(b, { by: 'controller', to: 'role:controller', via: 'cli' }); copy(b, a, 'b');
+  const m = send('ping'), T = Date.parse(m.ts) + 40 * 60000;
   const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const seen = (ms, held = {}) => fs.writeFileSync(path.join(a, 'homes', 'b', 'seen.json'), JSON.stringify({ polled_at: iso(ms), held }));
   fs.writeFileSync(path.join(a, 'seen.json'), JSON.stringify({ polled_at: iso(T), held: {} }));
   seen(T - 35 * 60000);
-  const rows = () => digest(a, {}, { now: T, git: fakeGit(), dlv: [] }).sections.sync;
-  assert.deepEqual(rows().map(r => [r.rule, r.home, r.id ?? null]), [['heartbeat', 'b', null], ['mail', 'b', m.id]]);
-  const [hb, ml] = rows();
-  assert.match(hb.why, /^home b: heartbeat 35 min old/);
-  assert.ok(ml.what === `${m.id} to role:controller@b unacked 40 min`, ml.what);
+  const dig = () => digest(a, {}, { now: T, git: fakeGit(), dlv: [] }), late = () => homesStatus(a, { now: T }).broken.filter(r => r.rule === 'mail').map(r => r.why);
+  const mails = '- home b: 2 mails of ours not acknowledged there in time (1 of them unread), the oldest 0.7 h: norn sync status names them';
+  const L = renderDigest(dig()).split('\n'), h = L.indexOf('### 19 Sync between homes (2)');
+  assert.ok(h > 0 && L[h + 1].startsWith('- home b: heartbeat 35 min old (last polled ') && L[h + 2] === mails, L.join('\n'));
+  assert.deepEqual(digestIds(dig()).sync, ['b heartbeat', 'b mail']);
   seen(T, { a: { 'mail.jsonl': m.seq } });
-  assert.deepEqual(rows().map(r => r.rule), ['mail'], 'fresh heartbeat: that row leaves');
-  assert.match(rows()[0].why, /b holds it/);
+  assert.deepEqual(dig().sections.sync.map(r => `- ${r.why}`), [mails], 'fresh heartbeat: that row leaves');
+  assert.match(late()[0], new RegExp(`^${read.id} to role:controller@b unacked 40 min .*delivered at b, not acked$`)); assert.match(late()[1], /b holds it/);
   fs.rmSync(path.join(a, 'homes', 'b', 'seen.json'));
-  assert.match(rows()[0].why, /b sends no receipts/);
+  assert.match(late()[1], /b sends no receipts/);
+});
+
+// norn_boot's JSON held "speed": [null, null, ...], 112 mail ids of one home and three keys of which no text says what they mean; CHECKIN.md 2h asked for an act on rows no text printed
+test('the boot digest names each row, a section that only `norn digest --json` words is not in it, and every section the check-in prompt names is printed under its number', () => {
+  const none = ['held', 'hold', 'stranded', 'backlog', 'finished', 'queued', 'questions', 'ended', 'directives', 'ci', 'roadmap', 'guard', 'slop', 'advice', 'critique', 'dupdirs', 'lanes', 'stalled', 'stale_decisions', 'split', 'overlap', 'sync'];
+  const breach = path.join(tmp('meta-dgs-'), 'dash-speed.jsonl'), at0 = '2026-11-09T00:00:00.000Z';
+  fs.writeFileSync(breach, JSON.stringify({ ev: 'open', at: at0, budget: '/api/lanes p95_ms', route: '/api/lanes', value: 90, limit: 50, unit: 'ms', since: at0 }) + '\n');
+  const { speed } = digest(path.join(tmp('meta-dgs-'), 'state', 'demo'), {}, { now: T0 + 60000, git: fakeGit(), dlv: [], speedFile: breach }).sections, row = id => [{ id, why: 'w' }];
+  const d = { project: 'demo', at: at0, window_h: 72, sections: { ...Object.fromEntries(none.map(k => [k, []])), speed, claims: row('work/demo/b/x.json'), homes: row('Q-a-9'), collisions: row('COL-1'), mail: [{ ...row('MAIL-1')[0], to: 'role:controller' }] } };
+  assert.deepEqual(digestIds(d), { ...Object.fromEntries(none.map(k => [k, []])), speed: ['/api/lanes p95_ms'], mail: ['MAIL-1'] });
+  const printed = [...renderDigest(d).matchAll(/^### (\d+[a-z]?) (.+?) \(\d+\)$/gm)].map(m => m[1]), prompt = fs.readFileSync(path.join(HERE, '..', 'engine', 'prompts', 'CHECKIN.md'), 'utf8');
+  assert.match(prompt, /## 2h\. Upstream overlap \(digest sec\. 18;/); assert.ok(printed.includes('18'), String(printed));
+  assert.deepEqual([...prompt.matchAll(/digest (?:sec\.|rows?) (\d+[a-z]?)\b/gi)].map(m => m[1]).filter(n => !printed.includes(n)), []);
 });
 
 test('renderDigest prints the stale_decisions section (RM-a-58): id, title, the changed path, sha and age, in the order given', () => {

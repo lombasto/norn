@@ -293,5 +293,8 @@ export function renderDigest(d, { level = 2 } = {}) {
   if (s.stale_decisions) sec(`15 Decisions gone stale in the ${last} (a governed path changed on main since)` + (d.more?.stale_decisions ? `, newest of ${s.stale_decisions.length + d.more.stale_decisions}` : ''), s.stale_decisions, r => `- ${r.id} stale: ${r.path} changed in ${r.sha} (${r.age_h} h ago): ${r.title}`);
   // usage-context S5b (RM-a-102): a queued run its peers' p75 turns put over policy.sizing.split_turns; the check-in may split the brief before it starts
   if (s.split) sec('17 Stages worth splitting (split?)', s.split, r => `- ${r.id} ${r.lane ?? '-'} ${r.stage}: ${r.line}`);
+  // GAP-12: a running lane's changed files are also in a remote branch or an open PR, or its branch will conflict with another home's; the check-in rules each (CHECKIN.md 2h)
+  if (s.overlap) sec('18 Upstream overlap', s.overlap, r => `- ${r.lane} ${r.run ?? '-'} ${r.why}: ${r.files.join(', ')}${r.n > r.files.length ? ', ...' : ''}${r.url ? ` ${r.url}` : ''}`);
+  if (s.sync) sec('19 Sync between homes', s.sync, r => `- ${r.why}`);   // HOME-MAIL S3: a silent home, or our mails it has not acknowledged in time; the row leaves when the rule holds
   return L.join('\n') + '\n';
 }

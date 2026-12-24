@@ -133,11 +133,11 @@ A lane whose branch is predicted to conflict with another home's open branch car
   the lane restarts that clock, even if the observer missed the release. A takeover rechecks both values before deleting the claim.
   `norn claim list` shows every claim; `norn claim allow a/x b/y --project demo` lets two claims overlap.
   The tick releases a home's own claim when its lane is done or archived, or, with no run live or queued on the lane, when the lane's
-  work has landed (merged on main, or a `norn runs landed` ruling) or the lane has had no run for longer than the lease. The digest's
-  claims rows say why. A new run on the lane claims again.
+  work has landed (merged on main, or a `norn runs landed` ruling) or the lane has had no run for longer than the lease. The claims
+  rows of `norn digest --json` say why. A new run on the lane claims again.
   An allow lasts until one of its two lanes is done or archived: a release or a take over deletes the claim only, so the lane's next stage
-  still passes. The home of the ended lane deletes the allow at its next tick (no run live on the lane) and the digest's claims rows say
-  "allow ended". `norn claim release x --project demo` lists the allows it kept; `--with-allow` deletes them too.
+  still passes. The home of the ended lane deletes the allow at its next tick (no run live on the lane) and the claims rows of
+  `norn digest --json` say "allow ended". `norn claim release x --project demo` lists the allows it kept; `--with-allow` deletes them too.
 - **Combined views.** Roadmap, Records, the inbox panel, Lanes and Runs show the other homes' rows with a home chip ("on b"). Their runs and
   deliverables are read-only. Answering another home's question from here is allowed: it shows "answered on a, pending b" until home b
   takes it. The Ledger page has a Homes block (head, last fetch, lag) and a Claims block. `norn runs --homes` lists the other homes' runs.
@@ -176,8 +176,9 @@ A lane whose branch is predicted to conflict with another home's open branch car
   older than `policy.sync.heartbeat_min` (30 min), or a mail of ours
   that home has not acked after `policy.mail.unacked_alert_min`
   (30 min; URGENT: `policy.mail.urgent_alert_min`, 10). The tick tells the owner once per broken rule (one notice per mail, one per
-  silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked. Each broken rule is also a
-  digest row while it holds. A home on an older Norn publishes no poll time: its row reads "unknown" and breaks no rule.
+  silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked. The digest has a row for a
+  silent home and one row for all the mails a home has not acked in time. A home on an older Norn publishes no poll time: its row
+  reads "unknown" and breaks no rule.
 
 ## Duplicates: norn sync reconcile
 

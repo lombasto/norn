@@ -11,6 +11,7 @@ import { pageRow } from './helpers/lane-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { refreshOverlap, projectOverlap, readOverlap, githubRepo, overlapText, overlapFile, overlapOn, laneConflicts } from '../engine/lib/overlap.mjs';
 import { digest } from '../engine/lib/digest.mjs';
+import { renderDigest } from '../engine/lib/views.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_TERMINAL_PROMPT: '0' };
@@ -112,6 +113,9 @@ test('overlap: the digest row (running lanes only, level-triggered), the Lanes c
   const d = digest(f.state, project, { dlv: [], ready: [], evalAfter: () => ({ met: true }) });
   assert.deepEqual(d.sections.overlap.map(r => [r.id, r.lane, r.run, r.why]), [['OVL-feat-feat/same-thing', 'feat', run, 'overlaps upstream: feat/same-thing (1 file)']]);
   assert.deepEqual(d.sections.overlap[0].files, ['src/a.js']);
+  const said = o => renderDigest({ ...d, sections: { ...d.sections, overlap: [{ ...d.sections.overlap[0], ...o }] } }).split('\n').at(-2);
+  assert.equal(said(), `- feat ${run} overlaps upstream: feat/same-thing (1 file): src/a.js`);
+  assert.equal(said({ why: 'overlaps upstream: PR #12 (9 files)', n: 9, url: 'https://github.com/someone/proj/pull/12' }), `- feat ${run} overlaps upstream: PR #12 (9 files): src/a.js, ... https://github.com/someone/proj/pull/12`);
   // the dashboard: the chip on the lane row, a PR one links to the PR
   const c = readOverlap(f.state);
   c.lanes.feat.overlaps = [{ kind: 'pr', ref: 'feat/same-thing', number: 12, title: 'Same feature', url: 'https://github.com/someone/proj/pull/12', n: 3, files: ['src/a.js'] }];
