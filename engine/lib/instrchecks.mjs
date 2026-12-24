@@ -32,7 +32,7 @@ export const CHECKS = {
   11: { family: 'parity', title: 'twin AGENTS.md / CLAUDE.md', fix: { kind: 'drafts' } }, 12: { family: 'parity', title: 'Claude-only root, no AGENTS.md', fix: { kind: 'drafts' } },
   13: { family: 'pointers', title: 'pointer to a Moved: stub or a renamed file', fix: { kind: 'drafts' } }, 14: { family: 'prose', title: 'emphasis density', fix: { kind: 'drafts' } },
   15: { family: 'prose', title: 'dated-model phrases', fix: { kind: 'drafts' } }, 16: { family: 'prose', title: 'reads like history, in an always-loaded file', fix: { kind: 'drafts' } },
-  17: { family: 'prose', title: 'names a closed lane', fix: { kind: 'call', ways: ['Delete the line', 'Move it to the lane notes'] } }, 18: { family: 'prose', title: 'retired or non-policy model name', fix: { kind: 'drafts' } },
+  17: { family: 'prose', title: 'names a closed lane', fix: { kind: 'call', ways: ["Take the lane's name out", 'Move it: it is only about that lane'] } }, 18: { family: 'prose', title: 'retired or non-policy model name', fix: { kind: 'drafts' } },
   19: { family: 'prose', title: '"never" with no named enforcement (a count)', fix: { kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } }, 21: { family: 'agents', title: 'agent model / effort vs policy; descriptions size', fix: { kind: 'call', ways: ['Let policy pick', 'Align the agent file'] } },
   22: { family: 'hooks', title: 'hooks: events, scripts, deterministic', fix: { kind: 'call', ways: ['Fix the hook', 'Delete the hook'] }, info: 'count' }, 23: { family: 'harness', title: 'harness rules carry a version', fix: { kind: 'drafts' } },
   24: { family: 'homes', title: 'rule-in-note: a must / never sentence in a note', fix: { kind: 'drafts' } }, 25: { family: 'homes', title: 'note-no-index: a note no index line names', fix: { kind: 'drafts' } },
@@ -118,6 +118,8 @@ export function importRefs(text, file, home) {
 }
 const always = r => r.loads?.some(s => ['session', 'checkin', 'chat'].includes(s.class) && s.part !== 'description');
 const words = s => String(s).toLowerCase().match(/[a-z0-9]+/g) || [];
+// a line without what stands in brackets, also where the bracket opens or closes on another line: there a rule names the case it comes from
+const outsideBrackets = l => { let s = l; for (let t; (t = s.replace(/\([^()]*\)/g, '')) !== s;) s = t; return s.replace(/^[^()]*\)|\([^()]*$/g, ''); };
 const RULE_RE = /\b(?:must|never)\b/i;   // a rule sentence, as the rule ledger reads one (rules.mjs)
 const SHINGLE = 7;
 const MOJIBAKE = /â€|Ã[\u0080-¿]|Â[ -¿]|�/;
@@ -276,7 +278,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
       for (const [re, what] of DATED) if (re.test(l)) { add(15, 'low', r, n, `dated-model phrase (${what}): "${l.trim().slice(0, 80)}"`, 'test the line without it; current models need no push here'); break; }
       for (const m of l.matchAll(MODEL_RE)) { const nm = modelInfo(BUILT_IN, m[1]).id.toLowerCase(); if (!policyModels.has(nm)) add(18, 'low', r, n, `model name ${m[1]} is not in the policy's models`, 'name a policy model, or the role and let policy pick'); }
       if (every && HISTORY.test(l)) hist.push(n);
-      if (every) for (const ln of lanes) if (new RegExp(`(?<![\\w-])${ln.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(l)) add(17, 'medium', r, n, `names lane ${ln}, which the records show closed`, 'delete the line, or move it to the lane\'s notes');
+      if (every) for (const ln of lanes) if (new RegExp(`(?<![\\w-])${ln.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(outsideBrackets(l))) add(17, 'medium', r, n, `names lane ${ln}, which the records show closed`, 'take the lane\'s name out, or move the line to the lane\'s notes if it is only about that lane');
       if (every && /\bnever\b/i.test(l) && !enforced(l, enforce)) never.push(n);
     }
     // limits kept in characters (code-tokens S1): 5 per 1k at chars / 4 = 5 per 4,000 chars = 2.76 per 1k counted tokens; the floor 0.1k = 0.18k

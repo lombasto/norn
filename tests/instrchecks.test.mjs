@@ -174,6 +174,15 @@ test('checks 16 and 17 leave out an indented example under a list item, but no n
   assert.deepEqual(at(17), [[[10], 'names lane old-lane-7, which the records show closed']]);
 });
 
+// "delete the line, or move it to the lane's notes" stood for 27 days at a rule in force (wait for the background task you started): all it had of the closed lane was the case it came from, in brackets
+test('check 17: a closed lane named in brackets is where a rule comes from, no finding, also where the bracket goes over the line; at a line that names one outside, neither way gives up a rule', () => {
+  const { p, repo, home, items } = fx();
+  w(path.join(repo, 'AGENTS.md'), ['# Agents', '- Wait for a task you started: its run ends with no result (old-lane-7 RUN-296 (the second), 2026-11-19). Record the result.', '- Never leave a lock behind (one held the merges for an hour,',
+    '  old-lane-7 RUN-9), and say who holds it.', '- Rebase on old-lane-7 first (it is long).', ''].join('\n'));
+  const xs = by(staticChecks(discover(p, { home, git: false }), { project: p, home, items }), 17).filter(x => fwd(x.places[0].file).endsWith('/repo/AGENTS.md'));
+  assert.deepEqual(xs.map(x => [x.places[0].line, x.fix.action, x.fix.ways]), [[5, "take the lane's name out, or move the line to the lane's notes if it is only about that lane", ["Take the lane's name out", 'Move it: it is only about that lane']]]);
+});
+
 test('home checks 24-28 (H2): a rule in a note, a note no index names, an @-imported note, a misplaced nested rule, nested delivery not measured', () => {
   const root = mkTmp('meta-homechk-'), state = mkTmp('meta-homechk-state-'), home = mkTmp('meta-homechk-home-');
   w(path.join(root, 'CLAUDE.md'), '# Root\n@docs/agents/c.md\n\n- `docs/agents/a.md`: read it before you touch the queue.\n');
