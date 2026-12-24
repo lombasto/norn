@@ -230,7 +230,9 @@ export function laneAsks(items, lane, ix = laneIndex(items)) {
 export function lanePrs(rows, lane, scan = {}) {
   const mine = rows.filter(r => r.lane === lane), named = new Set(mine.flatMap(r => (r.prs ?? []).map(p => p.number)));
   const found = r => { const g = scan[r.run], n = g?.on_main === 'yes' ? g.took?.pr ?? null : null;
-    return g?.on_main === 'none' || (n != null && named.has(n)) ? [] : n == null ? [{ on_main: true }] : [{ number: n, url: null, state: 'merged', merged_at: g.took.at }]; };   // none: its run made no commit, so nothing of it went to main
+    if (g?.on_main === 'none' || (n != null && named.has(n))) return [];   // none: its run made no commit, so nothing of it went to main
+    if (n == null) return [{ on_main: true }];
+    named.add(n); return [{ number: n, url: null, state: 'merged', merged_at: g.took.at }]; };
   return mine.flatMap(r => (r.prs?.length ? r.prs : ['merged', 'installed'].includes(r.state) ? found(r) : []).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
     .sort((a, b) => (b.number ?? 0) - (a.number ?? 0));
 }

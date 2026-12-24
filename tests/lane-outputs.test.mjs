@@ -189,6 +189,7 @@ test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / d
   assert.deepEqual(lanePrs([got], 'd', scan(553)), [{ number: 553, url: null, state: 'merged', merged_at: '2026-12-06T03:01:50.000Z', dlv: 'DLV-9', branch: 'norn/d' }], 'the PR and its merge, as the scan has them');
   assert.deepEqual([lanePrs([got], 'd', scan(null)), lanePrs([got], 'd', scan(553, 'no')), lanePrs([got], 'd')], [[unknown], [unknown], [unknown]], 'no source knows it');
   assert.deepEqual(lanePrs([got, { ...got, id: 'DLV-8', run: 'RUN-8', prs: [{ number: 553, url: 'u', state: 'merged' }] }], 'd', scan(553)).map(p => [p.number, p.dlv]), [[553, 'DLV-8']], 'a PR that another deliverable of the lane names is listed once');
+  assert.equal(lanePrs([got, { ...got, id: 'DLV-8' }], 'd', scan(553)).length, 1, 'and so is one that took two of them, neither naming it');
   assert.deepEqual(lanePrs([got], 'd', scan(null, 'none')), [], 'its run made no commit: nothing of it went to main');
 });
 
