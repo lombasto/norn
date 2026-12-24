@@ -557,7 +557,11 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
    with no pulse (a start row is history) and 2 px each side so .runline's overflow:hidden does not cut the ring */
 .ev-runline{margin-left:14px;min-width:0}
 .runline{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;color:var(--mute)}.runline b{color:var(--ink);font-weight:600}
-.runline>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.runline>svg,.runline>.id,.runline>.rtime{flex:none}.runline .rnote{flex:1 1 0;text-overflow:ellipsis}.runline .rnote .prose{display:inline}
+.runline>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.runline>svg,.runline>.id,.runline>.rtime{flex:none}.runline .rnote{flex:1 1 0;min-width:4.5em;text-overflow:ellipsis}.runline .rnote .prose{display:inline}
+/* in the narrow window the worker's name gives way first, down to its face: the lane and how the run ended (the note's first word) stay readable */
+.runline>.aname{flex-shrink:9999;min-width:18px}
+/* a path in the note is part of the one line: its own box (.ppath .pp: at most the line less 3em) has no width left beside a long stage name, and its name broke after every letter into a row 330 px tall */
+@media (min-width:701px){.runline .ppath .pp{max-width:none}.runline .ppath :is(.pw,.ps){white-space:inherit}}
 .runline .rtime{margin-left:auto;font-variant-numeric:tabular-nums}.runline .rdot{flex:none;width:8px;height:8px;margin:0 2px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}.rout.bad{color:var(--bad)}.rout.ok{color:var(--ok)}.rout.run{color:var(--run)}
 /* B5 (LOOK F10): the thread's question is the panel card's option rows and Answer inside a .q (the page's pick reads it) with no frame of its own */
 .chatview .ev .q.tq{margin:8px 0 0;padding:0;border:0;border-image:none;background:none;box-shadow:none}.ev .qanswer button,.ev .head button,.ev .acts button{display:inline-flex;align-items:center;gap:5px}
@@ -597,7 +601,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 @media (max-width:700px){
  .hpop{left:10px;width:calc(100vw - 20px)}.ppop{right:10px}.pm-mode{flex-direction:column;gap:2px}.slashmenu{left:10px;right:10px}
  /* B6: a run row's note wraps on a phone instead of being cut (its title holds the whole line for a mouse) */
- .runline{flex-wrap:wrap}.runline .rnote{white-space:normal;text-overflow:clip;overflow-wrap:anywhere}
+ .runline{flex-wrap:wrap}.runline .rnote{flex-basis:14em;white-space:normal;text-overflow:clip;overflow-wrap:anywhere}
  .hnote,.heff,.hlim{display:none}.hctx .hbar{width:54px}
  .hscroll{overflow:visible;padding:10px 10px 4px}.ev-card{margin-left:0;padding:9px 10px}
  .pic img{width:150px;height:92px}

@@ -452,7 +452,10 @@ test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, 
   const css = dashSrc('css/base.css');
   assert.match(css, /\.ev-runline\{[^}]*\}/); assert.match(css, /\.runline\{[^}]*white-space:nowrap/); assert.match(css, /\.runline \.rnote\{[^}]*text-overflow:ellipsis/);
   assert.match(css, /\.runline \.rdot\{[^}]*background:var\(--accent\);box-shadow:0 0 0 2px var\(--accent-bg\)/, 'B7: the dot is the window head\'s busy mark');
-  assert.match(css.slice(css.lastIndexOf('@media (max-width:700px)')), /\.runline \.rnote\{[^}]*white-space:normal/, 'a phone wraps the note');
+  assert.match(css, /\.runline \.rnote\{[^}]*min-width:4\.5em/, 'how the run ended keeps its room in a narrow window'); assert.match(css, /\.runline>\.aname\{flex-shrink:9999;min-width:18px\}/, 'the worker\'s name gives way before the lane\'s');
+  // a path in the note: its box is at most the line less 3em, so beside a long stage name it had no width and its name broke after every letter
+  assert.match(css, /@media \(min-width:701px\)\{\.runline \.ppath \.pp\{max-width:none\}\.runline \.ppath :is\(\.pw,\.ps\)\{white-space:inherit\}\}/, 'a path in the note stays in the one line and is cut with it');
+  assert.match(css.slice(css.lastIndexOf('@media (max-width:700px)')), /\.runline \.rnote\{flex-basis:\d+em;[^}]*white-space:normal/, 'a phone wraps the note, on a line of its own when little room is left beside the names');
   assert.doesNotMatch(css, /data-cat=run\]|data-cat=merge\]|\.chatview \.tag-run|\.chatview \.tag-merge/, 'no card look of a run row is kept');
   assert.match(css, /\.ev-card\[data-cat=needs\]\{border-left-color:var\(--bad\)\}/, 'what needs the owner keeps its band');
 });
