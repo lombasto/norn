@@ -30,6 +30,7 @@ import { runProgress, workInit, onWork, mergeWork, sessionsOf, notesFiles, stage
 import { loadMail } from '../../lib/mail.mjs';
 import { branchesFile, prUrl, spawnRefresh, BRANCH_STATES } from '../../lib/branches.mjs';
 import { proposalsOf, primeProposals, planHold } from '../../lib/proposals.mjs';
+import { stuckHold } from '../../lib/stuck.mjs';
 import { lanePlan, laneAsks, lanePrs, findingsOf, walkOutputs, groupOutputs, laneRuns, notesDirOf, outcomeOf } from '../../lib/laneout.mjs';
 import { loadRoadmap, itemsOf, dlvCopyRow } from '../../lib/roadmap.mjs';
 import { plannedRows } from '../../lib/planned.mjs';
@@ -257,7 +258,7 @@ export default cx => {
     const [sv] = await Promise.all([home ? null : cx.use('spend').savedOf(p), primeProposals(items), primeBriefs(p, [lane])]);
     const R = loadRoadmap(p.state), { files, cut } = home ? { files: [], cut: null } : await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
-    return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: await findingsOf(files, runs, readTextA), outputs: groupOutputs(files, runs), outputs_cut: cut, plan: lanePlan(prop, { items, R, work: workOn(world), hold: prop && (stopsTick(world.pause) ? 'everything is paused' : planHold(prop, items[laneId(lane, p.state)], items)) }),
+    return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: await findingsOf(files, runs, readTextA), outputs: groupOutputs(files, runs), outputs_cut: cut, plan: lanePlan(prop, { items, R, work: workOn(world), hold: prop && (stopsTick(world.pause) ? 'everything is paused' : planHold(prop, items[laneId(lane, p.state)], items) ?? stuckHold(p.state, { lane, item: prop.item })) }),
       asks: laneAsks(items, lane), prs: lanePrs(dl, lane, world.git?.runs), st: s, line: stateLine(s), status_line: (o && r.end?.summary) || null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: home && pu.driver.finding ? null : pu.driver, output: home ? null : pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }

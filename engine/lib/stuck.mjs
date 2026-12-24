@@ -196,14 +196,18 @@ export const stuckProbe = state => () => flagsOpen(state).map(x => 'stuck:' + x.
 export const stuckWake = (state, why) => flagsOpen(state).filter(x => String(why).includes('stuck:' + x.id))
   .map(x => `\n${x.id} stuck (${x.why.join(', ')}; ${x.words}${costClause(x)}${reviewedClause(x)}); last stops:\n${reasonLines(x).join('\n')}`).join('');
 
-/** norn run: the refusal of a further round on a stuck item (lane linked to it, or --item); null = go. The review run itself
- * (stage APPROACH-REVIEW on another executor / model than the stuck rounds) is the way out, so it goes. */
-export function stuckRefusal(state, { lane, item, stage, executor, model } = {}) {
+// the open flag that holds a further round (lane linked to the stuck item, or the item itself) | null. The review run itself (stage APPROACH-REVIEW on another executor / model than the stuck
+// rounds) is the way out, so it goes
+const stuckOn = (state, { lane, item, stage, executor, model } = {}) => {
   const other = x => !(x.rounds || []).some(r => r.executor === (executor ?? null) && r.model === (model ?? null));
-  const hit = flagsOpen(state).find(x => (x.id === item || (lane && x.lanes.includes(lane))) && !(String(stage || '').toUpperCase() === REVIEW_STAGE && other(x)));
-  return hit ? `stuck: approach review owed on ${hit.id} (${hit.why.join(', ')}; ${hit.words}). The brief: norn stuck brief ${hit.id}; record the review: `
-    + `norn rec add decision ... --approach-review ${hit.id} (by the owner, or a run of another executor / model than the stuck rounds)` : null;
-}
+  return flagsOpen(state).find(x => (x.id === item || (lane && x.lanes.includes(lane))) && !(String(stage || '').toUpperCase() === REVIEW_STAGE && other(x))) ?? null;
+};
+const owed = x => `approach review owed on ${x.id} (${x.why.join(', ')}; ${x.words})`;
+/** what holds a further round on a lane or item, in a few words: the lane's page | null */
+export const stuckHold = (state, o) => { const x = stuckOn(state, o); return x && owed(x); };
+/** norn run: the refusal of a further round on a stuck item; null = go */
+export const stuckRefusal = (state, o) => { const x = stuckOn(state, o); return x && `stuck: ${owed(x)}. The brief: norn stuck brief ${x.id}; record the review: `
+  + `norn rec add decision ... --approach-review ${x.id} (by the owner, or a run of another executor / model than the stuck rounds)`; };
 
 /** the generated approach-review brief: the episode's first diagnosis (the first ended round since the last merge) + the item's earlier
  * reviews (reviews: its approach-review decisions, oldest first; S3b) + the stop reasons + the questions */

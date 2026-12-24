@@ -254,7 +254,7 @@ export function stageWhere(s, { items = {}, R = { items: {} }, work = () => null
   return { ...s, where: place ? `${place} (${w.made_by ?? r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
 }
 /** the lane's plan: where each of its stages is now, who picked one and when (the decision records), and what happens with the next one: the tick queues it by itself, or `hold`
- *  keeps it (proposals.mjs planHold). "Decide: <lane> plan" and "waiting for your pick" stood over 13 stages for 11 days while the tick queued them (December) */
+ *  keeps it (proposals.mjs planHold, stuck.mjs stuckHold). "Decide: <lane> plan" and "waiting for your pick" stood over 13 stages for 11 days while the tick queued them (December) */
 export function lanePlan(prop, { items = {}, R = { items: {} }, work, hold = null } = {}) {
   if (!prop) return null;
   const next = prop.stages.find(s => s.state === 'open'), goes = hold ? `held: ${hold}` : 'not queued yet: Norn queues it when nothing runs on the lane';
