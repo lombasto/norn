@@ -145,8 +145,8 @@ function indexOf(world) {
   ix.cited = actedOn(rulings);   // the runs a decision or a directive names: acted on, whatever their review says (closure.mjs)
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
   for (const m of [ix.runs, ix.dlvs]) for (const a of m.values()) a.sort((x, y) => idNum(x.id) - idNum(y.id));
-  // a stage that goes on in another lane: each live run by the runs it continues (carries: the work itself) or waits for (its gates and
-  // inputs, a deliverable by the run that made it) - each as the run it is now (after.mjs follow)
+  // the live runs of other lanes behind a run of this one: each by the runs it continues (carries: the work itself goes on there) or waits for (its gates and
+  // inputs, a deliverable by the run that made it: an order between two lanes, no stage of this one) - each as the run it is now (after.mjs follow)
   const run = id => (id && world.items[id]?.kind === 'run' ? tipOf(world.items, world.items[id]).id : null), made = id => world.dlvs?.[id]?.history.findLast(h => ['create', 'done'].includes(h.ev) && h.data?.run)?.data.run;
   for (const x of live) {
     const from = new Set(CONTINUES.map(k => world.items[x.data[k]]).filter(p => p?.kind === 'run' && p.data?.lane !== x.data.lane).map(p => p.id)), after = x.data.after ?? [];
@@ -409,7 +409,8 @@ function progressOf(c, x) {
 // the facts beside the state, each named as what it is (2.3 rules 1-2): a withdrawn run newer than the subject (never the subject, 2.2;
 // with no subject the reason says it, noRun), the lane's other live runs (C1 6.9, dash-speed: S13 running, S5 queued since 17:52Z),
 // the stage before (one, muted: a run that was over when the first run the line speaks of began, and no run that only carried work to main), the lane record's park when a run
-// or its work is the state (2.5 rule 2; who and how long, DEC-b-224 (3)), the lane's open questions
+// or its work is the state (2.5 rule 2; who and how long, DEC-b-224 (3)), the lane's open questions, the live runs of other lanes behind this one (next: it goes on with this one's work;
+// after: it only had to wait for it)
 function beside(c) {
   const { s, r, work, build, park } = c, wd = r ? s.runs.findLast(x => x.state === 'withdrawn' && idNum(x.id) > idNum(r.id)) : null, we = wd ? lastEv(wd, ['withdraw']) : null;
   if (wd) c.F('withdrawn', wd, we?.ts ?? wd.updated, 'records', wdSays(we, s), 'muted');
@@ -418,7 +419,7 @@ function beside(c) {
   const told = [r, build, ...c.told].filter(Boolean), from = Math.min(...told.map(x => (x.state === 'queued' ? Infinity : ts(lastEv(x, ['start'])?.ts ?? x.created))));
   const bf = r ? work.findLast(x => !LIVE.includes(x.state) && ts(endOf(x)) <= from && !carries(x.data?.stage) && !told.some(t => t.data?.stage === x.data?.stage)) : null;
   if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
-  for (const { run: x } of c.next) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F('next', x, at, 'records', `in lane ${x.data.lane}, ${x.state} since ${hhmm(at)}`, 'muted'); }
+  for (const n of c.next) { const x = n.run, on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F(n.carries ? 'next' : 'after', x, at, 'records', `in lane ${x.data.lane}, ${x.state} since ${hhmm(at)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why)}`, 'muted');
   for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${whoAnswers(q, s.now)} ${q.id} "${q.data?.title ?? ''}"`);
 }
@@ -426,7 +427,7 @@ function beside(c) {
 /** a fact's words as a page prints them: a fact of another run than the subject's leads with its run, and its stage when it has one
  *  (2.3 rule 2), so no cell of an older run reads as the row's own; no page prints fact.words of another run without it */
 const runOf = f => `${f.run}${f.stage ? ` (${f.stage})` : ''}`;
-export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : ['running', 'queued'].includes(f.key) ? `also ${f.key}: ${runOf(f)} ${f.words}` : f.key === 'next' ? `next: ${runOf(f)} ${f.words}` : f.key === 'before' ? `before that: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
+export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : ['running', 'queued'].includes(f.key) ? `also ${f.key}: ${runOf(f)} ${f.words}` : f.key === 'next' ? `next: ${runOf(f)} ${f.words}` : f.key === 'after' ? `after it: ${runOf(f)} ${f.words}` : f.key === 'before' ? `before that: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
 /** PLAN 2.5 rule 9, the tick's reading of a lane's answer: it archives the lane now only when `acts` holds archive (finished on probes
  *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
  *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
@@ -750,7 +751,7 @@ function settled(c, w, at, wr) {
   const next = w.where === 'dropped' ? null : nextKnown(s);
   if (next) return idle(LANE_WORDS.unqueued(next, `${full}${ask ? `; ${ask.words} is open` : ''}`));
   if (ask) return idle(LANE_WORDS.idle(`${full}; ${ask.words} is open`), whoAnswers(ask.q, now));
-  const on = c.next[0]?.run;
+  const on = c.next.find(n => n.carries)?.run;
   if (w.where !== 'dropped' && s.roadmap === null) return on ? idle(LANE_WORDS.idle(`${full}; the next stage is in lane ${on.data.lane} (${on.id})`), on.id) : idle(LANE_WORDS.idle(`${full}; next stage unknown (the roadmap is not read yet)`));
   if (!scanned) return idle(LANE_WORDS.idle(`${full}; its worktree is not checked yet (${gitAge(s, end)})`), 'Norn (the next scan)');
   c.read(s.git.at, 'git');

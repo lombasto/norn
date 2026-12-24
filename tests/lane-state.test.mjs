@@ -314,17 +314,21 @@ export const SCENARIOS = [
     row('running', 'RUN-1 running stage B1 (claude opus high)', 'nobody', 'RUN-1', 'B1', 'running', [['queued', 'RUN-2', 'since 17:36Z']])],
   ['30c two runs running on the lane: the newest is the subject, the other is said', b => { b.lane('x'); const r1 = b.run('x', null, { stage: 'MERGE', h: -0.3 }), r2 = b.run('x', null, { stage: 'S2', h: -0.1 }); for (const r of [r1, r2]) b.live(r, { hb_age_ms: 5000 }); },
     row('running', 'RUN-2 running stage S2 (claude opus high)', 'nobody', 'RUN-2', 'S2', 'running', [['running', 'RUN-1', 'since 17:42Z']])],
-  // the owner, 22 December: "handing off to another lane": the stage after this one is on another lane, by its gate on this lane's run or by the run
-  // it continues. The lane says which run it is, and is no stopped lane while another one goes on with its work
-  ['31a done and landed, the next stage waits for it on another lane', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {});
+  // the owner, 22 December: "handing off to another lane": a run of another lane that continues this lane's run is its next stage, and the lane is no stopped lane while that run goes on with
+  // its work. A run that only had to wait for this one is no stage of it: "the next stage is in lane y (RUN-2042)" stood over the lane x for 30 min on 21 December, and 146
+  // of 171 such gates of two projects join lanes that no roadmap item holds together. It is said as what comes after it
+  ['31a done and landed, a run of another lane waits for its merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {});
     b.lane('y'); b.queue('y', { stage: 'S2', h: -9, data: { after: [{ kind: 'run', id: r1, state: 'merged' }] } }); },
-  row('finished', 'Finished: S1 landed as PR #418 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #418'], IN7, ['next', 'RUN-2', 'in lane y, queued since 09:00Z']], ['archive'])],
-  ['31b the same before the roadmap is read: the next stage is known all the same', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.noRoadmap(); b.git(-5, {});
+  row('finished', 'Finished: S1 landed as PR #418 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #418'], IN7, ['after', 'RUN-2', 'in lane y, queued since 09:00Z']], ['archive'])],
+  ['31b the same before the roadmap is read: the lane\'s own next stage is not known', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.noRoadmap(); b.git(-5, {});
     b.lane('y'); b.run('y', null, { stage: 'S2', h: -5, data: { after: [{ kind: 'dlv', id: d, state: 'merged' }] } }); },
-  row('idle', 'Idle: S1 landed as PR #418 (RUN-1); the next stage is in lane y (RUN-2)', 'RUN-2', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'landed as PR #418'], ['next', 'RUN-2', 'in lane y, running since 13:00Z']])],
+  row('idle', 'Idle: S1 landed as PR #418 (RUN-1); next stage unknown (the roadmap is not read yet)', 'the controller', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'landed as PR #418'], ['after', 'RUN-2', 'in lane y, running since 13:00Z']])],
   ['31c stopped with commits, another lane goes on from them', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'the design changed', h: -3 }); b.git(-1, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } });
     b.lane('y'); b.run('y', null, { stage: 'S1', h: -0.5, data: { parent: r1 } }); },
   row('idle', 'Idle: RUN-1 stopped: the design changed; its work goes on in lane y (RUN-2)', 'RUN-2', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', OFF], ['next', 'RUN-2', 'in lane y, running since 17:30Z']])],
+  ['31d done and landed, a run of another lane goes on from it, before the roadmap is read', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.noRoadmap(); b.git(-5, {});
+    b.lane('y'); b.run('y', null, { stage: 'S2', h: -5, data: { parent: r1 } }); },
+  row('idle', 'Idle: S1 landed as PR #418 (RUN-1); the next stage is in lane y (RUN-2)', 'RUN-2', 'RUN-1', 'S1', 'waiting', [['delivery', 'RUN-1', 'landed as PR #418'], ['next', 'RUN-2', 'in lane y, running since 13:00Z']])],
   // F2 (ci-fix): the tick latched the merge from git - no PR number, and the commit it holds is the branch's own last one, not the merge: "landed on main (merge 6d08b1b)" stood for PR #553, and on eleven
   // more lanes (23 December). The scan knows what took the run: its PR, or the commit of main
   ['32 landed by git, no PR', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.mergedGit(d, '8e221c6aa6434d4110f24655bf376e79074fd107'); b.stages('x', []); b.git(-5, {}); },
@@ -668,7 +672,7 @@ function checkRow(st, want, name) {
     assert.ok(f.src && 'at' in f && 'stage' in f, `${f.key}: a fact carries its source and its time`);
     if (f.run === null) assert.match(f.words, /the lane/, `${f.key}: a fact with no run is the lane's and says so`);
     else if (f.run === st.run) assert.equal(factWords(f, st), f.words, `${f.key}: the subject's own fact needs no name`);
-    else { assert.ok(['before', 'withdrawn', 'running', 'queued', 'next'].includes(f.key) || isMergeStage(st.stage), `${f.key} of ${f.run}: another run's fact is a before / withdrawn / running / queued / next fact`);
+    else { assert.ok(['before', 'withdrawn', 'running', 'queued', 'next', 'after'].includes(f.key) || isMergeStage(st.stage), `${f.key} of ${f.run}: another run's fact is a before / withdrawn / running / queued / next / after fact`);
       assert.ok(factWords(f, st).includes(f.run), `${f.key}: another run's fact is printed with its run`); }
   }
   for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of [st.reason, ...st.facts.map(f => factWords(f, st)), ...st.acts]) assert.doesNotMatch(l, re, 'the plan\'s never column');
@@ -848,11 +852,11 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
 // home's lane (3, 37, 43) - the lease frees those that sit. An open question stands over no landing: its answer starts a new run,
 // which claims the lane again (48c2 the owner's, 48c3, 48c4 one the controller may rule)
 const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) landed as PR #9 (its branch was rewritten before the merge)', '6b idle: RUN-1 (S1) landed on main (stopped; DEC-b-9)',
-  '8 finished: RUN-1 (S1) landed as PR #12', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (its last commit 8e221c6)',
+  '8 finished: RUN-1 (S1) landed as PR #12', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '31d idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (its last commit 8e221c6)',
   '32b finished: RUN-1 (S1) landed as PR #553', '32c finished: RUN-1 (S1) landed on main (merge 7ecb520)', '32d finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
   '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '47f finished: RUN-1 (S1) landed as PR #9', '48c idle: RUN-1 (S1) landed as PR #418',
   '48c2 waits-you: RUN-1 (S1) landed as PR #418', '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
-  '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9'];
+  '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9', '65d finished: RUN-2 (S2) landed as PR #8', '65e finished: RUN-5 (resolve) landed as PR #8'];
 test('lane claim: a claim is released as landed exactly where nothing is left but a next stage or an answer after a landing of its subject run (check 4, claims)', () => {
   const sts = SCENARIOS.map(([name, build, , lane = 'x']) => [name.split(' ')[0], laneState(laneSnap(laneFixture(build).world, lane))]);
   assert.deepEqual(sts.filter(([, st]) => claimFree(st)).map(([n, st]) => `${n} ${st.state}: ${claimFree(st)}`), FREED);
@@ -1137,11 +1141,12 @@ test('nothing runs or is queued and the controller has asked since the last run 
     assert.match(rows(more).x, /S1 landed as PR #7 \(RUN-2\) - the controller moves it next$/, what);
 });
 
-test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30), the stage before "before that"', () => {
+test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30), the stage before "before that", a run of another lane that waited for this one "after it"', () => {
   const st = { run: 'RUN-2' }, f = (key, stage, words) => factWords({ key, run: 'RUN-1', stage, words }, st);
   assert.deepEqual([f('before', null, 'done, no commit'), f('before', 'S1', 'done, no commit')], ['before that: RUN-1 done, no commit', 'before that: RUN-1 (S1) done, no commit']); assert.equal(f('landed', 'S1', 'landed as PR #5'), 'RUN-1 (S1): landed as PR #5');
   assert.deepEqual([f('queued', 'S5', 'since 12:00Z'), f('queued', null, 'since 12:00Z')], ['also queued: RUN-1 (S5) since 12:00Z', 'also queued: RUN-1 since 12:00Z']);
   assert.equal(f('withdrawn', 'S1', 'fixed by #424'), 'then RUN-1 withdrawn: fixed by #424');
+  assert.deepEqual([f('next', 'S2', 'in lane y, queued since 09:00Z'), f('after', 'S2', 'in lane y, queued since 09:00Z')], ['next: RUN-1 (S2) in lane y, queued since 09:00Z', 'after it: RUN-1 (S2) in lane y, queued since 09:00Z']);
 });
 
 test('laneWorld reads the other homes\' copies once (F10): away = { home: { runs, dlvs } }, each with its lane as this home names it', () => {
