@@ -58,11 +58,14 @@ const pct2 = n => (fin(n) ? `${n < 0.1 && n > 0 ? n.toFixed(3) : n.toFixed(2)} %
 const ofWeek = n => (fin(n) ? `${pct2(n)} of week` : '% of week not known');
 const share = (n, plan) => (plan ? `${ofWeek(n)} · ` : '');   // before the next figure of a line
 const fmtS = s => (fin(s) ? (s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`) : '-');
+// a row's runs, the live ones named, and how the others ended: the parts add up to the runs (other: a crash, a killed or a nudged run)
+const nRuns = r => `${r.runs}${r.running ? ' ' + chip('running', r.running + ' live') : ''}`;
+const endsOf = o => `${o.done} done · ${o.stopped} stopped · ${o.handoff} handoff${o.other ? ` · ${o.other} other` : ''}`;
 /** maxPct: the share bar's scale; null = no weekly limit: no such column */
 function spendTable(id, title, note, rows, keys, maxPct) {
   const head = keys.map(k => `<th>${esc(k === 'executor' ? 'agent CLI' : k)}</th>`).join('');
   const body = rows.map(g => `<tr>${keys.map((k, i) => `<td>${i ? esc(g[k]) : `<b>${esc(g[k])}</b>`}</td>`).join('')}
-    <td class="mono">${g.runs}${g.running ? ' ' + chip('running', g.running + ' live') : ''}</td>
+    <td class="mono">${nRuns(g)}</td>
     <td class="small">${g.executors.map(e => chip(exClass(e), e)).join(' ')}</td>
     <td class="mono">${mTok(g.cache_read)}</td><td class="mono">${mTok(g.cache_create)}</td><td class="mono">${mTok(g.input)}</td><td class="mono">${mTok(g.output)}</td>
     ${maxPct === null ? '' : `<td style="width:16%">${fin(g.pct) ? `<span class="mono">${pct2(g.pct)}</span>${meter(g.pct, maxPct)}` : dash}</td>`}
@@ -150,9 +153,9 @@ function tokensView(p, ctx, u) {
 // META-GUARD R1 item 2: where the week's tokens went - per lane + stage, how the runs ended, the merges their work landed in, tokens per merge
 function stageCard(w, plan) {
   if (!w || w.error) return w?.error ? `<div class="tablecard" id="spend-stage"><h3>Lane and stage</h3><div class="small mute">${esc(w.error)}</div></div>` : '';
-  const body = (w.rows || []).map(r => `<tr><td><b>${esc(r.lane)}</b></td><td>${esc(r.stage)}</td><td class="mono">${r.runs}${r.running ? ' ' + chip('running', r.running + ' live') : ''}</td>
+  const body = (w.rows || []).map(r => `<tr><td><b>${esc(r.lane)}</b></td><td>${esc(r.stage)}</td><td class="mono">${nRuns(r)}</td>
     <td class="mono">${mTok(r.tokens?.input)}</td><td class="mono">${mTok(r.tokens?.cache_create)}</td><td class="mono">${mTok(r.tokens?.cache_read)}</td><td class="mono">${mTok(r.tokens?.output)}</td>
-    ${plan ? `<td class="mono">${pcA(r.pct)}</td>` : ''}<td class="small">${r.outcomes.done} done · ${r.outcomes.stopped} stopped · ${r.outcomes.handoff} handoff</td><td class="mono">${r.merged}</td>
+    ${plan ? `<td class="mono">${pcA(r.pct)}</td>` : ''}<td class="small">${endsOf(r.outcomes)}</td><td class="mono">${r.merged}</td>
     <td class="mono small">${r.per_merged ? `${mTok(r.per_merged.cache_read)} cache read · ${mTok(r.per_merged.output)} out${plan && fin(r.per_merged.pct) ? ' · ' + pcA(r.per_merged.pct) : ''}` : dash}</td></tr>`).join('')
     || `<tr><td colspan="${plan ? 11 : 10}" class="mute">No runs in the window.</td></tr>`;
   return `<div class="tablecard" id="spend-stage"><h3>Lane and stage <span class="mute small">${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · ${plural(w.totals.runs, 'run')} · ${!plan ? '' : fin(w.totals.pct) ? pcA(w.totals.pct) + ' of the week · ' : '% of the week not known · '}${plural(w.totals.merged, 'merge')} of their work into main</span></h3>
@@ -257,9 +260,9 @@ const KEY_CLIS = ['claude', 'codex', 'agy'];
 function keysTable(w, plan) {
   if (!w || w.error || !w.models) return '';
   const cli = m => (KEY_CLIS.includes(m.cli) ? m.cli : 'other'), groups = [...KEY_CLIS, 'other'].map(c => [c, w.models.filter(m => cli(m) === c)]).filter(([, ms]) => ms.length);
-  const row = m => `<tr><td><b>${esc(m.key.label ?? '-')}</b></td><td>${m.key.window === '1m' ? '1M' : esc(m.key.window)}</td><td>${esc(m.key.effort ?? '-')}</td><td class="mono">${m.runs}</td>
+  const row = m => `<tr><td><b>${esc(m.key.label ?? '-')}</b></td><td>${m.key.window === '1m' ? '1M' : esc(m.key.window)}</td><td>${esc(m.key.effort ?? '-')}</td><td class="mono">${nRuns(m)}</td>
     <td class="mono">${fin(m.turns) ? int(m.turns) : dash}</td><td class="mono">${fin(m.ctx_mean) ? mTok(m.ctx_mean) : dash}</td><td class="mono">${fin(m.usd) ? $usd(m.usd) : dash}</td>
-    ${plan ? `<td class="mono">${pcA(m.pct)}</td>` : ''}<td class="mono">${fin(m.per_done) ? $usd(m.per_done) : dash}</td><td class="small">${m.outcomes.done} done · ${m.outcomes.stopped} stopped · ${m.outcomes.handoff} handoff</td></tr>`;
+    ${plan ? `<td class="mono">${pcA(m.pct)}</td>` : ''}<td class="mono">${fin(m.per_done) ? $usd(m.per_done) : dash}</td><td class="small">${endsOf(m.outcomes)}</td></tr>`;
   const cols = plan ? 10 : 9, body = groups.map(([c, ms]) => `<tr class="spend-keycli"><td colspan="${cols}">${chip(exClass(c), c)}</td></tr>${ms.map(row).join('')}`).join('')
     || `<tr><td colspan="${cols}" class="mute">No runs in the window.</td></tr>`;
   return `<div class="tablecard" id="spend-keys"><h3>By model version <span class="mute small">each agent CLI's model, context window and effort, ${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · turns and context: the runs' own, not their subagents' · every column: norn usage --week --by model</span></h3>

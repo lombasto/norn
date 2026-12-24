@@ -120,18 +120,18 @@ export default cx => {
   // rows summed over stage (the page groups them by lane, agent CLI and day), the week's lane / stage rows, its top 5, its counts line
   // and its key rows (usage-context S7d: the Agent CLI view lists them under the CLI whose plan runs the model, the catalogue's harness;
   // BUILT_IN, the catalogue usageWeek keys them by); the cross table and the model and $ per lane row were 60 % of the answer, shown nowhere
-  const ROW = ['runs', 'running', 'tokens', 'cache_read', 'cache_create', 'input', 'output', 'pct'];
+  const ROW = ['runs', 'running', 'tokens', 'cache_read', 'cache_create', 'input', 'output', 'pct'], ENDS = ['done', 'stopped', 'handoff', 'other'];
   function costRows(rows) { const m = new Map();
     for (const r of rows) { const k = [r.day, r.lane, r.executor, r.family].join('|'), g = m.get(k);
       if (!g) m.set(k, { ...pick(r, ['day', 'lane', 'executor', 'family']), ...pick(r, ROW) }); else for (const f of ROW) g[f] = g[f] === null && r[f] === null ? null : (g[f] ?? 0) + (r[f] ?? 0); }
     return [...m.values()]; }
   const weekOf = w => (w.error ? w : { window: w.window, totals: pick(w.totals, ['runs', 'pct', 'merged']), counts: { text: w.counts.text },
     rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: r.tokens && pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
-      outcomes: pick(r.outcomes, ['done', 'stopped', 'handoff']), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
+      outcomes: pick(r.outcomes, ENDS), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
     top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'usd', 'cache_read', 'why'])),
     // S1c: the runs' key rows only - the hand / chat sessions (kind hand | chat) are the outside line's split, not a CLI's runs
     models: w.models.filter(m => m.kind === 'run').map(m => ({ key: pick(m.key, ['label', 'window', 'effort']), cli: m.key.model ? modelInfo(BUILT_IN, m.key.model).harness : null,
-      ...pick(m, ['runs', 'turns', 'ctx_mean', 'usd', 'pct', 'per_done']), outcomes: pick(m.outcomes, ['done', 'stopped', 'handoff']) })) });
+      ...pick(m, ['runs', 'running', 'turns', 'ctx_mean', 'usd', 'pct', 'per_done']), outcomes: pick(m.outcomes, ENDS) })) });
   const ENDED = ['done', 'stages', 'stop_rate', 'merged_rate', 'cost_per_done', 'label', 'src'];
   const classesOf = c => (c.error ? c : { open: c.open, inferred_runs: c.inferred_runs, fable: pick(c.fable, ['count', 'runs']),
     byClass: c.byClass.map(r => pick(r, [...ENDED, 'class', 'runs_per_done'])), byClassModel: c.byClassModel.map(r => pick(r, [...ENDED, 'model'])),

@@ -186,24 +186,27 @@ test('/api/usage account headline (META-OPS-R3): never scanned inline - a backgr
 
 // usage-context S7d (RM-a-102): the Agent CLI view lists each CLI's key rows (usageweek cellSum by runKey: model version x window x
 // effort) under the executor table - one row per key, grouped under the CLI whose plan runs that model
-test('Spend: the Agent CLI view shows Opus 5.5 std high and xhigh as two rows under claude', async () => {
+// "3 runs" stood beside "1 done · 0 stopped · 1 handoff": a run that crashed, or that the nudge ended, was in none of the three
+test('Spend: the Agent CLI view shows Opus 5.5 std high and xhigh as two rows under claude; how the runs ended adds up to the runs, there and per stage', async () => {
   const f = await fixture();
   try {
-    const run = (effort, cr) => { const sid = `key-${cr}`, r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'keys', stage: 'S1', model: 'claude-opus-5-5', effort, session_id: sid } });
-      onSession(f, r.id, sid, crOnly(cr)); record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', model: 'claude-opus-5-5' } }); };
-    run('high', 2e6); run('xhigh', 6e6); run('xhigh', 1e6); assert.ok((await f.app.accountRefresh()).ok);
+    const run = (effort, cr, outcome = 'done') => { const sid = `key-${cr}`, r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'keys', stage: 'S1', model: 'claude-opus-5-5', effort, session_id: sid } });
+      onSession(f, r.id, sid, crOnly(cr)); record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome, model: 'claude-opus-5-5' } }); };
+    run('high', 2e6); run('xhigh', 6e6); run('xhigh', 1e6); run('xhigh', 5e5, 'crash'); assert.ok((await f.app.accountRefresh()).ok);
     const d = await loadTab('spend', 'kestrel', getter(f)), w = d.parts[0].week;
     const ks = w.models.filter(m => m.key.label === 'Opus 5.5');
-    assert.deepEqual(ks.map(m => [m.cli, m.key.window, m.key.effort, m.runs]).sort(), [['claude', 'std', 'high', 1], ['claude', 'std', 'xhigh', 2]]);
-    assert.deepEqual(Object.keys(ks[0]).sort(), ['cli', 'ctx_mean', 'key', 'outcomes', 'pct', 'per_done', 'runs', 'turns', 'usd'], 'only what the view shows');
+    assert.deepEqual(ks.map(m => [m.cli, m.key.window, m.key.effort, m.runs]).sort(), [['claude', 'std', 'high', 1], ['claude', 'std', 'xhigh', 3]]);
+    assert.deepEqual(Object.keys(ks[0]).sort(), ['cli', 'ctx_mean', 'key', 'outcomes', 'pct', 'per_done', 'running', 'runs', 'turns', 'usd'], 'only what the view shows');
     const html = renderTab('spend', { ...d, sub: 'cli' }, { project: 'kestrel' }), txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     assert.ok(html.includes('id="spend-executor"') && html.includes('id="spend-keys"'), 'the executor table, then the key rows');
     const keys = html.slice(html.indexOf('id="spend-keys"')), rows = [...keys.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(m => txt(m[1]));
     const at = rows.indexOf('claude'), opus = rows.slice(at + 1).filter(r => r.startsWith('Opus 5.5'));
     assert.ok(at > 0, 'a claude group row: ' + rows.join(' | '));
     assert.equal(opus.length, 2, opus.join(' | '));
-    assert.match(opus.find(r => / high /.test(r)), /^Opus 5\.5 std high 1 /);
-    assert.match(opus.find(r => / xhigh /.test(r)), /^Opus 5\.5 std xhigh 2 .*\$1\.40 .*\$0\.70 2 done/);
+    assert.match(opus.find(r => / high /.test(r)), /^Opus 5\.5 std high 1 .* 1 done · 0 stopped · 0 handoff$/);
+    assert.match(opus.find(r => / xhigh /.test(r)), /^Opus 5\.5 std xhigh 3 .*\$1\.50 .*\$0\.75 2 done · 0 stopped · 0 handoff · 1 other$/);
+    assert.equal(rows.at(-1), '- std - 2 1 live - - - - - 0 done · 1 stopped · 0 handoff', 'the run still at work is named beside the count, as per stage');
+    assert.match(txt(renderTab('spend', { ...d, sub: 'stage' }, { project: 'kestrel' })), / keys S1 4 .*? 3 done · 0 stopped · 0 handoff · 1 other 0 /);
   } finally { await f.done(); }
 });
 
