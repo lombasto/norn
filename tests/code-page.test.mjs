@@ -17,11 +17,11 @@ import { code, codeLoad, CODE_SUBS, mapMessage } from '../engine/dash/pages/code
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mapData } from '../engine/lib/codemapdata.mjs';
-import { drawGraphMap } from '../engine/lib/codemapgraph.mjs';
+import { drawGraphMap, graphMapPage } from '../engine/lib/codemapgraph.mjs';
 import { foldedUse } from './helpers/usestore-fixture.mjs';
 import crypto from 'node:crypto';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { codeAt } from '../engine/lib/codecli.mjs';
+import { codeAt, codeCmd } from '../engine/lib/codecli.mjs';
 import { handOverTime } from '../engine/lib/codetime.mjs';
 import { foldTime } from '../engine/lib/codetimestore.mjs';
 
@@ -242,6 +242,22 @@ test('code-heat S3 codeAt: part=heat carries the top functions (null with no sto
   const ft = (await at('&part=file&file=lib%2Fx.mjs')).time;
   assert.deepEqual([ft.measured, ft.stale, ft.self_us, ft.fns[0][0], ft.lines[0]], [true, false, 200000, 'a', [3, 200000]]);
   assert.equal((await at('&part=file')).time, null, 'no file named: no time');
+});
+
+// the tick starts what was never built though main stands still (codeindex.test.mjs tickCode): the banner said "when the sha moves" above a
+// body that said "the next tick starts it"
+test('nothing built yet: every view, the map\'s frame and `norn code signals` say the next tick starts it, and none that main has to move first', () => {
+  const said = sub => code(base({ sub, index: null, total: null, list: null, days: null, rank: null, map: null, areas: null, summary_switch: 'on' })).replace(/<[^>]+>/g, '');
+  for (const sub of ['files', 'growth', 'heat', 'map']) {
+    assert.match(said(sub), /No code index yet\. norn code history builds it from git; the next tick starts it\./, sub);
+    assert.doesNotMatch(said(sub), /moves|is newer/, sub);
+  }
+  assert.match(said('heat'), /the ranked readings \(`norn code rank --write`; the next tick after the index starts it\)/, 'it ranks the index: one tick later');
+  assert.match(said('map'), /the import-graph map \(`norn code history` or `norn code map` draws it from the code graph; the next tick starts it\)[^]*the areas' inputs \(`norn code summary` reads them; the next tick starts it\)/);
+  const state = path.join(mkTmp('meta-code-none-'), 'state'), err = [];
+  assert.equal(graphMapPage(state).body, 'No graph map yet: `norn code history` draws it (the next tick starts it).');
+  assert.equal(codeCmd(['signals', 'a.mjs', '--state', state], { out: () => {}, err: s => err.push(s), where: f => ({ project: null, state: f.state }) }), 2);
+  assert.deepEqual(err, ['error: code signals: none stored yet (`norn code history` writes them; the next tick starts it)']);
 });
 
 test('K3 Map: the import-graph map in an iframe sandboxed to scripts only on /code-map/; none drawn: the not-built text and no iframe; n/a: the reason', () => {
