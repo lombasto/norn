@@ -238,7 +238,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
     assert.doesNotMatch(s.html, /id="tests-scope"/, 'git history there: no banner');
     assert.match(s.html, /id="tests-adv"[^]*\d\d:\d\d · def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
     const i = await view('impact', 'files:engine/z.mjs,engine/none.mjs');
-    assert.match(i.html, /from impact\.json \(2026-11-19T10:00, abc123\)/);
+    assert.match(i.html, /from impact\.json \(10:00, abc123\)/);
     assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">not in the impact map/);
     assert.match(i.html, /data-act="test-src" data-file="tests\/a\.test\.mjs"/);
     assert.match(i.html, /norn tests for engine\/z\.mjs engine\/none\.mjs/);

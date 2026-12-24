@@ -7,6 +7,8 @@ import { tests, testsLoad, TESTS_CAP } from '../engine/dash/pages/tests.mjs';
 import { fileTable } from '../engine/dash/testparts.mjs';
 import { tukey } from '../engine/dash/widgets.mjs';
 
+process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
+
 const A = 'tests/a.test.mjs::alpha: checks one thing', B = 'tests/b.test.mjs::beta: never ran';
 const GIT = { at: '2026-11-22T10:00:00Z', points: [{ day: '2026-11-21', sha: 'a', tests: 3, test_lines: 40, code_lines: 100, test_files: 2 }, { day: '2026-11-22', sha: 'b', tests: 4, test_lines: 50, code_lines: 100, test_files: 2 }] };
 const base = o => ({ project: 'kestrel', suite: 'node:test', git: GIT, advisories: null, alerts: [], commands: { for: 'norn tests for' }, ...o });
@@ -45,7 +47,7 @@ test('T5 the test detail: its runs newest first, its file\'s sole-guard sources,
 test('T6 Impact: test files by reach and sole guard (the list expands in place); the sources no test reaches, each opens in the viewer', () => {
   const impact = { at: '2026-11-22T09:12:00Z', sha: '1a2b3c4', suite: 'node:test', sources: ['engine/lib/a.mjs', 'engine/lib/b.mjs'] };
   const files = [{ file: 'tests/records.test.mjs', reaches: 41, sole: ['engine/lib/a.mjs'], areas: [['engine/lib', 38], ['engine/dash', 3]] }, { file: 'tests/sync.test.mjs', reaches: 35, sole: [], areas: [['engine/lib', 35]] }];
-  const h = tests(base({ sub: 'impact', impact, lanes: [], picked: null, files, uncovered: ['engine/lib/c.mjs'] }));
+  const h = tests(base({ sub: 'impact', impact, lanes: [], picked: null, files, uncovered: ['engine/lib/c.mjs'] }), { now: Date.parse('2026-11-22T12:00:00Z') });
   assert.match(h, /id="tests-impact-pick"/, 'the pick form stays');
   assert.match(h, /Test files by what they protect <span class="mute small">impact map at 1a2b3c4, 09:12/);
   assert.match(h, /data-label="reaches" class="num">41<\/td><td data-label="sole guard of" class="num"><details class="tsole"><summary>1<\/summary><div><button[^>]*data-file="engine\/lib\/a\.mjs"[^]*engine\/lib \(38\), engine\/dash \(3\)/);
@@ -98,6 +100,23 @@ test('CI times: CI last (time + result, its tooltip says setup and teardown are 
   assert.match(tests(base({ sub: 'suite', list: LIST, case_id: A, case: { ...c, ci: null } })), /no CI run read for it/);
 });
 
+test('every time on the page is the reader\'s: at 20:00 in UTC-6 an index of 01:01Z is from 19:01 today, never from tomorrow', () => {
+  const at = '2026-12-24T01:01:13Z', page = o => tests(base(o), { now: Date.parse('2026-12-24T02:00:00Z') });
+  const c = { ...row(A), runner: 'node:test', median: 12, max: 12, fails: 0, runs: [{ at, run: 'RUN-a-17', ms: 12, ok: true }], reaches: [], sole: [], alerts: [],
+    ci: { count: 1, median: 12, max: 12, fails: 0, runs: [{ at: '2026-12-21T20:00:00Z', ms: 12, ok: true, run: 12, sha: '12abcdef99', branch: 'main', event: 'push' }] } };
+  process.env.TZ = 'America/Chicago';
+  try {
+    const suite = page({ sub: 'suite', list: { ...LIST, at }, case_id: A, case: c });
+    assert.match(suite, /index at abc123, 19:01 · last, median and runs/);
+    assert.match(suite, /id="tests-case-runs"><li><span class="small mute">19:01<\/span>/);
+    assert.match(suite, /id="tests-case-ci"><li><span class="small mute">12-21 14:00<\/span>/);
+    const impact = page({ sub: 'impact', impact: { at, sha: '1a2b3c4', suite: 'node:test', sources: ['engine/lib/a.mjs'] }, lanes: [], picked: null, files: [], uncovered: [] });
+    assert.match(impact, /from impact\.json \(19:01, 1a2b3c4\)/);
+    assert.match(impact, /impact map at 1a2b3c4, 19:01 · per test file/);
+    assert.match(page({ sub: 'runtime', rows: [], words: '', settings: [], medians: [], case_days: 7, ci_main: { run: 12, sha: '12abcdef99', branch: 'main', at: '2026-12-21T20:00:00Z', cases: 2, ms: 12, fails: 0, slow: [], files: [] } }), /run 12 · 12abcdef9 · 12-21 14:00 · 2 cases/);
+  } finally { process.env.TZ = 'UTC'; }
+});
+
 test('no time at all: one line says why in place of the rows (a filter still lists them); Run time leads with the last CI run of main', () => {
   const why = 'no run recorded: this project\'s suite runs in GitHub CI and its workflow uploads no junit artifact (3 run(s) read, none with a norn-junit artifact: docs/TESTING.md, Test times from CI)';
   const h = tests(base({ sub: 'suite', list: { ...LIST, none: why, rows: [row(A), row(B)] } }));
@@ -108,7 +127,7 @@ test('no time at all: one line says why in place of the rows (a filter still lis
     slow: [{ id: A, label: 'alpha: checks one thing', file: 'tests/a.test.mjs', ms: 61000, ok: true }], files: [{ file: 'tests/test_slow.py', ms: 300000, cases: 40 }] };
   const r = tests(base({ sub: 'runtime', rows: [], words: 'policy.tests: mode light', settings: [], medians: [], case_days: 7, ci_main }), { now: Date.parse('2026-11-23T00:00:00Z') });
   assert.ok(r.indexOf('id="tests-ci-main"') < r.indexOf('id="tests-runtime"'), 'first in the view');
-  assert.match(r, /Last CI run of main <span class="mute small">run 12 · 12abcdef9 · 2026-11-22 14:00 · 1,087 cases, 1200 s of case time · the runner's times \(setup and teardown included\), slowest first/);
+  assert.match(r, /Last CI run of main <span class="mute small">run 12 · 12abcdef9 · 11-22 14:00 · 1,087 cases, 1200 s of case time · the runner's times \(setup and teardown included\), slowest first/);
   assert.match(r, /id="tests-ci-files"[^]*tests\/test_slow.py[^]*300 s[^]*40/);
   assert.match(r, /id="tests-ci-cases"[^]*data-id="tests\/a\.test\.mjs::alpha: checks one thing"[^]*61 s/);
   assert.doesNotMatch(tests(base({ sub: 'runtime', rows: [], words: '', settings: [], medians: [], case_days: 7, ci_main: null }), { now: 0 }), /tests-ci-main/);

@@ -14,7 +14,7 @@
 //              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason. Under it a card per area: what it is for, as a
 //              model wrote it from the headers (code-heat S11, lib/codesummary.mjs), each sentence's sources opening the file drawer.
 // No index yet: the parts say what writes it, never a number. Click handlers are data-act names (SHELL wires them).
-import { esc, fin, int, chip, filterChips } from '../cells.mjs';
+import { esc, fin, int, chip, fmtTime, fmtDate, filterChips } from '../cells.mjs';
 import { timeChart, outliers } from '../widgets.mjs';
 import { pickSub, subviewPage } from '../subviews.mjs';
 import { fileTable, codeView, codeHead } from '../testparts.mjs';
@@ -60,13 +60,13 @@ const checkRow = cs => (cs?.length ? `<p class="small" id="code-check">rank chec
 // the size of what the folder filter matched (lib/codeindex.mjs sizeOf): an index without tokens says not built yet
 const sizeWords = s => `${int(s.files)} files · ${int(s.lines)} lines · ${fin(s.tokens) ? `${tk(s.tokens)} tokens · ${int(s.per_line)} tokens a line · tests ${int(s.tests_pct)} % · ${xw(s.w1m)} x a 1M window, ${xw(s.w200k)} x 200k` : `tokens ${TOK_NOT_YET}`}`;
 const sizeRow = s => (s ? `<p class="small" id="code-size">${esc(sizeWords(s))}</p>` : '');
-function codeFiles(d) {
+function codeFiles(d, { now } = {}) {
   const l = d.list;
   if (!l) return `<div class="card" id="code-files">${notYet('the file index')}</div>`;
   const sorts = filterChips('sort', SORTS.map(([k, text]) => ({ act: 'code-sort', data: { sort: k }, on: l.sort === k, text })));
   const folder = `<select id="code-folder" data-act="code-folder" aria-label="folder"><option value=""${l.folder ? '' : ' selected'}>all</option>${l.folders.map(([f, n]) => `<option value="${esc(f)}"${l.folder === f ? ' selected' : ''}>${esc(f)} (${int(n)})</option>`).join('')}</select>`;
   const more = l.matched > l.shown ? ` · <button class="lnk" data-act="code-more" data-limit="${l.shown + CODE_CAP}">show more</button>` : '';
-  return `<div class="tablecard" id="code-files"><h3>Every file <span class="mute small">${int(l.matched)}${l.folder ? ` in ${esc(l.folder)}/` : ''} · index at ${esc(d.index?.sha ?? '?')}, ${esc(String(d.index?.at ?? '').slice(0, 16))} · importance = the Borda rank of fan-in and churn; fix first = of churn, fan-in and fixes${fixRank(l.fixes)}</span></h3>
+  return `<div class="tablecard" id="code-files"><h3>Every file <span class="mute small">${int(l.matched)}${l.folder ? ` in ${esc(l.folder)}/` : ''} · index at ${esc(d.index?.sha ?? '?')}, ${fmtTime(d.index?.at, now)} · importance = the Borda rank of fan-in and churn; fix first = of churn, fan-in and fixes${fixRank(l.fixes)}</span></h3>
     <div class="tbar">${folder}${sorts}</div>
     ${sizeRow(l.size)}${checkRow(l.checks)}
     ${l.rows.length ? fileTable(l.rows, COLS, { sort: { key: l.sort }, act: 'code-file', id: 'code-rows' }) : '<p class="small mute" style="padding:0 12px">no file in this folder</p>'}
@@ -139,15 +139,16 @@ function codeGrowth(d) {
 
 // ---- Heat ----
 // code-heat S3 (PLAN-code-heat 1.6): "Where the time goes" heads the view: the top functions by self time of the last 7 days' profiles
-// (codetimestore.mjs timeTop, through codeAt); no store is words, never a zero. A share is over its own kind's busy time.
+// (codetimestore.mjs timeTop, through codeAt); no store is words, never a zero. A share is over its own kind's busy time. The window's
+// days are whole UTC days, and in the evening west of Greenwich its last one is the reader's tomorrow: the line names none of them.
 const TIME_COLS = [{ key: 'name', label: 'function', html: r => fileBtn(r.name) }, { key: 'file', label: 'file', html: r => fileBtn(`${r.file}:${r.line}`) },
   { key: 'self', label: 'self', num: true, html: r => amount(r.self_us, r.unit) }, { key: 'total', label: 'total', num: true, html: r => amount(r.total_us, r.unit) },
   { key: 'share', label: 'share of busy', num: true, html: r => (fin(r.share) ? `${(100 * r.share).toFixed(1)} %` : NA) }];
 const kindWords = ([k, K]) => `${k}: ${int(K.profiles)} profile${K.profiles === 1 ? '' : 's'}, busy ${amount(K.busy_us, K.unit, sec)} `
   + (K.unit === 'samples' ? '(no sampling rate given: shares only)' : `against idle ${sec(K.idle_us)}, measured ${K.counted ? 'while the call counters are on' : 'with the call counters off'}`);
-function codeTime(t) {
+function codeTime(t, now) {
   if (!t) return '<div class="card" id="code-heat-time"><p class="small mute" style="padding:0 12px">Where the time goes: not measured yet (`norn code time`)</p></div>';
-  const head = `${Object.entries(t.kinds).map(kindWords).join('; ')} · the last ${int(t.window.days)} days (${t.window.from} to ${t.window.to}), as of ${String(t.as_of).slice(0, 16).replace('T', ' ')} · share = self time over the kind's busy time`;
+  const head = `${Object.entries(t.kinds).map(kindWords).join('; ')} · the last ${int(t.window.days)} days, as of ${fmtTime(t.as_of, now)} · share = self time over the kind's busy time`;
   return `<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">${esc(head)}</span></h3>${t.fns.length ? fileTable(t.fns.map(r => ({ ...r, unit: t.kinds[r.kind].unit })), TIME_COLS, { act: 'code-file', id: 'code-heat-time-rows' }) : '<p class="small mute" style="padding:0 12px">no function of the project measured</p>'}</div>`;
 }
 // code-heat S7 (PLAN-code-heat 3.4): the stored rank's rows with a reading (codeAt cuts the rest), one row per file; "not measured" is
@@ -160,31 +161,31 @@ const proof = r => [r.readings.includes('split') && r.hot_fns.length ? `hot: ${r
 const RANK_COLS = [{ key: 'file', label: 'file', html: r => `${fileBtn(r.file)} ${r.readings.map(k => chip(READ_CLS[k], k)).join(' ')}` }, { key: 'lines', label: 'lines', num: true, html: r => int(r.lines) },
   { key: 'use', label: 'use', html: useWords }, { key: 'fixes', label: 'fixes 90 d', num: true, html: r => (r.change?.fixes ? int(r.change.fixes.n_90d) : notMeasured()) }, { key: 'proof', label: 'proof', html: proof }];
 // the title line: what was measured, since when, and the files not measured with the reasons (most first, as rank.json keeps them)
-function rankWords(R) {
+function rankWords(R, now) {
   const m = R.measured, runs = m.use ? Object.values(m.use.runs).reduce((a, b) => a + b, 0) : 0, why = Object.entries(m.why).map(([w, n]) => `${int(n)} ${w}`).join(', ');
-  return [`${int(m.files)} files measured at ${R.commit}, as of ${String(R.as_of).slice(0, 16).replace('T', ' ')}`, m.use ? `use since ${m.use.since} (${int(m.use.days)} days, ${int(runs)} runs)` : 'use: not measured',
+  return [`${int(m.files)} files measured at ${R.commit}, as of ${fmtTime(R.as_of, now)}`, m.use ? `use since ${m.use.since} (${int(m.use.days)} days, ${int(runs)} runs)` : 'use: not measured',
     m.time ? `time since ${m.time.since}` : 'time: not measured', `${int(m.not_measured)} files not measured${why ? ` (${why})` : ''}`].join(' · ');
 }
-function codeRank(d) {
+function codeRank(d, now) {
   const R = d.rank;
   if (!R) return '<div class="card" id="code-heat-rank"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the ranked readings <span class="mute">(`norn code rank --write`; the tick starts it when an input is newer)</span></p></div>';
   const on = READINGS.includes(d.reading) ? d.reading : null, hit = on ? R.rows.filter(r => r.readings.includes(on)) : R.rows, shown = hit.slice(0, d.limit || CODE_CAP);
   const chips = filterChips('reading', [{ act: 'code-reading', data: { reading: '' }, on: !on, text: 'all', n: R.rows.length }, ...READINGS.map(k => ({ act: 'code-reading', data: { reading: k }, on: on === k, text: k, n: R.rows.filter(r => r.readings.includes(k)).length }))]);
   const more = hit.length > shown.length ? ` · <button class="lnk" data-act="code-more" data-limit="${shown.length + CODE_CAP}">show more</button>` : '';
-  return `<div class="tablecard" id="code-heat-rank"><h3>Ranked <span class="mute small">${esc(rankWords(R))} · docs/code-rank.md</span></h3><div class="tbar">${chips}</div>
+  return `<div class="tablecard" id="code-heat-rank"><h3>Ranked <span class="mute small">${esc(rankWords(R, now))} · docs/code-rank.md</span></h3><div class="tbar">${chips}</div>
     ${shown.length ? fileTable(shown, RANK_COLS, { act: 'code-file', id: 'code-heat-rank-rows' }) : '<p class="small mute" style="padding:0 12px">no file has this reading</p>'}
     <p class="small mute" style="padding:0 12px">showing ${int(shown.length)} of ${int(hit.length)}${more}</p></div>`;
 }
 // code-heat S7: the profiler sessions a person started (`norn code time run`, codetimestore.mjs sessionsAt), newest first; no such part: not drawn
-const SESS_COLS = [{ key: 'at', label: 'date', html: r => esc(String(r.at).slice(0, 16).replace('T', ' ')) }, { key: 'cmd', label: 'command', html: r => fileBtn(r.cmd) },
+const sessCols = now => [{ key: 'at', label: 'date', html: r => fmtTime(r.at, now) }, { key: 'cmd', label: 'command', html: r => fileBtn(r.cmd) },
   { key: 'seconds', label: 'seconds', num: true, html: r => `${int(Math.round(r.seconds))} s` },
   { key: 'top', label: 'top function', html: r => (r.top ? `${fileBtn(r.top[1])} <span class="small mute">${esc(`${r.top[0]}:${r.top[2]}`)} · ${ms(r.top[3])} self</span>` : '<span class="mute">none</span>') },
   { key: 'file', label: 'profile', html: r => fileBtn(r.file) }];
-const codeSessions = ss => (!ss ? '' : `<div class="tablecard" id="code-heat-sessions"><h3>Sessions <span class="mute small">the profiles of norn code time run, newest first</span></h3>${ss.length ? fileTable(ss, SESS_COLS, { id: 'code-heat-sessions-rows' })
+const codeSessions = (ss, now) => (!ss ? '' : `<div class="tablecard" id="code-heat-sessions"><h3>Sessions <span class="mute small">the profiles of norn code time run, newest first</span></h3>${ss.length ? fileTable(ss, sessCols(now), { id: 'code-heat-sessions-rows' })
   : '<p class="small mute" style="padding:0 12px">none yet (<span class="mono">norn code time run --seconds 30 -- dash</span>)</p>'}</div>`);
 const OUT = [['size', 'Biggest', 'lines now'], ['growth', 'Fastest growing', 'lines added over 26 weeks'], ['churn', 'Most churned', 'lines added + deleted in 90 days']];
-function codeHeat(d) {
-  const head = codeTime(d.time) + codeRank(d) + codeSessions(d.sessions);
+function codeHeat(d, { now } = {}) {
+  const head = codeTime(d.time, now) + codeRank(d, now) + codeSessions(d.sessions, now);
   if (!d.index) return `${head}<div class="card" id="code-heat-index">${notYet('the outlier lists')}</div>`;
   return head + OUT.map(([k, title, what]) => `<div class="tablecard" id="code-heat-${k}"><h3>${esc(title)} <span class="mute small">${esc(what)} · past the fence = an outlier (Q3 + 1.5 IQR)</span></h3>
     ${outliers(d[k] || [], { fmt: int, unit: 'lines', top: 10, id: `code-heat-${k}-chart`, act: 'code-file' }) || '<p class="small mute" style="padding:0 12px">no file</p>'}</div>`).join('');
@@ -194,11 +195,11 @@ function codeHeat(d) {
 // no dashboard cookie or API ----
 // the frame follows the dashboard's theme: index.html puts the class light or dark on <html> (neither: the system's); node renders 'system'
 const mapTheme = () => (typeof document === 'undefined' ? 'system' : ['light', 'dark'].find(t => document.documentElement.classList.contains(t)) ?? 'system');
-function codeMap(d) {
+function codeMap(d, { now } = {}) {
   const g = d.map;
   if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the tick starts it when HEAD moves)</span></p></div>' + areaCards(d);
   if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>${areaCards(d)}`;
-  return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${esc(String(g.at).slice(0, 16))} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use${g.use?.where ? ` on ${esc(g.use.where)}` : ''} · click one: what depends on it</p>
+  return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${fmtTime(g.at, now)} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use${g.use?.where ? ` on ${esc(g.use.where)}` : ''} · click one: what depends on it</p>
     <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>${areaCards(d)}`;
 }
 // code-heat S11 (PLAN-code-heat 4.5-4.7): under the map's frame a card per area (codesummary.mjs readAreas, largest first): the model's text
@@ -207,15 +208,14 @@ function codeMap(d) {
 // a text another home wrote (a.home, its copy read at this hash) says which home
 const PART_WORD = { for: 'For', owns: 'Owns', callers: 'Called by' };
 const srcLink = ([f, a, b]) => `<button type="button" class="lnk mono small csrc" data-act="code-file" data-id="${esc(f)}">${esc(`${f}:${a}-${b}`)}</button>`;
-const dayOf = t => esc(String(t ?? '?').slice(0, 10));
 function areaCard(a, on) {
   const pin = a.pinned, said = pin ? `<p class="small cstext">${esc(pin.text)}</p>`
     : (a.sentences || []).map(s => `<p class="small cstext"><b>${esc(PART_WORD[s.part] ?? s.part)}</b> ${esc(s.text)} ${s.sources.map(srcLink).join(' ')}</p>`).join('');
   const at = a.home ? ` at home ${esc(a.home)}` : '';
-  const line = a.state === 'fresh' ? `written ${dayOf(a.at)} at <span class="mono">${esc(String(a.commit ?? '?').slice(0, 12))}</span> by ${esc(a.model ?? '?')}${at}`
-    : a.state === 'stale' ? `${chip('warn', 'stale')} written before the last changes: ${fin(a.changed) ? int(a.changed) : 'some'} files' headers or exports changed since ${dayOf(a.at)}`
+  const line = a.state === 'fresh' ? `written ${fmtDate(a.at)} at <span class="mono">${esc(String(a.commit ?? '?').slice(0, 12))}</span> by ${esc(a.model ?? '?')}${at}`
+    : a.state === 'stale' ? `${chip('warn', 'stale')} written before the last changes: ${fin(a.changed) ? int(a.changed) : 'some'} files' headers or exports changed since ${fmtDate(a.at)}`
       : a.state === 'missing' ? `not written yet · <span class="mono">norn code summary write ${esc(a.id)}</span>${on ? '' : ' · summaries are off (policy.code.summary)'}`
-        : `written by a person on ${dayOf(pin?.at)}${at}${a.state === 'pinned-stale' ? ` · ${chip('warn', 'changed')} the area changed since: check it` : ''}`;
+        : `written by a person on ${fmtDate(pin?.at)}${at}${a.state === 'pinned-stale' ? ` · ${chip('warn', 'changed')} the area changed since: check it` : ''}`;
   const fix = !pin && a.sentences?.length ? `<p class="small mute">wrong? fix the header it cites, or <span class="mono">norn code summary pin ${esc(a.id)} --file &lt;f&gt;</span></p>` : '';
   return `<div class="card csum" data-area="${esc(a.id)}"><h3><span class="mono">${esc(a.id)}</span> <span class="mute small">${int(a.files)} files · ${int(a.lines)} lines</span></h3>${said}<p class="small mute">${line}</p>${fix}</div>`;
 }
@@ -240,10 +240,10 @@ export function mapMessage(e, frameWindow) {
 }
 
 const CODE_PART = { files: codeFiles, growth: codeGrowth, heat: codeHeat, map: codeMap };
-/** the Code page: d = codeLoad's answer (the summary + the open view's part + the open file) */
-export function code(d) {
+/** the Code page: d = codeLoad's answer (the summary + the open view's part + the open file), ctx: { now } */
+export function code(d, ctx = {}) {
   const lead = d.index ? '' : '<div class="banner" id="code-scope">No code index yet. <span class="mono">norn code history</span> builds it from git; the tick starts it when the sha moves.</div>';
-  return subviewPage('code', { title: 'Code', lead, numbers: codeNumbers(d), views: CODE_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : CODE_PART[d.sub](d) + codeFile(d) });
+  return subviewPage('code', { title: 'Code', lead, numbers: codeNumbers(d), views: CODE_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : CODE_PART[d.sub](d, ctx) + codeFile(d) });
 }
 /** the page's data: the summary, the open view's part (Files: its cap, sort and folder) and the open file (ctx.file, the URL's &file=):
  *  its part (its time as file_time, what it is for as file_meaning) and its text (/api/source; a refusal becomes source.error) */

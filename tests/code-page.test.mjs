@@ -26,6 +26,7 @@ import { handOverTime } from '../engine/lib/codetime.mjs';
 import { foldTime } from '../engine/lib/codetimestore.mjs';
 
 test.after(cleanTmp);
+process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
 const WEEKS = Array.from({ length: 26 }, (_, i) => new Date(Date.parse('2026-05-29T12:00:00Z') + i * 7 * 86400e3).toISOString().slice(0, 10));
 const ramp = (a, b) => WEEKS.map((_, i) => Math.round(a + (b - a) * i / 25));
@@ -107,7 +108,7 @@ test('K4 Heat: the three outlier lists, size, growth and churn charts; the overs
 });
 
 // code-heat S3: where the time goes (codetimestore.mjs), as /api/code?part=heat returns it
-const TIME = { window: { days: 7, from: '2026-11-26', to: '2026-12-02' }, as_of: '2026-12-02T11:30:00.000Z',
+const HEAT_NOW = Date.parse('2026-12-02T12:00:00Z'), TIME = { window: { days: 7, from: '2026-11-26', to: '2026-12-02' }, as_of: '2026-12-02T11:30:00.000Z',
   kinds: { dash: { profiles: 12, wall_us: 34200000, idle_us: 30000000, busy_us: 4200000, counted: true, interval_us: 10000 } },
   fns: [{ kind: 'dash', file: 'engine/dash/server.mjs', name: 'route', line: 2280, self_us: 900000, total_us: 2100000, share: 900000 / 4200000 },
     { kind: 'dash', file: 'engine/lib/records.mjs', name: 'loadState', line: 40, self_us: 300000, total_us: 1500000, share: 300000 / 4200000 }] };
@@ -116,9 +117,9 @@ test('code-heat S3 Heat: "Where the time goes" heads the view, the top functions
   const card = none.match(/<div class="card" id="code-heat-time">[^]*?<\/div>/)?.[0];
   assert.ok(card, 'the card is there with no store'); assert.ok(none.indexOf('id="code-heat-time"') < none.indexOf('id="code-heat-size"'), 'it heads the view');
   assert.match(card, /not measured yet \(`norn code time`\)/); assert.doesNotMatch(card.replace(/<[^>]*>/g, ''), /\d/, 'never a zero');
-  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: TIME }));
+  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: TIME }), { now: HEAT_NOW });
   assert.ok(h.indexOf('id="code-heat-time"') < h.indexOf('id="code-heat-size"'));
-  assert.match(h, /<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days \(2026-11-26 to 2026-12-02\), as of 2026-12-02 11:30 · share = self time over the kind&#39;s busy time<\/span><\/h3>/);
+  assert.match(h, /<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days, as of 11:30 · share = self time over the kind&#39;s busy time<\/span><\/h3>/);
   assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="function"><span class="mono small">route<\/span><\/td><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs:2280<\/span><\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td><td data-label="share of busy" class="num">21\.4 %<\/td><\/tr><tr data-act="code-file" data-id="engine\/lib\/records\.mjs"/);
   assert.match(code(base({ sub: 'heat', time: { ...TIME, kinds: { dash: { ...TIME.kinds.dash, counted: false } } } })), /measured with the call counters off/);
   assert.match(code(base({ sub: 'heat', index: null, total: null, time: TIME })), /id="code-heat-time"[^]*route[^]*id="code-heat-index"[^]*not built yet/, 'no index: the time still shows');
@@ -152,10 +153,10 @@ const RANKED = { v: 1, commit: 'abc123def456', as_of: '2026-12-02T10:00:00.000Z'
 const SESS = [{ file: 'C:/s/state/code/time/sessions/2026-12-02T09-00-00-dash.cpuprofile', at: '2026-12-02T09:00:00.000Z', cmd: 'dash', seconds: 30, busy_us: 4000000, top: ['engine/dash/server.mjs', 'route', 2280, 900000, 2100000] }];
 test('code-heat S7 Heat: the time, the ranked readings (chips, use in words, proof), the sessions, then the outlier lists; no rank: not built yet', () => {
   const pts = v => Array.from({ length: 9 }, (_, i) => ({ id: `engine/m${i}.mjs`, label: `engine/m${i}.mjs`, value: v + i }));
-  const h = code(base({ sub: 'heat', size: pts(100), growth: pts(10), churn: pts(40), time: TIME, rank: RANKED, sessions: SESS }));
+  const h = code(base({ sub: 'heat', size: pts(100), growth: pts(10), churn: pts(40), time: TIME, rank: RANKED, sessions: SESS }), { now: HEAT_NOW });
   const at = id => h.indexOf(`id="${id}"`);
   assert.ok(at('code-heat-time') >= 0 && at('code-heat-time') < at('code-heat-rank') && at('code-heat-rank') < at('code-heat-sessions') && at('code-heat-sessions') < at('code-heat-size'), 'time, ranked, sessions, then the outlier lists');
-  assert.match(h, /id="code-heat-rank"><h3>Ranked <span class="mute small">235 files measured at abc123def456, as of 2026-12-02 10:00 · use since 2026-11-01 \(31 days, 2,140 runs\) · time: not measured · 809 files not measured \(380 a test, 74 no counted process imports it\)/);
+  assert.match(h, /id="code-heat-rank"><h3>Ranked <span class="mute small">235 files measured at abc123def456, as of 10:00 · use since 2026-11-01 \(31 days, 2,140 runs\) · time: not measured · 809 files not measured \(380 a test, 74 no counted process imports it\)/);
   const tr = f => h.match(new RegExp(`<tr data-act="code-file" data-id="${f.replace(/[./]/g, '\\$&')}"[^]*?</tr>`))?.[0] ?? '';
   assert.match(tr('engine/lib/policy.mjs'), /chip[^"]*">split<[^]*900[^]*called in 3 of 2,140 runs[^]*loadPolicy[^]*specPolicy/, 'split: its hot functions');
   assert.match(tr('engine/lib/old.mjs'), /chip[^"]*">delete<[^]*300[^]*called in 0 of 2,140 runs/);
@@ -289,6 +290,22 @@ test('RM-a-93 S3 Map: the Map card\'s line says both computers when a copy was j
   assert.match(cards['engine/lib'], /written 2026-12-01 at <span class="mono">abc123def456<\/span> by claude-sonnet-5-5 at home b/);
   assert.match(cards.app, /written by a person on 2026-11-30 at home b/);
   assert.doesNotMatch(cards['engine/dash'], /at home/, 'this home\'s own text names no home');
+});
+
+test('every time on the page is the reader\'s: at 20:00 in UTC-6 an index of 01:01Z is from 19:01 today, never from tomorrow', () => {
+  const at = '2026-12-24T01:01:13Z', page = o => code(base({ index: { at, sha: 'abc123def456' }, ...o }), { now: Date.parse('2026-12-24T02:00:00Z') });
+  process.env.TZ = 'America/Chicago';
+  try {
+    assert.match(page({ sub: 'files', list: LIST }), /index at abc123def456, 19:01 · importance/);
+    const heat = page({ sub: 'heat', size: [], growth: [], churn: [], time: { ...TIME, window: { days: 7, from: '2026-12-18', to: '2026-12-24' }, as_of: at }, rank: { ...RANKED, as_of: '2026-12-23T05:46:00Z' }, sessions: [{ ...SESS[0], at: '2026-12-23T05:30:00Z' }] });
+    assert.match(heat, /the last 7 days, as of 19:01 · share/);
+    assert.match(heat, /files measured at abc123def456, as of 12-22 23:46 · use/);
+    assert.match(heat, /<td data-label="date">12-22 23:30<\/td>/);
+    const map = page({ sub: 'map', map: { at, sha: 'abc123def456', commit: SA, files: 783, areas: 21, bands: 60, edges: 2400, na: null }, areas: [{ ...SUMS[1], at }], summary_switch: 'on' });
+    assert.match(map, /import-graph map at <span class="mono">abc123def456<\/span>, 19:01 · 783 files/);
+    assert.match(map, /written 2026-12-23 at <span class="mono">/);
+    assert.doesNotMatch(heat + map, /2026-12-24/);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('code-heat S11 codeAt: part=map carries the areas of the stored inputs (readAreas) and the switch', async () => {
