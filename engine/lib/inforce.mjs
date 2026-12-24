@@ -25,13 +25,16 @@ const fixerDone = f => f.ran.length >= f.approved && !f.waiting.length && !f.run
 
 /** the active orders that are over at `now` (ms), of the folded items ({ id: item } or a list) -> Map id -> why, in words */
 export function ordersOver(items, now) {
-  const all = Object.values(items || {}), open = new Map(), out = new Map();   // open: a lane's name -> a lane of that name, of any home, is not archived
+  const all = Object.values(items || {}), lanes = new Map(), out = new Map();   // lanes: a lane's name -> the lanes of that name, one a home
+  for (const i of all) if (i.kind === 'lane') { const n = bareLane(i.id); lanes.set(n, [...(lanes.get(n) ?? []), i]); }
+  // open at some home - but for a lane another home took over (its lane of that name was made after the first one's last record): that home alone says whether it goes on. Home a was paused with
+  // its lanes open, home b landed and archived four of them, and six orders to them still read as binding (23 December)
+  const open = n => lanes.get(n)?.some((x, _, xs) => x.state !== 'archived' && !xs.some(y => Date.parse(y.created) > Date.parse(x.updated)));
   let fixer = null;   // the items on the fixer's lanes, taken out once: every Fix all goes over them more than once
-  for (const i of all) if (i.kind === 'lane') { const n = bareLane(i.id); open.set(n, open.get(n) || i.state !== 'archived'); }
   for (const d of all) if (d.kind === 'directive' && d.state === 'active') {
     const { expires_utc: end, scope, fixall } = d.data ?? {};
     if (end && Date.parse(end) <= now) out.set(d.id, `ran out ${String(end).slice(0, 10)}`);
-    else if (scope?.length && scope.every(s => open.get(bareLane(s)) === false)) out.set(d.id, scope.length === 1 ? `its lane ${bareLane(scope[0])} is archived` : 'its lanes are archived');
+    else if (scope?.length && scope.every(s => open(bareLane(s)) === false)) out.set(d.id, scope.length === 1 ? `its lane ${bareLane(scope[0])} is archived` : 'its lanes are archived');
     else if (fixall && fixerDone(fixOrder(d, fixer ??= all.filter(i => String(i.data?.lane ?? '').startsWith('fixall'))))) out.set(d.id, 'its fixer runs are done, their results decided');
   }
   return out;

@@ -14,7 +14,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 
 const NOW = Date.parse('2026-12-22T12:00:00Z');
 const dir = (id, data = {}, state = 'active') => ({ id, kind: 'directive', state, created: '2026-12-01T00:00:00Z', data: { text: `text of ${id}`, via: 'chat', ...data }, history: [] });
-const lane = (id, state) => ({ id, kind: 'lane', state, data: {} });
+const lane = (id, state, created, updated) => ({ id, kind: 'lane', state, created, updated, data: {} });
 const fold = (...xs) => Object.fromEntries(xs.map(x => [x.id, x]));
 
 test('the rule: an order is over once its expiry passed or every lane it was given to is archived; everything else that is active binds', () => {
@@ -44,6 +44,15 @@ test('a Fix all is over once the fixer runs its taps approved have ended and eac
     'binds: no run yet, a run at work, a result that waits on its card, a second approved run to come, a crash (the tick starts it again), a lost run (it may come back)');
   items['DEC-7'] = dec('DEC-7', { lane: 'fixall', rest_of: 'DIR-4', runs: 1 });
   assert.equal(ordersOver(items, NOW).size, 0, 'the owner sends the fixer for the rest');
+});
+
+// Home a was paused on 12 December with its lanes open. Home b had taken four of them over, landed and archived them, and six orders to them still stood under "Your standing orders" (23 December)
+test('the rule over two homes: a lane another home took over is open or archived as that home has it, not as the old copy of the first one says', () => {
+  const at = d => `2026-12-${d}T12:00:00Z`, of = (...ls) => ordersInForce(fold(...ls, dir('DIR-1', { scope: ['x'] })), NOW).length === 1;
+  assert.equal(of(lane('L:a/x', 'parked', at('01'), at('04')), lane('L:b/x', 'archived', at('05'), at('12'))), false, 'taken over, then archived there');
+  assert.equal(of(lane('L:a/x', 'active', at('01'), at('04')), lane('L:b/x', 'active', at('05'), at('12'))), true, 'taken over and open there');
+  assert.equal(of(lane('L:a/x', 'archived', at('01'), at('20')), lane('L:b/x', 'active', at('05'), at('12'))), true, 'the first home archives its old copy later: the lane goes on');
+  assert.equal(of(lane('L:a/x', 'active', at('01'), at('20')), lane('L:b/x', 'archived', at('05'), at('12'))), true, 'the first home took it up again');
 });
 
 test('the readers: a new order that says the same as one that is over is no duplicate; DIRECTIVES.md lists what is over apart, with the reason', () => {
