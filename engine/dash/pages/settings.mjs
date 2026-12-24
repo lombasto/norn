@@ -317,10 +317,10 @@ function syncPane(x, d, ctx = {}) {
     const st = s.home ? chip('ok', `home ${s.home}`) : chip('idle', 'solo');
     const pub = s.stopped ? chip('bad', `stopped: ${s.stopped}`) : s.head ? `published ${esc(String(s.head).slice(0, 8))}${s.pushed ? ' · pushed' : ' · not pushed yet'}` : 'nothing published yet';
     const fetched = s.fetch_error ? chip('bad', `fetch failed: ${s.fetch_error}`) : s.fetched_at ? `fetched ${esc(fmtTime(s.fetched_at))}` : 'not fetched yet';
-    const lag = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">${lastRec(h, ctx.now)}${h.ahead_s ? ` · its clock is ${esc(span(h.ahead_s))} ahead` : ''}</span></li>`).join('');
+    const others = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">${lastRec(h, ctx.now)}${h.ahead_s ? ` · its clock is ${esc(span(h.ahead_s))} ahead` : ''}</span></li>`).join('');
     return wrap(`<div class="sl"><b>This machine</b> <span class="tag">machine</span> ${st} ${s.doorbell ? chip('ok', 'doorbell on') : chip('idle', 'doorbell off')}
       <span class="help">${s.home ? `${pub} · ${fetched}` : 'Solo: this project is built on this machine only. Set up / join below makes it a home.'}</span>
-      ${lag ? `<ul class="small">${lag}</ul>` : ''}${s.home ? computers(s, { ...ctx, project: d.project }) : ''}</div>
+      ${others ? `<ul class="small">${others}</ul>` : ''}${s.home ? computers(s, { ...ctx, project: d.project }) : ''}</div>
      <div class="sc sync-form"><label>Ledger remote <input type="text" id="sync-remote" value="${esc(s.remote ?? '')}" placeholder="URL of your private ledger repo" autocomplete="off" spellcheck="false"${s.home_id ? ' disabled title="one ledger repo: move it by hand (docs/MULTI-HOME.md)"' : ''}></label>
       <label>Doorbell topic <input type="password" id="sync-topic" placeholder="${s.doorbell ? 'set (hidden)' : 'not set'}" autocomplete="off"></label>
       <button class="ghost" data-act="sync-ledger" data-version="${esc(s.version ?? '')}">Save</button>${out('ledger')}</div>`, 'sync home ledger remote doorbell topic publish fetch lag solo');
