@@ -28,6 +28,7 @@ import { runOnMain } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
 import { answerOf, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
+import { isWork } from './gate.mjs';
 import { intentWords } from './stopintent.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
@@ -112,7 +113,6 @@ function became(x, ix) {
   for (const seen = new Set(); x && BOOKKEEPING.includes(x.state); x = ix.byId.get((x.fill ?? x.withdraw)?.next)) { if (seen.has(x.id)) return null; seen.add(x.id); }
   return x ?? null;
 }
-const isWorker = r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin';
 // the run that took r's place: the one that resumed it, or the one its stopper named (stopintent.mjs), often a run of another lane or stage -> { kind, x } | null
 function heirOf(r, ix) {
   const nx = r.resume?.next && became(ix.byId.get(r.resume.next), ix); if (nx) return { kind: 'resumed', x: nx };
@@ -120,14 +120,14 @@ function heirOf(r, ix) {
   return rep ? { kind: 'replaced', x: rep } : null;
 }
 // the later work run of its lane that its review names: the one that went on, of another stage (RUN-1152 stopped, the check-in queued RUN-1154 and cited it)
-const namedOf = (r, ix) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWorker(x)).map(x => became(x, ix)).find(Boolean) ?? null;
+const namedOf = (r, ix) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWork(x.data)).map(x => became(x, ix)).find(Boolean) ?? null;
 /** the run that went on with r's work: the one that took its place, or - r left nothing behind (empty) - the one its review names; null: none */
 export const wentOnAs = (r, items, empty) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (empty ? namedOf(r, ix) : null); };
 function followedOf(r, ix) {
   const goesOn = (kind, how, x) => ({ kind, id: x.id, outcome: x.end?.outcome ?? x.state, words: `${how} by ${x.id} (${x.end?.outcome ?? x.state})` });
   const heir = heirOf(r, ix), by = endEv(r)?.data?.intent;
   if (heir) return goesOn(heir.kind, heir.kind, heir.x);
-  const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWorker(x)).map(x => became(x, ix)).find(Boolean) : null;
+  const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWork(x.data)).map(x => became(x, ix)).find(Boolean) : null;
   if (later) return goesOn('later', 'followed', later);
   const ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
   if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}` };
