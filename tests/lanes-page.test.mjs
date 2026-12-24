@@ -28,7 +28,7 @@ const ROWS = [lane('ask', 'needs', { ask: 'Q-7', st: { state: 'waits-you' } }), 
   lane('ship', 'land', { said: [dlvFact('pr', 12, 'blue', 'PR #12 open, waits for its checks')], st: { state: 'landing' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, line: 'At home a: no run of it known here', st: { state: 'away' } }), lane('rest', 'parked', { state: 'parked', st: { state: 'parked' } }),
   lane('fresh', 'today', { st: { acts: ['archive'] } }), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived', st: { state: 'archived' } })];
 // lanes-planned S3: one Planned row (GET /api/lanes planned), so every group of LANE_SHOW has one
-const PLANNED = [{ item: 'RM-9', title: 'planned work', parent: null, horizon: 'now', rev: 1, status: 'planned', stage: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place: 1, next: true, project: 'k' }];
+const PLANNED = [{ item: 'RM-9', title: 'planned work', parent: null, horizon: 'now', rev: 1, status: 'planned', stage: 'S1', says: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place: 1, next: true, project: 'k' }];
 const page = (show = ALL) => renderTab('lanes', { lanes: ROWS, planned: PLANNED }, { project: 'k', now: Date.now(), laneShow: show });
 
 // lane-live-work C1, as S2b prints it: the track is the delivery fact of the state's own run. A lane whose newer run is queued has no

@@ -277,7 +277,7 @@ const PLAN_ORDER = 'in start order: horizon now first, then the roadmap\'s order
 // (lanes.mjs sortLanes): eleven lanes with nothing queued stood under "in fill order" for two days (23 December)
 const orderLine = w => `<p class="lorder small mute">${esc(w)}</p>`, FILL_ORDER = 'in fill order: a fix for a red main, then priority (landing first), then oldest';
 const waitOrder = rs => { const n = rs.filter(l => l.position).length; return !n ? 'none is queued: newest activity first' : n === rs.length ? FILL_ORDER : `the queued ones first, ${FILL_ORDER}; then the others, newest activity first`; };
-const planStage = r => (r.stage ? `${r.stage} next${r.left > 1 ? `, ${plural(r.left, 'stage')} left` : ''}` : 'no stage named');
+const planStage = r => (r.stage ? `${r.says} next${r.left > 1 ? `, ${plural(r.left, 'stage')} left` : ''}` : 'no stage named');
 // lanes-planned S4 (PLAN 5.4, DEC-b-345): the horizon select (lanes-acts.mjs planHz posts it); only for one project, as the Roadmap draws no
 // edit under All projects (pages/roadmap.mjs rmEditOf). "none" is the empty value: the route stores an empty horizon as null
 export const PLAN_SET = [['now', 'now'], ['next', 'next'], ['later', 'later'], ['', 'none']], planKey = (project, item) => `${project}#${item}`;
@@ -285,7 +285,7 @@ const planSel = (r, ctx) => (!ctx.project || ctx.project === 'all' ? '' : `<labe
 function planRow(r, ctx) {
   const lanesOf = r.lanes.map(l => ` ${idChip(`L:${l.lane}`, { project: r.project }, { title: `lane ${l.lane}: ${l.group}` })}`).join(''), line = `${planStage(r)} - ${r.reason}`, hz = r.horizon ? `Planned, horizon ${r.horizon}` : 'Planned, no horizon', why = ctx.laneRefused?.[planKey(r.project, r.item)];
   return `<article class="lrow lplan" id="plan-${esc(r.project)}.${esc(r.item)}"><span class="ltile t-idle" role="img" aria-label="${esc(hz)}" title="${esc(hz)}">${shape('idle')}</span>
-    <div class="lmain"><div class="lhead">${projTag(ctx, r.project)}<a class="rid r-rm plan-rm" data-rid="${esc(r.item)}" data-project="${esc(r.project)}" href="?project=${esc(encodeURIComponent(r.project))}&amp;tab=roadmap#rm-${esc(r.item)}" title="${esc(r.title)}">${esc(r.item)}</a> <b class="lname">${esc(r.title)}</b>${r.next ? ' <span class="chip ok plan-next" title="the first row to start (norn road next marks it)">next</span>' : ''}${lanesOf}</div>
+    <div class="lmain"><div class="lhead">${projTag(ctx, r.project)}<a class="rid r-rm plan-rm" data-rid="${esc(r.item)}" data-project="${esc(r.project)}" href="?project=${esc(encodeURIComponent(r.project))}&amp;tab=roadmap#rm-${esc(r.item)}" title="${esc(r.title)}">${esc(r.item)}</a> <b class="lname">${esc(r.title)}</b>${r.next ? ' <span class="chip ok plan-next" title="the first row in the start order (norn road next marks it)">next</span>' : ''}${lanesOf}</div>
       <div class="lnow small" title="${esc(line)}">${esc(line)}</div>${planSel(r, ctx)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div></article>`;
 }
 /** the Planned group: null = the roadmap tree is not in yet (the server's planned), [] = no section */

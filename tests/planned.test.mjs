@@ -16,8 +16,17 @@ const item = (id, o = {}) => ({ id, title: `title of ${id}`, parent: 'RM-T', hor
 test('an open item with a planned stage and no run: one row, its next stage the first word of the first planned stage, with the count left', () => {
   const rows = plannedRows([item('RM-1', { horizon: 'now', stages: [ran('S1', 'x'), plan('S2 wire the reader'), plan('S3b the page')], status: 'building' })]);
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { item: 'RM-1', title: 'title of RM-1', parent: 'RM-T', horizon: 'now', rev: 7, status: 'building', stage: 'S2', left: 2, lanes: [{ lane: 'x', group: 'no record' }], reason: 'lane x has no record', startable: true, place: 1, next: true });
+  assert.deepEqual(rows[0], { item: 'RM-1', title: 'title of RM-1', parent: 'RM-T', horizon: 'now', rev: 7, status: 'building', stage: 'S2', says: 'S2', left: 2, lanes: [{ lane: 'x', group: 'no record' }], reason: 'lane x has no record', startable: true, place: 1, next: true });
   assert.deepEqual(nextStage({ stages: [plan('  PLAN  the plan ')] }), { key: 'PLAN', left: 1 });
+});
+
+// 23 December: "Owner next, 2 stages left" stood on an item whose next stage is "Owner pastes the setup checklist"
+test('a stage is said by its code; a declared line without one is said whole, in the row and in what the lane waits for, and a run is matched by its first word all the same', () => {
+  const says = key => plannedRows([item('RM-1', { stages: [plan(key)] })]).map(r => [r.stage, r.says])[0];
+  assert.deepEqual(['S3 the page', 'B2a', 'X8b1  parts', 'CI-507 the red', 'PLAN the plan', 'audit'].map(says), [['S3', 'S3'], ['B2a', 'B2a'], ['X8b1', 'X8b1'], ['CI-507', 'CI-507'], ['PLAN', 'PLAN'], ['audit', 'audit']]);
+  assert.deepEqual(['Owner pastes the checklist ', 'A self-test of its own', 'build the fix'].map(says), [['Owner', '"Owner pastes the checklist"'], ['A', '"A self-test of its own"'], ['build', '"build the fix"']]);
+  const split = item('RM-2', { links: ['lane:x'], stages: [plan('Split the panel'), plan('Split the tab'), plan('S3 the page')] });
+  assert.deepEqual(roadmapLeft([split]).x.map(l => l.stage), ['"Split the panel"', '"Split the tab"', 'S3'], 'two stages that begin with one word are two');
 });
 
 test('an item with no stage, planned or an idea: one row, stage null; with no stage and another status: none', () => {

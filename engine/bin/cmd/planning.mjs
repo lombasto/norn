@@ -478,9 +478,9 @@ function roadNext(state, P, flags, tree, out) {
   const rows = plannedRows(xs, { lanes, here });
   if (flags.json) { out(JSON.stringify(rows, null, 1)); return 0; }
   if (!rows.length) { out('no planned work: every open item with work left is queued or running'); return 0; }
-  const cells = rows.map(r => [`${r.next ? '>' : ' '} ${r.place}`, r.horizon ?? 'none', r.item, r.stage ? `${r.stage} (${r.left} left)` : '-', r.reason]);
-  // the columns line up; a long reason (a waits: with its whole why) is not padded to, so one row never widens every other
-  const w = cells[0].map((_, k) => Math.min(k === 4 ? 40 : Infinity, Math.max(...cells.map(c => c[k].length))));
+  const cells = rows.map(r => [`${r.next ? '>' : ' '} ${r.place}`, r.horizon ?? 'none', r.item, r.stage ? `${r.says} (${r.left} left)` : '-', r.reason]);
+  // the columns line up; a stage without a code (its whole line) and a long reason (a waits: with its whole why) are not padded to, so one row never widens every other
+  const cap = [Infinity, Infinity, Infinity, 16, 40], w = cells[0].map((_, k) => Math.min(cap[k], Math.max(...cells.map(c => c[k].length))));
   rows.forEach((r, n) => out([...cells[n].map((c, k) => c.padEnd(w[k])), r.title].join('  ')));
   return 0;
 }

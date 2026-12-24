@@ -284,9 +284,9 @@ test('lanes-planned S2: a row whose driver has a roadmap source has one a[data-r
 // lanes-planned S3 (PLAN 5.1 and 5.3 step 1, red rows of sec 6 S3): the Planned group after Waiting over GET /api/lanes planned (planned.mjs
 // plannedRows' shape + project) - its count and order line, horizon now drawn and next / no horizon / later folded with their counts, S2's
 // item chip and L: lane chips on each row, the filter chip, the text filter's words, the roadmap not read yet, All projects' order
-const PR = (item, horizon, place, o = {}) => ({ item, title: `title of ${item}`, parent: 'RM-1', horizon, rev: 3, status: 'planned', stage: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place, next: place === 1, project: 'p', ...o });
-const PLANNED = [PR('RM-10', 'now', 1, { stage: 'S2', left: 3, lanes: [{ lane: 'seabed', group: 'archived' }, { lane: 'gen', group: 'needs' }], reason: 'lane seabed is archived' }), PR('RM-11', 'now', 2),
-  PR('RM-12', 'next', 3), PR('RM-13', 'next', 4), PR('RM-14', null, 5, { stage: null, left: 0 }), PR('RM-15', 'later', 6)];
+const PR = (item, horizon, place, o = {}) => ({ item, title: `title of ${item}`, parent: 'RM-1', horizon, rev: 3, status: 'planned', stage: 'S1', says: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place, next: place === 1, project: 'p', ...o });
+const PLANNED = [PR('RM-10', 'now', 1, { stage: 'S2', says: 'S2', left: 3, lanes: [{ lane: 'seabed', group: 'archived' }, { lane: 'gen', group: 'needs' }], reason: 'lane seabed is archived' }), PR('RM-11', 'now', 2, { stage: 'Owner', says: '"Owner pastes the checklist"', left: 2 }),
+  PR('RM-12', 'next', 3), PR('RM-13', 'next', 4), PR('RM-14', null, 5, { stage: null, says: null, left: 0 }), PR('RM-15', 'later', 6)];
 const groupHtml = (h, k) => { const i = h.indexOf(`<section class="lgroup g-${k}"`); assert.ok(i >= 0, k); return h.slice(i, h.indexOf('</section>', i)); };
 const text = h => h.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
 
@@ -297,7 +297,7 @@ test('lanes-planned S3: Planned after Waiting with its count and order line; now
   // S6 (5.3 step 2): the order binds, so the heading says start order and the first startable row is marked next
   assert.match(g, /<h2 class="lgh" id="lg-planned">Planned <b>6<\/b><\/h2><p class="lorder small mute">in start order: horizon now first, then the roadmap&#39;s order\. Not queued: the controller or a check-in starts a stage, unless it waits on a person or another home; a first run past place 3 needs a why<\/p>/);
   assert.deepEqual([...g.matchAll(/id="plan-p\.(RM-\d+)"[^]*?<\/article>/g)].filter(m => /class="chip ok plan-next"/.test(m[0])).map(m => m[1]), ['RM-10'], 'the first row marked next, no other');
-  assert.match(g, /<span class="chip ok plan-next" title="the first row to start \(norn road next marks it\)">next<\/span>/);
+  assert.match(g, /<span class="chip ok plan-next" title="the first row in the start order \(norn road next marks it\)">next<\/span>/, 'its next stage can be a person\'s own step: nothing to start');
   assert.match(groupHtml(h, 'waiting'), /<p class="lorder small mute">in fill order: a fix for a red main, then priority \(landing first\), then oldest<\/p>/);
   const drawn = g.split('<details')[0];
   assert.deepEqual([...drawn.matchAll(/<article class="lrow lplan" id="plan-p\.(RM-\d+)"/g)].map(m => m[1]), ['RM-10', 'RM-11'], 'horizon now drawn');
@@ -306,6 +306,7 @@ test('lanes-planned S3: Planned after Waiting with its count and order line; now
   assert.equal([...r10.matchAll(/<a class="rid r-rm plan-rm" data-rid="RM-10" data-project="p" href="\?project=p&amp;tab=roadmap#rm-RM-10" title="title of RM-10">RM-10<\/a>/g)].length, 1, 'S2\'s item chip, titled');
   assert.match(r10, /<a class="rid r-l" href="#" data-rid="L:seabed" data-project="p" title="lane seabed: archived">L:seabed<\/a> <a class="rid r-l" href="#" data-rid="L:gen" data-project="p" title="lane gen: needs">L:gen<\/a>/, 'its lanes as L: chips of its project (prose.mjs idChip), the group in the title');
   assert.match(r10, /<div class="lnow small" title="S2 next, 3 stages left - lane seabed is archived">/, 'the next stage, how many left, why not started');
+  assert.match(g, /id="plan-p\.RM-11"[^]*?<div class="lnow small" title="&quot;Owner pastes the checklist&quot; next, 2 stages left - no lane yet">/, 'a stage without a code, whole');
   assert.match(g, /id="plan-p\.RM-14"[^]*?no stage named - no lane yet/);
   assert.doesNotMatch(g, /class="rowacts"|class="lstrip|class="ltrack/, 'no LANE record: no action, strip or track');
   assert.match(lanes({ lanes: [] }, ctx()), /<b>Planned<\/b> = roadmap items, not lanes, with work left and no run queued or running; a row names the lanes its item has\./, 'the help line of 5.1');

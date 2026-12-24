@@ -108,8 +108,8 @@ setup --apply` beside it) is taken the same way. No restart.
   A new project's first task and setup gaps on top.
   Planned (lanes-planned S3) = roadmap items with work left and no run queued or running, in the roadmap's order (horizon now, next, none,
   later): horizon now drawn, the others folded one line each with its count; a row is the item's chip (opens it in the Roadmap), its title,
-  its lanes as `L:` chips, its next stage and why it has not started (the state of a lane open for it, else the lane that ran it
-  last). No strip, track or action: it is an item, not a lane.
+  its lanes as `L:` chips, its next stage (by its code, S3; a declared line without one is said whole) and why it has not started (the
+  state of a lane open for it, else the lane that ran it last). No strip, track or action: it is an item, not a lane.
 - Runs: every running, queued and recent run as a tree (main session + subagents, Codex runs), tokens and context from the transcripts.
   Running first (newest start first), then queued, then ended (latest end first). Columns `ran` (start to end, or to now while it
   runs; `queued for` on a queued run) and `ended` (how long ago). Chips filter by state (running / queued / finished / failed),
@@ -196,7 +196,7 @@ share is `cx.use(name)`. A key in two modules or a use of a name no module has s
   browser modules, `/pages/*`, `/css/*`, `/vendor/*` (by their folder's listing: a new page module needs no line), `/norn/*`
 
 `/api/lanes` answers `{ lanes, planned, backlog, archived_n }` (`&archived=1`: `{ lanes }`, the archived rows alone). `planned` = the Planned group's rows (`engine/lib/planned.mjs`
-`plannedRows` over the roadmap tree the dashboard holds, each with its `project`): `{ item, title, parent, horizon, rev, status, stage, left,
+`plannedRows` over the roadmap tree the dashboard holds, each with its `project`): `{ item, title, parent, horizon, rev, status, stage, says, left,
 lanes: [{ lane, group }], reason, startable, place, next, project }`; `null` until a shown project's first tree is built (the page says the
 roadmap is not read yet), a project whose tree is not in adds no row.
 `/api/timing`: the server's own timings - requests slower than 1 s and event-loop stalls over 250 ms (with the requests that ran in

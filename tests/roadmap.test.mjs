@@ -617,16 +617,18 @@ test('norn road next: the planned rows in order, one line each, the first starta
   rec(s, 'create', { title: 'Now work', kind: 'item', parent: 'RM-1', horizon: 'now', stages: ['S1 build it', 'S2 wire it'] });
   rec(s, 'create', { title: 'On alpha', kind: 'item', parent: 'RM-4', links: ['lane:alpha'] });   // alpha runs RUN-1: a running item, no row
   rec(s, 'create', { title: 'Plain item', kind: 'item', parent: 'RM-4' });
+  rec(s, 'create', { title: 'By hand', kind: 'item', parent: 'RM-1', horizon: 'next', stages: ['Owner pastes the setup checklist', 'S2 read it'] });
   let o = meta(['road', 'next', '--state', s]);
   assert.equal(o.code, 0, o.err);
   assert.deepEqual(o.out.split('\n'), [
-    '> 1  now    RM-5  S1 (2 left)  no lane yet  Now work',
-    '  2  none   RM-7  -            no lane yet  Plain item',
-    '  3  later  RM-3  -            no lane yet  Later idea'], 'RM-2 and RM-6 run: no row; horizon now, none, later; the first startable marked');
+    '> 1  now    RM-5  S1 (2 left)       no lane yet  Now work',
+    '  2  next   RM-8  "Owner pastes the setup checklist" (2 left)  no lane yet  By hand',
+    '  3  none   RM-7  -                 no lane yet  Plain item',
+    '  4  later  RM-3  -                 no lane yet  Later idea'], 'RM-2 and RM-6 run: no row; horizon now, next, none, later; the first startable marked; a stage without a code whole, and no other row padded to it');
   o = meta(['road', 'next', '--json', '--state', s]);
   const rows = JSON.parse(o.out);
-  assert.deepEqual(rows.map(r => [r.place, r.item, r.horizon, r.stage, r.left, r.next, r.reason]), [[1, 'RM-5', 'now', 'S1', 2, true, 'no lane yet'],
-    [2, 'RM-7', null, null, 0, false, 'no lane yet'], [3, 'RM-3', 'later', null, 0, false, 'no lane yet']]);
+  assert.deepEqual(rows.map(r => [r.place, r.item, r.horizon, r.stage, r.left, r.next, r.reason]), [[1, 'RM-5', 'now', 'S1', 2, true, 'no lane yet'], [2, 'RM-8', 'next', 'Owner', 2, false, 'no lane yet'],
+    [3, 'RM-7', null, null, 0, false, 'no lane yet'], [4, 'RM-3', 'later', null, 0, false, 'no lane yet']]);
   assert.deepEqual([rows[0].title, rows[0].parent, rows[0].lanes, rows[0].startable], ['Now work', 'RM-1', [], true]);
   assert.equal(meta(['road', 'next', 'RM-5', '--state', s]).code, 2, 'next takes no id');
   const e = mkTmp('meta-rm-none-');
