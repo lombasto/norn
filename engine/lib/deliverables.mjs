@@ -21,7 +21,7 @@ import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './queueorder.mjs';
 import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { broughtIn, lines, scratchObjects } from './gitfacts.mjs';
+import { broughtIn, lines, openWork, scratchObjects } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 import { LIVE, endAt } from './runchain.mjs';
 
@@ -902,6 +902,8 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
   const { lane } = row;
   const wt = resolveWorktree(row.repo, row.branch, lane, git);
   if (wt.inMain) return { refused: `${id} ${row.branch} is checked out in the main checkout ${row.repo}: a resolve run needs its own worktree` };
+  const open = wt.exists && openWork(args => git(wt.path, args, { allowFail: true }));   // the merge queue asks for this run by itself: its worker would settle and commit over what a person began there
+  if (open) return { refused: `${id} ${row.branch}: ${open} in its worktree ${wt.path}: finish or drop that first` };
   const mainSha = (git(row.repo, ['rev-parse', '--verify', '--quiet', cfg.main], { allowFail: true }) || '').trim();
   const tag = `${String(row.tip).slice(0, 7)}-${mainSha.slice(0, 7)}`;
   fs.mkdirSync(resolveDir(stateDir), { recursive: true });
@@ -922,12 +924,13 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
     `Merge rehearsal (git merge-tree --write-tree ${M} <tip>): ${files.length ? 'conflicts in ' + files.join(', ') : 'clean'}.`,
     `YOUR worktree ${wt.path} (yours alone: one writer), on branch ${B}.`, '',
     'Do:',
-    `1. \`git fetch ${R}\`, then bring the worktree to the pushed tip: \`git merge --ff-only ${R}/${B}\`.`,
-    `2. \`git merge ${R}/${M}\` into the branch - a merge, not a rebase: the branch is pushed and may be consumed, so no force-push.`,
-    "3. Resolve every conflicting path keeping BOTH intents (main's newer code + the branch's own change); never drop a side to make it apply.",
+    "1. `git status`: a changed file or an open merge there is somebody else's: leave it and end stopped.",
+    `2. \`git fetch ${R}\`, then bring the worktree to the pushed tip: \`git merge --ff-only ${R}/${B}\`.`,
+    `3. \`git merge ${R}/${M}\` into the branch - a merge, not a rebase: the branch is pushed and may be consumed, so no force-push.`,
+    "4. Resolve every conflicting path keeping BOTH intents (main's newer code + the branch's own change); never drop a side to make it apply.",
     "   A conflict that needs a design choice outside the branch's own change: stop (`norn done --outcome stopped --why \"<why>\"`) with the paths and both sides.",
-    "4. Run the covering tests of the touched files under the repo's CLAUDE.md / AGENTS.md rules; a new red is a stop, never a loosened test.",
-    `5. Commit the merge (\`merge: ${M} into ${B} (resolve ${id})\`), push \`${R} ${B}\` - no force-push. Do not merge to ${M}; touch no other branch.`,
+    "5. Run the covering tests of the touched files under the repo's CLAUDE.md / AGENTS.md rules; a new red is a stop, never a loosened test.",
+    `6. Commit the merge (\`merge: ${M} into ${B} (resolve ${id})\`), push \`${R} ${B}\` - no force-push. Do not merge to ${M}; touch no other branch.`,
     `NOTES ${notes}: what conflicted, how each path was resolved, the tests run. End with \`norn done\` (or \`--outcome stopped --why "<why>"\`): a resolve run never hands off - what you cannot finish, abort the merge and end stopped.`, '',
     `Scope: ${scope.join(', ')}`,
     `Tests: ${tests.length ? tests.join(', ') : 'none - no test covers the changed files and the branch changed no test file'}`,

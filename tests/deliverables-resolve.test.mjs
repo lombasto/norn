@@ -193,6 +193,21 @@ test('resolve: one live resolve run per deliverable (a running / queued one refu
   assert.match(resolveDeliverable(state, 'DLV-1', { project: project(f.repo), nowMs: NOW }).refused, /already has a live resolve run RUN-\d+/);
 });
 
+// the merge queue starts this run by itself after a conflict, in the branch's own worktree. In a trial its worker wrote over the merge a person was settling there by hand, and pushed that
+test('resolve: refused while somebody is at work in the branch\'s worktree: uncommitted changes, or a merge under way that git status does not show', () => {
+  const f = fixture(), state = stateWith(f), wt = path.join(tmp('wt'), 'c'), ask = () => resolveDeliverable(state, 'DLV-1', { project: project(f.repo), nowMs: NOW }), busy = what => new RegExp(`^DLV-1 feat/c: ${what} in its worktree .*/c: finish or drop that first$`);
+  g(f.repo, 'worktree', 'add', '-q', wt, 'feat/c');
+  fs.writeFileSync(path.join(wt, 'notes.txt'), 'untracked\n');
+  const free = ask();
+  assert.equal(free.refused, undefined);
+  assert.match(fs.readFileSync(free.brief, 'utf8'), /^1\. `git status`: .* is somebody else's: leave it and end stopped\.$/m, 'a run that waited in the queue looks again');
+  assert.throws(() => g(wt, 'merge', 'main'));
+  assert.match(ask().refused, busy('uncommitted changes'));
+  g(wt, 'checkout', '--ours', 'README.md'); g(wt, 'add', 'README.md');
+  assert.equal(g(wt, 'status', '--porcelain', '--untracked-files=no'), '');
+  assert.match(ask().refused, busy('a merge under way'), 'settled to its own side, not committed yet');
+});
+
 function projectFile(p) {
   const fl = path.join(tmp('pj'), 'project.json');
   fs.writeFileSync(fl, JSON.stringify({ schema: 1, name: 't', title: 't', root: p.root.split(path.sep).join('/'), lane_defaults: {}, deliverables: p.deliverables }));

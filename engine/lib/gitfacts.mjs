@@ -93,6 +93,12 @@ const unchanged = (asked, out) => (out == null ? new Set() : (c => new Set(asked
 export function sizeOnly(st, run, { v2 = false } = {}) { const asked = st.map(l => askOf(l, v2)).filter(Boolean); return unchanged(asked, asked.length ? run(diffArgs(asked)) : null); }
 /** st less its size-only lines: what a reader that only judges "is this worktree dirty" counts and names */
 export const dirtyLines = (st, run, { v2 = false } = {}) => (so => st.filter(l => !so.has(askOf(l, v2))))(sizeOnly(st, run, { v2 }));
+/** what somebody has open in a worktree: 'uncommitted changes' (untracked files left out; also when git reads no status there) | 'a merge under way' (status can be clean in the middle of one) | null */
+export function openWork(run) {
+  const st = run(['status', '--porcelain', '--untracked-files=no']);   // split untrimmed: its first line may begin with a space
+  if (st == null || dirtyLines(st.split(/\r?\n/).filter(l => l.trim()), run).length) return 'uncommitted changes';
+  return run(['rev-parse', '-q', '--verify', 'MERGE_HEAD']) ? 'a merge under way' : null;
+}
 /** dirtyLines through an async run(args) -> Promise<stdout | null> (the branch scan's git) */
 export async function dirtyLinesAsync(st, run, { v2 = false } = {}) {
   const asked = st.map(l => askOf(l, v2)).filter(Boolean), so = unchanged(asked, asked.length ? await run(diffArgs(asked)) : null);
