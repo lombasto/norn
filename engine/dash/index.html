@@ -102,7 +102,7 @@ import { confirmAct, doneLine, undoOf } from '/confirm.mjs';
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
 import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects, MOODS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
-import { routeTab, pageActions, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
+import { routeTab, pageActions, renderBar, renderMore, stripPainter, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
 import { createPicFail } from '/pics.mjs';   // pictures-view S4
@@ -225,7 +225,8 @@ function paintNav() { const o = { project: S.project, needs: S.needs, health: he
   if (had && !a.isConnected) { const n = document.querySelector(had); n?.focus(); if (n?.matches('input') && a.selectionStart != null) n.setSelectionRange(a.selectionStart, a.selectionEnd); } }   // the go-to box keeps its caret
 // the page cards that read the strip (Lanes onboarding): repainted in place when a newer strip lands, never the page
 function paintStripCards() { const c = $('#strip-cards'); if (c) c.outerHTML = stripCards(S.tab, S.ov ?? null); }
-function paintStrip() { $('#status-strip').outerHTML = S.project ? renderStatus(S.ov ?? null, { look: look(), project: S.project }) : '<div class="sstrip" id="status-strip" hidden></div>'; }
+const strip = stripPainter(h => { $('#status-strip').outerHTML = h; });
+function paintStrip() { strip.paint(S.ov ?? null, { look: look(), project: S.project }); }
 // a phone keeps the check-ins box behind More (the Workers box stays on its own header row): body.more shows it while the sheet is open
 function moreShow(on, back = true) { S.moreOpen = on; $('#more-sheet').hidden = !on; document.body.classList.toggle('more', on);
   const r = $('#tab-more').getBoundingClientRect(), st = document.documentElement.style; st.setProperty('--more-top', r.bottom + 'px'); st.setProperty('--more-left', r.left + 'px'); $('#tab-more').setAttribute('aria-expanded', String(on));
@@ -618,7 +619,7 @@ const act = async (fn, okMsg) => { const by = S.by; S.by = null; $('#done').hidd
 // ---- state stream (META-VISUAL-B S1, the #4 push channel): the page re-renders when the project's records / flags change,
 // never on a timer; a hidden tab defers to one catch-up render when shown; a reconnect re-renders (it may have missed some) ----
 const poked = createScheduler({ render: why => render(false, why), hidden: () => document.hidden }), sched = { ...poked, poke: why => { stale(); poked.poke(why); } };   // a poke = something changed: no read already out covers it
-liveTick();   // inbox-live S2: the one clock of the lines of a reply on its way (text only, it fetches nothing)
+liveTick(() => strip.tick());   // inbox-live S2: the page's one clock: the lines of a reply on its way, the strip's times (text only, it fetches nothing)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;
 const feedKey = x => x === 'all' || FEED_KEYS.includes(x);   // X2a: a stream event the window reads its feed again for (cwindow.mjs feedPoke)

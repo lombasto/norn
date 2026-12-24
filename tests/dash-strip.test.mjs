@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record, roleAddr, KINDS } from '../engine/lib/records.mjs';
-import { renderStatus, renderVersion, keysOf, refetchFor, STRIP_FILES } from '../engine/dash/shell.mjs';
+import { renderStatus, stripPainter, renderVersion, keysOf, refetchFor, STRIP_FILES } from '../engine/dash/shell.mjs';
 import { nornVersion } from '../engine/lib/version.mjs';
 import { noteSkip } from '../engine/lib/gate.mjs';
 import { execFileSync } from 'node:child_process';
@@ -55,6 +55,31 @@ test('the strip\'s check-in: running, the latest time of the next one, a time th
   all(says({ run: 'RUN-7', due: '2030-01-10T11:30:00Z' }), /check-in running/);
   all(says({ run: null, due: null }), /next check-in: not known yet/);
   all(says({ run: null, due: '2030-01-10T13:30:00Z' }, { pause: { checkins: true } }), /check-ins paused/);
+});
+
+// the answer of an idle project stays the same for hours and an answer that stays the same repaints nothing: a page left open read "next check-in by
+// 17:05" at 19:00
+test('an open page says "check-in due since" once the time has passed, with no new answer; a second in which no word changes draws nothing', () => {
+  const T = Date.parse('2030-01-10T12:00:00Z'), drawn = [], strip = stripPainter(h => drawn.push(h.replace(/<[^>]+>/g, '').match(/next check-in by|check-in due since|check-in running/)?.[0] ?? h));
+  const ov = { running: 0, projects: ['kestrel'], checkin: { run: null, due: '2030-01-10T12:00:30Z' } }, ctx = { look: 'classic', project: 'kestrel' };
+  strip.paint(ov, ctx, T); for (let s = 1; s <= 90; s++) strip.tick(T + s * 1000);
+  assert.deepEqual(drawn, ['next check-in by', 'check-in due since']);
+  strip.paint({ ...ov, checkin: { run: 'RUN-7', due: null } }, ctx, T + 91000); strip.tick(T + 92000);
+  assert.deepEqual(drawn.slice(2), ['check-in running'], 'a new answer is drawn at once');
+  strip.paint(null, { look: 'classic', project: null }, T + 93000); strip.tick(T + 94000);
+  assert.deepEqual(drawn.slice(3), ['<div class="sstrip" id="status-strip" hidden></div>'], 'no project: no strip');
+});
+
+test('the browser: the page\'s clock draws the strip again, with no request', { skip: skipWhy, timeout: 120000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    noteSkip(f.pa.state, 'no change since RUN-1', new Date(Date.now() + 1800e3).toISOString());
+    pg = await openPage([1440, 900]); await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    const says = re => `${re}.test(document.querySelector('#status-strip').textContent)`;
+    assert.ok(await pg.until(says('/next check-in by/'), 30000));
+    await pg.ev(`(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3600e3; window.fetch = () => new Promise(() => {}); return true; })()`);   // an hour later, and nothing answers any more
+    assert.ok(await pg.until(says('/check-in due since/'), 15000));
+  } finally { await pg?.close(); await f.done(); }
 });
 
 // dash-speed S2: an open speed breach puts "slow: <route> <value> (budget <limit>)" in the strip; X2d: it opens the panel on Needs you

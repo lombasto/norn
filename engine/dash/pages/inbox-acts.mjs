@@ -117,7 +117,7 @@ export function recLand(records, c) {
   return n;
 }
 // inbox-live S2: the page's one clock. Each second it re-words the lines of a reply on its way (an Inbox question's phase line, the
-// controller thread's live row) from the data the last paint left on them - it reads nothing from the server; the
+// controller thread's live row) from the data the last paint left on them, and calls `also` (index.html: the status strip) - it reads nothing from the server; the
 // mark's element stays, so its movement (CSS, the motion policy) never restarts. now: a test's clock.
 const CLOCK = '<b class="lclock">';
 export function livePaint(now = Date.now()) {
@@ -131,7 +131,7 @@ export function livePaint(now = Date.now()) {
     m.classList.toggle('pulse', !p.stall && p.mark === '▶'); el.classList.toggle('qstall', p.stall);
   }
 }
-export function liveTick() { livePaint(); setTimeout(liveTick, 1000); }
+export function liveTick(also) { setTimeout(liveTick, 1000, also); livePaint(); also(); }
 
 // ---- readable-text S2: the prose renderer's acts, for the text of every page (prose.mjs). They live here, not in a module of their own:
 // server.mjs serves pages/ by a list, and server.mjs is lane wo-routes' to edit. A path opens its file in Code at its line, or its doc; a GRD

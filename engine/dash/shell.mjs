@@ -147,6 +147,15 @@ export function renderStatus(s, ctx = {}) {
   return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${needs}${slop}${slow}</div>`;
 }
 
+/** the strip on the page: paint(answer, { look, project }) draws an answer, tick() the held one again. Its words change with the clock too - "next check-in
+ * by 21:05" is "check-in due since 21:05" a minute later - and the answer of an idle project stays the same for hours, which repaints nothing (a 304): so
+ * index.html calls tick() on the page's clock. put(html) is called only when the html differs from the one shown: a focused link in it stays */
+export function stripPainter(put) {
+  let ov = null, ctx = {}, shown = null;
+  const tick = (now = Date.now()) => { const h = ctx.project ? renderStatus(ov, { ...ctx, now }) : '<div class="sstrip" id="status-strip" hidden></div>'; if (h !== shown) put(shown = h); };
+  return { tick, paint: (s, c, now) => { ov = s; ctx = c; tick(now); } };
+}
+
 // ---- keyed refetch (SPEC 4.1 item 2, concepts/AUDIT.md A-02): the state stream's events as keys - 'strip' (the status strip), a
 // records file name (records, runs, deliverables ...), a part of the `derived` event (a watched non-record file or server cache:
 // PARTS), 'state' (the pause / quiet / tick flags), 'all' (a reset or a reconnect: anything may have changed). A page refetches only
