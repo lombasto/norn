@@ -201,7 +201,8 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const a = own.on_main === 'yes' || madeNone(run, own, rk === 'acted') ? null
     : answerOf(run, dlvsOf(dlvs, run.data?.lane), { gone: own.on_main === 'gone', runs: ix.byLaneStage.get(run.data?.lane)?.get(run.data?.stage) ?? [] });
   if (a?.reverted) return out('off-main', `${a.pr.n != null ? `PR #${a.pr.n} merged` : 'merged on main'}, then reverted on main (${String(a.reverted.data?.commit ?? '?').slice(0, 7)})`);
-  if (a?.merged) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
+  // nothing read of its own commits, and a later run's deliverable: RUN-303, killed 15 s after its start, read "landed as PR #29", the work of RUN-307
+  if (a?.merged) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : own.on_main === 'unknown' && !a.own ? 'its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
   if (a?.dropped) return out('dropped', a.d.state === 'superseded' ? `${a.d.id} superseded by ${a.dropped.data?.by ?? 'other work'}: ${a.dropped.data?.why ?? 'no reason given'}` : `${a.d.id} dropped: ${a.dropped.data?.why ?? 'no reason given'}`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
   // owner 2026-12-02 (MAIL-a-558): plain words - what is missing and the act, never "nothing carries them"

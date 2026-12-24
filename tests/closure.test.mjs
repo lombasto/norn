@@ -151,6 +151,8 @@ test('its deliverable answers for a run whose commits the scan finds on no branc
   const of = (f, ...dlvs) => { const c = close(r, { items: items(r), facts: f, dlvs }); return [c.state, c.words]; };
   assert.deepEqual(of(gone, dl('DLV-1', 'merged', 'RUN-60', [merged])), ['closed', 'landed as PR #9 (its branch was rewritten before the merge)']);
   assert.deepEqual(of(facts({}), dl('DLV-1', 'merged', 'RUN-60', [merged])), ['closed', 'landed as PR #9']);
+  // RUN-303 was killed 15 s after its start, RUN-307 did the work, and both read "landed as PR #29": what is not read of the run is not said of it
+  assert.deepEqual(of(facts({}), dl('DLV-3', 'merged', 'RUN-61', [merged])), ['closed', 'its lane landed as PR #9'], 'the deliverable names a later run, its own commits are not known');
   assert.deepEqual(of(gone, dl('DLV-1', 'open', 'RUN-60', [merged, later(2, 'revert', { how: 'git', commit: 'abc1234def' })])), ['off-main', 'PR #9 merged, then reverted on main (abc1234)']);
   assert.deepEqual(of(gone, dl('DLV-1', 'dropped', 'RUN-60', [later(1, 'drop', { why: 'not wanted' })])), ['dropped', 'DLV-1 dropped: not wanted']);
   assert.deepEqual(of(gone, dl('DLV-1', 'superseded', 'RUN-60', [later(1, 'supersede', { by: 'DLV-2', why: 'one PR for both' })])), ['dropped', 'DLV-1 superseded by DLV-2: one PR for both']);
