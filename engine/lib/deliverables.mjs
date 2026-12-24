@@ -155,7 +155,7 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
 /**
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
- * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, ended (superseded or dropped: nothing more is done with it), repo, branch, lane, run, delivers, tip,
+ * merge_commit, merge_tip (the branch's tip it merged: the same commit where git found that one on main), merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, ended (superseded or dropped: nothing more is done with it), repo, branch, lane, run, delivers, tip,
  * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: current accept or outstanding refusal) | null, park {why, days, expired} | null, superseded {by, why, at, left: its branch holds commits main lacks} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
  * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
@@ -254,7 +254,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     return { id: it.id, record_state: it.state, state, target, at_target, ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
       delivers: deliversOf(it) ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, verdict, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
       native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
-      merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
+      merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merge_tip: m?.tip ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
       unknown_why: j.unknown, ruling: rulingOf(it.id), after: afterOf(it), ...(reverted ? { reverted } : {}) };
     };
   });

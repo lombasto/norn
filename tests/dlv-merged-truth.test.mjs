@@ -434,7 +434,8 @@ test('the tick writes a revert event for a git revert of a deliverable\'s merge 
   assert.match(g(repo, 'log', '-1', '--format=%B'), new RegExp(`This reverts commit ${rv}`));
   assert.deepEqual(tick(state, repo, makeGit(), 1).map(c => [c.dlv, c.ev]), [[id, 'merged']]);
   assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', merge_commit: rr });
-  assert.equal(row(state, repo).state, 'merged');
+  const back = row(state, repo);
+  assert.deepEqual([back.state, back.merge_commit, back.merge_tip], ['merged', rr, tip], 'the commit that brought it back is not the branch\'s own');
 });
 
 test('a revert of one commit inside a deliverable writes no event and one digest row, the last commit of its branch or an earlier one', () => {

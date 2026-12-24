@@ -24,10 +24,11 @@ test('drawer: the deliverable opened - state, tip, behind / ahead, native files,
     'norn deliverables park DLV-1 --why', 'DONE', 'MERGED', 'INSTALLED']) assert.ok(html.includes(s), s);
 });
 
-// a merge the tick found through git holds the branch's own last commit: the drawer printed it bare, as a PR's merge commit is
+// a merge the tick found through git holds the branch's own last commit: the drawer printed it bare, as a PR's merge commit is. A revert reverted on main holds that revert's commit
 test('drawer: the merged line says which commit it names', () => {
   const merged = o => renderDeliverable(row({ state: 'merged', state_word: 'merged', target: 'main', at_target: true, behind: null, due: false, merge_commit: '831e7c5bc1234567', ...o }), { now: NOW }).split('>merged</span><div>')[1].split('</div>')[0].replace(/<[^>]+>/g, '');
-  assert.equal(merged({ merged_how: 'git' }), 'merged · its last commit 831e7c5bc');
+  assert.equal(merged({ merged_how: 'git', merge_tip: '831e7c5bc1234567' }), 'merged · its last commit 831e7c5bc');
+  assert.equal(merged({ merged_how: 'git', merge_tip: '6246900bc1234567' }), 'merged · merge commit 831e7c5bc');
   assert.equal(merged({ merged_how: 'pr', merge_pr: 7, state_word: 'merged (PR #7)' }), 'merged (PR #7) · merge commit 831e7c5bc');
   assert.equal(merged({ merged_how: 'equivalent', state_word: 'merged (equivalent)', merge_commit: null }), 'merged (equivalent)');
 });

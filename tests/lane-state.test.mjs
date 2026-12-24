@@ -301,6 +301,9 @@ export const SCENARIOS = [
   ['18 merged, then reverted on main; git ancestry still says merged', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 8); b.merged(d, 8); b.revert(d, 'abc1234def');
     b.git(-1, { [r1]: { own: 2, on_main: 'yes', how: 'PR merged', took: { pr: 8 }, reachable: null } }); },
   row('off-main', 'RUN-1 done (S1): PR #8 merged, then reverted on main (abc1234)', 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #8 merged, then reverted on main (abc1234)']])],
+  // the commit on main that brought it back is no commit of the run's: "its last commit fffffff" stood for it
+  ['18b a merge with no PR reverted, and that revert reverted', b => { const d = b.dlv('x', done1(b)); b.mergedGit(d, '8e221c6'); b.revert(d, 'abc1234def'); b.reland(d, 'fffffff2345'); b.stages('x', []); b.git(-0.5, {}); },
+    row('finished', 'Finished: S1 landed on main (RUN-1; merge fffffff)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed on main (merge fffffff)'], IN7], ['archive'])],
   ['19 a drop ruling on a stopped run with commits on its branch', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'tests red', branch: 'norn/b/x', h: -40 }); b.drop(r1, 'superseded by b/dash-store'); b.stages('x', []);
     b.git(-1, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); },
   row('finished', 'Finished: dropped - superseded by b/dash-store (kept on branch norn/b/x)', 'Norn', 'RUN-1', 'S1', 'old', [['work', 'RUN-1', 'dropped - superseded by b/dash-store (kept on branch norn/b/x)'], IN(6, 9)], ['archive'])],

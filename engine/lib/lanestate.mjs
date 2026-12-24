@@ -256,9 +256,10 @@ function subjectOf(work, byId, rows = {}, now = Date.now()) {
 }
 
 /** what brought merged work to main -> { pr, words (what a line says when no PR is known; '' = nothing) }: the PR of its `merged` event m, else what the scan knows of the run it landed (r, its line g).
- *  A merge the tick found through git names no PR and holds the branch's own last commit: "landed on main (merge 6d08b1b)" stood for PR #553, and on eleven more lanes (23 December) */
+ *  A merge the tick found through git names no PR and holds the branch's own last commit: "landed on main (merge 6d08b1b)" stood for PR #553, and on eleven more lanes (23 December). One with no tip
+ *  is a revert reverted (deliverables.mjs scanReverts): it holds the commit on main that brought the work back */
 function tookBy(m, g, r) {
-  const t = g?.on_main === 'yes' ? g.took : null, own = m?.data?.how === 'git' ? m.data.tip ?? m.data.merge_commit : null, merge = t?.sha && t.sha !== r?.end?.head ? t.sha : null;
+  const t = g?.on_main === 'yes' ? g.took : null, d = m?.data?.how === 'git' ? m.data : null, own = d?.tip, merge = d && !own ? d.merge_commit : t?.sha && t.sha !== r?.end?.head ? t.sha : null;
   return { pr: m?.data?.pr ?? t?.pr ?? null, words: merge ? `merge ${String(merge).slice(0, 7)}` : own ? `its last commit ${String(own).slice(0, 7)}` : '' };
 }
 // 2.3 rule 3 + 2.5 rules 3-5: where run r's work is, from the one source allowed to speak for it -> { where, what (the words, no run or
