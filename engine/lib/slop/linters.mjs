@@ -7,6 +7,7 @@ import path from 'node:path';
 import { TOOLS, SCANNERS } from './tools.mjs';
 import { TOOL_SETS, lockHash } from './toolset.mjs';
 import { loadRules } from './check.mjs';
+import { kindLevels } from './kinds.mjs';
 import { readText } from '../fsnap.mjs';
 
 const CNR = 'could not run: ';
@@ -20,7 +21,7 @@ const pinned = () => [...Object.entries(TOOLS).map(([tool, t]) => ({ tool, set: 
   ...Object.entries(SCANNERS).map(([tool, t]) => ({ tool, set: t.set, manifest: setFile(t, 'manifest.json'), lock: setFile(t, 'lock.json'), version: m => m?.version, uses: r => r.scan === tool }))];
 // '*' (every other rule) last, the named rules by name
 const order = xs => [...new Set(xs)].sort((a, b) => (a === '*') - (b === '*') || a.localeCompare(b));
-const levelsOf = r => [...Object.entries(r.levels || { [r.id]: r.shadow ? 'shadow' : r.level }), ...(r.shadow_rules || []).map(k => [k, 'shadow'])];
+const levelsOf = r => (r.levels ? kindLevels(r).map(k => [k.sub, k.shadow || r.shadow ? 'shadow' : k.level]) : [[r.id, r.shadow ? 'shadow' : r.level]]);
 
 /** lintersView(guard rows, { rules }) -> { tools: [{ tool, set, version, lock, rules: [id], levels: { BLOCK, WARN, shadow }, open: { n, by: { sub: n }, ids }, could_not_run: [{ id, rule, why, branch }] }] } */
 export function lintersView(rows = [], { rules = loadRules() } = {}) {

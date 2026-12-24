@@ -23,7 +23,7 @@ test('lintersView (S1): the real rules dir lists eslint 10.15.0 from tools/lint 
   assert.deepEqual([t.tool, t.set, t.version, t.rules], ['eslint', 'lint', '10.15.0', ['G1', 'LJ']], 'G1 measures each function with it');
   assert.match(t.lock, /^[0-9a-f]{12}$/);
   for (const r of ['no-unused-vars', 'no-duplicate-imports', 'no-debugger', 'no-console', 'no-warning-comments', 'no-restricted-properties']) assert.ok(t.levels.BLOCK.includes(r), r);
-  assert.deepEqual(t.levels.WARN, ['G1', '*']); assert.deepEqual(t.levels.shadow, ['*']);
+  assert.deepEqual([t.levels.WARN, t.levels.shadow], [['G1'], ['*']], 'every other rule is in watch: it stands there alone, never under WARN too');
   assert.deepEqual([t.open.n, t.could_not_run], [0, []]);
 });
 
