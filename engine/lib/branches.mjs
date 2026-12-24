@@ -241,8 +241,8 @@ export function leftHeads(items, worktrees = []) {
  * main (`git cherry`, 'patches on main': a merge run's merge commits left out), or a merged PR's head is this tip ('PR merged').
  * no = not on main, and the head is on a branch, or (head on no branch) a branch holds the patches of every own commit not on main
  * (held: its name). gone = neither. lanes: lane name -> its branch (the lane record); refs: scanBranches' refs (the candidates' tips).
- * left (leftHeads) stands in for an end.head no record holds; the answer names it (left). One on main's own line does not: the worktree was put on main after the run,
- * unless it started there. No data.base or neither head: { own: null, on_main: 'unknown' }.
+ * left (leftHeads) stands in for an end.head no record holds; the answer names it (left). One on main's own line brings main's commits, not the run's: unknown when it
+ * brings any. No data.base or neither head: { own: null, on_main: 'unknown' }.
  * A run of another home (r.home: a copy) is yes, none or unknown, never no or gone: its commits may be on a branch that home never pushed. Its early runs have no data.base: one a merge brought
  * in is yes, its commits not counted (own: null); one on main's own line is unknown, it may be main as the run found it.
  * memo.runs (mutated): per "own base head", { v, main, r }: an on-main answer
@@ -257,13 +257,8 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
   memo.runs ||= {};
   const out = {}, keep = new Set(), ask = [];
   const prOf = new Map((prs || []).filter(p => p.state === 'merged' && p.sha).map(p => [p.sha, p.number]));
-  // main's own line (gitfacts broughtIn), read once a scan and only when a stand-in end or a run on main is asked: [{ sha, p1 (its first parent), ct (epoch s), subj }, ...] oldest first
-  let trunk = null;
-  const mainLine = () => (trunk ||= git(['log', '--first-parent', '--reverse', '--format=%H%x09%P%x09%ct%x09%s', mainSha], repo).then(o => lines(o).map(l => { const [sha, par, ct, ...s] = l.split('\t'); return { sha, p1: par.split(' ')[0], ct, subj: s.join('\t') }; })));
-  // RUN-b-1187 was killed after 4 min, its worktree's next run started at another lane's merge on main, and the drawer counted 77 commits of main as its own
-  const onLine = new Set(mainSha && Object.keys(left).length ? (await mainLine()).map(c => c.sha) : []), headOf = r => r.end?.head ?? (left[r.id] === r.data?.base || !onLine.has(left[r.id]) ? left[r.id] : null);
   for (const r of runs) {
-    const base = r.data?.base, head = headOf(r);
+    const base = r.data?.base, head = r.end?.head ?? left[r.id];
     if (!(base || r.home) || !head || !mainSha) { out[r.id] = UNKNOWN; continue; }
     if (base === head) { out[r.id] = { own: 0, on_main: 'none', how: null, took: null, reachable: true }; continue; }
     const k = `own ${base ?? '-'} ${head}`, e = memo.runs[k];
@@ -289,6 +284,9 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
   // origin's main reflog, read once a scan and only when a run is asked: [[sha, epoch ms], ...] newest first
   let log = null;
   const reflog = () => (log ||= mainLog ? git(['log', '-g', '--date=unix', '--format=%H%x09%gd', mainLog], repo).then(o => lines(o).map(l => { const [s, d] = l.split('\t'); return [s, Number(/@\{(\d+)\}$/.exec(d)?.[1]) * 1000]; })) : Promise.resolve([]));
+  // main's own line (gitfacts broughtIn), read once a scan and only when a run on main is asked: [{ sha, p1 (its first parent), ct (epoch s), subj }, ...] oldest first
+  let trunk = null;
+  const mainLine = () => (trunk ||= git(['log', '--first-parent', '--reverse', '--format=%H%x09%P%x09%ct%x09%s', mainSha], repo).then(o => lines(o).map(l => { const [sha, par, ct, ...s] = l.split('\t'); return { sha, p1: par.split(' ')[0], ct, subj: s.join('\t') }; })));
   // main at the run's end: the newest logged value at or before it (none logged then, or no end time: none)
   const mainAt = async end => (Number.isFinite(end) ? [(await reflog()).find(([, t]) => t <= end)?.[0]].filter(Boolean) : []);
   const count = async (head, base, ...not) => { if (!base) return undefined; const n = await git(['rev-list', '--count', ...ownRevs(head, base, ...not)], repo); return n === null ? null : Number(n.trim()) || 0; };   // undefined: no start commit to count from
@@ -325,7 +323,9 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
   });
   for (const a of ask) out[a.id] = answers.get(a.k);
   for (const r of runs) if (r.home && !['yes', 'none'].includes(out[r.id].on_main)) out[r.id] = UNKNOWN;
-  for (const r of runs) if (!r.end?.head && headOf(r)) out[r.id] = { ...out[r.id], left: left[r.id] };
+  // commits counted up to a stand-in on main's own line (took names it) are main's: RUN-b-1187 was killed after 4 min, its worktree's next run started at the merge
+  // of another lane, and the drawer read "77 commits, on main"
+  for (const r of runs) if (!r.end?.head && left[r.id]) out[r.id] = out[r.id].own && out[r.id].took?.sha === left[r.id] ? UNKNOWN : { ...out[r.id], left: left[r.id] };
   for (const k of Object.keys(memo.runs)) if (!keep.has(k)) delete memo.runs[k];   // a long-lived memo stays small
   return out;
 }

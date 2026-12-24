@@ -141,9 +141,9 @@ test('leftHeads: a run stopped from outside left the start commit of the next ru
   assert.deepEqual([got['RUN-20'].own, got['RUN-20'].on_main, got['RUN-20'].left], [2, 'yes', a.end.head]);
   assert.deepEqual([got['RUN-21'].on_main, 'left' in got['RUN-21']], ['unknown', false]);
   // RUN-b-1187, killed after 4 min, read "77 commits, on main, taken by ca2df814": the next run of its worktree started on main's own line, at the merge of another lane
-  const next = await scanRuns(f.repo, [killed, { ...silent, data: { ...killed.data, base: f.took } }], { git: gitA, main_sha: f.main, left: { 'RUN-20': f.took, 'RUN-21': f.took } });
+  const next = await scanRuns(f.repo, [killed, { ...silent, data: { ...killed.data, base: a.end.head } }], { git: gitA, main_sha: f.main, left: { 'RUN-20': f.took, 'RUN-21': f.took } });
   assert.deepEqual([next['RUN-20'].own, next['RUN-20'].on_main, 'left' in next['RUN-20']], [null, 'unknown', false]);
-  assert.deepEqual([next['RUN-21'].own, next['RUN-21'].on_main, next['RUN-21'].left], [0, 'none', f.took], 'started there itself: it left nothing');
+  assert.deepEqual([next['RUN-21'].own, next['RUN-21'].on_main, next['RUN-21'].left], [0, 'none', f.took], 'none counted stays an answer: RUN-b-2572, killed after a minute, made no commit');
 });
 
 test('a run start records its worktree HEAD as data.base; no git worktree = no base', async () => {
