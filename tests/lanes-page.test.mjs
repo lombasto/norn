@@ -363,7 +363,7 @@ const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-
   asks: [{ id: 'Q-81', title: 'reader: keep xfail?', open: true, state: 'open' }, { id: 'Q-80', title: 'reader: where the parse lives', open: false, state: 'answered', answer: { choice: 'a', text: 'in lib', by: 'owner', at: '2026-11-30T10:00:00Z' } }],
   prs: [{ number: 350, url: 'https://example.invalid/pr/350', state: 'merged', merged_at: '2026-11-30T12:00:00Z', dlv: 'DLV-b-139', branch: 'norn/b/pytest-reader' }, { number: 349, url: 'https://example.invalid/pr/349', state: 'closed', dlv: 'DLV-b-138', branch: 'norn/b/pytest-reader' }] };
 // a lane with no run has no delivery fact (the state's facts are its subject run's): its PR is known from GET /api/lane's list only
-const HAND = lane('slop-waiver-b9', 'today', { run: null, run_state: null, runs: [] });
+const HAND = lane('slop-waiver-b9', 'today', { run: null, run_state: null, runs: [], usd: { total: 0, runs: 0, est: 0, no_cost: 0 } });
 const HAND_DET = { project: 'k', lane: 'slop-waiver-b9', dir: '/s/notes/slop-waiver-b9', outputs: [], written: [], asks: [], prs: [{ number: 364, url: 'https://example.invalid/pr/364', state: 'merged', merged_at: '2026-11-30T12:00:00Z', branch: 'norn/b/slop-waiver-b9' }] };
 const BARE = lane('bare', 'waiting', { run: null, run_state: null, runs: [] });
 const storyOf = (rows, open, det) => renderTab('lanes', { lanes: rows }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(open.map(n => `k:${n}`)), laneDetail: det ? `k:${open[0]}` : null, laneDet: det ?? null });
@@ -421,6 +421,12 @@ test('S4 a lane with no run says so in words: committed by hand once its PRs are
   const bare = expOf(storyOf([BARE], ['bare'], { ...HAND_DET, lane: 'bare', prs: [] }), 'bare');
   assert.match(lineOf(bare, 'Ran'), /nothing built yet/); assert.match(lineOf(bare, 'Landed'), /^<span class="mute">no pull request on record<\/span>$/, 'loaded, and the records hold none');
   assert.match(lineOf(bare, 'Open'), /nothing open/);
+});
+
+// on a plan the server sends a lane no dollars (routes/lanes.mjs lanesWithSpend): every opened lane read "no Claude spend", over the runs that Claude had made
+test('S4 Cost on a plan says that dollars are not counted; "no Claude spend" is only said of a lane whose spend was read', () => {
+  const cost = usd => lineOf(expOf(storyOf([{ ...READER, usd }], ['pytest-reader']), 'pytest-reader'), 'Cost').replace(/<[^>]+>/g, '');
+  assert.deepEqual([undefined, { total: 0, runs: 0, est: 0, no_cost: 0 }].map(cost), ['not counted in dollars on a plan', 'no Claude spend']);
 });
 
 test('S4 opening a row loads its story (GET /api/lane) into that row; no close button of its own: the chevron closes the row', async () => {

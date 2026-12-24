@@ -183,7 +183,7 @@ function flow(l) {
 // opened another way (a link, a reload) offers Details to load it.
 const detailBtn = l => `<button class="ghost" data-act="lane-detail" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" title="Load the rulings, findings, outputs and PRs of ${esc(l.name)}">Details</button>`;
 const prLink = p => (/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${esc(p.number ?? '?')}</a>` : `#${esc(p.number ?? '?')}`);
-// fair-slots item 2: the figure sums every run of the lane, and says so - or how many it leaves out
+// fair-slots item 2: the figure sums every run of the lane, and says so - or how many it leaves out. No usd at all: a plan, whose dollars the server does not count (routes/lanes.mjs lanesWithSpend)
 const laneUsd = l => { const u = l.usd; return u?.runs || u?.no_cost ? `<span class="mono lane-usd" title="every run of the lane on this Claude account; ~ = part of it is an estimate: a run at work, or one that was cut off">${
   u.runs ? `${u.est ? '~' : ''}$${u.total.toFixed(2)} to date, ${noCost(u.no_cost) || 'all Claude runs'}` : `not known: ${plural(u.no_cost, 'run')} recorded no cost`}</span>` : ''; };
 // savings S3b (SAVINGS.md 7.2): the lane's savings line under the $ figure - GET /api/lane's saved, worded by the route (savings.mjs laneLine);
@@ -214,7 +214,7 @@ function story(l, ctx) {
   const h = l.st.halt, open = [l.ask ? `${idChip(l.ask, px)} open question` : '', h && h.id !== l.ask ? `${idChip(h.id, px, { title: h.title })} open question: every idle lane waits for it` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for an answer, in the controller window's inbox">${plural(asks, `${l.ask ? 'more ' : ''}open question`)}</button>` : '',
     left ? `${plural(left, 'plan stage')} not queued yet` : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
-  return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', (laneUsd(l) || there?.('not counted here') || '<span class="mute">no Claude spend</span>') + laneSaved(det?.saved, now ?? Date.now()))}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
+  return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', (laneUsd(l) || there?.('not counted here') || `<span class="mute">${l.usd ? 'no Claude spend' : 'not counted in dollars on a plan'}</span>`) + laneSaved(det?.saved, now ?? Date.now()))}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
 }
 // ui-pass S5 (owner, RM-b-38): the open row whose story is loaded (S.laneDetail: the last opened) holds its latest run's live feed - the
 // slot pages/runs-feed.mjs mountFeed moves its one detached section into (the Runs drawer's slot too: one #main, so one slot, one stream).
