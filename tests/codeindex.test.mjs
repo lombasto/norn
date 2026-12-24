@@ -13,7 +13,7 @@ import { tokensOf, readTokens, TOKENS_V } from '../engine/lib/tokens.mjs';
 import { graphAt } from '../engine/lib/codegraph.mjs';
 import { rustReady } from './helpers/rust.mjs';
 import { codeCmd, codeAt, tickCode, tickRust } from '../engine/lib/codecli.mjs';
-import { binOf } from '../engine/lib/rustbin.mjs';
+import { binOf, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 
 process.env.TZ = 'UTC';   // the index names this PC's days (clock.mjs localDay): pin the zone these expectations are written in
 test.after(cleanTmp);
@@ -162,15 +162,27 @@ test('tickCode: starts `norn code history` (which redraws the map too) detached 
   const rk = path.join(state, 'code', 'rank.json'), later = new Date(Date.now() + 86400e3);   // a rank newer than every index below: no rank start (coderank.test.mjs covers tickRank)
   fs.writeFileSync(rk, '{}'); fs.utimesSync(rk, later, later);
   const head = g(['rev-parse', '--short=12', 'HEAD']).trim(), ixAt = o => fs.writeFileSync(path.join(state, 'code', 'index.json'), JSON.stringify({ sha: head, files: [], ...o }));
-  ixAt({ tokens_v: TOKENS_V, gone: {} });
+  const graph_v = CODE_STORE_SCHEMA;
+  ixAt({ tokens_v: TOKENS_V, graph_v });
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 60 * 60e3 }), null, 'the index is at HEAD');
   assert.equal(calls.length, 1, 'history once');
-  ixAt({ tokens_v: 'bc6-00000000', gone: {} });
+  ixAt({ tokens_v: 'bc6-00000000', graph_v });
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 120 * 60e3 }), 'code history: started pid 7', 'another counter version: history again');
-  ixAt({ gone: {} });
+  ixAt({ graph_v });
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 180 * 60e3 }), 'code history: started pid 7', 'no tokens_v (an index from before the tokens): history again');
-  ixAt({ tokens_v: TOKENS_V });
-  assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 240 * 60e3 }), 'code history: started pid 7', 'an index from before the files gone since were counted: history again, though HEAD stands still');
+  ixAt({ tokens_v: TOKENS_V, graph_v: graph_v - 1 });
+  assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 240 * 60e3 }), 'code history: started pid 7', 'the graph of an older norn-code: history again, though HEAD stands still');
+});
+
+// nothing else builds it before the next run starts, and a commit is indexed once: after an update the pages said "run norn setup", also when somebody had
+test('code history builds norn-code first when its sources changed since; a build that fails is the reason its fan-in gives', () => {
+  const { repo, state } = world(), said = [], ran = [];
+  const build = { store: path.join(state, 'rust'), cc: () => null, run: (cmd, args) => { ran.push([cmd, args[0]]); return { status: 101, stdout: '', stderr: 'error: no toolchain here' }; } };
+  assert.equal(codeCmd(['history', '--repo', repo, '--state', state], { out: () => {}, err: s => said.push(s), where: f => ({ project: null, state: f.state }), now: NOW, build }), 0);
+  assert.deepEqual([ran, said[0]], [[['cargo', 'build']], 'building norn-code: its sources changed (a cold build takes minutes)']);
+  const ix = JSON.parse(fs.readFileSync(path.join(state, 'code', 'index.json'), 'utf8'));
+  assert.equal(ix.graph_v, CODE_STORE_SCHEMA, 'the tick does not try the same commit again');
+  for (const x of ix.files) assert.match(`${x.fan_in} ${x.fan_in_why}`, /^null norn-code .* did not build \(cargo exit 101: error: no toolchain here\)/, x.file);
 });
 
 test('S2 tokens: per file tokens (tokensOf of the blob) and test_tokens (a test file all; a Rust file its #[cfg(test)] items, not to EOF; a `#[cfg(test)] mod x;` file all); tokens_v on top', () => {

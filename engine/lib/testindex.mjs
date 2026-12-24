@@ -10,7 +10,7 @@
 //                test's cache key; tests/ (helpers, fixtures) and fixtures are no sources. A non-code file (a workflow, a doc) a test's
 //                `// reads:` header matches lists that test too (DEC-a-648: `norn tests for .github/workflows/pr.yml`); a reads edge is
 //                kept off code files and out of `uncovered` - it is a read, not coverage (impactOf). pytest / cargo: the code graph's import reach
-//                (testimpact.mjs), nearest test first; graph = the graph's { commit, tree }, or { na: why } when it cannot be had.
+//                (testimpact.mjs), nearest test first; graph = the graph's { v (norn-code's store schema), commit, tree }, or { v, na: why } when it cannot be had.
 //                uncovered holds source files alone (isCode): no file that holds tests itself, no helper of a test, no fixture. sources
 //                keeps the docs and pictures a test reads, so that they can be picked; a count of covered source files leaves them out.
 //                NORN-IMPACT-READS: a non-code file a fresh stored pass recorded reading (testcache recordedReads, DEC-a-658) lists that test
@@ -24,6 +24,7 @@ import { atomicWrite } from './atomic.mjs';
 import { depsOf, readsFiles } from './testcache.mjs';
 import { IMPACT_FILE, TIMES_FILE, classify } from './testtimes.mjs';
 import { RUNNERS } from './testimpact.mjs';
+import { CODE_STORE_SCHEMA } from './rustbin.mjs';
 
 export const CASES_FILE = 'cases.json', TIMES_RUNS = 5;
 // a case call: test / it (+ .only .skip .todo), a subtest on the context (t.test: `re.test(s)` is a regex, not a case), describe / suite
@@ -139,7 +140,7 @@ export function buildIndex({ ix, tests, code = [], log = [], sha = null, now = D
   const impact = { at, sha, suite: runners.join(' + ') || node.suite, sources: Object.fromEntries(Object.entries(sources).sort(([a], [b]) => a.localeCompare(b))), recorded: node.recorded,
     tests: { ...Object.fromEntries([...tests].sort().map(t => [t, { runner: 'node:test', basis: 'inferred', dir: '.' }])), ...(gp?.tests ?? {}) },
     uncovered: [...new Set([...node.uncovered.filter(f => !(f in sources)), ...(gp?.uncovered ?? [])])].filter(f => isCode(f) && !gp?.tests[f]).sort(),
-    ...(graph ? { graph: gp ? { ...gp.graph, ...(gp.partial.length ? { partial: gp.partial } : {}) } : { na: graph.na } } : {}) };
+    ...(graph ? { graph: { v: CODE_STORE_SCHEMA, ...(gp ? { ...gp.graph, ...(gp.partial.length ? { partial: gp.partial } : {}) } : { na: graph.na }) } } : {}) };
   const held = { files: { ...files, ...(gp?.files ?? {}) }, cases: [...cases, ...(gp?.cases ?? [])] };
   return { cases: { at, sha, ...held }, impact, times: { at, sha, tests: held.cases.length, test_files: Object.keys(held.files).length, ...timesOf(log, tests) } };
 }

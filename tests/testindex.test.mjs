@@ -12,6 +12,7 @@ import { repoIndex, depsOf, cacheDirOf } from '../engine/lib/testcache.mjs';
 import { testsPart, tickTests } from '../engine/lib/testscli.mjs';
 import { pickInRepo } from '../engine/lib/testpolicy.mjs';
 import { pickTests } from '../engine/lib/cisuite.mjs';
+import { CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 
 test.after(cleanTmp);
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
@@ -86,7 +87,7 @@ test('RM-a-55 buildIndex: one index - node cases carry runner node:test, a pytes
   assert.deepEqual([idx.impact.sources['py/a.py'], idx.impact.uncovered, idx.impact.graph.commit], [['py/tests/test_a.py'], ['engine/d.mjs', 'py/lone.py'], 'c'.repeat(40)]);
   assert.ok(Object.values(idx.impact.tests).every(r => r.basis === 'inferred') && idx.impact.tests['tests/two.test.mjs'].runner === 'node:test');
   const na = buildIndex({ ix, tests, code: ['engine/d.mjs'], sha: 'abc', graph: { na: 'norn-code is not built' } });
-  assert.deepEqual([na.impact.graph, na.impact.suite, na.cases.cases.length], [{ na: 'norn-code is not built' }, 'node:test', 5]);
+  assert.deepEqual([na.impact.graph, na.impact.suite, na.cases.cases.length], [{ v: CODE_STORE_SCHEMA, na: 'norn-code is not built' }, 'node:test', 5]);
 });
 
 // of the 55 files norn's page named, 9 held cargo tests and 28 were fixtures (2026-12-24)
@@ -118,6 +119,9 @@ test('tickTests also starts tests index, detached, when impact.json is not at HE
   fs.writeFileSync(path.join(w.state, 'tests', 'impact.json'), JSON.stringify({ at: 'x', sha: w.sha, sources: {} }));
   assert.equal(tickTests(p, w.state, { metaCmd: 'norn.mjs', spawnFn, now: now + 30 * 60e3 }), null, 'the map is at HEAD: nothing to start');
   assert.deepEqual(calls, ['tests index', 'tests index']);
+  // the map of a pytest / cargo suite comes from the code graph: one that an older norn-code gave is made again, though HEAD stands still
+  const at = graph => { fs.writeFileSync(path.join(w.state, 'tests', 'impact.json'), JSON.stringify({ at: 'x', sha: w.sha, sources: {}, graph })); fs.rmSync(path.join(w.state, 'tests', 'index.started'), { force: true }); return tickTests(p, w.state, { metaCmd: 'norn.mjs', spawnFn, now: now + 60 * 60e3 }); };
+  assert.deepEqual([at({ v: CODE_STORE_SCHEMA }), at({ v: CODE_STORE_SCHEMA, na: 'norn-code cannot build' }), at({ commit: w.sha })], [null, null, 'tests index: started pid 1']);
 });
 
 // pytest-reader S1: a pytest suite (Solve Shack) gets its first index from the tick too; before, only a node:test suite or an existing impact.json did

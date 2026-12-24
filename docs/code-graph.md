@@ -418,7 +418,7 @@ with no wrong definition and no wrong chosen call edge (tests/code-graph-grade.t
 - Writes are atomic (tmp then rename); a tree has a lock, and a second writer waits for it, then reads the snapshot. A lock older than `LOCK_STALE_S` belongs to an indexer that was killed: the next writer takes it over.
 - `--worktree` answers are resolved in memory and never stored as a tree.
 - Freshness: an answer is always for the commit asked (indexed on demand) unless `noIndex` is given, and then `stamp.exact` says
-  so. `norn code history` (run by the tick when HEAD moves) indexes HEAD first, because its `fan_in` is `fans()`.
+  so. `norn code history` (run by the tick when HEAD moves or the store's schema does) indexes HEAD first, because its `fan_in` is `fans()`.
 - The clean-up (`norn clean`, step `graph`: CONCEPTS.md "What Norn removes from the disk") keeps the newest 40 snapshots, the ones `HEAD` and
   `index.json` name, and every fact a kept snapshot needs: `norn-code` answers a stored snapshot from its files' facts and fails without one.
   An index run in the middle of that step can store a snapshot whose facts then go: the next query of that commit drops the snapshot and
@@ -507,7 +507,9 @@ machine without cargo. Measured: ~11 ms over a direct start, against ~30 ms for 
   check, through `ensurePart` / `ensureParts`. A part that cannot be had (no cargo, no C compiler, a failed build) is ONE reason
   naming the part, the cause and the build command: the run does not start, the branch is held "could not check". A lane
   worktree's own engine parts are built at the run start too, but one that cannot be had there (a branch behind main's part
-  contract, a build error) is logged and the run starts, so it can merge main; the Done check names it at the end.
+  contract, a build error) is logged and the run starts, so it can merge main; the Done check names it at the end. `norn code
+  history` and `norn tests index`, which the tick starts in the background, build norn-code too (`builtGraphAt`), so an update
+  that changes its sources needs no hand; a build that fails is the reason their answers give.
 - Measured on a 20-core Windows machine: a cold build 224 s and 166 MB of target/, an incremental one 114 s (lto, one codegen
   unit), a no-op 0.4 s; the binary is 7.3 MB.
 - A part's coverage variant `bin/<bin>-<sha12>-cov` (its own `target/<part>-cov` and `<part>-cov.lock`) is built by the same

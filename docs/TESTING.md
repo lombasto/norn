@@ -198,7 +198,7 @@ point back here.
 
 `norn tests index` writes one index (`<state>/tests/cases.json`, `impact.json`) for every runner a repo has; each case and each test
 row names its `runner` (`node:test`, `pytest`, `cargo`). The tick starts it for a pytest suite as for a node:test one (a cargo index, once
-made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and cargo part:
+made by hand, is kept at HEAD), when HEAD moves and when norn-code's store schema does. engine/lib/testimpact.mjs finds the pytest and cargo part:
 
 - **Discovery.** pytest: the files `test_*.py` / `*_test.py`, their module-level `test*` functions and the `test*` methods of `Test*`
   classes (nested too), id = the pytest node id (`file::Class::test_x`). cargo: every `#[test]` / `#[<path>::test]` function in a
@@ -209,7 +209,7 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   package `__init__.py` reached only by its implicit `package-init` edge (a test imports `pkg.a`, so the package's `__init__.py` runs) is covered
   but is a leaf: what it re-exports is not pulled in. One a test imports itself (`from pkg import B`) is walked as usual. Each source
   lists its tests nearest first. Every test row says `basis: 'inferred'` (static imports); `measured` is kept for a coverage report,
-  not built. impact.json carries the graph's commit (`graph`), or `graph: { na: why }` when the graph cannot be had.
+  not built. impact.json carries the graph's schema and commit (`graph`), or `graph: { v, na: why }` when the graph cannot be had.
 - **Covered, not covered.** The two counts of `norn tests index` and of the Impact view are of source files: code alone, no file that
   holds tests itself, no helper of a test, no fixture. A doc or a picture a test reads is in `sources`, so it can be picked, and is
   not counted.

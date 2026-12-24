@@ -16,7 +16,8 @@ import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE, TIMES_FILE } from
 import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads, redLines, endLogs } from './testcache.mjs';
 import { buildIndex, writeIndex, median, isCode, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
-import { graphAt } from './codegraph.mjs';
+import { builtGraphAt } from './codegraph.mjs';
+import { CODE_STORE_SCHEMA } from './rustbin.mjs';
 import { testsPolicy, pickInRepo, policyWords, BROWSER_SKIP_ENV } from './testpolicy.mjs';
 import { isBrowserTest } from './cisuite.mjs';
 import { ciJunit, junitMemoFile, CI_TTL_MS, JUNIT_ARTIFACT } from './ciwatch.mjs';
@@ -129,8 +130,8 @@ const mergeCheck = (texts, corpus, lang) => Object.entries(texts).flatMap(([file
     fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases', kind: 'drafts' } })] : [];
 });
 
-/** o: { env, out, err, where(flags) -> { project, state } } */
-export function testsCmd(argv, { out = console.log, err = console.error, where, env = process.env } = {}) {
+/** o: { env, out, err, where(flags) -> { project, state }, build (codegraph.mjs builtGraphAt) } */
+export function testsCmd(argv, { out = console.log, err = console.error, where, env = process.env, build } = {}) {
   const verb = argv[0], dd = verb === 'run' ? argv.indexOf('--') : -1, rest = dd >= 0 ? argv.slice(dd + 1) : [];   // run: `--` passes node flags on
   let f;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, (dd >= 0 ? argv.slice(0, dd) : argv).slice(1)); }
@@ -178,7 +179,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
   }
   if (verb === 'index') {
     const tests = kind === 'node:test' ? fs.readdirSync(path.join(repo, 'tests')).filter(x => x.endsWith('.test.mjs')).map(x => `tests/${x}`) : [];
-    const code = tests.length ? git(repo, ['ls-files']).split('\n').map(fwd).filter(x => classify(x) === 'code') : [], graph = graphPart(repo, w.state);
+    const code = tests.length ? git(repo, ['ls-files']).split('\n').map(fwd).filter(x => classify(x) === 'code') : [], graph = graphPart(repo, { state: w.state, err, build });
     if (!tests.length && !graph) { err(`error: tests index: no test suite in ${repo}: no node:test files (tests/*.test.mjs), no pytest file and no .rs file`); return 2; }
     if (!tests.length && graph.na) { err(`error: tests index: no node:test suite (tests/*.test.mjs) in ${repo}, and the pytest / cargo index needs the code graph: n/a: ${graph.na}`); return 3; }
     const idx = buildIndex({ ix: repoIndex(repo), tests, code, log: cacheLog(cacheDirOf(w.state)), sha: sha(), graph, recorded: recordedReads(cacheDirOf(w.state), tests) });
@@ -221,12 +222,12 @@ const sec = ms => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
 /** the branch's changed files against the merge base with base (committed, uncommitted, untracked), repo-relative */
 export const changedFiles = (repo, base) => { const mb = git(repo, ['merge-base', base, 'HEAD']);
   return [...new Set([...git(repo, ['diff', '--name-only', '--relative', mb]).split('\n'), ...git(repo, ['ls-files', '--others', '--exclude-standard']).split('\n')].map(fwd).filter(Boolean))]; };
-// RM-a-55: the pytest + cargo part of `index`: the code graph at HEAD (codegraph.mjs graphAt) -> graphIndex's part | { na: why } | null
+// RM-a-55: the pytest + cargo part of `index`: the code graph at HEAD (codegraph.mjs builtGraphAt, o its state, err and build) -> graphIndex's part | { na: why } | null
 // (null: the repo tracks no pytest file and no .rs file, so no graph is built for it)
-function graphPart(repo, state) {
+function graphPart(repo, o) {
   const root = fwd(git(repo, ['rev-parse', '--show-toplevel'])), tracked = git(root, ['ls-files']).split('\n').map(fwd).filter(Boolean);
   if (!tracked.some(x => PYTEST_FILE.test(x) || x.endsWith('.rs'))) return null;
-  const g = graphAt({ state, repo });
+  const g = builtGraphAt({ repo, ...o });
   if (!g.ok) return { na: g.why };
   return graphIndex(g, { tracked, read: x => { try { return fs.readFileSync(path.join(root, x), 'utf8'); } catch { return null; } } });
 }
@@ -294,7 +295,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
 }
 
 /** the tick's hook, each verb detached so the Tests tab fills without anyone running it: `norn tests history` (git only, cheap) once a day
- * (not while one started in the last 30 min); `norn tests index` (node:test and pytest suites) when impact.json is not at the repo's HEAD (not while one
+ * (not while one started in the last 30 min); `norn tests index` (node:test and pytest suites) when impact.json is not at the repo's HEAD, or holds the graph of another norn-code (not while one
  * started in the last 10 min; the mark is the start time: the stamp tells a fresh map); `norn tests ci-sync` at most every 10 min for a project
  * with `ci`. -> the tick-log words | null */
 export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
@@ -310,10 +311,10 @@ export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {})
   };
   const at = readJson(path.join(state, 'tests', 'git-history.json'))?.at, day = d => new Date(d).toISOString().slice(0, 10), said = [];
   if (!at || day(at) !== day(now)) said.push(start('history', 30 * 60e3));
-  const home = p.root ? projectHome(p) : null, have = readJson(path.join(state, 'tests', IMPACT_FILE))?.sha;
+  const home = p.root ? projectHome(p) : null, im = readJson(path.join(state, 'tests', IMPACT_FILE)), have = im?.sha;
   const head = () => { try { return git(home, ['rev-parse', '--short=12', 'HEAD']); } catch { return null; /* no git repo: no map to index */ } };
   // a node:test or pytest suite is indexed from the first tick; any other (cargo), once indexed by hand, is kept at HEAD too
-  if (home && (['node:test', 'pytest'].includes(suiteKind(home)) || have)) { const h = head(); if (h && h !== have) said.push(start('index', 10 * 60e3)); }
+  if (home && (['node:test', 'pytest'].includes(suiteKind(home)) || have)) { const h = head(); if (h && (h !== have || (im.graph && im.graph.v !== CODE_STORE_SCHEMA))) said.push(start('index', 10 * 60e3)); }
   if (p.ci?.repo) said.push(start('ci-sync', CI_TTL_MS));   // the CI runs' junit (ciwatch ciJunit): gh downloads, so detached like the rest
   return said.filter(Boolean).join('; ') || null;
 }

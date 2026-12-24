@@ -13,6 +13,7 @@
 import { execFileSync } from 'node:child_process';
 import { localDay } from './clock.mjs';
 import { fans, excluded } from './codegraph.mjs';
+import { CODE_STORE_SCHEMA } from './rustbin.mjs';
 import { tokensOf, windowsOf, TOKENS_V } from './tokens.mjs';
 import { classOf } from './slop/classes.mjs';
 import { testRegions } from './slop/lang/rs.mjs';
@@ -106,6 +107,6 @@ export function codeIndex(dir, { graph = { ok: false, why: 'no code graph asked 
   const fm = graph.ok ? fans(graph) : null, fan = new Map([...F.keys()].map(f => [f, fm ? (fm.has(gp(f)) ? { n: fm.get(gp(f)).in } : { why: 'not a graph language' }) : { why: graph.why }]));
   const files = [...F.values()].sort((a, b) => (a.file < b.file ? -1 : 1)), n = files.length;
   const pf = borda(files.map(x => fan.get(x.file).n ?? 0)), pc = borda(files.map(x => x.churn_90d));
-  return { tokens_v: TOKENS_V, at: new Date(now).toISOString(), sha, weeks: ends.map(localDay), net_30d: net30, gone, files: files.map((x, i) => ({ ...x, rel_churn: x.lines ? Math.round(1000 * x.churn_90d / x.lines) / 1000 : null,
+  return { tokens_v: TOKENS_V, graph_v: CODE_STORE_SCHEMA, at: new Date(now).toISOString(), sha, weeks: ends.map(localDay), net_30d: net30, gone, files: files.map((x, i) => ({ ...x, rel_churn: x.lines ? Math.round(1000 * x.churn_90d / x.lines) / 1000 : null,
     growth: grow.get(x.file), fan_in: fan.get(x.file).n ?? null, ...(fan.get(x.file).why ? { fan_in_why: fan.get(x.file).why } : {}), importance: n > 1 ? Math.round(100 * (pf[i] + pc[i]) / (2 * (n - 1))) : 100 })) };
 }

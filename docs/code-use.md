@@ -206,7 +206,8 @@ drift from it. So:
   `LLVM_PROFILE_FILE=target/<part>-cov/build-%m.profraw` (one file per instrumented module, merged by LLVM), and the `version` proof
   `target/<part>-cov/version.profraw`. Unset, LLVM writes `default_%m_%p.profraw` into the folder each runs in: the crate in the repo
   and the cargo registry. These are not use counts; export never reads them.
-- Built on ask only: `norn setup`, a run start and the Done check build release binaries alone (a cold norn-code takes minutes).
+- Built on ask only: `norn setup`, a run start, the Done check and the tick's index commands build release binaries alone (a cold
+  norn-code takes minutes).
 - The variant writes its counts at every exit to `LLVM_PROFILE_FILE`. The command prints the value to run it with:
   `<state>/code/use/rust/<part>/<sha12>-%p-%m.profraw`, one profile per process, named by the variant that wrote it (llvm-cov reads a
   profile only against that binary); `%m` makes a reused pid merge into its file instead of overwriting it.

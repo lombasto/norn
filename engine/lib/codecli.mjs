@@ -32,7 +32,7 @@ import { ctxLimits } from './ctxlimit.mjs';
 import { graphMapAt } from './codemapgraph.mjs';
 import { drawMap } from './codemapdata.mjs';
 import { codeSignals, writeSignals, readSignals, readSignalsA, checkLine } from './codesignals.mjs';
-import { graphAt, graphStatus, dependencies, dependents, cycles, reach, symbols, defsByHash, references, callers, ALL_KINDS, LIMITS } from './codegraph.mjs';
+import { graphAt, builtGraphAt, graphStatus, dependencies, dependents, cycles, reach, symbols, defsByHash, references, callers, ALL_KINDS, LIMITS } from './codegraph.mjs';
 import { refreshLinks, whyOf, linksSummary, linksFresh } from './declinks.mjs';
 import { deliverableConfig } from './deliverables.mjs';
 import { suspects, suspectsLines } from './codesuspects.mjs';
@@ -48,7 +48,7 @@ import { foldable } from './codeusestore.mjs';
 import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
 import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
 import { useDir, rustDir, RUST_PROFILE_NAME } from './codeuse.mjs';
-import { RUST_PARTS, covOf } from './rustbin.mjs';
+import { RUST_PARTS, covOf, CODE_STORE_SCHEMA } from './rustbin.mjs';
 import { timeDir } from './codetime.mjs';
 import { meaningCmd, meaningOf, MEANING_USAGE } from './codemeaning.mjs';
 import { summaryCmd, SUMMARY_USAGE, readAreas, nextArea, inputsFile, summaryFile, triedFile } from './codesummary.mjs';
@@ -95,8 +95,8 @@ function parse(verb, argv) {
   if (verb === 'why' && !f.file) throw new Error('why needs a file');
   return f;
 }
-/** o: { out, err, where(flags) -> { project, state }, now } -> exit code */
-export function codeCmd(argv, { out, err, where, now } = {}) {
+/** o: { out, err, where(flags) -> { project, state }, now, build (codegraph.mjs builtGraphAt) } -> exit code */
+export function codeCmd(argv, { out, err, where, now, build } = {}) {
   const verb = argv[0];
   if (verb === 'graph') return graphCmd(argv.slice(1), { out, err, where });
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
@@ -119,7 +119,7 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   if (verb === 'targets') return targetsCmd(f, w.state, dir, { out, err });
   let ix, sig, graph;
   // the graph first: fan_in is its fan-in (norn-code indexes HEAD when the store does not hold it yet)
-  try { graph = graphAt({ state: w.state, repo: dir }); ix = codeIndex(dir, { now: now ?? Date.now(), graph }); sig = codeSignals(dir, ix, { now: now ?? Date.now(), state: w.state }); } catch (e) { err(`error: code history: ${String(e.stderr || e.message).trim()} (${dir})`); return 2; }
+  try { graph = builtGraphAt({ state: w.state, repo: dir, err, build }); ix = codeIndex(dir, { now: now ?? Date.now(), graph }); sig = codeSignals(dir, ix, { now: now ?? Date.now(), state: w.state }); } catch (e) { err(`error: code history: ${String(e.stderr || e.message).trim()} (${dir})`); return 2; }
   const file = indexOf(w.state), ms = Date.now() - t0, s = sizeOf(ix.files), lines = s.lines;
   const gm = drawMap({ state: w.state, graph, index: ix, now: now ?? Date.now() });   // the import-graph map from the same graph and index (n/a stored as n/a)
   writeSignals(w.state, sig); writeWarnTable(w.state, sig); atomicWrite(file, JSON.stringify(ix));   // the index last: its sha and tokens_v are what the tick checks
@@ -318,7 +318,7 @@ function graphCmd(argv, { out, err, where }) {
   return 0;
 }
 
-/** the tick's hook: `norn code history` detached when HEAD is not the index's sha, its tokens_v is not the counter's TOKENS_V or it has no gone (not while one started in the last 10 min; the mark is
+/** the tick's hook: `norn code history` detached when HEAD is not the index's sha, or the index is of another counter or code graph (tokens_v, graph_v; not while one started in the last 10 min; the mark is
  *  the start time; history redraws the map too), and `norn code links` when main or the records moved -> the tick-log words | null */
 export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file || !p.root) return null;
@@ -329,7 +329,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
   const ix = readJsonS(indexOf(state));
-  if (head === ix?.sha && ix?.tokens_v === TOKENS_V && ix.gone) return null;   // a new counter, or an index without the tokens or the files gone since, re-counts as a new commit does
+  if (head === ix?.sha && ix?.tokens_v === TOKENS_V && ix.graph_v === CODE_STORE_SCHEMA) return null;   // a new counter or code graph, or an index from before either was named, re-counts as a new commit does
   const mark = path.join(state, 'code', 'history.started');
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < START_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
