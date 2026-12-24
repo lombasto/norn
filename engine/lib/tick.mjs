@@ -846,8 +846,11 @@ function tickPass(o, g = {}) {
     const live = { band: Number.isFinite(s.weekly) ? Math.floor(s.weekly / 5) : null, rate_ok: s.rateOk, rate_band: rateBand(s.rate, B.usage_rate_cap_pct_per_h),
       quiet: fs.existsSync(quietFlag(p)) };
     const gate = checkinGate({ state, budget: B, policy: p.policy, live, probes: gateProbes(p, machine), levelOf: lane => laneLevel(cp, lane), ...(o.now ? { now: o.now() } : {}) });
+    // the time the page names is one that is kept: only a tick asks the gate, so a wait is found over at the first tick after its end, and a tick works
+    // a minute or two before it asks. The end alone was "due since" for the last quarter of an hour of every quiet window
+    const every = machine.scheduler?.interval_min, by = end => (every > 0 ? new Date(Date.parse(end) + (every + 1) * 60000).toISOString() : null);
     if (!gate.run) {
-      noteSkip(state, gate.why, gate.due);
+      noteSkip(state, gate.why, by(gate.due));
       tickLog(state, `${tag}: skip: ${gate.why}`);
       return { code: 0, msg: `${tag}: ${s.line}; skip: ${gate.why}` };
     }
@@ -860,7 +863,7 @@ function tickPass(o, g = {}) {
         const args = [META_CMD, 'tick', '--reason', 'debounce', '--at', db.until, ...(p.file ? ['--project', p.file] : []), '--state', state];
         try { (o.spawnTick || (a => spawn(process.execPath, a, { detached: true, stdio: 'ignore', windowsHide: true }).unref()))(args); } catch (e) { tickLog(state, `${tag}: debounce tick failed: ${e.message}`); }
       }
-      noteSkip(state, why, db.until); tickLog(state, `${tag}: skip: ${why}`);
+      noteSkip(state, why, by(db.until)); tickLog(state, `${tag}: skip: ${why}`);
       return { code: 0, msg: `${tag}: ${s.line}; skip: ${why}` };
     }
     // CHECKIN-V2 piece 2 (GT-3 ruling): a MINOR wake runs the reduced prompt on checkin_minor_model / _effort ('' = the full tick)
@@ -883,8 +886,7 @@ function tickPass(o, g = {}) {
       ...(o.hbMs ? { hbMs: o.hbMs } : {}), staleMs,
     });
     fs.writeFileSync(path.join(state, 'last-tick.txt'), start);
-    noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail,
-      due: gate.due ?? (machine.scheduler?.interval_min > 0 ? new Date(nowMs + machine.scheduler.interval_min * 60000).toISOString() : null) });   // the gate is off: the next tick runs one
+    noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail, due: by(gate.due) });
     const msg = `check-in ${r.run} ${executor} ${model} ${effort} supervisor pid ${r.pid} (gate: ${gate.cls ? gate.cls + ' ' : ''}${gate.why})${passed.length ? ` (passed over ${passed.map(x => `${x.name}: ${x.why}`).join('; ')})` : ''}`;
     tickLog(state, `${tag}: ${msg}`);
     return { code: 0, msg: `${tag}: ${s.line}; ${msg}` };

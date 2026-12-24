@@ -119,7 +119,7 @@ function fields(s, ctx) {
   // rate-override S3 (DEC-b-200): a lift in force keeps the measured rate and says until when the hold is lifted (who: the Pause menu)
   const usage = u.billing?.type === 'api' ? esc(u.billing.label ?? 'API billing')
     : `usage <b>${pct(u.weeklyUsed)}</b>${besideWeekly(u.models)} of ${pct(u.weeklyStopPct, 0)}${fin(u.rate) ? ` · ${u.rate.toFixed(2)} %/h of ${fin(u.cap) ? u.cap.toFixed(2) : '-'}` : ''}${u.lift ? ` · hold lifted until <b>${esc(fmtTime(u.lift.until, ctx.now))}</b>` : ''}`;
-  // due: the latest time (a change brings one at the next tick); past = no tick has come since
+  // due: the latest time (a change brings one at the next tick); past = no tick has come since, for the tick that finds the wait over is in it (tick.mjs)
   const due = ck.due ? `<b>${esc(fmtTime(ck.due, ctx.now))}</b>` : null;
   const checkin = s.pause?.checkins ? 'check-ins paused' : ck.run ? 'check-in <b>running</b>' : !due ? 'next check-in: not known yet' : Date.parse(ck.due) > ctx.now ? `next check-in by ${due}` : `check-in due since ${due}`;
   // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)

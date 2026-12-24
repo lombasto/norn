@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { checkinGate, noteCheckin, wakeClass, routineIds } from '../engine/lib/gate.mjs';
+import { checkinGate, noteCheckin, wakeClass, routineIds, gateFile } from '../engine/lib/gate.mjs';
 import { routineOf, handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, checkinDays, checkinDoctorLines, metaCli, CLI_MS, RUN_CLI_MS } from '../engine/lib/checkins.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { tick } from '../engine/lib/tick.mjs';
@@ -144,11 +144,12 @@ test('tick: the debounce window folds 3 run ends into ONE check-in (one delayed 
   const f = tickFixture({ checkin: { debounce_min: 5 } });
   const ws = [f.live({ lane: 'a' }), f.live({ lane: 'b' }), f.live({ lane: 'c' })];
   assert.match(tick(f.o).msg, /check-in RUN-4 /); f.done('RUN-4');
-  const spawned = [], o = { ...f.o, spawnTick: a => spawned.push(a) };
+  const spawned = [], o = { ...f.o, machine: { ...f.o.machine, scheduler: { interval_min: 15 } }, spawnTick: a => spawned.push(a) };
   for (const w of ws) {
     f.fin(w.id, 'stopped');
     const r = tick(o);
     assert.match(r.msg, /skip: debounce: \d end\(s\), one check-in at /, r.msg);
+    assert.equal(Date.parse(JSON.parse(fs.readFileSync(gateFile(f.state), 'utf8')).last.due) - Date.parse(r.msg.split('one check-in at ')[1]), 16 * 60000, 'at the latest: the scheduler\'s next tick, when the delayed one does not come');
   }
   assert.equal(spawned.length, 1, 'one delayed tick for the window');
   assert.deepEqual(spawned[0].slice(1, 5), ['tick', '--reason', 'debounce', '--at']);

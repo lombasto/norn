@@ -38,7 +38,7 @@ function writeGate(state, g) { atomicWrite(gateFile(state), JSON.stringify(g, nu
 const keep = g => ({ skips: g?.skips || 0, skips_by_day: g?.skips_by_day || {}, ...(g?.paused_at ? { paused_at: g.paused_at } : {}) });
 /** the check-in `run` (started at `start`) is the new baseline; live = { band, rate_ok, quiet } it was launched under; forced / quiet_n = the
  * gate verdict it ran on (piece 3 backoff: a woken check-in stores quiet_n 0); mail = the verdict's mailFacts (open mail only: small);
- * due = the latest time of the next one (the verdict's; a skip has it too): what the dashboard says */
+ * due = the time the next one keeps, a skip has it too (tick.mjs: the end of the verdict's wait + the tick that finds it over): what the dashboard says */
 export function noteCheckin(state, { run, start, live = {}, budget = {}, forced = false, quiet_n = 0, mail = [], due = null }) {
   const g = readGate(state);
   writeGate(state, { ...keep(g), run, start, live, caps: capsOf(budget), forced: !!forced, quiet_n: forced ? quiet_n : 0, mail, last: { ts: start, verdict: 'checkin', due } });
@@ -238,14 +238,15 @@ const quietOf = (g, E, maxQ, capQ) => {
 /**
  * The gate verdict for one tick. o: { state, budget (machine: checkin_gate, checkin_max_quiet_min, max_*), policy (project:
  * iteration.wall_time_multiplier, mail.checkin_take_min), live { band, rate_ok, rate_band, quiet }, now }. Returns { run: bool, why, forced?,
- * mail (when it runs: the mail facts the check-in is launched with, for noteCheckin), due (when the next one comes at the latest, with no
- * change: after a skip the forced one, after a check-in the end of its quiet window; none with the gate off: every tick runs one) }.
+ * mail (when it runs: the mail facts the check-in is launched with, for noteCheckin), due (when the wait for the next one ends, with no
+ * change: after a skip the end of this quiet window, after a check-in the end of its own - a forced one that then does nothing doubles it -
+ * and with the gate off now: every tick runs one) }.
  */
 export function checkinGate(o) {
   const B = o.budget || {}, now = (o.now || new Date()).getTime(), maxQ = Number(B.checkin_max_quiet_min ?? GATE_DEFAULTS.checkin_max_quiet_min), capQ = Number(B.checkin_quiet_max_min ?? GATE_DEFAULTS.checkin_quiet_max_min);
   const after = (from, min) => new Date(from + min * 60000).toISOString(), due = after(now, maxQ);
   const g = readGate(o.state), { mail, fresh } = mailNews(o, g, now);
-  if ((B.checkin_gate ?? GATE_DEFAULTS.checkin_gate) === false) return { run: true, why: 'gate off', mail };
+  if ((B.checkin_gate ?? GATE_DEFAULTS.checkin_gate) === false) return { run: true, why: 'gate off', mail, due: after(now, 0) };
   if (!g?.run || !g.start) return { run: true, why: 'no earlier check-in seen by the gate', mail, due };
   const E = loadEvents(o.state);
   const baseItem = fold(E.run).items[g.run];
@@ -262,5 +263,5 @@ export function checkinGate(o) {
   if (!forced && !changes.length) return { run: false, why: `no change since ${g.run}`, due: after(startMs, win) };
   const why = forced ? `forced: last check-in ${g.run} ${Math.floor(age)} min ago (max quiet ${win})${changes.length ? `; ${changed(changes)}` : ''}` : changed(changes);
   const quiet_n = forced && !changes.length ? qn : 0;
-  return { run: true, cls: wakeClass({ forced, changes }), changes, why, mail, due: after(now, quietWindow(quiet_n, maxQ, capQ)), ...(forced ? { forced, quiet_n } : {}) };
+  return { run: true, cls: wakeClass({ forced, changes }), changes, why, mail, due: after(now, quietWindow(forced ? nextQuietN(quiet_n, true, false, maxQ, capQ) : 0, maxQ, capQ)), ...(forced ? { forced, quiet_n } : {}) };
 }

@@ -369,12 +369,12 @@ test('gate: quiet backoff - an idle forced tick doubles the next window (60 -> 1
 });
 
 // the dashboard said "next check-in 16:34" at 19:04: the last start + an interval that no tick keeps. The gate names the time itself
-test('gate: every verdict says when the next check-in comes at the latest: a skip the forced one of this quiet window, a check-in the end of its own; a skip that knows none says so', () => {
+test('gate: every verdict says when the wait for the next check-in ends: a skip the end of this quiet window, a check-in the end of its own, twice as long after a forced one; a skip that knows none says so', () => {
   const due = (min, o) => { const d = gateAt(s.state, min, o).due; return d === undefined ? null : (Date.parse(d) - T0) / 60000; }, kept = () => dueIn(fs.readFileSync(gateFile(s.state), 'utf8'));
   let s = base();
-  assert.deepEqual([due(20), due(59), due(61)], [60, 60, 61 + 60], 'two skips name the same forced one; it runs at 61, the next an hour later');
+  assert.deepEqual([due(20), due(59), due(61)], [60, 60, 61 + 120], 'two skips name the same forced one; it runs at 61, and when it finds nothing to do the next is forced two hours later');
   worker(s.state, 30); assert.equal(due(31), 31 + 60, 'a change brings one now');
-  assert.equal(due(31, { budget: { ...B, checkin_gate: false } }), null, 'the gate is off: every tick runs one');
+  assert.equal(due(31, { budget: { ...B, checkin_gate: false } }), 31, 'the gate is off: there is nothing to wait for, every tick runs one');
   s = base(); noteCheckin(s.state, { run: s.c.id, start: new Date(T0).toISOString(), live: LIVE, budget: B, forced: true, quiet_n: 1 });
   assert.deepEqual([due(100), due(241)], [240, 241 + 240], 'an idle forced one: the window it doubled to');
   const g = gateAt(s.state, 100); noteSkip(s.state, g.why, g.due); assert.equal(kept(), g.due);
@@ -382,27 +382,34 @@ test('gate: every verdict says when the next check-in comes at the latest: a ski
   assert.deepEqual(['', '{ "last": ', '{}'].map(dueIn), [null, null, null], 'no file, a torn one, one of an older Norn');
 });
 
-test('tick: the gate\'s forced / quiet_n reach the next baseline (gate.json)', async () => {
+test('tick: the gate\'s forced / quiet_n reach the next baseline (gate.json), and with each the time the next check-in keeps: the end of its wait + the tick that finds it over', async () => {
   const t = tmp('meta-gquiet-');
   const root = path.join(t, 'root'), state = path.join(t, 'state', 'demo');
   fs.mkdirSync(root, { recursive: true });
   const p = { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } };
   const budget = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^﻿/, ''));
-  const o = { project: p, machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...budget, calib_time_utc: new Date().toISOString(), checkin_max_quiet_min: 0 },
-    budgetFile: path.join(t, 'budget.json'), reason: 'test', dry: true, hbMs: 100, staleMs: 3000, fakeMs: 100 };
+  const clock = new Date(), o = { project: p, machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') }, scheduler: { interval_min: 15 } }, budget: { ...budget, calib_time_utc: clock.toISOString(), checkin_max_quiet_min: 0 },
+    budgetFile: path.join(t, 'budget.json'), reason: 'test', dry: true, hbMs: 100, staleMs: 3000, fakeMs: 100, now: () => clock };
   const done = id => { for (let i = 0; i < 1200; i++) { if (loadState(state).items[id]?.state === 'exited' && settled(loadState(state).items[id])) return; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } throw new Error('timeout'); };
   const G = () => JSON.parse(fs.readFileSync(gateFile(state), 'utf8'));
   // the baseline check-in started an hour ago (a real forced tick): a forced verdict never hangs on 'now > start' within the same
   // second, which a backward wall-clock step (the WSL runner's ~16 s) breaks
-  const hourOld = (more = {}) => fs.writeFileSync(gateFile(state), JSON.stringify({ ...G(), start: new Date(Date.now() - 3600e3).toISOString(), ...more }));
+  const hourOld = (more = {}) => fs.writeFileSync(gateFile(state), JSON.stringify({ ...G(), start: new Date(clock - 3600e3).toISOString(), ...more }));
+  // the page said "check-in due since" for a quarter of an hour at the end of every quiet window: the scheduler asks only every 15 minutes, and a tick
+  // works a minute before it asks. Minutes from this tick to the time the gate file names:
+  const due = () => (Date.parse(G().last.due) - clock) / 60000, B1 = { ...o.budget, checkin_max_quiet_min: 90 };
   tick(o); done('RUN-1');
-  assert.equal(G().forced, false); assert.equal(G().quiet_n, 0);
+  assert.equal(G().forced, false); assert.equal(G().quiet_n, 0); assert.equal(due(), 0 + 16);
   hourOld();
   assert.match(tick(o).msg, /check-in RUN-2 .*forced/); done('RUN-2');
   assert.equal(G().forced, true); assert.equal(G().quiet_n, 0);
   hourOld({ quiet_n: 2 });   // as if two idle forced ticks came before
   assert.match(tick(o).msg, /check-in RUN-3 .*forced/); done('RUN-3');
   assert.equal(G().forced, true); assert.equal(G().quiet_n, 2, 'carried (a cap of 0 leaves no room to double)');
+  hourOld({ forced: false, quiet_n: 0 });
+  assert.match(tick({ ...o, budget: B1 }).msg, /skip: no change since RUN-3/); assert.equal(due(), -60 + 90 + 16, 'a skip: the window of the check-in an hour ago ends in 30 minutes');
+  assert.match(tick({ ...o, budget: { ...B1, checkin_gate: false } }).msg, /check-in RUN-4 .*gate off/); done('RUN-4'); assert.equal(due(), 0 + 16, 'no gate: the next tick runs one');
+  tick({ ...o, machine: { claude: o.machine.claude }, budget: B1 }); assert.equal(G().last.due, null, 'how often the scheduler ticks is not known: no time is named');
 });
 
 // a helper's end belongs to its parent (the parent reads its answer), so a check-in that only reviews one acted on nothing and the
