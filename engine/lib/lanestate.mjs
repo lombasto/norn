@@ -32,7 +32,7 @@ import { loadDeliverables, prRows } from './deliverables.mjs';
 import { readBranches, runOnMain, builtThere } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
-import { loadRoadmap } from './roadmap.mjs';
+import { endWords, loadRoadmap } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
@@ -519,7 +519,7 @@ function away(c) {
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);
   const on = landedThere(a, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
-  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
+  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(last.end?.outcome ?? last.state)} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
 }
 
 // the tick's rule in words: when it archives the lane - by the calendar the date is read on ("in 1 day (21 Dec)" stood there on 21 December) - and the next moment these words change

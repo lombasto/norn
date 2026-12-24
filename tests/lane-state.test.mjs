@@ -140,6 +140,8 @@ export const SCENARIOS = [
     row('away', 'At home a: no run of it known here', 'home a', null, null, 'away'), 'a/x'],
   ['3b the same, a run of it ended there', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'done'); },
     row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
+  ['3c the same, it handed off', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'handoff'); },
+    row('away', 'At home a: its newest run there, RUN-1 (S1), handed off on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
   ['4 a rewritten branch: PR #9 merged after the done, git says no branch', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 9); b.merged(d, 9);
     b.git(-5, { [r1]: { own: 3, on_main: 'gone', how: null, took: null, reachable: false } }); b.stages('x', []); },
   row('finished', 'Finished: S1 landed as PR #9 (RUN-1; its branch was rewritten before the merge)', 'Norn', 'RUN-1', 'S1', 'today',

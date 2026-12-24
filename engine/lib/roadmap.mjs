@@ -114,7 +114,7 @@ const NOT_STARTED = ['queued', 'withdrawn', 'filled'];
 /** when a run stopped, else when it was made. A crash the sweep closed days later stopped when it was lost: by the sweep's time it came after the run that finished the stage, and the stage read crash */
 export const runTs = r => runEndMs(r) || Date.parse(r.created);
 const runWord = r => r.state === 'running' ? 'live' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
-const endWords = w => (w === 'handoff' ? 'handed off' : ['killed', 'lost'].includes(w) ? `was ${w}` : `ended ${w}`);   // how a run, or a stage's last one, ended
+export const endWords = w => (w === 'handoff' ? 'handed off' : ['killed', 'lost', 'withdrawn'].includes(w) ? `was ${w}` : `ended ${w}`);   // how a run, or a stage's last one, ended
 const SPOKEN = ['live', 'done', 'stopped', 'handoff'];   // a run that is at it, or whose worker said how the stage stands; the others fell over
 // one time-line stretch per started run (S2 view): its start event (else created) -> its end / lost / kill event (live: open), the run word
 const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : runEnd(r)?.ts ?? null, state: runWord(r) });
@@ -488,7 +488,7 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
   // 30 days a run has none, but for the ids whose answer was "no commit of its own" (refreshBranches keeps them: none)
   let facts;
   const runFact = id => { if (!facts) { const b = readBranches(stateDir); facts = { ...Object.fromEntries((b?.none ?? []).map(x => [x, { own: 0, on_main: 'none' }])), ...b?.runs }; } return facts[id] ?? null; }, own = id => runFact(id)?.own ?? null;
-  // stage-landed S1: + every head landedStages will ask about, a run's the scan has no line for (another home's, ended past its 30 days): one
+  // stage-landed S1: + every head landedRun will ask about, a run's the scan has no line for (another home's, ended past its 30 days): one
   // batch, never two gits per stage. By stdin: the ids of a project's past outgrow a command line (about 800 of them on Windows)
   const heads = () => stageEnds([...Object.values(st.items), ...away].filter(r => r.kind === 'run'), own).filter(({ by }) => by?.end?.head && !runFact(by.id)).map(({ by }) => by.end.head);
   const shas = x => {
