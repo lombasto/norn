@@ -524,7 +524,7 @@ function away(c) {
 
 // the tick's rule in words: when it archives the lane - by the calendar the date is read on ("in 1 day (21 Dec)" stood there on 21 December) - and the next moment these words change
 const archivesOn = (now, due) => { const left = Math.round((localMidnight(due) - localMidnight(now)) / D); return `the lane archives ${due <= now ? 'at the next tick' : left > 0 ? `in ${plural(left, 'day')} (${dayWord(due)})` : `today at ${localTime(due)}`}`; };
-const rollOver = (now, due) => Math.min(new Date(now).setHours(24, 0, 0, 0), due);
+const rollOver = (now, due) => Math.min(localMidnight(now, 1), due);
 // no run of `work` at all: another home's lane, a parked lane (by its park, PLAN 2.4 row 11 before row 16), a check-in's orphan, a lane whose runs were all withdrawn before they started (the
 // reason names the newest and its why - C1 F8, worker-mcp-servers RUN-b-1446), a new lane, a lane idle by its rule
 function noRun(c) {

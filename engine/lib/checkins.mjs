@@ -130,9 +130,9 @@ export function mechanicalByDay(state, { since = 0 } = {}) {
   return out;
 }
 /** the dashboard line per day of this PC: [{ day, n, mechanical, minor, full }] (n = model check-ins + mechanical ends), newest first: today so far and
- * the `days` whole days before it (counted back from today's noon: a day of 23 or 25 hours moves no date). A window of 7 x 24 hours cut its first day */
+ * the `days` whole days before it. A window of 7 x 24 hours cut its first day */
 export function checkinDays(state, { now = Date.now(), days = 7 } = {}) {
-  const since = localMidnight(localMidnight(now) + (0.5 - days) * 86400e3), by = {}, row = d => (by[d] ??= { day: d, n: 0, mechanical: 0, minor: 0, full: 0 });
+  const since = localMidnight(now, -days), by = {}, row = d => (by[d] ??= { day: d, n: 0, mechanical: 0, minor: 0, full: 0 });
   for (const r of Object.values(fold(readEvents(recordsFile(state, 'run'))).items)) {
     if (r.kind !== 'run' || r.data?.kind !== 'checkin') continue;
     const t = Date.parse(r.created);

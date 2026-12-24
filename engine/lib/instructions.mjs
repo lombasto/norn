@@ -444,13 +444,12 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home, 
 }
 
 // ---------- the view (dashboard / CLI / MCP) ----------
-/** the mean loads per day of each row over the 7 days before now's day: Map id -> { loads, byRole { worker | checkin | chat: n } }; a day is
- *  asked for by its noon (24 h back from 00:30 is two days ago where the clock went forward) */
+/** the mean loads per day of each row over the 7 days before now's day: Map id -> { loads, byRole { worker | checkin | chat: n } } */
 export function loadsPerDay(rows, p, now = Date.now(), days = 7) {
   const out = new Map(rows.map(r => [r.id, { loads: 0, byRole: {} }]));
   if (!p.state) return out;
   for (let d = 1; d <= days; d++) {
-    const ss = sessionsOn(p.state, p, localDay(localMidnight(now) + DAY_MS / 2 - d * DAY_MS));
+    const ss = sessionsOn(p.state, p, localDay(localMidnight(now, -d)));
     for (const r of rows) for (const s of ss) if (r.loads.some(sp => matches(sp, s))) {
       const x = out.get(r.id), role = s.kind === 'checkin' ? 'checkin' : s.kind === 'chat' ? 'chat' : 'worker';
       x.loads += 1 / days; x.byRole[role] = (x.byRole[role] || 0) + 1 / days;
@@ -474,7 +473,7 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
   const since = now - days * 86400000, win = runs.filter(r => Date.parse(r.created) >= since);
   // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 whole days (30 days
   // back to the minute cut the first one: its last hours, one run, were the base of "check-in load since")
-  const first = localDay(localMidnight(now) + DAY_MS / 2 - (TREND_DAYS - 1) * DAY_MS), sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
+  const first = localDay(localMidnight(now, 1 - TREND_DAYS)), sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
   const flags = Object.fromEntries(Object.entries(sum.items || {}).map(([k, it]) => [k, flagsOf(k, it, { fresh: sigs[k]?.find(x => x.now)?.fresh ?? null })]).filter(([, f]) => f.length));
   return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days.filter(r => r.day >= first) }, used: toolsUsed(win, { cache: tailCache }), sigs, flags, claude_version: claudeVersion(runs) };
 }

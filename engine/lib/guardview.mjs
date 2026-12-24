@@ -149,7 +149,7 @@ export function guardView(rows, { rules = null, now = Date.now(), days = 30, slo
     const r = rows.filter(x => x.type === type);
     return { type, label, tab, open: r.length, warn: r.filter(x => WARNS(x.severity)).length, new: r.filter(x => x.new && WARNS(x.severity)).length };
   });
-  const axis = Array.from({ length: days }, (_, i) => { const end = new Date(localMidnight(now)); end.setDate(end.getDate() - (days - 2 - i)); return { day: localDay(end - 1), end: +end }; });
+  const axis = Array.from({ length: days }, (_, i) => ({ day: localDay(localMidnight(now, i + 1 - days)), end: localMidnight(now, i + 2 - days) }));
   const series = GUARD_TYPES.filter(([type]) => rows.some(x => x.type === type)).map(([type, label]) => {
     const firsts = rows.filter(x => x.type === type).map(x => (x.first_seen ? Date.parse(x.first_seen) : now));
     return { key: type, label, points: axis.map(d => ({ x: d.day, y: firsts.filter(t => t < d.end).length })) };

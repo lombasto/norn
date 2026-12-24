@@ -5,7 +5,7 @@
 import { gitRun, blobs } from './check.mjs';
 import { CLASSES, APART, classOf } from './classes.mjs';
 import { testRegions } from './lang/rs.mjs';
-import { localDay } from '../clock.mjs';
+import { localDay, localMidnight } from '../clock.mjs';
 
 export const BIG_LANDING = 1500;
 const LANG = { mjs: 'JavaScript', js: 'JavaScript', cjs: 'JavaScript', ts: 'TypeScript', py: 'Python', rs: 'Rust', md: 'Markdown', json: 'JSON', html: 'HTML',
@@ -48,8 +48,6 @@ export function mainRef(repo, { main = 'main', remote = 'origin' } = {}) {
   for (const ref of [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`]) if (gitRun(repo, ['rev-parse', '--verify', '--quiet', ref], { ok: [0, 1] }).trim()) return ref;
   throw new Error(`no ${main} branch (local or ${remote}/${main}) in ${repo}`);
 }
-/** when a day of this PC's begins, n days on (the day of a clock change has 23 or 25 hours: no sum of milliseconds) */
-const startOf = (day, n = 0) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d + n); };
 
 /** churn of each first-parent commit since a day: [{ sha, day, subject, added: { class: n }, deleted, code_changed, big }].
  * repo = a folder below the top (a monorepo project's subdir): only the changes inside it count, paths relative to it, and a commit
@@ -58,7 +56,7 @@ export function landings(repo, ref, since) {
   const below = gitRun(repo, ['rev-parse', '--show-prefix']).trim() !== '';
   // ONE git log (the slop meter reads 30 days of landings in its 3 s budget): each commit is \x01<header>\0\n<numstat>\0<numstat>\0...,
   // a merge diffed against its first parent, the root commit against the empty tree (log.showRoot)
-  const log = gitRun(repo, ['-c', 'log.showRoot=true', 'log', '--first-parent', '--diff-merges=first-parent', '--numstat', '-z', '--no-renames', '--relative', '--format=%x01%H%x09%cI%x09%s', `--since=${startOf(since).toISOString()}`, ref]).split('\x01').filter(Boolean);
+  const log = gitRun(repo, ['-c', 'log.showRoot=true', 'log', '--first-parent', '--diff-merges=first-parent', '--numstat', '-z', '--no-renames', '--relative', '--format=%x01%H%x09%cI%x09%s', `--since=${new Date(localMidnight(`${since} 00:00`)).toISOString()}`, ref]).split('\x01').filter(Boolean);
   return log.map(chunk => {
     const cut = chunk.indexOf('\0'), [sha, at, subject] = (cut < 0 ? chunk : chunk.slice(0, cut)).split('\t');
     const added = {}, deleted = {};
@@ -88,7 +86,7 @@ export function locReport(repo, { since = null, until = null, ref = null } = {})
   since ||= first;
   const series = [], snaps = new Map();
   for (let d = since, end; d <= last; d = localDay(end)) {
-    end = startOf(d, 1);
+    end = localMidnight(`${d} 00:00`, 1);
     const at = log.find(c => c.t < end);   // the last commit of the day (newest first)
     if (!at) continue;
     if (!snaps.has(at.sha)) snaps.set(at.sha, snapshot(repo, at.sha));
