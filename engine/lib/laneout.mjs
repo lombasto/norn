@@ -33,7 +33,7 @@ const MAX_FILES = 400, MAX_DEPTH = 3;
  *  the folder holds more than these, null = these are all }; a missing folder = no files */
 export async function walkOutputs(dir, { fsp = fs.promises } = {}) {
   const files = []; let full = false, deep = false;
-  const list = async d => { try { return await fsp.readdir(d, { withFileTypes: true }); } catch { return []; } };
+  const list = async d => { try { return await fsp.readdir(d, { withFileTypes: true }); } catch { return []; /* no such folder: the lane wrote nothing there */ } };
   async function walk(d, rel, depth) {
     for (const e of (await list(d)).sort((a, b) => a.isDirectory() - b.isDirectory() || a.name.localeCompare(b.name))) {
       const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;

@@ -431,6 +431,9 @@ export const whoWords = st => (['nobody', 'unknown'].includes(st.who) ? '' : /^(
 /** a lane state as one line: the reason, then who moves it next - the Lanes row and STATUS.md print this (lane-words' line) */
 export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason} - ${w}` : st.reason; };
 
+/** the open question every idle lane waits for (s.halt), where it holds this one: a lane the controller would start work on; null = it does not */
+const haltOn = (s, state, who, group) => (who === 'the controller' && (state === 'idle' || (state === 'new' && group !== 'old')) ? s.halt : null);
+
 /** snap (laneSnap) -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until, halt? }: the table of
  *  PLAN 2.4, first match wins (S4b adds state blocked beside paused: a run stopped to wait, group Waiting). facts: { key, run, stage, at, src, words, tone } (2.3; a rule fact with a date also carries due, the
  *  moment the tick acts; a work or delivery fact where (whereOf's: landed, off, ... - what a reader asks, never the words; tick.mjs
@@ -447,7 +450,7 @@ export function laneState(s) {
   // a source the state rests on, with its time: a probe (git, GitHub) is as old as its read; a record is read whole at every world build
   c.read = (at, src) => { c.rest.push(at); if (src === 'git' || src === 'github') c.probed.push(at); };
   c.out = (state, reason, who, since = null, group = LANE_WORDS.group[state]) => {
-    const halt = who === 'the controller' && (state === 'idle' || (state === 'new' && group !== 'old')) ? s.halt : null;
+    const halt = haltOn(s, state, who, group);
     if (halt) { reason += `; ${LANE_WORDS.halt(halt)}`; who = whoAnswers(halt, now); }
     if (!['archived', 'away'].includes(state)) beside(c);
     const read = c.rest.filter(Boolean), as_of = read.length ? read.reduce((a, b) => (ts(b) < ts(a) ? b : a)) : since, due = c.until.filter(t => t > now);
