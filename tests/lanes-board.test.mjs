@@ -309,7 +309,7 @@ test('the page: the line over Waiting says the order its rows stand in - the fil
 test('a question every idle lane waits for is one row under Needs you, counted once, and the Open line of each lane it holds names it', () => {
   const s = mkTmp('lanes-board-'); for (const n of ['reef', 'kelp']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
   const q = record(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'gone', title: 'What runs next?', options: [{ key: 'a', text: 'reef' }, { key: 'b', text: 'kelp' }] } }).id;
-  const draw = () => { const rows = rowsOf(s).map(l => ({ ...l, project: 'p' })), h = lanes({ lanes: rows }, ctx({ now: Date.now(), laneOpen: new Set(['p:reef', 'p:kelp']) })); return { h, groups: rows.map(l => l.st.group), open: ['reef', 'kelp'].map(n => text(/<div class="ls-open"><dt>Open<\/dt><dd>([^]*?)<\/dd>/.exec(rowHtml(h, n))[1])) }; };
+  const draw = () => { const rows = rowsOf(s).map(l => ({ ...l, project: 'p' })), h = lanes({ lanes: rows }, ctx({ now: Date.now(), laneOpen: new Set(['p:reef', 'p:kelp']) })); return { h, groups: ['reef', 'kelp'].map(n => rows.find(l => l.name === n).st.group), open: ['reef', 'kelp'].map(n => text(/<div class="ls-open"><dt>Open<\/dt><dd>([^]*?)<\/dd>/.exec(rowHtml(h, n))[1])) }; };
   const a = draw(), g = groupHtml(a.h, 'needs');
   assert.deepEqual(a.groups, ['waiting', 'waiting'], 'the lanes stay where they are');
   assert.match(g, /<h2 class="lgh" id="lg-needs">Needs you <b>1<\/b><\/h2>/); assert.match(a.h, /data-show="needs"[^>]*>[^]*?Needs you[^]*?1/, 'and its chip');
