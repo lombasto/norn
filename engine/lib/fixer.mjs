@@ -18,7 +18,7 @@ import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
 import { loadRegister, registerFile, rowLine, uncovered, sentences, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
-import { HARD_RE, guarantorKind } from './slop/homes.mjs';
+import { HARD_RE, guarantorKind, newFindings } from './slop/homes.mjs';
 
 export const FIX_LANE = 'fixall';
 export const fixerDir = state => path.join(state, 'fixer');
@@ -381,11 +381,8 @@ const breakLine = b => `  - ${b.run ?? '?'}${b.at ? ` ${String(b.at).slice(0, 16
 const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').slice(0, 200);
 /** a slop row's breaks: the stored checks' new findings of its guarantor ids since a time, one per fingerprint (homes.mjs joinBreaks'
  *  count), newest first, in breakLine's form (found; a shadow finding would have stopped) */
-export function slopBreaks(checks, ids, since) {
-  const fps = new Set(), out = [];
-  for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && !f.unrun && ids.includes(String(f.rule).split('/')[0]) && !fps.has(f.fp)) { fps.add(f.fp); out.push({ run: c.run ?? c.branch ?? null, at: c.at, target: `${f.file}:${f.line} ${f.snippet ?? ''}`.trim(), found: true, watch: !!f.shadow }); }
-  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-}
+export const slopBreaks = (checks, ids, since) => newFindings(checks, since).filter(x => ids.includes(x.id))
+  .map(({ run, at, would, f }) => ({ run, at, target: `${f.file}:${f.line} ${f.snippet ?? ''}`.trim(), found: true, watch: would })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 const isHard = row => !!row.hard || HARD_RE.test(String(row.text ?? '')) || HARD_RE.test(String(row.heading ?? ''));
 // the breaks part of the brief: null = not measured (no guarantor id leaves a record), which is not "none recorded"
 const breakLines = breaks => [`## Its breaks in the last 30 days (${breaks ? breaks.length : 'not measured'})${breaks?.length ? ': real cases, use them in the fixture' : ''}`,

@@ -52,14 +52,14 @@ export const unwaived = (state, blocks, { now = Date.now() } = {}) => { const ws
 // checked again, so no clean check drops its hold: one branch's 283 blocks, let in by a one-day waiver, stood on the Slop page, in the red badge and as
 // "HELD by slop" for 18 days after its PR merged.
 /** what says that a branch is over, from the files: the records, the deliverables, the tick's branch scan (the dashboard hands in its lane world, which has the same names) */
-export function branchFacts(state) {
+function branchFacts(state) {
   const b = readBranches(state);
   return { home: homeOf(state), items: loadState(state).items, dlvs: loadDeliverables(state), git: b?.at ? { at: b.at, branches: b.refs ?? [] } : null };
 }
 /** branchFacts -> (branch, { lane, at }: its hold or its stored check) -> how the branch ended: 'main' (since that check its work came to main: the scan found it there, or its
  *  deliverable landed) | 'over' (the work was dropped, or the lane is archived) | null. Its lane = the one whose record names the branch, else the one the check was stored with.
  *  What no file answers ends nothing */
-export function branchEnd({ home, items, dlvs, git }) {
+function branchEnd({ home, items, dlvs, git }) {
   const lanes = Map.groupBy(Object.values(items).filter(i => i.kind === 'lane' && i.data?.branch), l => l.data.branch), merged = new Set((git?.branches ?? []).filter(r => r.merged).map(r => r.name));
   const ends = Map.groupBy(Object.values(dlvs).filter(d => d.state === 'dropped' || landedOf(d)), d => d.data.branch), endedAt = d => { const e = lastEv(d, ['merged', 'supersede', 'drop']); return e.data?.merged_at ?? e.ts; };
   return (branch, { lane, at }) => {
@@ -71,13 +71,15 @@ export function branchEnd({ home, items, dlvs, git }) {
 // the stored blocks repeat a finding at every line it stands on (87 findings of one branch were 283 blocks): one finding, with every place
 const once = blocks => [...Map.groupBy(blocks, b => b.fp).values()].map(([b, ...more]) => (more.length
   ? { ...b, places: [...new Map([b, ...more].flatMap(x => x.places ?? [placeOf(x.file, x.line)]).map(p => [JSON.stringify(p), p])).values()] } : b));
+/** the stored holds whose branch may still merge -> [[branch, hold]] */
+function standing(state, facts) {
+  const held = Object.entries(slopHolds(state)); if (!held.length) return [];
+  const end = branchEnd(facts ?? branchFacts(state)); return held.filter(([branch, h]) => !end(branch, h));
+}
 /** the BLOCK view every reader shares (the dashboard, the digest, the daily): the branches still held, [{ branch, lane, run, blocks }] - each finding of a branch's last check once,
  *  less the waived ones. Never a merge gate: the door (door.mjs) reads the stored check of the head it merges */
 export function openHolds(state, { facts = null, now = Date.now() } = {}) {
-  const held = Object.entries(slopHolds(state));
-  if (!held.length) return [];
-  const end = branchEnd(facts ?? branchFacts(state));
-  return held.filter(([branch, h]) => !end(branch, h)).map(([branch, h]) => ({ branch, lane: h.lane, run: h.run, blocks: once(unwaived(state, h.blocks, { now })) })).filter(h => h.blocks.length);
+  return standing(state, facts).map(([branch, h]) => ({ branch, lane: h.lane, run: h.run, blocks: once(unwaived(state, h.blocks, { now })) })).filter(h => h.blocks.length);
 }
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
 export const slopChecks = state => jsonLines(readText(checksFile(state)));
@@ -183,8 +185,8 @@ export function hostWrite(state, payload) {
     for (const [d, p] of Object.entries(payload.fill || {})) s.days[d] = fillDay(s.days[d], p);
     s.days[payload.day] = payload.point;
     writeJ(path.join(dir, 'series.json'), s);
-    const held = Object.entries(slopHolds(state)), end = branchEnd(branchFacts(state)), stay = held.filter(([b, h]) => !end(b, h));
-    if (stay.length < held.length) writeJ(holdsFile(state), Object.fromEntries(stay));
+    const stay = standing(state);
+    if (stay.length < Object.keys(slopHolds(state)).length) writeJ(holdsFile(state), Object.fromEntries(stay));
     return { file: path.join(dir, 'REPORT.md') };
   }
   if (payload.type === 'landings') return writeLandings(state, payload.points, !!payload.rebuild);
