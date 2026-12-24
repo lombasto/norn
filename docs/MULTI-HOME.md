@@ -169,7 +169,8 @@ A lane whose branch is predicted to conflict with another home's open branch car
 - **Status and alerts.** `norn sync status [--json]` shows the last publish and fetch, then one row per home: last push, last poll
   (its heartbeat: the time it last polled the ledger, rounded to 5 min), how much of our mail log it holds, our mail unread there
   (with the oldest age) and its mail waiting here. It exits 1 on a broken rule, named on a `broken:` line: a home whose heartbeat is
-  older than `policy.sync.heartbeat_min` (15 min), or a mail of ours that home has not acked after `policy.mail.unacked_alert_min`
+  older than `policy.sync.heartbeat_min` (30 min: a home with no open dashboard polls with its tick, every 15 min), or a mail of ours
+  that home has not acked after `policy.mail.unacked_alert_min`
   (30 min; URGENT: `policy.mail.urgent_alert_min`, 10). The tick tells the owner once per broken rule (one notice per mail, one per
   silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked. Each broken rule is also a
   digest row while it holds. A home on an older Norn publishes no poll time: its row reads "unknown" and breaks no rule.

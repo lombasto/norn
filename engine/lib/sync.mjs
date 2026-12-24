@@ -359,7 +359,7 @@ function homesOfCfg(cfg, m, ft, o) {
 // ---------- HOME-MAIL S3 (REPORT 3.3): one status row per home, the alerts, the tick's own fetch ----------
 // A home's heartbeat is the polled_at of its receipt (seen.json, rounded down to 5 min) as this home last fetched it; this home's own is
 // its last fetch. A home on an older version publishes no receipt: its poll reads "unknown" and breaks no rule. Limits from policy.
-/** { unacked_min, urgent_min, heartbeat_min, fetch_min } from a project policy (defaults: 30, 10, 15, 2) */
+/** { unacked_min, urgent_min, heartbeat_min, fetch_min } from a project policy (defaults: 30, 10, 30, 2) */
 export const alertLimits = pol => { const P = withDefaults({ policy: pol || {} }).policy;
   return { unacked_min: P.mail.unacked_alert_min, urgent_min: P.mail.urgent_alert_min, heartbeat_min: P.sync.heartbeat_min, fetch_min: P.sync.tick_fetch_min }; };
 const minsSince = (iso, now) => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 60000)) : null; };

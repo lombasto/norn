@@ -370,19 +370,19 @@ test('receipts: a publish where only polled_at moved is a heartbeat and rings no
 const seenAt = (h, of, ms, held = {}) => w(path.join(h.st, 'homes', of, 'seen.json'), JSON.stringify({ polled_at: new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z'), held }) + '\n');
 const fetchedAt = (h, ms) => { const f = path.join(h.cfg.dir, 'sync-fetch.json'); w(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), fetched_at: new Date(ms).toISOString() })); };
 
-test('norn sync status: one row per home; exit 1 naming home b when its heartbeat is 20 min old; fresh = exit 0; no receipt = unknown', () => {
+test('norn sync status: one row per home; exit 1 naming home b when its heartbeat is 40 min old; fresh = exit 0; no receipt = unknown', () => {
   const { a } = mailHomes(), now = Date.now();
   const run = (...args) => spawnSync(process.execPath, [META, 'sync', 'status', ...args, '--machine', a.mf], { env: { ...process.env, META_ROOT: a.meta, META_STATE: '', META_PROJECT: '' }, encoding: 'utf8', windowsHide: true });
-  fetchedAt(a, now); seenAt(a, 'b', now - 20 * 60000);
+  fetchedAt(a, now); seenAt(a, 'b', now - 40 * 60000);
   let r = run();
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /home b: heartbeat 20 min old/);
+  assert.match(r.stdout, /home b: heartbeat 40 min old/);
   assert.match(r.stdout, /demo home b: last push 20\d\d-.*last poll 20\d\d-/);
   r = run('--json');
   assert.equal(r.status, 1);
   const s = JSON.parse(r.stdout), rows = s.projects[0].homes;
   assert.deepEqual(rows.map(x => [x.home, x.own]), [['a', true], ['b', false]]);
-  assert.equal(rows[1].heartbeat_min, 20); assert.ok(rows[1].last_push, 'the commit time of the fetched tip');
+  assert.equal(rows[1].heartbeat_min, 40); assert.ok(rows[1].last_push, 'the commit time of the fetched tip');
   assert.deepEqual(s.broken.map(x => [x.rule, x.home]), [['heartbeat', 'b']]);
   seenAt(a, 'b', now - 2 * 60000);
   assert.equal(run().status, 0);
@@ -404,17 +404,19 @@ test('tickFetch: a stale own poll (or none) runs one fetch pass; a fresh one non
   assert.deepEqual(real.homes, ['a'], 'the default pass is the real fetch');
 });
 
-test('syncAlerts: a home whose heartbeat passes 15 min is told once per episode; unknown is never told', async () => {
+// a home with no open dashboard polls with its tick, every 15 min, its stamp is rounded down to 5 min and arrives a minute or two later: with a limit of 15 min a healthy one
+// was told as silent up to 24 times a day ("heartbeat 16 min old: it fetches nothing")
+test('syncAlerts: a home that polls with its tick only is never silent between two ticks; one that missed a tick is told once per episode; unknown is never told', async () => {
   const { syncAlerts } = await import('../engine/lib/sync.mjs');
   const { a } = mailHomes(), T = T0 + 3600e3;
-  seenAt(a, 'b', T - 10 * 60000);
+  seenAt(a, 'b', T - (15 + 5 + 4) * 60000);
   assert.deepEqual(syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() }), []);
-  seenAt(a, 'b', T - 16 * 60000);
+  seenAt(a, 'b', T - 31 * 60000);
   const [n] = syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() });
-  assert.match(n.title, /home b: heartbeat 16 min old/);
+  assert.match(n.title, /home b: heartbeat 31 min old/);
   assert.deepEqual(syncAlerts(a.st, { now: T + 60000, polledAt: new Date(T).toISOString() }), [], 'once per episode');
   seenAt(a, 'b', T); syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() });
-  seenAt(a, 'b', T - 20 * 60000);
+  seenAt(a, 'b', T - 40 * 60000);
   assert.equal(syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() }).length, 1, 'a new episode is told again');
   fs.rmSync(path.join(a.st, 'homes', 'b', 'seen.json'));
   assert.deepEqual(syncAlerts(a.st, { now: T + 9e6, polledAt: new Date(T + 9e6).toISOString() }), []);
