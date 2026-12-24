@@ -50,7 +50,7 @@ export default cx => {
   // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
   // inbox-live S2: what answererOf (home.mjs) needs to say who answers a waiting Inbox message - the run records, a running
   // check-in's heartbeat time (the .hb file, as the Runs page) and its last tool (its transcript's open call: the progress tail, cached),
-  // when the next check-in is due (the last tick or check-in + the scheduler's interval: a waiting message wakes the next tick) and the reason none runs (a pause that stops check-ins, else
+  // when the next check-in is due (the last tick or check-in + the scheduler's interval: a waiting message wakes the next tick; none while they are paused) and the reason none runs (a pause that stops check-ins, else
   // the skip of a tick newer than the message - the tick's own words). Every part it cannot read is null.
   const lazy = fn => { let v; return () => (v ??= fn()); };
   async function answerParts(p, s) {
@@ -63,9 +63,8 @@ export default cx => {
     } else {
       const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
       const every = await cx.tickMin(), t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
-      if (every > 0 && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString();
-      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';
-      else if (g?.last?.verdict === 'skip') last = g.last;
+      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';   // and none is due
+      else { if (every > 0 && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString(); if (g?.last?.verdict === 'skip') last = g.last; }
     }
     return { runs, beat: () => beat, doing: () => doing, due, why, last };
   }
