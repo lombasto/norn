@@ -206,10 +206,10 @@ export function costRollup(items, o = {}) {
   const t0 = process.hrtime.bigint(), now = o.now ?? Date.now(), days = o.days ?? 7, rollSince = now - days * DAY, perPct = o.usdPerPct || null;
   const resetMs = typeof o.resetAt === 'number' ? o.resetAt : Date.parse(o.resetAt ?? ''), week = Number.isFinite(resetMs);
   const since = week ? weekStart(resetMs, now) : rollSince, winDays = week ? Math.max((now - since) / DAY, 1 / 24) : days;
-  const stats = { bytesRead: 0 }, rows = new Map(), runs = items.filter(hasRun);
+  const stats = { bytesRead: 0 }, rows = new Map();
   const ck = { ticks: 0, sum: zero(), dur: [], last24h: { ticks: 0, ...zero() } };
   const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, cache_read: 0, usd: 0 }, last24h: { runs: 0, cache_read: 0, usd: 0 } };
-  for (const r of runs) {
+  for (const r of items.filter(hasRun)) {
     const c = Date.parse(r.created);
     if (!(c >= Math.min(since, rollSince))) continue;
     const d = r.data || {}, u = usageOfRun(r, { ...o, stats });
@@ -266,7 +266,7 @@ export function costRollup(items, o = {}) {
     checkins: { ticks: ck.ticks, ticks_per_day: ck.ticks / winDays, days: winDays, mean_s: meanS, per_tick: per(ck.sum, ck.ticks),
       pct_per_day: perPct && ck.ticks ? pctOf(ck.sum.usd) / winDays : null,
       last24h: { ...ck.last24h, pct: pctOf(ck.last24h.usd) } },
-    cost: { runs: runs.length, bytesRead: stats.bytesRead, ms: Number(process.hrtime.bigint() - t0) / 1e6 },
+    cost: { runs: out.reduce((a, x) => a + x.runs, 0), bytesRead: stats.bytesRead, ms: Number(process.hrtime.bigint() - t0) / 1e6 },
   };
 }
 

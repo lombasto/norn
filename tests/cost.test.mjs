@@ -190,7 +190,7 @@ test('costRollup: rows per day / lane / stage / executor; a row\'s %-of-week = i
   assert.deepEqual([c.last24h.ticks, c.last24h.cache_read, c.last24h.cache_create], [1, 2000, 50]);
   near(c.last24h.pct, OPUS(2000, 50, 1, 10) / 0.001, 'the last 24 h of check-ins: priced');
   near(c.per_tick.pct * 2, claude.filter(x => x.lane === 'checkin').reduce((a, x) => a + x.pct, 0));
-  assert.equal(r.cost.runs, 7); assert.ok(Number.isFinite(r.cost.ms));
+  assert.equal(r.cost.runs, 6, 'counted: the window\'s runs, as the rows have them, not every run on record'); assert.ok(Number.isFinite(r.cost.ms));
   assert.equal(costRollup(runs, { now: NOW, days: 7, usdPerPct: null, sessions }).totals.claude.pct, null, 'no calibration: no %');
 });
 
@@ -276,7 +276,7 @@ test('costRollup: with the budget reset the % of week is over the CURRENT weekly
   assert.equal(r.window, 'week');
   assert.equal(r.since, '2026-11-04T14:00:00.000Z'); assert.equal(r.next_reset, '2026-11-11T14:00:00.000Z');
   assert.ok(!r.rows.some(x => x.lane === 'old'), 'a run before the weekly reset is out of the headline and the lane rows');
-  assert.equal(r.totals.claude.cache_read, 4000); near(r.totals.claude.pct, 4);
+  assert.equal(r.totals.claude.cache_read, 4000); near(r.totals.claude.pct, 4); assert.equal(r.cost.runs, 2, 'counted: the runs since the reset');
   near(r.rows.filter(x => x.lane === 'gen').reduce((a, x) => a + x.pct, 0), 4, 'per-lane % over the same weekly window');
   assert.deepEqual([r.secondary.rolling.days, r.secondary.rolling.runs, r.secondary.rolling.cache_read], [7, 3, 9000]); near(r.secondary.rolling.pct, 9);
   assert.deepEqual([r.secondary.last24h.runs, r.secondary.last24h.cache_read], [1, 3000]); near(r.secondary.last24h.pct, 3);
