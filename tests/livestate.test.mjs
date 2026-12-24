@@ -10,6 +10,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createStore } from '../engine/lib/livestate.mjs';
 import { record, readEvents, parseEvents, loadState, recordsFile, crewFile, RecordError } from '../engine/lib/records.mjs';
+import { logRows } from '../engine/lib/slop/store.mjs';
+import { readThread, readThreadA } from '../engine/lib/chat.mjs';
+import { threadFile } from '../engine/lib/chatact.mjs';
+import { snap, newSnap } from '../engine/lib/fsnap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -83,7 +87,22 @@ test('S4: a rewritten log (shrunk, a changed head, a new file in its place) is r
     fs.rmSync(f); fs.renameSync(t, f);   // a sync fetch writes the copy aside and moves it in
     r = await s.poll();
     assert.deepEqual(r.reset, [f], 'a new file (ino) is re-read whole'); assert.equal(s.entry(f).events.length, 4); assert.ok(s.entry(f).version > v);
-    assert.equal(s.entry(f).ino, fs.statSync(f).ino);
+    assert.equal(s.entry(f).ino, fs.statSync(f, { bigint: true }).ino);
+  } finally { s.close(); }
+});
+
+// NTFS counts how often a file's place was used again in the top 16 bits of its number: from the 32nd use on the number passes 2^53, a JS number drops its
+// last digits, and two files made one after the other had one number (a busy runner's Temp: the row above was red in CI 51625700770)
+test('a log put in the place of another is told by its whole number: the store, the slop logs and the chat thread read it from its start', async t => {
+  const a = tmp(), b = tmp(), f = recordsFile(a, 'question'), checks = path.join(a, 'checks.jsonl'), logs = [f, checks, threadFile(a), threadFile(b)], put = text => { for (const p of logs) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); } };
+  let place = 1000n; const { stat } = fs.promises, { statSync } = fs, numbered = (p, s, whole) => { if (logs.includes(String(p))) { const n = (40n << 48n) | place; s.ino = whole ? n : Number(n); } return s; };
+  t.mock.method(fs.promises, 'stat', async (p, o) => numbered(p, await stat(p, o), o?.bigint)); t.mock.method(fs, 'statSync', (p, o) => numbered(p, statSync(p, o), o?.bigint));
+  const s = createStore({ files: [f] }), title = rows => rows.map(e => e.data.title[0]).join('');
+  const read = async () => { await s.poll(); return [s.entry(f).events, (await logRows([checks]))[0], readThread(a).items, await snap.run(newSnap(), async () => { await readThreadA(b); return readThread(b).items; })].map(title); };
+  try {
+    const long = line(1, 'x'.repeat(5000));   // more than the start the stores compare
+    put(long + line(2, 'b')); assert.deepEqual(await read(), ['xb', 'xb', 'xb', 'xb']);
+    place = 1001n; put(long + line(2, 'B') + line(3, 'c')); assert.deepEqual(await read(), ['xBc', 'xBc', 'xBc', 'xBc']);
   } finally { s.close(); }
 });
 

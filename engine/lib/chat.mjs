@@ -65,7 +65,7 @@
 // longer first while the chat sits on the first, or BACK_MS on home after back close it (away removed).
 import fs from 'node:fs';
 import path from 'node:path';
-import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
+import { snap, readText, forget, addMarker, markOf, idStatA, idStatS } from './fsnap.mjs';
 import { atomicWriteAsync } from './atomic.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
@@ -158,13 +158,12 @@ function took(k, at, buf) {
   k.size = at + end;
 }
 async function keptA(f) {
-  const st = await fs.promises.stat(f).catch(() => null), k = keptFor(f, st);
+  const st = await idStatA(f), k = keptFor(f, st);
   if (st?.size > k.size) { const at = k.size, h = await fs.promises.open(f, 'r'); try { const b = Buffer.alloc(st.size - at), { bytesRead } = await h.read(b, 0, b.length, at); took(k, at, b.subarray(0, bytesRead)); } finally { await h.close(); } }
   return k;
 }
 function keptS(f) {
-  let st = null; try { st = fs.statSync(f); } catch { /* no thread yet */ }
-  const k = keptFor(f, st);
+  const st = idStatS(f), k = keptFor(f, st);   // null: no thread yet
   if (st?.size > k.size) { const at = k.size, h = fs.openSync(f, 'r'); try { const b = Buffer.alloc(st.size - at); took(k, at, b.subarray(0, fs.readSync(h, b, 0, b.length, at))); } finally { fs.closeSync(h); } }
   return k;
 }
