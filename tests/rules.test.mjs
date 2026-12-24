@@ -347,6 +347,17 @@ test('H4a: a row naming a project hook rule (PH-) reads enforced while its file 
   assert.deepEqual([v.r.state, v.r.register.ids, v.gone], ['prose', [{ id: 'PH-no-stash', on: false, gone: false }], []]);
 });
 
+test('a rule held by the scope guard reads enforced in a project in a subfolder of its repository until the policy says off; in one of a whole repository from the day it says on', () => {
+  const PATHS = { id: 'PH-no-lock', on: 'path', mode: 'on', rule: 'D-rm', paths: ['**/*.lock'], needles: ['.lock'], say: 'no lock file by hand', explain: 'x',
+    fixture: { hit: [{ tool_name: 'Edit', tool_input: { file_path: 'a/b.lock' } }], miss: [{ tool_name: 'Edit', tool_input: { file_path: 'a/b.mjs' } }] } };
+  const f = withRegister([{ id: 'D-rm', source: 'app/CLAUDE.md', text: 'Never delete a folder outside your worktree.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['H-rm-outside', 'PH-no-lock'] } }]);
+  w(path.join(f.repo, 'app', 'CLAUDE.md'), '- Never delete a folder outside your worktree.\n'); git(f.repo, 'add', '-A'); git(f.repo, 'commit', '-qm', 'the app folder');
+  w(path.join(f.p.project_dir, 'rules', 'hooks', 'PH-no-lock.json'), JSON.stringify(PATHS));
+  const at = (subdir, dod) => { Object.assign(f.p, { subdir, policy: dod ? { dod } : {} }); const r = view(f).rules.rules.find(x => x.id === 'D-rm'); return [r.state, ...r.register.ids.map(i => i.on)]; };
+  assert.deepEqual(at('app'), ['enforced', true, true]); assert.deepEqual(at('app', { scope: 'off' }), ['prose', false, false]);
+  assert.deepEqual(at(undefined), ['prose', false, false]); assert.deepEqual(at(undefined, { scope: 'on' }), ['enforced', true, true]);
+});
+
 test('H5 the breaks join: a hook rule\'s refusals in 30 days are its breaks (watch: would) with the last run; Docs > Rules counts it broken; a prose rule is not measured; a hard stop is marked', () => {
   const row = { id: 'D-stash', source: 'AGENTS.md', text: 'Never use git stash in a run.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['PH-no-stash'] } };
   const f = withRegister([row], '- Never use git stash in a run.\n\n## Hard stops\n\n- Never delete the owner\'s state folder.\n');

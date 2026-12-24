@@ -15,6 +15,7 @@ import { genAfterPolicy, projectNew, SetupError } from './setup.mjs';
 import { scan, interviewOf, proposalOf, adoptDecide, adoptApply, renderProposal, AdoptError, PARTS } from './adopt.mjs';
 import { POLICY_DEFAULTS, settingsView, applySettings, onlyChanged, floorChanges, withDefaults, merged, split, generatedLines, rewriteMarked, getPath, executorsFor } from './policy.mjs';
 import { providersOf, executorExtra } from './executors.mjs';
+import { scopeDefault } from './scope.mjs';
 import { checkinText, CHECKIN_PROMPT } from './tick.mjs';
 import { tryDigest, digestIds } from './digest.mjs';
 import { renderDigest } from './views.mjs';
@@ -442,7 +443,7 @@ function chatSettings(ctx) {
 }
 function settings(a, ctx) {
   const p = needProject(ctx), proj = JSON.parse(fs.readFileSync(p.file, 'utf8').replace(/^﻿/, '')), budget = readBudget(ctx);
-  const extra = executorExtra(p), view = merged(budget, proj.policy);
+  const extra = { ...executorExtra(p), own: scopeDefault(p) }, view = merged(budget, proj.policy);
   if (!a.set) {
     const rows = settingsView(view, extra);
     for (const k of a.get || []) if (!rows.some(r => r.key === k)) bad(`unknown setting ${k}`);
@@ -453,11 +454,11 @@ function settings(a, ctx) {
   let updated;
   const fc = floorChanges(view, { [a.set.key]: a.set.value }, extra), changes = fc.changes;   // the worker floor raises the settings it leaves below it
   try { updated = applySettings(view, changes, extra); } catch (e) { throw new ToolError(e.message, 2); }   // every applySettings throw is a 400
-  const diff = Object.keys(changes).map(k => ({ key: k, from: getPath(withDefaults(view), k) ?? null, to: getPath(updated, k) }));
+  const diff = Object.keys(changes).map(k => ({ key: k, from: getPath(withDefaults(view, extra.own), k) ?? null, to: getPath(updated, k) }));
   const more = fc.raised.length ? `; raised to the worker minimum: ${fc.raised.map(r => `${r.key} ${r.from} -> ${r.to}`).join(', ')}` : '';
   if (a.dry_run) return { text: `dry run: ${a.set.key} ${JSON.stringify(diff[0].from)} -> ${JSON.stringify(diff[0].to)}${more}`, data: { diff, written: [] } };
   // the same writes as the dashboard's /api/settings: machine budget vs project policy, then the marked lines in policy targets
-  const parts = split(onlyChanged(view, changes, updated)), written = [];   // META-PROFILE-BUG R1: the changed key only
+  const parts = split(onlyChanged(view, changes, updated, extra)), written = [];   // META-PROFILE-BUG R1: the changed key only
   const atomic = (f, s, o) => { atomicWrite(f, s, o); written.push(f); };
   if (JSON.stringify(parts.budget) !== JSON.stringify(budget)) atomic(budgetFile(ctx), JSON.stringify({ ...budget, ...parts.budget }, null, 2) + '\n', { dir: true });
   if (JSON.stringify(parts.policy) !== JSON.stringify(proj.policy ?? {})) atomic(p.file, JSON.stringify({ ...proj, policy: parts.policy }, null, 2) + '\n');

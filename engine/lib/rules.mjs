@@ -33,7 +33,7 @@ import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered, suiteFile } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
 import { kindLevels } from './slop/kinds.mjs';
-import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
+import { HOOK_RULES, hookRules, scopeOnFor, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
 import { breakChecks } from './slop/host.mjs';
 import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
 
@@ -239,7 +239,7 @@ export function onceTracked(abs) {
 // ---------- the register (H1) ----------
 /** a row's guarantor -> { on, ids: [{ id, on, gone, mode?, level? }], path } read from each guarantor's own switch: a slop rule enabled and not
  * shadow, a built-in hook rule (scope.mjs HOOK_RULES) on by its policy, a project hook rule (PH-, scope.mjs hookRules) by its mode (watch =
- * off; a path or content one also needs policy.dod.scope on: only then does the hook see Edit / Write), a test or CI file tracked in the
+ * off; a path or content one also needs the scope guard on: only then does the hook see Edit / Write), a test or CI file tracked in the
  * repo. No guarantor or no ids: off. A hook rule file that does not load: off, not gone (the scope hook refuses naming it) */
 function guarantorOf(g, { p, files, slop }) {
   if (!g?.ids.length) return { on: false, ids: [], path: null };
@@ -251,9 +251,9 @@ function guarantorOf(g, { p, files, slop }) {
     if (g.kind === 'slop') { const r = slop.on.get(id), ks = r ? kindLevels(r) : []; return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && !ks.some(k => k.level === 'BLOCK' && !k.shadow) ? { level: ks[0].level } : {}) }; }   // a shadow rule reports, never holds: watch; one with no finding at BLOCK holds nothing either: its level
     if (g.kind === 'hook' && /^PH-/.test(id)) {
       const m = ph(), r = m === 'bad' ? null : m.get(id);
-      return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOn(p.policy)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
+      return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOnFor(p.policy, p)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
     }
-    if (g.kind === 'hook') { const h = HOOK_RULES[id]; return { id, on: !!h && h.on(p.policy), gone: !h }; }
+    if (g.kind === 'hook') { const h = HOOK_RULES[id]; return { id, on: !!h && h.on(p.policy, p), gone: !h }; }
     return { id, on: tracked.has(id), gone: !tracked.has(id) };
   });
   const f = g.kind === 'test' || g.kind === 'ci' ? g.ids.find(x => tracked.has(x)) : null;
@@ -281,7 +281,7 @@ export function guarantorSwitch(p, id, to, { from, was, level, exclude } = {}) {
   if (!h) throw new Error(`no hook guarantor ${id}: a built-in id of scope.mjs HOOK_RULES or a project rule file PH-<name>.json`);
   if (!h.policy) throw new Error(`${id} has no switch of its own: ${id === 'H-tests-direct' ? 'it reads every policy.tests row (Settings)' : 'it is always on (the guard fails closed without it)'}`);
   if (to !== 'on' && to !== 'off') throw new Error(`${id} is a built-in hook rule: it switches on or off (its policy ${h.policy.key})`);
-  const now = h.on(p.policy) ? 'on' : 'off';
+  const now = h.on(p.policy, p) ? 'on' : 'off';
   stale(id, now, from, to);
   return { id, from: now, to, key: h.policy.key, value: h.policy[to] };
 }

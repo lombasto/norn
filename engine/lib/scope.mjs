@@ -32,6 +32,7 @@ import { testsPolicy, testsFree, testsCheck, readTestRun, testFilesOf } from './
 import { specPolicy } from './ctxlimit.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { realPath } from './config.mjs';
+import { subdirOf } from './monorepo.mjs';
 import { runTemp } from './scratch.mjs';
 import { PATTERN, asRead, base, expand, folders, native, noValues, plain, runs, shell } from './shelltext.mjs';
 
@@ -61,12 +62,13 @@ export function scopeHookOf(o) {
   return o.state && o.mode !== 'read-only' && o.mode !== 'no-tools' && o.readonly !== true ? scopeHook(o.state) : undefined;
 }
 
-/** ROUND 2: the project switch policy.dod.scope (off | on, default off) - off = a run gets no scope part at all */
-export const scopeOn = policy => policy?.dod?.scope === 'on';
-/** scopeOn for one run: a monorepo project's run (o.subdir) is guarded unless policy.dod.scope says off */
-export const scopeOnFor = (policy, o = {}) => scopeOn(policy) || (!!o.subdir && policy?.dod?.scope !== 'off');
+/** the switch policy.dod.scope (off = a run gets no scope part at all) for a run's spec or its project (o): with nothing stored it is on for
+ *  one in a subfolder of its repository (subdir), off for any other */
+export const scopeOnFor = (policy, o) => policy?.dod?.scope === 'on' || (!!subdirOf(o) && policy?.dod?.scope !== 'off');
+/** that default of a project, as a part of its policy: Settings shows it and saves against it (policy.mjs, extra.own) */
+export const scopeDefault = project => ({ dod: { scope: scopeOnFor({}, project) ? 'on' : 'off' } });
 
-/** every built-in refusal of this hook by rule id: what it stops, on(project policy) = whether it acts (a monorepo run's own Scope aside)
+/** every built-in refusal of this hook by rule id: what it stops, on(project policy, project) = whether it acts
  *  and policy = its switch { key (a Settings key), on, off: the values } - none for one that is always on or reads several keys
  *  (H-tests-direct: every policy.tests row). The register names an id as a row's hook guarantor (rules.mjs guarantorOf, guarantorSwitch:
  *  the dashboard's switch); a project's own are PH- files (hookRules). policy.dod.scope switches all nine of its ids at once */
@@ -79,15 +81,15 @@ export const HOOK_RULES = {
   'H-tests-budget': { what: 'a run stops testing past policy.tests.run_budget_min', on: tp(t => t.run_budget_min > 0), policy: sw('policy.tests.run_budget_min', POLICY_DEFAULTS.tests.run_budget_min, 0) },
   'H-tests-off': { what: 'a run of a project whose policy.tests.mode is off runs no test', on: tp(t => t.mode === 'off'), policy: sw('policy.tests.mode', 'off', 'light') },
   'H-tree-kill': { what: 'a run ends one process by its pid, never a tree (taskkill /T, Git Bash kill <pid>) and never by name (taskkill /IM, pkill, Stop-Process -Name)', on: always },
-  'H-outside-worktree': { what: 'a run writes only inside its working directories (policy.dod.scope on)', on: scopeOn, policy: SCOPE_SW },
-  'H-outside-scope': { what: 'a run writes only inside its brief\'s Scope (policy.dod.scope on)', on: scopeOn, policy: SCOPE_SW },
-  'H-push-force': { what: 'a run never force-pushes (--force, --mirror, a +refspec)', on: scopeOn, policy: SCOPE_SW },
-  'H-push-delete': { what: 'a run never deletes a remote branch', on: scopeOn, policy: SCOPE_SW },
-  'H-push-main': { what: 'a run never pushes main (only a check-in may): the merge opens a pull request', on: scopeOn, policy: SCOPE_SW },
-  'H-git-outside': { what: 'a run resets, cleans and deletes branches only in its own worktree, and removes that one or a worktree in its own folders, no other', on: scopeOn, policy: SCOPE_SW },
-  'H-branch-main': { what: 'a run never deletes main', on: scopeOn, policy: SCOPE_SW },
-  'H-gh-repo': { what: 'a run never edits, deletes or changes the visibility of the repository', on: scopeOn, policy: SCOPE_SW },
-  'H-rm-outside': { what: 'a run deletes recursively only inside its working directories', on: scopeOn, policy: SCOPE_SW },
+  'H-outside-worktree': { what: 'a run writes only inside its working directories (policy.dod.scope on)', on: scopeOnFor, policy: SCOPE_SW },
+  'H-outside-scope': { what: 'a run writes only inside its brief\'s Scope (policy.dod.scope on)', on: scopeOnFor, policy: SCOPE_SW },
+  'H-push-force': { what: 'a run never force-pushes (--force, --mirror, a +refspec)', on: scopeOnFor, policy: SCOPE_SW },
+  'H-push-delete': { what: 'a run never deletes a remote branch', on: scopeOnFor, policy: SCOPE_SW },
+  'H-push-main': { what: 'a run never pushes main (only a check-in may): the merge opens a pull request', on: scopeOnFor, policy: SCOPE_SW },
+  'H-git-outside': { what: 'a run resets, cleans and deletes branches only in its own worktree, and removes that one or a worktree in its own folders, no other', on: scopeOnFor, policy: SCOPE_SW },
+  'H-branch-main': { what: 'a run never deletes main', on: scopeOnFor, policy: SCOPE_SW },
+  'H-gh-repo': { what: 'a run never edits, deletes or changes the visibility of the repository', on: scopeOnFor, policy: SCOPE_SW },
+  'H-rm-outside': { what: 'a run deletes recursively only inside its working directories', on: scopeOnFor, policy: SCOPE_SW },
   'H-unreadable': { what: 'a run whose spec, brief or policy the hook cannot read is refused (the guard fails closed)', on: always },
   'H-rule-bad': { what: 'a run whose project has a hook rule that does not load is refused, naming the file (fails closed)', on: always },
 };
