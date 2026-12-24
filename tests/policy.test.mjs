@@ -236,6 +236,21 @@ test('Q-a-112: the check-in, minor check-in and chat rows offer Fable 5.2 and sa
   }
 });
 
+// the ratio is typed (once, in policy.mjs): a new price list turns this red, so the texts follow it
+test('every text that sets Opus against Sonnet names the ratio of the price list, for each kind of token', async () => {
+  const { PRICES } = await import('../engine/lib/livecost.mjs'), [o, s] = ['opus', 'sonnet'].map(a => PRICES.models[PRICES.aliases[a]]);
+  const said = SETTINGS.flatMap(r => [r.help, r.cost].filter(t => /Opus[^.]*Sonnet/.test(t)).map(t => [r.key, t]));
+  assert.ok(said.length >= 15, `the nine routing rows and six more: ${said.length}`);
+  for (const k of ['input', 'output', 'cache_read']) for (const [key, t] of said) assert.ok(t.includes(`Opus costs about ${+(o[k] / s[k]).toFixed(1)}x Sonnet per token`), `${key}, ${k}: ${t}`);
+});
+
+test('the cost line of a setting names what the code does: how many runs are counted, the model of a check-in with nothing new', async () => {
+  const { USE } = await import('../engine/lib/codeuse.mjs'), { wakeClass } = await import('../engine/lib/gate.mjs'), cost = k => SETTINGS.find(s => s.key === k).cost;
+  for (const [kind, who] of [['cli', 'a command'], ['hook', 'a hook call'], ['tick', 'a tick']]) assert.ok(cost('policy.code.use').includes(`${who} 1 in ${USE.kinds[kind].every}`), `${who}: ${cost('policy.code.use')}`);
+  assert.equal(wakeClass({ forced: true, changes: [] }), 'minor', 'a forced check-in with nothing new');
+  assert.match(cost('checkin_max_quiet_min'), /Minor check-in model/); assert.doesNotMatch(cost('checkin_max_quiet_min'), /Opus/);
+});
+
 test('usage-context S5 (DEC-a-886): policy.sizing.split_turns - default 60 turns; a Settings row beside the sizing verdict; applySettings writes it',()=>{
   assert.equal(POLICY_DEFAULTS.sizing.split_turns,60);
   const s=SETTINGS.find(x=>x.key==='policy.sizing.split_turns');
