@@ -264,7 +264,7 @@ export function pauseMenu(o, ctx = {}) {
 
 const onMain = r => r.state === 'merged' || r.state === 'installed';
 // DLV-MERGED-TRUTH: why Norn cannot tell, and the one Inbox ruling that settles it (its chip and the question's: prose.mjs idChip, readable-text S6)
-const dlvWhy = r => r.state === 'unknown' ? `<div class="small mute">${esc(r.unknown_why ?? '')}${r.ruling ? ` · ruling ${idChip(r.ruling, { project: r.project })} in the Inbox` : ' · the next check-in asks you'}</div>` : '';
+const dlvWhy = r => r.state === 'unknown' ? `<div class="small mute">${esc(r.unknown_why ?? '')}${r.ruling ? ` · ruling ${idChip(r.ruling, { project: r.project })} in the Inbox` : ' · the next tick asks you'}</div>` : '';
 // OVERVIEW-TRUTH (2): why a DONE row is not merged (deliverablesView why_not, dlvwhy.mjs), in words with its link: the run opens in the
 // live feed drawer, the PR on GitHub; 'no merge queued' and a stopped merge are warn chips
 const whyLink = (w, r) => w.url ? ` <a href="${esc(w.url)}" target="_blank" rel="noopener">open</a>`
@@ -294,12 +294,12 @@ export function renderDeliverable(r, ctx = {}) {
    ${r.dropped ? kv('dropped', `${chip('dropped', 'dropped')} ${esc(r.dropped.why)} <span class="small mute">by ${esc(r.dropped.by ?? '-')}: ended, not merged; nothing to ask</span>`) : ''}
    ${r.superseded ? kv('superseded', `${chip('dropped', 'superseded')} by <span class="mono">${esc(r.superseded.by ?? '-')}</span>: ${esc(r.superseded.why ?? '')} <span class="small mute">ended: that carries its work; nothing to ask</span>`) : ''}
    ${kv('park', r.park ? `${chip('parked', `parked ${Math.floor(r.park.days)} d`)} ${esc(r.park.why)} <span class="small mute">by ${esc(r.park.by ?? '-')}${r.park.expired ? ' · expired: back on the list' : ''}</span>` : `<span class="mute">${r.record_state === 'parked' ? `parked at home ${esc(r.home ?? '-')}` : 'not parked'}</span>`)}
-   ${r.why_not ? kv('not merged', dlvWhyNot(r)) : ''}${r.pr ? kv('pull request', dlvPr(r.pr)) : ''}${r.readonly ? '' : kv('question', r.asked ? `${idChip(r.asked, { project: r.project })} (one per deliverable)` : r.due ? chip('open', 'question due: the next check-in asks') : '<span class="mute">none</span>')}</div>
+   ${r.why_not ? kv('not merged', dlvWhyNot(r)) : ''}${r.pr ? kv('pull request', dlvPr(r.pr)) : ''}${r.readonly ? '' : kv('question', r.asked ? `${idChip(r.asked, { project: r.project })} (one per deliverable)` : r.due ? chip('open', `question due: the next ${r.pr?.state === 'closed' || r.pr?.stuck ? 'tick' : 'check-in'} asks`) : '<span class="mute">none</span>')}</div>
    ${r.ended || r.readonly ? '' : `<h3 style="margin:14px 0 4px">Move it</h3><div class="mono small" style="white-space:pre-wrap">norn deliverables park ${esc(r.id)} --why "&lt;the owner's reason&gt;"
 norn deliverables unpark ${esc(r.id)}
-norn deliverables ask ${esc(r.id)}      (the check-in: one question per deliverable)${r.resolve ? `
+norn deliverables ask ${esc(r.id)}      (one question per deliverable)${r.resolve ? `
 norn deliverables resolve ${esc(r.id)}  (${esc(r.resolve.why)}; native = door work)` : ''}</div>`}
-   <div class="small mute" style="margin-top:8px">MERGED comes from the PR on GitHub, else git, else the change itself found on main (equivalent); INSTALLED from the last install receipt. Only a 'cannot tell' asks you.</div></div>`;
+   <div class="small mute" style="margin-top:8px">MERGED comes from the PR on GitHub, else git, else the change itself found on main (equivalent); INSTALLED from the last install receipt.</div></div>`;
 }
 
 /**

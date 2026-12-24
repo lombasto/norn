@@ -42,6 +42,18 @@ test('drawer: another home\'s deliverable says what its copy holds, and offers n
   assert.match(text(row({ native: false })), /native no native code /);
 });
 
+// three questions, two askers: the tick's code asks about a PR that is closed or stuck and about a merge nobody can tell, a check-in asks "merge, batch or park?". The drawer named the
+// check-in for all three, and its last line said that only a 'cannot tell' asks
+test('drawer: a question that is due names who asks it', () => {
+  const text = r => renderDeliverable(r, { now: NOW }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), q = r => / question (question due.*?) Move it/.exec(text(r))?.[1];
+  const pr = o => ({ number: 7, url: 'https://github.com/o/r/pull/7', ...o });
+  assert.equal(q(row()), 'question due: the next check-in asks');
+  assert.equal(q(row({ pr: pr({ state: 'closed' }) })), 'question due: the next tick asks');
+  assert.equal(q(row({ pr: pr({ state: 'open', stuck: true }) })), 'question due: the next tick asks');
+  assert.match(text(row({ state: 'unknown', due: false, unknown_why: 'no PR is on record' })), /merged\? cannot tell no PR is on record · the next tick asks you/);
+  assert.doesNotMatch(text(row()), /asks you|\(the check-in/);
+});
+
 test('lanes: the row draws its delivery fact\'s PR track (what the step is: tests/lane-state.test.mjs)', () => {
   const said = (tone, words, track) => [{ key: 'delivery', tone, words, track }];
   const lane = pageRow('gen', { state: 'landing', group: 'land', run: 'RUN-1', stage: 'S1', reason: 'RUN-1 done (S1): awaits its merge', who: 'Norn' },
