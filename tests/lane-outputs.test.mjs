@@ -173,10 +173,10 @@ test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / d
   const q = { 'RUN-1': run('RUN-1', 'filled', { fill: { next: 'RUN-2' } }), 'RUN-2': run('RUN-2', 'exited', { end: { outcome: 'handoff' }, resume: { next: 'RUN-3' } }), 'RUN-3': run('RUN-3', 'exited', { end: { outcome: 'stopped' } }), 'RUN-4': run('RUN-4', 'withdrawn') };
   const of = (ref, place) => stageWhere({ key: 'S1', state: 'queue', ref }, { items: q, work: r => (r.id === 'RUN-3' ? { where: place } : null) }).where;
   assert.deepEqual([of('RUN-1', 'landed'), of('RUN-1', 'review'), of('RUN-1', 'off'), of('RUN-4')], ['merged (RUN-3)', 'on main, not reviewed yet (RUN-3)', 'RUN-3 ended stopped', 'withdrawn (RUN-4)']);
-  // 23 December: two plans' S1 read "merged" by the name of a run that only looked again and made no commit; the runs of the stage before it had landed. A probe's only run landed nothing, and
-  // one stopped before it made a commit is not done
-  const at = { 'RUN-5': ['S1', 'handoff', 'landed'], 'RUN-6': ['S1', 'done', 'none'], 'RUN-7': ['S0', 'done', 'none'], 'RUN-8': ['S2', 'stopped', 'none'] }, looked = Object.fromEntries(Object.entries(at).map(([id, [stage, outcome]]) => [id, run(id, 'exited', { data: { lane: 'a', stage }, end: { outcome } })]));
-  assert.deepEqual(['RUN-6', 'RUN-7', 'RUN-8'].map(ref => stageWhere({ key: at[ref][0], state: 'launched', ref }, { items: looked, work: r => ({ where: at[r.id][2] }) }).where), ['merged (RUN-5)', 'done, no commit (RUN-7)', 'RUN-8 ended stopped']);
+  // 23 December: two plans' S1 read "merged" by the name of a run that only looked again and made no commit: the lane rule names the run that made them (made_by). A probe's only run landed
+  // nothing, and one stopped before it made a commit is not done
+  const at = { 'RUN-6': ['S1', 'done', { where: 'landed', made_by: 'RUN-5' }], 'RUN-7': ['S0', 'done', { where: 'none' }], 'RUN-8': ['S2', 'stopped', { where: 'none' }] }, looked = Object.fromEntries(Object.entries(at).map(([id, [stage, outcome]]) => [id, run(id, 'exited', { data: { lane: 'a', stage }, end: { outcome } })]));
+  assert.deepEqual(['RUN-6', 'RUN-7', 'RUN-8'].map(ref => stageWhere({ key: at[ref][0], state: 'launched', ref }, { items: looked, work: r => at[r.id][2] }).where), ['merged (RUN-5)', 'done, no commit (RUN-7)', 'RUN-8 ended stopped']);
   assert.equal(stageWhere({ key: 'S3', state: 'later', ref: 'RM-40' }, { R }).where, 'on the roadmap as RM-40, horizon next');
   assert.equal(stageWhere({ key: 'S4', state: 'drop' }).where, 'dropped');
   const rows = [{ id: 'DLV-1', lane: 'a', branch: 'norn/a', state: 'merged', prs: [{ number: 12, state: 'merged', merged_at: 't' }, { number: 9, state: 'closed' }] }, { id: 'DLV-2', lane: 'a', branch: 'norn/ci-fix', state: 'done', prs: [{ number: 14, url: 'u', state: 'open' }] }, { id: 'DLV-3', lane: 'b', prs: [{ number: 1 }] }];

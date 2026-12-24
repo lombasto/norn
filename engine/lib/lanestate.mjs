@@ -253,8 +253,10 @@ function tookBy(m, g, r) {
 //   where: dropped | landed | pr | dlv | reverted | off | gone | none | nocommit | review | unchecked
 // a delivery also says where it is on the PR track (S2b: the Lanes row's pips are this, never a second read of the deliverable):
 // track { step: done | pr | merged | installed | dropped | superseded | reverted, pr, url, install (the project's target is an install: a fourth pip) }
-// self: asked of the run itself (the stage before, a plan's stage), a run that made no commit has none (closure.mjs madeNone). Asked for its lane, the deliverable goes on to answer for such a
-// run: the branch still waits for its merge, or landed with the runs before it - "B2 landed as PR #352" stood on four open lanes whose newest run was a resolve or an accepted commit
+// self: asked of the run itself (the stage before, a plan's stage), a run that made no commit has none (closure.mjs madeNone), unless one before it on its stage made some: that one's answer then,
+// and made_by names it. A stage handed off after its commits and its next session only checked them, or the second run of a stopped stage accepted its commit: 37 stages by 24 December.
+// Asked for its lane, the deliverable goes on to answer for such a run: the branch still waits for its merge, or landed with the runs before it - "B2 landed as PR #352" stood on four open
+// lanes whose newest run was a resolve or an accepted commit
 const gitAge = (s, end) => (!s.git ? 'no git facts read' : ts(s.git.at) < ts(end) ? `git facts from ${localTime(s.git.at)}, the run ended ${localTime(end)}` : 'the scan has no answer for this run');
 function whereOf(r, s, self = false) {
   laneStateCounts.work++;
@@ -265,6 +267,8 @@ function whereOf(r, s, self = false) {
   const ruling = (r.review?.refs || []).find(x => RULING.test(x)) ?? null, ruled = !!ruling || reviewKind(r, s.cited) === 'acted', none = madeNone(r, g, ruled);
   if (r.drop) return rec('dropped', `dropped - ${whyOf(r.drop.why)}${branch ? ` (kept on branch ${branch})` : ''}`, lastEv(r, ['drop']).ts, { tone: 'muted' });
   if (r.landed) return rec('landed', 'landed on main', lastEv(r, ['landed']).ts, { tone: 'green', tail: `; ruled: ${whyOf(r.landed.why)}` });
+  const maker = self && none && r.data?.stage && !carries(r.data.stage) ? s.runs.findLast(x => x.data?.stage === r.data.stage && idNum(x.id) < idNum(r.id) && s.git.runs[x.id]?.own) : null;
+  if (maker) return { ...whereOf(maker, s, true), made_by: maker.id };
   // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
   const a = self && none ? null : answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
   if (a) {
@@ -348,7 +352,7 @@ const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tai
 function landedLine(c, r, w) {
   if (!w.round) return fullOf(r, w);
   const ids = mergeRounds(w.round.d, c.s.dlv_rows?.rows[w.round.d.id]?.late).find(x => x.seq === w.round.seq)?.runs ?? [], all = ids.includes(r.id) ? ids : [...ids, r.id], work = landedRuns(all, id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
-  const made = work.filter(x => whereOf(x, c.s, true).where !== 'none'), of = made.length ? made : work;
+  const made = work.filter(x => { const y = whereOf(x, c.s, true); return y.where !== 'none' && !y.made_by; }), of = made.length ? made : work;
   c.told = all.map(id => c.byId[id]).filter(x => x && (of.includes(x) || !work.includes(x)));
   const last = of.slice(-3), names = xs => [...new Set(xs.map(x => x.data.stage))], more = names(of).length - names(last).length;
   return last.length ? `${names(last).join(', ')}${more ? ` and ${more} earlier` : ''} ${w.what} (${last.map(x => x.id).join(', ')}${w.tail ?? ''})` : fullOf(r, w);

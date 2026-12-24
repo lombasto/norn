@@ -652,6 +652,10 @@ export const SCENARIOS = [
   ['66e S1 stopped after its commit, its second run accepted that commit and made none', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'the wording is mine', h: -10 }), r2 = b.run('x', 'done', { h: -8 }), d = b.dlv('x', r2, { h: -7.4 }); b.pr(d, 344, -7); b.merged(d, 344, -6);
     scan(b, { [r1]: [1, 'yes'], [r2]: [0, 'none'] }); b.review(r1, ['DEC-1']); b.stages('x', []); },
     row('finished', 'Finished: S1 landed as PR #344 (RUN-2)', 'Norn', 'RUN-2', 'S1', 'today', [['delivery', 'RUN-2', 'landed as PR #344'], IN7], ['archive'])],
+  // a stage handed off after its commits and its next session only checked them (or accepted them, 66e): 37 stages of two projects by 24 December. The stage before is not "done, no commit" then
+  ['66f S1 handed off after its commits, its next session made none, S2 runs', b => { b.lane('x'); const r1 = b.run('x', 'handoff', { h: -12 }), r2 = b.run('x', 'done', { h: -11, resume_of: r1 }), d = b.dlv('x', r2, { h: -10.4 }); b.pr(d, 231, -10); b.merged(d, 231, -9);
+    b.live(b.run('x', null, { stage: 'S2', h: -1 }), { hb_age_ms: 5000 }); scan(b, { [r1]: [2, 'yes'], [r2]: [0, 'none'] }); },
+    row('running', 'RUN-3 running stage S2 (claude opus high)', 'nobody', 'RUN-3', 'S2', 'running', [['before', 'RUN-2', 'done, landed as PR #231']])],
   // ---- S7 (DEC-b-328, the owner's answers of 5 December). LANE-TRUTH (Q-b-122 b, lane-truth rm29): a lane the check-in or the controller
   // parked after its PR merged moves to Norn and asks nothing (only those two may park: records.mjs refuses the owner's role); its PR
   // still open, the park is its parker's to lift (7a)
@@ -1077,12 +1081,16 @@ test('a stopped run whose stage a later run went on with names that run, and a w
 });
 
 // the lane rule had the deliverable answer for a run that made no commit, the Runs page did not: 336 runs of two projects read "landed" by the one and "made no commit" by the other (23 December)
-test('a run that made no commit: a plan\'s stage (workOn) and the Runs page say so, whatever its lane\'s deliverable says; not reviewed yet, both add that its lane landed', () => {
+test('a run that made no commit: the Runs page says so, and a plan\'s stage (workOn) unless one before it on its stage made some, whatever its lane\'s deliverable says; not reviewed yet, both add that its lane landed', () => {
   const { items, dlvs, git, ...w } = laneFixture(b => { b.lane('x'); const r1 = b.run('x', 'done', { h: -12, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' }), r2 = b.run('x', 'stopped', { stage: 'S2', why: 'moot', h: -11, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' }), r3 = b.run('x', 'stopped', { stage: 'S3', why: 'moot', h: -10, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' });
-    const r4 = b.run('x', 'done', { stage: 'S4', h: -9, data: { base: 'aaaaaaa' }, head: 'ccccccc' }), d = b.dlv('x', r1, { h: -8.4 }); b.done(d, r4, -8.3); b.pr(d, 7, -8); b.merged(d, 7, -7); b.review(r2, ['DEC-1'], -6);
-    b.git(-5, { [r1]: NO_COMMIT, [r2]: NO_COMMIT, [r3]: NO_COMMIT, [r4]: { own: 1, on_main: 'yes', how: 'on main', took: { sha: 'ddddddd', at: iso(-7), pr: 7 }, reachable: true } }); }).world;
+    const r4 = b.run('x', 'done', { h: -9, data: { base: 'aaaaaaa' }, head: 'ccccccc' }), d = b.dlv('x', r1, { h: -8.4 }); b.done(d, r4, -8.3); b.pr(d, 7, -8); b.merged(d, 7, -7); b.review(r2, ['DEC-1'], -6);
+    const r5 = b.run('x', 'handoff', { stage: 'S5', h: -6.9, data: { base: 'ddddddd' }, head: 'eeeeeee' }), r6 = b.run('x', 'done', { stage: 'S5', h: -6.3, resume_of: r5, data: { base: 'eeeeeee' }, head: 'eeeeeee' }); b.done(d, r6, -5.7); b.pr(d, 8, -5.6);
+    b.git(-5, { [r1]: NO_COMMIT, [r2]: NO_COMMIT, [r3]: NO_COMMIT, [r4]: { own: 1, on_main: 'yes', how: 'on main', took: { sha: 'ddddddd', at: iso(-7), pr: 7 }, reachable: true }, [r5]: { own: 1, on_main: 'no', how: null, took: null, reachable: true }, [r6]: NO_COMMIT }); }).world;
   const work = workOn({ ...w, items, dlvs, git }), page = r => runClosure(r, { items, facts: git, dlvs: Object.values(dlvs), now: NOW }).words;
   assert.deepEqual(['RUN-1', 'RUN-2', 'RUN-3', 'RUN-4'].map(id => [work(items[id]).what, page(items[id])]), [['no commit', 'made no commit'], ['made no commit', 'made no commit'], ['made no commit; its lane landed as PR #7', 'made no commit; its lane landed as PR #7'], ['landed as PR #7', '1 commit on main, taken by PR #7']]);
+  // a stage whose session before the hand-off made the commits: they are the stage's, and its plan's row said "done, no commit" over an open pull request. RUN-1 above, S1's first round,
+  // made none: the later round's are not its
+  assert.deepEqual([[work(items['RUN-6']).where, work(items['RUN-6']).made_by], page(items['RUN-6'])], [['pr', 'RUN-5'], 'made no commit']);
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold
