@@ -58,7 +58,8 @@ function weightCell(w) {
 export const recAct = (r, project) => (r.state === 'active' && r.kind === 'directive' ? `<button class="ghost" data-act="revoke" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Revoke ${r.id}: the check-in no longer reads it (asks first; can't be undone)`)}">Revoke</button>`
   : r.state === 'in-force' && r.kind === 'decision' ? `<button class="ghost" data-act="overrule" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Overrule ${r.id}: a new decision you type replaces it; this one ends`)}">Overrule</button>` : '');
 const stateChip = r => (r.over ? `${chip('idle', 'over')} <span class="small mute">${esc(r.over)}</span>` : chip(r.state));   // over: active in the records, but it binds nobody any more (lib/inforce.mjs)
-const states = r => `${stateChip(r)}${r.data.fyi ? ' ' + chip('needs', 'FYI') : ''}${r.kind === 'decision' ? decMark(r) : ''} ${homeChip(r)}${pendingChips(r)}`;
+// the home that wrote it comes first: behind the reason it read as part of it ("over its lane usage-priced is archived on a": it was archived on b)
+const states = r => `${homeChip(r)}${stateChip(r)}${r.data.fyi ? ' ' + chip('needs', 'FYI') : ''}${r.kind === 'decision' ? decMark(r) : ''} ${pendingChips(r)}`;
 function row(r, d, ctx) {
   const by = r.kind === 'directive' ? r.data.via ?? r.by : r.by;
   return `<tr id="rec-${esc(r.id)}" data-state="${esc(r.state)}"><td class="id rnw"><button class="lnk" data-act="rec-open" data-id="${esc(r.id)}" title="Open ${esc(r.id)}: who cites it, its history">${esc(r.id)}</button></td>
@@ -117,7 +118,7 @@ export function records(d, ctx) {
 function history(r, ctx, px) {
   return `<ol class="small mono rhist">${(r.history || []).map(h => `<li>${esc(h.seq)} ${fmtTime(h.ts, ctx.now)} ${esc(h.ev)} by ${esc(h.by)}${h.data?.text && h.ev !== 'create' ? ': ' + proseLine(h.data.text, px) : ''}</li>`).join('')}</ol>`;
 }
-export function recordHead(r) { return `<b>${esc(r.id)}</b> <span class="small">${stateChip(r)} ${r.kind}</span>`; }
+export function recordHead(r) { return `<b>${esc(r.id)}</b> <span class="small">${r.kind} ${stateChip(r)}</span>`; }
 export function renderRecord(r, d, ctx = {}) {
   if (!r) return '<p class="small mute">record not found (refresh the page)</p>';
   const w = r.weight, p = d.project, px = proseCx(d, ctx), kv = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`, list = (xs, f) => (xs.length ? xs.map(f).join(' ') : '<span class="mute">none</span>');
