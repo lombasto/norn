@@ -104,7 +104,7 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
     assert.deepEqual((await f.get('/api/instructions?project=kestrel&part=items&role=worker')).data.items_worker, { role: 'worker', runs: 0, n: 0, items: [], use: null }, 'context-breakdown S2+S3: a role\'s items part and its use (none measured here)');
     const one = (await f.get(`/api/docs?project=kestrel&part=file&file=${row.id}`)).data.doc;
     assert.match(one.text, /# Rules/); assert.ok(Array.isArray(one.findings), 'the open file carries its own findings');
-    assert.equal((await f.get('/api/guard?project=kestrel&part=header')).data.pending, false, 'the Guard reads the same scan');
+    const head = (await f.get('/api/guard?project=kestrel&part=header')).data; assert.deepEqual([head.pending, head.scanned], [false, s.at], 'the header reads the same scan and says when it was made');
     const disk = JSON.parse(fs.readFileSync(path.join(f.pa.state, VIEW_FILE), 'utf8'));
     assert.equal(disk.at, s.at); assert.ok(disk.v.rows.some(r => r.id === row.id));
     // a restart on the same state: content at once from disk, no pending

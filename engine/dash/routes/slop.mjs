@@ -40,7 +40,7 @@ export default cx => {
   // ask for it (insAsk); the header part (every page's header, Runs, Settings) and the POSTs read the kept view and ask nothing.
   function insForGuard(p, ask) {
     const c = ask ? cx.use('context').insAsk(p) : cx.use('context').insCache(p);
-    return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error };
+    return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error, scanned: c.iso };
   }
   let bands = null;   // meter.json's bands: an engine file, read once (it was read sync in every answer)
   // slop-meter S1: the meter as the daily report stored it (series.json: a file read, never a scan) - the score, the band, the change in
@@ -89,7 +89,7 @@ export default cx => {
     const v = guardView(rows, { rules: ins?.rules?.counts ?? null, slop }), sent = fixSent(p, v.rows || []);
     // ui-spend-slop: the closed findings per type (lib/slophist.mjs), stepped only on a whole view - a pending scan or a failed part would close ids it merely lacks
     const hist = await slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length }).catch(() => null);
-    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, slop, voice: pol.voice, precision, errors, hist, meter, targets };
+    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist, meter, targets };
   }
   // Fix all sent and not done yet: every ACTIVE directive a Send wrote (data.fixall) holds its findings. Those rows are marked sent
   // (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the directive is closed or the findings

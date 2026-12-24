@@ -56,7 +56,7 @@ const kindsOf = rows => Object.fromEntries(KIND_ORDER.map(k => [k, rows.filter(r
 export const HEAD_WHY = 160;
 const headRow = ({ id, type, severity, new: fresh, first_seen, why, go, run, cls }, i) => ({ id, type, severity, new: !!fresh, ...(i === 0 || WARN(severity) ? { first_seen, go } : {}),
   why: typeof why === 'string' && why.length > HEAD_WHY ? why.slice(0, HEAD_WHY - 1) + '…' : why, ...(run ? { run } : {}), ...(cls ? { cls } : {}) });
-export const guardHead = g => ({ project: g.project, pending: g.pending, slop: g.slop, voice: g.voice, total: g.total, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(headRow) });
+export const guardHead = g => ({ project: g.project, pending: g.pending, scanned: g.scanned, slop: g.slop, voice: g.voice, total: g.total, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(headRow) });
 
 // RM-42 S2: By age's second chart - the structure series the daily stores per day (series.json days[d].structure, lib/slop/measure.mjs
 // structurePoint): functions over any cap and over each cap, one line each, and the last day's numbers. The caps are named in the labels
