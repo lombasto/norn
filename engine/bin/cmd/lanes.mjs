@@ -174,7 +174,7 @@ export function deliverablesCmd(argv, env, out, err) {
     if (!sub) {
       const v = deliverablesView({ stateDir: state, project });
       // --resolve (META-DLV-R2): the rows a check-in may dispatch a resolve run for - flagged, not native, open, none live
-      const rows = v.rows.filter(r => flags.all || (flags.resolve ? r.resolve && r.native !== true && r.record_state === 'open' && !liveResolve(state, r.id) : flags.due ? r.due : !r.at_target));
+      const rows = v.rows.filter(r => flags.all || (flags.resolve ? r.resolve && r.native !== true && r.record_state === 'open' && !liveResolve(state, r.id) : flags.due ? r.due : !r.at_target && !r.ended));
       if (flags.json) { out(JSON.stringify({ rows, install: v.install, git: v.git }, null, 1)); return 0; }
       for (const r of rows) out(formatDeliverable(r));
       if (!rows.length) out(flags.resolve ? 'no deliverable to resolve' : flags.due ? 'no deliverable due' : 'nothing done-not-installed');

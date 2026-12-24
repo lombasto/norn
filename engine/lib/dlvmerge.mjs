@@ -231,6 +231,8 @@ const noScan = tip =>({ tip, exists: null, merged: false, installed: false, behi
  *  1. a latched `merged` event after its last DONE (a merged PR, an earlier git / content answer, the owner's ruling);
  *  2. git: the tip (the branch's, else the one recorded at DONE) on main, or its patches (dlvgit workOnMain), or on an earlier main line;
  *  3. the content check (dlvgit contentOnMain): its own change is on main - 'merged (equivalent)'.
+ * An ended one (dropped, superseded) is judged by its own DONE tip alone: its branch may have started again from main, and DLV-b-140 (dropped, PR closed) read "merged" by the commit of the
+ * deliverable that came after it (23 December).
  * Not merged and the branch is gone, the tip is gone or the repo cannot be read: 'cannot tell' with the reason, unless the owner ruled
  * it still open. sc: a repoScanner entry. -> { g (branch info), merge: { how, tip, merge_commit, merged_at, pr, latched } | null,
  * installed, unknown: why | null }
@@ -238,7 +240,7 @@ const noScan = tip =>({ tip, exists: null, merged: false, installed: false, behi
 export function judge(it, sc, { cfg, git, refresh = false }) {
   const d = it.data, s = sc.s, main = d.main || (sameRepo(d.repo, cfg.repo) ? cfg.main : 'main');
   const done = lastEv(it, ['done']), tipAtDone = done?.data?.tip || d.tip || null;
-  const g = s ? s.info(d.branch, tipAtDone, Date.parse(done?.ts || d.done_utc)) : noScan(tipAtDone);   // the DONE time: a ref rewritten after it counts
+  const g = s ? s.info(d.branch, tipAtDone, Date.parse(done?.ts || d.done_utc), ['dropped', 'superseded'].includes(it.state)) : noScan(tipAtDone);   // the DONE time: a ref rewritten after it counts
   const latch = mergeLatch(it);
   if (latch?.merged) {
     const m = latch.merged.data, installed = g.installed || !!(s && m.merge_commit && s.installed.some(b => s.onBase(m.merge_commit, b)));

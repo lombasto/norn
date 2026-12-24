@@ -131,7 +131,7 @@ test('Sappers DEC-99: a lane whose newest run ended STOPPED after its earlier wo
   assert.equal(loadState(state).items['L:p1'].state, 'archived');
 });
 
-test('a deliverable copy: another home\'s merged DLV is merged and at its target, never DONE-not-merged', () => {
+test('a deliverable copy: another home\'s merged DLV is merged and at its target, never DONE-not-merged; a superseded one has ended', () => {
   const copy = (evs, state = 'open') => ({ id: 'DLV-a-7', home: 'a', state, created: '2026-11-19T10:00:00Z', data: { branch: 'norn/a/x', lane: 'x', delivers: 'x' },
     history: [{ ev: 'create', ts: '2026-11-19T10:00:00Z' }, ...evs] });
   const m = dlvCopyRow(copy([{ ev: 'merged', ts: 't', data: { how: 'pr', pr: 7 } }]));
@@ -142,7 +142,7 @@ test('a deliverable copy: another home\'s merged DLV is merged and at its target
   assert.equal(mergeBacklog([m]).n, 0, 'a merged copy is not in the done-not-merged count');
   assert.equal(dlvCopyRow(copy([]), Date.parse('2026-11-22T10:00:00Z')).days, 3, 'its age from its DONE, as this home\'s own rows');
   const sup = dlvCopyRow(copy([{ ev: 'supersede', ts: 't', data: { by: 'DLV-b-7', why: 'home b landed it' } }], 'superseded'));
-  assert.deepEqual([sup.superseded, sup.at_target], [{ by: 'DLV-b-7', why: 'home b landed it', at: 't' }, true]);
+  assert.deepEqual([sup.superseded, sup.at_target, sup.ended], [{ by: 'DLV-b-7', why: 'home b landed it', at: 't' }, false, true]);
 });
 
 // LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of a

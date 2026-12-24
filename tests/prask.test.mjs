@@ -72,7 +72,7 @@ test('a dropped deliverable is ended, not landed: its row is at its end, never d
   assert.equal(before.due, true, 'DONE 30 h: due before the drop'); assert.ok(before.rehearsal, 'rehearsed before the drop');
   s.ev('drop', { why: 'not wanted' }, -1);
   const r = s.row();
-  assert.equal(r.record_state, 'dropped'); assert.equal(r.state, 'done'); assert.equal(r.at_target, true); assert.equal(r.due, false);
+  assert.equal(r.record_state, 'dropped'); assert.equal(r.state, 'done'); assert.deepEqual([r.at_target, r.ended], [false, true]); assert.equal(r.due, false);
   assert.equal(r.rehearsal, null); assert.equal(r.resolve, null); assert.equal(r.why_not, null);
   assert.deepEqual({ ...r.dropped, at: Date.parse(r.dropped.at) }, { why: 'not wanted', by: 'owner', at: at(-1).getTime() });
   assert.equal(isLanded(r), false, 'dropped is not on main'); assert.equal(landedOf(s.dlvs()[s.id]), null, 'a dropped deliverable never lands its lane');
@@ -85,11 +85,25 @@ test('a dropped deliverable is ended, not landed: its row is at its end, never d
   assert.match(resolveDeliverable(s.state, s.id, { project: s.p, nowMs: NOW }).refused, /is dropped \(not wanted\): nothing to resolve/);
   // another home's copy reads it the same way: ended, not merged
   const c = dlvCopyRow({ ...s.dlvs()[s.id], home: 'a' });
-  assert.equal(c.state, 'done'); assert.equal(c.at_target, true); assert.equal(c.dropped.why, 'not wanted');
+  assert.equal(c.state, 'done'); assert.deepEqual([c.at_target, c.ended], [false, true]); assert.equal(c.dropped.why, 'not wanted');
   // the dashboard: the state token, the why on the detail, no ask / resolve to run
   assert.equal(CHIP_TOKEN.dropped, 'idle');
   const html = renderDeliverable(r, { now: NOW });
   assert.match(html, /not wanted/); assert.doesNotMatch(html, /deliverables ask|deliverables resolve/);
+  assert.doesNotMatch(html, /reached/, 'it never reached main');
+});
+
+// DLV-b-140 and DLV-b-206 read MERGED, "target main - reached" and a commit beside "ended, not merged": the lane had started again from main on the same branch, and that work landed (23 December)
+test('an ended deliverable is judged by its own DONE tip, whatever its branch brought to main later', () => {
+  const s = setup(), later = { ...GENV, GIT_AUTHOR_DATE: at(-3).toISOString(), GIT_COMMITTER_DATE: at(-3).toISOString() };
+  s.ev('drop', { why: 'not wanted' }, -5);
+  g(s.wt, 'reset', '-q', '--hard', 'main'); fs.writeFileSync(path.join(s.wt, 'c.md'), 'c\n'); g(s.wt, 'add', 'c.md');
+  execFileSync('git', ['-C', s.wt, 'commit', '-q', '-m', 'fix(b): other work on the same branch'], { env: later });   // written after the DONE
+  g(s.repo, 'update-ref', 'refs/remotes/origin/fix/b', g(s.wt, 'rev-parse', 'HEAD')); g(s.repo, 'merge', '-q', '--no-ff', '-m', 'merge fix/b', 'fix/b');
+  const r = s.row(), html = renderDeliverable(r, { now: NOW }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.deepEqual([r.state, r.tip, r.merge_commit, r.merged_how, r.branch_exists, r.asked], ['done', s.tip, null, null, true, null]);
+  assert.match(html, /target main repo /); assert.match(html, /vs main 2 behind · 1 ahead/); assert.doesNotMatch(html, /reached|branch gone/);
+  assert.match(html, /dropped not wanted by owner: ended, not merged/);
 });
 
 test('the tick: an open question on a dropped deliverable is withdrawn; latchMerged skips it, no error', () => {
@@ -128,7 +142,7 @@ test('new work on a dropped branch: a later DONE run creates a fresh deliverable
   const d = s.dlvs();
   assert.equal(d[s.id].state, 'dropped'); assert.equal(d[e.id].state, 'open'); assert.equal(d[e.id].data.branch, 'fix/b'); assert.equal(d[e.id].data.tip, tip);
   const rows = s.rows();
-  assert.equal(rows.find(r => r.id === e.id).at_target, false, 'the new work is open'); assert.equal(rows.find(r => r.id === s.id).at_target, true);
+  assert.deepEqual([e.id, s.id].map(id => rows.find(r => r.id === id)).map(r => [r.at_target, r.ended]), [[false, false], [false, true]], 'the new work is open, the dropped one ended');
 });
 
 test('norn deliverables drop DLV-n --why W records the drop (needs a role); the default list leaves it out', () => {

@@ -418,10 +418,10 @@ export const hasInstallTarget = project => deliverableConfig(project || {}).targ
 
 /** RM-46 S3 (SPEC 3.3): another home's deliverable (records.mjs copyItems) as a read-only deliverables row. Its git facts are that
  * home's: no git from here, only what its record says - LANE-TRUTH: landed by the one rule (dlvmerge.mjs landedOf: a merge that home
- * latched, or superseded) = merged and at its target; else done (the Inbox listed 133 of home a's merged DLVs as DONE, not merged).
- * RM-b-69: a dropped one = done, at its end (ended, not landed), with its why. road-hardening S1: a reverted one = done, with its revert. */
+ * latched) = merged and at its target; superseded = ended; else done (the Inbox listed 133 of home a's merged DLVs as DONE, not merged).
+ * RM-b-69: a dropped one = done and ended, not landed, with its why. road-hardening S1: a reverted one = done, with its revert. */
 export const dlvCopyRow = (it, now = Date.now()) => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null, su = it.state === 'superseded' ? lastEv(it, ['supersede']) : null, rv = revertOf(it), done = lastEv(it, ['done', 'create']), done_utc = done?.data?.done_utc ?? done?.ts ?? it.created; return { id: it.id, home: it.home, readonly: true, record_state: it.state,
-  state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l || !!dr, ...(dr ? { dropped: { why: dr.data.why, by: dr.by, at: dr.ts } } : {}), ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
+  state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l && !su, ended: !!(dr || su), ...(dr ? { dropped: { why: dr.data.why, by: dr.by, at: dr.ts } } : {}), ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
   ...(su ? { superseded: { by: su.data.by, why: su.data.why, at: su.ts } } : {}), ...(rv ? { reverted: rv } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: done?.data?.run ?? null,
   delivers: deliversOf(it) ?? '', done_utc, days: +((now - Date.parse(done_utc)) / DAY).toFixed(1), merges: mergeTimes(it) }; };
 // road-hardening S3: a project's D4 idle thresholds (policy.roadmap, read as stuckPolicy reads policy.stuck) -> worldOf's idle part

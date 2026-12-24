@@ -156,8 +156,8 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
 /**
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
- * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, repo, branch, lane, run, delivers, tip,
- * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: current accept or outstanding refusal) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
+ * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, ended (superseded or dropped: nothing more is done with it), repo, branch, lane, run, delivers, tip,
+ * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: current accept or outstanding refusal) | null, park {why, days, expired} | null, superseded {by, why, at, left: its branch holds commits main lacks} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
  * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
  * pr (the last PR not ended before the last DONE: url, number, state open | approved | closed, since, stuck) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
@@ -225,20 +225,22 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const reverted = revertOf(it);   // road-hardening S1: merged, then reverted on main - state done (judge)
     const at_target = target === 'main' ? state === 'merged' || state === 'installed' : state === 'installed';
     const parkEv = it.state === 'parked' ? lastEv(it, ['park']) : null;
-    // META-GTP-MERGEQ piece 0: superseded = terminal (the work landed another way): at its target, never due / resolved / rehearsed
+    // META-GTP-MERGEQ piece 0: superseded = terminal (the work landed another way): ended (out of the default list), never due / resolved / rehearsed
     const supEv = it.state === 'superseded' ? lastEv(it, ['supersede']) : null;
-    // RM-b-69: dropped = terminal too, but ENDED, not landed: at its end (out of the default list), never due / resolved / rehearsed / merged
+    // RM-b-69: dropped = terminal too, ended and not landed: never due / resolved / rehearsed / asked / merged
     const dropEv = it.state === 'dropped' ? lastEv(it, ['drop']) : null, dropped = dropEv ? { why: dropEv.data.why, by: dropEv.by, at: dropEv.ts } : null, ended = !!(supEv || dropEv);
     // the PR norn merge-land opened (lastPr), since = merge-land's record of it, stuck = open past policy.pr.stuck_h. Of a landed deliverable a PR GitHub
     // was never asked about merged with it (prsOf's rule), and an ended one waits for no PR: 43 rows read "merged ... PR open (stuck)", 22 December
     const landed = !!(m || supEv), lp = lastPr(it, prCache, tries, landed)?.pr;
     const pr = lp ? { ...lp, stuck: !landed && !ended && ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
-    const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
+    // left (DEC-b-86, rm7): its branch, as it is now, holds commits main lacks - work still to land, though the deliverable's own landed another way (closeLandedQuestions)
+    const branchNow = supEv && judge({ ...it, state: 'open' }, sc, { cfg, git, refresh });
+    const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts, left: !branchNow.merge && !branchNow.unknown } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
     const since = Date.parse((lastEv(it, ['park', 'unpark', 'pr']) || it.history[0]).ts);   // RM-b-69 S2: a new PR starts a new ask cycle
     // OVERVIEW-TRUTH (1): a landed row asks nothing - its question is withdrawn by the tick (closeLandedQuestions), never shown as 'asked'
-    const asked = m ? null : qs.filter(q => q.data?.deliverable === it.id && !q.data?.ruling && Date.parse(q.created) >= since).sort((a, b) => Date.parse(b.created) - Date.parse(a.created))[0]?.id ?? null;
+    const asked = m || dropEv ? null : qs.filter(q => q.data?.deliverable === it.id && !q.data?.ruling && Date.parse(q.created) >= since).sort((a, b) => Date.parse(b.created) - Date.parse(a.created))[0]?.id ?? null;
     const days = +((now - Date.parse(doneUtc)) / DAY).toFixed(1);
     // RM-b-69 S2: a held PR (not merged) is the ask while it is open and young; closed without a merge, or stuck, it is due at once
     const held = pr && pr.state !== 'merged';
@@ -250,7 +252,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const rehearsal = rehearses ? sc.s.rehearse(g.tip) : null;
     const resolve = state !== 'done' || ended ? null : rehearsal && !rehearsal.clean ? { why: `conflict: ${rehearsal.files.join(', ')}` }
       : Number.isFinite(g.behind) && g.behind > cfg.resolve_behind ? { why: `${g.behind} behind main (> ${cfg.resolve_behind})` } : null;
-    return { id: it.id, record_state: it.state, state, target, at_target: at_target || ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
+    return { id: it.id, record_state: it.state, state, target, at_target, ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
       delivers: deliversOf(it) ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, verdict, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
       native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
       merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
@@ -576,9 +578,9 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
   const open = Object.values(loadShared(stateDir, 'question').items).filter(q => q.kind === 'question' && q.state === 'open');
   if (!open.length) return [];
   // DEC-b-86 (rm7): superseded says the DLV's work landed another way, not that its branch did - one whose branch git reads off main
-  // (later commits: state done, judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
+  // (later commits: judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
   const rows = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows;
-  const landed = r => isLanded(r) && !(r.superseded && r.state === 'done'), ended = r => landed(r) || !!r.dropped;
+  const landed = r => isLanded(r) && !r.superseded?.left, ended = r => landed(r) || !!r.dropped;
   // RM-b-69 S3: a "closed without a merge - reopen, park or drop?" question whose PR reads open again (GitHub's Reopen) asks nothing more;
   // a stuck PR's question (asked while it was open) is kept: its title names no close
   const reopened = (q, r) => !!r && !ended(r) && !!q.data?.pr && r.pr?.url === q.data.pr && ['open', 'approved'].includes(r.pr.state) && / closed without a merge - /.test(q.data.title ?? '');
