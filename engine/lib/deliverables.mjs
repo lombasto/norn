@@ -21,7 +21,7 @@ import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './queueorder.mjs';
 import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { lines, scratchObjects } from './gitfacts.mjs';
+import { broughtIn, lines, scratchObjects } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 import { LIVE, endAt } from './runchain.mjs';
 
@@ -630,6 +630,11 @@ const REVERT_RE = /This reverts (?:merge )?commit ([0-9a-f]{7,40})/g, REVERT_GRE
 export const REVERT_ROW_H = 72;   // a possible revert stays a digest row this long after the tick found it (the check-in rules it or leaves it)
 const shaIs = (a, b) => !!a && !!b && (a.length >= b.length ? a.startsWith(b) : b.startsWith(a));
 const rowFresh = (w, now) => now - Date.parse(w.at) < REVERT_ROW_H * 3600e3;
+/** the commit of main's own line that brought x in, with its parents: [sha, first parent, second]; x's own [sha, parent] when it sits on that line; null = main lacks x */
+function broughtBy(repo, x, main, git) {
+  const rl = (...a) => lines(git(repo, ['rev-list', ...a], { allowFail: true })), line = rl('--first-parent', '--parents', '--reverse', main).map(l => l.split(' ')).map(p => ({ sha: p[0], p }));
+  return (line.find(c => c.sha === x) ?? broughtIn(line, rl('--ancestry-path', `${x}..${main}`)))?.p ?? null;
+}
 /** the merged deliverables ([[it, merge_commit]]) a reverted commit x touches but does not name: a merge x whose side (x^1..x^2) holds the
  * merge commit = 'revert' (a `-m 1` revert of x drops it all); a commit x that came in by a deliverable's merge = 'partial' -> [{ it, kind, x, via }] */
 function touched(repo, x, merged, main, git) {
@@ -637,9 +642,8 @@ function touched(repo, x, merged, main, git) {
   if (!p[0]) return [];
   const side = m => new Set((git(repo, ['rev-list', `${m[1]}..${m[2]}`], { allowFail: true }) || '').split('\n').filter(Boolean));
   if (p[2]) { const s = side(p); return merged.filter(([, m]) => s.has(m)).map(([it, m]) => ({ it, kind: 'revert', x: p[0], via: m })); }
-  // the merge on main's first-parent line that brought x in (the oldest first-parent descendant of x); x on that line itself = no merge did
-  const land = (git(repo, ['rev-list', '--parents', '--first-parent', '--ancestry-path', `${p[0]}..${main}`], { allowFail: true }) || '').trim().split('\n').at(-1).split(' ');
-  if (!land[2] || land[1] === p[0]) return [];
+  const land = broughtBy(repo, p[0], main, git);
+  if (!land?.[2]) return [];   // x sits on main's own line: no merge brought it in
   const s = side(land);
   return merged.filter(([, m]) => m === land[0] || (s.has(m) && isAncestor(repo, p[0], m, git))).map(([it, m]) => ({ it, kind: 'partial', x: p[0], via: m }));
 }
@@ -652,8 +656,8 @@ function wholeLatch(repo, m, main, git) {
   const p = rl(['--parents', '-n', '1', m]).split(' ');
   if (!p[0]) return { whole: false, n: null };
   if (p[2]) return { whole: true, n: null };
-  const land = rl(['--parents', '--first-parent', '--ancestry-path', `${p[0]}..${main}`]).split('\n').at(-1).split(' ');
-  if (!land[2] || land[1] === p[0]) return { whole: false, n: null };
+  const land = broughtBy(repo, p[0], main, git);
+  if (!land?.[2]) return { whole: false, n: null };
   const side = rl([`${land[1]}..${land[2]}`]).split('\n').filter(Boolean);
   return { whole: side.length === 1 && side[0] === p[0], n: side.length };
 }

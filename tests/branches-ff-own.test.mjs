@@ -53,6 +53,26 @@ test('a run with 2 commits of its own after a fast-forward counts 2, also once m
   assert.equal(after['RUN-B'].took.sha, sha[5]);
 });
 
+// 23 December: 829 of 834 runs read "taken by <their own last commit>", at a time before the run had ended: the lane's next run had committed on
+// top of it before the merge, and git's empty answer was read as "main took the head itself"
+test('a run whose branch went on before its merge was taken by that merge, at its time, under its number; an answer git failed to give is not kept', async () => {
+  const repo = path.join(mkTmp('brffo-'), 'repo');
+  const sha = fastRepo(repo, [
+    { ref: 'main', msg: 'root', files: { 'r.txt': 'r\n' }, at: T },
+    { ref: 'norn/q', msg: 'feat: q1', from: 0, files: { 'q1.txt': '1\n' }, at: T + 10 },   // the run ends here
+    { ref: 'norn/q', msg: 'feat: q2', from: 1, files: { 'q2.txt': '2\n' }, at: T + 20 },   // the lane's next run
+    { ref: 'main', msg: 'fix: other work (#6)', from: 0, files: { 'x.txt': 'x\n' }, at: T + 25 },
+    { ref: 'main', msg: 'Merge pull request #7 from x/norn/q', from: 3, merge: [2], files: { 'q1.txt': '1\n', 'q2.txt': '2\n' }, at: T + 30 },
+    { ref: 'main', msg: 'fix: later work (#8)', from: 4, files: { 'y.txt': 'y\n' }, at: T + 40 },
+  ]);
+  const k = `own ${sha[0]} ${sha[1]}`, runs = [run('RUN-C', sha[0], sha[1], T + 15)], want = { own: 1, on_main: 'yes', how: 'on main', took: { sha: sha[4], at: new Date((T + 30) * 1000).toISOString(), pr: 7 }, reachable: true };
+  const memo = { runs: { [k]: { v: { ...want, took: { sha: sha[1], at: null, pr: null } }, main: sha[5], r: 3 } } };   // what the rule before kept
+  const deaf = (args, cwd) => (args.includes('--ancestry-path') ? Promise.resolve(null) : gitA(args, cwd));
+  assert.equal((await scanRuns(repo, runs, { git: deaf, main_sha: sha[5], memo }))['RUN-C'].on_main, 'unknown');
+  assert.equal(memo.runs[k].r, 3, 'nothing kept of it');
+  assert.deepEqual((await scanRuns(repo, runs, { git: gitA, main_sha: sha[5], memo }))['RUN-C'], want);
+});
+
 test('a yes an older rule kept is asked again: RUN-b-1505\'s memo read 164 own, on main', async () => {
   const { repo, sha } = setup(), k = `own ${sha[0]} ${sha[3]}`;
   const memo = { runs: { [k]: { v: { own: 2, on_main: 'yes', how: 'on main', took: { sha: sha[3], at: null, pr: null }, reachable: true }, main: sha[3], r: 2 } } };

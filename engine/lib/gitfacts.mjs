@@ -208,6 +208,13 @@ export function diffNames(wt, common, a, b) {
  */
 export const ownRevs = (tip, ...not) => ['--no-merges', tip, '--not', ...not.filter(Boolean)];
 /**
+ * The commit of main's own line (line: main's first parents, oldest first, [{ sha, ... }]) that brought a commit in: the first of them on that
+ * commit's way to main (way: `rev-list --ancestry-path <commit>..<main>`); undefined = git gave no answer. Two questions on purpose: git answers
+ * `--first-parent --ancestry-path` in one call with nothing once the branch made one more commit before its merge, and that nothing was
+ * read as "main took the commit itself" (829 of 834 runs, 23 December). A commit on the line itself is the caller's to see first.
+ */
+export const broughtIn = (line, way) => { const on = new Set(way); return line.find(c => on.has(c.sha)); };
+/**
  * run-own-commits S3: the lines a run's own commits (ownRevs) changed, as its end record stores them -> { files, added, removed } | null (git
  * failed). run = the caller's git (args -> stdout | null), one `log --numstat` call. Each commit's numstat summed, files = the distinct paths
  * named, a binary file (`-`) a file of 0 lines: once main is merged between a run's commits there is no net diff of its commits alone.
