@@ -339,6 +339,14 @@ export function fixCards(items, { batch = 40, readNotes = readText, readBrief = 
   return out.sort((a, b) => String(b.created).localeCompare(String(a.created)));
 }
 
+/** where a Fix all order's fixer is: { at, run, fail? } - its live run (queued / running); else the card to decide, a ready one first ('card'), then a
+ *  failed one with the reason that its card shows, then a declined one; else 'starting' (a next batch is approved) or 'done' */
+export function fixerAt(plan, cards, items) {
+  if (plan.live) return { at: items[plan.live].state === 'queued' ? 'queued' : 'running', run: plan.live };
+  const c = ['ready', 'failed', 'declined'].map(s => cards.find(x => x.state === s)).find(Boolean);
+  return c ? { at: c.state === 'ready' ? 'card' : c.state, run: c.run, ...(c.fail ? { fail: c.fail } : {}) } : { at: plan.next ? 'starting' : 'done', run: null };
+}
+
 /** a verdict's ids: { ids (resolved by it), open (back to the rest: a later batch) }; a failed card resolves nothing; a declined card
  *  resolves all (each decline stands on its finding: fixDeclines) */
 export const verdictIds = card => {

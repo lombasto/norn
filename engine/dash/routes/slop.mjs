@@ -12,7 +12,7 @@ import { prime, forget, readText } from '../../lib/fsnap.mjs';
 import { pageTargets, targetsFiles } from '../../lib/codetargets.mjs';
 import { keepSection } from '../../lib/instructions.mjs';
 import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
-import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
+import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, fixerAt, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
 import { testsFiles } from '../../lib/testscli.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
@@ -106,13 +106,9 @@ export default cx => {
     const by = new Map();
     for (const d of live) for (const id of d.data.findings) if (!by.has(id)) by.set(id, d.data.fixall);
     const out = rows.map(r => (by.has(r.id) ? { ...r, sent: by.get(r.id) } : r));
-    // S7: where each directive's fixer is - queued / running (its run), a card to decide (ready / failed / declined), or starting
-    const sent = live.map(d => {
-      const pl = fixPlan(d, items, { batch, readBrief: readRunBrief }), c = cards.filter(x => x.directive === d.id), run = pl.live ? items[pl.live] : null;
-      const at = run ? (run.state === 'queued' ? 'queued' : 'running') : c.some(x => x.state === 'ready') ? 'card' : c.some(x => x.state === 'failed') ? 'failed' : c.length ? 'declined' : pl.next ? 'starting' : 'done';
-      return { id: d.data.fixall, directive: d.id, n: d.data.findings.length, open: out.filter(r => r.sent === d.data.fixall).length, at: d.created ?? null,
-        fixer: { at, run: pl.live ?? c[0]?.run ?? null } };
-    }).filter(x => x.open > 0 || ['card', 'failed', 'declined'].includes(x.fixer.at));
+    // S7: where each directive's fixer is
+    const sent = live.map(d => ({ id: d.data.fixall, directive: d.id, n: d.data.findings.length, open: out.filter(r => r.sent === d.data.fixall).length, at: d.created ?? null,
+      fixer: fixerAt(fixPlan(d, items, { batch, readBrief: readRunBrief }), cards.filter(x => x.directive === d.id), items) })).filter(x => x.open > 0 || ['card', 'failed', 'declined'].includes(x.fixer.at));
     return { rows: out, sent, cards };
   }
   // META-UX-BUILD S2: ?part=summary (no list) or one sub-view's part (&limit= rows, SUB_CAP by default); header = the header's and the chips' rows

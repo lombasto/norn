@@ -107,11 +107,11 @@ export function fixResultCard(c, project, px = { project }) {
     <div class="fxbtns">${failed || declined ? '' : `<button class="primary" data-act="fixresult" data-choice="apply"${pj}>Apply all <span class="fx-kept">${int(c.n)}</span></button> `}<button data-act="fixresult" data-choice="discard"${pj}${declined ? ' data-declined="1"' : ''}>${declined ? 'Close' : 'Discard'}</button></div>${rest}</li>`;
 }
 export const fxSection = (cards, id, wrap) => (cards.length ? `<section class="${wrap}" id="${id}" style="margin-bottom:12px"><h3>Fixer results <span class="mute small">${plural(cards.length, 'run')} to decide · Apply = the check-in applies the hunks; Norn edits nothing</span></h3><ul class="fxres">${cards.map(([c, p, px]) => fixResultCard(c, p, px)).join('')}</ul></section>` : '');
-// where a sent Fix all is (server.mjs fixSent: fixer.at); a failed run never reads "with the fixer"
+// where a sent Fix all is (lib/fixer.mjs fixerAt); a failed run never reads "with the fixer"
 function fixerWords(x) {
   const f = x.fixer || {}, run = esc(f.run ?? '');
   const w = { queued: [chip('prov', 'with the fixer'), `fixer ${run} queued`], running: [chip('prov', 'with the fixer'), `fixer ${run} running`], card: [chip('needs', 'to apply'), `${run} drafted: apply on its card`],
-    failed: [chip('bad', 'failed'), `${run} failed: no parsable hunk (Discard it on its card)`], declined: [chip('idle', 'declined'), `${run} declined every finding with a reason (Close its card; accept or re-scope each on its row)`], starting: [chip('prov', 'with the fixer'), 'the engine starts the fixer'] }[f.at];
+    failed: [chip('bad', 'failed'), `${run} failed: ${esc(f.fail)} (Discard it on its card)`], declined: [chip('idle', 'declined'), `${run} declined every finding with a reason (Close its card; accept or re-scope each on its row)`], starting: [chip('prov', 'with the fixer'), 'the engine starts the fixer'] }[f.at];
   return w ? `${w[0]} ${esc(x.id)} + ${esc(x.directive)}: ${int(x.open)} finding(s), ${w[1]}` : `${chip('ok', 'sent')} ${esc(x.id)} + ${esc(x.directive)}: ${int(x.open)} finding(s)`;
 }
 function fixAll(sh, sent, sel = null) {

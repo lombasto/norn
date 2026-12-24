@@ -39,13 +39,21 @@ test('a run with no parsable hunk: the card says failed, Discard only; the Slop 
   const page = inboxPanel('needs', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: bad }] }, { project: 'kestrel' });
   assert.match(page, /failed: no parsable hunk/);
   assert.doesNotMatch(page, /data-choice="apply"/); assert.match(page, /data-choice="discard"/);
-  const g = { project: 'kestrel', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 4, open: 4, fixer: { at: 'failed', run: 'RUN-7' } }], fixcards: [bad] };
+  const g = { project: 'kestrel', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 4, open: 4, fixer: { at: 'failed', run: 'RUN-7', fail: 'no parsable hunk' } }], fixcards: [bad] };
   const s = guardSummary(g);
   assert.equal(s.fixcards.length, 1, 'the summary carries the cards');
   const slop = renderTab('slop', { ...s, limit: 40, sub: 'fix', fix: { batches: [], nb: 0, n: 0 }, parts_loading: false }, { project: 'kestrel' });
   assert.match(slop, /id="slop-fixcards"[^]*failed: no parsable hunk/);
   assert.doesNotMatch(slop, /with the fixer/);
   assert.match(slop, /id="slop-sent"[^]*RUN-7 failed/);
+});
+
+// "RUN-9 failed: no parsable hunk" stood over the card "failed: no hunk applies" of the same run
+test('a failed run has one reason on the page: the Slop line says its card\'s', () => {
+  const fail = 'no hunk applies', g = { project: 'k', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 4, open: 4, fixer: { at: 'failed', run: 'RUN-7', fail } }], fixcards: [card({ state: 'failed', fail, n: 0, more: 0 })] };
+  const slop = renderTab('slop', { ...guardSummary(g), limit: 40, sub: 'fix', fix: { batches: [], nb: 0, n: 0 }, parts_loading: false }, { project: 'k' });
+  assert.match(slop, /id="slop-sent"[^]*RUN-7 failed: no hunk applies \(Discard it on its card\)/);
+  assert.match(slop, /failed: no hunk applies<\/span> <b>Fixer result RUN-7</); assert.doesNotMatch(slop, /no parsable hunk/);
 });
 
 test('the Slop line says where each Fix all is', () => {

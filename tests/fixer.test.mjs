@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds,
+import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, fixerAt, verdictText, verdictIds,
   hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS, guarantorBrief, guarantorAnswer, proposalCard, keepProposal, proposalCards, installGuarantor,
   registerDraft, registerBrief, registerAnswer, applyRegisterDraft, registerDraftCard, jobFile, floorPick, unkept } from '../engine/lib/fixer.mjs';
 import { guarantorKind } from '../engine/lib/slop/homes.mjs';
@@ -221,6 +221,16 @@ test('the result card: one per ended fixer run without a verdict - files with th
   assert.equal(verdictText(c, { choice: 'discard' }), null, 'a discard: nothing to apply, no directive');
 });
 
+// the state and the run came from two cards: with a newer declined run beside it, a failed one was said under the declined run's number
+test('fixerAt: a Fix all\'s live run, else the card to decide - ready first, then failed with its reason, then declined -, else starting or done', () => {
+  const items = { 'RUN-1': { state: 'queued' }, 'RUN-2': { state: 'running' } }, at = (plan, ...cards) => fixerAt(plan, cards, items);
+  const no = { run: 'RUN-5', state: 'declined', fail: null }, bad = { run: 'RUN-4', state: 'failed', fail: 'no hunk applies' }, ok = { run: 'RUN-3', state: 'ready', fail: null };
+  assert.deepEqual([at({ live: 'RUN-1' }, bad), at({ live: 'RUN-2' })], [{ at: 'queued', run: 'RUN-1' }, { at: 'running', run: 'RUN-2' }]);
+  assert.deepEqual(at({}, no, bad), { at: 'failed', run: 'RUN-4', fail: 'no hunk applies' });
+  assert.deepEqual([at({}, no, bad, ok), at({}, no)], [{ at: 'card', run: 'RUN-3' }, { at: 'declined', run: 'RUN-5' }]);
+  assert.deepEqual([at({ next: ['I-1'] }), at({ next: null })], [{ at: 'starting', run: null }, { at: 'done', run: null }]);
+});
+
 // R2 (controller ruling): "Apply all n" counts only hunks that apply to the file as it is now; one that does not shows "does not apply" with
 // its reason, is left out of n and of the verdict, and its finding stays open (the plan offers it to a later batch).
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
@@ -389,6 +399,12 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
     assert.equal(inbox.length, 1, 'ONE card');
     assert.deepEqual(inbox[0].card.files.map(x => [x.file, x.hunks.length]), [['CLAUDE.md', 1], ['AGENTS.md', 1]]);
     assert.equal((await f.get('/api/guard?project=kestrel&part=summary')).data.fixcards.length, 1, 'the same card on the Slop page (its summary, the lead)');
+    // its files are rewritten: no hunk applies, and the Slop line gives the reason of the card, not a fixed one
+    const at = async () => (await f.get('/api/guard?project=kestrel&part=summary')).data.sent[0].fixer, files = ['CLAUDE.md', 'AGENTS.md'].map(n => path.join(f.pa.root, n)), were = files.map(x => fs.readFileSync(x, 'utf8'));
+    for (const x of files) fs.writeFileSync(x, 'rewritten since\n');
+    assert.deepEqual(await at(), { at: 'failed', run: run.id, fail: 'no hunk applies' });
+    files.forEach((x, i) => fs.writeFileSync(x, were[i]));
+    assert.deepEqual(await at(), { at: 'card', run: run.id });
     const before = (await f.get('/api/records?project=kestrel')).data;
     const ap = await f.post('/api/fixresult', { project: 'kestrel', run: run.id, choice: 'apply', skip: ['AGENTS.md'] });
     assert.equal(ap.status, 200, JSON.stringify(ap.data));
