@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SECTIONS, sectionOf, settingsFor, settingsView, withDefaults, getPath } from '../engine/lib/policy.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { renderTab, loadTab } from '../engine/dash/ui.mjs';
+import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { matchText, searchText, levelCounts, setHead, settings } from '../engine/dash/pages/settings.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -34,6 +34,14 @@ test('grouping is complete: every setting (with and without providers) has one e
     assert.ok(c.label && c.help, c.id + ' label / help');
     for (const s of c.subs) { assert.ok(s.label, `${c.id}/${s.id} label`); if (!c.info && !s.pane) assert.ok(used.has(`${c.id}/${s.id}`), `empty section ${c.id}/${s.id}`); }
   }
+});
+
+// the texts still sent the reader to Home, Plan, Overview, Usage, Guard and Instructions long after those pages went
+test('each page or tab that a setting names, in its words or in its "Read by", is one the dashboard has', () => {
+  const pages = [...TABS.map(([, label]) => label), 'Inbox'], all = (x, key) => [[key, x.help], ...(x.subs ?? []).flatMap(s => all(s, `${key}/${s.id}`))];
+  const texts = [...SECTIONS.flatMap(c => all(c, c.id)), ...settingsFor({ providers: PV, projects: PROJECTS }).flatMap(s => [s.help, s.recommended, s.cost, ...s.readers].map(t => [s.key, t]))];
+  const named = texts.flatMap(([key, t]) => [...String(t ?? '').matchAll(/\bdashboard ((?:[A-Z]\w*(?:, | and )?)+)|((?:[A-Z]\w*(?:, | and ))*[A-Z]\w*) (?:page|tab)s?\b/g)].flatMap(m => (m[1] ?? m[2]).split(/, | and /).filter(Boolean).map(name => [key, name])));
+  assert.ok(named.length > 15, 'the texts were read'); assert.deepEqual(named.filter(([, name]) => !pages.includes(name)).map(x => x.join(': ')), []);
 });
 
 test('settingsView rows carry their section and the machinery default (modified-from-default marker)', () => {
