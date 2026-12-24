@@ -226,7 +226,7 @@ export function laneAsks(items, lane, ix = laneIndex(items)) {
 }
 /** every PR of the lane's deliverables, newest first (deliverables rows' prs): [{ number, url, state, merged_at, dlv, branch }]. A merge that git found names none: the branch scan knows the PR
  *  that took the run (scan: branches.json runs), as the lane's own line reads it (lanestate.mjs tookBy). "DLV-b-199 on main, no pull request on record" stood beside "#553 merged", the PR that
- *  landed it, and over 7 more such merges (23 December). One that no source knows: { on_main: true, dlv, branch } - no commit: 3 of 51 were found by another commit than the record's */
+ *  landed it, and over 7 more such merges (23 December). With none known (7 of 43 went to main without one): { on_main: true, dlv, branch } - no commit: 3 of 51 were found by another commit than the record's */
 export function lanePrs(rows, lane, scan = {}) {
   const mine = rows.filter(r => r.lane === lane), named = new Set(mine.flatMap(r => (r.prs ?? []).map(p => p.number)));
   const found = r => { const g = scan[r.run], n = g?.on_main === 'yes' ? g.took?.pr ?? null : null;
