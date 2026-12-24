@@ -256,7 +256,7 @@ carries `file`; xunit2 has no `file` and gives no row). In the workflow, two add
 `path` is from the top of the repository, not the step's `working-directory`. Norn needs nothing else: project.json's `ci: {repo}`
 (the same key as the `CI main:` line; `ci.workflow` when the workflow's file is neither `ci.yml` nor named after the project).
 
-- `norn tests ci-sync --project P` (the tick starts it every 10 minutes for a project with `ci`; engine/lib/ciwatch.mjs `ciJunit`)
+- `norn tests ci-sync --project P` (the tick starts it at each pass, at most every 10 minutes, for a project with `ci`; engine/lib/ciwatch.mjs `ciJunit`)
   lists the workflow's last 30 runs, reads each completed run of main or of a pull request once, newest first, at most 3 per call
   (a first sync of a long history spreads over ticks), with `gh run download <run> --name norn-junit` into a folder under `<temp>/norn` it then
   removes (never a repo). A run without the artifact (never uploaded, or deleted by GitHub after its retention time) is remembered and

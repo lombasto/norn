@@ -295,8 +295,8 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
 
 /** the tick's hook, each verb detached so the Tests tab fills without anyone running it: `norn tests history` (git only, cheap) once a day
  * (not while one started in the last 30 min); `norn tests index` (node:test and pytest suites) when impact.json is not at the repo's HEAD (not while one
- * started in the last 10 min; the mark is the start time: the stamp tells a fresh map); `norn tests ci-sync` every 10 min for a project with
- * `ci`. -> the tick-log words | null */
+ * started in the last 10 min; the mark is the start time: the stamp tells a fresh map); `norn tests ci-sync` at most every 10 min for a project
+ * with `ci`. -> the tick-log words | null */
 export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file) return null;
   const start = (verb, gapMs) => {
