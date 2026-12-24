@@ -253,6 +253,19 @@ test('GET /api/dwarves: the crew (working / free, G), the box scores from runsta
   } finally { await f.done(); }
 });
 
+// 45 of 49 lanes of one project were its other home's, whose runs never start on this machine; a name both homes use stood there twice
+test('the lanes a pin can name are this home\'s: another home\'s is neither offered nor taken, a name both homes use is offered once', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const ID = 'harvald-marblekeg', lanes = async () => (await f.get(`/api/dwarves?project=kestrel&dwarf=${ID}`)).data.dossier.lanes, pin = () => f.post('/api/dwarves/act', { project: 'kestrel', id: ID, do: 'pin', lane: 'kestrel/slop' });
+    assert.deepEqual(await lanes(), ['kestrel/gen', 'kestrel/render', 'kestrel/seabed'], 'lane slop is home b\'s');
+    const no = await pin(); assert.equal(no.status, 409, JSON.stringify(no.data)); assert.match(no.data.error, /no open lane "kestrel\/slop" on this machine/);
+    record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'slop' } });
+    assert.deepEqual(await lanes(), ['kestrel/gen', 'kestrel/render', 'kestrel/seabed', 'kestrel/slop'], 'and now this home\'s too: once');
+    assert.equal((await pin()).status, 200);
+  } finally { await f.done(); }
+});
+
 test('landed: both runs of work merged once a stage count, on the Dwarves page, in norn runstats and in the Spend page\'s class table; the stage still open does not', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {

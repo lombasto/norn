@@ -13,7 +13,7 @@
 import { crewState, crewActAsync, projectOf, CrewError, LOOK_LAYERS, DWARF_ROLES } from '../../lib/crew.mjs';
 import { EFFORT_ORDER } from '../../lib/floor.mjs';
 import { loadedLessons, openSnapshot, lessonRef, sinceLesson, FAULT_KINDS, MEMORY_CAP } from '../../lib/lessons.mjs';
-import { readEventsAsync, crewFile } from '../../lib/records.mjs';
+import { readEventsAsync, crewFile, homeOf, homeOfId } from '../../lib/records.mjs';
 import { mergeRoundsOf } from '../../lib/deliverables.mjs';
 import { runRows, groupStats, statWords, STATS, ENDED } from '../../lib/runstats.mjs';
 import { SUB_CAP } from '../subviews.mjs';
@@ -53,18 +53,19 @@ export default cx => {
   // a question a run asked, a merge, a refusal list. The refresher's step does the same between GETs once the page was asked
   // (o.dwarvesWantMs, 15 min), so a GET mostly finds it built.
   let kept = { ins: [], v: null }, box = { sig: null, refused: [], v: null }, asked = 0;
-  // every project's runs, questions, merged rounds (deliverables.jsonl, a log of its own) and refusals (runstats' src), the running dwarves and the lanes a pin can name
+  // every project's runs, questions, merged rounds (deliverables.jsonl, a log of its own) and refusals (runstats' src), the running dwarves and the lanes a pin can name: this home's
+  // (a pin reserves runs this machine starts; of another home's lanes, whose records stand here too, it starts none)
   async function gather() {
     const ps = cx.projects, ins = (await Promise.all(ps.map(async p => { const got = await Promise.all([stAsync(p), refusedOf(p)]); return [...got, mergeRoundsOf(p.state)]; }))).flat();
     if (same(ins, kept.ins)) return kept.v;
     const got = { runs: [], questions: [], merged: [] }, busy = {}, lanes = [], sig = [], refused = ins.filter((_, i) => i % 3 === 1);
-    ps.forEach((p, n) => { const pre = projectOf(p.state);
+    ps.forEach((p, n) => { const pre = projectOf(p.state), h = homeOf(p.state);
       for (const x of ins[3 * n + 2]) if (x.merged_at) for (const run of x.runs) { got.merged.push({ project: p.name, run }); sig.push(`${p.name}|${run}+`); }
       for (const i of Object.values(ins[3 * n].items)) {
         if (i.kind === 'run') { got.runs.push([p, i]); if (i.state === 'running' && i.data?.dwarf) busy[i.data.dwarf] = { run: i.id, project: p.name, lane: i.data.lane ?? null };
           if (ENDED.includes(i.state)) sig.push(`${p.name}|${i.id}|${i.state}|${i.history?.length}|${i.data?.dwarf_name}`); else if (i.data?.redo_of) sig.push(`${p.name}|${i.id}>${i.data.redo_of}`); }
         else if (i.kind === 'question') { got.questions.push([p, i]); if (i.data?.ask?.run) sig.push(`${p.name}|${i.id}?`); }
-        else if (i.kind === 'lane' && i.state !== 'archived') lanes.push(`${pre}/${i.data?.name ?? i.id.replace(/^L:/, '')}`);
+        else if (i.kind === 'lane' && i.state !== 'archived' && (!h || homeOfId(i.id, h.bare_home) === h.id)) lanes.push(`${pre}/${i.data?.name ?? i.id.replace(/^L:/, '')}`);
       }
     });
     const s = sig.join('\n');
@@ -118,7 +119,7 @@ export default cx => {
       lesson: verb ? { verb, n: Number(data.n), why: data.why ? String(data.why).slice(0, 600) : undefined, doc: data.doc ? String(data.doc).slice(0, 400) : undefined,
         ...(verb === 'edit' ? { text: str(data.text), where: str(data.where), fault: str(data.fault) } : {}) } : undefined,
       ...(how === 'config' ? { config: configOf(data) } : how === 'config-restore' ? { restore: true } : {}) };
-    if (req.act === 'pin' && !(await gather()).lanes.includes(req.lane)) throw fail(409, `no open lane ${JSON.stringify(req.lane ?? '')} in this machine's projects`);
+    if (req.act === 'pin' && !(await gather()).lanes.includes(req.lane)) throw fail(409, `no open lane ${JSON.stringify(req.lane ?? '')} on this machine`);
     return crewDo(p, req);
   }
   return {
