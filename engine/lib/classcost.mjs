@@ -1,6 +1,6 @@
 // META-TEND P2 (REPORT 4.3): what each kind of work costs. Unit = a COMPLETED stage: every run of one lane + stage (resumes, hand-offs
 // and fix rounds fold into the stage they finish; a run with no stage chains to its first run by resume_of / fallback_of /
-// requeue_of / replaces). A stage takes the class / executor / model / effort of its LAST run. Per class x executor x model x effort:
+// requeue_of / replaces, and so does a merge or a resolve: each landing is a task of its own). A stage takes the class / executor / model / effort of its LAST run. Per class x executor x model x effort:
 // stages, runs, done / stopped / merged rates, median + p90 cache reads and output per done stage, and the cost per done stage =
 // weighted tokens of ALL its stages (cost.mjs WEIGHTS; the not-done ones are the waste) / done stages. Stages still running are out
 // (counted as open). A stage with any run whose class is inferred (recorded before the stamp, workclass.mjs) is an `inferred` row,
@@ -11,6 +11,7 @@ import { usageOfRun } from './cost.mjs';
 import { classOfRun, CLASS_LABELS, isFable } from './workclass.mjs';
 import { runKey } from './models.mjs';
 import { hasRun } from './runcount.mjs';
+import { isLandingStage } from './usageguard.mjs';
 
 const nearest = (xs, q) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(q * s.length) - 1)]; };
 const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -18,7 +19,7 @@ const LINKS = ['resume_of', 'fallback_of', 'requeue_of', 'replaces'];
 
 export function unitKey(r, byId) {
   const d = r.data || {};
-  if (d.stage) return `${d.lane ?? '-'}|${d.stage}`;
+  if (d.stage && !isLandingStage(d.stage)) return `${d.lane ?? '-'}|${d.stage}`;
   let x = r;
   for (let i = 0; i < 50; i++) { const up = LINKS.map(k => x.data?.[k]).find(id => id && byId.has(id)); if (!up) break; x = byId.get(up); }
   return `${d.lane ?? '-'}|#${x.id}`;
@@ -35,8 +36,8 @@ export function classCost(parts, o = {}) {
   for (const p of parts) {
     const all = (p.items || []).filter(i => i.kind === 'run'), byId = new Map(all.map(i => [i.id, i]));
     const runs = all.filter(i => hasRun(i) && Date.parse(i.created) >= since && Date.parse(i.created) <= now).sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
-    const merged = new Set();
-    for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.add(id);
+    const merged = new Set(), opened = new Set();
+    for (const d of p.dlvs || []) for (const id of d.runs || []) { opened.add(id); if (d.merged_at) merged.add(id); }
     const groups = new Map();
     for (const r of runs) {
       const k = unitKey(r, byId);
@@ -56,7 +57,7 @@ export function classCost(parts, o = {}) {
       }
       units.push({ project: p.project, class: lc.class, src: cls.some(c => c.inferred) ? 'inferred' : 'stamped', basis: lc.basis,
         executor: d.agent || d.executor || '-', model: k.label ?? '-', window: k.window, effort: k.effort ?? '-', runs: rs.length, done,
-        stopped: !done && (last.end?.outcome === 'stopped' || ['killed', 'lost'].includes(last.state)), merged: rs.some(r => merged.has(r.id)), t });
+        stopped: !done && (last.end?.outcome === 'stopped' || ['killed', 'lost'].includes(last.state)), merged: rs.some(r => merged.has(r.id)), opened: rs.some(r => opened.has(r.id)), t });
     }
   }
   const group = keys => {
@@ -67,7 +68,9 @@ export function classCost(parts, o = {}) {
       const weighted = us.reduce((a, u) => a + u.t.weighted, 0), cr = ms.map(u => u.t.cache_read), out = ms.map(u => u.t.output);
       return { ...row, label: CLASS_LABELS[row.class] || row.class, basis: [...new Set(us.map(u => u.basis))], stages: n, runs: us.reduce((a, u) => a + u.runs, 0),
         done: dn.length, stopped: us.filter(u => u.stopped).length, merged: us.filter(u => u.merged).length,
-        done_rate: dn.length / n, stop_rate: us.filter(u => u.stopped).length / n, merged_rate: us.filter(u => u.merged).length / n,
+        done_rate: dn.length / n, stop_rate: us.filter(u => u.stopped).length / n,
+        // null where none of the tasks opened a deliverable (merges, check-ins, plans): 73 finished merges read "0 % merged"
+        merged_rate: us.some(u => u.opened) ? us.filter(u => u.merged).length / n : null,
         runs_per_done: dn.length ? dn.reduce((a, u) => a + u.runs, 0) / dn.length : null,
         cache_read: { median: median(cr), p90: nearest(cr, 0.9) }, output: { median: median(out), p90: nearest(out, 0.9) },
         cost_per_done: dn.length && weighted ? weighted / dn.length : null, other_tokens: us.reduce((a, u) => a + u.t.other, 0), measured: ms.length };

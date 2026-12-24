@@ -203,6 +203,16 @@ test('runLine of a unit\'s first session and of a one-session unit reads none: n
   assert.equal(runLine(p, 'RUN-2'), `RUN-2 (build | S1, session 2 of 3): cost $0.22; its calls in one plain session about $0.11 (${usd(r.plain_low)} to ${usd(r.plain_high)}): saved about -$0.11 (${usd(r.plain_low - r.actual_usd)} to ${usd(r.plain_high - r.actual_usd)})`);
 });
 
+// RUN-1582 read "session 2 of 18" and a saving: it was the lane's second merge of that week, and no merge goes on with another one's work
+test('two merges of one lane are two pieces of work of one session each; a resumed merge is session 2 of its own', () => {
+  const dir = mkTmp('savings-merge-'), t = (n, s) => transcript(path.join(dir, 't', n + '.jsonl'), [[s + 10, 0, 20000, 10, 1000], [s + 20, 20000, 5000, 10, 1000]]);
+  const m = (id, from, o) => run(id, { stage: 'MERGE', from, to: from + 50, transcript: t(id, from), ...o });
+  const p = savingsOf([{ project: 'p', items: [m('RUN-1', 0), m('RUN-2', 100), m('RUN-3', 200, { outcome: 'crash' }), m('RUN-4', 300, { resume_of: 'RUN-3' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
+  assert.deepEqual(p.units.map(u => u.runs.join(' ')).sort(), ['RUN-1', 'RUN-2', 'RUN-3 RUN-4']);
+  assert.equal(runLine(p, 'RUN-2'), 'RUN-2 (build | MERGE, session 1 of 1): cost $0.24 · none: no hand-off');
+  assert.match(runLine(p, 'RUN-4'), /^RUN-4 \(build \| MERGE, session 2 of 2\): cost \$0\.24; its calls in one plain session about /);
+});
+
 test('runLine of a run with no transcript reads not measured', () => {
   const dir = mkTmp('savings-runnm-'), p = savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-4', { from: 300, to: 350, lane: 'other' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
   assert.deepEqual(p.unmeasured_runs, ['RUN-4']); assert.equal(p.unmeasured, 1);

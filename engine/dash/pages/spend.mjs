@@ -165,7 +165,7 @@ function classCard(c, adv = null) {
   if (!c) return '';
   if (c.error) return `<div class="tablecard" id="spend-class"><h3>What each kind of work costs</h3><div class="small mute">${esc(c.error)}</div></div>`;
   const maxCost = Math.max(1, ...c.byClass.map(r => r.cost_per_done ?? 0), ...c.byClassModel.map(r => r.cost_per_done ?? 0));
-  const ended = r => `${r.done} of ${r.stages} done · ${rate(r.stop_rate)} stopped · ${rate(r.merged_rate)} merged`;
+  const ended = r => `${r.done} of ${r.stages} done · ${rate(r.stop_rate)} stopped${fin(r.merged_rate) ? ` · ${rate(r.merged_rate)} merged` : ''}`;   // a merge or a check-in has nothing to merge
   const none = n => `<tr><td colspan="${n}" class="mute">No finished stage in the window.</td></tr>`;
   const noneP = '<p class="small mute" style="padding:0 12px">No finished stage in the window.</p>';
   const kind = c.byClass.length ? bars(c.byClass.map(r => ({ label: r.label, value: r.cost_per_done ?? 0,
@@ -180,7 +180,7 @@ function classCard(c, adv = null) {
     <td class="small mute">${esc(r.basis.join(', '))}</td></tr>`).join('') || none(13);
   const f = c.fable || { count: 0, runs: [] };
   const fable = `<div class="small" id="spend-fable" style="padding:6px 12px">${chip(f.count ? 'warn' : 'idle', plural(f.count, 'Fable run'))} this window${f.count ? ` <span class="mute">${f.runs.map(esc).join(', ')}</span>` : ''}</div>`;
-  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">A finished task = a stage that reached DONE, its resumes, hand-offs and fix rounds counted in. Cost = weighted tokens in cache-read units (all its stages, finished or not, / finished ones). ${plural(c.open, 'stage')} still open left out.${c.inferred_runs ? ` ${plural(c.inferred_runs, 'run')} from before the class stamp: class inferred, kept in their own rows.` : ''}</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">A finished task = a stage that reached DONE, its resumes, hand-offs and fix rounds counted in; each merge is a task of its own. Cost = weighted tokens in cache-read units (all its stages, finished or not, / finished ones). ${plural(c.open, 'stage')} still open left out.${c.inferred_runs ? ` ${plural(c.inferred_runs, 'run')} from before the class stamp: class inferred, kept in their own rows.` : ''}</div></details>`;
   return `<div class="tablecard" id="spend-class"><h3>What each kind of work costs <span class="mute small">per finished task</span>${help}</h3>
    ${fable}
    <h3 style="margin-top:6px">Per kind of work <span class="mute small">cost per finished task</span></h3>${kind}
