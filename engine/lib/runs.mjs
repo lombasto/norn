@@ -17,7 +17,7 @@ import { newSnap, snap } from './fsnap.mjs';
 import { plainRead } from './livestate.mjs';
 import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
 import { BUILTIN, isApi, infoOf, providerEnv } from './executors.mjs';
-import { adapterFor, harnessOf } from './harness/index.mjs';
+import { adapterFor, harnessOf, nornHooks } from './harness/index.mjs';
 import { makeEval, checkRefs, AfterError, follow } from './after.mjs';
 import { evalAll } from './queuewords.mjs';
 import { writeViewSet, renderQueue, VIEW_FILES } from './views.mjs';
@@ -66,12 +66,10 @@ const unknownExecutor = ex => new RunError(`unknown executor ${JSON.stringify(ex
 
 // ---------- executor command lines: the harness adapters (engine/lib/harness/<family>.mjs, H2) ----------
 export { prompt } from './harness/common.mjs';
-// META-GTP-MAIL delivery (a): a run whose adapter runs the mail hook (caps.hooks settings + adapter.mailHook: claude) gets the
+// META-GTP-MAIL delivery (a): a run whose adapter runs Norn's hooks (harness/index.mjs nornHooks: claude) gets the
 // PostToolUse hook (norn-hook mail -> `norn mail check --inject` while its flag is up); the others read mail by MCP norn_mail + their headless line (HEADLESS_MAIL)
 export function mailHookOf(o) {
-  const fam = harnessOf(o.executor, o.provider);
-  const a = fam ? adapterFor(fam) : null;
-  return a?.mailHook && a.caps.hooks === 'settings' && o.state ? mailHook(o.state) : undefined;
+  return nornHooks(harnessOf(o.executor, o.provider)) && o.state ? mailHook(o.state) : undefined;
 }
 // META-DOD 2: the same executors get the scope guard (scope.mjs): deny rules, the write block and the PreToolUse hook - write runs only
 // ROUND 2: only for a project whose CURRENT policy.dod.scope is on (default off), read at each launch (a resume too); TEST-GOVERNANCE S1:

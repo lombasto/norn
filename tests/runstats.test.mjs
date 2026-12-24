@@ -3,17 +3,19 @@
 // gates) and the runs that read "not recorded". Pure: records built in memory.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runRows, runStats, groupStats, formatRunStats, statIndex, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
+import { runRows, runStats, groupStats, formatRunStats, statIndex, statWords, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
+import { scopeOfLaunch } from '../engine/lib/runs.mjs';
+import { executorInfo } from '../engine/lib/executors.mjs';
 import { mergeRounds } from '../engine/lib/dlvmerge.mjs';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const at = min => new Date(T0 + min * 60e3).toISOString();
 const BS = { bytes: 2000, items: 3, scope_globs: 2, scope_files: 5, tests: true, sha: 'x' };
 let n = 0;
-/** an ended worker run: o.data / o.end merge over a S2-era start (brief_stats) that ended done after 30 min */
+/** an ended worker run: o.data / o.end merge over a S2-era start on Claude Code (brief_stats) that ended done after 30 min */
 function run(o = {}) {
   const id = o.id ?? `RUN-b-${++n}`, start = o.start ?? n, end = { outcome: 'done', ...o.end };
-  return { id, kind: 'run', project: o.project ?? 'p', state: o.state ?? 'exited', created: at(start), data: { lane: 'L', stage: 'S1', model: 'opus', effort: 'high', class: 'implementation', brief_stats: BS, ...o.data },
+  return { id, kind: 'run', project: o.project ?? 'p', state: o.state ?? 'exited', created: at(start), data: { kind: 'worker', executor: 'claude', lane: 'L', stage: 'S1', model: 'opus', effort: 'high', class: 'implementation', brief_stats: BS, ...o.data },
     end, history: [{ ev: 'start', ts: at(start) }, { ev: 'end', ts: at(start + 30) }, ...(o.history ?? [])], ...(o.landed ? { landed: { why: 'x' } } : {}) };
 }
 const stat = k => STATS.find(s => s.key === k);
@@ -89,6 +91,19 @@ test('rows: redo_by, reds, scope refusals (not watch ones) and ask.run questions
   assert.equal(row('q', 'RUN-b-2').refusals, 1, 'a RUN id of another project is its own run');
   assert.equal(row('p', 'RUN-b-3').questions, 1);
   assert.equal(row('p', 'RUN-b-2').questions, 1 - 1, 'started after the first ask.run question: 0, recorded');
+});
+
+// 24 December: 84 runs on an agent CLI that Norn's hook does not reach counted as 0 refusals, "2426 (1342-2426) better", and made the model most of the work runs on read "worse"
+test('refusals: a run launched without the scope guard reads not recorded, never 0, and no other config is compared with it', () => {
+  n = 0;
+  const ten = (model, data) => Array.from({ length: 10 }, () => run({ data: { model, ...data } })), crew = [...ten('fable'), ...ten('opus')], grok = ten('gpt', { kind: 'cli', executor: 'grok' });
+  const refusals = crew.flatMap(r => Array(3).fill({ project: 'p', run: r.id, at: at(0) }));
+  assert.deepEqual(groupStats(runRows({ runs: [...crew, ...grok], refusals }), 'config').groups.map(g => [g.group, statWords(g.stats.scope)]), [['fable/high', '100 (81-131)'], ['gpt/high', 'not recorded'], ['opus/high', '100 (81-131)']]);
+  // the launch decides it (runs.mjs scopeOfLaunch): the row says the same for every kind of executor
+  for (const [executor, provider] of [['claude'], ['codex-sol'], ['agy'], ['fake'], ['grok', { type: 'cli' }], ['glm', { type: 'claude-compatible' }], ['gw', { type: 'openai-compatible' }]]) {
+    const { kind, harness } = executorInfo(executor, provider), [row] = runRows({ runs: [run({ data: { kind, harness, executor } })], refusals });
+    assert.equal(row.refusals, scopeOfLaunch({ executor, provider, state: 'x' }) ? 0 : null, executor);
+  }
 });
 
 test('not recorded: an old run (no brief_stats, before the first refusal / ask.run line) reads null, never 0, and a stat leaves it out', () => {

@@ -9,8 +9,11 @@
 //   The role is the start's agent_role (S2b: the resolved agent role, implementer / planner / runner; data.role names only a helper); a start
 //   from before S2b has none: its role is derived the same way (ctxRole) and the run counts as "not recorded" for agent_role.
 //   Reds and redo links are S2-era facts: a run whose start has no brief_stats predates them and reads "not recorded" for both.
+//   Refusals: only the scope guard writes one, so a run launched without it (harness/index.mjs nornHooks) reads "not recorded".
 import { takesDwarf } from './crew.mjs';
 import { ctxRole } from './ctxlimit.mjs';
+import { runHarness } from './executors.mjs';
+import { nornHooks } from './harness/index.mjs';
 import { runEndMs } from './runchain.mjs';
 import { classOfRun } from './workclass.mjs';
 
@@ -51,7 +54,7 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
       config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ? classOfRun(d).class : null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
       tokens: tokensOf(e), usd: usdOf(e), own_diff: e.own_diff ?? null, slop: e.slop ?? null,
-      refusals: since_(refFrom, r) ? ref.get(k) || 0 : null, reds: s2 ? (r.history || []).filter(h => h.ev === 'red').length : null, redo_of: s2 ? d.redo_of ?? null : null,
+      refusals: nornHooks(runHarness(d, e)) && since_(refFrom, r) ? ref.get(k) || 0 : null, reds: s2 ? (r.history || []).filter(h => h.ev === 'red').length : null, redo_of: s2 ? d.redo_of ?? null : null,
       redo_by: redoBy.get(k) || [], questions: since_(askFrom, r) ? asked.get(k) || 0 : null, minutes: minutesOf(r), ctx_peak: e.ctx?.peak ?? null };
   });
 }

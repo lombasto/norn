@@ -19,6 +19,10 @@ export function adapterFor(family) {
   return ADAPTERS[family];
 }
 
+/** Whether a run on this family runs Norn's hooks, the mail check and the scope guard: its CLI reads hooks from a settings file and its adapter hands over ours. The launch installs them by it (runs.mjs
+ *  mailHookOf); the box score reads it because nothing records a refusal for a run without the guard (runstats.mjs). */
+export const nornHooks = family => !!ADAPTERS[family]?.mailHook && ADAPTERS[family].caps.hooks === 'settings';
+
 /**
  * The capability flags of executor `name` (entry = its project.json executors.<name>); null = unknown. A built-in / API type: its
  * family's caps. A cli entry: the cli family's (which claim nothing) < the preset's (entry.preset, else the preset of the same name,
