@@ -10,7 +10,7 @@ import { spendGroup, forecastCard } from '../engine/dash/pages/spend.mjs';
 import { fixture, SID, localReset } from './helpers/dash-fixture.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek } from '../engine/lib/usageweek.mjs';
-import { weekStart } from '../engine/lib/cost.mjs';
+import { costRollup, weekStart } from '../engine/lib/cost.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { SAVINGS_METHOD } from '../engine/lib/savings.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -93,6 +93,27 @@ const fixed = (o = {}) => ({ project: 'x', window: 'rolling', days: 7, since: '2
   checkins: { ticks: 0 }, calib: { usd_per_pct: null }, cost: { runs: 2, ms: 1, bytesRead: 0 }, secondary: { rolling: { days: 7, pct: null, runs: 2, cache_read: 3e6 }, last24h: { pct: null, runs: 1, cache_read: 1e6 } },
   headline: { source: 'runs', provider: null, pct: null }, account: null, week: null, ...o });
 const words = (sub, part, usage = null) => renderTab('spend', { parts: [part], sub }, { project: 'x', now: AT, strip: usage && { usage } }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+// the same part from Claude runs made here: rolled(runs, got) is their roll-up; got = { run id: [cache read, cache write, input, output] }, a run not in it has no transcript left
+const claudeRun = (id, h, kind = 'worker', secs = 60) => { const at = s => new Date(AT - h * 3600e3 + s * 1000).toISOString();
+  return { id, kind: 'run', state: 'exited', created: at(0), updated: at(secs), data: { kind, executor: 'claude', lane: kind, session_id: id }, end: { outcome: 'done' }, history: [{ ev: 'start', ts: at(0) }, { ev: 'end', ts: at(secs) }] }; };
+const rolled = (runs, got, o = {}) => ({ ...costRollup(runs, { now: AT, days: 7, project: 'x', ...o,
+  sessions: new Map(Object.entries(got).map(([id, t]) => [id, { e: [[Date.parse(runs.find(r => r.id === id).created), ...t, 0, 0.5, 'opus', 0, 'claude-opus-5-5']], main: [] }])) }), week: null });
+const API = { billing: { type: 'api' } };
+
+// "38.1 (267 in 7.0 days)" stood beside the 268 check-in runs of By lane: one whose transcript was gone was left out of the count
+test('Spend: every check-in is counted; its tokens are the measured ones\', and how many were not measured is said', () => {
+  const runs = [claudeRun('RUN-1', 1, 'checkin', 100), claudeRun('RUN-2', 30, 'checkin', 200), claudeRun('RUN-3', 2, 'checkin', 60)], got = { 'RUN-1': [2e6, 5e4, 10, 1e4], 'RUN-2': [4e6, 15e4, 30, 3e4] };
+  const part = rolled(runs, got), scaled = rolled(runs, got, { usdPerPct: 1 }), bare = rolled(runs.slice(2), {});
+  assert.match(words(null, part, API), /Check-ins details 2 in 24 h · 0\.4 a day · 2\.0 min each$/);
+  assert.match(words('checkins', part, API), /last 24 h 2 check-ins · 2\.0M cache read · 50k cache write · 1 not measured check-ins per day 0\.4 \(3 in 7\.0 days\) · 2\.0 min each on average per check-in, on average 3\.0M cache read · 100k cache write · 20 input · 20k output · 1 not measured$/);
+  assert.match(words('lane', part, API), /Antigravity \/ other tokens checkin 3 claude /, 'as many as By lane has');
+  assert.match(words(null, scaled), /Check-ins details 2 in 24 h · 0\.50 % of week · 0\.4 a day · 2\.0 min each · 0\.14 % of the week a day · 1 not measured$/, 'on a plan: a share of the week leaves it out too');
+  assert.match(words('checkins', scaled), /last 24 h 2 check-ins · 2\.0M cache read · 50k cache write · 0\.50 % of week · 1 not measured .* 20k output · 0\.50 % of week · 1 not measured % of week per day 0\.14 % · 1 not measured$/);
+  assert.match(words(null, bare, API), /Check-ins details 1 in 24 h · 0\.1 a day · 60 s each$/);
+  assert.match(words('checkins', bare, API), /last 24 h 1 check-in · tokens not known check-ins per day 0\.1 \(1 in 7\.0 days\) · 60 s each on average per check-in, on average tokens not known$/);
+  assert.match(words(null, rolled([], {}), API), /Check-ins details none in this window$/);
+  assert.match(words('checkins', rolled([], {}), API), /No check-in in this window\.$/);
+});
 
 test('Spend: By day says from when its first day counts: the window starts in the middle of it', () => {
   assert.match(words('day', fixed()), /By day the day the run started · from 12-16 20:00 on /);

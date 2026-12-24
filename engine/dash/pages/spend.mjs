@@ -115,15 +115,18 @@ function topList(w, project, plan) {
   const top = (w.top || []).map(t => `<li title="${esc(t.why)}"><span class="id" role="button" tabindex="0" data-feed="${esc(t.id)}" data-project="${esc(project)}">${esc(t.id)}</span> <b>${esc(t.lane)}</b> ${esc(t.stage)} ${chip(t.outcome === 'done' ? 'done' : t.state === 'running' ? 'running' : 'idle', t.outcome ?? t.state)} <span class="mono">${plan ? pcA(t.pct) : $usd(t.usd)}</span> · ${mTok(t.cache_read)} cache read</li>`).join('');
   return `<ol id="spend-top" class="small">${top || '<li class="mute">none</li>'}</ol>`;
 }
-const ckLine = (c, plan) => (c.ticks ? `<b>${int(c.last24h.ticks)}</b> in 24 h · ${share(c.last24h.pct, plan)}${c.ticks_per_day.toFixed(1)} a day · ${fmtS(c.mean_s)} each${plan ? ` · ${pct2(c.pct_per_day)} of the week a day` : ''}`
-  : '<span class="mute">none measured in this window</span>');
+const unread = n => (n ? ` · ${n} not measured` : '');   // the runs that a figure in front of it leaves out
+const ckLine = (c, plan) => (c.ticks ? `<b>${int(c.last24h.ticks)}</b> in 24 h · ${share(c.last24h.pct, plan)}${c.ticks_per_day.toFixed(1)} a day · ${fmtS(c.mean_s)} each${plan ? ` · ${pct2(c.pct_per_day)} of the week a day${unread(c.unmeasured)}` : ''}`
+  : '<span class="mute">none in this window</span>');
+/** x's tokens in words(x), and the out runs they leave out; its sums null = none of its runs was measured: said so, never as 0k */
+const tokWords = (x, words, out) => (fin(x?.cache_read) ? words(x) + unread(out) : 'tokens not known');
 function checkinsView(p, plan) {
-  const c = p.checkins, pt = c.per_tick, l24 = c.last24h;
+  const c = p.checkins, l24 = c.last24h;
   return `<section class="card" id="spend-ck"><h2>Check-ins</h2>${c.ticks ? `<div class="kv">
-     <span class="mute small">last 24 h</span><div><span class="big">${l24.ticks}</span> check-ins · ${mTok(l24.cache_read)} cache read · ${mTok(l24.cache_create)} cache write${plan ? ` · <b>${ofWeek(l24.pct)}</b>` : ''}</div>
+     <span class="mute small">last 24 h</span><div><span class="big">${l24.ticks}</span> check-in${l24.ticks === 1 ? '' : 's'} · ${tokWords(l24, x => `${mTok(x.cache_read)} cache read · ${mTok(x.cache_create)} cache write${plan ? ` · <b>${ofWeek(x.pct)}</b>` : ''}`, l24.unmeasured)}</div>
      <span class="mute small">check-ins per day</span><div><b>${c.ticks_per_day.toFixed(1)}</b> <span class="mute">(${c.ticks} in ${(c.days ?? p.days).toFixed(1)} days)</span> · ${fmtS(c.mean_s)} each on average</div>
-     <span class="mute small">per check-in, on average</span><div class="mono">${mTok(pt.cache_read)} cache read · ${mTok(pt.cache_create)} cache write · ${int(pt.input)} input · ${mTok(pt.output)} output${plan ? ` · ${ofWeek(pt.pct)}` : ''}</div>
-     ${plan ? `<span class="mute small">% of week per day</span><div><b>${pct2(c.pct_per_day)}</b></div>` : ''}</div>` : '<div class="small mute">No check-in with measured usage in this window.</div>'}</section>`;
+     <span class="mute small">per check-in, on average</span><div class="mono">${tokWords(c.per_tick, x => `${mTok(x.cache_read)} cache read · ${mTok(x.cache_create)} cache write · ${int(x.input)} input · ${mTok(x.output)} output${plan ? ` · ${ofWeek(x.pct)}` : ''}`, c.unmeasured)}</div>
+     ${plan ? `<span class="mute small">% of week per day</span><div><b>${pct2(c.pct_per_day)}</b>${unread(c.unmeasured)}</div>` : ''}</div>` : '<div class="small mute">No check-in in this window.</div>'}</section>`;
 }
 // the tokens behind the numbers: the account (every Claude session since the reset) vs the runs Norn started, the rolling and 24 h
 // windows, the four token types, Codex and other providers apart, the scale (list-price $ per 1 % of the week) and what was counted
