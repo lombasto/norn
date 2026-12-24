@@ -23,7 +23,7 @@ const overlapChip = o => {
     : `<span class="chip warn" title="${tip}">${esc(overlapWords(o))}</span>`; };
 // owner 2026-11-18: two or more overlaps become ONE summary chip that opens (a native <details>) to the per-branch chips
 const overlapChips = os => !(os || []).length ? '' : os.length === 1 ? `<div class="lane-overlap">${overlapChip(os[0])}</div>`
-  : `<details class="lane-overlap"><summary class="chip warn" title="this lane's changed files overlap ${os.length} other branches / PRs">overlaps ${os.length} upstream: ${os.reduce((n, o) => n + (o.n || 0), 0)} files</summary><div class="lane-overlap-list">${os.map(overlapChip).join(' ')}</div></details>`;
+  : `<details class="lane-overlap"><summary class="chip warn" title="this lane's changed files overlap ${os.length === 1 ? 'another branch / PR' : `${os.length} other branches / PRs`}">overlaps ${os.length} upstream: ${plural(os.reduce((n, o) => n + (o.n || 0), 0), 'file')}</summary><div class="lane-overlap-list">${os.map(overlapChip).join(' ')}</div></details>`;
 // NORN-UI-SYNC (S6b follow-up #2): a lane whose branch is predicted to conflict with another home's open branch (overlap.mjs: git
 // merge-tree on the two tips) carries one "conflicts with <home>" chip per home in its row; the branches and files are its tooltip
 export const conflictChips = cs => [...new Set((cs || []).map(c => c.home))].map(h => {

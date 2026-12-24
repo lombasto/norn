@@ -66,7 +66,7 @@ function fmGroup(name, xs) {
   const live = xs.filter(r => r.exists);
   if (!live.length) return '';
   const sum = live.reduce((n, r) => n + perDay(r), 0), tsum = live.reduce((n, r) => n + (r.tokens ?? 0), 0) || 1, reads = live.reduce((n, r) => n + (r.reads || 0), 0);
-  const blk = r => `<button class="fmblk st-${esc(stOf(r))}" data-ins="${esc(r.id)}" style="flex-basis:${(100 * (sum > 0 ? perDay(r) / sum : (r.tokens ?? 0) / tsum)).toFixed(2)}%" title="${esc(`${r.name} · ${costWords(r)} · ${MAP_STATE[stOf(r)]}${r.findings ? ` · ${r.findings} findings` : ''}`)}">${esc(r.name)}</button>`;
+  const blk = r => `<button class="fmblk st-${esc(stOf(r))}" data-ins="${esc(r.id)}" style="flex-basis:${(100 * (sum > 0 ? perDay(r) / sum : (r.tokens ?? 0) / tsum)).toFixed(2)}%" title="${esc(`${r.name} · ${costWords(r)} · ${MAP_STATE[stOf(r)]}${r.findings ? ` · ${plural(r.findings, 'finding')}` : ''}`)}">${esc(r.name)}</button>`;
   return `<div class="fmgroup"><div class="small">${name ? `<b>${esc(name)}</b> ` : ''}<span class="mute">${plural(live.length, 'file')} · ${sum > 0 ? `${tk(sum)} tokens / day` : `opened ${int(reads)}x in 30 d`}</span></div><div class="fmblocks">${live.map(blk).join('')}</div></div>`;
 }
 const MEASURED_ROLES = { chat: 'chat', checkin: 'check-ins', worker: 'workers', merge: 'merge runs' };

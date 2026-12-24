@@ -157,6 +157,7 @@ test('Per file: the map groups are its filter chips; every block and every name 
     let html = page();
     assert.match(html, /class="fchips ctxshow" role="group" aria-label="Files"/);
     for (const [k, n] of [['session', 5], ['role', 1], ['on-demand', 1], ['top', 2], ['all', 7]]) assert.match(html, new RegExp(`data-act="ctx-show" data-show="${k}" aria-pressed="${k === 'all'}">[^<]+<b>${n}</b>`), k);
+    assert.match(renderTab('context', { ...s, measured, sub: 'file', rows: [row('one', 'a.md', 'session', 100, { findings: 1 })], parts_loading: false }), / · 1 finding">a\.md</);
     for (const id of ['cm', 'od', 'wk']) { assert.match(html, new RegExp(`class="fmblk[^"]*" data-ins="${id}"[^>]*>[^<]+</button>`), `the ${id} block carries its name`); assert.match(html, new RegExp(`<td><button class="lnk" data-ins="${id}"`)); }
     assert.match(html, /on demand<\/b> <span class="mute">1 file · opened 3x in 30 d/, 'on demand says how often a run opened one, never "0 tokens / day"');
     assert.doesNotMatch(html, /0 tokens \/ day/);
