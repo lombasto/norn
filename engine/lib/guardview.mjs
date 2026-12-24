@@ -112,13 +112,13 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
 }
 
 // owner 11-24: a refusal asks for a decision (widen the Scope and resume, or leave it) that can change something only while its run may
-// still work, or while it is its lane's last run and that work has not landed. A lane that moved on (a later run) or landed (merged,
-// shipped) and a withdrawn run leave history: the run's drawer keeps it (scope.mjs refusalFeed), the rows and every count do not.
+// still work, or while it is its lane's last run and that work has not landed. A lane that moved on (a later run), landed (merged,
+// shipped) or was archived and a withdrawn run leave history: the run's drawer keeps it (scope.mjs refusalFeed), the rows and every count do not.
 // A refusal of a run this state does not hold stays open: nothing says it can no longer matter. A lost run may still work: the sweep
 // records `lost` for a beat that came late (`alive` follows), or Norn relaunches it.
 const MAY_WORK = [...LIVE, 'lost'], NOT_RUN = ['withdrawn', 'filled'], runNo = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
 const later = (a, b) => String(a.created).localeCompare(String(b.created)) || runNo(a.id) - runNo(b.id);
-/** openRefusals(refusals, runs (run items), { landed (lane, run) -> bool }) -> the refusals still open (pure) */
+/** openRefusals(refusals, runs (run items), { landed (lane, run) -> bool: its work is on main, or it is archived }) -> the refusals still open (pure) */
 export function openRefusals(refusals, runs, { landed = () => false } = {}) {
   const by = new Map(runs.map(r => [r.id, r])), last = new Map();
   for (const r of runs) { const l = r.data?.lane; if (l && !NOT_RUN.includes(r.state) && (!last.has(l) || later(r, last.get(l)) > 0)) last.set(l, r); }
