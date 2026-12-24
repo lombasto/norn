@@ -22,7 +22,7 @@ import { fileTable, codeView, codeHead } from '../testparts.mjs';
 export const CODE_SUBS = [['files', 'Files'], ['growth', 'Growth'], ['heat', 'Heat'], ['map', 'Map']];
 export const CODE_CAP = 40;
 const SORTS = [['importance', 'importance'], ['fix_first', 'fix first'], ['lines', 'lines'], ['tokens', 'tokens'], ['growth', 'growth'], ['churn', 'churn'], ['fan_in', 'fan-in'], ['file', 'file']];
-const notYet = what => `<p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> ${esc(what)} <span class="mute">(\`norn code history\` writes it; the tick starts it when the sha moves)</span></p>`;
+const notYet = what => `<p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> ${esc(what)} <span class="mute">(\`norn code history\` writes it; the next tick starts it)</span></p>`;
 const SPARK = '▁▂▃▄▅▆▇█';
 const spark = xs => { const lo = Math.min(...xs), hi = Math.max(...xs); return xs.map(v => SPARK[hi > lo ? Math.min(7, Math.floor(8 * (v - lo) / (hi - lo))) : 0]).join(''); };
 const signed = n => (n > 0 ? `+${int(n)}` : int(n));

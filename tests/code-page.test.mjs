@@ -96,7 +96,7 @@ test('K3 Growth: lines per top-level area over 26 weeks and the 10 fastest-growi
   assert.match(h, /class="tchart" data-chart="code-growth"[^]*data-series="engine"[^]*data-series="tests"/);
   assert.equal((h.match(/data-act="code-file" data-id="engine\/f\d\.mjs"/g) || []).length, 10);
   assert.match(h, /id="code-fastest"[^]*engine\/f0\.mjs[^]*\+100/);
-  assert.match(code(base({ sub: 'growth', days: null })), /id="code-growth"[^]*not built yet<\/span> the growth over time/, 'an index with no such part: said, no empty chart');
+  assert.match(code(base({ sub: 'growth', days: null })), /id="code-growth"[^]*not built yet<\/span> the growth over time [^]*the next tick starts it\)/, 'an index with no such part: said, no empty chart, and it comes though main stands still');
 });
 
 test('K4 Heat: the three outlier lists, size, growth and churn charts; the oversized fixture file is past the fence', () => {
