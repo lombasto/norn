@@ -162,22 +162,22 @@ A lane whose branch is predicted to conflict with another home's open branch car
   the others at every tick (every 15 min unless `norn sched install --every` set another interval). With `ledger.doorbell.topic`
   set, a home rings the doorbell after each push and the others fetch within seconds. The doorbell carries only the home id and a
   commit id; when it is down, polling still works and nothing is lost.
+- **The heartbeat limit and a longer tick.** A home is silent when its last poll was older than `policy.sync.heartbeat_min` (30 min)
+  at the time this home last fetched it. A home with no open dashboard polls with its tick, every 15 min unless
+  `norn sched install --every` set another interval on it. Keep the limit at least 10 min above the longest tick interval of any
+  home, on every home: for a tick every 60 min set 70 or more. Under that a healthy home is told as silent between two of its ticks.
 - **A refused push.** A publish never force-pushes. When the remote refuses it, Norn asks the remote for the tip of `home/<id>`: a
   tip that is not in this home's history means another install uses the same id, so publishing stops (`home-stopped.txt` in the
   ledger dir; remove it once the id is unique). Any other refusal (the remote was busy with another push, or unreachable) keeps the
   commit local and the next pass pushes it.
 - **Status and alerts.** `norn sync status [--json]` shows the last publish and fetch, then one row per home: last push, last poll
   (its heartbeat: the time it last polled the ledger, rounded to 5 min), how much of our mail log it holds, our mail unread there
-  (with the oldest age) and its mail waiting here. It exits 1 on a broken rule, named on a `broken:` line: a home whose heartbeat
-  was older than `policy.sync.heartbeat_min` (30 min) when this home last fetched it, or a mail of ours that home has not acked after
-  `policy.mail.unacked_alert_min` (30 min; URGENT: `policy.mail.urgent_alert_min`, 10). The tick tells the owner once per broken rule
-  (one notice per mail, one per silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked.
-  Each broken rule is also a digest row while it holds. A home on an older Norn publishes no poll time: its row reads "unknown" and
-  breaks no rule.
-- **The heartbeat limit and a longer tick.** A home with no open dashboard polls with its tick, every 15 min unless
-  `norn sched install --every` set another interval on it. Keep `policy.sync.heartbeat_min` at least 10 min above the longest tick
-  interval of any home, on every home: for a tick every 60 min set 70 or more. Under that a healthy home is told as silent between
-  two of its ticks.
+  (with the oldest age) and its mail waiting here. It exits 1 on a broken rule, named on a `broken:` line: a home whose heartbeat is
+  older than `policy.sync.heartbeat_min` (30 min), or a mail of ours
+  that home has not acked after `policy.mail.unacked_alert_min`
+  (30 min; URGENT: `policy.mail.urgent_alert_min`, 10). The tick tells the owner once per broken rule (one notice per mail, one per
+  silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked. Each broken rule is also a
+  digest row while it holds. A home on an older Norn publishes no poll time: its row reads "unknown" and breaks no rule.
 
 ## Duplicates: norn sync reconcile
 
