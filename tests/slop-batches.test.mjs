@@ -71,6 +71,8 @@ test('rows carry their kind and batch; Hints and Tighten join as rows; batches g
   assert.equal(c16.length, 4); assert.equal(c16[0].kind, 'drafts');
   assert.equal(rows.find(r => /^c19/.test(r.why)).kind, 'call', 'check 19 is your call even at count level (its info rows are not declared counts)');
   assert.equal(rows.find(r => /^c9/.test(r.why)).kind, 'count', 'check 9 declares its info rows only count');
+  const v = insView(), kept = { ...v, hints: [...v.hints, { ...v.hints[0], kind: 'gone-since-the-update' }] };
+  assert.deepEqual(guardRows({ ins: kept }), rows, 'a scan kept from before an update: a hint of a check that is gone is no row');
   const h = rows.find(r => r.id.startsWith('H-')), t1 = by('T-S-1'), t2 = by('T-S-2');
   assert.deepEqual([h.kind, h.severity, h.go.tab], [HINT_FIX['missing-path'].kind, 'low', 'docs']);
   assert.deepEqual([t1.kind, t1.ways, t2.kind], ['call', TIGHTEN_FIX.stale.ways, 'ready']);

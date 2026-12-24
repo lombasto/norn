@@ -75,9 +75,10 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
       ...fixOf(a.key, a.fix, check?.title ?? BATCH_TITLE[a.key] ?? a.surface), ...(a.fix?.patch ? { patch: true } : {}), ...ownerOf(a),
       go: doc !== undefined ? { tab: 'docs', doc } : row ? { tab: 'docs', ins: row, ...(line ? { line } : {}) } : { tab: 'context', sub: 'checks' } });
   }
-  // the lint's hints and the tightening candidates of the same scan (META-UX-BUILD S5: they moved here from Context's checks page)
+  // the lint's hints and the tightening candidates of the same scan (META-UX-BUILD S5: they moved here from Context's checks page). The scan is kept on disk (instructions-view.json):
+  // after an update it can hold a hint of a check this version no longer has, and the Slop page and the header's count fell over it until the next scan
   for (const h of ins?.hints || []) {
-    const f = HINT_FIX[h.kind];
+    const f = HINT_FIX[h.kind]; if (!f) continue;
     out.push({ id: hintSlopId(h), type: 'instructions', severity: 'low', surface: `hint: ${h.kind}`, places: h.places, why: String(h.text).slice(0, 300),
       source: 'norn instructions (lint, read-only)', action: null, ...fixOf(`hint-${h.kind}`, f, f.title), ...ownerOf(h), go: { tab: 'docs', ins: h.id, ...(lineOf(h) ? { line: lineOf(h) } : {}) } });
   }
