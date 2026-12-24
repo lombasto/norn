@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { record, readEvents, recordsFile } from '../engine/lib/records.mjs';
+import { record, readEvents, recordsFile, fold } from '../engine/lib/records.mjs';
 import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { landPass, loadLand } from '../engine/lib/landing.mjs';
 import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
@@ -134,6 +134,15 @@ test('a landing run that was cut off is no answer, the next tip asks again; one 
     const { saved } = await f.land(() => (asked++, queuedRun('RUN-91')), { tip: 'b'.repeat(40) });
     assert.deepEqual([asked, saved.queued], asks ? [1, 'RUN-91'] : [0, null], end);
   }
+});
+
+// the controller queued another landing run after the one that stopped; main moved before it had a slot, and the queue's own try took it out of the queue
+test('a landing run that a try withdraws from the queue has its successor, also after one that stopped', async () => {
+  const f = fixture('red'), state = id => fold(readEvents(recordsFile(f.state, 'run'))).items[id].state;
+  await f.land(); f.ran('MERGE', 'stopped');
+  const q = f.rec('run', 'queue', { lane: 'x', stage: 'MERGE', kind: 'worker', executor: 'fake', worktree: f.state });
+  const { saved, why } = await f.land(() => queuedRun('RUN-91'), { tip: 'b'.repeat(40) });
+  assert.deepEqual([state(q), saved.queued], ['withdrawn', 'RUN-91'], why);
 });
 
 test('an ask that is refused for now is asked again at the next pass, with no new try of the merge; a final refusal is not', async () => {
