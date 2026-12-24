@@ -188,9 +188,8 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   const primary = fwd(top?.trim() || repo), worktrees = worktreeList(wraw).filter(w => !w.bare);
   // whether a detached commit off main holds the very files main had where the two parted, or at a commit of main's own line since. The files main had before that are what a revert
   // gives back: such a worktree read "prunable" with its work nowhere else
-  const wasMain = async s => { const from = (await G(['merge-base', s, mainRef]))?.trim(); if (!from) return false;
-    const [own, ...had] = [...lines(await G(['rev-parse', `${s}^{tree}`, `${from}^{tree}`])), ...lines(await G(['log', '--first-parent', '--format=%T', `${from}..${mainRef}`]))];
-    return had.includes(own); };
+  const wasMain = async s => { const from = (await G(['merge-base', s, mainRef]))?.trim(), [own, then] = from ? lines(await G(['rev-parse', `${s}^{tree}`, `${from}^{tree}`])) : [];
+    return !!own && [then, ...lines(await G(['log', '--first-parent', '--format=%T', `${from}..${mainRef}`]))].includes(own); };
   await pool(worktrees, async w => {
     if (!w.branch && w.head && mainRef) w.merged = (await G(['merge-base', '--is-ancestor', w.head, mainRef])) !== null || await wasMain(w.head);
     w.missing = w.prunable || !(await fs.promises.access(w.path).then(() => true, () => false));

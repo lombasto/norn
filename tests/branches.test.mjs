@@ -233,6 +233,10 @@ test('scan + view + unclosedWork: a clean detached worktree at a commit of main,
     '(detached) own-commit': ['unknown', 'a detached worktree no run names'], '(detached) own-file': ['unknown', 'a detached worktree no run names'] });
   assert.deepEqual(unclosedWork(v, { now: NOW }).filter(r => r.kind === 'worktree').map(r => [r.name, r.why]),
     [['(detached) own-file', '1 uncommitted file, detached HEAD; nothing carries it'], ['(detached) own-commit', 'detached HEAD; nothing carries it'], ['(detached) reverts-c', 'detached HEAD; nothing carries it']]);
+  // git does not say which files a commit holds: nothing is proven, also with two commits of main that hold the same ones
+  g(repo, 'commit', '-q', '--allow-empty', '-m', 'empty');
+  const mute = (args, ...o) => (args[0] === 'rev-parse' && args[1].endsWith('^{tree}') ? Promise.resolve(null) : gitA(args, ...o));
+  assert.deepEqual((await scanBranches(repo, { gh: null, git: mute })).worktrees.filter(w => w.merged).map(w => path.basename(w.path)), ['on-main', 'own-file'], 'only the two whose commit is on main');
 });
 
 // lane-state S4b (CHECK-C2.md section 3, item 5): "dirty" names what is uncommitted and branches.json stays small - a line per dirty worktree
