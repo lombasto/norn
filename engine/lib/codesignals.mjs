@@ -123,7 +123,7 @@ const RANKS = { fix_first: { label: 'fix-first', order: (a, b) => b.fix_first - 
 function rankCheck(dir, C, head, now, pastGraph) {
   const L = SIGNAL_LIMITS, then = now - L.check_days * DAY, span = `the last ${L.check_days} days`, base = { basis: 'measured', as_of: localDay(then), days: L.check_days };
   const na = (reason, o = {}) => ({ status: 'n/a', reason, ...base, ...o });
-  let born = Infinity; for (const c of C.values()) born = Math.min(born, c.t);
+  let born = now; for (const c of C.values()) if (c.stat.length) born = Math.min(born, c.t);   // the folder's first commit: a larger repo around it can be older
   if (now - born < L.check_min_history_days * DAY) return na(`the history starts ${localDay(born)}: under ${L.check_min_history_days} days`);
   let tip = head; while (C.get(tip)?.t > then) tip = C.get(tip).p[0];   // main's tip on the check day: its newest landing at or before it
   if (!C.has(tip)) return na(`no landing on or before ${base.as_of}`);

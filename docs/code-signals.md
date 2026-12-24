@@ -54,7 +54,7 @@ parsed throws: the reader never answers with a guess. From the shell, the same d
 | `typed_min_share` | 0.25 | below this share of typed commits the fix history is n/a |
 | `check_days` | 90 | the rank check re-ranks as of this many days ago and counts the fixes since |
 | `check_top` | 20 | the rank check scores the top this many files of each ranking |
-| `check_min_history_days` | 180 | a history younger than this (its oldest commit to now): the rank check is n/a |
+| `check_min_history_days` | 180 | a history younger than this (the oldest commit that touches the indexed folder, to now): the rank check is n/a |
 
 ## The stored object
 

@@ -184,6 +184,11 @@ test('rank check: too little history, an untyped history or no fix since reads n
   assert.deepEqual([few.status, few.reason], ['n/a', '5 files 90 days ago: the top 20 is every file']);
 });
 
+test('rank check: a project that is a folder of a larger repo has its own history: an older commit beside the folder does not start it', () => {
+  const repo = repoOf([[['other/x.txt'], 'feat: another project', '2026-09-25T10:00:00Z'], [['app/a.mjs'], 'feat: start', '2026-11-11T10:00:00Z']]), app = path.join(repo, 'app');
+  assert.equal(codeSignals(app, codeIndex(app, { now: NOW }), { now: NOW }).check.reason, 'the history starts 2026-11-11: under 180 days');
+});
+
 test('rank check: the past importance ranks from the code graph AT the ranked landing; that graph not ok: importance n/a with its reason, fix-first still measured', () => {
   const repo = checkWorld({ after: [[[...T.hot.slice(0, 4), 'lib/c50.mjs', 'lib/c51.mjs'], '2026-10-01']] }), asked = [];
   const edges = T.cold.slice(0, 40).map(f => ({ from: f, to: 'lib/c50.mjs', kind: 'import', how: 'exact' }));   // c50: imported by 40 files then
