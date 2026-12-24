@@ -50,6 +50,8 @@ export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now(
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []])), nRules = rulesPerRow(v);
   for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked, findings: found(r) }));
+  for (const x of filesAbove(v).values()) all.get('session').push({ key: `path:${x.path}`, name: baseOf(x.path), note: `from ${baseOf(x.path.slice(0, x.path.lastIndexOf('/')))}, a folder above the work folders, not this project's: ${x.got.join(', ')} got it in ${v.measured.window_days} days`,
+    path: x.path, tokens: x.tokens, findings: 0, exists: true, age_days: null, rules: 0 });
   for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: found(d), exists: !!d.exists, age_days: null, rules: 0 });
   const mem = all.get('memory'); mem.sort((a, b) => (a.linked === undefined ? -1 : b.linked === undefined ? 1 : 0));   // the index first
   all.get('on-read').sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));   // under their folder, one indent level (the page heads each folder once)
@@ -59,8 +61,23 @@ export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now(
     memory: m ? { lines: m.lines, kb: m.kb, max_lines: m.max_lines, max_kb: m.max_kb, topics: (m.topics || []).length, orphans: (m.orphans || []).length, broken: (m.broken || []).length } : null };
 }
 
-/** the first file a wide screen opens when the URL names none: the first one that exists */
-export const firstDoc = list => list.groups.flatMap(g => g.rows).find(r => r.exists)?.key ?? null;
+/** measured role keys (ctxitems roleItems) in words */
+export const ROLE_LABEL = { worker: 'workers', merge: 'merge runs', checkin: 'check-ins', chat: 'chat' };
+/** the instruction files the project's runs started with that are no row of its scan: a CLI also reads the CLAUDE.md of every folder above the work folder, and a lane's
+ *  worktree can lie in another repository's checkout. From the measured runs (ctxitems sourceOf) -> Map(path, lower case -> { path, tokens, got ["K of N <role>"] }) */
+export function filesAbove(v) {
+  const own = new Set((v?.rows || []).map(r => fwd(r.path))), m = new Map();
+  for (const [role, it] of Object.entries(v?.measured?.items || {})) for (const x of it.items || []) {
+    const k = fwd(x.name);
+    if (x.kind !== 'instruction file' || !String(x.source).startsWith('folder above:') || own.has(k)) continue;
+    if (!m.has(k)) m.set(k, { path: x.name.replace(/\\/g, '/'), tokens: x.tokens ?? null, got: [] });
+    m.get(k).got.push(`${x.loaded_in} of ${it.runs} ${role.replace(/^\w+/, w => ROLE_LABEL[w] ?? w)}`);
+  }
+  return m;
+}
+
+/** the first file a wide screen opens when the URL names none: the first one of the project's own that exists */
+export const firstDoc = list => list.groups.flatMap(g => g.rows).find(r => r.exists && !r.key.startsWith('path:'))?.key ?? null;
 
 // doc-findings-view H3 (PLAN-HOMES s.3, "The one view"): Docs is one subviewPage - Files (the list above as a tree by home + the reader),
 // Rules (every rule of the ledger once, full width) and Guarantors (every check that backs a rule, once). Rules and Guarantors are parts of

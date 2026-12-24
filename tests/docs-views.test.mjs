@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderTab, loadTab, pageState, pageQuery } from '../engine/dash/ui.mjs';
-import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
+import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, firstDoc, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
 import { pageActions } from '../engine/dash/shell.mjs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
@@ -85,10 +85,26 @@ test('Files: a tree by home - every run, in a folder (each folder once, its file
   const root = list.groups[0].rows.find(r => r.key === 'r-root');
   assert.equal(root.age_days, 4); assert.ok(root.rules > 0, 'a file row counts its rules');
   assert.match(html, /id="docf-r-root"[^]*?rules?<\/span>[^]*?under 7 d/);
-  // "every file the agents read": they read code too, and a worktree inside another checkout gets that one's CLAUDE.md, which is no row here;
-  // "and the project's own docs" only when project.json names some
+  // "every file the agents read": they read code too; "and the project's own docs" only when project.json names some
   const lead = docs => renderTab('docs', { ...docsList({ v, docs }), sub: 'files' }, {}).match(/id="docs-files-lead">([^<]*?) · by home/)[1];
   assert.deepEqual([[], [{ i: 0, tab: 'Guide', path: 'C:/p/docs/GUIDE.md', exists: true }]].map(lead), ['the instruction files the scan finds · 7 files', "the instruction files the scan finds, and the project's own docs · 8 files"]);
+});
+
+// every worker and merge run of one project started with the CLAUDE.md of the checkout its worktrees lie in (1.4k tokens): the first number counted it and no list on Docs had it
+test('a CLAUDE.md of a folder above the work folders is listed under what a run loads, as another folder\'s and with who got it; no rule and no finding comes from it; the reader opens it, not the file beside it', async () => {
+  const f = await fixture({ dash: { insTtlMs: 864e5 } });
+  try {
+    const fw = s => s.replace(/\\/g, '/'), host = `${fw(f.root)}/host`, own = `${fw(f.pa.root)}/sub/CLAUDE.md`, got = (name, source, loaded_in) => ({ kind: 'instruction file', name: path.normalize(name), source, part: 'claude_md', tokens: 1400, loaded_in });
+    fs.mkdirSync(host); fs.writeFileSync(`${host}/CLAUDE.md`, '# Host\n\nNever push.\n'); fs.writeFileSync(`${host}/OTHER.md`, 'x\n');
+    const role = (runs, n) => ({ runs, items: [got(`${host}/CLAUDE.md`, `folder above: ${host}`, n)] }), rows = [{ id: 'r1', name: 'CLAUDE.md', path: own, load: 'on-read', folder: 'sub', kind: 'repo', exists: true, tokens: 9 }];
+    const v = { rows, findings: [], rules: { rules: [], cards: [], advisories: [] }, measured: { window_days: 7, items: { worker: role(140, 139), merge: role(69, 69), checkin: { runs: 8, items: [got(own, 'this worktree', 8)] } } } };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ v, paras: [], ages: [], at: new Date().toISOString(), hash: 'h' }));
+    const list = (await f.get('/api/docs?project=kestrel')).data, open = async file => { const r = await f.get(`/api/docs?project=kestrel&part=file&file=${encodeURIComponent(file)}`); return [r.status, r.data.doc?.text, r.data.doc?.findings]; };
+    assert.deepEqual(list.groups[0].rows.map(r => [r.name, r.note, r.tokens, r.rules, r.findings]), [['CLAUDE.md', "from host, a folder above the work folders, not this project's: 139 of 140 workers, 69 of 69 merge runs got it in 7 days", 1400, 0, 0]]);
+    assert.deepEqual([list.groups[0].label, firstDoc(list)], ['Every run loads, by CLI', 'r1'], 'the page opens on a file of the project itself');
+    assert.deepEqual([await open(list.groups[0].rows[0].key), (await open(`path:${host}/OTHER.md`))[0]], [[200, '# Host\n\nNever push.\n', []], 403]);
+    assert.equal(docsList({ v: { ...v, rows: [...rows, { ...rows[0], id: 'r2', path: `${host}/CLAUDE.md`, load: 'session' }] } }).files, 2, 'the project whose own file it is lists it once');
+  } finally { await f.done(); }
 });
 
 // the list said "3 findings" of CLAUDE.md and the reader beside it 9, and then Context > Per file 3 and Docs 9: a count that left out the rule ledger's

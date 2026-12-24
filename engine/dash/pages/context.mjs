@@ -7,7 +7,7 @@ import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from
 import { bars, stack, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, listedFiles, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
-import { whoLoads } from '../docparts.mjs';
+import { whoLoads, ROLE_LABEL } from '../docparts.mjs';
 import { SEV_CHIP, auditCard, enforceCard } from '../cards.mjs';
 import { pageProse, proseLine } from '../prose.mjs';
 
@@ -206,8 +206,6 @@ function insFindings(d, px) {
   }).join('');
   return `<div class="tablecard" id="ins-findings-card"><h3>Findings <span class="mute small">${int(d.findings_n ?? fs2.length)} · static checks, read-only</span></h3><ul id="ins-findings">${li}</ul>${insMore(fs2.length, d.findings_n ?? 0, 'Slop lists every one')}</div>`;
 }
-// META-STANDING-CONTEXT R1: the measured standing context (median per session, last 7 days) per role + where it goes (the parts)
-const ROLE_LABEL = { worker: 'workers', merge: 'merge runs', checkin: 'check-ins', chat: 'chat' };
 // META-CHECKIN-DIET R1: per day "check-ins: n (m mechanical, k minor, j full)" - mechanical = a routine end the tick handled by code
 function insCheckins(days) {
   if (!days?.length) return '';

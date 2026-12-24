@@ -14,7 +14,8 @@ import { duplicateIn } from '../../lib/runs.mjs';
 import { loadRegister } from '../../lib/slop/register.mjs';
 import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
 import { paraMarks } from '../../lib/readev.mjs';
-import { docsList as docsListOf, findingsPerFile, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
+import { realPathA } from '../../lib/config.mjs';
+import { docsList as docsListOf, filesAbove, findingsPerFile, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
@@ -104,8 +105,9 @@ export default cx => {
   // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - judged as GET /api/file judges it (show-roots
   // R1: the controller's pathOk on the fold's roots, rootsOf; its refusals in PIC_FAIL's words: a secret place below a root is refused too);
   // a source file is shown as one code block
-  async function pathDoc(p, key) {
-    const ctl = cx.use('controller'), ok = await ctl.pathOk(await ctl.rootsOf(p), key.slice(5)), real = ok.real;
+  async function pathDoc(p, v, key) {
+    const ctl = cx.use('controller'), f = key.slice(5), above = filesAbove(v).has(fwdLow(f)) ? [await realPathA(path.dirname(f))] : [];   // the list's file of a folder above: it alone, its folder stays closed
+    const ok = await ctl.pathOk([...await ctl.rootsOf(p), ...above], f), real = ok.real;
     if (ok.why) throw fail(...ctl.PIC_FAIL[ok.why]);
     if (!real) throw fail(404, 'File not found');
     // lane-outputs: an image (a lane's shots/*.png) is shown, not read as text - the page loads it from GET /api/file (same roots)
@@ -116,7 +118,7 @@ export default cx => {
     return { key, name: path.basename(real), path: real.split('\\').join('/'), text, lines: fileLines(text).length, sections: md ? sectionsOf(text) : null, paras: null, findings: [], ...(md ? {} : { code: path.extname(real).slice(1).toLowerCase() || 'text' }) };
   }
   async function docFile(p, c, key) {
-    if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...await docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
+    if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...await docFile(p, c, r.id), key } : pathDoc(p, c.v, key); }   // doc-findings-view S2: a scan file by its path opens as its row
     const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
     if (kp) { const text = readText(kp); if (text === null) throw fail(404, 'No such file');
       return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: findingsOn(c.v, kp) }; }
