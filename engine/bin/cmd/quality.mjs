@@ -88,7 +88,7 @@ export function instructionsCmd(argv, env, out, err) {
     }
     const mf = flags.machine || path.join(metaRoot(env), 'local', 'machine.json');
     const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: metaRoot(env) }) : null;
-    const v = instructionsView({ ...project, state }, { machine, home: machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() });
+    const v = instructionsView({ ...project, state }, { machine, budget: budgetOf(flags, env), home: machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() });
     if (verb === 'apply') {
       let r;
       try { r = applySuggestion(v, arg, { role, dryRun: !!flags['dry-run'] }); } catch (e) { throw new RunError(e.message); }

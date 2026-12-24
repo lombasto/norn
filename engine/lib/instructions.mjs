@@ -509,7 +509,7 @@ const rowMeasures = (text, ages, cold, o) => ({ days: cold.days, covered_days: c
 
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
  * (+ non-enumerable `paras`: Map id -> paragraphs, and `ages`: Map id -> lineAges runs, for the file view). o.standing: a measured summary (tests); else measured here. */
-export function instructionsView(p, { home, machine = null, now = Date.now(), day = localDay(now), git = true, ages = true, standing, remember = false } = {}) {
+export function instructionsView(p, { home, machine = null, budget = {}, now = Date.now(), day = localDay(now), git = true, ages = true, standing, remember = false } = {}) {
   const measured = standing !== undefined ? standing : measuredStanding(p, { machine, home, now });
   const rec = fileLoads(measured, p), rows = measuredClass(discover(p, { home, machine, git }), rec, p);   // doc-findings-view S4: the record before the cost
   const sessions = p.state ? sessionsOn(p.state, p, day) : [];
@@ -550,7 +550,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   const memRow = rows.find(r => r.kind === 'memory');
   v.memory_map = memoryMap(rows, { opened: memRow ? memoryOpened(path.dirname(memRow.path), { now }) : new Map() });
   // META-TEND P3: the rule ledger (every must / never rule, its one home, its enforcement, when it last fired) + the repeat cards
-  v.rules = ruleLedger(rows, { project: p, items, hints, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), files: projectFiles(p), remember, now });
+  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), files: projectFiles(p), remember, now });
   const rc = rowCounts(v.rules.rules);
   for (const r of v.rows) r.rules = rc.get(r.id) || { total: 0, prose: 0, repeated: 0, enforced: 0 };
   // META-TEND P5: check 20 (read evidence: opened / cited per file; never read + never cited = a prune advisory) + the audit runs

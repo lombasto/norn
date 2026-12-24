@@ -85,7 +85,7 @@ test('the page: a pending first scan shows the refreshing chip (never blank); pa
 test('GET /api/instructions never scans in the handler: pending at once, the worker lands, parts on request, the view on disk, a restart is warm', { timeout: 180000 }, async () => {
   const f = await fixture({ dash: { insTtlMs: 60000 } });
   try {
-    fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n\nRead `docs/missing.md` first.\n');
+    fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n\nRead `docs/missing.md` first.\n\n- {{policy}} <!-- policy:checkin -->\n');
     const a = await f.get('/api/instructions?project=kestrel');   // pending: an answer that had waited for the scan would carry its view
     assert.equal(a.status, 200); assert.equal(a.data.pending, true); assert.equal(a.data.refreshing, true);
     const b = await f.get('/api/instructions?project=kestrel');
@@ -99,6 +99,7 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
     assert.ok(row);
     assert.ok((await f.get('/api/instructions?project=kestrel&part=hints')).data.hints.some(h => /missing\.md/.test(h.text)));
     assert.equal((await f.get('/api/instructions?project=kestrel&part=nope')).status, 400);
+    assert.match((await f.get('/api/docs?project=kestrel&part=rules')).data.rules.rules.find(r => /^POLICY/.test(r.text))?.text ?? 'no policy line', /caps 2 Claude \/ 5 Codex/, 'the worker gets the machine budget: the policy line names the caps in force');
     assert.deepEqual((await f.get('/api/instructions?project=kestrel&part=items&role=worker')).data.items_worker, { role: 'worker', runs: 0, n: 0, items: [], use: null }, 'context-breakdown S2+S3: a role\'s items part and its use (none measured here)');
     const one = (await f.get(`/api/docs?project=kestrel&part=file&file=${row.id}`)).data.doc;
     assert.match(one.text, /# Rules/); assert.ok(Array.isArray(one.findings), 'the open file carries its own findings');

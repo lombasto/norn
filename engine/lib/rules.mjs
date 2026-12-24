@@ -24,7 +24,8 @@ import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { frontOf } from './instrchecks.mjs';
-import { generatedLines, policyMark, withDefaults } from './policy.mjs';
+import { generatedLines, merged, policyMark } from './policy.mjs';
+import { executorExtra } from './executors.mjs';
 import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
 import { NID } from './nid.mjs';
@@ -326,11 +327,11 @@ const proseFor = (R, l) => !!R?.reg && Object.entries(R.reg.prose).some(([src, q
 
 // ---------- the ledger ----------
 /**
- * rows (instructions discover, with ids) -> { rules, counts, advisories, cards, folders (H5: { F: files tracked under F }) }. o: { project, items, hints (lint: missing-path /
+ * rows (instructions discover, with ids) -> { rules, counts, advisories, cards, folders (H5: { F: files tracked under F }) }. o: { project, budget (the machine's), items, hints (lint: missing-path /
  * unknown-command), home, files (git ls-files of the repo, relative), remember (store the ids for "retired"), now, tracked (a path ->
  * was it ever in git history; default onceTracked) }
  */
-export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked } = {}) {
+export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked } = {}) {
   const E = enforcers(p, { home, files }), iso = new Date(now).toISOString(), R = registerScan(p, files);
   const lines = ruleLines(rows, items).filter(l => rowFor(R, l) || !proseFor(R, l));
   const rules = [], adv = [], taken = new Set();
@@ -339,7 +340,7 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   const insRow = abs => rows.find(r => lc(r.path) === lc(abs))?.id ?? null;
   const regRule = (x, g, found) => ({ register: { class: x.w.class, guarantor: x.w.guarantor ?? null, how: x.w.how ?? null, on: g.on, ids: g.ids }, ...(found && found.kind !== 'prose' ? { found } : {}) });
   const gEnf = (x, g) => ({ kind: x.w.guarantor?.kind ?? 'prose', target: x.w.guarantor?.ids.join(', ') || null, path: g.path, guarantor: true });
-  const gens = generatedLines(withDefaults({ policy: p.policy || {} }));
+  const gens = generatedLines(merged(budget, p.policy), executorExtra(p));   // as a Save of Settings writes them
   for (const ix of groups(lines)) {
     const ls = ix.map(i => lines[i]).sort((a, b) => rank(a) - rank(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
     // a group a register row covers is that row's rule (its id, its home first, its guarantor); else an unregistered rule (R-<hash>)
@@ -369,7 +370,7 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
       if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
         why: `says it is enforced (a hook / deny rule / gate) but no hook, deny rule, test or gate for it exists: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'add the enforcement it names, or drop the claim', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } }));
       const k = policyMark(l.raw);
-      // the context lines alone: the executors and checkin lines also say what the machine budget holds, and gens is made without it
+      // the context lines alone: the checkin and executors lines also follow the machine's budget and accounts, so one that differs contradicts no policy
       if (k?.startsWith('context.') && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
         why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->`, kind: 'ready' } }));
     }
