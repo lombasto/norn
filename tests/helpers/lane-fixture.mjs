@@ -114,6 +114,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
       fs.writeFileSync(prFile(b.state), JSON.stringify(prs)); },
     /** what the tick's look at h found in the way of run r's merge (lanepaths.mjs tickPaths writes lane-paths.json); again = it tries once more by itself */
     path: (lane, r, stateOf, why, { h = -0.1, again = false } = {}) => { w.paths = { at: iso(h), paths: { [lane]: { lane, run: r, state: stateOf, why, ...(again ? { again } : {}) } } }; fs.writeFileSync(lanePathsFile(state), JSON.stringify(w.paths)); },
+    /** the tick looked at the lanes' ways to main at h and found nothing on them (lane-paths.json's own time) */
+    looked: h => { w.paths = { at: iso(h), paths: {} }; fs.writeFileSync(lanePathsFile(state), JSON.stringify(w.paths)); },
     /** the project's policy (its lane rules: idle_lanes.hours, done_lanes.archive_days) */
     policy: p => { policy = p; },
     /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable; a

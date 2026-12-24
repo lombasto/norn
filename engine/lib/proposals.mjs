@@ -26,6 +26,9 @@ const listOr = d => readdirS(d).filter(e => e.isFile()).map(e => e.name);
 
 /** is this run a planner run that ended DONE? (the role agent planner, any *-planner variant) */
 export const isPlannerDone = r => r?.kind === 'run' && /(^|-)planner$/.test(r.data?.agent ?? '') && r.state === 'exited' && r.end?.outcome === 'done';
+/** does the plan of its lane go on after run r? r is the planner run, or it launched one of the plan's stages (runs: the lane's). Which stage is left is in the plan's folder: only the tick reads it */
+export const ofPlan = (r, runs) => runs.some(p => isPlannerDone(p) && p.data.notes && (p.id === r.id || !!r.data?.plan_stage?.startsWith(`${p.id}:`)
+  || (BRIEF_RE.test(path.basename(fwd(r.data?.brief))) && same(path.dirname(fwd(r.data.brief)), path.dirname(fwd(p.data.notes))))));
 
 /** the owner summary of a planner NOTES text: the lines under the first heading that says "summary", at most 10, blank lines dropped */
 export function summaryOf(text) {

@@ -36,6 +36,7 @@ import { endWords, loadRoadmap } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, madeNone, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
+import { ofPlan } from './proposals.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
@@ -216,7 +217,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waitsOf(world, ix, runs),
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
     // the tick's last look at the way of the lane's work to main (lanepaths.mjs tickPaths); a run queued since is the step after it, and that look says nothing of it
-    path: runs.some(r => ts(r.created) > ts(world.paths?.at)) ? null : world.paths?.paths?.[lane] ?? null,
+    path: runs.some(r => ts(r.created) > ts(world.paths?.at)) ? null : world.paths?.paths?.[lane] ?? null, looked: world.paths?.at ?? null,
     live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, mine: home === here ? [] : ix.runs.get(laneNameIn(lane, home)) ?? [], copied: ix.copied.get(home) ?? null, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {}, auth: world.auth ?? null };
 }
@@ -746,7 +747,7 @@ function waiting(c, sv, it, w, at) {
 // needs evidence for every piece - no uncommitted file (git read after the end), the roadmap read and no stage left, nothing live, every
 // other ended run of `work` closed or dropped by the same rules - and the first piece missing is named, the lane staying idle
 function settled(c, w, at, wr) {
-  const { s, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : landedLine(c, wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
+  const { s, l, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : landedLine(c, wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
   const dirty = scanned ? s.git.worktrees.find(x => key(x.path) === key(wt) && x.dirty > 0) : null, idle = (what, who = 'the controller') => c.out('idle', what, who, at);
   if (dirty && !s.runs.some(x => LIVE.includes(x.state) && x.data?.worktree === wt)) {
     const words = `${dirtyWords(dirty, wt, s.git.at)}, no run uses it`;
@@ -758,6 +759,10 @@ function settled(c, w, at, wr) {
   // "Finished: S11e landed ... - Norn archives it by itself" for 34.6 h under three open questions; the next stage ran once they were answered (20 December)
   const ask = openAsk(c);
   if (ask?.yours) return c.out('waits-you', `Waits for you: ${ask.words}; ${full}`, 'you', ask.q.created);
+  // a finished plan goes on inside its lane: the tick queues its next open stage by itself (proposals.mjs tickProposals), right after it wrote what it found on the way to main (looked). Until
+  // then "Finished: S3, S4 landed ... - Norn archives it in 7 days" stood over a lane whose S5 it queued 4 min later (2 December)
+  if (l?.state === 'active' && !holdOf(l, now) && !stopsTick(s.pause) && ts(s.looked) < ts(end) && !s.runs.some(x => LIVE.includes(x.state)) && ofPlan(wr, s.runs))
+    return idle(LANE_WORDS.idle(`${full}; Norn queues the plan's next stage at its next tick, if one is left`), 'Norn');
   // a dropped work is finished whatever the roadmap says: the ruling closed the lane's part (lane-words; C1 round 2 R4.1, stuck-rule).
   // Else a next stage known - a brief written and not queued, or the roadmap's - keeps the lane idle, and so does a roadmap not read
   const next = w.where === 'dropped' ? null : nextKnown(s);

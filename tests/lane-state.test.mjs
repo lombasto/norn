@@ -1172,6 +1172,24 @@ test('lane state 42: a planned stage only, by its first word, never to a lane of
   for (const l of ['x', 'y', 'z', 'w', 'd']) assert.doesNotMatch(st(l).reason, /stage S1 of|split the guard|wire the reader|claim allow/, 'a stage that ran on another lane, or a declared stage\'s whole line');
 });
 
+// proposals.mjs tickProposals queues the next open stage of a finished plan at its next pass, and a lane somebody holds waits
+test('a finished plan goes on inside its lane: until the tick has looked, the line says that Norn queues its next stage; a hold, another stage and a tick that has looked end that', () => {
+  const NOTES = 'state/notes/x/NOTES.md', plan = b => { b.lane('x'); const r = b.run('x', 'done', { stage: 'PLAN', h: -12, data: { agent: 'planner', notes: NOTES } }); b.git(-1, { [r]: NO_COMMIT }); return r; };
+  // S1 of that plan (its brief, or --plan-stage beside another brief), landed 6 h ago
+  const stage = data => b => { const p = plan(b), r = b.run('x', 'done', { h: -9, data }), d = b.dlv('x', r, { h: -8.4 }); b.pr(d, 7, -8); b.merged(d, 7, -6); b.git(-1, { [p]: NO_COMMIT }); };
+  const line = (build, then = () => {}) => stateLine(laneState(laneSnap(laneFixture(b => { build(b); then(b); }).world, 'x'))), next = "; Norn queues the plan's next stage at its next tick, if one is left";
+  const S1 = stage({ brief: 'state/notes/x/brief-S1.md' }), LANDED = 'S1 landed as PR #7 (RUN-2)';
+  assert.equal(line(plan), `Idle: PLAN done (RUN-1), no commit${next}`);
+  assert.equal(line(S1), `Idle: ${LANDED}${next}`);
+  assert.equal(line(stage({ brief: 'state/briefs/own.md', plan_stage: 'RUN-1:S1' }), b => b.looked(-10)), `Idle: ${LANDED}${next}`);   // the tick's last look was before the stage's run ended
+  assert.equal(line(S1, b => b.stages('x', ['S2'], 'RM-1')), `Idle: ${LANDED}${next}`);
+  const FINISHED = `Finished: ${LANDED} - Norn archives it in 7 days (10 Dec)`;
+  assert.equal(line(S1, b => b.looked(-1)), FINISHED);
+  assert.equal(line(S1, b => b.claim('x', 'I queue its stages by hand', 120)), FINISHED);
+  assert.equal(line(S1, b => b.park('x', 'waits for the next release', { h: -7 })), FINISHED);
+  assert.equal(line(stage({ brief: 'state/briefs/own.md' })), FINISHED);
+});
+
 test('nothing runs or is queued and the controller has asked since the last run ended: an idle lane names that question and who answers it; a live run, an answer or a run since ends that', () => {
   const rows = (more = () => {}) => { const fx = laneFixture(b => { for (const l of ['x', 'own', 'off', 'sits']) b.lane(l, { h: -72 }); b.lane('new', { h: -1 }); b.run('off', 'stopped', { why: 'red test', h: -40 });
     for (const [l, n] of [['x', 7], ['own', 8]]) { const r = b.run(l, 'done', { h: -30 }), d = b.dlv(l, r, { h: -29.4 }); b.pr(d, n, -29.3); b.merged(d, n, -29.2); }
