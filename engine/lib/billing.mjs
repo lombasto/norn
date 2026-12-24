@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { liveRunCost } from './livecost.mjs';
 import { runHarness } from './executors.mjs';
+import { localMidnight } from './clock.mjs';
 
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets', 'profiles', 'billing.json');
 const DATA = JSON.parse(fs.readFileSync(FILE, 'utf8').replace(/^﻿/, ''));
@@ -147,8 +148,7 @@ export const spendDay = (stateRoot, now = Date.now(), o = {}) => spendUsd(stateR
  * and each lane's $ to date (every run it had, the running ones live) -> [{ project, chats { today, week }, lanes [{ lane, today, week, total, runs, live }] }]
  */
 export function spendBreakdown(stateRoot, { now = Date.now(), projectsDir, projects = null } = {}) {
-  const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
-  const today = d0.getTime(), week = now - 7 * DAY_MS;
+  const today = localMidnight(now), week = now - 7 * DAY_MS;
   return projectDirs(stateRoot).filter(p => !projects || projects.includes(p.project)).map(p => {
     const s = projectSpend(p.dir, { projectsDir, now }), by = new Map();
     for (const r of s.rows) {

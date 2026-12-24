@@ -14,11 +14,12 @@ import { usageCtx as agyUsageCtx } from './harness/agy.mjs';
 import { claudeTranscript, runHarness } from './executors.mjs';
 import { statS, statA, readdirS, readdirA, readJsonS, readText, readTextA } from './fsnap.mjs';
 import { endEv, runEnd } from './runchain.mjs';
+import { localMidnight } from './clock.mjs';
 
 // the Runs page's window (owner 2026-11-19): ended runs stay in the tree for 2 h by default; the page widens it to 12 h, 24 h or
 // since local midnight so last night's runs can be checked. windowMs(key, now) = the window in ms (null: not a window key)
 export const RUN_WINDOWS = ['2h', '12h', '24h', 'today'];
-export const windowMs = (key, now = Date.now()) => key === 'today' ? now - new Date(now).setHours(0, 0, 0, 0) : { '2h': 2, '12h': 12, '24h': 24 }[key] * 3600000 || null;
+export const windowMs = (key, now = Date.now()) => key === 'today' ? now - localMidnight(now) : { '2h': 2, '12h': 12, '24h': 24 }[key] * 3600000 || null;
 const RECENT_MS = windowMs('2h');
 const BURN_MS = 30 * 60000;      // "burning" window (design 6)
 

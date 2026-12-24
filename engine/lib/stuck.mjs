@@ -12,7 +12,8 @@ import path from 'node:path';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { isLandingStage } from './usageguard.mjs';
-import { loadState, authorOf, REVIEW_STAGE, dayOf } from './records.mjs';
+import { loadState, authorOf, REVIEW_STAGE } from './records.mjs';
+import { dayWord } from './clock.mjs';
 import { tokensOf, usdOf, ENDED, kTok } from './runstats.mjs';
 import { runEnd } from './runchain.mjs';
 
@@ -139,7 +140,7 @@ export function reviewsOf(items) {
   return by;
 }
 /** one review in a line: `DEC-b-56 keep 24 Nov` (road show, the notice, the wake) */
-export const reviewWords = r => `${r.id} ${r.verdict} ${dayOf(r.ts)}`;
+export const reviewWords = r => `${r.id} ${r.verdict} ${dayWord(r.ts)}`;
 // the brief's earlier reviews: each in full as recorded (a reviewer rules on the causes they named, so nothing is shortened)
 const earlierLines = ds => ds.flatMap(d => [`${d.id}, ${String(d.created).slice(0, 16).replace('T', ' ')}Z, by ${authorOf(d)}${d.run ? ` (${d.run})` : ''}`,
   `Choice: ${d.data?.choice ?? ''}`, `Why: ${d.data?.why ?? ''}`, '']);

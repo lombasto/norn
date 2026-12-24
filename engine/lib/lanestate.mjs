@@ -36,7 +36,8 @@ import { loadRoadmap } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
-import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
 import { answerOf, mergeLatch, mergeRounds, landedRuns, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
@@ -51,7 +52,6 @@ export const lanePathsFile = state => path.join(state, 'lane-paths.json'), laneR
 // the names a lane's branch may have: its LANE record's, its deliverables', norn/<lane> and the multi-home form norn/<home>/<lane>
 export const laneBranchNames = (l, { home = null, lane = null, dlvs = [] } = {}) =>
   [...new Set([lane?.data?.branch, ...dlvs.map(d => d.data?.branch), `norn/${l}`, home ? `norn/${home}/${l}` : null].filter(Boolean))];
-const hm = t => String(t ?? '').slice(11, 16);
 export const ts = t => Date.parse(t ?? '') || 0;
 const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or the scan spelled it
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
@@ -240,7 +240,7 @@ function subjectOf(work, byId, rows = {}, now = Date.now()) {
 //   where: dropped | landed | pr | dlv | reverted | off | gone | none | nocommit | review | unchecked
 // a delivery also says where it is on the PR track (S2b: the Lanes row's pips are this, never a second read of the deliverable):
 // track { step: done | pr | merged | installed | dropped | superseded | reverted, pr, url, install (the project's target is an install: a fourth pip) }
-const gitAge = (s, end) => (!s.git ? 'no git facts read' : ts(s.git.at) < ts(end) ? `git facts from ${hm(s.git.at)}, the run ended ${hm(end)}` : 'the scan has no answer for this run');
+const gitAge = (s, end) => (!s.git ? 'no git facts read' : ts(s.git.at) < ts(end) ? `git facts from ${localTime(s.git.at)}, the run ended ${localTime(end)}` : 'the scan has no answer for this run');
 function whereOf(r, s) {
   laneStateCounts.work++;
   const end = endOf(r), at = s.git?.at ?? null, g = s.git && ts(at) >= ts(end) ? s.git.runs[r.id] ?? null : null, own = g?.own ?? null, done = r.end?.outcome === 'done', branch = r.end?.branch ?? r.data?.branch ?? null;
@@ -461,7 +461,7 @@ export function laneState(s) {
     return { lane: s.lane, home: s.home, state, reason: ask ? `${reason}; ${ask.id} "${ask.data?.title ?? ''}" is open` : reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: needs ? 'needs' : group,
       since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? new Date(Math.min(...due)).toISOString() : null };
   };
-  if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', `Archived ${a.ts.slice(0, 10)} by ${a.by}: ${whyOf(a.data?.why)}`, 'nobody', a.ts); }
+  if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', `Archived ${localDay(a.ts)} by ${a.by}: ${whyOf(a.data?.why)}`, 'nobody', a.ts); }
   return !r ? noRun(c) : r.state === 'running' ? running(c) : r.state === 'queued' ? queued(c) : ended(c);
 }
 
@@ -491,18 +491,18 @@ function away(c) {
   const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
   const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), here = live.length ? null : wentOnHere(c, last);
   if (here) return here;
-  const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayOf(s.copied)})` : '';
+  const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayWord(s.copied)})` : '';
   if (live.length && !aged) c.until.push(s.copied + D);
   for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why)), park.ts);
   const on = landedThere(a.dlvs, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
-  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayOf(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
+  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
 }
 
 // the tick's rule in words: when it archives the lane - by the calendar the date is read on ("in 1 day (21 Dec)" stood there on 21 December) - and the next moment these words change
-const archivesOn = (now, due) => { const left = Math.floor(due / D) - Math.floor(now / D); return `the lane archives ${due <= now ? 'at the next tick' : left > 0 ? `in ${plural(left, 'day')} (${dayOf(due)})` : `today at ${hhmm(new Date(due).toISOString())}`}`; };
-const rollOver = (now, due) => Math.min((Math.floor(now / D) + 1) * D, due);
+const archivesOn = (now, due) => { const left = Math.round((localMidnight(due) - localMidnight(now)) / D); return `the lane archives ${due <= now ? 'at the next tick' : left > 0 ? `in ${plural(left, 'day')} (${dayWord(due)})` : `today at ${localTime(due)}`}`; };
+const rollOver = (now, due) => Math.min(new Date(now).setHours(24, 0, 0, 0), due);
 // no run of `work` at all: another home's lane, a parked lane (by its park, PLAN 2.4 row 11 before row 16), a check-in's orphan, a lane whose runs were all withdrawn before they started (the
 // reason names the newest and its why - C1 F8, worker-mcp-servers RUN-b-1446), a new lane, a lane idle by its rule
 function noRun(c) {

@@ -24,6 +24,7 @@
 // server; a server per scenario would cost the file a minute. And the Runs row of a run stopped from outside says the intent of its
 // stop as its lane line does, never a bare "killed" (CHECK-C2 section 3 item 8).
 // reads: engine/lib/result.mjs, engine/lib/progress.mjs, engine/lib/deliverables.mjs
+process.env.TZ = 'UTC';   // the lane's words say this PC's day and time (clock.mjs): pin the zone these expectations are written in
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -770,12 +771,20 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
   const open = laneState(laneSnap(laneFixture(b => { b.lane('x'); const r0 = b.run('x', 'stopped', { stage: 'S0', why: 'tests red', h: -20 }); const r1 = b.run('x', 'done'); b.stages('x', []);
     b.git(-5, { [r0]: { own: 2, on_main: 'no', how: null, took: null, reachable: true }, [r1]: { own: 1, on_main: 'yes', how: 'on main', took: null, reachable: true } }); }).world, 'x'));
   assert.deepEqual([open.state, open.acts], ['idle', []]); assert.match(open.reason, /RUN-1 \(S0\) is not closed: 2 commits not on main/);
-  // F7: the rule fact carries the tick's date (the run's end + 7 days), and the answer changes when its day count drops: at the next UTC midnight, for the row counts calendar days
+  // F7: the rule fact carries the tick's date (the run's end + 7 days), and the answer changes when its day count drops: at the next midnight, for the row counts calendar days
   assert.equal(ok.facts.find(f => f.key === 'rule').due, iso(-9.5 + 7 * 24)); assert.equal(Date.parse(ok.valid_until), NOW + 6 * H);
   // the rule counts days as the calendar does: a due hour later today is said by its hour, one past the next midnight is one day away
   const due = h => laneState(laneSnap(laneFixture(b => { b.lane('x', { h: -200 }); const r1 = b.run('x', 'done', { h: h - 7 * 24 - 1, end: h - 7 * 24 }); const d = b.dlv('x', r1, { h: h - 7 * 24 }); b.pr(d, 9, -100); b.merged(d, 9, -99); b.stages('x', []); b.git(-1, {}); }).world, 'x'));
   assert.deepEqual([2, 8, -1].map(h => { const st = due(h); return [st.facts.find(f => f.key === 'rule').words, stateLine(st).split(' - ')[1], st.valid_until == null ? null : (Date.parse(st.valid_until) - NOW) / H]; }),
-    [['the lane archives today at 20:00Z', 'Norn archives it today at 20:00Z', 2], ['the lane archives in 1 day (4 Dec)', 'Norn archives it in 1 day (4 Dec)', 6], ['the lane archives at the next tick', 'Norn archives it at the next tick', null]]);
+    [['the lane archives today at 20:00', 'Norn archives it today at 20:00', 2], ['the lane archives in 1 day (4 Dec)', 'Norn archives it in 1 day (4 Dec)', 6], ['the lane archives at the next tick', 'Norn archives it at the next tick', null]]);
+  // ... on the reader's calendar: 02:00Z on 4 December is 20:00 on the 3rd in UTC-6 (23 December: "today at 07:58Z" stood there for 01:58 the next morning), and
+  // so is the day a lane was archived
+  process.env.TZ = 'America/Chicago';
+  try {
+    assert.deepEqual([8, 14].map(h => stateLine(due(h)).split(' - ')[1]), ['Norn archives it today at 20:00', 'Norn archives it in 1 day (4 Dec)']);
+    const gone = laneFixture(b => { b.lane('x'); record(b.state, { kind: 'lane', ev: 'archive', id: 'L:x', by: 'tick', data: { why: 'done' } }, { views: false, now: () => new Date('2026-12-03T01:01:50Z') }); });
+    assert.match(laneState(laneSnap(gone.world, 'x')).reason, /^Archived 2026-12-02 by tick: /);
+  } finally { process.env.TZ = 'UTC'; }
   // F5: an older run whose own deliverable is neither merged, dropped nor superseded keeps the lane idle - a later deliverable's merge is not its
   const two = laneState(laneSnap(laneFixture(b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); b.dlv('x', r1, { h: -69 });
     const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.stages('x', []); b.git(-1, {}); }).world, 'x'));

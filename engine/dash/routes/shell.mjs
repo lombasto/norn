@@ -30,6 +30,7 @@ import { shapeWaits } from '../../lib/runasks.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
 import { gateFile, dueIn } from '../../lib/gate.mjs';
 import { LIFT_MIN } from '../../lib/ratelift.mjs';
+import { localMidnight } from '../../lib/clock.mjs';
 
 // model-limits S2e: the reading's model readings ({ family, label, pct, stale (S7e: rated off an older week's calibration; true only) }: STATUS's
 // `- model reading` lines; a fresh live weekly replaces only the weekly)
@@ -83,11 +84,10 @@ export default cx => {
     itemCounts.set(s, c); return c;
   }
   async function stripOf(ps) {
-    const day = new Date(); day.setHours(0, 0, 0, 0);
     const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), ws = ps.map(worldOf), n = { ...laneCounts(ws.flatMap(w => lanesState(w))), questions: 0, queued: 0 };
     for (const c of cs) { n.questions += c.questions; n.queued += c.queued; }
     const dues = (await Promise.all(ps.map(p => readA(gateFile(p.state), '')))).map(dueIn).filter(Boolean).sort();
-    return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), day.getTime()), 0), ...n,
+    return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), localMidnight()), 0), ...n,
       checkin: { run: cs.find(c => c.ck)?.ck ?? null, due: dues[0] ?? null } };
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
