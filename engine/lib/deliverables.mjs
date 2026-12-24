@@ -310,7 +310,8 @@ export const findDlv = (items, repo, branch) => Object.values(items).find(i => !
 const doneRun = r => r.end?.outcome === 'done' && r.end.dod?.ok !== false;
 // the first run of r's resume chain (resume_of: a hand-off and its resume are one piece of work); byId: run id -> run
 const chainRoot = (byId, r) => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
-const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\bnot )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
+// "resume once only to re-run norn done at 5cd7effb" (DEC-a-545) orders the command run again there: it counts nothing done
+const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\b(?:not|norn) )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
 /** the decision in force that counts the tip done for one of these runs (it names the run in data.on_runs, or the run's review cites it) | undefined */
 export const ruledDone = (work, tip, decisions) => decisions.find(d => d.kind === 'decision' && d.state === 'in-force'
   && work.some(x => (d.data?.on_runs || []).includes(x.id) || (x.review?.refs || []).includes(d.id)) && rulesDoneAt(d, tip));

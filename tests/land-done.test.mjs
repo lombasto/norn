@@ -60,7 +60,8 @@ test('nothing else starts landing: a lane whose last committing run stopped with
   assert.match(lr(s).why, /ended stopped/, 'a ruling on a run that made no commit rules nothing on the run that made them');
   decide(s, `not done at ${B.slice(0, 8)}: resume S1`, { on_runs: [b] });
   decide(s, `S1 counts done at ${A.slice(0, 8)}`, { on_runs: [b] });
-  assert.match(lr(s).why, /ended stopped/, '"not done at", or done at another tip, is no ruling on this tip');
+  decide(s, `resume S1 once only to re-run norn done at ${B.slice(0, 8)}`, { on_runs: [b] });
+  assert.match(lr(s).why, /ended stopped/, '"not done at", done at another tip, or an order to run norn done again there, is no ruling on this tip');
   const d = decide(s, `S1 counts done at ${B.slice(0, 8)}`, { on_runs: [b] });
   rec(s, { kind: 'decision', ev: 'overrule', id: d, by: 'owner', data: { text: 'resume it' } });
   assert.match(lr(s).why, /ended stopped/, 'an overruled decision rules nothing');

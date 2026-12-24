@@ -338,7 +338,8 @@ test('a stopped stage that a recorded decision settles is not open: dropped, rul
   assert.deepEqual(line(land), ['shipped', 'all 2 stages DONE, no branch linked', '- S2 (a): done (landed after a stopped run: PR #5) RUN-2']);
   const cites = S2x({ review: { refs: ['DEC-7'] } }), open = ['RUN-2 ended stopped 1 d ago', '- S2 (a): stopped RUN-2'];
   assert.deepEqual(line(cites, dec('Count S2 DONE at a57798b4, merge it')), ['shipped', 'all 2 stages DONE, no branch linked', '- S2 (a): done (after a stopped run: DEC-7 counts it done) RUN-2']);
-  for (const d of [dec('S2 is not done at a57798b4'), dec('S2 done at 1234567'), dec('S2 done at a57798b4', { state: 'superseded' })]) assert.deepEqual(line(cites, d).slice(1), open, d.data.choice);
+  // the third is an order to run the command `norn done` again at that commit (DEC-a-545): it counted its stage done
+  for (const d of [dec('S2 is not done at a57798b4'), dec('S2 done at 1234567'), dec('widen the Scope; resume once only to re-run norn done at a57798b4, no new code'), dec('S2 done at a57798b4', { state: 'superseded' })]) assert.deepEqual(line(cites, d).slice(1), open, d.data.choice);
   assert.deepEqual(line(S2x(), dec('S2 done at a57798b4')).slice(1), open, 'a decision that is not on this run');
   const only = derive(node(['run:RUN-2']), Wl({ items: [S2x({ drop: { why: 'x' } })] }));
   assert.deepEqual([only.status, only.phase], ['idea', 'future'], 'dropped work alone ships nothing');
