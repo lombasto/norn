@@ -162,14 +162,22 @@ const dlvOf = (r, dlvs) => { const b = r.end?.branch, lane = r.data?.lane; retur
 // work-order W5 (PLAN 5.2): a deliverable carries only a branch origin has - the scan's row of it says local when only this machine has
 // it (no row, no scan yet: not known as unpushed). Its push is the run's end's step (lanes.mjs landLane), the tick's the sweep
 const unpushed = (d, rows) => !!d?.data?.branch && rowsOf(rows).name.get(d.data.branch)?.[1]?.where === 'local';
+// the newest live run on r's lane or worktree (both lists newest first; a tie in id number goes to the earlier record)
+function liveOn(r, ix, live) {
+  const lane = r.data?.lane, wt = wkOf(ix, r), newer = (x, y) => ix.num.get(x) - ix.num.get(y) || ix.pos.get(y) - ix.pos.get(x);
+  return [...(lane ? ix.byLane.get(lane) || [] : []), ...(wt ? ix.byWt.get(wt) || [] : [])].filter(x => x.id !== r.id && isLive(x, live)).reduce((y, x) => (!y || newer(x, y) > 0 ? x : y), null);
+}
+// the last later run whose start commit chains from r's end commit (the records' base -> end.head chain: no git here)
+function builtOn(r, ix) {
+  let head = r.end?.head, by = null; const rn = numOf(ix, r);
+  for (const x of ix.endedAsc) if (ix.num.get(x) > rn && head && x.data?.base === head && x.end?.head) { by = x; head = x.end.head; }
+  return by;
+}
 // what carries own commits that are not on main: a live run on the lane / worktree; the deliverable that has them (a: the one that answers for r, else the lane's newest), as the lane row
-// asks it (lanestate.mjs keptOf, prWaits): held back, by its open PR, or awaiting its merge; a later run whose start commit chains from this run's end commit (the records' base ->
-// end.head chain: no git here). A PR closed without a merge carries nothing -> { kind, id, words } | { id: null, words: why nothing does } | null
+// asks it (lanestate.mjs keptOf, prWaits): held back, by its open PR, or awaiting its merge; a later run that built on them.
+// A PR closed without a merge carries nothing -> { kind, id, words } | { id: null, words: why nothing does } | null
 function carrierOf(r, { ix, a, branch, dlvs, live, rows, pr_rows }) {
-  const lane = r.data?.lane, wt = wkOf(ix, r), rn = numOf(ix, r);
-  // the newest live run on its lane or worktree (both lists newest first; a tie in id number goes to the earlier record)
-  const lv = [...(lane ? ix.byLane.get(lane) || [] : []), ...(wt ? ix.byWt.get(wt) || [] : [])].filter(x => x.id !== r.id && isLive(x, live))
-    .reduce((a, x) => (!a || ix.num.get(x) > ix.num.get(a) || (ix.num.get(x) === ix.num.get(a) && ix.pos.get(x) < ix.pos.get(a)) ? x : a), null);
+  const lv = liveOn(r, ix, live);
   if (lv) return { kind: 'run', id: lv.id, words: `${lv.id} (${lv.state}) works on them` };
   const mine = a && !a.merged && !a.late && !a.dropped ? a : null, d = mine?.d ?? dlvOf(r, dlvs), no = d && wontLand(d);
   if (no) return { kind: 'deliverable', id: d.id, words: `${d.id} is ${no.kind}: ${no.why ?? 'no reason given'}` };
@@ -177,8 +185,7 @@ function carrierOf(r, { ix, a, branch, dlvs, live, rows, pr_rows }) {
   if (pr != null) return { kind: 'pr', id: pr, words: `pull request #${pr} is open for them` };
   if (shut != null) return { id: null, words: `PR #${shut}${prWaits(p).what}` };
   if (d && !unpushed(d, rows)) return { kind: 'deliverable', id: d.id, words: `${d.id} waits for its merge` };
-  let head = r.end?.head, by = null;
-  for (const x of ix.endedAsc) if (ix.num.get(x) > rn && head && x.data?.base === head && x.end?.head) { by = x; head = x.end.head; }
+  const by = builtOn(r, ix);
   return by ? { kind: 'later', id: by.id, words: `${by.id} built on them (its end commit contains them)` } : null;
 }
 
