@@ -29,7 +29,7 @@ import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
 import { holdsStarts, stopsTick, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, laneStages, notesFiles, stageNotes, statedTicks } from './progress.mjs';
 import { loadDeliverables, prRows } from './deliverables.mjs';
-import { readBranches, runOnMain } from './branches.mjs';
+import { readBranches, runOnMain, builtThere } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
@@ -187,7 +187,7 @@ function waitsOf(world, ix, runs) {
   return out;
 }
 /** world (PLAN 2.1), lane name -> the one lane's slice: its record, runs oldest first, deliverables, the git / queue / live facts of its
- *  runs, the PR rows of its deliverables, its questions, another home's copies of its runs and deliverables (away; mine: this home's runs on the lane
+ *  runs, the PR rows of its deliverables, its questions, another home's copies of its runs and deliverables (away, their git lines too; mine: this home's runs on the lane
  *  of the same name; copied: that home's newest record here), the tick's archive
  *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none), the auth episodes (world.auth: authguard.mjs
  *  readAuth - LC2: an open one words a run that ended auth); a source the caller did not read stays null.
@@ -208,7 +208,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
   }
   return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs, next: Object.fromEntries(ids.filter(id => ix.next.has(id)).map(id => [id, ix.next.get(id)])),
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [], halt: ix.halt,
-    git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
+    git: world.git ? { at: world.git.at, runs: pick(world.git.runs, [...ids, ...(away?.runs ?? []).map(r => r.id)]), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waitsOf(world, ix, runs),
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
     live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, mine: home === here ? [] : ix.runs.get(laneNameIn(lane, home)) ?? [], copied: ix.copied.get(home) ?? null, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
@@ -479,12 +479,14 @@ function wentOnHere(c, last) {
   const { s, park } = c, took = (last && takenOver(last, s.mine)) ?? (park ? workSince(s.mine, park.ts) : null), twice = last?.state === 'queued' ? last.id : null;
   return took ? c.out('away', `Taken over here: lane ${took.data.lane}, ${took.id}${tag(took)}${twice ? `; ${twice} still waits in home ${s.home}'s queue: withdraw it there before that home runs again` : ''}`, 'nobody', took.created, twice ? 'away' : 'old') : null;
 }
-// away, 4: its work landed there - its newest merged deliverable, not reverted since, or - no copy says it - the scan has its branch on main (C1 round 2 F10, a/hand-landing) -> { what, since } | null
-function landedThere(dlvs, git) {
-  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = dlvs.map(merged).findLast(Boolean), sha = String(m?.data?.merge_commit ?? '').slice(0, 7);
-  if (m) return { what: m.data?.pr != null ? `landed there as PR #${m.data.pr}` : `landed there on main${sha ? ` (merge ${sha})` : ''}`, since: m.ts };
-  // a reverted deliverable is off main though git ancestry still reads its branch merged (road-hardening S5)
-  const b = dlvs.some(x => lastEv(x, ['revert'])) ? null : git?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
+// away, 4: its work landed there -> { what, since } | null. Its newest merged deliverable, not reverted since; where no copy says it, the scan: its newest run that built is on main (branches.mjs
+// builtThere: eleven lanes of November had no deliverable and read "home a moves it next" over merged work, 23 December), or its branch is (C1 round 2 F10, a/hand-landing)
+function landedThere({ runs, dlvs }, git) {
+  const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = dlvs.map(merged).findLast(Boolean), as = (n, sha) => (n != null ? `landed there as PR #${n}` : `landed there on main${sha ? ` (merge ${String(sha).slice(0, 7)})` : ''}`);
+  if (m) return { what: as(m.data?.pr, m.data?.merge_commit), since: m.ts };
+  if (!git || dlvs.some(x => lastEv(x, ['revert']))) return null;   // a reverted deliverable is off main though git ancestry still reads it merged (road-hardening S5)
+  const g = git.runs[builtThere(runs)?.id], b = git.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
+  if (g?.on_main === 'yes') return { what: as(g.took?.pr, g.took?.sha), since: g.took?.at ?? git.at };
   return b ? { what: `its branch ${b.name} is on main`, since: tip ? new Date(tip).toISOString() : git.at } : null;
 }
 // a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2), first match wins: 1. its work went on here, and nothing else runs or waits
@@ -499,7 +501,7 @@ function away(c) {
   if (live.length && !aged) c.until.push(s.copied + D);
   for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why)), park.ts);
-  const on = landedThere(a.dlvs, s.git);
+  const on = landedThere(a, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
   return last ? said(`its newest run there, ${last.id}${tag(last)}, ${last.state === 'withdrawn' ? 'was withdrawn' : `ended ${last.end?.outcome ?? last.state}`} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
 }

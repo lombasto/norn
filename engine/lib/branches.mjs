@@ -24,6 +24,7 @@ import { githubRepo } from './overlap.mjs';
 import { pathKey, pathKeyA } from './config.mjs';
 import { fwd, landedOf } from './dlvmerge.mjs';
 import { madeCommit } from './stuck.mjs';
+import { isMergeStage } from './usageguard.mjs';
 import { endMs } from './runchain.mjs';
 import { removeWorktreeDir } from './mergewt.mjs';
 
@@ -208,6 +209,10 @@ export function runsToScan(items, { now = Date.now(), days = RUNS_DAYS } = {}) {
   const all = Object.values(items || {}), open = new Set(all.filter(i => i.kind === 'lane' && i.state !== 'archived').map(i => i.data?.name).filter(Boolean));
   return all.filter(r => r.kind === 'run' && ENDED_RUN.includes(r.state) && (now - Date.parse(r.updated ?? '') < days * DAY || (r.data?.lane && open.has(r.data.lane))));
 }
+/** the one of another home's runs on a lane (copies: records.mjs copyItems) that says whether its work landed: the newest ended one that built. A MERGE run's end commit was made in a scratch
+ *  folder there and never pushed; a run that ended on the commit it started from built nothing -> the run | null */
+export const builtThere = runs => runs.filter(r => ENDED_RUN.includes(r.state) && r.end?.head && r.data?.role !== 'helper' && r.data?.kind !== 'checkin' && !isMergeStage(r.data?.stage) && madeCommit(r, null) !== false)
+  .reduce((a, b) => (a && idNum(a.id) > idNum(b.id) ? a : b), null);
 /** A run stopped from outside (a kill, the sweep's end) recorded no end commit, so no scan could ever answer for it: "not checked against git yet" for good, and its lane's
  * archive refused. The commit it left: the start commit of the next run in its worktree, else that worktree's head now. Commits made by hand in
  * between count as its own - the question is whether anything is off main. -> { RUN-n: sha } */
@@ -235,7 +240,10 @@ export function leftHeads(items, worktrees = []) {
  * main (`git cherry`, 'patches on main': a merge run's merge commits left out), or a merged PR's head is this tip ('PR merged').
  * no = not on main, and the head is on a branch, or (head on no branch) a branch holds the patches of every own commit not on main
  * (held: its name). gone = neither. lanes: lane name -> its branch (the lane record); refs: scanBranches' refs (the candidates' tips).
- * left (leftHeads) stands in for an end.head no record holds; the answer names it (left). No data.base or neither head: { own: null, on_main: 'unknown' }. memo.runs (mutated): per "own base head", { v, main, r }: an on-main answer
+ * left (leftHeads) stands in for an end.head no record holds; the answer names it (left). No data.base or neither head: { own: null, on_main: 'unknown' }.
+ * A run of another home (r.home: a copy) is yes, none or unknown, never no or gone: its commits may be on a branch that home never pushed. Its early runs have no data.base: one a merge brought
+ * in is yes, its commits not counted (own: null); one on main's own line is unknown, it may be main as the run found it.
+ * memo.runs (mutated): per "own base head", { v, main, r }: an on-main answer
  * is kept for good (main only grows) under the same RUN_RULES, any other is asked again when main moves or RUN_RULES changes; an answer git failed to give is
  * unknown and never kept. The git children run through the bounded pool.
  */
@@ -249,9 +257,9 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
   const prOf = new Map((prs || []).filter(p => p.state === 'merged' && p.sha).map(p => [p.sha, p.number]));
   for (const r of runs) {
     const base = r.data?.base, head = r.end?.head ?? left[r.id];
-    if (!base || !head || !mainSha) { out[r.id] = UNKNOWN; continue; }
+    if (!(base || r.home) || !head || !mainSha) { out[r.id] = UNKNOWN; continue; }
     if (base === head) { out[r.id] = { own: 0, on_main: 'none', how: null, took: null, reachable: true }; continue; }
-    const k = `own ${base} ${head}`, e = memo.runs[k];
+    const k = `own ${base ?? '-'} ${head}`, e = memo.runs[k];
     keep.add(k);
     if (e?.r === RUN_RULES && (e.v.on_main === 'yes' || e.main === mainSha)) out[r.id] = e.v;
     else ask.push({ id: r.id, base, head, k, lane: r.data?.lane ?? null, was: e?.r === RUN_RULES ? e.v.own : null, end: endMs(r) });
@@ -289,11 +297,11 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
       const pr = Number(/(?:Merge pull request #|\(#)(\d+)/.exec(ff ? '' : by?.subj)?.[1]) || prOf.get(head) || null;
       // main then: the merge's first parent (main just before it took the run) and main at the run's end; a fast-forward left only the
       // latter: with no reflog for it, the last scan's count, else no main
-      const own = !by ? null : ff && !then.length && was != null ? was : await count(head, base, ff ? null : by.p1, ...then);
+      const own = !by || (!base && ff) ? null : !base ? undefined : ff && !then.length && was != null ? was : await count(head, base, ff ? null : by.p1, ...then);
       if (own === null) { answers.set(k, UNKNOWN); progress(); return; }   // git gave no answer: the next scan asks again
-      v = own === 0 ? NONE : { own, on_main: 'yes', how: 'on main', took: { sha: by.sha, at: new Date(Number(by.ct) * 1000).toISOString(), pr }, reachable: true };
+      v = own === 0 ? NONE : { own: own ?? null, on_main: 'yes', how: 'on main', took: { sha: by.sha, at: new Date(Number(by.ct) * 1000).toISOString(), pr }, reachable: true };
     } else {
-      const own = await count(head, base, mainSha);   // main then = main now: what landed since by a squash or a rebase is a copy, still counted
+      const own = base ? await count(head, base, mainSha) : null;   // main then = main now: what landed since by a squash or a rebase is a copy, still counted
       if (own === null) { answers.set(k, { own: null, on_main: 'gone', how: null, took: null, reachable: false }); progress(); return; }   // the commit itself is gone (gc'd)
       // cherry leaves out merge commits and every commit already an ancestor of main, so an EMPTY answer for this non-empty range is a
       // yes on purpose: a merge run's range (main merged into the lane) whose lane is merged holds only merges and commits main has
@@ -312,6 +320,7 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
     progress();
   });
   for (const a of ask) out[a.id] = answers.get(a.k);
+  for (const r of runs) if (r.home && !['yes', 'none'].includes(out[r.id].on_main)) out[r.id] = UNKNOWN;
   for (const r of runs) if (!r.end?.head && left[r.id]) out[r.id] = { ...out[r.id], left: left[r.id] };
   for (const k of Object.keys(memo.runs)) if (!keep.has(k)) delete memo.runs[k];   // a long-lived memo stays small
   return out;
@@ -347,7 +356,9 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
       const ran = new Map([...Object.values(its), ...copyItems(p.state, 'run')].filter(r => r.kind === 'run' && r.end?.branch && onLane(r)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created)).map(r => [r.end.branch, r.data.lane]));
       for (const r of facts.refs) if (ran.has(r.name)) r.ran = ran.get(r.name);
       const lanes = Object.fromEntries(Object.values(its).filter(l => l.kind === 'lane' && l.data?.branch).map(l => [laneNameIn(l.id, h), l.data.branch]));
-      runs = await scanRuns(repo, runsToScan(its, { now }), { git, main_sha: facts.main_sha, main_log: `refs/remotes/${facts.remote}/${facts.main}`, prs: facts.prs, memo, lanes, refs: facts.refs, left: leftHeads(its, facts.worktrees), progress });
+      // + the one run of each open lane of another home that says whether its work landed: that home may be paused, and then nobody there writes down that it did
+      const copied = copyItems(p.state, 'run'), there = Object.values(its).filter(l => l.kind === 'lane' && l.state !== 'archived').map(l => builtThere(copied.filter(r => r.data?.lane === laneNameIn(l.id, h)))).filter(Boolean);
+      runs = await scanRuns(repo, [...runsToScan(its, { now }), ...there], { git, main_sha: facts.main_sha, main_log: `refs/remotes/${facts.remote}/${facts.main}`, prs: facts.prs, memo, lanes, refs: facts.refs, left: leftHeads(its, facts.worktrees), progress });
       // a line that leaves the window takes the one answer with it that the record alone gets wrong: no commit of its own though its head moved (it only
       // took main) - its stage read done from then on. Those ids stay (about 170 a month; the roadmap's world reads them)
       none = [...new Set([...none, ...Object.keys(old?.runs ?? {}).filter(id => !(id in runs) && old.runs[id].own === 0 && its[id] && madeCommit(its[id], null))])];

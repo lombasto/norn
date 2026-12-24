@@ -356,6 +356,16 @@ export const SCENARIOS = [
     row('away', 'Taken over here: lane x, RUN-1 (S2)', 'nobody', null, null, 'old'), 'a/x'],
   ['37g a run queued there by a copy nine days old', b => { b.awayLane('x', 'a', -230); b.awayQueue('x', 'a', -220); },
     row('away', 'At home a: 1 run queued there (home a\'s newest record here: 24 Nov)', 'home a', null, null, 'away'), 'a/x'],
+  // 23 December: eleven lanes of home a from before the deliverables read "home a moves it next" over work merged as PR #18 to #71: the scan has their newest run that built on main
+  // (its line: branches.mjs builtThere). Their MERGE run's end commit was never pushed, and a run that ended where it started built nothing
+  ['37h another home\'s lane whose newest run that built is on main, by no deliverable', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -9, head: 'ace9ece' }); b.awayRun('x', 'a', 'done', { stage: 'MERGE', h: -8, head: 'fffffff' });
+    b.git(-5, { 'RUN-1': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'faba3be6', at: iso(-8), pr: 71 }, reachable: true } }); },
+    row('away', 'At home a: landed there as PR #71', 'nobody', null, null, 'old'), 'a/x'],
+  ['37i the same, taken by a merge that names no pull request', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'stopped', { h: -9, head: 'ace9ece' });
+    b.git(-5, { 'RUN-1': { own: null, on_main: 'yes', how: 'on main', took: { sha: 'faba3be6', at: iso(-8), pr: null }, reachable: true } }); },
+    row('away', 'At home a: landed there on main (merge faba3be)', 'nobody', null, null, 'old'), 'a/x'],
+  ['37j the same, the scan has no answer for that run', b => { b.awayLane('x', 'a'); b.awayRun('x', 'a', 'done', { h: -9, head: 'ace9ece' }); b.git(-5, { 'RUN-1': { own: null, on_main: 'unknown', how: null, took: null, reachable: null } }); },
+    row('away', 'At home a: its newest run there, RUN-1 (S1), ended done on 3 Dec', 'home a', null, null, 'away'), 'a/x'],
   // F3 (land-waits-for-checks, ci-junit-tests): a run with no stage is named by its id alone
   ['38a a queued run with no stage', b => { b.lane('x', { h: -1 }); const r1 = b.queue('x', { stage: null }); b.walk(r1, false, [CAP]); },
     row('held', 'Queued: RUN-1, waits for a free slot', 'Norn', 'RUN-1', null, 'waiting', [['hold', 'RUN-1', 'waits for a free slot']])],
