@@ -292,6 +292,18 @@ test('B9 older() keeps the row the reader looked at at the same place on the scr
   assert.ok(L.gap() > 0 && L.r.scrollTop > 0, 'neither the end nor the top of the new rows');
 });
 
+// scrolled up, each row of the older lines was drawn as its own line left it: every call stood as running ("norn_boot 52009:55", 678 of them in one
+// thread) and four decided cards still offered "Approve once". What ended them came later, in the same lines or in those the view had already
+test('older lines are drawn as the later ones left them: a call that ended has its time, a card decided since has no button', async () => {
+  const all = [{ ts: T(1), kind: 'approval', id: 'AP-1', title: 'Merge now', text: 'x', timeout_min: 30 }, { ts: T(2), kind: 'tool', id: 't1', name: 'Read', input: { file_path: 'a.mjs' } }, { ts: T(2.5), kind: 'result', id: 't1' },
+    { ts: T(3), kind: 'tool', id: 't2', name: 'Read', input: { file_path: 'b.mjs' } }, { ts: T(5), kind: 'result', id: 't2' }, { ts: T(9), kind: 'verdict', id: 'AP-1', verdict: 'approve' }], tail = all.slice(4, 5);
+  const h = mk(all, { get: u => (/before=4$/.test(u) ? { cursor: 0, lines: all.slice(0, 4) } : { cursor: 4, lines: tail }) });
+  await h.view.open('p'); h.view.event({ project: 'p', i: 5, line: all[5] }); await h.view.older();
+  assert.deepEqual(rows(h.ol).map(li => [li.dataset.key, li.classList.contains('running'), li.innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()]),
+    [['c0', false, `YOUR OK Merge now AP-1 · ${fmtTime(T(1))} x approved once`], ['c1', false, '✓ Read a.mjs 500 ms'], ['c3', false, '✓ Read b.mjs 2.0 s']]);
+  assert.equal(tail.length, 1, 'the answer it was given is not written to');
+});
+
 // cw-scroll B10 (RM-b-99): scrolled up, nothing pulls the reader down (B9), so a "newest" button says that lines came and takes him back.
 // The view makes it (it owns the place): shown only while the place is not at the end, a count of the owner's, the controller's and Norn's
 // rows added since he left it (not a redraw, a tool, nor the words being written), a press = toEnd()

@@ -79,7 +79,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   root.addEventListener('keydown', e => { if (e.target !== root && e.target !== foot) return his();   // End in a row's field moves its caret
     if (e.key === 'End' && !e.shiftKey && !e.altKey) { e.preventDefault(); latest(); return; } his(); if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); });
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
-  let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], gone = {}, seq = 0;
+  let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], gone = {}, have = [], seq = 0;   // have: the thread's lines from cursor on
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null, asked = false, late = false, seats = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers; seats: a seat line (seatLine) came while a read was out
   const holds = s => !!(s.rolling || s.handing_off || s.queued);   // a status that says something waits: a line may have ended it
@@ -144,7 +144,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   function busy(doing) { if (!st.busy || st.doing !== doing) setState({ ...st, busy: true, since: st.since ?? now(), doing }); }
   // ---- a thread line (i: its number in the thread file)
   function line(l, i) {
-    if (i < next) return; next = i + 1;
+    if (i < next) return; next = i + 1; have.push(l);
     const was = !!st.busy, r = fold.line(l, i); draw(l, r);
     if (l.kind === 'owner' && was && r.add) { waits.add(r.add.key); const li = rows.get(r.add.key)?.li; if (li) chip(li); }   // W3: written while a turn runs
     mark(l, r);
@@ -208,7 +208,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     if (p !== project) { side = []; gone = {}; }   // the old project's: its runs stood in the new one's thread until the new feed came, its line numbers are not these
     const my = ++seq; project = p; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}`);
     const d = await loading; if (my !== seq) return; loading = null;
-    fold = chatFold(); rows.clear(); liveTools.clear(); waits.clear(); stream = null; cursor = d.cursor; next = d.cursor;
+    fold = chatFold(); rows.clear(); liveTools.clear(); waits.clear(); stream = null; cursor = d.cursor; next = d.cursor; have = [...d.lines];
     const evs = []; d.lines.forEach((l, j) => { const r = fold.line(l, d.cursor + j); if (r.add) evs.push(r.add); }); next = d.cursor + d.lines.length;
     const fresh = fromHtml(renderThread(evs, { ...cx(), status: null })); ol.replaceWith(fresh); sized.unobserve(ol); sized.observe(fresh); ol = fresh;
     const by = new Map(evs.map(e => [e.key, e])); for (const li of kids()) if (keyed(li)) rows.set(li.dataset.key, { e: by.get(li.dataset.key), li, html: null });
@@ -222,11 +222,12 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     if (!project || cursor === 0 || loading) return;
     const p = project, my = seq; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}&before=${cursor}`);
     const d = await loading; loading = null; if (my !== seq) return;
-    const f = chatFold(), first = kids().find(keyed) ?? tail();
+    // a row is drawn once every line after it is read, those the view has too: drawn line by line, each call stood as running for good, a decided card kept its buttons
+    const f = chatFold(), evs = d.lines.map((l, j) => f.line(l, d.cursor + j).add), first = kids().find(keyed) ?? tail(); have.forEach((l, j) => f.line(l, cursor + j));
     // B9: the row he reads (the first whose bottom is under the scroller's top, read now: he may have scrolled while the lines came) keeps its y
     const y = root.getBoundingClientRect().top, look = kids().find(li => keyed(li) && !li.hidden && li.getBoundingClientRect().bottom > y), was = look?.getBoundingClientRect().top;
-    d.lines.forEach((l, j) => { const r = f.line(l, d.cursor + j); if (r.add && !rows.has(r.add.key)) put(r.add, first); });
-    cursor = d.cursor; more.hidden = cursor === 0; empty();
+    for (const e of evs) if (e && !rows.has(e.key)) put(e, first);
+    have = [...d.lines, ...have]; cursor = d.cursor; more.hidden = cursor === 0; empty();
     if (look) root.scrollTop += look.getBoundingClientRect().top - was;
   }
   more.addEventListener('click', () => older());
