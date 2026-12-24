@@ -112,9 +112,10 @@ setup --apply` beside it) is taken the same way. No restart.
   its lanes as `L:` chips, its next stage (by its code, S3; a declared line without one is said whole) and why it has not started (the
   state of a lane open for it, else the lane that ran it last). No strip, track or action: it is an item, not a lane.
 - Runs: every running, queued and recent run as a tree (main session + subagents, Codex runs), tokens and context from the transcripts.
-  Running first (newest start first), then queued, then ended (latest end first). Columns `ran` (start to end, or to now while it
-  runs; `queued for` on a queued run) and `ended` (how long ago). Chips filter by state (running / queued / finished / failed),
-  kind (worker / check-in / helper / talk) and project, a box by lane, and the window of ended runs (2 h / 12 h / 24 h / all today);
+  Running first (stalled, slow, then the rest; newest start first in each), then the queue in fill order (project by project), then
+  ended (latest end first). The `age` column: how long it ran (start to end, or to now), how long ago it ended; how long a queued run
+  has waited. Chips filter by state (running / need a look / queued / finished / failed), kind (worker / check-in / helper) and
+  project, a box by lane, and the window of ended runs (2 h / 12 h / 24 h / all today);
   the view lives in the URL (`&state=`, `&kind=`, `&proj=`, `&lane=`, `&window=`).
 - Where the work is (run-closure S4, look C): every ended worker run carries its closure (`engine/lib/closure.mjs`, from the records
   and the cached `branches.json`; no git in a poll). Runs shows two columns after `lane · stage`: `ahead / behind` (its branch against

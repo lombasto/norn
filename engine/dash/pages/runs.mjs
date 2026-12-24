@@ -54,10 +54,10 @@ export const lookOf = n => runStateOf(n) === 'running' ? [URGENT[paceOf(n)] != n
 /** runs-look S1 (DIR-a-112): every status a root carries, the primary (its runStateOf) first, then 'look' when it needs one: a running run
  *  that needs a look is both, and counts under (and matches) both state chips */
 export const runShowsOf = n => [runStateOf(n), ...(lookOf(n).length ? ['look'] : [])];
-/** the order: live (stalled, slow, the rest; newest start first in each), then queued (longest waiting first: the fill order), then ended (latest end first) */
+/** the order: live (stalled, slow, the rest; newest start first in each), then queued (as the server sends them, queueorder.mjs's fill order: the sort is stable), then ended (latest end first) */
 export function runsOrder(roots) {
   const g = n => ({ running: 0, queued: 1 })[runStateOf(n)] ?? 2, t = x => isoMs(x) ?? 0, u = n => g(n) === 0 ? URGENT[paceOf(n)] ?? 2 : 0;
-  const key = n => g(n) === 0 ? -t(n.started ?? n.first) : g(n) === 1 ? t(n.queued) : -t(n.ended ?? n.last ?? n.started);
+  const key = n => g(n) === 0 ? -t(n.started ?? n.first) : g(n) === 1 ? 0 : -t(n.ended ?? n.last ?? n.started);
   return [...roots].sort((a, b) => g(a) - g(b) || u(a) - u(b) || key(a) - key(b));
 }
 const RUN_ID = /^RUN-(?:[a-z][a-z0-9]{0,15}-)?\d+$/;
@@ -373,7 +373,7 @@ export function runs(d, ctx) {
   // projects (when the tree spans more than one), the lane box
   const chips = (group, l, of) => filterChips(group, l.map(([k, t]) => ({ act: 'runs-show', data: { group, show: k }, text: t, n: all.filter(n => [of(n)].flat().includes(k)).length, on: v[group].has(k) })));
   const projs = [...new Set(all.map(n => n.project).filter(Boolean))].sort();
-  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order, then the runs that ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order${projs.length > 1 ? ', project by project' : ''}, then the runs that ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
   const bar = `<div class="filters runs-filters">${chips('state', RUNS_STATES, runShowsOf)}${chips('kind', RUNS_KINDS, runKindOf)}
     ${filterChips('window', RUNS_WINDOWS.map(([k, t]) => ({ act: 'runs-window', data: { window: k }, text: t, on: k === v.window, title: `the runs that ${endedIn(k)}` })))}
     ${projs.length > 1 ? chips('proj', projs.map(p => [p, p]), n => n.project) : ''}<input type="search" data-runs-lane aria-label="Filter by lane" placeholder="lane" value="${esc(v.lane)}">${help}</div>`;
