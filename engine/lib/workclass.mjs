@@ -43,8 +43,13 @@ export function workClass(d = {}, pol = {}) {
   return { class: 'implementation', basis: 'default' };
 }
 
-/** The class of a recorded run's start data: { class, basis, inferred } (stamped = class_basis on the record, or a class given at launch). */
+/**
+ * The class of a recorded run's start data: { class, basis, inferred }: the one its launch stamped (class_basis) or was given, else inferred.
+ * One stamp is not taken: "policy" on a stage with no agent. Only the executor can have given it, and a stage's executor says nothing (above), so
+ * such a run is read by the rule of today: nine builds stood on their records as reviews, and Spend said "Review 3 of 3 done" of three of them
+ */
 export function classOfRun(d = {}, pol = {}) {
-  if (d.class) return { class: d.class, basis: d.class_basis || 'given', inferred: false };
-  return { ...workClass(d, pol), inferred: true };
+  const byExecutor = d.class_basis === 'policy' && d.stage && !d.agent;
+  if (d.class && !byExecutor) return { class: d.class, basis: d.class_basis || 'given', inferred: false };
+  return { ...workClass({ ...d, class: undefined }, pol), inferred: !d.class };
 }

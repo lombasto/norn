@@ -12,6 +12,7 @@
 import { takesDwarf } from './crew.mjs';
 import { ctxRole } from './ctxlimit.mjs';
 import { runEndMs } from './runchain.mjs';
+import { classOfRun } from './workclass.mjs';
 
 export const RS = { a: 5, min: 8, runs: 10, lines: 2000, z: 1.96 };
 export const RS_BY = ['lane', 'config', 'dwarf'];
@@ -47,7 +48,7 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
   return runs.filter(r => r.kind === 'run' && ENDED.includes(r.state) && takesDwarf(r.data) && !(Date.parse(r.created) < since)).map(r => {
     const d = r.data, e = r.end || {}, k = key(r.project, r.id), s2 = !!d.brief_stats;
     return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, dwarf_id: d.dwarf ?? null, at: r.created ?? null, role: d.agent_role ?? ctxRole(d), agent_role: d.agent_role ?? null,
-      config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ?? null, brief_stats: d.brief_stats ?? null,
+      config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ? classOfRun(d).class : null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
       tokens: tokensOf(e), usd: usdOf(e), own_diff: e.own_diff ?? null, slop: e.slop ?? null,
       refusals: since_(refFrom, r) ? ref.get(k) || 0 : null, reds: s2 ? (r.history || []).filter(h => h.ev === 'red').length : null, redo_of: s2 ? d.redo_of ?? null : null,

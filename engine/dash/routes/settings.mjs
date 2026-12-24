@@ -79,9 +79,9 @@ export default cx => {
   }
   // RM-b-106 S12: what checkinNotJudged reads - the replay scores (the route reads the report first through readA: a lookup here) and the project's own executors
   const unjudgedOf = p => ({ scores: replayScoresOf(p.state), executors: p.executors });
-  // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun: the
-  // stamped class, else inferred), grouped by the model they ran on (the end record's resolved id, else the model the launch asked
-  // for), and whether the most used one differs from what the row names or resolves to. The records on fs.promises (stAsync).
+  // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun), grouped
+  // by the model they ran on (the end record's resolved id, else the model the launch asked for), and whether the most used one differs
+  // from what the row names or resolves to. The records on fs.promises (stAsync).
   // settings-speed S1: each class's last RAN_N models once per fold and settings version (an append makes a new fold, a save a new
   // version): the sort of every ended run was 7 ms of each warm GET live (2,500 runs)
   const RAN_N = 20, rowOf = (pol, c) => { const e = pol.executors?.[c] ?? {}; return { executor: e.executor ?? '', model: e.model ?? '', effort: e.effort ?? '' }; };

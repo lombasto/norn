@@ -50,6 +50,19 @@ test('classOfRun: a stamped run keeps its class; an old one is inferred and mark
   assert.ok(isFable({ model: 'claude-fable-5-2' }) && isFable({ executor: 'fable' }) && !isFable({ model: 'claude-opus-5-5' }));
 });
 
+// the rule above changed what a launch stamps; the builds that had run by then kept "review" on their records, and Spend went on with "Review 3 of 3 done · 100 % merged"
+test('classOfRun: a lane stage that only its agent CLI made a review on the record is read by the rule of today: a build in Spend; every other stamp stays', async () => {
+  const was = { kind: 'cli', executor: 'grok-astra', model: 'gpt-6.3-astra', effort: 'high', class: 'review', class_basis: 'policy' }, built = { ...was, stage: 'S3' };
+  for (const pol of [POL, {}]) assert.deepEqual(classOfRun(built, pol), { class: 'implementation', basis: 'default', inferred: false });
+  for (const d of [was, { ...built, agent: 'critic' }, { ...built, class_basis: 'given' }]) assert.deepEqual(classOfRun(d), { class: 'review', basis: d.class_basis, inferred: false });
+  const st = mkTmp('meta-cc-cli-'), run = runIn(st);
+  for (const stage of ['S3', 'S4']) run({ ...built, lane: 'water', stage }, 10, 'done', 1e6, 0);
+  run({ ...imp, lane: 'water', stage: 'S5' }, 11, 'done', 1e6, 0); run({ ...was, lane: 'water', stage: 'APPROACH-REVIEW', class_basis: 'stage' }, 11, 'done', 1e6, 0);
+  const items = Object.values(loadState(st).items), classes = classCost([{ project: 'x', items, dlvs: [], policy: POL }], { now: NOW, since: NOW - 7 * 86400000, sessions: onAccount(items) }), { renderTab } = await import('../engine/dash/ui.mjs');
+  const said = renderTab('spend', { parts: [spendPart(classes)], sub: 'work' }, { project: 'x', now: NOW }).match(/id="spend-class-kind">[^]*?<\/ol>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.deepEqual([...said.matchAll(/(Implementation|Review)[^·]*?(\d+ of \d+ done)/g)].map(m => `${m[1]} ${m[2]}`).sort(), ['Implementation 3 of 3 done', 'Review 1 of 1 done'], said);
+});
+
 test('the launcher stamps class + class_basis on the run record (start and queue share the fields); a Fable run gets the cost-class notice', () => {
   const st = mkTmp('meta-wc-'), wt = mkTmp('meta-wc-wt-');
   const base = { state: st, locksDir: path.join(st, 'locks'), executor: 'fake', kind: 'fake', lane: 'water', brief: path.join(wt, 'b.md'), worktree: wt, lock: false, tick: null,

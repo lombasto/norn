@@ -66,6 +66,14 @@ test('rows: the role is the start\'s agent_role when it holds one; a start witho
   assert.equal(missingOf([a, b]).agent_role, 1);
 });
 
+// nine builds on the CLI that the review row names were stamped "review" from that alone: the view compared them with the crew's reviews, not with its builds
+test('rows: the class is the one that Spend reads: a stage that only its agent CLI made a review on the record is an implementation; no class on the record is not recorded', () => {
+  const cls = data => runRows({ runs: [run({ data })] })[0].class, byCli = { class: 'review', class_basis: 'policy' };
+  assert.equal(cls(byCli), 'implementation');
+  assert.equal(cls({ ...byCli, class_basis: 'stage', stage: 'S3-REVIEW' }), 'review'); assert.equal(cls({ ...byCli, class_basis: 'given' }), 'review');
+  assert.equal(cls({ class: undefined }), null);
+});
+
 test('rows: redo_by, reds, scope refusals (not watch ones) and ask.run questions are counted per run, per project', () => {
   const a = run({ id: 'RUN-b-1', start: 1, history: [{ ev: 'red', ts: at(50), data: { dlv: 'DLV-b-1', gate: 'g', sha: 'abc' } }, { ev: 'red', ts: at(60), data: {} }] });
   const b = run({ id: 'RUN-b-2', start: 2, data: { redo_of: 'RUN-b-1' } }), c = run({ id: 'RUN-b-3', start: 3, data: { redo_of: 'RUN-b-1' } });
