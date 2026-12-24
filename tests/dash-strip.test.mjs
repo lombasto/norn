@@ -1,4 +1,4 @@
-// RM-18 S2 + stage NAV: the status strip of the three Norns (server stripOf -> /api/strip .strip): Urd landed today + last landed,
+// RM-18 S2 + stage NAV: the status strip of the three Norns (server stripOf -> /api/strip .strip): Urd landed by lanes today,
 // Verdandi running + parked, Skuld open questions + queued + next check-in; the rendered strip links running to Runs; its needs count opens
 // the controller window's inbox panel on Needs you (X2d; X2e: questions have no page).
 import test from 'node:test';

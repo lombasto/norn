@@ -61,7 +61,8 @@ export default cx => {
       weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(weekReset(m, live).iso),
       guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
   }
-  // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed today (deliverables.mjs landedSince),
+  // RM-18 S2: the strip's counts, one set per Norn. Urd = what the lanes landed today (deliverables.mjs landedSince; a pull request made by
+  // hand is no lane's: "0 landed today" stood there on a day with three merges, so the word says whose they are),
   // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the check-in (running: one that runs now, by the head
   // count's rule - a fresh heartbeat: the record of one that died says "running" until a tick looks at it; due: the latest time of the next,
   // as the last tick left it in the gate file, null = not known; paused: the check-ins of every project shown are. A paused project has no

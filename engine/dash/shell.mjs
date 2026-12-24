@@ -111,7 +111,7 @@ export function renderMore(tab, o = {}) {
 // ---- the status strip: the page project's n running (its cap, reserve and merge slot are the header's Workers box's: header-agents S6,
 // SPEC F7 - the strip never repeats them), usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count, the slop meter. Each
 // field shows "…" until /api/strip answers (index.html keeps the last answer while a newer one loads). Norn look: the three Norns -
-// Urd what was (landed today, usage spent), Verdandi what is (running, parked), Skuld what shall be (needs you, queued, next check-in).
+// Urd what was (landed by the lanes today, usage spent), Verdandi what is (running, parked), Skuld what shall be (needs you, queued, next check-in).
 // OVERVIEW-TRUTH (4): the strip names its scope - the counts are the page's project(s), the usage is the account's (every project)
 const WAIT = '<span class="mute">…</span>';
 const besideWeekly = (ms = []) => ms.map(x => ` · ${esc(x.label)} <b>${pct(x.pct)}</b>`).join('');   // model-limits S2e: each model reading after the weekly
@@ -143,7 +143,7 @@ export function renderStatus(s, ctx = {}) {
     slow = f.slow ? `<button type="button" class="lnk" data-act="cw-panel" data-id="inbox-speed" id="strip-slow" title="a dashboard speed budget is over: its row in the inbox says since when">${f.slow}</button>` : '';
   if (ctx.look === 'norn') {
     const part = (tone, name, html) => `<span class="np tone-${tone}"><b>${name}</b><span>${html}</span></span>`;
-    return `<div class="sstrip norns" id="status-strip" aria-label="Status"${scope}>${part('urd', 'Urd', `${st ? `${int(st.landed_today)} landed today · ` : ''}${f.usage}`)}`
+    return `<div class="sstrip norns" id="status-strip" aria-label="Status"${scope}>${part('urd', 'Urd', `${st ? `${int(st.landed_today)} landed by lanes today · ` : ''}${f.usage}`)}`
       + `${part('verd', 'Verdandi', `${link('runs', f.running)}${st ? ` · ${int(st.parked)} parked` : ''}${slop ? ` · ${slop}` : ''}${slow ? ` · ${slow}` : ''}`)}`
       + `${part('skuld', 'Skuld', `${needs}${st ? ` · ${int(st.queued)} queued` : ''} · ${f.checkin}`)}</div>`;
   }

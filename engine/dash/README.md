@@ -209,7 +209,7 @@ Norn (default; `engine/dash/norn/`: pixel kit, 9-slice panels, palette lock to `
 Norn vocabulary (display only; tab ids, routes, record kinds, paths and the CLI are unchanged): the bar is the same plain bar as
 classic (the Norn group frames left the bar in UX review 2); the title says Norn and the header shows the wordmark; empty lists show
 the empty-state art. In the Norn look the header's status strip is the strip of the three Norns (RM-18 S2), each part in its colour: Urd
-(landed today, usage), Verdandi (running, a link to Runs; parked; the slop meter, a link to Slop), Skuld (need you, opens the controller window's inbox panel; queued; the next check-in). The picked art is vendored in `norn/art/` (source + name map in
+(landed by the lanes today, usage), Verdandi (running, a link to Runs; parked; the slop meter, a link to Slop), Skuld (need you, opens the controller window's inbox panel; queued; the next check-in). The picked art is vendored in `norn/art/` (source + name map in
 its README). The classic look keeps the plain "norn" title and no art.
 
 ## Tests
