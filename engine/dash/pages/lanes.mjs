@@ -272,7 +272,7 @@ const haltRow = (h, ctx) => `<article class="lrow lhalt" id="halt-${esc(h.projec
 // order (a first run past place 3 needs --why), so it is the start order and its first startable row (plannedRows next, one per
 // project) is marked next
 const PLAN_HZ = [['now', 'now'], ['next', 'next'], ['none', 'no horizon'], ['later', 'later']], hzOf = r => (PLAN_HZ.some(h => h[0] === r.horizon) ? r.horizon : 'none');
-const PLAN_ORDER = 'in start order: horizon now first, then the roadmap\'s order. Not queued: the controller or a check-in starts a stage, unless it waits on a person or another home; a first run past place 3 needs a why';
+const PLAN_ORDER = 'in start order: horizon now first, then the roadmap\'s order. Not queued: Norn queues the next stage of a finished plan; the controller or a check-in starts any other, unless it waits on a person or another home; a first run past place 3 needs a why';
 // what decides the order of the group under it. A queued lane of Waiting stands at its place in the fill order, any other where the answer has it
 // (lanes.mjs sortLanes): eleven lanes with nothing queued stood under "in fill order" for two days (23 December)
 const orderLine = w => `<p class="lorder small mute">${esc(w)}</p>`, FILL_ORDER = 'in fill order: a fix for a red main, then priority (landing first), then oldest';
