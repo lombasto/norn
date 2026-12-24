@@ -286,7 +286,7 @@ function indexLines(rows, root) {
 const idOf = p => createHash('sha1').update(key(p)).digest('hex').slice(0, 10);
 
 // ---------- sessions + daily cost ----------
-/** the sessions of project p on one day of this PC (YYYY-MM-DD) from runs.jsonl (every run that started) + the chat thread's process starts:
+/** the sessions of project p on one day of this PC (YYYY-MM-DD) from runs.jsonl (every run that started) + the chat thread's processes that were asked something:
  * [{ run?, kind: worker | checkin | chat, family, executor, agent, tick }] */
 export function sessionsOn(state, p, day = localDay(Date.now())) {
   const out = [];
@@ -301,10 +301,15 @@ export function sessionsOn(state, p, day = localDay(Date.now())) {
     out.push({ run: it.id, kind: d.kind === 'checkin' ? 'checkin' : 'worker', family: fam, executor: ex, agent: d.agent ?? null, tick: d.tick_class || 'major', role: roleOfSpec(d), memory: d.memory !== 'off' });
   }
   const segEx = new Map();   // RM-b-106 S1: a chat process is counted under its segment's executor (the segment line names it; a typed one's family by its entry)
+  // it loads its files with its first request (the first session or turn line after its start), on that day; one an open window only keeps warm loads none
+  let warm = null;
   for (const l of (readText(threadFile(state)) || '').split('\n')) {
     let j; try { j = JSON.parse(l); } catch { continue; }
     if (j?.kind === 'segment') segEx.set(j.n, j.executor);
-    if (j?.kind === 'start' && localDay(j.ts) === day) { const ex = segEx.get(j.seg) ?? null; out.push({ kind: 'chat', family: ex && harnessOf(ex, p?.executors?.[ex]), executor: ex, agent: null, tick: null }); }
+    if (j?.kind === 'start') warm = j;
+    if (!warm || (j?.kind !== 'session' && j?.kind !== 'turn')) continue;
+    if (localDay(j.ts) === day) { const ex = segEx.get(warm.seg) ?? null; out.push({ kind: 'chat', family: ex && harnessOf(ex, p?.executors?.[ex]), executor: ex, agent: null, tick: null }); }
+    warm = null;
   }
   return out;
 }

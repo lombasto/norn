@@ -165,7 +165,10 @@ test('"today" is the day of this PC: the evening counts with its morning, the ni
   try {
     const f = fx(), start = iso => record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin', tick_class: 'minor' } }, { now: () => new Date(iso), run: null });
     for (const iso of ['2026-12-23T05:00:00Z', '2026-12-23T06:17:00Z', '2026-12-23T18:00:00Z', '2026-12-24T01:05:00Z', '2027-03-14T17:00:00Z']) start(iso);   // 22 Dec 23:00; 23 Dec 00:17, 12:00, 19:05
-    w(threadFile(f.state), JSON.stringify({ kind: 'start', ts: '2026-12-24T00:30:00Z' }) + '\n');   // the chat, 23 Dec 18:30
+    // the chat: started 22 Dec 23:50, first asked 23 Dec 18:30; then two processes an open window keeps warm: nobody asked them, so they loaded no file ("9 sessions" stood
+    // on a day with 5 check-ins and 4 such starts)
+    const chat = (kind, ts) => ({ kind, ts, seg: 1, ...(kind === 'start' ? { executor: 'claude' } : {}) });
+    w(threadFile(f.state), [chat('start', '2026-12-23T05:50:00Z'), chat('session', '2026-12-24T00:30:00Z'), chat('turn', '2026-12-24T00:31:00Z'), chat('turn', '2026-12-24T00:40:00Z'), chat('start', '2026-12-24T01:00:00Z'), chat('start', '2026-12-24T01:02:00Z')].map(l => JSON.stringify(l) + '\n').join(''));
     const at = now => instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse(now) }), v = at('2026-12-24T01:26:00Z'), loads = x => byName(x.rows, 'repo/CLAUDE.md').loads_day;
     assert.deepEqual([v.day, v.sessions], ['2026-12-23', 4]); assert.match(formatInstructions(v), /^Instructions of kestrel - 2026-12-23: .* loaded today by 4 session\(s\)/);
     assert.equal(loads(v), 0.14, 'the 22nd is one of the seven days before: 1 session / 7');
