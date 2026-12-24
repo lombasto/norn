@@ -117,12 +117,19 @@ test('the header: the cog links Settings, the check-ins status line, the worker 
   } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; }
 });
 
-test("agentSessions: the Claude Code and Codex CLI sessions on the machine, Norn's apart from the others; one per process tree; the desktop app is not a session", () => {
+test("agentSessions: the Claude Code and Codex CLI sessions on the machine, Norn's apart from the others; one per process tree; the desktop apps and their helpers are not sessions", () => {
   assert.equal(agentOf({ name: 'claude.exe', cmd: 'C:\\u\\x\\.local\\bin\\claude.exe -p' }), 'claude');
   assert.equal(agentOf({ name: 'node.exe', cmd: 'node C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js' }), 'claude');
   assert.equal(agentOf({ name: 'Claude.exe', cmd: '"C:\\u\\x\\AppData\\Local\\AnthropicClaude\\app-1.0\\Claude.exe"' }), null, 'the desktop app');
   assert.equal(agentOf({ name: 'codex', cmd: '/usr/bin/codex exec' }), 'codex'); assert.equal(agentOf({ name: 'node', cmd: 'node /x/@openai/codex/bin/codex.js' }), 'codex');
   assert.equal(agentOf({ name: 'node.exe', cmd: 'node server.mjs' }), null);
+  // both apps from the Microsoft Store, open with no session in them: the header counted "outside Norn: Claude 1, Codex 2" for as long as they were open
+  assert.equal(agentOf({ name: 'claude.exe', cmd: '"C:\\Program Files\\WindowsApps\\Claude_19.1.0.0_x64__abc\\app\\claude.exe" ' }), null, 'the Claude app');
+  const codex = '"C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1.0.0_x64__abc\\app\\resources\\codex.exe" -c features.x=true';
+  assert.equal(agentOf({ name: 'codex.exe', cmd: `${codex} app-server --analytics-default-enabled -c features.y=true` }), null, 'the Codex app\'s server');
+  assert.equal(agentOf({ name: 'codex.exe', cmd: `${codex} -c "login=\\"chatgpt\\"" exec-server --concurrent-requests 32` }), null, 'and its other one');
+  assert.equal(agentOf({ name: 'node', cmd: 'node /x/@openai/codex/bin/codex.js app-server' }), null, 'an editor\'s, started through npm');
+  assert.equal(agentOf({ name: 'codex.exe', cmd: `${codex} exec "look at the app-server"` }), 'codex', 'a session whose words name one');
   const procs = [
     { pid: 10, ppid: 1, name: 'node.exe', cmd: 'node engine/bin/supervisor.mjs' },        // a Norn run's supervisor
     { pid: 11, ppid: 10, name: 'claude.exe', cmd: 'claude -p' },                           // its executor: Norn's
