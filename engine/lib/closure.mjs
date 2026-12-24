@@ -13,7 +13,7 @@
 //   off-main          own commits not on main, no PR / run / pushed deliverable has them, no drop ruling                        triangle, red
 //   carried           own commits not on main, something carries them (a live run on the lane / worktree, an open PR,   arrow in a ring, blue
 //                     a deliverable awaiting merge whose branch origin has, a later run whose start chains from this run's end commit)
-//   waits-for-review  ended without DONE, no acted review, its work not on main (branches.mjs runOnMain)                 words only
+//   waits-for-review  ended without DONE, no acted review, its lane not archived, its work not on main (branches.mjs runOnMain)   words only
 //   closed            made no commit (of its own), or all own commits on main; reviewed, DONE or landed; no dirt         check in a ring, green
 //   unknown           no start commit recorded (or no git facts for it yet): what closed would be, never green          words only
 // Green by the scan needs `own` (the run's recorded range), never the branch's ahead count: a run stopped before it did anything reads
@@ -22,7 +22,7 @@
 // is lanestate.mjs laneState, not a closure.
 // S3 (SPEC 2.4): unclosedWork(view) - the standing check over branchesView: every branch and worktree whose work nothing carries, and
 // every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
-import { normRepo } from './records.mjs';
+import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
@@ -85,7 +85,7 @@ function indexOf(items) {
   const desc = xs => xs.sort((a, b) => num.get(b) - num.get(a)), asc = xs => xs.sort((a, b) => num.get(a) - num.get(b));
   byLane.forEach(desc); byWt.forEach(desc); byLaneStage.forEach(m => m.forEach(asc));
   const ix = { all, num, pos, wk, byId, byLane, byWt, byLaneStage, endedAsc: asc(runs.filter(r => ENDED.includes(r.state))),
-    lanes: firstBy(all, i => (i.kind === 'lane' ? i.data?.name : undefined)), cited: null };
+    lanes: new Map(all.filter(i => i.kind === 'lane').map(l => [l.id, l])), cited: null };
   if (memo) INDEX.set(items, ix);
   return ix;
 }
@@ -165,11 +165,12 @@ function carrierOf(r, { ix, branch, dlvs, live, rows }) {
 
 /**
  * runClosure(run, { items (loadState().items, object or array), facts (branches.json), rows (branchesView rows), dlvs (deliverable records),
- * now, live (Set of live run ids, optional: a running / queued record counts as live anyway), cited (actedOn(items), optional) }) ->
+ * now, live (Set of live run ids, optional: a running / queued record counts as live anyway), cited (actedOn(items), optional), home
+ * (homeOf(state); null = a solo dir) }) ->
  * { state, mark, words, why, reviewed, followed, own, branch, worktree, carried_by, checked_at } | null (the run has not ended).
  */
 const NO_CARRIER = 'no pull request, no run - open a pull request, or drop them';
-export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = [], now = Date.now(), live = null, cited = null } = {}) {
+export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = [], now = Date.now(), live = null, cited = null, home = null } = {}) {
   if (!run || !ENDED.includes(run.state)) return null;
   const ix = indexOf(items), rk = reviewKind(run, citedOf(ix, { cited })), rh = lastEv(run, ['review']);
   const reviewed = { kind: rk, by: rh ? rh.run ?? rh.by ?? null : null, refs: run.review?.refs || [] };
@@ -198,8 +199,11 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (offMain && !carried_by) return out('off-main', `${plural(own.n, 'commit')} not on main: ${local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : NO_CARRIER}`);
   if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main: ${carried_by.words}`);
   // merge-credit MC1-r2: work on main (branches.mjs runOnMain, the one answer) landed: nothing to review
-  if (!done && rk !== 'acted') { const on = runOnMain(facts?.runs?.[run.id], run); return on ? out('closed', on)
-    : followed.kind === 'resumed' ? out('carried', `goes on as ${followed.id}`) : out('waits-for-review', 'waits for review'); }   // resumed: its next session has the work, and nobody reviews this one (84 hand-offs read "waits for review" till their merge, 82 min at the median)
+  if (!done && rk !== 'acted') {
+    const on = runOnMain(facts?.runs?.[run.id], run); if (on) return out('closed', on);
+    if (followed.kind === 'resumed') return out('carried', `goes on as ${followed.id}`);   // its next session has the work, and nobody reviews this one (84 hand-offs read "waits for review" till their merge, 82 min at the median)
+    if (ix.lanes.get(laneIdIn(run.data?.lane, home?.id))?.state !== 'archived') return out('waits-for-review', 'waits for review');   // nobody comes back to a run of an archived lane
+  }
   if (own.on_main === 'none') return out('closed', run.data.base === (run.end?.head ?? facts?.runs?.[run.id]?.left) ? 'made no commit' : 'made no commit of its own');   // its only commits merged main in
   if (own.on_main === 'yes') return out('closed', `${plural(own.n ?? 0, 'commit')} on main${own.took?.pr ? `, taken by PR #${own.took.pr}` : own.took?.sha ? `, taken by ${own.took.sha.slice(0, 8)}` : own.how ? ` (${own.how})` : ''}`);
   // the run's own end speaks until a scan has read it, as on the lane row (dlvmerge.mjs ownSays)

@@ -109,6 +109,19 @@ test('an unreviewed stopped run reads waits-for-review; a review whose refs name
   assert.equal(close(self, { items: { ...items(self), 'DEC-9': dec }, facts: f }).state, 'closed');
 });
 
+// two stopped runs of early December, their lanes archived since, read "waits for review" for good: nobody comes back to them
+test('a run whose own lane is archived waits for no review: what git knows of its work stands there', () => {
+  const lane = (id, state) => ({ id, kind: 'lane', state, data: { name: 'x' }, history: [] }), home = { id: 'b', bare_home: null };
+  const says = (r, lanes, f, ctx) => { const c = close(r, { items: items(r, ...lanes), facts: facts(f), ...ctx }); return `${c.state}: ${c.words}`; };
+  const early = run('RUN-30', { base: null, review: { data: { refs: ['RUN-30'] } } }), none = run('RUN-31', { head: B }), gone = lane('L:x', 'archived');
+  assert.equal(says(early, [gone], {}), 'unknown: start commit not recorded');
+  assert.equal(says(none, [gone], { 'RUN-31': { own: 0, on_main: 'none' } }), 'closed: made no commit');
+  for (const s of ['active', 'parked']) assert.equal(says(early, [lane('L:x', s)], {}), 'waits-for-review: waits for review', s);
+  // two homes, a lane of the same name in each: the run's own lane decides, whichever stands first in the records
+  assert.equal(says(early, [lane('L:a/x', 'archived'), lane('L:b/x', 'active')], {}, { home }), 'waits-for-review: waits for review');
+  assert.equal(says(early, [lane('L:a/x', 'active'), lane('L:b/x', 'archived')], {}, { home }), 'unknown: start commit not recorded');
+});
+
 test('a run with no base reads unknown and is never green', () => {
   const r = run('RUN-40', { base: null, review: acted });
   const c = close(r, { items: items(r), facts: facts({ 'RUN-40': { own: 0, on_main: 'none' } }), rows: [branchRow({ ahead: 0, merged: true })] });
