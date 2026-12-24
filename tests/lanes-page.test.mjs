@@ -156,6 +156,9 @@ test('the PR track: done -> PR -> merged (-> installed for an install target, c3
   // RM-b-69 S3: a dropped delivery: the word, muted, no pip filled
   const dr = track({ step: 'dropped', install: false, pr: 8, url: 'https://example.invalid/pr/8' });
   assert.equal((dr.match(/<i class="on/g) ?? []).length, 0); assert.match(dr, /aria-label="PR track: dropped"/); assert.ok(dr.includes('<span class="small mute">dropped</span>'));
+  // 24 December: "the owner gave this work up" stood on every dropped delivery: a check-in had dropped two of the three on record, the controller the third
+  assert.match(dr, / title="dropped: this work was given up - it will not land">/);
+  assert.match(page(), /<details class="lhelp">[^]*Dropped work \(given up\) reads dropped[^]*<\/details>/, 'the ? popover');
   // superseded: other work carries it - its own word, never "dropped" (given up) and no merged pip of its own
   const su = track({ step: 'superseded', install: false, pr: null, url: null });
   assert.equal((su.match(/<i /g) ?? []).length, 0); assert.match(su, /aria-label="PR track: superseded" title="superseded: other work carries it[^"]*"><span class="small mute">superseded<\/span>/);
