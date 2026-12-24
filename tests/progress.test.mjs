@@ -295,6 +295,13 @@ test('a run lost after 20 min and closed by the sweep 10 h later ran for 20 min,
   assert.deepEqual([runProgress(runs['RUN-2'], { runs, brief: FIVE, now: T0 + 10 * 60000 }).pace].map(p => [p.sessions, p.elapsed_min]), [[2, 30]]);
 });
 
+test('an ended run is explained by its own time only: a mail sent after its end and the CPU of the moment its drawer opens are no reason; both are for a running run', () => {
+  const d = { kind: 'worker', lane: 'demo', stage: 'S1', agent: 'implementer' }, mail = (id, m) => ({ id, kind: 'mail', created: iso(m), data: { to: 'lane:demo', subject: 'one more item' } }), mails = [mail('MAIL-1', 30), mail('MAIL-2', 90)];
+  const reasons = r => runProgress(r, { runs: { 'RUN-1': r }, brief: FIVE, mails, cpu: 96, now: T0 + 120 * 60000 }).slow.reasons;
+  assert.deepEqual(reasons(ended('RUN-1', iso(0), iso(60), d)), ['1 mail added scope (MAIL-1)']);
+  assert.deepEqual(reasons(run('RUN-1', { created: iso(0), data: d })), ['the machine is at 96 % CPU', '2 mails added scope (MAIL-1, MAIL-2)']);
+});
+
 // lane-state S4a (PLAN 2.3 rule 6): RUN-b-1472, 30 min old, read 5 h 07 min - an earlier round's minutes and a queue entry's wait
 const S13 = { kind: 'worker', lane: 'demo', stage: 'S13', agent: 'implementer' };
 const entry = (id, state, created, data) => ({ id, kind: 'run', state, created, updated: iso(-30), history: [], data });

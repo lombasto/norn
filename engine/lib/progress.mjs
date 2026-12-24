@@ -16,7 +16,8 @@
 //              running now (testRunning: an open test call in the transcript, else a live test process under the run's pid); a run in
 //              one long test reads "running a test for 17 min, limit 25 min", not stalled; a run waiting on its foreground subagents
 //              (an open Agent / Task call) reads "delegating (n subagents)", and its subagents' moves and tests count as its own
-//   why slow   the share of the last hour in test runs, the same test re-run k times, the machine's CPU, hand-offs, mails that added scope
+//   why slow   the share of the last hour in test runs, the same test re-run k times, the machine's CPU (now: a running run's
+//              only), hand-offs, mails that added scope while it ran
 //   alarms     guard.mjs's runaway / over-handoff / tool-spam flags as what they mean, their numbers and what the owner can do
 // Lane feed-activity (RM-36, engine/dash/activity.mjs) folds the same transcript for the feed drawer's activity view; when both are on
 // main the tool-call fold here can be its activityAdd (NOTES of lane run-progress).
@@ -369,9 +370,10 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
   const sess = sessionsOf(run, runs), first = sess[0], live = run.state === 'running', waits = NEVER_RAN.includes(run.state);
   const { mine, waiting, live: subLive } = ownSubs(run, work, subs), works = [work, ...mine.map(s => s.work)], deleg = waiting.length > 0;
   const subLast = subLive.map(s => s.last).filter(Boolean).sort().at(-1) ?? null;
-  // a mail to the lane since the chain started is a slow reason (scope it added), never an item; a check-in has no brief Scope: none
-  const plan = briefPlan(brief), added = run.data?.kind === 'checkin' ? [] : mails.filter(m => Date.parse(m.created) >= Date.parse(first.created)).sort((a, b) => num(a.id) - num(b.id));
-  const end = live ? now : runEndMs(run) || now, at = typeof notes_at === 'string' ? Date.parse(notes_at) : notes_at;
+  const plan = briefPlan(brief), end = live ? now : runEndMs(run) || now, at = typeof notes_at === 'string' ? Date.parse(notes_at) : notes_at;
+  // a mail to the lane while the chain ran is a slow reason (scope it added), never an item; a later one is not this run's (RUN-821 ended on 5 December
+  // and read "2 mails added scope", both of 17 December). A check-in has no brief Scope: none
+  const during = m => Date.parse(m.created) >= Date.parse(first.created) && Date.parse(m.created) <= end, added = run.data?.kind === 'checkin' ? [] : mails.filter(during).sort((a, b) => num(a.id) - num(b.id));
   const own = live && Number.isFinite(at) && at >= Date.parse(first.created) ? notes : '', rec = live || waits ? null : run.end?.stated ?? null, stages = laneStages(runs, run.data?.lane);
   // an ended run's items are the stated lines of its stage's notes section, shown only while they still count as its record does (a
   // later round writes a new section under the same stage); no evidence guess is added after the end
@@ -413,11 +415,11 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
   for (const x of tests) runsOf.set(x.key, (runsOf.get(x.key) || 0) + 1);
   const [rk, rn] = [...runsOf].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
   const span = end - from >= 3300000 ? 'the last hour' : `its ${fmtMin(mins(end - from))}`;
-  const why = [ts >= 0.2 ? `${pctOf(ts)} of ${span} in test runs` : null, Number.isFinite(cpu) && cpu >= 85 ? `the machine is at ${Math.round(cpu)} % CPU` : null,
+  const why = [ts >= 0.2 ? `${pctOf(ts)} of ${span} in test runs` : null, live && cpu >= 85 ? `the machine is at ${Math.round(cpu)} % CPU` : null,
     rn >= 3 ? `the same ${/\.test\.|test_|_test\./.test(rk) ? (rk.includes(' ') ? 'test files' : 'file') : 'test'} re-run ${rn} times (${String(rk).slice(0, 60)})` : null,
     handoffs ? `${handoffs} hand-off${handoffs === 1 ? '' : 's'} (each new session re-reads the brief and the code)` : null,
     added.length ? `${added.length} mail${added.length === 1 ? '' : 's'} added scope (${added.map(m => m.id).join(', ')})` : null].filter(Boolean);
-  const slow = { test_share: ts, repeats: rn >= 3 ? { key: rk, n: rn } : null, cpu: Number.isFinite(cpu) ? Math.round(cpu) : null, reasons: why,
+  const slow = { test_share: ts, repeats: rn >= 3 ? { key: rk, n: rn } : null, reasons: why,
     line: why.length ? `${state === 'on track' || deleg ? 'time goes to' : state}: ${why.join('; ')}` : null };
   const moving = !!testing || (!!moved && Date.parse(moved) >= now - stall_min * 60000) || (deleg && subQuiet !== null && subQuiet < stall_min);
   const alarms = guard.map(g => ({ id: g.id, state: g.state, ...alarmWords(g, { test_share: ts, ctx, moving, stall_min }) }));
