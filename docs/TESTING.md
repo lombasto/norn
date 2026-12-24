@@ -210,6 +210,9 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   but is a leaf: what it re-exports is not pulled in. One a test imports itself (`from pkg import B`) is walked as usual. Each source
   lists its tests nearest first. Every test row says `basis: 'inferred'` (static imports); `measured` is kept for a coverage report,
   not built. impact.json carries the graph's commit (`graph`), or `graph: { na: why }` when the graph cannot be had.
+- **Covered, not covered.** The two counts of `norn tests index` and of the Impact view are of source files: code alone, no file that
+  holds tests itself, no helper of a test, no fixture. A doc or a picture a test reads is in `sources`, so it can be picked, and is
+  not counted.
 - **Commands per group.** pytest: one `<python> -m pytest <node ids>` per pytest root (the folder of the nearest pytest.ini /
   pyproject.toml / tox.ini / setup.cfg). `<python>` is the project's own interpreter: the first word of its merge gate command when
   that is a python, else its `.venv`'s, else the `python` on PATH; the output says which (`pytest runs on ... (from ...)`). cargo: `cargo test -p <crate>` with `--test <x>` for an integration test, `--bin <x>`,

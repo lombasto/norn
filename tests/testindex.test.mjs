@@ -89,6 +89,12 @@ test('RM-a-55 buildIndex: one index - node cases carry runner node:test, a pytes
   assert.deepEqual([na.impact.graph, na.impact.suite, na.cases.cases.length], [{ na: 'norn-code is not built' }, 'node:test', 5]);
 });
 
+// of the 55 files norn's page named, 9 held cargo tests and 28 were fixtures (2026-12-24)
+test('"not covered by any test" names source files alone: no file that holds tests, no helper of a test, no fixture', () => {
+  const w = world(), part = { cases: [], files: {}, tests: { 'rs/src/calls.rs': { runner: 'cargo', basis: 'inferred', dir: 'rs' } }, sources: {}, uncovered: ['py/lone.py', 'py/tests/helper.py', 'tests/fixtures/graph/x.py'], graph: { commit: 'c'.repeat(40), tree: 't'.repeat(40) }, partial: [] };
+  assert.deepEqual(buildIndex({ ix: repoIndex(w.repo), tests: ['tests/two.test.mjs'], code: ['engine/c.mjs', 'engine/d.mjs', 'rs/src/calls.rs'], sha: 'abc', graph: part }).impact.uncovered, ['engine/d.mjs', 'py/lone.py']);
+});
+
 test('T2 pickRun: the new impact.json leaves the light pick unchanged (static deps include every direct import); times.json orders it fastest-first', () => {
   const w = world(), changed = ['engine/a.mjs', 'engine/b.mjs', 'engine/c.mjs'];
   const before = pickInRepo(w.repo, w.state, 'light', changed);
@@ -175,6 +181,10 @@ test('T6 impact part: per test file what it reaches and is the sole guard of; th
   assert.deepEqual(im.files[0].areas, [['engine', 2]]);
   assert.deepEqual(im.uncovered, ['engine/d.mjs']);
   assert.deepEqual(im.impact.sources, ['engine/a.mjs', 'engine/b.mjs', 'engine/c.mjs'], 'the existing Impact fields stay');
+  const f = path.join(w.state, 'tests', 'impact.json'), map = w.read('impact.json');
+  fs.writeFileSync(f, JSON.stringify({ ...map, sources: { ...map.sources, 'docs/p.md': ['tests/two.test.mjs'], 'docs/p.png': ['tests/two.test.mjs'] } }));
+  const { covered, sources } = testsPart(w.state, 'impact', {}).impact;
+  assert.deepEqual([covered, sources.length], [3, 5], 'a doc and a picture a header names can be picked: no source file the suite covers');
 });
 
 test('T7 runtime part: per case its median and max over the last 7 days, for outliers()', () => {
@@ -266,7 +276,7 @@ test('impact: a stored pass whose reads name a doc gives doc -> test (recorded, 
   res('c', { at: now, file: 'tests/gone.test.mjs', reads: { files: { 'docs/q.md': 'h' }, dirs: {} } });
   const r = w.norn('index');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /1 non-code files with recorded readers/);
+  assert.match(r.stdout, /; 3 source files covered, 1 not; [^\n]*1 non-code files with recorded readers/);
   const im = w.read('impact.json');
   assert.deepEqual(im.sources['docs/p.md'], ['tests/one.test.mjs']);
   assert.deepEqual(im.recorded, { 'docs/p.md': { 'tests/one.test.mjs': { basis: 'recorded', key: 'a'.repeat(40), at: now } } });

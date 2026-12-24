@@ -56,10 +56,10 @@ test('T5 the test detail: its runs newest first, its file\'s sole-guard sources,
 });
 
 test('T6 Impact: test files by reach and sole guard (the list expands in place); the sources no test reaches, each opens in the viewer', () => {
-  const impact = { at: '2026-11-22T09:12:00Z', sha: '1a2b3c4', suite: 'node:test', sources: ['engine/lib/a.mjs', 'engine/lib/b.mjs'] };
+  const impact = { at: '2026-11-22T09:12:00Z', sha: '1a2b3c4', suite: 'node:test', covered: 2, sources: ['docs/p.md', 'engine/lib/a.mjs', 'engine/lib/b.mjs'] };
   const files = [{ file: 'tests/records.test.mjs', reaches: 41, sole: ['engine/lib/a.mjs'], areas: [['engine/lib', 38], ['engine/dash', 3]] }, { file: 'tests/sync.test.mjs', reaches: 35, sole: [], areas: [['engine/lib', 35]] }];
   const h = tests(base({ sub: 'impact', impact, lanes: [], picked: null, files, uncovered: ['engine/lib/c.mjs'] }), { now: Date.parse('2026-11-22T12:00:00Z') });
-  assert.match(h, /id="tests-impact-pick"/, 'the pick form stays');
+  assert.match(h, /id="tests-impact-pick"[^]*<option value="docs\/p\.md">[^]*id="tests-impact-out">2 source files are covered by the suite: pick one, or a lane\.</, 'the pick form stays: a doc can be picked, and is not counted');
   assert.match(h, /Test files by what they protect <span class="mute small">impact map at 1a2b3c4, 09:12/);
   assert.match(h, /data-label="reaches" class="num">41<\/td><td data-label="sole guard of" class="num"><details class="tsole"><summary>1<\/summary><div><button[^>]*data-file="engine\/lib\/a\.mjs"[^]*engine\/lib \(38\), engine\/dash \(3\)/);
   assert.match(h, /tests\/sync\.test\.mjs[^]*data-label="sole guard of" class="num">0<\/td>/);
@@ -121,7 +121,7 @@ test('every time on the page is the reader\'s: at 20:00 in UTC-6 an index of 01:
     assert.match(suite, /index at abc123, 19:01 · last, median and runs/);
     assert.match(suite, /id="tests-case-runs"><li><span class="small mute">19:01<\/span>/);
     assert.match(suite, /id="tests-case-ci"><li><span class="small mute">12-21 14:00<\/span>/);
-    const impact = page({ sub: 'impact', impact: { at, sha: '1a2b3c4', suite: 'node:test', sources: ['engine/lib/a.mjs'] }, lanes: [], picked: null, files: [], uncovered: [] });
+    const impact = page({ sub: 'impact', impact: { at, sha: '1a2b3c4', suite: 'node:test', covered: 1, sources: ['engine/lib/a.mjs'] }, lanes: [], picked: null, files: [], uncovered: [] });
     assert.match(impact, /from impact\.json \(19:01, 1a2b3c4\)/);
     assert.match(impact, /impact map at 1a2b3c4, 19:01 · per test file/);
     assert.match(page({ sub: 'runtime', rows: [], words: '', settings: [], medians: [], case_days: 7, ci_main: { run: 12, sha: '12abcdef99', branch: 'main', at: '2026-12-21T20:00:00Z', cases: 2, ms: 12, fails: 0, slow: [], files: [] } }), /run 12 · 12abcdef9 · 12-21 14:00 · 2 cases/);

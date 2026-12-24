@@ -11,6 +11,8 @@
 //                `// reads:` header matches lists that test too (DEC-a-648: `norn tests for .github/workflows/pr.yml`); a reads edge is
 //                kept off code files and out of `uncovered` - it is a read, not coverage (impactOf). pytest / cargo: the code graph's import reach
 //                (testimpact.mjs), nearest test first; graph = the graph's { commit, tree }, or { na: why } when it cannot be had.
+//                uncovered holds source files alone (isCode): no file that holds tests itself, no helper of a test, no fixture. sources
+//                keeps the docs and pictures a test reads, so that they can be picked; a count of covered source files leaves them out.
 //                NORN-IMPACT-READS: a non-code file a fresh stored pass recorded reading (testcache recordedReads, DEC-a-658) lists that test
 //                too, as a read edge like a header's; recorded = { file: { test: { basis: 'recorded', key, at } } } says which edges these are.
 //                Every test row's basis is 'inferred' (static: imports, not a coverage run).
@@ -96,6 +98,8 @@ export function scanCases(file, text) {
 }
 
 const isSource = f => !f.startsWith('tests/') && !/(^|\/)fixtures\//.test(f);
+/** a source file, as "covered by the suite" and "not covered by any test" count them (199 of norn's 612 "covered source files" were docs, pictures and workflows: 2026-12-24) */
+export const isCode = f => isSource(f) && classify(f) === 'code';
 /** impact.json's body: per source file the test files whose static deps reach it, and per non-code file (classify: null - a workflow, a
  *  doc) the tests whose `// reads:` header declares it; uncovered = the code files (code) no test's deps reach. A reads edge is no
  *  coverage of code: it never lands on a code file, and uncovered is taken from the deps alone (lint / layout declare `**`) */
@@ -134,7 +138,7 @@ export function buildIndex({ ix, tests, code = [], log = [], sha = null, now = D
   const runners = [...new Set([...(tests.length ? ['node:test'] : []), ...Object.values(gp?.tests ?? {}).map(r => r.runner)])].sort((a, b) => RUNNERS.indexOf(a) - RUNNERS.indexOf(b));
   const impact = { at, sha, suite: runners.join(' + ') || node.suite, sources: Object.fromEntries(Object.entries(sources).sort(([a], [b]) => a.localeCompare(b))), recorded: node.recorded,
     tests: { ...Object.fromEntries([...tests].sort().map(t => [t, { runner: 'node:test', basis: 'inferred', dir: '.' }])), ...(gp?.tests ?? {}) },
-    uncovered: [...new Set([...node.uncovered.filter(f => !(f in sources)), ...(gp?.uncovered ?? [])])].sort(),
+    uncovered: [...new Set([...node.uncovered.filter(f => !(f in sources)), ...(gp?.uncovered ?? [])])].filter(f => isCode(f) && !gp?.tests[f]).sort(),
     ...(graph ? { graph: gp ? { ...gp.graph, ...(gp.partial.length ? { partial: gp.partial } : {}) } : { na: graph.na } } : {}) };
   const held = { files: { ...files, ...(gp?.files ?? {}) }, cases: [...cases, ...(gp?.cases ?? [])] };
   return { cases: { at, sha, ...held }, impact, times: { at, sha, tests: held.cases.length, test_files: Object.keys(held.files).length, ...timesOf(log, tests) } };

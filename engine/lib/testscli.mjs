@@ -14,7 +14,7 @@ import { advisory, crossings, placeOf, placeText } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
 import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE, TIMES_FILE } from './testtimes.mjs';
 import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads, redLines, endLogs } from './testcache.mjs';
-import { buildIndex, writeIndex, median, CASES_FILE } from './testindex.mjs';
+import { buildIndex, writeIndex, median, isCode, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
 import { graphAt } from './codegraph.mjs';
 import { testsPolicy, pickInRepo, policyWords, BROWSER_SKIP_ENV } from './testpolicy.mjs';
@@ -184,8 +184,8 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     const idx = buildIndex({ ix: repoIndex(repo), tests, code, log: cacheLog(cacheDirOf(w.state)), sha: sha(), graph, recorded: recordedReads(cacheDirOf(w.state), tests) });
     writeIndex(dir, idx);
     const n = Object.keys(idx.cases.files).length, by = RUNNERS.map(r => [r, idx.cases.cases.filter(c => c.runner === r)]).filter(([, cs]) => cs.length).map(([r, cs]) => `${cs.length} ${r}`).join(', ');
-    print({ cases: idx.cases.cases.length, files: n, covered: Object.keys(idx.impact.sources).length, uncovered: idx.impact.uncovered.length, timed: idx.times.files.length, sha: idx.cases.sha, suite: idx.impact.suite, graph: idx.impact.graph ?? null },
-      [`tests index: ${idx.cases.cases.length} test cases in ${n} files; ${Object.keys(idx.impact.sources).length} source files covered, ${idx.impact.uncovered.length} not; ${idx.times.files.length} files timed (at ${idx.cases.sha}); by runner: ${by || 'none'}; ${Object.keys(idx.impact.recorded ?? {}).length} non-code files with recorded readers${graph?.na ? `; pytest / cargo n/a: ${graph.na}` : ''}`]);
+    print({ cases: idx.cases.cases.length, files: n, covered: coveredOf(idx.impact), uncovered: idx.impact.uncovered.length, timed: idx.times.files.length, sha: idx.cases.sha, suite: idx.impact.suite, graph: idx.impact.graph ?? null },
+      [`tests index: ${idx.cases.cases.length} test cases in ${n} files; ${coveredOf(idx.impact)} source files covered, ${idx.impact.uncovered.length} not; ${idx.times.files.length} files timed (at ${idx.cases.sha}); by runner: ${by || 'none'}; ${Object.keys(idx.impact.recorded ?? {}).length} non-code files with recorded readers${graph?.na ? `; pytest / cargo n/a: ${graph.na}` : ''}`]);
     return 0;
   }
   if (verb === 'history') {
@@ -361,6 +361,7 @@ function lastCiMain(rows, label) {
     files: [...files.values()].map(f => ({ ...f, ms: Math.round(f.ms) })).sort((a, b) => b.ms - a.ms || a.file.localeCompare(b.file)).slice(0, CI_TOP) };
 }
 const byId = rows => { const m = new Map(); for (const r of rows) m.set(r.id, [...(m.get(r.id) ?? []), r]); return m; };
+const coveredOf = im => Object.keys(im.sources).filter(isCode).length;   // its sources hold the docs and pictures a test reads too
 /** a test file's static reach (impact.json sources) and the sources it alone covers */
 const guardOf = (im, file) => { const xs = Object.entries(im?.sources ?? {}).filter(([, ts]) => ts.includes(file)); return { reaches: xs.map(([s]) => s), sole: xs.filter(([, ts]) => ts.length === 1).map(([s]) => s) }; };
 const areaOf = f => { const d = f.split('/').slice(0, -1); return d.slice(0, 2).join('/') || '.'; };
@@ -405,7 +406,7 @@ export function testsPart(state, name, { picked = null, limit = 40, sort = 'slow
     const files = tests.map(t => { const g = guardOf(im, t), areas = new Map(); for (const s of g.reaches) areas.set(areaOf(s), (areas.get(areaOf(s)) ?? 0) + 1);
       return { file: t, reaches: g.reaches.length, sole: g.sole, areas: [...areas].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) }; })
       .sort((a, b) => b.reaches - a.reaches || b.sole.length - a.sole.length || a.file.localeCompare(b.file));
-    return { impact: im ? { at: im.at, sha: im.sha, suite: im.suite, sources: Object.keys(im.sources).sort() } : null, lanes: picked?.lanes ?? [], files, uncovered: im?.uncovered ?? [],
+    return { impact: im ? { at: im.at, sha: im.sha, suite: im.suite, covered: coveredOf(im), sources: Object.keys(im.sources).sort() } : null, lanes: picked?.lanes ?? [], files, uncovered: im?.uncovered ?? [],
       picked: picked && (picked.files?.length || picked.lane) ? { lane: picked.lane ?? null, error: picked.error ?? null, files: picked.files ?? [], ...(im ? testsFor(im, picked.files ?? []) : { rows: [], tests: [] }) } : null };
   }
   throw new Error(`unknown tests part ${name}`);
