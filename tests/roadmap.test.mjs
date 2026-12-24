@@ -311,6 +311,14 @@ test('D3 unplaced: recent / live lanes, DONE-not-merged DLVs and active directiv
   assert.deepEqual(unplacedOf([node(['lane:u', 'dlv:DLV-1', 'dir:DIR-1', 'dir:DIR-2', 'lane:a', 'lane:byrun'])], w), []);
 });
 
+// 23 December: the page said 5 unplaced, the digest 1. Four were queue entries of the other home, paused since 12 December: "1 run in 3 d", and none had ever started
+test('D3 unplaced: this home\'s work only, as the digest lists it (another home places its own), and a queue entry is no run', () => {
+  const q = (id, lane) => runRec(id, lane, { state: 'queued', start: 8 }), away = r => ({ ...r, home: 'a' });
+  const items = [away(q('RUN-a-1', 'a/x')), away(runRec('RUN-a-2', 'a/y', { state: 'running', start: 0.1 })), q('RUN-b-1', 'wait'), runRec('RUN-b-2', 'mix', { start: 1, end: 0.5 }), q('RUN-b-3', 'mix')];
+  const w = W({ home: 'b', items, dlv: [{ ...dlvRow('DLV-a-1', 'feat/far', 'done'), home: 'a', readonly: true }] });
+  assert.deepEqual(unplacedOf([], w).map(u => [u.id, u.why]), [['L:b/wait', 'queued since 2 Jan'], ['L:b/mix', '1 run in 3 d; queued since 2 Jan']]);
+});
+
 test('D4 idle: a present item with no run for 7 d (horizon now: 3 d); live, queued and future items are never idle', () => {
   const r = days => runRec('RUN-1', 'a', { outcome: 'stopped', start: days + 1, end: days });
   assert.equal(flagsOf(node(['lane:a']), W({ items: [r(8)] })).idle, 8);

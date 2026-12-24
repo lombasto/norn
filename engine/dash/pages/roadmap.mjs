@@ -169,7 +169,7 @@ function rmAudit(d, ctx) {
   const dr = rmFlat(d.themes).filter(i => (i.flags?.drift || []).length);
   return `${dr.length ? `<details class="tablecard rmaudit" id="rm-drift"><summary><h3>Drift <span class="chip bad">${dr.length}</span> <span class="mute small">typed text that disagrees with the records - shown, not trusted</span></h3></summary>
     ${dr.map(i => `<div class="rmau"><span class="id">${esc(i.id)}</span> <b>${esc(i.title)}</b><div class="small">${i.flags.drift.map(x => rmLine(x, ctx)).join('<br>')}</div></div>`).join('')}</details>` : ''}
-  ${(d.unplaced || []).length ? `<details class="tablecard rmaudit" id="rm-unplaced"><summary><h3>Unplaced work <span class="chip warn">${d.unplaced.length}</span> <span class="mute small">live lanes, finished branches and directives no roadmap item links</span></h3></summary>
+  ${(d.unplaced || []).length ? `<details class="tablecard rmaudit" id="rm-unplaced"><summary><h3>Unplaced work <span class="chip warn">${d.unplaced.length}</span> <span class="mute small">recent lanes, finished branches and directives no roadmap item links</span></h3></summary>
     ${d.unplaced.map(u => `<div class="rmau">${/^(DIR|DEC|Q|RUN|DLV|L:)/.test(u.id) ? idChip(u.id, ctx) : `<span class="id">${esc(u.id)}</span>`} <span class="small">${rmLine(u.why || u.text || '', ctx)}</span></div>`).join('')}</details>` : ''}`;
 }
 // ---------- view B (META-ROADMAP S2b, SPEC sec. 4 option B, owner Q-17): the three Norns board ----------

@@ -22,6 +22,7 @@ import { asksOwner } from './qshown.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { wentOnAs } from './closure.mjs';
 import { openStages } from './planned.mjs';
+import { dayWord } from './clock.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -382,7 +383,8 @@ export function detect(node, d, W) {
   return { claimed, drift, idle, gone: goneLinks(node.links, W) };
 }
 
-/** D3: live / recent (3 d) lanes, DONE-not-merged DLVs and active directives that no item (open or dropped) links */
+/** D3: this home's live / recent (3 d) / queued lanes, DONE-not-merged DLVs and orders in force that no item (open or dropped) links. Another home's are that home's to place, by its own
+ *  check-in: the page counted four queue entries of a paused home as "1 run in 3 d" (none had started) and said 5 where the digest, which reads this home's records, said 1 */
 export function unplacedOf(nodes, W) {
   const L = linksOf(nodes.flatMap(n => n.links || []));
   const runIds = linkedRuns(L.run, W.items);
@@ -391,12 +393,15 @@ export function unplacedOf(nodes, W) {
   const dlvs = new Set(L.dlv), brs = new Set(L.branch);
   const out = [], byLane = {};
   for (const r of W.runs) {
-    if (r.data?.parent || !r.data?.lane || ['withdrawn', 'filled'].includes(r.state)) continue;   // a child run is its parent's work
+    if (r.home || r.data?.parent || !r.data?.lane || ['withdrawn', 'filled'].includes(r.state)) continue;   // a child run is its parent's work
     if (LIVE.includes(r.state) || W.now - runTs(r) < 3 * DAY) (byLane[r.data.lane] ||= []).push(r);
   }
-  for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l))
-    out.push({ kind: 'lane', id: W.lane(l), why: `${plural(rs.length, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}` });
-  for (const d of W.dlv) if ((d.state === 'done' || d.state === 'unknown') && !supOf(d) && !isOff(d) && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
+  for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l)) {
+    const q = rs.filter(r => r.state === 'queued'), n = rs.length - q.length;
+    out.push({ kind: 'lane', id: W.lane(l), why: [...(n ? [`${plural(n, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}`] : []),
+      ...(q.length ? [`queued since ${dayWord(Math.min(...q.map(r => Date.parse(r.created))))}`] : [])].join('; ') });
+  }
+  for (const d of W.dlv) if (!d.readonly && (d.state === 'done' || d.state === 'unknown') && !supOf(d) && !isOff(d) && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
     out.push({ kind: 'dlv', id: d.id, why: `${d.branch} DONE ${Number(d.days ?? 0).toFixed(0)} d, not on main` });
   for (const i of ordersInForce(W.items, W.now)) if (!L.dir.includes(i.id))
     out.push({ kind: 'dir', id: i.id, why: String(i.data?.text ?? '').replace(/\s+/g, ' ').slice(0, 90) });
