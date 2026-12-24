@@ -120,8 +120,8 @@ test('code-heat S3 Heat: "Where the time goes" heads the view, the top functions
   assert.match(card, /not measured yet \(`norn code time`\)/); assert.doesNotMatch(card.replace(/<[^>]*>/g, ''), /\d/, 'never a zero');
   const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: TIME }), { now: HEAT_NOW });
   assert.ok(h.indexOf('id="code-heat-time"') < h.indexOf('id="code-heat-size"'));
-  assert.match(h, /<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days, as of 11:30 · share = self time over the kind&#39;s busy time<\/span><\/h3>/);
-  assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="function"><span class="mono small">route<\/span><\/td><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs:2280<\/span><\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td><td data-label="share of busy" class="num">21\.4 %<\/td><\/tr><tr data-act="code-file" data-id="engine\/lib\/records\.mjs"/);
+  assert.match(h, /<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days, as of 11:30 · share = self time over that process&#39;s busy time<\/span><\/h3>/);
+  assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="function"><span class="mono small">route<\/span><\/td><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs:2280<\/span><\/td><td data-label="process">dash<\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td><td data-label="share of busy" class="num">21\.4 %<\/td><\/tr><tr data-act="code-file" data-id="engine\/lib\/records\.mjs"/);
   assert.match(code(base({ sub: 'heat', time: { ...TIME, kinds: { dash: { ...TIME.kinds.dash, counted: false } } } })), /measured with the call counters off/);
   assert.match(code(base({ sub: 'heat', index: null, total: null, time: TIME })), /id="code-heat-time"[^]*route[^]*id="code-heat-index"[^]*not built yet/, 'no index: the time still shows');
   assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'heat', 'map'], 'still four views');
@@ -131,7 +131,7 @@ test('code-heat S13: the time table prints N samples for a samples kind\'s rows 
   const SK = 'file:py-spy:samples', t = { ...TIME, kinds: { ...TIME.kinds, [SK]: { profiles: 1, wall_us: 36, idle_us: 0, busy_us: 36, counted: false, interval_us: null, unit: 'samples' } },
     fns: [...TIME.fns, { kind: SK, file: 'game/main.py', name: 'inner', line: 2, self_us: 10, total_us: 20, share: 10 / 36 }] };
   const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: t }));
-  assert.match(h, /data-id="game\/main\.py" tabindex="0"><td data-label="function"><span class="mono small">inner<\/span><\/td><td data-label="file"><span class="mono small">game\/main\.py:2<\/span><\/td><td data-label="self" class="num">10 samples<\/td><td data-label="total" class="num">20 samples<\/td><td data-label="share of busy" class="num">27\.8 %<\/td>/);
+  assert.match(h, /data-id="game\/main\.py" tabindex="0"><td data-label="function"><span class="mono small">inner<\/span><\/td><td data-label="file"><span class="mono small">game\/main\.py:2<\/span><\/td><td data-label="process">file:py-spy:samples<\/td><td data-label="self" class="num">10 samples<\/td><td data-label="total" class="num">20 samples<\/td><td data-label="share of busy" class="num">27\.8 %<\/td>/);
   assert.match(h, /900\.0 ms<\/td>/, 'the us kind\'s rows stay in ms');
   const words = h.match(/file:py-spy:samples: [^;·]*/)[0];
   assert.equal(words, 'file:py-spy:samples: 1 profile, busy 36 samples (no sampling rate given: shares only) ');
@@ -147,8 +147,11 @@ test('Heat and the drawer: the seconds of a kind of which one run in N is timed 
   const t = { ...TIME, kinds: { ...TIME.kinds, tick }, fns: [{ kind: 'tick', file: 'engine/lib/standing.mjs', name: 'read', line: 485, self_us: 6585031000, total_us: 6585040000, share: 0.0463 }, ...TIME.fns] };
   const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: t }), { now: HEAT_NOW });
   assert.match(h, /dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on; tick: busy about 142332\.1 s against idle 1\.2 s in all runs, estimated from 138 profiles \(one run in 4\) taken with the call counters off · the last 7 days, as of 11:30 · ~ = estimated for all runs · share = /);
-  assert.match(h, /standing\.mjs:485<\/span><\/td><td data-label="self" class="num">~6,585,031 ms<\/td><td data-label="total" class="num">~6,585,040 ms<\/td>/);
-  assert.match(h, /server\.mjs:2280<\/span><\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td>/, 'every run of the dashboard is timed: measured');
+  assert.match(h, /standing\.mjs:485<\/span><\/td><td data-label="process">tick<\/td><td data-label="self" class="num">~6,585,031 ms<\/td><td data-label="total" class="num">~6,585,040 ms<\/td>/);
+  assert.match(h, /server\.mjs:2280<\/span><\/td><td data-label="process">dash<\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td>/, 'every run of the dashboard is timed: measured');
+  // records.mjs:358 stood there three times, with 4.1 %, 1.6 % and 13.7 % of busy, and nothing said that each was another process (2026-12-24)
+  const twice = code(base({ sub: 'heat', time: { ...t, fns: [{ kind: 'tick', file: 'engine/lib/records.mjs', name: 'loadState', line: 40, self_us: 5787097000, total_us: 5787097000, share: 0.041 }, ...TIME.fns] } }));
+  assert.match(twice, /records\.mjs:40<\/span><\/td><td data-label="process">tick<\/td>[^]*?>4\.1 %<[^]*records\.mjs:40<\/span><\/td><td data-label="process">dash<\/td>[^]*?>7\.1 %</, 'one function in two processes: each row names its own');
   const file = { ...row('engine/a.mjs', { lines: 12 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: 'abc123def456', partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fixes_na: null };
   const ft = { measured: true, kinds: ['dash', 'tick'], self_us: 250000, total_us: 400000, estimated: true, samples: {}, stale: false, fns: [['a', 2, null, 200000, 250000]], lines: [[3, 200000]] };
   const dr = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: ft }));

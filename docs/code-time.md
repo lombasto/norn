@@ -142,9 +142,10 @@ or no profile is in the window. The first line says what the numbers are: the co
 against idle, where the busy time went (Norn's own code, Node's, gc, program), measured with the counters on or off, the interval
 asked, what was skipped, the days whose line times were dropped, since and as of. A kind of which one run in N is timed says "busy about"
 and from how many profiles it is estimated. Then the top N functions (default 20): self ms, total ms (`~`: an estimate), share of busy,
-`file:line name` (a kind in samples: samples, not ms). Then, when a fed source has frames with no file,
-"not placed in a file" and the top N of them by name. For a file: its self time, its time on the stack (a lower bound) and its
-functions. `norn code time fold [--json]` folds now. `norn code time add` feeds a profile (below).
+`file:line name (kind)` (a kind in samples: samples, not ms): a function that several kinds run has a row in each, as in the Code
+page's "Where the time goes". Then, when a fed source has frames with no file, "not placed in a file" and the top N of them by name.
+For a file: its self time, its time on the stack (a lower bound) and its functions. `norn code time fold [--json]` folds now.
+`norn code time add` feeds a profile (below).
 
 ## Feeding a source (another language)
 

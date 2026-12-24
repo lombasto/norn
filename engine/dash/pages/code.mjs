@@ -145,9 +145,10 @@ function codeGrowth(d) {
 
 // ---- Heat ----
 // code-heat S3 (PLAN-code-heat 1.6): "Where the time goes" heads the view: the top functions by self time of the last 7 days' profiles
-// (codetimestore.mjs timeTop, through codeAt); no store is words, never a zero. A share is over its own kind's busy time. The window's
-// days are whole UTC days, and in the evening west of Greenwich its last one is the reader's tomorrow: the line names none of them.
-const TIME_COLS = [{ key: 'name', label: 'function', html: r => fileBtn(r.name) }, { key: 'file', label: 'file', html: r => fileBtn(`${r.file}:${r.line}`) },
+// (codetimestore.mjs timeTop, through codeAt); no store is words, never a zero. A share is over its own kind's busy time, and a function
+// that several kinds run has a row in each: the process column says which. The window's days are whole UTC days, and in the evening west
+// of Greenwich its last one is the reader's tomorrow: the line names none of them.
+const TIME_COLS = [{ key: 'name', label: 'function', html: r => fileBtn(r.name) }, { key: 'file', label: 'file', html: r => fileBtn(`${r.file}:${r.line}`) }, { key: 'kind', label: 'process', html: r => esc(r.kind) },
   { key: 'self', label: 'self', num: true, html: r => amount(r.self_us, r.unit, r.time) }, { key: 'total', label: 'total', num: true, html: r => amount(r.total_us, r.unit, r.time) },
   { key: 'share', label: 'share of busy', num: true, html: r => (fin(r.share) ? `${(100 * r.share).toFixed(1)} %` : NA) }];
 function kindWords([k, K]) {
@@ -157,7 +158,7 @@ function kindWords([k, K]) {
 }
 function codeTime(t, now) {
   if (!t) return '<div class="card" id="code-heat-time"><p class="small mute" style="padding:0 12px">Where the time goes: not measured yet (`norn code time`)</p></div>';
-  const head = `${Object.entries(t.kinds).map(kindWords).join('; ')} · the last ${int(t.window.days)} days, as of ${fmtTime(t.as_of, now)}${Object.values(t.kinds).some(K => K.every > 1) ? ' · ~ = estimated for all runs' : ''} · share = self time over the kind's busy time`;
+  const head = `${Object.entries(t.kinds).map(kindWords).join('; ')} · the last ${int(t.window.days)} days, as of ${fmtTime(t.as_of, now)}${Object.values(t.kinds).some(K => K.every > 1) ? ' · ~ = estimated for all runs' : ''} · share = self time over that process's busy time`;
   return `<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">${esc(head)}</span></h3>${t.fns.length ? fileTable(t.fns.map(r => ({ ...r, unit: t.kinds[r.kind].unit, time: t.kinds[r.kind].every > 1 ? est : ms })), TIME_COLS, { act: 'code-file', id: 'code-heat-time-rows' }) : '<p class="small mute" style="padding:0 12px">no function of the project measured</p>'}</div>`;
 }
 // code-heat S7 (PLAN-code-heat 3.4): the stored rank's rows with a reading (codeAt cuts the rest), one row per file; "not measured" is

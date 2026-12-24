@@ -383,7 +383,7 @@ test('norn code time: the first line says what the numbers are; the top function
   const r = run(), head = r.out[0];
   assert.equal(r.code, 0, r.err);
   for (const re of [/this computer/, /the last 7 days \(2026-11-26 to 2026-12-02\)/, /dash: 1 profile\b/, /busy 0\.5 s against idle 1\.5 s/, /measured while the call counters are on/, /one sample every 10 ms asked/, /since 2026-12-02, as of 2026-12-02T12:07/]) assert.match(head, re);
-  assert.deepEqual(r.out.slice(1).map(l => l.trim().split(/\s{2,}/)), [['200.0 ms self', '290.0 ms total', '40.0 % of busy', 'engine/x.mjs:10 a'], ['100.0 ms self', '100.0 ms total', '20.0 % of busy', 'engine/y.mjs:5 b']]);
+  assert.deepEqual(r.out.slice(1).map(l => l.trim().split(/\s{2,}/)), [['200.0 ms self', '290.0 ms total', '40.0 % of busy', 'engine/x.mjs:10 a (dash)'], ['100.0 ms self', '100.0 ms total', '20.0 % of busy', 'engine/y.mjs:5 b (dash)']]);
   assert.equal(run('--top', '1').out.length, 2);
   const one = run('engine\\y.mjs');
   assert.deepEqual([one.code, one.out.length], [0, 3]); assert.match(one.out[1], /engine\/y\.mjs: self 100\.0 ms/); assert.match(one.out[2], /engine\/y\.mjs:5 b/);

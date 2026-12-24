@@ -288,9 +288,9 @@ function headLine(t) {
   const dropped = t.lines_dropped.length ? `; line times dropped for size: ${t.lines_dropped.join(', ')}` : '';
   return `code time on ${homesText(t.homes)}, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by sampling profilers: ${kinds.join('; ')}${sk}${dropped}; since ${t.since}, as of ${t.as_of}`;
 }
-/** a function's row, K its kind: one in samples (no rate) reads samples, never ms. at: `file:line name`, or an unplaced name with its kind */
+/** a function's row, K its kind: one in samples (no rate) reads samples, never ms. at: `file:line name`, or an unplaced name; its kind after it: a function has a row in each kind that runs it */
 const row = (e, K, at = `${e.file}:${e.line} ${e.name}`) => { const v = n => (K.unit === 'samples' ? `${Math.round(n)} samples` : about(n, K.every > 1));
-  return `  ${`${v(e.self_us)} self`.padStart(18)}  ${`${v(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${at}`; };
+  return `  ${`${v(e.self_us)} self`.padStart(18)}  ${`${v(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${at} (${e.kind})`; };
 
 /** `norn code time fold [--json]`: the fold now, over the project's repo (--repo, else the project's home, else the working folder) */
 function foldCmd(f, w, { out, err, now }) {
@@ -327,6 +327,6 @@ export function timeCmd(argv, { out, err, where, now = Date.now() }) {
   for (const e of top) out(row(e, t.kinds[e.kind]));
   if (file || !unplaced.length) return 0;
   out(`not placed in a file (the code graph has no single definition of the name): ${t.unplaced.length} functions`);
-  for (const e of unplaced) out(row(e, t.kinds[e.kind], `${e.name} (${e.kind})`));
+  for (const e of unplaced) out(row(e, t.kinds[e.kind], e.name));
   return 0;
 }

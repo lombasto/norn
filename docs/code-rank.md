@@ -114,7 +114,7 @@ await readRank(state)                // fs.promises only (the page) -> the store
 The Code page's Heat view (engine/dash/pages/code.mjs, `sub=heat`; `/api/code?part=heat` from codecli.mjs `codeAt`) answers "where should
 I look", top to bottom:
 
-1. **Where the time goes**: the top functions of the code time store (docs/code-time.md); no store: "not measured yet".
+1. **Where the time goes**: the top functions of the code time store (docs/code-time.md), each with its process; no store: "not measured yet".
 2. **Ranked**: `readRank`'s rows with a reading (codeAt drops the others), in rank.json's order. The title line says what was measured, at
    which commit, as of when, "use of the last 7 days (N runs; counted since D)", the time the same way or "time: not measured", and "N
    files not measured" with the reasons. A row: the file with its reading chips (risk, split, delete, tangled), its lines, its use in
