@@ -26,7 +26,7 @@ const runLink = id => `<button class="lnk mono" ${goAttrs({ tab: 'runs', jump: `
 function testsNumbers(d) {
   const gl = (d.git?.points || []).at(-1), al = (d.alerts || []).length, adv = d.advisories, c = d.index ?? gl;
   return [{ n: c ? int(c.tests) : '-', label: d.index ? 'tests' : 'test cases (git)' }, { n: c ? int(c.test_files) : '-', label: d.index ? 'test files' : 'test files (git)' }, { n: gl ? ratio(gl) : '-', label: 'test lines per code line' },
-    al ? { n: int(al), label: 'alerts: they need you', cls: 'warn' } : { n: adv ? int(adv.list.length) : '-', label: 'last merge check findings' }];
+    al ? { n: int(al), label: 'alerts: they need you', cls: 'warn' } : { n: adv && adv.suite !== false ? int(adv.list.length) : '-', label: 'last merge check findings' }];
 }
 function testsAlerts(d) {
   const xs = d.alerts || [];
@@ -98,9 +98,9 @@ function testsCase(d, { now } = {}) {
 
 // ---- the last merge check: a MERGE run writes it, a branch that lands by code has none, so its time stands first ----
 function testsAdv(d, { now } = {}) {
-  const adv = d.advisories, head = `<h3>Last merge check <span class="mute small">${adv ? `${fmtTime(adv.at, now)} · ${esc(adv.head)} vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s) · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
+  const adv = d.advisories, none = adv?.suite === false, head = `<h3>Last merge check <span class="mute small">${adv ? `${fmtTime(adv.at, now)} · ${esc(adv.head)}${none ? '' : ` vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s)`} · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
   if (!adv) return `<div class="tablecard" id="tests-adv">${head}<p class="small mute" style="padding:0 12px">no merge check yet: a MERGE run writes it (<span class="mono">norn tests check</span>)</p></div>`;
-  return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.places.length ? a.places.map(p => p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : '<p class="mute" style="padding:0 12px">no finding</p>'}</div>`;
+  return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.places.length ? a.places.map(p => p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : `<p class="mute" style="padding:0 12px">${none ? 'it found no test suite it can read in the project\'s folder: nothing was compared' : 'no finding'}</p>`}</div>`;
 }
 
 // ---- Impact ----

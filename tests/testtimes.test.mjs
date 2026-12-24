@@ -10,12 +10,15 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { suiteKind, testsFor, repoFile, classify, pythonOf } from '../engine/lib/testtimes.mjs';
 import { gitHistory, copyPaste, tickTests, testsCmd } from '../engine/lib/testscli.mjs';
+import { enforcers } from '../engine/lib/rules.mjs';
 process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
 test.after(cleanTmp);
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
 const NORN = path.join(REPO, 'engine', 'bin', 'norn.mjs');
 const gitIn = repo => (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' });
+// what a check leaves for the Tests page
+const leftBy = st => { const f = path.join(st, 'tests', 'advisories.json'); assert.ok(fs.existsSync(f), 'a check that ran leaves its result'); return JSON.parse(fs.readFileSync(f, 'utf8')); };
 const initRepo = repo => { const g = gitIn(repo); g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('add', '-A'); g('commit', '-q', '-m', 'base'); return g; };
 const IMPACT = { at: '2026-11-19T10:00:00Z', sha: 'abc123', suite: 'node:test', sources: { 'engine/x.mjs': ['tests/a.test.mjs', 'tests/b.test.mjs'], 'engine/z.mjs': ['tests/a.test.mjs'] } };
 const GIT = { at: '2026-11-19T10:00:00Z', points: [{ day: '2026-11-18', sha: 'a', tests: 961, test_lines: 200, code_lines: 400, test_files: 9 }, { day: '2026-11-19', sha: 'b', tests: 805, test_lines: 150, code_lines: 400, test_files: 8 }] };
@@ -65,7 +68,7 @@ test('norn tests check: no test file changed says so; a changed test file that r
   fs.writeFileSync(path.join(repo, 'tests', 'x.test.mjs'), "import test from 'node:test';\ntest('x', () => {});\n");
   const g = initRepo(repo);
   let r = norn('check', '--base', 'HEAD');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: no test file changed/);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: no test file changed/); const none = leftBy(st); assert.deepEqual([none.base, none.files, none.list], ['HEAD', [], []]);
   const dup = "test('y', () => { const r = run(['a', 'b', 'c'], { cwd: dir, env: { A: 1, B: 2 } }); assert.equal(r.code, 0); assert.match(r.out, /ok/); });\n";
   fs.writeFileSync(path.join(repo, 'tests', 'y.test.mjs'), dup + dup);
   g('add', '-A'); g('commit', '-q', '-m', 'y');
@@ -106,12 +109,17 @@ test('a pytest project: check judges a changed pytest file anywhere in the folde
   assert.ok(adv.list[0].places.slice(1, -1).every(p => p.file === 'tests/sub/test_y.py' && p.line >= 1 && p.note === 'clone') && !adv.list[0].items, 'each clone line is a place; no items');
 });
 
-// a folder that is neither suite: check still says nothing was checked (exit 0)
-test('norn tests check on a folder with neither a node:test nor a pytest suite: nothing checked', () => {
+// a folder that is neither suite: check says nothing was checked (exit 0), and so does the Tests page: never that no check ran, nor a count of findings
+test('norn tests check on a folder with neither a node:test nor a pytest suite: nothing checked, on the page too', async () => {
   const root = mkTmp('meta-tt-none-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
   fs.mkdirSync(repo); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); initRepo(repo);
   const r = spawnSync(process.execPath, [NORN, 'tests', 'check', '--base', 'HEAD', '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo, windowsHide: true });
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: .*neither a node:test suite .* nor a pytest suite .* - nothing checked/);
+  const { renderTab } = await import('../engine/dash/ui.mjs'), advisories = leftBy(st);
+  const page = renderTab('tests', { project: 'x', suite: false, git: null, alerts: [], advisories, commands: {}, sub: 'suite' }, {});
+  assert.match(page, /id="tests-adv"><h3>Last merge check [^]*\d\d:\d\d · [0-9a-f]{12} · copy-paste, advisory[^]*no test suite it can read in the project's folder: nothing was compared/); assert.doesNotMatch(page, /no merge check yet/);
+  assert.match(page, /<b class="mono">-<\/b><span class="small mute">last merge check findings/);
+  assert.equal(enforcers({ root: repo, state: st }).gates.find(g => g.name === 'norn tests check').fired(), null, 'a check that compared nothing held no rule');
 });
 
 // Sappers RUN-154: the scope hook sends `node --test FILE` to `norn tests run FILE` in any repo, so a named node:test file runs whatever the

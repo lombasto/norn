@@ -148,11 +148,12 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     return r.error ? 1 : 0;
   }
   const dir = path.join(w.state, 'tests');
-  // gap #7: a monorepo project (project.subdir; not with an explicit --repo) reads its own folder: its tests/, its history
+  // gap #7: a monorepo project (project.subdir) reads its own folder: its tests/, its history. An explicit --repo is another checkout of the whole
+  // repo (a MERGE brief's check names its merge worktree), so its folder in there; only `run` reads one as it stands: it tests files of any repo
   // `run` tests the checkout it is called in (a worker's worktree, not the project's main checkout); the other verbs the project's
   const top = fwd(git(f.repo || (verb === 'run' ? process.cwd() : w.project?.root) || process.cwd(), ['rev-parse', '--show-toplevel']));
-  const repo = !f.repo && subdirOf(w.project) ? fwd(inDir(top, subdirOf(w.project))) : top;
-  const sha = () => git(repo, ['rev-parse', '--short=12', 'HEAD']);
+  const repo = subdirOf(w.project) && !(f.repo && verb === 'run') ? fwd(inDir(top, subdirOf(w.project))) : top;
+  const sha = () => git(top, ['rev-parse', '--short=12', 'HEAD']);
   const print = (v, text) => (f.json ? out(JSON.stringify(v, null, 1)) : text.forEach(l => out(l)));
 
   const kind = suiteKind(repo);
@@ -196,17 +197,18 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     print(h, [`${h.length} day(s) of history; ${l ? `${l.day}: ${l.tests} test cases, ${l.test_lines} test lines vs ${l.code_lines} code lines (${(l.test_lines / (l.code_lines || 1)).toFixed(2)}:1)` : 'no commits'}`]);
     return 0;
   }
-  // check: the test files the branch changed vs --base, each against the suite's other test files - advisory, a merge goes on whatever it finds
-  const suite = SUITES[kind];
-  if (!suite) { print({ list: [], suite: false }, [`tests check: ${NO_SUITE(repo)}`]); return 0; }
+  // check: the test files the branch changed vs --base, each against the suite's other test files - advisory, a merge goes on whatever it finds.
+  // Every check leaves its result for the Tests page, one that found no suite or no changed test file too: the page says when it ran
+  const suite = SUITES[kind], leave = (files, list, more) => writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), base: f.base, head: sha(), files, list, ...more });
+  if (!suite) { leave([], [], { suite: false }); print({ list: [], suite: false }, [`tests check: ${NO_SUITE(repo)}`]); return 0; }
   if (!f.base) { err('error: check needs --base REF'); return 2; }
   const changed = suite.changed(repo, f.base);
-  if (!changed.length) { print({ list: [] }, ['tests check: no test file changed']); return 0; }
+  if (!changed.length) { leave([], []); print({ list: [] }, ['tests check: no test file changed']); return 0; }
   const read = x => fs.readFileSync(path.join(repo, x), 'utf8');
   const texts = Object.fromEntries(changed.filter(x => fs.existsSync(path.join(repo, x))).map(x => [x, read(x)]));
   const corpus = suite.corpus(repo, texts).filter(x => fs.existsSync(path.join(repo, x))).map(x => ({ name: x, text: read(x) }));
   const list = crossings(w.state, mergeCheck(texts, corpus, suite.lang));
-  writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), base: f.base, head: sha(), files: changed, list });
+  leave(changed, list);
   print(list, [`tests check: ${changed.length} changed test file(s), ${list.length} advisory finding(s) - advisory, never a merge block`,
     ...list.map(a => `  ${a.new ? 'NEW ' : ''}${a.key} ${a.places.map(placeText).join(', ')}: ${a.why}`)]);
   return 0;

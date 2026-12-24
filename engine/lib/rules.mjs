@@ -116,7 +116,7 @@ export function enforcers(p, { home = '', files = null } = {}) {
   // Norn's own gates: a record of each run exists in the state
   const st = p.state;
   out.gates.push({ kind: 'gate', name: 'norn slop check', re: /\bslop[- ]check\b|\bnorn slop\b/i, path: st ? fwd(path.join(st, 'slop', 'report.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'slop', 'report.json')); return j?.at ? { at: j.at, what: 'the daily slop check' } : null; } });
-  out.gates.push({ kind: 'gate', name: 'norn tests check', re: /\btests check\b/i, path: st ? fwd(path.join(st, 'tests', 'advisories.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'tests', 'advisories.json')); return j?.at ? { at: j.at, what: 'the last merge tests check' } : null; } });
+  out.gates.push({ kind: 'gate', name: 'norn tests check', re: /\btests check\b/i, path: st ? fwd(path.join(st, 'tests', 'advisories.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'tests', 'advisories.json')); return j?.at && j.suite !== false ? { at: j.at, what: 'the last merge tests check' } : null; } });
   // the lock every start takes (a second writer is refused, exit 3); a refusal leaves no record, so when it last stopped one is not known
   out.gates.push({ kind: 'gate', name: 'norn run: one writer per worktree', re: /\bone writer per (?:work)?tree\b/i, path: fwd(path.join(import.meta.dirname, 'wtlock.mjs')), fired: () => null });
   return out;

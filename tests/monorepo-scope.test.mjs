@@ -17,6 +17,7 @@ import { sweep } from '../engine/lib/slop/sweep.mjs';
 import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { testsCmd } from '../engine/lib/testscli.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
+import { renderMergeBrief } from '../engine/lib/mergebrief.mjs';
 import { laneBranch } from '../engine/lib/lanenew.mjs';
 import { scopeOf } from '../engine/lib/scope.mjs';
 import { doneCheck } from '../engine/lib/dod.mjs';
@@ -112,6 +113,19 @@ test('tests tab history (norn tests history): alpha\'s test cases and lines, not
   assert.equal(testsCmd(['history', '--json'], { out: s => out.push(s), err: () => {}, where: () => ({ project: m.project(), state: m.state }) }), 0);
   const last = JSON.parse(out.join('\n')).at(-1);
   assert.deepEqual([last.tests, last.test_files, last.code_lines], [1, 1, 2], 'alpha: 1 test case, 1 test file, 2 code lines (beta: 3 cases, 40 lines)');
+});
+
+test('tests check as a MERGE brief calls it (--repo = its merge worktree, the whole repo): the changed pytest file of alpha\'s folder there, compared as text and never run; not beta\'s', () => {
+  const m = monorepo(), p = m.project(), ran = path.join(m.state, 'ran.txt'), body = `open(r"${ran}", "w")\ndef test_a():\n    assert True\n`, out = [];
+  m.git('rm', '-q', `${SUB}/tests/alpha.test.mjs`); m.commit({ [`${SUB}/tests/test_old.py`]: 'def test_old():\n    assert True\n' }, 'alpha tests with pytest');
+  m.git('checkout', '-q', '-b', 'norn/alpha/t'); const sha = m.commit({ [`${SUB}/tests/test_a.py`]: body, [`${OTHER}/tests/test_b.py`]: body }, 'a lane'); m.git('checkout', '-q', 'main');
+  const brief = renderMergeBrief(p, { lane: 't', branch: 'norn/alpha/t', notes: path.join(m.state, 'NOTES.md'), sha });
+  const args = brief.match(/ tests (check --project \S+ --base \S+ --repo [^\s`]+)`/)[1].split(' '), wt = args.at(-1);
+  m.git('worktree', 'add', '-q', '--detach', wt, 'main'); execFileSync('git', ['merge', '-q', '--no-commit', '--no-ff', sha], { cwd: wt, stdio: 'ignore' });
+  assert.equal(testsCmd(args, { out: s => out.push(s), err: s => out.push(s), where: () => ({ project: p, state: m.state }) }), 0);
+  assert.match(out[0], /^tests check: 1 changed test file\(s\), 0 advisory finding\(s\)/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(m.state, 'tests', 'advisories.json'), 'utf8')).files, ['tests/test_a.py']);
+  assert.ok(!fs.existsSync(ran), 'the check reads a test file, it runs none');
 });
 
 test('merge gate cwd and lanes: the gate runs from apps/alpha, the scratch and the lane branches are alpha\'s own', () => {
