@@ -108,6 +108,19 @@ test('every count, filter and weight cell of the Records page is the same as fro
   } finally { await f.done(); }
 });
 
+// the runs of a lane share its one NOTES.md: a decision named there read "cited 39" where five places name it, and its drawer listed the lane's 35 runs as citing it, 14 of them over before it was made (24 December)
+test('a notes file counts once, whatever number of runs share it; a run cites a record only where its own record names it', async () => {
+  const { f } = await many(), notes = path.join(f.root, 'NOTES.md'), fwd = notes.replace(/\\/g, '/');
+  try {
+    fs.writeFileSync(notes, 'kept to DIR-1, and to DIR-1 again\n');
+    const run = (lane, o = {}) => record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, notes, ...o } }, { views: false }).id;
+    const own = run('gen', { q: 'per DIR-1' }); run('gen'); run('gen', { notes: fwd }); run('render');
+    const { cited, by } = (await f.get('/api/record?project=kestrel&id=DIR-1')).data.record.weight;
+    assert.deepEqual(cited, { records: 1, runs: 1, notes: 1, ledger: 0, total: 3 });
+    assert.deepEqual([by.runs, by.lanes, by.notes], [[own], ['gen', 'render'], [fwd]], 'the lanes that share the file and its path stay listed');
+  } finally { await f.done(); }
+});
+
 test('recordWeights tokenises each record once per version: wordsOf at most once a record, 0 on a repeat, 1 after one directive changes', () => {
   const items = {}, now = Date.parse('2026-12-01T00:00Z');
   for (let n = 1; n <= 30; n++) items[`DIR-${n}`] = { id: `DIR-${n}`, kind: 'directive', state: 'active', by: 'owner', created: '2026-11-01T00:00Z', updated: '2026-11-01T00:00Z', data: { text: `rule ${n}: keep module ${n} small and its tests fast and named` }, history: [{ ev: 'create', data: {} }] };

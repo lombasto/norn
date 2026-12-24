@@ -17,14 +17,16 @@ export default cx => {
   // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, conflicts, age,
   // recorded violations) over the ledger lines, the newest NOTES_MAX runs' notes (read once per file version) and the scope refusals
   const NOTES_MAX = 400, noteIds = new Map(), NOTE_IDS = new RegExp(`\\b${NID('(?:DIR|DEC)')}\\b`, 'g');   // path -> { m: mtime, text: the DIR / DEC ids it names, DIR-a-12 too (NID) }
-  // the runs with notes, newest first, once per fold (runsOf's array is the fold's, frozen); sig = each note's run and mtime, what the ids were read from
-  const noteRuns = new WeakMap();
+  // the notes files of those runs, each once per lane that shares it (a lane's runs write into its one NOTES.md), once per fold (runsOf's array is the fold's, frozen); sig = each file's mtime, what the
+  // ids were read from
+  const noteFiles = new WeakMap(), fwd = f => f.replace(/\\/g, '/');
   async function noteTexts(runs) {
-    let xs = noteRuns.get(runs); if (!xs) noteRuns.set(runs, xs = runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX));
-    const list = (await Promise.all(xs.map(async r => { const f = r.data.notes, m = (await statA(f))?.mtimeMs; if (!m) return null;
+    let xs = noteFiles.get(runs);
+    if (!xs) noteFiles.set(runs, xs = [...new Map(runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX).map(r => [`${r.data.lane}|${fwd(r.data.notes)}`, r.data])).values()]);
+    const list = (await Promise.all(xs.map(async ({ notes: f, lane = null }) => { const m = (await statA(f))?.mtimeMs; if (!m) return null;
       let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(NOTE_IDS) || []).join(' ') }; noteIds.set(f, c); }
-      return { run: r.id, lane: r.data.lane ?? null, path: f.replace(/\\/g, '/'), text: c.text, m }; }))).filter(Boolean);
-    return { list, sig: list.map(n => `${n.run}@${n.m}`).join(' ') };
+      return { lane, path: fwd(f), text: c.text, m }; }))).filter(Boolean);
+    return { list, sig: list.map(n => `${n.path}@${n.m}`).join(' ') };
   }
   // records-speed S1: the ledger's lines kept on its mtime + size (a 0.8 MB read and split was each GET's); the same array is what
   // recordWeights keeps its ledger ids on

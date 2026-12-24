@@ -1,5 +1,5 @@
 // Record weight (UI redesign 2026-11-20, the Records page): how much each directive and decision matters NOW - where it is cited
-// (other records, runs, run notes, ledger lines), the runs / lanes / records that cite it, what it supersedes, its conflicts
+// (other records, runs, notes files, ledger lines), the runs / lanes / records that cite it, what it supersedes, its conflicts
 // (a possible duplicate directive, an owner overrule), its age and how long it stood in force (an order that ended by itself: until
 // that end, inforce.mjs), and its recorded violations (only what a guard or Norn's scope hook wrote down, citing it - nothing is
 // guessed). Pure over the folded items and the texts the caller read (the dash reads the ledger, the notes and the refusals on
@@ -30,7 +30,7 @@ const keep = (cache, all) => { const live = new Set(all.map(i => i.id)); for (co
 const ledgerIds = new WeakMap(), idsOfLines = ls => ledgerIds.get(ls) ?? ledgerIds.set(ls, ls.flatMap(idsIn)).get(ls);
 
 /**
- * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache })
+ * recordWeights(items, { ledger: [line], notes: [{ lane, path, text }] (a file once per lane that shares it: it counts once), refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache })
  * items = the folded records ({ id: item } or a list, every kind); cache = a Map the caller keeps per project (each record's tokens by
  * version; a record gone from items leaves it). -> { <DIR|DEC id>: { cited: { records, runs, notes, ledger, total },
  * by: { runs: [id], lanes: [name], records: [id], notes: [path] }, supersedes: [id], superseded_by, conflicts: [{ id, why }],
@@ -54,12 +54,14 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
     });
     if (i.superseded_by) hit(i.superseded_by, w => w.supersedes.push(i.id));
   }
-  for (const n of notes) for (const id of idsIn(n.text)) hit(id, w => { w.cited.notes++; w.by.notes.add(n.path); if (n.run) w.by.runs.add(n.run); if (n.lane) w.by.lanes.add(n.lane); });
+  // a notes file is its lane's, not one run's: it names no run that cites the id
+  for (const n of notes) for (const id of idsIn(n.text)) hit(id, w => { w.by.notes.add(n.path); if (n.lane) w.by.lanes.add(n.lane); });
   for (const id of idsOfLines(ledger)) hit(id, w => { w.cited.ledger++; });
-  for (const r of refusals) for (const id of idsIn(r.why)) hit(id, w => { w.violations.push({ source: 'scope hook', run: r.run ?? null, rule: r.rule ?? null, why: r.why, at: r.at ?? null, ...(r.watch ? { watch: true } : {}) }); if (r.run) w.by.runs.add(r.run); });
+  for (const r of refusals) for (const id of idsIn(r.why)) hit(id, w => { w.violations.push({ source: 'scope hook', run: r.run ?? null, rule: r.rule ?? null, why: r.why, at: r.at ?? null, ...(r.watch ? { watch: true } : {}) }); });
   for (const p of dupPairs(items, dupTokens(cache), now)) { hit(p.older, w => w.conflicts.push({ id: p.newer, why: `possible duplicate: ${p.why}` })); hit(p.newer, w => w.conflicts.push({ id: p.older, why: `possible duplicate: ${p.why}` })); }
   for (const t of targets) for (const h of (t.history || []).filter(x => x.ev === 'overrule')) out[t.id].conflicts.push({ id: h.by ?? 'owner', why: `overruled${h.data?.why ? `: ${h.data.why}` : ''}` });
   for (const w of Object.values(out)) {
+    w.cited.notes = w.by.notes.size;
     w.cited.total = w.cited.records + w.cited.runs + w.cited.notes + w.cited.ledger;
     w.by = Object.fromEntries(Object.entries(w.by).map(([k, s]) => [k, [...s].sort((a, b) => String(a).localeCompare(String(b), 'en', { numeric: true }))]));
   }
