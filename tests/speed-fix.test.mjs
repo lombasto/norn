@@ -225,6 +225,7 @@ test('the inbox panel draws the speed row with its acts: queue when none was que
   const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB)', more: '', since: '2026-12-06T10:00:00Z', others: [], created: '2026-12-06T10:00:00Z' };
   const show = { now: Date.now() };
   const a = inboxPanel('needs', { items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);
+  assert.match(a, /<span class="chip warn">speed<\/span>/, 'the card holds a size as well, over now or not: its label is what the budgets are about');
   assert.match(a, /data-act="speed-fix"[^>]*data-project="kestrel"/); assert.match(a, /data-act="speed-waive"[^>]*data-budget="\/api\/lanes kb"/); assert.match(a, /Queue a fix lane/); assert.match(a, /Waive 7 days/);
   const b = inboxPanel('needs', { items: [{ ...base, ask: false, can_fix: false, cause: 'the answers of /api/lanes', fix: { id: 'RUN-7', state: 'queued' } }] }, show);
   assert.doesNotMatch(b, /data-act="speed-fix"/); assert.match(b, /RUN-7/); assert.match(b, /data-act="speed-waive"/);
