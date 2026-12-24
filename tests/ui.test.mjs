@@ -164,6 +164,12 @@ test('roadmap scope switch: Urd / Verdandi / Skuld tap-to-filter (classic: Past 
   assert.match(deep, /<details class="rmfold f-past" open>[^]*class="rmi c ph-past hit" id="rm-RM-2"/, 'a deep link opens its fold and marks the row');
 });
 
+// a page whose data does not change is not painted again: "latest 1 h ago" stood there five hours later
+test('roadmap: the past says when its last work was, a time and no age', () => {
+  const text = h => h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '), past = text(rmRender({ scope: 'past' }));
+  assert.match(past, /1 shipped · latest 01-03 12:00/); assert.match(past, /why RM-2 · last 01-03 12:00/); assert.doesNotMatch(past, / ago/);
+});
+
 test('roadmap time line on every row: first activity -> now, run stretches by run state, a NOW tick, one shared window per theme, planned = dashed stub', () => {
   const h = rmRender(), row = id => h.slice(h.indexOf(`id="rm-${id}"`)).split(/class="rmi /)[0];
   for (const id of ['RM-2', 'RM-3', 'RM-4', 'RM-6']) { assert.match(row(id), /class="rmtl[^"]*"/, `${id} has a time line`); assert.match(row(id), /class="rmnow"/, `${id} NOW tick`); }

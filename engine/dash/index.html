@@ -613,7 +613,13 @@ const act = async (fn, okMsg) => { const by = S.by; S.by = null; $('#done').hidd
 // ---- state stream (META-VISUAL-B S1, the #4 push channel): the page re-renders when the project's records / flags change,
 // never on a timer; a hidden tab defers to one catch-up render when shown; a reconnect re-renders (it may have missed some) ----
 const poked = createScheduler({ render: why => render(false, why), hidden: () => document.hidden }), sched = { ...poked, poke: why => { stale(); poked.poke(why); } };   // a poke = something changed: no read already out covers it
-liveTick(() => strip.tick());   // inbox-live S2: the page's one clock: the lines of a reply on its way, the strip's times (text only, it fetches nothing)
+liveTick(() => { strip.tick(); dayTurn(); });   // inbox-live S2: the page's one clock: the lines of a reply on its way, the strip's times (text only, it fetches nothing)
+// a time of the day is printed without its day (cells.mjs fmtTime), and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's.
+// One paint when this PC's day changes ('rec' paints whatever the reads say), held while a hand types or a box or setting has words nobody saved
+function dayTurn() {
+  const day = new Date(Date.now()).toDateString(); S.day ??= day; if (day === S.day || typing() || S.setDirty || unsaved()) return;
+  S.day = day; S.setVersion = null; for (const k of ['all', 'rec']) sched.poke(k);
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;
 const feedKey = x => x === 'all' || FEED_KEYS.includes(x);   // X2a: a stream event the window reads its feed again for (cwindow.mjs feedPoke)

@@ -172,15 +172,15 @@ export function reachPanel(r, o = {}) {
 // machine = the state + the ledger form (the topic is write-only: the page only knows on / off); setup = the guided cut --bare / join
 // (Check = the dry run, Apply = pause, cut, publish + fetch, resume); duplicates = Find duplicates (dry) / Write the cards. The buttons
 // post /api/sync/* (index.html); the answers land in the role=status <pre> below each.
-const ago = s => (s == null ? 'never' : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
-// dash-process P4: a home's lag counted here from its newest record time - the answer carries no clock field of its own, so it stays 304
-const lagOf = (h, now) => (h.newest_at ? Math.max(0, Math.round(((now ?? Date.now()) - Date.parse(h.newest_at)) / 1000)) : null);
+const span = s => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
+// a time and no age: the answer carries no clock field of its own, so it stays 304 and an open page is not painted again
+const lastRec = (h, now) => (h.newest_at ? `last record ${esc(fmtTime(h.newest_at, now))}` : 'no record yet');
 // NORN-DASH-1123 item 6: the Computers block (a home's sync pane): one row per home - id, a name input (cells.mjs homeName: the strip's
 // names), joined, last fetch / publish; this computer marked. Save posts /api/sync/name per changed name (acts below; SHELL wires them)
 function computers(s, ctx) {
   const rows = [{ home: s.home, me: true, joined_at: s.joined_at }, ...(s.homes || []).filter(h => h.home !== s.home)];
   const when = h => (h.me ? `${s.head ? `published ${esc(String(s.head).slice(0, 8))}` : 'nothing published yet'} · ${s.fetched_at ? `fetched ${esc(fmtTime(s.fetched_at, ctx.now))}` : 'not fetched yet'}`
-    : `last record ${esc(ago(lagOf(h, ctx.now)))} ago`);
+    : lastRec(h, ctx.now));
   const row = h => { const n = homeName(h.home), v = n === h.home ? '' : n;
     return `<div class="home-row" data-home-row="${esc(h.home)}"><b class="mono">${esc(h.home)}</b>${h.me ? ' <span class="tag">this computer</span>' : ''}
       <input type="text" data-home-name="${esc(h.home)}" data-orig="${esc(v)}" value="${esc(v)}" placeholder="no name: shows ${esc(h.home)}" maxlength="24" pattern="[A-Za-z0-9 _\-]{1,24}" autocomplete="off" spellcheck="false" aria-label="name of home ${esc(h.home)}">
@@ -317,7 +317,7 @@ function syncPane(x, d, ctx = {}) {
     const st = s.home ? chip('ok', `home ${s.home}`) : chip('idle', 'solo');
     const pub = s.stopped ? chip('bad', `stopped: ${s.stopped}`) : s.head ? `published ${esc(String(s.head).slice(0, 8))}${s.pushed ? ' · pushed' : ' · not pushed yet'}` : 'nothing published yet';
     const fetched = s.fetch_error ? chip('bad', `fetch failed: ${s.fetch_error}`) : s.fetched_at ? `fetched ${esc(fmtTime(s.fetched_at))}` : 'not fetched yet';
-    const lag = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">last record ${esc(ago(lagOf(h, ctx.now)))} ago${h.ahead_s ? ` · its clock is ${esc(ago(h.ahead_s))} ahead` : ''}</span></li>`).join('');
+    const lag = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">${lastRec(h, ctx.now)}${h.ahead_s ? ` · its clock is ${esc(span(h.ahead_s))} ahead` : ''}</span></li>`).join('');
     return wrap(`<div class="sl"><b>This machine</b> <span class="tag">machine</span> ${st} ${s.doorbell ? chip('ok', 'doorbell on') : chip('idle', 'doorbell off')}
       <span class="help">${s.home ? `${pub} · ${fetched}` : 'Solo: this project is built on this machine only. Set up / join below makes it a home.'}</span>
       ${lag ? `<ul class="small">${lag}</ul>` : ''}${s.home ? computers(s, { ...ctx, project: d.project }) : ''}</div>

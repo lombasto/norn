@@ -13,6 +13,7 @@ import { branchState, branchesView, scanBranches, refreshBranches, readBranches,
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
 import { unclosedWork } from '../engine/lib/closure.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -326,7 +327,7 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
   const html = renderTab('lanes', d, { project: 'p', now: NOW });
   for (const id of ['lanes-sub-lanes', 'lanes-sub-branches', 'lanes-sub-worktrees']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /aria-pressed="true" class="strong">Branches/);
-  assert.match(html, /scanned 5 min ago/);
+  assert.ok(html.includes(`scanned ${fmtTime(d.scans[0].at, NOW)}`), 'the time of the scan: its age stood still on an open page');
   assert.match(html, /data-act="br-state" data-state="awaiting merge"/);
   assert.match(html, /data-act="br-where" data-where="remote"/);
   assert.match(html, /<option value="a">a<\/option>/, 'the lane filter lists the lanes in the rows');

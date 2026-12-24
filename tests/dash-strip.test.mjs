@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
-import { record, roleAddr, KINDS } from '../engine/lib/records.mjs';
+import { record, roleAddr, KINDS, loadState } from '../engine/lib/records.mjs';
 import { renderStatus, stripPainter, renderVersion, keysOf, refetchFor, STRIP_FILES } from '../engine/dash/shell.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { nornVersion } from '../engine/lib/version.mjs';
 import { noteSkip } from '../engine/lib/gate.mjs';
 import { execFileSync } from 'node:child_process';
@@ -108,6 +109,21 @@ test('the browser: the page\'s clock draws the strip again, with no request', { 
     assert.ok(await pg.until(says('/next check-in by/'), 30000));
     await pg.ev(`(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3600e3; window.fetch = () => new Promise(() => {}); return true; })()`);   // an hour later, and nothing answers any more
     assert.ok(await pg.until(says('/check-in due since/'), 15000));
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// a time of the day is printed without its day, and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's
+test('the browser: a page left open over midnight is painted once more, when no hand types in it', { skip: skipWhy, timeout: 120000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    const made = loadState(f.pa.state).items['DEC-1'].created, page = 'document.querySelector("#main").textContent', next = Date.now() + 864e5;
+    pg = await openPage([1440, 900]); await pg.go(`${f.url}/?project=kestrel&tab=records`);
+    const was = await pg.ev(page); assert.ok(was.includes(fmtTime(made)), was.slice(0, 400));
+    await pg.ev(`(() => { const box = document.body.appendChild(document.createElement('textarea')); box.id = 'hand'; box.focus(); const now = Date.now.bind(Date); Date.now = () => now() + 864e5; return true; })()`);   // a day later, the hand in a box
+    await new Promise(r => setTimeout(r, 2500));   // two beats of the page's clock
+    assert.equal(await pg.ev(page), was, 'not under a hand that types');
+    await pg.ev(`document.querySelector('#hand').blur()`);
+    assert.ok(await pg.until(`${page}.includes(${JSON.stringify(fmtTime(made, next))})`, 15000));
   } finally { await pg?.close(); await f.done(); }
 });
 
