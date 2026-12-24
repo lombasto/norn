@@ -208,6 +208,8 @@ test('B3 an Orders row: the order\'s words first, the "Owner <date> ... verbatim
   const o = inboxPanel('orders', { orders: [{ id: 'DIR-7', text: "Owner 12-02 ~7:35 PM CST, Norn chat, verbatim: 'land green lanes without asking'", created: '2026-12-02T10:00:00Z' }, { id: 'DIR-8', text: 'keep it short' }] }, ctx);
   assert.match(o, /DIR-7[^]*?land green lanes without asking - Owner 12-02 ~7:35 PM CST, Norn chat, verbatim</);
   assert.match(o, /DIR-8[^]*?keep it short</, 'an order with no preamble as written');
+  // "Your standing orders" stood over one-time orders carried out two and three weeks before (23 December): nobody had closed them, and that is all the list knows
+  assert.match(o, /<h4>Your newest orders that nobody closed<\/h4>/); assert.match(inboxPanel('orders', {}, ctx), />no open order</);
 });
 
 // an order given at 20:58 in Chicago on the 16th stood in the list with "12-17", the day of the UTC text, above rulings in his own time

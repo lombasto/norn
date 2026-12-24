@@ -136,6 +136,6 @@ export function inboxPanel(view, d, ctx) {
   // X2d: under all projects the panel lists every project's questions; Now and Orders are one project's (GET /api/home)
   if ((view === 'now' || view === 'orders') && ctx.project === 'all') return '<p class="cw-none small mute">Now and Orders are one project\'s: choose a project in the header.</p>';
   if (view === 'now') return sideBox('Now', nowRows(d, ctx)) + quotaBox(d);
-  if (view === 'orders') return sideBox('Ruled for you today', ruledRows(d)) + sideBox('Your standing orders', orderRows({ ...d, orders: (d.orders || []).map(o => ({ ...o, text: orderWords(o.text) })) }));
+  if (view === 'orders') return sideBox('Ruled for you today', ruledRows(d)) + sideBox('Your newest orders that nobody closed', orderRows({ ...d, orders: (d.orders || []).map(o => ({ ...o, text: orderWords(o.text) })) }));
   throw new Error(`no panel view ${view}`);
 }
