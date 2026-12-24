@@ -202,6 +202,31 @@ test('home b: a lane L:b/rm7 owns norn/rm7 (never "no LANE record"); its newest 
   assert.deepEqual([row.lane, row.run.id, row.state], [{ name: 'rm7', state: 'active' }, 'RUN-b-12', 'awaiting merge'], row.why);
 });
 
+// 22 December: 87 of the 104 branches that read "not part of a lane" had one. The middle part of norn/b/rm7 was only taken for the project's name, never for a home's
+test('the lane of a branch: norn/<home>/<lane> of this home or another one, with or without the project; else the lane the scan saw end on it; no lane at another home\'s name', () => {
+  const tip = { sha: 'a'.repeat(40), last: NOW - DAY, author: 'ann', subject: 'feat: x' }, ref = (name, more) => ({ name, local: tip, remote: null, merged: true, how: 'on main', ahead: 0, behind: 3, ...more });
+  const facts = { at: new Date(NOW).toISOString(), main: 'main', worktrees: [], prs: [], refs: [...['norn/b/rm7', 'norn/b/p/rm7', 'norn/p/rm7', 'norn/a/rm7', 'norn/c/rm7', 'norn/b/w1-runs', 'hand/x'].map(n => ref(n)), ref('norn/ci-fix-45', { ran: 'a/ci-fix' }), ref('fix/reland', { ran: 'a/relands' })] };
+  const lane = (id, state) => [`L:${id}`, { id: `L:${id}`, kind: 'lane', state, data: {}, history: [] }];
+  const items = { ...Object.fromEntries([lane('b/rm7', 'archived'), lane('a/rm7', 'active'), lane('a/ci-fix', 'active')]), 'RUN-b-1': { id: 'RUN-b-1', kind: 'run', state: 'exited', data: { lane: 'w1-runs' }, history: [] } };
+  const row = Object.fromEntries(branchesView({ facts, items, home: 'b', project: 'p', now: NOW }).rows.map(r => [r.name, [r.lane && `${r.lane.name} ${r.lane.state}`, r.why]]));
+  const rm7 = ['rm7 archived', 'its work is on main, lane rm7 archived: prunable'], none = 'its work is on main, no open lane: prunable';
+  assert.deepEqual(row, { 'norn/b/rm7': rm7, 'norn/b/p/rm7': rm7, 'norn/p/rm7': rm7, 'norn/a/rm7': ['a/rm7 active', 'its work is on main; lane a/rm7 is still active'], 'norn/c/rm7': [null, none], 'hand/x': [null, none],
+    'norn/ci-fix-45': ['a/ci-fix active', 'its work is on main; lane a/ci-fix is still active'], 'norn/b/w1-runs': ['w1-runs gone', none], 'fix/reland': ['a/relands gone', none] });
+});
+
+test('refreshBranches + view: a branch whose name holds no lane is the lane\'s whose run ended on it last, at either home; a check-in owns none', async () => {
+  const root = mkTmp('brv-ran-'), [repo, S, A] = ['repo', 'b', 'a'].map(d => path.join(root, d));
+  for (const d of [repo, S, A]) fs.mkdirSync(d);
+  for (const [d, id] of [[S, 'b'], [A, 'a']]) fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a' }) + '\n');
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); commit(repo, 'a.txt', 'a\n', 'a');
+  for (const b of ['fix/by-hand', 'norn/ci-fix-45', 'audit-state']) g(repo, 'branch', b);
+  const ran = (state, lane, branch, kind = 'worker') => record(state, { kind: 'run', ev: 'end', id: record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind, executor: 'claude', lane } }).id, by: 'launcher', data: { exit: 0, outcome: 'done', branch } });
+  ran(S, 'first', 'fix/by-hand'); ran(S, 'rework', 'fix/by-hand'); ran(S, 'checkin', 'audit-state', 'checkin'); ran(A, 'ci-fix', 'norn/ci-fix-45');
+  fs.mkdirSync(path.join(S, 'homes', 'a', 'copy'), { recursive: true }); fs.copyFileSync(path.join(A, 'runs.jsonl'), path.join(S, 'homes', 'a', 'copy', 'runs.jsonl'));
+  const facts = await refreshBranches({ name: 'p', root: repo, state: S, deliverables: { repo } }, { gh: null });
+  assert.deepEqual(Object.fromEntries(branchesView({ facts, items: loadState(S).items, home: 'b', project: 'p' }).rows.map(r => [r.name, r.lane?.name ?? null])), { 'fix/by-hand': 'rework', 'norn/ci-fix-45': 'a/ci-fix', 'audit-state': null });
+});
+
 test('row actions: delete a merged branch (Undo restores it), refuse an unmerged one; remove a clean worktree (Undo adds it back); adopt', async () => {
   const f = setup();
   await refreshBranches(f.project, { gh: null });
@@ -241,7 +266,7 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
     { project: 'p', name: 'hand/b', kind: 'branch', where: 'remote', diverged: false, ahead: 1, behind: 0, last: NOW - 3 * DAY, author: 'bob', subject: 'wip', merged: false, how: null,
       worktree: null, lane: null, run: null, dlv: null, pr: null, state: 'unknown', why: 'not part of a lane', acts: ['pr', 'adopt'], pr_new: 'https://github.com/o/r/compare/main...hand/b?expand=1' },
     { project: 'p', name: 'norn/c', kind: 'branch', where: 'local', diverged: false, ahead: 0, behind: 5, last: NOW - 20 * DAY, author: 'ann', subject: 'feat: c', merged: true, how: 'on main',
-      worktree: null, lane: null, run: null, dlv: { id: 'DLV-9', via: 'name', branch: 'feat/c' }, pr: null, state: 'stale', why: 'its work is on main, no lane: prunable', acts: ['delete'] },
+      worktree: null, lane: null, run: null, dlv: { id: 'DLV-9', via: 'name', branch: 'feat/c' }, pr: null, state: 'stale', why: 'its work is on main, no open lane: prunable', acts: ['delete'] },
   ];
   const d = { sub: 'branches', rows, states: BRANCH_STATES, counts: { 'in progress': 1, unknown: 1, stale: 1 }, scans: [{ project: 'p', at: new Date(NOW - 5 * 60000).toISOString(), error: null }] };
   const html = renderTab('lanes', d, { project: 'p', now: NOW });

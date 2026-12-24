@@ -16,7 +16,7 @@ import { atomicWrite } from './atomic.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { broughtIn, ownRevs, dirtyLinesAsync, scratchObjects, worktreeList } from './gitfacts.mjs';
-import { loadState, record, laneNameIn, homeOf } from './records.mjs';
+import { loadState, record, laneNameIn, homeOf, copyItems } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { liveIn } from './capacity.mjs';
 import { deliverableConfig, loadDeliverables, deliverablesView } from './deliverables.mjs';
@@ -59,7 +59,7 @@ export function branchState(f, { now = Date.now(), staleDays = STALE_DAYS } = {}
   const ago = Number.isFinite(days) ? `${Math.floor(days)} d` : 'long';
   if (f.live) return { state: 'in progress', why: typeof f.live === 'string' ? f.live : 'a run is running or queued on it' };
   if (f.merged) return open && !old ? { state: 'merged', why: `its work is on main; lane ${f.lane.name} is still ${f.lane.state}` }
-    : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : f.lane ? `, lane ${f.lane.name} archived` : ', no lane'}: prunable` };
+    : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : f.lane ? `, lane ${f.lane.name} archived` : ', no open lane'}: prunable` };
   if (f.lost) return { state: 'lost', why: f.lost };
   if (f.landed) return { state: open ? 'merged' : 'stale', why: `it landed (${f.landed.words}); what git still counts off main was ruled dropped` };
   if (f.lane?.state === 'archived') return { state: 'stale', why: `lane ${f.lane.name} is archived and its work is not on main` };
@@ -304,6 +304,8 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
 export const runOnMain = (g, r, sha = null) => { const h = r.end?.head ?? g?.left;
   return (g ? g.on_main === 'yes' && g.own : madeCommit(r, null) && sha?.(h) === true) ? `${String(h ?? '').slice(0, 8)} on main` : null; };
 
+// a run whose branch is its lane's: not a check-in's or a helper's, which end on whatever the checkout they read stands on (branch audit-state read lane "checkin")
+const onLane = r => !!r.data?.lane && r.data.kind !== 'checkin' && r.data.role !== 'helper';
 /** `norn branches --refresh` (and the detached spawns of the tick and the beat): scan the project's repo, write <state>/branches.json. Two may run at
  *  once - the beat starts one when main moved while the tick's still runs: the facts of the one that started later stay. Never throws. */
 export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(), items = null } = {}) {
@@ -319,6 +321,10 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
     let runs, none = old?.none ?? [];
     try {
       const its = items || loadState(p.state).items, h = homeOf(p.state)?.id;   // a lane's branch by the name its runs type (this home's lanes bare)
+      // refs[].ran: the lane whose run ended on the branch last, at any home (the copies are 7 MB: read here, never on a page's request) - what names the lane of a
+      // branch whose name does not (norn/ci-fix-45272302117 is lane a/ci-fix's)
+      const ran = new Map([...Object.values(its), ...copyItems(p.state, 'run')].filter(r => r.kind === 'run' && r.end?.branch && onLane(r)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created)).map(r => [r.end.branch, r.data.lane]));
+      for (const r of facts.refs) if (ran.has(r.name)) r.ran = ran.get(r.name);
       const lanes = Object.fromEntries(Object.values(its).filter(l => l.kind === 'lane' && l.data?.branch).map(l => [laneNameIn(l.id, h), l.data.branch]));
       runs = await scanRuns(repo, runsToScan(its, { now }), { git, main_sha: facts.main_sha, main_log: `refs/remotes/${facts.remote}/${facts.main}`, prs: facts.prs, memo, lanes, refs: facts.refs, left: leftHeads(its, facts.worktrees), progress });
       // a line that leaves the window takes the one answer with it that the record alone gets wrong: no commit of its own though its head moved (it only
@@ -400,26 +406,25 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     return pick(openDlvs.filter(d => d.data?.branch === name), 'branch') || (lane ? pick(openDlvs.filter(d => d.data?.lane === lane), 'lane') : null)
       || pick(openDlvs.filter(d => branchSlug(d.data?.branch) === branchSlug(name)), 'name');
   };
-  // the lane of a branch: a LANE record naming it, the lane of the runs in its worktree, then norn/<lane> or norn/<project>/<lane>
+  // the lane of a branch: a LANE record naming it, the lane of the runs in its worktree, the one its name holds, then the one the scan saw end on it (ran). A name is
+  // norn/[<home>/][<project>/]<lane> (lanenew.mjs laneBranchPrefix), and another home's lane is <home>/<lane> here
   const laneByBranch = new Map(), laneByWt = new Map();   // the first lane record of each, as a find over laneRecs gives
   for (const l of laneRecs) {
     if (l.data?.branch != null && !laneByBranch.has(l.data.branch)) laneByBranch.set(l.data.branch, l);
     if (l.data?.worktree) { const k = keyOf(l.data.worktree); if (!laneByWt.has(k)) laneByWt.set(k, l); }
   }
-  const laneOf = (name, wt) => {
-    const rec = laneByBranch.get(name) || (wt && laneByWt.get(keyOf(wt.path)));
+  const known = n => (laneByName.has(n) || runsOfLane.has(n) ? { name: n, rec: laneByName.get(n) ?? null } : null);
+  const named = name => { const [top, ...xs] = name.split('/'), lane = xs.pop(); return top === 'norn' && lane ? [...xs.filter(x => x !== home && x !== project), lane].join('/') : null; };
+  const laneOf = (r, wt) => {
+    const rec = laneByBranch.get(r.name) || (wt && laneByWt.get(keyOf(wt.path)));
     if (rec) return { name: laneNameIn(rec.id, home), rec };
-    const r = wt ? newest([...(runsOfWt.get(keyOf(wt.path)) || [])].filter(x => x.data?.lane)) : null;
-    const m = /^norn\/(?:([^/]+)\/)?([^/]+)$/.exec(name), guess = m && (!m[1] || !project || m[1] === project) ? m[2] : null;
-    const n = r?.data.lane ?? guess;
-    if (!n) return null;
-    return laneByName.has(n) ? { name: n, rec: laneByName.get(n) } : runsOfLane.has(n) ? { name: n, rec: null } : null;
+    return known(wt && newest((runsOfWt.get(keyOf(wt.path)) || []).filter(onLane))?.data.lane) ?? known(named(r.name)) ?? (r.ran ? { name: r.ran, rec: laneByName.get(r.ran) ?? null } : null);
   };
   // a merge the record holds for exactly this tip: what git still counts off main is a commit ruled dropped, not work that waits
   const landedAt = (dv, sha) => (dv?.via === 'branch' && dv.d.data?.tip === sha ? landedOf(dv.d) : null);
   const runBrief = r => (r ? { id: r.id, state: r.state, outcome: r.end?.outcome ?? null } : null);
   const rows = facts.refs.map(r => {
-    const tip = r.local || r.remote, wt = r.local ? wtOf.get(r.name) || null : null, l = laneOf(r.name, wt);
+    const tip = r.local || r.remote, wt = r.local ? wtOf.get(r.name) || null : null, l = laneOf(r, wt);
     const lr = l ? newest([...(runsOfLane.get(l.name) || [])]) : null, wr = wt ? newest([...(runsOfWt.get(keyOf(wt.path)) || [])]) : null;
     const lrs = [lr, wr, ...(l ? runsOfLane.get(l.name) || [] : [])], live1 = liveWords(lrs);
     const lane = l ? { name: l.name, state: l.rec?.state ?? 'gone' } : null;
