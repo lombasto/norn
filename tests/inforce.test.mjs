@@ -12,6 +12,7 @@ import { orderRows } from '../engine/dash/home.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
+process.env.TZ = 'UTC';   // the day an order ran out is this PC's
 const NOW = Date.parse('2026-12-22T12:00:00Z');
 const dir = (id, data = {}, state = 'active') => ({ id, kind: 'directive', state, created: '2026-12-01T00:00:00Z', data: { text: `text of ${id}`, via: 'chat', ...data }, history: [] });
 const lane = (id, state, created, updated) => ({ id, kind: 'lane', state, created, updated, data: {} });
@@ -44,6 +45,12 @@ test('a Fix all is over once the fixer runs its taps approved have ended and eac
     'binds: no run yet, a run at work, a result that waits on its card, a second approved run to come, a crash (the tick starts it again), a lost run (it may come back)');
   items['DEC-7'] = dec('DEC-7', { lane: 'fixall', rest_of: 'DIR-4', runs: 1 });
   assert.equal(ordersOver(items, NOW).size, 0, 'the owner sends the fixer for the rest');
+});
+
+// an order that ended at 2026-11-27T00:00Z was over on the evening of the 26th in Chicago, and read "ran out 2026-11-27"
+test('the day an order ran out is the day it was here', () => {
+  process.env.TZ = 'America/Chicago';
+  try { assert.deepEqual([...ordersOver(fold(dir('DIR-1', { expires_utc: '2026-11-27T00:00:00Z' })), NOW)], [['DIR-1', 'ran out 2026-11-26']]); } finally { process.env.TZ = 'UTC'; }
 });
 
 // Home a was paused on 12 December with its lanes open. Home b had taken four of them over, landed and archived them, and six orders to them still stood under "Your standing orders" (23 December)

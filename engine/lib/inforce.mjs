@@ -3,7 +3,8 @@
 // all whose fixer runs are done and decided. On 2026-12-22 that was 38 of one project's 56 active orders, and every check-in read all 56 as
 // binding. Such an order is over: no reader that tells an agent or the owner what binds lists it. The record stays `active`, so done / supersede /
 // revoke still take it; an order of a lane that is opened again binds again, and so does a Fix all once the owner approves more runs.
-// Pure, and so is its one import: views.mjs and dupdirs.mjs read it.
+// Pure, and so are its two imports: views.mjs and dupdirs.mjs read it.
+import { localDay } from './clock.mjs';
 import { LIVE } from './runchain.mjs';
 
 const bareLane = s => String(s).replace(/^L:/, '').split('/').pop();   // a scope names a lane with or without its home
@@ -33,7 +34,7 @@ export function ordersOver(items, now) {
   let fixer = null;   // the items on the fixer's lanes, taken out once: every Fix all goes over them more than once
   for (const d of all) if (d.kind === 'directive' && d.state === 'active') {
     const { expires_utc: end, scope, fixall } = d.data ?? {};
-    if (end && Date.parse(end) <= now) out.set(d.id, `ran out ${String(end).slice(0, 10)}`);
+    if (end && Date.parse(end) <= now) out.set(d.id, `ran out ${localDay(end)}`);
     else if (scope?.length && scope.every(s => open(bareLane(s)) === false)) out.set(d.id, scope.length === 1 ? `its lane ${bareLane(scope[0])} is archived` : 'its lanes are archived');
     else if (fixall && fixerDone(fixOrder(d, fixer ??= all.filter(i => String(i.data?.lane ?? '').startsWith('fixall'))))) out.set(d.id, 'its fixer runs are done, their results decided');
   }
