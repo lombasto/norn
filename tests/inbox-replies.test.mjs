@@ -141,7 +141,7 @@ test('dashboard: a typed clarification stays open and starts a reply; an explici
     assert.match(html, /3 options/);
     // restart: a new dashboard on the same state shows the same thread
     await f.app.close();
-    const app2 = createDashboard({ projects: [f.pa, f.pb], machine: { home: f.root }, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }) } });
+    const app2 = createDashboard({ projects: [f.pa, f.pb], machine: { home: f.root }, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }) } });
     await new Promise(res => app2.server.listen(0, '127.0.0.1', res));
     const url2 = `http://127.0.0.1:${app2.server.address().port}`;
     try {

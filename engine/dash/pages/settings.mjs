@@ -94,6 +94,9 @@ function peersPane(d) {
   return `<div class="srow" id="set-routing-peers" data-basic="1" data-search="routing other projects compare copy model effort ${esc(ps.map(q => q.name).join(' '))}" data-mod="0"><div class="sl"><b>Other projects</b><span class="help">Each project keeps its own routing.</span><ul class="small routing-peers">${ps.map(li).join('')}</ul></div>
     <div class="sc"><label>Copy model and effort from <select data-set-copy data-copy="${esc(fill)}">${ps.map(q => `<option value="${esc(q.name)}">${esc(q.name)}</option>`).join('')}</select></label><button class="ghost" data-act="set-copy">Fill in</button><span class="small mute" id="set-copy-note" role="status"></span></div></div>`;
 }
+// the tick's interval is no setting: the OS scheduler of this PC has it, one for all projects (machine.json scheduler)
+const tickRow = d => `<div class="srow" id="set-tick" data-basic="1" data-search="scheduled tick check-in interval minutes how often norn sched install every" data-mod="0"><div class="sl"><b>Scheduled tick</b> <span class="tag">machine · all projects</span> ${d.tick_min ? `every <b>${esc(d.tick_min)} min</b>` : 'interval not known'}
+      <span class="help">Each tick looks at every project and starts a check-in when one is due. Another interval: norn sched install --every &lt;min&gt;</span></div></div>`;
 function filesPane(d) {
   const tg = d.targets.map(t => `<div class="item">${t.exists ? chip('ok', `${t.markers.length} markers`) : chip('bad', 'missing')}<span class="mono small">${esc(t.file)}</span>${t.markers.length ? `<span class="small mute">${esc(t.markers.join(', '))}</span>` : ''}</div>`).join('');
   return `<div class="ssub" id="sub-files-sources"><h3>Source files <span class="help">every key keeps one home; the tag on each row says which file</span></h3>
@@ -405,9 +408,9 @@ const lookBar = ctx => `<div class="slook" id="set-look" role="group" aria-label
 export function settings(d, ctx) {
   const sections = d.sections || [], at = s => (s.section || []).join('/'), sel = sections.some(c => c.id === ctx.setCat) ? ctx.setCat : sections[0]?.id;
   const nav = sections.map(c => {
-    const rows = d.settings.filter(s => s.section?.[0] === c.id), mods = rows.filter(s => s.modified).length, basicIn = x => !!c.basic || rows.some(s => s.basic && s.section[1] === x);
+    const rows = d.settings.filter(s => s.section?.[0] === c.id), mods = rows.filter(s => s.modified).length, basicIn = x => !!c.basic || !!x.basic || rows.some(s => s.basic && s.section[1] === x.id);
     return `<button data-act="set-category" class="navcat${c.id === sel ? ' on' : ''}" id="nav-${esc(c.id)}" data-setcat="${esc(c.id)}" data-basic="${basicSection(c, d.settings) ? 1 : 0}" aria-pressed="${c.id === sel}">${esc(c.label)}${mods ? `<span class="mcount" title="${mods} modified from default">${mods}</span>` : ''}</button>`
-      + `<div class="navsubs">${c.subs.map(x => `<button data-act="set-category" class="navsub" data-setcat="${esc(c.id)}" data-basic="${basicIn(x.id) ? 1 : 0}" data-setsub="sub-${esc(c.id)}-${esc(x.id)}">${esc(x.label)}</button>`).join('')}</div>`;
+      + `<div class="navsubs">${c.subs.map(x => `<button data-act="set-category" class="navsub" data-setcat="${esc(c.id)}" data-basic="${basicIn(x) ? 1 : 0}" data-setsub="sub-${esc(c.id)}-${esc(x.id)}">${esc(x.label)}</button>`).join('')}</div>`;
   }).join('');
   const panes = sections.map(c => {
     const subs = c.info ? (c.id === 'notify' ? notifyPane(d) + remotePane(d.remote) : filesPane(d)) : c.subs.map(x => {
@@ -415,7 +418,7 @@ export function settings(d, ctx) {
       const items = d.settings.filter(s => at(s) === `${c.id}/${x.id}` || at(s).startsWith(`${c.id}/${x.id}/`));
       const body = x.subs ? x.subs.map(y => { const g = items.filter(s => s.section[2] === y.id); return g.length ? (x.inline ? inlineGroup(c, x, y, g, x.id === 'routing' ? guardChip(guardOn(d.guard, r => r.type === 'models' && r.cls === y.id), { tab: 'spend', sub: 'advice' }) : '', d.project, x.id === 'routing' ? ranLine(d, y.id) : '') : g.map(s => row(s, d.project)).join('')) : ''; }).join('') : items.map(s => row(s, d.project)).join('');
       const head = x.id === 'routing' ? routingHead(x, d) : `<h3>${esc(x.label)}${x.help ? ` <span class="help">${esc(x.help)}</span>` : ''}</h3>`;
-      return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}">${head}${x.id === 'capacity' ? capPane(d) : ''}${body}${x.id === 'routing' ? peersPane(d) : ''}</div>`;
+      return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}">${head}${x.id === 'capacity' ? capPane(d) : x.id === 'schedule' ? tickRow(d) : ''}${body}${x.id === 'routing' ? peersPane(d) : ''}</div>`;
     }).join('');
     return `<section class="scat" id="cat-${esc(c.id)}" data-cat="${esc(c.id)}"${c.id === sel ? '' : ' hidden'}><h2>${esc(c.label)}</h2><p class="small mute">${esc(c.help)}</p>${c.id === 'executors' ? listsLine(d) : ''}${subs}</section>`;
   }).join('');

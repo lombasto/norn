@@ -1,5 +1,5 @@
 // The Settings page's routes (PLAN-W9 3.4, stage D9): the page (budget + policy rows, profiles, capacity, routing, Settings > Sync), the
-// save with its schedule step, the review, the capacity Undo, the models refresh, the notify test (`free`: outside the serial POST queue,
+// save, the review, the capacity Undo, the models refresh, the notify test (`free`: outside the serial POST queue,
 // as before) and Settings > Sync's POSTs. Shares the save path (the chat's default, the advice tap, the guarantor switch) and the
 // profile / catalogue helpers Context and the shell read. The sync loop itself is the core's (close awaits its step before the kids).
 // server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
@@ -25,7 +25,7 @@ import { ledgerConfig } from '../../lib/ledger.mjs';
 import { syncWork as syncWorker } from '../syncwork.mjs';
 
 export default cx => {
-  const { o, fail, hash, str, st, stAsync, runsOf, rec, read, readA, one, projectOf, settingsState, metaCli, machine, machineFile, metaRootDir, platform } = cx;
+  const { o, fail, hash, str, st, stAsync, runsOf, rec, read, readA, one, projectOf, settingsState, metaCli, machine, machineFile, metaRootDir } = cx;
   // configured typed executors: names, cap defaults, enabled (META-EXEC-S1, META-AGNOSTIC-EXEC); fair-slots item 8: projects = every
   // registered project (they share this machine's Claude pool): Settings > Capacity has a reserve + a ceiling row for each, on one
   // screen, whichever project's Settings is open
@@ -291,7 +291,6 @@ export default cx => {
     }
     const asked = changes; changes = floorChanges(s.view, changes, exExtra(p)).changes;   // the worker floor: raises ride in the same save
     const updated = applySettings(s.view, changes, exExtra(p)), next = onlyChanged(s.view, changes, updated), parts = split(next), written = [];
-    const was = withDefaults(s.view).policy.cadence.checkin_interval_min, now = updated.policy.cadence.checkin_interval_min;
     if (await writeBudgetAsync(o.budgetFile, s.budget, next)) written.push(o.budgetFile);
     // GAP-2: a budget change reaches the runs already queued by itself - the queue fill reads the budget in force (runs.mjs liveBudget)
     if (JSON.stringify(parts.policy) !== JSON.stringify(s.proj.policy ?? {})) { await cx.writeProject(p.file, JSON.stringify({ ...s.proj, policy: parts.policy }, null, 2) + '\n'); written.push(p.file); }
@@ -308,19 +307,13 @@ export default cx => {
       capacity = (await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'settings', question: CAP_Q, choice: capWords(from, to),
         why: undoes ? `Undo of ${undoes} from Settings > Capacity` : 'saved from Settings > Capacity', from, to, ...(undoes ? { undoes } : {}) } })).id;
     }
-    return { ok: true, written, decision, capacity, regenerated: await regenerate(p, updated), gen: await genA(p), interval: now !== was ? now : null };   // DEC-362: sources, then norn gen
+    return { ok: true, written, decision, capacity, regenerated: await regenerate(p, updated), gen: await genA(p) };   // DEC-362: sources, then norn gen
   }
 
   return {
     routes: {
-      'GET /api/settings': async ({ url }) => { const p = one(url); await catalogueOf(p); await readA(replayReportFile(p.state), null); const info = settingsInfo(p); return { ...info, sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }; },
-      // the save, then its schedule step: a changed check-in interval asks the platform's scheduler (in the serial queue, as the save)
-      'POST /api/settings': async ({ data }) => {
-        const r = await saveSettings(projectOf(data), data.changes, data.version, data.profile);
-        if (r.interval !== null) { try { r.schedule = await platform.setInterval(r.interval); } catch (e) { r.schedule = { ok: false, error: e.message }; } }
-        else r.schedule = null;
-        return r;
-      },
+      'GET /api/settings': async ({ url }) => { const p = one(url); await catalogueOf(p); await readA(replayReportFile(p.state), null); const info = settingsInfo(p); return { ...info, tick_min: await cx.tickMin(), sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }; },
+      'POST /api/settings': ({ data }) => saveSettings(projectOf(data), data.changes, data.version, data.profile),
       'POST /api/settings/review': async ({ data }) => { const p = projectOf(data); await readA(replayReportFile(p.state), null); return reviewSettings(p, data.changes, data.version); },
       'POST /api/models/refresh': ({ data }) => modelsRefresh(projectOf(data)),   // settings-models S5: Settings > Executors & models, Refresh now
       'POST /api/settings/capacity-undo': ({ data }) => capUndo(projectOf(data), String(data.id ?? '')),   // fair-slots item 8d

@@ -60,7 +60,7 @@ export const POLICY_DEFAULTS={
     planner_1m:{no_new_step_k:800,handoff_k:900,hard_max_k:950}},   // NORN-CTX-1M (DIR-100): the row of a run whose model has a 1M window ([1m]; ctxRole)
   sizing:{thrash_startup_pct:60,loose_pct:40,split_turns:60},   // WORK-SIZING S1 (sizing.mjs verdict): a first edit at this share of the no-new-step mark in hand-off sessions = thrashing; every peak under loose_pct of the hand-off mark = loose; usage-context S5 (DEC-a-886): a brief whose peers' p75 turns pass split_turns gets one split? line at launch and in the digest
   iteration:{wall_time_multiplier:2},
-  cadence:{checkin_interval_min:15,trigger_on_exit:true},
+  cadence:{trigger_on_exit:true},
   tick:{limit_min:15},   // tick-limit S1 (RM-a-124): past this a tick skips, at the next phase border, the phases that can wait one tick (tick.mjs CAN_WAIT); 0 = no limit
   // META-CHECKIN-DIET R1 (checkins.mjs): routine ends handled by code, the end debounce, per-lane check-in levels, the staged-merge run
   checkin:{routine:['merge_done','worker_done_stage'],debounce_min:5,auto_stage:[],none_lanes:[],on_end_lanes:[],merge_agent:'',merge_model:CHEAP,merge_effort:'medium'},
@@ -251,7 +251,6 @@ export const SETTINGS=[
     S('budget',`model_calib.${f}.time_utc`,`Calibration time for ${f} (UTC)`,{type:'text',pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?Z$'},`When model_calib.${f}.pct was read.`,'—','—',[STATUS,'the usage guard (usageguard.mjs)',LINE])]),
   // usage-priced S1 (DEC-a-879): the weekly meter counts list-price spend per model and token type (engine/presets/prices), not cache reads
   S('budget','usd_per_pct','Calibration: list-price $ per 1 %',num(0.01,100000),'Converts the usage, priced per model and token type at list price, to weekly %. norn calib re-derives it from a reading of 10 % or more.','~$14','Wrong value skews the estimate and RATE_OK.',[STATUS,'dashboard Spend (routes/spend.mjs)']),
-  S('cadence','policy.cadence.checkin_interval_min','Check-in interval (min)',int(5,120),'Repetition of the scheduled tick (norn sched); Save updates the scheduler.','15','Each check-in is one Opus turn; shorter = more usage, faster reaction.',['a Settings save (routes/settings.mjs: it sets the scheduler)','dashboard header and Inbox (routes/shell.mjs, routes/inbox.mjs)']),
   S('cadence','policy.tick.limit_min','Tick time limit (min)',int(0,120),'A tick that has run this long skips, at its next phase border, the steps that can wait one tick (the daily readings, the lane walks, the PR openings and plan starts) and names them in tick.log; the sweeps, claims, merge queue, PR auto-merge, questions, status and check-in still run. 0 = no limit.','15','Lower = more steps wait a tick on a busy machine; 0 = a long tick runs into the next schedule and the next tick exits on its lock.',['norn tick (engine/lib/tick.mjs)']),
   S('cadence','policy.cadence.trigger_on_exit','Check-in on worker / Codex exit',bool,'A finished worker or Codex run triggers a check-in at once.','on','Off = idle lanes wait for the next scheduled check-in.',['the run supervisor (supervisor.mjs)']),
   // META-CHECKIN-DIET R1: no model for a routine end; ends folded; a check-in level per lane (engine/lib/checkins.mjs)
@@ -317,7 +316,7 @@ export const SECTIONS=[
       subs:[...Object.entries(ROLES).map(([id,label])=>({id,label})),{id:'sizing',label:'Sizing verdict'}]},
     {id:'rounds',label:'Rounds & lanes',help:'The rules of a run (gates, tests, mail, pauses), when a run counts as stalled, a roadmap item as stuck or a lane as idle, and when a finished lane is archived and its worktree removed.'}]},
   {id:'checkins',label:'Check-ins & scheduling',help:'When the scheduled check-in runs and on which model.',subs:[
-    {id:'schedule',label:'Schedule',help:'Task Scheduler repetition and exit triggers.'},
+    {id:'schedule',label:'Schedule',basic:true,help:'What wakes a check-in, and what a tick does without one.'},
     {id:'model',label:'Check-in model',help:'The model and effort of a check-in on Claude Code. Who runs it: Settings › Controller chat › Controller executors.'}]},
   {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its executors, model, idle stop, wakes, lane holds and raw shell. Read live - no restart.',subs:[
     {id:'session',label:'Session',help:'Executors, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
@@ -381,7 +380,7 @@ export const SECTION_RULES=[
   [/^policy\.launch\./,'advanced/harness'],
   [/^policy\.cadence\./,'checkins/schedule'],
   [/^policy\.checkin\./,'checkins/schedule'],
-  [/^policy\.tick\./,'checkins/schedule'],   // tick-limit S1: the tick's time limit sits beside the interval that schedules it
+  [/^policy\.tick\./,'checkins/schedule'],
   [/^(checkin_gate|checkin_max_quiet_min|checkin_quiet_max_min)$/,'checkins/schedule'],
   [/^(checkin_model|checkin_effort|checkin_minor_model|checkin_minor_effort)$/,'checkins/model'],
   [/^(controller_executors|chat_(model|effort|idle_min))$/,'chat/session'],
@@ -448,8 +447,8 @@ export const capsMissing=b=>REQUIRED_CAPS.filter(k=>!Number.isFinite(b?.[k])&&!(
 // a cap as text: an unset cap is no limit (capacity.mjs capFull) and says so - never an empty string
 export const capText=v=>(v===undefined||v===null||v===''?'unset (no limit)':String(v));
 // META-OOTB-POLISH F-6: the Settings keys a newcomer decides first (the Settings "basic" view): caps, weekly stop, check-in model /
-// effort, check-in interval
-export const BASIC_KEYS=['billing','max_claude_workers','max_codex','weekly_stop_pct','usage_rate_cap_pct_per_h','checkin_model','checkin_effort','policy.cadence.checkin_interval_min'];
+// effort
+export const BASIC_KEYS=['billing','max_claude_workers','max_codex','weekly_stop_pct','usage_rate_cap_pct_per_h','checkin_model','checkin_effort'];
 export const scopeOf=k=>k.startsWith('policy.')?'project':'machine';
 // merged view <-> the two files: budget = machine keys only, policy = the project policy object
 export const merged=(budget,policy)=>({...budget,policy:policy??{}});

@@ -220,7 +220,6 @@ for (const c of [{ name: 'no Codex' }, { name: 'Codex found, starter caps', code
     const want = c.profile ? profilePolicy(getProfile('heavy'), { found: ['claude'], cost: 'quality' }) : starterPolicy(['claude']);
     assert.deepEqual(pj.policy.executors, want.executors); assert.deepEqual(pj.policy.fallbacks, want.fallbacks);
     assert.equal(pj.policy.cadence.auto_resume_max, 2, 'the cadence defaults stay');
-    assert.equal(pj.policy.cadence.checkin_interval_min, c.profile ? 15 : undefined, 'a profile sets the check-in interval; none keeps the starter policy');
     if (!c.codex) assert.equal(sb.run(['doctor']).code, 0, 'doctor ok (the fake codex exe cannot answer --version, so not with Codex)');
   });
 }
@@ -270,7 +269,7 @@ test('first task: run on a lane with no worktree = one line naming lane new; lan
 test('dashboard on a fresh project: Settings offers the profiles (fill-in only); Overview offers the first task with the caps in force, and the box records it', async () => {
   const s = firstProject();
   const p = loadProject(s.pf, { home: s.home, meta: s.root });
-  const platform = { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }), ask: async () => ({ result: '', usage: {} }) };
+  const platform = { tick: async () => ({ pid: 1 }), ask: async () => ({ result: '', usage: {} }) };
   const app = createDashboard({ projects: [p], machine: { home: s.home }, budgetFile: s.budgetFile, platform, projectsDir: path.join(s.t, 'cp'),
     codexDir: path.join(s.t, 'cx'), sessionsDir: path.join(s.t, 'sessions'), artDir: path.join(s.t, 'art') });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));

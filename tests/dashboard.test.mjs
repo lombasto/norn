@@ -189,13 +189,14 @@ test('GET / serves the UI shell and injects the token (tab / panel ids: tests/ui
   } finally { await f.done(); }
 });
 
-test('settings: machine vs project split; POST saves each file atomically (409 / 400), regenerates marked lines, moves the schedule', async () => {
+test('settings: machine vs project split; POST saves each file atomically (409 / 400), regenerates marked lines; the tick\'s interval is this PC\'s, as machine.json has it now', async () => {
   const f = await fixture({ project: { executors: { grok: GROK } } });
   try {
     const g = (await f.get('/api/settings')).data;
     const s = Object.fromEntries(g.settings.map(x => [x.key, x]));
-    assert.equal(s['policy.cadence.checkin_interval_min'].value, 15); assert.equal(s['max_codex'].scope, 'machine');
-    assert.equal(s['policy.cadence.checkin_interval_min'].scope, 'project');
+    assert.equal(s['policy.checkin.debounce_min'].value, 5); assert.equal(s['max_codex'].scope, 'machine');
+    assert.equal(s['policy.checkin.debounce_min'].scope, 'project');
+    assert.equal(g.tick_min, null, 'no machine.json');
     assert.deepEqual(g.files, { machine: f.budgetFile, project: f.pa.file });
     assert.deepEqual(g.targets.map(t => [path.basename(t.file), t.exists, t.markers]), [['kestrel-implementer.md', true, ['context.implementer']], ['DECISION-RULES.md', true, ['checkin']], ['missing.md', false, []]]);
     assert.equal((await f.post('/api/settings', { version: 'stale', changes: { max_codex: 4 } })).status, 409);
@@ -204,11 +205,10 @@ test('settings: machine vs project split; POST saves each file atomically (409 /
     const rank = await f.post('/api/settings', { version: g.version, changes: { 'policy.executors.review.executor': 'grok' } });
     assert.equal(rank.status, 400); assert.match(JSON.stringify(rank.data), /grok is not allowed to do review work/);
     assert.ok(!s['policy.executors.review.executor'].options.includes('grok')); assert.deepEqual(s['policy.allowed_classes.grok'].value, ['chores', 'passfail']);
-    const ok = await f.post('/api/settings', { version: g.version, changes: { 'policy.context.implementer.handoff_k': 280, 'policy.iteration.wall_time_multiplier': 3, 'policy.cadence.checkin_interval_min': 20 } });
+    const ok = await f.post('/api/settings', { version: g.version, changes: { 'policy.context.implementer.handoff_k': 280, 'policy.iteration.wall_time_multiplier': 3 } });
     assert.equal(ok.status, 200, JSON.stringify(ok.data));
     assert.deepEqual(ok.data.written, [f.pa.file], 'a policy-only change leaves the machine budget alone');
     assert.deepEqual(ok.data.regenerated.map(r => path.basename(r)), ['kestrel-implementer.md', 'DECISION-RULES.md']);
-    assert.deepEqual(f.counts.intervals, [20]); assert.equal(ok.data.schedule.interval, 'PT20M');
     const proj = JSON.parse(fs.readFileSync(f.pa.file, 'utf8'));
     assert.equal(proj.policy.context.implementer.handoff_k, 280); assert.equal(proj.ledger, '${root}/progress.md', 'unexpanded project keys kept');
     assert.deepEqual(Object.keys(proj).slice(0, 4), ['schema', 'name', 'title', 'root'], 'key order kept');
@@ -217,7 +217,10 @@ test('settings: machine vs project split; POST saves each file atomically (409 /
     assert.equal((await f.post('/api/settings', { version: g.version, changes: { max_codex: 4 } })).status, 409, 'old version after a save');
     const again = (await f.get('/api/settings')).data;
     const m = await f.post('/api/settings', { version: again.version, changes: { max_sol: 4 } });
-    assert.deepEqual(m.data.written, [f.budgetFile]); assert.equal(m.data.schedule, null, 'no scheduler call when the interval is unchanged');
+    assert.deepEqual(m.data.written, [f.budgetFile]);
+    // `norn sched install --every` beside a running dashboard: the next answer has it
+    const mf = path.join(path.dirname(f.budgetFile), 'machine.json'), every = async n => { fs.writeFileSync(mf, JSON.stringify({ scheduler: { interval_min: n } })); return (await f.get('/api/settings')).data.tick_min; };
+    assert.deepEqual([await every(15), await every(120)], [15, 120]);
     const b = JSON.parse(fs.readFileSync(f.budgetFile, 'utf8'));
     assert.equal(b.max_sol, 4); assert.equal(b.calib_pct, 54); assert.equal(b.policy, undefined, 'no policy in the machine budget');
     assert.deepEqual(Object.keys(b), Object.keys(budget0), 'machine key order kept');

@@ -128,8 +128,8 @@ export async function fixture(extra = {}) {
   const target = path.join(root, 'kestrel-implementer.md'), rules = path.join(root, 'DECISION-RULES.md');
   fs.writeFileSync(target, 'a\nHANDOFF: old <!-- policy:context.implementer -->\nb\n'); fs.writeFileSync(rules, 'D. old <!-- policy:checkin -->\n');
   pa.policy_targets = [target, rules, path.join(root, 'missing.md')];
-  const counts = { ticks: 0, intervals: [] };
-  const platform = { tick: async () => ({ pid: ++counts.ticks }), setInterval: async m => { counts.intervals.push(m); return { ok: true, interval: 'PT' + m + 'M' }; } };
+  const counts = { ticks: 0 };
+  const platform = { tick: async () => ({ pid: ++counts.ticks }) };
   const ledgerDir = path.join(root, 'ledger.git');   // RM-46 S3: a synced fixture's ledger (the test builds the repo; nothing is pushed)
   const machine = { home: root, ...(extra.synced ? { ledger: { dir: ledgerDir, state_root: path.dirname(S), remote: 'file:///nowhere-synthetic' } } : {}) };
   const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, chatSpawnFn: noVendorCli, ...(extra.dash || {}) };

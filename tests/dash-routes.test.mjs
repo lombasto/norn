@@ -359,7 +359,7 @@ test('after a project is added the context sees it (a getter, not a copy) and th
     scheduler: { kind: 'cron', name: 'norn', interval_min: 30 }, dash: { port: 0, bind: '127.0.0.1' }, projects: names.map(n => ({ name: n, config: fwdp((n === 'kestrel' ? f.pa : f.pb).file) })) }, null, 2) + '\n');
   put(['kestrel']);
   const probe = await extra({ probe: "export default cx => ({ routes: { 'GET /api/probe': () => ({ names: cx.projects.map(p => p.name) }) } });\n" });
-  const app = createDashboard({ projects: [f.pa], machine: { home: f.root }, metaRoot: f.root, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }) },
+  const app = createDashboard({ projects: [f.pa], machine: { home: f.root }, metaRoot: f.root, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }) },
     projectsDir: path.join(f.root, 'claude-projects'), codexDir: path.join(f.root, 'codex-sessions'), artDir: path.join(f.root, 'art'), routes: [...ROUTES, ...probe] });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${app.server.address().port}`, get = async r => { const x = await fetch(url + r); return { status: x.status, data: await x.json() }; };

@@ -95,7 +95,6 @@ const str = (v, name, max) => { if (typeof v !== 'string' || !line(v) || v.lengt
 function nativePlatform() {
   return {
     tick: async p => { const c = spawn(process.execPath, [META_CLI, 'tick', '--reason', 'dashboard', '--project', p.file], { detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); return { pid: c.pid }; },
-    setInterval: async m => ({ ok: false, error: `scheduler not changed: run "norn sched install" for ${m} min` }),
     // Rehearse first (free): the lane's brief on the fake executor, detached (its run shows on Runs / Lanes)
     rehearse: async (p, lane, brief) => { const c = spawn(process.execPath, [META_CLI, 'run', '--executor', 'fake', '--lane', lane, '--brief', brief, '--project', p.file, '--state', p.state], { detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); return { pid: c.pid }; },
   };
@@ -128,6 +127,8 @@ export function createDashboard(o) {
   // META-ADOPT A3: the project list re-read from machine.json when it changed (Add a project, norn project new / remove elsewhere);
   // explicit --project files are re-loaded one by one (an adopt apply writes merge.gate / rules_read_whole into project.json)
   const machineFile = metaRootDir ? path.join(metaRootDir, 'local', 'machine.json') : null;
+  // the interval of this PC's scheduled tick as machine.json has it now: `norn sched install --every` changes it beside a running dashboard
+  const tickMin = async () => { try { return JSON.parse((await readA(machineFile, '')).replace(/^\uFEFF/, '')).scheduler.interval_min ?? null; } catch { return null; /* no machine.json, or a half-written one: not known */ } };
   // RM-a-73: the signature is machine.json's mtime:size AND each registered project.json's (regFiles, from the last load) - an adopt apply
   // from the CLI or a docs key added by hand changes only project.json, and a stale copy's Set it would overwrite the real gate
   let machineSig = null, regFiles = [];
@@ -229,7 +230,7 @@ export function createDashboard(o) {
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
     firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
-    machine, home, read, reloadProjects, reloadProjectsA, pauseView: ps => pauseView(ps), settingsState: p => settingsState(p),
+    machine, home, read, tickMin, reloadProjects, reloadProjectsA, pauseView: ps => pauseView(ps), settingsState: p => settingsState(p),
     token, boot, get remote() { return remote; }, get pairing() { return pairing; }, get remoteRaw() { return remoteRaw; }, setRemote, listenPort: () => server.address()?.port, kids, statSig: f => statSig(f), pollStore: p => pollStore(p), hooks: (k, ...a) => hooks(k, ...a), primeFor: ps => primeFor(ps), timingView: () => timingView(),   // files, remote, stream, speed
     get syncL() { return syncL; }, startSyncLoop: m => startSyncLoop(m),   // Settings > Sync starts the loop after a join applied
     get closing() { return closing; }, cliEnv, hoOf, plain, STREAM_MAX,   // the scan starts no worker once closing; the chat's env, hand-offs and stream cap

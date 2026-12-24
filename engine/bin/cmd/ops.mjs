@@ -51,10 +51,10 @@ export const S5_USAGE = {
   branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
   boot: 'norn boot --role controller|checkin [--project <name | project.json> | --state D]    (usage-context S6: the norn_boot text - the role pack + the state digest - for a session off the MCP; the tick keeps the controller one in <state>/CONTROLLER.rendered.md; read-only)',
   digest: 'norn digest [--project F | --state D] [--json | --hook]    (NORN-WATCH S1: the level-triggered resume digest; --hook = a SessionStart hook payload; read-only)',
-  sched: 'norn sched show|install|remove [--machine F]    (the machine scheduler, D13: the tick every scheduler.interval_min min and the beat every budget beat_min min, 0 = no beat; install / remove touch the real OS scheduler)',
+  sched: 'norn sched show|install [--every <min>]|remove [--machine F]    (the machine scheduler, D13: the tick every scheduler.interval_min min (--every sets it, 5 to 120) and the beat every budget beat_min min, 0 = no beat; install / remove touch the real OS scheduler)',
 };
 
-const S5_FLAGS = ['role', 'for', 'project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!'];
+const S5_FLAGS = ['role', 'for', 'project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!', 'every'];
 
 function s5Flags(argv) {
   const flags = {}, pos = [];
@@ -80,9 +80,11 @@ export function s5Cmd(argv, env, out, err) {
       .then(x => out(`${pass} ${proj.name}: notify: ${what} notice ${x.batched ? 'batched' : x.sent ? 'sent' : 'recorded'}`), e => err(`${pass} ${proj.name}: notify (${what}) failed: ${e.message}`));
     if (cmd === 'sched') {
       if (!m.machine) throw new RunError('no machine.json: run norn setup first');
-      const sc = { ...m.machine.scheduler, name: liveName(m.machine.scheduler.name, m.root) }, a = adapterFor(sc.kind);
+      const was = m.machine.scheduler, every = flags.every === undefined ? was.interval_min : Number(flags.every);
+      if (flags.every !== undefined && (pos[0] !== 'install' || !Number.isInteger(every) || every < 5 || every > 120)) throw new RunError(`--every <min> goes with sched install: a whole number from 5 to 120 (got ${pos[0] ?? 'show'} --every ${flags.every})`);
+      const sc = { ...was, name: liveName(was.name, m.root), interval_min: every }, a = adapterFor(sc.kind);
       // work-order W4: every job of this install, the tick and the beat (schedJobs); show / install / remove act on each
-      const jobs = schedJobs(m.machine, { node: m.machine.node, meta: m.root.replace(/\\/g, '/'), home: m.machine.home }, m.budget);
+      const jobs = schedJobs({ ...m.machine, scheduler: sc }, { node: m.machine.node, meta: m.root.replace(/\\/g, '/'), home: m.machine.home }, m.budget);
       if (pos[0] === 'show' || !pos.length) {
         for (const o of jobs) { const p = a.plan(o); for (const f of p.files) out(`=== ${f.path}\n${f.content}`); for (const c of p.install) out('$ ' + c.join(' ')); const s = schedState(a, o); out(`${o.job} installed: ${s.installed && !s.foreign ? 'yes' : s.foreign ? `no (task '${o.name}' belongs to the install at ${s.owner})` : 'no'}${o.interval_min ? '' : ' (every 0 min: off)'}`); }
         return 0;
@@ -95,7 +97,7 @@ export function s5Cmd(argv, env, out, err) {
       if (miss.length) { err(`error: no caps set in ${m.budgetFile.replace(/\\/g, '/')} (missing ${miss.join(', ')}): run norn setup (writes the starter caps when the file is absent) or set them in the dashboard Settings (Workers & budget), then sched install again`); return 2; }
       if (['install', 'remove'].includes(pos[0])) {
         for (const o of jobs) for (const l of schedApply(pos[0], a, o, sc.kind)) out(l);
-        if (sc.name !== m.machine.scheduler.name) updateMachine(m.mf, raw => ({ scheduler: { ...raw.scheduler, name: sc.name } }));
+        if (sc.name !== was.name || every !== was.interval_min) updateMachine(m.mf, raw => ({ scheduler: { ...raw.scheduler, name: sc.name, interval_min: every } }));   // after the install: one that failed changes nothing
         return 0;
       }
       throw new RunError(`sched needs show | install | remove (got ${pos[0]})`);

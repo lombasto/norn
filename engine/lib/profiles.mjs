@@ -75,7 +75,6 @@ export function profileChanges(p, o = {}) {
   const { executors, fallbacks } = profilePolicy(p, o), ch = { ...profileBudget(p, o) };
   for (const [cls, r] of Object.entries(executors)) for (const k of ['executor', 'model', 'effort']) ch[`policy.executors.${cls}.${k}`] = r[k];
   for (const [k, v] of Object.entries(fallbacks)) ch[`policy.fallbacks.${k}`] = v;
-  ch['policy.cadence.checkin_interval_min'] = p.scheduler.interval_min;
   return ch;
 }
 

@@ -24,7 +24,7 @@ test('every setting has one home, help text, recommended value and cost line; sc
   assert.equal(v.find(s=>s.key==='policy.context.implementer.handoff_k').value,300,'defaults fill a missing policy block');
   assert.equal(v.find(s=>s.key==='weekly_stop_pct').value,95);
   assert.equal(v.find(s=>s.key==='chat_hold_min').value,30,'machine default');
-  assert.equal(v.find(s=>s.key==='policy.cadence.checkin_interval_min').home,'project.json policy.cadence.checkin_interval_min');
+  assert.equal(v.find(s=>s.key==='policy.cadence.trigger_on_exit').home,'project.json policy.cadence.trigger_on_exit');
   assert.equal(v.find(s=>s.key==='max_codex').home,'machine budget.json max_codex');
   // D11: account-wide limits are machine scope, rules are project scope
   for(const k of ['max_claude_workers','max_codex','weekly_stop_pct','calib_pct','checkin_model','usage_rate_cap_pct_per_h'])assert.equal(scopeOf(k),'machine',k);
@@ -40,15 +40,16 @@ test('applySettings validates (400) and changes only the named keys; split retur
   const s=split(out);assert.equal(s.budget.max_sol,4);assert.equal(s.budget.policy,undefined);assert.equal(s.policy.pr.auto_merge,false);
   const bad=[{'nope':1},{'max_codex':99},{'policy.context.implementer.handoff_k':95,'policy.context.implementer.no_new_step_k':100},
     {'policy.pr.auto_merge':'yes'},{'policy.executors.review.effort':'max'},{'policy.agents.max_lane_writers':2},
-    {'policy.cadence.checkin_interval_min':3},{'policy.critical_lanes':'gen'},{'max_astra':6},{'calib_pct':101}];
+    {'policy.checkin.debounce_min':61},{'policy.critical_lanes':'gen'},{'max_astra':6},{'calib_pct':101}];
   for(const c of bad)assert.throws(()=>applySettings(b,c),e=>e.status===400,JSON.stringify(c));
 });
 
 // settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days, dispatch_window.max; then the ones only
-// the generated policy lines named); a file of before that still holds one
+// the generated policy lines named; then the check-in interval, which no scheduler read); a file of before that still holds one
 const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2,'policy.dispatch_window.max':8,desired_burn_pct_per_h:0.7,'policy.critical_effort':'low',
   'policy.fallbacks.claude_over_guard':'wait','policy.fallbacks.codex_down':'agy','policy.iteration.round_estimate_default':7,'policy.iteration.escalation_multiplier':4,
-  'policy.iteration.escalation_action':'re-scope','policy.iteration.escalation_effort':'low','policy.speed_mode.A':false,'policy.speed_mode.B':false,'policy.speed_mode.C':false,'policy.speed_mode.D':false};
+  'policy.iteration.escalation_action':'re-scope','policy.iteration.escalation_effort':'low','policy.speed_mode.A':false,'policy.speed_mode.B':false,'policy.speed_mode.C':false,'policy.speed_mode.D':false,
+  'policy.cadence.checkin_interval_min':60};
 test('a budget or project file that still holds a setting that went loads and saves: no row and no generated line shows it, setting it is refused, the save keeps the rest',()=>{
   const b=merged(budget(),policy()),shown=()=>[settingsView(b),generatedLines(b)],was=shown();
   for(const [k,v] of Object.entries(GONE)){const ps=k.split('.');let o=b;for(const p of ps.slice(0,-1))o=(o[p]??={});o[ps.at(-1)]=v;}

@@ -204,7 +204,8 @@ More tasks: `node engine/bin/norn.mjs lane new docs --task "..." --project <proj
 node engine/bin/norn.mjs sched install
 ```
 
-It installs two tasks: the tick (every `interval_min` minutes of `local/machine.json`'s `scheduler`) and the beat (`norn beat`,
+It installs two tasks: the tick (every `interval_min` minutes of `local/machine.json`'s `scheduler`; `sched install --every <min>`
+sets it, from 5 to 120) and the beat (`norn beat`,
 every `beat_min` minutes of `local/budget.json`, default 1). Each beat asks origin for main's sha with one `git ls-remote`.
 Only when main moved does it fetch main, record the merged PRs and start the queued runs that waited for them. So work that
 waits on a merge starts about a minute after it, not at the next tick. `beat_min: 0` turns the beat off; run `sched install`

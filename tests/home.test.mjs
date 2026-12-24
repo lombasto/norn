@@ -201,7 +201,7 @@ const HOME = {
   project: 'kestrel', now: T(60), events: FIX, needs_you: 2,
   status: { running: false, busy: false, segment: 1, executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', ctx: 62000, handoff_k: 110 },
   side: { now: [{ run: 'RUN-411', lane: 'meta-autonomy', state: 'running', ran_min: 38, ctx: 71000 }, { run: 'RUN-413', lane: 'meta-ledger', state: 'queued' }],
-    usage: { used: 38, stop: 95 }, interval_min: 15, paused: false,
+    usage: { used: 38, stop: 95 }, paused: false,
     waiting: [{ id: 'Q-17', type: 'question', title: 'Plan tab forecast', created: T(0) }],
     ruled: [{ id: 'DEC-112', text: 'autonomy R1 first' }], orders: [{ id: 'DIR-15', text: 'no merges 23-07', created: T(0) }] },
 };
@@ -239,7 +239,7 @@ test('C2 /api/home on the fixture state: the thread file, runs, needs, the side 
     assert.equal(d.status.running, false); assert.equal(d.status.ctx, 62000); assert.equal(d.status.handoff_k, 300); assert.equal(d.status.executor, 'claude');
     assert.ok(d.side.now.some(n => n.run === 'RUN-2' && n.state === 'running'));
     assert.ok(d.side.waiting.some(w => w.id === 'Q-1')); assert.ok(d.side.orders.some(o => o.text === 'keep going'));
-    assert.ok(d.side.ruled.some(x => /which/.test(x.text)), 'a decision made today'); assert.equal(d.side.interval_min, 15);
+    assert.ok(d.side.ruled.some(x => /which/.test(x.text)), 'a decision made today');
     assert.equal((await f.get('/api/home?project=kestrel')).data.status.running, false, 'reading the home starts no chat');
     assert.equal((await f.get('/api/home?project=all')).status, 400, 'one project');
   } finally { await f.done(); }

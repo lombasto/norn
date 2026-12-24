@@ -212,10 +212,9 @@ test('profileChanges = Settings keys only (every key a real Settings row) and va
       assert.ok(rows[k], `${p.name}: ${k} is a Settings row`);
       if (rows[k].type === 'enum') assert.ok(rows[k].options.includes(v), `${p.name}: ${k}=${v} in ${rows[k].options}`);
     }
-    assert.equal(ch['policy.cadence.checkin_interval_min'], p.scheduler.interval_min);
   }
   for (const k of BASIC_KEYS) assert.ok(rows[k], `basic ${k} is a Settings row`);
-  for (const k of [...REQUIRED_CAPS, 'checkin_model', 'checkin_effort', 'policy.cadence.checkin_interval_min']) assert.ok(BASIC_KEYS.includes(k), `basic has ${k}`);
+  for (const k of [...REQUIRED_CAPS, 'checkin_model', 'checkin_effort']) assert.ok(BASIC_KEYS.includes(k), `basic has ${k}`);
 });
 
 test('install never overwrites an unmanaged file that differs', () => {

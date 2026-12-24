@@ -346,7 +346,7 @@ export function projectNew(o) {
     // META-OOTB F-2: the engine's generic role agents, copied next to project.json (yours to edit) and installed from there
     install: { agents: '${project_dir}/agents' },
     policy: prof
-      ? { ...profilePolicy(prof, { found: allowedExecutors(exList, capsInForce(meta)), cost: o.cost, floor: floorOf(capsInForce(meta)) }), cadence: { auto_resume_handoff: true, auto_resume_max: 2, trigger_on_exit: false, checkin_interval_min: prof.scheduler.interval_min } }
+      ? { ...profilePolicy(prof, { found: allowedExecutors(exList, capsInForce(meta)), cost: o.cost, floor: floorOf(capsInForce(meta)) }), cadence: { auto_resume_handoff: true, auto_resume_max: 2, trigger_on_exit: false } }
       : { ...starterPolicy(exList, capsInForce(meta)), cadence: { auto_resume_handoff: true, auto_resume_max: 2, trigger_on_exit: false } },
   };
   const errs = validate(PROJECT_SCHEMA, draft);

@@ -63,7 +63,7 @@ function repo(sb, name = 'tide', files = FILES) {
 }
 async function dash(sb, projects = []) {
   const machine = loadMachine(sb.machineFile, { meta: sb.root });
-  const platform = { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }) };
+  const platform = { tick: async () => ({ pid: 1 }) };
   const app = createDashboard({ projects, machine, metaRoot: sb.root, env: sb.env, budgetFile: sb.budgetFile, platform, projectsDir: path.join(sb.t, 'cp'),
     codexDir: path.join(sb.t, 'cx'), artDir: path.join(sb.t, 'art') });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));

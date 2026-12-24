@@ -17,7 +17,7 @@ async function registered() {
   const f = await fixture(), mf = path.join(f.root, 'local', 'machine.json');
   put(mf, { schema: 1, home: fwdp(f.root), claude: { exe: 'claude', config_dir: fwdp(path.join(f.root, 'cfg')), projects_dir: fwdp(path.join(f.root, 'claude-projects')) }, node: 'node',
     scheduler: { kind: 'cron', name: 'norn', interval_min: 30 }, dash: { port: 0, bind: '127.0.0.1' }, projects: [{ name: 'kestrel', config: fwdp(f.pa.file) }, { name: 'other', config: fwdp(f.pb.file) }] });
-  const app = createDashboard({ projects: [f.pa, f.pb], machine: { home: f.root }, metaRoot: f.root, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }) },
+  const app = createDashboard({ projects: [f.pa, f.pb], machine: { home: f.root }, metaRoot: f.root, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }) },
     projectsDir: path.join(f.root, 'claude-projects'), codexDir: path.join(f.root, 'codex-sessions'), artDir: path.join(f.root, 'art') });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${app.server.address().port}`, get = async r => { const x = await fetch(url + r); const d = await x.json(); assert.ok(x.ok, `${r}: ${x.status} ${d.error}`); return d; };

@@ -242,7 +242,6 @@
       "wall_time_multiplier": 2
     },
     "cadence": {
-      "checkin_interval_min": 15,
       "trigger_on_exit": true,
       "auto_resume_handoff": true,
       "auto_resume_max": 2
