@@ -40,7 +40,7 @@ import { stageSizes, verdict, sizingThresholds, agentSizes, startupNeed, rowFor,
 import { ctxLimits } from '../../lib/ctxlimit.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { accountCacheFile } from '../../lib/cost.mjs';
-import { savingsOf, formatSavings, laneLine, runLine, weekLine, weeksFile } from '../../lib/savings.mjs';
+import { savingsOf, rowOf, formatSavings, laneLine, runLine, weekLine, weeksFile } from '../../lib/savings.mjs';
 import { readingsNow } from '../../lib/calib.mjs';
 import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs';
 import { threadFile } from '../../lib/chatact.mjs';
@@ -445,8 +445,8 @@ export function savingsCmd(argv, env, out, err) {
     if (flags.all && !m.machine?.projects?.length) throw new RunError(`--all needs a machine.json with projects (${m.mf})`);
     const targets = flags.all ? m.machine.projects.map(p => loadProject(p.config, { meta: m.root })).map(p => ({ name: p.name, state: p.state })) : [where(flags, env)].map(t => ({ name: t.project?.name, state: t.state }));
     const parts = targets.map(t => ({ project: t.name || path.basename(path.resolve(t.state)), items: Object.values(loadState(t.state).items), state: t.state }));
-    const s = savingsOf(parts, { now, days, projectsDir: projectsDirOf(m.machine, env) }), p = s.projects[0];
-    if (flags.lane || flags.run) out(flags.json ? JSON.stringify(p.units.filter(u => (flags.lane ? u.lane === flags.lane : u.runs.includes(flags.run))), null, 1) : flags.lane ? laneLine(p, flags.lane) : runLine(p, flags.run));
+    const s = savingsOf(parts, { now, days, projectsDir: projectsDirOf(m.machine, env) }), p = rowOf(s);
+    if (flags.lane || flags.run) out(flags.json ? JSON.stringify(p.units.filter(u => (flags.lane ? u.lane === flags.lane : u.runs.includes(flags.run))), null, 1) : flags.lane ? laneLine(p, flags.lane) : runLine(p, flags.run, { started: parts[0].items.find(i => i.id === flags.run)?.created }));
     else out(flags.json ? JSON.stringify(s, null, 1) : formatSavings(s));
     return 0;
   } catch (e) {

@@ -255,6 +255,8 @@ function unitWords(us) {
   return { sessions: t.sessions, actual: usd2(t.actual), plain: usd2(t.plain), range: rng(t, usd2), saved: usd2(t.plain - t.actual),
     saved_range: rng({ low: t.low - t.actual, high: t.high - t.actual }, usd2), peak: k(t.peak), plain_peak: k(t.plain_peak) };
 }
+/** a reading + a project's name (none: its first) -> that project's row with the reading's time, window and method, as laneLine, runLine and the Spend page read it; null: no such row */
+export const rowOf = (s, name) => { const x = s?.projects?.find(q => name === undefined || q.project === name); return x ? { ...x, at: s.now, since: s.since, days: s.days, method: s.method } : null; };
 /** a stored reading the words can read: S3's per_run on every unit and unmeasured_runs (a file the tick wrote before S3 has neither: no line until it writes again) */
 export const wordable = p => Array.isArray(p?.units) && p.units.every(u => Array.isArray(u.per_run)) && Array.isArray(p.unmeasured_runs);
 /** a project's reading + a lane -> SAVINGS.md 7.2's lane line: its units (one per stage) summed */
@@ -268,13 +270,13 @@ export function laneLine(p, lane) {
 /**
  * a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual. A first session carries nothing over, but one plain session would not have
  * written its hand-off: the lines of a unit's runs add up to what the unit saved.
- * ended: the run's end time, given by the dashboard, whose reading (p.at, the tick's, hourly) can be older than the run: a run in no unit that
- * ended after it is not read yet, never "not in this reading" (SAVINGS.md 7.3). The CLI reads afresh and passes none.
+ * p: rowOf. A run in no unit says why (SAVINGS.md 7.3): it started before the reading's days, or (started, ended: its times) it ended after the dashboard's reading, the tick's of the
+ * last hour. The CLI reads afresh and passes no end.
  */
-export function runLine(p, id, ended) {
+export function runLine(p, id, { started, ended } = {}) {
   const u = p.units.find(x => x.per_run.some(r => r.id === id));
-  if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : Date.parse(ended) > Date.parse(p.at) ? `${id}: not read yet (the tick reads the savings hourly)`
-    : `${id}: not in this reading (no ended work run with a transcript)`;
+  if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : Date.parse(started) < Date.parse(p.since) ? `${id}: older than the ${plural(p.days, 'day')} this reading covers`
+    : Date.parse(ended) > Date.parse(p.at) ? `${id}: not read yet (the tick reads the savings hourly)` : `${id}: not in this reading (no ended work run with a transcript)`;
   const i = u.per_run.findIndex(r => r.id === id), r = u.per_run[i], head = `${id} (${placeOf(u)}, session ${i + 1} of ${u.sessions}): cost ${usd2(r.actual_usd)}`;
   if (u.sessions === 1) return `${head} · ${NONE}`;
   const lo = r.plain_low - r.actual_usd, hi = r.plain_high - r.actual_usd;

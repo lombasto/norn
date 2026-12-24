@@ -146,9 +146,9 @@ export default cx => {
     // finished run row offers Archive lane: an act, never advice
     const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = isWorker(r) ? runClosure(r, cx) : null;
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
-    // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in or a merge is no work run.
+    // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in is no work run.
     // runs-size S2b: only GET /api/run hands in sv (DEC-b-575: the drawer's answer says it; no /api/agents row carries it)
-    const ok = wordable(sv), savedLine = n => (ok && n.ended && isWorker(byId.get(n.id)) ? { saved: runLine(sv, n.id, n.ended) } : {});
+    const ok = wordable(sv), savedLine = n => (ok && n.ended && isWorker(byId.get(n.id)) ? { saved: runLine(sv, n.id, n) } : {});
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id), st(p).items), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
       return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
         ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n), ...said(byId.get(n.id)), ...savedLine(n) }; }), ...away];

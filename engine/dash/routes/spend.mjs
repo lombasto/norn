@@ -17,7 +17,7 @@ import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../.
 import { usagePool } from '../../lib/usageweek.mjs';
 import { modelInfo, BUILT_IN } from '../../lib/models.mjs';
 import { replayReportFile } from '../../lib/floor.mjs';
-import { savingsFile } from '../../lib/savings.mjs';
+import { savingsFile, rowOf } from '../../lib/savings.mjs';
 
 export default cx => {
   const { o, fail, hash, track, st, stAsync, stCached, runsOf, readA, policyOf, rec, projectsDir, codexDir, metaRootDir, firstP, asRefresher } = cx;
@@ -174,8 +174,7 @@ export default cx => {
     kept.set(k, c); return c.run;
   }
   // savings.json (savings.mjs storeSavings) -> this project's row with the reading's window and method, or null: none yet (the page says not measured yet, never a zero)
-  const savingsPart = (txt, name) => { let s; try { s = txt === null ? null : JSON.parse(txt); } catch { return null; /* hand-edited: as none until the tick writes it again */ }
-    const x = s?.projects?.find(q => q.project === name); return x ? { ...x, at: s.now, since: s.since, days: s.days, method: s.method } : null; };
+  const savingsPart = (txt, name) => { try { return txt === null ? null : rowOf(JSON.parse(txt), name); } catch { return null; /* hand-edited: as none until the tick writes it again */ } };
   // savings S3b: the one reader of savings.json - Spend's line, the lane's (GET /api/lane) and the runs' (GET /api/agents), each once per request
   // (savings S2: the tick's reading, read on fs.promises; a replay of the transcripts never runs in a request, RM-b-82)
   const savedOf = async p => savingsPart(await readA(savingsFile(p.state), null), p.name);

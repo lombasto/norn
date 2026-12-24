@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { savingsOf, replay, callsOfRun, formatSavings, storeSavings, tickSavings, savingsFile, weeksFile, laneLine, runLine, weekLine, A_CENTRAL, W } from '../engine/lib/savings.mjs';
+import { savingsOf, rowOf, replay, callsOfRun, formatSavings, storeSavings, tickSavings, savingsFile, weeksFile, laneLine, runLine, weekLine, A_CENTRAL, W } from '../engine/lib/savings.mjs';
 import { savingsCmd } from '../engine/bin/cmd/quality.mjs';
 
 after(cleanTmp);
@@ -226,13 +226,17 @@ test('runLine of a run with no transcript reads not measured', () => {
   assert.equal(runLine(p, 'RUN-99'), 'RUN-99: not in this reading (no ended work run with a transcript)');
 });
 
-// savings S3b (SAVINGS.md 7.3): the dashboard passes the run's end time; the stored reading (its `at`) is up to an hour old
-test('runLine: a run in no unit that ended after the reading reads not read yet; one that ended before it, not in this reading; an unmeasured run, not measured whatever its end time', () => {
-  const dir = mkTmp('savings-runat-'), at = new Date(NOW).toISOString(), after = new Date(NOW + 60e3).toISOString(), before = new Date(NOW - 60e3).toISOString();
-  const p = { ...savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-4', { from: 300, to: 350, lane: 'other' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0], at };
+// savings S3b (SAVINGS.md 7.3): the dashboard passes the run's start and end; the stored reading (its `at`) is up to an hour old and covers the runs of 7 days
+test('runLine: a run in no unit that ended after the reading reads not read yet; one that started before its 7 days, older; an unmeasured run, not measured whatever its times', () => {
+  const dir = mkTmp('savings-runat-'), started = new Date(NOW - 3600e3).toISOString(), after = { started, ended: new Date(NOW + 60e3).toISOString() }, before = { started, ended: new Date(NOW - 60e3).toISOString() };
+  const p = rowOf(savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-4', { from: 300, to: 350, lane: 'other' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }), 'p');
   assert.equal(runLine(p, 'RUN-99', after), 'RUN-99: not read yet (the tick reads the savings hourly)');
   assert.equal(runLine(p, 'RUN-99', before), 'RUN-99: not in this reading (no ended work run with a transcript)');
   for (const t of [after, before, undefined]) assert.equal(runLine(p, 'RUN-4', t), 'RUN-4: not measured (no transcript)');
+  // RUN-1112 ran, ended done and has its transcript: nothing is missing, it is only older than the window
+  const old = new Date(NOW - 8 * 86400e3).toISOString();
+  assert.equal(runLine(p, 'RUN-99', { started: old, ended: old }), 'RUN-99: older than the 7 days this reading covers');
+  assert.equal(rowOf({ projects: [] }, 'p'), null);
 });
 
 const WEEK = { week_to: '2026-11-23T00:00:00.000Z', since: '2026-11-16T00:30:00.000Z', now: '2026-11-23T00:30:00.000Z',
@@ -263,6 +267,7 @@ test('`--lane` with `--run` is refused', () => {
   const at = ['--now', new Date(NOW).toISOString()], p = savingsOf([{ project: path.basename(dir), items: chain(mkTmp('savings-flags2-')) }], { now: NOW }).projects[0];
   assert.deepEqual(cli(['--state', dir, ...at, '--lane', 'build']), { code: 0, out: laneLine(p, 'build'), err: '' });
   assert.deepEqual(cli(['--state', dir, ...at, '--run', 'RUN-2']), { code: 0, out: runLine(p, 'RUN-2'), err: '' });
+  assert.equal(cli(['--state', dir, '--now', new Date(NOW + 9 * 86400e3).toISOString(), '--run', 'RUN-2']).out, 'RUN-2: older than the 7 days this reading covers');
   assert.deepEqual(JSON.parse(cli(['--state', dir, ...at, '--lane', 'build', '--json']).out).map(u => u.key), ['build|S1'], 'with --json: the unit rows');
 });
 
