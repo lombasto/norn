@@ -108,7 +108,7 @@ test('Rules: every rule once (retired left out), capped at 300 with the full cou
   assert.equal(by('R-00000005'), 'on demand: may not be read');
   assert.equal(by('D-rule-6'), "worker's runs");
   assert.match(html, /said again 2x/); assert.match(html, /in 2 places/);
-  assert.ok(P.rules.length > 1 && P.rules.findIndex(r => r.g?.on) > P.rules.findLastIndex(r => !r.g?.on), 'unchecked first (no rule is broken: not measured)');
+  assert.ok(P.rules.length > 1 && P.rules.findIndex(r => r.g?.state === 'on') > P.rules.findLastIndex(r => r.g?.state !== 'on'), 'unchecked first (no rule is broken: not measured)');
 });
 
 // CHECKIN.md was said to go into "every check-in" (a minor one loads CHECKIN-MINOR.md in its place), AGENTS.md, a Codex file, and the memory, which
@@ -149,7 +149,7 @@ test('each filter chip: all, unchecked, broken lately (not measured), costly, co
   const v = scan(60), P = rulesPart(v);
   assert.deepEqual(RULE_SHOW.map(([k]) => k), ['all', 'unchecked', 'broken', 'costly', 'cold']);
   assert.equal(P.counts.all, 60);
-  assert.equal(P.counts.unchecked, P.rules.filter(r => !r.g?.on).length); assert.ok(P.counts.unchecked > 0 && P.counts.unchecked < 60);
+  assert.equal(P.counts.unchecked, P.rules.filter(r => r.g?.state !== 'on').length); assert.ok(P.counts.unchecked > 0 && P.counts.unchecked < 60);
   assert.equal(P.counts.broken, null, 'broken lately: not measured until the breaks join (H5)');
   assert.equal(P.counts.costly, COSTLY_N);
   const costly = showRules(P.rules, 'costly');
@@ -226,6 +226,12 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
   const rules = renderTab('docs', { ...docsList({ v: inWatch }), sub: 'rules', rules: rulesPart(inWatch) }, {});
   assert.match(rules, /id="drule-D-k">[^]*?>slop · watch<\/span> <span class="small mono">K2</, 'the Rules row says watch too, not off');
   assert.match(rules.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), / 1 rules with no guarantor that is on /);
+  // a register row that names the kind of check it needs and no check read "hook · off", as if a hook were switched off
+  const bare = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: ['hook', 'slop'].map(kind => rule(`D-no-${kind}`, { class: 'unchecked', guarantor: { kind, ids: [] }, how: 'nothing refuses it in a run today', on: false, ids: [] })) } };
+  const cells = v => Object.fromEntries([...renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}).matchAll(/id="drule-([^"]*)"[^]*?data-k="guarantor">([^]*?)<\/td>/g)].map(m => [m[1], m[2].replace(/<[^>]+>/g, '')]));
+  assert.deepEqual(cells(bare), { 'D-no-hook': 'none needs a hook', 'D-no-slop': 'none needs a slop rule' });
+  assert.equal(rulesPart(bare).counts.unchecked, 2);
+  assert.deepEqual(cells(v), { 'D-lost': 'hook · gone PH-lost', 'D-no-stash': 'hook · watch PH-no-stash', 'D-scope': 'hook · off H-push-main', 'D-browser': 'hook · on H-tests-browser', 'D-k': 'slop · on K2', 'D-own': 'hook · on PH-own' });
 });
 
 // every row said "last fired: not measured", and a hook that had stopped 25 commands said "none in 30 days": the scope refusals and the stored slop

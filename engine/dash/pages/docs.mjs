@@ -60,9 +60,10 @@ function proposeCell(r, x, live) {
   const last = x ? ` <span class="small mute">last proposal ${esc(x.run)}: ${esc(x.state)}${x.why ? ` (${esc(x.why)})` : ''}</span>` : '';
   return ` <button class="lnk small" data-act="rule-propose" data-id="${esc(r.id)}"${live ? ` disabled title="${esc(`${live} is proposing for another rule: one proposal at a time`)}"` : ' title="one read-only run proposes a check for this rule; its card comes on Guarantors and nothing is installed before you decide"'}>Propose a guarantor</button>${last}`;
 }
+const NEEDS = { hook: 'a hook', slop: 'a slop rule', test: 'a test', ci: 'a CI job' };
 function guarCell(r, d = {}) {
-  if (r.g) return `${chip(r.g.on ? 'ok' : 'warn', `${r.g.kind} · ${r.g.on ? 'on' : r.g.watch ? 'watch' : 'off'}`)}${r.g.ids.length ? ` <span class="small mono">${esc(r.g.ids.join(', '))}</span>` : ''}`;
-  return `${chip('warn', 'none')}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}${r.propose ? proposeCell(r, d.proposals?.[r.id], d.live) : ''}`;
+  if (r.g) return `${chip(r.g.state === 'on' ? 'ok' : 'warn', `${r.g.kind} · ${r.g.state}`)} <span class="small mono">${esc(r.g.ids.join(', '))}</span>`;
+  return `${chip('warn', 'none')}${r.needs ? ` <span class="small mute" title="the register names the kind of check, and no check yet">needs ${NEEDS[r.needs]}</span>` : ''}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}${r.propose ? proposeCell(r, d.proposals?.[r.id], d.live) : ''}`;
 }
 const homeChip = r => (r.home.key ? `<button class="lnk dhome" ${goAttrs({ tab: 'docs', ins: r.home.key, line: r.home.line })} title="open it in the reader at its line">${chip('idle', `${r.home.name}${r.home.line ? `:${r.home.line}` : ''}`)}</button>`
   : chip('idle', r.home.name || 'no home'));
