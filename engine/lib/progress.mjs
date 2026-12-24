@@ -9,7 +9,7 @@
 //              last STALE_MIN minutes named like it. An ended run's count is its record's (end.stated: what `norn done` counted in
 //              its notes at its end), never the notes as they read today; a queued run has none (lane-state S4a, PLAN 2.3 rules 3 to 5).
 //              Before 24 December the count was kept as end.checklist, read from whichever checklist stood last in the lane's notes:
-//              another stage's in 78 of 234 runs, so no reader shows it
+//              another stage's in at least 39 of 234 runs, so no reader shows it
 //   pace       elapsed (the run's own chain: the sessions it resumes, each from its start to its end - never a queue entry's wait or
 //              an earlier round of its stage, lane-state S4a) vs the brief's time budget and vs the median of similar ended runs (the
 //              lane's own first, else the same agent's); stalled = no commit, edit or test change for stall_min minutes AND no test
