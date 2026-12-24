@@ -240,11 +240,11 @@ function sideCol(lined, by, contents) {
   const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
   return `<div class="doctoc" id="doc-side">${finds}<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${contents}</nav></div>`;
 }
-// the head's load class; a nested CLAUDE.md says how many runs got it (the load record)
+// the head's load class; a nested CLAUDE.md says how many runs got it (the load record; a scan kept from before an update can lack it)
 function loadChip(f) {
   if (!f.load) return '';
   const c = chip(INS_CHIP[f.load] ?? 'idle', loadWord(f));
-  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`${gotIt(f.record)} (the load record)`)}">${c}</span>` : ` ${c}`;
+  return f.class_from === 'measured' && f.record ? ` <span id="doc-class" title="${esc(`${gotIt(f.record)} (the load record)`)}">${c}</span>` : ` ${c}`;
 }
 // the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: the window's runs) or, for a file the
 // record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days

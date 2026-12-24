@@ -249,7 +249,10 @@ test('a file a run gets in its folder: the strip, the class chip and the head li
   assert.match(codex, /loaded whole by every run that reads in web\/: loads a day not measured/); assert.match(codex, /id="doc-loads">loads a day not measured<\/span>/);
   const rule = page({ ...nest, folder: undefined, loads: [{ class: 'on-read', families: ['claude'], paths: ['web/**/*.js'] }] });
   assert.match(rule, /loaded whole by every Claude run that reads in web\/\*\*\/\*\.js: /, 'a .claude/rules file: the paths it names');
-  assert.doesNotMatch(html + codex + rule, /undefined|[^.\d]0 loads/);
+  // the page draws the scan kept on disk until the next one lands: one from before the row had its record (24 December) broke the page of that file
+  const kept = page({ ...nest, record: undefined, turn1: { loaded: 0, runs: 536, days: 7 } });
+  assert.match(kept, /id="doc-head"[^]*?<span class="chip[^"]*">in a folder<\/span>/); assert.doesNotMatch(kept, /id="doc-class"/, 'no share is told');
+  assert.doesNotMatch(html + codex + rule + kept, /undefined|[^.\d]0 loads/);
 });
 
 // S5 (PLAN 4 "Curation", Q3 A): "Curate this file" in the reader's head - a scan file or a project doc; the owner's home files and
