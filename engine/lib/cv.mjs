@@ -21,14 +21,14 @@ const OUTS = ['done', 'stopped', 'handoff', 'limit', 'crash', 'killed', 'other']
 const REVERTED = /smoke red.*reverted/i;
 
 const agentOf = r => r.data?.agent || r.data?.kind || '-';
-const FIELDS = {
+const FIELDS = {   // (r: the run, u: its usageOfRun)
   executor: r => r.data?.executor || r.data?.kind || '-',
-  model: r => runKey(r).label || '-',   // usage-context S7c: the version it ran on + the window it asked for (models.mjs runKey), never the alias
+  model: (r, u) => runKey(r, { ran: u.main?.model }).label || '-',   // usage-context S7c: the version it ran on + the window it asked for (models.mjs runKey), never the alias
   effort: r => r.data?.effort || r.end?.effort || '-',
   agent: agentOf,
   lane: r => r.data?.lane ?? '-',
 };
-const keyOf = (r, by) => (by === 'key' ? ['executor', 'model', 'effort', 'agent'] : [by]).reduce((k, f) => ({ ...k, [f]: FIELDS[f](r) }), {});
+const keyOf = (r, by, u) => (by === 'key' ? ['executor', 'model', 'effort', 'agent'] : [by]).reduce((k, f) => ({ ...k, [f]: FIELDS[f](r, u) }), {});
 export const keyText = k => Object.values(k).join(' / ');
 function outcomeOf(r) {
   if (r.state === 'killed') return 'killed';
@@ -89,12 +89,11 @@ export function cvWindow(parts, o = {}) {
     for (const r of runs) {
       const c = Date.parse(r.created);
       if (!(c >= since)) continue;
-      const key = keyOf(r, by), k = JSON.stringify(key);
+      const u = usageOfRun(r, ro), key = keyOf(r, by, u), k = JSON.stringify(key);
       let g = groups.get(k);
       if (!g) groups.set(k, g = { key, runs: 0, ended: 0, n: Object.fromEntries(OUTS.map(x => [x, 0])), walls: [], ratios: [], doneCr: 0, doneN: 0,
         m72: 0, mOf: 0, reverted: 0, usd: 0, usdN: 0, before: 0, plan: null, planN: 0 });
       g.runs++; tot.runs++;
-      const u = usageOfRun(r, ro);
       if (u.why === PRE_WINDOW) { g.before++; before++; }
       const usd = usdOf(r, u, p.executors);
       if (usd !== null) { g.usd += usd; g.usdN++; }

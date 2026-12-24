@@ -43,24 +43,26 @@ export function fromUsage(u = {}, model, { aggregate = false } = {}) {
 const COST_KEY = '\u0000cost:';   // own entries in a shared tail cache (the Runs page keys its by plain path)
 function onAssistant(c, j) {
   const m = j.message, us = m?.usage;
-  if (j.type !== 'assistant' || !us || m.model === '<synthetic>') return;
+  if (j.type !== 'assistant' || !us || m.model === '<synthetic>' || Date.parse(j.timestamp) < c.since) return;
   const t = fromUsage(us, m.model), change = messageDelta(c.seen, messageKey(j), t.output, t.usd, t);
   if (!change) return;
+  c.model ??= m.model;
   for (const k of SUMS) c.sum[k] += t[k] - (change.previous?.[k] ?? 0);
 }
-function tailUsage(file, cache) {
-  const k = COST_KEY + file, view = { get: () => cache.get(k), set: (_f, v) => cache.set(k, v) };
-  return tail(file, view, () => ({ seen: new Map(), sum: zero() }), onAssistant);
+function tailUsage(file, cache, since) {
+  const k = `${COST_KEY}${since}|${file}`, view = { get: () => cache.get(k), set: (_f, v) => cache.set(k, v) };
+  return tail(file, view, () => ({ since, model: null, seen: new Map(), sum: zero() }), onAssistant);
 }
 
-/** One Claude transcript + its subagents (<sid>/subagents/agent-*.jsonl): { tokens, bytesRead } or null when missing. */
-export function transcriptUsage(file, cache = new Map()) {
-  const r = tailUsage(file, cache);
+/** One Claude transcript + its subagents (<sid>/subagents/agent-*.jsonl), from since (ms) on (a resumed session's file holds the earlier runs'
+ *  legs too): { tokens, main (mainOf: the transcript's own requests, no subagent's), bytesRead } or null when missing. */
+export function transcriptUsage(file, cache = new Map(), since = -Infinity) {
+  const r = tailUsage(file, cache, since);
   if (!r) return null;
   const tokens = add(zero(), r.c.sum);
   let bytesRead = r.bytesRead;
-  for (const f of subFiles(file)) { const s = tailUsage(f, cache); if (s) { add(tokens, s.c.sum); bytesRead += s.bytesRead; } }
-  return { tokens, bytesRead };
+  for (const f of subFiles(file)) { const s = tailUsage(f, cache, since); if (s) { add(tokens, s.c.sum); bytesRead += s.bytesRead; } }
+  return { tokens, main: { calls: r.c.seen.size, cache_read: r.c.sum.cache_read, model: r.c.model }, bytesRead };
 }
 
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
@@ -70,7 +72,8 @@ const PRIMED_KEY = '\u0000codex-live:';   // a live codex run's measure, primed 
 /**
  * Usage of one run (a records fold item). o: { projectsDir, codexDir, cache (tail Map), memo (Map: ended runs, never re-read), stats,
  * sessions (sessionUsage: an ended Claude run is its session there) } -> { family: billing account, harness (for providers), src: end | live |
- * transcript | session | null, tokens (Claude / provider types) | null, total, why? (no measure: the reason) }.
+ * transcript | session | null, tokens (Claude / provider types) | null, total, main? ({ calls, cache_read, model }: the requests of its own thread,
+ * its turns - the tokens hold its subagents' too; a measure off a transcript only), why? (no measure: the reason) }.
  * A live codex run primed in o.cache (primeUsage) answers its primed measure: no read here
  */
 export function usageOfRun(r, o = {}) {
@@ -131,10 +134,10 @@ function measureAgy(d, end, cache, live) {
 function measureClaude(r, d, end, o, cache, live) {
   const family = 'claude', st = o.stats || {};
   if (!live && d.kind === 'provider' && hasClaudeUsage(end.usage)) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
-  const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache) : null;
+  const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache, Date.parse(r.created)) : null;
   if (!tu) return NONE(family);
   st.bytesRead = (st.bytesRead || 0) + tu.bytesRead;
-  return { family, src: live ? 'live' : 'transcript', tokens: tu.tokens, total: sum4(tu.tokens) };
+  return { family, src: live ? 'live' : 'transcript', tokens: tu.tokens, total: sum4(tu.tokens), main: tu.main };
 }
 
 // usage-context S1a2: the CLI's final usage left out the subagents and most of the main thread (RUN-804: $7.53 of a $66.67 session), so the
@@ -147,10 +150,10 @@ export const PRE_WINDOW = 'before the price window';
 function ofSession(r, sessions) {
   if (!sessions) return { ...NONE('claude'), why: 'no account cache' };
   if (beforePriceWindow(r, pricedFrom(sessions))) return { ...NONE('claude'), why: PRE_WINDOW };
-  const e = sessions.get(runSession(r)), end = endMs(r);
-  if (!e) return { ...NONE('claude'), why: 'no transcript left' };
-  const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(e, null, { since: Date.parse(r.created), until: Number.isFinite(end) ? end + 1 : Infinity });
-  return { family: 'claude', src: 'session', tokens: t, total: sum4(t) };
+  const s = sessions.get(runSession(r)), end = endMs(r), since = Date.parse(r.created), until = Number.isFinite(end) ? end + 1 : Infinity;
+  if (!s) return { ...NONE('claude'), why: 'no transcript left' };
+  const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(s.e, null, { since, until });
+  return { family: 'claude', src: 'session', tokens: t, total: sum4(t), main: mainOf(s.main, since, until) };
 }
 /** The Claude session a run ran in: its session id, else its transcript's name (end.transcript: a check-in; data.transcript), null none. */
 export function runSession(r) { const v = r.data?.session_id ?? r.end?.transcript ?? r.data?.transcript; return v ? path.basename(v, '.jsonl') : null; }
@@ -389,10 +392,14 @@ function sumEntries(entries, at, o) {
   const iso = t => (Number.isFinite(t) ? new Date(t).toISOString() : null);
   return { provider: 'claude', ...s, by_family: fam, first: iso(first), last: iso(last), files: null, at, age_s: Math.round((now - Date.parse(at)) / 1000) };
 }
-// the session a transcript file belongs to: <folder>/<sid>.jsonl, or a file under <folder>/<sid>/ (its subagents: the parent's)
-const sessionOf = rel => { const p = rel.split(/[\\/]/); return { folder: p[0], id: p.length === 2 ? p[1].replace(/\.jsonl$/, '') : p[1] }; };
+// the session a transcript file belongs to: <folder>/<sid>.jsonl (main: its own thread's), or a file under <folder>/<sid>/ (its subagents: the parent's)
+const sessionOf = rel => { const p = rel.split(/[\\/]/), main = p.length === 2; return { folder: p[0], id: main ? p[1].replace(/\.jsonl$/, '') : p[1], main }; };
+const addFile = (g, s, x) => { g.e.push(...x.e); if (s.main) g.main.push(...x.e); return g; };   // g.e: every entry of the session; g.main: its own thread's
+// a session's own requests in [since, until): how many, the cache reads they caused, the model of the first
+const mainOf = (entries, since = -Infinity, until = Infinity) => { const mine = entries.filter(e => e[0] >= since && e[0] < until);
+  return { calls: mine.length, cache_read: mine.reduce((n, e) => n + e[1], 0), model: mine[0]?.[9] ?? null }; };
 /** usage-context S1a: the window's account entries grouped by session. o: { cacheFile, since, until?, now? } -> { at, age_s, projectsDir (S1c: where a session's transcript is), total (the
- *  headline: readAccountUsage's sums), sessions: [{ id, folder, files, ...sums (sumEntries) }] (only sessions with an entry in the window) } | null */
+ *  headline: readAccountUsage's sums), sessions: [{ id, folder, files, ...sums (sumEntries), main (mainOf) }] (only sessions with an entry in the window) } | null */
 export function accountSessions(o) {
   const c = cacheOf(o.cacheFile);
   if (!c) return null;
@@ -400,15 +407,15 @@ export function accountSessions(o) {
   for (const [f, x] of Object.entries(c.files)) {
     if (!x.e.length) continue;
     const s = sessionOf(path.relative(c.projectsDir, f)), k = s.folder + '/' + s.id;
-    const g = by.get(k) || { ...s, files: 0, e: [] }; g.files++; g.e.push(...x.e); by.set(k, g);
+    const g = by.get(k) || { folder: s.folder, id: s.id, files: 0, e: [], main: [] }; g.files++; by.set(k, addFile(g, s, x));
   }
-  const sessions = [...by.values()].map(({ e, ...g }) => { const { provider: _p, files: _f, at: _a, age_s: _s, ...sum } = sumEntries(e, c.at, o); return { ...g, ...sum }; }).filter(g => g.messages);
+  const sessions = [...by.values()].map(({ e, main, ...g }) => { const { provider: _p, files: _f, at: _a, age_s: _s, ...sum } = sumEntries(e, c.at, o); return { ...g, ...sum, main: mainOf(main, o.since, o.until) }; }).filter(g => g.messages);
   const total = sumEntries(Object.values(c.files).flatMap(x => x.e), c.at, o);
   return { at: c.at, age_s: total.age_s, projectsDir: c.projectsDir, total, sessions };
 }
 const SESS = new WeakMap();   // the cache read -> its sessions' entries: one pass per cache, every run a lookup and a sum of its own
-/** usage-context S1a2: every session's entries in the account cache -> Map(session id -> entries [ts, cacheR, cacheC, input, output, weighted,
- *  usd, family, thinking]), subagent files under their parent (sessionOf); null no cache. usageOfRun's o.sessions (a run sums its span) */
+/** usage-context S1a2: every session's entries in the account cache -> Map(session id -> { e: entries [ts, cacheR, cacheC, input, output, weighted,
+ *  usd, family, thinking, model], subagent files under their parent (sessionOf), main: its own thread's alone }); null no cache. usageOfRun's o.sessions (a run sums its span) */
 export function sessionUsage(cacheFile) { const c = cacheOf(cacheFile); return c ? sessionsOf(c) : null; }
 /** sessionUsage on fs.promises, for a dashboard request (no sync fs call in a GET, META-DASH-ASYNC): the same memo per cache read */
 export async function sessionUsageA(cacheFile) {
@@ -426,8 +433,7 @@ function sessionsOf(c) {
   const m = new Map();
   for (const [f, x] of Object.entries(c.files)) {
     if (!x.e.length) continue;
-    const id = sessionOf(path.relative(c.projectsDir, f)).id, g = m.get(id);
-    if (g) g.push(...x.e); else m.set(id, [...x.e]);
+    const s = sessionOf(path.relative(c.projectsDir, f)); m.set(s.id, addFile(m.get(s.id) ?? { e: [], main: [] }, s, x));
   }
   SESS.set(c, m); SESS_AT.set(m, c.at);
   return m;

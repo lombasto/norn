@@ -5,7 +5,7 @@
 // weighted tokens of ALL its stages (cost.mjs WEIGHTS; the not-done ones are the waste) / done stages. Stages still running are out
 // (counted as open). A stage with any run whose class is inferred (recorded before the stamp, workclass.mjs) is an `inferred` row,
 // never mixed into a stamped one. Plus the window's Fable runs (owner Q4: the cost class).
-// usage-context S7b: model x effort = the last run's runKey (models.mjs): the version it ran on and the window it asked for (`model` = its
+// usage-context S7b: model x effort = the last run's runKey (models.mjs): the version its own thread ran on and the window it asked for (`model` = its
 // words, "Fable 5.2 1M"), so `fable`, `fable[1m]` and claude-fable-5-2 are no longer apart and an alias that ran on an older version shows.
 import { usageOfRun } from './cost.mjs';
 import { classOfRun, CLASS_LABELS, isFable } from './workclass.mjs';
@@ -46,12 +46,11 @@ export function classCost(parts, o = {}) {
     }
     for (const rs of groups.values()) {
       if (rs.some(r => r.state === 'running')) { open++; continue; }
-      const cls = rs.map(r => classOfRun(r.data, p.policy)), last = rs[rs.length - 1], lc = cls[cls.length - 1], d = last.data || {}, k = runKey(last, { cat: o.cat });
+      const cls = rs.map(r => classOfRun(r.data, p.policy)), us = rs.map(r => usageOfRun(r, uo)), last = rs[rs.length - 1], lc = cls[cls.length - 1], d = last.data || {}, k = runKey(last, { cat: o.cat, ran: us[us.length - 1].main?.model });
       inferred += cls.filter(c => c.inferred).length;
       const done = rs.some(r => r.state === 'exited' && r.end?.outcome === 'done');
       const t = { cache_read: 0, output: 0, weighted: 0, other: 0, measured: true };
-      for (const r of rs) {
-        const u = usageOfRun(r, uo);
+      for (const u of us) {
         if (u.tokens) { t.cache_read += u.tokens.cache_read; t.output += u.tokens.output; t.weighted += u.tokens.weighted; }
         else { t.measured = false; if (Number.isFinite(u.total)) t.other += u.total; }
       }

@@ -97,10 +97,10 @@ test('usageOfRun: Claude ended = its session in the account cache, running = liv
     const k = run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(400, 0, 0, 4) }, 'killed');
     const o = { projectsDir: pd, codexDir: path.join(d, 'codex'), cache: new Map(), memo: new Map(), sessions: onAccount([e1, e2, k]) };
     const ended = usageOfRun(e1, o);
-    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'session', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, thinking: 0, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160 });
+    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'session', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, thinking: 0, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160, main: { calls: 1, cache_read: 1000, model: 'claude-opus-5-5' } });
     near(ended.tokens.usd, OPUS(1000, 100, 10, 50), 'each call at its own model');
     near(usageOfRun(e2, o).tokens.usd, (1000 * 0.2 + 50 * 40) / 1e6, 'an ended run at the model its calls ran on');
-    const live = usageOfRun(run('RUN-2', 1, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }), o);
+    const live = usageOfRun(run('RUN-2', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }), o);
     assert.equal(live.src, 'live'); assert.equal(live.tokens.cache_read, 700); assert.equal(live.total, 778);
     const killed = usageOfRun(k, o);
     assert.equal(killed.src, 'session', 'a killed run has no final json: its session still counts');
@@ -247,7 +247,7 @@ test('costRollup: the same cache reads on two models read different % (each at i
     const pd = path.join(d, 'projects'), wt = path.join(pd, 'C--wt');
     fs.mkdirSync(wt, { recursive: true });
     fs.writeFileSync(path.join(wt, 'mix-sid.jsonl'), line('m1', 'r1', u(1e6, 0, 0, 0), undefined, 'claude-opus-5-5') + line('m2', 'r2', u(1e6, 0, 0, 0), undefined, 'claude-sonnet-5-5'));
-    const live = costRollup([run('RUN-9', 1, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'mix-sid' })], { ...o, projectsDir: pd, codexDir: path.join(d, 'codex') });
+    const live = costRollup([run('RUN-9', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'mix-sid' })], { ...o, projectsDir: pd, codexDir: path.join(d, 'codex') });
     assert.equal(live.totals.claude.cache_read, 2e6); near(live.totals.claude.pct, 3, 'opus $0.2 + sonnet $0.1');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
@@ -290,6 +290,7 @@ test('a run\'s $ is its session\'s transcript plus its subagent files', () => {
   assert.deepEqual([m.tokens.cache_read, m.tokens.cache_create, m.tokens.input, m.tokens.output, m.tokens.thinking], [15000, 600, 15, 200, 30], 'main 2 calls + 2 subagent files');
   near(m.tokens.usd, want.reduce((a, t) => a + t.usd, 0), 'each call at its own model');
   assert.equal(m.total, 15000 + 600 + 15 + 200);
+  assert.deepEqual(m.main, { calls: 2, cache_read: 3000, model: 'claude-opus-5-5' }, 'its own thread\'s calls apart: the subagents\' are no turn of it');
   const byEnd = run('RUN-E', 3, { kind: 'worker', executor: 'claude', lane: 'gen', transcript: path.join(W, 'sid1.jsonl') }, { usage: u(1, 0, 0, 0), outcome: 'done' }, 'exited', 2 * 3600);
   assert.equal(usageOfRun(byEnd, o).tokens.cache_read, 15000, 'the session named by the transcript path');
 });
@@ -303,6 +304,16 @@ test('a session two runs share (a resumed session) is priced once: each run its 
   const o = { sessions: sessionUsage(cacheFile) }, d1 = { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid2' };
   const first = usageOfRun(run('RUN-A', 6, d1, { outcome: 'handoff' }, 'exited', 3600), o), second = usageOfRun(run('RUN-B', 3, d1, { outcome: 'done' }, 'exited', 3600), o);
   assert.deepEqual([first.tokens.cache_read, second.tokens.cache_read], [1000, 2400], 'the first its hour, the resume its hour with its subagent');
+});
+
+// A resumed run at work counted the whole session file, so its first leg stood in the totals twice until it ended; then the spend fell
+test('a resumed run at work counts its own leg of the session, the one it will count once it has ended', () => {
+  const d = tmp(), W = path.join(d, 'projects', 'C--wt'), sub = path.join(W, 'sid3', 'subagents');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(W, 'sid3.jsonl'), line('m1', 'r1', u(1000, 0, 0, 0), at(5.5), 'claude-fable-5-2') + line('m2', 'r2', u(2000, 0, 0, 0), at(2.5)));
+  fs.writeFileSync(path.join(sub, 'agent-a.jsonl'), line('a1', 'q1', u(70, 0, 0, 0), at(5.4))); fs.writeFileSync(path.join(sub, 'agent-b.jsonl'), line('b1', 'q2', u(400, 0, 0, 0), at(2.4)));
+  const m = usageOfRun(run('RUN-B', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid3', resume_of: 'RUN-A' }), { projectsDir: path.join(d, 'projects'), cache: new Map() });
+  assert.deepEqual([m.src, m.tokens.cache_read, m.main], ['live', 2400, { calls: 1, cache_read: 2000, model: 'claude-opus-5-5' }]);
 });
 
 test('a run with no transcript left falls back to nothing and says so (no guess)', () => {

@@ -370,7 +370,7 @@ function buildEndData(code, signal, error, cls) {
   else if (reap) { if (reap.killed.length) data.reaped = reap.killed; if (reap.skipped?.length) data.reap_skipped = reap.skipped; }
   if (data.reaped) logLine(`reaped ${data.reaped.length} process(es) left in the run's tree: ${killNames(data.reaped)}`);
   if (data.reap_skipped) logLine(`reap skipped ${killNames(data.reap_skipped)}: no longer in the run's job (a reused pid)`);
-  if (cmd && ADAPTERS[cmd.parse]) Object.assign(data, ADAPTERS[cmd.parse].endData({ final: spec.final, log: spec.log }));
+  if (cmd && ADAPTERS[cmd.parse]) Object.assign(data, ADAPTERS[cmd.parse].endData({ final: spec.final, log: spec.log, model: spec.model }));
   const tx = findSessionTranscript();
   if (tx) data.transcript = tx;
   if (data.cost_usd === undefined) { costCheck(); if (costEst !== null) data.cost_est_usd = costEst; }

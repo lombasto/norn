@@ -121,6 +121,7 @@ test('runKey: `fable[1m]` that ran on claude-fable-5-1 keys as Fable 5.1, 1M; an
   assert.equal(runKey(run({ model: 'fable[1m]' })).model, 'claude-fable-5-2', 'never started a model: the request through the catalogue');
   assert.equal(runKey(run({ model: 'fable' }), { ran: 'claude-fable-5-1' }).model, 'claude-fable-5-1', 'no final: the transcript model the caller read');
   assert.equal(runKey(run({ model: 'claude-fable-5-2' }, { model: 'claude-opus-5-5' })).family, 'opus', 'what it ran on, not what it asked for');
+  assert.equal(runKey(run({ model: 'fable[1m]' }, { model: 'claude-opus-5-5' }), { ran: 'claude-fable-5-2' }).label, 'Fable 5.2 1M', 'the model its own thread ran on, read by the caller, before the end record\'s: that can name its subagents\'');
   assert.deepEqual(runKey(run({ model: 'claude-fable-5-3', effort: 'low' })), { model: 'claude-fable-5-3', family: 'fable', label: 'claude-fable-5-3', window: 'std', effort: 'low' }, 'an id the list lacks: family from the id');
   assert.deepEqual(runKey(run({ executor: 'fake' })), { model: null, family: null, label: null, window: 'std', effort: null });
 });

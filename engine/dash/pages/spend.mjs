@@ -258,7 +258,7 @@ function keysTable(w) {
     <td class="mono">${pcA(m.pct)}</td><td class="mono">${fin(m.per_done) ? $usd(m.per_done) : dash}</td><td class="small">${m.outcomes.done} done · ${m.outcomes.stopped} stopped · ${m.outcomes.handoff} handoff</td></tr>`;
   const body = groups.map(([c, ms]) => `<tr class="spend-keycli"><td colspan="10">${chip(exClass(c), c)}</td></tr>${ms.map(row).join('')}`).join('')
     || '<tr><td colspan="10" class="mute">No runs in the window.</td></tr>';
-  return `<div class="tablecard" id="spend-keys"><h3>By model version <span class="mute small">each agent CLI's model, context window and effort, ${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · every column: norn usage --week --by model</span></h3>
+  return `<div class="tablecard" id="spend-keys"><h3>By model version <span class="mute small">each agent CLI's model, context window and effort, ${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · turns and context: the runs' own, not their subagents' · every column: norn usage --week --by model</span></h3>
    <table><thead><tr><th>model</th><th>window</th><th>effort</th><th>runs</th><th>turns</th><th>context per turn</th><th>$ at list price</th><th>~% of week</th><th>$ per done task</th><th>how the runs ended</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 // savings S2 (RM-b-23, SAVINGS.md 7.2 / 7.3): what the hand-offs saved against one plain session per task, from the reading the tick

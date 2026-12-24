@@ -100,6 +100,10 @@ test('a final whose modelUsage lists Haiku first and Opus with the larger $ reco
     'claude-haiku-5-5': { usd: 0.01, input: 5, cache_read: 900, cache_create: 70, output: 40, thinking: 12 },
     'claude-opus-5-5': { usd: 1.25, input: 8, cache_read: 50000, cache_create: 4000, output: 300, thinking: 120 } } });
   assert.equal(adapterFor('claude').parse(fs.readFileSync(final, 'utf8')).model, 'claude-opus-5-5', 'parse names the same main model');
+  // 21 December: a run on Fable whose Opus subagents cost more stood as an Opus run on every page: the main model is the one it was started on
+  const main = model => adapterFor('claude').endData({ final, log, model }).model;
+  assert.deepEqual(['haiku', 'claude-haiku-5-5', 'haiku[1m]', 'opus'].map(main), ['claude-haiku-5-5', 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'], 'the billed model it was started on, whatever its subagents cost');
+  assert.deepEqual(['fable', 'default', null].map(main), ['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5'], 'none of the billed ones: the largest $');
   // two keys of one canonical model (a window alias) add up in one row; the main model stays the key the run resolved to
   fs.writeFileSync(final, JSON.stringify({ usage: null, modelUsage: { 'claude-fable-5-2[1m]': { inputTokens: 1, costUSD: 2, canonicalModel: 'claude-fable-5-2' }, 'claude-fable-5-2': { inputTokens: 3, costUSD: 1, canonicalModel: 'claude-fable-5-2' } } }));
   assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: null, model: 'claude-fable-5-2[1m]', models: { 'claude-fable-5-2': { usd: 3, input: 4, cache_read: 0, cache_create: 0, output: 0, thinking: 0 } } });

@@ -9,13 +9,14 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek, formatUsageWeek } from '../engine/lib/usageweek.mjs';
 import { refreshAccountUsage, sessionUsage, runSession } from '../engine/lib/cost.mjs';
+import { modelInfo, BUILT_IN } from '../engine/lib/models.mjs';
 import { main } from '../engine/bin/norn.mjs';
 
 after(cleanTmp);
 const NOW = Date.parse('2026-11-13T12:00:00Z');
 // usage-context S1b: an ended Claude run is priced from its session in the account cache only. Each run's end usage here becomes its
-// session's one call (a second after its start) in a cache of its own -> usageWeek's o.sessions. The record keeps it: the turns reader
-// (standing.mjs) still keys on it; that the $ never comes from it is the red rows' (STATUS, Spend, the counts line). d: where the cache goes
+// session's calls (from a second after its start) in a cache of its own -> usageWeek's o.sessions. The record keeps it: that the $ never
+// comes from it is the red rows' (STATUS, Spend, the counts line). d: where the cache goes
 // (a state dir: the CLI finds it there, as accountCacheFile does)
 function onAccount(part, d = mkTmp('meta-uw-acct-')) {
   const pd = path.join(d, 'projects'), cacheFile = path.join(d, 'account-usage.json');
@@ -23,13 +24,16 @@ function onAccount(part, d = mkTmp('meta-uw-acct-')) {
   for (const r of part.items) {
     const e = r.end;
     if (r.kind !== 'run' || !e?.usage) continue;
-    const sid = runSession(r) ?? (r.data.session_id = r.id), model = e.model ?? (/^claude-/.test(r.data.model ?? '') ? r.data.model : 'claude-opus-5-5');
-    fs.writeFileSync(path.join(pd, 'C--wt', sid + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: new Date(Date.parse(r.created) + 1000).toISOString(), requestId: 'q' + r.id,
-      message: { id: 'm' + r.id, model, role: 'assistant', content: [], usage: e.usage } }) + '\n');
+    const sid = runSession(r) ?? (r.data.session_id = r.id), model = e.model ?? (r.data.model ? modelInfo(BUILT_IN, r.data.model).id : 'claude-opus-5-5');
+    fs.writeFileSync(path.join(pd, 'C--wt', sid + '.jsonl'), Array.from({ length: callsOf(r) }, (_, i, n = callsOf(r)) => JSON.stringify({ type: 'assistant', timestamp: new Date(Date.parse(r.created) + 1000 + i).toISOString(), requestId: 'q' + r.id + i,
+      message: { id: 'm' + r.id + i, model, role: 'assistant', content: [], usage: nth(e.usage, n, i) } }) + '\n').join(''));
   }
   refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
   return sessionUsage(cacheFile);
 }
+// a usage as n calls that add up to it (the first takes the remainder), and how many calls a run made: its final's num_turns, one without a final
+const nth = (v, n, i) => (typeof v === 'number' ? Math.floor(v / n) + (i ? 0 : v % n) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, nth(x, n, i)])));
+const callsOf = r => (r.data.final ? JSON.parse(fs.readFileSync(r.data.final, 'utf8')).num_turns : 1);
 function fixture() {
   const st = mkTmp('meta-uw-'), at = t => ({ now: () => new Date(t), run: null });
   const run = (lane, stage, day, outcome, cr, out, turns) => {
@@ -69,9 +73,30 @@ test('weekly table per lane + stage: runs, tokens by type, ~plan share, outcomes
   assert.equal(u.top[0].id, ids.w1);
   assert.match(u.top[0].why, /200 turns x ~100k context/);
   const txt = formatUsageWeek(u);
-  assert.match(txt, /water\s+S1\s+-\s+2\s+.*30\.0M/, 'no run named a model: the model column reads -');
+  assert.match(txt, /water\s+S1\s+opus\s+2\s+.*30\.0M/, 'no run named a model: the column names the one their sessions ran on');
   assert.match(txt, /~\d/, 'the plan share says ~');
   assert.match(txt, /Top 5 spenders/);
+});
+
+// 21 December: "82 turns x ~926k context" for a run whose own thread never held more than 339k in its 60 requests: the cache reads of its
+// subagents were in the product, the turns were the CLI's num_turns, and the row stood under the subagents' model, the costlier one of its final
+test('a run with subagents: its turns, its context per turn and its model are its own thread\'s; what the subagents read is said apart', () => {
+  const st = mkTmp('meta-uw-sub-'), pd = path.join(st, 'projects'), cacheFile = path.join(st, 'account-usage.json'), at = t => ({ now: () => new Date(t), run: null });
+  const calls = (model, n, reads) => reads.map((cr, i) => JSON.stringify({ type: 'assistant', timestamp: `2026-11-12T08:0${i + 1}:00Z`, requestId: 'q' + n + i, message: { id: 'm' + n + i, model, role: 'assistant', content: [],
+    usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 1000 } } }) + '\n').join('');
+  fs.mkdirSync(path.join(pd, 'C--wt', 'lead', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(pd, 'C--wt', 'lead.jsonl'), calls('claude-fable-5-2', 'l', [100000, 200000, 300000]));
+  fs.writeFileSync(path.join(pd, 'C--wt', 'lead', 'subagents', 'agent-a.jsonl'), calls('claude-opus-5-5', 'a', [4e6, 6e6]));
+  fs.writeFileSync(path.join(pd, 'C--wt', 'solo.jsonl'), calls('claude-sonnet-5-5', 's', [50000]));
+  refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
+  const run = (sid, model, num_turns, end) => { const final = path.join(st, sid + '.json'); fs.writeFileSync(final, JSON.stringify({ num_turns }));
+    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: sid, stage: 'S1', model, effort: 'high', session_id: sid, final } }, at('2026-11-12T08:00:00Z')).id;
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, ...end, usage: { cache_read_input_tokens: 600000, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 300 } } }, at('2026-11-12T09:00:00Z')); };
+  run('lead', 'fable[1m]', 9, { model: 'claude-opus-5-5' }); run('solo', 'sonnet', 4, { model: 'claude-sonnet-5-5' });
+  const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] }, u = usageWeek([part], { now: NOW, usdPerPct: 0.2, sessions: sessionUsage(cacheFile) });
+  assert.deepEqual(u.top.map(t => [t.lane, t.key.label, t.why.replace(/ \(turn 1 .*?\)/, '')]), [['lead', 'Fable 5.2 1M', '3 turns x ~200k context, its subagents read 10.0M more, output 5k'], ['solo', 'Sonnet 5.5', '1 turn x ~50k context, output 1k']]);
+  assert.deepEqual(u.models.map(m => [m.key.label, m.turns, m.ctx_mean]), [['Fable 5.2 1M', 3, 200000], ['Sonnet 5.5', 1, 50000]]);
+  assert.equal(u.totals.tokens.cache_read, 10650000, 'its $ and its tokens still count them');
 });
 
 // 22 December: a merge lands every stage its deliverable went through, and the page's total added the rows up: 209 merges in a week with 173
@@ -156,8 +181,8 @@ test('model column: a row names the families of its runs, a top spender its key;
   const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] };
   const readings = { weekly: 78, models: [{ family: 'fable', label: 'Fable', reading: 83, rated: true }, { family: 'opus', label: 'Opus', reading: 8, rated: false }], uncalibrated: ['haiku', 'sonnet'] };
   const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, readings, sessions: onAccount(part) });
-  assert.deepEqual(u.rows.map(r => [r.lane, r.model]), [['water', 'fable+opus'], ['docs', '-']]);
-  assert.deepEqual(Object.fromEntries(u.top.map(t => [t.id, t.key.family])), { [ids.f]: 'fable', [ids.o]: 'opus', [ids.n]: null }, 'a top spender carries its runKey (S7c)');
+  assert.deepEqual(u.rows.map(r => [r.lane, r.model]), [['water', 'fable+opus'], ['docs', 'opus']], 'docs named no model: its session did');
+  assert.deepEqual(Object.fromEntries(u.top.map(t => [t.id, t.key.family])), { [ids.f]: 'fable', [ids.o]: 'opus', [ids.n]: 'opus' }, 'a top spender carries its runKey (S7c)');
   assert.deepEqual(u.readings, readings, 'the readings ride in the result (--json)');
   const L = formatUsageWeek(u).split('\n');
   assert.equal(L[1], 'Readings: weekly ~78.0 % · Fable ~83.0 % · Opus 8 % as calibrated (no rate yet) · not calibrated: haiku, sonnet');

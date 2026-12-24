@@ -58,14 +58,14 @@ export function planRunBase(items, { now = Date.now(), days = RUN_BASE_DAYS } = 
 
 // ---------- usage-context S7a: the per-model split of the ended runs (norn migrate --run-models) ----------
 // A run ended before its end record kept `models` gets them from its final JSON (data.final), by the rule a run ending now records them
-// (harness/claude.mjs modelSplit; model = the largest $, so a Haiku-first final names its main model right). No final, or one that
+// (harness/claude.mjs modelSplit: model = the billed one it was started on, else the largest $). No final, or one that
 // names no model (a codex .md, a crash before the result) = none. A run that has models is left: a second pass finds nothing.
 // Returns [{ id, model, models, usd (the rows' sum), total (the final's total_cost_usd or null) }]; read: the file reader (tests).
 export const SPLIT_TOLERANCE = 0.005;   // the PLAN's kill: rows off total_cost_usd by more than 0.5 % mean modelUsage is no full split
 export function planRunModels(items, { read = f => fs.readFileSync(f, 'utf8') } = {}) {
   return Object.values(items || {}).filter(r => r.kind === 'run' && r.end && !r.end.models && r.data?.final).flatMap(r => {
     let j; try { j = JSON.parse(noBom(read(r.data.final))); } catch { /* final gone (logs pruned), never written (a crash) or no JSON (a codex .md): no models */ return []; }
-    const { model, models } = modelSplit(j);
+    const { model, models } = modelSplit(j, r.data.model);
     if (!models) return [];
     const usd = Number(Object.values(models).reduce((s, m) => s + m.usd, 0).toFixed(6));
     return [{ id: r.id, model, models, usd, total: Number.isFinite(j.total_cost_usd) ? j.total_cost_usd : null }];
