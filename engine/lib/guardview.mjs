@@ -9,6 +9,7 @@ import { ADVICE_FIX } from './advice.mjs';
 import { lintersView } from './slop/linters.mjs';
 import { placeOf } from './advisory.mjs';
 import { LIVE } from './runchain.mjs';
+import { localDay, localMidnight } from './clock.mjs';
 
 /** [type, label, the tab that owns it] in display order */
 export const GUARD_TYPES = [['code', 'code', 'runs'], ['tests', 'tests', 'tests'], ['instructions', 'instruction files', 'context'],
@@ -132,11 +133,11 @@ export function rankRows(rows) {
   return [...rows].sort((a, b) => WARNS(b.severity) - WARNS(a.severity) || (b.new === true) - (a.new === true) || SEV_RANK[a.severity] - SEV_RANK[b.severity] || t[a.type] - t[b.type] || String(a.id).localeCompare(String(b.id)));
 }
 
-const DAY = 86400000, dayOf = ms => new Date(ms).toISOString().slice(0, 10);
 /**
  * guardView(rows with first_seen / new (crossings), { rules (the rule ledger counts), now, days = 30 }) ->
  * { types: [{ type, label, tab, open, warn, new }], rows (ranked), trend: { days, series: [{ key, label, points }] }, ledger, linters (slop/linters.mjs), total, new }
- * The trend counts, per type and day, the findings open now that were first seen on or before that day: how the open pile grew.
+ * The trend counts, per type and day, the findings open now that were first seen on or before that day: how the open pile grew. Its days
+ * are the reader's (clock.mjs): by UTC days its last one was tomorrow every evening.
  */
 export function guardView(rows, { rules = null, now = Date.now(), days = 30, slop = true } = {}) {
   // owner 11-24: each row carries its batch's oldest first_seen (batch_oldest) - a batch header shows it, past the rows it is capped to
@@ -148,10 +149,10 @@ export function guardView(rows, { rules = null, now = Date.now(), days = 30, slo
     const r = rows.filter(x => x.type === type);
     return { type, label, tab, open: r.length, warn: r.filter(x => WARNS(x.severity)).length, new: r.filter(x => x.new && WARNS(x.severity)).length };
   });
-  const axis = Array.from({ length: days }, (_, i) => dayOf(now - (days - 1 - i) * DAY));
+  const axis = Array.from({ length: days }, (_, i) => { const end = new Date(localMidnight(now)); end.setDate(end.getDate() - (days - 2 - i)); return { day: localDay(end - 1), end: +end }; });
   const series = GUARD_TYPES.filter(([type]) => rows.some(x => x.type === type)).map(([type, label]) => {
-    const firsts = rows.filter(x => x.type === type).map(x => (x.first_seen ? x.first_seen.slice(0, 10) : axis.at(-1)));
-    return { key: type, label, points: axis.map(d => ({ x: d, y: firsts.filter(f => f <= d).length })) };
+    const firsts = rows.filter(x => x.type === type).map(x => (x.first_seen ? Date.parse(x.first_seen) : now));
+    return { key: type, label, points: axis.map(d => ({ x: d.day, y: firsts.filter(t => t < d.end).length })) };
   });
-  return { types, rows: ranked, trend: { days: axis, series }, ledger: rules ? { ...rules } : null, linters: lintersView(rows), total: rows.length, new: types.reduce((n, t) => n + t.new, 0) };
+  return { types, rows: ranked, trend: { days: axis.map(d => d.day), series }, ledger: rules ? { ...rules } : null, linters: lintersView(rows), total: rows.length, new: types.reduce((n, t) => n + t.new, 0) };
 }

@@ -2,7 +2,7 @@
 // parts), its sub-views To fix / Per type / Rules / By age, the Fix all sheet, the fixer's result cards (the Inbox shows the same cards) and the slop meter's gauge.
 // readable-text S6: a finding's texts (its why, its rule's what / why / what to do, a decline's reason) go through the one inline renderer
 // with the page's keys (px = pageProse), so an id, a path or a figure in them reads as on the Inbox; every id chip is prose.mjs idChip.
-import { esc, int, plural, chip, goAttrs, filterChips } from '../cells.mjs';
+import { esc, int, plural, chip, goAttrs, filterChips, fmtDate } from '../cells.mjs';
 import { bars, stack, lines } from '../widgets.mjs';
 import { subviewPage, subMore } from '../subviews.mjs';
 import { GUARD_SUBS } from '../guardparts.mjs';
@@ -33,12 +33,11 @@ const slopExplain = (x, px) => `<details class="sexplain"><summary class="small"
     <dt>What</dt><dd>${proseLine(x.what, px)}</dd><dt>Why</dt><dd>${proseLine(x.why, px)}</dd><dt>What to do</dt><dd>${proseLine(x.fix, px)}</dd>${x.waiver ? `<dt>If it must stay</dt><dd>only the owner or the controller waives it: <code>${esc(x.waiver)}</code></dd>` : ''}</dl></details>`;
 // owner 11-24: how stale a finding is - its first-seen day and its age in the viewer's local days ("today" on the same day); '' with no
 // first_seen (no state). A batch header gives its oldest row's (guardview.mjs batch_oldest).
-const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export function ageLine(iso, now = Date.now()) {
   const t = Date.parse(iso ?? '');
   if (!Number.isFinite(t)) return '';
   const d = new Date(t), n = new Date(now), days = Math.round((Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) - Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
-  return `first seen ${ymd(d)} · ${days > 0 ? `${days} d` : 'today'}`;
+  return `first seen ${fmtDate(iso)} · ${days > 0 ? `${days} d` : 'today'}`;
 }
 const ageSpan = (iso, pre = '') => { const a = ageLine(iso); return a ? ` <span class="gage">${pre}${esc(a)}</span>` : ''; };
 // hit = the row a link named (&finding=<id>): highlighted, and index.html scrolls to it once
@@ -128,13 +127,12 @@ function fixAll(sh, sent, sel = null) {
 }
 // ui-spend-slop: Per type = the open count per type, and from the closed store (lib/slophist.mjs) what each type closed, what came and
 // went in the last 7 days, the types that never caught anything since the store began and the ones growing fastest
-const hday = iso => String(iso ?? '').slice(0, 10);
 function slopTypes(P, total, fresh) {
   const H = P.hist?.types || {}, h = t => H[t.type] || { closed: 0, opened7: 0, closed7: 0, net7: 0 };
   const quiet = P.hist ? P.rows.filter(t => !t.open && !h(t).closed).map(t => t.label) : [];
   const grow = P.rows.filter(t => h(t).net7 > 0).sort((a, b) => h(b).net7 - h(a).net7).slice(0, 3).map(t => `${t.label} +${int(h(t).net7)}`);
   const past = t => (P.hist ? ` <span class="small mute">${int(h(t).closed)} closed · 7 days: +${int(h(t).opened7)} / -${int(h(t).closed7)}${t.type === 'code' && P.refused ? ` (${plural(P.refused, 'refused call')} not counted)` : ''}</span>` : '');
-  const sum = P.hist ? `<p class="small" id="slop-type-sum">${quiet.length ? `Nothing caught since ${esc(hday(P.hist.since))}: ${esc(quiet.join(', '))}.` : `Every type caught something since ${esc(hday(P.hist.since))}.`} ${grow.length ? `Growing fastest (7 days, opened minus closed): ${esc(grow.join(', '))}.` : 'Nothing grew in the last 7 days.'}</p>`
+  const sum = P.hist ? `<p class="small" id="slop-type-sum">${quiet.length ? `Nothing caught since ${fmtDate(P.hist.since)}: ${esc(quiet.join(', '))}.` : `Every type caught something since ${fmtDate(P.hist.since)}.`} ${grow.length ? `Growing fastest (7 days, opened minus closed): ${esc(grow.join(', '))}.` : 'Nothing grew in the last 7 days.'}</p>`
     : '<p class="small mute" id="slop-type-sum">Closed findings are counted from the next full scan.</p>';
   return `<section class="card" id="slop-count-types"><h2>Open per type <span class="mute small">${plural(total, 'open finding')} · ${fresh} new at warn level</span></h2>${sum}${bars(P.rows.map(t => ({ label: t.label, value: t.open, cls: t.warn ? 'hot' : '',
     note: `${t.warn ? chip('warn', `${t.warn} warn`) : chip('ok', 'no warning')}${t.new ? ' ' + chip('needs', `${t.new} new`) : ''}${past(t)} <button class="lnk" ${goAttrs({ tab: t.tab })}>fix in ${esc(G_TAB[t.tab] ?? t.tab)}</button>` })), { id: 'slop-types', fmt: n => `${n} open` })}</section>`;
@@ -167,11 +165,11 @@ const ruleSet = r => { const btn = (to, label, level) => `<button class="lnk sma
 // /api/slop/rules); before the first run one Record as found. F = the part's files (storeView)
 const storeBtn = (label, a) => `<button class="lnk small" data-act="slop-store"${Object.entries(a).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>${esc(label)}</button>`;
 const HIST_WHAT = { found: 'as found', change: 'changed', undo: 'undone', accept: 'hand edit accepted', install: 'installed' };
-const ruleEdited = (r, F) => { const e = F?.edited?.[r.id]; return e ? ` <span class="srule-edit">${chip('warn', `edited by hand${e.day ? ` ${e.day}` : ''}`)} ${storeBtn('Accept', { store: 'accept', file: e.file })}</span>` : ''; };
+const ruleEdited = (r, F) => { const e = F?.edited?.[r.id]; return e ? ` <span class="srule-edit">${chip('warn', `edited by hand${e.at ? ` ${fmtDate(e.at)}` : ''}`)} ${storeBtn('Accept', { store: 'accept', file: e.file })}</span>` : ''; };
 function ruleHist(r, F) {
   const h = F?.history?.[r.id];
   if (!h?.length) return '';
-  const li = e => `<li><span class="mono">${esc(e.dec)}</span> ${esc((e.at ?? '').slice(0, 10))} · ${esc(e.by)} · ${esc(HIST_WHAT[e.what] ?? e.what)}${e.cite ? ` · made by <span class="mono">${esc(e.cite)}</span>` : ''}: <span class="mono">${esc(e.from)}</span> → <span class="mono">${esc(e.to)}</span>${e.why ? ` <span class="mute">${esc(e.why)}</span>` : ''}${e.undo ? ' ' + storeBtn('Undo', { store: 'undo', id: r.id, dec: e.dec }) : ''}</li>`;
+  const li = e => `<li><span class="mono">${esc(e.dec)}</span> ${fmtDate(e.at)} · ${esc(e.by)} · ${esc(HIST_WHAT[e.what] ?? e.what)}${e.cite ? ` · made by <span class="mono">${esc(e.cite)}</span>` : ''}: <span class="mono">${esc(e.from)}</span> → <span class="mono">${esc(e.to)}</span>${e.why ? ` <span class="mute">${esc(e.why)}</span>` : ''}${e.undo ? ' ' + storeBtn('Undo', { store: 'undo', id: r.id, dec: e.dec }) : ''}</li>`;
   return `<details class="srule-hist small" id="slop-hist-${esc(r.id)}"><summary>History (${int(h.length)})${F.made?.[r.id] ? ` · made by ${esc(F.made[r.id])}` : ''}</summary><ol>${h.map(li).join('')}</ol></details>`;
 }
 // the store's line above the table: Record as found before the first run; a hand edit with no row of its own (a P- file removed)
@@ -179,7 +177,7 @@ function storeLine(rows, F) {
   if (!F) return '';
   if (!F.recorded) return `<p class="small" id="slop-store">The rule files have no history yet on this machine. ${storeBtn('Record as found', { store: 'found' })} <span class="mute">(one decision; after it a hand edit shows here)</span></p>`;
   const ids = new Set(rows.map(r => r.id)), loose = (F.notices || []).filter(n => !n.rules.some(id => ids.has(id)));
-  return loose.length ? `<p class="small" id="slop-store">${loose.map(n => `${chip('warn', `${n.file} edited by hand${n.day ? ` ${n.day}` : ' (removed)'}`)} ${storeBtn('Accept', { store: 'accept', file: n.file })}`).join(' ')}</p>` : '';
+  return loose.length ? `<p class="small" id="slop-store">${loose.map(n => `${chip('warn', `${n.file} edited by hand${n.at ? ` ${fmtDate(n.at)}` : ' (removed)'}`)} ${storeBtn('Accept', { store: 'accept', file: n.file })}`).join(' ')}</p>` : '';
 }
 const thumbs = p => (p.precision === null ? '<span class="mute">none rated</span>' : `${int(Math.round(p.precision * 100))} % <span class="mute small">(${int(p.up)} of ${int(p.rated)})</span>${p.suggest ? ' ' + chip(...VOICE_SUGGEST[p.suggest]) : ''}`);
 function rulesTable(rows = [], F = null) {

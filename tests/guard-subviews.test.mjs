@@ -17,6 +17,8 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { crossings, crossingsAsync } from '../engine/lib/advisory.mjs';
 import { slopHist, histFile } from '../engine/lib/slophist.mjs';
 
+process.env.TZ = 'UTC';   // the page prints the reader's own days (cells.mjs fmtDate): pin the zone these expectations are written in
+
 const n = k => Array.from({ length: k }, (_, i) => i);
 // CI-49200816969: the 390 px rows went red once on the Windows runner only (457) and never here, so over 390 the row names its widest
 // boxes in the test log before the assert fails. Page side: null when it fits, else one JSON line (at most 1500 chars); it never throws
@@ -218,6 +220,9 @@ test('Per type: the closed store (lib/slophist.mjs) adds closed and 7-day counts
   assert.match(html, /5 closed · 7 days: \+9 \/ -2/);
   assert.match(renderTab('slop', { ...base, sub: 'types', ...guardPart(g, 'types'), parts_loading: false }, {}), /id="slop-type-sum">Closed findings are counted from the next full scan/, 'no store yet: one line says so');
   assert.equal(guardPart({ ...g, hist }, 'types').types.hist, hist, 'the part carries it');
+  process.env.TZ = 'America/Chicago';
+  try { assert.match(renderTab('slop', { ...base, sub: 'types', types: { ...guardPart(g, 'types').types, hist: { ...hist, since: '2026-11-21T03:39:28Z' } }, parts_loading: false }, {}), /Nothing caught since 2026-11-20: code/, 'the store began at 21:39 of the reader\'s 20 November'); }
+  finally { process.env.TZ = 'UTC'; }
   const refused = { ...g, hist, rows: [...g.rows, { id: 'R-1', type: 'code', severity: 'medium' }, { id: 'R-2', type: 'code', severity: 'medium' }] };
   assert.match(renderTab('slop', { ...base, sub: 'types', ...guardPart(refused, 'types'), parts_loading: false }, {}), /0 closed · 7 days: \+0 \/ -0 \(2 refused calls not counted\)</, 'a refused call is open, and never counted as opened or closed');
 });

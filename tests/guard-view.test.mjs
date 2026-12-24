@@ -11,6 +11,8 @@ import { fixResultCard } from '../engine/dash/pages/slop.mjs';
 import { auditCard } from '../engine/dash/cards.mjs';
 import { TESTS_SUBS } from '../engine/dash/testparts.mjs';
 
+process.env.TZ = 'UTC';   // the trend counts by this PC's days (clock.mjs): pin the zone these expectations are written in
+
 const adv = (o) => advisory({ source: 'test', fix: { tier: 'flag', kind: 'drafts', action: 'look' }, why: 'a finding', surface: 'x', severity: 'medium', ...o });
 
 test('guardRows: every phase and SloppaChoppa typed, each with the tab that fixes it', () => {
@@ -70,6 +72,16 @@ test('guardView: counts per type, new first, the trend = open findings by the da
   assert.deepEqual(v.trend.series.map(s => s.key), ['code', 'tests', 'memory'], 'a type with no finding draws no line');
   assert.equal(v.trend.series.find(s => s.key === 'tests').points.at(-1).y, 1, 'never seen yet = seen today');
   assert.deepEqual(v.ledger, { prose: 4, repeated: 1, enforced: 2, retired: 0 });
+});
+
+test('the trend\'s days are the reader\'s own: at 19:33 of 23 December in UTC-6 the last one is the 23rd, and what was first seen at 22:00 of the 22nd is on the 22nd', () => {
+  process.env.TZ = 'America/Chicago';
+  try {
+    const seen = (id, first_seen) => ({ id, type: 'memory', severity: 'low', first_seen, new: false });
+    const { days, series: [m] } = guardView([seen('a', '2026-12-23T04:00:00Z'), seen('b', '2026-12-23T14:00:00Z')], { now: Date.parse('2026-12-24T01:33:00Z'), days: 60 }).trend, y = d => m.points.find(p => p.x === d).y;
+    assert.deepEqual([days[0], days.at(-1), days.length, new Set(days).size], ['2026-10-25', '2026-12-23', 60, 60], 'one row a day, over the hour the clocks went back too');
+    assert.deepEqual([y('2026-12-21'), y('2026-12-22'), y('2026-12-23')], [0, 1, 2]);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('the worst pick: a low row (path not found), even a new one, never outranks a warn-level finding in the order, his line or the best action', () => {

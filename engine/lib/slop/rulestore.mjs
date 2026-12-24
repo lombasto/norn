@@ -66,8 +66,8 @@ function histLines(d) {
   return Object.entries(D.rule_files ?? {}).flatMap(([n, f]) => idsOf(n, f.before, f.after).map(id => line(n, f, id)));
 }
 /**
- * The store as Slop > Rules shows it (sync on the GET's primed snapshot) -> { recorded (the first run is done), notices: [{ file, day,
- * rules }], edited: { id: { file, day } }, history: { id: [{ dec, at, by, what (found | change | undo | accept | install), from, to, why,
+ * The store as Slop > Rules shows it (sync on the GET's primed snapshot) -> { recorded (the first run is done), notices: [{ file, at,
+ * rules }], edited: { id: { file, at } }, history: { id: [{ dec, at, by, what (found | change | undo | accept | install), from, to, why,
  * cite?, undo (it can be undone) }] }, made: { id: the decision that made its patch now ('as found' when none of this home did) } }
  */
 export function storeView({ projectDir, state, items }) {
@@ -77,14 +77,14 @@ export function storeView({ projectDir, state, items }) {
   for (const [id, e] of decs.flatMap(histLines)) (out.history[id] ||= []).push(e);
   for (const [id, h] of Object.entries(out.history)) { const e = h.at(-1); out.made[id] = e.cite ?? (e.what === 'found' ? 'as found' : e.dec); }
   if (recorded) out.notices = notices(projectDir, nornTexts(store, decs), now);
-  for (const n of out.notices) for (const id of n.rules) out.edited[id] ||= { file: n.file, day: n.day };
+  for (const n of out.notices) for (const id of n.rules) out.edited[id] ||= { file: n.file, at: n.at };
   return out;
 }
-// a file whose text is not Norn's last write: its day (the file's mtime; null = removed) and the rule ids it moved
+// a file whose text is not Norn's last write: when it was edited (the file's mtime; null = removed) and the rule ids it moved
 function notices(projectDir, norn, now) {
   return [...new Set([...norn.keys(), ...Object.keys(now)])].sort().filter(n => (now[n] ?? null) !== (norn.get(n)?.text ?? null)).map(n => {
     const cur = now[n] ?? null, st = cur === null ? null : statS(path.join(ownDir(projectDir), n));
-    return { file: n, day: st ? new Date(st.mtimeMs).toISOString().slice(0, 10) : null, rules: idsOf(n, norn.get(n)?.text ?? null, cur) };
+    return { file: n, at: st ? new Date(st.mtimeMs).toISOString() : null, rules: idsOf(n, norn.get(n)?.text ?? null, cur) };
   });
 }
 
