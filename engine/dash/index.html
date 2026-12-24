@@ -936,7 +936,7 @@ const wkOrder = () => S.projects.map(p => p.name);
 // header-agents S8: the synced homes' lines fold to their sign (base.css .fold) below 1280 px and where the header has no room for them: the Check-ins
 // buttons then run out of their box, over the phone icon. Measured, since the project's name, the lane and the look decide how much it takes
 function foldSynced() { const c = $('#workers').classList, b = $('#ckbox'); c.remove('fold'); c.toggle('fold', innerWidth < 1280 || b.scrollWidth > b.clientWidth); }
-{ const room = new ResizeObserver(() => requestAnimationFrame(foldSynced)); for (const q of ['header', '#orc']) room.observe($(q)); }   // the window, the docked chat, the look; the orc comes with the guard's answer
+{ const room = new ResizeObserver(() => setTimeout(foldSynced)); for (const q of ['header', '#orc']) room.observe($(q)); }   // the window, the docked chat, the look; the orc comes with the guard's answer. Not in the observer's own step: a fold changes the height it watches
 function paintWorkers() {
   const w = $('#workers'), t = document.createElement('template'); if (!w) return;
   if (S.wkPanel && S.wkFrom?.project !== S.project) { S.wkPanel = null; S.wkFrom = null; }   // header-agents S9: a project change closes the panel

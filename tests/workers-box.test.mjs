@@ -329,7 +329,7 @@ test('S9 +n more is a button; allPanel lists every other home in homesOf\'s rank
   assert.equal(panelOf(workersBox(h, { now: NOW, project: 'prism', order: ORDER, panel: 'all' })), a, 'the box draws it when open');
 });
 
-test('S9 the folded count (a header with no room for the lines) opens allPanel', () => {
+test('S9 the folded count opens allPanel', () => {
   const s = syncedArea(hc(THREE, { homes: [B2] }), { now: NOW });
   assert.match(s, /<button type="button" class="mono wsc" data-all="1" aria-haspopup="dialog" aria-expanded="false" aria-label="1 synced session - open every synced session" title="[^"]*">1<\/button>/);
   assert.match(dashCss(), /\.fold \.wsync\.one \.wsc\{display:inline\}/, 'the fold shows the count, even with one home');
