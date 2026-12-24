@@ -40,7 +40,7 @@ import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedMode
 import { BUILTIN } from './executors.mjs';
 import { ledgerStep } from './ledger.mjs';
 import { syncStep, tickFetch, syncAlerts, alertLimits, lastFetch } from './sync.mjs';
-import { tickMergeq, mqProbe, spawnDetached, mergeqOn } from './mergeq.mjs';
+import { tickMergeq, spawnDetached, mergeqOn } from './mergeq.mjs';
 import { followerPrs, makeGh, autoMergeOpen } from './mergeland.mjs';
 import { tickFix } from './fixer.mjs';
 import { closeLandedQuestions, askPrQuestions, latchMerged, mergeNotices, deliverableConfig } from './deliverables.mjs';
@@ -145,12 +145,12 @@ export function tickModels(p, state, { metaCmd = META_CMD, spawnFn, now = Date.n
 // rule STATUS lists a reading by), named as STATUS names it (fable -> Fable); none calibrated = the line as before
 const calibratedText = B => { const m = BUILT_IN.families.filter(f => Number.isFinite(B.model_calib?.[f]?.pct) && Number.isFinite(Date.parse(B.model_calib[f].time_utc ?? '')));
   return m.length ? ` (also each calibrated model: ${m.map(f => f.charAt(0).toUpperCase() + f.slice(1)).join(', ')})` : ''; };
-/** The check-in's policy line: the machine budget's caps, and the project's critical lanes (policy.critical_lanes: CHECKIN.md sends
- * Claude work to them, so the prompt names them) when `critical` is given. */
+/** The check-in's policy line: the machine budget's caps in force (API billing turns the weekly guard and the rate cap off), and the
+ * project's critical lanes (policy.critical_lanes: CHECKIN.md sends Claude work to them, so the prompt names them) when `critical` is given. */
 export function policyLine(B = {}, critical = null) {
   const astra = B.max_astra ?? B.max_codex, sol = B.max_sol ?? B.max_codex;
   return `POLICY (from the machine budget): caps ${capText(B.max_claude_workers)} Claude / ${capText(B.max_codex)} Codex (${capText(astra)} codex-astra, ${capText(sol)} codex-sol), `
-    + `1 writer per worktree; usage rate cap ${capText(B.usage_rate_cap_pct_per_h)} %/h${isApi(B) ? `; API billing: no weekly limit${usdCap(B) === null ? '' : `, daily cap $${usdCap(B)}`}` : B.weekly_stop_pct !== undefined ? `; weekly guard ${B.weekly_stop_pct} %${calibratedText(B)}` : ''}.`
+    + `1 writer per worktree; ${isApi(B) ? `API billing: no weekly limit${usdCap(B) === null ? '' : `, daily cap $${usdCap(B)}`}` : `usage rate cap ${capText(B.usage_rate_cap_pct_per_h)} %/h${B.weekly_stop_pct !== undefined ? `; weekly guard ${B.weekly_stop_pct} %${calibratedText(B)}` : ''}`}.`
     + (floorOf(B) ? ` WORKER MINIMUM: every worker run (merges and helpers too) uses ${floorText(floorOf(B))}; never pass a lower --model / --effort (the launcher raises it anyway).` : '')
     + (critical ? ` policy.critical_lanes: ${critical.join(', ') || 'none'}.` : '');
 }
@@ -246,9 +246,9 @@ export function checkinWalk({ B = {}, machine = {}, p = {}, minor = false, dry =
 export function gateProbes(p, machine = {}) {
   const m = p?.checkin?.stall_idle_min, st = p?.state, home = st ? homeOf(st)?.id ?? null : null;   // one home lookup for lanesProbe + plansProbe
   return [watchProbe(p, machine), idleProbe({ minutes: Number.isInteger(m) ? m : STALL_IDLE_MIN, projectsDir: machine?.claude?.projects_dir }),
-    p?.merge?.gate?.fast && st ? mqProbe(st) : null, p?.ci?.repo && st ? ciProbe(p) : null,
+    p?.ci?.repo && st ? ciProbe(p) : null,
     st ? guardProbe(st) : null, st ? stuckProbe(st) : null, lanesProbe(p?.policy, home),
-    plansProbe(p?.policy, home)].filter(Boolean);   // lifecycle.mjs: an idle / stopped lane = lanes:<rule>:L:x, MAJOR   // META-CATCH S1: an open stuck flag = stuck:RM-n, MAJOR   // META-GUARD R1: an open usage alarm wakes the check-in   // META-GTP-MERGEQ: a green batch / fix ask wakes the check-in
+    plansProbe(p?.policy, home)].filter(Boolean);   // lifecycle.mjs: an idle / stopped lane = lanes:<rule>:L:x, MAJOR   // META-CATCH S1: an open stuck flag = stuck:RM-n, MAJOR   // META-GUARD R1: an open usage alarm wakes the check-in
 }
 
 // NORN-WATCH S2: a project's checkin.max_quiet_min overrides the machine's checkin_max_quiet_min for that project (additive)

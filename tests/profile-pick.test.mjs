@@ -59,6 +59,14 @@ test('the current profile shows at the top of Settings: saved / + own changes / 
     g = (await f.get('/api/settings?project=kestrel')).data;   // one of the profile's keys changed by hand afterwards
     assert.equal((await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: { max_claude_workers: 1 } })).status, 200);
     assert.match(line(await se(), 'set-profile-now'), /Heavy \(overnight\) \+ 1 of your own changes/);
+    // a save from before a setting went: its decision still holds the key among the profile's values and the owner's own - no change of his to count
+    const saved = own => record(f.pa.state, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'settings', question: 'caps profile', choice: 'Heavy (overnight) (balanced)', why: 'saved from Settings', profile: 'heavy', cost: 'balanced',
+      values: { max_claude_workers: 1, desired_burn_pct_per_h: 0.5, 'policy.fallbacks.codex_down': 'implementer' }, own } });
+    saved(['policy.speed_mode.B']);
+    assert.match(line(await se(), 'set-profile-now'), /Heavy \(overnight\), saved /);
+    // the rows a project adds are settings too: a typed executor's cap, a project's share, an agent's allowed classes
+    saved(['policy.speed_mode.B', 'max_grok', 'project_workers.kestrel.reserve_claude_workers', 'policy.allowed_classes.kestrel-planner']);
+    assert.match(line(await se(), 'set-profile-now'), /Heavy \(overnight\) \+ 3 of your own changes/);
   } finally { await f.done(); }
 });
 
@@ -70,7 +78,6 @@ test('a profile never re-enables a retired executor (cap 0 while Codex is open) 
     assert.equal(ch.max_sol, 5); assert.equal(ch.max_codex, 5);
     for (const [k, v] of Object.entries(ch)) if (/^policy\.(executors\.[a-z_]+\.executor|fallbacks\.)/.test(k)) assert.notEqual(v, 'codex-astra', k);
     assert.equal(ch['policy.executors.review.executor'], 'codex-sol', 'codex-sol is installed and open: the profile keeps it');
-    assert.equal(ch['policy.fallbacks.claude_over_guard'], 'wait');
   } finally { await f.done(); }
   const off = await fx({ ...budget0, max_codex: 0, max_sol: 0, max_astra: 0 });   // Codex not on yet (the starter caps): a profile turns it on
   try { assert.equal(heavy((await off.get('/api/settings?project=kestrel')).data).max_astra, 5); } finally { await off.done(); }
@@ -81,20 +88,21 @@ test('Save writes only the keys the owner changed: no defaults, no unchanged val
   try {
     const pol0 = JSON.parse(fs.readFileSync(f.pa.file, 'utf8')).policy;
     let g = (await f.get('/api/settings?project=kestrel')).data;
-    const r = await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: { 'policy.cadence.checkin_interval_min': 20, 'policy.speed_mode.A': true } });
+    const r = await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: { 'policy.cadence.checkin_interval_min': 20, 'policy.pr.auto_merge': true } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.deepEqual(JSON.parse(fs.readFileSync(f.pa.file, 'utf8')).policy, { ...pol0, cadence: { checkin_interval_min: 20 } });
     g = (await f.get('/api/settings?project=kestrel')).data;
-    assert.equal((await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: heavy(g), profile: { name: 'heavy', cost: 'balanced' } })).status, 200);
+    const ch = heavy(g, 'quality');
+    assert.equal((await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: ch, profile: { name: 'heavy', cost: 'quality' } })).status, 200);
     const pol = JSON.parse(fs.readFileSync(f.pa.file, 'utf8')).policy;
-    for (const k of ['guard', 'speed_mode', 'voice', 'slop', 'delegate', 'mail', 'instructions', 'launch', 'context', 'iteration'])
+    for (const k of ['guard', 'pr', 'voice', 'slop', 'delegate', 'mail', 'instructions', 'launch', 'context', 'iteration'])
       assert.equal(pol[k], undefined, `policy.${k}: a default is never written out`);
-    // what is written = the profile's keys whose value differs from the one in force (here the heavy fallbacks), nothing else
+    // what is written = the profile's keys whose value differs from the one in force (here efforts: balanced routes as the defaults do), nothing else
     const flat = (o, at = 'policy', r = {}) => { for (const [k, v] of Object.entries(o)) v && typeof v === 'object' && !Array.isArray(v) ? flat(v, `${at}.${k}`, r) : (r[`${at}.${k}`] = v); return r; };
     const inForce = Object.fromEntries(g.settings.map(s => [s.key, s.value])), wrote = flat(pol);
     delete wrote['policy.cadence.checkin_interval_min'];
     assert.ok(Object.keys(wrote).length > 0, 'the profile changed something');
-    for (const [k, v] of Object.entries(wrote)) { assert.equal(v, heavy(g)[k], k); assert.notDeepEqual(v, inForce[k], `${k} was already ${v}`); }
+    for (const [k, v] of Object.entries(wrote)) { assert.equal(v, ch[k], k); assert.notDeepEqual(v, inForce[k], `${k} was already ${v}`); }
   } finally { await f.done(); }
 });
 
@@ -105,13 +113,13 @@ test('Review changes lists each change in plain words and flags a recorded rulin
     const dir = Object.values(JSON.parse(JSON.stringify((await f.get('/api/records?project=kestrel&kind=directive')).data.directives))).find(x => /max_codex/.test(x.title));
     const g = (await f.get('/api/settings?project=kestrel')).data;
     const r = await f.post('/api/settings/review', { project: 'kestrel', version: g.version,
-      changes: { max_codex: 4, max_astra: 1, 'policy.fallbacks.claude_over_guard': 'codex-astra', max_claude_workers: 1 } });
+      changes: { max_codex: 4, max_astra: 1, 'policy.fallbacks.fable_unavailable': 'codex-astra', max_claude_workers: 1 } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const by = Object.fromEntries(r.data.lines.map(l => [l.key, l]));
     assert.equal(by.max_codex.text, 'Max Codex total: 2 -> 4');
     assert.ok(by.max_codex.flags.some(x => x.includes(dir.id)), JSON.stringify(by.max_codex.flags));
     assert.ok(by.max_astra.flags.some(x => /retired/.test(x) && /codex-astra/.test(x)), JSON.stringify(by.max_astra.flags));
-    assert.ok(by['policy.fallbacks.claude_over_guard'].flags.some(x => /retired/.test(x)));
+    assert.ok(by['policy.fallbacks.fable_unavailable'].flags.some(x => /retired/.test(x)));
     assert.deepEqual(by.max_claude_workers.flags, []);
     // the check-in floor (Sonnet 5.5 at medium since Q-a-111): a check-in setting below it is flagged (a warning, not a refusal), one at
     // or above it is not. Sonnet 5.5 is the floor itself and the lowest model Settings offers, so only the low effort is flagged here

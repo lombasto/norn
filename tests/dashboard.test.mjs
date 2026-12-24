@@ -196,16 +196,15 @@ test('settings: machine vs project split; POST saves each file atomically (409 /
     const s = Object.fromEntries(g.settings.map(x => [x.key, x]));
     assert.equal(s['policy.cadence.checkin_interval_min'].value, 15); assert.equal(s['max_codex'].scope, 'machine');
     assert.equal(s['policy.cadence.checkin_interval_min'].scope, 'project');
-    assert.equal(s['rules.quiet_gpu'].value, 'QUIET: no GPU while the owner plays');
     assert.deepEqual(g.files, { machine: f.budgetFile, project: f.pa.file });
-    assert.deepEqual(g.targets.map(t => [path.basename(t.file), t.exists, t.markers]), [['kestrel-implementer.md', true, ['context.implementer']], ['DECISION-RULES.md', true, ['iteration']], ['missing.md', false, []]]);
+    assert.deepEqual(g.targets.map(t => [path.basename(t.file), t.exists, t.markers]), [['kestrel-implementer.md', true, ['context.implementer']], ['DECISION-RULES.md', true, ['checkin']], ['missing.md', false, []]]);
     assert.equal((await f.post('/api/settings', { version: 'stale', changes: { max_codex: 4 } })).status, 409);
     assert.equal((await f.post('/api/settings', { version: g.version, changes: { max_codex: 99 } })).status, 400);
     assert.equal((await f.post('/api/settings', { version: g.version, changes: { 'policy.agents.max_lane_writers': 2 } })).status, 400);
     const rank = await f.post('/api/settings', { version: g.version, changes: { 'policy.executors.review.executor': 'grok' } });
     assert.equal(rank.status, 400); assert.match(JSON.stringify(rank.data), /grok is not allowed to do review work/);
     assert.ok(!s['policy.executors.review.executor'].options.includes('grok')); assert.deepEqual(s['policy.allowed_classes.grok'].value, ['chores', 'passfail']);
-    const ok = await f.post('/api/settings', { version: g.version, changes: { 'policy.context.implementer.handoff_k': 280, 'policy.iteration.escalation_multiplier': 3, 'policy.cadence.checkin_interval_min': 20 } });
+    const ok = await f.post('/api/settings', { version: g.version, changes: { 'policy.context.implementer.handoff_k': 280, 'policy.iteration.wall_time_multiplier': 3, 'policy.cadence.checkin_interval_min': 20 } });
     assert.equal(ok.status, 200, JSON.stringify(ok.data));
     assert.deepEqual(ok.data.written, [f.pa.file], 'a policy-only change leaves the machine budget alone');
     assert.deepEqual(ok.data.regenerated.map(r => path.basename(r)), ['kestrel-implementer.md', 'DECISION-RULES.md']);
@@ -214,7 +213,7 @@ test('settings: machine vs project split; POST saves each file atomically (409 /
     assert.equal(proj.policy.context.implementer.handoff_k, 280); assert.equal(proj.ledger, '${root}/progress.md', 'unexpanded project keys kept');
     assert.deepEqual(Object.keys(proj).slice(0, 4), ['schema', 'name', 'title', 'root'], 'key order kept');
     assert.match(fs.readFileSync(f.target, 'utf8'), /^a\nHANDOFF: start NO new step past ~270k; at ~280k .*<!-- policy:context\.implementer -->\nb\n$/);
-    assert.match(fs.readFileSync(f.rules, 'utf8'), /~3x its round estimate/);
+    assert.match(fs.readFileSync(f.rules, 'utf8'), /a run past 3x its time budget/);
     assert.equal((await f.post('/api/settings', { version: g.version, changes: { max_codex: 4 } })).status, 409, 'old version after a save');
     const again = (await f.get('/api/settings')).data;
     const m = await f.post('/api/settings', { version: again.version, changes: { max_sol: 4 } });

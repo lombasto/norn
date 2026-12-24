@@ -54,8 +54,8 @@ export function profileBudget(p, { found = ['claude'], cost, floor = null } = {}
   return b;
 }
 
-/** { executors, fallbacks } of a profile for this machine: executors not found -> the Claude stand-in (fallbacks: wait), the generic
- *  roles -> the project's own agent of that role (agents), model / effort by cost. */
+/** { executors, fallbacks } of a profile for this machine: executors not found -> the Claude stand-in, the generic roles -> the project's
+ *  own agent of that role (agents), model / effort by cost; the fallbacks as the profile has them. */
 export function profilePolicy(p, { found = ['claude'], cost, agents = [], floor = null } = {}) {
   const c = costOf(cost);
   const role = r => agents.find(a => a === r) ?? agents.find(a => a.endsWith('-' + r)) ?? r;
@@ -67,8 +67,7 @@ export function profilePolicy(p, { found = ['claude'], cost, agents = [], floor 
     const r = raiseToFloor({ model: model(m, c), effort: step(e, c.effort_step) }, floor);   // the worker floor in force (floor.mjs)
     executors[cls] = { executor: name(ex), model: r.model, effort: r.effort };
   }
-  const fallbacks = Object.fromEntries(Object.entries(p.fallbacks).map(([k, v]) => [k, CODEX.includes(v) && !found.includes(v) ? 'wait' : name(v)]));
-  return { executors, fallbacks };
+  return { executors, fallbacks: { ...p.fallbacks } };
 }
 
 /** The profile as Settings changes (key -> value): what the dashboard drop-down fills into the form. */

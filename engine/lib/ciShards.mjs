@@ -59,7 +59,6 @@ export const WINDOWS_TESTS = new Set([
   'closure-scan', // 47035546662
   'dupdirs', // 47308536839
   'merge-first', // 48190373740
-  'mergeq-batch', // 46621013342
   'outside-kills', // 47333684887
   'post-exit-lost', // 47921379100 48214747934 48230357949
   'queue-after', // 47220488580

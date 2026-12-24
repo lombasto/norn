@@ -24,15 +24,16 @@ const cp = (o = {}) => checkinPolicy({ checkin: o });
 
 test('routine ends: MERGE DONE and a pushed worker DONE on an auto-stage lane are routine; STOPPED / HANDOFF / no-result / unpushed / asked are not', () => {
   const state = path.join(mkTmp('meta-diet-r-'), 'state', 'demo');
-  const m = start(state, 0, { lane: 'a', stage: 'MERGE' }), mq = start(state, 0, { lane: 'mq', stage: 'MERGE' });
+  const m = start(state, 0, { lane: 'a', stage: 'MERGE' }), mq = start(state, 0, { lane: 'mq', stage: 'MERGE' }), named = ['mq', 'merge', 'auto-merge'].map(lane => start(state, 0, { lane, stage: 'S1' }));
   const w = start(state, 0, { lane: 'meta-x', worktree: 'W' }), s = start(state, 0, { lane: 'b' }), h = start(state, 0, { lane: 'b' }), n = start(state, 0, { lane: 'b' });
   const u = start(state, 0, { lane: 'meta-y', worktree: 'W' }), q = start(state, 0, { lane: 'meta-z', worktree: 'W' }), ms = start(state, 0, { lane: 'a', stage: 'MERGE' });
   const git = { head: 'a'.repeat(40), branch: 'feat/x', dirty: { files: 0, untracked: 0 } };
-  end(state, m.id, 5); end(state, mq.id, 5); end(state, w.id, 5, 'done', git); end(state, s.id, 5, 'stopped'); end(state, h.id, 5, 'handoff'); end(state, n.id, 5, 'no-result');
+  end(state, m.id, 5); end(state, mq.id, 5); for (const x of named) end(state, x.id, 5);
+  end(state, w.id, 5, 'done', git); end(state, s.id, 5, 'stopped'); end(state, h.id, 5, 'handoff'); end(state, n.id, 5, 'no-result');
   end(state, u.id, 5, 'done', { ...git, branch: 'feat/u' }); end(state, q.id, 5, 'done', git); end(state, ms.id, 5, 'stopped');
   const recEvs = [{ kind: 'question', ev: 'create', run: q.id }], pushed = (_wt, b) => b === 'feat/x' || b === 'feat/z';
   const it = items(state), c = cp({ auto_stage: ['meta-*'] }), of = id => routineOf(it[id], { cp: c, recEvs, pushed })?.kind ?? null;
-  assert.equal(of(m.id), 'merge_done'); assert.equal(of(mq.id), 'merge_done');
+  assert.equal(of(m.id), 'merge_done'); assert.equal(of(mq.id), 'merge_done'); assert.deepEqual(named.map(x => of(x.id)), [null, null, null], 'the stage makes a merge, not the lane\'s name');
   assert.equal(of(w.id), 'worker_done_stage'); assert.equal(routineOf(it[w.id], { cp: c, pushed }).sha, git.head);
   for (const id of [s.id, h.id, n.id, ms.id]) assert.equal(of(id), null, `${it[id].end.outcome} wakes a model`);
   assert.equal(of(u.id), null, 'an unpushed head wakes a model');
@@ -44,7 +45,7 @@ test('routine ends: MERGE DONE and a pushed worker DONE on an auto-stage lane ar
   assert.equal(wakeClass({ changes: [`-run:${m.id}`, '+owner:3'] }), 'minor');
 });
 
-test('worker_done_stage: reviewed by code - mergeq lands the work (a fast gate batches it, else the mechanical landing); no CLI, no MERGE queued', () => {
+test('worker_done_stage: reviewed by code - mergeq lands the work (the mechanical landing); no CLI, no MERGE queued', () => {
   const t = mkTmp('meta-diet-s-'), state = path.join(t, 'state', 'demo');
   const w = start(state, 0, { lane: 'meta-x', worktree: 'C:/wt/x', notes: 'C:/rev/meta-x/NOTES.md' });
   end(state, w.id, 5, 'done', { head: 'b'.repeat(40), branch: 'feat/x', dirty: { files: 0, untracked: 0 } });
@@ -54,11 +55,6 @@ test('worker_done_stage: reviewed by code - mergeq lands the work (a fast gate b
   const rv = items(state)[w.id].history.find(h => h.ev === 'review');
   assert.equal(rv.by, 'launcher'); assert.equal(rv.data.routine, 'worker_done_stage'); assert.equal(rv.data.queued, undefined);
   assert.match(rv.data.why, /pushed bbbbbbb on feat\/x.*mergeq lands it by code/);
-  // the fast merge-queue gate batches the deliverable itself
-  const s2 = path.join(t, 'state', 'two'), w2 = start(s2, 0, { lane: 'meta-x', worktree: 'W' });
-  end(s2, w2.id, 5, 'done', { head: 'c'.repeat(40), branch: 'feat/y', dirty: { files: 0 } });
-  const r3 = handleRoutineEnds(s2, { ...p, state: s2, merge: { gate: { fast: true } } }, { pushed: () => true });
-  assert.equal(r3[0].ok, true); assert.match(items(s2)[w2.id].history.find(h => h.ev === 'review').data.why, /merge-queue gate batches/);
 });
 
 test('lane levels: none = no fact of its runs; on-end = its ends and stalls only; full = today (starts and progress stalls too)', () => {

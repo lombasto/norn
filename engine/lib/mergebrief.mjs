@@ -23,8 +23,8 @@ export function shotsMode(p) {
 
 // DIR-24 + TEST-GOVERNANCE S1 (owner Q-26): policy.merge.suite - changed (default: the test files of the files the branch changes and of
 // any conflicted area, plus the smoke; the full suite runs in CI, and the scope hook denies it in a run: Q-28) | skip (no test file
-// unless a merge had conflicts: then those areas' test files only; a clean merge runs none; the smoke always stays). The batch gate and
-// the landing check obey skip too.
+// unless a merge had conflicts: then those areas' test files only; a clean merge runs none; the smoke always stays). The landing check
+// obeys skip too.
 export const SUITE_MODES = ['changed', 'skip'];
 export function suiteMode(p) {
   const m = p?.policy?.merge?.suite ?? 'changed';
@@ -50,7 +50,7 @@ const runner = p => {
 };
 function suiteText(p, rebase, dir) {
   const [what, where, abort, smoke] = rebase ? ["step 1's rebase", dir, '', 4] : ["step 2's merge", `${dir} on the uncommitted merge`, `\`git -C ${dir} merge --abort\`, `, 5];
-  const r = runner(p), never = `never the full suite (${r.whole}): it runs in CI and after a merge batch, and Norn refuses it in a run`;
+  const r = runner(p), never = `never the full suite (${r.whole}): it runs in CI, and Norn refuses it in a run`;
   if (suiteMode(p) === 'changed') {
     const list = rebase ? `\`git -C ${dir} diff --name-only origin/${p.deliverables?.main || 'main'}...HEAD\`` : `\`git -C ${dir} diff --name-only --cached HEAD\``;
     return {
@@ -98,18 +98,18 @@ export function renderMergeBrief(p, o) {
     lane: o.lane, branch: o.branch, worktree: fwd(o.worktree), notes: fwd(o.notes), project: p.name, main: p.deliverables?.main || 'main',
     main_checkout: fwd(p.deliverables?.repo || p.root), meta_root: metaRoot, norn: `node "${metaRoot}/engine/bin/norn.mjs"`, meta: `node "${metaRoot}/engine/bin/norn.mjs"`, shots, suite: st.step, suite_ran: st.ran,
     shot_flag: o.ui && mode === 'after' ? `; then send up to 3 key shots (the changed views, dark first) as attachments, one \`node "${metaRoot}/engine/bin/norn.mjs" notify --class merge --title "<view>" --file <shot>\` each - the phone cannot open a local path; the shots folder path may follow in the body` : '',
-    ...wt.v(metaRoot, [o.branch]),
+    ...wt.v(metaRoot),
   };
   return fill(MERGE_TEMPLATE, v) + marker({ mode: 'rebase', lane: o.lane, branch: o.branch, worktree: fwd(o.worktree), ...wt.m, notes: v.notes });
 }
 
-// GAP-6: the merge worktree of one merge of project p (key: the lane, + the commit of a staged merge) -> { wt, v (the template
-// values; RM-7: land = the merge-land command with one --branch per lane branch the merge holds), m (the marker fields) }
-function mergeWt(p, o, key = o.lane) {
+// GAP-6: the merge worktree of one merge of project p (named by the lane, + the commit of a staged merge) -> { wt, v (the template
+// values; RM-7: land = the merge-land command for the lane branch), m (the marker fields) }
+function mergeWt(p, o) {
   if (!p?.state) throw new Error(`merge brief: project ${p?.name ?? '?'} has no state dir (its merge worktree lives there)`);
-  const wt = mergeWtPath(p.state, key, o.sha), repo = fwd(p.deliverables?.repo || p.root);
+  const wt = mergeWtPath(p.state, o.lane, o.sha), repo = fwd(p.deliverables?.repo || p.root);
   return { wt, m: { merge_wt: wt, repo, slots: mergeParallel(p), main_branch: p.deliverables?.main || 'main', remote: p.deliverables?.remote || 'origin' },
-    v: (metaRoot, branches) => ({ merge_wt: wt, land: `node "${metaRoot}/engine/bin/norn.mjs" merge-land --project ${p.file ? fwd(p.file) : '<project.json>'} --worktree ${wt}${branches.map(b => ` --branch ${b}`).join('')}` }) };
+    v: metaRoot => ({ merge_wt: wt, land: `node "${metaRoot}/engine/bin/norn.mjs" merge-land --project ${p.file ? fwd(p.file) : '<project.json>'} --worktree ${wt} --branch ${o.branch}` }) };
 }
 
 // the staged merge (MERGE-SHA.md): the merge, the suite and the shots in the run's merge worktree, then norn merge-land opens the PR
@@ -124,37 +124,7 @@ function renderStaged(p, o) {
     lane: o.lane, branch: o.branch, worktree: o.worktree ? fwd(o.worktree) : '(the lane worktree)', notes: fwd(o.notes), project: p.name, main: p.deliverables?.main || 'main',
     main_checkout: mainCo, meta_root: metaRoot, norn: `node "${metaRoot}/engine/bin/norn.mjs"`, meta: `node "${metaRoot}/engine/bin/norn.mjs"`, shots, sha, sha_short: sha.slice(0, 7), suite: st.step, suite_ran: st.ran,
     shot_flag: o.ui && mode === 'after' ? `; then send up to 3 key shots (the changed views, dark first) as attachments, one \`node "${metaRoot}/engine/bin/norn.mjs" notify --class merge --title "<view>" --file <shot>\` each - the phone cannot open a local path; the shots folder path may follow in the body` : '',
-    ...wt.v(metaRoot, [o.branch]),
+    ...wt.v(metaRoot),
   };
   return fill(MERGE_SHA_TEMPLATE, v) + marker({ mode: 'staged', lane: o.lane, branch: o.branch, worktree: o.worktree ? fwd(o.worktree) : undefined, sha, ...wt.m, notes: v.notes });
-}
-
-// META-GTP-MERGEQ piece 3: the ONE MERGE stage of a green merge-queue batch (MERGE-BATCH.md): from the run's merge worktree at the
-// gated tip (GAP-6: <state>/mq/merge-mq-batch-<n>), norn merge-land opens one PR to main per member branch (RM-7).
-// b: { n, tip, base, gate (cmd), gate_log, retried, scratch, notes, ui, members: [{ id, branch, lane, sha, merge }] }
-export const MERGE_BATCH_TEMPLATE = path.join(ENGINE, 'prompts', 'MERGE-BATCH.md');
-export function renderBatchBrief(p, b) {
-  for (const k of ['n', 'tip', 'base', 'gate', 'scratch', 'notes']) if (b?.[k] === undefined || b[k] === '') throw new Error(`batch brief: ${k} is required`);
-  if (!b.members?.length) throw new Error('batch brief: no members');
-  const mode = shotsMode(p), metaRoot = fwd(p.meta || path.join(ENGINE, '..')), mainCo = fwd(p.deliverables?.repo || p.root), batch = `batch-${b.n}`;
-  const wt = mergeWt(p, {}, `mq-${batch}`), at = wt.wt;
-  const gated = suiteMode(p) !== 'skip';   // skip: mergeq ran no gate (its members merge clean: no conflicted area to test)
-  if (gated && !b.gate_log) throw new Error(`batch brief: no gate log for ${b.tip}`);
-  const shotsDir = fwd(path.join(path.dirname(b.notes), 'shots'));
-  const shots = !b.ui ? 'Shots: no dash / UI change in the batch: no screenshots (the notice names the merge only).'
-    : mode === 'after'
-      ? `SHOTS AFTER (project policy merge.shots = after): after step 1's checkout (the merge worktree = the batch tip) and before step 4's PRs, take offscreen screenshots of every changed dash / UI view with \`norn shot\` (\`node "${metaRoot}/engine/bin/norn.mjs" shot <url> --out <png> [--phone] [--theme dark]\`; never start a browser by hand) from ${at} into ${shotsDir}/; the owner sees them in the notice of step 5.`
-      : `SHOTS BEFORE (project policy merge.shots = before): take offscreen screenshots of every changed dash / UI view with \`norn shot\` (\`node "${metaRoot}/engine/bin/norn.mjs" shot <url> --out <png> [--phone] [--theme dark]\`; never start a browser by hand) from ${at} (the batch tip) into ${shotsDir}/, send them (\`norn notify --title "shots before merge ${batch}" --file <shot>\` per shot), write NOTES and end \`norn done --outcome stopped --why "shots sent before the merge"\` - do NOT do steps 3-5.`;
-  const v = {
-    batch, count: String(b.members.length), project: p.name, main: p.deliverables?.main || 'main', main_checkout: mainCo, meta_root: metaRoot,
-    norn: `node "${metaRoot}/engine/bin/norn.mjs"`,
-    suite: gated ? `The gate \`${b.gate}\` ran GREEN${b.retried ? ' on its one retry (the first run was red: a flaky gate; recorded)' : ''} on`
-      : 'No gate ran (project policy merge.suite = skip: every branch below merged clean, so no test file ran; "gated" below = built) on',
-    suite_ran: gated ? 'gate' : 'gate skipped (policy merge.suite = skip)',
-    tip: b.tip, base: b.base, base_short: String(b.base).slice(0, 7), gate_log: gated ? fwd(b.gate_log) : 'none (skipped)', scratch: fwd(b.scratch), notes: fwd(b.notes), shots,
-    members: b.members.map(m => `- ${m.id} ${m.branch} (lane ${m.lane ?? '-'}) at ${String(m.sha).slice(0, 7)}: merge commit ${m.merge}`).join('\n'),
-    shot_flag: b.ui && mode === 'after' ? `; then send up to 3 key shots (the changed views, dark first) as attachments, one \`node "${metaRoot}/engine/bin/norn.mjs" notify --class merge --title "<view>" --file <shot>\` each` : '',
-    ...wt.v(metaRoot, b.members.map(m => m.branch)),
-  };
-  return fill(MERGE_BATCH_TEMPLATE, v) + marker({ mode: 'staged', lane: 'mq', branch: `mq/${batch}`, sha: b.tip, ...wt.m, notes: fwd(b.notes) });
 }

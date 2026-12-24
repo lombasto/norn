@@ -7,6 +7,7 @@
 // 'unknown' with the raw term: tests/waitwords.test.mjs keeps one sample per term kind the walk writes and fails on that.
 import { billingOf } from './billing.mjs';
 import { loginCommand } from './authguard.mjs';
+import { fallbackKey } from './models.mjs';
 import { PAUSE_MODES } from './pausemode.mjs';
 import { RUN_ID_RE } from './records.mjs';
 import { NID } from './nid.mjs';
@@ -81,7 +82,8 @@ function usageWords(t, { billing, reading }) {
   // model-limits S2b (usageguard.modelHold): a calibrated model's reading at the weekly stop holds that model's work only; a reading with no
   // rate yet (DEC-a-821) is the same term, its reading's model is rated: false ("as calibrated at <calib_at>")
   if ((m = t.match(/^usage: (\S+) ([\d.]+) % >= guard ([\d.]+) %$/))) {
-    const fam = m[1].toLowerCase(), route = `route ${m[1]} work elsewhere (policy.fallbacks)`;
+    // who takes the work: Fable has a fallback setting, any other family only the class rows (the fill reads both again for queued work)
+    const fam = m[1].toLowerCase(), route = `route ${m[1]} work elsewhere (${fallbackKey({ family: fam }) ?? 'policy.executors'})`;
     const x = reading?.models?.find(r => r.family === fam), cal = x?.rated === false ? x.calib_at : null;
     return W('usage', `held: ${m[1]} usage at the stop (${m[2]} % of ${m[3]} %)`, { reason: `the week's ${m[1]} usage (${m[2]} %) reached the weekly stop (${m[3]} %)${cal ? `; the reading is as calibrated at ${cal} and does not advance (no rate yet)` : ''}`,
       setting: 'weekly_stop_pct', clears: reset ? `by itself at the weekly reset (${hhmm(reset)})` : 'by itself at the weekly reset',

@@ -807,6 +807,11 @@ async function approveTool(a, ctx) {
   const v = await tap(ctx, { title: `${a.tool_name} needs your OK`, text: clip([t.why, JSON.stringify(input)].filter(Boolean).join('\n'), 600), tool: a.tool_name });
   return answer(v.verdict === 'approve' ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: deniedWhy(v) });
 }
+// what the card of a tier-2 `norn <command>` says it does (chatact.mjs cliPlan: these four, beside the ones cardOf words itself)
+const CLI_CARD = { collide: 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.',
+  deploy: "Runs the project's deploy command for main's tip, or for the commit the command names.",
+  instructions: 'Applies the suggested change to the instruction file.',
+  mergeq: 'One pass of the merge queue: it merges main into the idle branches behind it, then opens pull requests for finished branches; a conflict, a red check or a slop block queues a MERGE run instead. GitHub merges a pull request when its checks pass, unless policy.pr.auto_merge is off.' };
 // what a tier-2 card says (a Settings change shows its diff first: a dry run)
 function cardOf(t, a, ctx) {
   const who = ctx.project?.name ?? 'the project';
@@ -822,7 +827,7 @@ function cardOf(t, a, ctx) {
   if (t.name === 'norn_cli' && a.args[0] === 'chat') return { title: `norn chat carry: ${who}`, command: 'norn ' + a.args.join(' '),
     text: 'Start a fresh chat segment and send the hand-off file to its controller. Refused while a chat turn is running.' };
   if (t.name === 'norn_cli') return { title: `norn ${cliPlan(a.args, actOf(ctx)).sub}`, command: 'norn ' + a.args.join(' '),
-    text: a.args[0] === 'collide' ? 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.' : a.args.includes('--batching') ? 'The merge-queue kill switch.' : 'Builds and gates a merge batch; its MERGE run moves main.' };
+    text: CLI_CARD[a.args[0]] };
   return { title: t.name, text: clip(JSON.stringify(a), 600) };
 }
 // the done card of an act, with an Undo where the verb has one (SPEC sec. 8 C3: requeue / stop of a queued run / revoke)

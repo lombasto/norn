@@ -217,8 +217,6 @@ async function tabFixture() {
   fs.writeFileSync(path.join(f.root, 'secret.txt'), 'outside the repo');
   fs.writeFileSync(path.join(d, 'impact.json'), JSON.stringify(IMPACT)); fs.writeFileSync(path.join(d, 'git-history.json'), JSON.stringify(GIT));
   fs.writeFileSync(path.join(d, 'advisories.json'), JSON.stringify({ at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/a.test.mjs'], list: [{ id: 'A-1', key: 'tests-copy-paste', severity: 'low', places: [{ file: 'tests/a.test.mjs', line: null }], why: '40% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' }, new: true }] }));
-  fs.mkdirSync(path.join(f.pa.state, 'mq'), { recursive: true });
-  fs.writeFileSync(path.join(f.pa.state, 'mq', 'batch-3.json'), JSON.stringify({ n: 3, status: 'merged', result: 'green', gate: 'node engine/bin/ci-suite.mjs', built: GIT.at, done_at: GIT.at, members: [{ id: 'RUN-5' }], runs: [{ label: 'tip', ok: true, ms: 61000 }] }));
   record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'tests/a.test.mjs::outer::two failed 3 times under load', lane: 'gen', area: 'tests', options: [{ key: 'a', text: 'quarantine this test' }, { key: 'b', text: 'open a fix lane' }], recommend: { key: 'a', why: 'passes alone' } } });
   return f;
 }
@@ -228,7 +226,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
   const f = await tabFixture(), get = async p => (await f.get(p)).data, now = Date.parse('2026-11-19T12:00:00Z');
   try {
     const view = async (sub, batch) => { const d = await loadTab('tests', 'kestrel', get, { sub, batch }); return { d, html: renderTab('tests', d, { now }) }; };
-    assert.deepEqual(TESTS_SUBS.map(x => x[1]), ['Suite', 'Costs and health', 'Impact', 'Run time'], '4 sub-views (CLAUDE.md: never a fifth)');
+    assert.deepEqual(TESTS_SUBS.map(x => x[1]), ['Suite', 'Impact', 'Run time'], '3 sub-views (CLAUDE.md: 3 or 4)');
     const first = await loadTab('tests', 'kestrel', get);
     assert.deepEqual([first.project, first.sub, first.git.points.length], ['kestrel', 'suite', 2]);
     const s = await view('suite');
@@ -238,9 +236,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
     for (const re of [/id="tests-time"/, /data-chart="tests-count"/, /data-chart="tests-lines"/]) assert.match(s.html, re);
     assert.match(s.html, /aria-label="test cases per day \(tests\), 2026-11-18 to 2026-11-19: test cases 805"/);   // UX review 6: the unit in the label
     assert.doesNotMatch(s.html, /id="tests-scope"/, 'git history there: no banner');
-    const c = await view('costs');
-    assert.match(c.html, /id="tests-merges"[^]*batch-3<\/b> <b class="mono">61 s<\/b>[^]*node engine\/bin\/ci-suite\.mjs/);
-    assert.match(c.html, /id="tests-adv"[^]*def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
+    assert.match(s.html, /id="tests-adv"[^]*\d\d:\d\d · def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
     const i = await view('impact', 'files:engine/z.mjs,engine/none.mjs');
     assert.match(i.html, /from impact\.json \(2026-11-19T10:00, abc123\)/);
     assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">not in the impact map/);
@@ -272,14 +268,13 @@ test('Tests tab: nothing yet, a pytest project, a suite Norn cannot read', async
   const empty = renderTab('tests', { ...base, sub: 'suite' }, {});
   assert.match(empty, /id="tests-scope"[^>]*>Nothing yet\. The tick fills the charts under <b>Suite<\/b> from git once a day/);
   assert.match(empty, /no history yet/);
+  assert.match(empty, /id="tests-adv"[^]*no merge check yet: a MERGE run writes it/);
   const advisories = { at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/sub/test_y.py'], list: [{ id: 'A-2', key: 'tests-copy-paste', severity: 'low', places: [{ file: 'tests/sub/test_y.py', line: null }], why: '90% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' } }] };
-  const costs = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'costs', merges: [], advisories }, {});
-  assert.doesNotMatch(costs, /id="tests-scope"/, 'no banner for a pytest suite');
-  assert.match(costs, /id="tests-adv"[^]*tests-copy-paste[^]*<b>tests\/sub\/test_y\.py<\/b> 90% of its tokens/);
-  assert.doesNotMatch(costs, /node:test only/);
-  const pyList = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'suite', list: null }, {});
-  assert.match(pyList, /id="tests-list"><p[^>]*>[^]*not measured yet<\/span> the test list[^]*norn tests index/, 'a pytest suite with no cases.json: not there yet');
-  assert.doesNotMatch(pyList.match(/id="tests-list"[^]*?<\/div>/)[0], /node:test only/);
+  const pySuite = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'suite', list: null, advisories }, {});
+  assert.doesNotMatch(pySuite, /id="tests-scope"/, 'no banner for a pytest suite');
+  assert.match(pySuite, /id="tests-adv"[^]*tests-copy-paste[^]*<b>tests\/sub\/test_y\.py<\/b> 90% of its tokens/);
+  assert.doesNotMatch(pySuite, /node:test only/);
+  assert.match(pySuite, /id="tests-list"><p[^>]*>[^]*not measured yet<\/span> the test list[^]*norn tests index/, 'a pytest suite with no cases.json: not there yet');
   const pyCase = { id: 'tests/test_x.py::test_x', file: 'tests/test_x.py', name: 'test_x', desc: 'test_x', line: 1, lines: 2, runner: 'pytest', runs: [], reaches: [], sole: [], alerts: [] };
   assert.match(renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'suite', list: null, case_id: pyCase.id, case: pyCase }, {}), /tests\/test_x\.py:1-2 · 2 lines · pytest</);
   const neither = renderTab('tests', { ...base, suite: false, git: GIT, sub: 'suite' }, {});
@@ -294,7 +289,7 @@ test('the browser: Tests at 390 px - every sub-view without sideways scroll; a t
     await pg.go(`${f.url}/?project=kestrel&tab=tests`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'tests' && !!document.querySelector('#tests-time')`, 90000), 'Suite loads');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (Suite)');
-    for (const sub of ['costs', 'impact', 'runtime']) {
+    for (const sub of ['impact', 'runtime']) {
       await pg.ev(`document.querySelector('#tests-sub-${sub}').click()`);
       assert.ok(await pg.until(`document.querySelector('#tests-sub')?.dataset.sub === '${sub}' && !document.querySelector('#tests-sub-loading')`, 60000), sub);
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `no sideways scroll (${sub})`);

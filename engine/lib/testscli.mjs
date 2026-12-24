@@ -318,7 +318,7 @@ export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {})
   return said.filter(Boolean).join('; ') || null;
 }
 
-// ---------- the Tests tab: a summary + four sub-views, each its own part (dash/testparts.mjs TESTS_SUBS) ----------
+// ---------- the Tests tab: a summary + three sub-views, each its own part (dash/testparts.mjs TESTS_SUBS) ----------
 // A source that does not exist yet says so, never a number. An alert the machinery raises is an open Inbox question with data.area
 // 'tests' (the server lists them: the tab links, never copies).
 const read = (state, f) => readJson(path.join(state, 'tests', f));
@@ -346,7 +346,7 @@ function noRunWhy(state, rowsSeen) {
   if (got.length) return `no run recorded for an indexed test: ${got.length} CI run(s) gave ${got.reduce((n, r) => n + (r.rows || 0), 0)} case rows, none with an id of cases.json (${rowsSeen ? 'their file paths differ from the project folder\'s' : 'pruned from the case log'})`;
   if (runs.length) return `no run recorded: this project's suite runs in GitHub CI and its workflow uploads no junit artifact (${runs.length} run(s) read, none with a ${JUNIT_ARTIFACT} artifact: docs/TESTING.md, Test times from CI)`;
   if (m?.error) return `no run recorded: no test of this project ran on this machine, and reading its CI failed: ${m.error}`;
-  return 'no run recorded: no test of this project ran on this machine (norn tests run, a merge gate) and no CI run was read (project.json has no ci, or norn tests ci-sync has not run yet)';
+  return 'no run recorded: no test of this project ran on this machine (norn tests run, the Done check) and no CI run was read (project.json has no ci, or norn tests ci-sync has not run yet)';
 }
 /** the last CI run of main among this project's rows (a pull request's run is not main) -> { run, sha, branch, at, cases, ms, fails,
  *  slow: [{ id, label, file, ms, ok }], files: [{ file, ms, cases }] } (CI_TOP each, slowest first) | null */
@@ -367,15 +367,14 @@ const SORT = { slowest: (a, b) => (b.median ?? -1) - (a.median ?? -1) || (b.ci?.
   newest: (a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')) };
 /**
  * one sub-view's part of the Tests tab -> its data. o: { picked: { files, lane, lanes } (impact: the server resolves a lane's changed
- * files), merges: the merge queue's batches (costs: per merge gate time + what it ran), limit / sort / q (suite: the cap, a key of SORT, a
+ * files), limit / sort / q (suite: the cap, a key of SORT, a
  * name or file filter), case (the case part's id), alerts (case: the open test alerts; one whose title starts with the id is its own) }.
  * Suite = the case list (the summary's git charts at its head): per case this machine's last / median / runs and `ci` (ciOf: the runner's),
  * `none` = the one line saying why no case has a time; case = one case's detail, its runs here and in CI apart; runtime = this machine's
  * per-case medians for the outlier chart and ci_main (lastCiMain: the slowest cases and files of the last CI run of main) (the per-run
  * list is the server's runtimePart: run records + transcripts)
  */
-export function testsPart(state, name, { picked = null, merges = [], limit = 40, sort = 'slowest', q = '', case: id = null, alerts = [], now = Date.now() } = {}) {
-  if (name === 'costs') return { merges };
+export function testsPart(state, name, { picked = null, limit = 40, sort = 'slowest', q = '', case: id = null, alerts = [], now = Date.now() } = {}) {
   if (name === 'suite') {
     const cs = read(state, CASES_FILE);
     if (!cs) return { list: null };

@@ -129,8 +129,8 @@ export const KINDS = {
     pause: { from: ['running'], to: null, roles: [...OWNER, 'controller'] },
     // META-CHECKIN-GUARDS R1: a guard refused a move of this (running) run ({ guard: busy | owner-only, why, lane, stage?, answers? })
     refuse: { from: ['running'], to: null, roles: ['launcher'] },
-    // DWARVES S2 R7: the merge step went red on a deliverable this run made ({ dlv, gate, sha }: the queue's pinned culprit, a landing's
-    // red gate); one event per red, so the run's history counts them (runstats.mjs)
+    // DWARVES S2 R7: the merge step went red on a deliverable this run made ({ dlv, gate, sha }: a landing's red
+    // gate); one event per red, so the run's history counts them (runstats.mjs)
     red: { from: ['exited', 'lost', 'killed'], to: null, roles: ['launcher'] },
   } },
   // DELIVERABLES-SPEC 1: a lane's / DONE run's branch followed to main and the install. Its own file (deliverables.jsonl), so

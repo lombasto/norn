@@ -43,14 +43,14 @@ function build() {
   co(['main']); L.parser = merge(['feat/parser'], "Merge branch 'feat/parser'", '2026-10-26T10:00:00Z');
   L.sky = commit(['src/render.mjs', 'src/sky.mjs'], 'feat(render): draw the sky', '2026-10-28T10:00:00Z');
   // the batch: an integration branch merges two member branches, catches up with main once, and carries one commit of its own
-  co(['-b', 'mq/batch-1']); co(['-b', 'feat/audio']); L.audioTip = commit(['src/audio.mjs'], 'feat(audio): play the wind', '2026-11-01T10:00:00Z');
-  co(['mq/batch-1']); co(['-b', 'fix/save']); commit(['src/save.mjs'], 'fix(save): keep the slot', '2026-11-01T11:00:00Z');
+  co(['-b', 'integration/1']); co(['-b', 'feat/audio']); L.audioTip = commit(['src/audio.mjs'], 'feat(audio): play the wind', '2026-11-01T10:00:00Z');
+  co(['integration/1']); co(['-b', 'fix/save']); commit(['src/save.mjs'], 'fix(save): keep the slot', '2026-11-01T11:00:00Z');
   co(['main']); L.tokens = commit(['src/tokens.mjs'], 'refactor(core): rename the table', '2026-11-02T10:00:00Z');
-  co(['mq/batch-1']); merge(['feat/audio'], "Merge branch 'feat/audio' into mq/batch-1", '2026-11-03T10:00:00Z');
-  merge(['main'], "Merge branch 'main' into mq/batch-1", '2026-11-03T10:30:00Z');
-  merge(['fix/save'], "Merge branch 'fix/save' into mq/batch-1", '2026-11-03T11:00:00Z');
+  co(['integration/1']); merge(['feat/audio'], "Merge branch 'feat/audio' into integration/1", '2026-11-03T10:00:00Z');
+  merge(['main'], "Merge branch 'main' into integration/1", '2026-11-03T10:30:00Z');
+  merge(['fix/save'], "Merge branch 'fix/save' into integration/1", '2026-11-03T11:00:00Z');
   commit(['docs/notes.md'], 'docs: the batch notes', '2026-11-03T12:00:00Z');
-  co(['main']); L.batch = merge(['mq/batch-1'], "Merge branch 'mq/batch-1'", '2026-11-04T10:00:00Z');
+  co(['main']); L.batch = merge(['integration/1'], "Merge branch 'integration/1'", '2026-11-04T10:00:00Z');
   // an octopus: two branches in one merge
   co(['-b', 'feat/x']); commit(['src/x.mjs'], 'feat(x): the compass', '2026-11-05T10:00:00Z');
   co(['main']); co(['-b', 'feat/y']); commit(['src/y.mjs'], 'feat(y): the weather vane', '2026-11-05T11:00:00Z');
@@ -93,9 +93,9 @@ test('symptom words: the matching landings ranked with score and reasons; landin
 test('a batch merge is expanded into its member branches; a merge of main into the batch is no member; an octopus into its branches', () => {
   const { repo, state, L } = world(), r = suspects({ dir: repo, state, words: 'audio save notes compass vane', now: NOW, top: 10 });
   const by = Object.fromEntries(r.suspects.map(s => [s.branch, s]));
-  assert.deepEqual(Object.keys(by).sort(), ['feat/audio', 'feat/x', 'feat/y', 'fix/save', 'mq/batch-1'].sort());
-  assert.deepEqual([by['feat/audio'].landing, by['feat/audio'].files, by['fix/save'].files, by['mq/batch-1'].files], [L.batch, ['src/audio.mjs'], ['src/save.mjs'], ['docs/notes.md']]);
-  assert.equal(by['mq/batch-1'].member, 'own commits', 'the batch branch\'s own commit is a member of its own');
+  assert.deepEqual(Object.keys(by).sort(), ['feat/audio', 'feat/x', 'feat/y', 'fix/save', 'integration/1'].sort());
+  assert.deepEqual([by['feat/audio'].landing, by['feat/audio'].files, by['fix/save'].files, by['integration/1'].files], [L.batch, ['src/audio.mjs'], ['src/save.mjs'], ['docs/notes.md']]);
+  assert.equal(by['integration/1'].member, 'own commits', 'the batch branch\'s own commit is a member of its own');
   assert.deepEqual([by['feat/x'].landing, by['feat/y'].landing, by['feat/x'].files], [L.octo, L.octo, ['src/x.mjs']]);
   assert.equal(r.batches, 2); assert.equal(r.candidates, 3 + 3 + 2, 'parser, sky, tokens; three batch members; two octopus branches');
   assert.ok(!r.suspects.some(s => s.files.includes('src/tokens.mjs')), 'main caught up into the batch: tokens is not the batch\'s');

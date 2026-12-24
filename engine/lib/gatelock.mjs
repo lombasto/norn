@@ -1,6 +1,6 @@
 // fair-slots 5a (2026-11-19 ~15:50Z, CPU 94 % on 20 threads: two merge runs ran the full ci-suite at once - parallel node --test plus
 // 14 headless Edge - beside two pytest suites): at most ONE heavy gate step runs per machine - a full `node engine/bin/ci-suite.mjs`, or
-// a project gate run by runGate (the merge queue's batch gate, the Done check's gate). The lock is one file <state root>/locks/gate.lock
+// a project gate run by runGate (a landing's check, the Done check's gate). The lock is one file <state root>/locks/gate.lock
 // { pid, started (process start ms), what, cwd, at }, stale when its pid is gone or names another process (start time: Windows reuses
 // pids). A second gate WAITS - a line at once and every 5 min, up to its bound - then runs beside the holder and says so: a gate never
 // fails on the lock. Re-entrant down a tree: the holder's children get META_GATE_HELD=<lock file> (a project gate that IS ci-suite runs

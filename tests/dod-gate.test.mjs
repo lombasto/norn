@@ -59,7 +59,7 @@ test('a red KNOWN-REDS lists (red on main too) reads green; an unlisted red fail
   assert.equal(r.ok, false); assert.match(r.why, /gate exit 1/);
 });
 
-test('skip mode runs no gate (as the batch gate and the landing check); a gate that is not ci-suite runs as configured', async () => {
+test('skip mode runs no gate (as the landing check); a gate that is not ci-suite runs as configured', async () => {
   const t = mkTmp('meta-dodgate-sk-'), { wt } = suiteRepo(t, 'a'), cmd = 'node -e "console.log(\'ℹ pass 2\')"';
   const s = await doneCheck({ worktree: wt, dod: { ready: READY, tests: CHANGED, gate: { cmd: `node "${SUITE}"`, suite: 'skip' } }, logDir: path.join(t, 'logs'), run: 'RUN-1' });
   assert.equal(s.ok, true); assert.equal(gateOf(s), undefined); assert.match(s.gate_skipped, /merge\.suite = skip/);

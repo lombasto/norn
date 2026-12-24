@@ -1,7 +1,7 @@
 // RM-44 stage A (SloppaChoppa audit section 2, D1-D7): the gate fails closed. Every check is stored (checks.jsonl, keyed on branch,
-// base, head and the rule-set hash); merge-brief, the merge queue and merge-land run the check when no stored one fits; every run end that
-// leaves commits is checked; K14 counts only generated files whose source the diff touches; the sweep survives unrelated histories;
-// a batch's merged result is checked against main. Synthetic temp git repos only; the fake executor for the run end.
+// base, head and the rule-set hash); merge-brief and merge-land (the landing too) run the check when no stored one fits; every run end that
+// leaves commits is checked; K14 counts only generated files whose source the diff touches; the sweep survives unrelated histories.
+// Synthetic temp git repos only; the fake executor for the run end.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,8 +13,7 @@ import { doorCheck, doorWhy } from '../engine/lib/slop/door.mjs';
 import { projectSlop } from '../engine/lib/slop/runend.mjs';
 import { sweep } from '../engine/lib/slop/sweep.mjs';
 import { tickSlop, digestRow } from '../engine/lib/slop/daily.mjs';
-import { pickBatch, batchSlop } from '../engine/lib/mergeq.mjs';
-import { openPrs } from '../engine/lib/mergeland.mjs';
+import { openPrs, openProjectPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
@@ -110,21 +109,6 @@ test('D1 merge-brief: refuses an unchecked head that has a BLOCK finding (it run
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
-test('D1 merge queue: pickBatch checks an unchecked row at its sha and leaves a held one out; a checked-clean row is picked', () => {
-  const repo = repoWith(), state = stateDir();
-  git(repo, 'checkout', '-q', '-b', 'feat/bad'); const bad = commit(repo, { 'x.orig': 'junk\n' }, 'bad');
-  git(repo, 'checkout', '-q', '-b', 'feat/ok', 'main'); const ok = commit(repo, { 'ok.txt': 'ok\n' }, 'ok');
-  git(repo, 'checkout', '-q', 'main');
-  const row = (id, branch, tip) => ({ id, gate: 'batch', word: 'clean', tip, lane: branch.slice(5), branch, repo, into: 'main' });
-  const rows = [row('DLV-1', 'feat/bad', bad), row('DLV-2', 'feat/ok', ok)];
-  const door = (r, sha) => doorCheck({ state, repo: r.repo, branch: r.branch, head: sha, tool: NO_TOOL }).open.length;
-  const pick = pickBatch(rows, { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, door });
-  assert.deepEqual(pick.map(p => p.id), ['DLV-2']);
-  assert.deepEqual(slopChecks(state).map(c => c.branch).sort(), ['feat/bad', 'feat/ok'], 'both were checked at the door');
-  const failing = () => { throw new Error('no main'); };
-  assert.deepEqual(pickBatch(rows, { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, door: failing }), [], 'a check that cannot run picks nothing');
-});
-
 /** a project folder with the fixture's P-retired BLOCK rule (a pattern: no tool) and every tool rule off; returns its path */
 function retiredProject() {
   const pdir = mkTmp('meta-slopgate-pd-');
@@ -133,56 +117,50 @@ function retiredProject() {
   return noToolRules(pdir);
 }
 
-test("D1 merge queue (A2): pickBatch's own door checks with the project's rule set - a P- BLOCK rule the diff hits leaves the row out", () => {
-  const repo = repoWith(), state = stateDir(), projectDir = retiredProject();
-  git(repo, 'checkout', '-q', '-b', 'feat/old'); const tip = commit(repo, { 'docs/guide.md': 'Run `oldtool stop` first.\n' }, 'old term');
-  git(repo, 'checkout', '-q', 'main');
-  const skips = {}, row = { id: 'DLV-1', gate: 'batch', word: 'clean', tip, lane: 'old', branch: 'feat/old', repo, into: 'main' };
-  assert.deepEqual(pickBatch([row], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, skips, projectDir }), []);
-  assert.equal(skips['DLV-1']?.kind, 'slop', JSON.stringify(skips));
-  const c = slopChecks(state).at(-1);
-  assert.equal(c.hash, rulesHash(projectSlop({ projectDir }).rules), "the door's check carries the project's rule-set hash");
-  // the holding BLOCKs (not shadow): K27 is a shadow rule that could not run here (no code signals), recorded but never a hold
-  assert.deepEqual(c.findings.filter(f => f.level === 'BLOCK' && !f.shadow).map(f => f.rule), ['P-retired']);
-  assert.equal(c.lane, 'old');
-});
-
-test("D1 merge queue (A2): a row whose run end stored a clean check with the project's rule set is picked from that line, not checked again", () => {
-  const repo = repoWith(), state = stateDir(), projectDir = retiredProject();
-  git(repo, 'checkout', '-q', '-b', 'feat/ok'); const tip = commit(repo, { 'ok.txt': 'ok\n' }, 'ok');
-  git(repo, 'checkout', '-q', 'main');
-  hostWrite(state, { type: 'check', branch: 'feat/ok', lane: 'ok', run: 'RUN-1', base: git(repo, 'rev-parse', 'main'), head: tip, hash: rulesHash(projectSlop({ projectDir }).rules), blocks: [], findings: [] });
-  const row = { id: 'DLV-2', gate: 'batch', word: 'clean', tip, lane: 'ok', branch: 'feat/ok', repo, into: 'main' };
-  assert.deepEqual(pickBatch([row], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, projectDir }).map(p => p.id), ['DLV-2']);
-  assert.equal(slopChecks(state).length, 1, "the run end's line fits: no second check");
-});
-
-test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; opens the PR for a checked-clean one', () => {
-  const root = mkTmp('meta-slopgate-ml-'), origin = path.join(root, 'origin'), repo = path.join(root, 'repo'), wt = path.join(root, 'mwt'), state = path.join(root, 'st');
+/** an origin, its checkout and a merge worktree that holds every branch of work ({ branch: files }) merged on main; the gh keeps the PRs it opens and merges */
+function mergeRun(work) {
+  const root = mkTmp('meta-slopgate-ml-'), origin = path.join(root, 'origin'), repo = path.join(root, 'repo'), wt = path.join(root, 'mwt'), state = path.join(root, 'st'), tips = {};
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
   git(root, 'clone', '-q', origin, repo); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't'); git(repo, 'checkout', '-q', '-b', 'main');
   commit(repo, { 'base.txt': 'b\n' }, 'base'); git(repo, 'push', '-q', '-u', 'origin', 'main');
-  git(repo, 'checkout', '-q', '-b', 'feat/bad'); commit(repo, { 'x.orig': 'junk\n' }, 'bad'); git(repo, 'push', '-q', 'origin', 'feat/bad');
-  git(repo, 'checkout', '-q', '-b', 'feat/ok', 'main'); commit(repo, { 'ok.txt': 'ok\n' }, 'ok'); git(repo, 'push', '-q', 'origin', 'feat/ok');
+  for (const [b, files] of Object.entries(work)) { git(repo, 'checkout', '-q', '-b', b, 'main'); tips[b] = commit(repo, files, b); git(repo, 'push', '-q', 'origin', b); }
   git(repo, 'checkout', '-q', 'main');
   git(repo, 'worktree', 'add', '-q', '--detach', wt, 'main');
-  for (const b of ['feat/bad', 'feat/ok']) git(wt, 'merge', '-q', '--no-ff', '-m', 'merge ' + b, 'origin/' + b);
+  for (const b of Object.keys(work)) git(wt, 'merge', '-q', '--no-ff', '-m', 'merge ' + b, 'origin/' + b);
   const ghGit = makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : git(cwd, ...args) + '\n'));
-  const created = [], merges = [], head = git(repo, 'rev-parse', 'feat/ok');
+  const created = [], merges = [];
   const gh = args => {
-    const k = checksAnswer(args, { head }); if (k) return k;   // land-waits-for-checks: no required check
+    const k = checksAnswer(args, { head: tips[created.at(-1)] }); if (k) return k;   // land-waits-for-checks: no required check
     if (args[1] === 'list') return { code: 0, out: '[]', err: '' };
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
     created.push(args[args.indexOf('--head') + 1]); return { code: 0, out: `https://github.com/o/r/pull/${created.length}\n`, err: '' }; };
+  return { repo, wt, state, tips, created, merges, git: ghGit, gh };
+}
+
+test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; opens the PR for a checked-clean one', () => {
+  const { repo, wt, state, tips, created, merges, git: ghGit, gh } = mergeRun({ 'feat/bad': { 'x.orig': 'junk\n' }, 'feat/ok': { 'ok.txt': 'ok\n' } }), head = tips['feat/ok'];
   const door = (branch, tip) => doorCheck({ state, repo, branch, head: tip, tool: NO_TOOL });
   record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo, branch: 'feat/ok', tip: head, delivers: 'work' } }, { views: false });
   const rs = openPrs({ repo, wt, stateDir: state, branches: ['feat/bad', 'feat/ok'], git: ghGit, gh, door });
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
+  assert.deepEqual(slopChecks(state).map(c => c.branch), ['feat/bad', 'feat/ok'], 'both were checked at the door');
   assert.deepEqual(created, ['feat/ok']);
   assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', head]], 'auto-merge asked for the opened PR only');
   assert.equal(rs[1].auto, 'on');
+});
+
+test("D1 merge-land (A2): a project's own door checks with its rule set - a P- BLOCK rule the diff hits holds the branch; a clean check the run end stored is read, not run again", () => {
+  const f = mergeRun({ 'feat/ok': { 'ok.txt': 'ok\n' }, 'feat/old': { 'docs/guide.md': 'Run `oldtool stop` first.\n' } }), projectDir = retiredProject(), hash = rulesHash(projectSlop({ projectDir }).rules);
+  hostWrite(f.state, { type: 'check', branch: 'feat/ok', lane: 'ok', run: 'RUN-1', base: git(f.repo, 'rev-parse', 'main'), head: f.tips['feat/ok'], hash, blocks: [], findings: [] });
+  const project = { name: 'kestrel', root: f.repo, state: f.state, project_dir: projectDir, policy: {} };
+  const rs = openProjectPrs(project, { wt: f.wt, branches: ['feat/ok', 'feat/old'], git: f.git, gh: f.gh });
+  assert.deepEqual(rs.map(r => [r.branch, r.status, r.kind === 'slop']), [['feat/ok', 'opened', false], ['feat/old', 'refused', true]], JSON.stringify(rs));
+  const [end, c, ...more] = slopChecks(f.state);
+  assert.deepEqual([end.run, c.branch, c.hash, more], ['RUN-1', 'feat/old', hash, []], "one new check, of the unchecked branch, with the project's rule-set hash");
+  // the holding BLOCKs (not shadow): K27 is a shadow rule that could not run here (no code signals), recorded but never a hold
+  assert.deepEqual(c.findings.filter(x => x.level === 'BLOCK' && !x.shadow).map(x => x.rule), ['P-retired']);
 });
 
 test('D1 run end: a lane run that ends STOPPED with commits is checked and its check stored (no resume for a stopped end)', async () => {
@@ -271,22 +249,6 @@ test('D6: the Guard names the real waiver command', () => {
   assert.equal(typeof guardRows, 'function');
 });
 
-test('D7: the batch result is checked against main - an import cycle that exists only in the combination of two clean branches holds it', () => {
-  const repo = repoWith({ 'engine/lib/a.mjs': 'export const a = 1;\n', 'engine/lib/b.mjs': 'export const b = 2;\n' }), state = stateDir();
-  git(repo, 'checkout', '-q', '-b', 'feat/ab'); commit(repo, { 'engine/lib/a.mjs': "import { b } from './b.mjs';\nexport const a = () => b;\n" }, 'a uses b');
-  git(repo, 'checkout', '-q', '-b', 'feat/ba', 'main'); commit(repo, { 'engine/lib/b.mjs': "import { a } from './a.mjs';\nexport const b = () => a;\n" }, 'b uses a');
-  for (const b of ['feat/ab', 'feat/ba']) assert.deepEqual(doorCheck({ state, repo, branch: b, head: b, tool: NO_TOOL }).open, [], `${b} alone is clean`);
-  git(repo, 'checkout', '-q', '-b', 'mq/batch-3', 'main');
-  for (const b of ['feat/ab', 'feat/ba']) git(repo, 'merge', '-q', '--no-ff', '-m', 'merge ' + b, b);
-  const base = git(repo, 'rev-parse', 'main'), tip = git(repo, 'rev-parse', 'HEAD');
-  const open = batchSlop(state, { n: 3, base, merge_tip: tip }, { repo, tool: NO_TOOL });
-  assert.deepEqual(open.map(b => b.rule), ['K10']);
-  assert.match(open[0].msg, /import cycle: engine\/lib\/a\.mjs -> engine\/lib\/b\.mjs/);
-  assert.equal(slopChecks(state).at(-1).branch, 'mq/batch-3');
-  record(state, { kind: 'waiver', ev: 'create', by: 'owner', data: { rule: 'K10', scope: open[0].fp, why: 'reviewed: the cycle is broken next' } });
-  assert.deepEqual(batchSlop(state, { n: 3, base, merge_tip: tip }, { repo, tool: NO_TOOL }), [], 'a waiver clears it');
-});
-
 // S1a (SPEC 1.3 F1-F4, F7, F8): `norn slop check --diff` reads the range it names; a check that cannot run holds every door
 const slopCli = (cwd, env, ...a) => spawnSync(process.execPath, [NORN, 'slop', 'check', ...a], { cwd, env: { ...process.env, ...env }, encoding: 'utf8', windowsHide: true });
 /** a META_ROOT whose tool cache cannot be made (state/tools is a file): the real ESLint run fails, as with no npx or no network */
@@ -350,7 +312,7 @@ test('F4 + F5 at the CLI: a broken tool blocks; only a full local branch check i
   assert.ok(slopChecks(state).at(-1).findings.some(f => f.rule === 'LJ' && /could not run/.test(f.msg)));
 });
 
-test('F5: a check with a broken tool holds the merge at all three doors (merge-brief, the merge queue, merge-land)', () => {
+test('F5: a check with a broken tool holds the merge at both doors (merge-brief, merge-land)', () => {
   const root = brokenRoot(), repo = path.join(root, 'repo'), wt = path.join(root, 'wt');
   fs.mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't');
@@ -363,8 +325,6 @@ test('F5: a check with a broken tool holds the merge at all three doors (merge-b
   assert.match(r.stdout, /REFUSED: merge-brief feat\/x: \d+ open slop BLOCK finding\(s\) at [0-9a-f]{7}[\s\S]*LJ `\*` could not run/);
   const down = () => { throw new Error('npm not found on PATH'); }, st2 = stateDir();
   const door = (branch, tip) => doorCheck({ state: st2, repo, branch, head: tip, tool: down });
-  const row = { id: 'DLV-1', gate: 'batch', word: 'clean', tip: head, lane: 'x', branch: 'feat/x', repo, into: 'main' };
-  assert.deepEqual(pickBatch([row], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: st2, writer: () => null, door: (x, sha) => door(x.branch, sha).open.length }), []);
   const d = door('feat/x', head);
   assert.ok(d.open.length > 0 && d.open.every(f => /could not run/.test(f.msg)), 'the door merge-land asks holds it too');
   assert.match(doorWhy(d), /LJ `\*` could not run: npm not found on PATH/);

@@ -1,5 +1,5 @@
-// MERGE-FIRST (3): mechanical landing - a DONE deliverable lands with no LLM. The merge queue pass (mergeq.mjs, where no fast gate
-// batches) takes the top stage-gated row whose branch is pushed and idle, merges its tip into main in its own merge worktree
+// MERGE-FIRST (3): mechanical landing - a DONE deliverable lands with no LLM. The merge queue pass (mergeq.mjs) takes the top
+// stage-gated row whose branch is pushed and idle, merges its tip into main in its own merge worktree
 // (mergewt.mjs, under a merge slot like a MERGE run), runs the quick check there (quick-check.mjs: syntax + the changed
 // test files; never the full suite) and opens the lane branch's PR with merge-land's openProjectPrs (it records the PR and runs the
 // slop door). Only a conflict, a red check or a refused PR (a slop block) queues an LLM MERGE run - the staged merge brief with the
@@ -23,7 +23,7 @@ import { landedMerge } from './intents.mjs';
 import { LIVE } from './runchain.mjs';
 
 // Sappers DEC-99 (fault 5): a held lane (norn lane claim; the chat's MCP acts) is the controller's to gate and land - the merge queue
-// neither updates, batches nor lands its branch. laneHolds(stateDir, now) -> lane name -> its live hold | null (the lane records of every home)
+// neither updates nor lands its branch. laneHolds(stateDir, now) -> lane name -> its live hold | null (the lane records of every home)
 export function laneHolds(stateDir, now = Date.now()) {
   if (!stateDir) return () => null;
   let items = {};
@@ -107,8 +107,6 @@ export async function landPass(o) {
     const h = hold(r.lane);   // hand-landing H1b: the holder's accept at the done tip is its word to land it; the hold keeps the check-ins off
     if (h && r.verdict?.ev !== 'accept') { skip(r, 'held', `${heldWhy(h)}: not landed (norn deliverables accept ${r.id} --tip <sha> lands it)`); continue; }
     if (r.gate === 'door') { out.skips[r.branch] = { tip: r.tip, kind: 'door', why: `native-touching (${(r.native_files || []).join(', ')}): the controller lands it (door work)` }; continue; }
-    if (r.gate !== 'stage') continue;
-    if (r.red) { out.skips[r.branch] = { tip: r.tip, kind: 'red', why: `red in the merge queue at ${s7(r.red)}: its fix stage merges main itself` }; continue; }
     // MAIL-a-357 fault 7: the tip lands only as the work of a DONE run - its own commits, a close-out started at them, or a ruling counting them done (deliverables.mjs landableRun); a lane with no ended run on record (a row no run made) has no run to ask
     const laneRuns = runs.filter(x => x.data?.lane === r.lane && isWork(x.data) && !isMergeRun(x.data)), landable = laneRuns.some(x => x.end?.head) ? landableRun(laneRuns, decisions()) : null;
     if (landable?.why) { skip(r, 'not-done', `not landed: ${landable.why}`); continue; }

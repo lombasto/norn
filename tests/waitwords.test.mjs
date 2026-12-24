@@ -136,14 +136,15 @@ test('literal samples: every term kind has its code and words, never the raw ter
   assert.equal(fab.setting, 'weekly_stop_pct');
   assert.match(fab.reason, /Fable usage \(96\.0 %\) reached the weekly stop \(95 %\)/);
   assert.equal(fab.clears, 'by itself at the weekly reset (2026-12-02 14:00Z)');
-  assert.equal(fab.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks)');
+  assert.equal(fab.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks.fable_unavailable)');
   const cal = waitWords('usage: Fable 96 % >= guard 95 %', { reading: { next: '2026-12-02T14:00:00.000Z', models: [{ family: 'fable', rated: false, calib_at: '2026-11-30T09:00:00Z' }] } });
   assert.equal(cal.clears, 'by itself at the weekly reset (2026-12-02 14:00Z)');
   assert.equal(cal.reason, "the week's Fable usage (96 %) reached the weekly stop (95 %); the reading is as calibrated at 2026-11-30T09:00:00Z and does not advance (no rate yet)");
-  assert.equal(cal.fix, "calibrate Fable again with today's per cent (norn calib --pct N --model fable), or wait for the reset; or route Fable work elsewhere (policy.fallbacks)");
+  assert.equal(cal.fix, "calibrate Fable again with today's per cent (norn calib --pct N --model fable), or wait for the reset; or route Fable work elsewhere (policy.fallbacks.fable_unavailable)");
   const none = waitWords('usage: Fable 96 % >= guard 95 %', { reading: null });   // a stale reading or none: no reset, no calibration words
   assert.equal(none.clears, 'by itself at the weekly reset'); assert.doesNotMatch(none.reason, /as calibrated/);
-  assert.equal(none.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks)');
+  assert.equal(none.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks.fable_unavailable)');
+  assert.equal(waitWords('usage: Opus 96.0 % >= guard 95 %').fix, 'wait for the reset, or route Opus work elsewhere (policy.executors)', 'only Fable has a fallback setting');
   assert.equal(waitWords('usage: weekly 96.0 % >= guard 95 %', { reading: null }).clears, 'by itself at the weekly reset');
   // model-limits S3c: the reason says which reading the guard's number is - Claude Code's live one, or Norn's estimate
   assert.equal(waitWords('usage: weekly 96.0 % (live) >= guard 95 %').reason, "the week's usage (96.0 %, Claude Code's live reading) reached the weekly stop (95 %)");

@@ -1,7 +1,6 @@
 // `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|dwarf|delegate` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, homeOf } from '../../lib/records.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
@@ -31,7 +30,7 @@ import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
 import { laneWorld, lanesState, lanePathsFile, queueOfWalk, stateLine } from '../../lib/lanestate.mjs';
 import { openLanes, openLaneLines, roadItems } from '../../lib/status.mjs';
 import { makeGit } from '../../lib/dlvgit.mjs';
-import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching, tickMergeq, mergeqOn } from '../../lib/mergeq.mjs';
+import { mergeQueue, formatMq, updatePass, mergeqRun, tickMergeq, mergeqOn } from '../../lib/mergeq.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { findingLine } from '../../lib/slop/host.mjs';
@@ -420,7 +419,7 @@ function laneHold(sub, pos, f, env, out, err) {
 export const READY_USAGE = 'norn ready [--json] [--project F | --state D] [--locks D]';
 
 // ---------- META-GTP-MERGEQ: norn mergeq - the merge queue (MR score order; code only, no LLM) ----------
-export const MQ_USAGE = 'norn mergeq [--json] [--update | --run | --batching on|off --why W] [--project <name | project.json>] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, priority, gate kind door | batch | stage, merge rehearsal, behind, target; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + one batch where merge.gate.fast: build mq/batch-<n>, gate, retry once, bisect, the MERGE brief / fix ask; else the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict, red check or slop block queues its MERGE run; --batching = the kill switch)';
+export const MQ_USAGE = 'norn mergeq [--json] [--update | --run] [--project <name | project.json>] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, gate kind door | stage, merge rehearsal, behind, branch; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict, red check or slop block queues its MERGE run)';
 
 export function mergeqCmd(argv, env, out, err) {
   try {
@@ -428,7 +427,7 @@ export function mergeqCmd(argv, env, out, err) {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i];
       if (['--json', '--update', '--run'].includes(a)) { flags[a.slice(2)] = true; continue; }
-      if (!['--project', '--state', '--locks', '--batching', '--why'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (!['--project', '--state', '--locks'].includes(a)) throw new RunError(`unexpected ${a}`);
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
@@ -436,14 +435,7 @@ export function mergeqCmd(argv, env, out, err) {
     if (!pf) throw new RunError('no project: pass --project <name | project.json> or set META_PROJECT');
     const project = loadProject(pf);
     const state = flags.state || project.state;
-    if (flags.batching) {   // the kill switch (piece 3): off with a why; on resets the unpinned count
-      if (!['on', 'off'].includes(flags.batching)) throw new RunError('--batching takes on | off');
-      if (flags.batching === 'off' && !flags.why) throw new RunError('--batching off needs --why');
-      const m = setBatching(state, flags.batching === 'on', flags.why);
-      out(`batching ${m.batching.off ? 'OFF: ' + m.batching.why : 'on'}`);
-      return 0;
-    }
-    if (flags.run) {   // piece 3: one merge-queue pass (async: the gate runs)
+    if (flags.run) {   // one merge-queue pass (async: the landing's check runs)
       // MERGE-FIRST (3): a landing's fallback MERGE (norn run --queue) and its notice go through this CLI, in a child (as the tick's routine stage)
       const cli = metaCli(NORN_BIN, { ...process.env, ...env });
       return mergeqRun({ stateDir: state, project, locksDir: flags.locks, cli }).then(r => {
@@ -452,14 +444,6 @@ export function mergeqCmd(argv, env, out, err) {
         for (const id of r.land?.landed || []) out(`PR OPENED ${id}`);
         for (const f of r.land?.fallback || []) out(`${f.stage} ${f.id} (${f.kind}): ${f.queued || 'not queued'}`);
         out(`mergeq: ${r.why}`);
-        if (r.batch?.dispatch && r.batch.status === 'green') out(`MERGE: norn ${r.batch.dispatch.join(' ')}`);
-        if (r.fix) out(`FIX ${r.fix.id}: norn ${r.fix.run.join(' ')}`);
-        // a green batch / fix ask is a check-in fact (mqProbe): tick now, as a run exit does (META_NO_TICK: none)
-        if (!env.META_NO_TICK && ((r.batch?.status === 'green' && r.batch.done_at) || r.fix)) {
-          const c = spawn(process.execPath, [NORN_BIN, 'tick', '--reason', 'mergeq', '--project', project.file, '--state', state], { detached: true, stdio: 'ignore', windowsHide: true });
-          c.unref();
-          out('tick: started (the check-in sees the batch / fix ask)');
-        }
         return 0;
       });
     }
@@ -471,9 +455,7 @@ export function mergeqCmd(argv, env, out, err) {
       return 0;
     }
     const q = mergeQueue({ stateDir: state, project });
-    const s = mqSummary(state);
-    if (flags.json) { out(JSON.stringify({ rows: q.rows, held: q.held.map(({ row, ...h }) => h), gate: q.cfg.gate, batch_max: q.cfg.batch_max, mq: s.mq, batch: s.batch }, null, 1)); return 0; }
-    if (q.cfg.gate?.fast) for (const l of s.lines) out(l);
+    if (flags.json) { out(JSON.stringify({ rows: q.rows, held: q.held.map(({ row, ...h }) => h), gate: q.cfg.gate }, null, 1)); return 0; }
     for (const r of q.rows) out(formatMq(r));
     if (!q.rows.length) out('merge queue empty');
     for (const h of q.held) out(`HELD ${h.id} ${h.branch}: ${h.why}`);   // META-CATCH S2: a look item's row waits for its picture proof

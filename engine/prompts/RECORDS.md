@@ -44,7 +44,7 @@ writer's RUN id from env `META_RUN_ID` (null for the owner). State = fold of eve
 - directive `DIR-n`: text verbatim, via (dashboard | talk | chat), scope [lanes] optional, expires_utc optional. An active one past its
   expires_utc, or whose scope lanes are all archived, is over: it binds nobody and no list of what binds names it (inforce.mjs). Its
   state stays active until somebody closes it.
-- lane `L:<name>`: worktree, notes, branch, brief_dir, stage, round_estimate, executor_hint. park: {why, q}. done / archive.
+- lane `L:<name>`: worktree, notes, branch, brief_dir, stage, executor_hint. park: {why, q}. done / archive.
 - run `RUN-n` (runs.jsonl): kind (worker | codex | agy | cli | provider | checkin | audit | fake), project, lane, stage, round,
   executor, agent, model, effort, worktree, brief, notes, log, final, session_id, transcript, pid, supervisor_pid, budget_min,
   resume_of. end: {exit, outcome done|stopped|handoff|no-result|crash, outcome_source result (its `norn done`)|exit|none, why, summary, handoff (HANDOFF.md), usage, tokens}. review: {by, refs}.

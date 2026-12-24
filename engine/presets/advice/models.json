@@ -42,7 +42,7 @@
           "read": "2026-11-14"
         }
       ],
-      "start_effort_from": "xhigh only where a gain has been measured [MM] (owner Q3: high by default, xhigh = the escalation step)"
+      "start_effort_from": "xhigh only where a gain has been measured [MM] (owner Q3: high by default)"
     },
     {
       "id": "opus-5-5",
@@ -76,7 +76,7 @@
           "read": "2026-11-14"
         }
       ],
-      "start_effort_from": "xhigh only where a gain has been measured [MM] (owner Q3: high by default, xhigh = the escalation step)"
+      "start_effort_from": "xhigh only where a gain has been measured [MM] (owner Q3: high by default)"
     },
     {
       "id": "sonnet-5-5",

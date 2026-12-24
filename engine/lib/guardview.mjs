@@ -32,7 +32,7 @@ export const VOICE_FIX = {
   warn: { kind: 'count', title: 'The second voice warns: is each finding right?', source: 'SloppaChoppa second voice (warns in the PR, holds nothing)' } };
 /** the batch title of the advisory checks that are not instruction-file checks (those use CHECKS' title) */
 const BATCH_TITLE = { 'rule-several-homes': 'A rule with several homes', 'rule-drift-claim': 'Says it is enforced, nothing enforces it', 'rule-drift-policy': 'A policy line differs from Settings',
-  'rule-path-unknown': 'A rule names a path git never had', 'rule-drift-path': 'A rule points at code that is gone', 'enforcement-unexplained': 'Hooks and gates no rule explains',
+  'rule-drift-marker': 'A marked policy line no Save writes', 'rule-path-unknown': 'A rule names a path git never had', 'rule-drift-path': 'A rule points at code that is gone', 'enforcement-unexplained': 'Hooks and gates no rule explains',
   'rule-repeated': 'Said again: a repeated correction', 'tests-no-new-coverage': 'A test file adds no coverage', 'tests-copy-paste': 'Copy-pasted tests',
   'tests-suite-slower': 'The suite got slower', 'audit-hunk': 'An audit hunk to accept', 'audit-watch': 'After an applied audit hunk', 'never-read': 'Files no session reads' };
 /** a refusals row's words on its Slop row: refused or (a watch rule's) would have stopped, its rule id, the reason */
@@ -88,7 +88,7 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
   }
   for (const a of tests?.advisories?.list || [])
     out.push({ id: a.id, type: 'tests', severity: a.severity, surface: a.surface, places: a.places, why: a.why, source: a.source, action: a.fix?.action ?? null,
-      ...fixOf(a.key, a.fix, BATCH_TITLE[a.key] ?? a.surface), go: { tab: 'tests', sub: 'costs' } });
+      ...fixOf(a.key, a.fix, BATCH_TITLE[a.key] ?? a.surface), go: { tab: 'tests', sub: 'suite' } });
   for (const c of (advice?.cards || []).filter(x => !x.decided))
     out.push({ id: 'M-' + c.key, type: 'models', severity: c.severity, surface: `class ${c.id}`, places: [], why: c.title, source: c.source?.ref ?? c.source ?? null,
       action: c.fix ?? null, cls: c.id, ...fixOf('model-advice', ADVICE_FIX, 'Model advice for a class of work'), go: { tab: 'spend', sub: 'advice' } });

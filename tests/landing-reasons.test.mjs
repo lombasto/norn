@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { record } from '../engine/lib/records.mjs';
+import { record, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { landPass, loadLand } from '../engine/lib/landing.mjs';
 import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
@@ -18,9 +18,9 @@ import { queuedRun, refusedRun } from './helpers/run-result.mjs';
 import { reason } from '../engine/lib/runerrors.mjs';
 
 test.after(cleanTmp);
-function fixture(mode, branch = 'feat/x') {
-  const root = mkTmp('land-reasons-'), state = path.join(root, 'state', 't'), lane = 'x';
-  const project = { name: 't', root, state, file: path.join(root, 'project.json'), policy: { merge: { suite: 'skip' }, slop: { enabled: ['block', 'throw'].includes(mode) } } };
+function fixture(mode, branch = 'feat/x', { lane = 'x', outcome = 'done' } = {}) {
+  const root = mkTmp('land-reasons-'), state = path.join(root, 'state', 't');
+  const project = { name: 't', root, state, file: path.join(root, 'project.json'), policy: { merge: { suite: mode === 'red' ? 'changed' : 'skip' }, slop: { enabled: ['block', 'throw'].includes(mode) } } };
   let tip = 'a'.repeat(40);
   if (mode === 'block') {
     const g = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
@@ -33,7 +33,7 @@ function fixture(mode, branch = 'feat/x') {
   const rec = (kind, ev, data, id, by = 'launcher') => record(state, { kind, ev, data, id, by }, { views: false }).id;
   rec('lane', 'create', { name: lane }, undefined, 'controller');
   const run = rec('run', 'start', { lane, kind: 'worker', executor: 'fake', worktree: root });
-  rec('run', 'end', { outcome: 'done', exit: 0, head: tip, branch }, run);
+  rec('run', 'end', { outcome, exit: 0, head: tip, branch }, run);
   const id = rec('deliverable', 'create', { repo: root, branch, lane, tip, run });
   const git = (_, a) => {
     if (a[0] === 'remote') return 'https://github.com/o/r.git';
@@ -53,11 +53,11 @@ function fixture(mode, branch = 'feat/x') {
     return { pr, skip: loadMqWhy(state)[branch] };
   };
   const land = async (cli = () => queuedRun('RUN-90')) => {
-    const row = { id, branch, lane, tip, run, gate: 'stage', word: 'clean' };
-    const pass = await landPass({ stateDir: state, project, locksDir: path.join(root, 'locks'), rows: [row], cfg: { repo: root, main: 'main', remote: 'origin' }, git, gh, cli });
+    const row = { id, branch, lane, tip, run, gate: mode === 'door' ? 'door' : 'stage', word: 'clean' };
+    const pass = await landPass({ stateDir: state, project, locksDir: path.join(root, 'locks'), rows: [row], cfg: { repo: root, main: 'main', remote: 'origin' }, git, gh, cli, gateRunner: async (_, { log }) => ({ ok: false, code: 1, log }) });
     return { pass, saved: loadLand(state, id) };
   };
-  return { follower, land };
+  return { follower, land, state, run, tip };
 }
 
 test('a follower names the unpushed branch and the tick that will push it', () => {
@@ -81,6 +81,24 @@ test('a door that throws stops both paths', () => checkRefusal(fixture('throw'),
 test('no commits past main is a PR refusal', () => checkRefusal(fixture('empty'), /^feat\/x has no commits past main: nothing to land$/, false));
 test('slop in a branch name is not a BLOCK', () => checkRefusal(fixture('empty', 'norn/x/slop-rules'), /^norn\/x\/slop-rules has no commits past main: nothing to land$/, false));
 test('slop in GitHub text is not a BLOCK', () => checkRefusal(fixture('create'), /^gh pr create failed: cannot create slop rules$/, false));
+
+test('a native row is the controller\'s to land: no pull request, no run', async () => {
+  const { pass, saved } = await fixture('door').land(() => assert.fail('a run was queued'));
+  assert.deepEqual([pass.landed, pass.fallback, pass.skips['feat/x'].kind, saved], [[], [], 'door', null]);
+});
+
+test('STOPPED work does not land, on a lane named auto-merge either', async () => {
+  for (const lane of ['x', 'auto-merge']) {
+    const { pass, saved } = await fixture('create', 'feat/x', { lane, outcome: 'stopped' }).land(() => assert.fail('a run was queued'));
+    assert.deepEqual([pass.landed, pass.skips['feat/x'].kind, saved], [[], 'not-done', null], lane);
+  }
+});
+
+test('a red check is noted on the run that made the work', async () => {
+  const { land, state, run, tip } = fixture('red'), { saved } = await land();
+  assert.equal(saved.status, 'red');
+  assert.deepEqual(readEvents(recordsFile(state, 'run')).filter(e => e.ev === 'red').map(e => [e.id, e.data.dlv, e.data.sha]), [[run, 'DLV-1', tip]]);
+});
 
 test('a claim refusal also exits 3 but queues no resolve', async () => {
   const calls = [], { saved, pass } = await fixture('empty').land(args => { calls.push(args[0]); return refusedRun(reason('claim', 'claim: work held')); });

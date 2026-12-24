@@ -11,7 +11,8 @@ import { usageRefusal } from '../engine/lib/usageguard.mjs';
 import { billingChanges, billingChoices, spendDay, billingLine, BILLING_NAMES } from '../engine/lib/billing.mjs';
 import { liveBudget, startRun, readiness } from '../engine/lib/runs.mjs';
 import { fillQueue } from '../engine/lib/fill.mjs';
-import { capsMissing } from '../engine/lib/policy.mjs';
+import { capsMissing, generatedLines, isSetting } from '../engine/lib/policy.mjs';
+import { policyLine } from '../engine/lib/tick.mjs';
 import { loadPlan } from '../engine/lib/plan.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
@@ -83,12 +84,22 @@ test('caps: an API budget does not need a weekly stop or a rate cap; a plan stil
   assert.deepEqual(capsMissing({ billing: 'pro', max_claude_workers: 1, max_codex: 0 }), ['weekly_stop_pct', 'usage_rate_cap_pct_per_h']);
 });
 
+test('a check-in reads the caps in force: neither its prompt line nor the generated line names the weekly guard or the rate cap under API billing', () => {
+  const B = { billing: 'api', api_usd_per_day: 50, max_claude_workers: 2, max_codex: 0, weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.43 };
+  for (const line of [policyLine, b => generatedLines(b).checkin]) {
+    assert.match(line(B), /API billing: no weekly limit, daily cap \$50/); assert.doesNotMatch(line(B), /weekly guard|rate cap/);
+    const plan = line({ ...B, billing: 'max-5x' });
+    assert.match(plan, /weekly guard 95 %/); assert.match(plan, /rate cap 0\.43 %\/h/); assert.doesNotMatch(plan, /API billing/);
+  }
+});
+
 test('modes: each plan sets its caps; api sets only the mode (+ the daily cap); a $ cap on a plan is refused', () => {
   assert.deepEqual(BILLING_NAMES, ['pro', 'max-5x', 'max-20x', 'ultra', 'api']);
   for (const n of ['pro', 'max-5x', 'max-20x', 'ultra']) {
     const ch = billingChanges(n);
     assert.equal(ch.billing, n);
     for (const k of ['max_claude_workers', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h']) assert.equal(typeof ch[k], 'number', `${n} ${k}`);
+    for (const k of Object.keys(ch)) assert.ok(isSetting(k), `${n} sets ${k}: no such setting`);
   }
   assert.deepEqual(billingChanges('api'), { billing: 'api' });
   assert.deepEqual(billingChanges('api', { usdPerDay: '50' }), { billing: 'api', api_usd_per_day: 50 });

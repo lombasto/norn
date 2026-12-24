@@ -1,4 +1,4 @@
-// MERGE-FIRST (3): mechanical landing (engine/lib/landing.mjs, run by the mergeq pass where no fast gate batches). A clean pushed
+// MERGE-FIRST (3): mechanical landing (engine/lib/landing.mjs, run by the mergeq pass). A clean pushed
 // deliverable merges in a merge worktree, the quick check runs (syntax + the changed test files), merge-land opens its PR: no Claude
 // run. A red check or a conflict
 // queues an LLM MERGE run whose brief carries the failure. Temp repos + a bare origin; gh and the norn CLI are fakes.
@@ -96,6 +96,8 @@ test('a clean deliverable lands with no Claude run: merged in a merge worktree, 
   assert.equal(g(f.origin, 'rev-parse', 'main'), mainBefore, 'Norn never pushes main');
   assert.equal(loadLand(f.state, 'DLV-1').status, 'landed');
   assert.ok(!fs.existsSync(mergeWtPath(f.state, 'a', f.tips['feat/a'])), 'the merge worktree is removed');
+  assert.match(fs.readFileSync(path.join(f.state, 'mq', 'run.log'), 'utf8'), /^\S+Z land: DLV-1: PR opened by code: .*\n$/, 'one line per pass');
+  assert.ok(!fs.existsSync(path.join(f.state, 'mq', 'run.lock')), 'the pass gave its lock back');
   const again = await pass(f, x);
   assert.deepEqual(again.land.landed, [], 'a PR is open: the row is on its way, not landed twice');
 });
@@ -275,6 +277,17 @@ test('landGate: the quick check, never the full suite; a pytest merge gate lends
   assert.match(landGate(ss, { base, cfg: mergeConfig(ss) }).cmd, /--base f{40} --python "C:\/v\/python\.exe" --dir "solve-shack"$/);
   assert.doesNotMatch(landGate(ss, { base, cfg: mergeConfig(ss) }).cmd, /pytest tests/, 'never the whole pytest suite');
   assert.match(landGate(P({ policy: { merge: { suite: 'skip' } } }), { base, cfg: mergeConfig(P()) }).skip, /merge\.suite = skip/);
+});
+
+// DIR-24: read at the start of a pass, so a typo in Settings moves nothing
+test('a policy.merge.suite Norn does not know stops the pass before a branch moves; its lock is given back', async () => {
+  const f = fixture([['feat/a', { 'engine/a.mjs': 'export const a = 1;\n' }]], { mainEdit: ['other.txt', 'x\n'] }), x = { ...fakeCli(), ...fakeGh() };
+  f.project.policy = { ...f.project.policy, merge: { suite: 'full' } };
+  await assert.rejects(pass(f, x), /merge\.suite must be one of changed, skip/);
+  assert.equal(g(f.origin, 'rev-parse', 'feat/a'), f.tips['feat/a'], 'main is not merged into it');
+  assert.ok(!fs.existsSync(path.join(f.state, 'mq', 'run.lock')));
+  f.project.policy.merge.suite = 'changed';
+  assert.deepEqual((await pass(f, x)).updates.map(u => [u.branch, u.action]), [['feat/a', 'updated']], 'a mode it knows: the behind branch is updated');
 });
 
 // Sappers fault 7 (MAIL-a-357): on a Rust repo quick-check.mjs counted 0 checks and the landing read that as green (PR #11 landed a

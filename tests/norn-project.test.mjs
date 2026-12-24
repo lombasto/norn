@@ -12,7 +12,7 @@ import { buildStatus } from '../engine/lib/status.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { readGate, gateFile } from '../engine/lib/gate.mjs';
-import { renderMergeBrief, renderBatchBrief, MERGE_TEMPLATE } from '../engine/lib/mergebrief.mjs';
+import { renderMergeBrief, MERGE_TEMPLATE } from '../engine/lib/mergebrief.mjs';
 import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -165,13 +165,10 @@ test('MERGE briefs: policy.merge.suite changed (default: the changed + conflicte
   const W = mergeWtPath(p.state, 'L', 'abcdef1');   // GAP-6: the staged merge's own merge worktree
   const suite = s => ({ ...p, policy: { merge: { suite: s } } });
   const o = { lane: 'L', branch: 'feat/x', worktree: '/h/wt', notes: '/h/n/NOTES.md', ui: true };
-  const b = { n: 3, tip: 'a'.repeat(40), base: 'b'.repeat(40), gate: 'node engine/bin/ci-suite.mjs --changed origin/main', gate_log: '/g.log', scratch: '/s', notes: '/h/n/N.md', ui: false,
-    members: [{ id: 'DLV-1', branch: 'feat/a', lane: 'a', sha: 'c'.repeat(40), merge: 'd'.repeat(40) }] };
-  const kinds = { rebase: q => renderMergeBrief(q, o), staged: q => renderMergeBrief(q, { ...o, sha: 'abcdef1' }), batch: q => renderBatchBrief(q, b) };
+  const kinds = { rebase: q => renderMergeBrief(q, o), staged: q => renderMergeBrief(q, { ...o, sha: 'abcdef1' }) };
   const want = {
     rebase: ['2. CHANGED-FILE TESTS (project policy merge.suite = changed)', '`git -C /h/wt diff --name-only origin/main...HEAD`', '--body "<PR url>, changed-file tests <the test files run> + smoke green"'],
     staged: ['3. CHANGED-FILE TESTS (project policy merge.suite = changed)', `\`git -C ${W} diff --name-only --cached HEAD\``, `= \`git -C ${W} merge --abort\`, \`norn done --outcome stopped --why "red in <file>"\``],
-    batch: ['The gate `node engine/bin/ci-suite.mjs --changed origin/main` ran GREEN on the batch tip ' + 'a'.repeat(40), '--body "<one PR url per branch>, gate + smoke green"'],
   };
   for (const [k, render] of Object.entries(kinds)) {
     const dflt = render(p), changed = render(suite('changed')), skip = render(suite('skip'));
@@ -181,16 +178,14 @@ test('MERGE briefs: policy.merge.suite changed (default: the changed + conflicte
       assert.doesNotMatch(t, /\{\{|Suite in|`node engine\/bin\/ci-suite\.mjs` \(/, `${k}: no full-suite step`);
       assert.match(t, /norn\.mjs" smoke/, `${k}: the smoke always stays`);
     }
-    if (k !== 'batch') {
-      assert.match(changed, /never the full suite .* Norn refuses it in a run/s);
-      assert.match(changed, /`norn tests run tests\/<file>\.test\.mjs` \(each file through the machine cache, on an empty META_ROOT\)/);
-      assert.match(changed, /Write NOTES: the PR url, the tested merge sha, the merge-land line, changed-file tests <the test files run> counts/);
-      assert.match(skip, /conflicts?.*only the test files of the conflicted areas/s);
-      assert.match(skip, /a red there = .*--outcome stopped --why "red in a conflicted area/s);
-      assert.match(skip, /clean .* runs no test/);
-      assert.match(skip, /--body "<PR url>, (abcdef1 tested, )?suite skipped \(policy merge\.suite = skip\)/);
-      assert.match(skip, /Write NOTES: the PR url, the tested merge sha, the merge-land line, suite skipped \(policy merge\.suite = skip\)/);
-    } else assert.match(skip, /--body "<one PR url per branch>, gate skipped \(policy merge\.suite = skip\) \+ smoke green/);
+    assert.match(changed, /never the full suite .* Norn refuses it in a run/s);
+    assert.match(changed, /`norn tests run tests\/<file>\.test\.mjs` \(each file through the machine cache, on an empty META_ROOT\)/);
+    assert.match(changed, /Write NOTES: the PR url, the tested merge sha, the merge-land line, changed-file tests <the test files run> counts/);
+    assert.match(skip, /conflicts?.*only the test files of the conflicted areas/s);
+    assert.match(skip, /a red there = .*--outcome stopped --why "red in a conflicted area/s);
+    assert.match(skip, /clean .* runs no test/);
+    assert.match(skip, /--body "<PR url>, (abcdef1 tested, )?suite skipped \(policy merge\.suite = skip\)/);
+    assert.match(skip, /Write NOTES: the PR url, the tested merge sha, the merge-land line, suite skipped \(policy merge\.suite = skip\)/);
     for (const bad of ['full', 'sometimes']) assert.throws(() => render(suite(bad)), /merge\.suite must be one of changed, skip/);
   }
   assert.ok(kinds.staged(suite('skip')).includes(`a red there = \`git -C ${W} merge --abort\``));

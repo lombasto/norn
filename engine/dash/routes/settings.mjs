@@ -10,7 +10,7 @@ import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from 
 import { billingChoices } from '../../lib/billing.mjs';
 import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
-import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, WORK_CLASSES } from '../../lib/policy.mjs';
+import { settingsView, applySettings, generatedLines, policyMark, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, isSetting, WORK_CLASSES } from '../../lib/policy.mjs';
 import { classOfRun } from '../../lib/workclass.mjs';
 import { LIVE, endEv } from '../../lib/runchain.mjs';
 import { homeOf as homeIdOf } from '../../lib/records.mjs';
@@ -67,11 +67,11 @@ export default cx => {
   const notOfferedText = (a, pol) => { const k = fallbackKey(a); return `${a.label} is not offered to this account (list of ${listTime(a.at)}); ${k ? `a run that asks for it takes ${k} (${getPath(withDefaults({ policy: pol }), k) ?? 'unset'})` : 'pick an offered model'}`; };
   const MODEL_KEY = /^(policy\.executors\.[a-z_]+\.model|policy\.checkin\.merge_model|(checkin|checkin_minor|chat|claude|worker_min)_model)$/;
   function settingsInfo(p) {
-    const s = settingsState(p);
-    const quietRule = o.quietFile ? read(o.quietFile).split(/\r?\n/)[0] || '(rules file empty)' : '(no rules file)';
-    const targets = (p.policy_targets || []).map(f => { const t = read(f, null); return { file: f, exists: t !== null, markers: t === null ? [] : [...t.matchAll(/<!-- policy:([a-z_.]+) -->/g)].map(m => m[1]) }; });
+    const s = settingsState(p), generated = generatedLines(s.view, exExtra(p));
+    // the markers a Save rewrites: a line marked with a key generatedLines has not stays as it is
+    const targets = (p.policy_targets || []).map(f => { const t = read(f, null); return { file: f, exists: t !== null, markers: (t ?? '').split(/\r?\n/).map(policyMark).filter(k => k && Object.hasOwn(generated, k)) }; });
     return { project: p.name, title: p.title ?? null, version: s.version, files: { machine: o.budgetFile, project: p.file },
-      settings: settingsView(s.view, { quietRule, quietFile: o.quietFile, ...exExtra(p) }), sections: SECTIONS, generated: generatedLines(s.view, exExtra(p)), targets,
+      settings: settingsView(s.view, exExtra(p)), sections: SECTIONS, generated, targets,
       // F-6: each profile as Settings changes for this project's executors + role agents - the form is filled, Save stays the human step
       profiles: profileChoices(profileFor(p, s)), profile_now: profileNow(p, s), billing: billingChoices(), billing_now: s.budget?.billing ?? null,
       notify: notifyInfo(p), capacity_undo: capUndoOf(p, s), checkin_below: checkinBelowFloor(s.view), model_lists: modelLists(p),
@@ -152,7 +152,8 @@ export default cx => {
     if (!d || !prof) v = { kind: d ? 'kept' : 'none', label: d?.data?.choice ?? null, at: d?.created ?? null, own: 0 };
     else {
       const view = withDefaults(s.view), differs = (k, x) => JSON.stringify(getPath(view, k)) !== JSON.stringify(x);
-      const own = new Set([...Object.entries(d.data.values ?? {}).filter(([k, x]) => differs(k, x)).map(([k]) => k), ...(d.data.own ?? [])]);
+      // isSetting: a profile saved under an older Norn may name a setting that is gone, and nobody can change that one here
+      const own = new Set([...Object.entries(d.data.values ?? {}).filter(([k, x]) => differs(k, x)).map(([k]) => k), ...(d.data.own ?? [])].filter(isSetting));
       v = { kind: 'profile', name: prof.name, label: prof.label, cost: d.data.cost ?? 'balanced', at: d.created, own: own.size };
     }
     nowOf.set(fold, { version: s.version, v });
@@ -338,7 +339,7 @@ export default cx => {
         catch (e) { throw fail(e.code === 2 ? 409 : 502, e.message); }
       }, { free: true }),
     },
-    prime: p => prime({ files: [...(p.policy_targets || []), ...(o.quietFile ? [o.quietFile] : [])] }),   // the core's GET snapshot (primeFor) asks it: the marked policy lines' files, the quiet rules
+    prime: p => prime({ files: p.policy_targets || [] }),   // the core's GET snapshot (primeFor) asks it: the marked policy lines' files
     share: { saveSettings, catalogueOf, capsRec, profileFor, foundOf, profileNow, decNum },   // the chat's default, the advice tap, the guarantor switch; the shell's aliases; Context's setup review
   };
 };

@@ -12,7 +12,7 @@ The rules come from Kaner, Falk and Nguyen, *Testing Computer Software* (2nd ed.
 | # | Rule | What it means for you | Source |
 |---|---|---|---|
 | T1 | **Tiers, not "run everything".** A test runs in the cheapest tier that can catch its bug. | In a run, only the tests of the files you changed (tier W). The full suite runs in CI or nightly, never in a lane. | L1, L4, L6; p. 143 |
-| T2 | **A red ejects the lane, not the queue.** | A red in a merge batch bounces that one lane. A MERGE run tests its changed and conflicted files, not the world. | L2; p. 157 |
+| T2 | **A red ejects the lane, not the queue.** | A red check holds that one lane; the queue goes on to the next. A MERGE run tests its changed and conflicted files, not the world. | L2; p. 157 |
 | T3 | **Correctness tests don't assert wall-clock time.** | Assert the work done (counts, calls, bytes). A real speed check goes to the nightly heavy tier against a measured baseline × tolerance, never a literal (ruling Q-34). | L17, L19, L38; p. 136 |
 | T4 | **Load is a test condition, not an accident.** | A red under load that passes alone is a *load red*: report it, don't loop it. | L16, L18 |
 | T5 | **Sometimes-reproducible failures are tracked, then ruled on.** | Load reds are counted per test. At 2 in 7 days the owner gets one question for that test (ruling Q-29). | L28, L31-L33 |
@@ -34,13 +34,13 @@ No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; 
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests, but for ONE browser test file your branch changed, once: `norn tests run --page <file>` | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
 | **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite). The PR check runs Node 24; a picked file whose rows run only on Node 26 (engine/lib/ciShards.mjs `NODE26_TESTS`: codetime's `TIMED` rows) also runs on its `node26` leg, on Node 26 (DEC-b-553) | GitHub runner | each PR |
-| **B: batch / main** | The full suite in shards, Rust checks and smoke (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main, nightly and on dispatch |
+| **M: main** | The full suite in shards, Rust checks and smoke (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main, nightly and on dispatch |
 | **H: heavy** | Timing and speed checks (tests/heavy/*.test.mjs, outside the main suite's `tests/*.test.mjs`: dash-loop-delay, the S7 event-loop ceiling), 390 px browser walks, load tests (.github/workflows/nightly.yml); its `node26` job runs the whole suite on Node 26 with the read recorder's `--import` in NODE_OPTIONS, as `norn tests run` does on a machine, so a Node-version red shows in CI first (RM-a-91) | alone on the runner | nightly |
 
 The owner makes the PR check's `slop` job a required status (Settings > Rules > Rulesets: "Require status checks to pass", check
 `slop`); only that repository setting lets it hold a merge. engine/lib/slop/rules/README.md ("On a pull request") has the details.
 
-The B tier's times (RM-26 S0): each ci.yml run uploads the artifact `ci-times-<os>` (the join's `--json`), one row per test file with
+The M tier's times (RM-26 S0): each ci.yml run uploads the artifact `ci-times-<os>` (the join's `--json`), one row per test file with
 `wall_ms`, `cases_ms` (its top-level cases), `outside_ms` (the rest: start, imports, teardown) and `cases`. A dispatch is its own
 concurrency group, and nothing cancels a running suite, so a baseline finishes. `gh workflow run ci.yml -f census=true` adds
 `git_procs` and `node_procs` per file (ci-suite `--census`: git trace2 files and a node `--require` preload). The census costs time,
@@ -224,7 +224,7 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   1579): the full set holds 746 of the edited tests (94 %), the light set 120 (15 %); full set size p50 / p90 / max 509 / 1172 / 1269
   (before the `package-init` leaf rule: 829 / 1238 / 1432, the same 746 hits). `light_per` 2 or 3 for pytest raised the light hits to
   19 % / 22 % but the light set's median from 6 to 11 / 13, so it stays 1.
-- **Per-test time (pytest).** Norn never runs pytest on its own for times: the merge queue's batch gate and the Done check's jobs
+- **Per-test time (pytest).** Norn never runs pytest on its own for times: the Done check's jobs
   (runGate, engine/lib/mergeq.mjs) append `--junitxml=<temp>/norn/junit--*/junit.xml -o junit_family=xunit1` to the child's
   `PYTEST_ADDOPTS` (after any value already set, which stays as it is), read the file after exit with engine/lib/junit.mjs (one row
   per node id: the params of a parametrized test summed, a skipped case left out) into the machine's case log `cases.jsonl` with the

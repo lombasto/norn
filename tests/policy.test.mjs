@@ -1,7 +1,9 @@
 // Port of meta/dash/tests/policy.test.mjs onto the engine policy (machine budget vs project policy, design D11).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, floorChanges, onlyChanged, writeBudget, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn, getPath } from '../engine/lib/policy.mjs';
 import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -17,65 +19,63 @@ test('every setting has one home, help text, recommended value and cost line; sc
     for(const f of ['label','help','recommended','cost','group'])assert.ok(s[f]!==undefined&&s[f]!=='',s.key+' '+f);
     assert.ok(Array.isArray(s.readers)&&s.readers.length,s.key+' readers');
   }
-  for(const g of ['agents','executors','context','iteration','budget','cadence','speed'])assert.ok(SETTINGS.some(s=>s.group===g),g);
-  const v=settingsView(merged(budget(),policy()),{quietFile:'/x/common-rules.txt'});
+  for(const g of ['agents','executors','context','iteration','budget','cadence'])assert.ok(SETTINGS.some(s=>s.group===g),g);
+  const v=settingsView(merged(budget(),policy()));
   assert.equal(v.find(s=>s.key==='policy.context.implementer.handoff_k').value,300,'defaults fill a missing policy block');
   assert.equal(v.find(s=>s.key==='weekly_stop_pct').value,95);
   assert.equal(v.find(s=>s.key==='chat_hold_min').value,30,'machine default');
   assert.equal(v.find(s=>s.key==='policy.cadence.checkin_interval_min').home,'project.json policy.cadence.checkin_interval_min');
   assert.equal(v.find(s=>s.key==='max_codex').home,'machine budget.json max_codex');
-  assert.equal(v.find(s=>s.key==='rules.quiet_gpu').home,'/x/common-rules.txt');
-  assert.equal(v.find(s=>s.key==='rules.quiet_gpu').readonly,true,'the house rule line (QUIET / GPU lock) shown read-only');
   // D11: account-wide limits are machine scope, rules are project scope
-  for(const k of ['max_claude_workers','max_codex','weekly_stop_pct','calib_pct','checkin_model','desired_burn_pct_per_h'])assert.equal(scopeOf(k),'machine',k);
-  for(const k of ['policy.speed_mode.A','policy.context.runner.handoff_k','policy.pr.stuck_h'])assert.equal(scopeOf(k),'project',k);
+  for(const k of ['max_claude_workers','max_codex','weekly_stop_pct','calib_pct','checkin_model','usage_rate_cap_pct_per_h'])assert.equal(scopeOf(k),'machine',k);
+  for(const k of ['policy.critical_lanes','policy.context.runner.handoff_k','policy.pr.stuck_h'])assert.equal(scopeOf(k),'project',k);
 });
 
 test('applySettings validates (400) and changes only the named keys; split returns the two files',()=>{
   const b=merged(budget(),policy());
-  const out=applySettings(b,{'policy.context.implementer.handoff_k':310,'max_sol':4,'policy.speed_mode.D':false,'policy.executors.review.executor':'kestrel-implementer'},{agents:['kestrel-implementer','kestrel-planner','kestrel-runner']});   // a project's own agents (META-OOTB F-2: extra.agents)
-  assert.equal(out.policy.context.implementer.handoff_k,310);assert.equal(out.max_sol,4);assert.equal(out.policy.speed_mode.D,false);
+  const out=applySettings(b,{'policy.context.implementer.handoff_k':310,'max_sol':4,'policy.pr.auto_merge':false,'policy.executors.review.executor':'kestrel-implementer'},{agents:['kestrel-implementer','kestrel-planner','kestrel-runner']});   // a project's own agents (META-OOTB F-2: extra.agents)
+  assert.equal(out.policy.context.implementer.handoff_k,310);assert.equal(out.max_sol,4);assert.equal(out.policy.pr.auto_merge,false);
   assert.equal(out.policy.executors.review.executor,'kestrel-implementer');assert.equal(out.policy.lanes.x.note,'kept','untouched keys survive');
   assert.equal(b.max_sol,5,'input not mutated');
-  const s=split(out);assert.equal(s.budget.max_sol,4);assert.equal(s.budget.policy,undefined);assert.equal(s.policy.speed_mode.D,false);
+  const s=split(out);assert.equal(s.budget.max_sol,4);assert.equal(s.budget.policy,undefined);assert.equal(s.policy.pr.auto_merge,false);
   const bad=[{'nope':1},{'max_codex':99},{'policy.context.implementer.handoff_k':95,'policy.context.implementer.no_new_step_k':100},
-    {'policy.speed_mode.A':'yes'},{'policy.executors.review.effort':'max'},{'policy.agents.max_lane_writers':2},
+    {'policy.pr.auto_merge':'yes'},{'policy.executors.review.effort':'max'},{'policy.agents.max_lane_writers':2},
     {'policy.cadence.checkin_interval_min':3},{'policy.critical_lanes':'gen'},{'max_astra':6},{'calib_pct':101}];
   for(const c of bad)assert.throws(()=>applySettings(b,c),e=>e.status===400,JSON.stringify(c));
 });
 
-// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days, dispatch_window.max); a file of before that still holds one
-const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2,'policy.dispatch_window.max':8};
-test('a budget or project file that still holds a setting that went loads and saves: no row shows it, setting it is refused, the save keeps the rest',()=>{
-  const b=merged(budget(),policy());
+// settings that did nothing went with their rows (owner Q-b-20: reserve_pct_for_doors; Q-b-58: old_days, dispatch_window.max; then the ones only
+// the generated policy lines named); a file of before that still holds one
+const GONE={reserve_pct_for_doors:5,'policy.done_lanes.old_days':2,'policy.dispatch_window.max':8,desired_burn_pct_per_h:0.7,'policy.critical_effort':'low',
+  'policy.fallbacks.claude_over_guard':'wait','policy.fallbacks.codex_down':'agy','policy.iteration.round_estimate_default':7,'policy.iteration.escalation_multiplier':4,
+  'policy.iteration.escalation_action':'re-scope','policy.iteration.escalation_effort':'low','policy.speed_mode.A':false,'policy.speed_mode.B':false,'policy.speed_mode.C':false,'policy.speed_mode.D':false};
+test('a budget or project file that still holds a setting that went loads and saves: no row and no generated line shows it, setting it is refused, the save keeps the rest',()=>{
+  const b=merged(budget(),policy()),shown=()=>[settingsView(b),generatedLines(b)],was=shown();
   for(const [k,v] of Object.entries(GONE)){const ps=k.split('.');let o=b;for(const p of ps.slice(0,-1))o=(o[p]??={});o[ps.at(-1)]=v;}
-  const rows=settingsView(b,{quietFile:'/x/common-rules.txt'}).map(s=>s.key),out=applySettings(b,{max_sol:4});
-  for(const [k,v] of Object.entries(GONE)){assert.ok(!rows.includes(k),k);assert.equal(getPath(out,k),v,k+' stays in its file');
+  assert.deepEqual(shown(),was,'the rows and the generated lines are those of a file without them');
+  const changes={max_sol:4,'policy.iteration.wall_time_multiplier':3},next=onlyChanged(b,changes,applySettings(b,changes)),file=path.join(mkTmp('meta-pol-'),'budget.json');
+  assert.equal(writeBudget(file,split(b).budget,next),true);
+  const out=merged(JSON.parse(fs.readFileSync(file,'utf8')),split(next).policy);   // the two files after the save
+  for(const [k,v] of Object.entries(GONE)){assert.ok(!SETTINGS.some(s=>s.key===k),k);assert.equal(getPath(out,k),v,k+' stays in its file');
     assert.throws(()=>applySettings(b,{[k]:v}),e=>e.status===400&&/Unknown setting/.test(e.message),k);}
-  assert.equal(out.max_sol,4);assert.equal(out.weekly_stop_pct,95);
-  assert.doesNotMatch(Object.values(generatedLines(b)).join('\n'),/reserve/);
+  assert.equal(out.max_sol,4);assert.equal(out.weekly_stop_pct,95);assert.equal(out.policy.iteration.wall_time_multiplier,3);
+  // a raised worker minimum raises the settings below it: were an effort that went among them, the save would be refused
+  const min=floorChanges(b,{worker_min_effort:'high'});
+  assert.ok(min.raised.some(r=>r.key==='claude_effort'));assert.equal(applySettings(b,min.changes).worker_min_effort,'high');
 });
 
 test('generated prompt lines come from the policy and rewrite only marked lines',()=>{
-  const p=merged(budget(),structuredClone(POLICY_DEFAULTS));p.policy.context.implementer.handoff_k=310;p.policy.iteration.escalation_multiplier=3;
+  const p=merged(budget(),structuredClone(POLICY_DEFAULTS));p.policy.context.implementer.handoff_k=310;p.policy.iteration.wall_time_multiplier=3;
   const lines=generatedLines(p);
-  assert.match(lines['context.implementer'],/past ~270k; at ~310k/);assert.match(lines['iteration'],/~3x its round estimate/);
-  assert.match(lines['checkin'],/weekly guard 95 %, desired burn 0.4 %\/h/,'machine keys feed the check-in line');
+  assert.match(lines['context.implementer'],/past ~270k; at ~310k/);assert.match(lines['checkin'],/a run past 3x its time budget/);
+  assert.match(lines['checkin'],/weekly guard 95 %, rate cap 0.43 %\/h/,'machine keys feed the check-in line');
   const doc='keep 1\nHANDOFF: old ~90k ~110k <!-- policy:context.implementer -->\nkeep 2 <!-- policy:unknown -->\n';
   const r=rewriteMarked(doc,lines);
   assert.equal(r.text.split('\n')[0],'keep 1');assert.match(r.text.split('\n')[1],/~310k.*<!-- policy:context\.implementer -->$/);
   assert.deepEqual(r.changed,['context.implementer']);assert.deepEqual(r.unknown,['unknown']);
-  assert.equal(rewriteMarked('a\r\nb <!-- policy:iteration -->\r\n',lines).text.split('\r\n').length,3,'CRLF kept');
-});
-
-// META-TEND P2 (owner Q3): "raise effort" names its step - policy.iteration.escalation_effort (default xhigh), in the generated rule line
-test('escalation_effort: default xhigh, settable to an effort, named in the generated iteration line',()=>{
-  assert.equal(POLICY_DEFAULTS.iteration.escalation_effort,'xhigh');
-  const p=merged(budget(),structuredClone(POLICY_DEFAULTS));
-  assert.match(generatedLines(p)['iteration'],/first: raise effort to xhigh/);
-  const r=applySettings(p,{'policy.iteration.escalation_effort':'high'});
-  assert.equal(r.policy.iteration.escalation_effort,'high');
-  assert.throws(()=>applySettings(p,{'policy.iteration.escalation_effort':'max'}),e=>e.status===400);
+  assert.equal(rewriteMarked('a\r\nb <!-- policy:checkin -->\r\n',lines).text.split('\r\n').length,3,'CRLF kept');
+  for(const [end,last] of [['\r\n','\n'],['\n','\r\n']])assert.equal(rewriteMarked(`a\nb\nold <!-- policy:checkin -->${end}c${last}`,lines).text,`a\nb\n${lines.checkin} <!-- policy:checkin -->${end}c${last}`,'mixed line ends: the marked line is written, the lines before it stay');
+  assert.deepEqual(rewriteMarked('see <!-- policy:checkin --> above',lines),{text:'see <!-- policy:checkin --> above',changed:[],unknown:[]},'a marker inside a line marks nothing');
 });
 
 test('NORN-CTX-1M: a _1m context row takes up to 1000k, a plain row keeps its 400k cap',()=>{
@@ -104,7 +104,7 @@ test('RM-b-69 S2: policy.pr.stuck_h - default 72 h, 0 = off; one Settings row be
   const s=SETTINGS.find(x=>x.key==='policy.pr.stuck_h');
   assert.ok(s,'the Settings row'); assert.equal(s.recommended,'72'); assert.deepEqual(sectionOf(s),['workers','claude']);
   const b=merged(budget(),policy());
-  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.pr.stuck_h').value,72,'the default fills a missing policy block');
+  assert.equal(settingsView(b).find(x=>x.key==='policy.pr.stuck_h').value,72,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.pr.stuck_h':0}).policy.pr.stuck_h,0,'0 = off');
   assert.throws(()=>applySettings(b,{'policy.pr.stuck_h':-1}),e=>e.status===400);
 });
@@ -117,7 +117,7 @@ test('policy.roadmap idle thresholds: defaults 7 and 3, two Settings rows, and a
   assert.deepEqual(rows.map(s=>s.recommended),['7','3']);
   assert.equal(SETTINGS.indexOf(rows[0]),SETTINGS.findIndex(x=>x.key==='policy.stuck.days_without_merge')+1,'right after the Stuck rows');
   const b=merged(budget(),policy());
-  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.roadmap.idle_days').value,7,'the default fills a missing policy block');
+  assert.equal(settingsView(b).find(x=>x.key==='policy.roadmap.idle_days').value,7,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.roadmap.idle_now_days':1}).policy.roadmap.idle_now_days,1);
   assert.throws(()=>applySettings(b,{'policy.roadmap.idle_days':0}),e=>e.status===400);
   const s=mkTmp('meta-pol-');
@@ -132,7 +132,7 @@ test('pr-ask S4 (DEC-a-706): policy.pr.auto_merge - default on; a yes / no Setti
   assert.equal(SETTINGS.indexOf(s),SETTINGS.findIndex(x=>x.key==='policy.pr.stuck_h')+1,'right after stuck_h');
   assert.match(s.help,/as soon as its checks pass/); assert.match(s.help,/Off = the owner merges it by hand/);
   const b=merged(budget(),policy());
-  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.pr.auto_merge').value,true,'the default fills a missing policy block');
+  assert.equal(settingsView(b).find(x=>x.key==='policy.pr.auto_merge').value,true,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.pr.auto_merge':false}).policy.pr.auto_merge,false);
 });
 
@@ -141,7 +141,7 @@ test('dwarves S1b (owner Q-b-25): policy.crew.reserved_help - default on; a yes 
   const s=SETTINGS.find(x=>x.key==='policy.crew.reserved_help');
   assert.ok(s,'the Settings row'); assert.equal(s.type,'bool'); assert.equal(s.recommended,'on'); assert.deepEqual(sectionOf(s),['workers','claude']);
   const b=merged(budget(),policy());
-  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.crew.reserved_help').value,true,'the default fills a missing policy block');
+  assert.equal(settingsView(b).find(x=>x.key==='policy.crew.reserved_help').value,true,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.crew.reserved_help':false}).policy.crew.reserved_help,false);
   assert.equal(reservedHelpOn({}),true,'missing = the default'); assert.equal(reservedHelpOn({crew:{reserved_help:false}}),false);
 });
@@ -154,7 +154,7 @@ test('dwarves S5b: policy.crew.memory - default off; a yes / no Settings row rig
   assert.equal(SETTINGS.indexOf(s),SETTINGS.findIndex(x=>x.key==='policy.crew.reserved_help')+1,'right after reserved_help');
   assert.match(s.help,/Proposing and reviewing/); assert.deepEqual(s.readers,['norn run (runs.mjs withDwarf)']);
   const b=merged(budget(),policy());
-  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.crew.memory').value,false,'the default fills a missing policy block');
+  assert.equal(settingsView(b).find(x=>x.key==='policy.crew.memory').value,false,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.crew.memory':true}).policy.crew.memory,true);
   assert.equal(crewMemoryOn({}),false,'missing = the default (off)'); assert.equal(crewMemoryOn({crew:{memory:true}}),true); assert.equal(crewMemoryOn({crew:{memory:'yes'}}),false,'only true turns it on');
 });
@@ -163,7 +163,7 @@ test('dwarves S5b: policy.crew.memory - default off; a yes / no Settings row rig
 test('the mood settings save and read back: policy.voice.mood_top, the three edges, policy.voice.mood_colour; edges not strictly rising, or the top edge at or past 100, are refused',()=>{
   const keys=['policy.voice.mood_colour','policy.voice.mood_top','policy.voice.mood_uneasy','policy.voice.mood_angry','policy.voice.mood_furious'];
   for(const k of keys){const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(k),'project');assert.match(s.readers[0],/^dashboard header /,k+' names its reader');}
-  const b=merged(budget(),policy()),view=settingsView(b,{quietFile:'/x/common-rules.txt'});
+  const b=merged(budget(),policy()),view=settingsView(b);
   assert.deepEqual(keys.map(k=>view.find(x=>x.key===k).value),[true,100,25,50,75],'the defaults fill a missing policy block');
   const r=applySettings(b,{'policy.voice.mood_top':40,'policy.voice.mood_uneasy':10,'policy.voice.mood_angry':30,'policy.voice.mood_furious':90,'policy.voice.mood_colour':false});
   assert.deepEqual(r.policy.voice,{popups:'off',daily_cap:3,mood_colour:false,mood_face:true,mood_frenzy:true,mood_top:40,mood_uneasy:10,mood_angry:30,mood_furious:90});
@@ -177,18 +177,18 @@ test('the mood settings save and read back: policy.voice.mood_top, the three edg
 test('policy.voice.mood_face saves and reads back, default on',()=>{
   const s=SETTINGS.find(x=>x.key==='policy.voice.mood_face');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.match(s.readers[0],/^dashboard header /);
   assert.equal(POLICY_DEFAULTS.voice.mood_face,true);
-  const b=merged(budget(),policy());assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
+  const b=merged(budget(),policy());assert.equal(settingsView(b).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
   const off=applySettings(b,{'policy.voice.mood_face':false});assert.equal(off.policy.voice.mood_face,false);
-  assert.equal(settingsView(off,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,false,'reads back');
+  assert.equal(settingsView(off).find(x=>x.key===s.key).value,false,'reads back');
   assert.equal(applySettings(off,{'policy.voice.mood_face':true}).policy.voice.mood_face,true);
 });
 // RM-b-33 S3: at the furious band his face yells in a short burst - one switch beside the face, in the same sub, read by the dashboard header
 test('policy.voice.mood_frenzy saves and reads back, default on',()=>{
   const s=SETTINGS.find(x=>x.key==='policy.voice.mood_frenzy');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.match(s.readers[0],/^dashboard header /);
   assert.equal(POLICY_DEFAULTS.voice.mood_frenzy,true);
-  const b=merged(budget(),policy());assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
+  const b=merged(budget(),policy());assert.equal(settingsView(b).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
   const off=applySettings(b,{'policy.voice.mood_frenzy':false});assert.equal(off.policy.voice.mood_frenzy,false);
-  assert.equal(settingsView(off,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,false,'reads back');
+  assert.equal(settingsView(off).find(x=>x.key===s.key).value,false,'reads back');
   assert.equal(applySettings(off,{'policy.voice.mood_frenzy':true}).policy.voice.mood_frenzy,true);
 });
 // settings-models S2: the routing model rows take the catalogue's names; every model row carries its words; a blank one what it resolves to
@@ -240,6 +240,6 @@ test('usage-context S5 (DEC-a-886): policy.sizing.split_turns - default 60 turns
   const s=SETTINGS.find(x=>x.key==='policy.sizing.split_turns');
   assert.ok(s,'the Settings row'); assert.deepEqual(sectionOf(s),['agents','context','sizing']); assert.ok(s.readers.includes('norn run'),'norn run reads it');
   const b=merged(budget(),policy());
-  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.sizing.split_turns').value,60,'the default fills a missing policy block');
+  assert.equal(settingsView(b).find(x=>x.key==='policy.sizing.split_turns').value,60,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.sizing.split_turns':80}).policy.sizing.split_turns,80);
 });

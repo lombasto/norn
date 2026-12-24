@@ -288,7 +288,7 @@ test('primeFor names only the core\'s files and asks every module\'s prime', () 
   const pf = /^ {2}const primeFor = [\s\S]*?\n {2}(?=const |function |async function |let )/m.exec(SERVER)?.[0] ?? '';
   assert.ok(pf, 'server.mjs declares primeFor');
   assert.match(pf, /hooks\('prime'/, 'it asks each module\'s prime');
-  for (const n of ['cx.use', 'AUTO_FILE', 'laneRulesFile', 'lanePathsFile', 'branchesFile', 'overlapFile', 'fixFiles', 'auditFiles', 'authFile', 'vendorCacheFile', 'readingFile', 'loadPath', 'resultPath', 'hbPath', 'primeAgents', 'policy_targets', 'quietFile', 'liveUsage', 'docs'])
+  for (const n of ['cx.use', 'AUTO_FILE', 'laneRulesFile', 'lanePathsFile', 'branchesFile', 'overlapFile', 'fixFiles', 'auditFiles', 'authFile', 'vendorCacheFile', 'readingFile', 'loadPath', 'resultPath', 'hbPath', 'primeAgents', 'policy_targets', 'liveUsage', 'docs'])
     assert.ok(!pf.includes(n), `primeFor names ${n}: a module's file (its prime reads it)`);
   for (const name of ['runs', 'lanes', 'context', 'shell', 'settings', 'slop']) {
     const b = ROUTES.find(x => x.name === name).mod.default(stub());

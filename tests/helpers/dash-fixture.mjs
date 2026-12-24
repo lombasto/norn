@@ -126,14 +126,13 @@ export async function fixture(extra = {}) {
   const liveUsage = path.join(root, 'live-usage.json');
   fs.writeFileSync(liveUsage, JSON.stringify({ seven_day_pct: 96, at_utc: new Date().toISOString() }));
   const target = path.join(root, 'kestrel-implementer.md'), rules = path.join(root, 'DECISION-RULES.md');
-  fs.writeFileSync(target, 'a\nHANDOFF: old <!-- policy:context.implementer -->\nb\n'); fs.writeFileSync(rules, 'D. old <!-- policy:iteration -->\n');
+  fs.writeFileSync(target, 'a\nHANDOFF: old <!-- policy:context.implementer -->\nb\n'); fs.writeFileSync(rules, 'D. old <!-- policy:checkin -->\n');
   pa.policy_targets = [target, rules, path.join(root, 'missing.md')];
   const counts = { ticks: 0, intervals: [] };
   const platform = { tick: async () => ({ pid: ++counts.ticks }), setInterval: async m => { counts.intervals.push(m); return { ok: true, interval: 'PT' + m + 'M' }; } };
-  const quietFile = path.join(root, 'common-rules.txt'); fs.writeFileSync(quietFile, 'QUIET: no GPU while the owner plays\n');
   const ledgerDir = path.join(root, 'ledger.git');   // RM-46 S3: a synced fixture's ledger (the test builds the repo; nothing is pushed)
   const machine = { home: root, ...(extra.synced ? { ledger: { dir: ledgerDir, state_root: path.dirname(S), remote: 'file:///nowhere-synthetic' } } : {}) };
-  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, quietFile, chatSpawnFn: noVendorCli, ...(extra.dash || {}) };
+  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, chatSpawnFn: noVendorCli, ...(extra.dash || {}) };
   let app = createDashboard(dashOpts);
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port, url = `http://127.0.0.1:${port}`;

@@ -1,4 +1,4 @@
-// RM-b-20 S3: the one pytest reader. A gate or Done-check job that runs pytest through runGate (mergeq.mjs) writes a junit xml
+// RM-b-20 S3: the one pytest reader. A Done-check job that runs pytest through runGate (mergeq.mjs) writes a junit xml
 // (xunit1: each case carries `file`) to a temp folder through PYTEST_ADDOPTS; this turns it into the machine case log's rows
 // (testcache.mjs appendCases), keyed like the pytest ids of cases.json (testimpact.mjs scanPytest): <file>::<class chain>::<name>.
 // One row per id: a parametrized test's rows (name `test_x[p1]`, `test_x[p2]`) are summed, ok only when every one passed - cases.json

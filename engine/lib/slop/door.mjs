@@ -1,4 +1,4 @@
-// RM-44 stage A (audit D1): the merge doors fail closed. merge-brief, the merge queue (each pick and the batch result) and merge-land
+// RM-44 stage A (audit D1): the merge doors fail closed. merge-brief and merge-land (the queue's landing too: landing.mjs)
 // pass a head only on a stored check of (branch, base, head, selected rules) - checks.jsonl, written by hostWrite - and run the check
 // (3-10 s) when none fits. A branch with no hold entry is no pass: the hold view is for people, the stored check is the gate.
 import { gitRun, slopCheck, rulesHash } from './check.mjs';
@@ -7,19 +7,18 @@ import { hostWrite, storedCheck, unwaived, findingLine } from './host.mjs';
 import { mainBase, projectSlop } from './runend.mjs';
 
 /**
- * doorCheck({ state, repo, branch, head, base?, projectDir, rules?, tool, main, remote }) -> { check (the stored line), open (its BLOCKs no waiver
- * covers), ran (the check ran now) }. base: the merge base the diff starts at (default: head's merge base with main). Throws when
- * the head or main cannot be read: a door that cannot check does not pass.
+ * doorCheck({ state, repo, branch, head, projectDir, rules?, tool, main, remote }) -> { check (the stored line), open (its BLOCKs no waiver
+ * covers), ran (the check ran now) }. The diff starts at head's merge base with main. Throws when the head or main cannot be read: a door
+ * that cannot check does not pass.
  */
-export function doorCheck({ state, repo, branch, head, base = null, projectDir = null, rules = null, tool = makeTool(), main = 'main', remote = 'origin', lane = null, run = null }) {
+export function doorCheck({ state, repo, branch, head, projectDir = null, rules = null, tool = makeTool(), main = 'main', remote = 'origin' }) {
   const ps = projectSlop({ state, projectDir }), set = rules || ps.rules;   // the project's effective rules: the hash the run end stored
-  const commit = ref => gitRun(repo, ['rev-parse', '--verify', `${ref}^{commit}`]).trim();
-  const H = commit(head), B = base == null ? mainBase(repo, H, { main, remote }) : commit(base);
+  const H = gitRun(repo, ['rev-parse', '--verify', `${head}^{commit}`]).trim(), B = mainBase(repo, H, { main, remote });
   if (!B) throw new Error(`slop: no ${main} with a common history to diff ${branch} ${H.slice(0, 7)} against`);
   let check = storedCheck(state, { branch, base: B, head: H, hash: rulesHash(set) }), ran = false;
   if (!check) {
     const r = slopCheck({ repo, base: B, head: H, rules: set, tool, resolve: ps.resolve, state });
-    check = hostWrite(state, { type: 'check', branch, lane, run, base: r.base, head: r.head, hash: r.hash, blocks: r.blocks, findings: r.findings }).check;
+    check = hostWrite(state, { type: 'check', branch, base: r.base, head: r.head, hash: r.hash, blocks: r.blocks, findings: r.findings }).check;
     ran = true;
   }
   return { check, open: unwaived(state, check.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), ran };

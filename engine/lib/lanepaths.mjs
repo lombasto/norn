@@ -60,7 +60,7 @@ export function pathDrop({ run, branch, tip }, dlvs, dropped) {
 
 /**
  * The tick's step, and the run's end's for its own lane (work-order W5: norn lane land, lanes.mjs landLane). o: { project (file, root,
- * briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, stdout, out } (the meta CLI; none = nothing can be
+ * briefs_dir, policy, deliverables.main), now (ms), git, cli (args) -> { code, stdout, out } (the meta CLI; none = nothing can be
  * queued), dry, lane (one lane name: only its row is judged and rewritten, the others kept as they were), stop ((lanes reached, lanes in
  * the walk) -> true: past the tick's limit, tick.mjs phaseClock past) }. Writes lane-paths.json (a lane of dropped work: state dropped,
  * silent; a tip with no commit past main: on-main, carried while the tip stays). tick-limit S2: the walk goes by lane name from the one
@@ -138,7 +138,6 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const tried = merges.at(-1);
     const stuck = why => { set({ state: 'stuck', why, risk }); found('stuck'); };
     if (tried) { stuck(`merge step ${tried.id} ended ${tried.end?.outcome ?? tried.state} without landing it`); continue; }
-    if (p.merge?.gate?.fast) { stuck('the fast merge-queue gate stages it from its deliverable - none is open'); continue; }
     if (dry || !cli || !p.file || !wt) { stuck(!wt ? `its worktree ${r.data.worktree ?? '(none)'} is gone` : 'nothing could queue one here (no meta CLI / project file)'); continue; }
     const a = stageArgs(p, r, { branch, sha: tip }, cp), b = cli(a.brief);
     if (b.code !== 0) { stuck(`merge-brief exit ${b.code}: ${b.out.split('\n')[0].slice(0, 160)}`); continue; }

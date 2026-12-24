@@ -102,7 +102,7 @@ function nativePlatform() {
 }
 
 /**
- * o: { projects [loadProject objects], machine (loadMachine object), budgetFile (machine local/budget.json), platform?, quietFile?,
+ * o: { projects [loadProject objects], machine (loadMachine object), budgetFile (machine local/budget.json), platform?,
  *      projectsDir?, codexDir?, liveUsage?, metaRoot?, env?, registered? }
  * With metaRoot the dashboard may start with ZERO projects (Add a project is the first screen) and, unless registered
  * is false (explicit --project files), re-reads the registered list from machine.json when it changes.

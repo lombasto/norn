@@ -1,6 +1,6 @@
 // test-diet S1 (owner 2026-11-21, P1: "stop over-testing in runs"): policy.tests, the ONE home of what a claude run may test and how.
 // Measured 2026-11-20 (norn speed, 123 norn worker runs in 48 h): a median 24 % of a run's wall time went to tests, five concurrent UI
-// lanes ran the same browser page tests at once, and GitHub CI runs the full suite on every PR and nightly anyway. So:
+// lanes ran the same browser page tests at once, and GitHub CI runs the full suite anyway. So:
 //   mode            light (default: the test files that directly cover the changed files, picked by code: lightPick) | changed (every test
 //                   file touching the change: ci-suite's pickTests) | off (CI only)
 //   run_budget_min  the test wall time a run may spend (its transcript's test calls: testRunOf); past it the hook refuses the next test
@@ -44,12 +44,12 @@ export const testsFree = t => t.full_suite === 'allow' && t.mode === 'changed' &
 export const policyWords = t => `policy.tests: mode ${t.mode}, budget ${t.run_budget_min > 0 ? `${t.run_budget_min} min` : 'none'}, browser ${t.browser}, full suite ${t.full_suite}`;
 
 // ---------- the hook's reasons: one line each, with the command that works ----------
-const CI = 'GitHub CI runs the full suite on every PR and nightly';
+const CI = 'GitHub CI runs the full suite';
 export function fullSuiteDeny(r) {
   const how = r.runner === 'pytest' ? '`python -m pytest <tests/test_x.py>` (the test files of the modules you changed, one at a time)'
     : '`norn tests run --changed` (the tests that directly cover the files your branch changed) or `norn tests run tests/<file>.test.mjs`';
   return `a full test suite (${r.runner}) never runs in a worker or MERGE run, a resumed run and a hand-off's "then one full suite" included (owner rulings Q-26 / Q-28; policy.tests.full_suite = deny): `
-    + `the full suite runs in CI on every PR and on main after a batch lands. Run only the tests relevant to your change: ${how}; docs/TESTING.md has the rules`;
+    + `the full suite runs in CI. Run only the tests relevant to your change: ${how}; docs/TESTING.md has the rules`;
 }
 const offDeny = () => `tests do not run in a run of this project (policy.tests.mode = off): ${CI}. Commit, write your NOTES and finish without running tests`;
 // Past the budget a `norn tests run <files>` still runs when every file it names is the FIRST run of a test file the brief's Tests line

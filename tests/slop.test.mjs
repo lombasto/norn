@@ -10,7 +10,6 @@ import { hostWrite, openBlocks, slopHolds, slopChecks, slopSeries } from '../eng
 import { record } from '../engine/lib/records.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
-import { pickBatch } from '../engine/lib/mergeq.mjs';
 import { locReport } from '../engine/lib/slop/loc.mjs';
 import { sweep } from '../engine/lib/slop/sweep.mjs';
 import { tickSlop, dailyReport } from '../engine/lib/slop/daily.mjs';
@@ -208,7 +207,6 @@ test('run end: a fake lane run that ends DONE with a BLOCK finding is resumed ON
   const mb = () => spawnSync(process.execPath, [NORN, ...brief2, git(wt, 'rev-parse', 'HEAD')], { encoding: 'utf8', env: { ...process.env, META_ROOT: root } });
   let r = mb();
   assert.equal(r.status, 3, r.stdout + r.stderr); assert.match(r.stdout, /REFUSED: merge-brief feat\/x: 1 open slop BLOCK/);
-  assert.deepEqual(pickBatch([{ id: 'DLV-1', gate: 'batch', word: 'clean', tip: 'abc', lane: 'x', branch: 'feat/x', slop: 1 }], { cfg: { batch_max: 4 }, mq: { red: {} }, writer: () => null, door: () => 1 }), []);
   record(state, { kind: 'waiver', ev: 'create', by: 'owner', data: { rule: 'K15', scope: '*.orig', why: 'kept on purpose: the merge test reads it' } });
   r = mb(); assert.equal(r.status, 0, r.stdout + r.stderr);
   record(state, { kind: 'waiver', ev: 'revoke', id: 'WVR-1', by: 'owner', data: {} });

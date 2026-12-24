@@ -155,7 +155,7 @@ answers "which recent landing do I read first?" against a bug report, from git a
 
 - **Candidates**: the landings (definition above) after `--since` (a commit, or the last N days; default `since_days`). A **batch merge**
   is expanded into one candidate per member branch: an octopus gives one per merged parent; a branch whose own first-parent line holds
-  merges of other branches (an integration branch, e.g. a merge-queue batch) gives one per merged branch, plus "its own commits" when it
+  merges of other branches (an integration branch) gives one per merged branch, plus "its own commits" when it
   has any. A merge of main into a branch is no member (its commits belong to earlier landings). A member's files = the files its commits
   touched that the landing changed; its subjects = its merge's and its commits'.
 - **Score**, compared in this order (strongest first, no weights): trace files the candidate changed; files that change together with

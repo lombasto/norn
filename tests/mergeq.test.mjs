@@ -1,5 +1,5 @@
-// The merge queue (after Gas Town's refinery: batch.go / score.go / engineer.go, done_rebase.go - cited, not ported): staged merges
-// (--sha), the supersede event, the MR score queue, auto-update, batch + bisect.
+// The merge queue (after Gas Town's refinery: score.go, done_rebase.go - cited, not ported): staged merges
+// (--sha), the supersede event, the MR score queue, auto-update. The landing by code: landing.test.mjs.
 // Every git case runs on temp repos; no live state.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ import { startRun, readiness } from '../engine/lib/runs.mjs';
 import { lockPath } from '../engine/lib/wtlock.mjs';
 import { deliverablesView, askDeliverable, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import { main } from '../engine/bin/norn.mjs';
-import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, pickBatch, mergeqRun, intoSha } from '../engine/lib/mergeq.mjs';
+import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, queueSkips, mergeqRun } from '../engine/lib/mergeq.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { tick } from '../engine/lib/tick.mjs';
@@ -203,25 +203,27 @@ function qState(f) {
   run({ lane: 'a', brief: '/b/s2.md', stage: 'S2' });   // not a fix round
   return state;
 }
-const qProject = (repo, merge) => ({ name: 't', root: repo, deliverables: { native: ['**/*.rs'], receipts: [] }, ...(merge ? { merge } : {}) });
+const qProject = repo => ({ name: 't', root: repo, deliverables: { native: ['**/*.rs'], receipts: [] } });
 
-// a branch tip lookup (remote ref first, then the local one) is ONE git spawn wherever the branch lives: the merge pass makes many
-test('git cost: intoSha / mainTip are one git call (remote, local or missing); the answer is the remote tip first, exact names only', () => {
+// main's tip (the remote ref first, then the local one) is ONE git spawn wherever it lives: each merge worktree starts from it
+test('git cost: mainTip is one git call (remote, local or missing); the answer is the remote tip first, exact names only', () => {
   const f = qRepo();
   g(f.repo, 'branch', 'int/x', 'main~1');                              // local only
   g(f.repo, 'update-ref', 'refs/remotes/origin/int/r', f.tips['feat/a']);  // remote only
   g(f.repo, 'update-ref', 'refs/remotes/origin/int/x', f.tips['feat/b']);  // both: the remote's wins
-  const cfg = mergeConfig(qProject(f.repo));
-  const one = fn => { const git = makeGit(); const v = fn(git); return [v, git.calls]; };
-  assert.deepEqual(one(git => intoSha(cfg, 'int/x', git)), [f.tips['feat/b'], 1]);
-  assert.deepEqual(one(git => intoSha(cfg, 'int/r', git)), [f.tips['feat/a'], 1]);
-  assert.deepEqual(one(git => intoSha(cfg, 'feat/a', git)), [f.tips['feat/a'], 1]);
-  assert.deepEqual(one(git => intoSha(cfg, 'int', git)), [null, 1], 'refs/heads/int/x is not the branch int');
-  assert.deepEqual(one(git => intoSha(cfg, 'nope', git)), [null, 1]);
-  assert.deepEqual(one(git => mainTip(f.repo, { main: 'main', git })), [g(f.repo, 'rev-parse', 'refs/remotes/origin/main'), 1], 'the remote main first');
-  assert.deepEqual(one(git => mainTip(f.repo, { main: 'int/x', git })), [f.tips['feat/b'], 1], 'both: the remote main wins');
-  assert.deepEqual(one(git => mainTip(f.repo, { main: 'int/r', git })), [f.tips['feat/a'], 1], 'remote only');
-  assert.deepEqual(one(git => mainTip(f.repo, { main: 'nope', git })), [null, 1]);
+  const one = main => { const git = makeGit(); const v = mainTip(f.repo, { main, git }); return [v, git.calls]; };
+  assert.deepEqual(one('main'), [g(f.repo, 'rev-parse', 'refs/remotes/origin/main'), 1], 'the remote main first');
+  assert.deepEqual(one('int/x'), [f.tips['feat/b'], 1], 'both: the remote main wins');
+  assert.deepEqual(one('int/r'), [f.tips['feat/a'], 1], 'remote only');
+  assert.deepEqual(one('feat/a'), [f.tips['feat/a'], 1], 'local only');
+  assert.deepEqual(one('int'), [null, 1], 'refs/heads/int/x is not the branch int');
+  assert.deepEqual(one('nope'), [null, 1]);
+});
+
+test('queueSkips: the landing\'s word on a row wins, else its update\'s conflict or "not pushed"; an update that went well says nothing', () => {
+  const rows = ['a', 'b', 'c', 'd'].map((x, i) => ({ id: `DLV-${i + 1}`, branch: `feat/${x}`, tip: x.repeat(7) })), up = (id, action, why) => ({ id, action, why });
+  const s = queueSkips({ rows }, { updates: [up('DLV-1', 'conflict', 'w'), up('DLV-2', 'skip', 'not pushed: w'), up('DLV-3', 'conflict', 'w'), up('DLV-4', 'updated', 'w')], land: { 'feat/c': null } });
+  assert.deepEqual(Object.entries(s).map(([b, x]) => [b, x?.kind ?? null]), [['feat/a', 'conflict'], ['feat/b', 'unpushed'], ['feat/c', null]]);
 });
 
 test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300) + dlv_h; the queue sorts by it', () => {
@@ -229,16 +231,14 @@ test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300
   assert.equal(mrScore({ dlvHours: 24 }), 1224);
   assert.equal(mrScore({ retries: 9 }), 900, 'the retry penalty caps at 300');
   const f = qRepo(), state = qState(f);
-  const { rows } = mergeQueue({ stateDir: state, project: qProject(f.repo, { gate: { cmd: 'node -e 0', timeout_min: 5, fast: true } }), now: NOW });
+  const { rows } = mergeQueue({ stateDir: state, project: qProject(f.repo), now: NOW });
   assert.deepEqual(rows.map(r => [r.id, r.score, r.retries, r.gate, r.word]), [
-    ['DLV-1', 1248, 0, 'batch', 'clean'],
+    ['DLV-1', 1248, 0, 'stage', 'clean'],
     ['DLV-4', 1230, 0, 'door', 'clean'],
-    ['DLV-2', 1224, 0, 'batch', 'clean'],
-    ['DLV-3', 1122, 3, 'batch', 'clean'],
+    ['DLV-2', 1224, 0, 'stage', 'clean'],
+    ['DLV-3', 1122, 3, 'stage', 'clean'],
   ]);
-  assert.match(formatMq(rows[0]), /^DLV-1 +1248 +batch +clean +-1 +SLOP \? +feat\/a/);   // SLOP ?: no stored check of its tip yet
-  // no fast gate declared (kestrel): every non-native row is its own MERGE stage
-  assert.deepEqual(mergeQueue({ stateDir: state, project: qProject(f.repo), now: NOW }).rows.map(r => r.gate), ['stage', 'door', 'stage', 'stage']);
+  assert.match(formatMq(rows[0]), /^DLV-1 +1248 +stage +clean +-1 +SLOP \? +feat\/a/);   // SLOP ?: no stored check of its tip yet
   // parked / superseded / merged rows are not queued
   record(state, { kind: 'deliverable', ev: 'park', id: 'DLV-1', by: 'controller', data: { why: 'owner: later' } }, { views: false });
   record(state, { kind: 'deliverable', ev: 'supersede', id: 'DLV-4', by: 'controller', data: { by: 'DLV-2', why: 'same work' } }, { views: false });
@@ -296,16 +296,15 @@ test('look item: its row enters the queue only with a proven DONE and a pass ver
 test('norn mergeq [--json] lists the queue in score order with the rehearsal word and the gate kind', () => {
   const f = qRepo(), state = qState(f);
   const pj = path.join(tmp('pj'), 'project.json');
-  fs.writeFileSync(pj, JSON.stringify({ schema: 1, name: 't', title: 't', root: fwd(f.repo), deliverables: { native: ['**/*.rs'], receipts: [] }, merge: { gate: { cmd: 'node -e 0', timeout_min: 5, fast: true }, batch_max: 3 } }));
+  fs.writeFileSync(pj, JSON.stringify({ schema: 1, name: 't', title: 't', root: fwd(f.repo), deliverables: { native: ['**/*.rs'], receipts: [] }, merge: { gate: { cmd: 'node -e 0', timeout_min: 5 } } }));
   const j = cli(['mergeq', '--project', pj, '--state', state, '--json']);
   assert.equal(j.code, 0, j.err);
-  const rows = JSON.parse(j.out).rows;
-  assert.deepEqual(rows.map(r => r.id), ['DLV-1', 'DLV-4', 'DLV-2', 'DLV-3']);
+  const { rows, held, gate } = JSON.parse(j.out);
+  assert.deepEqual([rows.map(r => r.id), held, gate], [['DLV-1', 'DLV-4', 'DLV-2', 'DLV-3'], [], { cmd: 'node -e 0', timeout_min: 5 }]);
   assert.ok(rows.every(r => Number.isInteger(r.score) && r.word === 'clean'));
   const t = cli(['mergeq', '--project', pj, '--state', state]);
   assert.equal(t.code, 0, t.err);
-  assert.match(t.out, /^batching on \(unpinned in a row: 0\)$/m, 'a fast-gated project names its batching state first');
-  assert.match(t.out.split('\n').find(l => l.startsWith('DLV-')), /^DLV-1 +\d+ +batch +clean/);
+  assert.match(t.out, /^DLV-1 +\d+ +stage +clean/);
   assert.match(t.out, /DLV-4 +\d+ +door +clean/);
   assert.equal(cli(['mergeq', '--project', pj, '--bogus']).code, 2);
 });
@@ -462,7 +461,7 @@ test('auto-update leaves native code to the door: no update of a native branch, 
 });
 
 
-// ---------- Sappers DEC-99: a held lane's branch is the holder's to gate and merge - no update, no batch pick, no batch landing ----------
+// ---------- Sappers DEC-99: a held lane's branch is the holder's to gate and merge - no update (no landing either: landing.test.mjs) ----------
 const claim = (state, lane, untilMs, now = Date.now()) => (record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: lane } }, { now: () => new Date(now), views: false }), record(state, { kind: 'lane', ev: 'claim', id: laneId(lane, state), by: 'controller', data: { until: new Date(untilMs).toISOString() } }, { now: () => new Date(now), views: false }));
 
 test('auto-update: a behind, clean row on a held lane is skipped (no push); an expired hold no longer stops it', () => {
@@ -477,35 +476,8 @@ test('auto-update: a behind, clean row on a held lane is skipped (no push); an e
   assert.equal(res['feat/c'].action, 'updated', res['feat/c'].why);
 });
 
-test('fast gate: a held lane\'s clean row is not picked into a batch (kind held); an expired hold is picked', () => {
-  const state = path.join(tmp('hpick'), 'state', 't');
-  claim(state, 'l1', Date.now() + 30 * 60e3);
-  claim(state, 'l2', Date.now() - 60e3, Date.now() - 31 * 60e3);
-  const row = n => ({ id: `DLV-${n}`, branch: `feat/${n}`, lane: `l${n}`, gate: 'batch', word: 'clean', tip: `${n}`.repeat(7), slop: 0 });
-  const skips = {}, pick = pickBatch([row(1), row(2)], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, door: () => 0, skips });
-  assert.deepEqual(pick.map(p => p.id), ['DLV-2']);
-  assert.equal(skips['DLV-1'].kind, 'held');
-  assert.match(skips['DLV-1'].why, /^lane l1 is held by the controller .*: not batched$/);
-});
-
-test('fast gate: a member whose lane is held after the pick (while the batch gates) is dropped before the batch lands', async () => {
-  const f = remoteFixture();
-  const state = remoteState(f, ['feat/a', 'feat/c']), locks = path.join(path.dirname(state), 'locks');
-  const project = { name: 't', root: fwd(f.repo), state: fwd(state), briefs_dir: fwd(path.join(path.dirname(state), 'briefs')), deliverables: { receipts: [] }, merge: { gate: { cmd: 'node -e 0', timeout_min: 2, fast: true }, batch_max: 4 }, policy: { slop: { enabled: false } } };
-  let gated = 0;
-  const gateRunner = async (gate, o) => { if (!gated++) claim(state, 'a', Date.now() + 30 * 60e3); fs.mkdirSync(path.dirname(o.log), { recursive: true }); fs.writeFileSync(o.log, ''); return { ok: true, code: 0, ms: 1, timedOut: false, log: fwd(o.log) }; };
-  const r = await mergeqRun({ stateDir: state, project, locksDir: locks, gateRunner, hbMs: 60000 });
-  const b = r.batch;
-  assert.deepEqual(b.members.map(m => m.lane).sort(), ['a', 'c'], 'both picked: the hold came after the pick');
-  assert.deepEqual(b.held.map(h => h.lane), ['a']);
-  assert.ok(!(b.merge_members || []).some(m => m.lane === 'a'), 'the held member is not in what lands');
-  if (b.brief) assert.ok(!fs.readFileSync(b.brief, 'utf8').includes('--branch feat/a'), 'its MERGE brief opens no PR for the held branch');
-  else assert.equal(b.status, 'held');
-  assert.match(r.why, /dropped before it lands: DLV-1 \(lane a is held by the controller/);
-});
-
 // hand-landing H1b (DIAG G1 option A): the controller's verdict at the done tip - a refused row is held whatever the lane's hold says
-test('a refused row is in held, never updated; an accepted row on a held lane is batched', () => {
+test('a refused row is in held, never updated', () => {
   const f = remoteFixture();
   const state = remoteState(f, ['feat/a', 'feat/c']), locks = path.join(path.dirname(state), 'locks');
   const project = { name: 't', root: fwd(f.repo), deliverables: { receipts: [] } };
@@ -517,8 +489,4 @@ test('a refused row is in held, never updated; an accepted row on a held lane is
   const res = Object.fromEntries(updatePass({ stateDir: state, project, locksDir: locks }).map(u => [u.branch, u]));
   assert.equal(res['feat/a'], undefined, 'not updated');
   assert.equal(g(f.origin, 'rev-parse', 'feat/a'), f.tips['feat/a'], 'refused: no push');
-  const hs = path.join(tmp('hacc'), 'state', 't');
-  claim(hs, 'l1', Date.now() + 30 * 60e3);
-  const row = { id: 'DLV-1', branch: 'feat/1', lane: 'l1', gate: 'batch', word: 'clean', tip: '1'.repeat(7), slop: 0, verdict: { ev: 'accept', tip: '1'.repeat(40) } };
-  assert.deepEqual(pickBatch([row], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: hs, writer: () => null, door: () => 0, skips: {} }).map(p => p.id), ['DLV-1'], 'the holder\'s accept is its word to land it');
 });

@@ -428,7 +428,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
     const q = d.lane ? qm.find(x => x.lane === d.lane && !used.has(x.id)) : null;
     if (q) used.add(q.id);
     const pr = !q && d.pr ? d.pr : null;   // fair-slots item 2: merge-land opened its PR - the lane's words say what it waits for (its checks, Norn, your approval: lanestate.mjs whereOf), not main's CI
-    const word = pr ? landWords(d.lane) ?? `PR #${pr.number ?? '?'} open` : ciRed ? 'blocked: CI red on main' : d.red ? 'blocked: its last merge test was red' : q ? mergeRunWord(q.id)
+    const word = pr ? landWords(d.lane) ?? `PR #${pr.number ?? '?'} open` : ciRed ? 'blocked: CI red on main' : q ? mergeRunWord(q.id)
       : String(d.word || '').startsWith('conflict') ? 'needs a conflict fix first' : d.word === 'clean' ? 'ready to merge' : 'not checked against main yet';
     landing.push({ kind: 'work', id: d.id, run: q?.id ?? null, label: d.lane ? label({ lane: d.lane }) : String(d.branch ?? d.id).replace(SHA, ''), branch: d.branch ?? null, what: d.delivers ?? null, word,
       land_words: landWords(d.lane), pr });

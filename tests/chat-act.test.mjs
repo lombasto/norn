@@ -46,7 +46,7 @@ test('C3 role and tier table: profile chat = controller tools + norn_show, norn_
     [1, ...cli(['run', '--queue', '--lane', 'x'])], [1, ...cli(['requeue', 'RUN-1', '--after', 'none', '--why', 'w'])], [1, ...cli(['mail', 'send', '--to', 'role:checkin'])],
     [1, ...cli(['notify', '--title', 't'])], [1, ...cli(['lane', 'new', 'x'])], [1, ...cli(['rec', 'add', 'decision'])], [1, ...cli(['mergeq', '--update'])],
     [1, ...cli(['deliverables', 'resolve', 'DLV-1'])],
-    [2, 'norn_pause', { mode: 'all' }], [0, 'norn_pause', { half: true }], [2, 'norn_settings', { set: { key: 'a', value: 1 } }], [2, ...cli(['mergeq', '--run'])], [2, ...cli(['mergeq', '--batching', 'off', '--why', 'w'])],
+    [2, 'norn_pause', { mode: 'all' }], [0, 'norn_pause', { half: true }], [2, 'norn_settings', { set: { key: 'a', value: 1 } }], [2, ...cli(['mergeq', '--run'])],
     [3, 'meta_shell', {}],
   ];
   for (const [tier, tool, a] of TABLE) assert.equal(tierOf(tool, a), tier, `${tool} ${JSON.stringify(a)}`);
@@ -173,6 +173,16 @@ test('C3 approval card round trip on a fixture thread: tier 2 waits for the tap;
   const r2 = await p2;
   assert.ok(r2.isError); assert.match(txt(r2), /denied by the owner/); assert.equal(fs.existsSync(path.join(s, 'PAUSED')), true);
   assert.equal(homeEvents({ thread: readThread(s).items }).filter(e => e.kind === 'approval')[1].state, 'denied');
+});
+
+// a card says what its command does: the merge queue's words once stood on the cards of deploy --run and instructions apply too
+test('C3 every norn command that waits for a tap names its own act on the card', async () => {
+  const s = mkTmp('meta-c3-'), ctx = ctxOf(s, { ms: 40 });
+  const says = { 'mergeq --run': /pass of the merge queue/, 'deploy --run': /deploy command/, 'instructions apply S-1': /instruction file/, 'collide allow x': /collision remedy/ };
+  for (const c of Object.keys(says)) { assert.equal(tierOf('norn_cli', { args: c.split(' ') }), 2, c); await call(ctx, 'norn_cli', { args: c.split(' ') }); }
+  const cards = (await drain(s)).filter(e => e.kind === 'approval');
+  assert.deepEqual(cards.map(e => e.command), Object.keys(says).map(c => 'norn ' + c));
+  for (const [i, re] of Object.values(says).entries()) assert.match(cards[i].text, re, cards[i].command);
 });
 
 test('C3 timeout = deny + notify: no tap in time denies, pings the owner once, and a late tap is refused', async () => {

@@ -1,4 +1,5 @@
 // S3 config: ${var} expansion + cycle detection + schema check (META-GENERAL-DESIGN 4.2 / 4.3).
+// reads: engine/schema/*.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -51,6 +52,13 @@ test('schema: required, type, additionalProperties and enum are checked with the
   assert.throws(() => loadProject(write(tmp(), proj({ schema: 2 })), { home: H, meta: M }), /\$\.schema must be one of 1/);
   assert.throws(() => loadProject(write(tmp(), proj({ docs: [{ tab: 'x' }] })), { home: H, meta: M }), /\$\.docs\[0\]\.path is required/);
   assert.deepEqual(validate({ type: 'object', properties: { a: { type: 'integer', minimum: 1 } } }, { a: 0 }), ['$.a must be >= 1']);
+});
+
+// the landing and the Done check hand merge.gate.env to the gate (landing.test, dod-gate.test); the file that sets it must load
+test('merge.gate.env: the variables of the merge gate, as text', () => {
+  const load = env => loadProject(write(tmp(), proj({ merge: { gate: { cmd: 'npm test', env } } })), { home: H, meta: M }).merge.gate.env;
+  assert.deepEqual(load({ GPU_LOCK: 'gpu-0' }), { GPU_LOCK: 'gpu-0' });
+  assert.throws(() => load({ GPU_LOCK: 0 }), /\$\.merge\.gate\.env\.GPU_LOCK must be string/);
 });
 
 // the owner's kestrel project.json (ledger, views) is asserted in norn-projects tests/owner-config.test.mjs (META-ONBOARD S6)
