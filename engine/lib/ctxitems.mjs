@@ -400,7 +400,8 @@ function askedOf(rs, toks) {
 
 // ---------- S7 (PLAN 5): the flags of a role ----------
 /** the advisory's marks (PLAN 5.2): never-called tokens per run, or their share of turn 1, over at least this many ended runs of the
- *  role's current launch (the newest run's profile; with sigs: its launch_sig) */
+ *  role's current launch (the newest run's profile; with sigs: its launch_sig). The words name the runs the figures are of: all of the
+ *  profile's, also those before the newest launch_sig */
 export const ADVISE = { runs: 20, tokens: 2000, share: 0.1 };
 const kt = n => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 const pct = v => `${Math.round(v * 100)} %`;
@@ -418,8 +419,8 @@ export function flagsOf(key, it, { fresh = null } = {}) {
     out.push({ kind: 'above', key, name: x.name, tokens: x.tokens, loaded_in: x.loaded_in, words: `${key} sessions load ${x.name} from a folder above the one they run in (${kt(x.tokens)} tokens)` });
   const c = (it.use.cells || []).find(x => x.profile === it.use.now), n = Math.min(c?.runs ?? 0, fresh ?? Infinity);
   if (c && n >= ADVISE.runs && (c.never_tokens >= ADVISE.tokens || c.share >= ADVISE.share))
-    out.push({ kind: 'never', key, profile: c.profile, runs: n, never_tokens: c.never_tokens, share: c.share, usd_week: c.usd_week,
-      words: `${role} ${role === 'checkin' ? 'check-ins' : role + 's'} load ${kt(c.never_tokens)} tokens per run that ${n} runs never called (${pct(c.share)} of turn 1), about $${Math.round(c.usd_week)} a week at API list prices` });
+    out.push({ kind: 'never', key, profile: c.profile, runs: c.runs, never_tokens: c.never_tokens, share: c.share, usd_week: c.usd_week,
+      words: `${role === 'checkin' ? 'check-ins' : role + 's'} load ${kt(c.never_tokens)} tokens per run that ${c.runs} runs never called (${pct(c.share)} of turn 1), about $${Math.round(c.usd_week)} a week at API list prices` });
   return out;
 }
 /** the worst flag of a role first: a drop a run needed, then a file of another project, then by never-called tokens */

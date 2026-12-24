@@ -358,7 +358,10 @@ test('flags: "loaded, never called" fires at 2,000 tokens per run or 10 % of tur
   assert.deepEqual(ADVISE, { runs: 20, tokens: 2000, share: 0.1 });
   const at = flagsOf('worker', roleItems(flagRuns(20), { days: 14 }));
   assert.deepEqual(at.map(x => [x.kind, x.runs, x.never_tokens, x.share]), [['never', 20, 2000, 0.1]], 'both marks met exactly: it fires');
-  assert.equal(at[0].words, 'worker workers load 2.0k tokens per run that 20 runs never called (10 % of turn 1), about $20 a week at API list prices');
+  assert.equal(at[0].words, 'workers load 2.0k tokens per run that 20 runs never called (10 % of turn 1), about $20 a week at API list prices');
+  // 113 runs on the newest launch stood beside tokens, share and $ of 178 runs
+  const later = flagsOf('worker', roleItems(flagRuns(30), { days: 14 }), { fresh: 25 });
+  assert.deepEqual(later.map(x => [x.runs, x.words]), [[30, 'workers load 2.0k tokens per run that 30 runs never called (10 % of turn 1), about $30 a week at API list prices']], 'the runs the figures are of');
   assert.deepEqual(flagsOf('worker', roleItems(flagRuns(19), { days: 14 })), [], 'under 20 runs: nothing');
   assert.deepEqual(flagsOf('worker', roleItems(flagRuns(30), { days: 14 }), { fresh: 19 }), [], 'under 20 fresh runs of the current launch_sig: nothing');
   // heron-notes called in every run: 1,500 per run = 7.5 %: under both marks
@@ -366,7 +369,7 @@ test('flags: "loaded, never called" fires at 2,000 tokens per run or 10 % of tur
   // the share mark alone: a 12,000-token set with the same 1,500 never-called = 12.5 %
   const small = [item('tool', 'tool Bash', 10500), item('tool', 'Skill', 1000, 'built-in', 'skills'), item('agent type', 'Explore', 500, 'built-in', 'agents')];
   const sh = flagsOf('checkin', roleItems(flagRuns(20, { items: small }).map(r => ({ ...r, role: 'checkin', turn1: 12000 })), { days: 14 }));
-  assert.deepEqual(sh.map(x => [x.kind, x.never_tokens, x.share]), [['never', 1500, 0.125]]); assert.match(sh[0].words, /^checkin check-ins load 1.5k tokens/);
+  assert.deepEqual(sh.map(x => [x.kind, x.never_tokens, x.share]), [['never', 1500, 0.125]]); assert.match(sh[0].words, /^check-ins load 1\.5k tokens per run that 20 runs never called/);
   assert.deepEqual(flagsOf('worker', null), []);
 });
 
