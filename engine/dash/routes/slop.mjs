@@ -18,7 +18,7 @@ import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
+import { openHolds, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
 import { logRows, keep } from '../../lib/slop/store.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
@@ -61,8 +61,7 @@ export default cx => {
     const ig = insForGuard(p, ask), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => cx.use('tests').testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
     // the project's one SloppaChoppa switch: off = no slop rows (his recorded holds stay on disk)
     const pol = policyOf(p).policy, slop = pol.slop.enabled;
-    // S13: a held branch's open blocks from the one parse of holds.json (host.mjs openBlocks parses it again per branch: 1 MB, 8 branches on solve-shack)
-    const holds = !slop ? [] : part('code', () => Object.entries(slopHolds(p.state)).map(([branch, h]) => ({ branch, run: h.run, lane: h.lane, blocks: unwaived(p.state, h.blocks) })), []);
+    const world = !slop ? null : part('lanes', () => cx.use('lanes').worldOf(p), null), holds = !world ? [] : part('code', () => openHolds(p.state, { facts: world }), []);
     // RM-43: the second voice's unrated findings (thumbs) and each model rule's precision (the Rules view)
     // guard-speed S1: checks.jsonl and ratings.jsonl are followed in memory (lib/slop/store.mjs): a GET stats them, reads no log whole
     const voiceRows = !slop ? [] : await partA('voice', () => keep('voice ' + p.state, slopLogs(p.state), (checks, ratings) => voiceFindings(p.state, { checks, rated: ratedOf(ratings) })), []);

@@ -6,13 +6,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, effectiveRules, slopCheck, explainOf, EXPLAIN, RULES_DIR, installHookRule } from '../engine/lib/slop/check.mjs';
 import { slopPrompt } from '../engine/lib/slop/runend.mjs';
-import { hostWrite, openBlocks, slopHolds, slopChecks, slopSeries } from '../engine/lib/slop/host.mjs';
+import { hostWrite, openHolds, slopHolds, slopChecks, slopSeries } from '../engine/lib/slop/host.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { locReport } from '../engine/lib/slop/loc.mjs';
 import { sweep } from '../engine/lib/slop/sweep.mjs';
-import { tickSlop, dailyReport } from '../engine/lib/slop/daily.mjs';
+import { tickSlop, dailyReport, digestRow } from '../engine/lib/slop/daily.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -23,6 +23,7 @@ import { resolveShim } from '../engine/lib/paths.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const fwd = p => p.split(path.sep).join('/');
+const openBlocks = (state, branch, o) => openHolds(state, o).find(h => h.branch === branch)?.blocks ?? [];
 /** project.json for norn under META_ROOT = root: its state is <root>/state/kestrel */
 function projectFile(root, repo) {
   const f = path.join(root, 'project.json');
@@ -182,6 +183,35 @@ test('waiver WVR-n: owner or controller (a check-in only applying an answered Q,
   assert.deepEqual(openBlocks(state, 'feat/x'), [], 'a fingerprint waiver clears it');
   hostWrite(state, { type: 'check', branch: 'feat/x', base: 'b', head: 'h2', hash: 'r1', blocks: [], findings: [] });
   assert.equal(slopHolds(state)['feat/x'], undefined, 'a clean check drops the hold');
+});
+
+// a landed branch is never checked again, so no clean check drops its hold: one branch's 283 blocks (87 findings) stood in the red badge and as "HELD by slop" for 18 days after its PR merged
+test('a hold ends with its branch: its lane archived, or its work on main since the check - the digest and the report name the branches still held, a finding once; the daily drops the ended holds', () => {
+  const state = mkTmp('meta-slop-over-'), repo = path.join(path.dirname(path.dirname(state)), 'repo'), at = h => new Date(Date.parse('2026-11-08T00:00:00Z') + h * 3600e3);
+  const rec = (h, ev) => record(state, ev, { views: false, now: () => at(h) });
+  const lane = (name, data = {}) => rec(0, { kind: 'lane', ev: 'create', by: 'controller', data: { name, ...data } });
+  const hold = (h, branch, of, ...lines) => { const blocks = lines.map(line => ({ rule: 'R2', level: 'BLOCK', file: 'engine/a.mjs', line, msg: '`norn beat` is not a norn command', fp: `fp-${branch}`, new: true }));
+    hostWrite(state, { type: 'check', branch, lane: of, base: 'b', head: 'h', hash: 'r1', at: at(h).toISOString(), blocks, findings: blocks }); };
+  const dlv = (branch, of) => rec(0, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane: of, delivers: 'x', tip: 'h' } }).id;
+  for (const n of ['open', 'gone', 'on-main', 'again', 'landed', 'dropped', 'next']) lane(n);
+  lane('by-branch', { branch: 'feat/by-branch' });
+  hold(1, 'feat/open', 'open', 3, 9);
+  hold(1, 'feat/gone', 'gone', 3); hold(1, 'feat/by-branch', null, 3);   // a check run by hand stores no lane: the lane record names the branch
+  for (const n of ['gone', 'by-branch']) rec(2, { kind: 'lane', ev: 'archive', id: `L:${n}`, by: 'owner', data: { why: 'over', override: 'a test' } });
+  hold(1, 'feat/on-main', 'on-main', 3); hold(6, 'feat/again', 'again', 3);   // again: checked after the scan, which saw the work before it
+  const landed = dlv('feat/landed', 'landed'), dropped = dlv('feat/dropped', 'dropped'), next = dlv('feat/next', 'next'), merge = (h, id) => rec(h, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'pr', pr: 7, tip: 'h' } });
+  hold(1, 'feat/landed', 'landed', 3); merge(2, landed);                       // its branch was deleted at the merge: the scan has no row of it
+  hold(1, 'feat/dropped', 'dropped', 3); rec(2, { kind: 'deliverable', ev: 'drop', id: dropped, by: 'owner', data: { why: 'not wanted' } });
+  merge(2, next); hold(3, 'feat/next', 'next', 3);                             // its next stage, checked after the merge
+  const ref = (name, merged) => ({ name, local: { sha: 'h' }, remote: null, ahead: merged ? 0 : 1, behind: 0, merged, how: merged ? 'on main' : null });
+  fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: at(5).toISOString(), main: 'main', refs: [ref('feat/open', false), ref('feat/on-main', true), ref('feat/again', true), ref('feat/next', false)], worktrees: [], runs: {} }));
+  const now = Date.parse('2026-11-08T12:00:00Z');
+  assert.equal(digestRow(state, now).line, 'slop: no daily report yet; HELD by slop: feat/open, feat/again, feat/next (norn slop check / a waiver)');
+  fs.mkdirSync(repo); git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't');
+  writeTree(repo, { 'a.txt': 'a\n' }); git(repo, 'add', '-A'); gitAt(repo, '2026-11-08T00:00:00Z', 'commit', '-q', '-m', 'a');
+  const md = fs.readFileSync(dailyReport({ repo, state, now, tool: NO_TOOL }).file, 'utf8');
+  assert.match(md, /^## Held by slop: 3; .*\n\n- feat\/open: 1 open BLOCK \(R2\)\n- feat\/again: 1 open BLOCK \(R2\)\n- feat\/next: 1 open BLOCK \(R2\)$/m);
+  assert.deepEqual(Object.keys(slopHolds(state)), ['feat/open', 'feat/again', 'feat/next'], 'the ended holds left the file');
 });
 
 test('run end: a fake lane run that ends DONE with a BLOCK finding is resumed ONCE with the list; its merge is refused until waived or fixed', async () => {

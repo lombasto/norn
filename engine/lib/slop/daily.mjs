@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { locReport, num, delta } from './loc.mjs';
 import { CLASSES, APART } from './classes.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
-import { hostWrite, slopReport, slopDir, slopHolds, openBlocks, findingLine, meterSeries, slopChecks, slopLandings, slopSeries } from './host.mjs';
+import { hostWrite, slopReport, slopDir, openHolds, findingLine, meterSeries, slopChecks, slopLandings, slopSeries } from './host.mjs';
 import { activeWaivers } from './waivers.mjs';
 import { spawnOutside } from '../jobguard.mjs';
 import { slopOn } from '../policy.mjs';
@@ -153,8 +153,7 @@ export const slopResumes = (state, now = Date.now()) => readEvents(recordsFile(s
 export function dailyReport({ repo, state, now = Date.now(), own = null, main = 'main', remote = 'origin', projectDir = null, rules = null, tool }) {
   const home = own ? inDir(repo, own.subdir) : repo;
   const day = today(now), loc = locReport(home, { since: today(now - 7 * 864e5), until: day }), sw = sweep(repo, { state, now, own });
-  const holds = Object.entries(slopHolds(state)).map(([branch]) => ({ branch, blocks: openBlocks(state, branch, { now }) })).filter(h => h.blocks.length)
-    .map(h => ({ branch: h.branch, open: h.blocks.length, rules: [...new Set(h.blocks.map(b => b.rule))].join(' ') }));
+  const holds = openHolds(state, { now }).map(h => ({ branch: h.branch, open: h.blocks.length, rules: [...new Set(h.blocks.map(b => b.rule))].join(' ') }));
   const tip = mainTip(repo, { main, remote });
   const landed = landedUnchecked({ repo, state, to: tip, since: slopReport(state)?.main ?? null, own, projectDir, rules, ...(tool ? { tool } : {}) });
   // slop-meter S1: the meter at the head the lines were counted at; a meter that throws is said in the report and the line, and the
@@ -223,7 +222,7 @@ export function tickSlop(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
 /** the ONE digest row: the last daily line + the branches slop holds now */
 export function digestRow(state, now = Date.now()) {
   const rep = slopReport(state);
-  const held = Object.keys(slopHolds(state)).filter(b => openBlocks(state, b, { now }).length);
+  const held = openHolds(state, { now }).map(h => h.branch);
   const m = missedOf(state), dead = m && !(Date.parse(rep?.at) > Date.parse(m.since)) ? `; slop daily: ${m.n} start(s) since ${m.since} wrote no report (norn slop daily by hand shows why)` : '';
   if (!rep && !held.length && !dead) return null;
   return { id: 'slop', line: `${rep ? rep.line : 'slop: no daily report yet'}${dead}${held.length ? `; HELD by slop: ${held.join(', ')} (norn slop check / a waiver)` : ''}` };

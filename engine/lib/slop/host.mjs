@@ -1,6 +1,7 @@
 // META-SLOP-A (REVIEW-FABLE 2.5 "he returns data, Norn writes"): the ONE writer of SloppaChoppa. The checks, the line counts and
 // the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/ (hostRate the owner's thumbs):
-//   holds.json   { [branch]: { lane, run, base, head, at, blocks, resumed? } } - a branch with BLOCK findings; the merge waits on it
+//   holds.json   { [branch]: { lane, run, base, head, at, blocks } } - a branch whose last check had BLOCK findings; read through openHolds, which leaves out
+//                the ones that are over (branchOver); a clean check drops an entry, the daily the ended ones
 //   series.json  { days: { YYYY-MM-DD: { loc, sweep, meter?, structure? } } } - the daily points (trends); a day no daily ran is filled from git
 //                ({ loc, structure?, filled: true }); structure (RM-42 S2): the functions over each cap, the summed excess, the files over the file cap
 //   landings.jsonl one point per landing on main { sha, day, branch, item, subject, code_net, tests_net, moves } (S4: which merge moved it; S2: moves by kind)
@@ -15,6 +16,11 @@ import path from 'node:path';
 import { atomicWrite } from '../atomic.mjs';
 import { readText } from '../fsnap.mjs';
 import { jsonLines, appendLines, appendLinesAsync } from '../jsonl.mjs';
+import { loadState, homeOf, laneIdIn } from '../records.mjs';
+import { loadDeliverables } from '../deliverables.mjs';
+import { readBranches } from '../branches.mjs';
+import { landedOf, lastEv } from '../dlvmerge.mjs';
+import { placeOf } from '../advisory.mjs';
 import { activeWaivers, covers } from './waivers.mjs';
 import { explainOf } from './check.mjs';
 import { originOf } from './classes.mjs';
@@ -41,11 +47,34 @@ export const meterSeries = state => Object.entries(slopSeries(state).days).filte
 
 /** the blocks no active waiver covers */
 export const unwaived = (state, blocks, { now = Date.now() } = {}) => { const ws = activeWaivers(state, now); return blocks.filter(b => !ws.some(w => covers(w, b))); };
-/** the BLOCK view (holds.json: the dashboard, the digest, the daily): a held branch's last check's blocks no active waiver covers.
- * Never a merge gate - the door (door.mjs) reads the stored check of the head it merges */
-export function openBlocks(state, branch, { now = Date.now() } = {}) {
-  const h = slopHolds(state)[branch];
-  return h ? unwaived(state, h.blocks, { now }) : [];
+// A BLOCK asks for a fix on its branch or a waiver, and either can change something only while the branch may still merge. A landed branch is never
+// checked again, so no clean check drops its hold: one branch's 283 blocks, let in by a one-day waiver, stood on the Slop page, in the red badge and as
+// "HELD by slop" for 18 days after its PR merged.
+/** what says that a branch is over, from the files: the records, the deliverables, the tick's branch scan (the dashboard hands in its lane world, which has the same names) */
+export function branchFacts(state) {
+  const b = readBranches(state);
+  return { home: homeOf(state), items: loadState(state).items, dlvs: loadDeliverables(state), git: b?.at ? { at: b.at, branches: b.refs ?? [] } : null };
+}
+/** branchFacts -> (branch, { lane, at }: its hold or its stored check) -> true: its lane is archived, or since that check its work came to main (the scan found it there, its
+ *  deliverable landed) or was dropped. Its lane = the one whose record names the branch, else the one the check was stored with. What no file answers ends nothing */
+export function branchOver({ home, items, dlvs, git }) {
+  const lanes = Map.groupBy(Object.values(items).filter(i => i.kind === 'lane' && i.data?.branch), l => l.data.branch), merged = new Set((git?.branches ?? []).filter(r => r.merged).map(r => r.name));
+  const ends = Map.groupBy(Object.values(dlvs).filter(d => d.state === 'dropped' || landedOf(d)), d => d.data.branch), endedAt = d => { const e = lastEv(d, ['merged', 'supersede', 'drop']); return e.data?.merged_at ?? e.ts; };
+  return (branch, { lane, at }) => {
+    const since = t => Date.parse(t) >= Date.parse(at);
+    return (lanes.get(branch) ?? [items[laneIdIn(lane, home?.id)]]).every(l => l?.state === 'archived') || (merged.has(branch) && since(git.at)) || (ends.get(branch) ?? []).some(d => since(endedAt(d)));
+  };
+}
+// the stored blocks repeat a finding at every line it stands on (87 findings of one branch were 283 blocks): one finding, with every place
+const once = blocks => [...Map.groupBy(blocks, b => b.fp).values()].map(([b, ...more]) => (more.length
+  ? { ...b, places: [...new Map([b, ...more].flatMap(x => x.places ?? [placeOf(x.file, x.line)]).map(p => [JSON.stringify(p), p])).values()] } : b));
+/** the BLOCK view every reader shares (the dashboard, the digest, the daily): the branches still held, [{ branch, lane, run, blocks }] - each finding of a branch's last check once,
+ *  less the waived ones. Never a merge gate: the door (door.mjs) reads the stored check of the head it merges */
+export function openHolds(state, { facts = null, now = Date.now() } = {}) {
+  const held = Object.entries(slopHolds(state));
+  if (!held.length) return [];
+  const over = branchOver(facts ?? branchFacts(state));
+  return held.filter(([branch, h]) => !over(branch, h)).map(([branch, h]) => ({ branch, lane: h.lane, run: h.run, blocks: once(unwaived(state, h.blocks, { now })) })).filter(h => h.blocks.length);
 }
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
 export const slopChecks = state => jsonLines(readText(checksFile(state)));
@@ -115,7 +144,7 @@ function writeLandings(state, points, rebuild) {
  *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings, voice_reads?, voice_routed? } -> one line in checks.jsonl
  *         (the new findings of every level) + the branch's hold set (blocks) or dropped (none); -> { open, check }
  *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep, meter?, structure? }), fill? ({ day: point } from git: a day with no point gets
- *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files
+ *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files; the holds that are over leave holds.json
  *  landings { points, rebuild? } -> one line per point whose sha is not stored yet in landings.jsonl -> { added }; rebuild: the file is
  *         these points (RM-42 S2: the stored points measured again from git, each with its moves)
  *  outcome { branch, lane?, run?, head (the unfixed head), fix? (the autofix commit), action, findings } -> one line per finding in
@@ -145,6 +174,8 @@ export function hostWrite(state, payload) {
     for (const [d, p] of Object.entries(payload.fill || {})) s.days[d] = fillDay(s.days[d], p);
     s.days[payload.day] = payload.point;
     writeJ(path.join(dir, 'series.json'), s);
+    const held = Object.entries(slopHolds(state)), over = branchOver(branchFacts(state)), stay = held.filter(([b, h]) => !over(b, h));
+    if (stay.length < held.length) writeJ(holdsFile(state), Object.fromEntries(stay));
     return { file: path.join(dir, 'REPORT.md') };
   }
   if (payload.type === 'landings') return writeLandings(state, payload.points, !!payload.rebuild);
