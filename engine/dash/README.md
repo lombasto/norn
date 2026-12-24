@@ -108,7 +108,8 @@ setup --apply` beside it) is taken the same way. No restart.
   A new project's first task and setup gaps on top.
   Planned (lanes-planned S3) = roadmap items with work left and no run queued or running, in the roadmap's order (horizon now, next, none,
   later): horizon now drawn, the others folded one line each with its count; a row is the item's chip (opens it in the Roadmap), its title,
-  its lanes as `L:` chips, its next stage and why it has not started. No strip, track or action: it is not a lane yet.
+  its lanes as `L:` chips, its next stage and why it has not started (the state of a lane open for it, else the lane that ran it
+  last). No strip, track or action: it is not a lane yet.
 - Runs: every running, queued and recent run as a tree (main session + subagents, Codex runs), tokens and context from the transcripts.
   Running first (newest start first), then queued, then ended (latest end first). Columns `ran` (start to end, or to now while it
   runs; `queued for` on a queued run) and `ended` (how long ago). Chips filter by state (running / queued / finished / failed),

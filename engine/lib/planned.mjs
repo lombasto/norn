@@ -7,10 +7,11 @@ import { laneNameIn } from './records.mjs';
 // the horizon's rank: now, next, none (or a word the roadmap does not know), later
 const HZ = { now: 0, next: 1, later: 3 }, rank = h => HZ[h] ?? 2;
 const OPEN = s => !['shipped', 'dropped'].includes(s), firstWord = k => String(k).trim().split(/\s+/)[0];
-// why a startable item has not started, from its lanes: a lane with a live record says its state (idle, parked, ...) first, then an
+// why a startable item has not started, from its lanes: an open lane says its state (idle, ...) first; when every one is through, or there is none, the lane that
+// ran the item last is named ("no lane yet" stood on an item two lanes had built, "lane a/x is away" of a lane this home had taken over and finished); then an
 // archived one, then a link no record answers; no lane at all is the common case (the first run makes one)
-const laneWhy = ls => { const live = ls.find(l => l.state && l.group !== 'archived'), arch = ls.find(l => l.group === 'archived');
-  return !ls.length ? 'no lane yet' : live ? `lane ${live.lane} is ${live.state}` : arch ? `lane ${arch.lane} is archived` : `lane ${ls[0].lane} has no record`; };
+const laneWhy = (ls, last) => { const over = l => ['old', 'archived'].includes(l.group), l = ls.find(l => l.state && !over(l)) ?? (last && ls.every(over) ? null : ls.find(l => l.state) ?? ls[0]);
+  return l ? `lane ${l.lane} ${l.state ? `is ${l.state}` : 'has no record'}` : last ? `last ran on lane ${last}` : 'no lane yet'; };
 
 /** the declared stages of a derived item that are still open (no run carried them), in the declared order: the first one is the item's next, here, in its why
  *  (roadmap.mjs derive) and for `norn road next` */
@@ -53,9 +54,9 @@ export function plannedRows(items, { lanes = [], here = null } = {}) {
     const { key, left } = nextStage(i);
     if (!left && !['planned', 'idea'].includes(i.status)) return;
     const ls = [...new Set([...stageLanes(i, here).keys(), ...linkedLanes(i, here)])].map(l => { const s = byLane.get(l); return { lane: l, group: s ? s.group : 'no record', state: s?.state ?? null }; });
-    const waits = ['waiting', 'parked'].includes(i.status);
+    const waits = ['waiting', 'parked'].includes(i.status), last = (i.stages || []).filter(x => x.run && x.lane).reduce((m, x) => (m && !(x.ts > m.ts) ? m : x), null);
     rows.push({ at, item: i.id, title: i.title ?? '', parent: i.parent ?? null, horizon: i.horizon ?? null, rev: i.rev ?? null, status: i.status, stage: key, left,
-      lanes: ls.map(({ lane, group }) => ({ lane, group })), reason: waits ? `waits: ${i.why}` : laneWhy(ls), startable: !waits });
+      lanes: ls.map(({ lane, group }) => ({ lane, group })), reason: waits ? `waits: ${i.why}` : laneWhy(ls, last && laneNameIn(`L:${last.lane}`, here)), startable: !waits });
   });
   rows.sort((a, b) => rank(a.horizon) - rank(b.horizon) || a.at - b.at);
   const first = rows.findIndex(r => r.startable);

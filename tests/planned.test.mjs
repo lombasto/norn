@@ -52,6 +52,14 @@ test('each lane link carries its lane\'s group, archived, or no record; the reas
     [[{ lane: 'a/z', group: 'away' }], 'lane a/z is away']]);
 });
 
+// 23 December: "no lane yet" on an item whose first stage two lanes had built, and "lane a/x is away" of a lane this home had taken over and finished
+test('an item with no lane open for it names the lane that ran it last, not "no lane yet" and not a lane that is through', () => {
+  const at = (key, lane, day) => ({ ...ran(key, lane), ts: `2030-01-0${day}T12:00:00.000Z` }), stages = [at('S1', 'x', 2), at('S1', 'y', 4), at('S0', 'a/z', 3), plan('S2 the rest')];
+  const why = (links, lanes) => plannedRows([item('RM-1', { status: 'started', links, stages })], { lanes, here: 'b' }).map(r => r.reason), old = { lane: 'a/z', state: 'away', group: 'old' }, gone = { lane: 'x', state: 'archived', group: 'archived' };
+  assert.deepEqual([why([], []), why(['lane:a/z', 'lane:x'], [old, gone])], [['last ran on lane y'], ['last ran on lane y']]);
+  assert.deepEqual([why(['lane:a/z', 'lane:w'], [old, { lane: 'w', state: 'idle', group: 'waiting' }]), why(['lane:new'], [])], [['lane w is idle'], ['lane new has no record']], 'one that is open, or not made yet, says so');
+});
+
 test('order: horizon now, next, none, later, then the input order; place from 1', () => {
   const hz = ['later', null, 'next', 'now', 'next', 'soon', 'now', null];
   const rows = plannedRows(hz.map((h, n) => item(`RM-${n}`, { horizon: h })));
