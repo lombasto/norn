@@ -228,7 +228,7 @@ test('nested loads: a CLAUDE.md a run got when it first read in its folder is a 
     return r.id; };
   const a = run('n1', '2026-11-13T09:00:00Z', [got(NEST, '10:03'), got(NEST, '10:30')]);   // sent again after a compaction: one load
   run('n2', '2026-11-13T09:01:00Z', [got(NEST, '10:03', { isSidechain: true }), got(path.join(h.cwd, 'CLAUDE.md'), '10:04')]);   // a subagent's own; one it had from the start
-  run('n3', '2026-11-13T09:02:00Z', [got(NEST, '10:03')], false);
+  run('n3', '2026-11-13T09:02:00Z', [got(path.join(h.cwd, 'api', 'CLAUDE.md'), '10:02', { isSidechain: true }), got(NEST, '10:03')], false);   // live: from the tail of its scan
   const rebuild = () => standingRuns(st, { executors: {} }, { projectsDir: pdir, now: Date.parse('2026-11-13T12:00:00Z'), days: 7, store: openStore(st), inventory: inv });
   const its = standingSummary(rebuild()).items.worker;
   assert.deepEqual([its.runs, its.nested], [3, [{ name: NEST, tokens: tokensOf(TEXT), loaded_in: 2 }]]);

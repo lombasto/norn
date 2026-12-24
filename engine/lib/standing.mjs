@@ -258,7 +258,9 @@ const ctok = c => (typeof c === 'string' ? tokensOf(c) : Array.isArray(c) ? c.re
   : b?.type === 'image' ? IMAGE_TOKENS : tokensOf(JSON.stringify(b ?? ''))), 0) : c ? tokensOf(JSON.stringify(c)) : 0);
 // WORK-SIZING S1: the MAIN chain's requests too - reqs = the context of each (usageCtx), uses = [request #, tool, path or command] of
 // each tool use - so sizing.mjs finds the first edit and the commits from this one tailed pass (no second read of the transcript)
-const traceInit = () => ({ seen: new Map(), e: [], items: [], tools: {}, reads: {}, cmds: {}, max: null, reqs: [], uses: [] });
+const traceInit = () => ({ seen: new Map(), e: [], items: [], tools: {}, reads: {}, cmds: {}, max: null, reqs: [], uses: [], nested: [] });
+// a folder's CLAUDE.md, sent when the main chain first read a file there (a side chain's is its own) -> [its path, its tokens] | null
+const nestedLoad = j => (j.attachment?.type === 'nested_memory' && !j.isSidechain ? [j.attachment.path, tokensOf(j.attachment.content?.content)] : null);
 // runs-look S1: what a shell / Grep / Glob result's item names - its command (cmdLine) or its pattern and path, never its output
 const cmdOf = (name, i = {}, key) => name === 'Bash' || name === 'PowerShell' ? cmdLine(i.command, key) : name === 'Grep' || name === 'Glob' ? [name, i.pattern, i.path].filter(Boolean).join(' ').slice(0, 100) : null;
 const useArg = (name, i = {}) => (name === 'Bash' || name === 'PowerShell' ? String(i.command ?? '').slice(0, 400) : i.file_path ?? i.notebook_path ?? i.path ?? null);
@@ -293,7 +295,10 @@ function onTrace(c, j) {
       put('tool:' + key, n, ...(key === 'Read' && c.reads[b.tool_use_id] ? c.reads[b.tool_use_id] : c.cmds[b.tool_use_id] ? [c.cmds[b.tool_use_id]] : []));
       if (!c.max || n > c.max.tokens) c.max = { tool: key, tokens: n, at: c.e.length };
     }
-  } else if (j.type === 'attachment' && j.attachment?.content) put('injected', ctok(j.attachment.content));
+  } else if (j.type === 'attachment' && j.attachment?.content) {
+    const sent = nestedLoad(j); if (sent) c.nested.push([Date.parse(j.timestamp), ...sent]);
+    put('injected', ctok(j.attachment.content));
+  }
 }
 /** the trace of one transcript (tailed: only appended lines are parsed again) -> { e, items, max } | null */
 export function transcriptTrace(file, cache = new Map()) {
@@ -302,14 +307,15 @@ export function transcriptTrace(file, cache = new Map()) {
   return r ? r.c : null;
 }
 const entries = (file, cache) => transcriptTrace(file, cache)?.e ?? null;
-/** the cache reads + output + turns of a transcript (and its subagents' reads / output) since t0 (ms; NaN = all) */
+/** the cache reads + output + turns of a transcript (and its subagents' reads / output) since t0 (ms; NaN = all), nested: { path: tokens }
+ *  of the files its main chain got when it first read in their folder */
 export function scan(file, t0, cache) {
-  const e = entries(file, cache);
-  if (!e) return null;
-  const mine = e.filter(([t]) => !Number.isFinite(t0) || !Number.isFinite(t) || t >= t0);
+  const tr = transcriptTrace(file, cache);
+  if (!tr) return null;
+  const since = ([t]) => !Number.isFinite(t0) || !Number.isFinite(t) || t >= t0, mine = tr.e.filter(since);
   let cr = mine.reduce((n, x) => n + x[1], 0), out = mine.reduce((n, x) => n + x[4], 0);
   for (const f of subFiles(file)) for (const [t, x, , , o] of entries(f, cache) || []) if (!Number.isFinite(t0) || t >= t0) { cr += x; out += o; }
-  return { cache_read: cr, output: out, turns: mine.length };
+  return { cache_read: cr, output: out, turns: mine.length, nested: Object.fromEntries(tr.nested.filter(since).map(([, p, n]) => [p, n])) };
 }
 /** the Claude transcript of a run (its end / start record, else found by its session id) or null */
 export function runTranscript(r, o = {}) {
@@ -344,7 +350,7 @@ const REC_KEYS = ['role', 'family', 'executor', 'agent', 'profile', 'resumed', '
  * One run (a records fold item) -> { id, role, family, executor, agent, profile, resumed, model, version, day (this PC's), created, live, turn1, startup,
  * create1, cache_read, turns, src, items (its item set: ctxitems itemsOf; null = no split, e.g. Codex), calls (main chain, toolsUsed), used (calls
  * by key, subagents included: useOf), unit_usd (the $ of one standing token through the run), nested (the files it got when it first read in
- * their folder, so far for a live run: useOf), transcript }
+ * their folder: useOf; a live run's so far, from the tail of its scan), transcript }
  * o: { projectsDir, codexDir, cache (tail Map), memo (ended runs), project, store (ctxitems openStore: an ended run on record is never read
  * again; one measured here is recorded), inventory (ctxitems inventoryOf: the items' sources) }
  */
@@ -376,10 +382,10 @@ export function measureRun(r, o = {}) {
     const s = fin ? null : file ? scan(file, t0, cache) : null;
     const turns = fin ? (readJson(d.final)?.num_turns ?? null) : s?.turns ?? null;
     const mandatory = [d.brief, ...(base.role === 'checkin' ? o.project?.rules_read_whole || [] : [])];   // the prompt file; a check-in's rules read whole
-    const sofar = file ? useOf(file, t0, head?.usage.context ?? 0, cache) : null, use = live ? null : sofar;
+    const use = !live && file ? useOf(file, t0, head?.usage.context ?? 0, cache) : null;
     v = { ...base, model: head?.model ?? base.model, version: head?.version ?? null, turn1: head?.usage.context ?? null, startup: head ? startupOf(file, mandatory, { since }) : null, create1: head?.usage.cache_create ?? null,
       cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null, turns, src: fin ? 'end' : s ? 'transcript' : null,
-      items: itemsOf(head, { inventory: o.inventory }), calls: use?.calls ?? null, used: use?.used ?? null, unit_usd: use?.unit_usd ?? null, nested: sofar?.nested ?? null, transcript: file };
+      items: itemsOf(head, { inventory: o.inventory }), calls: use?.calls ?? null, used: use?.used ?? null, unit_usd: use?.unit_usd ?? null, nested: (use ?? s)?.nested ?? null, transcript: file };
   }
   if (!live && o.store) o.store.put({ run: r.id, set: v.items ? setHash(v.items) : null, ...Object.fromEntries(REC_KEYS.map(k => [k, v[k]])) }, v.items);
   if (!live && o.memo) o.memo.set(mk, v);
@@ -494,7 +500,7 @@ function useOf(file, t0, P, cache) {
     const row = priceOf(m.model), u = m.usage, rd = Math.min(P, num(u.cache_read_input_tokens));
     usd += rd * row.cache_read / M + (P - rd) * (num(u.cache_creation_input_tokens) > 0 ? writeUsd(row, u) : row.input / M);
   };
-  const onSent = j => { if (j.attachment?.type === 'nested_memory' && !j.isSidechain) nested[j.attachment.path] = tokensOf(j.attachment.content?.content); };
+  const onSent = j => { const x = nestedLoad(j); if (x) nested[x[0]] = x[1]; };
   const read = (f, main) => {
     let text; try { text = fs.readFileSync(f, 'utf8'); } catch { return false; }   // gone or locked: the main file -> no use measured (null); a subagent file -> its calls are not counted
     for (const l of text.split('\n')) {
