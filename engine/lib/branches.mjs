@@ -63,8 +63,7 @@ export function branchState(f, { now = Date.now(), staleDays = STALE_DAYS } = {}
   const ago = Number.isFinite(days) ? `${Math.floor(days)} d` : 'long';
   if (f.live) return { state: 'in progress', why: typeof f.live === 'string' ? f.live : 'a run is running or queued on it' };
   if (f.empty) return emptyState(f.lane);
-  if (f.merged) return open && !old ? { state: 'merged', why: `its work is on main; lane ${f.lane.name} is still ${f.lane.state}` }
-    : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : f.lane ? `, lane ${f.lane.name} archived` : ', no open lane'}: prunable` };
+  if (f.merged) return mergedState(f.lane, { open, old, ago });
   if (f.dropped && !f.landed) return { state: 'stale', why: `ruled dropped (${f.dropped.dec}): ${f.dropped.why}` };
   if (f.lost) return { state: 'lost', why: f.lost };
   if (f.landed) return { state: open ? 'merged' : 'stale', why: `it landed (${f.landed.words}); ${f.dropped ? 'what git still counts off main was ruled dropped' : 'git counts its commits off main (squashed)'}` };
@@ -80,6 +79,9 @@ export const APART = 'shares no commit with main, so no pull request can carry i
 // its last commit is one of main's, so its age says nothing of the lane; nor does git say whether main took commits of it by a fast-forward or it never had one
 const emptyState = l => (l?.state === 'active' ? { state: 'in progress', why: `nothing on it yet that main lacks; lane ${l.name} is active` }
   : { state: 'stale', why: `nothing on it that main lacks, ${l ? `lane ${l.name} ${l.state}` : 'no open lane'}: prunable` });
+// its work is on main: an open lane keeps it while its last commit is young
+const mergedState = (l, { open, old, ago }) => (open && !old ? { state: 'merged', why: `its work is on main; lane ${l.name} is still ${l.state}` }
+  : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : l ? `, lane ${l.name} archived` : ', no open lane'}: prunable` });
 const ORDER = Object.fromEntries(BRANCH_STATES.map((s, i) => [s, i]));
 /** in progress first, then awaiting merge, unknown, lost, stale, merged; newest commit first inside a state */
 export const sortBranches = rows => rows.sort((a, b) => ORDER[a.state] - ORDER[b.state] || (b.last ?? 0) - (a.last ?? 0) || String(a.name).localeCompare(String(b.name)));
