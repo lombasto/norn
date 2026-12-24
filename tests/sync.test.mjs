@@ -395,7 +395,7 @@ test('norn sync status: one row per home; exit 1 naming home b when its heartbea
 
 // "our mail unread there 112" and 112 lines "broken: ..." while 97 of the 112 were delivered there, only not acknowledged, and the sync worked; "holds mail 2451 of our 2451" counted log entries
 test('norn sync status: mail another home has not acknowledged is called that, the unread ones apart, each on a `late:` line; the exit code stays 1', () => {
-  const { a, b } = mailHomes(), now = Date.now(), old = { now: () => new Date(now - 40 * 60000) };
+  const { a, b } = mailHomes(), now = Date.now(), old = { now: () => new Date(now - 40.5 * 60000) };   // half a minute over: a record is stamped a second after the other home's newest event
   const mail = subject => record(a.st, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller@a', to: 'role:controller@b', subject, body: 'x' } }, old).id;
   const taken = mail('one'); fs.copyFileSync(path.join(a.st, 'mail.jsonl'), path.join(b.st, 'homes', 'a', 'mail.jsonl'));
   record(b.st, { kind: 'mail', ev: 'deliver', id: taken, by: 'controller', data: { via: 'cli' } }, old); fs.copyFileSync(path.join(b.st, 'mail.jsonl'), path.join(a.st, 'homes', 'b', 'mail.jsonl'));

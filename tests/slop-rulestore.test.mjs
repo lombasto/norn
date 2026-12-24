@@ -56,7 +56,7 @@ test('S3 row 1: a file changed outside Norn shows the notice on its rows; Accept
   await act(f, { act: 'found' });
   const was = ovText(dir), edited = JSON.stringify({ ...JSON.parse(was), K16: { level: 'TREND' } }, null, 2) + '\n';
   fs.writeFileSync(ovFile(dir), edited);
-  const part = await rulesPart(f), at = fs.statSync(ovFile(dir)).mtime.toISOString();
+  const part = await rulesPart(f), at = new Date(fs.statSync(ovFile(dir)).mtimeMs).toISOString();
   assert.deepEqual(part.files.notices, [{ file: 'overrides.json', at, rules: ['K16'] }]);
   assert.deepEqual(part.files.edited.K16, { file: 'overrides.json', at }, 'the notice is on the rule\'s row, with the time of the edit');
   assert.equal(part.files.edited.K11, undefined, 'an entry the edit left alone has no notice');
