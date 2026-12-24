@@ -201,6 +201,10 @@ test('Per file: a file a run gets in its folder has its measured loads and token
   assert.match(html, /2 paragraphs older than 45 days and not confirmed/, 'the project\'s own limit');
   assert.doesNotMatch(html, /[^.\d]0 loads|~0 \/ day/); assert.match(html, /in a folder<\/b> <span class="mute">2 files · ~18\.3k tokens \/ day/);
   assert.match(html.match(/<tr id="ins-row-cx"[^]*?<\/tr>/)[0], /<span class="small mute">not measured<\/span>/); assert.doesNotMatch(html, /x 0 loads|= ~0 \/ day/);
+  // the group's own line said "opened 0x in 30 d" of a file every run in its folder gets, above the row that says "not measured"
+  const group = r => renderTab('context', { ...summary(), sub: 'file', rows: [r], parts_loading: false }).match(/<span class="mute">(1 file · [^<]*)<\/span>/)?.[1];
+  assert.deepEqual([group(rows[1]), group(rows[2]), group(row('ro', 'impl.md', 'role', 800, { role: 'worker', loads_day: 0 }))],
+    ['1 file · loads not measured', '1 file · opened 3x in 30 d', '1 file · 0 tokens / day'], 'only an on-demand file is opened; loads that were counted and were none are a true 0');
 });
 
 test('the loader: the summary alone for growth / check-ins; each role\'s items part for Per role; the files part for Per file; every list for the checks; keyed by sub', async () => {

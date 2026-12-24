@@ -62,13 +62,15 @@ export function filesOf(rows, show) {
 // the file changed in the 7 days, or a run loads it in more than one form); nothing counts its loads (null): how often a run opened it, or not measured
 const costWords = r => (fin(r.loads_day) ? `${tk(r.standing_tokens ?? r.tokens)} tokens · ${r.loads_day} loads/day · ${tk(perDay(r))} / day` : `${tk(r.tokens)} tokens · ${r.load === 'on-demand' ? `opened ${int(r.reads || 0)}x in 30 d` : 'loads not measured'}`);
 const NO_COST = r => (r.load === 'on-demand' && r.reads ? `opened ${int(r.reads)}x` : r.load === 'on-read' && !fin(r.loads_day) ? 'not measured' : null);
-// one group's blocks: sized by tokens per day; a group nothing loaded today (on demand) by size, and its line says how often a run opened one
+// one group's blocks: sized by tokens per day; a group with no such figure by size, and its line says why: on demand how often a run opened
+// one, a file whose loads nothing counts not measured
 function fmGroup(name, xs) {
   const live = xs.filter(r => r.exists);
   if (!live.length) return '';
   const sum = live.reduce((n, r) => n + perDay(r), 0), tsum = live.reduce((n, r) => n + (r.tokens ?? 0), 0) || 1, reads = live.reduce((n, r) => n + (r.reads || 0), 0);
+  const cost = sum > 0 ? `${tk(sum)} tokens / day` : live.every(r => r.load === 'on-demand') ? `opened ${int(reads)}x in 30 d` : live.some(r => !fin(r.loads_day)) ? 'loads not measured' : '0 tokens / day';
   const blk = r => `<button class="fmblk st-${esc(stOf(r))}" data-ins="${esc(r.id)}" style="flex-basis:${(100 * (sum > 0 ? perDay(r) / sum : (r.tokens ?? 0) / tsum)).toFixed(2)}%" title="${esc(`${r.name} · ${costWords(r)} · ${MAP_STATE[stOf(r)]}${r.findings ? ` · ${plural(r.findings, 'finding')}` : ''}`)}">${esc(r.name)}</button>`;
-  return `<div class="fmgroup"><div class="small">${name ? `<b>${esc(name)}</b> ` : ''}<span class="mute">${plural(live.length, 'file')} · ${sum > 0 ? `${tk(sum)} tokens / day` : `opened ${int(reads)}x in 30 d`}</span></div><div class="fmblocks">${live.map(blk).join('')}</div></div>`;
+  return `<div class="fmgroup"><div class="small">${name ? `<b>${esc(name)}</b> ` : ''}<span class="mute">${plural(live.length, 'file')} · ${cost}</span></div><div class="fmblocks">${live.map(blk).join('')}</div></div>`;
 }
 const MEASURED_ROLES = { chat: 'chat', checkin: 'check-ins', worker: 'workers', merge: 'merge runs' };
 function ctxFile(d, now) {
