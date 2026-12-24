@@ -12,6 +12,7 @@ import { fmtTime } from '../engine/dash/cells.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
+process.env.TZ = 'UTC';   // a row prints the reader's own times (cells.mjs fmtTime): pin the zone these expectations are written in
 class Text { constructor(d, w) { this._d = String(d); this.w = w; this.parentNode = null; } get data() { return this._d; } set data(v) { this._d = String(v); this.w.n++; } appendData(s) { this._d += s; this.w.n++; } get textContent() { return this._d; } }
 class El {
   constructor(tag, w) { this.tagName = tag.toUpperCase(); this.w = w; this.children = []; this.parentNode = null; this.dataset = {}; this.attrs = {}; this.className = ''; this.hidden = false; this.id = ''; this._html = ''; this.on = {}; this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; }
@@ -239,6 +240,18 @@ test('I2 his message in Q-n shows in the conversation tagged Q-n, the reply too'
   assert.equal(rows(h.ol).filter(r => /why not sqlite/.test(r.innerHTML)).length, 1, 'and the next read does not draw them again');
   h.view.side([QEV([SAY, REPLY], { resolved: true, closing: { who: 'checkin', text: REPLY.text, seq: 8 } })]);
   assert.ok(!rows(h.ol).some(r => r.dataset.key === 'q:Q-1:8'), 'a closed question\'s thread is not among the open threads');
+});
+
+// a chat line is drawn as it comes and no feed read draws it again: "session open again since 20:07" stood in the thread the next morning, with no day
+test('the day changes: every line of the day before gets its day, and a row that reads the same is left alone', async () => {
+  const real = Date.now, h = mk([LINES[0], LINES[1], { ts: T(2), kind: 'stop', why: 'idle' }]);
+  try {
+    Date.now = () => Date.parse(T(60)); await h.view.open('p'); h.view.event({ project: 'p', i: 3, line: { ts: T(61), kind: 'start' } }); h.view.event({ project: 'p', i: 4, line: { ts: T(62), kind: 'owner', text: 'go on' } });
+    const says = () => rows(h.ol).map(r => r.innerHTML.replace(/<[^>]+>/g, '').trim()), day = (...t) => ['the conversation starts · ' + t[0], `you · ${t[0]}hello`, `chat idle - stopped; session open again since ${t[1]} · ${t[0]}`, `you · ${t[1]}go on`];
+    assert.deepEqual(says(), day('10:00', '10:01'));
+    Date.now = () => Date.parse('2026-12-08T06:30:00.000Z'); h.view.day(); assert.deepEqual(says(), day('12-07 10:00', '12-07 10:01'));
+    const was = rows(h.ol); Date.now = () => Date.parse('2026-12-09T06:30:00.000Z'); h.view.day(); assert.deepEqual(rows(h.ol).map((r, i) => r === was[i]), [true, true, true, true], 'the day after: nothing to say anew');
+  } finally { Date.now = real; }
 });
 
 // cw-scroll B9 (RM-b-99, the owner 9 Dec: "controller chat always starts scrolled to the very beginning"): the view owns the scroll place.

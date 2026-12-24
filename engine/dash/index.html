@@ -615,10 +615,11 @@ const act = async (fn, okMsg) => { const by = S.by; S.by = null; $('#done').hidd
 const poked = createScheduler({ render: why => render(false, why), hidden: () => document.hidden }), sched = { ...poked, poke: why => { stale(); poked.poke(why); } };   // a poke = something changed: no read already out covers it
 liveTick(() => { strip.tick(); dayTurn(); });   // inbox-live S2: the page's one clock: the lines of a reply on its way, the strip's times (text only, it fetches nothing)
 // a time of the day is printed without its day (cells.mjs fmtTime), and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's.
-// One paint when this PC's day changes ('rec' paints whatever the reads say), held while a hand types or a box or setting has words nobody saved
+// One paint when this PC's day changes ('rec' paints whatever the reads say), held while a hand types or a box or setting has words nobody saved. The controller window is painted
+// too: "RULED FOR YOU TODAY DEC-575 ..." stood in it the next morning, and "session open again since 20:07" in its thread
 function dayTurn() {
   const day = new Date(Date.now()).toDateString(); S.day ??= day; if (day === S.day || typing() || S.setDirty || unsaved()) return;
-  S.day = day; S.setVersion = null; for (const k of ['all', 'rec']) sched.poke(k);
+  S.day = day; S.setVersion = null; for (const k of ['all', 'rec']) sched.poke(k); cwin.feedPoke(); cwin.inboxPoke(); chatView.day();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;

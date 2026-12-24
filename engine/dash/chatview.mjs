@@ -40,7 +40,7 @@ const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">co
  *  or redrawn (again: its marks only), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed,
  *  rolled () a line may have ended what the held status says waits (the window reads its feed: status() answers),
  *  opened () open() swapped in the fresh thread (CI-49044869201: the page paints its outbox again, a send made before the tail answered),
- *  watch (fn) -> a ResizeObserver calling fn (B9: a size change of the thread or the scroller) } -> { root, open, event, side, status, filter, sent, older, back, turns, project, last } */
+ *  watch (fn) -> a ResizeObserver calling fn (B9: a size change of the thread or the scroller) } -> { root, open, event, side, status, filter, sent, older, back, day, turns, project, last } */
 export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {}, rolled = () => {}, opened = () => {}, watch = fn => new globalThis.ResizeObserver(fn) } = {}) {
   const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
   const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = icon('up', 14) + '<span>older messages</span>';   // B12: the rows above, as "newest" points down
@@ -249,6 +249,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     root, turns, open, older, event, side: setSide,
     /** B9: put the scroll place back after the root was hidden or moved (it lost its offset): the window asks this when the chat shows again */
     back() { root.scrollTop = pin.end ? root.scrollHeight : pin.top; },
+    /** this PC's day changed (index.html dayTurn): a time of the day before is printed with its day, and no feed read draws the chat's own lines again. A row that reads the same is left alone */
+    day() { for (const r of [...rows.values()]) if (rowHtml(r.e) !== r.html) redraw(r.e); follow(); },
     get project() { return project; },
     /** the newest words (W1's minimized bar): the answer being written, else the newest row of the owner, the controller or Norn */
     get last() { if (stream) return stream.node.data + stream.buf; for (const li of kids().reverse()) { const e = rows.get(li.dataset?.key)?.e; if (e && WORDS.has(e.kind)) return e.text ?? ''; } return ''; },

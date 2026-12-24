@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record, roleAddr, KINDS, loadState } from '../engine/lib/records.mjs';
 import { renderStatus, stripPainter, renderVersion, keysOf, refetchFor, STRIP_FILES } from '../engine/dash/shell.mjs';
@@ -111,6 +112,23 @@ test('the browser: the page\'s clock draws the strip again, with no request', { 
     await pg.ev(`(() => { const now = Date.now.bind(Date); Date.now = () => now() + 3600e3; window.fetch = () => new Promise(() => {}); return true; })()`);   // an hour later, and nothing answers any more
     assert.ok(await pg.until(says('/check-in due since/'), 15000));
   } finally { await pg?.close(); await f.done(); }
+});
+
+// the shell's own lines run over fakes, with no browser: index.html's typing() and dayTurn, the one paint when this PC's day changes. after(ms, key): the clock
+// goes on, a key is pressed then or not, and the page's clock beats -> what it painted
+function shellDay({ box = null, words = false, dirty = false } = {}) {
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8'), cut = (a, z) => src.slice(src.indexOf(a), src.indexOf(z, src.indexOf(a)) + z.length);
+  let clock = Date.parse('2026-12-23T12:00:00Z'), painted = []; const S = { setDirty: dirty }, put = x => () => { painted.push(x); };
+  const turn = vm.runInNewContext([cut('const typing =', '};'), cut('function dayTurn()', '\n}'), 'dayTurn'].join('\n'), { S, document: { activeElement: box }, unsaved: () => words, sched: { poke: k => painted.push(k) },
+    cwin: { feedPoke: put("the window's feed"), inboxPoke: put('its panel') }, chatView: { day: put('its thread') }, Date: class extends Date { static now() { return clock; } } });
+  return { after(ms, key = false) { clock += ms; if (key) S.keyAt = clock; painted = []; turn(); return painted; } };
+}
+const NEXT_DAY = 36 * 3600e3, DAY_PAINT = ['all', 'rec', "the window's feed", 'its panel', 'its thread'];
+
+// "RULED FOR YOU TODAY DEC-575 ..." stood in the window the next morning, and "session open again since 20:07" in its thread: the page and the strip alone were painted
+test('the day changes: the page, its strip and the controller window (its feed, its panel, its thread) are painted, once', () => {
+  const p = shellDay();
+  assert.deepEqual([p.after(0), p.after(1000), p.after(NEXT_DAY), p.after(1000)], [[], [], DAY_PAINT, []]);
 });
 
 // a time of the day is printed without its day, and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's
