@@ -165,7 +165,7 @@ test('every branch on main, and the newest stage stopped or handed off with noth
   assert.deepEqual(at({ ...S2of('stopped', { head: BASE }), data: { lane: 'b', stage: 'S2', base: BASE } }, { dlv: { state: 'done', merges: [], superseded: { by: 'DLV-9', at: iso(NOW - 0.2 * DAY) } } }), shipped, 'the work of the item reached main after it by another deliverable');
   const cut = { ...S2of('stopped'), state: 'killed' }; cut.history = [cut.history[0], { ev: 'kill', ts: iso(NOW - 0.4 * DAY), by: 'controller', data: { why: 'a slot for lane y', intent: { kind: 'paused', hand: true } } }];
   assert.deepEqual(at(cut), shipped, 'a run stopped from outside says nothing of its stage');
-  for (const step of ['MERGE', 'resolve']) assert.deepEqual(at(ended('RUN-2', step, 'stopped', { start: 1, end: 0.4, head: BASE })), shipped, 'a merge step that found nothing left to do');
+  for (const step of ['MERGE', 'resolve', 'fix-ci', 'fix-main']) assert.deepEqual(at(ended('RUN-2', step, 'stopped', { start: 1, end: 0.4, head: BASE })), shipped, 'a run that only brings work to main and found nothing left to do');
   assert.deepEqual(at(S2of('stopped', { base: null }), { shas: { [HEAD]: true } }), shipped, 'an old run without its start on record, its commit on main');
 });
 
