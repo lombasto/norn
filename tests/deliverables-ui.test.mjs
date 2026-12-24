@@ -32,6 +32,16 @@ test('drawer: the merged line says which commit it names', () => {
   assert.equal(merged({ merged_how: 'equivalent', state_word: 'merged (equivalent)', merge_commit: null }), 'merged (equivalent)');
 });
 
+// a copy holds no native files, no question and no park reason (roadmap.mjs dlvCopyRow): 268 rows said "no native code" of code nobody had looked at, two parked ones "not parked" (23 December)
+test('drawer: another home\'s deliverable says what its copy holds, and offers no command this home cannot give', () => {
+  const copy = { id: 'DLV-a-9', project: 'kestrel', home: 'a', readonly: true, record_state: 'parked', state: 'done', target: 'main', at_target: false, ended: false, repo: '/r', branch: 'norn/a/x', lane: 'a/x', run: 'RUN-a-1', delivers: 'x', done_utc: '2026-11-05T12:00:00Z', days: 3, merges: [] };
+  const text = r => renderDeliverable(r, { now: NOW }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text(copy), /native not known park parked at home a /); assert.doesNotMatch(text(copy), /question|Move it|norn deliverables/);
+  assert.match(text({ ...copy, record_state: 'open' }), /park not parked /);
+  assert.match(text(row({ native: null })), /native not known /, 'no native globs, or a tip this repo lost: nobody can say either');
+  assert.match(text(row({ native: false })), /native no native code /);
+});
+
 test('lanes: the row draws its delivery fact\'s PR track (what the step is: tests/lane-state.test.mjs)', () => {
   const said = (tone, words, track) => [{ key: 'delivery', tone, words, track }];
   const lane = pageRow('gen', { state: 'landing', group: 'land', run: 'RUN-1', stage: 'S1', reason: 'RUN-1 done (S1): awaits its merge', who: 'Norn' },
