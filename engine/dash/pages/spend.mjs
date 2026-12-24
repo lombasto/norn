@@ -4,7 +4,7 @@
 // (/api/plan) and the advice cards. "Where the tokens went", "what each kind of work costs" and "API spend" are views of it, not pages
 // of their own. The advice icon at the top counts the open cards and opens them; Clear all keeps every setting (one decision each).
 // Data: /api/usage (engine/lib/cost.mjs per project) + the status strip (ctx.strip.usage: billing and the guard, machine-wide).
-import { esc, fin, dash, int, mTok, pct, plural, chip, exClass, projTag, guardChip, filterChips, fmtTime } from '../cells.mjs';
+import { esc, fin, dash, int, mTok, pct, plural, chip, exClass, projTag, guardChip, filterChips, fmtTime, noCost } from '../cells.mjs';
 import { bars, stack, meter } from '../widgets.mjs';
 import { closeBtn } from '../norn/assets.mjs';
 
@@ -26,11 +26,12 @@ export function adviceRow(i, ctx) {
 // API billing (lib/billing.mjs): no weekly limit - the Tokens view shows the last 24 h of spend against the daily $ cap instead
 // OVERVIEW-TRUTH (4): every figure names its scope - this spend is the whole machine's (every project; billing.mjs spendUsd), the
 // By lane view's API spend is one project's by lane (spendBreakdown), today = since local midnight
+const $24h = b => (b.live_runs || b.est_runs ? '~' : '') + $usd(b.usd);   // ~ = part of it is an estimate, here and in the project's own $
 function apiBurn(b) {
   const $ = v => `$${(Number(v) || 0).toFixed(2)}`, cap = fin(b.cap) && b.cap > 0 ? b.cap : null, over = cap !== null && b.usd >= cap;
   const c = over ? chip('bad', 'daily cap reached: no new Claude work') : cap === null ? chip('warn', 'no daily cap') : chip('ok', 'under the daily cap');
-  return `<div class="kv" id="burn-api"><span class="mute small">last 24 h, this machine (every project)</span><div><span class="big">${$(b.usd)}</span> <span class="mute">${cap === null ? 'spent' : `of the ${$(cap)} daily cap`}</span> ${c}${cap === null ? '' : meter(b.usd, cap, null, over || b.usd > cap * 0.8 ? 'hot' : '')}</div>
-     <span class="mute small">runs</span><div class="small" id="burn-api-parts">${$(b.ended_usd ?? b.usd)} from ${plural(b.runs, 'Claude run')} ended in the last 24 h (every project) · ${$(b.live_usd)} running${b.live_runs ? ` (${plural(b.live_runs, 'run')}, estimate)` : ''}${b.chat_turns ? ` · ${$(b.chat_usd)} dashboard chats` : ''}</div>
+  return `<div class="kv" id="burn-api"><span class="mute small">last 24 h, this machine (every project)</span><div><span class="big">${$24h(b)}</span> <span class="mute">${cap === null ? 'spent' : `of the ${$(cap)} daily cap`}</span> ${c}${cap === null ? '' : meter(b.usd, cap, null, over || b.usd > cap * 0.8 ? 'hot' : '')}</div>
+     <span class="mute small">runs</span><div class="small" id="burn-api-parts">${b.est_runs ? '~' : ''}${$(b.ended_usd)} from ${plural(b.runs, 'Claude run')} ended in the last 24 h (every project)${b.est_runs ? `, ${b.est_runs} by estimate` : ''}${b.no_cost_runs ? `, ${noCost(b.no_cost_runs)}` : ''} · ${$(b.live_usd)} running${b.live_runs ? ` (${plural(b.live_runs, 'run')}, estimate)` : ''}${b.chat_turns ? ` · ${$(b.chat_usd)} dashboard chats` : ''}</div>
      <span class="mute small">guard</span><div class="small mute">none weekly: API billing has no weekly limit${cap === null ? '. Set a daily cap in Settings (API daily cap) to stop spend past it' : ''}</div></div>`;
 }
 // ---------- spend (META-OPS-R1 #7): cost per lane / stage / executor / day from /api/usage (engine/lib/cost.mjs) ----------
@@ -68,14 +69,17 @@ function spendTable(id, title, note, rows, keys, maxPct) {
 }
 const $usd = v => `$${(Number(v) || 0).toFixed(2)}`;
 // gap #9: API billing - the project's $ per lane today / last 7 days, the dashboard chats on their own line (ended runs = the CLI's
-// figure, running = a live estimate from tokens at list price, marked ~)
+// figure; a run at work, or one that was cut off before the CLI wrote its figure, = an estimate from tokens at list price, marked ~).
+// spent: one of its sums, in words that say so -> { n: the $, out: the runs it leaves out }
+const spent = (s, k) => { const ls = s.lanes || [], n = f => ls.reduce((a, g) => a + (g[f]?.[k] ?? 0), 0);
+  return { n: `${n('est') ? '~' : ''}${$usd(ls.reduce((a, g) => a + g[k], 0) + (s.chats?.[k] || 0))}`, out: n('no_cost') }; };
 function apiSpend(s) {
   if (!s) return '';
   if (s.error) return `<div class="tablecard" id="spend-spend"><h3>API spend</h3><div class="small mute">${esc(s.error)}</div></div>`;
-  const lanes = (s.lanes || []).filter(g => g.week > 0 || g.live), tot = k => lanes.reduce((a, g) => a + g[k], 0) + (s.chats?.[k] || 0);
-  const rows = lanes.map(g => `<tr><td><b>${esc(g.lane)}</b>${g.live ? ' ' + chip('running', 'live') : ''}</td><td class="mono">${g.live ? '~' : ''}${$usd(g.today)}</td><td class="mono">${g.live ? '~' : ''}${$usd(g.week)}</td></tr>`).join('');
+  const lanes = (s.lanes || []).filter(g => g.week > 0 || g.live), wk = spent(s, 'week'), $of = (g, k) => `${g.est[k] ? '~' : ''}${$usd(g[k])}`;
+  const rows = lanes.map(g => `<tr><td><b>${esc(g.lane)}</b>${g.live ? ' ' + chip('running', 'live') : ''}</td><td class="mono">${$of(g, 'today')}</td><td class="mono">${$of(g, 'week')}</td></tr>`).join('');
   const chat = s.chats && (s.chats.week > 0) ? `<tr id="spend-spend-chats"><td><b>dashboard chats</b></td><td class="mono">${$usd(s.chats.today)}</td><td class="mono">${$usd(s.chats.week)}</td></tr>` : '';
-  return `<div class="tablecard" id="spend-spend"><h3>API spend <b>${$usd(tot('today'))}</b> today <span class="mute small">${$usd(tot('week'))} in 7 days · this project (${esc(s.project ?? '-')}) · ~ = still running</span></h3>
+  return `<div class="tablecard" id="spend-spend"><h3>API spend <b>${spent(s, 'today').n}</b> today <span class="mute small">${wk.n} in 7 days · this project (${esc(s.project ?? '-')}) · ~ = part of it is an estimate: a run at work, or one that was cut off${wk.out ? ` · ${noCost(wk.out)}` : ''}</span></h3>
    <table><thead><tr><th>lane</th><th>today</th><th>7 days</th></tr></thead><tbody>${rows + chat || '<tr><td colspan="3" class="mute">No spend in 7 days.</td></tr>'}</tbody></table></div>`;
 }
 const winWords = p => (p.window === 'week' ? 'since the weekly reset' : `last ${p.days} days`);
@@ -87,10 +91,10 @@ const guardStop = (ms = [], stop) => (ms.length ? `weekly${ms.map(x => ` · ${es
 // the four tiles. API billing: dollars (the last 24 h is the strip's, every project) against the daily cap; a plan: % of the week
 function tiles(p, u) {
   const api = u?.billing?.type === 'api', b = u?.billing || {}, cap = fin(b.cap) && b.cap > 0 ? b.cap : null, t = p.totals, l24 = p.secondary?.last24h, hp = p.headline ? p.headline.pct : t.claude.pct;
-  const live = (p.rows || []).reduce((n, r) => n + (r.running || 0), 0), wk = (p.spend?.lanes || []).reduce((a, g) => a + g.week, 0) + (p.spend?.chats?.week || 0);
-  const day = api ? { n: $usd(b.usd), label: `last 24 h · every project${cap ? ` · cap ${$usd(cap)}` : ''}`, cls: cap && b.usd >= cap ? 'warn' : '' }
+  const live = (p.rows || []).reduce((n, r) => n + (r.running || 0), 0), wk = spent(p.spend ?? {}, 'week'), out = n => (n ? ` · ${noCost(n)}` : '');
+  const day = api ? { n: $24h(b), label: `last 24 h · every project${cap ? ` · cap ${$usd(cap)}` : ''}${out(b.no_cost_runs)}`, cls: cap && b.usd >= cap ? 'warn' : '' }
     : { n: fin(l24?.pct) ? pct2(l24.pct) : mTok(l24?.cache_read ?? 0), label: `last 24 h · ${fin(l24?.pct) ? 'of the week' : 'cache read'} · ${plural(l24?.runs ?? 0, 'run')}` };
-  const total = api && p.spend && !p.spend.error ? { n: $usd(wk), label: 'last 7 days · this project' }
+  const total = api && p.spend && !p.spend.error ? { n: wk.n, label: `last 7 days · this project${out(wk.out)}` }
     : { n: fin(hp) ? pct2(hp) : mTok(t.claude.cache_read), label: `${fin(hp) ? 'of the week' : 'cache read'} · ${p.account ? 'whole account' : 'Norn runs'} · ${winWords(p)}` };
   const g = u?.guard, guard = { n: g === 'STOP' ? 'stop' : g === 'ok' ? 'ok' : '-', cls: g === 'STOP' ? 'warn' : g === 'ok' ? 'ok' : '',
     ...(!api && fin(u?.weeklyStopPct) ? { html: `guard · ${fin(u?.weeklyUsed) ? `${u.weeklyUsed.toFixed(1)} %` : '-'} ${guardStop(u.models, u.weeklyStopPct)}` }   // html: the stale chips

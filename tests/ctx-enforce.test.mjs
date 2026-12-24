@@ -17,6 +17,9 @@ import { injectJson } from '../engine/lib/mail.mjs';
 import { ctxMeter } from '../engine/dash/cells.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { usageUsd } from '../engine/lib/livecost.mjs';
+import { hbPath } from '../engine/lib/heartbeat.mjs';
+import { stopRun } from '../engine/lib/stop.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -126,6 +129,23 @@ test('the hook: past no_new_step one "no new step" order, at handoff_k the hand-
   assert.equal(no.status, 0); assert.equal(no.stdout.trim(), '', 'a run without a spec / transcript: the hook says nothing, never fails');
 });
 
+// the fake's requests at list price: an unknown model is priced as the default one
+const spent = steps => Math.round(1e4 * steps.reduce((a, c) => a + usageUsd({ input_tokens: 4, cache_read_input_tokens: c - 1004, cache_creation_input_tokens: 1000, output_tokens: 5 }), 0)) / 1e4;
+
+test('a run that is stopped keeps what it had cost: its heartbeat carries the estimate, the kill record takes it', async () => {
+  const t = mkTmp('meta-ctx-'), state = path.join(t, 'state', 'demo'), locks = path.join(t, 'state', 'locks'), wt = path.join(t, 'wt'), projects = path.join(t, 'projects');
+  for (const d of [state, locks, wt]) fs.mkdirSync(d, { recursive: true });
+  const brief = path.join(t, 'brief.md');
+  fs.writeFileSync(brief, `mode: sleep\nms: 30000\nctx_dir: ${path.join(projects, 'C--wt')}\nctx_steps: 20000,25000\nctx_ms: 100\n`);
+  const r = startRun({ state, locksDir: locks, executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(t, 'NOTES.md'), hbMs: 100, staleMs: 3000, projectsDir: projects, ctx_from: project(t, {}),
+    policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {}, brief });
+  const beat = () => { try { return JSON.parse(fs.readFileSync(hbPath(state, r.run), 'utf8')).cost_est_usd; } catch { return null; } };
+  for (const t0 = performance.now(); beat() !== spent([20000, 25000]) && performance.now() - t0 < 20000;) await sleep(50);
+  assert.equal(beat(), spent([20000, 25000]), 'both requests are in the beat');
+  stopRun({ state, locksDir: locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' }, why: 'test' });
+  assert.equal(loadState(state).items[r.run].history.find(h => h.ev === 'kill').data.cost_est_usd, spent([20000, 25000]));
+});
+
 test('fake run: past the hard max the supervisor ends the run as HANDOFF (its result + a forced HANDOFF.md, ctx_forced on the end) and auto-resume takes it', async () => {
   const t = mkTmp('meta-ctx-'), state = path.join(t, 'state', 'demo'), locks = path.join(t, 'state', 'locks'), wt = path.join(t, 'wt'), notes = path.join(t, 'NOTES.md');
   const projects = path.join(t, 'projects');
@@ -139,6 +159,8 @@ test('fake run: past the hard max the supervisor ends the run as HANDOFF (its re
   assert.equal(end.data.outcome, 'handoff');
   assert.deepEqual(end.data.ctx_forced, { ctx: 70000, hard_max_k: 60, role: 'implementer' });
   assert.equal(end.data.outcome_source, 'result');
+  // the CLI was cut off, so it wrote no cost: the end keeps the run's own estimate, else its spend fell to $0 here
+  assert.equal(end.data.cost_usd, undefined); assert.equal(end.data.cost_est_usd, spent([20000, 45000, 70000]));
   assert.match(fs.readFileSync(end.data.handoff, 'utf8'), /^# Forced hand-off[\s\S]*hard max \(60k\)/);
   assert.match(fs.readFileSync(end.data.handoff, 'utf8'), /\n## Read next\n- .*brief\.md - the brief\n- .*NOTES\.md - [^\n]+\n- `git diff --stat main\.\.\.HEAD` - /, 'the forced hand-off names what to read');
   const resumed = await waitFor(() => loadState(state).items[r.run].history.find(h => h.ev === 'resume'));

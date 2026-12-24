@@ -9,7 +9,7 @@
 // readable-text S4 (RM-b-30): a lane's texts - the row's line, the story's rulings, the run's status line, its Findings - go through the one
 // renderer (prose.mjs) with the lane's project's keys (pageProse); the story's id chips are its idChip.
 import { closeBtn } from '../norn/assets.mjs';
-import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, int, plural, fmtTime, fmtMin, filterChips, factCell } from '../cells.mjs';
+import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, int, plural, noCost, fmtTime, fmtMin, filterChips, factCell } from '../cells.mjs';
 import { renderMarkdown } from '../docs.mjs';
 import { renderProse, idChip, pageProse, proseLine } from '../prose.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
@@ -183,8 +183,9 @@ function flow(l) {
 // opened another way (a link, a reload) offers Details to load it.
 const detailBtn = l => `<button class="ghost" data-act="lane-detail" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" title="Load the rulings, findings, outputs and PRs of ${esc(l.name)}">Details</button>`;
 const prLink = p => (/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${esc(p.number ?? '?')}</a>` : `#${esc(p.number ?? '?')}`);
-// fair-slots item 2: the figure sums every run of the lane, and says so
-const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every run of the lane; ~ = one is still running (an estimate)">${l.usd.live ? '~' : ''}$${l.usd.total.toFixed(2)} to date, all runs</span>` : '');
+// fair-slots item 2: the figure sums every run of the lane, and says so - or how many it leaves out
+const laneUsd = l => { const u = l.usd; return u?.runs || u?.no_cost ? `<span class="mono lane-usd" title="every run of the lane on this Claude account; ~ = part of it is an estimate: a run at work, or one that was cut off">${
+  u.runs ? `${u.est ? '~' : ''}$${u.total.toFixed(2)} to date, ${noCost(u.no_cost) || 'all Claude runs'}` : `not known: ${plural(u.no_cost, 'run')} recorded no cost`}</span>` : ''; };
 // savings S3b (SAVINGS.md 7.2): the lane's savings line under the $ figure - GET /api/lane's saved, worded by the route (savings.mjs laneLine);
 // none (no reading, an old one, a lane at another home) and before the details load: nothing
 const laneSaved = (s, now) => (s ? `<div class="ls-saved small mute" title="${esc(`the hand-off savings, from the tick's hourly reading: read ${fmtMin((now - Date.parse(s.at)) / 60e3)} ago`)}">${esc(s.line)}</div>` : '');

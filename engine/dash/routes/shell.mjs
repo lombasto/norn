@@ -55,7 +55,7 @@ export default cx => {
     if (bm?.type === 'api') {
       // gap #9: ended runs + running runs (live estimate) + the dashboard chats; live = the running runs' $ by run id
       const s = spend, cap = usdCap(m);   // dash-speed S13: the kept figures (spendDayOf), never computed per answer
-      return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
+      return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, est_runs: s.est_runs, no_cost_runs: s.no_cost_runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
     }
     return { ...parsed, source: live ? 'live' : 'estimate', billing: b, estimate: { weekly: parsed.weekly, rate: parsed.rate, cap: parsed.cap },
       weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(weekReset(m, live).iso),

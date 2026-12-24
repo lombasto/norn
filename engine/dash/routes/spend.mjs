@@ -21,7 +21,7 @@ import { savingsFile } from '../../lib/savings.mjs';
 
 export default cx => {
   const { o, fail, hash, track, st, stAsync, stCached, runsOf, readA, policyOf, rec, projectsDir, codexDir, metaRootDir, firstP, asRefresher } = cx;
-  // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
+  // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, a running or cut-off one = an estimate)
   const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
   // dash-speed S13: the API-billing spend ($ of the last 24 h on the strip, $ per lane on the Lanes rows) is kept: a request reads the
   // last figures and never computes them - billing.mjs reads runs.jsonl whole and sync on each change of it, which was 1 strip or
@@ -186,7 +186,7 @@ export default cx => {
     const stored = await Promise.all(ps.map(savedOf));
     const parts = got.map(({ v }, i) => { let replay = null; try { replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
       return { ...v, replay, savings: stored[i] }; });
-    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = pick(await spendOf(p), ['project', 'chats', 'lanes']); parts[i].spend.lanes = parts[i].spend.lanes.map(g => pick(g, ['lane', 'today', 'week', 'live'])); } catch (e) { parts[i].spend = err(e); } }));   // gap #9
+    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = pick(await spendOf(p), ['project', 'chats', 'lanes']); parts[i].spend.lanes = parts[i].spend.lanes.map(g => pick(g, ['lane', 'today', 'week', 'live', 'est', 'no_cost'])); } catch (e) { parts[i].spend = err(e); } }));   // gap #9
     return { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, cached: got.every(x => x.cached), account_refresh: refresh };
   }
   return {

@@ -266,7 +266,7 @@ export default cx => {
     const { apiOn, spendOf } = cx.use('spend');   // the kept API-billing $ per lane (routes/spend.mjs)
     if (!apiOn(ps)) return rows;
     const by = new Map((await Promise.all(ps.map(async p => (await spendOf(p)).lanes.map(g => [`${p.name}|${g.lane}`, g])))).flat());
-    return rows.map(l => { const g = by.get(`${l.project}|${l.name}`); return { ...l, usd: g ? { total: g.total, live: g.live, runs: g.runs } : { total: 0, live: 0, runs: 0 } }; });
+    return rows.map(l => { const g = by.get(`${l.project}|${l.name}`); return { ...l, usd: g ? { total: g.total, runs: g.runs, est: g.est.total, no_cost: g.no_cost.total } : { total: 0, runs: 0, est: 0, no_cost: 0 } }; });
   }
   // lanes-planned S3 (PLAN 5.1, DEC-b-345): the board's Planned group - planned.mjs plannedRows over the project's last roadmap tree (the
   // one worldOf reads, never a wait) and every lane's state, each row with its project; kept while the tree and the states are the same

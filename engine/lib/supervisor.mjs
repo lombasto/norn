@@ -58,6 +58,7 @@ import { pauseOf } from './pause.mjs';
 import { readPause, holdsStarts } from './pausemode.mjs';
 import { ctxRole, ctxLimits, ctxLevel, transcriptCtx, specPolicy, orderDue } from './ctxlimit.mjs';
 import { findTranscript } from './harness/claude.mjs';
+import { liveRunCost } from './livecost.mjs';
 import { sizeOfRun } from './sizing.mjs';
 import { resultDir, resultPath, readResult, writeResult, NO_RESULT } from './result.mjs';
 import { cutoffOf } from './laneout.mjs';
@@ -98,6 +99,7 @@ let finished = false;
 let capTimer = null, capped = false;
 let nudging = null, nudgeTimer = null, nudgeWaitLast = null;   // META-GTP-MAIL piece 3 (nudgeCheck)
 let ctxForced = null, ctxTimer = null, ctxFile = null, ctxWaitLast = null;   // META-CTX-ENFORCE R1 (ctxCheck)
+let costEst = null, costFrom = null;   // costCheck
 let flagTimer = null;   // hook-fast S1 (flagCheck)
 
 // a pid alone names whatever process holds it NOW (Windows reuses a freed pid; CI-HANG-6E54DAB R2): hb + end name the supervisor
@@ -132,8 +134,9 @@ const refresh = lf => {
 };
 // by: the launcher writes this .hb too (before the spawn and after it) - only the supervisor's beats say so, so a reader can tell
 // its first beat (the end of its boot) from the launcher's writes (CI-48246423449)
+const beatOf = () => ({ run, by: 'supervisor', pid: childPid, supervisor_pid: process.pid, ...(supStarted !== null ? { supervisor_started: supStarted } : {}), ...(costEst !== null ? { cost_est_usd: costEst } : {}), ts: iso() });
 const beat = () => {
-  writeHb({ run, by: 'supervisor', pid: childPid, supervisor_pid: process.pid, ...(supStarted !== null ? { supervisor_started: supStarted } : {}), ts: iso() });
+  writeHb(beatOf());
   for (const lf of lockFiles) refresh(lf);
   siblingSweep();
 };
@@ -165,7 +168,7 @@ function endBeat() {
     const settle = why => { if (done) return; done = true; if (why) none(why); resolve(stop); };
     try {
       w = new Worker(END_BEAT, { eval: true, workerData: { flag, hb: hbPath(state, run), lockFiles, hbMs: spec.hbMs, runs: new URL('./runs.mjs', import.meta.url).href,
-        beat: { run, by: 'supervisor', pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } });
+        beat: beatOf() } });
     } catch (e) { return settle(e.message); }
     w.once('message', () => settle()).once('error', e => settle(e.message)).once('exit', c => settle(`exited ${c} before its first beat`)).unref();
   });
@@ -248,7 +251,7 @@ if (cmd) {
     child.on('error', e => finish(null, null, String(e.message)));
     child.on('exit', (code, signal) => finish(code, signal, null));
     if (nudgeable()) nudgeTimer = setInterval(nudgeCheck, spec.hbMs);
-    if (ctxWatched()) ctxTimer = setInterval(ctxCheck, spec.hbMs);
+    if (ctxWatched()) ctxTimer = setInterval(() => { ctxCheck(); costCheck(); }, spec.hbMs);
     if (spec.mail_hook) flagTimer = setInterval(flagCheck, spec.hbMs);
     if (spec.capMs) capTimer = setTimeout(() => { capped = true; logLine(`time cap ${spec.capMs} ms: stopping the executor`); killTree(childPid, { state, killer: `${run} supervisor ${process.pid}`, reason: `time cap ${spec.capMs} ms` }); }, spec.capMs);
   } catch (e) { finish(null, null, String(e.message)); }
@@ -370,6 +373,7 @@ function buildEndData(code, signal, error, cls) {
   if (cmd && ADAPTERS[cmd.parse]) Object.assign(data, ADAPTERS[cmd.parse].endData({ final: spec.final, log: spec.log }));
   const tx = findSessionTranscript();
   if (tx) data.transcript = tx;
+  if (data.cost_usd === undefined) { costCheck(); if (costEst !== null) data.cost_est_usd = costEst; }
   return data;
 }
 
@@ -852,6 +856,18 @@ const forcedHandoff = f => ({ run, outcome: 'handoff', summary: `forced at ${Mat
     + 'Committed work is kept; anything uncommitted is still in the worktree. Re-check the worktree HEAD + git status, then continue from the brief.\n\n'
     + `## Read next\n${spec.brief ? `- ${fwdPath(spec.brief)} - the brief\n` : ''}${spec.notes ? `- ${fwdPath(spec.notes)} - this run's own log: what it did and where it stopped\n` : ''}`
     + '- `git diff --stat main...HEAD` - what the branch changed so far (in the worktree)\n' });
+// What this run has cost the Claude account so far, at list price (livecost.mjs, read on from its last offset): it stands in every beat. The CLI
+// writes its own figure only when it ends by itself, so a run that was cut off (the hard max, a nudge, a stop) or that crashed had none and
+// its spend read $0 from then on. The record that ends it takes this one: the end record here, a stop's and the sweep's from the heartbeat
+function costCheck() {
+  if (!ctxWatched() || spec.provider) return;
+  try {
+    ctxFile ??= findTranscript(spec.projectsDir, spec.session_id);
+    costFrom ||= Date.parse(startRec()?.created ?? '');   // a resumed session's file holds its earlier runs too
+    const c = ctxFile && costFrom ? liveRunCost({ transcript: ctxFile, started: costFrom, model: spec.model }) : null;
+    if (c) costEst = Math.round(c.usd * 1e4) / 1e4;
+  } catch (e) { logLine(`cost so far not read: ${e.message}`); }
+}
 function ctxWait(why) { if (why !== ctxWaitLast) logLine(`context check waits: ${why}`); ctxWaitLast = why; }
 function ctxCheck() {
   if (finished || ctxForced || nudging || !childPid) return;

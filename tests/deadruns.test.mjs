@@ -255,6 +255,18 @@ test('sweep: a supervisor that is gone (cause gone) but left its end data is end
   assert.equal(fs.existsSync(hbPath(d.state, a)), false, 'its heartbeat goes with the end');
 });
 
+// its CLI was cut off with it, so nobody else knows what it had cost: the spend shown fell by all of it
+test('sweep: a run whose supervisor is gone keeps the cost estimate of its last beat, in the lost record or in the end taken from its result', async () => {
+  const { resultDir } = await import('../engine/lib/result.mjs');
+  const d = sandbox(), a = d.start(), b = d.start();
+  for (const id of [a, b]) { d.spec(id, { log: path.join(d.t, id + '.log') }); d.hb(id, { supervisor_pid: deadPid(), cost_est_usd: 3.21 }); }
+  fs.mkdirSync(resultDir(d.state, b), { recursive: true });
+  fs.writeFileSync(path.join(resultDir(d.state, b), 'result.json'), JSON.stringify({ run: b, outcome: 'done', at: new Date().toISOString() }));
+  assert.deepEqual(sweepLost(d.state, { load: () => 0 }), [a]);
+  assert.equal(d.item(a).lost.cost_est_usd, 3.21);
+  assert.deepEqual([d.item(b).end.outcome, d.item(b).end.cost_est_usd], ['done', 3.21]);
+});
+
 test('endLost: a lost run whose supervisor left its end data is ended with that data, not as a crash', async () => {
   const { endLost } = await import('../engine/lib/lost.mjs');
   const { resultDir } = await import('../engine/lib/result.mjs');

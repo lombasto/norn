@@ -349,7 +349,7 @@ test('lanes-planned S4 the browser: the horizon select is at least 44 px tall at
 // ui-pass S4 (PLAN 2b, A LANE'S WHOLE STORY): the open row reads the whole story in one block - Asked · Ran · Cost · Landed · Decided ·
 // Open - with the PR said once (Landed) and the details (GET /api/lane: findings, the plan, outputs) inside that row, never above the board
 const STORY = ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open'];
-const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', usd: { total: 4.38, live: 0, runs: 4 },
+const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', usd: { total: 4.38, runs: 4, est: 0, no_cost: 0 },
   runs: [{ id: 'RUN-137', stage: 'S1', cls: 'handoff', word: 'HANDOFF', min: 40, link: null, of: null, round: 1 }, { id: 'RUN-138', stage: 'S1', cls: 'done', word: 'DONE', min: 30, link: 'handoff', of: 'RUN-137', round: 1 },
     { id: 'RUN-139', stage: 'S1', cls: 'done', word: 'DONE', min: 5, link: 'round', of: 'RUN-137', round: 2 }, { id: 'RUN-140', stage: 'S1', cls: 'done', word: 'DONE', min: 4, link: 'round', of: 'RUN-137', round: 3 }],
   said: [dlvFact('merged', 350, 'green', 'landed as PR #350')] });
@@ -377,7 +377,7 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
     '⇢ hand-off|the next session of RUN-137|cont', '· round 2 of RUN-137|round 2 of RUN-137', '· round 3 of RUN-137|round 3 of RUN-137'], 'before each run what it continues (S4a): the fresh start, the hand-off, the rounds of its stage');
   assert.match(ran, /^<div class="lflow" aria-label="Lane flow, stage S1"><b class="small mute">S1<\/b>/, 'one line per stage, named');
   assert.doesNotMatch(ran, /ltrack|Q-81/, 'the flow no longer carries the PR track or the open question');
-  assert.match(lineOf(x, 'Cost'), /<span class="mono lane-usd"[^>]*>\$4\.38 to date, all runs<\/span>/, 'Cost: the $ to date');
+  assert.match(lineOf(x, 'Cost'), /<span class="mono lane-usd"[^>]*>\$4\.38 to date, all Claude runs<\/span>/, 'Cost: the $ to date');
   const landed = lineOf(x, 'Landed');
   assert.match(landed, /^<span class="ltrack"[^>]*aria-label="PR track: merged \(PR #350\)"/, 'Landed: the PR track of the delivery fact');
   assert.match(landed, /<span class="small mute">merged [^<]+<\/span>/, 'the merge time from /api/lane');

@@ -2,7 +2,8 @@
 // its stdout is ONE result object written at exit (total_cost_usd), and its log carries no running total - so while it runs the only
 // record of what it spent is its session transcript (<projects_dir>/<any>/<session_id>.jsonl + <sid>/subagents/agent-*.jsonl), whose
 // assistant lines carry each model call's usage and model. Live $ = those tokens x the list price of the model
-// (engine/presets/prices/claude.json): an ESTIMATE, always labelled so; the run's end record replaces it with the CLI's own figure.
+// (engine/presets/prices/claude.json): an ESTIMATE, always labelled so; the run's end record replaces it with the CLI's own figure, or keeps
+// it (cost_est_usd) when the run was cut off before the CLI wrote one.
 // A message is priced on its own: a row's long-prompt tier (over) when its prompt passes over.prompt_tokens, its fast price on usage.speed "fast".
 // Tail-read: each transcript is read from the byte offset of the last read (a shrunk file starts over), never parsed whole again.
 import fs from 'node:fs';

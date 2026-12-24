@@ -403,7 +403,7 @@ const EVENT_MS = 72 * 3600e3;
 // for good: the home that leads lands the lane
 function stopForClaim(state, run, why, kill, intent = { kind: 'blocked', lane: run.data.lane }) {
   const hb = (() => { try { return JSON.parse(fs.readFileSync(hbPath(state, run.id), 'utf8')); } catch { return {}; } })();
-  try { record(state, { kind: 'run', ev: 'lost', id: run.id, by: 'launcher', data: { intent: stopIntent(intent), why } }); } catch (e) { if (!(e instanceof RecordError)) throw e; return false; }
+  try { record(state, { kind: 'run', ev: 'lost', id: run.id, by: 'launcher', data: { intent: stopIntent(intent), why, cost_est_usd: hb.cost_est_usd } }); } catch (e) { if (!(e instanceof RecordError)) throw e; return false; }
   const rc = { state, killer: `tick pid ${process.pid}`, reason: `claim: ${run.id} ${why}` };   // DEC-1088: receipted (killTree)
   kill(hb.supervisor_pid, rc); kill(hb.pid, rc);
   try { fs.unlinkSync(hbPath(state, run.id)); } catch { /* gone */ }

@@ -197,6 +197,8 @@ const CMD_CHIP = { ok: ['ok', 'ok'], error: ['bad', 'failed'], background: ['idl
 const testWords = t => `${int(t.pass ?? 0)} pass, ${int(t.fail)} fail${t.failed?.length ? ` - ${t.failed[0]}${t.failed.length > 1 ? ` (+${t.failed.length - 1})` : ''}` : ''}`;
 // NAME-W2 item 5: '1 run' / '2 runs'; a share of the week that is not known says so (never '- of week')
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** the Claude runs a $ figure leaves out (billing.mjs no_cost), said beside it; '' for none */
+export const noCost = n => (n ? `without ${plural(n, 'run')} that recorded no cost` : '');
 const ITEM_MARK = { done: '✓', doing: '…', todo: '·', skipped: '⊘' };
 // ---------- run-closure S4: where a run's or a lane's work is (closure.mjs; the page invents no state, mark or word) ----------
 // four shapes that differ without colour (SPEC 2.5): check in a ring, arrow in a ring, triangle, square; the muted ring for dropped

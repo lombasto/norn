@@ -4,9 +4,9 @@
 // - api: pay per token, no weekly limit. The weekly guard and the rate cap are off (no calibration is asked for); the optional
 //   api_usd_per_day cap holds new Claude work once the last 24 h of Claude spend on this machine costs that much.
 // No billing key = a plan (the behaviour before billing modes existed).
-// Spend = each ended Claude run's increment of the CLI session cost_usd (harness/claude.mjs), + each RUNNING Claude run's live estimate
-// (livecost.mjs: its transcript's tokens x list price) + the dashboard chats (their turns' cost), summed over every project under the
-// state root (gap #9). Own-account executors are not counted.
+// Spend = each ended Claude run's increment of the CLI session cost_usd (harness/claude.mjs; a run that was cut off: the estimate its last
+// record kept, cost_est_usd), + each RUNNING Claude run's live estimate (livecost.mjs: its transcript's tokens x list price) + the
+// dashboard chats (their turns' cost), summed over every project under the state root (gap #9). Own-account executors are not counted.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,13 +51,15 @@ export const billingChoices = () => BILLING_MODES.map(m => ({ name: m.name, labe
 // transcript's tokens x list price - an ESTIMATE, livecost.mjs; the run's end record replaces it) and the DASHBOARD CHATS (the chat
 // thread's turn lines: the CLI's per-process running total_cost_usd taken as deltas, as chat.mjs chatCost). The daily cap counts all
 // three, so a long run cannot pass the cap unseen until it ends. Own-account executors (kind provider) and Codex are never counted.
+// A run that Norn cut off or that crashed has no cost_usd: its last estimate (cost_est_usd) stands on, so the spend does not fall by it at its
+// end; one that kept none either is left out of every sum, and counted, so the sum can say so.
 const cache = new Map();
 const notClaude = s => s.kind === 'provider' || (s.executor ? runHarness(s) !== 'claude' : ['codex', 'agy', 'cli', 'fake'].includes(s.kind));
 function runLog(file) {
   let st; try { st = fs.statSync(file); } catch { return { rows: [], running: [] }; }
   const c = cache.get(file);
   if (c && c.size === st.size && c.mtime === st.mtimeMs) return c.val;
-  const starts = new Map(), rows = [], open = new Map(), born = new Map(), totals = new Map();
+  const starts = new Map(), rows = new Map(), open = new Map(), born = new Map(), totals = new Map();   // rows: one per ended run, usd null = no figure
   let text = ''; try { text = fs.readFileSync(file, 'utf8'); } catch { return { rows: [], running: [] }; }
   for (const line of text.split('\n')) {
     if (!line.includes('"kind":"run"')) continue;
@@ -67,20 +69,25 @@ function runLog(file) {
       starts.set(r.id, d);
       if (r.ev === 'start' && !notClaude(d) && d.session_id) { born.set(r.id, { id: r.id, lane: d.lane ?? null, session_id: d.session_id, model: d.model ?? null, started: Date.parse(r.ts), transcript: d.transcript }); open.set(r.id, born.get(r.id)); }
     } else if (r.ev === 'alive') {   // MAIL-22: a lost run whose beat came back is running again
-      if (born.has(r.id)) open.set(r.id, born.get(r.id));
+      if (born.has(r.id)) { open.set(r.id, born.get(r.id)); rows.delete(r.id); }
     } else if (r.ev === 'end' || r.ev === 'kill' || r.ev === 'lost') {
       open.delete(r.id);
-      if (r.ev !== 'end' || typeof r.data?.cost_usd !== 'number') continue;
-      const s = starts.get(r.id) || {};
+      const s = starts.get(r.id) || {}, d = r.data || {}, row = { id: r.id, lane: s.lane ?? null, at: Date.parse(r.ts) };
       if (s.kind === 'provider') continue;   // an own-account executor: not billed to this Claude account
+      if (r.ev !== 'end' || typeof d.cost_usd !== 'number') {   // cut off: the sweep's end of a lost run keeps what its lost record said; a run that never started spent nothing
+        const est = typeof d.cost_est_usd === 'number' ? d.cost_est_usd : null;
+        if (born.has(r.id) && d.cause !== 'no-start' && (est !== null || !rows.get(r.id)?.est)) rows.set(r.id, { ...row, usd: est, est: est !== null });
+        continue;
+      }
       // Claude --resume reports the session total (savings.mjs projectOf). Take the increment before any
-      // window cut; a lower total restarts the counter. Live estimates already start at this leg's launch.
-      const sid = !notClaude(s) && s.session_id, total = r.data.cost_usd, prev = sid ? totals.get(sid) : undefined;
+      // window cut; a lower total restarts the counter. Live estimates already start at this leg's launch, and the
+      // CLI's total leaves out a leg that was cut off, so an estimate is no part of it.
+      const sid = !notClaude(s) && s.session_id, total = d.cost_usd, prev = sid ? totals.get(sid) : undefined;
       if (sid) totals.set(sid, total);
-      rows.push({ id: r.id, lane: s.lane ?? null, at: Date.parse(r.ts), usd: prev != null && total >= prev ? total - prev : total });
+      rows.set(r.id, { ...row, usd: prev != null && total >= prev ? total - prev : total, est: false });
     }
   }
-  const val = { rows, running: [...open.values()] };
+  const val = { rows: [...rows.values()], running: [...open.values()] };
   cache.set(file, { size: st.size, mtime: st.mtimeMs, val });
   return val;
 }
@@ -114,49 +121,50 @@ function chatTurns(file) {
  *  with the machine's it read all of its owner's transcripts and left a cache of up to 38 MB */
 export const defaultProjectsDir = (env = process.env) => path.join(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || '', '.claude'), 'projects');
 const projectDirs = stateRoot => { try { return fs.readdirSync(stateRoot, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => ({ project: d.name, dir: path.join(stateRoot, d.name) })); } catch { return []; } };
-/** one project's spend rows: ended + live runs ({ id, lane, at, usd, live }) and chat turns ({ at, usd }); a live row's `at` = its transcript's last write */
+/** one project's spend rows: ended + live runs ({ id, lane, at, usd (null: no figure recorded), est (the figure is an estimate), live }) and chat turns ({ at, usd }); a live row's `at` = its transcript's last write */
 export function projectSpend(dir, { projectsDir, now = Date.now() } = {}) {
   const log = runLog(path.join(dir, 'runs.jsonl')), rows = log.rows.map(r => ({ ...r, live: false }));
   for (const r of log.running) {
     const c = liveRunCost(r, { projectsDir: projectsDir || defaultProjectsDir(), now });
-    if (c) rows.push({ id: r.id, lane: r.lane, at: c.mtime, usd: c.usd, live: true });
+    if (c) rows.push({ id: r.id, lane: r.lane, at: c.mtime, usd: c.usd, est: true, live: true });
   }
   return { rows, chats: chatTurns(path.join(dir, 'chat', 'thread.jsonl')) };
 }
 const cents = v => Math.round(v * 100) / 100;
 /**
- * The spend in [since, now] of every project under stateRoot -> { usd (the total the cap counts), runs (ended runs), ended_usd,
- * live_usd + live_runs (running runs: an estimate), chat_usd + chat_turns, live [{ project, id, lane, usd }] }. A running run counts
- * whole (from its start) while its transcript was written in the window.
+ * The spend in [since, now] of every project under stateRoot -> { usd (the total the cap counts), runs + ended_usd (ended runs; est_runs of
+ * them by an estimate), no_cost_runs (ended runs with no figure: in none of the sums), live_usd + live_runs (running runs: an estimate),
+ * chat_usd + chat_turns, live [{ project, id, lane, usd }] }. A running run counts whole (from its start) while its transcript was written
+ * in the window.
  */
 export function spendUsd(stateRoot, { since, now = Date.now(), projectsDir } = {}) {
-  let ended = 0, runs = 0, live = 0, liveRuns = 0, chat = 0, turns = 0;
+  let ended = 0, runs = 0, est = 0, noCost = 0, live = 0, liveRuns = 0, chat = 0, turns = 0;
   const liveRows = [];
   for (const p of projectDirs(stateRoot)) {
     const s = projectSpend(p.dir, { projectsDir, now });
     for (const r of s.rows) {
       if (r.live) { if (r.at >= since) { live += r.usd; liveRuns++; liveRows.push({ project: p.project, id: r.id, lane: r.lane, usd: cents(r.usd) }); } }
-      else if (r.at >= since && r.at <= now) { ended += r.usd; runs++; }
+      else if (r.at >= since && r.at <= now) { if (r.usd === null) noCost++; else { ended += r.usd; runs++; if (r.est) est++; } }
     }
     for (const t of s.chats) if (t.at >= since && t.at <= now) { chat += t.usd; turns++; }
   }
-  return { usd: cents(ended + live + chat), runs, ended_usd: cents(ended), live_usd: cents(live), live_runs: liveRuns, chat_usd: cents(chat), chat_turns: turns, live: liveRows };
+  return { usd: cents(ended + live + chat), runs, est_runs: est, no_cost_runs: noCost, ended_usd: cents(ended), live_usd: cents(live), live_runs: liveRuns, chat_usd: cents(chat), chat_turns: turns, live: liveRows };
 }
 export const spendDay = (stateRoot, now = Date.now(), o = {}) => spendUsd(stateRoot, { since: now - DAY_MS, now, ...o });
 /**
  * The dashboard breakdown: per project, per lane $ today (since local midnight) and in the last 7 days, the chats on their own line,
- * and each lane's $ to date (every run it had, the running ones live) -> [{ project, chats { today, week }, lanes [{ lane, today, week, total, runs, live }] }]
+ * and each lane's $ to date (every run it had, the running ones live) -> [{ project, chats { today, week }, lanes [{ lane, today, week, total,
+ * runs (with a figure), live, est, no_cost }] }]; est / no_cost { today, week, total }: the runs in that sum by an estimate (the live ones too) / left out of it
  */
 export function spendBreakdown(stateRoot, { now = Date.now(), projectsDir, projects = null } = {}) {
   const today = localMidnight(now), week = now - 7 * DAY_MS;
   return projectDirs(stateRoot).filter(p => !projects || projects.includes(p.project)).map(p => {
     const s = projectSpend(p.dir, { projectsDir, now }), by = new Map();
     for (const r of s.rows) {
-      const k = r.lane ?? '-', g = by.get(k) ?? { lane: k, today: 0, week: 0, total: 0, runs: 0, live: 0 };
+      const none = () => ({ today: 0, week: 0, total: 0 }), k = r.lane ?? '-', g = by.get(k) ?? { lane: k, ...none(), runs: 0, live: 0, est: none(), no_cost: none() };
       by.set(k, g);
-      g.total += r.usd; g.runs++; if (r.live) g.live++;
-      if (r.at >= week) g.week += r.usd;
-      if (r.at >= today) g.today += r.usd;
+      if (r.usd !== null) g.runs++; if (r.live) g.live++;
+      for (const f of ['total', ...(r.at >= week ? ['week'] : []), ...(r.at >= today ? ['today'] : [])]) { if (r.usd === null) g.no_cost[f]++; else { g[f] += r.usd; if (r.est) g.est[f]++; } }
     }
     const sum = f => cents(s.chats.filter(t => t.at >= f).reduce((a, t) => a + t.usd, 0));
     const lanes = [...by.values()].map(g => ({ ...g, today: cents(g.today), week: cents(g.week), total: cents(g.total) })).sort((a, b) => b.week - a.week || b.total - a.total);
@@ -181,6 +189,7 @@ export function billingLine(B, state, { now = Date.now(), stateRoot, projectsDir
   if (!m) return 'billing: not set (treated as a plan: the weekly guard applies)';
   if (m.type !== 'api') return `billing: ${m.label} (plan: the weekly guard applies)`;
   const s = spendDay(stateRoot ?? path.dirname(state), now, { projectsDir }), cap = usdCap(B), $ = v => `$${v.toFixed(2)}`, runs = k => `${k} run${k === 1 ? '' : 's'}`;
-  const parts = `api spend last 24 h ${$(s.ended_usd)} (${runs(s.runs)}) + ${$(s.live_usd)} running${s.live_runs ? ` (${runs(s.live_runs)}, estimate)` : ''}${s.chat_turns ? ` + ${$(s.chat_usd)} chats` : ''} = ${$(s.usd)}`;
+  const of = [runs(s.runs), s.est_runs ? `${s.est_runs} by estimate` : '', s.no_cost_runs ? `without ${runs(s.no_cost_runs)} that recorded no cost` : ''].filter(Boolean).join(', ');
+  const parts = `api spend last 24 h ${$(s.ended_usd)} (${of}) + ${$(s.live_usd)} running${s.live_runs ? ` (${runs(s.live_runs)}, estimate)` : ''}${s.chat_turns ? ` + ${$(s.chat_usd)} chats` : ''} = ${$(s.usd)}`;
   return `billing: API (pay per token, no weekly limit); ${parts}${cap === null ? '; no daily cap' : ` of the ${$(cap)} daily cap${s.usd >= cap ? ' -> CAP REACHED: no new Claude work' : ''}`}`;
 }
