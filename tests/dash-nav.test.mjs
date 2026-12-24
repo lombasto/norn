@@ -323,6 +323,21 @@ test('the browser: the phone-access icon and the cog share the first header row 
   } finally { await f.done(); }
 });
 
+// the synced homes' lines folded at a fixed 1,280 px, but the header needs 1,290 to 1,660 px for them (the project's name, the lane, the look): between, "Run kestrel's tick now" lay over the phone icon
+test('the browser: the synced homes\' lines show where the header has room for them, and fold to their sign where its buttons would run out of their box', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), at = m => new Date(Date.now() - m * 60e3).toISOString(), running = { workers: 1, merge: 0, codex: 0, own: 0 };
+  const home = (home, name) => ({ home, name, running, queued: 0, by_project: [{ project: 'kestrel', running, queued: 0, max: 4, runs: [{ lane: `${home}/api-split`, stage: 'S3', state: 'running', at: at(41) }] }], polled_at: at(5), fetched_at: null, fetch_error: null, stale: false, caps: null });
+  rewrite(f, /^\/api\/strip\b/, d => ({ ...d, headcount: { ...d.headcount, homes: [home('b', 'laptop'), home('c', 'tower')] } }));
+  const pg = await openPage([1700, 900]), click = q => pg.ev(`document.querySelector('${q}').click(), true`), width = w => pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+  const seen = () => pg.ev(`new Promise(r => { let n = 5; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }).then(() => { const b = document.querySelector('#ckbox'), shown = q => !!document.querySelector(q).getClientRects().length; return { lines: shown('.wsync .wsh'), sign: shown('.wsync .wsc'), past: b.scrollWidth - b.clientWidth }; })`);
+  try {
+    await width(1700); await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=norn`, 90000); assert.ok(await pg.until(`document.querySelectorAll('.wsync .wsh').length === 2`, 30000));
+    await click('#cwin .cw-head [data-cw=minimized]'); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, '1,700 px: room for the lines');
+    await width(1360); assert.deepEqual(await seen(), { lines: false, sign: true, past: 0 }, '1,360 px: the sign alone, and the buttons inside their box');
+    await click('#cwin .cw-bar'); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, 'the chat docked: the header wraps, the lines have room again');
+  } finally { await pg.close(); await f.done(); }
+});
+
 // ui-pass S2 round 4: the box has its own breakpoint - the bar from 900 px of page up (208 px), the More sheet below (the desktop dropdown
 // from 701 to 899 px, the phone sheet at 390), so it never cuts a tab label; checked in both looks. X2c: from 1,100 px a desktop's first
 // open docks the controller window and the page is 460 px narrower, so 1,100 and 1,440 are 640 and 980 px of page (base.css)

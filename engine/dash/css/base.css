@@ -50,8 +50,8 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wmk.parked{width:9px;height:10px;border-left:3px solid var(--warn);border-right:3px solid var(--warn)}
 .wtag{font:600 10.5px/1 system-ui,sans-serif;padding:2px 4px;border:1px solid var(--warn);color:var(--warn);flex:none}
 /* header-agents S8 (mock D): the synced sessions, a section of the box beside this home's rows (never under them: the header keeps its
-   height) - its own sign, a dashed divider, a darker ground; one line per shown home. Below 1280 px it folds to the sync mark and the
-   count (amber when a home is stale) on the box's top edge, opposite the legend: at 1100 px the header has no width to spare */
+   height) - its own sign, a dashed divider, a darker ground; one line per shown home. Where the header has no room for them (.fold,
+   index.html foldSynced) the sync mark and the count (amber when a home is stale) stay, on the box's top edge, opposite the legend */
 .wkg{flex:none}
 .wsync{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;margin:0 -6px -5px 8px;padding:0 8px 3px;border-left:1px dashed var(--field-line);background:var(--bg);border-radius:0 0 5px 0;font-size:11.5px;line-height:18px;white-space:nowrap;cursor:default}
 .wsign{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--mute)}.wsyn{color:var(--accent);font-size:12px;line-height:1}.wsign b{color:var(--ink)}
@@ -70,8 +70,8 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wpj{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 2px}.wpj .nm{font-weight:650}
 .wpr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:1px 12px 1px 28px;min-width:0;overflow-wrap:anywhere}.wpl{min-width:0}
 .wpa{display:flex;align-items:center;gap:6px;width:100%;padding:6px 12px;min-width:0}.wkbox .wkpanel .wpa:hover{background:var(--bg)}.wpa .wsp{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:1279px){.wsync{position:absolute;top:-17px;right:10px;margin:0;padding:0 5px;border:0;border-radius:0;background:var(--panel);line-height:16px}
- .wsync .wsh,.wsync .wsw,.wsmore{display:none}.wsync.one .wsc{display:inline}.wsc.late{color:var(--warn)}}
+.fold .wsync{position:absolute;top:-17px;right:10px;margin:0;padding:0 5px;border:0;border-radius:0;background:var(--panel);line-height:16px}
+.fold .wsync .wsh,.fold .wsw,.fold .wsmore{display:none}.fold .wsync.one .wsc{display:inline}.fold .wsc.late{color:var(--warn)}
 /* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
 .wklist{position:absolute;left:-1px;top:100%;margin-top:6px;z-index:5;width:max(100%,540px);background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:nowrap}
 .lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}

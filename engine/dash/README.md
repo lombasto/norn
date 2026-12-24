@@ -60,9 +60,10 @@ setup --apply` beside it) is taken the same way. No restart.
   then idle - with its mark, name, the n/max of its busiest project (that project's max there, else that home's machine cap; the bare
   count when it published no caps), the project and its lane at work (`idle` when none) and, when it is stale, an amber tag with the age
   of its numbers (`stale 42m`; a fresh home's age is in the tooltip, the list and the panel); the other homes are `+n more`, amber
-  with `n stale` when a hidden one is stale. Then the totals line is named after this
-  home instead of `Total`. Below 1280 px the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge;
-  on a phone it leaves the closed box. A click on a home's line (or its row in the open list) opens that home's panel (`homePanel`, S9:
+  with `n stale` when a hidden one is stale. Then the totals line is named after this home instead of `Total`. Below 1280 px, and where
+  the header has no room for the lines (`index.html` `foldSynced`: it takes 1290 to 1660 px, by the project's name, the lane and the
+  look), the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge; on a phone it leaves the closed box.
+  A click on a home's line (or its row in the open list) opens that home's panel (`homePanel`, S9:
   a row per synced project with its n/max, each run under it with lane, stage, role, queued and age; why when stale; no link to its runs,
   the Runs page has none for another home); `+n more` or the folded count opens every synced session (`allPanel`: a row per home, a
   click opens its panel). Esc, a click outside or a project change closes it, the focus back on its button; on a phone it is a sheet. Open, one row

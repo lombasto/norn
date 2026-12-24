@@ -196,7 +196,7 @@ const homeOpens = (o, b) => opens(o, b.home, `${homeWords(b)} - click to open ${
 /** the synced sessions (DIR-a-105, mock D): the sign (sync mark + "Synced sessions", the count, "+n more" - amber with "n stale" when a hidden
  *  home is stale), then a line for each of the two first homes (homesOf's rank): mark, name, the busiest project's n/max and slots, the
  *  project and its lane; the age of the numbers only when they are stale or it is not known (the header has no room for more: the tooltip,
- *  the list and the panel have it). No other home: nothing. Below 1280 px the CSS folds it to the sync mark and the count
+ *  the list and the panel have it). No other home: nothing. Where the header has no room for them, only the sync mark and the count
  *  (amber when a home is stale; the area's tooltip names every home). A line opens its home's panel, "+n more" and the count every session's. */
 export function syncedArea(h, o = {}) {
   const bs = homesOf(h, o); if (!bs.length) return '';

@@ -275,10 +275,9 @@ test('S8 no other home: no synced area, the left row stays Total', () => {
   assert.match(text(html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^Total /);
 });
 
-test('S8 CSS: below 1280 px the area folds to the sync mark and the count on the box\'s top edge (after the base rules, so they lose), leaves the closed box on a phone; palette variables only', () => {
-  const css = dashCss(), fold = css.indexOf('@media (max-width:1279px){.wsync{position:absolute;');
-  assert.ok(fold > css.indexOf('.wsync.one .wsc{display:none}'), 'the fold comes after the rules it overrides');
-  assert.match(css.slice(fold), /^@media \(max-width:1279px\)\{\.wsync\{position:absolute;top:-17px;[^}]*\}\s*\.wsync \.wsh,\.wsync \.wsw,\.wsmore\{display:none\}\.wsync\.one \.wsc\{display:inline\}\.wsc\.late\{color:var\(--warn\)\}\}/);
+test('S8 CSS: folded, the area is the sync mark and the count on the box\'s top edge; it leaves the closed box on a phone; palette variables only', () => {
+  const css = dashCss();
+  assert.match(css, /\.fold \.wsync\{position:absolute;top:-17px;[^}]*\}\s*\.fold \.wsync \.wsh,\.fold \.wsw,\.fold \.wsmore\{display:none\}\.fold \.wsync\.one \.wsc\{display:inline\}\.fold \.wsc\.late\{color:var\(--warn\)\}/);
   assert.match(css, /\.wkbox \.wsync\{display:none\}/);
   assert.doesNotMatch(css, /\.whb\{/, 'the old home chip\'s rule is gone');
   const mine = css.match(/\.wsync\{[^}]*\}|\.wsyncl\{[^}]*\}/g).join('');
