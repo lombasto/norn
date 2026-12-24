@@ -147,6 +147,13 @@ test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what t
   assert.match(html, /id="drule-D-rule-3">[^]*?slop · off/);
 });
 
+// "not measured" stood for a count of 0: the light-tests hook had refused nothing in 30 days, as its own row on Guarantors said
+test('breaks 30 d: a rule whose check stopped nothing says 0, a rule that no record can speak for says not measured', () => {
+  const v = scan(7); for (const [id, breaks] of [['D-rule-0', 0], ['D-rule-3', 2]]) v.rules.rules.find(r => r.id === id).breaks = breaks;
+  const html = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}), said = id => html.match(new RegExp(`id="drule-${id}">[^]*?data-k="breaks 30 d">([^<]*)<`))[1];
+  assert.deepEqual(['D-rule-0', 'D-rule-3', 'R-00000001'].map(said), ['0', '2', 'not measured']);
+});
+
 // a draft was offered 18 days after it was made as "106 new rows", with no date: 38 of them quoted sentences that its file no longer had
 test('Rules: the register draft says its day and how much of it still stands in its file; with nothing left there is nothing to apply', () => {
   const v = scan(3), said = x => { const [, card, acts] = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v), draft: { at: '2026-12-06T12:00:00Z', of: { rows: 106, prose: 359 }, dropped: [], sample: [], ...x } }, {}).match(/id="docs-reg-draft">([^]*?)<div class="row">([^]*?)<\/div>/);

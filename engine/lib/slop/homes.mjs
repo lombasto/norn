@@ -52,7 +52,8 @@ export function firedOf({ refusals = [], checks = [], now = Date.now() } = {}) {
 /**
  * the breaks join: ledger rules + the records -> the same rules, each whose guarantor leaves a record (a hook: scope refusals; slop: the
  * findings of host.mjs breakChecks, one per fingerprint) with breaks (stopped in BREAK_DAYS days), would (a watch hook / shadow slop finding: would have
- * stopped), last { run, at } (the newest break) and broke (its runs, capped). A rule no record can speak for keeps no breaks: not measured.
+ * stopped), last { run, at } (the newest break) and broke (its runs, capped). A rule no record can speak for (no such guarantor, or every
+ * check of it off or gone and nothing kept from before) keeps no breaks: not measured.
  */
 export function joinBreaks(rules, records = {}) {
   const ev = firedOf(records);
@@ -60,6 +61,7 @@ export function joinBreaks(rules, records = {}) {
     const g = r.register?.guarantor;
     if (!g?.ids?.length || !['hook', 'slop'].includes(g.kind)) return r;
     const es = g.ids.flatMap(id => ev.get(id) || []), hits = es.filter(e => !e.would).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    if (!es.length && !r.register.on && !(r.register.ids || []).some(i => i.mode === 'watch')) return r;
     return { ...r, breaks: hits.length, would: es.length - hits.length, ...(hits.length ? { last: { run: hits[0].run, at: hits[0].at }, broke: [...new Set(hits.map(e => e.run).filter(Boolean))].slice(0, BROKE_CAP) } : {}) };
   });
 }

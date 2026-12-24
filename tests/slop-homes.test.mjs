@@ -109,6 +109,8 @@ test('the breaks join: a hook rule\'s refusals (watch: would) and a slop rule\'s
   assert.deepEqual([s.breaks, s.would, s.last.run], [1, 1, 'RUN-5'], 'one finding per fingerprint, a shadow one would have');
   assert.ok(!('breaks' in p) && !('breaks' in t), 'a rule no record speaks for: not measured');
   assert.deepEqual(joinBreaks([hook], { now: NOW })[0].breaks, 0, 'a hook rule with no refusal broke 0 times (measured)');
+  const at = (mode, records) => joinBreaks([{ ...hook, register: { ...hook.register, on: false, ids: [{ id: 'PH-no-stash', on: false, gone: false, ...mode }] } }], { now: NOW, ...records })[0].breaks;
+  assert.deepEqual([at({}), at({ mode: 'watch' }), at({}, { refusals })], [undefined, 0, 2], 'off: it records nothing, so a 0 would be a guess; in watch it records; what it stopped before it was switched off stands');
 });
 
 test('homesOfView: the kept view -> the measurements (rules, rows, the scan findings, the ledger folders)', () => {
