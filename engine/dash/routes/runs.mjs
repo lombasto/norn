@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resultPath } from '../../lib/result.mjs';
 import { createFeeds, decodeCursor } from '../feed.mjs';
-import { briefItems, namedDone } from '../activity.mjs';
+import { briefItems } from '../activity.mjs';
+import { laneStages, notesFiles, stageNotes, statedTicks } from '../../lib/progress.mjs';
 import { RecordError, homeOf as homeIdOf, copyItemsAsync, RUN_ID_RE } from '../../lib/records.mjs';
 import { ADAPTERS, harnessOf } from '../../lib/harness/index.mjs';
 import { queueOf } from '../../lib/queueorder.mjs';
@@ -269,14 +270,15 @@ export default cx => {
         return { run: r.id, ...doerOf(r), project: p.name, lane: d.lane ?? null, kind: d.kind ?? null, role: d.role ?? null, executor: d.executor ?? null,
           model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, started: r.created,
           elapsed_min: Math.max(0, Math.round((t1 - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null, ctx, ctx_peak: peak ?? null,
-          ...(({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy())), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
+          ...(({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy())), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d, stCached(p).items)), sub: sub?.id ?? null, subagents: await subsOf(r) };
       }),
     };
   }
-  // RM-36: the activity view's plan without a todo list - the brief's numbered items, and the ones the run's NOTES name as done
-  async function briefPlanOf(d) {
-    const [brief, notes] = await Promise.all([d.brief ? readA(d.brief) : '', d.notes ? readA(d.notes) : '']), items = briefItems(brief);
-    return { brief_items: items, notes_done: items.length ? namedDone(items, notes, { doneWord: true }) : [] };
+  // RM-36: the activity view's plan without a todo list - the brief's numbered items, and the ones the run's NOTES state done, as the Summary counts them
+  async function briefPlanOf(d, runs) {
+    const files = notesFiles(d.notes, d.stage), [brief, ...texts] = await Promise.all([d.brief ? readA(d.brief) : '', ...files.map(f => readA(f))]), items = briefItems(brief);
+    const n = stageNotes(d.notes, d.stage, f => texts[files.indexOf(f)]), { ticks } = statedTicks(n.notes, n.stage, laneStages(runs, d.lane));
+    return { brief_items: items, notes_done: items.filter(it => ticks.get(it.n)?.[0] === 'done').map(it => it.n) };
   }
   async function openFeed(req, res, url) {
     const p = one(url), id = url.searchParams.get('run') ?? '', r = stCached(p).items[id];

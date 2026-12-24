@@ -50,7 +50,7 @@ function claudeRun(f, { pad = 0, state = 'running', name = 'claude-rm19.jsonl' }
   fs.writeFileSync(file, filler ? [...half.slice(0, mid), filler, ...half.slice(mid)].join('\n') : text);
   const brief = path.join(f.root, 'brief-act.md'), notes = path.join(f.root, 'NOTES-act.md');
   fs.writeFileSync(brief, '# task\n## Checklist\n1. **Now**, one sentence\n2. **Files**: every file\n3. **Commits**: this run\n');
-  fs.writeFileSync(notes, '# notes\n- Now: done\n- Files: started\n');
+  fs.writeFileSync(notes, '# notes\n- Commits: done\n## Checklist\n1. done - 1a2b3c4\n2. not done - started\n');
   const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', session_id: sid, worktree: fwd(wt), brief, notes, budget_min: 60 } });
   if (state !== 'running') record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
   return { id: r.id, wt: fwd(wt), file, url: `${f.url}/api/feed?project=kestrel&run=${r.id}` };
@@ -77,7 +77,7 @@ test('renderActivity: Now with its duration and words, Plan, Files by group (eac
   assert.match(renderFeedEvent({ ts: null, kind: 'tool', name: 'Bash', id: 't2', summary: 'ls' }), /^<div class="fl k-tool"/, 'other calls stay one line');
 });
 
-test('/api/feed?full=1 replays the whole run past the backlog window; the head carries the worktree, the brief\'s items and the ones NOTES name done', async () => {
+test('/api/feed?full=1 replays the whole run past the backlog window; the head carries the worktree, the brief\'s items and the ones NOTES state done', async () => {
   const f = await fixture({ dash: DASH });
   try {
     const run = claudeRun(f, { pad: 300, state: 'exited' });   // 300 KB of non-event records ahead of the run: past the 256 KB window
@@ -90,7 +90,7 @@ test('/api/feed?full=1 replays the whole run past the backlog window; the head c
     const h = full.events.filter(e => e.event === 'head').at(-1).json;
     assert.equal(h.worktree, run.wt);
     assert.deepEqual(h.brief_items, [{ n: 1, title: 'Now' }, { n: 2, title: 'Files' }, { n: 3, title: 'Commits' }]);
-    assert.deepEqual(h.notes_done, [1], '"Files: started" is not done');
+    assert.deepEqual(h.notes_done, [1], 'as the Summary counts: a stated line alone, no "done" elsewhere in the notes');
   } finally { await f.done(); }
 });
 

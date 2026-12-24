@@ -58,11 +58,11 @@ export function laneFixture(build, { home = 'b' } = {}) {
     claim: (name, why, min, h = -0.5) => rec({ kind: 'lane', ev: 'claim', id: `L:${name}`, by: 'controller', data: { until: iso(h + min / 60), why } }, h),
     /** a run queued (it has no start, no end) -> its id */
     queue: (lane, o = {}) => run('queue', null, runData(lane, o), o.h ?? -0.5).id,
-    /** a run started, ended with outcome unless outcome is null (it stays running) -> its id. o.checklist = the count its end record
+    /** a run started, ended with outcome unless outcome is null (it stays running) -> its id. o.stated = the count its end record
      *  keeps ({ done, total, not_done, not_stated }, what `norn done` wrote into its result: lane-state S4a); o.files = the files it changed (own_diff) */
     run: (lane, outcome, o = {}) => {
       const id = run('start', null, runData(lane, o), o.h ?? -10).id;
-      if (outcome) b.end(id, outcome, o.end ?? (o.h ?? -10) + 0.5, { ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}), ...(o.checklist ? { checklist: o.checklist } : {}), ...(o.files == null ? {} : { own_diff: { files: o.files, added: o.files, removed: 0 } }) });
+      if (outcome) b.end(id, outcome, o.end ?? (o.h ?? -10) + 0.5, { ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}), ...(o.stated ? { stated: o.stated } : {}), ...(o.files == null ? {} : { own_diff: { files: o.files, added: o.files, removed: 0 } }) });
       return id;
     },
     /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off, the checklist count), a pause order, a

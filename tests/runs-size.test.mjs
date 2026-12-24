@@ -52,7 +52,7 @@ function shape(f) {
     fs.writeFileSync(notes, STATED(n) ? `# ${lane} S${n}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => (done || i <= 4 ? `${i}. done - ${long('commit', 6)}` : i === 5 ? `${i}. not done - left for the next stage` : '')).filter(Boolean).join('\n')}\n` : `# ${lane} S${n}\n${long('built', 30)}\n`);
     evs.push({ ts: iso(end - 1500000), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane, stage: `S${n}`, model: 'claude-opus-5-5', effort: 'high', brief, notes, dwarf: DW[n % DWARVES] } });
     evs.push({ ts: iso(end), id, kind: 'run', ev: 'end', to: 'exited', by: 'launcher', run: null, data: { exit: 0, outcome: done ? 'done' : 'stopped', why: long('ended', 6),
-      checklist: done ? { done: 6, total: 6, not_done: 0, not_stated: 0 } : { done: 4, total: 6, not_done: 1, not_stated: 1 } } });
+      stated: done ? { done: 6, total: 6, not_done: 0, not_stated: 0 } : { done: 4, total: 6, not_done: 1, not_stated: 1 } } });
   }
   fs.appendFileSync(runsF, evs.map((e, i) => JSON.stringify({ v: 1, seq: seq0 + 1 + i, ...e }) + '\n').join(''));
 }

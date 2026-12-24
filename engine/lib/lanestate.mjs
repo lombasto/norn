@@ -27,7 +27,7 @@ import { says as plural } from './collide.mjs';
 import { handoffOf, deciding, sessionOf, relaunchable, HANDOFF_WAIT_MS, LOST_RESUME_MAX_AGE_MS } from './handoffs.mjs';
 import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
 import { holdsStarts, stopsTick, readPause, pauseFiles } from './pausemode.mjs';
-import { briefPlan, statedTicks } from './progress.mjs';
+import { briefPlan, laneStages, notesFiles, stageNotes, statedTicks } from './progress.mjs';
 import { loadDeliverables, prRows } from './deliverables.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
@@ -385,16 +385,16 @@ const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : `${r.resu
 const endWord = (r, s) => (r.end?.outcome === 'done' ? 'done,' : `${endSays(r, s)};`);
 
 // 2.3 rules 3 to 5 (S4a): a run's progress is its own. An ended run's is its record's - the count `norn done` wrote into its result and
-// its end keeps (end.checklist); one that ended with none has no progress fact, the notes are never asked for it (the lane's stages
+// its end keeps (end.stated); one that ended with none has no progress fact, the notes are never asked for it (the lane's stages
 // share the file: the 3 December row). A running run's is the brief's items its notes state done, only when the notes were written
 // at or after it started. Never for a queued run: it has not started
 function progressOf(c, x) {
-  if (!LIVE.includes(x.state)) { const k = x.end?.checklist; if (k?.total) c.F('progress', x, lastEv(x, ['end'])?.ts ?? x.updated, 'records', `${k.done} of ${k.total}`); return; }
+  if (!LIVE.includes(x.state)) { const k = x.end?.stated; if (k?.total) c.F('progress', x, lastEv(x, ['end'])?.ts ?? x.updated, 'records', `${k.done} of ${k.total}`); return; }
   if (x.state !== 'running') return;
   const find = (map, rel) => { const k = key(rel); return Object.entries(map).find(([p]) => key(p) === k || key(p).endsWith(`/${k}`))?.[1] ?? null; };
-  const n = find(c.s.notes, x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null;
+  const o = stageNotes(x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`, x.data?.stage, f => find(c.s.notes, f)?.text ?? null), n = find(c.s.notes, o.file), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null;
   if (!n || b == null || ts(n.mtime) < ts(lastEv(x, ['start'])?.ts ?? x.created)) return;
-  const items = briefPlan(b).items, { ticks } = statedTicks(n.text, x.data?.stage);
+  const items = briefPlan(b).items, { ticks } = statedTicks(o.notes, o.stage, laneStages(c.s.runs, c.s.lane));
   if (items.length) c.F('progress', x, n.mtime, 'notes', `${items.filter(i => ticks.get(i.n)?.[0] === 'done').length} of ${items.length}`);
 }
 
@@ -838,8 +838,8 @@ export function laneWorld(state, extra = {}) {
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   for (const { data: d } of running) {
-    const n = d?.notes ? read(d.notes) : null, b = d?.brief ? read(d.brief) : null;
-    if (n !== null) notes[at(d.notes)] = { text: n, mtime: new Date(mtime(d.notes)).toISOString() };
+    const b = d?.brief ? read(d.brief) : null;
+    for (const f of notesFiles(d?.notes, d?.stage)) { const n = read(f); if (n !== null) notes[at(f)] = { text: n, mtime: new Date(mtime(f)).toISOString() }; }
     if (b !== null) briefs[at(d.brief)] = b;
   }
   const dlvs = loadDeliverables(state);

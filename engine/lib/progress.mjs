@@ -6,8 +6,10 @@
 //              done / skipped = the run's NOTES state it ("N. done - ..." / "N. not done - ..."), so the live count is checklistCounts,
 //              the one rule `norn done` and the lane state count by (Q-b-129 a); doing = evidence on an unstated item: a commit whose
 //              subject names it (its words or "item N"), a NOTES line that says it is done, a passing test file or a file edited in the
-//              last STALE_MIN minutes named like it. An ended run's count is its record's (end.checklist: what `norn done` counted in
-//              its notes at its end), never the notes as they read today; a queued run has none (lane-state S4a, PLAN 2.3 rules 3 to 5)
+//              last STALE_MIN minutes named like it. An ended run's count is its record's (end.stated: what `norn done` counted in
+//              its notes at its end), never the notes as they read today; a queued run has none (lane-state S4a, PLAN 2.3 rules 3 to 5).
+//              Before 24 December the count was kept as end.checklist, read from whichever checklist stood last in the lane's notes:
+//              another stage's in 78 of 234 runs, so no reader shows it
 //   pace       elapsed (the run's own chain: the sessions it resumes, each from its start to its end - never a queue entry's wait or
 //              an earlier round of its stage, lane-state S4a) vs the brief's time budget and vs the median of similar ended runs (the
 //              lane's own first, else the same agent's); stalled = no commit, edit or test change for stall_min minutes AND no test
@@ -56,21 +58,39 @@ const fileItem = (f, its) => { const w = stems(base(f).replace(/\.(test\.)?[a-z]
 // ---------- the brief ----------
 const plain = s => String(s ?? '').replace(/\*\*/g, '').replace(/`/g, '').trim();
 const CHECK_HEAD = /^#+\s*checklist\s*$/i;
-/** the lines under the first heading that matches head, up to the next heading ([] with no such heading) */
-const section = (lines, head) => { const i = lines.findIndex(l => head.test(l.trim())); return under(lines, i); };
+/** the lines under heading line i, up to the next heading ([] with i < 0: no such heading) */
 const under = (lines, i) => { if (i < 0) return []; const j = lines.findIndex((l, k) => k > i && /^#+\s/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
+
+// ---------- whose notes: a lane's stages share one NOTES file, or keep their own beside it ----------
+const nameRe = names => new RegExp(`(^|[^\\w-])(${names.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})($|[^\\w-])`, 'i');
+/** the stages of a lane by its runs ({ id: record }): what a heading of its NOTES can name */
+export const laneStages = (runs, lane) => [...new Set(Object.values(runs).filter(r => r.kind === 'run' && r.data?.lane === lane && r.data.stage).map(r => r.data.stage))];
+/** the files a run of a stage may state its work in: the lane's NOTES file and, with a stage, the stage's own NOTES-<stage>.md beside it */
+export const notesFiles = (file, stage) => (!file ? [] : !stage ? [file] : [file, fwd(file).replace(/[^/]*$/, () => `NOTES-${stage}.md`)]);
 /**
- * the NOTES "Checklist" of a stage: one lane's NOTES holds every stage's section, each "## <stage>" ... "## Checklist", so the first
- * checklist is an earlier stage's (MAIL-b-489). The checklist after the stage's newest heading that has one (a resumed stage may add a
- * second heading with no checklist); no stage or no heading naming it ("S2" is not "S20") = the last checklist in the file
+ * the one of them it does -> { file, notes, stage }: the stage's own file once it holds a checklist (all of it is the stage's: stage null), else the
+ * lane's, where the stage's part stands under its heading. read(path) -> text | null
  */
-const notesChecklist = (lines, stage) => {
-  const checks = lines.flatMap((l, k) => CHECK_HEAD.test(l.trim()) ? [k] : []), st = String(stage ?? '').toLowerCase();
-  const names = l => { const h = l.trim().match(/^#+\s*(.*)$/)?.[1].toLowerCase(); return !!h && h.startsWith(st) && !/^[\w-]/.test(h.slice(st.length)); };
-  const heads = st ? lines.flatMap((l, k) => names(l) ? [k] : []) : [];
-  for (const h of heads.reverse()) { const c = checks.find(k => k > h); if (c !== undefined) return under(lines, c); }
-  return under(lines, checks.at(-1) ?? -1);
-};
+export function stageNotes(file, stage, read) {
+  const own = notesFiles(file, stage)[1], text = own && read(own);
+  return text?.split(/\r?\n/).some(l => CHECK_HEAD.test(l.trim())) ? { file: own, notes: text, stage: null } : { file, notes: file ? read(file) : null, stage };
+}
+/**
+ * a stage's own lines of a NOTES text. A line belongs to the stage that the last heading above it names ("## S2", "# lane x / S2 notes"; "S2" is not
+ * "S20"); a deeper heading ("### open for S1") starts no other stage's part, nor does one that names a stage called by a plain word ("## Fix",
+ * "## Plan"). No heading names the stage = none, never the file's last checklist (MAIL-b-489: that is some other stage's); no stage = every line
+ */
+function ownLines(notes, stage, stages) {
+  const lines = String(notes ?? '').split(/\r?\n/), others = stages.filter(s => s !== stage && /[\d-]/.test(s));
+  if (!stage) return lines;
+  const mine = nameRe([stage]), other = others.length ? nameRe(others) : null;
+  let on = false, depth = Infinity;
+  return lines.filter(l => {
+    const n = l.trim().match(/^(#+)\s/)?.[1].length;
+    if (n <= depth && (mine.test(l) || other?.test(l))) { on = mine.test(l); depth = n; }
+    return on;
+  });
+}
 /**
  * briefPlan(text) -> { items [{ n, title, text }], budget_min | null, done: the Done line | null }. The items are the numbered list
  * under the brief's heading "Checklist" (any level, the word alone, any case; 1., 2., ... in order, up to the next heading); no such
@@ -79,7 +99,7 @@ const notesChecklist = (lines, stage) => {
  */
 export function briefPlan(text) {
   const items = [], lines = String(text ?? '').split(/\r?\n/);
-  for (const l of section(lines, CHECK_HEAD)) {
+  for (const l of under(lines, lines.findIndex(l => CHECK_HEAD.test(l.trim())))) {
     const m = l.match(/^ {0,2}(\d+)[.)]\s+(.+)$/);
     if (!m) continue;
     const n = Number(m[1]);
@@ -154,33 +174,34 @@ export function doneLines(notes) {
   return out;
 }
 /**
- * statedTicks(notes, stage) -> { ticks: Map n -> [state, evidence], rest: the NOTES without that section }: the worker's own word on each
- * item, its stage's NOTES section "Checklist" (notesChecklist): "N. done - <evidence>" (done) or "N. not done - <why>" (skipped)
+ * statedTicks(notes, stage, stages) -> { ticks: Map n -> [state, evidence], rest: the stage's lines without that section }: the worker's own word on each
+ * item, the last section "Checklist" of its stage's own lines (ownLines): "N. done - <evidence>" (done) or "N. not done - <why>" (skipped).
+ * stages: the lane's (laneStages)
  */
-export function statedTicks(notes, stage = null) {
-  const lines = String(notes ?? '').split(/\r?\n/), sec = notesChecklist(lines, stage), ticks = new Map();
+export function statedTicks(notes, stage = null, stages = []) {
+  const lines = ownLines(notes, stage, stages), sec = under(lines, lines.findLastIndex(l => CHECK_HEAD.test(l.trim()))), ticks = new Map();
   for (const l of sec) { const m = l.match(/^\s*(\d+)[.)]\s+(not\s+done|done)\b\s*(?:[-–—:]\s*)?(.*)$/i); if (m && !ticks.has(Number(m[1]))) ticks.set(Number(m[1]), [/^not/i.test(m[2]) ? 'skipped' : 'done', m[3].trim() || null]); }
-  return { ticks, rest: sec.length ? lines.filter(l => !sec.includes(l)).join('\n') : String(notes ?? '') };
+  return { ticks, rest: lines.filter(l => !sec.includes(l)).join('\n') };
 }
-/** unstatedItems(brief, notes, stage) -> the brief's declared checklist items [{ n, title, text }] with no stated line in the stage's NOTES checklist (run-closure S5: the gate of `norn done`) */
-export const unstatedItems = (brief, notes, stage = null) => { const { ticks } = statedTicks(notes, stage); return briefPlan(brief).items.filter(it => !ticks.has(it.n)); };
-/** checklistCounts(brief, notes, stage) -> { done, total, not_done, not_stated } | null (the brief declares no checklist): the worker's own
- * word on each declared item at this moment. `norn done` writes it into the run's result and the end record keeps it (end.checklist):
+/** unstatedItems(brief, notes, stage, stages) -> the brief's declared checklist items [{ n, title, text }] with no stated line in the stage's NOTES checklist (run-closure S5: the gate of `norn done`) */
+export const unstatedItems = (brief, notes, stage = null, stages = []) => { const { ticks } = statedTicks(notes, stage, stages); return briefPlan(brief).items.filter(it => !ticks.has(it.n)); };
+/** checklistCounts(brief, notes, stage, stages) -> { done, total, not_done, not_stated } | null (the brief declares no checklist): the worker's own
+ * word on each declared item at this moment. `norn done` writes it into the run's result and the end record keeps it (end.stated):
  * the lane's one notes file goes on to the next stage, so an ended run's count is read from its record (lane-state S4a) */
-export function checklistCounts(brief, notes, stage = null) {
-  const items = briefPlan(brief).items, { ticks } = statedTicks(notes, stage), of = s => items.filter(it => ticks.get(it.n)?.[0] === s).length;
+export function checklistCounts(brief, notes, stage = null, stages = []) {
+  const items = briefPlan(brief).items, { ticks } = statedTicks(notes, stage, stages), of = s => items.filter(it => ticks.get(it.n)?.[0] === s).length;
   return items.length ? { done: of('done'), total: items.length, not_done: of('skipped'), not_stated: items.filter(it => !ticks.has(it.n)).length } : null;
 }
 // a run with no count (queued, or ended with none in its record): 0 of 0
 const NO_COUNT = { done: 0, total: 0, not_done: 0, not_stated: 0 };
 /**
- * checklist({ plan, work, notes, stage, now }) -> [{ n, title, state: done | doing | todo | skipped, evidence, stated? }]: the brief's
+ * checklist({ plan, work, notes, stage, stages, now }) -> [{ n, title, state: done | doing | todo | skipped, evidence, stated? }]: the brief's
  * items. notes: the run's NOTES text; its stated lines (statedTicks, of the run's stage) alone make an item done or skipped (Q-b-129 a:
  * the count is checklistCounts'); the commit / NOTES / test / edit evidence makes an unstated item doing, with that evidence.
  */
-export function checklist({ plan, work = workInit(), notes = '', stage = null, now = Date.now() } = {}) {
+export function checklist({ plan, work = workInit(), notes = '', stage = null, stages = [], now = Date.now() } = {}) {
   const its = (plan?.items || []).map(x => ({ n: x.n, title: x.title, words: stems(x.text), tw: stems(x.title) }));
-  const { ticks, rest } = statedTicks(notes, stage), ev = new Map([...ticks].filter(([n]) => its.some(it => it.n === n))), put = (it, e) => { if (!ev.has(it.n)) ev.set(it.n, e); };
+  const { ticks, rest } = statedTicks(notes, stage, stages), ev = new Map([...ticks].filter(([n]) => its.some(it => it.n === n))), put = (it, e) => { if (!ev.has(it.n)) ev.set(it.n, e); };
   for (const c of work.commits) for (const it of named(c.subject, its)) put(it, ['doing', `commit ${c.sha.slice(0, 7)} "${c.subject.slice(0, 70)}"`]);
   for (const l of doneLines(rest)) for (const it of named(l, its)) put(it, ['doing', `NOTES: "${l.replace(/^[-*]\s+/, '').slice(0, 70)}"`]);
   for (const x of work.calls) if (x.kind === 'test' && x.ok && x.counts && x.counts.fail === 0 && x.counts.pass > 0)
@@ -334,30 +355,31 @@ function ownSubs(run, work, subs) {
   return { mine, waiting, live: on ? mine.filter(s => !s.finished && (!s.foreground || waiting.includes(s))) : [] };
 }
 /**
- * runProgress(run, { runs, brief, notes, notes_at, mails, work, subs, guard, cpu, ctx, now, stall_min }) -> { line, items, done, total, now, pace, slow, alarms, subagents }.
- * runs = loadState().items; brief / notes = their text | null; notes_at = when the notes file was last written (ms or ISO) | null;
+ * runProgress(run, { runs, brief, notes, notes_stage, notes_at, mails, work, subs, guard, cpu, ctx, now, stall_min }) -> { line, items, done, total, now, pace, slow, alarms, subagents }.
+ * runs = loadState().items; brief / notes = their text | null; notes_stage = whose part of the notes to read (stageNotes; not given = the
+ * run's stage); notes_at = when the notes file was last written (ms or ISO) | null;
  * mails = the lane's mail records; work = the transcript fold; subs = its subagents [{ id, foreground, finished, tool_use_id, first,
  * last, work: that subagent's fold }] (one that started before the run is an earlier session's: never counted); guard = the run's
  * guard chips; cpu = the machine's CPU busy % now | null; ctx = the run's context now (tokens) | null.
  * A run's own facts stay its own (lane-state S4a, PLAN 2.3 rules 3 to 5): the lane's stages share one notes file, so the notes speak
  * only for a running run and only when written since its chain started (notes_at; not given = not known = they say nothing). An ended
- * run's count is its record's (end.checklist, written by `norn done`); a run that ended with none in its record, or never ended by
+ * run's count is its record's (end.stated, written by `norn done`); a run that ended with none in its record, or never ended by
  * its own result (lost, killed), has no count and no line. A queued run has not started: no line, no item, no minute.
  */
-export function runProgress(run, { runs = {}, brief = null, notes = null, notes_at = null, mails = [], work = workInit(), subs = [], guard = [], cpu = null, ctx = null, procs = null, pid = null, now = Date.now(), stall_min = STALE_MIN } = {}) {
+export function runProgress(run, { runs = {}, brief = null, notes = null, notes_stage = run.data?.stage ?? null, notes_at = null, mails = [], work = workInit(), subs = [], guard = [], cpu = null, ctx = null, procs = null, pid = null, now = Date.now(), stall_min = STALE_MIN } = {}) {
   const sess = sessionsOf(run, runs), first = sess[0], live = run.state === 'running', waits = NEVER_RAN.includes(run.state);
   const { mine, waiting, live: subLive } = ownSubs(run, work, subs), works = [work, ...mine.map(s => s.work)], deleg = waiting.length > 0;
   const subLast = subLive.map(s => s.last).filter(Boolean).sort().at(-1) ?? null;
   // a mail to the lane since the chain started is a slow reason (scope it added), never an item; a check-in has no brief Scope: none
   const plan = briefPlan(brief), added = run.data?.kind === 'checkin' ? [] : mails.filter(m => Date.parse(m.created) >= Date.parse(first.created)).sort((a, b) => num(a.id) - num(b.id));
   const end = live ? now : runEndMs(run) || now, at = typeof notes_at === 'string' ? Date.parse(notes_at) : notes_at;
-  const own = live && Number.isFinite(at) && at >= Date.parse(first.created) ? notes : '', rec = live || waits ? null : run.end?.checklist ?? null;
+  const own = live && Number.isFinite(at) && at >= Date.parse(first.created) ? notes : '', rec = live || waits ? null : run.end?.stated ?? null, stages = laneStages(runs, run.data?.lane);
   // an ended run's items are the stated lines of its stage's notes section, shown only while they still count as its record does (a
   // later round writes a new section under the same stage); no evidence guess is added after the end
-  const stated = rec ? checklist({ plan, notes, stage: run.data?.stage, now: end }) : [], agrees = stated.length === rec?.total && stated.filter(x => x.state === 'done').length === rec.done && stated.filter(x => !x.stated).length === rec.not_stated;
-  const items = live ? checklist({ plan, work, notes: own, stage: run.data?.stage, now: end }) : agrees ? stated : [];
+  const stated = rec ? checklist({ plan, notes, stage: notes_stage, stages, now: end }) : [], agrees = stated.length === rec?.total && stated.filter(x => x.state === 'done').length === rec.done && stated.filter(x => !x.stated).length === rec.not_stated;
+  const items = live ? checklist({ plan, work, notes: own, stage: notes_stage, stages, now: end }) : agrees ? stated : [];
   // the count: an ended run's record, a live run's stated ticks in its own notes (checklistCounts, the rule `norn done` writes the record by)
-  const { done, not_done: skipped, not_stated: unstated, total: n } = rec ?? (live ? checklistCounts(brief, own, run.data?.stage) : null) ?? NO_COUNT;
+  const { done, not_done: skipped, not_stated: unstated, total: n } = rec ?? (live ? checklistCounts(brief, own, notes_stage, stages) : null) ?? NO_COUNT;
   const doing = live ? nowDoing(work, now) : null;
   const tw = items.map(it => ({ ...it, tw: stems(it.title) })), which = doing && doing.files.map(f => fileItem(f, tw)).find(it => it && it.state !== 'done');
   // an ended run's line (run-closure S2) is what the worker stated at its end, from its record: never a guessed part count, never

@@ -23,7 +23,7 @@ import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
 import { collideFile } from '../../lib/intents.mjs';
 import { collidePolicy } from '../../lib/collide.mjs';
 import { tailA } from '../../lib/agents.mjs';
-import { runProgress, workInit, onWork, mergeWork, sessionsOf } from '../../lib/progress.mjs';
+import { runProgress, workInit, onWork, mergeWork, sessionsOf, notesFiles, stageNotes } from '../../lib/progress.mjs';
 import { loadMail } from '../../lib/mail.mjs';
 import { branchesFile, prUrl, spawnRefresh, BRANCH_STATES } from '../../lib/branches.mjs';
 import { proposalsOf, primeProposals } from '../../lib/proposals.mjs';
@@ -119,8 +119,8 @@ export default cx => {
       return [r.id, { hb_age_ms: age, late: age > STALE_MS ? hbLate(p.state, r, { age, cpu: cpu() }) ?? null : null, talked: r.data.resume_of ? hooks.talked(r.id) : true }]; }));
     const notes = {}, briefs = {};
     for (const { data: d } of running) {
-      const n = d.notes ? readText(abs(d.notes)) : null, b = d.brief ? readText(abs(d.brief)) : null;
-      if (n !== null) notes[abs(d.notes)] = { text: n, mtime: new Date(statS(abs(d.notes))?.mtimeMs ?? 0).toISOString() };
+      const b = d.brief ? readText(abs(d.brief)) : null;
+      for (const f of notesFiles(d.notes, d.stage).map(abs)) { const n = readText(f); if (n !== null) notes[f] = { text: n, mtime: new Date(statS(f)?.mtimeMs ?? 0).toISOString() }; }
       if (b !== null) briefs[abs(d.brief)] = b;
     }
     const text = readText(branchesFile(p.state)), away = memo(`lanes away ${dir}`, () => awayOf(p)), dlvs = memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state));
@@ -208,7 +208,7 @@ export default cx => {
     const items = st(p).items, rs = [...new Set(ids)].map(id => items[id]).filter(r => r?.kind === 'run' && r.data?.brief && r.data.lane && r.data.role !== 'helper');
     if (!rs.length) return new Map();
     const sess = new Map(rs.map(r => [r.id, sessionsOf(r, items)])), files = new Map();
-    await Promise.all([prime({ files: rs.flatMap(r => [r.data.brief, r.data.notes].filter(Boolean)) }),
+    await Promise.all([prime({ files: rs.flatMap(r => [r.data.brief, ...notesFiles(r.data.notes, r.data.stage)].filter(Boolean)) }),
       ...[...new Set([...sess.values()].flat())].map(async r => { const f = await cx.use('runs').transcriptOf(r); if (f) { files.set(r.id, f); await tailA(f, pview(f), workInit, onWork); } })]);
     // subfeed SUB1: a running run's subagents with the folds of their own transcripts - their moves and tests are the run's (runProgress subs)
     const subs = new Map(await Promise.all(rs.filter(r => r.state === 'running' && files.has(r.id)).map(async r => [r.id, await subWorkA(files.get(r.id), cache)])));
@@ -218,7 +218,8 @@ export default cx => {
     for (const r of rs) {
       const work = mergeWork(sess.get(r.id).map(x => files.has(x.id) ? cache.get(PKEY + files.get(x.id)) : null));
       // notes_at: the notes speak for a running run only when written since it started (progress.mjs runProgress, lane-state S4a)
-      const o = { runs: items, brief: readText(r.data.brief), notes: r.data.notes ? readText(r.data.notes) : null, notes_at: r.data.notes ? statS(r.data.notes)?.mtimeMs ?? null : null, work, subs: subs.get(r.id) ?? [], cpu, ctx: ctxOf(r.id),
+      const n = stageNotes(r.data.notes, r.data.stage, readText);
+      const o = { runs: items, brief: readText(r.data.brief), notes: n.notes, notes_stage: n.stage, notes_at: n.file ? statS(n.file)?.mtimeMs ?? null : null, work, subs: subs.get(r.id) ?? [], cpu, ctx: ctxOf(r.id),
         mails: mails.filter(m => m.data?.to === `lane:${r.data.lane}`), guard: gc.get(r.id) || [] };
       let g = runProgress(r, o);
       if (g.pace.state === 'stalled') {   // the run's pid (its heartbeat) + the process sample: a background test is activity

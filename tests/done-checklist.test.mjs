@@ -66,18 +66,25 @@ test('warn: the result is written and the output names the missing item; off: no
 });
 
 // MAIL-b-489: one lane's NOTES holds every stage's section; S1's "## Checklist" came first and shadowed S2's (RUN-b-1628 renamed its
-// headings to get round it). The gate reads the checklist under the run's own stage heading; with none, the last one
+// headings to get round it). The gate reads the checklist under a heading that names the run's stage, or in the stage's own
+// NOTES-<stage>.md; with neither nothing is stated: the file's last checklist let 25 runs end on another stage's ticks
 const STAGED = '# NOTES\n## S1\nbuilt the parser\n## Checklist\n1. done - a\n2. done - b\n3. done - c\n## S2\nthe cells\n## Checklist\n1. done - a\n';
-test('a NOTES with an S1 and an S2 "## Checklist": a run of stage S2 is gated on the S2 items; no stage heading reads the last checklist', () => {
+test('a NOTES with an S1 and an S2 "## Checklist": a run of stage S2 is gated on the S2 items; a stage no heading names has stated nothing', () => {
   const fx = fixture({ notes: STAGED, stage: 'S2' }), r = done(fx);
   assert.equal(r.status, 5, r.stdout + r.stderr); assert.match(r.stdout, /checklist items 2 \(Line\), 3 \(Cells\) have no stated line/);
   fs.appendFileSync(fx.nf, '2. done - b\n3. not done - moved to S3\n');
   assert.equal(done(fx).status, 0); assert.equal(outcome(fx.state), 'done');
-  assert.deepEqual(unstatedItems(BRIEF, STAGED, 'S1').map(it => it.n), [], 'S1 reads its own');
-  assert.deepEqual(unstatedItems(BRIEF, STAGED, 'S2').map(it => it.n), [2, 3]);
-  assert.deepEqual(unstatedItems(BRIEF, STAGED, 'S3').map(it => it.n), [2, 3], 'no S3 heading: the last checklist');
-  assert.deepEqual(unstatedItems(BRIEF, STAGED.replace('## S2', '## S20'), 'S2').map(it => it.n), [2, 3], 'S20 is not S2: the last');
-  assert.deepEqual(unstatedItems(BRIEF, STAGED + '## S2 (resumed)\nmore\n', 'S2').map(it => it.n), [2, 3], 'a resumed S2 heading with no checklist: the S2 one before it');
+  const miss = (notes, stage) => unstatedItems(BRIEF, notes, stage, ['S1', 'S2', 'S20']).map(it => it.n);
+  assert.deepEqual([miss(STAGED, 'S1'), miss(STAGED, 'S2'), miss(STAGED, 'S3')], [[], [2, 3], [1, 2, 3]], 'S1 and S2 their own, S3 none');
+  assert.deepEqual(miss(STAGED.replace('## S2', '## S20'), 'S2'), [1, 2, 3], 'S20 is not S2');
+  assert.deepEqual(miss(STAGED + '## S2 (resumed)\nmore\n', 'S2'), [2, 3], 'a resumed S2 heading with no checklist: the S2 one before it');
+});
+
+test('a run of a stage no heading names: refused in words that say which heading; its own NOTES-<stage>.md states it too, and the count is that file\'s', () => {
+  const fx = fixture({ notes: STAGED + '2. done - b\n3. done - c\n', stage: 'CI-51' }), r = done(fx);
+  assert.equal(r.status, 5, r.stdout + r.stderr); assert.match(r.stdout, /items 1 \(Parser\), 2 \(Line\), 3 \(Cells\) have no stated line in \S+\/NOTES\.md\. There, under a heading that names CI-51, write `## Checklist` with one line per item: `N\. done - <evidence>`/);
+  fs.writeFileSync(path.join(fx.root, 'NOTES-CI-51.md'), '# CI-51\n## Checklist\n1. done - a\n2. not done - no cause found\n3. not done - no cause found\n');
+  assert.equal(done(fx).status, 0); assert.deepEqual(count(fx.state), { done: 1, total: 3, not_done: 2, not_stated: 0 });
 });
 
 test('stopped and handoff are written whatever is missing', () => {
@@ -97,7 +104,7 @@ test('no declared checklist, no brief: written as before; a declared checklist w
 
 // lane-state S4a: the result keeps the count for every outcome (the run's end record takes it from there): the lane's one notes file
 // goes on to the next stage, so an ended run's progress is never read from it again
-const count = state => JSON.parse(fs.readFileSync(result(state), 'utf8')).checklist;
+const count = state => JSON.parse(fs.readFileSync(result(state), 'utf8')).stated;
 test('the result carries the checklist count: done with every item stated, stopped with lines missing; no declared checklist = no key', () => {
   const fx = fixture({ notes: TWO + '3. not done - the cells moved to S3\n' });
   assert.equal(done(fx).status, 0);
@@ -109,7 +116,7 @@ test('the result carries the checklist count: done with every item stated, stopp
   assert.equal(done(empty, '--outcome', 'stopped', '--why', 'x').status, 0); assert.deepEqual(count(empty.state), { done: 0, total: 3, not_done: 0, not_stated: 3 });
   const none = fixture({ brief: NO_LIST });
   assert.equal(done(none).status, 0); assert.equal(outcome(none.state), 'done');
-  assert.equal('checklist' in JSON.parse(fs.readFileSync(result(none.state), 'utf8')), false);
+  assert.equal('stated' in JSON.parse(fs.readFileSync(result(none.state), 'utf8')), false);
 });
 
 test('policy.dod.checklist is a setting: off | warn | refuse, recommended refuse', () => {

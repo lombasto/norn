@@ -65,8 +65,8 @@ const NORN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => 
 function doneByNorn(b, lane, { brief, items, notes, notes_h, stage = 'S1', h = -10 }) {
   const id = b.run(lane, null, { stage, brief: `briefs/${brief}.md`, h }), spec = { brief: b.brief(brief, items), notes: b.notes(lane, notes, notes_h), stage }, k = JSON.stringify([items, notes, stage]);
   if (!counted.has(k)) { fs.mkdirSync(path.join(b.state, 'runs'), { recursive: true }); fs.writeFileSync(path.join(b.state, 'runs', `${id}.spec.json`), JSON.stringify(spec));
-    execFileSync(process.execPath, [NORN, 'done', '--run', id, '--state', b.state], { env: NORN_ENV, stdio: 'ignore', windowsHide: true }); counted.set(k, readResult(path.join(b.state, 'results', id), { run: id })?.checklist); }
-  b.end(id, 'done', h + 0.5, { checklist: counted.get(k) }); return id;
+    execFileSync(process.execPath, [NORN, 'done', '--run', id, '--state', b.state], { env: NORN_ENV, stdio: 'ignore', windowsHide: true }); counted.set(k, readResult(path.join(b.state, 'results', id), { run: id })?.stated); }
+  b.end(id, 'done', h + 0.5, { stated: counted.get(k) }); return id;
 }
 // the 3 December lane: S1 landed as PR #414, its notes say 1-3 done (RUN-1's `norn done` counted them); S2 queued behind full slots
 const dec3 = b => {
@@ -684,7 +684,7 @@ const rowHtml = world => { const row = laneRows(world, { all: true }).find(l => 
 test('lane state 1, 11, 22: a run\'s count is its own record\'s - none for a queued run, the done run\'s kept when the notes go on to S2 (S4a)', () => {
   // 1: RUN-1's `norn done` counted 3 of 3 into its result and its end; RUN-2, queued with a 3-item brief on the same notes, has no count
   const one = built(1), its = one.world.items;
-  assert.deepEqual([its['RUN-1'].end.checklist, its['RUN-2'].end ?? null], [{ done: 3, total: 3, not_done: 0, not_stated: 0 }, null]);
+  assert.deepEqual([its['RUN-1'].end.stated, its['RUN-2'].end ?? null], [{ done: 3, total: 3, not_done: 0, not_stated: 0 }, null]);
   assert.deepEqual(progOf(one.world), []);
   assert.doesNotMatch(rowHtml(one.world), /stopped at|\d of \d/, 'the lane row says no count, of RUN-2 or of RUN-1');
   const p2 = runProgress(its['RUN-2'], { runs: its, brief: fileOf(one, 'briefs/x-S2.md'), notes: fileOf(one, 'notes/x/NOTES.md'), notes_at: iso(-9.5), now: NOW });

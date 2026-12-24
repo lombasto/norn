@@ -99,7 +99,7 @@ test('0 of 5 items done with two commits: they make items 1, 2 doing; editing a 
   assert.deepEqual(p.items.map(x => x.state), ['doing', 'doing', 'doing', 'todo', 'todo']);
   assert.match(p.items[0].evidence, /^commit 1111111 /);
   assert.equal(p.line, '0 of 5 items done, testing item 3');
-  const t = runProgress(r, { runs: { 'RUN-1': r }, brief: FIVE, notes: '## Checklist\n1. done - the lock\n', notes_at: iso(30), work: w, now: T0 + 35 * 60000 });
+  const t = runProgress(r, { runs: { 'RUN-1': r }, brief: FIVE, notes: '## S1\n### Checklist\n1. done - the lock\n', notes_at: iso(30), work: w, now: T0 + 35 * 60000 });
   assert.deepEqual([t.items[0].state, t.items[0].evidence, t.items[1].state, t.line], ['done', 'the lock', 'doing', '1 of 5 items done, testing item 3']);
   assert.equal(p.pace.state, 'on track');
   assert.equal(p.pace.budget_min, 90);

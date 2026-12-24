@@ -1,19 +1,19 @@
 // run-closure S2: a brief's checklist is only its "## Checklist" list, a stated NOTES line ticks or skips an item, and an ended run's
 // line says what the worker stated, never a guessed part count (engine/lib/progress.mjs briefPlan, checklist, runProgress). Pure.
-// lane-state S4a: an ended run's count is its record's (end.checklist, what `norn done` counted at its end), never the lane's notes
+// lane-state S4a: an ended run's count is its record's (end.stated, what `norn done` counted at its end), never the lane's notes
 // as they read today; a running run reads the notes only when they were written since its chain started (notes_at).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { briefPlan, workInit, onWork, checklist, runProgress } from '../engine/lib/progress.mjs';
+import { briefPlan, workInit, onWork, checklist, runProgress, statedTicks, stageNotes, notesFiles, laneStages } from '../engine/lib/progress.mjs';
 
 const T0 = Date.parse('2026-11-30T10:00:00Z'), iso = m => new Date(T0 + m * 60000).toISOString();
 const READ = '# task demo S2\n## Read first\n1. engine/lib/a.mjs\n2. engine/lib/b.mjs\n3. tests/a.test.mjs\n';
 const LIST = '1. **Queue lock**: the queue takes a lock\n2. **Retry backoff**: failed sends retry with backoff\n3. **Digest table**: the digest lists the queue\n'
   + '4. **Settings row**: a setting for the backoff\n5. **Docs**: the README says how\n';
 const FIVE = `${READ}\n## Checklist\n${LIST}\n## Tests\n1. one\n2. two\nTime budget 60 min\nDone: ## DONE\n`;
-// count = the record's end.checklist [done, total, not_done, not_stated] (none = `norn done` counted nothing)
+// count = the record's end.stated [done, total, not_done, not_stated] (none = `norn done` counted nothing)
 const run = (state, outcome, o = {}, count = null) => ({ id: 'RUN-7', kind: 'run', state, created: iso(0), updated: iso(50), history: state === 'running' ? [] : [{ ev: 'end', ts: iso(50) }],
-  ...(outcome ? { end: { outcome, ...(count ? { checklist: { done: count[0], total: count[1], not_done: count[2], not_stated: count[3] } } : {}) } } : {}),
+  ...(outcome ? { end: { outcome, ...(count ? { stated: { done: count[0], total: count[1], not_done: count[2], not_stated: count[3] } } : {}) } } : {}),
   data: { kind: 'worker', lane: 'demo', stage: 'S2', agent: 'implementer' }, ...o });
 const prog = (r, o = {}) => runProgress(r, { runs: { [r.id]: r }, brief: FIVE, now: T0 + 60 * 60000, ...o });
 const commit = (sha, subject) => { const w = workInit();
@@ -39,7 +39,7 @@ test('a DONE run with no declared checklist has an empty line and total 0', () =
 });
 
 test('a DONE run with 5 declared items, 4 stated done and 1 stated not done reads "4 of 5 · 1 not done" and carries the why', () => {
-  const notes = '# NOTES\n## Checklist\n1. done - 1111111 feat(queue)\n2. done - 2222222\n3. not done - the digest moved to S3 (owner)\n4. done - tests/settings.test.mjs\n5. done - README\n## DONE\n';
+  const notes = '# NOTES\n## S2\n## Checklist\n1. done - 1111111 feat(queue)\n2. done - 2222222\n3. not done - the digest moved to S3 (owner)\n4. done - tests/settings.test.mjs\n5. done - README\n## DONE\n';
   const p = prog(run('exited', 'done', {}, [4, 5, 1, 0]), { notes });
   assert.equal(p.line, '4 of 5 · 1 not done');
   assert.deepEqual([p.done, p.total, p.skipped, p.unstated], [4, 5, 1, 0]);
@@ -55,7 +55,7 @@ test('a DONE run with 5 declared items and nothing stated or matched reads "0 of
 });
 
 test('a stopped run with 2 of 5 done reads "stopped at 2 of 5 · 3 not stated"; a hand-off names its outcome; no count in its record = no line', () => {
-  const notes = '## Checklist\n1. done - a\n2. done - b\n';
+  const notes = '## S2\n## Checklist\n1. done - a\n2. done - b\n';
   assert.equal(prog(run('exited', 'stopped', {}, [2, 5, 0, 3]), { notes }).line, 'stopped at 2 of 5 · 3 not stated');
   assert.equal(prog(run('exited', 'handoff', {}, [2, 5, 0, 3]), { notes }).line, 'handoff at 2 of 5 · 3 not stated');
   assert.equal(prog(run('exited', 'stopped'), { brief: READ }).line, '');
@@ -66,6 +66,32 @@ test('a stopped run with 2 of 5 done reads "stopped at 2 of 5 · 3 not stated"; 
   // count as the record does are not shown
   const later = prog(run('exited', 'stopped', {}, [2, 5, 0, 3]), { notes: `${notes}3. done - c\n` });
   assert.deepEqual([later.line, later.items, later.done, later.unstated], ['stopped at 2 of 5 · 3 not stated', [], 2, 3]);
+});
+
+// 23 December: RUN-b-3466 stopped after 2 min with no commit and showed "5 of 5", each item done by a commit of 8 December: the ticks of another
+// stage, whose checklist stood last in the lane's notes. Its own notes were in NOTES-CI-51071852344.md, which no reader looked at
+test('a stage that states no checklist of its own never shows another stage\'s: not live, not at its end, not from a count kept before the rule', () => {
+  const notes = '## S1\n## Checklist\n1. done - 22feac07\n2. done - f601f482\n3. done - a734728b\n4. done - x\n5. done - y\n## S2\n- the queue takes a lock: done\nread the log, found no cause\n';
+  const live = prog(run('running'), { notes, notes_at: iso(5), now: T0 + 10 * 60000 });
+  assert.deepEqual([live.line, live.items.map(x => x.state)], ['0 of 5 items done', ['doing', 'todo', 'todo', 'todo', 'todo']], 'its own line is evidence, the ticks of S1 are not');
+  const old = run('exited', 'stopped'); old.end.checklist = { done: 5, total: 5, not_done: 0, not_stated: 0 };
+  assert.deepEqual([prog(old, { notes }).line, prog(old, { notes }).items], ['', []]);
+});
+
+test('whose lines: the heading that names the stage, up to a heading of its rank that names another stage of the lane; the stage\'s own NOTES-<stage>.md', () => {
+  const stages = ['S1', 'S2', 'S20', 'H1-CHECK', 'fix'], ticks = (notes, stage) => [...statedTicks(notes, stage, stages).ticks.keys()];
+  const at = (h, rest = '') => `## S1\n## Checklist\n1. done - a\n${h}\n${rest}## Checklist\n2. done - b\n`;
+  for (const h of ['## S2', '## S2 (RUN-7)', '# demo / S2 notes', '# NOTES: demo S2, 5 December']) assert.deepEqual(ticks(at(h), 'S2'), [2], h);
+  assert.deepEqual(ticks(at('## S2', '## What was built\n### Open for S1\n## Fix (3036fdb4)\n## Tests\n'), 'S2'), [2], 'plain headings, a deeper one that names S1 and one that is a stage called by a plain word do not end it');
+  assert.deepEqual(ticks(at('## S20'), 'S2'), [], 'S20 is not S2');
+  assert.deepEqual(ticks(at('## S2 no checklist yet\n## H1-CHECK'), 'S2'), [], 'the next checklist is H1-CHECK\'s');
+  assert.deepEqual(ticks(at('## S2') + '## S1 round 2\n## Checklist\n3. done - c\n## S2 (resumed)\nmore\n', 'S2'), [2], 'a resumed part with no checklist: the one before it');
+  assert.deepEqual(ticks(at('## S2')), [2], 'no stage: the last one');
+  const files = { 'n/NOTES.md': at('## S1 round 2'), 'n/NOTES-S2.md': '# what I found\n## Checklist\n3. done - c\n', 'n/NOTES-S20.md': 'no list\n' }, read = f => files[f] ?? null;
+  assert.deepEqual(notesFiles('n\\NOTES.md', 'S2'), ['n\\NOTES.md', 'n/NOTES-S2.md']); assert.deepEqual([notesFiles(null, 'S2'), notesFiles('n/NOTES.md')], [[], ['n/NOTES.md']]);
+  const own = stageNotes('n/NOTES.md', 'S2', read); assert.deepEqual([own.file, own.stage, ticks(own.notes, own.stage)], ['n/NOTES-S2.md', null, [3]]);
+  const lane = stageNotes('n/NOTES.md', 'S20', read); assert.deepEqual([lane.file, lane.stage, ticks(lane.notes, lane.stage)], ['n/NOTES.md', 'S20', []], 'its own file holds no checklist: the lane\'s, by its heading');
+  assert.deepEqual(laneStages({ a: { kind: 'run', data: { lane: 'x', stage: 'S1' } }, b: { kind: 'run', data: { lane: 'x', stage: 'S1' } }, c: { kind: 'run', data: { lane: 'y', stage: 'S9' } }, d: { kind: 'run', data: { lane: 'x' } } }, 'x'), ['S1']);
 });
 
 test('a stated "not done" beats a commit that matches the item', () => {
@@ -83,7 +109,7 @@ test('a live run\'s line counts the items its NOTES state done: a commit alone t
 });
 
 test('a live run reads the notes only when they were written since its chain started (notes_at, ms or ISO); not given = they say nothing', () => {
-  const notes = '## Checklist\n1. done - a\n2. done - b\n', live = o => prog(run('running'), { notes, now: T0 + 10 * 60000, ...o }).line;
+  const notes = '## S2\n## Checklist\n1. done - a\n2. done - b\n', live = o => prog(run('running'), { notes, now: T0 + 10 * 60000, ...o }).line;
   assert.equal(live({ notes_at: iso(5) }), '2 of 5 items done');
   assert.equal(live({ notes_at: T0 }), '2 of 5 items done', 'written at its start counts');
   assert.equal(live({ notes_at: T0 - 1 }), '0 of 5 items done', 'written before it started: another run\'s notes');

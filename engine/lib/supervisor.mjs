@@ -342,7 +342,7 @@ function findSessionTranscript() {
 function buildEndData(code, signal, error, cls) {
   const { outcome, auth, limit, byResult, fromResult, outcomeSource } = cls;
   const data = { exit: Number.isInteger(code) ? code : null, outcome, outcome_source: outcomeSource,
-    ...(fromResult ? { result: fwdPath(RESULT_DIR), ...(byResult.summary ? { summary: byResult.summary } : {}), ...(byResult.handoff ? { handoff: fwdPath(byResult.handoff) } : {}), ...(byResult.look ? { look: byResult.look } : {}), ...(byResult.checklist ? { checklist: byResult.checklist } : {}) } : {}),
+    ...(fromResult ? { result: fwdPath(RESULT_DIR), ...(byResult.summary ? { summary: byResult.summary } : {}), ...(byResult.handoff ? { handoff: fwdPath(byResult.handoff) } : {}), ...(byResult.look ? { look: byResult.look } : {}), ...(byResult.stated ? { stated: byResult.stated } : {}) } : {}),
     pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted, ...(capped ? { capped: true } : {}) };
   if (limit) { data.reset = limit.reset; data.limit_line = limit.line; if (limit.model) data.limit_model = limit.model; }
   if (auth) { data.auth_line = auth.line; data.auth_class = auth.cls; }
