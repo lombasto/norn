@@ -155,7 +155,7 @@ function stageCard(w, plan) {
     ${plan ? `<td class="mono">${pcA(r.pct)}</td>` : ''}<td class="small">${r.outcomes.done} done · ${r.outcomes.stopped} stopped · ${r.outcomes.handoff} handoff</td><td class="mono">${r.merged}</td>
     <td class="mono small">${r.per_merged ? `${mTok(r.per_merged.cache_read)} cache read · ${mTok(r.per_merged.output)} out${plan && fin(r.per_merged.pct) ? ' · ' + pcA(r.per_merged.pct) : ''}` : dash}</td></tr>`).join('')
     || `<tr><td colspan="${plan ? 11 : 10}" class="mute">No runs in the window.</td></tr>`;
-  return `<div class="tablecard" id="spend-stage"><h3>Lane and stage <span class="mute small">${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · ${plural(w.totals.runs, 'run')} · ${!plan ? '' : fin(w.totals.pct) ? pcA(w.totals.pct) + ' of the week · ' : '% of the week not known · '}${plural(w.totals.merged, 'merge')} into main</span></h3>
+  return `<div class="tablecard" id="spend-stage"><h3>Lane and stage <span class="mute small">${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · ${plural(w.totals.runs, 'run')} · ${!plan ? '' : fin(w.totals.pct) ? pcA(w.totals.pct) + ' of the week · ' : '% of the week not known · '}${plural(w.totals.merged, 'merge')} of their work into main</span></h3>
    ${w.counts ? `<p class="small" id="spend-counts" style="padding:0 12px">${esc(w.counts.text)}</p>` : ''}
    <table><thead><tr><th>lane</th><th>stage</th><th>runs</th><th>input</th><th>cache write</th><th>cache read</th><th>output</th>${plan ? '<th>~% of week</th>' : ''}<th>how the runs ended</th><th>merges</th><th>tokens per merge</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }

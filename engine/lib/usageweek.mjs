@@ -353,7 +353,7 @@ function outsideLines(o) {
 }
 /** text for `norn usage`; o.by: lane (the lane / stage table, default) | model (the runKey table and the cross) */
 export function formatUsageWeek(u, { by = 'lane' } = {}) {
-  const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
+  const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merge${u.totals.merged === 1 ? '' : 's'} of their work into main`];
   if (u.readings) L.push(readingsLine(u.readings));
   L.push(`  ${u.counts.text}${Object.entries(u.totals.unpriced).map(([w, n]) => ` · ${n} run${n === 1 ? '' : 's'} with ${w} (not priced)`).join('')}`);
   L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));

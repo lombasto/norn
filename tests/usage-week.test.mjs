@@ -104,6 +104,7 @@ test('the merges: one that landed two stages stands in both rows and once in the
   const { ids, part, sessions } = fixture(), of = (p, runs) => ({ ...p, dlvs: [{ id: 'DLV-1#1', runs, merged_at: '2026-11-12T10:00:00Z' }] });
   const one = usageWeek([of(part, [ids.w1, ids.m1])], { now: NOW, usdPerPct: 0.2, sessions });
   assert.deepEqual(one.rows.map(r => [r.lane, r.merged]), [['water', 1], ['map', 1], ['docs', 0]]); assert.equal(one.totals.merged, 1);
+  assert.match(formatUsageWeek(one).split('\n')[0], / runs, ~plan [^,]+, 1 merge of their work into main$/, 'not "1 merged": of the runs, that reads');
   const two = usageWeek([of(part, [ids.w1]), { ...of(part, [ids.w1]), project: 'y' }], { now: NOW, usdPerPct: 0.2, sessions });
   assert.equal(two.totals.merged, 2); assert.equal(two.models.reduce((n, m) => n + m.merged, 0), 2, 'by model too');
 });

@@ -123,6 +123,13 @@ test('Spend under API billing: no share of a weekly limit is shown, asked for or
   assert.match(words('lane', part, api), /By lane .* input output Codex tokens Antigravity \/ other tokens build 2 claude 3\.0M 10k 0k 5k - -/);
 });
 
+// it read "88 runs · 9 merges into main" in a week in which main got 14: three were made by hand that day
+test('Spend: Lane and stage counts the merges that its runs\' work landed in, and says so', () => {
+  const head = merged => words('stage', fixed({ week: { window: 'rolling', totals: { runs: 88, pct: null, merged }, counts: null, rows: [] } }), { billing: { type: 'api' } }).match(/Lane and stage (last 7 days .*?) lane stage runs/)[1];
+  assert.equal(head(9), 'last 7 days · 88 runs · 9 merges of their work into main');
+  assert.equal(head(1), 'last 7 days · 88 runs · 1 merge of their work into main');
+});
+
 test('spendGroup: Claude types and % summed per key, Codex / provider tokens apart, executors listed', () => {
   const rows = [
     { lane: 'gen', stage: 'S1', executor: 'claude', day: 'd1', family: 'claude', runs: 2, running: 1, tokens: 160, cache_read: 100, cache_create: 10, input: 0, output: 50, weighted: 2850, pct: 0.5 },
