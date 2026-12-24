@@ -561,7 +561,7 @@ function away(c) {
   const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
   const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), here = live.length ? null : wentOnHere(c, last);
   if (here) return here;
-  // what that home is to move rests on this machine's copy of its runs and deliverables: once none of them has changed for a day the line says since when, and until then it can change
+  // what that home is to move rests on this machine's copy of its runs and deliverables: when none of them has changed for a day, the line says since when
   const age = () => { const old = !!s.copied && now - s.copied > D; if (s.copied && !old) c.until.push(s.copied + D); return old ? ` (no run or delivery has moved there since ${dayWord(s.copied)})` : ''; };
   for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age()}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);

@@ -62,8 +62,7 @@ export function branchState(f, { now = Date.now(), staleDays = STALE_DAYS } = {}
   const days = Number.isFinite(f.last) ? (now - f.last) / DAY : Infinity, old = days >= staleDays, open = f.lane && f.lane.state !== 'archived';
   const ago = Number.isFinite(days) ? `${Math.floor(days)} d` : 'long';
   if (f.live) return { state: 'in progress', why: typeof f.live === 'string' ? f.live : 'a run is running or queued on it' };
-  if (f.empty) return open && !old && f.lane.state === 'active' ? { state: 'in progress', why: `no commit on it yet; lane ${f.lane.name} is active` }
-    : { state: 'stale', why: `no commit of its own, ${f.lane ? `lane ${f.lane.name} ${f.lane.state}` : 'no open lane'}: prunable` };
+  if (f.empty) return emptyState(f.lane, old);
   if (f.merged) return open && !old ? { state: 'merged', why: `its work is on main; lane ${f.lane.name} is still ${f.lane.state}` }
     : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : f.lane ? `, lane ${f.lane.name} archived` : ', no open lane'}: prunable` };
   if (f.dropped && !f.landed) return { state: 'stale', why: `ruled dropped (${f.dropped.dec}): ${f.dropped.why}` };
@@ -76,6 +75,8 @@ export function branchState(f, { now = Date.now(), staleDays = STALE_DAYS } = {}
   if (old) return { state: 'stale', why: `no commit in ${ago} and nothing running` };
   return { state: 'in progress', why: `lane ${f.lane.name} is ${f.lane.state}; nothing running now` };
 }
+const emptyState = (l, old) => (l?.state === 'active' && !old ? { state: 'in progress', why: `no commit on it yet; lane ${l.name} is active` }
+  : { state: 'stale', why: `no commit of its own, ${l ? `lane ${l.name} ${l.state}` : 'no open lane'}: prunable` });
 const ORDER = Object.fromEntries(BRANCH_STATES.map((s, i) => [s, i]));
 /** in progress first, then awaiting merge, unknown, lost, stale, merged; newest commit first inside a state */
 export const sortBranches = rows => rows.sort((a, b) => ORDER[a.state] - ORDER[b.state] || (b.last ?? 0) - (a.last ?? 0) || String(a.name).localeCompare(String(b.name)));
