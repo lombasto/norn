@@ -30,7 +30,8 @@ function fixture(mode, branch = 'feat/x', { lane = 'x', outcome = 'done', byHand
     const blocks = [{ rule: 'K2', level: 'BLOCK', new: true, file: 'x.orig', msg: 'synthetic', fp: 'x' }];
     hostWrite(state, { type: 'check', branch, head: tip, base: tip, hash: rulesHash(projectSlop({ state }).rules), blocks, findings: blocks });
   }
-  const rec = (kind, ev, data, id, by = 'launcher') => record(state, { kind, ev, data, id, by }, { views: false }).id;
+  let ahead = 0;   // later(s): the records and the queue's passes go on s seconds later (a record's time has whole seconds)
+  const rec = (kind, ev, data, id, by = 'launcher') => record(state, { kind, ev, data, id, by }, { views: false, now: () => new Date(Date.now() + ahead) }).id, later = s => { ahead += s * 1000; };
   rec('lane', 'create', { name: lane }, undefined, 'controller');
   const run = byHand ? null : rec('run', 'start', { lane, kind: 'worker', executor: 'fake', worktree: root });
   if (run) rec('run', 'end', { outcome, exit: 0, head: tip, branch }, run);
@@ -57,13 +58,13 @@ function fixture(mode, branch = 'feat/x', { lane = 'x', outcome = 'done', byHand
   const land = async (cli = () => queuedRun('RUN-90'), x = {}) => {
     tip = x.tip ?? tip;
     const row = { id, branch, lane, tip, run, gate: mode === 'door' ? 'door' : 'stage', word: 'clean', ...x };
-    const pass = await landPass({ stateDir: state, project, locksDir: path.join(root, 'locks'), rows: [row], cfg: { repo: root, main: 'main', remote: 'origin' }, git, gh, cli, gateRunner: async (_, { log }) => ({ ok: false, code: 1, log }) });
+    const pass = await landPass({ stateDir: state, project, locksDir: path.join(root, 'locks'), rows: [row], cfg: { repo: root, main: 'main', remote: 'origin' }, now: Date.now() + ahead, git, gh, cli, gateRunner: async (_, { log }) => ({ ok: false, code: 1, log }) });
     return { pass, saved: loadLand(state, id), why: pass.skips[branch]?.why, merges };
   };
   // a landing run of the lane that ran and ended without a commit, its base the branch's tip
   const ran = (stage, outcome, head = tip) => { const n = rec('run', 'start', { lane, stage, kind: 'worker', executor: 'fake', worktree: root, base: tip });
     if (outcome === 'killed') rec('run', 'kill', { why: 'not now', intent: { kind: 'cancelled' } }, n, 'controller'); else rec('run', 'end', { outcome, exit: outcome === 'crash' ? 1 : 0, head, branch }, n); return n; };
-  return { follower, land, state, run, tip, rec, ran };
+  return { follower, land, state, run, tip, rec, ran, later };
 }
 
 test('a follower names the unpushed branch and the tick that will push it', () => {
@@ -143,6 +144,20 @@ test('a landing run that a try withdraws from the queue has its successor, also 
   const q = f.rec('run', 'queue', { lane: 'x', stage: 'MERGE', kind: 'worker', executor: 'fake', worktree: f.state });
   const { saved, why } = await f.land(() => queuedRun('RUN-91'), { tip: 'b'.repeat(40) });
   assert.deepEqual([state(q), saved.queued], ['withdrawn', 'RUN-91'], why);
+});
+
+// refused for now, the ask is made again: the run that stopped before it is no reason to drop it, one that ran since is
+test('a successor that was refused for now is asked for again at the next pass, unless a run came since', async () => {
+  for (const since of [false, true]) {
+    const f = fixture('red'), at = { tip: 'b'.repeat(40) };
+    await f.land(); f.ran('MERGE', 'stopped');
+    f.rec('run', 'queue', { lane: 'x', stage: 'MERGE', kind: 'worker', executor: 'fake', worktree: f.state }); f.later(60);
+    assert.equal((await f.land(() => refusedRun(reason('tree', 'worktree w is held by RUN-5', null, true)), at)).saved.queued, null);
+    f.later(60);
+    if (!since) { assert.equal((await f.land(() => queuedRun('RUN-91'), at)).saved.queued, 'RUN-91'); continue; }
+    const n = f.ran('MERGE', 'stopped');
+    assert.match((await f.land(() => assert.fail('a second run was asked for'), at)).why, new RegExp(`; its MERGE ${n} ended stopped$`));
+  }
 });
 
 test('an ask that is refused for now is asked again at the next pass, with no new try of the merge; a final refusal is not', async () => {

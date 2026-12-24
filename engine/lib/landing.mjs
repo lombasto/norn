@@ -213,9 +213,9 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
  *  One run for each DONE of the work: the queue's own update moves a waiting branch's tip whenever main moves, and a slop block that only the owner can waive got a new MERGE each time. One that a
  *  usage limit, a login, a crash or a lost PC cut off said nothing of the work and does not count; a killed one does. A run that waited in the queue, withdrawn by this very try (landOne), has its
  *  successor in any case. None on a held lane, whose holder may be at work in the folder a resolve run works in. An ask that waits for that, or was refused but not for good, is due: the next pass
- *  makes it again */
+ *  makes it again (f.at: when it was made; the runs before it were weighed then) */
 function askFor({ stateDir, project, row: r, runs, queuedMerges, held, cli }, f) {
-  const ran = !queuedMerges.length && triedMerges(runs.filter(x => x.data?.lane === r.lane), r.done_utc).find(x => x.state === 'killed' || RESULT_OUTCOMES.includes(x.end?.outcome));
+  const ran = !queuedMerges.length && triedMerges(runs.filter(x => x.data?.lane === r.lane), [r.done_utc, f.at].filter(Boolean).sort().at(-1)).find(x => x.state === 'killed' || RESULT_OUTCOMES.includes(x.end?.outcome));
   if (ran) return { words: runWords(ran) };
   let stage = f.kind === 'conflict' ? 'resolve' : 'MERGE', brief, q;
   if (held) return { words: `its ${stage} run waits for the end of the hold on its lane (${holdWho(held)}, until ${hhmm(held.until)})`, due: true };
