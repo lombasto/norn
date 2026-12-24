@@ -12,6 +12,7 @@ import { staticChecks, CHECKS, memoryDir } from '../engine/lib/instrchecks.mjs';
 import { memoryOf, MEMORY_DEFAULT, memoryEnv, launchParts } from '../engine/lib/launchpolicy.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
+import { whoLoads } from '../engine/dash/docparts.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { TIERS } from '../engine/lib/advisory.mjs';
@@ -262,6 +263,14 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
     assert.match(renderTab('context', { ...x, sub: 'checks' }, {}), new RegExp(` · ${x.managed.fixed} fixed since (?:2026-)?11-14 10:00 · memory loaded by `));
     assert.match(formatInstructions(x), new RegExp(`findings open, ${x.managed.fixed} fixed since 14 Nov 10:00; memory: `));
   }
+});
+
+// "memory loaded by check-ins, chat": the chat works in the project's state folder, which lay in another repository's checkout, and all its sessions held that one's index
+test('the managed line names the chat among those that load the project\'s memory only where its work folder, the state, is in the project\'s own repository', () => {
+  const { p, home, repo } = fx(), said = state => { fs.mkdirSync(state, { recursive: true }); const v = instructionsView({ ...p, state }, { home, git: false, standing: null, ages: false });
+    return [renderTab('context', { ...v, sub: 'checks' }, {}).match(/memory loaded by ([^]*?)<div/)[1].replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").trim(), formatInstructions(v).match(/; memory: (.*)/)[1], whoLoads(v.rows.find(r => r.kind === 'memory'))]; };
+  assert.deepEqual(said(path.join(repo, 'state', 'kestrel')), ['check-ins, chat (off: workers, merge runs)', 'worker off, merge off, checkin on, chat on', 'every Claude session with memory on']);
+  assert.deepEqual(said(p.state), ["check-ins (off: workers, merge runs; the chat loads another folder's)", "worker off, merge off, checkin on, chat on (another folder's)", 'every Claude session with memory on except the chat']);
 });
 
 // META-TEND P1-VISUAL (REPORT 5.3 views 2, 3, 5): the shared stack / bars widgets and the three pictures on real view data

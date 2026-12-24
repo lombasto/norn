@@ -123,7 +123,7 @@ export function whoLoads(r) {
   const cli = all(s => s.families?.length) ? `${[...new Set(ss.flatMap(s => s.families))].map(cliWord).join(' or ')} ` : '';
   if (r.load === 'checkin') return `every ${tickOf(r)}check-in`;
   if (r.load === 'on-read') return `every ${cli}run that reads in ${waitsIn(r)}`;
-  return `every ${r.load === 'chat' ? 'chat ' : cli}${r.load === 'role' ? `${r.role ?? 'role'} ` : ''}session${all(s => s.memory) ? ' with memory on' : ''}${all(s => s.part === 'description') ? ' (its description)' : ''}`;
+  return `every ${r.load === 'chat' ? 'chat ' : cli}${r.load === 'role' ? `${r.role ?? 'role'} ` : ''}session${all(s => s.memory) ? ` with memory on${r.chat_elsewhere ? ' except the chat' : ''}` : ''}${all(s => s.part === 'description') ? ' (its description)' : ''}`;
 }
 /** beside a file the check-ins load: the worker runs that opened it ('' = none). A brief names the project's rules, so the check-ins are not all who get them */
 export const alsoOpened = r => (r.load === 'checkin' && r.worker_opens ? `opened by ${r.worker_opens.n} worker run${r.worker_opens.n === 1 ? '' : 's'} in ${r.worker_opens.days} d` : '');

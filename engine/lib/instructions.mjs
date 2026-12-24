@@ -564,6 +564,9 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
   for (const h of hints) put(h.id, 'hint', hintSlopId(h));
   for (const x of sug) if (x.class === 'stale' && x.places.length) put(rowAt.get(fwd(x.places[0].file).toLowerCase()), 'stale', 'T-' + x.id);
   for (const r of v.rows) r.slop = slop.get(r.id);
+  // the chat works in the state folder: where that lies in another repository (Norn's own checkout), Claude Code gives it that one's memory, not this index
+  const idx = v.rows.find(r => r.kind === 'memory'), at = f => fwd(f).toLowerCase();
+  if (idx && p.state && memoryOf(p.policy, 'chat') === 'on' && at(memoryDir(p.state, path.resolve(idx.path, '../../../..'))) !== at(path.dirname(idx.path))) idx.chat_elsewhere = true;
   v.managed = managedLine(p, v, { remember, now });
   Object.defineProperty(v, 'paras', { value: paras, enumerable: false });
   Object.defineProperty(v, 'ages', { value: lineAgeRuns, enumerable: false });
@@ -574,7 +577,7 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
 // AGENTS.md / CLAUDE.md (11), a pointer to a Moved: stub (13). A generated file not in sync with its source wins over the rest.
 const CONFLICT_CHECKS = new Set([6, 11, 13]);
 const mapState = (r, conflict) => (r.generated && !['ok', 'same'].includes(r.drift) ? 'generated-stale' : conflict.has(fwd(r.path).toLowerCase()) ? 'conflict' : r.stale ? 'stale' : 'fresh');
-/** { files, open, by_severity, fixed, since, memory { role: on | off } }; remember: keep the scan's finding keys in <state>/instructions-scan.json
+/** { files, open, by_severity, fixed, since, memory { role: on | off }, chat_elsewhere (set: the chat loads another folder's memory) }; remember: keep the scan's finding keys in <state>/instructions-scan.json
  * (a cache, not a record), written when they changed. fixed = how many of the findings before the last change are gone now, since = the scan that
  * first had those (null: no change seen yet) - days ago, while the last scan is minutes old */
 function managedLine(p, v, { remember, now }) {
@@ -586,7 +589,7 @@ function managedLine(p, v, { remember, now }) {
   let fixed = last?.fixed || 0, since = last?.since || null;
   if (last?.keys && last.keys.join() !== keys.join()) { const now2 = new Set(keys); fixed = last.keys.filter(x => !now2.has(x)).length; since = last.at; }
   if (remember && file && last?.keys?.join() !== keys.join()) { try { fs.writeFileSync(file, JSON.stringify({ at: new Date(now).toISOString(), keys, fixed, since })); } catch { /* read-only state */ } }
-  return { files: v.rows.length, open: v.findings.length, by_severity: sev, fixed, since, memory: Object.fromEntries(PROFILE_ROLES.map(r => [r, memoryOf(p.policy, r)])) };
+  return { files: v.rows.length, open: v.findings.length, by_severity: sev, fixed, since, memory: Object.fromEntries(PROFILE_ROLES.map(r => [r, memoryOf(p.policy, r)])), ...(v.rows.some(r => r.chat_elsewhere) ? { chat_elsewhere: true } : {}) };
 }
 const k = n => (n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 const loadText = r => (r.load === 'role' ? `role ${r.role}` : r.load === 'session' && r.standing_tokens < r.tokens ? 'every session (description)' : LOAD_LABEL[r.load] || r.load);
@@ -609,7 +612,7 @@ export function formatInstructions(v) {
     `(${v.method})`, '', ...formatMeasured(v.measured), ...formatDropped(v.suggest), ...table, '', 'Standing context per role from the files alone (tokens one session of it loads before any work):',
     ...v.standing.map(s => `  ${s.label.padEnd(32)} ${k(s.tokens).padStart(8)}   ${s.sessions} session(s) today`), '',
     `Hints (${v.hints.length}, read-only - nothing is edited):`, ...v.hints.map(h => `  ${h.kind.padEnd(16)} ${h.places.map(placeText).join(', ')}  ${h.text}`), '',
-    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open${v.managed.since ? `, ${v.managed.fixed} fixed since ${dayWord(v.managed.since)} ${localTime(v.managed.since)}` : ''}; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}`).join(', ')}`] : []),
+    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open${v.managed.since ? `, ${v.managed.fixed} fixed since ${dayWord(v.managed.since)} ${localTime(v.managed.since)}` : ''}; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}${r === 'chat' && v.managed.chat_elsewhere ? " (another folder's)" : ''}`).join(', ')}`] : []),
     ...(v.findings || []).map(f => `  C${String(f.check).padEnd(3)} ${f.severity.padEnd(6)} ${f.places.map(placeText).join(', ')}  ${f.why}  -> ${f.fix.action}`)].join('\n');
 }
 
