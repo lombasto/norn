@@ -1071,6 +1071,10 @@ test('archiveHeld: a run not checked against git holds the archive; a caller\'s 
   const off = b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); };
   assert.match(held(off, ['wt/x']), /2 commits not on main/);
   assert.equal(held(b => { const r1 = done1(b); b.dlv('x', r1); }, ['wt/x']), 'RUN-1 (S1): awaits its merge');
+  // a merge step has no work of its own, its build's answers: RUN-b-1757 crashed 4 s after its start and left no end commit, and 287 ticks of three days refused what the lane's line promised
+  const merge = own => b => { const r1 = done1(b), d = b.dlv('x', r1); b.pr(d, 9); b.merged(d, 9); b.noRoadmap(); const m = b.run('x', 'crash', { stage: 'MERGE', h: -5 }); b.review(m, ['RUN-1']); b.git(-1, { [m]: { how: null, took: null, reachable: null, ...own } }); };
+  assert.equal(held(merge({ own: null, on_main: 'unknown' })), null, 'git cannot tell of it: nothing of the lane is off main');
+  assert.match(held(merge({ own: 1, on_main: 'no' })), /^RUN-2 \(MERGE\): 1 commit not on main/, 'a commit of it that main lacks holds the lane');
 });
 
 // R6 row 23: the reason and who moves it next, one line - the Lanes row and STATUS.md print this and nothing else

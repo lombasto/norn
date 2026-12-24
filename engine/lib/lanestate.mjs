@@ -783,15 +783,17 @@ function settled(c, w, at, wr) {
  *  main: the off-main state's reason, or the first such run and where its work is. A deliverable the owner parked holds nothing.
  *  onMain: the worktrees a live caller read from git at this moment with no commit that main lacks (lifecycle.mjs applyFold: the fold
  *  asks git itself, and the tick applies a pending fold as soon as the lane's run ended - before any scan has read that run). Its
- *  read is the newer git answer for a run of such a worktree the scan cannot tell of: that run holds nothing. Every other hold stays -
+ *  read is the newer git answer for a run of such a worktree the scan cannot tell of: that run holds nothing. Nor does a merge step whose
+ *  commits no record holds (it crashed at its start): it has no work of its own, its build's answers (ended). Every other hold stays -
  *  work the scan or a record finds off main, a run of another worktree not checked */
 export function archiveHeld(s, onMain = []) {
   const st = laneState(s), read = new Set(onMain.filter(Boolean).map(key));
   if (st.acts.includes('archive')) return null;
   if (st.state === 'off-main') return st.reason;
-  for (const x of workOf(s.runs)) if (!LIVE.includes(x.state)) {
-    const w = whereOf(x, s);
-    if (![...SETTLED, 'review', 'nocommit'].includes(w.where) && !w.parked && !(w.where === 'unchecked' && read.has(key(x.data?.worktree)))) return `${x.id}${tag(x)}: ${w.what}`;
+  const runs = workOf(s.runs), built = runs.some(x => !isMergeStage(x.data?.stage));
+  for (const x of runs) if (!LIVE.includes(x.state)) {
+    const w = whereOf(x, s), empty = w.never && built && isMergeStage(x.data?.stage);
+    if (![...SETTLED, 'review', 'nocommit'].includes(w.where) && !w.parked && !empty && !(w.where === 'unchecked' && read.has(key(x.data?.worktree)))) return `${x.id}${tag(x)}: ${w.what}`;
   }
   return null;
 }
