@@ -212,6 +212,8 @@ test('Per type: the closed store (lib/slophist.mjs) adds closed and 7-day counts
   assert.match(html, /5 closed · 7 days: \+9 \/ -2/);
   assert.match(renderTab('slop', { ...base, sub: 'types', ...guardPart(g, 'types'), parts_loading: false }, {}), /id="slop-type-sum">Closed findings are counted from the next full scan/, 'no store yet: one line says so');
   assert.equal(guardPart({ ...g, hist }, 'types').types.hist, hist, 'the part carries it');
+  const refused = { ...g, hist, rows: [...g.rows, { id: 'R-1', type: 'code', severity: 'medium' }, { id: 'R-2', type: 'code', severity: 'medium' }] };
+  assert.match(renderTab('slop', { ...base, sub: 'types', ...guardPart(refused, 'types'), parts_loading: false }, {}), /0 closed · 7 days: \+0 \/ -0 \(2 refused calls not counted\)</, 'a refused call is open, and never counted as opened or closed');
 });
 
 test('GET /api/guard?part=: the summary + one part; header = the rows the header and the chips on other tabs read', { timeout: 180000 }, async () => {

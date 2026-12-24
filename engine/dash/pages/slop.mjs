@@ -133,7 +133,7 @@ function slopTypes(P, total, fresh) {
   const H = P.hist?.types || {}, h = t => H[t.type] || { closed: 0, opened7: 0, closed7: 0, net7: 0 };
   const quiet = P.hist ? P.rows.filter(t => !t.open && !h(t).closed).map(t => t.label) : [];
   const grow = P.rows.filter(t => h(t).net7 > 0).sort((a, b) => h(b).net7 - h(a).net7).slice(0, 3).map(t => `${t.label} +${int(h(t).net7)}`);
-  const past = t => (P.hist ? ` <span class="small mute">${int(h(t).closed)} closed · 7 days: +${int(h(t).opened7)} / -${int(h(t).closed7)}</span>` : '');
+  const past = t => (P.hist ? ` <span class="small mute">${int(h(t).closed)} closed · 7 days: +${int(h(t).opened7)} / -${int(h(t).closed7)}${t.type === 'code' && P.refused ? ` (${plural(P.refused, 'refused call')} not counted)` : ''}</span>` : '');
   const sum = P.hist ? `<p class="small" id="slop-type-sum">${quiet.length ? `Nothing caught since ${esc(hday(P.hist.since))}: ${esc(quiet.join(', '))}.` : `Every type caught something since ${esc(hday(P.hist.since))}.`} ${grow.length ? `Growing fastest (7 days, opened minus closed): ${esc(grow.join(', '))}.` : 'Nothing grew in the last 7 days.'}</p>`
     : '<p class="small mute" id="slop-type-sum">Closed findings are counted from the next full scan.</p>';
   return `<section class="card" id="slop-count-types"><h2>Open per type <span class="mute small">${plural(total, 'open finding')} · ${fresh} new at warn level</span></h2>${sum}${bars(P.rows.map(t => ({ label: t.label, value: t.open, cls: t.warn ? 'hot' : '',

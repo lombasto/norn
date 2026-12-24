@@ -2,28 +2,36 @@
 // only (no type, no close), so this keeps <state>/advisory/closed.json:
 //   { since (when the store began), open: { id: [type, first_seen] }, closed: [[id, type, first_seen, closed_at]] (the last KEEP) }
 // Stepped on a full Guard view (server.mjs guardOf, never while the instruction scan is pending or a part failed): an id gone from the
-// view closes, only for the types the view covers (SloppaChoppa off = code ids stay as they were). The lint's hints and the tightening
-// candidates (H- / T- ids) stay out: their ids move with a line, so an edit above them would close and reopen them. A scope refusal
-// (R- id) stays out too: it is never fixed, it leaves the view when its lane moves on or lands (guardview.mjs openRefusals) - closed it
+// view closes, only for the types the view covers (SloppaChoppa off = code ids stay as they were). A lint hint (H-) is kept by what it says
+// and where, not by its id: that one holds its line, so an edit above it would close it and open another. A scope refusal
+// (R- id) stays out: it is never fixed, it leaves the view when its lane moves on or lands (guardview.mjs openRefusals) - closed it
 // would read as fixed. A store that still holds R- ids drops them on its next step, never as closed; its old closed R- lines count nothing.
 // Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { atomicWriteAsync } from './atomic.mjs';
 
 const DAY = 86400000, KEEP = 5000;
 export const histFile = state => path.join(state, 'advisory', 'closed.json');
-const tracked = r => typeof r?.id === 'string' && !/^[HTR]-/.test(r.id);
+const tracked = r => typeof r?.id === 'string' && !r.id.startsWith('R-');
+/** the rows' ids in the store: a hint's is its kind, file and text, and its number among equals */
+const keysOf = rows => { const n = new Map(); return rows.map(r => {
+  if (!String(r?.id).startsWith('H-')) return r?.id;
+  const k = [r.surface, r.places?.[0]?.file, r.why].join('|');
+  n.set(k, (n.get(k) ?? 0) + 1);
+  return 'H-' + createHash('sha1').update(`${k}|${n.get(k)}`).digest('hex').slice(0, 10); }); };
 
 /** the pure step: h (null = no store yet) + the view's rows + the types it covers -> { h, dirty } (dirty = write it back) */
 export function stepHist(h0, rows, { types, now = Date.now() }) {
-  const iso = new Date(now).toISOString(), cover = new Set(types), here = new Set();
+  const iso = new Date(now).toISOString(), cover = new Set(types), here = new Set(), keys = keysOf(rows);
   const h = { since: h0?.since ?? iso, open: { ...(h0?.open || {}) }, closed: [...(h0?.closed || [])] };
   let dirty = !h0;
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
     if (!tracked(r) || !cover.has(r.type)) continue;
-    here.add(r.id);
-    if (!h.open[r.id]) { h.open[r.id] = [r.type, r.first_seen ?? iso]; dirty = true; }
+    const id = keys[i];
+    here.add(id);
+    if (!h.open[id]) { h.open[id] = [r.type, r.first_seen ?? iso]; dirty = true; }
   }
   for (const id of Object.keys(h.open)) if (!tracked({ id })) { delete h.open[id]; dirty = true; }
   for (const [id, [type, first]] of Object.entries(h.open)) if (cover.has(type) && !here.has(id)) { delete h.open[id]; h.closed.push([id, type, first, iso]); dirty = true; }

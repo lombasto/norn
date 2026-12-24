@@ -152,7 +152,7 @@ export function guardPart(g, name, limit = SUB_CAP, batch = null, finding = null
       return { ...b, rows: (miss ? [...x.rows, b.rows.find(r => r.id === finding)] : x.rows).map(capPlaces) }; });
     return { fix: { batches, nb: c.n, n: (g.rows || []).length, ...(open ? { open } : {}), ...(finding ? { finding, found: !!home } : {}) } };
   }
-  if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null } };   // hist: lib/slophist.mjs histTypes
+  if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null, refused: (g.rows || []).filter(r => String(r.id).startsWith('R-')).length } };   // hist: lib/slophist.mjs histTypes, which counts no refused call
   // slop-rules-ui S1: table = every rule of the project (check.mjs ruleTable, the route adds it for this part only); a model row carries its thumbs.
   // S3: files = the rule files' store (lib/slop/rulestore.mjs storeView: the hand-edit notices, each rule's history), beside the table
   if (name === 'rules') return { rules: { ledger: g.ledger ?? null, table: g.table ?? [], files: g.rulefiles ?? null, linters: g.linters ?? null, ...((c) => ({ ...c, rows: c.rows.map(capPlaces) }))(capList(ruleRows(g), limit)) } };

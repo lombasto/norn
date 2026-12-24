@@ -110,6 +110,16 @@ test('the closed-findings store: a refusal leaving the view (its lane moved on) 
   assert.equal(stepHist(h, [r('S-a')], { types: ['code'], now: t0 + 2 * 86400000 }).h.closed.length, 1, 'the next step closes nothing');
 });
 
+test('the closed-findings store counts a lint hint and a tightening candidate like any finding: two new ones in a week are growth; a hint an edit above moved is neither closed nor opened', () => {
+  const at = d => new Date(Date.parse('2026-03-20T00:00:00Z') + d * 86400000).toISOString(), now = d => Date.parse(at(d));
+  const hint = (id, line, first_seen) => ({ id, type: 'instructions', surface: 'hint: missing-path', why: 'docs/a.md does not exist', places: [{ file: 'C:/r/CLAUDE.md', line }], first_seen });
+  const stale = (n, first_seen) => ({ id: `T-S-${n}`, type: 'instructions', first_seen });
+  const { h } = stepHist(null, [hint('H-a', 4, at(-19)), hint('H-b', 9, at(-19)), stale(1, at(-19)), stale(2, at(-1)), stale(3, at(-1))], { types: ['instructions'], now: now(0) });
+  assert.deepEqual(histTypes(h, now(0)).types.instructions, { closed: 0, opened7: 2, closed7: 0, net7: 2 });
+  const next = stepHist(h, [hint('H-c', 6, at(1)), hint('H-d', 11, at(1)), stale(2, at(-1)), stale(3, at(-1))], { types: ['instructions'], now: now(1) }).h;
+  assert.deepEqual(histTypes(next, now(1)).types.instructions, { closed: 1, opened7: 2, closed7: 1, net7: 1 }, 'the paragraph that was cut is the one closed finding');
+});
+
 // readable-text S6: the texts a finding carries go through the one inline renderer with the page's keys (ids chips, paths, values)
 test('readable-text S6: a Slop finding\'s why, what / why / what to do and a decline\'s reason; a fixer card\'s reasons; the audit card\'s why - the inline renderer', () => {
   const row = { id: 'S-1', type: 'code', severity: 'medium', why: 'engine/dash/ui.mjs:40 grew in RUN-b-9', first_seen: null, places: [{ record: 'DIR-4' }], go: { tab: 'slop' },
