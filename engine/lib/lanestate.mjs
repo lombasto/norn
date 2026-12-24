@@ -551,7 +551,7 @@ function wentOnHere(c, last) {
 function landedThere({ runs, dlvs }, git) {
   const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, last = dlvs.map(merged).findLast(Boolean), stage = builtThere(runs.filter(x => !carries(x.data.stage))), m = last && stage && ts(endOf(stage)) > ts(last.ts) ? null : last;
   const scan = dlvs.some(x => lastEv(x, ['revert'])) ? null : git;   // a reverted deliverable is off main though git ancestry still reads it merged (road-hardening S5)
-  const r = builtThere(runs), g = scan?.runs[r?.id], by = tookBy(m, g, r), b = scan?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
+  const r = builtThere(runs), g = scan?.runs[r?.id], by = tookBy(m, g, r), b = scan?.branches.find(x => x.merged && !x.trunk), tip = (b?.local ?? b?.remote)?.last;
   if (m || g?.on_main === 'yes') return { what: by.pr != null ? `landed there as PR #${by.pr}` : `landed there on main${by.words ? ` (${by.words})` : ''}`, since: m?.ts ?? g.took?.at ?? git.at };
   return b ? { what: `its branch ${b.name} is on main`, since: tip ? new Date(tip).toISOString() : git.at } : null;
 }

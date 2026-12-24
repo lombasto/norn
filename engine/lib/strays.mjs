@@ -83,6 +83,8 @@ const FAMILIES = [
   ['process-scan', p => /^powershell(\.exe)?$/i.test(p.name) && /Get-CimInstance Win32_Process/i.test(p.cmd)],   // Norn's own listProcs
   ['mail-hook', p => NODE.test(p.name) && /(?:meta|norn)\.mjs"?\s+mail check --inject/.test(p.cmd)],
 ];
+/** a process that never ran: created suspended, its parent killed before the resume (listProcs reads both; neither known = not proven) */
+export const unborn = p => p.threads === 1 && p.cpu === 0;
 /** derelicts of FAMILIES: [{ pid, name, kind, hours, evidence }] */
 export function derelicts(procs, { live = new Set(), now = Date.now(), hours = DERELICT_HOURS, self = process.pid } = {}) {
   const byPid = new Map(procs.map(p => [p.pid, p]));
@@ -92,9 +94,8 @@ export function derelicts(procs, { live = new Set(), now = Date.now(), hours = D
   for (const p of procs) {
     const kind = FAMILIES.find(([, f]) => f(p))?.[0];
     if (!kind || !p.created || now - p.created < hours * 3600e3 || parentOf(p) || underLive(p)) continue;
-    const unborn = p.threads === 1 && p.cpu === 0;   // never ran: created suspended, its parent killed before the resume
     out.push({ pid: p.pid, name: p.name, kind, hours: +((now - p.created) / 3600e3).toFixed(1),
-      evidence: `parent ${p.ppid} gone, no live run above it, ${((now - p.created) / 3600e3).toFixed(1)} h old${unborn ? ', suspended at birth (1 thread, no CPU)' : ''}` });
+      evidence: `parent ${p.ppid} gone, no live run above it, ${((now - p.created) / 3600e3).toFixed(1)} h old${unborn(p) ? ', suspended at birth (1 thread, no CPU)' : ''}` });
   }
   return out;
 }

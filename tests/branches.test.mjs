@@ -120,7 +120,7 @@ test('scan + view: ancestor and rebased branches read merged, a deliverable on a
   assert.equal(row['norn/new-name'].state, 'awaiting merge', 'tracked by a deliverable');
   assert.deepEqual([row['norn/new-name'].dlv.id, row['norn/new-name'].dlv.via, row['norn/new-name'].dlv.branch], ['DLV-1', 'name', 'feat/new-name'], 'the deliverable tracked on a branch of another name links');
   const det = v.rows.find(r => r.kind === 'worktree');
-  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.deepEqual([det.state, det.why], ['stale', 'left by RUN-3 (done); its work is on main: prunable'], 'a merge worktree its ended run left');
+  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.deepEqual([det.state, det.why], ['stale', 'left by RUN-3 (done); nothing in it that main lacks: prunable'], 'a merge worktree its ended run left');
   // the order: in progress, awaiting merge, unknown, lost, stale, merged
   const order = v.rows.map(r => BRANCH_STATES.indexOf(r.state));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -228,8 +228,8 @@ test('scan + view + unclosedWork: a clean detached worktree at a commit of main,
   fs.writeFileSync(path.join(at('own-file'), 'wip.txt'), 'wip');
   const v = branchesView({ facts: await scanBranches(repo, { gh: null }), project: 'p', now: NOW });
   assert.deepEqual(Object.fromEntries(v.rows.filter(r => r.kind === 'worktree').map(r => [r.name, [r.state, r.why]])), {
-    '(detached) on-main': ['stale', 'its work is on main: prunable'], '(detached) same-files': ['stale', 'its work is on main: prunable'],
-    '(detached) took-main': ['stale', 'its work is on main: prunable'], '(detached) reverts-c': ['unknown', 'a detached worktree no run names'],
+    '(detached) on-main': ['stale', 'nothing in it that main lacks: prunable'], '(detached) same-files': ['stale', 'nothing in it that main lacks: prunable'],
+    '(detached) took-main': ['stale', 'nothing in it that main lacks: prunable'], '(detached) reverts-c': ['unknown', 'a detached worktree no run names'],
     '(detached) own-commit': ['unknown', 'a detached worktree no run names'], '(detached) own-file': ['unknown', 'a detached worktree no run names'] });
   assert.deepEqual(unclosedWork(v, { now: NOW }).filter(r => r.kind === 'worktree').map(r => [r.name, r.why]),
     [['(detached) own-file', '1 uncommitted file, detached HEAD; nothing carries it'], ['(detached) own-commit', 'detached HEAD; nothing carries it'], ['(detached) reverts-c', 'detached HEAD; nothing carries it']]);
@@ -269,24 +269,29 @@ test('the lane of a branch: norn/<home>/<lane> of this home or another one, with
     'norn/ci-fix-45': ['a/ci-fix active', 'its work is on main; lane a/ci-fix is still active'], 'norn/b/w1-runs': ['w1-runs gone', none], 'fix/reland': ['a/relands gone', none] });
 });
 
-// 24 December: "its work is on main" stood on 25 branches that never had a commit: lanes whose runs were all withdrawn, plans, audits
-test('scan + view: a branch that never had a commit of its own does not say its work is on main; one that moved on to main after its work landed does', async () => {
+// 24 December: "its work is on main" stood on 25 branches that never had a commit: lanes whose runs were all withdrawn, plans, audits. Nor does git tell such a branch from one whose commits
+// main took by a fast-forward: what holds of both is that main lacks nothing of it
+test('scan + view: a branch at a commit of main\'s own line that no pull request and no run gave a commit says that main lacks nothing of it; one that moved on to main after its work landed says that its work is there', async () => {
   const root = mkTmp('brv-'), repo = path.join(root, 'repo'); fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
   commit(repo, 'a.txt', 'a\n', 'init'); g(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
+  g(repo, 'checkout', '-q', '-b', 'hand/ff'); commit(repo, 'f.txt', 'f\n', 'feat: f'); g(repo, 'checkout', '-q', 'main'); g(repo, 'merge', '-q', '--ff-only', 'hand/ff');
   g(repo, 'checkout', '-q', '-b', 'norn/landed'); commit(repo, 'b.txt', 'b\n', 'feat: b'); g(repo, 'checkout', '-q', 'main'); g(repo, 'merge', '-q', '--no-ff', '-m', 'merge b', 'norn/landed');
-  for (const n of ['norn/parked', 'norn/fresh', 'norn/planned', 'norn/by-pr', 'norn/by-hand', 'norn/unread', 'hand/x']) g(repo, 'branch', n);
+  for (const n of ['norn/parked', 'norn/fresh', 'norn/planned', 'norn/by-pr', 'norn/by-hand', 'norn/unread', 'hand/x', 'hand/ahead', 'norn/there']) g(repo, 'branch', n);
+  // the copy on GitHub went on, the one here did not: its commit is on no main
+  g(repo, 'checkout', '-q', '--detach'); commit(repo, 'x.txt', 'x\n', 'feat: x'); for (const n of ['hand/ahead', 'norn/there']) g(repo, 'update-ref', `refs/remotes/origin/${n}`, 'HEAD'); g(repo, 'checkout', '-q', 'main');
   const head = g(repo, 'rev-parse', 'main'), prs = [{ number: 7, state: 'MERGED', headRefName: 'norn/by-pr', headRefOid: 'b'.repeat(40), url: 'u' }], memo = { prs: [] };
   const facts = await scanBranches(repo, { gh: async a => (a.includes('--head') ? null : JSON.stringify(prs)), memo, now: NOW });
   facts.refs.find(r => r.name === 'norn/unread').pr_unread = true;   // GitHub did not answer for it
   const lane = (n, state) => [`L:${n}`, { id: `L:${n}`, kind: 'lane', state, data: { name: n, branch: `norn/${n}` }, history: [] }];
   const run = (id, ln, base, end, state = 'exited') => [id, { id, kind: 'run', state, data: { lane: ln, executor: 'claude', base }, history: [], ...(end ? { end: { head: end, outcome: 'done' } } : {}) }];
-  const items = Object.fromEntries([lane('landed', 'archived'), lane('parked', 'parked'), lane('fresh', 'active'), lane('planned', 'archived'), lane('by-pr', 'archived'), lane('by-hand', 'archived'), lane('unread', 'archived'),
+  const items = Object.fromEntries([lane('landed', 'archived'), lane('parked', 'parked'), lane('fresh', 'active'), lane('planned', 'archived'), lane('by-pr', 'archived'), lane('by-hand', 'archived'), lane('unread', 'archived'), lane('there', 'active'),
     run('RUN-1', 'parked', null, null, 'withdrawn'), run('RUN-2', 'planned', head, head), run('RUN-3', 'by-hand', head, 'c'.repeat(40))]);
-  const why = Object.fromEntries(branchesView({ facts, items, now: NOW, exists: () => true }).rows.filter(r => r.kind === 'branch').map(r => [r.name, [r.state, r.why]]));
+  const of = now => Object.fromEntries(branchesView({ facts, items, now, exists: () => true }).rows.filter(r => r.kind === 'branch').map(r => [r.name, [r.state, r.why]])), why = of(NOW);
   assert.deepEqual(why, {
-    'norn/parked': ['stale', 'no commit of its own, lane parked parked: prunable'], 'norn/fresh': ['in progress', 'no commit on it yet; lane fresh is active'], 'norn/planned': ['stale', 'no commit of its own, lane planned archived: prunable'],
-    'hand/x': ['stale', 'no commit of its own, no open lane: prunable'], 'norn/landed': ['stale', 'its work is on main, lane landed archived: prunable'], 'norn/by-pr': ['stale', 'its work is on main, lane by-pr archived: prunable'],
+    'norn/parked': ['stale', 'nothing on it that main lacks, lane parked parked: prunable'], 'norn/fresh': ['in progress', 'nothing on it yet that main lacks; lane fresh is active'], 'norn/planned': ['stale', 'nothing on it that main lacks, lane planned archived: prunable'],
+    'hand/x': ['stale', 'nothing on it that main lacks, no open lane: prunable'], 'hand/ff': ['stale', 'nothing on it that main lacks, no open lane: prunable'], 'hand/ahead': ['unknown', 'not part of a lane'], 'norn/there': ['in progress', 'lane there is active; nothing running now'], 'norn/landed': ['stale', 'its work is on main, lane landed archived: prunable'], 'norn/by-pr': ['stale', 'its work is on main, lane by-pr archived: prunable'],
     'norn/by-hand': ['stale', 'its work is on main, lane by-hand archived: prunable'], 'norn/unread': ['stale', 'its work is on main, lane unread archived: prunable'] });
+  assert.deepEqual(of(NOW + 30 * DAY)['norn/fresh'], why['norn/fresh'], 'main quiet for weeks says nothing of the age of the lane');
 });
 
 // 24 December: ten days long the digest said "+3 / -6921 off main, more than 100 behind ... open its PR" of a notes branch that shares no commit with main: GitHub opens no pull request for one
@@ -300,6 +305,13 @@ test('scan + view + unclosedWork: a branch that shares no commit with main is of
   assert.deepEqual(Object.fromEntries(unclosedWork(v, { behind: 0, now: NOW }).map(r => [r.name, [r.kinds, r.acts, r.why]])), {
     'hand/fork': [['far-behind', 'off-main'], ['pr', 'adopt', 'drop'], '+1 / -1 off main, more than 0 behind; nothing carries it'],
     'hand/notes': [['off-main'], ['drop'], 'shares no commit with main, so no pull request can carry it'] });
+  assert.equal(v.rows.find(r => r.name === 'hand/notes').why, 'not part of a lane; it shares no commit with main, so no pull request can carry it', 'the row says why it has no button');
+  // its lane lost too: the reason no pull request can carry it is the history, not the folder that is gone
+  const items = { 'L:notes': { id: 'L:notes', kind: 'lane', state: 'active', data: { name: 'notes', branch: 'hand/notes', worktree: 'C:/w' }, history: [] } }, lost = branchesView({ facts: await scanBranches(repo, { gh: async () => '[]', now: NOW }), items, project: 'p', now: NOW, exists: () => false });
+  assert.equal(unclosedWork(lost, { items, behind: 0, now: NOW }).find(r => r.name === 'hand/notes').why, "shares no commit with main, so no pull request can carry it, lane notes's worktree C:/w is gone");
+  // a shallow clone lacks the commit the two share: nothing is said of it
+  const cut = path.join(root, 'cut'); g(root, 'clone', '-q', '--depth', '1', '--no-single-branch', `file:///${repo.replace(/\\/g, '/').replace(/^\//, '')}`, cut); g(repo, 'branch', '-f', 'hand/fork', 'hand/fork');
+  assert.deepEqual((await scanBranches(cut, { gh: null, now: NOW })).refs.filter(r => r.unrelated).map(r => r.name), []);
 });
 
 // 22 December: 16 branches whose work was ruled dropped read "not part of a lane" or "its work is not on main", with Open PR and Adopt into a lane

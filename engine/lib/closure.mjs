@@ -25,7 +25,7 @@
 // every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
 import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
-import { runOnMain } from './branches.mjs';
+import { runOnMain, APART } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
 import { answerOf, carries, landedBetween, lastEv, mergeLatch, ownSays, prWaits, wontLand } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
@@ -266,10 +266,10 @@ export function unclosedWork(view, { items = {}, behind = RESOLVE_BEHIND, now = 
     if (!x.live && x.kind === 'worktree' && wt && !x.merged) kinds.push('detached');
     if (!kinds.length) continue;
     const acts = x.kind !== 'branch' ? [] : x.unrelated ? ['drop'] : [...(off && x.lane ? ['merge'] : []), ...(off && !x.pr ? ['pr'] : []), ...(!x.lane ? ['adopt'] : []), 'drop'];
-    const words = [wt?.dirty > 0 ? plural(wt.dirty, 'uncommitted file') : null, off ? (x.unrelated ? 'shares no commit with main' : `+${x.ahead ?? '?'} / -${x.behind ?? '?'} off main`) : null,
+    const words = [wt?.dirty > 0 ? plural(wt.dirty, 'uncommitted file') : null, off ? (x.unrelated ? APART : `+${x.ahead ?? '?'} / -${x.behind ?? '?'} off main`) : null,
       far ? `more than ${behind} behind` : null, kinds.includes('lost') ? x.why : null, kinds.includes('detached') ? 'detached HEAD' : null].filter(Boolean).join(', ');
     out.push({ name: x.name, kind: x.kind, path: wt?.path ?? null, ahead: x.ahead ?? null, behind: x.behind ?? null, dirty: wt?.dirty ?? null, age_ms: Number.isFinite(x.last) ? now - x.last : null,
-      lane: x.lane?.name ?? null, run: lastRun(x), kinds, rule: far && kinds.length === 1 ? 'far-behind' : 'unclosed-work', acts, why: x.unrelated ? `${words}, so no pull request can carry it` : `${words}; ${x.pr ? `PR #${x.pr.number} ${x.pr.state === 'open' ? 'is open for it' : `(${x.pr.state ?? 'state not read'}) does not carry it`}` : x.pr_unread ? 'its pull request is not read' : 'nothing carries it'}` });
+      lane: x.lane?.name ?? null, run: lastRun(x), kinds, rule: far && kinds.length === 1 ? 'far-behind' : 'unclosed-work', acts, why: x.unrelated ? words : `${words}; ${x.pr ? `PR #${x.pr.number} ${x.pr.state === 'open' ? 'is open for it' : `(${x.pr.state ?? 'state not read'}) does not carry it`}` : x.pr_unread ? 'its pull request is not read' : 'nothing carries it'}` });
   }
   const rank = r => Math.min(...r.kinds.map(k => RANK[k]));
   return out.sort((a, b) => rank(a) - rank(b) || (b.age_ms ?? -1) - (a.age_ms ?? -1) || String(a.name).localeCompare(String(b.name)));

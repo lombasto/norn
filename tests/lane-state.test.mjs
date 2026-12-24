@@ -544,6 +544,8 @@ export const SCENARIOS = [
   ['41e a run re-queued after a login failure, ready in the walk', b => { const r2 = authRequeue(b, 'login'); b.walk(r2, true); },
     row('starting', 'Queued: RUN-2 (stage S1), starts at the next fill', 'Norn', 'RUN-2', 'S1', 'waiting')],
   // F10 left (a/hand-landing): no copy of a run or a deliverable here, only the scan's row of its branch, on main
+  ['42b another home\'s lane whose branch stands at a commit of main\'s own line: no work of it is on main', b => { b.awayLane('x', 'a'); b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'a'.repeat(40), last: NOW - 50 * H }, merged: true, how: 'on main', trunk: true, ahead: 0, behind: 0 }] }); },
+    row('away', 'At home a: no run of it known here', 'home a', null, null, 'away'), 'a/x'],
   ['43 another home\'s lane known only by its branch on main', b => { b.awayLane('x', 'a');
     b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'abc1234', last: NOW - 30 * H }, ahead: 0, behind: 3, merged: true, how: 'ancestor' }] }); },
     row('away', 'At home a: its branch norn/a/x is on main', 'nobody', null, null, 'old'), 'a/x'],

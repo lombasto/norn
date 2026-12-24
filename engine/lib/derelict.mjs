@@ -8,12 +8,12 @@
 //   the sweep:      the tick kills a process whose command line names a folder of Norn's scratch home (scratch.mjs) only on the
 //                   evidence of derelictVerdict - its parent dead or its dir deleted, no live run owns it, older than 2 h - and records
 //                   each kill with that evidence (<state>/derelicts.jsonl + tick.log). The listing and the kill are injectable.
-//                   So does Norn's own helper of a bounded child 2 h after the limit it ends at, whatever folder it names: its parent
-//                   was killed before it ran, and the clean-up leaves a lane's folder that a running program names.
+//                   So goes Norn's own helper of a bounded child that never ran (its parent was killed before it could), 2 h after the
+//                   limit it ends at and whatever folder it names: the clean-up leaves a lane's folder that a running program names.
 // derelictVerdict is pure (a process row + its facts -> { kill, why }): the proc-hygiene lane's sweep uses the same rule.
 import fs from 'node:fs';
 import path from 'node:path';
-import { helperLimit, listProcs } from './strays.mjs';
+import { helperLimit, listProcs, unborn } from './strays.mjs';
 import { inTemp, machineTemp } from './scratch.mjs';
 import { runFacts, projectStates } from './runfacts.mjs';
 import { killTree } from './killtree.mjs';
@@ -61,20 +61,21 @@ export function testDirOf(cmd, tmpRoots = tempRoots(), { win = process.platform 
 }
 
 /**
- * THE evidence rule (pure). p: { pid, ppid, name, created (ms), cmd }; f: { now, dir (the test dir its command line names, or null),
+ * THE evidence rule (pure). p: { pid, ppid, name, created (ms), cmd, threads, cpu }; f: { now, dir (the test dir its command line names, or null),
  * limit (Norn's own helper's: strays.mjs helperLimit, or null), dirGone, parentDead, owner (what live run owns it, or null), hours (default
- * DERELICT_HOURS) } -> { kill, why }. Kill only when ALL hold: it names a test dir or is that helper, no live run owns it, it is older than
- * `hours` (the helper: past its limit), and its parent is dead or its dir deleted.
+ * DERELICT_HOURS) } -> { kill, why }. Kill only when ALL hold: it names a test dir or is that helper and never ran, no live run owns it, it is older than
+ * `hours` (the helper: past its limit), and its parent is dead or its dir deleted. A helper at work is never one, whatever a wrong clock says of its age and its parent.
  */
 export function derelictVerdict(p, f) {
   const hours = +((f.hours ?? DERELICT_HOURS) + (f.limit ?? 0) / 3600e3).toFixed(2);
   if (!f.dir && !f.limit) return { kill: false, why: 'names no test temp dir' };
+  if (!f.dir && !unborn(p)) return { kill: false, why: 'Norn\'s own helper, and nothing shows that it never ran' };
   if (f.owner) return { kill: false, why: `owned by ${f.owner}` };
   if (!Number.isFinite(p.created)) return { kill: false, why: 'start time unknown' };
   const h = (f.now - p.created) / 3600e3;
   if (h < hours) return { kill: false, why: `${h.toFixed(1)} h old (< ${hours} h)` };
   if (!f.parentDead && !f.dirGone) return { kill: false, why: `its parent ${p.ppid} lives${f.dir ? ` and ${f.dir} exists` : ''}` };
-  return { kill: true, why: [f.parentDead ? `parent ${p.ppid} gone` : null, f.dirGone ? `${f.dir} deleted` : null, f.limit ? `Norn's own helper, which ends at its limit of ${f.limit / 1000} s` : null, 'no live run owns it', `${h.toFixed(1)} h old`].filter(Boolean).join('; ') };
+  return { kill: true, why: [f.parentDead ? `parent ${p.ppid} gone` : null, f.dirGone ? `${f.dir} deleted` : null, f.limit ? `Norn's own helper of a child bounded to ${f.limit / 1000} s${unborn(p) ? ', which never ran' : ''}` : null, 'no live run owns it', `${h.toFixed(1)} h old`].filter(Boolean).join('; ') };
 }
 
 /** the facts of every process row: [{ p, f }]. live: the pids of live runs (supervisor + executor, runfacts.mjs); self: this process

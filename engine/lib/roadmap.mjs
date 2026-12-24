@@ -312,8 +312,8 @@ export function derive(node, W, kids = []) {
   const stages = [...ran, ...planned], finished = !planned.length && !halted && !ran.some(s => s.on_main === false), listed = s => !s.run || declared.some(d => counts(d, s) && d.word === wordOf(s));
   const own = landedRuns(stages, s => (listed(s) ? null : W.items[s.run].data.stage)), done = own.filter(s => s.state === 'done'), left = own.filter(s => !['done', 'dropped'].includes(s.state));
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
-  // a superseded deliverable ends its item's wait, but its own branch need not be on main: the work landed another way
-  const sup = B.filter(b => b.state === 'superseded').length, on = B.length - sup, onWords = (where = '') => [on ? `${plural(on, 'branch')} on main${where}` : null, sup ? `${on ? sup : plural(sup, 'branch')} superseded` : null].filter(Boolean).join(', ');
+  // a superseded deliverable ends its item's wait, but its own branch need not be on main: the work landed another way. Most of them did land, and count as on main
+  const sup = B.filter(b => b.state === 'superseded' && W.dlvById[b.dlv]?.superseded?.left).length, on = B.length - sup, onWords = (where = '') => [on ? `${plural(on, 'branch')} on main${where}` : null, sup ? `${on ? sup : plural(sup, 'branch')} superseded` : null].filter(Boolean).join(', ');
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open'), asks = qOpen.filter(id => W.asks(W.items[id]));
   const parked = L.lane.filter(l => holds(l, W)), parkWords = parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`);
   const over = finished && done.length > 0 && !left.length && !B.length;   // row 11's shipped, with nothing behind it for a parked lane to hold

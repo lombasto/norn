@@ -144,6 +144,17 @@ test('a DONE run\'s end on a lane with an open PR pushes its new commit to that 
   assert.equal(lines[0], `path to main L:a: pushed - pushed lane/a ${f.head.slice(0, 7)} (2 commit(s) of ${f.run})`);
 });
 
+// 24 December: with the fetch that drops the names GitHub no longer has, a branch somebody deleted there (its pull request closed without a merge) was pushed again at every tick
+test('a lane branch deleted on GitHub at the tip the walk had pushed is not pushed again, and that is said once; a new commit on it is new work', () => {
+  const r = rig(), a = r.lane('a', 1), at = h => tickPaths(r.state, { project: r.project, now: T0 + h * H }).map(x => [x.act, x.note]), row = () => { const { state, why } = JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths.a; return [state, why]; };
+  assert.deepEqual(at(2).map(x => x[0]), ['pushed']); assert.equal(r.onOrigin(a.branch), a.head);
+  g(r.origin, 'branch', '-D', a.branch); g(r.repo, 'fetch', '-q', '--prune', 'origin');
+  const gone = 'lane/a was deleted on GitHub: Norn does not push it again (push it by hand if it is still to land)';
+  assert.deepEqual([at(3), at(4), row(), r.onOrigin(a.branch)], [[['stuck', gone]], [], ['stuck', gone], null]);
+  const f = later(r, a, 1, T0 + 5 * H);
+  assert.deepEqual([at(7).map(x => x[0]), r.onOrigin(a.branch), row()[0]], [['pushed'], f.head, 'pr']);
+});
+
 for (const requeue of [false, true]) test(`the tick pushes the DONE commit after the next stage is ${requeue ? 're-queued' : 'withdrawn'}`, () => {
   const r = rig(), a = r.lane('a'), id = queue(r, a, T0 + 2 * H);
   const data = requeue ? { why: 're-queue', next: queue(r, a, T0 + 3 * H) } : { why: 'not needed' };
