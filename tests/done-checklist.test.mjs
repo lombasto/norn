@@ -82,7 +82,7 @@ test('a NOTES with an S1 and an S2 "## Checklist": a run of stage S2 is gated on
 
 test('a run of a stage no heading names: refused in words that say which heading; its own NOTES-<stage>.md states it too, and the count is that file\'s', () => {
   const fx = fixture({ notes: STAGED + '2. done - b\n3. done - c\n', stage: 'CI-51' }), r = done(fx);
-  assert.equal(r.status, 5, r.stdout + r.stderr); assert.match(r.stdout, /items 1 \(Parser\), 2 \(Line\), 3 \(Cells\) have no stated line in \S+\/NOTES\.md\. There, under a heading that names CI-51, write `## Checklist` with one line per item: `N\. done - <evidence>`/);
+  assert.equal(r.status, 5, r.stdout + r.stderr); assert.match(r.stdout, /items 1 \(Parser\), 2 \(Line\), 3 \(Cells\) have no stated line in \S+\/NOTES\.md\. There, under the heading `## CI-51`, write `## Checklist` with one line per item: `N\. done - <evidence>`/);
   fs.writeFileSync(path.join(fx.root, 'NOTES-CI-51.md'), '# CI-51\n## Checklist\n1. done - a\n2. not done - no cause found\n3. not done - no cause found\n');
   assert.equal(done(fx).status, 0); assert.deepEqual(count(fx.state), { done: 1, total: 3, not_done: 2, not_stated: 0 });
 });

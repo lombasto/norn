@@ -62,7 +62,6 @@ const CHECK_HEAD = /^#+\s*checklist\s*$/i;
 const under = (lines, i) => { if (i < 0) return []; const j = lines.findIndex((l, k) => k > i && /^#+\s/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
 
 // ---------- whose notes: a lane's stages share one NOTES file, or keep their own beside it ----------
-const nameRe = names => new RegExp(`(^|[^\\w-])(${names.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})($|[^\\w-])`, 'i');
 /** the stages of a lane by its runs ({ id: record }): what a heading of its NOTES can name */
 export const laneStages = (runs, lane) => [...new Set(Object.values(runs).filter(r => r.kind === 'run' && r.data?.lane === lane && r.data.stage).map(r => r.data.stage))];
 /** the files a run of a stage may state its work in: the lane's NOTES file and, with a stage, the stage's own NOTES-<stage>.md beside it */
@@ -76,18 +75,18 @@ export function stageNotes(file, stage, read) {
   return text?.split(/\r?\n/).some(l => CHECK_HEAD.test(l.trim())) ? { file: own, notes: text, stage: null } : { file, notes: file ? read(file) : null, stage };
 }
 /**
- * a stage's own lines of a NOTES text. A line belongs to the stage that the last heading above it names ("## S2", "# lane x / S2 notes"; "S2" is not
- * "S20"); a deeper heading ("### open for S1") starts no other stage's part, nor does one that names a stage called by a plain word ("## Fix",
- * "## Plan"). No heading names the stage = none, never the file's last checklist (MAIL-b-489: that is some other stage's); no stage = every line
+ * a stage's own lines of a NOTES text. A line belongs to the stage that the last heading above it names: a title anywhere ("# lane x / S2 notes"), any
+ * other heading as its first word ("## S2 (RUN-7)", not "## For S2"; "S2" is not "S20"). A deeper heading ("### S1") starts no other stage's part, nor
+ * does one that names a stage called by a plain word ("## Fix"). No heading names the stage = none, never the file's last checklist (MAIL-b-489: that is
+ * some other stage's); no stage = every line
  */
 function ownLines(notes, stage, stages) {
-  const lines = String(notes ?? '').split(/\r?\n/), others = stages.filter(s => s !== stage && /[\d-]/.test(s));
-  if (!stage) return lines;
-  const mine = nameRe([stage]), other = others.length ? nameRe(others) : null;
+  const lines = String(notes ?? '').split(/\r?\n/); if (!stage) return lines;
+  const names = [stage, ...stages.filter(s => /[\d-]/.test(s))].map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), re = new RegExp(`(?<![\\w-])(${names.join('|')})(?![\\w-])`, 'i');
   let on = false, depth = Infinity;
   return lines.filter(l => {
-    const n = l.trim().match(/^(#+)\s/)?.[1].length;
-    if (n <= depth && (mine.test(l) || other?.test(l))) { on = mine.test(l); depth = n; }
+    const [, marks, head] = plain(l).match(/^(#+)\s+(.*)/) ?? [], m = head?.match(re), n = marks?.length, mine = m?.[0].toLowerCase() === stage.toLowerCase();
+    if (m && (n === 1 || !m.index) && (mine || n <= depth)) { on = mine; depth = Math.max(n, 2); }
     return on;
   });
 }

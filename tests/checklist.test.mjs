@@ -84,6 +84,13 @@ test('whose lines: the heading that names the stage, up to a heading of its rank
   for (const h of ['## S2', '## S2 (RUN-7)', '# demo / S2 notes', '# NOTES: demo S2, 5 December']) assert.deepEqual(ticks(at(h), 'S2'), [2], h);
   assert.deepEqual(ticks(at('## S2', '## What was built\n### Open for S1\n## Fix (3036fdb4)\n## Tests\n'), 'S2'), [2], 'plain headings, a deeper one that names S1 and one that is a stage called by a plain word do not end it');
   assert.deepEqual(ticks(at('## S20'), 'S2'), [], 'S20 is not S2');
+  // 24 December: 14 finished stages would have been refused, their lane's title names its first stage ("# ci-fix CI-47024227428 round 1") and ended every part below it
+  const titled = '# demo / S1 notes\n## Checklist\n1. done - a\n## S2\n## Checklist\n2. done - b\n';
+  assert.deepEqual([ticks(titled, 'S1'), ticks(titled, 'S2')], [[1], [2]], 'a title that names S1 does not take S2\'s part');
+  assert.deepEqual(ticks('# demo S2 (after S1)\n## S1\n## Checklist\n1. done - a\n', 'S2'), [], 'a title that names S2 does not make S1\'s part S2\'s');
+  assert.deepEqual(ticks(at('### S2'), 'S2'), [2], 'S2 under S1');
+  assert.deepEqual(ticks(at('## S2', '## Left from S1\n## For H1-CHECK\n'), 'S2'), [2], 'a heading that mentions another stage further on does not end it');
+  assert.deepEqual(ticks('## S1\n### For S2\n## Read next (S2)\n## Checklist\n1. done - a\n', 'S2'), [], 'nor does a mention of S2 start its part');
   assert.deepEqual(ticks(at('## S2 no checklist yet\n## H1-CHECK'), 'S2'), [], 'the next checklist is H1-CHECK\'s');
   assert.deepEqual(ticks(at('## S2') + '## S1 round 2\n## Checklist\n3. done - c\n## S2 (resumed)\nmore\n', 'S2'), [2], 'a resumed part with no checklist: the one before it');
   assert.deepEqual(ticks(at('## S2')), [2], 'no stage: the last one');

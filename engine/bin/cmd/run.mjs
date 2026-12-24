@@ -366,7 +366,7 @@ export async function doneCmd(argv, env, out, err) {
 }
 
 // run-closure S5 (Q-a-118): the checklist gate of a DONE -> true = refused. A brief that declares a "## Checklist" asks for one stated
-// line per item in the NOTES section "Checklist" under a heading that names the run's stage, or in the stage's own NOTES-<stage>.md
+// line per item in the NOTES section "Checklist" under the heading of the run's stage, or in the stage's own NOTES-<stage>.md
 // (progress.mjs stageNotes, statedTicks); the project's CURRENT policy.dod.checklist decides:
 // refuse = the missing numbers, no result, exit 5 (the worker adds the lines: one turn, not a resumed run) | warn = the same words, the
 // result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
@@ -382,7 +382,7 @@ function doneChecklist(spec, stated, run, out) {
   if (mode === 'off') return false;
   const miss = unstatedItems(stated.brief, stated.notes, stated.stage, stated.stages);
   if (!miss.length) return false;
-  const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = stated.file ? fwd(stated.file) : 'your notes file', head = stated.stage ? `There, under a heading that names ${stated.stage}, write \`## Checklist\` with` : 'Under `## Checklist` there,';
+  const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = stated.file ? fwd(stated.file) : 'your notes file', head = stated.stage ? `There, under the heading \`## ${stated.stage}\`, write \`## Checklist\` with` : 'Under `## Checklist` there,';
   const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. ${head} one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;
   if (mode === 'warn') { out(`${run}: ${words} (policy.dod.checklist = warn: the result is written).`); return false; }
   out(`${run} DONE refused: ${words}. No result written (policy.dod.checklist = refuse). Add the lines and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.`);
