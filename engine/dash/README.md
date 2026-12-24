@@ -122,8 +122,9 @@ setup --apply` beside it) is taken the same way. No restart.
   triangle = lost or off main (needs a look), square = uncommitted files (never the check, even at 0 ahead), the muted ring =
   dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
   ended · who reviewed it and what that review names (or waits for review) · what followed (its run id opens that run; that nothing
-  did is said only of a badly ended run whose work is open); the drawer's Result adds own commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
-  and stays listed whatever the window (at most 50, oldest first, then "n more").
+  did is said only of a badly ended run whose work is open); the drawer's Result adds own commits, branch ("none": a merge run's
+  worktree stands on no branch; "not recorded": its end record names none), worktree and the facts' age past 20 min. An ended run that
+  is dirty, lost or off main counts under "need a look" and stays listed whatever the window (at most 50, oldest first, then "n more").
 - Every status a run has (runs-look S1, DIR-a-112): `runShowsOf` is the run's statuses, its primary (running, queued, finished, failed)
   first and "need a look" after it when it needs one (`lookOf`: a stalled or slow pace, a usage alarm, a dirty / lost / off-main
   closure). The row's state cell stacks both chips, each state chip counts every run that carries it, and the filter matches any of

@@ -243,7 +243,7 @@ const wtWords = w => `${w.path} · ${!w.exists ? 'gone' : w.dirty == null ? 'not
 function closureKv(n, dc) {
   const c = n.closure, kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '';
   return kv('work', closureCell(c)) + kv('reviewed', esc(reviewWords(n) || 'not reviewed')) + kv('followed', followedHtml(c, n)) + (!dc ? '' : kv('own commits', esc(ownWords(dc.own)))
-    + kv('branch', dc.branch ? `<span class="mono">${esc(branchWords(dc.branch))}</span>` : 'none') + kv('worktree', dc.worktree ? `<span class="mono">${esc(wtWords(dc.worktree))}</span>` : 'none')
+    + kv('branch', dc.branch ? `<span class="mono">${esc(branchWords(dc.branch))}</span>` : dc.detached ? 'none' : 'not recorded') + kv('worktree', dc.worktree ? `<span class="mono">${esc(wtWords(dc.worktree))}</span>` : 'none')
     + kv('checked', dc.checked_at?.stale ? esc(`checked ${fmtMin(dc.checked_at.age_ms / 60000)} ago`) : ''));
 }
 // runs-look S1 (DIR-a-112): each reason a run needs a look is one card - what was measured, compared with what, why it may be fine, the

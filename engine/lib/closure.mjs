@@ -175,7 +175,8 @@ function carrierOf(r, { ix, branch, dlvs, live, rows }) {
  * runClosure(run, { items (loadState().items, object or array), facts (branches.json), rows (branchesView rows), dlvs (deliverable records),
  * now, live (Set of live run ids, optional: a running / queued record counts as live anyway), cited (actedOn(items), optional), home
  * (homeOf(state); null = a solo dir) }) ->
- * { state, mark, words, why, reviewed, followed, own, branch, worktree, carried_by, checked_at } | null (the run has not ended).
+ * { state, mark, words, why, reviewed, followed, own, branch, detached (its end names a commit and no branch: a merge run's worktree; false
+ * beside a null branch: none on record), worktree, carried_by, checked_at } | null (the run has not ended).
  */
 const NO_CARRIER = 'no pull request, no run - open a pull request, or drop them';
 export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = [], now = Date.now(), live = null, cited = null, home = null } = {}) {
@@ -193,7 +194,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix, dlvs);
   // "nothing followed" is a word for work a badly ended run left open. RUN-2059 ended DONE, RUN-2064 merged it, and its row said it too
   const settled = state => done || ['closed', 'dropped', 'carried'].includes(state);
-  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followed.kind === 'nothing' && settled(state) ? { ...followed, words: '' } : followed, own, branch, worktree, carried_by, checked_at });
+  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followed.kind === 'nothing' && settled(state) ? { ...followed, words: '' } : followed, own, branch, detached: !bname && !!run.end?.head, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
   if (run.landed) return out('closed', `ruled landed: ${run.landed.why ?? 'no reason given'}`);

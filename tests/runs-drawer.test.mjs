@@ -139,6 +139,9 @@ test('run-closure S4: the Result block says reviewed, followed, own commits, bra
   assert.match(res, /checked 35 min ago/);
   const fresh = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet: det({ ...c, checked_at: { ...c.checked_at, stale: false } }) }));
   assert.doesNotMatch(fresh, /checked \d/, 'fresh facts: no age line');
+  // RUN-b-2568, killed, its 6 commits merged from norn/b/usage-context, read "branch: none": "none" is a run whose worktree stood on no branch, 127 of 202 that said it
+  const on = detached => docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet: det({ ...c, branch: null, detached }) })).match(/<span class="mute">branch<\/span><span>([^<]*)</)[1];
+  assert.deepEqual([on(true), on(false)], ['none', 'not recorded']);
   // while the details load: the row's work / reviewed / followed and the loading line, nothing drawn from a key the row does not carry
   const wait = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' })).match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
   assert.match(wait, /reviewed<\/span><span>reviewed by RUN-8 [^]*followed<\/span><span>followed by[^]*rd-loading/);

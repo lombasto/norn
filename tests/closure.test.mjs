@@ -140,6 +140,9 @@ test('the other fields: why, followed (resume first), branch, worktree, checked_
   assert.equal(runClosure(run('RUN-52', { state: 'running' }), { items: {} }), null);
   const lone = run('RUN-53', { lane: 'y', review: acted });
   assert.equal(close(lone, { items: items(lone), facts: facts({}) }).followed.words, 'ruled in DEC-7', 'who ruled so stands beside it (reviewed.by)');
+  // on no branch (a merge run's worktree: its end names a commit alone) is not "no branch on record" (a killed run: its end names neither)
+  const on = o => { const x = run('RUN-54', o), k = close(x, { items: items(x), facts: facts({}) }); return [k.branch?.name ?? null, k.detached]; };
+  assert.deepEqual([on({}), on({ branch: null }), on({ state: 'killed', head: null, branch: null })], [['norn/x', false], [null, true], [null, false]]);
 });
 
 // 22 December: the lane row asked the deliverables, the Runs page the scan alone: 446 of 2,180 ended runs read "landed" on one page and "not checked
