@@ -213,7 +213,7 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
 test('code-heat S9 the drawer starts with "What it is for": the header (12 lines, then show all), its source line, Owns, Called by; no header says so; no graph says so', () => {
   const file = { ...row('engine/a.mjs', { lines: 40 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: null };
   const text = Array.from({ length: 14 }, (_, i) => `line ${i + 1} <of> the header`).join('\n');
-  const m = { file: 'engine/a.mjs', header: { from: 1, to: 14, text }, source: 'engine/a.mjs:1-14', owns: ['a', 'b', '+3 more'], called_by: [{ area: 'engine/dash', files: 3 }, { area: 'tests', files: 1 }], graph_why: null };
+  const m = { file: 'engine/a.mjs', header: { from: 1, to: 14, text }, source: 'engine/a.mjs:1-14', owns: ['a', 'b', '+3 more'], called_by: [{ area: 'engine/dash', files: 3 }, { area: 'tests', files: 1 }], owns_why: null, called_why: null };
   const h = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: m }));
   assert.match(h, /<div class="cfhead">[^]*?<\/div><span class="spacer"><\/span><button[^]*?<\/button><\/div><h4>What it is for<\/h4><p class="small" id="code-file-meaning"[^>]*>line 1 &lt;of&gt; the header<br>[^]*line 12 &lt;of&gt; the header<\/p><details><summary class="small">show all \(14 lines\)<\/summary><p class="small"[^>]*>line 13 &lt;of&gt; the header<br>line 14 &lt;of&gt; the header<\/p><\/details>/, 'first in the drawer, the text escaped, 12 lines then show all');
   assert.doesNotMatch(h.match(/id="code-file-meaning"[^>]*>[^]*?<\/p>/)[0], /line 13/);
@@ -221,9 +221,11 @@ test('code-heat S9 the drawer starts with "What it is for": the header (12 lines
   assert.match(h, /id="code-file-called"[^]*<h4>Time<\/h4>/, 'before the rest of the drawer');
   const short = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: { from: 2, to: 3, text: 'one\ntwo' }, source: 'engine/a.mjs:2-3' } }));
   assert.doesNotMatch(short, /show all/); assert.match(short, /id="code-file-meaning"[^>]*>one<br>two<\/p><p class="small mute mono" id="code-file-meaning-src"[^>]*>engine\/a\.mjs:2-3<\/p>/);
-  const none = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: null, source: null, owns: null, called_by: null, graph_why: 'norn-code is not built' } }));
+  const none = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: null, source: null, owns: null, called_by: null, owns_why: 'no code graph (norn-code is not built)', called_why: 'no code graph (norn-code is not built)' } }));
   assert.match(none, /<h4>What it is for<\/h4><p class="small mute" id="code-file-meaning">this file has no header comment<\/p><p class="small" id="code-file-owns"[^>]*>Owns: no code graph \(norn-code is not built\)<\/p><p class="small" id="code-file-called"[^>]*>Called by: no code graph \(norn-code is not built\)<\/p>/);
   assert.doesNotMatch(none, /code-file-meaning-src/);
+  const table = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, called_by: null, called_why: 'not grouped (the area table: no code-areas.json at c0ffee)' } }));
+  assert.match(table, /Owns: <span class="mono">a<\/span>[^]*id="code-file-called"[^>]*>Called by: not grouped \(the area table: no code-areas\.json at c0ffee\)<\/p>/, 'a graph without an area table: each line says its own reason');
   const empty = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, owns: [], called_by: [] } }));
   assert.match(empty, /Owns: no exported name<\/p>[^]*Called by: no file imports it<\/p>/);
 });

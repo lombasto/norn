@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { headerOf, meaningOf, MEANING } from '../engine/lib/codemeaning.mjs';
+import { headerOf, meaningOf, meaningLines, MEANING } from '../engine/lib/codemeaning.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 import { areaTable } from '../engine/lib/codemapgraph.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
@@ -74,19 +74,25 @@ test('meaningOf: called_by groups the importers by the map\'s areas (most files 
   assert.equal(asked[0].noIndex, true, 'the request path never indexes');
   // no graph: owns and called_by are null, the header still read
   const no = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { graphAt: () => ({ ok: false, why: 'norn-code is not built' }), symbols: () => assert.fail('no graph: no symbols') } });
-  assert.deepEqual([no.owns, no.called_by, no.graph_why, no.header.text], [null, null, 'norn-code is not built', 'The queue.']);
+  assert.deepEqual([no.owns, no.called_by, no.header.text], [null, null, 'The queue.']);
+  assert.match(meaningLines(no), /\nOwns: no code graph \(norn-code is not built\)\nCalled by: no code graph \(norn-code is not built\)$/);
   // a monorepo project: the graph's paths carry the prefix; areas are the project's
   const sub = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { graphAt: () => G([['proj/engine/x/a.mjs', `proj/${Q}`]], 'proj/'), symbols: o => { assert.equal(o.file, `proj/${Q}`); return { defs: [] }; }, areas: NONE } });
   assert.deepEqual([sub.called_by, sub.owns], [[{ area: 'engine/x', files: 1 }], []]);
   // a file the graph lacks (another commit's snapshot): no callers known, no guess
   const gone = await meaningOf({ state: path.join(d, 'state'), repo, file: 'engine/lib/new.mjs', sha, read });
   assert.deepEqual([gone.header, gone.called_by, gone.owns], [null, null, null]);
+  assert.match(meaningLines(gone), /\nOwns: engine\/lib\/new\.mjs is not in the code graph at c{12}\nCalled by: engine\/lib\/new\.mjs is not in the code graph at c{12}$/, 'the graph is there: never "no code graph"');
   // RM-a-94: the called-by areas are the area table's (read at the graph's commit); a broken table: called_by null with its why, owns still read
   const split = areaTable(JSON.stringify({ v: 1, areas: [{ area: 'engine/dash:ui', files: ['engine/dash/p.mjs', 'engine/dash/q.mjs'] }, { area: 'engine/lib:runs', files: ['engine/lib/b.mjs'] }] }));
   const t = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { ...read, areas: gr => { assert.equal(gr, g, 'the table of the graph read'); return split; } } });
   assert.deepEqual(t.called_by, [['engine/dash:ui', 2], ['(root)', 1], ['docs/t', 1], ['engine/dash', 1], ['engine/lib', 1], ['engine/lib:runs', 1]].map(([area, files]) => ({ area, files })), 'a row splits a folder; a file no row holds keeps its folder');
   const bad = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { ...read, areas: () => areaTable(null, 'c0ffee') } });
-  assert.deepEqual([bad.called_by, bad.graph_why, bad.owns.length], [null, 'the area table: no code-areas.json at c0ffee', MEANING.owns + 1]);
+  assert.deepEqual([bad.called_by, bad.owns.length], [null, MEANING.owns + 1]);
+  assert.match(meaningLines(bad), /\nOwns: a, Shape, [^\n]*\nCalled by: not grouped \(the area table: no code-areas\.json at c0ffee\)$/, 'the graph gave the names above it: only the table is missing');
+  // a file the graph holds in a language it does not read (package.json): its names alone are not known
+  const data = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { ...read, symbols: () => ({ ok: false, why: `${Q}: not a graph language` }) } });
+  assert.match(meaningLines(data), /\nOwns: not known \(engine\/lib\/q\.mjs: not a graph language\)\nCalled by: engine\/dash \(3 files\), /);
 });
 
 test('norn code meaning <file> [--json] prints the header, its source line, what it owns and who calls it; no header says so', async () => {

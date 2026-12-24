@@ -99,12 +99,12 @@ function timeBlock(t, text) {
 const MEANING_SHOWN = 12, wrapAny = 'style="overflow-wrap:anywhere"';
 function meaningBlock(m) {
   if (!m) return '<p class="small mute" id="code-file-meaning">not read (no repo folder)</p>';
-  const L = m.header ? m.header.text.split('\n') : [], br = ls => ls.map(esc).join('<br>'), graph = `no code graph${m.graph_why ? ` (${esc(m.graph_why)})` : ''}`;
+  const L = m.header ? m.header.text.split('\n') : [], br = ls => ls.map(esc).join('<br>');
   const head = !m.header ? '<p class="small mute" id="code-file-meaning">this file has no header comment</p>'
     : `<p class="small" id="code-file-meaning" ${wrapAny}>${br(L.slice(0, MEANING_SHOWN))}</p>${L.length > MEANING_SHOWN ? `<details><summary class="small">show all (${int(L.length)} lines)</summary><p class="small" ${wrapAny}>${br(L.slice(MEANING_SHOWN))}</p></details>` : ''}`
       + `<p class="small mute mono" id="code-file-meaning-src" ${wrapAny}>${esc(m.source)}</p>`;
-  const owns = m.owns === null ? graph : m.owns.length ? m.owns.map(n => `<span class="mono">${esc(n)}</span>`).join(', ') : 'no exported name';
-  const called = m.called_by === null ? graph : m.called_by.length ? m.called_by.map(x => `<span class="mono">${esc(x.area)}</span> (${int(x.files)} file${x.files === 1 ? '' : 's'})`).join(', ') : 'no file imports it';
+  const owns = m.owns === null ? esc(m.owns_why) : m.owns.length ? m.owns.map(n => `<span class="mono">${esc(n)}</span>`).join(', ') : 'no exported name';
+  const called = m.called_by === null ? esc(m.called_why) : m.called_by.length ? m.called_by.map(x => `<span class="mono">${esc(x.area)}</span> (${int(x.files)} file${x.files === 1 ? '' : 's'})`).join(', ') : 'no file imports it';
   return `${head}<p class="small" id="code-file-owns" ${wrapAny}>Owns: ${owns}</p><p class="small" id="code-file-called" ${wrapAny}>Called by: ${called}</p>`;
 }
 function codeFile(d) {
