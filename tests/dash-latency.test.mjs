@@ -108,9 +108,12 @@ test('the browser: a tap while a stream-poked render waits on the header joins i
   try {
     await pg.go(`${f.url}/?project=kestrel&tab=runs`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 90000), 'Runs painted');
-    // the first instruction scan (the page's /api/guard started it) has ended and its derived event has gone out (the stream polls each
-    // second): no event of its own lands between the poked render's reads and the tap (an event there makes them stale: a new read is right)
-    for (let t = Date.now(); (await f.get('/api/guard?project=kestrel&part=header')).data.pending !== false && Date.now() - t < 60000;) await new Promise(r => setTimeout(r, 200));
+    // the first instruction scan has ended and its derived event has gone out (the stream polls each second): no event of its own lands between
+    // the poked render's reads and the tap (an event there makes them stale: a new read is right). The header starts no scan, a page that shows it
+    // does (68ebb317): asked for by the header alone it never ended, and this wait took its full minute
+    const scanned = async part => (await f.get(`/api/guard?project=kestrel&part=${part}`)).data.pending === false;
+    let over = await scanned('summary'); for (let t = Date.now(); !over && Date.now() - t < 60000; over = await scanned('header')) await new Promise(r => setTimeout(r, 200));
+    assert.ok(over, 'the first instruction scan ended');
     await new Promise(r => setTimeout(r, 2000));
     // the header's reads are held 3 s; a flag flips (QUIET): the stream's state event pokes Runs (keysOf: a state event holds 'strip')
     await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
@@ -118,9 +121,10 @@ test('the browser: a tap while a stream-poked render waits on the header joins i
     assert.ok(await pg.until(`window.__req.some(x => x.u.startsWith('/api/strip?'))`, 30000), 'a poked render sent its strip read');
     const k = await pg.ev('window.__req.length'); did(await pg.ev(tap('lanes')));
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted');
-    // the reads up to the tap's own (its page read /api/lanes goes out with its header reads): a later stream refresh is another render
-    const o = await pg.ev('window.__req'), page = o.slice(k).find(x => x.u.startsWith('/api/lanes?')), n = re => o.filter(x => re.test(x.u) && x.t0 - page.t0 < 50).length;
-    assert.ok(page, JSON.stringify(o));
+    // the tap's render sends its page read, a strip read if it joined none, then its Guard read, all in one task: the reads up to that one count, a later stream
+    // refresh is another render. A limit of 50 ms after the page read stood here: that task took 56 ms on a slow runner
+    const o = await pg.ev('window.__req'), own = o.slice(k), end = own.findIndex(x => x.u.startsWith('/api/guard?')), n = re => o.slice(0, end < 0 ? o.length : k + end + 1).filter(x => re.test(x.u)).length;
+    assert.ok(own.some(x => x.u.startsWith('/api/lanes?')), JSON.stringify(o));
     assert.deepEqual({ strip: n(/^\/api\/strip\?/), guard: n(/^\/api\/guard\?/) }, { strip: 1, guard: 1 }, JSON.stringify(o));
   } finally { await pg.close(); await f.done(); }
 });
