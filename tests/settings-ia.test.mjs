@@ -4,7 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { SECTIONS, sectionOf, settingsFor, settingsView, withDefaults, getPath } from '../engine/lib/policy.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
 import { matchText, searchText, levelCounts, setHead, settings } from '../engine/dash/pages/settings.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -206,6 +208,23 @@ test('the browser: the bar first, its line follows the level and a search, at 39
     await pg.ev(`(() => { const s = document.querySelector('#set-search'); s.value = 'codex'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     assert.ok(await pg.until(`document.querySelector('#set-level-line').textContent === 'Search: all settings'`, 10000), 'a search says so');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll after the switch');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// the page's version is that of the settings files: machine.json changes beside it, and an open page kept the interval of when it was opened
+test('the browser: an open Settings page takes the interval that norn sched install --every set beside it, and an edit not yet saved stays', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), mf = path.join(path.dirname(f.budgetFile), 'machine.json'), every = n => fs.writeFileSync(mf, JSON.stringify({ scheduler: { interval_min: n } }));
+  every(30);
+  const pg = await openPage([1280, 900]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=settings`);
+    const interval = `document.querySelector('#set-tick .sl').textContent.match(/interval \\d+ min/)?.[0]`;
+    assert.ok(await pg.until(`document.body.dataset.ready === 'settings' && ${interval} === 'interval 30 min'`, 90000), 'the row as the page opened');
+    await pg.ev(`(() => { const i = document.querySelector('[data-key="max_claude_workers"]'); i.value = '7'; i.dispatchEvent(new Event('input', { bubbles: true })); window.rowThen = document.querySelector('#set-tick'); })()`);
+    every(60); record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'poke', via: 'dashboard' } });
+    assert.ok(await pg.until(`${interval} === 'interval 60 min'`, 20000), 'the interval of now: ' + await pg.ev(interval));
+    assert.equal(await pg.ev(`document.querySelector('[data-key="max_claude_workers"]').value`), '7', 'the edit stays');
+    assert.equal(await pg.ev(`window.rowThen === document.querySelector('#set-tick')`), true, 'written in place: the page is not painted again');
   } finally { await pg.close(); await f.done(); }
 });
 

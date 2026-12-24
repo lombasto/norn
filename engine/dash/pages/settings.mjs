@@ -96,7 +96,9 @@ function peersPane(d) {
 }
 // the tick's interval is no setting: one for all projects of this PC, in machine.json scheduler. The number is there without a tick too (setup
 // without the scheduler, norn sched remove), and only the OS knows whether one is installed: the row claims the number, not a tick that runs
-const tickRow = d => `<div class="srow" id="set-tick" data-basic="1" data-search="scheduled tick check-in interval minutes how often norn sched install every" data-mod="0"><div class="sl"><b>Scheduled tick</b> <span class="tag">machine · all projects</span> ${d.tick_min ? `interval <b>${esc(d.tick_min)} min</b>` : 'interval not known'}
+/** the interval in the row's words. The page's version is that of the settings files, not of machine.json: index.html writes these again at each read of an open page */
+export const tickWords = d => (d.tick_min ? `interval <b>${esc(d.tick_min)} min</b>` : 'interval not known');
+const tickRow = d => `<div class="srow" id="set-tick" data-basic="1" data-search="scheduled tick check-in interval minutes how often norn sched install every" data-mod="0"><div class="sl"><b>Scheduled tick</b> <span class="tag">machine · all projects</span> <span id="set-tick-min">${tickWords(d)}</span>
       <span class="help">Once it is installed (norn sched show says whether it is), each tick looks at every project and starts a check-in when one is due. Another interval: norn sched install --every &lt;min&gt;</span></div></div>`;
 function filesPane(d) {
   const tg = d.targets.map(t => `<div class="item">${t.exists ? chip('ok', `${t.markers.length} markers`) : chip('bad', 'missing')}<span class="mono small">${esc(t.file)}</span>${t.markers.length ? `<span class="small mute">${esc(t.markers.join(', '))}</span>` : ''}</div>`).join('');

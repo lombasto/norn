@@ -83,7 +83,7 @@ const useP = createPost({ fetch: (u, o) => fetch(u, { ...o, keepalive: true }), 
 addEventListener('pagehide', useCount.hide);
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
-import { matchText, setHead, SETK, valueOf, changed, invalidateReview } from '/pages/settings.mjs';
+import { matchText, setHead, SETK, valueOf, changed, invalidateReview, tickWords } from '/pages/settings.mjs';
 import { LANE_SHOW } from '/pages/lanes.mjs';
 import { laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
 import { runLoad } from '/pages/runs-acts.mjs';
@@ -345,7 +345,7 @@ async function render(force = false, why = []) {
     if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; staleMark(false); err(''); document.body.dataset.ready = S.tab; return; }
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
-      if (d.version === S.setVersion) { err(''); return; }
+      if (d.version === S.setVersion) { const t = $('#set-tick-min'); if (t) t.innerHTML = tickWords(d); err(''); return; }   // the tick's interval is machine.json's: in place, so edits and half-typed forms stay
       if (S.setDirty) { invalidateReview(S, $); err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; if (S.tab !== 'settings') { staleMark(false); S.mainKey = hk; } paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
