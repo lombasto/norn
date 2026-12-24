@@ -98,7 +98,7 @@ test('an ended deliverable is judged by its own DONE tip, whatever its branch br
   const s = setup(), later = { ...GENV, GIT_AUTHOR_DATE: at(-3).toISOString(), GIT_COMMITTER_DATE: at(-3).toISOString() };
   s.ev('drop', { why: 'not wanted' }, -5);
   g(s.wt, 'reset', '-q', '--hard', 'main'); fs.writeFileSync(path.join(s.wt, 'c.md'), 'c\n'); g(s.wt, 'add', 'c.md');
-  execFileSync('git', ['-C', s.wt, 'commit', '-q', '-m', 'fix(b): other work on the same branch'], { env: later });   // written after the DONE
+  execFileSync('git', ['-C', s.wt, 'commit', '-q', '-m', 'fix(b): other work on the same branch'], { env: later, windowsHide: true });   // written after the DONE
   g(s.repo, 'update-ref', 'refs/remotes/origin/fix/b', g(s.wt, 'rev-parse', 'HEAD')); g(s.repo, 'merge', '-q', '--no-ff', '-m', 'merge fix/b', 'fix/b');
   const r = s.row(), html = renderDeliverable(r, { now: NOW }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.deepEqual([r.state, r.tip, r.merge_commit, r.merged_how, r.branch_exists, r.asked], ['done', s.tip, null, null, true, null]);

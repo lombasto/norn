@@ -99,7 +99,7 @@ test('`norn tick`: a project that does not load and one whose log is torn are sa
     scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects }));
   for (const n of ['torn', 'good']) { fs.mkdirSync(path.join(t, 'state', n), { recursive: true }); fs.writeFileSync(path.join(t, 'state', n, 'PAUSED'), JSON.stringify({ mode: 'checkins' })); }
   fs.writeFileSync(path.join(t, 'state', 'torn', 'runs.jsonl'), '{ torn\n');
-  const r = spawnSync(process.execPath, [META, 'tick', '--dry', '--reason', 'test'], { env: { ...process.env, META_ROOT: t, META_HB_MS: '150' }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [META, 'tick', '--dry', '--reason', 'test'], { env: { ...process.env, META_ROOT: t, META_HB_MS: '150' }, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /^tick .*odd\.project\.json: .*no_such_key/m);
   assert.match(r.stderr, /^tick torn: .*runs\.jsonl/m);

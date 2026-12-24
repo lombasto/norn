@@ -22,7 +22,7 @@ test('a test that holds a supervisor + fake executor and has no teardown of its 
   const dir = mkTmp('meta-tp-');
   let left = [];
   try {
-    const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: suiteIn(dir) });
+    const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: suiteIn(dir), windowsHide: true });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     left = aliveNaming([dir]);
     assert.deepEqual(left, [], `still alive after the file ended:\n${show(left)}\nthe file's exit reap: ${reapsIn(dir)}`);

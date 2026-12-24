@@ -28,7 +28,7 @@ export const localReset = t => { const d = new Date(t); return `${d.getFullYear(
 
 // The chat's program in a fixture: the fake chat runs on node and starts; a vendor's CLI never does, it fails as on a CI runner, which has none. With no default the open page of a row with an owner
 // line in a thread started the `claude` of PATH, the owner's signed-in one: 173 starts and 5 model turns in 16 days on one PC (22 December). A row with a chat of its own passes chatSpawnFn
-export const noVendorCli = (exe, args, opts) => spawn(exe === process.execPath ? exe : path.join(HERE, 'no-vendor-cli'), args, opts);
+export const noVendorCli = (exe, args, opts) => spawn(exe === process.execPath ? exe : path.join(HERE, 'no-vendor-cli'), args, { ...opts, windowsHide: true });
 
 export function walkFiles(d, out = []) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walkFiles(p, out); else out.push(p); } return out; }
 

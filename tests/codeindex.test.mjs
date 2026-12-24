@@ -81,7 +81,7 @@ test('kill check: every week\'s rebuilt size equals the line count of `git show 
       assert.equal(x.growth[i], n, `${x.file} week ${ix.weeks[i]}`);
     }
     const gone = {};   // no graph, so nothing is excluded: the vendored file counts as vendor/lib.js does
-    for (const f of rev ? tree(rev).filter(x => !head.has(x)) : []) gone[f.split('/')[0]] = lineCount(execFileSync('git', ['-C', repo, 'show', `${rev}:${f}`]));
+    for (const f of rev ? tree(rev).filter(x => !head.has(x)) : []) gone[f.split('/')[0]] = lineCount(execFileSync('git', ['-C', repo, 'show', `${rev}:${f}`], { windowsHide: true }));
     assert.deepEqual(Object.fromEntries(Object.entries(ix.gone).map(([a, s]) => [a, s[i]]).filter(([, n]) => n)), gone, `the files gone since, week ${ix.weeks[i]}`);
   });
 });
