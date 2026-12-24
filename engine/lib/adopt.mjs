@@ -69,7 +69,7 @@ function commandsOf(files, read) {
 }
 
 /**
- * FACTS about a repo (read-only; writes nothing anywhere). o.now = the clock for branch ages; o.forge = parsed forge answers (A6).
+ * FACTS about a repo (read-only; writes nothing anywhere). o.now = the clock for branch ages.
  * o.subdir = a monorepo project's folder (project.subdir): only the files, commits and TODO markers under it count, matched as if it
  * were the top level (its README, CLAUDE.md, manifests); every path FACTS names stays repo-relative (<subdir>/...).
  */
@@ -124,11 +124,11 @@ export function scan(root, o = {}) {
   const plans = imported.map(p => ({ file: p.file, items: p.count, themes: p.themes.length }));
   const todo = (hasHead ? sh(root, ['grep', '-c', '-I', '-E', 'TODO|FIXME', head, '--', sub || '.', ':!*.md']) || '' : '').split('\n').filter(Boolean)
     .reduce((s, l) => s + Number(l.split(':').pop()), 0);
-  const forge = github ? { kind: 'github', repo: github, ...(o.forge ? { linked: true, issues: o.forge.issues || [], prs: o.forge.prs || [] } : { linked: false }) } : null;
+  const forge = github ? { kind: 'github', repo: github } : null;
   const tests = files.filter(f => /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$|_test\.(go|py)$/.test(f)).length;
-  const planItems = plans.reduce((s, p) => s + p.items, 0), issues = forge?.issues?.length || 0, live = branches.filter(b => !b.merged).length;
+  const planItems = plans.reduce((s, p) => s + p.items, 0), live = branches.filter(b => !b.merged).length;
   // NEW = nothing to read yet: the interview fills the draft. ADOPT = the repo answers most of it (SPEC sec. 2)
-  const young = commits < 20 && planItems === 0 && issues === 0 && live === 0;
+  const young = commits < 20 && planItems === 0 && live === 0;
   // a subdir scan matched paths as if the folder were the top level: FACTS names them repo-relative again (a source "file:line" too)
   const P = f => (f && pre ? pre + f : f), Psrc = s => (pre && s ? pre + s : s);
   const docs = { readme: files.find(f => /^README(\.md|\.rst|\.txt)?$/i.test(f)) || null, contributing: files.find(f => /^(\.github\/)?CONTRIBUTING\.md$/i.test(f)) || null,
@@ -143,8 +143,8 @@ export function scan(root, o = {}) {
     commands: commands.map(c => ({ ...c, source: Psrc(c.source), ...(c.ci ? { ci: Psrc(c.ci) } : {}) })),
     ci: ci.map(c => ({ ...c, file: P(c.file) })), branches,
     path: young ? 'new' : 'adopt',
-    path_why: young ? `${commits} commit(s), no planning file, no open issue, no branch in flight`
-      : `${commits} commits, ${planItems} planning item(s) in ${plans.length} file(s), ${issues} open issue(s), ${live} branch(es) in flight`,
+    path_why: young ? `${commits} commit(s), no planning file, no branch in flight`
+      : `${commits} commits, ${planItems} planning item(s) in ${plans.length} file(s), ${live} branch(es) in flight`,
     scan_ms: Date.now() - t0 };
 }
 
