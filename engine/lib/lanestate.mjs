@@ -316,7 +316,7 @@ function whereOf(r, s, self = false) {
     // what the open PR waits for and who moves it (dlvmerge.mjs prWaits). The fact's time is when GitHub gave the answer (the tick's ask), never when a reader
     // rebuilt its rows: an answer read 5 min after the PR merged is as old as it is (C3 3.1, PR #501)
     const p = prWaits(row, s.auto_merge);
-    return { where: 'pr', pr: n, what: `PR #${n}${p.what}`, mover: { norn: 'Norn', controller: 'the controller', you: 'you' }[p.who] ?? 'unknown', ask: p.ask, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', ...track('pr') };
+    return { where: 'pr', pr: n, what: `PR #${n}${p.what}`, mover: { norn: 'Norn', controller: 'the controller', you: 'you' }[p.who] ?? 'unknown', ask: p.ask, auto: !!row?.auto, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', ...track('pr') };
   }
   // git answers only for the run it scanned, after that run ended (g is null before that)
   const git = (where, what, o = {}) => ({ where, what, key: 'work', src: 'git', at, since: end, ...o });
@@ -544,8 +544,10 @@ function away(c) {
   return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(shownWord(last))} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
 }
 
+// when the tick looks next: Pause everything ends it before its sweep, its archives and its merges
+const nextLook = s => (stopsTick(s.pause) ? 'once the pause ends' : 'at the next tick');
 // the tick's rule in words: when it archives the lane - by the calendar the date is read on ("in 1 day (21 Dec)" stood there on 21 December) - and the next moment these words change
-const archivesOn = (now, due) => { const left = Math.round((localMidnight(due) - localMidnight(now)) / D); return `the lane archives ${due <= now ? 'at the next tick' : left > 0 ? `in ${plural(left, 'day')} (${dayWord(due)})` : `today at ${localTime(due)}`}`; };
+const archivesOn = (s, due) => { const { now } = s, left = Math.round((localMidnight(due) - localMidnight(now)) / D); return `the lane archives ${due <= now ? nextLook(s) : left > 0 ? `in ${plural(left, 'day')} (${dayWord(due)})` : `today at ${localTime(due)}`}`; };
 const rollOver = (now, due) => Math.min(localMidnight(now, 1), due);
 // no run of `work` at all: another home's lane, a parked lane (by its park, PLAN 2.4 row 11 before row 16), a check-in's orphan, a lane whose runs were all withdrawn before they started (the
 // reason names the newest and its why - C1 F8, worker-mcp-servers RUN-b-1446), a new lane, a lane idle by its rule
@@ -556,7 +558,7 @@ function noRun(c) {
   // a day to start its first run: workers-box-colors was archived 15 min after its check-in made it, and its first run was dispatched 9 min later (5 December)
   if (!s.runs.length && s.maker?.data?.kind === 'checkin' && s.maker.state !== 'running') {
     const due = ts(l.created) + D;
-    c.F('rule', null, l.created, 'records', archivesOn(now, due), null, { due: new Date(due).toISOString() });
+    c.F('rule', null, l.created, 'records', archivesOn(s, due), null, { due: new Date(due).toISOString() });
     if (due > now) c.until.push(rollOver(now, due));
     c.acts.push('archive');
     return c.out('new', 'No run: its check-in dispatched nothing', 'Norn', l.created);
@@ -595,7 +597,7 @@ function running(c) {
   // what follows (DEC-b-224 (3), C1 F9) - also once its beat goes quiet over the hand-off: the sweep's `lost` is the record's word, not ours
   if (pz) { const who = byWho(pz.by);
     return c.out('running', LANE_WORDS.set('Paused', who, pauseUntil(pz, r, who, s), pz.data?.why, `${r.id} hands off, then resumes at the front`), 'nobody', since); }
-  const late = silent ? ` - no heartbeat for ${Math.round(age / MIN)} min; Norn's sweep judges it at the next tick` : lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
+  const late = silent ? ` - no heartbeat for ${Math.round(age / MIN)} min; Norn's sweep judges it ${nextLook(s)}` : lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
   const ho = handoffOf(r, byId, { talked: () => lv.talked ?? true, now });
   return c.out('running', ho?.step === 'starting' ? `Hand-off in progress - session ${ho.session} starting${late}` : `${r.id} running${r.data?.stage ? ` stage ${r.data.stage}` : ''} (${whoRan(r)})${late}`, 'nobody', since);
 }
@@ -731,6 +733,7 @@ function ended(c) {
     const hold = holdOf(l, now), words = hold ? `held by ${holdWho(hold)} until ${hhmm(hold.until)}${hold.why ? ` (${hold.why})` : ''}` : null;
     if (hold) { c.until.push(ts(hold.until)); c.F('hold', null, hold.ts, 'records', `the lane is ${words}`); }
     if (w.ask) return c.out('waits-you', `Waits for you: ${w.ask} PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at);
+    if (!hold && !w.auto && (w.mover ?? 'Norn') === 'Norn' && stopsTick(s.pause)) return heldByPause(c, `then Norn merges ${wr.id}${tag(wr)}`, at);   // a PR with auto-merge on is merged by GitHub
     return c.out('landing', `${head}: ${w.what}${hold ? ` - ${w.mover ? 'the lane is ' : ''}${words}` : ''}`, w.mover ?? (hold ? holdWho(hold) : 'Norn'), w.where === 'dlv' && w.mover ? w.at : hold && !w.mover ? hold.ts : at);
   }
   if (w.where === 'reverted') return c.out('off-main', `${head}: ${w.what}`, 'the controller', at, 'land');
@@ -795,7 +798,7 @@ function settled(c, w, at, wr) {
   // DEC-99 (Sappers RUN-87): a run that ended without DONE is the check-in's to review before the tick archives its lane - the archive
   // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review. A ruling on the run (dropped, landed), or a stop for good, says no resume comes
   const review = rule && r.end?.outcome !== 'done' && !r.review && !r.drop && !r.landed && w.where !== 'dropped' && !w.nothing;
-  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : archivesOn(now, due), null, review ? { after: 'review' } : { due: new Date(due).toISOString() });
+  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : archivesOn(s, due), null, review ? { after: 'review' } : { due: new Date(due).toISOString() });
   if (rule && !review && due > now) c.until.push(rollOver(now, due));
   c.until.push(ts(at) + D);
   return c.out('finished', LANE_WORDS.finished(full), review ? 'the check-in' : rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
