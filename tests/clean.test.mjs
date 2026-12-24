@@ -218,7 +218,8 @@ test('the tick\'s pass: an hour apart, a daily step once a day, only a look in t
   assert.equal(start(H - 1), null, 'one an hour'); assert.equal(startClean({ ...f.p, file: null }, f.p.state, { spawnFn, now: T0 + 9 * H }), null, 'no project file to name');
   const one = tickClean(f.p, { steps, ...f.at(0) });
   assert.deepEqual(one.rows.map(r => r.act), ['goes', 'goes']); assert.equal(one.notice.title, 'Norn will clear at least 2.0 KB of old files from tomorrow', 'nobody knows what the step that failed would list'); assert.match(one.notice.body, /"norn clean --project proj" lists them/); assert.deepEqual(removals(f.p.state), []);
-  assert.equal(cleanEnd(one, 'proj')[0], 'at least 4 files and folders would go (at least 2.0 KB); norn clean proj --apply --as owner removes them');
+  assert.equal(cleanEnd(one, 'proj')[0], 'at least 4 would go (at least 2.0 KB); norn clean proj --apply --as owner removes them');
+  assert.deepEqual([{ errors: ['temp: EPERM'] }, { errors: [], cut: 'worktrees' }, { errors: [] }].map(x => cleanEnd({ rows: [], ...x }, 'proj')[0]), ['nothing found so far', 'nothing found so far', 'nothing to clean up'], 'a look that did not see all does not say there is nothing');
   assert.equal(tickClean(plain().p, { steps: [hourly, daily], ...f.at(0) }).notice.title, 'Norn will clear 2.0 KB of old files from tomorrow', 'a look that has seen everything');
   assert.deepEqual([start(23 * H), start(24 * H)], [null, 'clean: started pid 7'], 'the day after the first look');
   const ran = ms => tickClean(f.p, { steps, ...f.at(ms) }), byHand = ran(H);
@@ -231,7 +232,7 @@ test('the tick\'s pass: an hour apart, a daily step once a day, only a look in t
   assert.deepEqual([cut.rows.map(r => r.path), cut.cut, cut.ran], [['C:/x/slow', 'C:/x/second'], 'slow', []]); assert.equal(f.last().ran.slow, undefined);
   assert.equal(cleanEnd(cut, 'proj').at(-1), 'stopped at the time limit in slow: the next pass goes on');
   const g = plain(); let u = T0; const first = tickClean(g.p, { steps: [step('many', [{ remove: () => null, size: () => { u += PASS_MS; return { bytes: 1024 }; } }, {}])], now: () => u });
-  assert.deepEqual([first.cut, first.notice.title, cleanEnd(first, 'proj')[0].split(';')[0]], ['many', 'Norn will clear at least 1.0 KB of old files from tomorrow', 'at least 1 files and folders would go (at least 1.0 KB)'], 'a first look that was cut has not seen all of it');
+  assert.deepEqual([first.cut, first.notice.title, cleanEnd(first, 'proj')[0].split(';')[0]], ['many', 'Norn will clear at least 1.0 KB of old files from tomorrow', 'at least 1 would go (at least 1.0 KB)'], 'a first look that was cut has not seen all of it');
   // what would not go is said, in the log too
   const stuck = cleanPass(f.p, { steps: [step('one', [{ remove: () => 'EBUSY: in use' }, { path: 'C:/x/throws', remove: () => { throw new Error('gone wrong'); } }])], apply: true, by: 'owner' });
   assert.deepEqual(stuck.rows.map(r => [r.act, r.why]), [['left', 'EBUSY: in use'], ['left', 'gone wrong']]); assert.equal(cleanEnd(stuck, 'proj')[0], '2 not removed');
@@ -268,7 +269,7 @@ test('the log: a removal that two passes began at once, or a killed one and the 
   assert.deepEqual(removals(f.p.state).map(r => [r.path, r.by, r.end]), [['two', 'tick', 'gone'], ['killed', 'tick', 'gone'], ['held', 'tick', 'left'], ['held', 'tick', 'gone'], ['open', 'tick', null], ['long', 'tick', 'gone'], ['past', 'tick', 'gone']]);
   tickClean(f.p, { steps: [], ...f.at(0) }); assert.match(cleanDoctorLines(f.p, T0)[0].text, /; 4 removed in 7 days \(4\.0 KB\)$/, 'by the time each one was over');
   const big = step('big', [{ path: 'C:/x/big', size: () => ({ bytes: 1024, more: true }) }]), gone = cleanPass(f.p, { steps: [big], apply: true, by: 'owner', now: () => T0 });   // its walk was cut
-  assert.deepEqual([cleanEnd(gone, 'proj')[0], cleanDoctorLines(f.p, T0)[0].text.split('; ')[1]], ['1 files and folders removed (at least 1.0 KB)', '5 removed in 7 days (at least 5.0 KB)']);
+  assert.deepEqual([cleanEnd(gone, 'proj')[0], cleanDoctorLines(f.p, T0)[0].text.split('; ')[1]], ['1 removed (at least 1.0 KB)', '5 removed in 7 days (at least 5.0 KB)']);
 });
 
 test('work at risk: a step that fails or is cut keeps its own last list, for the digest', () => {
@@ -336,8 +337,8 @@ test('norn clean: a look by default, --apply with a role removes and logs who, a
   for (const [ev, by, data] of [['create', 'controller', { name: 'old' }], ['archive', 'controller', { why: 'over' }]]) record(S, { kind: 'lane', ev, id: 'L:old', by, data }, T(3 * DAY));
   const bare = (...a) => { const o = [], e = []; const code = main(['clean', ...a], { ...process.env, META_ROLE: undefined, META_PROJECT: undefined, META_STATE: undefined, META_ROOT: fwd(base) }, x => o.push(x), x => e.push(x)); return { code, out: o.join('\n'), err: e.join('\n') }; };
   const norn = (...a) => bare(...a, '--project', pf), look = norn();
-  assert.equal(look.code, 0, look.err); assert.match(look.out, /^worktrees {2}\S+\/wt\/old {2}\S+ K?B {2}would go: lane old archived 3 days ago, its work is on main\n1 files and folders would go \(.+\); norn clean --project \S+project\.json --apply --as owner removes them$/); assert.ok(has(wt));
-  assert.match(norn('--only', 'graph, worktrees', '--state', S).out, /; norn clean --project \S+project\.json --state \S+proj --only "graph, worktrees" --apply --as owner removes them$/, 'the command removes what this look showed');
+  assert.equal(look.code, 0, look.err); assert.match(look.out, /^worktrees {2}\S+\/wt\/old {2}\S+ K?B {2}would go: lane old archived 3 days ago, its work is on main\n1 would go \(.+\); norn clean --project \S+project\.json --apply --as owner removes it$/); assert.ok(has(wt));
+  assert.match(norn('--only', 'graph, worktrees', '--state', S).out, /; norn clean --project \S+project\.json --state \S+proj --only "graph, worktrees" --apply --as owner removes it$/, 'the command removes what this look showed');
   const registered = (...names) => { fs.mkdirSync(path.join(base, 'local'), { recursive: true }); fs.writeFileSync(path.join(base, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwd(base), node: 'node', scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 0, bind: '127.0.0.1' }, projects: names.map(name => ({ name, config: fwd(pf) })) })); };
   assert.match(bare().err, /^error: no project: pass --project <name \| project\.json> \(none registered/m); registered('proj'); const named = look.out.replace(/--project \S+/, '--project proj'); assert.equal(bare().out, named);
   registered('proj', 'other'); const two = bare(); assert.equal(two.code, 2); assert.match(two.err, /^error: no project: pass --project <name \| project\.json> \(registered: proj, other\)$/m); assert.equal(bare('--project', 'proj').out, named);
@@ -346,6 +347,6 @@ test('norn clean: a look by default, --apply with a role removes and logs who, a
     const r = norn(...argv); assert.equal(r.code, 2, argv.join(' ')); assert.match(r.err, why); assert.ok(has(wt));
   }
   const r = norn('--apply', '--as', 'owner');
-  assert.equal(r.code, 0, r.err); assert.match(r.out, /removed: lane old .*\n1 files and folders removed/); assert.ok(!has(wt)); assert.deepEqual(removals(S).map(x => [x.lane, x.by, x.end]), [['old', 'owner', 'gone']]);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /removed: lane old .*\n1 removed/); assert.ok(!has(wt)); assert.deepEqual(removals(S).map(x => [x.lane, x.by, x.end]), [['old', 'owner', 'gone']]);
   assert.equal(norn().out, 'nothing to clean up');
 });

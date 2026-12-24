@@ -171,8 +171,8 @@ export const cleanLine = r => (r.inUse ? null : `${r.step}  ${r.path}  ${r.bytes
 /** the pass's last lines: the sums, a step that failed, the limit. flags: the look's own, for the command that removes what it showed */
 export function cleanEnd({ rows, errors, cut }, flags) {
   const of = act => rows.filter(r => r.act === act && !r.inUse), goes = sum(of('goes')), gone = sum(of('gone')), part = partly({ cut, errors }), used = rows.filter(r => r.inUse).length;
-  const parts = [goes.n && `${part ? 'at least ' : ''}${goes.n} files and folders would go (${human(goes.bytes, goes.more || part)})`, gone.n && `${gone.n} files and folders removed (${human(gone.bytes, gone.more)})`, of('left').length && `${of('left').length} not removed`, of('stays').length && `${of('stays').length} stay`, used && `${used} in use`].filter(Boolean);
-  return [parts.length ? `${parts.join(', ')}${goes.n ? `; norn clean ${flags} --apply --as owner removes them` : ''}` : 'nothing to clean up', ...errors.map(e => `failed: ${e}`), ...(cut ? [`stopped at the time limit in ${cut}: the next pass goes on`] : [])];
+  const parts = [goes.n && `${part ? 'at least ' : ''}${goes.n} would go (${human(goes.bytes, goes.more || part)})`, gone.n && `${gone.n} removed (${human(gone.bytes, gone.more)})`, of('left').length && `${of('left').length} not removed`, of('stays').length && `${of('stays').length} stay${of('stays').length === 1 ? 's' : ''}`, used && `${used} in use`].filter(Boolean);
+  return [parts.length ? `${parts.join(', ')}${goes.n ? `; norn clean ${flags} --apply --as owner removes ${goes.n === 1 ? 'it' : 'them'}` : ''}` : part ? 'nothing found so far' : 'nothing to clean up', ...errors.map(e => `failed: ${e}`), ...(cut ? [`stopped at the time limit in ${cut}: the next pass goes on`] : [])];
 }
 
 /** norn doctor's line for a project: the last pass, what went in 7 days, when the first removals begin, what git did not do, the folders that hold work */
