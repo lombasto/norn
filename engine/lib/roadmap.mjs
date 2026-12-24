@@ -168,6 +168,10 @@ const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
 // while that stage was never built. -> { lane (null: any lane carries it), key (the row without its lane), word (the stage word, upper) }
 export const declaredStage = row => { const t = String(row).trim(), w = t.split(/\s+/)[0], i = w.lastIndexOf('/');
   return i > 0 && i < w.length - 1 ? { lane: w.slice(0, i), key: t.slice(i + 1), word: w.slice(i + 1).toUpperCase() } : { lane: null, key: t, word: w.toUpperCase() }; };
+// whether stage word w is a lettered part of the declared stage `word`: X2a, S8b1 (S10 is no part of S1), and the words that say how the parts that ran stand
+const isPart = (word, w) => /\d$/.test(word) && w.startsWith(word) && /^[A-Z]\d*$/.test(w.slice(word.length));
+const partWords = ps => { const did = ps.filter(s => s.state === 'done').map(s => s.key);
+  return [...(did.length ? [`${did.join(', ')} done`] : []), ...ps.filter(s => s.state !== 'done').map(s => `${s.key} ${s.state === 'live' ? 'live' : endWords(s.state)}`)].join(', '); };
 const stageId = (lane, key) => `${lane}/${firstWord(key)}`;   // a lane's stage as W.byStage keys it: L:<lane>/<WORD>
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`;
 
@@ -279,8 +283,13 @@ export function derive(node, W) {
   const ran = [...sm.values()];
   for (const s of ran) { const o = settled.get(s.run); if (o) { s.state = o.dropped ? 'dropped' : 'done'; s.settled = o; } else if (s.state === 'done' && open.has(s.run)) s.on_main = false; }
   // a declared row is carried by a ran stage of its first word - of its own lane when it names one (W.lane: b/x = this home's x); dropped work carries none: the stage is still to do
-  const carries = (d, s) => firstWord(stageOf(W.items[s.run])) === d.word && s.state !== 'dropped' && (!d.lane || (!!s.lane && W.lane(s.lane) === W.lane(d.lane)));
-  const planned = (node.stages || []).map(declaredStage).filter(d => !ran.some(s => carries(d, s))).map(({ key, lane }) => ({ key, lane, runs: 0, state: 'planned' }));
+  const declared = (node.stages || []).map(declaredStage), wordOf = s => firstWord(stageOf(W.items[s.run])), counts = (d, s) => s.state !== 'dropped' && (!d.lane || (!!s.lane && W.lane(s.lane) === W.lane(d.lane)));
+  // one that ran in lettered parts only (X2a, X2c of X2; a part the item declares is a stage of its own) names them and stays open: no record says which part is the last. Every part so far
+  // was done 24 times in six weeks with one still to come, up to 126 h later, and the parts as the stage's end would have shipped the whole item six times
+  const planned = declared.filter(d => !ran.some(s => counts(d, s) && wordOf(s) === d.word)).map(d => {
+    const ps = ran.filter(s => counts(d, s) && isPart(d.word, wordOf(s)) && !declared.some(x => x.word === wordOf(s)));
+    return { key: d.key, lane: d.lane, runs: ps.reduce((n, s) => n + s.runs, 0), state: 'planned', ...(ps.length ? { parts: partWords(ps) } : {}) };
+  });
   const stages = [...ran, ...planned], finished = !planned.length && !ran.some(s => s.on_main === false), done = stages.filter(s => s.state === 'done'), left = stages.filter(s => !['done', 'dropped'].includes(s.state));
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open'), asks = qOpen.filter(id => W.asks(W.items[id]));
@@ -314,7 +323,7 @@ export function derive(node, W) {
     row = 10; status = 'started';   // "building" is said of an item with a run live or queued and of nothing else: 22 items read so while nothing ran (23 December)
     const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], next = openStages({ stages })[0], onWords = onMain ? `${plural(B.length, 'branch')} on main` : null;
     why = left.some(s => s.run && s.run === newest.id) ? `${newest.id} ${endWords(runWord(newest))} ${ago(runTs(newest))} d ago`
-      : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
+      : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}${next.parts ? ` (${next.parts})` : ''}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
   }
   else if (done.length) {   // MC2: a stage DONE whose work is known not on main (reach's open) is built, every such run named
     const op = stages.filter(s => s.on_main === false); row = 11; status = W.hasInstall || op.length ? 'built' : 'shipped';
@@ -557,7 +566,7 @@ export function renderItem(n, depth = 0) {
   if (n.reviews?.length) out.push(`${pad}      reviews: ${n.reviews.map(reviewWords).join(', ')}`);   // S3b: the item's approach reviews
   const cost = costLine(n.cost, n.stuck?.cost);   // S4a: none without an ended run
   if (cost) out.push(`${pad}      ${cost}`);
-  for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.state}${s.settled ? ` (${s.settled.ts ? 'landed ' : ''}after a ${s.settled.after} run: ${s.settled.how})` : ''}${s.run && s.run !== s.key ? ` ${s.run}` : ''}${s.on_main === false ? ', not on main' : ''}`);
+  for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.parts ?? s.state}${s.settled ? ` (${s.settled.ts ? 'landed ' : ''}after a ${s.settled.after} run: ${s.settled.how})` : ''}${s.run && s.run !== s.key ? ` ${s.run}` : ''}${s.on_main === false ? ', not on main' : ''}`);
   for (const f of flagWords(n)) out.push(`${pad}      ! ${f}`);
   for (const c of n.children) out.push(...renderItem(c, depth + 1));
   return out;

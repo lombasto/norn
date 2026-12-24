@@ -11,6 +11,8 @@ import { derive, worldOf, renderItem, loadRoadmap } from '../engine/lib/roadmap.
 import { nextStage } from '../engine/lib/planned.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { roadmap as roadmapPage } from '../engine/dash/pages/roadmap.mjs';
+import { rmSlim } from '../engine/dash/routes/roadmap.mjs';
 
 const NOW = Date.parse('2030-01-10T12:00:00Z'), DAY = 864e5;
 const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -34,6 +36,23 @@ test('every branch on main, a declared stage never ran: started, the why names t
   assert.deepEqual([d.row, d.status, d.phase], [10, 'started', 'present']);
   assert.equal(d.why, '2/3 stages DONE, 1 branch on main; next: S3 measure');
   assert.deepEqual(d.progress, { done: 3, total: 4 }, 'the stages and the branch at its target, as for any item');
+});
+
+// 23 December: "The Controller tab and the Inbox page go" (X2) stood as planned 12 days after X2a to X2f had taken both away. No record says which part is the last: over six weeks of two projects
+// every part so far was done 24 times with one still to come (126 h later at most), and six of those times the whole item would have read shipped had the parts ended their stage
+test('a declared stage that ran in lettered parts names them in place of "planned", and stays open', () => {
+  const part = (id, stage, o) => run(id, 'a', { stage, start: 1.5, end: 1, ...o }), at = (stages, items) => derive(node(['lane:a'], stages), W({ items }));
+  const open = d => d.stages.filter(s => s.state === 'planned').map(s => [s.key, s.parts ?? null]), decl = ['S1 plan', 'S2 build'], two = [S1, part('RUN-2', 'S2a'), part('RUN-3', 'S2c', { end: 0.5 })];
+  const d = at(decl, two), flags = { claimed: null, drift: [], idle: null, gone: [] };
+  assert.deepEqual([d.status, d.why, open(d)], ['started', '3/4 stages DONE; next: S2 build (S2a, S2c done)', [['S2 build', 'S2a, S2c done']]]);
+  assert.deepEqual(nextStage(d), { key: 'S2', left: 1 }, 'norn road next');
+  assert.ok(renderItem({ ...node([]), ...d, flags, children: [] }).includes('      - S2 build: S2a, S2c done'), 'norn road show');
+  const page = roadmapPage({ project: 'p', generated: iso(NOW), themes: [rmSlim({ id: 'RM-1', kind: 'theme', title: 'T', state: 'open', counts: {}, children: [{ ...node([]), ...d, flags, children: [] }] })], unplaced: [], counts: {} }, { project: 'p', rm: {}, now: NOW });
+  assert.deepEqual(/title="([^"]*)"><i><\/i>S2 build<small>([^<]*)</.exec(page)?.slice(1), ['2 run(s)', 'S2a, S2c done'], 'the Roadmap page');
+  const bad = at(decl, [S1, two[1], part('RUN-3', 'S2c', { end: 0.5, outcome: 'stopped' })]);
+  assert.deepEqual([bad.why, open(bad)], ['RUN-3 ended stopped 1 d ago', [['S2 build', 'S2a done, S2c ended stopped']]]);
+  assert.deepEqual(open(at(['S2 build', 'S2b review'], [part('RUN-2', 'S2b'), part('RUN-3', 'S20'), part('RUN-4', 'S2plan')])), [['S2 build', null]], 'S2b is declared itself, S20 is another stage');
+  assert.deepEqual(open(at(['b/S2 build'], two)), [['S2 build', null]], 'lane b\'s stage has no part on lane a');
 });
 
 // a run started without --item is on no link; the declared row names its lane and stage, and that is the same run
