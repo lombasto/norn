@@ -68,13 +68,13 @@ test('the rule over two homes: a lane another home took over is open or archived
 // DIR-b-43 was given to a lane three days after its archive (17 December) and read as over from its first minute: no check-in would have been told of it
 test('an order given to a lane that had ended binds until somebody closes it: the lane\'s end ends only the orders older than it', () => {
   const at = d => `2026-12-${d}T12:00:00Z`, binds = (...ls) => ordersInForce(fold(...ls, { ...dir('DIR-1', { scope: ls.map(l => l.id) }), created: at('17') }), NOW).length === 1;
-  const old = (...later) => { const l = lane('L:a/x', 'parked', at('01'), at('04')); for (const [ev, d] of later) { l.history.push({ ev, ts: at(d) }); Object.assign(l, { state: ev === 'archive' ? 'archived' : 'active', updated: at(d) }); } return l; }, gone = lane('L:b/x', 'archived', at('05'), at('14'));
+  const old = (...later) => { const l = lane('L:a/x', 'parked', at('01'), at('04')); for (const [ev, d] of later) { l.history.push({ ev, ts: at(d) }); Object.assign(l, { state: { archive: 'archived', unpark: 'active' }[ev] ?? l.state, updated: at(d) }); } return l; }, gone = lane('L:b/x', 'archived', at('05'), at('14'));
   assert.equal(binds(gone), true, 'archived three days before the order');
   assert.equal(binds(lane('L:x', 'archived', at('05'), at('20'))), false, 'archived three days after it');
   assert.equal(binds(gone, lane('L:y', 'archived', at('05'), at('20'))), true, 'two lanes, one of them archived before the order');
   assert.equal(binds(lane('L:y', 'archived', at('05'), at('20')), lane('L:z', 'archived', at('05'), at('21'))), false, 'two lanes, both archived after it');
   assert.equal(binds(old(), gone), true, 'taken over from another home and archived there before the order, the old copy still parked');
-  assert.equal(binds(old(['archive', '20']), gone), true, 'the first home clears its old copy away after the order: nothing of the order was done');
+  assert.equal(binds(old(['archive', '20'], ['release', '21']), gone), true, 'the first home clears its old copy away after the order, and lets go of its hold: nothing of the order was done');
   assert.equal(binds(old(['unpark', '18'], ['archive', '20']), gone), false, 'the first home took the lane up again after the order, then archived it');
 });
 

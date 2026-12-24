@@ -25,14 +25,14 @@ export function fixOrder(d, items) {
 const fixerDone = f => f.ran.length >= f.approved && !f.waiting.length && !f.runs.some(r => LIVE.includes(r.state) || r.state === 'lost');   // a lost run may come back, or be started again
 const fixerEnd = f => Date.parse([...f.verdicts.map(v => v.created), ...f.runs.map(r => endAt(r) ?? '')].sort().at(-1));   // its last verdict; a killed run waits for none
 
-/** the active orders that are over at `now` (ms), of the folded items ({ id: item } or a list) -> Map id -> { why (in words), end (ms): it was in force until then }.
- *  With `closed` the ones somebody closed are judged as well: an order revoked a month after it ran out was in force until it ran out */
+/** the active orders that are over at `now` (ms), of the folded items ({ id: item } or a list) -> Map id -> { why (in words), end (ms): when it stopped binding }.
+ *  With `closed` the ones somebody closed are judged as well: an order revoked a month after it ran out had bound nobody in that month */
 export function ordersOver(items, now, { closed = false } = {}) {
   const all = Object.values(items || {}), lanes = new Map(), out = new Map();   // lanes: a lane's name -> the lanes of that name, one a home
   for (const i of all) if (i.kind === 'lane') { const n = bareLane(i.id); lanes.set(n, [...(lanes.get(n) ?? []), i]); }
   // when the lanes of a name ended (ms); null while one is open, or where there is none. A lane another home took over (its lane of that name was made after the first one's last work) does not count:
   // that home alone says whether it goes on. Home a was paused with its lanes open, home b landed and archived four of them, and six orders to them still read as binding (23 December). When home a
-  // archives its old copy later, that is no work on it, and ends nothing
+  // archives its old copy later, or lets go of a hold on it, that is no work on it, and ends nothing
   const last = (l, is) => Date.parse(l.history.findLast(h => is(h.ev)).ts), work = ev => !['archive', 'release'].includes(ev);
   const laneEnd = n => {
     const ls = (lanes.get(n) ?? []).filter((x, _, xs) => !xs.some(y => Date.parse(y.created) > last(x, work)));
