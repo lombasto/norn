@@ -265,6 +265,8 @@ test('the log: a removal that two passes began at once, or a killed one and the 
   fs.writeFileSync(path.join(f.p.state, 'clean.jsonl'), lines.map(([path, act, by, days = 0]) => JSON.stringify({ ts: new Date(T0 - days * DAY).toISOString(), path, act, ...(by ? { by, bytes: 1024 } : { why: 'in use' }) }) + '\n').join(''));
   assert.deepEqual(removals(f.p.state).map(r => [r.path, r.by, r.end]), [['two', 'tick', 'gone'], ['killed', 'tick', 'gone'], ['held', 'tick', 'left'], ['held', 'tick', 'gone'], ['open', 'tick', null], ['long', 'tick', 'gone'], ['past', 'tick', 'gone']]);
   tickClean(f.p, { steps: [], ...f.at(0) }); assert.match(cleanDoctorLines(f.p, T0)[0].text, /; 4 removed in 7 days \(4\.0 KB\)$/, 'by the time each one was over');
+  const big = step('big', [{ path: 'C:/x/big', size: () => ({ bytes: 1024, more: true }) }]), gone = cleanPass(f.p, { steps: [big], apply: true, by: 'owner', now: () => T0 });   // its walk was cut
+  assert.deepEqual([cleanEnd(gone, 'proj')[0], cleanDoctorLines(f.p, T0)[0].text.split('; ')[1]], ['1 files and folders removed (at least 1.0 KB)', '5 removed in 7 days (at least 5.0 KB)']);
 });
 
 test('work at risk: a step that fails or is cut keeps its own last list, for the digest', () => {

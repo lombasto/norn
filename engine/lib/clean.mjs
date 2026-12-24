@@ -52,7 +52,7 @@ const textOf = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 const within = (t, time, span) => { const d = t - Date.parse(time ?? ''); return d >= 0 && d < span; };
 // the log never stops a removal: a full disk is when the space is needed most
 const note = (state, row) => { try { appendLines(logFile(state), [row]); } catch { /* the folder goes all the same */ } };
-/** the log's removals: [{ ts, step, path, note, bytes, by, lane, branch, head, end (gone | left | null: the pass stopped in it), over (when it ended), why (it was left) }]. Two passes at
+/** the log's removals: [{ ts, step, path, note, bytes, more (true: they are a lower bound), by, lane, branch, head, end (gone | left | null: the pass stopped in it), over (when it ended), why (it was left) }]. Two passes at
  *  once both begin on a path, and one that was killed leaves its start open: until a removal has ended a further start on its path is the same one, and gone ends it whatever else was said */
 export function removals(state) {
   const out = [], open = new Map();
@@ -68,7 +68,7 @@ function settle(x, step, { remove, size, ...r }, { apply, by, sized }) {
   if (sized || !r.why) Object.assign(row, (size ?? (() => dirSize(r.path)))());
   if (!apply || r.why) return row;
   const ts = () => iso(x.now());
-  note(x.state, { ts: ts(), step, path: r.path, act: 'start', note: r.note, bytes: row.bytes, ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
+  note(x.state, { ts: ts(), step, path: r.path, act: 'start', note: r.note, bytes: row.bytes, ...(row.more ? { more: true } : {}), ...(r.n ? { n: r.n } : {}), lane: r.lane ?? null, branch: r.branch ?? null, head: r.head ?? null, by });
   let end; try { end = remove(); } catch (e) { end = e.message; }
   const said = typeof end === 'string' ? { act: 'left', why: end } : { act: 'gone', ...end };
   note(x.state, { ts: ts(), path: r.path, ...said });
