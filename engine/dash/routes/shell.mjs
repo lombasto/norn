@@ -20,7 +20,7 @@ import { CAPS_FILE } from '../../lib/homecaps.mjs';
 import { homeOf as homeIdOf, copyItems, copyFile, HOME_RE } from '../../lib/records.mjs';
 import { memo, heldEntry } from '../../lib/livestate.mjs';
 import { SHARE_KEY, CEILING, shareOf } from '../../lib/share.mjs';
-import { parsePause } from '../../lib/pausemode.mjs';
+import { parsePause, stopsCheckins } from '../../lib/pausemode.mjs';
 import { prime, statA, readdirA } from '../../lib/fsnap.mjs';
 import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
@@ -37,7 +37,7 @@ import { localMidnight } from '../../lib/clock.mjs';
 const readingsOf = r => (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading, ...(x.stale ? { stale: true } : {}) }));
 
 export default cx => {
-  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE, fail, line } = cx;
+  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseOfP, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE, fail, line } = cx;
   // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
   const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await cx.use('spend').spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
   // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
@@ -64,7 +64,8 @@ export default cx => {
   // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed today (deliverables.mjs landedSince),
   // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the check-in (running: one that runs now, by the head
   // count's rule - a fresh heartbeat: the record of one that died says "running" until a tick looks at it; due: the latest time of the next,
-  // as the last tick left it in the gate file, null = not known). It was the last start + the interval in the settings,
+  // as the last tick left it in the gate file, null = not known; paused: the check-ins of every project shown are. A paused project has no
+  // next one: its gate file keeps the time from before the pause). It was the last start + the interval in the settings,
   // which no tick keeps: a project where nothing changes gets none, and its strip named a time hours past. lane-state S5: running and
   // parked are counted from the lanes' states (laneCounts over
   // lanesState, the kept answer the Lanes rows read: no row is built) - the lane records' own "parked" counted a lane
@@ -84,9 +85,9 @@ export default cx => {
   async function stripOf(ps, heads) {
     const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), ws = ps.map(worldOf), n = { ...laneCounts(ws.flatMap(w => lanesState(w))), questions: 0, queued: 0 };
     for (const c of cs) { n.questions += c.questions; n.queued += c.queued; }
-    const dues = (await Promise.all(ps.map(p => readA(gateFile(p.state), '')))).map(dueIn).filter(Boolean).sort();
+    const on = ps.filter(p => !stopsCheckins(pauseOfP(p))), dues = (await Promise.all(on.map(p => readA(gateFile(p.state), '')))).map(dueIn).filter(Boolean).sort();
     return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), localMidnight()), 0), ...n,
-      checkin: { running: heads.norn.projects.some(r => r.checkin > 0 && ps.some(p => p.name === r.project)), due: dues[0] ?? null } };
+      checkin: { running: heads.norn.projects.some(r => r.checkin > 0 && ps.some(p => p.name === r.project)), due: dues[0] ?? null, paused: !on.length } };
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
   // run tree: it took 40-60 s on a big project), the needs-you count (terms.mjs), usage vs the guard and the hourly cap, the next

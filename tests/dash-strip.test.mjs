@@ -18,7 +18,7 @@ test('the strip counts landed, running, parked, questions, queued and says when 
   const f = await fixture();
   try {
     const S = f.pa.state, s0 = (await f.get('/api/strip?project=kestrel')).data.strip;   // the fixture's own parked lane + question
-    assert.equal(s0.landed_today, 0); assert.deepEqual(s0.checkin, { running: false, due: null }, 'no tick yet: no next time');
+    assert.equal(s0.landed_today, 0); assert.deepEqual(s0.checkin, { running: false, due: null, paused: false }, 'no tick yet: no next time');
     // what landed: a merge the queue or GitHub made (no run of Norn's), and a run ruled landed that no deliverable answers for. A MERGE run whose
     // deliverable merged is that one merge, and yesterday's merge is not today's
     const run = (lane, stage, more = {}) => { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage, ...more } }).id; record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); return id; };
@@ -34,16 +34,30 @@ test('the strip counts landed, running, parked, questions, queued and says when 
     const ln = (await f.get('/api/lanes?project=kestrel')).data.lanes;
     assert.deepEqual([s0.running, s.running, ln.filter(l => l.st.state === 'running').map(l => l.name)], [1, 1, ['render']], 'Verdandi counts the running lanes Lanes lists: a run queued on render behind its running one hides nothing');
     assert.equal(s.parked, s0.parked + 1); assert.equal(s.questions, s0.questions); assert.equal(s.queued, s0.queued + 1);
-    assert.deepEqual(s.checkin, { running: true, due: null }, 'the one that runs now');
+    assert.deepEqual(s.checkin, { running: true, due: null, paused: false }, 'the one that runs now');
     // it ended an hour ago and every tick since has skipped: the time is the one the last tick left
     const due = new Date(Date.now() + 3600e3).toISOString(); record(S, { kind: 'run', ev: 'end', id: ck.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
-    noteSkip(S, 'no change since RUN-1', due); assert.deepEqual((await f.get('/api/strip?project=kestrel')).data.strip.checkin, { running: false, due });
+    noteSkip(S, 'no change since RUN-1', due); assert.deepEqual((await f.get('/api/strip?project=kestrel')).data.strip.checkin, { running: false, due, paused: false });
     const h = renderStatus(ov, { look: 'norn', project: 'kestrel', now: Date.parse(ov.now) });
     assert.match(h, /<span class="np tone-verd"><b>[A-Za-z]+<\/b><span><a href="\?project=kestrel&amp;tab=runs" data-tab="runs"/, 'verd links to runs');
     assert.match(h, /<span class="np tone-skuld"><b>[A-Za-z]+<\/b><span><button type="button" class="lnk" data-act="cw-panel" title="[^"]+"><b>\d+<\/b> need you<\/button>/, 'X2d: skuld\'s needs open the panel on Needs you');
     assert.ok(!h.includes('tab=inbox'), 'no link to a page of questions');
     assert.deepEqual(ov.speed, { state: 'ok', worst: null }, 'no speed breach on a fresh dashboard');
     assert.ok(!h.includes('strip-slow'));
+  } finally { await f.done(); }
+});
+
+// one project stood paused, two hours past the time its gate file still held: the page of all projects said "check-in due since" that time, and "check-ins
+// paused" for the ones that went on
+test('the strip of all projects: a paused project has no next check-in; the check-ins are paused only when every project\'s are', async () => {
+  const f = await fixture();
+  try {
+    const at = h => new Date(Date.now() + h * 3600e3).toISOString(), soon = at(1), ck = async p => (await f.get(`/api/strip?project=${p}`)).data.strip.checkin;
+    const pause = (p, mode) => fs.writeFileSync(path.join(p.state, 'PAUSED'), JSON.stringify({ mode, by: 'owner' }));
+    noteSkip(f.pa.state, 'no change since RUN-1', soon); noteSkip(f.pb.state, 'no change since RUN-1', at(-2)); pause(f.pb, 'checkins');
+    assert.deepEqual(await ck('all'), { running: false, due: soon, paused: false }); assert.deepEqual(await ck('other'), { running: false, due: null, paused: true });
+    pause(f.pa, 'queue'); assert.equal((await ck('all')).paused, false, 'a held queue stops no check-in');
+    pause(f.pa, 'all'); assert.deepEqual(await ck('all'), { running: false, due: null, paused: true });
   } finally { await f.done(); }
 });
 
@@ -55,7 +69,7 @@ test('the strip: a check-in runs only with a fresh heartbeat; one that died leav
     const S = f.pa.state, old = new Date(Date.now() - 3 * 3600e3), due = new Date(Date.now() - 2 * 3600e3).toISOString(), ck = async () => (await f.get('/api/strip?project=kestrel')).data.strip.checkin;
     const { id } = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'fake', lane: 'checkin' } }, { now: () => old }), hb = path.join(S, 'hb', `${id}.hb`);
     noteSkip(S, 'no change since RUN-1', due); fs.writeFileSync(hb, '{}'); fs.utimesSync(hb, old, old);
-    assert.deepEqual(await ck(), { running: false, due });
+    assert.deepEqual(await ck(), { running: false, due, paused: false });
     fs.utimesSync(hb, new Date(), new Date()); assert.equal((await ck()).running, true, 'a beat a moment ago: it runs');
     fs.unlinkSync(hb); assert.equal((await ck()).running, false, 'no heartbeat at all, and it started hours ago');
   } finally { await f.done(); }
@@ -68,7 +82,8 @@ test('the strip\'s check-in: running, the latest time of the next one, a time th
   for (const h of says({ running: false, due: '2030-01-10T11:30:00Z' })) assert.doesNotMatch(h, /next check-in/, 'a time that has passed is not the next');
   all(says({ running: true, due: '2030-01-10T11:30:00Z' }), /check-in running/);
   all(says({ running: false, due: null }), /next check-in: not known yet/);
-  all(says({ running: false, due: '2030-01-10T13:30:00Z' }, { pause: { checkins: true } }), /check-ins paused/);
+  all(says({ running: false, due: null, paused: true }), /check-ins paused/);
+  all(says({ running: false, due: '2030-01-10T13:30:00Z', paused: false }, { pause: { checkins: true } }), /next check-in by/);   // all projects, one of them paused
 });
 
 // the answer of an idle project stays the same for hours and an answer that stays the same repaints nothing: a page left open read "next check-in by

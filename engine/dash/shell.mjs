@@ -94,10 +94,13 @@ export const renderReachPop = (r, o = {}) => `<div id="reach-pop" class="ppop rp
 /** norn-version S1: the header's last item, small and muted right of the cog: v<version> of the code the dashboard runs (v = /api/strip
  *  .version; null = not come yet), its sha and date in the title; `update` when the checkout's HEAD is newer (a restart runs it) */
 export const renderVersion = v => v?.version ? `<span id="nver" class="nver" title="norn ${esc(v.version)} (${v.sha ? `${esc(v.sha)}, ${esc(v.date)}` : 'no git'})">v${esc(v.version)}${v.update ? `<span class="nup" title="restart to run ${esc(v.update)}">update</span>` : ''}</span>` : '<span id="nver" class="nver" hidden></span>';
+// the pause in the check-ins box: the project's mode; on the page of all projects how many of them are paused (ov.pause is the first one's)
+const pauseWords = ov => { const rows = ov.projects?.length > 1 ? ov.headcount.norn.projects : null, n = rows?.filter(r => r.pause).length;
+  return n ? `<b>${n} of ${rows.length} projects paused</b>` : !rows && ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'; };
 /** the check-ins group box's status line (ov = the /api/strip answer): the status time (local), check-ins on / the pause mode, a
  *  tick running, the stream live; o: { live, remote (a remote viewer's name) }. It does not name the project: the Workers row beside it
  *  and both buttons do (header-agents S5: the box stays one line at 1440 px) */
-export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
+export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${pauseWords(ov)}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
 /** the More sheet (hidden until More opens it): the phone's go-to box, then every page not on the bar under its group heading; the open page marked */
 export function renderMore(tab, o = {}) {
   const h = o.health || {};
@@ -121,7 +124,7 @@ function fields(s, ctx) {
     : `usage <b>${pct(u.weeklyUsed)}</b>${besideWeekly(u.models)} of ${pct(u.weeklyStopPct, 0)}${fin(u.rate) ? ` · ${u.rate.toFixed(2)} %/h of ${fin(u.cap) ? u.cap.toFixed(2) : '-'}` : ''}${u.lift ? ` · hold lifted until <b>${esc(fmtTime(u.lift.until, ctx.now))}</b>` : ''}`;
   // due: the latest time (a change brings one at the next tick); past = no tick has come since, for the tick that finds the wait over is in it (tick.mjs)
   const due = ck.due ? `<b>${esc(fmtTime(ck.due, ctx.now))}</b>` : null;
-  const checkin = s.pause?.checkins ? 'check-ins paused' : ck.running ? 'check-in <b>running</b>' : !due ? 'next check-in: not known yet' : Date.parse(ck.due) > ctx.now ? `next check-in by ${due}` : `check-in due since ${due}`;
+  const checkin = ck.paused ? 'check-ins paused' : ck.running ? 'check-in <b>running</b>' : !due ? 'next check-in: not known yet' : Date.parse(ck.due) > ctx.now ? `next check-in by ${due}` : `check-in due since ${due}`;
   // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)
   const m = s.slop, turn = fin(m?.delta) && Math.round(m.delta) ? ` ${m.delta > 0 ? '↑' : '↓'}${int(Math.abs(Math.round(m.delta)))}` : '';
   return { running: `${who}<b>${int(s.running)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,

@@ -146,6 +146,9 @@ test('the pause menu and the hold row name the project they act on; the status l
   assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: { label: 'Hold the queue' } }, { project: 'kestrel' }), /^status \S+ \S+ · <b>Hold the queue<\/b> ·/);
   assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: null }, { project: 'other' }), /check-ins <b>on<\/b> ·/);
   assert.doesNotMatch(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: null }, { project: 'other' }), /other/);
+  // all projects: the pause of one of them read as the pause of every one
+  const many = (...pauses) => checkinStatus({ now: '2026-11-20T22:34:00Z', projects: ['kestrel', 'other'], pause: pauses.some(Boolean) ? { label: 'Pause check-ins' } : null, headcount: { norn: { projects: pauses.map(pause => ({ pause })) } } });
+  assert.match(many(null, 'checkins'), / · <b>1 of 2 projects paused<\/b> · /); assert.match(many('all', 'queue'), / · <b>2 of 2 projects paused<\/b> · /); assert.match(many(null, null), / · check-ins <b>on<\/b> · /);
   assert.match(holdRow({ project: 'other', title: 't', minutes: 5, runs: [], fix: 'f', resume: true }, { project: 'kestrel' }), /data-act="hold-resume" data-project="other">Resume other<\/button>/);
 });
 
