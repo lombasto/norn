@@ -146,6 +146,13 @@ test('status: runs of all projects vs caps, NEW since the last check-in, Records
   assert.doesNotMatch(s2.text, /ran out long ago|for a lane that is archived/, 'what binds nobody is not listed as binding');
 });
 
+test('STATUS caps: the usage rate cap is listed where it holds a start, not under API billing, which has no weekly limit to run into', () => {
+  const t = tmp('meta-st-caps-'), p = project(t);
+  const caps = b => buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), ...b }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') }).text.match(/^- caps: (.*?)\r?$/m)[1];
+  assert.equal(caps({}), 'max_claude_workers=8; max_codex=2; max_astra=0; max_sol=2; usage_rate_cap_pct_per_h=0.43');
+  assert.equal(caps({ billing: 'api' }), 'max_claude_workers=8; max_codex=2; max_astra=0; max_sol=2');
+});
+
 // the header said "since the last tick 12-23 17:05" for hours: that was the last check-in, the tick ran every 15 min; and "full: ... unreviewed" over 3 of 10 unreviewed runs
 test('STATUS ## Runs: the header names the 12 h it looks back and the last check-in, whose start decides what is NEW; an older unreviewed run stands under ## Records', () => {
   const t = tmp('meta-st-runs-'), p = project(t), T = Date.parse('2026-12-07T12:00:00Z'), h = 3600000;
