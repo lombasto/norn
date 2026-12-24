@@ -34,6 +34,8 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
  */
 export function laneRows(world, { all = false, pick = null, fixes = null } = {}) {
   const here = world.home?.id ?? null, items = Object.values(world.items), strips = stripsOf(items, world.now), asks = asksOf(items);
+  // another home's lane ran there: its runs are in the copies of that home's records, counted and never drawn. A strip of 27 such runs read "no runs" (23 December)
+  const there = {}; for (const a of Object.values(world.away ?? {})) for (const r of a.runs) if (inChain(r)) there[r.data.lane] = (there[r.data.lane] ?? 0) + 1;
   const recs = new Map(items.filter(i => i.kind === 'lane').map(i => [laneNameIn(i.id, here), i]));
   const pos = Object.fromEntries(queueOf(items, {}, fixes).map(q => [q.id, q.position]));
   return sortLanes(lanesState(world, { all }).filter(st => !pick || pick(recs.get(st.lane), st.lane)).map(st => {
@@ -42,7 +44,7 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
     const pq = l.state === 'parked' ? l.history.findLast(h => h.ev === 'park')?.data?.q : null;
     return { name: st.lane, id: l.id, state: l.state, data: l.data, created: l.created, run: st.run, ...(r ? doerOf(r) : { dwarf: null, kind_word: null }), executor: r?.data.executor ?? null, agent: r?.data.agent ?? null,
       model: r ? r.end?.model ?? r.data.model ?? null : null, effort: r ? r.end?.effort ?? r.data.effort ?? null : null, run_state: r?.state ?? null, started: r?.created ?? null, budget_min: r?.data.budget_min ?? null,
-      at: r && LIVE.includes(r.state) ? r.created : st.since ?? l.updated, runs: newest(strips[st.lane] ?? []), runs_total: strips[st.lane]?.length ?? 0,
+      at: r && LIVE.includes(r.state) ? r.created : st.since ?? l.updated, runs: newest(strips[st.lane] ?? []), runs_total: strips[st.lane]?.length ?? there[st.lane] ?? 0,
       ask: pq && world.items[pq]?.state === 'open' ? pq : asks[st.lane] ?? null, inbox: world.needs?.[st.lane]?.[0] ?? null, priority: priorityOf(r), position: pos[st.run] ?? null,
       st, line: stateLine(st), said: st.facts.map(f => ({ key: f.key, tone: f.tone, words: factWords(f, st), ...(st.reason.includes(f.words) ? { in_line: true } : {}), ...(f.track ? { track: f.track } : {}) })) };
   }));
@@ -60,11 +62,11 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
 // resolve runs of one lane, and none of the builds that ran between them (23 December).
 export const STRIP = 6;
 const newest = chain => { const from = chain.map(r => runNum(r.id)).sort((a, b) => b - a)[STRIP - 1] ?? 0; return chain.filter(r => runNum(r.id) >= from); };
-const STANDING = ['checkin', 'audit'];
+const STANDING = ['checkin', 'audit'], inChain = r => r.data?.role !== 'helper' && r.data?.lane && !BOOKKEEPING.includes(r.state);
 function stripsOf(items, now) {
   const helpers = {}, by = {};
   for (const r of items) if (r.kind === 'run') { if (r.data?.role === 'helper') helpers[r.data.parent] = (helpers[r.data.parent] ?? 0) + 1;
-    else if (r.data?.lane && !BOOKKEEPING.includes(r.state)) (by[r.data.lane] ??= []).push(r); }
+    else if (inChain(r)) (by[r.data.lane] ??= []).push(r); }
   return Object.fromEntries(Object.entries(by).map(([lane, rs]) => {
     const stages = new Map(), ids = new Map(rs.map(r => [r.id, r]));
     for (const r of rs.sort((a, b) => runNum(a.id) - runNum(b.id))) { const k = r.data.stage ?? ''; (stages.get(k) ?? stages.set(k, []).get(k)).push(r); }

@@ -100,8 +100,10 @@ function awayDir() {
   const d = record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: 'feat/ship-x', lane: 'ship', delivers: 'ship' } }).id;
   record(A, { kind: 'deliverable', ev: 'merged', id: d, by: 'controller', data: { how: 'pr', pr: 51 } });
   record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: 'feat/open-x', lane: 'open', delivers: 'open' } });
+  for (const stage of ['S1', 'MERGE']) end(A, run(A, 'ship', { stage }), 'done');
+  record(A, { kind: 'run', ev: 'withdraw', id: record(A, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'ship', stage: 'S2' } }).id, by: 'controller', data: { why: 'not now', intent: { kind: 'withdrawn' } } });
   const to = path.join(S, 'homes', 'a');
-  for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
+  for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl'], ['runs.jsonl', 'copy/runs.jsonl']]) {
     fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
   }
   return { S, ship };
@@ -112,6 +114,19 @@ test('away-lanes S1: another home\'s lane reads landed there by its deliverable 
   assert.ok(loadState(S).items[ship], 'home a\'s lane is shared');
   const old = lanesState(laneWorld(S)).filter(s => s.state === 'away' && s.group === 'old').map(s => ({ lane: s.lane, home: s.home, reason: s.reason, group: s.group }));
   assert.deepEqual(old, [{ lane: 'a/ship', home: 'a', reason: 'At home a: landed there as PR #51', group: 'old' }], 'the landed copy lands it; the open one does not');
+});
+
+// 45 open lanes of another home read "no runs" and "no Claude spend"; 39 of them had run there, and their notes were named in a folder this PC does not have (23 December)
+test('a lane of another home: its runs are counted there, and its opened row says that cost, pull requests and notes are there, never that there are none', () => {
+  const rows = rowsOf(awayDir().S).map(l => ({ ...l, project: 'p', home: 'a' })), by = n => rows.find(l => l.name === n);
+  const det = { project: 'p', lane: 'a/ship', home: 'a', dir: null, outputs: [], written: [], asks: [], prs: [], output: null, saved: null, driver: { objective: null, sources: [], finding: 'no recorded driver' } };
+  const h = lanes({ lanes: rows }, ctx({ laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set(['p:a/ship', 'p:a/open']), laneDetail: 'p:a/ship', laneDet: det }));
+  const line = (n, k) => text(new RegExp(`<div class="ls-${k}"><dt>\\w+</dt><dd>([^]*?)</dd>`).exec(rowHtml(h, n))[1]);
+  assert.deepEqual(['a/ship', 'a/open'].map(n => [by(n).runs_total, text(strip(by(n)))]), [[2, '2 runs at home a'], [0, 'no runs']]);
+  assert.deepEqual(['asked', 'ran', 'cost', 'landed'].map(k => line('a/ship', k)), ['at home a, not read here', '2 runs at home a, none here', 'at home a, not counted here', 'at home a, not listed here']);
+  assert.equal(line('a/open', 'ran'), 'no run here: a lane of home a');
+  const d = text(/<section class="lane-det" id="lane-det">([^]*?)<\/section>/.exec(rowHtml(h, 'a/ship'))[1]).replace(/\s+/g, ' ').trim();
+  assert.equal(d, 'FindingsThe lane\'s notes and outputs are at home a, not on this PC.');
 });
 
 // one lane per place on the track; in's project installs (the deliverables child's row: install, installed) - the fourth pip

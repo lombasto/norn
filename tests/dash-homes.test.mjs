@@ -126,6 +126,7 @@ test('away-lanes S2: b\'s lane whose work is on main reads landed there under Ol
     assert.deepEqual(lanes.find(x => x.name === before.name), before, 'an own lane\'s row is as before');
     const d = (await f.get('/api/lane?project=kestrel&lane=b/ship')).data;
     assert.deepEqual([d.st?.reason, d.line], [ship.st.reason, ship.line], JSON.stringify(d.st));
+    assert.deepEqual([d.home, d.dir, d.outputs, d.findings, d.output, d.saved], ['b', null, [], null, null, null], 'its notes and its cost are at home b: no folder of this PC is named, no reading of its runs');
   } finally { await f.done(); }
 });
 // a directive written on b (DIR-b-1), copied as the fetch does: Records lists it

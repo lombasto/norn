@@ -244,19 +244,19 @@ export default cx => {
    * row), of its subject run, once ended, its own last summary line and the background work its CLI cut off, and the open row's
    * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row -
    * and its savings line (savings S3b, SAVINGS.md 7.2: saved { line, at } from the tick's reading; null with none, an old one, or a lane
-   * at another home, whose runs are not in this home's reading)
+   * at another home, whose runs are not in this home's reading). A lane of another home (home) has no folder, output or reading here: they are there
    */
   async function laneDetail(p, lane) {
     const items = st(p).items;
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
-    const world = worldOf(p), s = lanesState(world, { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
-    const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
-    const [sv] = await Promise.all([s.group === 'away' ? null : cx.use('spend').savedOf(p), primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
-    const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
+    const world = worldOf(p), s = lanesState(world, { all: true }).find(x => x.lane === lane), { home } = foreign(p, st(p), laneId(lane, p.state)), dir = home ? null : notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
+    const notesFile = home ? [] : [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
+    const [sv] = await Promise.all([home ? null : cx.use('spend').savedOf(p), primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
+    const R = loadRoadmap(p.state), files = home ? [] : await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const notes = notesFile.map(readText).find(t => t !== null) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
-    return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, work: workOn(world) }),
-      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
+    return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, work: workOn(world) }),
+      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: home ? null : pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
   // o: laneRows' { all, pick } - which lanes get rows (dash-speed S13: the archived ones, or every other); their briefs primed first
