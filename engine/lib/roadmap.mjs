@@ -132,11 +132,14 @@ const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.
 // main's commit when it merged origin/main first (RUN-b-2555: base other than head, its head on main) - so the end head alone would read
 // a stopped plan, a limit or a no-result done. Head other than base AND the branches scan not saying 0 own commits (W.own); no line in the
 // scan = the record alone; unknown base / head = not proven. -> { after, how, ts } | null
-const landedRun = (r, on, branches, W) => {
-  const end = runTs(r), after = shownWord(r);
+// by: the run of the stage that built (stageEnds). With its commits on no branch any more a later merge of the lane brought another stage's work, as the Runs page reads it (dlvmerge.mjs
+// answerOf) - unless it merged this very tip (a squash: git does not know the patches again). "Off main" alone denies no merge: the scan says it until it has seen that merge
+const landedRun = (r, by, branches, W) => {
+  const end = runTs(r), after = shownWord(r), g = W.scan(by.id), on = runOnMain(g, by, W.sha);
   if (on) return { after, how: on, ts: end + 1 };
   for (const b of branches) {
-    const t = b.on_main && b.dlv && W.dlvById[b.dlv]?.lane === r.data?.lane ? [...b.merges, b.on_main_ts].filter(x => x > end).sort((x, y) => x - y)[0] : null;
+    const d = b.on_main && b.dlv ? W.dlvById[b.dlv] : null, its = d && d.lane === r.data?.lane && (g?.on_main !== 'gone' || (d.done_tip && d.done_tip === by.end?.head));
+    const t = its ? [...b.merges, b.on_main_ts].filter(x => x > end).sort((x, y) => x - y)[0] : null;
     if (t) return { after, how: `${b.dlv} merged ${new Date(t).toISOString().slice(0, 16)}Z`, ts: t };
   }
   return null;
@@ -164,7 +167,7 @@ const settledBy = (r, by, runs, branches, W, declared) => {
   const o = (how, ts = null) => ({ after: shownWord(r), how, ts });
   if (r.drop) return { ...o(r.drop.why), dropped: true };
   if (r.landed) return o(r.landed.why, Date.parse(lastEv(r, ['landed'])?.ts) || null);
-  const on = by && landedRun(r, runOnMain(W.scan(by.id), by, W.sha), branches, W); if (on) return on;
+  const on = by && landedRun(r, by, branches, W); if (on) return on;
   const ruling = r.end?.head && ruledDone([r], r.end.head, [...(r.review?.refs || []).map(id => W.items[id]).filter(Boolean), ...W.onRuns]); if (ruling) return o(`${ruling.id} counts it done`);
   const free = !declared.has(firstWord(stageOf(r))), later = !free || stageKey(r) ? [] : runs.filter(x => x.data?.lane === r.data?.lane && runWord(x) === 'done' && runTs(x) > runTs(r) && builds(x, W)).sort((a, b) => runTs(a) - runTs(b));
   const end = later[0] ?? chain(W.items, wentOnAs(r, W.items, free && madeCommit(r, W.own(r.id)) === false ? x => builds(x, W) : null)).at(-1);

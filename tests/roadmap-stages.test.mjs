@@ -134,6 +134,18 @@ test('a stopped stage whose lane deliverable merged after it ended reads done, t
   assert.deepEqual([d.row, d.status], [4, 'shipped']); assert.deepEqual(d.progress, { done: 3, total: 3 });
 });
 
+// 24 December: S2 stopped ("the approach does not work") and its two commits were thrown away, S3 went another way and landed, and S2 read "done (landed after a stopped run: DLV-1
+// merged ..)" while the Runs page said "2 commits on no branch"
+test('a later merge of the lane does not land a stopped stage whose commits are on no branch any more; the merge of its own tip does', () => {
+  const S3 = run('RUN-3', 'a', { stage: 'S3', start: 0.8, end: 0.7 }), stopped = ended('RUN-2', 'S2', 'stopped', { head: HEAD });
+  const at = (on_main, dlv = {}) => { const s = derive(node(['lane:a'], ['S1 plan', 'S2 build', 'S3 more']), Wl({ items: [S1, stopped, S3], scan: on_main ? { 'RUN-2': { own: 2, on_main } } : {}, dlv: [{ ...dlvRow('DLV-1', [0.5]), ...dlv }] })).stages.find(s => s.key === 'S2');
+    return [s.state, s.settled?.how ?? null]; }, merged = ['done', `DLV-1 merged ${iso(NOW - 0.5 * DAY).slice(0, 16)}Z`];
+  assert.deepEqual(at('gone'), ['stopped', null]);
+  assert.deepEqual(at('gone', { done_tip: HEAD }), merged, 'a squash of this very tip');
+  assert.deepEqual(at('no'), merged, 'off main says every scan before the merge: a stage just merged read stopped until the next one');
+  for (const quiet of ['unknown', null]) assert.deepEqual(at(quiet), merged, 'git gave no answer: the merge after it stands');
+});
+
 test('a lane carrying stages one after another: an EARLIER merge never marks a later stopped stage done', () => {
   const S2d = run('RUN-2', 'a', { stage: 'S2', start: 2, end: 1.5 }), S3 = ended('RUN-3', 'S3', 'stopped', { start: 1, end: 0.5, head: HEAD });
   const d = derive(node(['lane:a'], ['S1 plan', 'S2 build', 'S3 more']), Wl({ items: [S1, S2d, S3], dlv: [dlvRow('DLV-1', [1.2])], scan: { 'RUN-3': { own: 1, on_main: 'no' } } }));
