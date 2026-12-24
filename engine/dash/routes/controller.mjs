@@ -28,7 +28,7 @@ import { BUILTIN, typedExe, isCli, providerEnv } from '../../lib/executors.mjs';
 import { presetExe } from '../../lib/presets.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
-const EFFORTS = ['low', 'medium', 'high', 'xhigh'], NOW_ORDER = ['running', 'starting', 'landing', 'queued'], ORDERS_MAX = 8;
+const EFFORTS = ['low', 'medium', 'high', 'xhigh'], NOW_ORDER = ['running', 'starting', 'landing', 'queued'], ORDERS_MAX = 8, RULED_MAX = 6;
 const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
 const onWord = (x, ct, mark) => !!x && isCli(x) && ct === 'off' && !mark;   // any-controller S8b: a cli entry that sits on its claim of off (no mark yet)
 // S10a: the gate fields of seat c (entry x) - its family's limit entry of lim (openLimits), else its family's login episode of auth (readAuth) whose
@@ -213,11 +213,12 @@ export default cx => {
       .sort((a, b) => NOW_ORDER.indexOf(a.state) - NOW_ORDER.indexOf(b.state));
     const { usage, spendDayOf } = cx.use('shell'), u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
     const orders = ordersInForce(items, Date.now()).filter(i => !i.data?.fixall).sort(byNew);   // the owner's own standing orders: a Fix all is the engine's
+    const ruled = items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew);
     const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null, models: u.models },
       checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota
       waiting: needs.map(n => ({ id: n.id, type: n.type, title: n.title ?? n.id, created: n.created ?? null })),
-      ruled: items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew).slice(0, 6)
-        .map(d => ({ id: d.id, text: d.data.question ? `${d.data.question}: ${d.data.choice ?? ''}` : d.data.choice ?? d.data.text ?? '', created: d.created, state: d.state })),
+      ruled: ruled.slice(0, RULED_MAX).map(d => ({ id: d.id, text: d.data.question ? `${d.data.question}: ${d.data.choice ?? ''}` : d.data.choice ?? d.data.text ?? '', created: d.created, state: d.state })),
+      ruled_more: Math.max(0, ruled.length - RULED_MAX),
       orders: orders.slice(0, ORDERS_MAX).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })), orders_more: Math.max(0, orders.length - ORDERS_MAX) };
     return { project: p.name, now: iso(), events, gone, dwarves, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
   }

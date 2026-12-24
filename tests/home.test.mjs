@@ -254,8 +254,13 @@ test('C2 /api/home on the fixture state: the thread file, runs, needs, the side 
     assert.equal(d.status.running, false); assert.equal(d.status.ctx, 62000); assert.equal(d.status.handoff_k, 300); assert.equal(d.status.executor, 'claude');
     assert.ok(d.side.now.some(n => n.run === 'RUN-2' && n.state === 'running'));
     assert.ok(d.side.waiting.some(w => w.id === 'Q-1')); assert.ok(d.side.orders.some(o => o.text === 'keep going'));
-    assert.ok(d.side.ruled.some(x => /which/.test(x.text)), 'a decision made today');
-    assert.equal((await f.get('/api/home?project=kestrel')).data.status.running, false, 'reading the home starts no chat');
+    assert.ok(d.side.ruled.some(x => /which/.test(x.text)), 'a decision made today'); assert.equal(d.side.ruled_more, 0, 'every ruling of today is listed');
+    // 124 rulings on one day, 6 rows and no word of the others
+    for (let n = 0; n < 8; n++) record(f.pa.state, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'gen', question: `which ${n}`, choice: 'a', why: 'cheap' } });
+    const later = (await f.get('/api/home?project=kestrel')).data;
+    assert.deepEqual([later.side.ruled.length, later.side.ruled_more], [6, d.side.ruled.length + 8 - 6], 'the newest six, and how many more');
+    assert.ok(inboxPanel('orders', later.side, { project: 'kestrel' }).includes(`>${later.side.ruled_more} more today: the Records page lists them</div>`));
+    assert.equal(later.status.running, false, 'reading the home starts no chat');
     assert.equal((await f.get('/api/home?project=all')).status, 400, 'one project');
   } finally { await f.done(); }
 });
