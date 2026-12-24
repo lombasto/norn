@@ -3,7 +3,7 @@
 //   Files    - the rank check line (do the rankings of 90 days ago predict the fixes since), then testparts fileTable: lines, the 26-week growth sparkline + delta, churn 90 d, fan-in, importance, fixes 365 d, fix first (the code
 //              signals, lib/codesignals.mjs); sorts and a folder filter. A row opens the file drawer (#code-file, &file=): what it is for (its header
 //              comment, what it owns, who imports it: code-heat S9), its growth chart, the files that change with it, its time (code-heat S3), its last fixes, its last commits and the code viewer (/api/source).
-//   Growth   - lines per top-level area over 26 weeks (widgets timeChart), the areas' size now (files, lines, ~tokens, tests %, windows)
+//   Growth   - lines per top-level area over 26 weeks, files deleted since included (widgets timeChart), the areas' size now (files, lines, ~tokens, tests %, windows)
 //              and the 10 fastest-growing files
 // Tokens (lane code-tokens S2): the summary's ~tokens in 1M / 200k windows, a tokens column and sort, the folder filter's total line, the
 // drawer's "to read whole" against a worker's hand-off line; all the server's numbers (no count of raw text here), always with "~".
@@ -45,7 +45,7 @@ function codeNumbers(d) {
   const t = d.total;
   if (!t) return [];
   const tok = fin(t.tokens) ? { n: tk(t.tokens), label: `tokens · ${xw(t.w1m)} x a 1M window · ${xw(t.w200k)} x 200k` } : { n: TOK_NOT_YET, label: 'tokens (`norn code history` counts them)' };
-  return [{ n: int(t.lines), label: 'lines' }, tok, { n: signed(t.added_30d), label: 'lines added in 30 days' }, { n: t.hotspot ? base(t.hotspot) : '-', label: 'top hotspot' }];
+  return [{ n: int(t.lines), label: 'lines' }, tok, { n: signed(t.net_30d), label: 'lines in 30 days, net' }, { n: t.hotspot ? base(t.hotspot) : '-', label: 'top hotspot' }];
 }
 
 // ---- Files ----
@@ -130,10 +130,10 @@ const AREA_COLS = [{ key: 'area', label: 'area', html: r => `<span class="mono s
   { key: 'per_line', label: 'tokens a line', num: true, html: tokCell(r => int(r.per_line)) }, { key: 'tests_pct', label: 'tests', num: true, html: tokCell(r => `${int(r.tests_pct)} %`) },
   { key: 'w1m', label: 'x a 1M window', num: true, html: tokCell(r => xw(r.w1m)) }];
 function codeGrowth(d) {
-  if (!d.index) return `<div class="card" id="code-growth">${notYet('the growth over time')}</div>`;
+  if (!d.days) return `<div class="card" id="code-growth">${notYet('the growth over time')}</div>`;
   const fast = d.fastest || [], sizes = d.sizes || [];
   const areaTable = !sizes.length ? '' : `<div class="tablecard" id="code-areas"><h3>Per area <span class="mute small">the chart's areas now${fin(sizes[0].tokens) ? '' : ` · tokens ${TOK_NOT_YET} (\`norn code history\` counts them)`}</span></h3>${fileTable(sizes, AREA_COLS, { id: 'code-area-rows' })}</div>`;
-  return `<div class="card" id="code-growth">${timeChart(d.areas || [], { days: d.days || [], fmt: int, unit: 'lines', id: 'code-growth', title: 'lines per top-level area, per week' })}</div>${areaTable}
+  return `<div class="card" id="code-growth">${timeChart(d.areas || [], { days: d.days, fmt: int, unit: 'lines', id: 'code-growth', title: 'lines per top-level area, per week' })}</div>${areaTable}
     <div class="tablecard" id="code-fastest"><h3>Fastest growing <span class="mute small">the most lines added over 26 weeks</span></h3>${fast.length ? fileTable(fast, FAST_COLS, { act: 'code-file', id: 'code-fast-rows' }) : '<p class="small mute" style="padding:0 12px">no file grew</p>'}</div>`;
 }
 

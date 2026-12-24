@@ -25,7 +25,7 @@ import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { withDefaults } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
-import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
+import { codeIndex, areaOf, sizeOf, tokWord } from './codeindex.mjs';
 import { TOKENS_V, readTokens } from './tokens.mjs';
 import { num as int } from './slop/loc.mjs';
 import { ctxLimits } from './ctxlimit.mjs';
@@ -318,7 +318,7 @@ function graphCmd(argv, { out, err, where }) {
   return 0;
 }
 
-/** the tick's hook: `norn code history` detached when HEAD is not the index's sha or its tokens_v is not the counter's TOKENS_V (not while one started in the last 10 min; the mark is
+/** the tick's hook: `norn code history` detached when HEAD is not the index's sha, its tokens_v is not the counter's TOKENS_V or it has no gone (not while one started in the last 10 min; the mark is
  *  the start time; history redraws the map too), and `norn code links` when main or the records moved -> the tick-log words | null */
 export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file || !p.root) return null;
@@ -329,7 +329,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
   const ix = readJsonS(indexOf(state));
-  if (head === ix?.sha && ix?.tokens_v === TOKENS_V) return null;   // a new counter (or an index from before the tokens) re-counts, as a new commit does
+  if (head === ix?.sha && ix?.tokens_v === TOKENS_V && ix.gone) return null;   // a new counter, or an index without the tokens or the files gone since, re-counts as a new commit does
   const mark = path.join(state, 'code', 'history.started');
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < START_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
@@ -398,7 +398,6 @@ function tickLinks(p, state, { metaCmd, spawnFn, now }) {
 }
 
 // ---- the Code tab's parts ----
-const areaOf = f => (f.includes('/') ? f.split('/')[0] : '.');
 const rowOf = (x, sg) => { const g = x.growth, d = g.at(-1) - g[0];   // sg: the file's signals (none stored for this index: null)
   return { file: x.file, lines: x.lines, tokens: x.tokens ?? null, test_tokens: x.test_tokens ?? null, per_line: x.tokens != null && x.lines ? Math.round(10 * x.tokens / x.lines) / 10 : null, lang: x.lang, growth: g, delta: d, pct: g[0] ? Math.round(100 * d / g[0]) : null, churn_90d: x.churn_90d, rel_churn: x.rel_churn, commits_90d: x.commits_90d, fan_in: x.fan_in, fan_in_why: x.fan_in_why ?? null, importance: x.importance,
     fix_first: sg?.fix_first ?? null, fixes_365d: sg?.fixes?.n_365d ?? null }; };
@@ -430,7 +429,7 @@ export async function codeAt(p, url) {
   if (part === null) {
     if (!ix) return { project: p.name, index: null, total: null, commands: { history: 'norn code history' } };
     const top = sorted(ix.files.map(rowOf), 'importance')[0], s = sizeOf(ix.files, Boolean(ix.tokens_v));
-    return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: s.files, lines: s.lines, tokens: s.tokens, test_tokens: s.test_tokens, w1m: s.w1m, w200k: s.w200k, added_30d: ix.added_30d, hotspot: top?.file ?? null },
+    return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: s.files, lines: s.lines, tokens: s.tokens, test_tokens: s.test_tokens, w1m: s.w1m, w200k: s.w200k, net_30d: ix.net_30d, hotspot: top?.file ?? null },
       commands: { history: 'norn code history' } };
   }
   if (part === 'map') {   // RM-a-66: the import-graph map's line (codemapgraph.mjs); code-heat S11: the areas' summary cards (codesummary.mjs readAreas) and the switch
@@ -448,11 +447,11 @@ export async function codeAt(p, url) {
       checks: ['fix_first', 'importance'].map(k => ({ rank: k, status: sig?.check?.status === 'measured' ? sig.check[k].status : sig?.check?.status ?? null, line: checkLine(sig?.check ?? null, k) })) } };
   }
   if (part === 'growth') {
-    if (!rows) return { days: [], areas: [], fastest: [] };
-    const by = new Map();
+    if (!ix?.gone) return { days: null };   // no index yet, or one that left the deleted files out of the past weeks: the tick writes it again
+    const by = new Map(Object.entries(ix.gone));
     for (const x of ix.files) { const a = areaOf(x.file), s = by.get(a) ?? ix.weeks.map(() => 0); x.growth.forEach((n, i) => { s[i] += n; }); by.set(a, s); }
     const areas = [...by].sort((a, b) => b[1].at(-1) - a[1].at(-1) || (a[0] < b[0] ? -1 : 1)).map(([a, s]) => ({ key: a, label: a, points: s.map((y, i) => ({ x: ix.weeks[i], y })) }));
-    const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) }));   // the chart's areas, in its order
+    const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) })).filter(s => s.files);   // the chart's areas that still hold a file, in its order
     return { days: ix.weeks, areas, sizes, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
   }
   if (part === 'heat') {   // code-heat S3/S7: where the time goes (timeTop; null = no store yet), the stored rank (its rows with a reading; null = none written), the sessions

@@ -31,7 +31,7 @@ process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin
 const WEEKS = Array.from({ length: 26 }, (_, i) => new Date(Date.parse('2026-05-29T12:00:00Z') + i * 7 * 86400e3).toISOString().slice(0, 10));
 const ramp = (a, b) => WEEKS.map((_, i) => Math.round(a + (b - a) * i / 25));
 const row = (file, o) => ({ file, lines: 100, tokens: 1240, test_tokens: 0, per_line: 12.4, lang: 'javascript', growth: ramp(80, 100), delta: 20, pct: 25, churn_90d: 300, rel_churn: 3, commits_90d: 4, fan_in: 2, importance: 50, fix_first: 60, fixes_365d: 3, ...o });
-const base = o => ({ project: 'kestrel', index: { at: '2026-11-20T12:00:00Z', sha: 'abc123def456' }, total: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, w1m: 5.383003, w200k: 26.915015, added_30d: 6100, hotspot: 'engine/dash/server.mjs' }, ...o });
+const base = o => ({ project: 'kestrel', index: { at: '2026-11-20T12:00:00Z', sha: 'abc123def456' }, total: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, w1m: 5.383003, w200k: 26.915015, net_30d: -1200, hotspot: 'engine/dash/server.mjs' }, ...o });
 const LIST = { sort: 'importance', folder: '', folders: [['engine', 300], ['engine/dash', 40], ['tests', 252]], limit: 2, matched: 783, shown: 2, size: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, tests_pct: 35, per_line: 54.7, w1m: 5.383003, w200k: 26.915015 },
   rows: [row('engine/dash/server.mjs', { lines: 2180, delta: 640, pct: 41, churn_90d: 3900, importance: 98 }), row('docs/notes.md', { lang: 'markdown', fan_in: null, fan_in_why: 'not a graph language', importance: 97 })] };
 
@@ -39,7 +39,7 @@ test('K3 the summary and Files: at most 4 numbers; the table with growth sparkli
   const h = code(base({ sub: 'files', list: LIST }));
   assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'heat', 'map']);
   assert.equal((h.match(/class="subnum/g) || []).length, 4);
-  assert.match(h, /id="code-sum"[^]*98,400[^]*lines[^]*~5\.4M[^]*tokens · 5\.4 x a 1M window · 27 x 200k[^]*\+6,100[^]*lines added in 30 days[^]*server\.mjs[^]*top hotspot/);
+  assert.match(h, /id="code-sum"[^]*98,400[^]*lines[^]*~5\.4M[^]*tokens · 5\.4 x a 1M window · 27 x 200k[^]*<b class="mono">-1,200<\/b><span class="small mute">lines in 30 days, net<\/span>[^]*server\.mjs[^]*top hotspot/);
   assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs<\/span><\/td><td data-label="lines" class="num">2,180<\/td><td data-label="tokens" class="num">~1\.2k<\/td><td data-label="26 w" class="num"><span class="mono cspark" aria-hidden="true">[▁-█]{26}<\/span> \+41 %<\/td><td data-label="churn 90 d" class="num">3,900<\/td><td data-label="fan-in" class="num">2<\/td><td data-label="importance" class="num">98<\/td><td data-label="fixes 365 d" class="num">3<\/td><td data-label="fix first" class="num">60<\/td><\/tr>/);
   assert.match(h, /data-id="docs\/notes\.md"[^]*?<td data-label="fan-in" class="num"><span class="mute" title="not a graph language">n\/a<\/span><\/td>/, 'no graph language: n/a, the reason as its title');
   assert.match(h, /data-act="code-sort" data-sort="importance" aria-pressed="true"[^]*data-sort="fix_first" aria-pressed="false">fix first<[^]*data-sort="lines" aria-pressed="false"/);
@@ -96,6 +96,7 @@ test('K3 Growth: lines per top-level area over 26 weeks and the 10 fastest-growi
   assert.match(h, /class="tchart" data-chart="code-growth"[^]*data-series="engine"[^]*data-series="tests"/);
   assert.equal((h.match(/data-act="code-file" data-id="engine\/f\d\.mjs"/g) || []).length, 10);
   assert.match(h, /id="code-fastest"[^]*engine\/f0\.mjs[^]*\+100/);
+  assert.match(code(base({ sub: 'growth', days: null })), /id="code-growth"[^]*not built yet<\/span> the growth over time/, 'an index with no such part: said, no empty chart');
 });
 
 test('K4 Heat: the three outlier lists, size, growth and churn charts; the oversized fixture file is past the fence', () => {
