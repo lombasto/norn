@@ -33,7 +33,7 @@ const of = (r, file) => r.rows.find(x => x.file === file);
 test('RANK holds every threshold, frozen', () => {
   assert.ok(Object.isFrozen(RANK));
   assert.deepEqual({ ...RANK }, { big_lines: 150, split_lines: 400, split_min_fns: 10, split_never_share: 0.6, split_hot_share: 0.8, split_max_hot: 5, hot_step: 3, hot_time_share: 0.01,
-    fixes_90d: 3, tangled_min: 3, min_store_days: 14, min_runs: 200, entries: ['engine/bin/norn.mjs', 'engine/lib/supervisor.mjs', 'engine/bin/exit-watch.mjs'], reach_kinds: ['import', 'reexport', 'require', 'dynamic'] });
+    fixes_90d: 3, tangled_min: 3, min_days: 14, min_runs: 200, entries: ['engine/bin/norn.mjs', 'engine/lib/supervisor.mjs', 'engine/bin/exit-watch.mjs'], reach_kinds: ['import', 'reexport', 'require', 'dynamic'] });
 });
 
 test('(1) a 500-line Rust file with no use row is not measured: use null, no delete reading', () => {
@@ -61,15 +61,20 @@ test('(2) a JavaScript file no counted entry reaches (a CI script) is not measur
   assert.equal(of(n, lib).use, null); assert.match(of(n, lib).why, /^no code graph;/);
 });
 
-test('(3) a reached, 300-line, never-called file is delete only once the store is 14 days old and 200 runs deep', () => {
+test('(3) a reached, 300-line, never-called file is delete only once it was counted for 14 days - the store\'s, or its own when it is younger - and 200 runs deep', () => {
   const f = 'engine/lib/dead.mjs', base = { index: { sha: SHA, files: [row(ENTRY, 100), row(f, 300)] }, graph: graphOf([ENTRY, f], [[ENTRY, f]]) };
   const files = { [f]: fu() };
   const young = of(rank(input({ ...base, use: useOf(files, { days: 13 }) })), f);
   assert.deepEqual(young.readings, []); assert.match(young.why, /; counted for 13 days: too early to say$/);
   const thin = of(rank(input({ ...base, use: useOf({ [f]: fu({ runs: 199 }) }, { days: 30, runs: 199 }) })), f);
-  assert.deepEqual(thin.readings, []); assert.match(thin.why, /too early to say/);
+  assert.deepEqual(thin.readings, []); assert.match(thin.why, /; counted for 30 days, 199 runs of node in the last 7: too early to say$/);
   const ok = of(rank(input({ ...base, use: useOf(files, { days: 14 }) })), f);
   assert.deepEqual(ok.readings, ['delete']);
+  // two files that had landed 6 hours before read delete beside a store of 23 days (24 December): nearly all of its runs were from before them
+  const own = n => of(rank(input({ ...base, index: { sha: SHA, files: [row(ENTRY, 100), { ...row(f, 300), born: day(NOW - n * DAY) }] }, use: useOf(files, { days: 30 }) })), f);
+  assert.deepEqual(own(1).readings, []); assert.match(own(1).why, /; counted for 1 day: too early to say$/);
+  assert.deepEqual([own(14).readings, own(14).use.since], [['delete'], day(NOW - 14 * DAY)], 'from its own first day');
+  assert.deepEqual([own(200).readings, own(200).use.since], [['delete'], day(NOW - 30 * DAY)], 'older than the store: from the store\'s');
   const called = of(rank(input({ ...base, use: useOf({ [f]: fu({ called_in: 3, last: NOW - DAY, step: 1, calls: 3 }) }) })), f);
   assert.deepEqual(called.readings, []);
   const once = of(rank(input({ ...base, use: useOf({ [f]: fu({ last: NOW - 20 * DAY }) }) })), f);

@@ -190,7 +190,7 @@ test('stored for the Slop page and printed by `norn code targets`', async () => 
 // code-heat S12: the targets read the ranked list (docs/code-rank.md) through readRank and nothing else of it. A rank fixture in the
 // stored object's shape: lib/dead.mjs reads delete and only its test imports it; lib/long.mjs is hot (use step 4).
 const DEAD = 'lib/dead.mjs', DEAD_TEST = 'tests/dead.test.mjs';
-const useRow = o => ({ listed: false, source: 'node', runs: 900, called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null, fns_total: null, fns_never: null, data_only: null, browser: false, ...o });
+const useRow = o => ({ listed: false, source: 'node', runs: 900, called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null, fns_total: null, fns_never: null, data_only: null, browser: false, since: '2026-10-01', ...o });
 const rankRow = (file, readings, o = {}) => ({ file, lines: 300, tokens: null, readings, use: useRow(), time: null, change: null, hot_fns: [], unexplained: [], why: null, ...o });
 const rankOf = (rows, commit = SHA.slice(0, 12)) => ({ v: 1, commit, as_of: '2026-11-20T10:00:00Z',
   measured: { files: rows.length, not_measured: 0, why: {}, use: { since: '2026-10-01', as_of: '2026-11-20', days: 50, runs: { node: 900 } }, time: null, signals: null, graph: commit, why_none: [] }, rows });
@@ -215,6 +215,8 @@ test('a delete file only tests import is one remove target: its lines, never cal
   assert.match(t.text, /^## Remove lib\/dead\.mjs/); assert.match(t.text, /300 lines/); assert.match(t.text, /never called since 2026-10-01, when the use store began \(50 days, 900 runs of node in the last 7 of them; this computer;/);
   assert.match(t.text, /tests\/dead\.test\.mjs/); assert.match(t.text, /`norn code graph dependents lib\/dead\.mjs`/); assert.match(t.text, /`git log -1 -- lib\/dead\.mjs`/);
   assert.deepEqual(parseReady(t.text).missing, []); assert.deepEqual(parseReady(t.text).scope, [DEAD, DEAD_TEST]);
+  const late = (await run(deadWorld(), { top: 10, rank: deadRank({ use: useRow({ since: '2026-11-01' }) }) })).targets.find(x => x.kind === 'remove');
+  assert.match(late.text, /never called since 2026-11-01, when the file came \(19 days, 900 runs of node in the last 7 of them;/, 'younger than the store: its own first day');
   assert.deepEqual(r.targets.map(x => [x.kind, x.rank]), [['extract', 90], ['remove', null], ...TODAY.slice(1)], 'after the hot file (long.mjs), before the cold ones');
   assert.equal(r.stamp.use, SHA.slice(0, 12)); assert.match(targetLines(r)[0], /use from the rank at a{12}/);
 });

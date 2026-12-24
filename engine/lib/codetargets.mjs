@@ -203,7 +203,8 @@ function removeOf(c, ctx) {
   const from = [...new Set(ctx.g.edges.filter(e => e.to === c.file && e.from !== c.file).map(e => ctx.rel(e.from)))].sort(byPath), users = from.filter(f => classOf(f) !== 'tests');
   if (users.length) return { na: `the rank reads delete, but it is still imported by ${join(users)}: not a target` };
   const R = ctx.rank, u = c.row.use;
-  return { kind: 'remove', file: ctx.rel(c.file), lines: c.row.lines, since: R.measured.use?.since ?? null, days: R.measured.use?.days ?? null, runs: u.runs, source: u.source, tests_importing: from, trust: {} };
+  return { kind: 'remove', file: ctx.rel(c.file), lines: c.row.lines, since: u.since, when: u.since === R.measured.use.since ? 'the use store began' : 'the file came', days: Math.floor((Date.parse(R.as_of) - Date.parse(u.since)) / 86400e3),
+    runs: u.runs, source: u.source, tests_importing: from, trust: {} };
 }
 
 // ---------- the brief of a target ----------
@@ -237,8 +238,8 @@ function hotWords(t) {
 function removeBrief(t) {
   const n = t.tests_importing.length, tw = n ? `only tests import it: ${join(t.tests_importing)}` : 'nothing imports it';
   Object.assign(t, { title: `Remove ${t.file}: never called`, scope: [t.file, ...t.tests_importing],
-    body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when the use store began (${t.days} days, ${t.runs} runs of ${t.source} in the last ${USE_STORE.window_days} of them; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
-      `- check first: \`norn code graph dependents ${t.file}\` lists ${n ? 'only those tests' : 'nothing'}; \`git log -1 -- ${t.file}\` (a file added this week may not be wired in yet); a caller the graph cannot see (a path built at run time, another repo) keeps it`,
+    body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when ${t.when} (${t.days} days, ${t.runs} runs of ${t.source} in the last ${USE_STORE.window_days} of them; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
+      `- check first: \`norn code graph dependents ${t.file}\` lists ${n ? 'only those tests' : 'nothing'}; \`git log -1 -- ${t.file}\` (a file changed this week may be about to be used); a caller the graph cannot see (a path built at run time, another repo) keeps it`,
       `- delete ${t.file}${n ? ', and the tests of it in the files named (a test file that tests nothing else goes too)' : ''}`],
     done: `${t.file} is gone; \`norn code graph dependents ${t.file}\` has nothing to list; no test imports it; the Tests pass` });
 }
