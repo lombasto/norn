@@ -243,7 +243,8 @@ export default cx => {
    * row), of its subject run, once ended, the summary line it left itself (null = none) and the background work its CLI cut off, and the open row's
    * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row -
    * and its savings line (savings S3b, SAVINGS.md 7.2: saved { line, at } from the tick's reading; null with none, an old one, or a lane
-   * at another home, whose runs are not in this home's reading). A lane of another home (home) has no folder, output or reading here: they are there
+   * at another home, whose runs are not in this home's reading). A lane of another home (home) has no folder, output or reading here: they are there,
+   * and so is why it exists - a driver only where the shared records name one, never the finding that they do not
    */
   async function laneDetail(p, lane) {
     const items = st(p).items;
@@ -253,7 +254,7 @@ export default cx => {
     const R = loadRoadmap(p.state), { files, cut } = home ? { files: [], cut: null } : await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
     return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: await findingsOf(files, runs, readTextA), outputs: groupOutputs(files, runs), outputs_cut: cut, plan: lanePlan(prop, { items, R, work: workOn(world) }),
-      asks: laneAsks(items, lane), prs: lanePrs(dl, lane, world.git?.runs), st: s, line: stateLine(s), status_line: (o && r.end?.summary) || null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: home ? null : pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
+      asks: laneAsks(items, lane), prs: lanePrs(dl, lane, world.git?.runs), st: s, line: stateLine(s), status_line: (o && r.end?.summary) || null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: home && pu.driver.finding ? null : pu.driver, output: home ? null : pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
   // o: laneRows' { all, pick } - which lanes get rows (dash-speed S13: the archived ones, or every other); their briefs primed first

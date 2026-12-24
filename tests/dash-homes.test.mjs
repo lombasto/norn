@@ -127,6 +127,10 @@ test('away-lanes S2: b\'s lane whose work is on main reads landed there under Ol
     const d = (await f.get('/api/lane?project=kestrel&lane=b/ship')).data;
     assert.deepEqual([d.st?.reason, d.line], [ship.st.reason, ship.line], JSON.stringify(d.st));
     assert.deepEqual([d.home, d.dir, d.outputs, d.findings, d.output, d.saved], ['b', null, [], null, null, null], 'its notes and its cost are at home b: no folder of this PC is named, no reading of its runs');
+    // 114 of 148 lanes of another home carried the warning "no recorded driver" over "Asked: at home a, not read here" (24 December)
+    assert.equal(d.driver, null, 'why it exists is kept at home b: that nothing here says so is no finding');
+    const order = record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'home b keeps the slop door small', scope: ['b/slop'], via: 'chat' } }).id;
+    assert.deepEqual((await f.get('/api/lane?project=kestrel&lane=b/slop')).data.driver?.sources.map(x => x.id), [order], 'a reason that the shared records do name is shown');
   } finally { await f.done(); }
 });
 // a directive written on b (DIR-b-1), copied as the fetch does: Records lists it

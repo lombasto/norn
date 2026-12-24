@@ -145,7 +145,7 @@ test('away-lanes S1: another home\'s lane reads landed there by its deliverable 
 // only run still waited in that home's queue then read "1 run at home a"
 test('a lane of another home: its runs are counted there, and its opened row says that cost, pull requests and notes are there, never that there are none', () => {
   const rows = rowsOf(awayDir().S).map(l => ({ ...l, project: 'p', home: 'a' })), by = n => rows.find(l => l.name === n);
-  const det = { project: 'p', lane: 'a/ship', home: 'a', dir: null, outputs: [], written: [], asks: [], prs: [], output: null, saved: null, driver: { objective: null, sources: [], finding: 'no recorded driver' } };
+  const det = { project: 'p', lane: 'a/ship', home: 'a', dir: null, outputs: [], written: [], asks: [], prs: [], output: null, saved: null, driver: null };
   const h = lanes({ lanes: rows }, ctx({ laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set(['p:a/ship', 'p:a/open']), laneDetail: 'p:a/ship', laneDet: det }));
   const line = (n, k) => text(new RegExp(`<div class="ls-${k}"><dt>\\w+</dt><dd>([^]*?)</dd>`).exec(rowHtml(h, n))[1]);
   assert.deepEqual(['a/ship', 'a/open', 'a/wait'].map(n => [by(n).runs_total, text(strip(by(n)))]), [[2, '2 runs at home a'], [0, 'no runs'], [0, 'no runs']]);
