@@ -85,7 +85,8 @@ no reading follow, by lines. Last key: the path. A file with two readings is one
 ```
 { v: 1, commit (the index's sha), as_of (ISO, the run),
   measured: { files (use measured), not_measured, why: { <reason>: n } (most first),
-              use: { since, as_of, days (since the store began), runs: { <source>: n } } | null,
+              use: { since, as_of, days (since the store began), homes, runs: { <source>: n } (of the last 7 days, as every count and
+                time of a row; only a row's `last` is over the whole store) } | null,
               time: { since, as_of } | null, signals (their sha) | null, graph (its commit, 12 hex) | null,
               why_none: [why a whole input is missing] },
   rows: [{ file, lines, tokens, readings: ['risk' | 'split' | 'delete' | 'tangled'],
@@ -114,10 +115,10 @@ I look", top to bottom:
 
 1. **Where the time goes**: the top functions of the code time store (docs/code-time.md); no store: "not measured yet".
 2. **Ranked**: `readRank`'s rows with a reading (codeAt drops the others), in rank.json's order. The title line says what was measured, at
-   which commit, as of when, the use since when (days, runs), the time or "time: not measured", and "N files not measured" with the reasons.
-   A row: the file with its reading chips (risk, split, delete, tangled), its lines, its use in words ("called in 3 of 2,140 runs"), its
-   fixes in 90 days and the proof: split's hot functions, tangled's partners no import explains. A file whose use or change was not
-   measured shows "not measured" (with the reason for use) as words in a mute chip, never a 0 or an empty cell. A filter chip per reading
+   which commit, as of when, "use of the last 7 days (N runs; counted since D)", the time the same way or "time: not measured", and "N
+   files not measured" with the reasons. A row: the file with its reading chips (risk, split, delete, tangled), its lines, its use in
+   words ("called in 3 of 2,140 runs"), its fixes in 90 days and the proof: split's hot functions, tangled's partners no import
+   explains. A file whose use or change was not measured shows "not measured" (with the reason for use) as words in a mute chip, never a 0 or an empty cell. A filter chip per reading
    (with its count) narrows the list; 40 rows, then "show more". A row opens the file drawer. No rank.json: "not built yet
    (`norn code rank --write`)".
 3. **Sessions**: the profiles of `norn code time run` (codetimestore.mjs `sessionsAt`), newest first: date, command, seconds, the top
@@ -127,9 +128,10 @@ I look", top to bottom:
 ## The command
 
 `norn code rank [--reading R] [--top N] [--json] [--write] [--project P | --state D] [--repo DIR]`: the first line says what was measured,
-since when, how many files are not measured and why, and whether time, change and imports were there; then the rows with a reading (only
-reading R with `--reading`), at most N (default 20), each with its numbers and its `why`. `--json`: the stored object with the rows cut the
-same way. `--write` stores `rank.json` atomically (all rows). Exit 0; 2 usage; 3 no code index.
+the runs of the last 7 days and since when the stores count, how many files are not measured and why, and whether time, change and
+imports were there; then the rows with a reading (only reading R with `--reading`), at most N (default 20), each with its numbers and its
+`why`. `--json`: the stored object with the rows cut the same way. `--write` stores `rank.json` atomically (all rows). Exit 0; 2 usage;
+3 no code index.
 
 ## The tick
 
@@ -151,9 +153,9 @@ stamp line says `use: not read (<why>)`; else `use from the rank at <commit>`. A
   "these N functions hold X % of the file's calls: keep them in one module, move the rest" (of its self time when a count is past the
   store's 20 most called). The grouping (greedy modularity over call edges) is unchanged.
 - **remove** (a fourth kind): a file that reads `delete` and that no file but tests imports in the graph (any edge kind). Its brief names
-  the file, its lines, since when it was never called (the use store's start, its days and runs), the tests that import it, and the checks
-  to run first: `norn code graph dependents <file>`, `git log -1 -- <file>`. A `delete` file that something else still imports is no target
-  (listed n/a with the importers): the brief would be wrong.
+  the file, its lines, since when it was never called (the use store's start, its days, the runs of the last 7), the tests that import it,
+  and the checks to run first: `norn code graph dependents <file>`, `git log -1 -- <file>`. A `delete` file that something else still
+  imports is no target (listed n/a with the importers): the brief would be wrong.
 - **Order**: the targets of a hot file (use step >= `hot_step`, or a time share >= `hot_time_share`; a cycle when any of its files is) come
   first, then every remove, then the rest; inside each, today's order (the fix-first rank, the kind, the lines).
 

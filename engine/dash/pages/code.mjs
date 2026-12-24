@@ -166,11 +166,11 @@ const proof = r => [r.readings.includes('split') && r.hot_fns.length ? `hot: ${r
   r.readings.includes('tangled') && r.unexplained.length ? `changes with, no import: ${r.unexplained.map(fileBtn).join(', ')}` : ''].filter(Boolean).join('<br>') || '<span class="mute">-</span>';
 const RANK_COLS = [{ key: 'file', label: 'file', html: r => `${fileBtn(r.file)} ${r.readings.map(k => chip(READ_CLS[k], k)).join(' ')}` }, { key: 'lines', label: 'lines', num: true, html: r => int(r.lines) },
   { key: 'use', label: 'use', html: useWords }, { key: 'fixes', label: 'fixes 90 d', num: true, html: r => (r.change?.fixes ? int(r.change.fixes.n_90d) : notMeasured()) }, { key: 'proof', label: 'proof', html: proof }];
-// the title line: what was measured, since when, and the files not measured with the reasons (most first, as rank.json keeps them)
+// the title line: what was measured (runs and times of the last 7 days, as on the map; the date is the store's first day), and the files not measured with the reasons (most first, as rank.json keeps them)
 function rankWords(R, now) {
   const m = R.measured, runs = m.use ? Object.values(m.use.runs).reduce((a, b) => a + b, 0) : 0, why = Object.entries(m.why).map(([w, n]) => `${int(n)} ${w}`).join(', ');
-  return [`${int(m.files)} files measured at ${R.commit}, as of ${fmtTime(R.as_of, now)}`, m.use ? `use since ${m.use.since} (${int(m.use.days)} days, ${int(runs)} runs)` : 'use: not measured',
-    m.time ? `time since ${m.time.since}` : 'time: not measured', `${int(m.not_measured)} files not measured${why ? ` (${why})` : ''}`].join(' · ');
+  return [`${int(m.files)} files measured at ${R.commit}, as of ${fmtTime(R.as_of, now)}`, m.use ? `use of the last 7 days (${int(runs)} runs; counted since ${m.use.since})` : 'use: not measured',
+    m.time ? `time of the last 7 days (counted since ${m.time.since})` : 'time: not measured', `${int(m.not_measured)} files not measured${why ? ` (${why})` : ''}`].join(' · ');
 }
 function codeRank(d, now) {
   const R = d.rank;

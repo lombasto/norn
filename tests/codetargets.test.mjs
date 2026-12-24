@@ -212,7 +212,7 @@ test('a delete file only tests import is one remove target: its lines, never cal
   const rm = r.targets.filter(t => t.kind === 'remove');
   assert.equal(rm.length, 1); const [t] = rm;
   assert.equal(t.file, DEAD); assert.equal(t.lines, 300); assert.deepEqual(t.tests_importing, [DEAD_TEST]);
-  assert.match(t.text, /^## Remove lib\/dead\.mjs/); assert.match(t.text, /300 lines/); assert.match(t.text, /never called since 2026-10-01/);
+  assert.match(t.text, /^## Remove lib\/dead\.mjs/); assert.match(t.text, /300 lines/); assert.match(t.text, /never called since 2026-10-01, when the use store began \(50 days, 900 runs of node in the last 7 of them; this computer;/);
   assert.match(t.text, /tests\/dead\.test\.mjs/); assert.match(t.text, /`norn code graph dependents lib\/dead\.mjs`/); assert.match(t.text, /`git log -1 -- lib\/dead\.mjs`/);
   assert.deepEqual(parseReady(t.text).missing, []); assert.deepEqual(parseReady(t.text).scope, [DEAD, DEAD_TEST]);
   assert.deepEqual(r.targets.map(x => [x.kind, x.rank]), [['extract', 90], ['remove', null], ...TODAY.slice(1)], 'after the hot file (long.mjs), before the cold ones');

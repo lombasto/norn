@@ -25,6 +25,7 @@ import { blobs } from './slop/check.mjs';
 import { classOf } from './slop/classes.mjs';
 import { isJs } from './slop/scan.mjs';
 import { readRank, RANK } from './coderank.mjs';
+import { USE_STORE } from './codeusestore.mjs';
 
 // the one place for the targets' thresholds (the ratchets themselves are measure.mjs's CAPS and FILE_CAP)
 export const TARGET_LIMITS = Object.freeze({
@@ -236,7 +237,7 @@ function hotWords(t) {
 function removeBrief(t) {
   const n = t.tests_importing.length, tw = n ? `only tests import it: ${join(t.tests_importing)}` : 'nothing imports it';
   Object.assign(t, { title: `Remove ${t.file}: never called`, scope: [t.file, ...t.tests_importing],
-    body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when the use store began (${t.days} days, ${t.runs} runs of ${t.source}; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
+    body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when the use store began (${t.days} days, ${t.runs} runs of ${t.source} in the last ${USE_STORE.window_days} of them; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
       `- check first: \`norn code graph dependents ${t.file}\` lists ${n ? 'only those tests' : 'nothing'}; \`git log -1 -- ${t.file}\` (a file added this week may not be wired in yet); a caller the graph cannot see (a path built at run time, another repo) keeps it`,
       `- delete ${t.file}${n ? ', and the tests of it in the files named (a test file that tests nothing else goes too)' : ''}`],
     done: `${t.file} is gone; \`norn code graph dependents ${t.file}\` has nothing to list; no test imports it; the Tests pass` });

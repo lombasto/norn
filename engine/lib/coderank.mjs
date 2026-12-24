@@ -10,8 +10,8 @@ import path from 'node:path';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { projectHome } from './monorepo.mjs';
-import { useAt, homesText } from './codeusestore.mjs';
-import { timeAt } from './codetimestore.mjs';
+import { USE_STORE, useAt, homesText } from './codeusestore.mjs';
+import { TIME_STORE, timeAt } from './codetimestore.mjs';
 import { readSignals } from './codesignals.mjs';
 import { graphAt, FAN_KINDS, reachableFiles } from './codegraph.mjs';
 import { testsOf } from './codemapdata.mjs';
@@ -158,11 +158,11 @@ export async function readRank(state) {
   return JSON.parse(s);
 }
 
-/** the first line: what was measured, since when, what not and why */
+/** the first line: what was measured (the runs and times of the stores' window, and each store's first day), what not and why */
 export function rankHead(R) {
-  const m = R.measured, use = m.use ? `use since ${m.use.since} (${m.use.days} days; runs ${Object.entries(m.use.runs).map(([k, n]) => `${k} ${n}`).join(', ')}; ${homesText(m.use.homes)})` : 'use: not measured';
+  const m = R.measured, use = m.use ? `use of the last ${USE_STORE.window_days} days (runs ${Object.entries(m.use.runs).map(([k, n]) => `${k} ${n}`).join(', ')}; counted since ${m.use.since}; ${homesText(m.use.homes)})` : 'use: not measured';
   const not = Object.entries(m.why).map(([w, n]) => `${n} ${w}`).join(', ');
-  return `rank at ${R.commit} as of ${R.as_of}: ${m.files} files measured, ${m.not_measured} not${not ? ` (${not})` : ''}; ${use}; ${m.time ? `time since ${m.time.since}` : 'time: not measured'}; `
+  return `rank at ${R.commit} as of ${R.as_of}: ${m.files} files measured, ${m.not_measured} not${not ? ` (${not})` : ''}; ${use}; ${m.time ? `time of the last ${TIME_STORE.window_days} days (counted since ${m.time.since})` : 'time: not measured'}; `
     + `${m.signals ? `change: signals at ${m.signals}` : 'change: not measured'}; ${m.graph ? `imports: graph at ${m.graph}` : 'imports: no code graph'}`;
 }
 const rowLine = x => [`${x.readings.join(', ').padEnd(16)} ${x.file}  ${x.lines} lines`,

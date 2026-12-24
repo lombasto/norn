@@ -186,10 +186,12 @@ test('norn code rank --write stores rank.json atomically; readRank reads it; the
 
 // RM-a-93 S2: the use store joins another home's copied days (useAt's homes): the head line names the computers it was counted on
 test('the head line names both computers and the day the copy ends; with no copy it says this computer', () => {
-  assert.match(rankHead(rank(input())), /; use since \S+ \(30 days; runs node 500; this computer\);/);
+  assert.match(rankHead(rank(input())), /; use of the last 7 days \(runs node 500; counted since \S+; this computer\); time: not measured;/);
+  const time = { ok: true, since: day(NOW - 3 * DAY), as_of: new Date(NOW).toISOString(), kinds: {}, files: new Map(), fns: [] };
+  assert.match(rankHead(rank(input({ time }))), new RegExp(`; time of the last 7 days \\(counted since ${time.since}\\);`), 'the runs and times are the window\'s, the dates the stores\'');
   const r = rank(input({ use: { ...useOf({}), homes: { b: { to: day(NOW - DAY) } } } }));
   assert.deepEqual(r.measured.use.homes, { b: { to: '2026-12-02' } });
-  assert.match(rankHead(r), /; use since \S+ \(30 days; runs node 500; 2 computers \(here and home b to 2026-12-02\)\);/);
+  assert.match(rankHead(r), /; use of the last 7 days \(runs node 500; counted since \S+; 2 computers \(here and home b to 2026-12-02\)\);/);
   assert.doesNotMatch(rankHead(r), /this computer/);
 });
 
