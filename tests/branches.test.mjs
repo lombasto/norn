@@ -37,6 +37,10 @@ test('branchState: one fixture per state, in plain words', () => {
   const landed = { words: 'PR #7' };
   assert.equal(s({ landed, lane, done: true, dlv: true }), 'merged', 'its record has this tip merged: a commit git still counts off main was ruled dropped');
   assert.equal(s({ landed, lane: { name: 'x', state: 'archived' }, dlv: true }), 'stale', 'landed, lane archived: prunable');
+  const dropped = { dec: 'DEC-7', why: 'rebuilt by PR #307' };
+  assert.deepEqual([{}, { lane, done: true, dlv: true }, { lost: 'lane x has runs but no LANE record' }, { lane: { name: 'x', state: 'archived' } }].map(f => branchState({ ...f, dropped, last: NOW - DAY }, { now: NOW })),
+    Array(4).fill({ state: 'stale', why: 'ruled dropped (DEC-7): rebuilt by PR #307' }), 'given up by a ruling: it is not unknown, waits for no merge and is not lost');
+  assert.equal(s({ dropped, landed, lane }), 'merged', 'what landed is said, not the ruling on the rest');
   assert.equal(s({ lost: 'lane x has runs but no LANE record' }), 'lost');
   assert.equal(s({ lost: 'last run lost', done: true }), 'lost', 'lost wins over DONE');
   assert.equal(s({}), 'unknown', 'no lane, no deliverable: a hand branch');
@@ -212,6 +216,15 @@ test('the lane of a branch: norn/<home>/<lane> of this home or another one, with
   const rm7 = ['rm7 archived', 'its work is on main, lane rm7 archived: prunable'], none = 'its work is on main, no open lane: prunable';
   assert.deepEqual(row, { 'norn/b/rm7': rm7, 'norn/b/p/rm7': rm7, 'norn/p/rm7': rm7, 'norn/a/rm7': ['a/rm7 active', 'its work is on main; lane a/rm7 is still active'], 'norn/c/rm7': [null, none], 'hand/x': [null, none],
     'norn/ci-fix-45': ['a/ci-fix active', 'its work is on main; lane a/ci-fix is still active'], 'norn/b/w1-runs': ['w1-runs gone', none], 'fix/reland': ['a/relands gone', none] });
+});
+
+// 22 December: 16 branches whose work was ruled dropped read "not part of a lane" or "its work is not on main", with Open PR and Adopt into a lane
+test('view: a branch ruled dropped at its tip says so and offers neither a pull request nor a lane; a ruling at an older tip counts no more', () => {
+  const sha = 'a'.repeat(40), ref = name => ({ name, local: null, remote: { sha, last: NOW - DAY, author: 'ann', subject: 'feat: x' }, merged: false, how: null, ahead: 3, behind: 9 });
+  const facts = { at: new Date(NOW).toISOString(), main: 'main', github: 'o/r', worktrees: [], prs: [], refs: [ref('fix/one'), ref('fix/two')] };
+  const drop = (id, branch, tip) => [id, { id, kind: 'decision', state: 'in-force', data: { why: 'rebuilt by PR #307', drop: { branch, tip } }, history: [] }];
+  const rows = branchesView({ facts, items: Object.fromEntries([drop('DEC-1', 'fix/one', sha), drop('DEC-2', 'fix/two', 'b'.repeat(40))]), project: 'p', now: NOW }).rows;
+  assert.deepEqual(rows.map(r => [r.name, r.state, r.why, r.acts]), [['fix/two', 'unknown', 'not part of a lane', ['pr', 'adopt']], ['fix/one', 'stale', 'ruled dropped (DEC-1): rebuilt by PR #307', []]]);
 });
 
 test('refreshBranches + view: a branch whose name holds no lane is the lane\'s whose run ended on it last, at either home; a check-in owns none', async () => {

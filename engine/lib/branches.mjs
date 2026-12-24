@@ -45,11 +45,12 @@ export const BRANCH_STATES = ['in progress', 'awaiting merge', 'unknown', 'lost'
 /**
  * branchState(f, { now, staleDays }) -> { state, why } (plain words). f: { merged, live (a run running / queued on it: true or its words), lane (null |
  * { name, state active|parked|archived }), lost (why the lane is lost: its record or worktree is gone, or its last run is lost; null),
- * landed (its deliverable's record has this very tip merged: dlvmerge.mjs landedOf; null), done (its lane's last run exited DONE), dlv (a
- * deliverable tracks it, not superseded or dropped), last (ms of its last commit), detached }
+ * landed (its deliverable's record has this very tip merged: dlvmerge.mjs landedOf; null), dropped (a `norn branches drop` ruling on this
+ * very tip: { why, dec }; null), done (its lane's last run exited DONE), dlv (a deliverable tracks it, not superseded or dropped), last (ms
+ * of its last commit), detached }
  *   in progress     a run is running or queued on it; or its active lane has unfinished work younger than staleDays
  *   merged          its work is on main (tip on main, or every commit's patch / the squash on main; or the record says so) and its lane is still open
- *   stale           merged with no open lane (prunable), its lane archived, or no commit in staleDays with no live run
+ *   stale           merged with no open lane (prunable), ruled dropped, its lane archived, or no commit in staleDays with no live run
  *   lost            unmerged, and its lane record or worktree is gone, or the lane's last run is lost
  *   awaiting merge  unmerged, DONE (its lane's last run, or a deliverable) - a PR open or none
  *   unknown         unmerged, no lane and no deliverable: someone's hand branch, a CI fixer branch, a backup
@@ -60,6 +61,7 @@ export function branchState(f, { now = Date.now(), staleDays = STALE_DAYS } = {}
   if (f.live) return { state: 'in progress', why: typeof f.live === 'string' ? f.live : 'a run is running or queued on it' };
   if (f.merged) return open && !old ? { state: 'merged', why: `its work is on main; lane ${f.lane.name} is still ${f.lane.state}` }
     : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : f.lane ? `, lane ${f.lane.name} archived` : ', no open lane'}: prunable` };
+  if (f.dropped && !f.landed) return { state: 'stale', why: `ruled dropped (${f.dropped.dec}): ${f.dropped.why}` };
   if (f.lost) return { state: 'lost', why: f.lost };
   if (f.landed) return { state: open ? 'merged' : 'stale', why: `it landed (${f.landed.words}); what git still counts off main was ruled dropped` };
   if (f.lane?.state === 'archived') return { state: 'stale', why: `lane ${f.lane.name} is archived and its work is not on main` };
@@ -431,14 +433,14 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const wtGone = l?.rec && l.rec.state !== 'archived' && l.rec.data?.worktree && r.local && !exists(l.rec.data.worktree);
     const lost = !l ? null : !l.rec ? `lane ${l.name} has runs but no LANE record` : lr && (lr.state === 'lost' || (lr.state === 'running' && !live.has(lr.id))) ? `lane ${l.name}'s last run ${lr.id} is lost`
       : wtGone ? `lane ${l.name}'s worktree ${fwd(l.rec.data.worktree)} is gone` : null;
-    const dv = dlvOf(r.name, l?.name), pr = prOf.get(r.name) || (dv && recordPr(dv.d)) || null, landed = landedAt(dv, tip.sha);
-    const f = { merged: r.merged, live: live1, lane: lane && lane.state !== 'gone' ? lane : null, lost, landed, done: lr?.end?.outcome === 'done', dlv: !!dv, last: tip.last };
+    const dv = dlvOf(r.name, l?.name), pr = prOf.get(r.name) || (dv && recordPr(dv.d)) || null, landed = landedAt(dv, tip.sha), dropped = droppedOf(r.name, tip.sha);
+    const f = { merged: r.merged, live: live1, lane: lane && lane.state !== 'gone' ? lane : null, lost, landed, dropped, done: lr?.end?.outcome === 'done', dlv: !!dv, last: tip.last };
     const s = branchState(f, { now, staleDays });
     return { name: r.name, kind: 'branch', where: r.local && r.remote ? 'both' : r.local ? 'local' : 'remote', diverged: !!(r.local && r.remote && r.local.sha !== r.remote.sha),
       tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how,
       worktree: wt ? { path: wt.path, dirty: wt.dirty, missing: wt.missing, primary: wt.primary, head: wt.head } : null, lane, run: runBrief(lr || wr),
       dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? null, url: pr.url ?? null } : null,
-      live: liveOf(lrs)?.id ?? null, dropped: droppedOf(r.name, tip.sha), ...s };
+      live: liveOf(lrs)?.id ?? null, dropped, ...s };
   });
   // detached worktrees (merge worktrees under state/<p>/mq, a hand checkout): one row each, with the run that used it
   for (const w of facts.worktrees.filter(x => !x.branch)) {
@@ -464,13 +466,13 @@ export const viewKeysA = async (facts, items) => new Map(await Promise.all([...v
 /** the branchesView calls that built rows (a fold with no branches.json builds none): the dashboard's memo tests count them */
 export const viewCounts = { builds: 0 };
 
-// the owner's row actions: only what cannot lose unmerged work (a merged branch, a clean worktree); none while a run uses the row
+// the owner's row actions: only what cannot lose unmerged work (a merged branch, a clean worktree); none while a run uses the row, and no way on for work ruled dropped
 function actsOf(x, facts) {
   const busy = x.state === 'in progress', acts = [];
   if (x.kind === 'branch' && x.merged && !x.worktree && !busy && x.pr?.state !== 'open') acts.push('delete');
   if (x.worktree && !x.worktree.primary && !x.worktree.missing && x.worktree.dirty === 0 && !busy) acts.push('rmwt');
-  if (x.kind === 'branch' && !x.merged && x.where !== 'local' && !x.pr && facts.github) acts.push('pr');
-  if (x.kind === 'branch' && !x.merged && !x.lane && !x.dlv) acts.push('adopt');
+  if (x.kind === 'branch' && !x.merged && !x.dropped && x.where !== 'local' && !x.pr && facts.github) acts.push('pr');
+  if (x.kind === 'branch' && !x.merged && !x.dropped && !x.lane && !x.dlv) acts.push('adopt');
   return acts;
 }
 /** the GitHub page that opens a PR for a branch (the owner creates it there; Norn sends nothing) */
