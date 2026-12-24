@@ -39,12 +39,14 @@ function writeGate(state, g) { atomicWrite(gateFile(state), JSON.stringify(g, nu
  * gate verdict it ran on (piece 3 backoff: a woken check-in stores quiet_n 0); mail = the verdict's mailFacts (open mail only: small);
  * due = the time the next one keeps, a skip has it too (tick.mjs: the end of the verdict's wait + the tick that finds it over): what the dashboard says */
 export function noteCheckin(state, { run, start, live = {}, budget = {}, forced = false, quiet_n = 0, mail = [], due = null }) {
-  const paused_at = readGate(state)?.paused_at;
-  writeGate(state, { ...(paused_at ? { paused_at } : {}), run, start, live, caps: capsOf(budget), forced: !!forced, quiet_n: forced ? quiet_n : 0, mail, last: { ts: start, verdict: 'checkin', due } });
+  const { paused_at, scheduled_at } = readGate(state) ?? {};
+  writeGate(state, { paused_at, scheduled_at, run, start, live, caps: capsOf(budget), forced: !!forced, quiet_n: forced ? quiet_n : 0, mail, last: { ts: start, verdict: 'checkin', due } });
 }
 export function noteSkip(state, why, due = null) {
   writeGate(state, { ...readGate(state), last: { ts: new Date().toISOString(), verdict: 'skip', why, due } });
 }
+/** a tick of the scheduler came: the interval in machine.json does not say that one does, it stays there without a scheduler (norn setup --no-scheduler, norn sched remove) */
+export const noteScheduled = state => writeGate(state, { ...readGate(state), scheduled_at: new Date().toISOString() });
 /** the due time in a gate file's text (noteCheckin, noteSkip); null = not known: no tick yet, or its last one could not say */
 export const dueIn = text => { try { return JSON.parse(text)?.last?.due ?? null; } catch { return null; /* no gate file yet, or a torn one: the next tick writes it */ } };
 /** META-CHECKIN-DIET R1: a debounce tick is spawned for `until` (one per window; the next check-in clears it) */

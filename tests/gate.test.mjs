@@ -389,7 +389,7 @@ test('tick: the gate\'s forced / quiet_n reach the next baseline (gate.json), an
   const p = { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } };
   const budget = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^﻿/, ''));
   const clock = new Date(), o = { project: p, machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') }, scheduler: { interval_min: 15 } }, budget: { ...budget, calib_time_utc: clock.toISOString(), checkin_max_quiet_min: 0 },
-    budgetFile: path.join(t, 'budget.json'), reason: 'test', dry: true, hbMs: 100, staleMs: 3000, fakeMs: 100, now: () => clock };
+    budgetFile: path.join(t, 'budget.json'), reason: 'schedule', dry: true, hbMs: 100, staleMs: 3000, fakeMs: 100, now: () => clock };
   const done = id => { for (let i = 0; i < 1200; i++) { if (loadState(state).items[id]?.state === 'exited' && settled(loadState(state).items[id])) return; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } throw new Error('timeout'); };
   const G = () => JSON.parse(fs.readFileSync(gateFile(state), 'utf8'));
   // the baseline check-in started an hour ago (a real forced tick): a forced verdict never hangs on 'now > start' within the same
@@ -410,6 +410,10 @@ test('tick: the gate\'s forced / quiet_n reach the next baseline (gate.json), an
   assert.match(tick({ ...o, budget: B1 }).msg, /skip: no change since RUN-3/); assert.equal(due(), -60 + 90 + 16, 'a skip: the window of the check-in an hour ago ends in 30 minutes');
   assert.match(tick({ ...o, budget: { ...B1, checkin_gate: false } }).msg, /check-in RUN-4 .*gate off/); done('RUN-4'); assert.equal(due(), 0 + 16, 'no gate: the next tick runs one');
   tick({ ...o, machine: { claude: o.machine.claude }, budget: B1 }); assert.equal(G().last.due, null, 'how often the scheduler ticks is not known: no time is named');
+  // machine.json holds an interval without a scheduler too (norn setup --no-scheduler, norn sched remove): one tick by hand named a time that nothing kept
+  const byHand = () => { tick({ ...o, reason: 'manual', budget: B1 }); return G().last.due; };
+  assert.notEqual(byHand(), null, 'by hand, minutes after a scheduled one: the next of those keeps it');
+  fs.writeFileSync(gateFile(state), JSON.stringify({ ...G(), scheduled_at: new Date(Date.now() - 31 * 60000).toISOString() })); assert.equal(byHand(), null, 'no scheduled tick for two intervals');
 });
 
 // a helper's end belongs to its parent (the parent reads its answer), so a check-in that only reviews one acted on nothing and the

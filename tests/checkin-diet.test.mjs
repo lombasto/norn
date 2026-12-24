@@ -144,7 +144,7 @@ test('tick: the debounce window folds 3 run ends into ONE check-in (one delayed 
   const f = tickFixture({ checkin: { debounce_min: 5 } });
   const ws = [f.live({ lane: 'a' }), f.live({ lane: 'b' }), f.live({ lane: 'c' })];
   assert.match(tick(f.o).msg, /check-in RUN-4 /); f.done('RUN-4');
-  const spawned = [], o = { ...f.o, machine: { ...f.o.machine, scheduler: { interval_min: 15 } }, spawnTick: a => spawned.push(a) };
+  const spawned = [], o = { ...f.o, reason: 'schedule', machine: { ...f.o.machine, scheduler: { interval_min: 15 } }, spawnTick: a => spawned.push(a) };
   for (const w of ws) {
     f.fin(w.id, 'stopped');
     const r = tick(o);

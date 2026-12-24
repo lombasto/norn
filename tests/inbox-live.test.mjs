@@ -266,7 +266,8 @@ test('dashboard: /api/inbox says per waiting question who answers - nobody yet, 
     assert.equal(replyPhase(x.c.reply, Date.now(), x.ib.stale_ms).phase, 'stalled');
     await recordAsync(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 1, outcome: 'crash' } });
     fs.writeFileSync(path.join(f.root, 'local', 'machine.json'), JSON.stringify({ scheduler: { interval_min: 15 } }));
-    x = await card(); assert.equal(Date.parse(x.c.reply.due) - Date.parse(r.ts), 15 * 60000, 'the message wakes the next tick');
+    x = await card(); assert.equal(x.c.reply.due, null, 'an interval in machine.json is no tick: none has come from a scheduler');
+    fs.writeFileSync(path.join(f.pa.state, 'checkin-gate.json'), JSON.stringify({ scheduled_at: iso(Date.now()) })); x = await card(); assert.equal(Date.parse(x.c.reply.due) - Date.parse(r.ts), 15 * 60000, 'the message wakes the next tick');
     fs.writeFileSync(path.join(f.pa.state, 'PAUSED'), 'checkins\n');
     x = await card();
     assert.equal(x.c.reply.run, null); assert.match(x.c.reply.why, /paused/i); assert.equal(x.c.reply.due, null, 'a paused project has no next check-in: the line said "check-ins are paused, next check-in due 19:15"');

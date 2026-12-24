@@ -30,7 +30,7 @@ import { limitRefusal, openLimits } from './limitgate.mjs';
 import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, lockRecord, deadHolder, holderWords, mendLogs, refreshViews } from './records.mjs';
 import { idNum } from './nid.mjs';
 import { LIVE } from './runchain.mjs';
-import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
+import { checkinGate, noteCheckin, noteScheduled, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
 import { MACHINE_DEFAULTS, capText, syncPolicy, withDefaults, checkinSeat } from './policy.mjs';
@@ -847,8 +847,10 @@ function tickPass(o, g = {}) {
       quiet: fs.existsSync(quietFlag(p)) };
     const gate = checkinGate({ state, budget: B, policy: p.policy, live, probes: gateProbes(p, machine), levelOf: lane => laneLevel(cp, lane), ...(o.now ? { now: o.now() } : {}) });
     // the time the page names is one that is kept: only a tick asks the gate, so a wait is found over at the first tick after its end, and a tick works
-    // a minute or two before it asks. The end alone was "due since" for the last quarter of an hour of every quiet window
-    const every = machine.scheduler?.interval_min, by = end => (every > 0 ? new Date(Date.parse(end) + (every + 1) * 60000).toISOString() : null);
+    // a minute or two before it asks. The end alone was "due since" for the last quarter of an hour of every quiet window.
+    // No scheduled tick within two intervals (none is installed): no time
+    if (o.reason === 'schedule') noteScheduled(state);
+    const every = machine.scheduler?.interval_min, comes = Date.now() - Date.parse(readGate(state)?.scheduled_at) <= 2 * every * 60000, by = end => (comes ? new Date(Date.parse(end) + (every + 1) * 60000).toISOString() : null);
     if (!gate.run) {
       noteSkip(state, gate.why, by(gate.due));
       tickLog(state, `${tag}: skip: ${gate.why}`);
