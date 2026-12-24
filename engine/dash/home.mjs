@@ -369,7 +369,7 @@ function card(e, ctx) {
       : e.undo && Number.isInteger(e.line) ? `<button data-act="undo" data-line="${e.line}" data-project="${esc(e.project ?? ctx.project)}" title="${esc(UNDO_SAID[e.undo.verb] ?? 'undo')}">${icon('undo')}Undo</button>`
       : `<button disabled title="this act has no undo verb">${icon('undo')}Undo</button>`;
     return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${at}</span></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
-    <div class="acts">${e.hold ? `<span class="hold">lane ${esc(e.hold)} held by this chat${e.until ? ` until ${fmtTime(e.until)}` : ''}</span>` : ''}${undo}</div>`; }
+    <div class="acts">${undo}</div>`; }
   if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${linePics(e.images, ctx.project, g)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card. X2d: each "open" (and a question's
   // "answer in your words" above) opens the window's inbox panel (index.html's act cw-panel), on the question when it is one
