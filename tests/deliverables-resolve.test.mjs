@@ -200,12 +200,18 @@ test('resolve: refused while somebody is at work in the branch\'s worktree: unco
   fs.writeFileSync(path.join(wt, 'notes.txt'), 'untracked\n');
   const free = ask();
   assert.equal(free.refused, undefined);
-  assert.match(fs.readFileSync(free.brief, 'utf8'), /^1\. `git status`: .* is somebody else's: leave it and end stopped\.$/m, 'a run that waited in the queue looks again');
+  assert.match(fs.readFileSync(free.brief, 'utf8'), /^1\. `git status`: .* is somebody's work, or what a run that was cut off left: leave it, say which files, and end stopped\.$/m, 'a run that waited in the queue looks again');
   assert.throws(() => g(wt, 'merge', 'main'));
   assert.match(ask().refused, busy('uncommitted changes'));
   g(wt, 'checkout', '--ours', 'README.md'); g(wt, 'add', 'README.md');
   assert.equal(g(wt, 'status', '--porcelain', '--untracked-files=no'), '');
   assert.match(ask().refused, busy('a merge under way'), 'settled to its own side, not committed yet');
+  // what a run at work there has changed is its own: "finish or drop that first" told a check-in to drop it. The door of `norn run` answers for that worktree, and names the run
+  const resolve = () => cli(['deliverables', '--project', projectFile(project(f.repo)), '--state', state, 'resolve', 'DLV-1', '--dry', '--executor', 'fake']);
+  assert.equal(resolve().code, 3);
+  record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', lane: 'c', worktree: wt, stage: 'S2' } }, { views: false });
+  const r = resolve();
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /norn run --executor fake --lane c /);
 });
 
 function projectFile(p) {

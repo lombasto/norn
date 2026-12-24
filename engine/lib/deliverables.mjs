@@ -896,9 +896,9 @@ function noResolve(id, row, cfg) {
  * A DONE deliverable that conflicts with main, or is more than resolve_behind commits behind, gets a ready resolve brief and the
  * `norn run` argv that dispatches it (its own worktree, one writer, --queue). Native-touching branches are refused: controller /
  * door work. Returns { refused } | { id, why, brief, notes, worktree, create_worktree, run (argv after `meta`) }.
- * opts: { project, nowMs, git, executor (default claude) }
+ * opts: { project, nowMs, git, executor (default claude), atWork (lane) -> the live run that writes there (runs.mjs laneWriter) | null }
  */
-export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.now(), git = makeGit(), executor = 'claude' } = {}) {
+export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.now(), git = makeGit(), executor = 'claude', atWork = () => null } = {}) {
   const cfg = deliverableConfig(project);
   const row = deliverablesView({ stateDir, project, now: nowMs, git }).rows.find(r => r.id === id);
   const none = noResolve(id, row, cfg);
@@ -908,7 +908,8 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
   const { lane } = row;
   const wt = resolveWorktree(row.repo, row.branch, lane, git);
   if (wt.inMain) return { refused: `${id} ${row.branch} is checked out in the main checkout ${row.repo}: a resolve run needs its own worktree` };
-  const open = wt.exists && openWork(args => git(wt.path, args, { allowFail: true }));   // the merge queue asks for this run by itself: its worker would settle and commit over what a person began there
+  // the merge queue asks for this run by itself: its worker would settle and commit over what a person began there. A run at work there is named by the door of `norn run`, and its changes are its own
+  const open = wt.exists && !atWork(lane) && openWork(args => git(wt.path, args, { allowFail: true }));
   if (open) return { refused: `${id} ${row.branch}: ${open} in its worktree ${wt.path}: finish or drop that first` };
   const mainSha = (git(row.repo, ['rev-parse', '--verify', '--quiet', cfg.main], { allowFail: true }) || '').trim();
   const tag = `${String(row.tip).slice(0, 7)}-${mainSha.slice(0, 7)}`;
@@ -930,7 +931,7 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
     `Merge rehearsal (git merge-tree --write-tree ${M} <tip>): ${files.length ? 'conflicts in ' + files.join(', ') : 'clean'}.`,
     `YOUR worktree ${wt.path} (yours alone: one writer), on branch ${B}.`, '',
     'Do:',
-    "1. `git status`: a changed file or an open merge there is somebody else's: leave it and end stopped.",
+    "1. `git status`: a changed file or an open merge there is somebody's work, or what a run that was cut off left: leave it, say which files, and end stopped.",
     `2. \`git fetch ${R}\`, then bring the worktree to the pushed tip: \`git merge --ff-only ${R}/${B}\`.`,
     `3. \`git merge ${R}/${M}\` into the branch - a merge, not a rebase: the branch is pushed and may be consumed, so no force-push.`,
     "4. Resolve every conflicting path keeping BOTH intents (main's newer code + the branch's own change); never drop a side to make it apply.",

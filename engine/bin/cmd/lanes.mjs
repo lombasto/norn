@@ -271,7 +271,7 @@ export function deliverablesCmd(argv, env, out, err) {
     }
     if (sub === 'resolve') {   // META-DLV-R2: a ready resolve brief, dispatched through the normal `norn run` path (--queue)
       if (!id) throw new RunError('resolve needs a DLV-n');
-      const r = resolveDeliverable(state, id, { project, executor: flags.executor || 'claude' });
+      const r = resolveDeliverable(state, id, { project, executor: flags.executor || 'claude', atWork: lane => laneWriter({ state, lane }) });
       if (r.refused) return runRefusal(new RunRefused(r.refused, 3), flags.json, out);
       const argv = [...r.run, '--project', pf, '--state', state, ...(flags.json ? ['--json'] : [])];
       if (!flags.json) out(`${id}: ${r.why}; brief ${r.brief}`);
