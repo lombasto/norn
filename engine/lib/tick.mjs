@@ -714,6 +714,7 @@ function tickPass(o, g = {}) {
   ph.lap('lock');
   if (held) return { code: 0, msg: `${tag}: ${held}` };
   g.upkeep = true;   // a pass that held the lock (not paused, not locked out): tick() runs its upkeep after the lock is let go
+  if (o.reason === 'schedule') noteScheduled(state);   // before a running check-in ends this pass: it is a tick that came all the same
   try {
     // META-CATCH S1: dead runs by code, no model - recorded lost at once (machine boot after the start / supervisor gone / never
     // started), then the HANDOFF auto-resume policy relaunches them (relaunch.mjs relaunchLost); before the orphan stop, so their helpers go too
@@ -788,7 +789,7 @@ function tickPass(o, g = {}) {
     // idle lane queued by code, no owner card (a parked lane waits); never fails the tick
     if (!ph.skip('plans') && !o.dry) try { const st = loadState(state); for (const x of tickProposals(state, st.items, loadRoadmap(state), { cli: o.cli || metaCli(META_CMD), loc: [...(p.file ? ['--project', p.file] : []), '--state', state, '--as', 'launcher'] })) tickLog(state, `${tag}: plan of ${x.run} ${x.stage} on ${x.lane}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: plan stages: ${e.message}`); }
     ph.lap('plans');
-    // the generated views are rendered on every pass, as STATUS.md is: their words follow the day and this engine's rules too, not the records alone.
+    // the generated views are rendered by every pass that comes this far, as STATUS.md is: their words follow the day and this engine's rules too, not the records alone.
     // DIRECTIVES.md, six days old, called 145 orders active where STATUS.md said 115 (23 December 2026). The same text is not written again, and a
     // hand-edited file stays (the Inbox tells of it)
     const view = write => { try { write(); } catch (e) { tickLog(state, `${tag}: views: ${e.message}`); } };
@@ -849,8 +850,7 @@ function tickPass(o, g = {}) {
     // the time the page names is one that is kept: only a tick asks the gate, so a wait is found over at the first tick after its end, and a tick works
     // a minute or two before it asks. The end alone was "due since" for the last quarter of an hour of every quiet window.
     // No scheduled tick within two intervals (none is installed): no time
-    if (o.reason === 'schedule') noteScheduled(state);
-    const every = machine.scheduler?.interval_min, comes = Date.now() - Date.parse(readGate(state)?.scheduled_at) <= 2 * every * 60000, by = end => (comes ? new Date(Date.parse(end) + (every + 1) * 60000).toISOString() : null);
+    const every = machine.scheduler?.interval_min, comes = Date.now() - Date.parse(readGate(state)?.scheduled_at) <= 2 * every * 60000, by = end => (comes && end ? new Date(Date.parse(end) + (every + 1) * 60000).toISOString() : null);
     if (!gate.run) {
       noteSkip(state, gate.why, by(gate.due));
       tickLog(state, `${tag}: skip: ${gate.why}`);

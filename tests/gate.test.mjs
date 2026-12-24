@@ -414,6 +414,7 @@ test('tick: the gate\'s forced / quiet_n reach the next baseline (gate.json), an
   const byHand = () => { tick({ ...o, reason: 'manual', budget: B1 }); return G().last.due; };
   assert.notEqual(byHand(), null, 'by hand, minutes after a scheduled one: the next of those keeps it');
   fs.writeFileSync(gateFile(state), JSON.stringify({ ...G(), scheduled_at: new Date(Date.now() - 31 * 60000).toISOString() })); assert.equal(byHand(), null, 'no scheduled tick for two intervals');
+  tick({ ...o, budget: { ...B1, checkin_max_quiet_min: 'x' } }); assert.equal(G().last.due, null, 'a window that is no number (budget.json edited by hand): no time, and the tick goes on');
 });
 
 // a helper's end belongs to its parent (the parent reads its answer), so a check-in that only reviews one acted on nothing and the

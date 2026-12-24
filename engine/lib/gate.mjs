@@ -243,7 +243,7 @@ const quietOf = (g, E, maxQ, capQ) => {
  */
 export function checkinGate(o) {
   const B = o.budget || {}, now = (o.now || new Date()).getTime(), maxQ = Number(B.checkin_max_quiet_min ?? GATE_DEFAULTS.checkin_max_quiet_min), capQ = Number(B.checkin_quiet_max_min ?? GATE_DEFAULTS.checkin_quiet_max_min);
-  const after = (from, min) => new Date(from + min * 60000).toISOString(), due = after(now, maxQ);
+  const after = (from, min) => { const d = new Date(from + min * 60000); return Number.isFinite(d.getTime()) ? d.toISOString() : null; }, due = after(now, maxQ);   // null: a window that is no number
   const g = readGate(o.state), { mail, fresh } = mailNews(o, g, now);
   if ((B.checkin_gate ?? GATE_DEFAULTS.checkin_gate) === false) return { run: true, why: 'gate off', mail, due: after(now, 0) };
   if (!g?.run || !g.start) return { run: true, why: 'no earlier check-in seen by the gate', mail, due };
