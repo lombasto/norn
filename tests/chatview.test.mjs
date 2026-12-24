@@ -498,6 +498,14 @@ test('an idle stop with nothing said since is ONE row that says what the head sa
     if (head) assert.equal(chatState(states.at(-1)), head, `the head after ${l.kind}`);
   }
 });
+test('a done card offers Undo until the feed says what became of its run, then says that; the card of another project with the same line number does not', async () => {
+  const card = { ts: T(1), kind: 'done', title: 'RUN-7 queued', lines: ['QUEUED RUN-7 lane x position 1'], undo: { verb: 'stop', run: 'RUN-7' } }, drawn = [], h = mk([card], { added: (li, e, again) => { if (again) drawn.push(e.key); } });
+  const row = () => { const li = rows(h.ol).find(c => c.dataset.key === 'c0'); return [/data-act="undo"/.test(li.innerHTML), li.innerHTML.replace(/<[^>]+>/g, '').includes('RUN-7 started as RUN-9')]; }, ran = { key: 'rRUN-9', ts: T(5), cat: 'run', kind: 'run-start', run: 'RUN-9' };
+  await h.view.open('p'); h.view.side([], {}); assert.deepEqual(row(), [true, false], 'queued');
+  h.view.side([ran], { 0: 'RUN-7 started as RUN-9' }); assert.deepEqual(row(), [false, true], 'started'); assert.deepEqual(drawn, ['c0']);
+  h.view.side([ran], { 0: 'RUN-7 started as RUN-9' }); assert.deepEqual(drawn, ['c0'], 'the same words draw nothing');
+  await h.view.open('q'); assert.deepEqual([row(), rows(h.ol).map(li => li.dataset.key)], [[true, false], ['c0']], 'the other project: nothing of the first one\'s feed, its runs neither');
+});
 test('S10b (v) a failed turn line (not interrupted) and a stop at exit read once; an interrupted turn, an ok turn and an idle stop none', async () => {
   for (const [l, n] of [[{ kind: 'turn', ok: false }, 1], [{ kind: 'turn', ok: false, subtype: 'interrupted' }, 0], [{ kind: 'turn', ok: true }, 0], [{ kind: 'stop', why: 'exit', code: 1 }, 1], [{ kind: 'stop', why: 'idle', code: 0 }, 0]]) {
     const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });

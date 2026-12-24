@@ -128,6 +128,15 @@ test('B12 the act buttons each lead with an <svg: Approve once and Deny (live, d
   assert.notEqual(reloadBtn.match(/<svg[^]*<\/svg>/)[0], retryBtn('x').match(/<svg[^]*<\/svg>/)[0], 'Reload is not the Retry icon');
 });
 
+// "DONE RUN-2029 queued ... position 1" with an Undo and no time stood for a run that had started three hours later and merged that day
+test('a done card has its time, and its Undo goes once its run started: the card says as what', () => {
+  const e = { key: 'c4', ts: T(2), cat: 'chat', kind: 'done', title: 'RUN-2029 queued', lines: ['QUEUED RUN-2029 lane x position 1'], undo: { verb: 'stop', run: 'RUN-2029' }, line: 4 };
+  const card = ctx => threadRow(e, { project: 'p', ...ctx }), words = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(words(card()), `DONE RUN-2029 queued ${fmtTime(T(2))} QUEUED RUN-2029 lane x position 1 Undo`); assert.match(card(), /data-act="undo" data-line="4"/);
+  const over = card({ gone: { 4: 'RUN-2029 started as RUN-2046' } });
+  assert.equal(words(over), `DONE RUN-2029 queued ${fmtTime(T(2))} QUEUED RUN-2029 lane x position 1 RUN-2029 started as RUN-2046`); assert.doesNotMatch(over, /<button/); assert.match(over, /data-rid="RUN-2046"/, 'the run opens from there');
+});
+
 // controller-window E1b: a wake's lines in the thread - his words it carried (qsay, on that question) and one thin "Norn told the controller" row
 test('E1b a wake draws his thread words on their question and one thin row "Norn told the controller: ..." (cat chat, kind norn-event)', () => {
   const ev = homeEvents({ thread: [

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
-import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatDir, showRoots, chatReadSettings, chatTools, READ_LINES, READ_CHARS, READ_BYTES, SEARCH_FILE_BYTES, HIT_CHARS } from '../engine/lib/chatact.mjs';
+import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, emit, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatDir, showRoots, chatReadSettings, chatTools, READ_LINES, READ_CHARS, READ_BYTES, SEARCH_FILE_BYTES, HIT_CHARS } from '../engine/lib/chatact.mjs';
 import { createChat, readThread, newsBlock } from '../engine/lib/chat.mjs';
 import { sendMail, checkMail, loadMail } from '../engine/lib/mail.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
@@ -255,6 +255,24 @@ test('C3 endpoints: POST /api/chat/approve and /api/chat/undo - token-guarded bu
     assert.equal((await f.post('/api/chat/undo', { project: P, line: done.line })).status, 409);
     const after = (await f.get(`/api/home?project=${P}`)).data.events.find(e => e.line === done.line);
     assert.equal(after.undone, true);
+  } finally { await f.done(); }
+});
+
+// three cards of queued runs offered Undo for days: the runs had started under other ids and merged, and a tap could only be refused
+test('a done card\'s Undo: GET /api/home says what became of each run or order it can no longer take back, and a tap is refused in the same words', async () => {
+  const f = await fixture();
+  try {
+    const s = f.pa.state, P = f.pa.name, R = e => record(s, e, { views: false }).id, run = ev => R({ kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'x' } });
+    const order = () => R({ kind: 'directive', ev: 'create', by: 'owner', data: { text: 'small commits', via: 'chat' } }), [q1, q2, q3, q4] = Array.from({ length: 4 }, () => run('queue')), [d1, d2, d3] = [order(), order(), order()];
+    for (const undo of [q1, q2, q3, q4].map(id => ({ verb: 'stop', run: id })).concat([d1, d2, d3].map(id => ({ verb: 'revoke', id })), { verb: 'requeue', run: q4, from: q2 })) emit(s, { kind: 'done', title: undo.from ?? undo.run ?? undo.id, lines: [], undo });
+    const home = async () => (await f.get(`/api/home?project=${P}`)).data, first = await home(), line = id => first.events.find(e => e.kind === 'done' && e.title === id && !e.undo.from).line, again = first.events.find(e => e.undo?.from).line;
+    assert.deepEqual(first.gone, {}, 'each run is queued and each order binds: every Undo works');
+    const next = run('start'); R({ kind: 'run', ev: 'fill', id: q1, by: 'launcher', data: { next } }); R({ kind: 'run', ev: 'withdraw', id: q2, by: 'controller', data: { why: 'new conditions', intent: { kind: 'superseded', run: q4 }, next: q4 } });
+    R({ kind: 'run', ev: 'withdraw', id: q3, by: 'controller', data: { why: 'not needed', intent: { kind: 'withdrawn' } } }); R({ kind: 'directive', ev: 'revoke', id: d1, by: 'owner', data: {} }); R({ kind: 'directive', ev: 'supersede', id: d2, by: 'owner', data: { by: d3, why: 'said again' } });
+    const said = [[q1, `${q1} started as ${next}`], [q2, `${q2} was queued again as ${q4}`], [q3, `${q3} is withdrawn`], [d1, `${d1} is revoked`], [d2, `${d2} was replaced by ${d3}`]];
+    assert.deepEqual((await home()).gone, Object.fromEntries(said.map(([id, w]) => [line(id), w])), 'q4 waits still, d3 binds still');
+    for (const [id, w] of said) { const u = await f.post('/api/chat/undo', { project: P, line: line(id) }); assert.deepEqual([u.status, u.data.error], [409, `${w}: too late to undo`]); }
+    const back = await f.post('/api/chat/undo', { project: P, line: again }); assert.match(back.data.error, new RegExp(`^${q4}: its queue spec is missing`), 'q4 waits still: its re-queue is tried (this one was planted without a spec)');
   } finally { await f.done(); }
 });
 

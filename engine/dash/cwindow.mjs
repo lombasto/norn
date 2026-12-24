@@ -226,7 +226,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const my = ++fSeq, p = proj; fOut = true; let d = null;
     try { d = await home(p); } catch (e) { if (my === fSeq) fail(e); }
     if (my !== fSeq) return; fOut = false;
-    if (d && p === proj && hosting) { fed = d.status ?? null; approvals = Number(d.approvals) || 0; conv.side(d.events ?? []); conv.status(d.status); paint(); headPaint(); slash(); }   // a "/" typed before the first feed: the menu gets the session's commands
+    if (d && p === proj && hosting) { fed = d.status ?? null; approvals = Number(d.approvals) || 0; conv.side(d.events ?? [], d.gone ?? {}); conv.status(d.status); paint(); headPaint(); slash(); }   // a "/" typed before the first feed: the menu gets the session's commands
     if (fAgain) { fAgain = false; feed(); }
   }
   // X2b: the chat's head from the feed's status, drawn while shown and only when its markup changes; the picker open, its choice is kept

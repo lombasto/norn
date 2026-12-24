@@ -79,14 +79,14 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   root.addEventListener('keydown', e => { if (e.target !== root && e.target !== foot) return his();   // End in a row's field moves its caret
     if (e.key === 'End' && !e.shiftKey && !e.altKey) { e.preventDefault(); latest(); return; } his(); if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); });
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
-  let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
+  let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], gone = {}, seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null, asked = false, late = false, seats = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers; seats: a seat line (seatLine) came while a read was out
   const holds = s => !!(s.rolling || s.handing_off || s.queued);   // a status that says something waits: a line may have ended it
   const seatLine = l => (l.kind === 'segment' && l.why === 'takeover') || (l.kind === 'turn' && !l.ok && !['interrupted', 'tool_failed'].includes(l.subtype)) || (l.kind === 'stop' && ['exit', 'spawn'].includes(l.why));
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
-  const cx = () => ({ ...ctx(), project, filter, now: now() });
+  const cx = () => ({ ...ctx(), project, filter, now: now(), gone });
   const rowHtml = e => { const h = threadRow(e, cx()); return e.q && e.kind === 'controller' ? h.split(QWHO).join(qTag(e.q)) : h; };
   const said = e => e.kind === 'qsay' && [...rows.values()].some(r => !r.side && r.e?.kind === 'qsay' && r.e.q === e.q && r.e.text === e.text);   // a wake's line has his words
   const fromHtml = h => { const t = doc.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; };
@@ -191,8 +191,10 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     const e = { key: `t:${id}`, ts: new Date(since ?? now()).toISOString(), cat: 'chat', kind: 'tool', id, name: String(name ?? 'tool').replace(/^mcp__norn__/, ''), arg: '', since: since ?? now(), ms: null, done: false, error: false };
     liveTools.set(id, e.key); put(e, tail()); empty(); clock();
   }
-  // ---- the page's side events (runs, check-ins, merges, needs: GET /api/home's events that are not chat lines), put by their time
-  function setSide(events) {
+  // ---- the page's side events (runs, check-ins, merges, needs: GET /api/home's events that are not chat lines), put by their time; and what
+  // became of the runs and orders its done cards could undo (past, home.mjs): a card whose words changed is drawn again
+  function setSide(events, past = gone) {
+    const was = gone; gone = past; for (const { e } of [...rows.values()]) if (e.kind === 'done' && was[e.line] !== gone[e.line]) redraw(e);
     side = events.filter(e => !/^c\d+$/.test(e.key)).flatMap(e => [e, ...qRows(e)]).filter(e => !said(e));
     const want = new Set(side.map(e => e.key));
     for (const [k, r] of rows) if (r.side && !want.has(k)) { r.li.remove(); rows.delete(k); }
@@ -203,6 +205,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   }
   // ---- first load and scroll-up
   async function open(p) {
+    if (p !== project) { side = []; gone = {}; }   // the old project's: its runs stood in the new one's thread until the new feed came, its line numbers are not these
     const my = ++seq; project = p; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}`);
     const d = await loading; if (my !== seq) return; loading = null;
     fold = chatFold(); rows.clear(); liveTools.clear(); waits.clear(); stream = null; cursor = d.cursor; next = d.cursor;

@@ -365,10 +365,10 @@ function card(e, ctx) {
       : `<button class="approve" disabled title="no approval id: nothing to decide">${icon('tick')}Approve once</button><button class="deny" disabled title="no approval id: nothing to decide">${icon('close')}Deny</button>`;
     return `<div class="head">${tag('ok', 'YOUR OK')}<b class="ttl">${line(e.title, ctx)}</b>${e.id ? `<span class="spacer"></span><span class="mute small">${esc(e.id)} · ${at}</span>` : ''}</div><div class="txt">${line(e.text, ctx)}${e.command ? ` <code>${esc(e.command)}</code>` : ''}</div>
     <div class="acts">${acts}${live && fin(e.timeout_min) ? `<span class="mute">waits ${e.timeout_min} min, then denies + pings you</span>` : ''}</div>`; }
-  if (e.kind === 'done') { const undo = e.undone ? '<span class="mute">undone</span>'
+  if (e.kind === 'done') { const gone = ctx.gone?.[e.line], undo = e.undone ? '<span class="mute">undone</span>' : gone ? `<span class="mute">${line(gone, ctx)}</span>`
       : e.undo && Number.isInteger(e.line) ? `<button data-act="undo" data-line="${e.line}" data-project="${esc(e.project ?? ctx.project)}" title="${esc(UNDO_SAID[e.undo.verb] ?? 'undo')}">${icon('undo')}Undo</button>`
       : `<button disabled title="this act has no undo verb">${icon('undo')}Undo</button>`;
-    return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
+    return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${at}</span></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
     <div class="acts">${e.hold ? `<span class="hold">lane ${esc(e.hold)} held by this chat${e.until ? ` until ${fmtTime(e.until)}` : ''}</span>` : ''}${undo}</div>`; }
   if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${linePics(e.images, ctx.project, g)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card. X2d: each "open" (and a question's
@@ -383,7 +383,8 @@ const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'tak
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
 /** The thread list: one <li> per item (data-cat for the filters; hidden when the filter is another category). ctx: { project, filter, open (Set of
- * expanded check-in keys), full (Map ts -> a check-in's loaded expand), dwarves (GET /api/home's: id -> { id, name, look }) } */
+ * expanded check-in keys), full (Map ts -> a check-in's loaded expand), dwarves and gone (GET /api/home's: id -> { id, name, look }; a done card's thread
+ * line -> what became of its run or order, once its Undo comes too late) } */
 /** one event's row of the thread (renderThread; L3: each row the conversation view adds or redraws, chatview.mjs) */
 export function threadRow(e, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;

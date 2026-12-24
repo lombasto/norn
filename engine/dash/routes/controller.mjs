@@ -41,6 +41,12 @@ function gateOf(p, c, x, lim, auth) {
     : au ? { gated: true, cause: 'login', why: au.cls === 'vendor' ? 'its vendor refuses calls now' : loginWhy(c, x) }
     : m ? { gated: true, cause: m.cause, until: m.until, mark: true, why: m.cause === 'limit' ? limitWhy(m.until) : m.cause === 'login' ? loginWhy(c, x) : MARK_WHY[m.cause] } : {};
 }
+// a done card's Undo takes back a run that is still queued or an order that still binds: null then, else what became of it. Three cards offered it for
+// days on runs that had started under other ids and merged
+function undoGone(u, items) {
+  const id = u.run ?? u.id, i = items[id]; if (!i) return `${id} has no record`; if (i.state === (u.run ? 'queued' : 'active')) return null;
+  return i.fill ? `${id} started as ${i.fill.next}` : i.withdraw?.next ? `${id} was queued again as ${i.withdraw.next}` : i.superseded_by ? `${id} was replaced by ${i.superseded_by}` : `${id} is ${i.state}`;
+}
 
 export default cx => {
   const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv } = cx;
@@ -139,15 +145,12 @@ export default cx => {
     const items = readThread(p.state).items, l = items[line], u = l?.undo;
     if (l?.kind !== 'done' || !u) throw fail(400, `thread line ${line} is not a done card with an Undo`);
     if (items.some(x => x.kind === 'undone' && x.line === line)) throw fail(409, 'Undone already');
-    const why = `undo from the chat (thread line ${line})`, runOf = id => runsOf(st(p)).find(r => r.id === id);
-    if (u.verb === 'revoke' && /^DIR-(?:[a-z][a-z0-9]{0,15}-)?\d+$/.test(u.id)) await rec(p, { kind: 'directive', ev: 'revoke', id: u.id, by: 'dashboard', data: {} });
-    else if (u.verb === 'stop' && RUN_ID_RE.test(u.run)) {
-      const r = runOf(u.run);
-      if (r?.state !== 'queued') throw fail(409, `${u.run} is ${r?.state ?? 'gone'}: Undo withdraws only a queued run`);
-      await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: u.run, by: 'dashboard', intent: { kind: 'withdrawn' }, why });
-    } else if (u.verb === 'requeue' && RUN_ID_RE.test(u.run) && RUN_ID_RE.test(u.from)) {
-      try { await requeueRunAsync({ state: p.state, run: u.run, after: runOf(u.from)?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
-    } else throw fail(400, `no undo verb ${u.verb}`);
+    const why = `undo from the chat (thread line ${line})`, { items: recs } = st(p), run = RUN_ID_RE.test(u.run);
+    if (!(u.verb === 'revoke' ? /^DIR-(?:[a-z][a-z0-9]{0,15}-)?\d+$/.test(u.id) : u.verb === 'stop' ? run : u.verb === 'requeue' && run && RUN_ID_RE.test(u.from))) throw fail(400, `no undo verb ${u.verb}`);
+    const gone = undoGone(u, recs); if (gone) throw fail(409, `${gone}: too late to undo`);
+    if (u.verb === 'revoke') await rec(p, { kind: 'directive', ev: 'revoke', id: u.id, by: 'dashboard', data: {} });
+    else if (u.verb === 'stop') await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: u.run, by: 'dashboard', intent: { kind: 'withdrawn' }, why });
+    else try { await requeueRunAsync({ state: p.state, run: u.run, after: recs[u.from]?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
     await viewsA(p);
     (await chatOf(p)).note('undone', { line, verb: u.verb, by: 'owner' });
     return { ok: true, line, verb: u.verb };
@@ -175,6 +178,7 @@ export default cx => {
     const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
     const merges = mergeNews(mergeRoundsOf(p.state), id => s.items[id]?.data?.stage);
     const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), merges, opened: openedBy(p.state), ledger: await ledgerOf(p), needs });
+    const gone = Object.fromEntries(lines.flatMap((l, i) => { const w = l.kind === 'done' && l.undo ? undoGone(l.undo, s.items) : null; return w ? [[i, w]] : []; }));   // by thread line, of the whole thread: the window loads cards older than the events
     // home-speed S1: each dwarf of the thread once (its rows carry the id): name and look, as crew.mjs dwarfOf gives them
     const byId = new Map(runs.map(r => [r.id, r])), dwarves = {};
     for (const e of events) if (e.dwarf && !dwarves[e.dwarf]) dwarves[e.dwarf] = dwarfOf(byId.get(e.run));
@@ -214,7 +218,7 @@ export default cx => {
       ruled: items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew).slice(0, 6)
         .map(d => ({ id: d.id, text: d.data.question ? `${d.data.question}: ${d.data.choice ?? ''}` : d.data.choice ?? d.data.text ?? '', created: d.created, state: d.state })),
       orders: orders.slice(0, ORDERS_MAX).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })), orders_more: Math.max(0, orders.length - ORDERS_MAX) };
-    return { project: p.name, now: iso(), events, dwarves, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
+    return { project: p.name, now: iso(), events, gone, dwarves, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
   }
   // GET /api/file?project=&path=: an image the dashboard draws, served only from the roots norn_show may show (chatact.showDirs: the
   // project root, its state, the briefs folder, and the worktree + NOTES folder of each of its runs and lanes; shots live beside the work
