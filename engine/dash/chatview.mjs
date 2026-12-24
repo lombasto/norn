@@ -163,6 +163,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   function mark(l, r) {   // the chat's state and the turn's record
     if (l.kind === 'start' || (l.kind === 'segment' && l.why === 'handoff')) { if (holds(st) && !asked) { asked = true; late = false; rolled(); } else late = true; }
     if (seatLine(l)) { if (asked) seats = true; else { asked = true; late = false; rolled(); } }   // S8b / S10b r2: the seat or its rows may differ
+    if (l.kind === 'start' && l.warm) setState({ ...st, running: true });   // a window opened: the head's "session open" by the line that says it in the thread (a seat that chats in turns has no warm start: nothing runs between its turns)
     if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
     else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
     else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)
@@ -170,7 +171,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
       if (l.kind === 'stop') for (const k of [...waits]) unwait(k);   // the process went: what it never took shows as written (no chip that never clears)
       // W3: a line still waiting goes in next (an interrupt keeps it too): the chat stays busy until it is taken and answered
       if (waits.size) { if (l.kind !== 'interrupt') setState({ ...st, busy: true, since: now(), doing: 'thinking' }); return; }   // the stopped turn's own end, then a new start: the next turn (cwindow's one Esc per turn)
-      setState({ ...st, busy: false, since: null, doing: null });
+      setState({ ...st, busy: false, since: null, doing: null, ...(l.kind === 'stop' ? { running: false } : {}) });
       if (turn && turn.idle === undefined && turn.own !== undefined) { turn.idle = now() - turn.enter; turned(turn); turn = null; }
     }
   }

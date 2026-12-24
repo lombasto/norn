@@ -94,12 +94,16 @@ const VERDICT = v => (v.verdict === 'approve' ? 'approved' : v.why === 'timeout'
  * (chatview.mjs) each line the stream brings. fold.line(l, i) -> { add: a new event | null, update: [events changed in place] } (a verdict
  * decides its card, an undone line its done card, a result closes its tool, the next session's first usage fills its hand-off divider, the
  * turn's end closes a tool left open). One row per tool: its name, short argument, and once closed its duration (result ts - tool ts).
+ * An idle stop that is still the newest row follows the process: a window that opens starts it with no message (again: since when it is open),
+ * the next idle stop closes it again - one row, not one per window opened.
  */
 export function chatFold() {
   const cards = new Map(), dones = new Map(), dividers = new Map(), moved = new Map(), tools = new Map(), open = new Set(), none = { add: null, update: [] };   // tools: by id (its result closes it); open: every tool not closed
   const at = ts => { const v = Date.parse(ts ?? ''); return Number.isFinite(v) ? v : null; };
+  let last = null;   // the newest row
   return { line(l, i) {
-    const key = `c${i}`, add = e => ({ add: e, update: [] }), upd = (...e) => ({ add: null, update: e.filter(Boolean) });
+    const key = `c${i}`, add = (e, update = []) => { last = e ?? last; return { add: e, update }; }, upd = (...e) => ({ add: null, update: e.filter(Boolean) });
+    if (last?.kind === 'stop' && last.why === 'idle' && (l.kind === 'start' || (l.kind === 'stop' && l.why === 'idle'))) { last.again = l.kind === 'start' ? l.ts : null; return upd(last); }
     if (l.kind === 'approval') { const e = { key, ts: l.ts, cat: 'needs', kind: 'approval', id: l.id, title: l.title ?? '', text: l.text ?? '', command: l.command ?? null,
       timeout_min: l.timeout_min ?? null, expires: l.expires ?? null, state: 'pending', line: i }; cards.set(l.id, e); return add(e); }
     if (l.kind === 'verdict') { const e = cards.get(l.id); if (e) { e.state = VERDICT(l); e.cat = 'chat'; } return upd(e); }
@@ -118,9 +122,9 @@ export function chatFold() {
       const t = at(l.ts); Object.assign(e, { done: true, error: !!l.is_error, ms: e.ms ?? (t !== null && e.since !== null ? t - e.since : null) }); return upd(e); }
     if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt') { const shut = [...open]; tools.clear(); open.clear(); for (const e of shut) e.done = true;   // cut off: ended, no duration
       // The tool row shows a cross, not the result text. A turn that ended there has no stop line of its own.
-      if (l.kind === 'turn' && l.subtype === 'tool_failed') return { add: { key, ts: l.ts, cat: 'chat', kind: 'stop', error: l.error }, update: shut };
+      if (l.kind === 'turn' && l.subtype === 'tool_failed') return add({ key, ts: l.ts, cat: 'chat', kind: 'stop', error: l.error }, shut);
       const own = l.kind === 'interrupt' ? { key, ts: l.ts, cat: 'chat', kind: 'interrupt' } : l.kind === 'stop' && l.why !== 'handoff' ? { key, ts: l.ts, cat: 'chat', kind: 'stop', why: l.why ?? null, code: l.code ?? null } : null;   // L2: the owner's Stop
-      return { add: own, update: shut }; }
+      return add(own, shut); }
     // RM-b-106 S3: a takeover is ONE divider - its hand-off's done line lends it the file, its segment line is not drawn
     if (l.kind === 'handoff' && l.phase === 'done' && l.takeover) { moved.set(l.n, l.file ?? null); return none; }
     if (l.kind === 'takeover') { const c = l.carried || {}, n = l.handoff ?? null;
@@ -338,7 +342,7 @@ function card(e, ctx) {
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${link} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop' && e.error) return `<span class="line bad">${esc(e.error)} · ${at}</span>`;
-  if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
+  if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? `idle - stopped; ${e.again ? `session open again since ${fmtTime(e.again)}` : 'the next message resumes it'}` : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
   if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.entry)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
     + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.entry), ctx, g)}</div></details>`;
   if (e.kind === 'run-start') { const w = [e.executor, SHORT(e.model), e.effort].filter(Boolean).join(' · '); return runLine(e, ctx, 'dot', esc(w), w); }

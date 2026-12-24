@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createChatView } from '../engine/dash/chatview.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 import { chatState } from '../engine/dash/home.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -483,6 +484,19 @@ test('S13 a failed tool ends the turn with one escaped reason line, live and on 
     assert.equal(h.ol.innerHTML.split('No one can approve').length, 2);
   }
   assert.equal(r.live(), ''); assert.deepEqual(r.reads, []);
+});
+// a window that opens on a sleeping chat starts its process with no message: under the row "chat idle - stopped; the next message resumes it" the
+// head said "session open", and each such start with its idle stop left one more row
+test('an idle stop with nothing said since is ONE row that says what the head says: open again after a start, stopped after the next idle stop; words said meanwhile end it', async () => {
+  const seen = [{ ts: T(1), kind: 'owner', text: 'hello' }, { ts: T(2), kind: 'turn', ok: true }], states = [], live = mk([...seen], { state: s => states.push(s) }); await live.view.open('p'); live.view.status({ busy: false, running: true });
+  const idle = s => ({ ts: T(s), kind: 'stop', why: 'idle', code: 0 }), start = s => ({ ts: T(s), kind: 'start', warm: true }), at = s => fmtTime(T(s));
+  const stopped = s => `chat idle - stopped; the next message resumes it · ${at(s)}`, open = s => `chat idle - stopped; session open again since ${at(s)} · ${at(900)}`;
+  for (const [l, said, head] of [[idle(900), [stopped(900)], 'idle'], [start(9000), [open(9000)], 'session open'], [idle(9900), [stopped(900)], 'idle'], [start(20000), [open(20000)], 'session open'],
+    [{ ts: T(20010), kind: 'owner', text: 'again' }, [open(20000)], null], [{ ts: T(20020), kind: 'turn', ok: true }, [open(20000)], 'session open'], [idle(21000), [open(20000), stopped(21000)], 'idle']]) {
+    seen.push(l); live.view.event({ project: 'p', i: seen.length - 1, line: l }); const saved = mk([...seen]); await saved.view.open('p');
+    for (const [h, how] of [[live, 'live'], [saved, 'on reload']]) assert.deepEqual(rows(h.ol).filter(li => li.classList.contains('ev-stop')).map(li => li.innerHTML.replace(/<[^>]+>/g, '')), said, `${l.kind} at ${at((Date.parse(l.ts) - Date.parse(T(0))) / 1000)}, ${how}`);
+    if (head) assert.equal(chatState(states.at(-1)), head, `the head after ${l.kind}`);
+  }
 });
 test('S10b (v) a failed turn line (not interrupted) and a stop at exit read once; an interrupted turn, an ok turn and an idle stop none', async () => {
   for (const [l, n] of [[{ kind: 'turn', ok: false }, 1], [{ kind: 'turn', ok: false, subtype: 'interrupted' }, 0], [{ kind: 'turn', ok: true }, 0], [{ kind: 'stop', why: 'exit', code: 1 }, 1], [{ kind: 'stop', why: 'idle', code: 0 }, 0]]) {
