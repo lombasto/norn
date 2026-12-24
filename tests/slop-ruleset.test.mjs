@@ -59,8 +59,9 @@ test('row 2b: a rule that gives its kinds of finding levels of their own says th
   assert.deepEqual(pick('K4'), all('BLOCK (tests-only export WARN)'));
   assert.deepEqual(pick('LJ').slice(0, 3), all('WARN (8 kinds BLOCK)').slice(1));
   assert.match(rows.get('LJ').levels, /^WARN \(no-unused-vars, .*no-console, .*parse, config-changed BLOCK\)$/);
-  const line = (id, patch) => { const d = mkTmp('slop-2b-'); putIn(d, { 'rules/slop/overrides.json': JSON.stringify({ [id]: patch }) }); return byId(ruleTable({ projectDir: d })).get(id).levels; };
+  const line = (id, patch, copy = null) => { const d = mkTmp('slop-2b-'); putIn(d, { 'rules/slop/overrides.json': JSON.stringify({ [id]: patch }) }); return byId(ruleTable({ projectDir: d, copy })).get(id).levels; };
   assert.equal(line('LR', { level: 'WARN' }), 'BLOCK (no-evidence WARN) built-in, WARN here, BLOCK (no-evidence WARN) on the PR job');
+  assert.equal(line('LR', { level: 'WARN' }, renderRulesCopy({ LR: { level: 'WARN' } }, {})), 'BLOCK (no-evidence WARN) built-in, WARN here, WARN on the PR job', 'the published copy carries it');
   assert.equal(line('K4', { level: 'TREND' }), 'BLOCK (tests-only export WARN) built-in, TREND here, BLOCK (tests-only export WARN) on the PR job', 'an export only tests use too');
   assert.equal(line('K4', { shadow: true }), 'BLOCK (tests-only export WARN) built-in, BLOCK (tests-only export WARN) watch here, BLOCK (tests-only export WARN) on the PR job');
   assert.match(line('LJ', { level: 'WARN' }), /^WARN \(no-unused-vars, .*config-changed BLOCK\) built-in, WARN here, WARN \(8 kinds BLOCK\) on the PR job$/);
@@ -262,6 +263,7 @@ test('S2: each row of Slop > Rules carries its Change - the other states and lev
   const row = id => { const s = all.slice(all.indexOf(`id="slop-rule-${id}"`)); return s.slice(0, s.indexOf('</tr>')); }, offers = id => [...row(id).matchAll(/data-level="(\w+)"/g)].map(m => m[1]);
   assert.deepEqual(['LR', 'LP', 'K2', 'LJ', 'K1'].map(id => [id, ...offers(id)]), [['LR', 'BLOCK', 'WARN', 'TREND', 'LIST'], ['LP', 'WARN', 'TREND', 'LIST'], ['K2', 'WARN', 'TREND', 'LIST'], ['LJ', 'BLOCK', 'TREND', 'LIST', 'none'], ['K1', 'BLOCK', 'TREND', 'LIST']]);
   assert.match(row('LJ'), /data-level="none">the file&#39;s own levels</);
+  assert.match(all, /Its level is the one its findings get; brackets name the kinds of finding with another level\./, 'the table\'s help reads the brackets');
   assert.deepEqual(['K2', 'LR'].map(id => row(id).replace(/<details[^]*/, '').replace(/^[^]*<\/td>/, '').replace(/<[^>]+>/g, '').trim()), ['BLOCK', 'BLOCK (no-evidence WARN)'], 'an unpatched row says its level once');
 });
 
@@ -287,6 +289,9 @@ test('S4 row 1: a check with no project folder runs the copy at the merge base -
   assert.deepEqual(pub('P-retired'), ['BLOCK'], 'a P- rule of the copy runs with no project folder');
   const self = copyRepo({ 'docs/guide.md': '# Guide\n' }, { ...head, 'slop-rules.json': copy }), own = found(self);
   assert.deepEqual([own('K1'), own('P-retired')], [['BLOCK'], []], 'a copy the branch adds counts once it is on the merge base, not before');
+  const lint = (run, side) => (run.tool === 'eslint' && side === 'head' ? JSON.stringify([{ filePath: 'a.mjs', messages: [{ ruleId: 'no-console', line: 1, column: 1, message: 'Unexpected console statement.' }] }]) : NO_TOOL(run));
+  const lj = found(copyRepo({ 'slop-rules.json': renderRulesCopy({ LJ: { level: 'WARN' } }, {}), 'a.mjs': 'export {};\n' }, { 'a.mjs': 'console.log(1);\n' }), { tool: lint });
+  assert.deepEqual(lj('LJ/no-console'), ['WARN'], 'a level in the copy is the level of every finding of its rule, one its file gives BLOCK too');
   const folder = found(self, { projectDir: PROJ });
   assert.deepEqual([folder('K1'), folder('P-retired')], [['BLOCK'], ['BLOCK']], 'with a project folder the folder is the source');
 });
