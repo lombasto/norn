@@ -36,6 +36,7 @@ import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { tokensOf, TOKEN_METHOD } from './tokens.mjs';
+import { localDay, localMidnight } from './clock.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ENGINE = path.join(HERE, '..');
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -285,14 +286,14 @@ function indexLines(rows, root) {
 const idOf = p => createHash('sha1').update(key(p)).digest('hex').slice(0, 10);
 
 // ---------- sessions + daily cost ----------
-/** the sessions of project p on UTC day (YYYY-MM-DD) from runs.jsonl (every run that started) + the chat thread's process starts:
+/** the sessions of project p on one day of this PC (YYYY-MM-DD) from runs.jsonl (every run that started) + the chat thread's process starts:
  * [{ run?, kind: worker | checkin | chat, family, executor, agent, tick }] */
-export function sessionsOn(state, p, day = new Date().toISOString().slice(0, 10)) {
+export function sessionsOn(state, p, day = localDay(Date.now())) {
   const out = [];
   const items = loadState(state).items;
   const cliFam = ADAPTERS.cli.instructions || {};
   for (const it of Object.values(items)) {
-    if (it.kind !== 'run' || it.history?.[0]?.ev !== 'start' || String(it.created).slice(0, 10) !== day) continue;
+    if (it.kind !== 'run' || it.history?.[0]?.ev !== 'start' || localDay(it.created) !== day) continue;
     const d = it.data || {}, ex = d.executor || 'claude', entry = p?.executors?.[ex];
     let fam = harnessOf(ex, entry) ?? (entry?.preset || entry?.exe ? 'cli' : null);
     if (fam === 'fake' || !fam) continue;   // the test double loads nothing
@@ -303,7 +304,7 @@ export function sessionsOn(state, p, day = new Date().toISOString().slice(0, 10)
   for (const l of (readText(threadFile(state)) || '').split('\n')) {
     let j; try { j = JSON.parse(l); } catch { continue; }
     if (j?.kind === 'segment') segEx.set(j.n, j.executor);
-    if (j?.kind === 'start' && String(j.ts).slice(0, 10) === day) { const ex = segEx.get(j.seg) ?? null; out.push({ kind: 'chat', family: ex && harnessOf(ex, p?.executors?.[ex]), executor: ex, agent: null, tick: null }); }
+    if (j?.kind === 'start' && localDay(j.ts) === day) { const ex = segEx.get(j.seg) ?? null; out.push({ kind: 'chat', family: ex && harnessOf(ex, p?.executors?.[ex]), executor: ex, agent: null, tick: null }); }
   }
   return out;
 }
@@ -437,12 +438,13 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
 }
 
 // ---------- the view (dashboard / CLI / MCP) ----------
-/** the mean loads per day of each row over the 7 UTC days before now's day: Map id -> { loads, byRole { worker | checkin | chat: n } } */
+/** the mean loads per day of each row over the 7 days before now's day: Map id -> { loads, byRole { worker | checkin | chat: n } }; a day is
+ *  asked for by its noon (24 h back from 00:30 is two days ago where the clock went forward) */
 export function loadsPerDay(rows, p, now = Date.now(), days = 7) {
   const out = new Map(rows.map(r => [r.id, { loads: 0, byRole: {} }]));
   if (!p.state) return out;
   for (let d = 1; d <= days; d++) {
-    const ss = sessionsOn(p.state, p, new Date(now - d * DAY_MS).toISOString().slice(0, 10));
+    const ss = sessionsOn(p.state, p, localDay(localMidnight(now) + DAY_MS / 2 - d * DAY_MS));
     for (const r of rows) for (const s of ss) if (r.loads.some(sp => matches(sp, s))) {
       const x = out.get(r.id), role = s.kind === 'checkin' ? 'checkin' : s.kind === 'chat' ? 'chat' : 'worker';
       x.loads += 1 / days; x.byRole[role] = (x.byRole[role] || 0) + 1 / days;
@@ -506,7 +508,7 @@ const rowMeasures = (text, ages, cold, o) => ({ days: cold.days, covered_days: c
 
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
  * (+ non-enumerable `paras`: Map id -> paragraphs, and `ages`: Map id -> lineAges runs, for the file view). o.standing: a measured summary (tests); else measured here. */
-export function instructionsView(p, { home, machine = null, now = Date.now(), day = new Date(now).toISOString().slice(0, 10), git = true, ages = true, standing, remember = false } = {}) {
+export function instructionsView(p, { home, machine = null, now = Date.now(), day = localDay(now), git = true, ages = true, standing, remember = false } = {}) {
   const measured = standing !== undefined ? standing : measuredStanding(p, { machine, home, now });
   const rec = fileLoads(measured, p), rows = measuredClass(discover(p, { home, machine, git }), rec, p);   // doc-findings-view S4: the record before the cost
   const sessions = p.state ? sessionsOn(p.state, p, day) : [];

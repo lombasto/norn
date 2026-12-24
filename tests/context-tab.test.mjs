@@ -70,10 +70,10 @@ test('4 numbers at most:one check-in, one worker, today by N sessions, the check
   const ns = contextNumbers(summary());
   assert.equal(ns.length, 4);
   assert.deepEqual(ns.map(x => x.n), ['~32.8k', '~21.1k', '~386.5k', '-40 %']);
-  assert.match(ns[2].label, /148 sessions/); assert.match(ns[3].label, /since 2026-11-09/);
+  assert.equal(ns[2].label, 'tokens: instruction files loaded today by 148 sessions (~2.6k each)'); assert.match(ns[3].label, /since 2026-11-09/);
+  assert.match(contextNumbers({ ...summary(), sessions: 1 })[2].label, /by 1 session \(/);
   assert.equal(ns[3].cls, 'ok', 'shrinking = ok'); assert.equal(ns[3].mark, 'shrinking');
   assert.deepEqual(ns.slice(0, 3).map(x => x.mark), ['medium', 'medium', 'low'], 'a load bubble is marked low / medium / high (today: its mean per session)');
-  assert.match(ns[2].label, /~2\.6k each/);
   const bare = contextNumbers({ total: 0, sessions: 0, measured: null });
   assert.equal(bare.length, 4); assert.equal(bare[0].n, '-');
 });

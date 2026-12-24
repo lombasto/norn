@@ -18,6 +18,7 @@ import { runCmd } from '../engine/bin/cmd/run.mjs';
 import { launchParts, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
 import { sessionsOn } from '../engine/lib/instructions.mjs';
 import { measureRun } from '../engine/lib/standing.mjs';
+import { localDay } from '../engine/lib/clock.mjs';
 
 function held() {
   const t = mkTmp('norn-held-'), state = path.join(t, 'state', 'demo'), brief = path.join(t, 'brief.md'), pause = path.join(state, 'PAUSED');
@@ -127,7 +128,7 @@ test('dispatch, refill, instructions and standing context agree on roles regardl
     const [profile, memory] = { merge: ['lean', 'on'], worker: ['full', 'off'], checkin: ['controller', 'on'] }[role];
     for (const p of [launchParts({ project, ...d }), fill]) assert.deepEqual([p.profile.name, p.memory], [profile, memory], lane);
     const id = write('start', { ...d, launch_profile: fill.profile.name, memory: fill.memory === 'off' ? 'off' : undefined });
-    const run = loadState(state).items[id], session = sessionsOn(state, project, run.created.slice(0, 10)).find(x => x.run === id);
+    const run = loadState(state).items[id], session = sessionsOn(state, project, localDay(run.created)).find(x => x.run === id);
     assert.deepEqual([session.role, session.memory], [role, memory === 'on'], lane);
     const m = measureRun(run);
     measured.push([lane, stage, m.role, m.profile]); expected.push([lane, stage, role, profile]);

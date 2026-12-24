@@ -90,7 +90,7 @@ export function contextNumbers(v) {
   const pts = (m?.trend?.rows || []).filter(r => r.key === 'checkin' && Number.isFinite(r.median_turn1) && r.median_turn1 > 0).sort((a, b) => a.day.localeCompare(b.day));
   const pct = pts.length > 1 ? Math.round(100 * (pts.at(-1).median_turn1 - pts[0].median_turn1) / pts[0].median_turn1) : null;
   return [{ n: tk(c?.median_turn1), label: 'tokens: one check-in, before any work', ...loadMark(c?.median_turn1) }, { n: tk(w?.median_turn1), label: 'tokens: one worker, before any work', ...loadMark(w?.median_turn1) },
-    { n: tk(v.total), label: `tokens loaded today by ${v.sessions ?? 0} sessions${each ? ` (${tk(Math.round(each))} each)` : ''}`, ...loadMark(each) },
+    { n: tk(v.total), label: `tokens: instruction files loaded today by ${v.sessions ?? 0} session${v.sessions === 1 ? '' : 's'}${each ? ` (${tk(Math.round(each))} each)` : ''}`, ...loadMark(each) },
     pct === null ? { n: '-', label: 'check-in load: no trend yet' } : { n: `${pct > 0 ? '+' : ''}${pct} %`, label: `check-in load since ${pts[0].day}`, mark: pct < 0 ? 'shrinking' : pct > 0 ? 'growing' : 'flat', cls: pct < 0 ? 'ok' : pct > 0 ? 'warn' : 'idle' }];
 }
 /** a part of turn 1 in words: whole per cent, under 1 % "<1 %", no total "" */

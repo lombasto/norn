@@ -31,6 +31,7 @@ import { threadFile } from './chatact.mjs';
 import { profileOf, roleOfSpec, PROFILE_ROLES, LEAN_DROP_TOOLS, syncedPlugins } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
+import { localDay } from './clock.mjs';
 import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
 import { messageDelta, messageKey, usageUsd, priceOf, PRICES } from './livecost.mjs';
 // the launch profiles / memory switch live in launchpolicy.mjs (no import cycle with runs.mjs: META-QUEUE-SPEC R1)
@@ -338,9 +339,9 @@ export function familyOf(d, p) {
 }
 
 // context-breakdown S2: the fields an ended run's record keeps (ctxitems openStore) - names, sizes and counts, never text
-const REC_KEYS = ['role', 'family', 'executor', 'agent', 'profile', 'resumed', 'model', 'version', 'day', 'created', 'turn1', 'startup', 'create1', 'cache_read', 'turns', 'src', 'transcript', 'calls', 'used', 'unit_usd', 'nested'];
+const REC_KEYS = ['role', 'family', 'executor', 'agent', 'profile', 'resumed', 'model', 'version', 'created', 'turn1', 'startup', 'create1', 'cache_read', 'turns', 'src', 'transcript', 'calls', 'used', 'unit_usd', 'nested'];
 /**
- * One run (a records fold item) -> { id, role, family, executor, agent, profile, resumed, model, version, day, created, live, turn1, startup,
+ * One run (a records fold item) -> { id, role, family, executor, agent, profile, resumed, model, version, day (this PC's), created, live, turn1, startup,
  * create1, cache_read, turns, src, items (its item set: ctxitems itemsOf; null = no split, e.g. Codex), calls (main chain, toolsUsed), used (calls
  * by key, subagents included: useOf), unit_usd (the $ of one standing token through the run), nested (the files it got when it first read in
  * their folder, so far for a live run: useOf), transcript }
@@ -352,7 +353,7 @@ export function measureRun(r, o = {}) {
   if (!live && o.memo?.has(mk)) return o.memo.get(mk);
   const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), family = familyOf(d, o.project) ?? 'claude';
   const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, profile: d.launch_profile ?? null, resumed: !!d.resume_of,
-    model: d.model ?? null, version: null, day: String(r.created).slice(0, 10), created: r.created, live,
+    model: d.model ?? null, version: null, day: localDay(r.created), created: r.created, live,
     turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, items: null, calls: null, used: null, unit_usd: null, nested: null, transcript: null,
     dwarf_memory: d.dwarf_memory ?? null };   // S5b: what the start loaded of its dwarf's memory (runs.mjs withDwarf), from the record: never stored
   const rec = !live && o.store?.runs.get(r.id);

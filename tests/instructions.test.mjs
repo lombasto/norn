@@ -23,6 +23,7 @@ import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
+import { threadFile } from '../engine/lib/chatact.mjs';
 
 after(cleanTmp);
 const HERE = path.dirname(fileURLToPath(import.meta.url)), META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
@@ -130,10 +131,10 @@ for (const [label, text, name, description, family, ok] of [
 
 test('daily cost from synthetic runs: tokens x the sessions that loaded it today; standing context per role', () => {
   const f = fx();
-  const day = new Date().toISOString().slice(0, 10);
+  const day = '2026-11-13';
   for (const d of [{ kind: 'worker', executor: 'claude', agent: 'implementer', lane: 'a' }, { kind: 'worker', executor: 'claude', agent: 'implementer', lane: 'b' },
     { kind: 'codex', executor: 'codex-sol', lane: 'c' }, { kind: 'checkin', executor: 'claude', lane: 'checkin', tick_class: 'major' }, { kind: 'cli', executor: 'gem', lane: 'g' }])
-    record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: d });
+    record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: d }, { now: () => new Date(`${day}T12:00:00Z`), run: null });
   const ses = sessionsOn(f.state, f.p, day);
   assert.equal(ses.length, 5);
   assert.equal(sessionsOn(f.state, f.p, '2001-01-01').length, 0, 'another day: none');
@@ -156,6 +157,20 @@ test('daily cost from synthetic runs: tokens x the sessions that loaded it today
   assert.equal(st['worker:claude:implementer'].sessions, 2);
   assert.equal(st['worker:claude:implementer'].tokens, ['repo/CLAUDE.md', 'repo/AGENTS.md', 'home/.claude/CLAUDE.md', 'home/.claude/agents/implementer.md'].reduce((n, r) => n + get(r).tokens, 0) + sk.standing_tokens);
   assert.ok(st['checkin:major'].tokens > st['worker:codex'].tokens);
+});
+
+test('"today" is the day of this PC: the evening counts with its morning, the night before does not; the seven days before are its days too', () => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'America/Chicago';   // UTC-6: at 19:26 on 23 December the UTC day is the 24th, and the page said "~0 tokens loaded today by 0 sessions"
+  try {
+    const f = fx(), start = iso => record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin', tick_class: 'minor' } }, { now: () => new Date(iso), run: null });
+    for (const iso of ['2026-12-23T05:00:00Z', '2026-12-23T06:17:00Z', '2026-12-23T18:00:00Z', '2026-12-24T01:05:00Z', '2027-03-14T17:00:00Z']) start(iso);   // 22 Dec 23:00; 23 Dec 00:17, 12:00, 19:05
+    w(threadFile(f.state), JSON.stringify({ kind: 'start', ts: '2026-12-24T00:30:00Z' }) + '\n');   // the chat, 23 Dec 18:30
+    const at = now => instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse(now) }), v = at('2026-12-24T01:26:00Z'), loads = x => byName(x.rows, 'repo/CLAUDE.md').loads_day;
+    assert.deepEqual([v.day, v.sessions], ['2026-12-23', 4]); assert.match(formatInstructions(v), /^Instructions of kestrel - 2026-12-23: .* loaded today by 4 session\(s\)/);
+    assert.equal(loads(v), 0.14, 'the 22nd is one of the seven days before: 1 session / 7');
+    assert.equal(loads(at('2027-03-15T05:30:00Z')), 0.14, 'half an hour after midnight, the day before has 23 hours: it is not skipped');
+  } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
 });
 
 test('lint hints (read-only): a missing path, an unknown norn command, a duplicated paragraph, a stale DIR citation, a clash with a newer directive', () => {
