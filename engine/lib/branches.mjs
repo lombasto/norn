@@ -287,7 +287,7 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
   const mainLine = () => (trunk ||= git(['log', '--first-parent', '--reverse', '--format=%H%x09%P%x09%ct%x09%s', mainSha], repo).then(o => lines(o).map(l => { const [sha, par, ct, ...s] = l.split('\t'); return { sha, p1: par.split(' ')[0], ct, subj: s.join('\t') }; })));
   // main at the run's end: the newest logged value at or before it (none logged then, or no end time: none)
   const mainAt = async end => (Number.isFinite(end) ? [(await reflog()).find(([, t]) => t <= end)?.[0]].filter(Boolean) : []);
-  const count = async (head, ...not) => { const n = await git(['rev-list', '--count', ...ownRevs(head, ...not)], repo); return n === null ? null : Number(n.trim()) || 0; };
+  const count = async (head, base, ...not) => { if (!base) return undefined; const n = await git(['rev-list', '--count', ...ownRevs(head, base, ...not)], repo); return n === null ? null : Number(n.trim()) || 0; };   // undefined: no start commit to count from
   await pool([...new Map(ask.map(a => [a.k, a])).values()], async ({ base, head, k, lane, was, end }) => {
     let v = null;
     const then = await mainAt(end);
@@ -297,12 +297,12 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
       const pr = Number(/(?:Merge pull request #|\(#)(\d+)/.exec(ff ? '' : by?.subj)?.[1]) || prOf.get(head) || null;
       // main then: the merge's first parent (main just before it took the run) and main at the run's end; a fast-forward left only the
       // latter: with no reflog for it, the last scan's count, else no main
-      const own = !by || (!base && ff) ? null : !base ? undefined : ff && !then.length && was != null ? was : await count(head, base, ff ? null : by.p1, ...then);
+      const own = !by || (!base && ff) ? null : ff && !then.length && was != null ? was : await count(head, base, ff ? null : by.p1, ...then);
       if (own === null) { answers.set(k, UNKNOWN); progress(); return; }   // git gave no answer: the next scan asks again
       v = own === 0 ? NONE : { own: own ?? null, on_main: 'yes', how: 'on main', took: { sha: by.sha, at: new Date(Number(by.ct) * 1000).toISOString(), pr }, reachable: true };
     } else {
-      const own = base ? await count(head, base, mainSha) : null;   // main then = main now: what landed since by a squash or a rebase is a copy, still counted
-      if (own === null) { answers.set(k, { own: null, on_main: 'gone', how: null, took: null, reachable: false }); progress(); return; }   // the commit itself is gone (gc'd)
+      const own = await count(head, base, mainSha);   // main then = main now: what landed since by a squash or a rebase is a copy, still counted
+      if (own == null) { answers.set(k, { own: null, on_main: 'gone', how: null, took: null, reachable: false }); progress(); return; }   // the commit itself is gone (gc'd)
       // cherry leaves out merge commits and every commit already an ancestor of main, so an EMPTY answer for this non-empty range is a
       // yes on purpose: a merge run's range (main merged into the lane) whose lane is merged holds only merges and commits main has
       const ch = own ? await git(['cherry', mainSha, head, base], repo) : null, off = lines(ch).filter(l => l.startsWith('+')).map(l => l.slice(2).trim());
