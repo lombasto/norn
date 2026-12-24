@@ -71,6 +71,20 @@ test('runs that name no stage are rounds of one work only where they had the sam
   assert.deepEqual([...h.matchAll(/<div class="lflow"[^>]*>([^]*?)<\/div>/g)].map(m => [...m[1].matchAll(/(fresh start|round \d of RUN-\d)<|<b>(RUN-\d)</g)].map(x => x[1] ?? x[2]).join(' ')), ['fresh start RUN-1', 'fresh start RUN-2', 'fresh start RUN-3 round 2 of RUN-3 RUN-4']);
 });
 
+// a lane lands one pull request after another, and each has its own MERGE run: the run that opened PR #346 read "round 21" of the one that opened PR #212 five days before (21 December)
+test('a MERGE or resolve run is a later round only of one whose work had not landed before it started: after a landing it is a fresh start; any other stage is one work, landed or not', () => {
+  const s = mkTmp('lanes-board-'), T0 = Date.parse('2026-12-01T00:00:00Z'), at = h => ({ now: () => new Date(T0 + h * 36e5) });
+  for (const stage of ['MERGE', 'resolve', 'S1']) {
+    const lane = stage.toLowerCase(), go = (h, ev = 'start') => record(s, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage } }, at(h)).id;
+    record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: lane } }, at(0));
+    const d = record(s, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${lane}`, lane, delivers: lane } }, at(0)).id, lands = (pr, h) => record(s, { kind: 'deliverable', ev: 'merged', id: d, by: 'launcher', data: { how: 'pr', pr } }, at(h));
+    for (const f of [() => go(1), () => lands(1, 2), () => go(3), () => go(4), () => go(5, 'queue'), () => lands(2, 6)]) f();
+  }
+  const rows = laneRows(laneWorld(s, { now: T0 + 7 * 36e5 })), of = n => { const rs = rows.find(l => l.name === n).runs; return rs.map(r => `${r.link ?? 'fresh start,'} ${r.round}${r.of ? ` of run ${rs.findIndex(x => x.id === r.of) + 1}` : ''}`); };
+  for (const n of ['merge', 'resolve']) assert.deepEqual(of(n), ['fresh start, 1', 'fresh start, 1', 'round 2 of run 2', 'fresh start, 1'], `${n}: PR #1 landed before the second run, PR #2 after the third; the queued one starts after both`);
+  assert.deepEqual(of('s1'), ['fresh start, 1', 'round 2 of run 1', 'round 3 of run 1', 'round 4 of run 1']);
+});
+
 // a lane of 27 runs drew six conflict fixes: they were the end of its chain, and the builds of the same day stood before them. Its opened row said nothing of the other 21 (23 December)
 test('a lane with more than six runs: the strip holds its six newest, by stage, and the opened row says how many ran before them', () => {
   const s = mkTmp('lanes-board-'), id = n => `RUN-${n}`; record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });

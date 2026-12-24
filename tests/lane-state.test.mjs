@@ -784,7 +784,7 @@ test('lane state 1, 11, 22: a run\'s count is its own record\'s - none for a que
 
 // S4a (PLAN rows 28 and 29, C1 8.4): the lane's run chain by stage (lanes.mjs stripsOf). A bead says what it continues - link handoff |
 // round, of, round - and a filled queue entry is no bead; the Ran flow (pages/lanes.mjs flow) marks each run's start before its id,
-// "fresh start" only with no run before it on its stage, and draws the run's own shape at its end
+// "fresh start" for a run that continues none, and draws the run's own shape at its end
 const chainOf = build => { const { world } = laneFixture(build), row = laneRows(world, { all: true }).find(l => l.name === 'x');
   return { row, runs: row.runs.map(r => [r.id, r.stage, r.link, r.of, r.round]), html: rowHtml(world) }; };
 // each Ran line: its stage and, per run, the start mark before it and its id; each strip bead: its id and whether it is joined to the one before

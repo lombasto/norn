@@ -374,7 +374,7 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.match(lineOf(x, 'Asked'), /data-go="docs" data-goins="brief:task-reader-brief"[^>]*>brief<\/button> Read pytest output into the run record/, 'Asked: the brief link and its first line');
   const ran = lineOf(x, 'Ran');
   assert.deepEqual([...ran.matchAll(/<b>(RUN-\d+)<\/b>/g)].map(m => m[1]), ['RUN-137', 'RUN-138', 'RUN-139', 'RUN-140'], 'Ran: the flow of runs');
-  assert.deepEqual([...ran.matchAll(/<span class="fl-j( cont)?" title="([^"]+)">([^<]+)<\/span>/g)].map(m => `${m[3]}|${m[2]}${m[1] ? '|cont' : ''}`), ['· fresh start|a fresh start: no run before it on this stage',
+  assert.deepEqual([...ran.matchAll(/<span class="fl-j( cont)?" title="([^"]+)">([^<]+)<\/span>/g)].map(m => `${m[3]}|${m[2]}${m[1] ? '|cont' : ''}`), ['· fresh start|a fresh start: it continues no run before it',
     '⇢ hand-off|the next session of RUN-137|cont', '· round 2 of RUN-137|round 2 of RUN-137', '· round 3 of RUN-137|round 3 of RUN-137'], 'before each run what it continues (S4a): the fresh start, the hand-off, the rounds of its stage');
   assert.match(ran, /^<div class="lflow" aria-label="Lane flow, stage S1"><b class="small mute">S1<\/b>/, 'one line per stage, named');
   assert.doesNotMatch(ran, /ltrack|Q-81/, 'the flow no longer carries the PR track or the open question');

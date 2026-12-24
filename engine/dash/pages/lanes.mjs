@@ -164,15 +164,15 @@ const pathChips = l => { const fs = saidOf(l, 'work', 'delivery'); return fs.len
 // ---------- the open row: the lane's story (Asked · Ran · Cost · Landed · Decided · Open), the brief checklist with evidence, why slow,
 // the goal with its links, the facts the closed row leaves out, and the details (GET /api/lane) ----------
 // the run chain left to right, one line per stage (the Ran line; S4a, C1 8.4): before each run what it continues - "⇢ hand-off" from the
-// session that handed off to it, "round n of RUN-x" for a later round of its stage, "fresh start" only for a run with no run before
-// it on its stage. A run's own mark (how it ended) sits at its end, after its words: at its left a hand-off's mark read as a hand-off
+// session that handed off to it, "round n of RUN-x" for a later round of its stage, "fresh start" for a run that continues none: the
+// first of its stage, or the merge of the lane's next pull request. A run's own mark (how it ended) sits at its end, after its words: at its left a hand-off's mark read as a hand-off
 // into the run (context-breakdown RUN-b-1453, the lane's first run). Then helpers, and the check-in that started the newest run
 const runNo = id => Number(/(\d+)$/.exec(id)?.[1] ?? 0);
 const START = { handoff: ['⇢ hand-off', ' cont'], round: ['· round', ''] };
 function flow(l) {
   const rs = l.runs || [], last = rs.reduce((a, r) => (!a || runNo(r.id) > runNo(a.id) ? r : a), null), stages = [];
   for (const r of rs) if (stages.length && stages.at(-1)[0].stage === r.stage && (r.stage || r.link)) stages.at(-1).push(r); else stages.push([r]);   // a run with no stage has no key (lanes-size): one that continues nothing begins its line
-  const start = r => { const [word, cls] = START[r.link] ?? ['· fresh start', '']; return `<span class="fl-j${cls}" title="${esc(linkWords(r) || 'a fresh start: no run before it on this stage')}">${word}${r.link === 'round' ? esc(` ${r.round} of ${r.of}`) : ''}</span>`; };
+  const start = r => { const [word, cls] = START[r.link] ?? ['· fresh start', '']; return `<span class="fl-j${cls}" title="${esc(linkWords(r) || 'a fresh start: it continues no run before it')}">${word}${r.link === 'round' ? esc(` ${r.round} of ${r.of}`) : ''}</span>`; };
   const run = r => `${start(r)}<span class="fl-run t-${RUN_TOKEN[r.cls] ?? 'idle'}"><b>${esc(r.id)}</b>${runWho(r.dwarf, r.kind_word)} <span class="mute">${esc(ranWords(r))}</span>${r.helpers ? ` <span class="fl-h">+${r.helpers} helper${r.helpers === 1 ? '' : 's'}</span>` : ''}${shape(RUN_TOKEN[r.cls] ?? 'idle')}</span>`;
   const by = last?.by ? `<span class="small mute">${esc(last.id)} started by <b>${esc(last.by)}</b></span>` : '', more = moreRuns(l);
   return `${more > 0 ? `<div class="small mute">${plural(more, 'earlier run')} not shown</div>` : ''}${stages.map(st => `<div class="lflow" aria-label="${esc(`Lane flow${st[0].stage ? `, stage ${st[0].stage}` : ''}`)}">${st[0].stage ? `<b class="small mute">${esc(st[0].stage)}</b>` : ''}${st.map(run).join('')}</div>`).join('') || '<div class="lflow" aria-label="Lane flow"><span class="mute small">no runs yet</span></div>'}${by}`;

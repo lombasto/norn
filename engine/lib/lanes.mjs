@@ -10,6 +10,8 @@ import { runWord } from './map.mjs';
 import { lanesState, stateLine, factWords } from './lanestate.mjs';
 import { LIVE, runEndMs } from './runchain.mjs';
 import { BOOKKEEPING, hasRun } from './runcount.mjs';
+import { mergeRounds } from './dlvmerge.mjs';
+import { isLandingStage } from './usageguard.mjs';
 
 // fair-slots item 3 + owner 2026-11-23: the priority of the lane's subject run (data.priority; none = the fill's default P2, said so);
 // live = queued or running: only then can it be changed; no run = null
@@ -32,7 +34,7 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
  * pick (lane record, name) -> boolean: rows are built only for the lanes it takes (the strip: the lanes with a running run)
  */
 export function laneRows(world, { all = false, pick = null, fixes = null } = {}) {
-  const here = world.home?.id ?? null, items = Object.values(world.items), strips = stripsOf(items, world.now), asks = asksOf(items);
+  const here = world.home?.id ?? null, items = Object.values(world.items), strips = stripsOf(items, world), asks = asksOf(items);
   // another home's lane ran there: its runs are in the copies of that home's records, counted and never drawn. A strip of 27 such runs read "no runs" (23 December)
   const there = {}; for (const a of Object.values(world.away ?? {})) for (const r of a.runs) if (inChain(r) && hasRun(r)) there[r.data.lane] = (there[r.data.lane] ?? 0) + 1;
   const recs = new Map(items.filter(i => i.kind === 'lane').map(i => [laneNameIn(i.id, here), i]));
@@ -54,28 +56,33 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
 // the lane's newest run ends the chain - bookkeeping left out (a queue entry filled into a run is no bead: the run is). In id order
 // alone a second stage's round sat between the first stage's runs and every link read "fresh start" (dash-speed). A bead says what it
 // continues: link 'handoff' = it is the next session of the run that handed off (of: data.resume_of, a run of the chain that ended
-// handoff), 'round' = a later round of its stage (round n, of = the stage's first run), null = no run before it on its stage - a
-// fresh start; a check-in or an audit continues nothing (its standing lane has one stage). round = which round of its stage it is in
-// (a hand-off stays in its round). min = the minutes it ran, null for a queued run: it has not started (PLAN 2.3 rule 6). by = the
-// run (a check-in) that started or queued it. The row keeps the lane's STRIP newest runs, in the chain's order: the chain's end alone was six
+// handoff), 'round' = a later round of its stage (round n, of = the first run of that work), null = a fresh start: no run before it on
+// its stage; a check-in or an audit, which continues nothing (its standing lane has one stage); or a MERGE or resolve run after a landing:
+// a lane uses those two again for each pull request, and the run that opened PR #346 read "round 21" of the one that opened PR #212
+// (21 December). round = which round of that work it is in (a hand-off stays in its round). min = the minutes it ran, null for a queued
+// run: it has not started (PLAN 2.3 rule 6). by = the run (a check-in) that started or queued it. The row keeps the lane's STRIP newest runs, in the chain's order: the chain's end alone was six
 // resolve runs of one lane, and none of the builds that ran between them (23 December).
 export const STRIP = 6;
 const newest = chain => { const from = chain.map(r => runNum(r.id)).sort((a, b) => b - a)[STRIP - 1] ?? 0; return chain.filter(r => runNum(r.id) >= from); };
 const STANDING = ['checkin', 'audit'], inChain = r => r.data?.role !== 'helper' && r.data?.lane && !BOOKKEEPING.includes(r.state);
-function stripsOf(items, now) {
-  const helpers = {}, by = {};
+function stripsOf(items, world) {
+  const helpers = {}, by = {}, lands = {}, now = world.now, startOf = r => (r.state === 'queued' ? now : Date.parse(r.created));
+  // the lane's work landed between the starts of two of its runs; its deliverables are read only for a lane with two landing runs of a stage
+  const landed = (lane, a, b) => (lands[lane] ??= Object.values(world.dlvs ?? {}).filter(d => d.data?.lane === lane).flatMap(d => mergeRounds(d, world.dlv_rows?.rows[d.id]?.late)).map(x => Date.parse(x.merged_at)))
+    .some(t => t > startOf(a) && t <= startOf(b));
   for (const r of items) if (r.kind === 'run') { if (r.data?.role === 'helper') helpers[r.data.parent] = (helpers[r.data.parent] ?? 0) + 1;
     else if (inChain(r)) (by[r.data.lane] ??= []).push(r); }
   return Object.fromEntries(Object.entries(by).map(([lane, rs]) => {
     const stages = new Map(), ids = new Map(rs.map(r => [r.id, r]));
     for (const r of rs.sort((a, b) => runNum(a.id) - runNum(b.id))) { const k = r.data.stage ?? r.data.brief ?? ''; (stages.get(k) ?? stages.set(k, []).get(k)).push(r); }
-    return [lane, [...stages.values()].sort((a, b) => runNum(a.at(-1).id) - runNum(b.at(-1).id)).flatMap(st => { let rounds = 0; const round = new Map();
+    return [lane, [...stages.values()].sort((a, b) => runNum(a.at(-1).id) - runNum(b.at(-1).id)).flatMap(st => { let first = st[0], rounds = 0; const round = new Map();
       return st.map((r, i) => {
-        const [cls, word] = r.state === 'queued' ? ['idle', 'queued'] : runWord(r), e = runEndMs(r), p = ids.get(r.data.resume_of);
-        const link = !i || STANDING.includes(r.data.kind) ? null : p?.end?.outcome === 'handoff' ? 'handoff' : 'round';
+        const [cls, word] = r.state === 'queued' ? ['idle', 'queued'] : runWord(r), e = runEndMs(r), p = ids.get(r.data.resume_of), handed = p?.end?.outcome === 'handoff';
+        if (i && !handed && isLandingStage(r.data.stage) && landed(lane, st[i - 1], r)) { first = r; rounds = 0; }
+        const link = r === first || STANDING.includes(r.data.kind) ? null : handed ? 'handoff' : 'round';
         round.set(r.id, link === 'handoff' ? round.get(p.id) ?? rounds : ++rounds);
         return { id: r.id, ...doerOf(r), cls, word, stage: r.data.stage ?? null, min: r.state === 'queued' ? null : Math.max(0, Math.round(((e || now) - Date.parse(r.created)) / 60000)),
-          link, of: link === 'handoff' ? p.id : link ? st[0].id : null, round: round.get(r.id), helpers: helpers[r.id] ?? 0, by: r.history.find(h => h.ev === 'start' || h.ev === 'queue')?.run ?? null }; }); })]; }));
+          link, of: link === 'handoff' ? p.id : link ? first.id : null, round: round.get(r.id), helpers: helpers[r.id] ?? 0, by: r.history.find(h => h.ev === 'start' || h.ev === 'queue')?.run ?? null }; }); })]; }));
 }
 // a lane's open question (the strip's "!" bead): the newest open question that names the lane
 const asksOf = items => { const o = {}; for (const q of items) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && (!o[q.data.lane] || runNum(q.id) > runNum(o[q.data.lane]))) o[q.data.lane] = q.id; return o; };
