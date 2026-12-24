@@ -38,6 +38,7 @@ import { claimFree } from '../engine/lib/tick.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
 import { copyFile, loadState, laneName, record } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
+import { runClosure } from '../engine/lib/closure.mjs';
 import { isMergeStage } from '../engine/lib/usageguard.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { lanes as lanesPart } from '../engine/dash/pages/lanes.mjs';
@@ -1002,12 +1003,14 @@ test('the Runs row of a run stopped from outside says what is meant by its stop,
   n.ev('run', 'end', { exit: null, outcome: 'crash', outcome_source: 'sweep', why: 'lost: claim taken over; supervisor and executor gone, no end record' }, { id: n1, min: 9 });
   const h = liveLane(); h.lane('x'); const h1 = h.run('x', 30); h.ev('run', 'pause', { mail: 'MAIL-1', intent: { kind: 'paused', hand: true }, why: SLOT }, { id: h1, by: 'controller', min: 10 });
   h.ev('run', 'lost', { why: 'heartbeat 201 s old', cause: 'stale' }, { id: h1, min: 9 });
-  const d = await served({ paused: a.S, bare: o.S, norn: n.S, held: h.S });
+  // again: RUN-2 did the stage of the withdrawn RUN-1, so nothing was withdrawn for good
+  const g = liveLane(); g.lane('x'); g.ev('run', 'kill', { intent: { kind: 'withdrawn' }, why: 'queued again behind DLV-9' }, { id: g.run('x', 40), by: 'controller', min: 35 }); g.ev('run', 'end', { exit: 0, outcome: 'done' }, { id: g.run('x', 30), min: 5 });
+  const d = await served({ paused: a.S, bare: o.S, norn: n.S, held: h.S, again: g.S });
   try {
     // [the Runs row's words, the same intent in the lane's line, the row's chip]
     const WANT = { paused: ['stopped: paused until RUN-2 ends - the audit goes first · by controller', 'stopped by the controller: paused until RUN-2 (S2) ends - the audit goes first'],
       bare: ['stopped: wrong brief (no intent recorded) · by controller', 'stopped by the controller: wrong brief (no intent recorded)'], norn: ['stopped: blocked on lane x - claim taken over', 'stopped by Norn: blocked on lane x - claim taken over'],
-      held: [`paused by the controller: ${SLOT}`, 'paused by the controller', ['parked', 'paused']] };
+      held: [`paused by the controller: ${SLOT}`, 'paused by the controller', ['parked', 'paused']], again: ['stopped; done again by RUN-2 - queued again behind DLV-9 · by controller', 'RUN-2'] };
     for (const [p, [words, laneSays, ch = ['stopped', 'stopped']]] of Object.entries(WANT)) {
       const q = `project=${p}`, [agents, lanes] = await Promise.all([`/api/agents?${q}&window=24h`, `/api/lanes?${q}`].map(d.get)), node = agents.tree.find(x => x.id === 'RUN-1');
       assert.equal(node.stop.says, words.split(' · ')[0], `${p}: the run's node says its stop's intent`);
@@ -1019,6 +1022,21 @@ test('the Runs row of a run stopped from outside says what is meant by its stop,
       assert.doesNotMatch(tr.replace(/<[^>]+>/g, ' '), /killed|crash|\blost\b/i, `${p}: never a bare "killed", nor the sweep's word for a stop Norn made`);
     }
   } finally { await d.close(); }
+});
+
+// "stopped: withdrawn for good - ... Queued again to start after DLV-b-318 has merged" stood on RUN-b-3288, whose stage RUN-b-3291 had done; 9 more still said what they waited for (a run, a lane,
+// a resume by hand) after a later run had done the work (23 December)
+test('a stopped run whose stage a later run went on with names that run, and a wait is over once the run is dropped', () => {
+  const says = (intent, then = () => {}, stage = 'S1') => { const { items } = laneFixture(b => { b.lane('x'); const r1 = b.run('x', null, { stage, h: -2 }); b.kill(r1, intent, { why: 'a slot for lane y', h: -1.5 }); then(b, r1); }).world;
+    return dash.stopSaid(items['RUN-1'], runClosure(items['RUN-1'], { items }).followed).says; };
+  const next = (outcome, stage = 'S1') => b => { b.run('x', outcome, { stage, h: -1, end: -0.5 }); }, gone = { kind: 'withdrawn' }, hand = { kind: 'paused', hand: true };
+  assert.equal(says(gone, next('done')), 'stopped; done again by RUN-2 - a slot for lane y');
+  assert.equal(says(hand, next(null)), 'stopped; started again as RUN-2 - a slot for lane y');
+  assert.equal(says(hand, (b, r) => b.drop(r, 'the item is cut', -1)), 'stopped; dropped later - a slot for lane y');
+  // the words stand while nothing went on: no later run, one of another stage, the lane's next merge (it lands other work)
+  for (const then of [undefined, next('done', 'S2')]) assert.equal(says(gone, then), 'stopped: withdrawn for good - a slot for lane y');
+  assert.equal(says(hand, next('done', 'MERGE'), 'MERGE'), 'stopped: paused until resumed by hand - a slot for lane y');
+  assert.equal(says({ kind: 'discarded', ruling: 'DEC-7' }, next('done')), 'stopped: discarded by DEC-7 - a slot for lane y');
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold

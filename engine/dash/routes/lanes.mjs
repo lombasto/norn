@@ -12,6 +12,7 @@ import { hbPath, hbLate, STALE_MS } from '../../lib/heartbeat.mjs';
 import { authFile, readAuth } from '../../lib/authguard.mjs';
 import { sweptCpu } from '../../lib/cpu.mjs';
 import { intentWords } from '../../lib/stopintent.mjs';
+import { isMergeStage } from '../../lib/usageguard.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
@@ -61,12 +62,15 @@ const pauseSaid = r => { const says = r?.history && r.state === 'lost' ? pauseSa
  *  (lanestate.mjs stopOf: the event the lane line reads) - says what is meant by its stop, in the words of that event's intent
  *  (stopintent.mjs intentWords), then the free why: "stopped: paused until RUN-7 ends - the audit goes first". Never a bare "killed", which
  *  read as work discarded. A record older than S4b holds no intent and says so, never a guessed one. A paused run the sweep recorded
- *  lost says its pause in its lane's words (S7, Q-b-127 a: lanestate.mjs pauseSays), never "lost: heartbeat n s old". -> the run
+ *  lost says its pause in its lane's words (S7, Q-b-127 a: lanestate.mjs pauseSays), never "lost: heartbeat n s old". followed: what
+ *  went on (closure.mjs runClosure): "withdrawn for good" stood on RUN-b-3288, whose stage RUN-b-3291 had done. -> the run
  *  node's stop { ev, by, why, says } | null (it ended by itself, or died: agents.mjs stopOf has its end) */
-export function stopSaid(r) {
+export function stopSaid(r, followed = null) {
   const pz = pauseSaid(r); if (pz) return pz;
-  const ev = r?.history ? stoppedBy(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null;
-  return ev ? { ev: ev.ev, by: ev.by ?? null, why, says: i ? `stopped: ${intentWords(i)}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `stopped${why ? `: ${why}` : ''} (no intent recorded)` } : null;
+  const ev = r?.history ? stoppedBy(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null, waits = ['paused', 'blocked'].includes(i?.kind);
+  // a later merge run of a lane lands other work: it does no stage again
+  const over = (waits || i?.kind === 'withdrawn') && ['resumed', 'later'].includes(followed?.kind) && !isMergeStage(r.data?.stage) ? `${followed.outcome === 'done' ? 'done again by' : 'started again as'} ${followed.id}` : waits && r.drop ? 'dropped later' : null;
+  return ev ? { ev: ev.ev, by: ev.by ?? null, why, says: i ? `stopped${over ? `; ${over}` : `: ${intentWords(i)}`}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `stopped${why ? `: ${why}` : ''} (no intent recorded)` } : null;
 }
 // dash-speed S11b (RM-b-82): the stream's dlv and plan parts hash what the page shows minus its clock words - a row's days and park.days
 // (0.1-day steps: lib/deliverables.mjs), the plan's now - plus the hour (Math.floor(ms / 3600e3)), so a refresh that only aged a row

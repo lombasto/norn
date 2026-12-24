@@ -149,9 +149,9 @@ export default cx => {
     // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in is no work run.
     // runs-size S2b: only GET /api/run hands in sv (DEC-b-575: the drawer's answer says it; no /api/agents row carries it)
     const ok = wordable(sv), savedLine = n => (ok && n.ended && isWorker(byId.get(n.id)) ? { saved: runLine(sv, n.id, n) } : {});
-    return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id), st(p).items), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
-      return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n), ...said(byId.get(n.id)), ...savedLine(n) }; }), ...away];
+    return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id), st(p).items), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id), c = closureOf(n), stop = stopSaid(byId.get(n.id), c.closure?.followed);
+      return { ...n, ...(stop ? { stop } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
+        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...c, ...said(byId.get(n.id)), ...savedLine(n) }; }), ...away];
   }
   // run-closure S4: the closure context (closure.mjs) of a project - the records, branches.json (one read), its branchesView rows, the
   // deliverables, the live runs, the acted-on run ids. No git, no file read per row.
@@ -176,7 +176,7 @@ export default cx => {
   const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;
   const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => isWorker(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
     .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
-      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r) ?? stopOf(r), started: r.created, ended: endedAt(r),
+      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r, c.followed) ?? stopOf(r), started: r.created, ended: endedAt(r),
       project: p.name, children: [], closure: c, look: true, ...said(r) }));
   // runs-size S1 (RM-b-81): each node carried its dwarf's whole 14-layer look - five dwarves said 189 times in a 24 h answer. A node
   // (any depth) and a queue entry name the dwarf by id, the answer says each once (dwarves, as GET /api/lanes): the first look it meets
