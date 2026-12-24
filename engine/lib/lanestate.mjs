@@ -740,7 +740,7 @@ function ended(c) {
   if (w.where === 'off') c.acts.push('open-pr');
   if (['off', 'gone'].includes(w.where)) return c.out('off-main', `${head}; ${w.what}`, 'the controller', at, done ? 'land' : 'stopped');
   // not read by a scan yet: "not checked", never "nothing lost" (2.5 rule 8) - also of a run stopped for good
-  if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done ? did(wr, 'done') : head}; ${w.what}`), w.never ? 'the controller' : 'Norn (the next scan)', at);
+  if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done && wr.end?.outcome === 'done' ? did(wr, 'done') : head}; ${w.what}`), w.never ? 'the controller' : 'Norn (the next scan)', at);
   // S4b: stopped for good before it did anything - no commit and a clean worktree, both read after its end: nothing is off main
   if (closes && w.nothing) return settled(c, w, at, wr);
   return c.out('stopped', `${head}; ${w.what}`, 'the controller', at);

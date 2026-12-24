@@ -295,6 +295,9 @@ export const SCENARIOS = [
     b.git(-(3 + 58 / 60), { [r1]: { own: 1, on_main: 'no', how: null, took: null, reachable: true } }); },
   row('idle', 'Idle: S1 done (RUN-1); not checked against git yet (git facts from 14:02, the run ended 14:05)', 'Norn (the next scan)', 'RUN-1', 'S1', 'waiting',
     [['work', 'RUN-1', 'not checked against git yet (git facts from 14:02, the run ended 14:05)']])],
+  // the stage's own outcome, not its merge run's: "S2 done" stood over a stage that had stopped (9 December)
+  ['17b a stopped stage whose merge run is done, no scan since', b => { b.lane('x'); b.run('x', 'stopped', { why: 'tests red', h: -4 }); b.run('x', 'done', { stage: 'MERGE', h: -2 }); },
+    row('idle', `Idle: RUN-1 stopped: tests red; its merge RUN-2 done; ${NO_GIT}`, 'Norn (the next scan)', 'RUN-2', 'MERGE', 'waiting', [['work', 'RUN-1', NO_GIT]])],
   ['18 merged, then reverted on main; git ancestry still says merged', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 8); b.merged(d, 8); b.revert(d, 'abc1234def');
     b.git(-1, { [r1]: { own: 2, on_main: 'yes', how: 'PR merged', took: { pr: 8 }, reachable: null } }); },
   row('off-main', 'RUN-1 done (S1): PR #8 merged, then reverted on main (abc1234)', 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #8 merged, then reverted on main (abc1234)']])],
