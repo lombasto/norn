@@ -142,6 +142,20 @@ test('code-heat S13: the time table prints N samples for a samples kind\'s rows 
   assert.match(only, /id="code-file-time">file:py-spy:samples: 10 samples self \(no sampling rate given: counts, not time\)<\/p>/, 'no us kind: no 0 ms');
 });
 
+test('Heat and the drawer: the seconds of a kind of which one run in N is timed are an estimate of all runs; the line says from what, and each number carries ~', () => {
+  const tick = { profiles: 138, wall_us: 142333300000, idle_us: 1200000, busy_us: 142332100000, counted: false, interval_us: 1000, unit: 'us', every: 4 };
+  const t = { ...TIME, kinds: { ...TIME.kinds, tick }, fns: [{ kind: 'tick', file: 'engine/lib/standing.mjs', name: 'read', line: 485, self_us: 6585031000, total_us: 6585040000, share: 0.0463 }, ...TIME.fns] };
+  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: t }), { now: HEAT_NOW });
+  assert.match(h, /dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on; tick: busy about 142332\.1 s against idle 1\.2 s in all runs, estimated from 138 profiles \(one run in 4\) taken with the call counters off · the last 7 days, as of 11:30 · ~ = estimated for all runs · share = /);
+  assert.match(h, /standing\.mjs:485<\/span><\/td><td data-label="self" class="num">~6,585,031 ms<\/td><td data-label="total" class="num">~6,585,040 ms<\/td>/);
+  assert.match(h, /server\.mjs:2280<\/span><\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td>/, 'every run of the dashboard is timed: measured');
+  const file = { ...row('engine/a.mjs', { lines: 12 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: 'abc123def456', partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fixes_na: null };
+  const ft = { measured: true, kinds: ['dash', 'tick'], self_us: 250000, total_us: 400000, estimated: true, samples: {}, stale: false, fns: [['a', 2, null, 200000, 250000]], lines: [[3, 200000]] };
+  const dr = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: ft }));
+  assert.match(dr, /id="code-file-time">self ~250\.0 ms · total ~400\.0 ms in the last 7 days \(dash, tick\), estimated: not every run is timed<\/p>/);
+  assert.match(dr, /line 2 · ~200\.0 ms self · ~250\.0 ms total<[^]*<span class="mono small">3<\/span> <span class="small mute">~200\.0 ms<\/span>/);
+});
+
 // code-heat S7: the ranked list (coderank.mjs, rank.json's rows with a reading) and the sessions (codetimestore.mjs sessionsAt), as part=heat returns them
 const use = o => ({ listed: true, source: 'node', runs: 2140, called_in: 3, loaded_in: 3, calls: 9, step: 1, last: '2026-11-30', fns_total: 12, fns_never: 9, data_only: false, browser: false, ...o });
 const RANKED = { v: 1, commit: 'abc123def456', as_of: '2026-12-02T10:00:00.000Z',

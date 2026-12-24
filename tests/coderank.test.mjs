@@ -129,12 +129,15 @@ test('order: risk, split, delete, tangled; risk by fixes then use step; a file w
 test('time: the split counts self time when the time store has the file; time null says so', () => {
   const f = 'engine/lib/big.mjs', fns = [['a', 10, 500], ['b', 90, 400], ['c', 200, 100]];
   const use = useOf({ [f]: fu({ called_in: 300, calls: 1000, step: 4, last: NOW, fns, fns_total: 20, fns_never: 15 }) });
-  const time = { ok: true, since: day(NOW - 3 * DAY), kinds: { dash: { busy_us: 1e6 } }, files: new Map([[f, { self_us: 100000, total_us: 200000 }]]),
+  const time = { ok: true, since: day(NOW - 3 * DAY), kinds: { dash: { busy_us: 1e6 } }, files: new Map([[f, { self_us: 100000, total_us: 200000, estimated: true }]]),
     fns: [{ kind: 'dash', file: f, name: 'c', line: 200, self_us: 90000, total_us: 1 }, { kind: 'dash', file: f, name: 'a', line: 10, self_us: 10000, total_us: 1 }] };
   const base = { index: { sha: SHA, files: [row(ENTRY, 100), row(f, 600)] }, graph: graphOf([ENTRY, f], [[ENTRY, f]]), use };
   const x = of(rank(input({ ...base, time })), f);
   assert.deepEqual(x.hot_fns, [['c', 200, 100, 90000]]);
-  assert.deepEqual(x.time, { self_us: 100000, total_us: 200000, share: 0.1, kind: 'dash' });
+  assert.deepEqual(x.time, { self_us: 100000, total_us: 200000, estimated: true, share: 0.1, kind: 'dash' });
+  const lines = [];
+  rankCmd([], { out: s => lines.push(s), err: s => lines.push(s), where: () => ({ project: null, state: '.' }), now: NOW, compute: () => rank(input({ ...base, time })) });
+  assert.match(lines[1], /time: ~100 ms self \(10\.0 % of dash\)/, 'a time not every run was timed for is an estimate: ~');
   const n = rank(input(base));
   assert.equal(of(n, f).time, null);
 });

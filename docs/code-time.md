@@ -56,7 +56,9 @@ spool's naming):
 - `f`: the functions with time, line 1-based. `l`: the lines with self time. `rest_us`: the own time the line places on no source
   line (the functions and lines cut by the bounds).
 - Bounded: at most 400 functions and 2,000 lines, and under 64 KB (lines halve first, then functions).
-- `w`: one run in N is timed; the line stands for N runs and its times are multiplied by N.
+- `w`: one run in N is timed; the line stands for N runs and its times are multiplied by N. So the times of `cli` (one in 8), `hook` and
+  `tick` (one in 4) are an estimate of all their runs, and the readers say so: "busy about X s ... in all runs, estimated from P
+  profiles (one run in N)", and `~` before each such time.
 - Never stored: a stack, the node tree, an argument, a value, a request URL, a path outside the root. Nothing is sent anywhere.
 
 ## The store
@@ -113,11 +115,12 @@ await timeFile({ state, repo, file, now }) // fs.promises only (a request path) 
 ```
 Time      { ok: true, v: 1, window: { days: 7, from, to } (UTC days), homes: { [home id]: { to } } (the other homes joined), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
             lines_dropped: [days], kinds: { [kind]: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us,
-            unplaced_us, counted, interval_us (null: no rate given), unit ('us' | 'samples': its _us fields hold samples) } },
+            unplaced_us, counted, interval_us (null: no rate given), unit ('us' | 'samples': its _us fields hold samples),
+            every (one run in how many is timed: over 1, the times are an estimate) } },
             fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first; a function's times add up over its contents),
-            files: Map<path, { self_us, total_us }> (kinds in us only: samples are no time), unplaced: [{ kind, name, self_us, total_us,
-            share }] (most self first), skipped: { old_version, torn, stale_content } }
-FileTime  { measured: false, why } | { measured: true, kinds: [the us kinds whose profiles hold the file], self_us, total_us,
+            files: Map<path, { self_us, total_us, estimated (a kind of it has `every` over 1) }> (kinds in us only: samples are no time),
+            unplaced: [{ kind, name, self_us, total_us, share }] (most self first), skipped: { old_version, torn, stale_content } }
+FileTime  { measured: false, why } | { measured: true, kinds: [the us kinds whose profiles hold the file], self_us, total_us, estimated (as in files),
             samples: { [kind]: the file's self samples } (the kinds in samples, kept out of every time field, fns and lines),
             stale (bool: the file on disk is no content measured in the window: totals only, fns and lines empty),
             fns: [[name, line, end_line (null), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) }
@@ -136,8 +139,9 @@ FileTime  { measured: false, why } | { measured: true, kinds: [the us kinds whos
 `norn code time [<file>] [--top N] [--json] [--project P | --state D] [--repo DIR]`: exit 0; 3 with the reason when nothing is folded
 or no profile is in the window. The first line says what the numbers are: the computers (this one, or how many and where each copy ends), the last 7 days, per kind the profiles, busy
 against idle, where the busy time went (Norn's own code, Node's, gc, program), measured with the counters on or off, the interval
-asked, what was skipped, the days whose line times were dropped, since and as of. Then the top N functions (default 20): self ms,
-total ms, share of busy, `file:line name` (a kind in samples: samples, not ms). Then, when a fed source has frames with no file,
+asked, what was skipped, the days whose line times were dropped, since and as of. A kind of which one run in N is timed says "busy about"
+and from how many profiles it is estimated. Then the top N functions (default 20): self ms, total ms (`~`: an estimate), share of busy,
+`file:line name` (a kind in samples: samples, not ms). Then, when a fed source has frames with no file,
 "not placed in a file" and the top N of them by name. For a file: its self time, its time on the stack (a lower bound) and its
 functions. `norn code time fold [--json]` folds now. `norn code time add` feeds a profile (below).
 

@@ -40,6 +40,8 @@ const TOK_NOT_YET = 'not built yet';
 const ms = us => `${us < 1e6 ? (us / 1000).toFixed(1) : int(Math.round(us / 1000))} ms`, sec = us => `${(us / 1e6).toFixed(1)} s`;
 // code-heat S13: a kind fed by `norn code time add` with no rate holds sample counts (its unit 'samples'), never ms or s
 const amount = (v, unit, time = ms) => (unit === 'samples' ? `${int(Math.round(v))} samples` : time(v));
+// a kind of which one run in N is timed (its `every`) holds the timed runs' times N: an estimate of all runs, ~ as on a token number
+const est = us => `~${ms(us)}`;
 
 function codeNumbers(d) {
   const t = d.total;
@@ -82,11 +84,12 @@ const TIME_TOP = 8, cut = t => (t.length > 80 ? `${t.slice(0, 80)}…` : t);
 function timeBlock(t, text) {
   if (!t?.measured) return `<p class="small mute" id="code-file-time">not measured${t?.why ? `: ${esc(t.why)}` : ''}</p>`;
   const counts = Object.entries(t.samples).map(([k, n]) => `${esc(k)}: ${amount(n, 'samples')} self (no sampling rate given: counts, not time)`);   // timeFile keeps them out of the time
-  const sum = `<p class="small" id="code-file-time">${[t.kinds.length ? `self ${ms(t.self_us)} · total ${ms(t.total_us)} in the last 7 days (${esc(t.kinds.join(', '))})` : '', ...counts].filter(Boolean).join(' · ')}${t.stale ? ' · the file changed since it was measured: totals only' : ''}</p>`;
+  const time = t.estimated ? est : ms;
+  const sum = `<p class="small" id="code-file-time">${[t.kinds.length ? `self ${time(t.self_us)} · total ${time(t.total_us)} in the last 7 days (${esc(t.kinds.join(', '))})${t.estimated ? ', estimated: not every run is timed' : ''}` : '', ...counts].filter(Boolean).join(' · ')}${t.stale ? ' · the file changed since it was measured: totals only' : ''}</p>`;
   if (t.stale) return sum;
   const src = String(text ?? '').split('\n'), fns = t.fns.slice(0, TIME_TOP), lines = t.lines.slice(0, TIME_TOP);
-  return sum + (fns.length ? `<ul class="tlist" id="code-file-time-fns">${fns.map(([name, line, , self, total]) => `<li><span class="mono small">${esc(name)}</span> <span class="small mute">line ${int(line)} · ${ms(self)} self · ${ms(total)} total</span></li>`).join('')}</ul>` : '')
-    + (lines.length ? `<ul class="tlist" id="code-file-time-lines">${lines.map(([line, us]) => `<li><span class="mono small">${int(line)}</span> <span class="small mute">${ms(us)}</span>${src[line - 1] ? ` <code>${esc(cut(src[line - 1].trim()))}</code>` : ''}</li>`).join('')}</ul>` : '');
+  return sum + (fns.length ? `<ul class="tlist" id="code-file-time-fns">${fns.map(([name, line, , self, total]) => `<li><span class="mono small">${esc(name)}</span> <span class="small mute">line ${int(line)} · ${time(self)} self · ${time(total)} total</span></li>`).join('')}</ul>` : '')
+    + (lines.length ? `<ul class="tlist" id="code-file-time-lines">${lines.map(([line, us]) => `<li><span class="mono small">${int(line)}</span> <span class="small mute">${time(us)}</span>${src[line - 1] ? ` <code>${esc(cut(src[line - 1].trim()))}</code>` : ''}</li>`).join('')}</ul>` : '');
 }
 // code-heat S9 (PLAN-code-heat 4.1): what the file is for (codemeaning.mjs meaningOf, d.file_meaning): its own header comment (12 lines,
 // then "show all"), the source line to check it by, what it owns and the areas that import it; no header is said, never filled in
@@ -142,14 +145,17 @@ function codeGrowth(d) {
 // (codetimestore.mjs timeTop, through codeAt); no store is words, never a zero. A share is over its own kind's busy time. The window's
 // days are whole UTC days, and in the evening west of Greenwich its last one is the reader's tomorrow: the line names none of them.
 const TIME_COLS = [{ key: 'name', label: 'function', html: r => fileBtn(r.name) }, { key: 'file', label: 'file', html: r => fileBtn(`${r.file}:${r.line}`) },
-  { key: 'self', label: 'self', num: true, html: r => amount(r.self_us, r.unit) }, { key: 'total', label: 'total', num: true, html: r => amount(r.total_us, r.unit) },
+  { key: 'self', label: 'self', num: true, html: r => amount(r.self_us, r.unit, r.time) }, { key: 'total', label: 'total', num: true, html: r => amount(r.total_us, r.unit, r.time) },
   { key: 'share', label: 'share of busy', num: true, html: r => (fin(r.share) ? `${(100 * r.share).toFixed(1)} %` : NA) }];
-const kindWords = ([k, K]) => `${k}: ${int(K.profiles)} profile${K.profiles === 1 ? '' : 's'}, busy ${amount(K.busy_us, K.unit, sec)} `
-  + (K.unit === 'samples' ? '(no sampling rate given: shares only)' : `against idle ${sec(K.idle_us)}, measured ${K.counted ? 'while the call counters are on' : 'with the call counters off'}`);
+function kindWords([k, K]) {
+  const n = `${int(K.profiles)} profile${K.profiles === 1 ? '' : 's'}`, busy = `${sec(K.busy_us)} against idle ${sec(K.idle_us)}`, counters = K.counted ? 'while the call counters are on' : 'with the call counters off';
+  if (K.unit === 'samples') return `${k}: ${n}, busy ${amount(K.busy_us, K.unit)} (no sampling rate given: shares only)`;
+  return K.every > 1 ? `${k}: busy about ${busy} in all runs, estimated from ${n} (one run in ${K.every}) taken ${counters}` : `${k}: ${n}, busy ${busy}, measured ${counters}`;
+}
 function codeTime(t, now) {
   if (!t) return '<div class="card" id="code-heat-time"><p class="small mute" style="padding:0 12px">Where the time goes: not measured yet (`norn code time`)</p></div>';
-  const head = `${Object.entries(t.kinds).map(kindWords).join('; ')} · the last ${int(t.window.days)} days, as of ${fmtTime(t.as_of, now)} · share = self time over the kind's busy time`;
-  return `<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">${esc(head)}</span></h3>${t.fns.length ? fileTable(t.fns.map(r => ({ ...r, unit: t.kinds[r.kind].unit })), TIME_COLS, { act: 'code-file', id: 'code-heat-time-rows' }) : '<p class="small mute" style="padding:0 12px">no function of the project measured</p>'}</div>`;
+  const head = `${Object.entries(t.kinds).map(kindWords).join('; ')} · the last ${int(t.window.days)} days, as of ${fmtTime(t.as_of, now)}${Object.values(t.kinds).some(K => K.every > 1) ? ' · ~ = estimated for all runs' : ''} · share = self time over the kind's busy time`;
+  return `<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">${esc(head)}</span></h3>${t.fns.length ? fileTable(t.fns.map(r => ({ ...r, unit: t.kinds[r.kind].unit, time: t.kinds[r.kind].every > 1 ? est : ms })), TIME_COLS, { act: 'code-file', id: 'code-heat-time-rows' }) : '<p class="small mute" style="padding:0 12px">no function of the project measured</p>'}</div>`;
 }
 // code-heat S7 (PLAN-code-heat 3.4): the stored rank's rows with a reading (codeAt cuts the rest), one row per file; "not measured" is
 // words in a mute chip (it wraps on a phone), never a 0 or an empty cell. The proof: split's hot functions, tangled's unexplained partners.

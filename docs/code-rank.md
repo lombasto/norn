@@ -90,7 +90,7 @@ no reading follow, by lines. Last key: the path. A file with two readings is one
               why_none: [why a whole input is missing] },
   rows: [{ file, lines, tokens, readings: ['risk' | 'split' | 'delete' | 'tangled'],
            use: { listed, source, runs, called_in, loaded_in, calls, step, last, fns_total, fns_never, data_only, browser } | null,
-           time: { self_us, total_us, share (the largest over the kinds, 4 decimals), kind } | null,
+           time: { self_us, total_us, estimated (docs/code-time.md, `files`), share (the largest over the kinds, 4 decimals), kind } | null,
            change: { landings, fixes: { n_90d, n_365d } | null, partners (count) } | null,
            hot_fns: [[name, line, calls (null: not among the store's 20 most called), self_us | null (null: by calls)]],
            unexplained: [file], why (the reasons joined by '; ') | null }] }

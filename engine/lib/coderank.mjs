@@ -94,7 +94,7 @@ export function rank({ index, signals, use, time, graph, tests, browser, now }) 
     if (T) {
       let kind = null, share = null;
       for (const [k, us] of [...(tk.get(p) || [])].sort((a, b) => cmp(a[0], b[0]))) { const busy = t.kinds[k]?.busy_us, s = busy > 0 ? us / busy : null; if (s !== null && (share === null || s > share)) { share = s; kind = k; } }
-      time = { self_us: T.self_us, total_us: T.total_us, share: share === null ? null : r4(share), kind };
+      time = { ...T, share: share === null ? null : r4(share), kind };
     }
     const fx = S?.files[f] ?? null;
     const change = fx ? { landings: fx.landings, fixes: fixesOk && fx.fixes ? { n_90d: fx.fixes.n_90d, n_365d: fx.fixes.n_365d } : null, partners: (fx.partners || []).length } : null;
@@ -167,7 +167,7 @@ export function rankHead(R) {
 }
 const rowLine = x => [`${x.readings.join(', ').padEnd(16)} ${x.file}  ${x.lines} lines`,
   x.use ? `use: step ${x.use.step}, called in ${x.use.called_in} of ${x.use.runs} runs${x.use.fns_total !== null ? `, ${x.use.fns_never} of ${x.use.fns_total} functions never ran` : ''}` : null,
-  x.time ? `time: ${(x.time.self_us / 1000).toFixed(0)} ms self${x.time.share !== null ? ` (${(x.time.share * 100).toFixed(1)} % of ${x.time.kind})` : ''}` : null,
+  x.time ? `time: ${x.time.estimated ? '~' : ''}${(x.time.self_us / 1000).toFixed(0)} ms self${x.time.share !== null ? ` (${(x.time.share * 100).toFixed(1)} % of ${x.time.kind})` : ''}` : null,
   x.change?.fixes ? `fixes 90 d: ${x.change.fixes.n_90d}` : null,
   x.hot_fns.length ? `hot: ${x.hot_fns.map(([n, l]) => `${n}:${l}`).join(', ')}` : null,
   x.unexplained.length && x.readings.includes('tangled') ? `changes with, no import: ${x.unexplained.join(', ')}` : null].filter(Boolean).join('  ');

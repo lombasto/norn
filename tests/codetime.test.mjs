@@ -363,10 +363,10 @@ test('the hand-over appends to its slot\'s file and removes none (the fold owns 
   assert.equal(timeLines(S).length, 4);
   assert.equal(foldTime({ state: S, repo, now: later }).slots, 3);
   const t = timeAt({ state: S, now: later });
-  assert.deepEqual(t.kinds, { dash: { profiles: 3, wall_us: 4000000, idle_us: 2400000, busy_us: 1600000, gc_us: 40000, program_us: 0, other_us: 360000, own_us: 1200000, rest_us: 0, unplaced_us: 0, counted: true, interval_us: 10000, unit: 'us' } });
+  assert.deepEqual(t.kinds, { dash: { profiles: 3, wall_us: 4000000, idle_us: 2400000, busy_us: 1600000, gc_us: 40000, program_us: 0, other_us: 360000, own_us: 1200000, rest_us: 0, unplaced_us: 0, counted: true, interval_us: 10000, unit: 'us', every: 1 } });
   assert.deepEqual(t.fns, [{ kind: 'dash', file: 'engine/x.mjs', name: 'a', line: 10, self_us: 800000, total_us: 1160000, share: 0.5 }, { kind: 'dash', file: 'engine/y.mjs', name: 'b', line: 5, self_us: 400000, total_us: 400000, share: 0.25 },
     { kind: 'dash', file: 'engine/x.mjs', name: '(anonymous)', line: 30, self_us: 0, total_us: 1000000, share: 0 }]);
-  assert.deepEqual([...t.files], [['engine/x.mjs', { self_us: 800000, total_us: 1160000 }], ['engine/y.mjs', { self_us: 400000, total_us: 400000 }]]);
+  assert.deepEqual([...t.files], [['engine/x.mjs', { self_us: 800000, total_us: 1160000, estimated: false }], ['engine/y.mjs', { self_us: 400000, total_us: 400000, estimated: false }]]);
   const f = path.join(S, 'code');
   fs.rmSync(f, { recursive: true }); fs.writeFileSync(f, 'a file where the folder goes');
   assert.doesNotThrow(() => assert.equal(handOverTime(S, line(now)), null));
@@ -389,7 +389,7 @@ test('norn code time: the first line says what the numbers are; the top function
   assert.deepEqual([one.code, one.out.length], [0, 3]); assert.match(one.out[1], /engine\/y\.mjs: self 100\.0 ms/); assert.match(one.out[2], /engine\/y\.mjs:5 b/);
   assert.match(run('engine/none.mjs').out[1], /engine\/none\.mjs: no time measured/);
   const j = JSON.parse(run('--json').out[0]);
-  assert.deepEqual([j.ok, j.kinds.dash.busy_us, j.fns.length, j.files['engine/x.mjs']], [true, 500000, 2, { self_us: 200000, total_us: 290000 }]);
+  assert.deepEqual([j.ok, j.kinds.dash.busy_us, j.fns.length, j.files['engine/x.mjs']], [true, 500000, 2, { self_us: 200000, total_us: 290000, estimated: false }]);
   for (const bad of [['--top', 'x'], ['--top'], ['a', 'b'], ['--nope']]) { const b = run(...bad); assert.equal(b.code, 2, bad.join(' ')); assert.match(b.err, /usage: norn code time/); }
 });
 
