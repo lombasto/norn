@@ -300,18 +300,21 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), o
     await f.restart();
     const items = (await f.get('/api/inbox?project=kestrel')).data.items.filter(i => i.type === 'speed');
     assert.equal(items.length, 1, JSON.stringify(items));
-    assert.deepEqual([items[0].title, items[0].since, items[0].more], ['/api/lanes p95_ms 2300 ms when last measured (budget 200 ms)', at, ' and 1 more budget, not over now']);   // after a restart nothing is measured yet
-    assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms when last measured (budget 1000 ms)']);
+    assert.deepEqual([items[0].title, items[0].since, items[0].more], ['/api/lanes p95_ms 2300 ms when last measured (budget 200 ms)', at, ' and 1 more, not over now']);   // after a restart nothing is measured yet
+    assert.deepEqual(items[0].others, [{ words: '/api/strip max_ms 1500 ms when last measured (budget 1000 ms)', measured_at: null }]);
     const ib = (await f.get('/api/inbox?project=kestrel')).data;
     assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')) + 1, 'the speed row is one need, not one per budget');
     assert.equal(needsYou(items), 1);
     const html = inboxPanel('needs', { items }, { now: Date.now() });
     assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /Nothing needs you/);
-    // the title counts what is over now apart from what only was: a breach of the daily bench is over while it is open
+    // the title counts what is over now apart from what only was; what the daily bench found is of its night, never of now
     const title = async more => { fs.appendFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), more.join('\n') + '\n'); await f.restart(); const i = (await f.get('/api/inbox?project=kestrel')).data.items.find(x => x.type === 'speed'); return i.title + i.more; };
-    assert.match(await title([row('decay /api/home', '/api/home', 300, 100), row('decay /api/usage', '/api/usage', 40, 20)]), /^\/api\/home .* and 3 more budgets, 1 of them over now$/);
+    const bench = (route, value, limit, median) => JSON.stringify({ ...JSON.parse(row(`decay ${route}`, route, value, limit)), why: `${route} median ${value} ms, more than 25 % over its 7-day median ${median} ms`, run: at });
+    assert.match(await title([bench('/api/home', 300, 100, 80), bench('/api/usage', 40, 20, 16)]), /^\/api\/lanes p95_ms 2300 ms when last measured .* and 3 more, not over now$/);
+    assert.match(await title([row('parity', null, 1, 0), row('parity 2', null, 1, 0)]), /^The dashboard.* now .* and 5 more, 1 of them over now$/);
     const clear = b => JSON.stringify({ ev: 'clear', at, budget: b });
-    assert.match(await title([clear('/api/lanes p95_ms'), clear('/api/strip max_ms')]), /^\/api\/home .* and 1 more budget over now$/);
+    assert.equal(await title([clear('/api/lanes p95_ms'), clear('/api/strip max_ms'), clear('parity'), clear('parity 2')]), 'daily bench: /api/home median 300 ms, more than 25 % over its 7-day median 80 ms and 1 more, not over now');
+    assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok', 'no "slow:" in the header');
   } finally { await f.done(); }
 });
 

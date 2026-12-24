@@ -212,10 +212,14 @@ test('the inbox panel\'s speed row with its two acts does not scroll sideways at
 
 // the title held the hour of the UTC text: "since 17:25" stood for 11:25 on this PC, sixteen days before
 test('the speed row says since when in the reader\'s own time, with the day; so does its row in the timeline', () => {
-  const zone = process.env.TZ, since = '2026-12-07T17:25:13.270Z', row = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/strip p95_ms', title: '/api/strip p95_ms 689.9 ms (budget 50 ms)', more: ' and 19 more budgets, 3 of them over now', since, others: [], ask: true, can_fix: false, why: 'x', fix: null };
+  const zone = process.env.TZ, since = '2026-12-07T17:25:13.270Z', row = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/strip p95_ms', title: '/api/strip p95_ms 689.9 ms (budget 50 ms)', more: ' and 19 more, 3 of them over now', since, others: [], ask: true, can_fix: false, why: 'x', fix: null };
   try {
     process.env.TZ = 'America/Chicago';
-    assert.match(inboxPanel('needs', { items: [row] }, { now: Date.parse('2026-12-24T01:33:00Z') }), /<b>\/api\/strip p95_ms 689\.9 ms \(budget 50 ms\) since 12-07 11:25 and 19 more budgets, 3 of them over now<\/b>/);
+    assert.match(inboxPanel('needs', { items: [row] }, { now: Date.parse('2026-12-24T01:33:00Z') }), /<b>\/api\/strip p95_ms 689\.9 ms \(budget 50 ms\) since 12-07 11:25 and 19 more, 3 of them over now<\/b>/);
+    // what the daily bench found has the time of that bench in place of a "since", and its own way to clear
+    const html = inboxPanel('needs', { items: [{ ...row, title: 'daily bench: /api/home median 300 ms, more than 25 % over its 7-day median 80 ms', measured_at: '2026-12-23T08:00:20Z', more: ' and 1 more, not over now', others: [{ words: 'daily bench: other', measured_at: '2026-12-23T08:00:20Z' }] }] }, { now: Date.parse('2026-12-24T01:33:00Z') });
+    assert.match(html, /7-day median 80 ms, measured 02:00 and 1 more, not over now<\/b>/); assert.match(html, />daily bench: other, measured 02:00</);
+    assert.match(html, /it clears when a later bench finds nothing over/); assert.doesNotMatch(html, /speed budgets|judged under budget/);
     const li = threadRow({ ...row, key: 'nspeed', ts: since, cat: 'needs', kind: 'speed' }, { project: 'kestrel' });
     assert.match(fmtTime(since), /12-07 11:25$/); assert.ok(li.includes(`<span class="mute small">${fmtTime(since)}</span>`), li);
   } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
