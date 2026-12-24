@@ -217,7 +217,9 @@ test('the tick\'s pass: an hour apart, a daily step once a day, only a look in t
   assert.equal(start(0), 'clean: started pid 7'); assert.deepEqual(spawned, [['clean', '--due', '--project', f.p.file, '--state', f.p.state]]);
   assert.equal(start(H - 1), null, 'one an hour'); assert.equal(startClean({ ...f.p, file: null }, f.p.state, { spawnFn, now: T0 + 9 * H }), null, 'no project file to name');
   const one = tickClean(f.p, { steps, ...f.at(0) });
-  assert.deepEqual(one.rows.map(r => r.act), ['goes', 'goes']); assert.equal(one.notice.title, 'Norn will clear 2.0 KB of old files from tomorrow'); assert.match(one.notice.body, /"norn clean --project proj" lists them/); assert.deepEqual(removals(f.p.state), []);
+  assert.deepEqual(one.rows.map(r => r.act), ['goes', 'goes']); assert.equal(one.notice.title, 'Norn will clear at least 2.0 KB of old files from tomorrow', 'nobody knows what the step that failed would list'); assert.match(one.notice.body, /"norn clean --project proj" lists them/); assert.deepEqual(removals(f.p.state), []);
+  assert.equal(cleanEnd(one, 'proj')[0], 'at least 4 files and folders would go (at least 2.0 KB); norn clean proj --apply --as owner removes them');
+  assert.equal(tickClean(plain().p, { steps: [hourly, daily], ...f.at(0) }).notice.title, 'Norn will clear 2.0 KB of old files from tomorrow', 'a look that has seen everything');
   assert.deepEqual([start(23 * H), start(24 * H)], [null, 'clean: started pid 7'], 'the day after the first look');
   const ran = ms => tickClean(f.p, { steps, ...f.at(ms) }), byHand = ran(H);
   assert.deepEqual([byHand.rows.map(r => r.act), byHand.notice, f.last().ran], [['goes', 'goes'], null, {}], 'norn clean --due by hand in that day: a look, told once, and no step is marked as done');
@@ -229,7 +231,7 @@ test('the tick\'s pass: an hour apart, a daily step once a day, only a look in t
   assert.deepEqual([cut.rows.map(r => r.path), cut.cut, cut.ran], [['C:/x/slow', 'C:/x/second'], 'slow', []]); assert.equal(f.last().ran.slow, undefined);
   assert.equal(cleanEnd(cut, 'proj').at(-1), 'stopped at the time limit in slow: the next pass goes on');
   const g = plain(); let u = T0; const first = tickClean(g.p, { steps: [step('many', [{ remove: () => null, size: () => { u += PASS_MS; return { bytes: 1024 }; } }, {}])], now: () => u });
-  assert.deepEqual([first.cut, first.notice.title], ['many', 'Norn will clear at least 1.0 KB of old files from tomorrow'], 'a first look that was cut has not seen all of it');
+  assert.deepEqual([first.cut, first.notice.title, cleanEnd(first, 'proj')[0].split(';')[0]], ['many', 'Norn will clear at least 1.0 KB of old files from tomorrow', 'at least 1 files and folders would go (at least 1.0 KB)'], 'a first look that was cut has not seen all of it');
   // what would not go is said, in the log too
   const stuck = cleanPass(f.p, { steps: [step('one', [{ remove: () => 'EBUSY: in use' }, { path: 'C:/x/throws', remove: () => { throw new Error('gone wrong'); } }])], apply: true, by: 'owner' });
   assert.deepEqual(stuck.rows.map(r => [r.act, r.why]), [['left', 'EBUSY: in use'], ['left', 'gone wrong']]); assert.equal(cleanEnd(stuck, 'proj')[0], '2 not removed');
