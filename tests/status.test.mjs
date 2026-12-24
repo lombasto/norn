@@ -132,6 +132,8 @@ test('status: runs of all projects vs caps, NEW since the last check-in, Records
   const fresh = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'v', worktree: t, brief: path.join(p.state, 'briefs', 'v.md'), log: path.join(p.state, 'logs', 'v.log'), notes: path.join(t, 'none.md') } });
   fs.mkdirSync(path.join(p.state, 'hb'), { recursive: true }); fs.writeFileSync(path.join(p.state, 'hb', fresh.id + '.hb'), '{}');
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'x'.repeat(200) + '\nsecond line', via: 'cli' } });
+  record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'held' } }); record(p.state, { kind: 'lane', ev: 'park', id: 'L:held', by: 'controller', data: { why: 'waits for the design' } });
+  record(p.state, { kind: 'lane', ev: 'claim', id: 'L:held', by: 'controller', data: { until: new Date(Date.now() + 1800000).toISOString(), why: 'norn_decision_add on lane held' } });
   record(p.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'ran out long ago', via: 'cli', expires_utc: '2026-01-01T00:00:00Z' } });
   const gone = (kind, ev, by, data, ago) => record(p.state, { kind, ev, by, data, ...(ev === 'archive' ? { id: 'L:gone' } : {}) }, { now: () => new Date(Date.now() - ago * 60000) });
   gone('lane', 'create', 'controller', { name: 'gone' }, 9); gone('directive', 'create', 'owner', { text: 'for a lane that is archived', via: 'cli', scope: ['gone'] }, 9); gone('lane', 'archive', 'controller', { why: 'landed' }, 1);
@@ -144,6 +146,7 @@ test('status: runs of all projects vs caps, NEW since the last check-in, Records
   assert.match(s2.text, new RegExp(`^- DIR-\\d+ active: ${'x'.repeat(80)}\\r?$`, 'm'));
   assert.match(s2.text, /^- directives in force: 1 \(listed under ## Records; [^)]*\); 2 more are over, /m, 'one ran out, one was given to a lane that is archived');
   assert.doesNotMatch(s2.text, /ran out long ago|for a lane that is archived/, 'what binds nobody is not listed as binding');
+  assert.equal(s2.text.match(/^- L:held parked: (.*?)\r?$/m)?.[1], 'waits for the design', 'why it is parked, not why somebody claimed it since');
 });
 
 test('STATUS caps: the usage rate cap is listed where it holds a start, not under API billing, which has no weekly limit to run into', () => {
