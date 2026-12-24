@@ -139,7 +139,10 @@ test('resolve: refuses native (door work), clean + current, merged; writes a rea
   assert.equal(r.refused, undefined);
   const brief = fs.readFileSync(r.brief, 'utf8');
   for (const s of ['DLV-1', 'feat/c', 'README.md', 'git merge', 'no force-push', 'norn done', r.notes]) assert.ok(brief.includes(s), s);
-  assert.match(brief, /^Tests: none - the tests index names no test for the changed files, and the branch changed no test file$/m);
+  assert.match(brief, /^Tests: none - the branch changed no test file$/m, 'no index: it was not asked');
+  const changed = brief.match(/^Scope: (.*)$/m)[1].split(', '), asked = impact => { fs.mkdirSync(path.join(state, 'tests'), { recursive: true }); fs.writeFileSync(path.join(state, 'tests', 'impact.json'), JSON.stringify(impact)); return fs.readFileSync(resolveDeliverable(state, 'DLV-1', { project: p, nowMs: NOW, executor: 'fake' }).brief, 'utf8').match(/^Tests: (.*)$/m)[1]; };
+  assert.equal(asked({ sources: {}, uncovered: [changed[0]] }), 'none - the branch changed no test file, and the tests index names none for its files');
+  assert.equal(asked({ sources: {}, uncovered: ['other.mjs'] }), 'none - the branch changed no test file', 'the index does not know these files: it says nothing of them');
   assert.deepEqual(r.run.slice(0, 6), ['run', '--executor', 'fake', '--lane', 'c', '--brief']);
   for (const k of ['--worktree', '--notes', '--stage', '--queue']) assert.ok(r.run.includes(k), k);
   assert.equal(r.run[r.run.indexOf('--stage') + 1], 'resolve');
