@@ -190,7 +190,8 @@ function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: n
 // open, the day's appearances and the findings he already showed. /api/guard never blocks a render (fetched beside it). ----
 const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) ?? 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } return v; };
 const orcKey = k => `meta-orc-${k}:${S.project}`;
-const typing = () => { const a = document.activeElement; return !!a?.matches?.('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]') || Date.now() - (S.keyAt || 0) < 4000; };
+const keyed = () => Date.now() - (S.keyAt || 0) < 4000;   // a key pressed a moment ago
+const typing = () => { const a = document.activeElement; return !!a?.matches?.('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]') || keyed(); };
 document.addEventListener('keydown', () => { S.keyAt = Date.now(); }, true);
 const ORC = createStage({ url: n => assetUrl('orc-96-' + n), still: () => stillOnly(S.guard?.voice?.popups ?? 'off', motion()), onAct: g => goTo(g),
   avoid: () => avoidRects([$('[data-act="chat-send"]'), $('#bbar'), $('#cwin')]) });
@@ -615,10 +616,11 @@ const act = async (fn, okMsg) => { const by = S.by; S.by = null; $('#done').hidd
 const poked = createScheduler({ render: why => render(false, why), hidden: () => document.hidden }), sched = { ...poked, poke: why => { stale(); poked.poke(why); } };   // a poke = something changed: no read already out covers it
 liveTick(() => { strip.tick(); dayTurn(); });   // inbox-live S2: the page's one clock: the lines of a reply on its way, the strip's times (text only, it fetches nothing)
 // a time of the day is printed without its day (cells.mjs fmtTime), and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's.
-// One paint when this PC's day changes ('rec' paints whatever the reads say), held while a hand types or a box or setting has words nobody saved. The controller window is painted
-// too: "RULED FOR YOU TODAY DEC-575 ..." stood in it the next morning, and "session open again since 20:07" in its thread
+// One paint when this PC's day changes ('rec' paints whatever the reads say), held while keys are pressed or a box or setting has words nobody saved. The cursor alone does not hold
+// it: the chat box keeps it after a send, and the page then kept the times of the day before until the first record of the new day, up to 4 h later. The controller window is painted
+// too: "RULED FOR YOU TODAY DEC-575 ..." stood in it as long, and "session open again since 20:07" in its thread until a reload
 function dayTurn() {
-  const day = new Date(Date.now()).toDateString(); S.day ??= day; if (day === S.day || typing() || S.setDirty || unsaved()) return;
+  const day = new Date(Date.now()).toDateString(); S.day ??= day; if (day === S.day || keyed() || S.setDirty || unsaved()) return;
   S.day = day; S.setVersion = null; for (const k of ['all', 'rec']) sched.poke(k); cwin.feedPoke(); cwin.inboxPoke(); chatView.day();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });

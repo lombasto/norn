@@ -114,12 +114,12 @@ test('the browser: the page\'s clock draws the strip again, with no request', { 
   } finally { await pg?.close(); await f.done(); }
 });
 
-// the shell's own lines run over fakes, with no browser: index.html's typing() and dayTurn, the one paint when this PC's day changes. after(ms, key): the clock
+// the shell's own lines run over fakes, with no browser: index.html's keyed(), typing() and dayTurn, the one paint when this PC's day changes. after(ms, key): the clock
 // goes on, a key is pressed then or not, and the page's clock beats -> what it painted
 function shellDay({ box = null, words = false, dirty = false } = {}) {
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8'), cut = (a, z) => src.slice(src.indexOf(a), src.indexOf(z, src.indexOf(a)) + z.length);
   let clock = Date.parse('2026-12-23T12:00:00Z'), painted = []; const S = { setDirty: dirty }, put = x => () => { painted.push(x); };
-  const turn = vm.runInNewContext([cut('const typing =', '};'), cut('function dayTurn()', '\n}'), 'dayTurn'].join('\n'), { S, document: { activeElement: box }, unsaved: () => words, sched: { poke: k => painted.push(k) },
+  const turn = vm.runInNewContext([cut('const keyed =', '};'), cut('function dayTurn()', '\n}'), 'dayTurn'].join('\n'), { S, document: { activeElement: box }, unsaved: () => words, sched: { poke: k => painted.push(k) },
     cwin: { feedPoke: put("the window's feed"), inboxPoke: put('its panel') }, chatView: { day: put('its thread') }, Date: class extends Date { static now() { return clock; } } });
   return { after(ms, key = false) { clock += ms; if (key) S.keyAt = clock; painted = []; turn(); return painted; } };
 }
@@ -131,17 +131,25 @@ test('the day changes: the page, its strip and the controller window (its feed, 
   assert.deepEqual([p.after(0), p.after(1000), p.after(NEXT_DAY), p.after(1000)], [[], [], DAY_PAINT, []]);
 });
 
+// the chat box keeps the cursor after a send, so the Ledger of a page left open overnight still said "19:45 | 15:36" at 07:31: times of the day before
+test('the paint of a new day waits for a key pressed a moment ago and for words nobody saved, not for a cursor left in an empty box', () => {
+  const box = { matches: () => true }, next = o => { const p = shellDay(o); p.after(0); return p; };
+  assert.deepEqual(next({ box }).after(NEXT_DAY), DAY_PAINT);
+  const p = next({ box }); assert.deepEqual([p.after(NEXT_DAY, true), p.after(3999), p.after(1)], [[], [], DAY_PAINT], 'four seconds after the last key');
+  assert.deepEqual([next({ words: true }).after(NEXT_DAY), next({ dirty: true }).after(NEXT_DAY)], [[], []], 'words in a box, a changed setting');
+});
+
 // a time of the day is printed without its day, and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's
-test('the browser: a page left open over midnight is painted once more, when no hand types in it', { skip: skipWhy, timeout: 120000 }, async () => {
+test('the browser: a page left open over midnight is painted once more, not over words nobody saved', { skip: skipWhy, timeout: 120000 }, async () => {
   const f = await fixture(); let pg;
   try {
     const made = loadState(f.pa.state).items['DEC-1'].created, page = 'document.querySelector("#main").textContent', next = Date.now() + 864e5;
     pg = await openPage([1440, 900]); await pg.go(`${f.url}/?project=kestrel&tab=records`);
     const was = await pg.ev(page); assert.ok(was.includes(fmtTime(made)), was.slice(0, 400));
-    await pg.ev(`(() => { const box = document.body.appendChild(document.createElement('textarea')); box.id = 'hand'; box.focus(); const now = Date.now.bind(Date); Date.now = () => now() + 864e5; return true; })()`);   // a day later, the hand in a box
+    await pg.ev(`(() => { const box = document.body.appendChild(document.createElement('textarea')); box.id = 'hand'; box.value = 'half a thought'; box.focus(); const now = Date.now.bind(Date); Date.now = () => now() + 864e5; return true; })()`);   // a day later, words in a box
     await new Promise(r => setTimeout(r, 2500));   // two beats of the page's clock
-    assert.equal(await pg.ev(page), was, 'not under a hand that types');
-    await pg.ev(`document.querySelector('#hand').blur()`);
+    assert.equal(await pg.ev(page), was, 'not over words nobody saved');
+    await pg.ev(`document.querySelector('#hand').value = ''`);   // the cursor stays in the box
     assert.ok(await pg.until(`${page}.includes(${JSON.stringify(fmtTime(made, next))})`, 15000));
   } finally { await pg?.close(); await f.done(); }
 });
