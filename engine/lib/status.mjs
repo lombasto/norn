@@ -297,7 +297,7 @@ function usageSection(sources, B, now, items) {
   }
   const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings
   if (mr) L.push(...modelLines(mr, B));   // model-limits S2a: after the weekly line, so its parsers never meet them
-  L.push(topKeysLine(o, B, now, items), `- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${held ? 0 : 1}`);
+  L.push(topKeysLine(o, B, now, items), `RATE_OK=${held ? 0 : 1}`);
   // usage-onereading S1: the same numbers as the account's one reading (usageReading), stamped with the budget they were counted under;
   // rate-override S2: with the lift in force (who, until), so its readers (plan.mjs forecastOf, the dash) never parse the STATUS line
   const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !held,

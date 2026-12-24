@@ -604,14 +604,14 @@ test('accountSpend: transcripts, check-ins and chat only - no nodes key, even wi
 // META-CONTROLLER C1 (C0 finding: norn_status took ~58 s on an empty state): with no usage calibration the status shows no usage
 // figure, so it reads no transcript - a cold state (no usage-cache.json) used to parse every transcript under projects_dir since the
 // epoch (the anchor of an unset calibration is no date), ~5.5 GB on the owner's machine, for a number it then did not print.
-test('status: no usage calibration = no transcript read (no usage-cache written), the chat spend line still there', () => {
+test('status: no usage calibration = no transcript read (no usage-cache written), and no chat spend it never measured', () => {
   const t = tmp('meta-status-uncal-'), state = path.join(t, 'state', 'p'), projects = path.join(t, 'projects');
   transcript(path.join(projects, 'C--x', 'a.jsonl'), 10);
   fs.mkdirSync(state, { recursive: true });
   const cacheFile = path.join(state, 'usage-cache.json');
   const r = buildStatus({ state, project: 'p', budget: { usage_rate_cap_pct_per_h: 1 }, projectsDir: projects, usageJson: {}, cacheFile });
   assert.match(r.text, /usage not estimated: no usage calibration yet/);
-  assert.match(r.text, /dashboard chat spend included: \$0\.00/);
+  assert.doesNotMatch(r.text, /chat spend/, 'read "$0.00" on every tick: it counted only the files that a key of machine.json names, and the chats cost money');
   assert.equal(r.weekly, null);
   assert.ok(!fs.existsSync(cacheFile), 'no transcript scan: the usage cache is not even created');
 });
