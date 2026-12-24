@@ -33,6 +33,16 @@ test('workClass: given class, check-ins, merges, stage words, role agents, polic
   for (const k of ['checkin_major', 'checkin_minor', 'merge', 'audit', 'chat', 'planning']) assert.ok(CLASS_LABELS[k], k);
 });
 
+// seven runs that built a stage stood as "Review 6 of 6 done": the table's review row named their agent CLI by then; its builds before that did not
+test('workClass: a lane stage is no review because the review row names its agent CLI; its own name, its agent and a run without a stage still say so', () => {
+  const sol = { kind: 'codex', executor: 'codex-sol', model: 'gpt-6.1-sol', effort: 'medium', lane: 'water' }, c = (d, pol = POL) => workClass({ ...sol, ...d }, pol);
+  assert.deepEqual(c({ stage: 'S3' }), { class: 'implementation', basis: 'default' });
+  assert.deepEqual(c({ stage: 'APPROACH-REVIEW' }), { class: 'review', basis: 'stage' });
+  assert.deepEqual(c({ stage: 'S3', cls: 'review' }), { class: 'review', basis: 'given' });
+  assert.deepEqual(c({}), { class: 'review', basis: 'policy' }, 'no stage: the table is all there is to go by');
+  assert.deepEqual(c({ stage: 'S3', agent: 'artist' }, { executors: { ...POL.executors, images: { executor: 'artist' } } }), { class: 'images', basis: 'policy' }, 'an agent does one kind of work');
+});
+
 test('classOfRun: a stamped run keeps its class; an old one is inferred and marked; a helper with class but no basis = given', () => {
   assert.deepEqual(classOfRun({ class: 'docs', class_basis: 'stage' }, POL), { class: 'docs', basis: 'stage', inferred: false });
   assert.deepEqual(classOfRun({ class: 'chores', role: 'helper' }, POL), { class: 'chores', basis: 'given', inferred: false });
