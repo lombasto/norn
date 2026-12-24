@@ -19,6 +19,8 @@ import { causeOf, scopeOf, foldSpeed, SPEED_FIX_LANE, AUTO_QUEUE } from '../engi
 import { digest } from '../engine/lib/digest.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { threadRow } from '../engine/dash/home.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { laneCmd } from '../engine/bin/cmd/lanes.mjs';
 
 const MIN = 60000, D = 864e5;
@@ -197,8 +199,19 @@ test('the inbox panel\'s speed row with its two acts does not scroll sideways at
   } finally { await f.done(); }
 });
 
+// the title held the hour of the UTC text: "since 17:25" stood for 11:25 on this PC, sixteen days before
+test('the speed row says since when in the reader\'s own time, with the day; so does its row in the timeline', () => {
+  const zone = process.env.TZ, since = '2026-12-07T17:25:13.270Z', row = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/strip p95_ms', title: '/api/strip p95_ms 689.9 ms (budget 50 ms)', more: ' and 19 more budgets, 3 of them over now', since, others: [], ask: true, can_fix: false, why: 'x', fix: null };
+  try {
+    process.env.TZ = 'America/Chicago';
+    assert.match(inboxPanel('needs', { items: [row] }, { now: Date.parse('2026-12-24T01:33:00Z') }), /<b>\/api\/strip p95_ms 689\.9 ms \(budget 50 ms\) since 12-07 11:25 and 19 more budgets, 3 of them over now<\/b>/);
+    const li = threadRow({ ...row, key: 'nspeed', ts: since, cat: 'needs', kind: 'speed' }, { project: 'kestrel' });
+    assert.match(fmtTime(since), /12-07 11:25$/); assert.ok(li.includes(`<span class="mute small">${fmtTime(since)}</span>`), li);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});
+
 test('the inbox panel draws the speed row with its acts: queue when none was queued, waive always; with a lane queued, the lane', () => {
-  const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB) since 10:00', others: [], created: '2026-12-06T10:00:00Z' };
+  const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB)', more: '', since: '2026-12-06T10:00:00Z', others: [], created: '2026-12-06T10:00:00Z' };
   const show = { now: Date.now() };
   const a = inboxPanel('needs', { items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);
   assert.match(a, /data-act="speed-fix"[^>]*data-project="kestrel"/); assert.match(a, /data-act="speed-waive"[^>]*data-budget="\/api\/lanes kb"/); assert.match(a, /Queue a fix lane/); assert.match(a, /Waive 7 days/);

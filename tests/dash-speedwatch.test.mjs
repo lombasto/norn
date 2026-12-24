@@ -210,7 +210,7 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl; it
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual(sp, { state: 'ok', worst: null }, 'nothing over now: no worst (slow-now S2)');
     const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
-    assert.ok(row?.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms) since '), JSON.stringify(row));
+    assert.equal(row?.title, '/api/lanes p95_ms 2300 ms (budget 200 ms)', JSON.stringify(row));
     assert.deepEqual([row.value, row.worst, row.limit, row.since], [2300, 2300, 200, at], 'the Inbox row still leads with the open breach');
     const sw = f.app.speed; for (let i = 0; i <= BUDGETS.alert.min_answers; i++) sw.answer('/api/lanes', { ms: 900, bytes: 100, starts: 0, log_reads: 0 });
     sw.evaluate({ count: 0, p99: 0, max: 0, over: 0 });
@@ -288,7 +288,7 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), o
     await f.restart();
     const items = (await f.get('/api/inbox?project=kestrel')).data.items.filter(i => i.type === 'speed');
     assert.equal(items.length, 1, JSON.stringify(items));
-    assert.ok(items[0].title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)') && items[0].title.endsWith('and 1 more budget, not over now'), items[0].title);   // after a restart nothing is measured yet
+    assert.deepEqual([items[0].title, items[0].since, items[0].more], ['/api/lanes p95_ms 2300 ms (budget 200 ms)', at, ' and 1 more budget, not over now']);   // after a restart nothing is measured yet
     assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms (budget 1000 ms)']);
     const ib = (await f.get('/api/inbox?project=kestrel')).data;
     assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')) + 1, 'the speed row is one need, not one per budget');
@@ -296,7 +296,7 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), o
     const html = inboxPanel('needs', { items }, { now: Date.now() });
     assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /Nothing needs you/);
     // the title counts what is over now apart from what only was: a breach of the daily bench is over while it is open
-    const title = async more => { fs.appendFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), more.join('\n') + '\n'); await f.restart(); return (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed').title; };
+    const title = async more => { fs.appendFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), more.join('\n') + '\n'); await f.restart(); const i = (await f.get('/api/inbox?project=kestrel')).data.items.find(x => x.type === 'speed'); return i.title + i.more; };
     assert.match(await title([row('decay /api/home', '/api/home', 300, 100), row('decay /api/usage', '/api/usage', 40, 20)]), /^\/api\/home .* and 3 more budgets, 1 of them over now$/);
     const clear = b => JSON.stringify({ ev: 'clear', at, budget: b });
     assert.match(await title([clear('/api/lanes p95_ms'), clear('/api/strip max_ms')]), /^\/api\/home .* and 1 more budget over now$/);

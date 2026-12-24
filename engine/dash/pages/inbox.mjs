@@ -14,7 +14,7 @@ import { picStrip } from '../pics.mjs';   // pictures-view S2: the one picture s
 import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, qOpts, answerBtn, recFrom } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 const CARD_TYPES = ['hold', 'login', 'handedit', 'setup', 'speed', 'context', 'audit', 'fixresult', 'enforce'];
-// the dashboard's open speed breaches (routes/inbox.mjs speedRows): the worst in the title, the rest folded; GET /api/speed has every budget.
+// the dashboard's open speed breaches (routes/inbox.mjs speedRows): the worst in the title with the time it began, the rest folded; GET /api/speed has every budget.
 // perf-decay D2: what is done about it - the speed-fix lane at work, or the two acts (queue one when a breach names a cause, waive the
 // title's breach 7 days) and why no lane; the acts sit on their own wrapping line under the words, so a phone never scrolls sideways
 // B3 (LOOK icon list): the folded rest of a card says its state by a chevron - right while shut, down while open
@@ -22,7 +22,7 @@ const otherSum = n => `<summary class="omore">${icon('right', 12)}${icon('down',
 const speedFixLine = i => (i.fix ? `speed-fix lane ${esc(i.fix.id)} is ${esc(i.fix.state)}: it works on ${esc(i.target)}`
   : i.can_fix ? `Cause: ${esc(i.cause)}. A fix lane would work on ${esc(i.target)}${i.last ? ` (its last lane ${esc(i.last.id)} ended ${esc(i.last.state)}, still over)` : ''}${i.refused ? `; the last queue was refused: ${esc(i.refused)}` : ''}`
     : `No fix lane: ${esc(i.why ?? '')}`);
-const speedRow = (i, ctx) => `<div class="item" id="inbox-speed">${chip('warn', 'slow')}<div style="flex:1;min-width:0"><b>${esc(i.title)}</b><div class="small mute">${projTag(ctx, i.project)}the dashboard's own speed budgets (engine/dash/budgets.json); it clears after 24 h judged under budget${i.others?.length ? `<details>${otherSum(i.others.length)}${i.others.map(o => `<div class="mono">${esc(o)}</div>`).join('')}</details>` : ''}</div>
+const speedRow = (i, ctx) => `<div class="item" id="inbox-speed">${chip('warn', 'slow')}<div style="flex:1;min-width:0"><b>${esc(i.title)} since ${esc(fmtTime(i.since, ctx.now))}${esc(i.more)}</b><div class="small mute">${projTag(ctx, i.project)}the dashboard's own speed budgets (engine/dash/budgets.json); it clears after 24 h judged under budget${i.others?.length ? `<details>${otherSum(i.others.length)}${i.others.map(o => `<div class="mono">${esc(o)}</div>`).join('')}</details>` : ''}</div>
   <div class="small">${speedFixLine(i)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${i.can_fix ? `<button class="primary" data-act="speed-fix" data-project="${esc(i.project)}">Queue a fix lane</button>` : ''}<button data-act="speed-waive" data-project="${esc(i.project)}" data-budget="${esc(i.budget)}">Waive 7 days</button></div></div></div>`;
 // context-breakdown S7: a project's Context flags (server.mjs contextRows): the worst in the title (a drop a run needed in red), the rest
 // folded, a link to the tab; nothing to answer, it is not counted (inote: B3 CHOICE 7, inside the window it has no "waits for you" band)
