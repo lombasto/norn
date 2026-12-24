@@ -106,6 +106,14 @@ test('refusals: a run launched without the scope guard reads not recorded, never
   }
 });
 
+// a run starts before it asks: the one that asked a project's first two questions read "not recorded", and its dwarf's Q was two short (21 November)
+test('refusals and questions: a run that has one on record counts with it, also when it started before the project\'s first', () => {
+  const rows = runRows({ runs: [run({ id: 'RUN-b-1', start: 10 }), run({ id: 'RUN-b-2', start: 5 })], refusals: [{ project: 'p', run: 'RUN-b-1', at: at(12) }],
+    questions: [14, 15].map(m => ({ project: 'p', created: at(m), data: { ask: { run: 'RUN-b-1' } } })) });
+  assert.deepEqual(rows.map(r => [r.id, r.refusals, r.questions]), [['RUN-b-1', 1, 2], ['RUN-b-2', null, null]]);
+  assert.equal(groupStats(rows, 'dwarf').groups[0].q, 2);
+});
+
 test('not recorded: an old run (no brief_stats, before the first refusal / ask.run line) reads null, never 0, and a stat leaves it out', () => {
   const old = run({ id: 'RUN-b-1', start: 1, data: { brief_stats: undefined }, end: { usage: undefined } });
   const neu = run({ id: 'RUN-b-2', start: 100, end: { own_diff: { files: 1, added: 10, removed: 0 }, slop: { block: 1, warn: 0, info: 0 } } });
