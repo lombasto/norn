@@ -51,7 +51,7 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
 }
 
 // ---------- the attention board: the Map's lane band folded into each row ----------
-// The run chain (S4a, C1 8.4): a lane's runs by stage - each stage's runs oldest first, the stages in the order of their newest run, so
+// The run chain (S4a, C1 8.4): a lane's runs by stage (one that names none by its brief: another brief is other work) - each stage's runs oldest first, the stages in the order of their newest run, so
 // the lane's newest run ends the chain - bookkeeping left out (a queue entry filled into a run is no bead: the run is). In id order
 // alone a second stage's round sat between the first stage's runs and every link read "fresh start" (dash-speed). A bead says what it
 // continues: link 'handoff' = it is the next session of the run that handed off (of: data.resume_of, a run of the chain that ended
@@ -69,7 +69,7 @@ function stripsOf(items, now) {
     else if (inChain(r)) (by[r.data.lane] ??= []).push(r); }
   return Object.fromEntries(Object.entries(by).map(([lane, rs]) => {
     const stages = new Map(), ids = new Map(rs.map(r => [r.id, r]));
-    for (const r of rs.sort((a, b) => runNum(a.id) - runNum(b.id))) { const k = r.data.stage ?? ''; (stages.get(k) ?? stages.set(k, []).get(k)).push(r); }
+    for (const r of rs.sort((a, b) => runNum(a.id) - runNum(b.id))) { const k = r.data.stage ?? r.data.brief ?? ''; (stages.get(k) ?? stages.set(k, []).get(k)).push(r); }
     return [lane, [...stages.values()].sort((a, b) => runNum(a.at(-1).id) - runNum(b.at(-1).id)).flatMap(st => { let rounds = 0; const round = new Map();
       return st.map((r, i) => {
         const [cls, word] = r.state === 'queued' ? ['idle', 'queued'] : runWord(r), e = runEndMs(r), p = ids.get(r.data.resume_of);

@@ -62,6 +62,15 @@ test('the run strip: oldest left, at most 6, each bead says what it continues (a
   assert.equal(l.runs.at(-1).by, null, 'started by hand, not by a check-in');
 });
 
+// a plan, the tests written from it and, ten hours later, a fix of something else: three runs of one lane that name no stage read "round 2" and "round 3" of the plan (23 December)
+test('runs that name no stage are rounds of one work only where they had the same brief; any other is a fresh start on a line of its own', () => {
+  const s = mkTmp('lanes-board-'), id = n => `RUN-${n}`; record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });
+  for (const brief of ['plan.md', 's0.md', 'fix.md', 'fix.md']) end(s, run(s, 'reef', { brief }), 'done');
+  const l = { ...rowsOf(s)[0], project: 'p' }, h = lanes({ lanes: [l] }, ctx({ laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set(['p:reef']) }));
+  assert.deepEqual(l.runs.map(r => [r.id, r.link, r.of, r.round]), [[id(1), null, null, 1], [id(2), null, null, 1], [id(3), null, null, 1], [id(4), 'round', id(3), 2]]);
+  assert.deepEqual([...h.matchAll(/<div class="lflow"[^>]*>([^]*?)<\/div>/g)].map(m => [...m[1].matchAll(/(fresh start|round \d of RUN-\d)<|<b>(RUN-\d)</g)].map(x => x[1] ?? x[2]).join(' ')), ['fresh start RUN-1', 'fresh start RUN-2', 'fresh start RUN-3 round 2 of RUN-3 RUN-4']);
+});
+
 // a lane of 27 runs drew six conflict fixes: they were the end of its chain, and the builds of the same day stood before them. Its opened row said nothing of the other 21 (23 December)
 test('a lane with more than six runs: the strip holds its six newest, by stage, and the opened row says how many ran before them', () => {
   const s = mkTmp('lanes-board-'), id = n => `RUN-${n}`; record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });
