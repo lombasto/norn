@@ -486,21 +486,22 @@ function useOf(file, t0, P, cache) {
     if (skill) inc(calls.skills, skill);
     if (agent) inc(calls.subagents, agent);
   };
+  const onSay = (j, main) => {
+    const m = j.message, own = main && !j.isSidechain, k = (m?.id || '') + ':' + (j.requestId || '');
+    for (const b of Array.isArray(m?.content) ? m.content : []) if (b?.type === 'tool_use' && !ids.has(b.id)) { ids.add(b.id); onUse(b, own); }
+    if (!own || !m?.usage || m.model === '<synthetic>' || !(P > 0) || seen.has(k)) return;
+    seen.add(k);   // one API call: the standing P read from cache at the read price, the rest at this call's write (or input) price
+    const row = priceOf(m.model), u = m.usage, rd = Math.min(P, num(u.cache_read_input_tokens));
+    usd += rd * row.cache_read / M + (P - rd) * (num(u.cache_creation_input_tokens) > 0 ? writeUsd(row, u) : row.input / M);
+  };
+  const onSent = j => { if (j.attachment?.type === 'nested_memory' && !j.isSidechain) nested[j.attachment.path] = tokensOf(j.attachment.content?.content); };
   const read = (f, main) => {
     let text; try { text = fs.readFileSync(f, 'utf8'); } catch { return false; }   // gone or locked: the main file -> no use measured (null); a subagent file -> its calls are not counted
     for (const l of text.split('\n')) {
-      const mem = main && l.includes('"nested_memory"');
-      if (!mem && !l.includes('"assistant"')) continue;
+      if (!l.includes('"assistant"') && !(main && l.includes('"nested_memory"'))) continue;
       let j; try { j = JSON.parse(l); } catch { continue; }
       if (Number.isFinite(t0) && Date.parse(j.timestamp) < t0) continue;
-      if (mem && j.attachment?.type === 'nested_memory' && !j.isSidechain) nested[j.attachment.path] = tokensOf(j.attachment.content?.content);
-      if (j.type !== 'assistant') continue;
-      const m = j.message, own = main && !j.isSidechain, k = (m?.id || '') + ':' + (j.requestId || '');
-      for (const b of Array.isArray(m?.content) ? m.content : []) if (b?.type === 'tool_use' && !ids.has(b.id)) { ids.add(b.id); onUse(b, own); }
-      if (!own || !m?.usage || m.model === '<synthetic>' || !(P > 0) || seen.has(k)) continue;
-      seen.add(k);   // one API call: the standing P read from cache at the read price, the rest at this call's write (or input) price
-      const row = priceOf(m.model), u = m.usage, rd = Math.min(P, num(u.cache_read_input_tokens));
-      usd += rd * row.cache_read / M + (P - rd) * (num(u.cache_creation_input_tokens) > 0 ? writeUsd(row, u) : row.input / M);
+      if (j.type === 'assistant') onSay(j, main); else if (main) onSent(j);
     }
     return true;
   };
