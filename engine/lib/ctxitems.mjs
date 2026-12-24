@@ -281,7 +281,7 @@ export function openStore(state) {
 }
 
 /** the runs' records or measured rows -> the Claude Code version the newest session ran on (null: none measured): what is installed here -
- *  machine.json keeps what setup found once (it said 2.1.330 a month after the sessions ran on 2.1.357) */
+ *  machine.json keeps what setup found once (2.1.330, a month later the sessions ran on 2.1.357) */
 export function claudeVersion(runs) {
   let last = null;
   for (const r of runs) if (r.version && r.family === 'claude' && (!last || r.created > last.created)) last = r;
