@@ -393,7 +393,7 @@ const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').slice(0, 200);
  *  count), newest first, in breakLine's form (found; a shadow finding would have stopped) */
 export function slopBreaks(checks, ids, since) {
   const fps = new Set(), out = [];
-  for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && ids.includes(String(f.rule).split('/')[0]) && !fps.has(f.fp)) { fps.add(f.fp); out.push({ run: c.run ?? c.branch ?? null, at: c.at, target: `${f.file}:${f.line} ${f.snippet ?? ''}`.trim(), found: true, watch: !!f.shadow }); }
+  for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && !f.unrun && ids.includes(String(f.rule).split('/')[0]) && !fps.has(f.fp)) { fps.add(f.fp); out.push({ run: c.run ?? c.branch ?? null, at: c.at, target: `${f.file}:${f.line} ${f.snippet ?? ''}`.trim(), found: true, watch: !!f.shadow }); }
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 const isHard = row => !!row.hard || HARD_RE.test(String(row.text ?? '')) || HARD_RE.test(String(row.heading ?? ''));

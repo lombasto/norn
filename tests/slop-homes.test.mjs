@@ -98,12 +98,12 @@ test('every finding names its s.5 kind, has places and a fix; costs per home: ro
   assert.match(renderHomes(null).join('\n'), /not measured/);
 });
 
-test('the breaks join: a hook rule\'s refusals (watch: would) and a slop rule\'s new findings (one per fingerprint, shadow: would) in 30 days, the last run; no record: not measured', () => {
+test('the breaks join: a hook rule\'s refusals (watch: would) and a slop rule\'s new findings (one per fingerprint, shadow: would; a check that could not run found nothing) in 30 days, the last run; no record: not measured', () => {
   const hook = rule('D-stash', 'Never use git stash.', 2, { register: { on: true, guarantor: { kind: 'hook', ids: ['PH-no-stash'] } } });
   const slop = rule('D-pop', 'Never call Popen bare.', 3, { register: { on: true, guarantor: { kind: 'slop', ids: ['K9'] } } });
   const prose = rule('R-p', 'Never be rude.', 4), test1 = rule('D-t', 'Keep it green.', 5, { register: { on: true, guarantor: { kind: 'test', ids: ['tests/a.test.mjs'] } } });
   const refusals = [{ at: ago(2), run: 'RUN-9', rule: 'PH-no-stash', why: 'x' }, { at: ago(1), run: 'RUN-10', rule: 'PH-no-stash', why: 'x' }, { at: ago(3), run: 'RUN-8', rule: 'PH-no-stash', watch: true }, { at: ago(40), run: 'RUN-1', rule: 'PH-no-stash' }];
-  const checks = [{ at: ago(5), run: 'RUN-5', findings: [{ fp: 'a', rule: 'K9/popen', new: true }, { fp: 'b', rule: 'K9', shadow: true }, { fp: 'c', rule: 'K9', new: false }] }, { at: ago(4), run: 'RUN-6', findings: [{ fp: 'a', rule: 'K9' }] }];
+  const checks = [{ at: ago(5), run: 'RUN-5', findings: [{ fp: 'a', rule: 'K9/popen', new: true }, { fp: 'b', rule: 'K9', shadow: true }, { fp: 'c', rule: 'K9', new: false }] }, { at: ago(4), run: 'RUN-6', findings: [{ fp: 'a', rule: 'K9' }, { fp: 'n', rule: 'K9', new: true, unrun: true, snippet: 'could-not-run' }] }];
   const [h, s, p, t] = joinBreaks([hook, slop, prose, test1], { refusals, checks, now: NOW });
   assert.deepEqual([h.breaks, h.would, h.last, h.broke], [2, 1, { run: 'RUN-10', at: ago(1) }, ['RUN-10', 'RUN-9']]);
   assert.deepEqual([s.breaks, s.would, s.last.run], [1, 1, 'RUN-5'], 'one finding per fingerprint, a shadow one would have');

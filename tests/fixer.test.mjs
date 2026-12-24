@@ -745,7 +745,7 @@ test('H6-FIX: a slop proposal through `norn fix keep` - its breaks are the row\'
   const w = h6world({ rows: [{ ...PY_ROW, guarantor: { kind: 'slop', ids: ['K-pyautogui'] } }], history: [{ ref: 'main', msg: 'base', files: { 'CLAUDE.md': PY_DOC } },
     { ref: 'feat/x', from: 0, msg: 'x', files: { 'a.py': py } }, { ref: 'main', from: 0, merge: [1], msg: 'merge x', files: { 'a.py': py } }] });
   fs.mkdirSync(path.join(w.state, 'slop'), { recursive: true });
-  fs.writeFileSync(path.join(w.state, 'slop', 'checks.jsonl'), JSON.stringify({ branch: 'norn/b/x', run: 'RUN-5', at: new Date().toISOString(), findings: [{ rule: 'K-pyautogui', file: 'b.py', line: 2, snippet: 'import pyautogui', fp: 'f1', new: true }, { rule: 'K-other', file: 'c.py', line: 1, snippet: 'x', fp: 'f2', new: true }] }) + '\n');
+  fs.writeFileSync(path.join(w.state, 'slop', 'checks.jsonl'), JSON.stringify({ branch: 'norn/b/x', run: 'RUN-5', at: new Date().toISOString(), findings: [{ rule: 'K-pyautogui', file: 'b.py', line: 2, snippet: 'import pyautogui', fp: 'f1', new: true }, { rule: 'K-other', file: 'c.py', line: 1, snippet: 'x', fp: 'f2', new: true }, { rule: 'K-pyautogui', file: '*', line: 0, snippet: 'could-not-run', fp: 'f3', new: true, unrun: true }] }) + '\n');
   assert.equal(w.run(['register', 'propose', PY_ROW.id, '--queue']), 0, w.e.join('\n'));
   const brief = w.files(/^G-D-no-pyautogui-.*\.brief\.md$/)[0], b = fs.readFileSync(brief, 'utf8');
   for (const l of [/## Its breaks in the last 30 days \(1\)/, /RUN-5 .*`b\.py:2 import pyautogui` \(a slop finding\)/, /## The kind: a slop pattern rule/]) assert.match(b, l);

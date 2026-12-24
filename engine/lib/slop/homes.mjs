@@ -38,12 +38,12 @@ export function folderOf(paths) {
 }
 
 /** what each guarantor's own record holds of the last `days` -> Map(id -> [{ run, at, would (a watch hook / a shadow slop finding) }]): a hook's
- *  scope refusals, a slop rule's new findings in the stored checks, one per fingerprint */
+ *  scope refusals, a slop rule's new findings in the stored checks, one per fingerprint (unrun: the rule could not run, it found nothing) */
 export function firedOf({ refusals = [], checks = [], now = Date.now(), days = BREAK_DAYS } = {}) {
   const since = now - days * DAY, ev = new Map(), put = (id, e) => { if (!ev.has(id)) ev.set(id, []); ev.get(id).push(e); };
   for (const r of refusals) if (r?.rule && Date.parse(r.at) >= since) put(r.rule, { run: r.run ?? null, at: r.at, would: !!r.watch });
   const fps = new Set();
-  for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && f.rule && !fps.has(f.fp)) { fps.add(f.fp); put(String(f.rule).split('/')[0], { run: c.run ?? c.branch ?? null, at: c.at, would: !!f.shadow }); }
+  for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && !f.unrun && f.rule && !fps.has(f.fp)) { fps.add(f.fp); put(String(f.rule).split('/')[0], { run: c.run ?? c.branch ?? null, at: c.at, would: !!f.shadow }); }
   return ev;
 }
 /**
