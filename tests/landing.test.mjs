@@ -175,8 +175,8 @@ test('a resolve run that Norn starts at once reads "is running", and one that is
   const cli = args => (args[2] === 'DLV-1' ? { code: 0, out: '', stdout: JSON.stringify({ status: 'started', run: 'RUN-7' }) } : refusedRun(reason('refused', 'DLV-2 feat/n: nothing to resolve')));
   const r = await pass(f, { cli, ...fakeGh() });
   assert.match(loadMqWhy(f.state)['feat/s'].why, /; its resolve RUN-7 is running$/, r.why);
-  assert.match(loadMqWhy(f.state)['feat/n'].why, /; no run is queued for it$/);
-  assert.match(r.why, /DLV-2 conflict: .*; norn deliverables resolve failed: REFUSED: DLV-2 feat\/n: nothing to resolve$/);
+  assert.match(loadMqWhy(f.state)['feat/n'].why, /; its resolve run was refused: DLV-2 feat\/n: nothing to resolve \(asked again at the next pass\)$/);
+  assert.match(r.why, /DLV-2 conflict: .*; norn deliverables resolve failed: DLV-2 feat\/n: nothing to resolve$/);
 });
 
 // lane-collide S3 (SPEC 4A.6 merge): the conflict path is kept when the fixed tip lands later - the outcome reads it with the run it queued

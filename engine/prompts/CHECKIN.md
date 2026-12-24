@@ -104,7 +104,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 ## 2c. Deliverables (finished work followed to main and the install; state derived from git, never typed)
 - Landing is code: mergeq merges a clean pushed DONE deliverable, runs the quick check (syntax + its changed test files) and
   opens its PR (`META mergeq` shows the queue; `<state>/mq/land/DLV-n.json` the last try). Queue no MERGE for such a deliverable.
-  A failed landing asks for its run by itself: a conflict for the branch's resolve run, a red check or a slop block for its MERGE with the failure in the brief.
+  A failed landing asks for its run by itself, one for each DONE: a conflict for the branch's resolve run, a red check or a slop block for its MERGE with the failure in the brief.
+  Not while the lane is held or its worktree has uncommitted changes. When that run ends without landing the work, the work is yours to move.
 - `META deliverables --due` lists every deliverable DONE > 24 h and not merged, not parked (or its 7-day park expired), not yet
   asked. For each row: `META deliverables ask DLV-n` - ONE question per deliverable (it refuses a second; never one per tick).
   A row with an open pull request is not asked about before policy.pr.stuck_h (the PR is the ask: GitHub merges it when its checks pass, policy.pr.auto_merge; off or refused, the owner merges it); for a closed or stuck one the tick asks by itself.

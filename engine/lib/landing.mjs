@@ -3,7 +3,8 @@
 // (mergewt.mjs, under a merge slot like a MERGE run), runs the quick check there (quick-check.mjs: syntax + the changed
 // test files; never the full suite) and opens the lane branch's PR with merge-land's openProjectPrs (it records the PR and runs the
 // slop door). Only a failed one asks for a run (askRun): a conflict for the branch's resolve run, a red check or a refused PR (a slop block) for
-// an LLM MERGE - the staged merge brief with the failure attached. One check per pass; <state>/mq/land/<DLV>.json remembers the tip tried, so a failed tip is never retried, a new tip is.
+// an LLM MERGE - the staged merge brief with the failure attached. One check per pass; <state>/mq/land/<DLV>.json remembers the tip tried, so a failed tip is never retried, a new tip is
+// (only an ask for its run that was refused for now is made again).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, record, loadShared, holdOf, holdWho, hhmm, laneId, noteRed } from './records.mjs';
@@ -17,6 +18,7 @@ import { openProjectPrs, fwd, s7 } from './mergeland.mjs';
 import { checkinPolicy, isMergeRun, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { landableRun } from './deliverables.mjs';
+import { triedMerge } from './dlvwhy.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
 import { landedMerge } from './intents.mjs';
@@ -107,14 +109,15 @@ export async function landPass(o) {
     const h = hold(r.lane);   // hand-landing H1b: the holder's accept at the done tip is its word to land it; the hold keeps the check-ins off
     if (h && r.verdict?.ev !== 'accept') { skip(r, 'held', `${heldWhy(h)}: not landed (norn deliverables accept ${r.id} --tip <sha> lands it)`); continue; }
     if (r.gate === 'door') { out.skips[r.branch] = { tip: r.tip, kind: 'door', why: `native-touching (${(r.native_files || []).join(', ')}): the controller lands it (door work)` }; continue; }
-    // MAIL-a-357 fault 7: the tip lands only as the work of a DONE run - its own commits, a close-out started at them, or a ruling counting them done (deliverables.mjs landableRun); a lane with no ended run on record (a row no run made) has no run to ask
-    const laneRuns = runs.filter(x => x.data?.lane === r.lane && isWork(x.data) && !isMergeRun(x.data)), landable = laneRuns.some(x => x.end?.head) ? landableRun(laneRuns, decisions()) : null;
+    // MAIL-a-357 fault 7: the tip lands only as the work of a DONE run - its own commits, a close-out started at them, or a ruling counting them done (deliverables.mjs landableRun); a lane with no ended run on record (a row no run made) has no run to ask, and a resolve run that left no commit is none
+    const laneRuns = runs.filter(x => x.data?.lane === r.lane && isWork(x.data) && !isMergeRun(x.data)), made = laneRuns.some(x => x.end?.head && !(isLandingStage(x.data.stage) && x.end.head === x.data.base));
+    const landable = made ? landableRun(laneRuns, decisions()) : null;
     if (landable?.why) { skip(r, 'not-done', `not landed: ${landable.why}`); continue; }
-    const last = loadLand(stateDir, r.id);
+    const last = loadLand(stateDir, r.id), same = last?.tip === r.tip;
     const lr = landing(r.lane);
-    if (last?.tip === r.tip) {   // tried at this tip: the run it asked for (or a no-gate note) is the answer until the tip moves
-      const next = lr.find(x => x.state === 'running') ?? lr[0];
-      if (last.status !== 'landed') out.skips[r.branch] = { tip: r.tip, kind: LAND_KIND[last.status] ?? last.status, why: `${LAND_WORDS[last.status] ?? last.status} at ${s7(r.tip)}: ${last.why}; ${runWords(next?.data.stage, next?.id, next?.state)}` };
+    if (same && !(last.due && !lr.length)) {   // tried at this tip: the run it asked for (or a no-gate note) is the answer until the tip moves; only an ask that is due goes on, and is made again below
+      const next = lr.find(x => x.state === 'running') ?? lr[0] ?? triedMerge(runs.filter(x => x.data?.lane === r.lane), r.done_utc);
+      if (last.status !== 'landed') out.skips[r.branch] = failSkip(r, last.status, last.why, next ? runWords(next) : last.words ?? NO_RUN);
       continue;
     }
     if (git(cfg.repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/${cfg.remote}/${r.branch}`], { allowFail: true })?.trim() !== r.tip) { skip(r, 'unpushed', `not pushed at ${s7(r.tip)}: the tick's path to main pushes it`); continue; }
@@ -129,7 +132,8 @@ export async function landPass(o) {
     // the run a failed landing needs is asked for once landOne has let its merge worktree and its slot go: `norn run --queue` starts a run at once when a slot is free, and a MERGE takes
     // both itself. Under the landing's own locks it was refused ("worktree ... is held by mergeq land DLV-n"), 26 times from 20 November to 21 December, and the work waited for somebody
     // to see it, once for 11 hours
-    const o1 = { ...o, row: r, gate, base, queuedMerges: lr, runs, git, gateRunner, cli, gh, now }, tried = await landOne(o1), res = tried.failed ? askRun(o1, tried.failed, !!tried.gated) : tried;
+    const o1 = { ...o, row: r, gate, base, queuedMerges: lr, runs, held: h, git, gateRunner, cli, gh, now }, tried = same ? { failed: { ...last, kind: last.status } } : await landOne(o1);
+    const res = tried.failed ? askRun(o1, tried.failed, !!tried.gated) : tried;
     if (res.landed) out.landed.push(r.id);
     if (res.fallback) out.fallback.push(res.fallback);
     out.skips[r.branch] = res.landed ? null : res.skip ? { tip: r.tip, ...res.skip } : null;
@@ -140,8 +144,9 @@ export async function landPass(o) {
   return out;
 }
 
-// the run a failed landing waits for, in the words of its skip
-const runWords = (stage, id, state) => (id ? `its ${stage} ${id} is ${state === 'running' ? 'running' : 'queued'}` : 'no run is queued for it');
+// the run a failed landing waits for, or the one that could not bring it in, in the words of its skip
+const runWords = r => `its ${r.data.stage} ${r.id} ${LIVE.includes(r.state) ? `is ${r.state}` : `ended ${r.end?.outcome ?? r.state}`}`, NO_RUN = 'no run is queued for it';
+const failSkip = (r, status, why, words) => ({ tip: r.tip, kind: LAND_KIND[status] ?? status, why: `${LAND_WORDS[status] ?? status} at ${s7(r.tip)}: ${why}; ${words}` });
 // one deliverable's landing by code -> { landed, gated, skip, why }, or { failed: { kind, what, why, log }, gated }
 async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, queuedMerges, git, gateRunner, cli, gh, now, hbMs = 30000 }) {
   const ts = new Date(now).toISOString(), tag = `mergeq land ${r.id}`;
@@ -201,20 +206,23 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
     } finally { slot.release(); }
   }
 }
-/** The run that can bring a failed landing's work to main, asked for through the CLI. A conflict takes the resolve run: main merged into the lane branch, settled and pushed, and the queue
- *  lands that tip. A MERGE would settle it in its merge worktree, which nobody pushes, and open the pull request of a branch that conflicts as before. A red check, a slop
- *  block or a refused PR takes the MERGE run with the failure in its brief */
-function askRun({ stateDir, project, row: r, runs, cli, now }, f, gated) {
-  const st = { tip: r.tip, at: new Date(now).toISOString(), status: f.kind, why: f.why, log: f.log ?? null }, failed = `${r.id} ${f.kind}: ${f.why}`;
-  const skip = words => ({ kind: LAND_KIND[f.kind], why: `${LAND_WORDS[f.kind]} at ${s7(r.tip)}: ${f.why}; ${words}` }), none = why => { saveLand(stateDir, r.id, { ...st, queued: null }); return { gated, skip: skip(runWords()), why }; };
-  if (!cli || !project.file) return none(`${failed}; no norn CLI / project file to ask for its run`);
+/** The run that can bring a failed landing's work to main, asked for through the CLI -> { stage, words (for the skip), note (for the pass's log), run, brief, due }. A conflict takes the resolve
+ *  run: main merged into the lane branch, settled and pushed, and the queue lands that tip. A MERGE would settle it in its merge worktree, which nobody pushes, and open the pull
+ *  request of a branch that conflicts as before. A red check, a slop block or a refused PR takes the MERGE run with the failure in its brief.
+ *  One run for each DONE of the work: the queue's own update moves a waiting branch's tip whenever main moves, and a slop block that only the owner can waive got a new MERGE each time. None on
+ *  a held lane, whose holder may be at work in the folder a resolve run works in. An ask that waits for that, or was refused for now, is due: the next pass makes it again */
+function askFor({ stateDir, project, row: r, runs, held, cli }, f) {
+  const ran = triedMerge(runs.filter(x => x.data?.lane === r.lane), r.done_utc);
+  if (ran) return { words: runWords(ran) };
+  let stage = f.kind === 'conflict' ? 'resolve' : 'MERGE', brief, q;
+  if (held) return { words: `its ${stage} run waits for the end of the hold on its lane (${holdWho(held)}, until ${hhmm(held.until)})`, due: true };
+  if (!cli || !project.file) return { words: NO_RUN, note: 'no norn CLI / project file to ask for its run' };
   const file = fwd(project.file), resolve = () => dispatchRun(cli, ['deliverables', 'resolve', r.id, '--project', file, '--as', 'launcher'], { state: stateDir, lane: r.lane, stage: 'resolve' });
-  let stage = 'resolve', brief = null, q;
-  if (f.kind === 'conflict') q = resolve();
+  if (stage === 'resolve') q = resolve();
   else {
-    stage = 'MERGE'; brief = fwd(path.join(project.briefs_dir || project.root || '.', `task-${String(r.lane).toUpperCase()}-MERGE-brief.md`));
+    brief = fwd(path.join(project.briefs_dir || project.root || '.', `task-${String(r.lane).toUpperCase()}-MERGE-brief.md`));
     let text;
-    try { text = fallbackBrief(project, { row: r, run: runs.find(x => x.id === r.run) || null, failure: f }); } catch (e) { return none(`${r.id} ${f.kind}; the MERGE brief failed: ${e.message}`); }
+    try { text = fallbackBrief(project, { row: r, run: runs.find(x => x.id === r.run) || null, failure: f }); } catch (e) { return { words: `its MERGE brief failed: ${e.message}` }; }
     fs.mkdirSync(path.dirname(brief), { recursive: true });
     fs.writeFileSync(brief, text);
     const cp = checkinPolicy(project.policy);
@@ -224,7 +232,13 @@ function askRun({ stateDir, project, row: r, runs, cli, now }, f, gated) {
     // (the tick then opens its PR); a red check or a slop block has none
     if (q.reason?.kind === 'leader' && permanent(q.reason)) { stage = 'resolve'; q = resolve(); }
   }
-  const queued = q.run ?? null, state = q.started ? 'running' : 'queued';
-  saveLand(stateDir, r.id, { ...st, ...(brief ? { brief } : {}), queued });
-  return { gated, skip: skip(runWords(stage, queued, state)), fallback: { id: r.id, kind: f.kind, queued, stage }, why: `${failed}; ${queued ? `${stage} ${queued} ${q.started ? 'started' : 'queued'}` : `${stage === 'MERGE' ? 'norn run --queue' : 'norn deliverables resolve'} failed: ${String(q.out || '').slice(0, 160)}`}` };
+  if (q.run) return { stage, brief, run: q.run, words: `its ${stage} ${q.run} is ${q.started ? 'running' : 'queued'}`, note: `${stage} ${q.run} ${q.started ? 'started' : 'queued'}` };
+  const no = String(q.reason?.text ?? q.out ?? '').slice(0, 300), due = !permanent(q.reason);
+  return { stage, brief, due, words: `its ${stage} run was refused: ${no}${due ? ' (asked again at the next pass)' : ''}`, note: `${stage === 'MERGE' ? 'norn run --queue' : 'norn deliverables resolve'} failed: ${no}` };
+}
+// a failed landing f: its run is asked for, and what came of that is kept with the tip it was tried at. words of a queued run are not: the run may leave the queue
+function askRun(o, f, gated) {
+  const { stateDir, row: r, now } = o, { stage, words, note = words, run: queued = null, brief, due } = askFor(o, f);
+  saveLand(stateDir, r.id, { tip: r.tip, at: new Date(now).toISOString(), status: f.kind, what: f.what, why: f.why, log: f.log ?? null, brief, queued, ...(queued ? {} : { words, due }) });
+  return { gated, skip: failSkip(r, f.kind, f.why, words), why: `${r.id} ${f.kind}: ${f.why}; ${note}`, ...(stage ? { fallback: { id: r.id, kind: f.kind, queued, stage } } : {}) };
 }
