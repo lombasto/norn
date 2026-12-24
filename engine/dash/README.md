@@ -93,7 +93,8 @@ setup --apply` beside it) is taken the same way. No restart.
 - Roadmap (`norn road`): themes and items with a status derived from the linked lanes, runs and records (never typed); a tree
   or a board, filters, and this home's unplaced work that has no item yet. An item reads "queued" until its first run starts,
   then "building" with a run live or queued and "started, nothing running" with neither. `next:` names the first declared
-  stage no run has carried, as `norn road next` does; with none the row says how what is left ended ("S3 ended stopped"). A
+  stage no run has carried, as `norn road next` does; with none the row says how what is left ended ("S3 ended stopped").
+  `2/5 stages DONE` leaves out the runs that only brought the work to main (a merge, a resolve, a fix of a red check). A
   stage whose last run did not end done is over all the same when its work is on main, a record drops it, rules it landed or
   counts it done at its commit, or another run went on with it and is done. A declared stage that ran in lettered parts (S2a,
   S2c of S2) names them in place of "planned" and stays open until the item's stages say otherwise: no record tells which

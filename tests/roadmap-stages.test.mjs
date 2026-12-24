@@ -353,6 +353,19 @@ test('a done run whose deliverable was dropped waits for no merge: its stage rea
   assert.ok(show(node([]), d).includes('      - fix (a): dropped (after a done run: DLV-1 dropped) RUN-2'), show(node([]), d).join('\n'));
 });
 
+// 24 December: an item with 3 of its 7 stages done read "5/9 stages DONE": a merge, a resolve and a fix of a red check counted as stages, in 91 of 253 items of one project
+test('the runs that only brought an item\'s work to main are no stages of it: the count, the bar and what is left leave them out', () => {
+  const at = (stages, ...rs) => derive(node(['lane:a'], stages), Wl({ items: [S1, ...rs.map(([stage, outcome], i) => run(`RUN-${i + 2}`, 'a', { stage, outcome, start: 2 - i / 4, end: 1.9 - i / 4 }))] }));
+  const steps = [['MERGE', 'done'], ['resolve', 'done'], ['fix-ci', 'done'], ['fixci-pr747', 'done']], d = at(['S1 plan', 'S2 build', 'S3 measure'], ...steps);
+  assert.deepEqual([d.status, d.why, d.progress], ['started', '1/3 stages DONE; next: S2 build', { done: 1, total: 3 }]);
+  assert.deepEqual(d.stages.map(s => s.key), ['S1', 'MERGE', 'resolve', 'fix-ci', 'fixci-pr747', 'S2 build', 'S3 measure'], 'its row still shows them');
+  assert.equal(at(['S1 plan', 'a/resolve', 'S2 build'], ...steps).why, '1/2 stages DONE; next: S2 build', 'one copied into the declared stages is none either');
+  assert.deepEqual([...rsw(at([], ...steps)).slice(1), at([], ...steps).progress], ['shipped', 'all 1 stage DONE, no branch linked', { done: 1, total: 1 }]);
+  assert.equal(at(['S1 plan', 'S2 build'], ['S2', 'stopped'], ['resolve', 'crash']).why, '1/2 stages DONE; S2 ended stopped', 'a resolve that fell over is no stage left to do');
+  const fix = derive(node(['run:RUN-9']), Wl({ items: [run('RUN-9', 'ci', { stage: 'fix-main' })] }));
+  assert.deepEqual([rsw(fix), fix.progress], [[11, 'shipped', 'all 1 stage DONE, no branch linked'], { done: 1, total: 1 }], 'a fix that is all the item has is its work');
+});
+
 // road-match S1 (RM-b-87 S1): a declared row may name the lane that builds it, <lane>/<stage> <words>. Words alone cannot tell lane
 // bg-wait's own S1 from the item's S1: a row with a lane is carried only by that lane's run of that stage; a row with no lane as before
 const by = (id, lane, stage, o = {}) => run(id, lane, { stage, ...o });
