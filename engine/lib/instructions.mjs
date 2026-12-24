@@ -377,7 +377,7 @@ function pathCandidate(tok, vars) {
   let t = tok.replace(/^[('"]+/, '').replace(/[.,:;)!'"]+$/, '').replace(/:\d+(?:-\d+)?$/, '').replace(/\\/g, '/');
   if (t.startsWith('/')) return null;   // a literal /token (a URL path, a flag); a POSIX root reached through ${root} / ~/ is checked below
   t = t.replace(/\$\{(\w+)\}/g, (a, v) => vars[v] ?? a);
-  if (!t || /[*?<>{}|$%]|\.\.\.|:\/\/|^-|^@/.test(t)) return null;
+  if (!t || /[*?<>{}|$%()]|\.\.\.|:\/\/|^-|^@/.test(t)) return null;   // a "(" left inside is a call: data.path("a/b.dat")
   if (t.startsWith('~/')) t = vars.home + t.slice(1);
   const abs = /^[A-Za-z]:\//.test(t) || t.startsWith('/');
   if (!abs && !(t.includes('/') && /\.[A-Za-z0-9]{1,8}$/.test(t.split('/').pop()))) return null;
@@ -388,9 +388,10 @@ function pathCandidate(tok, vars) {
  * Read-only hints over the hand-written rows (a generated target is linted through its source): missing-path, unknown-command,
  * duplicate (a paragraph of >= 120 chars in two files), stale-citation (a DIR- / DEC- id that was revoked / superseded / overruled),
  * directive-clash (a directive in force newer than the file shares a `term` with a line of opposite polarity - never / always).
- * o: { project, commands (Set), home } -> [{ id, path, kind, line, text }]
+ * o: { project, commands (Set), home, repo (projectFiles: a path written from its package, "readers/mesh.py" in a module table, is one of them by its ending) }
+ * -> [{ id, path, kind, line, text }]
  */
-export function lint(rows, { project: p = {}, commands = knownCommands(), home } = {}) {
+export function lint(rows, { project: p = {}, commands = knownCommands(), home, repo = [] } = {}) {
   const hints = [], files = rows.filter(r => r.exists && !r.generated && r.chars <= 2_000_000);
   home = fwd(home || process.env.USERPROFILE || process.env.HOME || '');
   const vars = { home, root: p.root, meta: p.meta, project_dir: p.project_dir, state: p.state, dev: p.dev, name: p.name };
@@ -412,7 +413,7 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
         if (!c || seen.has(c.t)) continue;
         seen.add(c.t);
         const cands = c.abs ? [c.t] : [path.dirname(r.path), ...bases].map(b => fwd(path.join(b, c.t)));
-        if (!cands.some(x => fs.existsSync(x))) hint('missing-path', n, `${c.t} does not exist`, { cands }); // cands: where it was looked for
+        if (!cands.some(x => fs.existsSync(x)) && !repo.some(f => `/${f}`.endsWith(`/${path.posix.normalize(c.t)}`))) hint('missing-path', n, `${c.t} does not exist`, { cands }); // cands: where it was looked for
       }
       for (const m of l.matchAll(CITES)) {
         const it = items[m[1]];
@@ -522,7 +523,7 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
   const rec = fileLoads(measured, p), rows = measuredClass(discover(p, { home, machine, git }), rec, p);   // doc-findings-view S4: the record before the cost
   const sessions = p.state ? sessionsOn(p.state, p, day) : [];
   const c = dailyCost(rows, sessions, { policy: p.policy });
-  const hints = lint(rows, { project: p, home: home || machine?.home });
+  const files = projectFiles(p), hints = lint(rows, { project: p, home: home || machine?.home, repo: files });
   const count = new Map();
   for (const h of hints) count.set(h.id, (count.get(h.id) || 0) + 1);
   const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = measuredPerDay(rows, rec, p, now), measures = new Map();
@@ -558,7 +559,7 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
   const memRow = rows.find(r => r.kind === 'memory');
   v.memory_map = memoryMap(rows, { opened: memRow ? memoryOpened(path.dirname(memRow.path), { now }) : new Map() });
   // META-TEND P3: the rule ledger (every must / never rule, its one home, its enforcement, when it last fired) + the repeat cards
-  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), files: projectFiles(p), remember, now });
+  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), files, remember, now });
   const rc = rowCounts(v.rules.rules);
   for (const r of v.rows) r.rules = rc.get(r.id) || { total: 0, prose: 0, repeated: 0, enforced: 0 };
   // META-TEND P5: check 20 (read evidence: opened / cited per file; never read + never cited = a prune advisory) + the audit runs

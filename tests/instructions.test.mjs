@@ -204,6 +204,15 @@ test('lint hints (read-only): a missing path, an unknown norn command, a duplica
   assert.equal(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8'), before, 'lint edits nothing');
 });
 
+test('lint: a path written from its package is found among the repo\'s files by its ending (whole folders), a token with "(" is code; a path no file ends with is still missing', () => {
+  const f = fx();
+  spawnSync('git', ['-C', f.repo, 'init', '-q'], { windowsHide: true });
+  w(path.join(f.repo, 'tool', 'shop', 'readers', 'mesh.py'), 'x = 1\n');
+  w(path.join(f.repo, 'tool', 'CLAUDE.md'), '# Tool\n\n| `readers\\mesh.py` | the mesh |\n\nOpen it with `data.path("deep/part.dat")`. `readers/gone.py` and `ers/mesh.py` are no files.\n');
+  const v = instructionsView(f.p, { home: f.home, machine: f.machine, git: false, ages: false, standing: null });
+  assert.deepEqual(v.hints.filter(h => h.kind === 'missing-path' && h.places[0].file.endsWith('tool/CLAUDE.md')).map(h => h.text), ['readers/gone.py does not exist', 'ers/mesh.py does not exist']);
+});
+
 test('lint: `meta frobnicate` is no command form (the CLI name `meta` is retired: RM-38); its path tokens are checked like any span', () => {
   const d = mkTmp('norn-instr-meta-'), f = path.join(d, 'AGENTS.md');
   fs.writeFileSync(f, '# A\n- Run `meta frobnicate docs/gone.md` and `norn frobnicate`.\n');
