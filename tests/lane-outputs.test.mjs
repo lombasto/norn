@@ -66,6 +66,13 @@ test('notesDirOf: the newest run\'s NOTES folder, else <state>/notes/<lane>', ()
   assert.equal(notesDirOf('/s', 'b', items), path.resolve('/s/notes/b'));
 });
 
+// a resolve run writes its conflict notes to <state>/resolve/, beside every other lane's: an opened lane listed 58 of them as its own outputs (23 December)
+test('notesDirOf: a landing run\'s notes are not the lane\'s - the folder of its newest other run, else <state>/notes/<lane>', () => {
+  const r = (id, lane, stage, notes) => [id, { id, kind: 'run', data: { lane, stage, notes } }];
+  const items = Object.fromEntries([r('RUN-3', 'a', 'S2', '/s/notes/a/NOTES.md'), r('RUN-9', 'a', 'resolve', '/s/resolve/DLV-4-ab12-cd34-NOTES.md'), r('RUN-10', 'a', 'MERGE', '/s/merges/a.md'), r('RUN-11', 'b', 'resolve', '/s/resolve/DLV-5-ab12-ef56-NOTES.md')]);
+  assert.deepEqual(['a', 'b'].map(l => notesDirOf('/s', l, items)), [path.resolve('/s/notes/a'), path.resolve('/s/notes/b')]);
+});
+
 // ---------- the summary ----------
 test('ownerSummary: the LAST "Summary for the owner" / "For the owner" section, verbatim (markdown kept); never "Open for the owner"', () => {
   const s = ownerSummary(NOTES);

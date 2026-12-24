@@ -171,8 +171,7 @@ export default cx => {
   // child process's cache, never git here; where that work is now is the lane's state, never said here), the branch tips' subjects as
   // the commit-type signal, documents to the run's notes folder
   const notesOf = (p, lane, ix) => {
-    const n = ix.runs(lane).filter(r => r.data.notes).sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }))[0]?.data.notes;
-    const dir = n ? (/\.md$/i.test(n) ? path.dirname(n) : n) : path.join(p.state, 'notes', lane), rel = path.relative(path.resolve(p.root || path.dirname(p.state)), path.resolve(dir));
+    const dir = notesDirOf(p.state, lane, st(p).items, ix), rel = path.relative(path.resolve(p.root || path.dirname(p.state)), dir);
     return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : dir).replace(/\\/g, '/') + '/';
   };
   // dash-speed S13: a row's driver, type and output are computed once per change, not per answer (laneDriver + laneType over norn's 298

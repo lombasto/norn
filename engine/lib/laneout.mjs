@@ -14,6 +14,7 @@ import { laneIndex } from './laneindex.mjs';
 import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
 import { endEv, endMs } from './runchain.mjs';
 import { linkTip } from './after.mjs';
+import { isLandingStage } from './usageguard.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -59,9 +60,10 @@ export function groupOutputs(files, runs = []) {
   const order = f => (f.group === 'report' && NOTESY.test(f.rel) ? 1 : 0);
   return GROUPS.map(([g, label]) => ({ group: g, label, files: fs2.filter(f => f.group === g).sort((a, b) => order(a) - order(b) || a.rel.localeCompare(b.rel)) })).filter(x => x.files.length);
 }
-/** the lane's notes folder: its newest run's NOTES folder, else <state>/notes/<lane> */
+/** the lane's notes folder: that of its newest run with notes, else <state>/notes/<lane>. A landing run's are not the lane's: a resolve run writes to
+ *  <state>/resolve/, beside every other lane's, and an opened lane listed 58 of those files as its own (23 December) */
 export function notesDirOf(state, lane, items, ix = laneIndex(items)) {
-  const n = laneRuns(lane, items, ix).find(r => r.data.notes)?.data.notes;
+  const n = laneRuns(lane, items, ix).find(r => r.data.notes && !isLandingStage(r.data.stage))?.data.notes;
   return path.resolve(n ? (/\.md$/i.test(n) ? path.dirname(n) : n) : path.join(state, 'notes', lane));
 }
 
