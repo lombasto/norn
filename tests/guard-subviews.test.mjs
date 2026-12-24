@@ -121,6 +121,12 @@ test('RM-42 S2 row 5: Slop > By age carries the structure series as one chart be
   assert.deepEqual(S.days, ['2026-11-16', '2026-12-06'], 'only the days with a structure point');
   assert.deepEqual(S.series.map(s => [s.key, s.points.map(p => p.y)]), [['st-over_any', [222, 488]], ['st-complexity', [200, 443]], ['st-lines', [30, 49]], ['st-depth', [20, 35]], ['st-params', [9, 14]]]);
   assert.equal(structureOf({ '2026-11-15': { loc: {} } }), null, 'no point yet');
+  const zero = { functions: 0, over: { complexity: 0, lines: 0, depth: 0, params: 0 }, over_any: 0, excess: 0, files_over: [], tests_per_code: 1.47 };
+  assert.equal(structureOf({ ...structDays(), '2026-11-14': { structure: zero } }).days[0], '2026-11-16', 'a day that measured no function is no point of the line');
+  const none = structureOf({ '2026-11-15': { structure: zero }, '2026-11-16': { structure: null } });
+  const page = renderTab('slop', { ...guardSummary(bigGuard()), limit: SUB_CAP, sub: 'age', age: { trend: bigGuard().trend, structure: none }, parts_loading: false }, {});
+  assert.match(page, /id="slop-structure-card">[^]*<p class="small mute">Not measured: this counts the functions of JavaScript code files, and this project has none\.<\/p>/);
+  assert.doesNotMatch(page, /id="slop-structure"|id="slop-structure-now"|No point yet/);
   const g = { ...bigGuard(), structure: S }, s = guardSummary(g);
   assert.equal(s.structure, undefined, 'the summary carries no series');
   assert.equal(guardPart(g, 'age').age.structure, S);

@@ -222,6 +222,17 @@ test('RM-42 S2 rows 1, 4, 6: the daily stores the day\'s structure numbers from 
   assert.match(md, /Merges in 7 d that added a function over a cap: 1\n\n- `[0-9a-f]{7}` day two: 1 new over a cap, 1 over a cap grew \(`engine\/b\.mjs fresh`\)/);
 });
 
+test('a project with no JavaScript: the daily measured no function, so it stores no structure numbers and its section says why - never a table of zeros', () => {
+  const state = mkTmp('meta-slop-nojs-'), dir = path.join(path.dirname(path.dirname(state)), 'repo');
+  fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't'); git(dir, 'config', 'core.autocrlf', 'false');
+  commitAt(dir, '2026-11-07T10:00:00Z', { 'app/a.py': 'x = 1\n' }, 'day one'); commitAt(dir, '2026-11-08T10:00:00Z', { 'app/a.py': 'x = 2\n' }, 'day two');
+  const { file } = dailyReport({ repo: dir, state, now: Date.parse('2026-11-08T20:00:00Z'), tool: NO_TOOL });
+  const md = fs.readFileSync(file, 'utf8'), days = slopSeries(state).days;
+  assert.match(md, /^## Structure: not measured \(it counts the functions of JavaScript code files, and there are none\)$/m);
+  assert.doesNotMatch(md, /over a cap \(any\)/);
+  assert.deepEqual([days['2026-11-08'].structure, days['2026-11-07'].structure], [null, undefined]);
+});
+
 test('host: landing points are stored once per sha; a missed daily day is filled from git, never over a real point', () => {
   const state = mkTmp('meta-slop-measure-st-');
   hostWrite(state, { type: 'landings', points: [{ sha: 'a1', code_net: 3 }, { sha: 'b2', code_net: 4 }] });
