@@ -708,8 +708,8 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
     const cites = [...new Set([...t.matchAll(CITES)].map(m => m[1]))].map(id => items[id]).filter(it => it && SUPERSEDED.includes(it.state))
       .map(it => ({ id: it.id, state: it.state, by: it.superseded_by ?? null }));
     const old = age !== null && age > staleDays;
-    const src = stated ? 'its stated date' : conf ? 'its confirmation' : dates?.by === 'git' ? 'its last commit' : 'first seen';
-    const why = [...cites.map(c => `cites ${c.id}, which is ${c.state}${c.by ? ` (by ${c.by})` : ''}`), ...(old ? [`older than ${staleDays} d (${age} d since ${src}), never confirmed`] : [])];
+    const src = conf && since === conf ? 'its confirmation' : stated ? 'its stated date' : dates?.by === 'git' ? 'its last commit' : 'first seen';
+    const why = [...cites.map(c => `cites ${c.id}, which is ${c.state}${c.by ? ` (by ${c.by})` : ''}`), ...(old ? [`older than ${staleDays} d (${age} d since ${src})${conf ? '' : ', never confirmed'}`] : [])];
     out.push({ anchor, line: start + 1, end, tokens: tokensOf(t), head: t.trim().replace(/\s+/g, ' ').slice(0, 100), changed, stated, since, age_days: age,
       confirmed: !!conf, cites, stale: why.length > 0, why: why.join('; ') });
     start = null;

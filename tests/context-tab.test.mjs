@@ -138,6 +138,9 @@ test('Per file: the map groups are its filter chips; every block and every name 
   assert.deepEqual(measuredRows(measured).map(m => [m.name, m.tokens, m.roles.join(',')]), [['skills list (descriptions)', 1500, 'worker,chat'], ['MCP server norn', 600, 'chat'], ['MCP server gh', 200, 'chat'], ['MCP server instructions', 100, 'chat']]);
   const rows = [row('cm', 'CLAUDE.md', 'session', 3000, { findings: 2, hints: 1, slop: { finding: 'A-1f', hint: 'H-2h' } }), row('od', 'notes.md', 'on-demand', 400, { loads_day: null, reads: 3 }), row('wk', 'impl.md', 'role', 800, { role: 'worker' }), row('src', 'gen.md', 'source', 50)];
   assert.deepEqual(fileAdvice(rows[0]).filter(a => a.go).map(a => a.finding), ['A-1f', 'H-2h'], 'each advice names the Slop row it opens');
+  // CHECKIN.md, read whole by every check-in, said "5 paragraphs no run has read lately: delete or confirm them": the count is of old paragraphs
+  assert.deepEqual([5, 1].map(stale => fileAdvice({ ...rows[0], findings: 0, hints: 0, stale }, 30).map(a => a.text)), [['5 paragraphs older than 30 days and not confirmed, or citing a replaced record: confirm or delete them'],
+    ['1 paragraph older than 30 days and not confirmed, or citing a replaced record: confirm or delete it']]);
   assert.deepEqual(filesOf(rows, 'top').map(r => r.id), ['cm', 'wk'], 'most tokens per day: the files that cost anything, the most first');
   assert.deepEqual(filesOf(rows, 'on-demand').map(r => r.id), ['od']); assert.deepEqual(filesOf(rows, 'all').map(r => r.id), ['cm', 'wk', 'od'], 'a generator source is not loaded');
   const page = () => renderTab('context', { ...s, measured, sub: 'file', rows, parts_loading: false });
@@ -162,10 +165,11 @@ test('Per file: the map groups are its filter chips; every block and every name 
 test('Per file: a file a run gets in its folder costs its size x its measured loads; a file nothing counts says "not measured", one a run opens how often', () => {
   const rows = [row('nest', 'web.md', 'on-read', 1000, { loads_day: 18.29 }), row('cx', 'AGENTS.md', 'on-read', 700, { loads_day: null, harness: ['codex'] }), row('od', 'notes.md', 'on-demand', 400, { loads_day: null, reads: 3 }),
     row('sk', 'SKILL.md', 'session', 5000, { standing_tokens: 100, loads_day: 2 })];
-  const html = renderTab('context', { ...summary(), sub: 'file', rows, parts_loading: false }), title = id => html.match(new RegExp(`data-ins="${id}" style="[^"]*" title="([^"]*)"`))?.[1];
+  const html = renderTab('context', { ...summary(), stale_days: 45, sub: 'file', rows: rows.map(r => (r.id === 'nest' ? { ...r, stale: 2 } : r)), parts_loading: false }), title = id => html.match(new RegExp(`data-ins="${id}" style="[^"]*" title="([^"]*)"`))?.[1];
   assert.equal(title('nest'), 'web.md · ~1.0k tokens x 18.29 loads/day = ~18.3k / day · fresh');
   assert.equal(title('cx'), 'AGENTS.md · ~700 tokens · loads not measured · fresh'); assert.equal(title('od'), 'notes.md · ~400 tokens · opened 3x in 30 d · fresh');
   assert.equal(title('sk'), 'SKILL.md · ~100 tokens x 2 loads/day = ~200 / day · fresh', 'the size a session loads: a skill lists its description');
+  assert.match(html, /2 paragraphs older than 45 days and not confirmed/, 'the project\'s own limit');
   assert.match(html, /in a folder<\/b> <span class="mute">2 files · ~18\.3k tokens \/ day/);
   assert.match(html.match(/<tr id="ins-row-cx"[^]*?<\/tr>/)[0], /<span class="small mute">not measured<\/span>/); assert.doesNotMatch(html, /x 0 loads|= ~0 \/ day/);
 });

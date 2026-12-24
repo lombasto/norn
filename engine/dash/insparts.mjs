@@ -56,22 +56,23 @@ const tk = n => (!Number.isFinite(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(
 // (the file map's measure); its problems = what the checks found. Advice is plain: one line per problem, the worst first.
 export const FILE_BUDGET = 3000;   // a file every session loads, past this many tokens, is a candidate to slim (audit.mjs AUDIT_BUDGET_TOKENS)
 export const perDay = r => Math.round((r.standing_tokens ?? r.tokens ?? 0) * (r.loads_day || 0));
-/** a file row -> [{ sev: bad | warn | idle, text, go?, finding? (the Slop row it opens at) }] (empty = nothing to do) */
-export function fileAdvice(r) {
+/** a file row -> [{ sev: bad | warn | idle, text, go?, finding? (the Slop row it opens at) }] (empty = nothing to do); days = the view's
+ *  stale_days (r.stale counts paragraphs by age or by a cited record: no measure says whether a run read one) */
+export function fileAdvice(r, days = 30) {
   const out = [], st = r.standing_tokens ?? r.tokens ?? 0;
   if (!r.exists && !r.generated) out.push({ sev: 'bad', text: 'listed as loaded, but the file is missing: restore it or drop the reference' });
   if (r.generated && ['drift', 'missing', 'unmanaged'].includes(r.drift)) out.push({ sev: 'bad', text: 'a generated copy out of sync with its source: regenerate it' });
   if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `every session loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
   if (r.map_state === 'conflict') out.push({ sev: 'warn', text: 'says something another loaded file also says: keep it in one place' });
-  if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} no run has read lately: delete or confirm ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
+  if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} older than ${days} days and not confirmed, or citing a replaced record: confirm or delete ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
   if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''} from the checks`, go: 'slop', finding: r.slop?.finding });
   if (r.hints) out.push({ sev: 'idle', text: `${r.hints} lint hint${r.hints > 1 ? 's' : ''}`, go: 'slop', finding: r.slop?.hint });
   return out;
 }
 const SEV_W = { bad: 3, warn: 2, idle: 1 };
-/** the files to look at first: cost per day, then how bad its problems are; only files with something to do; at most n */
-export function worstFiles(rows = [], n = 5) {
-  const all = rows.filter(r => r.load !== 'source').map(r => ({ r, adv: fileAdvice(r), day: perDay(r) })).filter(x => x.adv.length);
+/** the files to look at first: cost per day, then how bad its problems are; only files with something to do; at most n (days: fileAdvice) */
+export function worstFiles(rows = [], days = 30, n = 5) {
+  const all = rows.filter(r => r.load !== 'source').map(r => ({ r, adv: fileAdvice(r, days), day: perDay(r) })).filter(x => x.adv.length);
   // strictly by tokens per day (what a fix saves), then how bad its problems are
   const sev = x => x.adv.reduce((k, a) => k + SEV_W[a.sev], 0);
   return all.sort((a, b) => b.day - a.day || sev(b) - sev(a)).slice(0, n);

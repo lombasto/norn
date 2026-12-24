@@ -98,6 +98,8 @@ test('paragraph ages + STALE: older than stale_days and never confirmed, or citi
   assert.ok([...conf.values()].length === 1);
   ps = paragraphs(text, dates, { items, now: NOW, staleDays: 30, confirms: conf, file: cm.path });
   assert.equal(P(/^Old rule/).stale, false); assert.equal(P(/^Old rule/).confirmed, true); assert.equal(P(/^Old rule/).age_days, 0);
+  ps = paragraphs(text, dates, { items, now: NOW, staleDays: 30, confirms: new Map([[[...conf.keys()][0], new Date(NOW - 40 * 86400e3).toISOString()]]), file: cm.path });
+  assert.equal(P(/^Old rule/).why, 'older than 30 d (40 d since its confirmation)', 'a confirmation too old: not "never confirmed"');
   const bad = spawnSync(process.execPath, [META, 'instructions', 'confirm', `${cm.path}#pdeadbeef`, '--project', f.pf, '--as', 'owner'], { env, encoding: 'utf8' });
   assert.equal(bad.status, 2); assert.match(bad.stderr, /no paragraph/);
 });
