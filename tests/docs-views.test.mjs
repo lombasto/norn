@@ -291,7 +291,7 @@ test('Guarantors: what a check stopped or found in 30 days and when last, from t
     assert.deepEqual(said('PH-own'), ['would have stopped 1 in 30 days', fmtTime(ago(5), now)]);
     assert.deepEqual(said('K16'), ['2 breaks in 30 days', fmtTime(ago(8), now)], 'a finding seen again counts once');
     assert.deepEqual(said('K2'), ['1 break in 30 days', fmtTime(ago(9), now)], 'the two that came to main as they were stopped nobody');
-    assert.deepEqual(said('K22'), ['1 new finding in 30 days', fmtTime(ago(9), now)], 'a watching rule holds nothing: what it found came to main, and still counts');
+    assert.deepEqual(said('K22'), ['1 finding in watch in 30 days', fmtTime(ago(9), now)], 'a watching rule holds nothing: what it found came to main, and still counts');
     assert.deepEqual(said('tests/x.test.mjs'), ['not measured', 'not measured']);
   } finally { await f.done(); }
 });
