@@ -900,9 +900,9 @@ test('lane claim: a claim is released as landed exactly where nothing is left bu
 // lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: the heartbeats are files (S6),
 // so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask; lane-pr-wait:
 // an open PR whose checks are red under the auto-merge policy (57a, 57d1, 57d3: the controller queues its fix run) or whose auto-merge Norn holds for
-// its look verdict (57d2), and a merge the controller refused (12i, 12j: the next round is its to start)
+// its look verdict (57d2), a merge the controller refused (12i, 12j: the next round is its to start), and one that a file nobody committed holds up (12q)
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
-  '9 off-main, the controller: unreviewed run', '12e landing, the controller: unreviewed run', '12f landing, the controller: unreviewed run', '12i landing, the controller: unreviewed run', '12j landing, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
+  '9 off-main, the controller: unreviewed run', '12e landing, the controller: unreviewed run', '12f landing, the controller: unreviewed run', '12i landing, the controller: unreviewed run', '12j landing, the controller: unreviewed run', '12q landing, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
   '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the controller: parked lane', '45b parked, the controller: parked lane', '45c parked, the controller: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '48f parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
@@ -941,8 +941,8 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 // file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's
 const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (heartbeat.mjs hbLate)',
   '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)', '14b2': 'the same of a resume that runs under an id of its own' };
-// landings that wait for the controller: a PR closed, red, held for a verdict or a draft, a merge refused. Not one they park (12f, 57g) or hold (23) themselves
-const ACT_STATES = ['stopped', 'failed', 'off-main', 'handoff'], ACT_LANDS = ['12e', '12i', '12j', '57a', '57d1', '57d2', '57d3', '57e'], noGit = () => null, crlf = /\r?\n/;
+// landings that wait for the controller: a PR closed, red, held for a verdict or a draft, a merge refused or held up by a file nobody committed. Not one they park (12f, 57g) or hold (23) themselves
+const ACT_STATES = ['stopped', 'failed', 'off-main', 'handoff'], ACT_LANDS = ['12e', '12i', '12j', '12q', '57a', '57d1', '57d2', '57d3', '57e'], noGit = () => null, crlf = /\r?\n/;
 for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
   const fx = laneFixture(build), st = laneState(laneSnap(fx.world, lane)), line = stateLine(st), rows = laneRows(fx.world, { all: true }).map(l => ({ ...l, project: 'p' })), row = rows.find(l => l.name === lane);
   const card = dash.cardOf(row, null);

@@ -207,8 +207,9 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   its MERGE stage (P1) itself - do not stage it again. An `off-main` row is where that chain broke (a dirty worktree with unpushed
   commits, a refused push or merge-brief, a merge step that ended without landing it): act on it THIS pass - fix the cause and stage
   the merge, or ask the owner. A lane whose work is not on main cannot be archived without the owner's override.
-- A `landing` row is an open pull request that waits for you: checks red (queue the lane's fix run), held for your verdict (accept or refuse it),
-  a draft (look, then mark it ready) or closed (reopen, park or drop it).
+- A `landing` row is work on its way to main that waits for you: a pull request with red checks (queue the lane's fix run), held for your verdict
+  (accept or refuse it), a draft (look, then mark it ready) or closed (reopen, park or drop it), or a merge held up by what the row names (files
+  nobody committed, a merge step that did not land it): fix the cause as on an `off-main` row.
 - An `unclosed-work` / `far-behind` row (`META branches --unclosed`): a branch or worktree whose work nothing carries (no run queued or
   running, no open PR, no drop ruling), or a branch more than `deliverables.resolve_behind` behind main with unmerged work. Per row,
   THIS pass, one of: queue its merge (its lane's MERGE stage), open its PR, adopt it into a lane (`META branches adopt <branch>`), or
