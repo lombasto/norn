@@ -140,8 +140,9 @@ function indexOf(world) {
     else if (i.kind === 'decision' || i.kind === 'directive') rulings.push(i);
   }
   // The controller has asked something since the last run ended, and nothing runs or is queued: every idle lane waits for that answer. One project stood so for two days behind "What runs
-  // next", and 7 of its 17 rows said "the controller moves it next" (22 December)
-  if (!live.length) ix.halt = asked.filter(q => ts(q.created) >= ended).sort((a, b) => ts(a.created) - ts(b.created)).at(-1) ?? null;
+  // next", and 7 of its 17 rows said "the controller moves it next" (22 December). A question on a lane that still has a planned stage is about that lane's own work and holds no other: one on
+  // the wording of a file list stood on four lanes that had nothing to do with it
+  if (!live.length) ix.halt = asked.filter(q => ts(q.created) >= ended && !world.roadmap?.[q.data?.lane]?.length).sort((a, b) => ts(a.created) - ts(b.created)).at(-1) ?? null;
   ix.cited = actedOn(rulings);   // the runs a decision or a directive names: acted on, whatever their review says (closure.mjs)
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
   for (const m of [ix.runs, ix.dlvs]) for (const a of m.values()) a.sort((x, y) => idNum(x.id) - idNum(y.id));
