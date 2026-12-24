@@ -34,6 +34,7 @@ import { ruleLedger, rowCounts } from './rules.mjs';
 import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
+import { originOf } from './slop/classes.mjs';
 import { tokensOf, TOKEN_METHOD } from './tokens.mjs';
 import { dayWord, localDay, localMidnight, localTime } from './clock.mjs';
 
@@ -178,6 +179,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
       const f = path.join(root, rel), base = path.posix.basename(rel);
       if (rows.has(key(f))) continue;
       if (!inSub(rel) && !/^\.claude\//.test(rel)) continue;   // another folder of the monorepo: not this project's
+      if (originOf(f, path.join(root, sub || '')) === 'fixture') continue;   // a test's expected output or fixture: its words are the test's, no rule for a run
       if (/^\.claude\/agents\//.test(rel)) { add(f, { kind: 'agent' }, [{ class: 'role', role: path.basename(rel, '.md'), families: ['claude'] }]); continue; }
       if (/^\.claude\/rules\//.test(rel)) { add(f, { kind: 'rule' }, [ruleLoad(f)]); continue; }   // META-PRACTICE-P1: no (parsable) paths = every session
       if (/^\.claude\/skills\//.test(rel)) { add(f, { kind: 'skill' }, [{ class: 'session', families: ['claude'], part: 'description' }]); continue; }

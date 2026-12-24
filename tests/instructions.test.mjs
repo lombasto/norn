@@ -106,6 +106,14 @@ test('discovery per harness on a fixture repo: repo + nested + user + rules + ch
   assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'ids are unique');
 });
 
+// the generator's expected output for Codex (tests/golden/.../AGENTS.md) stood among the instruction files, with advice to name it in briefs and to edit it
+test('a test\'s expected output or fixture is no instruction file, in the repo and in a monorepo project; a real one beside the tests is', () => {
+  const f = fx(), put = dir => { for (const x of ['tests/golden/codex/AGENTS.md', 'tests/fixtures/repo/CLAUDE.md', 'app/testdata/CLAUDE.md', 'tests/CLAUDE.md']) w(path.join(f.repo, dir, x), '# T\n'); };
+  const nested = p => discover(p, { home: f.home, git: false }).filter(r => r.kind === 'repo' && r.folder).map(r => r.folder).sort();
+  put('.'); assert.deepEqual(nested(f.p), ['sub', 'tests']);
+  put('sub'); assert.deepEqual(nested({ ...f.p, subdir: 'sub' }), ['sub', 'sub/tests']);
+});
+
 for (const [label, text, name, description, family, ok] of [
   ['plain', '---\nname: foo\ndescription: Run tests\n---\nBody', 'foo', 'Run tests', 'claude', true],
   ['quoted description', '---\nname: foo\ndescription: "Run: tests"\n---\nBody', 'foo', 'Run: tests', 'claude', true],
