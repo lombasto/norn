@@ -840,6 +840,18 @@ export function roadmapLeft(items, here = null) {
   }
   return out;
 }
+/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one (the Inbox's skip): laneWorld's needs, and the dashboard's before its first Inbox read */
+export const laneNeedsOf = (all, now) => { const n = {}; for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
+/** the notes ({ path: { text, mtime } }) and briefs ({ path: text }) of the running runs. at: a path as the run names it -> absolute; read(path) -> text | null; mtime(path) -> ms | null */
+export function runFiles(running, at, read, mtime) {
+  const notes = {}, briefs = {};
+  for (const { data: d } of running) {
+    const b = d.brief ? read(at(d.brief)) : null;
+    for (const f of notesFiles(d.notes, d.stage).map(at)) { const n = read(f); if (n !== null) notes[f] = { text: n, mtime: new Date(mtime(f) ?? 0).toISOString() }; }
+    if (b !== null) briefs[at(d.brief)] = b;
+  }
+  return { notes, briefs };
+}
 /** state dir -> the world (PLAN 2.1) from its files: each read once, no git, no process, no network. The PR rows are the GitHub answers
  *  the tick stored (deliverables.mjs prRows, as the dashboard reads them: S6). A source no file holds is null (not read), never a
  *  guess: the fill walk's rows (the digest keeps them in memory) and the roadmap's lanes when it has items (an item's status is derived
@@ -849,23 +861,16 @@ export function roadmapLeft(items, here = null) {
  *  run's heartbeat age as the sweep reads it (the .hb mtime; none yet = since its start); notes / briefs = the files a running run
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
-/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one (the Inbox's skip): laneWorld's needs, and the dashboard's before its first Inbox read */
-export const laneNeedsOf = (all, now) => { const n = {}; for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
 export function laneWorld(state, extra = {}) {
   const now = extra.now ?? Date.now(), items = loadState(state).items, all = Object.values(items), at = p => path.resolve(state, p);
   // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)
   const quiet = f => { try { return f(); } catch { return null; } };
   const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
-  const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), notes = {}, briefs = {};
+  const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), { notes, briefs } = runFiles(running, at, read, mtime);
   const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
   const needs = laneNeedsOf(all, now);
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
-  for (const { data: d } of running) {
-    const b = d?.brief ? read(d.brief) : null;
-    for (const f of notesFiles(d?.notes, d?.stage)) { const n = read(f); if (n !== null) notes[at(f)] = { text: n, mtime: new Date(mtime(f)).toISOString() }; }
-    if (b !== null) briefs[at(d.brief)] = b;
-  }
   const dlvs = loadDeliverables(state);
   return { now, home: homeOf(state), items, dlvs, dlv_rows: { rows: prRows(state, dlvs) },
     git: br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null,

@@ -17,7 +17,7 @@ import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
-import { lanesState, lanesLapse, laneNeedsOf, workOn, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
+import { lanesState, lanesLapse, laneNeedsOf, runFiles, workOn, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
 import { lanePolicy } from '../../lib/lifecycle.mjs';
 import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
@@ -121,12 +121,7 @@ export default cx => {
     // reads it); talked matters to a hand-off resume alone (handoffs.mjs handoffOf)
     const live = Object.fromEntries(running.map(r => { const age = now - (statS(hbPath(p.state, r.id))?.mtimeMs ?? Date.parse(r.created));
       return [r.id, { hb_age_ms: age, late: age > STALE_MS ? hbLate(p.state, r, { age, cpu: cpu() }) ?? null : null, talked: r.data.resume_of ? hooks.talked(r.id) : true }]; }));
-    const notes = {}, briefs = {};
-    for (const { data: d } of running) {
-      const b = d.brief ? readText(abs(d.brief)) : null;
-      for (const f of notesFiles(d.notes, d.stage).map(abs)) { const n = readText(f); if (n !== null) notes[f] = { text: n, mtime: new Date(statS(f)?.mtimeMs ?? 0).toISOString() }; }
-      if (b !== null) briefs[abs(d.brief)] = b;
-    }
+    const { notes, briefs } = runFiles(running, abs, readText, f => statS(f)?.mtimeMs);
     const text = readText(branchesFile(p.state)), away = memo(`lanes away ${dir}`, () => awayOf(p)), dlvs = memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state));
     // the PR rows' inputs: the deliverables (a new fold object when they change: its number here) and the two files GitHub's answers live in
     const prKey = `${keepW(p, 'dlvs_n', dlvs, () => ++dlvsN)}|${dl?.at ?? ''}|${readText(prFile(p.state))}|${readText(path.join(p.state, AUTO_FILE))}`;
