@@ -134,7 +134,7 @@ function roundIn(rest) {
  *  after GitHub closed that one. The round's merge came first: 26 of the 1,575 runs whose PR git names were shown with a later one (24 December) */
 function roundPr({ evs, merged, first }, took, row) {
   const prs = xs => xs.filter(h => h.ev === 'pr').map(h => h.data), last = prs(evs).at(-1), m = merged?.data, says = (n, url, late = null) => ({ pr: { n: n ?? null, url: url ?? null }, late });
-  if (m && took?.pr != null && took.pr !== m.pr) return says(took.pr, prs(evs).find(p => p.number === took.pr)?.url, m.pr != null ? { at: took.at ?? merged.ts } : null);
+  if (took?.pr != null && took.pr !== m?.pr) return says(took.pr, prs(evs).find(p => p.number === took.pr)?.url, !m || m.pr != null ? { at: took.at ?? merged?.ts } : null);
   const late = took?.pr == null ? prs(first).find(p => row?.late?.[p.url]) : null;
   if (late) return says(late.number, late.url, row.late[late.url]);
   if (m?.pr != null) return says(m.pr, m.url);
