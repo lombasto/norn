@@ -258,7 +258,13 @@ test('the read from the dashboard: the explicit choice starts ONE read-only run 
     const run = loadState(stateOf(sb)).items[r.data.run];
     assert.equal(run.data.lane, 'adopt'); assert.equal(run.data.role, 'helper');
     assert.ok(a.read.ingested, 'GET /api/adopt follows the read to the run whose end wrote the draft');
+    assert.equal(a.read.drafted, false, 'the draft is from the facts'); assert.match(renderAdopt('review', a), /Reading: gave no draft</);
     await runEnded(stateOf(sb), a.read.id);   // CI-RED-A0994AB: the draft lands before the supervisor's tail ends
+    // the same read with a draft of its own, then "Draft again" from the facts: the last draft's source alone would say that no read gave one
+    const drawn = { file: a.proposal.draft.file, sha: 'c'.repeat(64), parts: [{ id: 'rules', type: 'rules', lines: 1, sha: 'd'.repeat(64) }] };
+    for (const source of [a.read.id, 'facts']) record(stateOf(sb), { kind: 'proposal', ev: 'draft', id: 'ADP-1', by: 'launcher', data: { ...drawn, source } });
+    a = await d.get('/api/adopt?project=tide');
+    assert.equal(a.proposal.draft.source, 'facts'); assert.equal(a.read.drafted, true);
   } finally { await d.close(); }
 });
 
@@ -332,14 +338,24 @@ test('screen 1 Add a project: a path box + the repos found (registered ones mark
   assert.match(renderAdopt('scan', { ...BASE, project: null }), /a project\.json in Norn's projects folder, outside the repository/);
 });
 
-test('screen 5 Set up: the first lane has a branch and a worktree in the repository; a draft from the facts skipped the reading; how to draft again', () => {
+test('screen 5 Set up: the first lane has a branch and a worktree in the repository; how to draft again', () => {
   const lane = { name: 'export-to-csv', task: 'Export to CSV', worktree: 'C:/code/tide-wt/export-to-csv', branch: 'norn/export-to-csv', brief: 'C:/p/briefs/export-to-csv.md', exists: true };
-  const done = (P, o) => renderAdopt('done', { ...BASE, proposal: { ...PROP, state: 'applied', ...P }, ...o }), h = done({}, { lane });
+  const done = o => renderAdopt('done', { ...BASE, proposal: { ...PROP, state: 'applied' }, ...o }), h = done({ lane });
   assert.match(h, /No file of your repository was changed; the first lane has a branch and a worktree of its own\.</);
-  assert.match(done({}, {}), /No file of your repository was changed\.</, 'no first task: no lane to name');
-  assert.match(h, /<li class="">Reading: skipped<\/li>/); assert.match(renderAdopt('review', { ...BASE, proposal: PROP }), /Reading: skipped/);
-  assert.match(done({ draft: { source: 'RUN-3', n: 1 } }, {}), /<li class="done">&#10003; Reading<\/li>/);
+  assert.match(done({}), /No file of your repository was changed\.</, 'no first task: no lane to name');
   assert.match(h, /Draft again any time: below, or later from Add a project\./, 'the Overview it named is not a page');
+});
+
+test('the line of steps, in Review and in Set up: the reading was skipped only where nobody ran one; one that failed or was stopped gave no draft', () => {
+  const step = (draft, read = null) => ['review', 'done'].map(s => /<li class="(\w*)">(?:&#10003; )?(Reading[^<]*)</.exec(renderAdopt(s, { ...BASE, read, proposal: { ...PROP, draft } })).slice(1).join('|'));
+  const facts = { source: 'facts', n: 1 }, read = { id: 'RUN-4', state: 'done', attempt: 2, ingested: true, drafted: false };
+  assert.deepEqual(step(facts), Array(2).fill('|Reading: skipped'));
+  const note = 'the read gave no valid draft in 2 runs (the run left no answer): this is the facts-only draft';
+  assert.deepEqual(step({ ...facts, note }, read), Array(2).fill('|Reading: gave no draft'), 'the note beside it says that the read ran twice');
+  assert.deepEqual(step(facts, { ...read, state: 'stopped', ingested: false }), Array(2).fill('|Reading: gave no draft'), 'stopped by hand: no draft and no note');
+  assert.deepEqual(step({ ...facts, n: 3 }, read), Array(2).fill('|Reading: gave no draft'), 'drafted from the facts once more: the note is gone, the read still gave none');
+  assert.deepEqual(step({ ...facts, n: 2 }, { ...read, drafted: true }), Array(2).fill('done|Reading'), 'it gave a draft, and one from the facts took its place');
+  assert.deepEqual(step({ source: 'RUN-4', n: 1 }, { ...read, drafted: true }), Array(2).fill('done|Reading'));
 });
 
 test('screen 4 Review: a rail of parts, one card per part with Approve / Skip, a row per line (tick, text, source), the claimed chip, a sticky Apply bar', () => {

@@ -62,13 +62,14 @@ export const ADOPT_CSS = `
 @media (max-width:480px){.adp-facts{grid-template-columns:minmax(0,1fr)}}
 `;
 
-// the step a draft from the facts alone never took: the reading
-const skipped = P => (/^RUN-/.test(P.draft?.source ?? '') ? null : 'progress');
-const steps = (now, skip) => {
+const byRead = P => /^RUN-/.test(P.draft?.source ?? '');
+// why the step Reading has no tick (null: a read gave a draft): nobody ran one, or it failed (the draft's note says why) or was stopped (no note)
+const unread = ({ proposal: P, read }) => (byRead(P) || read?.drafted ? null : P.draft?.note || read ? 'gave no draft' : 'skipped');
+const steps = (now, why) => {
   const at = ADOPT_STEPS.findIndex(s => s[0] === now);
-  return `<ol class="adp-steps">${ADOPT_STEPS.map(([id, t], i) => (id === skip ? `<li class="">${esc(t)}: skipped</li>` : `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${i < at ? '&#10003; ' : `${i + 1}. `}${esc(t)}</li>`)).join('')}</ol>`;
+  return `<ol class="adp-steps">${ADOPT_STEPS.map(([id, t], i) => (why && id === 'progress' ? `<li class="">${esc(t)}: ${why}</li>` : `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${i < at ? '&#10003; ' : `${i + 1}. `}${esc(t)}</li>`)).join('')}</ol>`;
 };
-const wrap = (step, title, lead, body, skip) => `<style>${ADOPT_CSS}</style><div class="adp" id="adopt-${step}">${steps(step, skip)}<h1>${title}</h1><p class="lead">${lead}</p>${body}</div>`;
+const wrap = (step, title, lead, body, why) => `<style>${ADOPT_CSS}</style><div class="adp" id="adopt-${step}">${steps(step, why)}<h1>${title}</h1><p class="lead">${lead}</p>${body}</div>`;
 
 // 1. Add a project: a path (a browser cannot hand a folder path to a local server) + the git repos found beside the known ones
 function add(d) {
@@ -166,11 +167,11 @@ function partCard(p, ctx) {
 function review(d, ctx = {}) {
   const P = d.proposal, parts = P.parts || [], todo = parts.filter(p => p.status === 'approved' && !p.applied).length;
   const approved = parts.filter(p => p.status === 'approved').length, open = parts.filter(p => p.status === 'to review').length, dr = P.draft || {};
-  const rail = `<aside class="adp-rail"><div class="card"><h2>${esc(P.id)} <span class="small mute" style="text-transform:none;letter-spacing:0">${skipped(P) ? 'drafted from the facts' : `drafted by the read ${esc(dr.source)}`}</span></h2><div class="items">${parts.map(p => `<div class="item"><b>${esc(PART_LABEL[p.type] ?? p.title)}</b>${statusChip(p)}</div>`).join('')}</div></div>
+  const rail = `<aside class="adp-rail"><div class="card"><h2>${esc(P.id)} <span class="small mute" style="text-transform:none;letter-spacing:0">${byRead(P) ? `drafted by the read ${esc(dr.source)}` : 'drafted from the facts'}</span></h2><div class="items">${parts.map(p => `<div class="item"><b>${esc(PART_LABEL[p.type] ?? p.title)}</b>${statusChip(p)}</div>`).join('')}</div></div>
     ${dr.summary ? `<p class="small mute" style="margin:10px 2px">${esc(dr.summary)}</p>` : ''}${dr.note ? `<p class="small" style="margin:10px 2px">${chip('warn', 'note')} ${esc(dr.note)}</p>` : ''}</aside>`;
   return wrap('review', `Review the draft for ${proj(d)}`, 'Every line says where it came from. Untick what is wrong, approve what is right. Nothing below exists in Norn until you press Apply; each decision is saved as you make it.',
     `<div class="adp-two">${rail}<div>${parts.map(p => partCard(p, { ...ctx, facts: d.facts || dr.facts })).join('')}
-      <div class="adp-bar"><b>${approved} of ${parts.length} parts approved</b><span class="small mute">${open ? `${open} still to review` : 'every part decided'}</span><span class="spacer"></span><button class="ghost" data-act="adopt-later">Save and finish later</button><button class="ghost" data-act="adopt-notnow" data-project="${esc(d.project)}">Not now</button><button class="primary" data-act="adopt-apply"${todo ? '' : ' disabled'}>Apply ${plural(todo, 'approved part')}</button></div></div></div>`, skipped(P));
+      <div class="adp-bar"><b>${approved} of ${parts.length} parts approved</b><span class="small mute">${open ? `${open} still to review` : 'every part decided'}</span><span class="spacer"></span><button class="ghost" data-act="adopt-later">Save and finish later</button><button class="ghost" data-act="adopt-notnow" data-project="${esc(d.project)}">Not now</button><button class="primary" data-act="adopt-apply"${todo ? '' : ' disabled'}>Apply ${plural(todo, 'approved part')}</button></div></div></div>`, unread(d));
 }
 
 const HOME = { roadmap: ['roadmap', 'Open the roadmap'], first: ['lanes', 'Open the lane'], profile: ['settings', 'Open Settings'], commands: ['settings', 'Open Settings'], rules: ['docs', 'Open the docs'], instructions: ['docs', 'Open the docs'] };
@@ -189,7 +190,7 @@ function done(d) {
   return wrap('done', `${proj(d)} is set up`, `Everything below is a record or a file beside your project.json. No file of your repository was changed${l ? '; the first lane has a branch and a worktree of its own' : ''}.`,
     `<div class="adp-half"><section class="card"><h2>What was applied</h2>${rows}</section>${lane}</div>
      <section class="card" style="margin-top:14px"><h2>Left for later <span class="small mute" style="text-transform:none;letter-spacing:0">Norn brings each one up when it matters, never as a form</span></h2>${later.map(([w, t, x]) => `<div class="item">${chip('idle', w)}<div><b>${esc(t)}</b><div class="small mute">${esc(x)}</div></div></div>`).join('')}
-     <div style="margin-top:10px"><button class="ghost" data-act="adopt-again">Draft again</button></div></section>`, skipped(P));
+     <div style="margin-top:10px"><button class="ghost" data-act="adopt-again">Draft again</button></div></section>`, unread(d));
 }
 
 export function renderAdopt(step, d, ctx = {}) {
