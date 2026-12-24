@@ -249,13 +249,16 @@ test('run end: a fake lane run that ends DONE with a BLOCK finding is resumed ON
 
 const gitAt = (cwd, iso, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso } }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 const lines = n => Array.from({ length: n }, (_, i) => `l${i}`).join('\n') + '\n';
+/** a test whose days are those of a PC in UTC-6 (UTC-5 until 1 November 2026, a day of 25 hours): there the evening is tomorrow in UTC */
+const inChicago = t => { const was = process.env.TZ; process.env.TZ = 'America/Chicago'; t.after(() => { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }); };
 
-test('loc: non-blank lines by git per class (generated, vendored, fixtures apart), area and language; one point per day; churn per landing + the big flag', () => {
+test('loc: non-blank lines by git per class (generated, vendored, fixtures apart), area and language; one point per day of this PC; churn per landing + the big flag', t => {
+  inChicago(t);
   const repo = mkTmp('meta-slop-loc-');
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't');
   writeTree(repo, { 'engine/lib/a.mjs': 'const a = 1;\n\n  \nexport { a };\nlet b;\n', 'tests/a.test.mjs': lines(2), 'README.md': '# r\n\n', 'cfg.json': '{}\n',
     'engine/dash/vendor/v.js': lines(5), 'tests/fixtures/f.txt': lines(4), 'package-lock.json': lines(3) });
-  git(repo, 'add', '-A'); gitAt(repo, '2026-10-30T10:00:00Z', 'commit', '-q', '-m', 'first');
+  git(repo, 'add', '-A'); gitAt(repo, '2026-10-31T03:00:00Z', 'commit', '-q', '-m', 'first');   // 22:00 of the 30th
   git(repo, 'checkout', '-q', '-b', 'feat/big');
   writeTree(repo, { 'engine/lib/b.mjs': lines(2000) }); git(repo, 'add', '-A'); gitAt(repo, '2026-11-01T09:00:00Z', 'commit', '-q', '-m', 'big');
   git(repo, 'checkout', '-q', 'main'); gitAt(repo, '2026-11-01T10:00:00Z', 'merge', '-q', '--no-ff', '-m', 'merge: feat/big', 'feat/big');
@@ -267,7 +270,7 @@ test('loc: non-blank lines by git per class (generated, vendored, fixtures apart
   assert.deepEqual(r.series.map(p => [p.day, p.totals.code]), [['2026-10-30', 3], ['2026-10-31', 3], ['2026-11-01', 2003]]);
   const m = r.landings.find(l => l.subject === 'merge: feat/big');
   assert.deepEqual([m.added.code, m.deleted.code, m.big], [2000, 0, true]);
-  assert.equal(r.landings.find(l => l.subject === 'first').big, false);
+  assert.deepEqual(r.landings.map(l => [l.day, l.subject, l.big]), [['2026-11-01', 'merge: feat/big', true], ['2026-10-30', 'first', false]]);
 });
 
 test('sweep: merge-tree sorts branches real / empty / conflicting / merged; dead worktrees, work at risk (dirty, half-merged), merged remote branches', () => {
@@ -301,13 +304,14 @@ test('sweep: merge-tree sorts branches real / empty / conflicting / merged; dead
   assert.deepEqual(s.remote_merged, ['origin/feat/merged']);
 });
 
-test('daily: the tick starts `norn slop daily` once a day; the report has absolute numbers beside every %, and the digest carries ONE slop line', () => {
+test('daily: the tick starts `norn slop daily` once a day of this PC (19:33 is not tomorrow yet); the report has absolute numbers beside every %, and the digest carries ONE slop line', t => {
+  inChicago(t);
   const state = mkTmp('meta-slop-day-'), root = path.dirname(path.dirname(state)), repo = path.join(root, 'repo');
   fs.mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't');
   writeTree(repo, { 'engine/lib/a.mjs': lines(100) }); git(repo, 'add', '-A'); gitAt(repo, '2026-10-30T10:00:00Z', 'commit', '-q', '-m', 'a');
   writeTree(repo, { 'engine/lib/a.mjs': lines(150), 'tests/a.test.mjs': lines(10) }); git(repo, 'add', '-A'); gitAt(repo, '2026-11-08T10:00:00Z', 'commit', '-q', '-m', 'more');
-  const now = Date.parse('2026-11-09T06:00:00Z'), p = { name: 'kestrel', file: path.join(root, 'project.json'), root: repo, policy: {} };
+  const now = Date.parse('2026-11-10T01:33:00Z'), p = { name: 'kestrel', file: path.join(root, 'project.json'), root: repo, policy: {} };
   const spawned = [], spawnFn = (exe, args) => { spawned.push(args); return { pid: 42 }; };
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now }), 'slop daily: started pid 42');
   assert.deepEqual(spawned[0].slice(1), ['slop', 'daily', '--project', p.file, '--state', state]);
@@ -322,6 +326,7 @@ test('daily: the tick starts `norn slop daily` once a day; the report has absolu
   assert.ok(Number.isFinite(pt.score) && typeof pt.band === 'string' && Array.isArray(pt.top), JSON.stringify(pt));
   assert.match(md, /^## Meter: [\d.]+ \w/m);
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now: now + 3600e3 }), null, "today's report exists");
+  assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now: now + 5 * 3600e3 }), 'slop daily: started pid 42', '00:33: the next day');
   const d = digest(state, p, { now, dlv: [] });
   assert.deepEqual(d.sections.slop, [{ id: 'slop', line }]);
   assert.ok(renderDigest(d).includes(`## 9 SloppaChoppa (1)\n- ${line}\n`),'one row in the digest view');

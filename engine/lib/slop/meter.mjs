@@ -13,6 +13,7 @@ import { CODE, COMMENT, classify, exportsOf, isJs, isReason, usesOf } from './sc
 import { loadRules, gitRun, blobs, matchAny, patterns, shimFindings } from './check.mjs';
 import { landings, mainRef, num } from './loc.mjs';
 import { classOf } from './classes.mjs';
+import { localDay } from '../clock.mjs';
 
 const METER_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'meter.json');
 export const loadMeter = (file = METER_FILE) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -335,7 +336,7 @@ export function meterInput(repo, { ref = null, now = Date.now(), cfg = loadMeter
   const tree = gitRun(repo, ['ls-tree', '-r', '-z', '--name-only', sha]).split('\0').filter(Boolean), langs = new Set(cfg.langs);
   const code = tree.filter(f => classOf(f) === 'code' && langs.has(extOf(f))), other = tree.filter(f => classOf(f) === 'code' && /^html?$/.test(extOf(f))), all = [...code, ...other];
   const t = blobs(repo, all.map(f => `${sha}:${prefix ? './' : ''}${f}`)), got = k => typeof t[k] === 'string';
-  const since = new Date(now - 30 * 864e5).toISOString().slice(0, 10);
+  const since = localDay(now - 30 * 864e5);
   return { texts: Object.fromEntries(code.map((f, k) => [f, t[k]]).filter((_, k) => got(k))),
     git: { sha, tree, landings: landings(repo, sha, since), refs: Object.fromEntries(other.map((f, k) => [f, t[code.length + k]]).filter((_, k) => got(code.length + k))) } };
 }
