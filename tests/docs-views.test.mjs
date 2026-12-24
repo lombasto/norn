@@ -174,9 +174,9 @@ test('breaks 30 d: a rule whose check stopped nothing says 0, a rule that no rec
 test('Rules: the register draft says its day and how much of it still stands in its file; with nothing left there is nothing to apply', () => {
   const v = scan(3), said = x => { const [, card, acts] = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v), draft: { at: '2026-12-06T12:00:00Z', of: { rows: 106, prose: 359 }, dropped: [], sample: [], ...x } }, {}).match(/id="docs-reg-draft">([^]*?)<div class="row">([^]*?)<\/div>/);
     return [card.split('<ul>')[0], card.split('</ul>')[1].split('Apply adds the rows')[0], acts].map(s => s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()); };
-  assert.deepEqual(said({ rows: 68, prose: 61 }), ['Register draft 2026-12-06 · 68 new rows · 61 prose sentences', 'Its file has changed since: 68 of its 106 rows and 61 of its 359 prose sentences still stand there. Apply adds only those.', 'Apply Discard']);
+  assert.deepEqual(said({ rows: 68, prose: 61 }), ['Register draft 2026-12-06 · 68 new rows · 61 prose sentences', 'What it quotes has changed since: 68 of its 106 rows and 61 of its 359 prose sentences still stand. Apply adds only those.', 'Apply Discard']);
   assert.deepEqual(said({ rows: 106, prose: 359 }).slice(0, 2), ['Register draft 2026-12-06 · 106 new rows · 359 prose sentences', '']);
-  assert.deepEqual(said({ rows: 0, prose: 0 }).slice(1), ['Its file has changed since: 0 of its 106 rows and 0 of its 359 prose sentences still stand there. Nothing is left to apply.', 'Discard']);
+  assert.deepEqual(said({ rows: 0, prose: 0 }).slice(1), ['What it quotes has changed since: 0 of its 106 rows and 0 of its 359 prose sentences still stand. Nothing is left to apply.', 'Discard']);
 });
 
 test('each filter chip: all, unchecked, broken lately (not measured), costly, cold - its count over every rule, &show= picks it', t => {

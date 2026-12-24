@@ -104,11 +104,11 @@ const proposalCard = c => `<div class="card dprop" id="dprop-${esc(c.id)}"><h3>P
 function draftCard(r) {
   if (!r) return '';
   const tr = w => `<li class="small"><span class="mono">${esc(w.id)}</span> · ${esc(w.class)}${w.guarantor ? ` · ${esc(w.guarantor.kind)} ${esc(w.guarantor.ids.join(', '))}` : ''} · ${esc(w.source)}: "${esc(w.text)}"</li>`;
-  // the draft is a photo of its file: what the file no longer says is not in its counts, and Apply leaves it out (fixer.mjs draftNow)
+  // the draft is a photo of the files it quotes: what they no longer say is not in its counts, and Apply leaves it out (fixer.mjs draftNow)
   const now = (n, of, w) => `${int(n)} of its ${int(of)} ${w}`, any = r.rows + r.prose > 0, changed = r.rows < r.of.rows || r.prose < r.of.prose;
   return `<div class="card dprop" id="docs-reg-draft"><h3>Register draft <span class="mute small">${fmtDate(r.at)} · ${int(r.rows)} new rows · ${int(r.prose)} prose sentences${r.dropped.length ? ` · ${int(r.dropped.length)} dropped by the check` : ''}</span></h3>
   <ul>${r.sample.map(tr).join('')}</ul>${r.dropped.length ? `<p class="small mute">dropped: ${esc(r.dropped.slice(0, 5).map(x => `${x.id} (${x.why})`).join('; '))}</p>` : ''}
-  ${changed ? `<p class="small">Its file has changed since: ${now(r.rows, r.of.rows, 'rows')} and ${now(r.prose, r.of.prose, 'prose sentences')} still stand there. ${any ? 'Apply adds only those.' : 'Nothing is left to apply.'}</p>` : ''}
+  ${changed ? `<p class="small">What it quotes has changed since: ${now(r.rows, r.of.rows, 'rows')} and ${now(r.prose, r.of.prose, 'prose sentences')} still stand. ${any ? 'Apply adds only those.' : 'Nothing is left to apply.'}</p>` : ''}
   <p class="small mute">Apply adds the rows to the project's register (Norn's file); nothing in the repository changes.</p><div class="row">${any ? `${actBtn('register', 'drafted', 'apply')} ` : ''}${actBtn('register', 'drafted', 'discard')}</div></div>`;
 }
 function docsGuarantors(d, now) {
