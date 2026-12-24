@@ -121,7 +121,7 @@ test('tests check as a MERGE brief calls it (--repo = its merge worktree, the wh
   m.git('checkout', '-q', '-b', 'norn/alpha/t'); const sha = m.commit({ [`${SUB}/tests/test_a.py`]: body, [`${OTHER}/tests/test_b.py`]: body }, 'a lane'); m.git('checkout', '-q', 'main');
   const brief = renderMergeBrief(p, { lane: 't', branch: 'norn/alpha/t', notes: path.join(m.state, 'NOTES.md'), sha });
   const args = brief.match(/ tests (check --project \S+ --base \S+ --repo [^\s`]+)`/)[1].split(' '), wt = args.at(-1);
-  m.git('worktree', 'add', '-q', '--detach', wt, 'main'); execFileSync('git', ['merge', '-q', '--no-commit', '--no-ff', sha], { cwd: wt, stdio: 'ignore' });
+  m.git('worktree', 'add', '-q', '--detach', wt, 'main'); execFileSync('git', ['merge', '-q', '--no-commit', '--no-ff', sha], { cwd: wt, stdio: 'ignore', windowsHide: true });
   assert.equal(testsCmd(args, { out: s => out.push(s), err: s => out.push(s), where: () => ({ project: p, state: m.state }) }), 0);
   assert.match(out[0], /^tests check: 1 changed test file\(s\), 0 advisory finding\(s\)/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(m.state, 'tests', 'advisories.json'), 'utf8')).files, ['tests/test_a.py']);
