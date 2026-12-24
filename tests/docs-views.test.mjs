@@ -202,6 +202,9 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
   assert.match(row('PH-own'), /data-act="guarantor-switch" data-id="PH-own" data-from="on" data-to="watch"/);
   assert.match(row('H-tests-browser'), /data-act="guarantor-switch" data-id="H-tests-browser" data-from="on" data-to="off"/);
   assert.doesNotMatch(row('PH-lost'), /guarantor-switch/);
+  const tip = id => row(id).match(/<button [^>]*title="([^"]*)"/)[1];
+  assert.equal(tip('PH-own'), 'switch PH-own watch: one file and one decision with your why; it keeps recording what it would have stopped');
+  assert.equal(tip('H-tests-browser'), 'switch H-tests-browser off: one file and one decision with your why; off, it records nothing', 'a built-in hook that is off is not asked at all');
   assert.match(row('K2'), /data-act="guarantor-switch" data-id="K2" data-from="on" data-to="watch"/);
   const inWatch = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: [{ ...v.rules.rules.at(-1), register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: false, ids: [{ id: 'K2', on: false, gone: false, mode: 'watch' }] } }] } }, w = guarantorsPart(inWatch).guarantors[0];
   assert.deepEqual([w.state, w.to], ['watch', 'on'], 'a slop rule in watch (shadow) reads watch and switches on');

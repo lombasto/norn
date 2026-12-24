@@ -89,7 +89,8 @@ const G_CHIP = { on: 'ok', watch: 'warn', off: 'idle', gone: 'bad' };
 const G_NONE = 'none in 30 days';
 const stoppedOf = g => { const said = g.kind === 'slop' ? [g.stopped + g.would && plural(g.stopped + g.would, 'new finding')] : [g.stopped && `stopped ${int(g.stopped)}`, g.would && `would have stopped ${int(g.would)}`];
   return said.some(Boolean) ? `${said.filter(Boolean).join(', ')} in 30 days` : `<span class="mute">${g.stopped === null ? NOT_MEASURED : G_NONE}</span>`; };
-const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${g.to === 'on' ? '' : '; it keeps recording what it would have stopped'}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');
+const SWITCH_THEN = { watch: '; it keeps recording what it would have stopped', off: '; off, it records nothing' };
+const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${SWITCH_THEN[g.to] ?? ''}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');
 // doc-findings-view H6 (PLAN-HOMES s.4): a checked guarantor proposal is ONE card above the table - the rule, the guarantor in plain words,
 // its fixture result, "would have stopped N of the last 50 merges" (a slop rule), Install off (watch) / Install on (only an exact-match hard
 // stop, Q1 = A) / Discard. Its buttons are the switch's (data-act guarantor-switch, from proposed): the owner's why, one decision, the rule
