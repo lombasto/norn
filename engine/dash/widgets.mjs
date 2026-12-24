@@ -325,9 +325,8 @@ export function workersList(h, o = {}) {
   const prow = name => {
     const r = rowOf(h, name);
     if (!r) return opt(name, '', `<span></span><span class="who"><span class="nm">${esc(name)}</span></span>${unk3(n ? `${name} is not in the last count yet` : why)}`, name);
-    const mx = atMax(r);
-    const why = rowWhy(n, r);
-    return opt(name, '', `<span>${mark(r)}</span><span class="who"><span class="nm">${esc(name)}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${mx ? '<span class="wtag">max</span>' : ''}</span><span class="wn">${slotsOf(n, r, false)}</span>${num(r.merge)}${num(r.queued)}${modelChips(r)}${r.queued ? `<span class="wwhy">${esc(why)}</span>` : ''}`, why);
+    const mx = atMax(r), words = rowWhy(n, r);
+    return opt(name, '', `<span>${mark(r)}</span><span class="who"><span class="nm">${esc(name)}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${mx ? '<span class="wtag">max</span>' : ''}</span><span class="wn">${slotsOf(n, r, false)}</span>${num(r.merge)}${num(r.queued)}${modelChips(r)}${r.queued ? `<span class="wwhy">${esc(words)}</span>` : ''}`, words);
   };
   const total = order.length > 1 ? opt('all', ' fix', `<span></span><span class="who"><span class="nm">${esc(label)}</span><span class="mute">all ${order.length} projects</span></span>${n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(segsOfTotal(n), tp.cap) : ''}</span>${num(nOf(n.merge))}${num(n.queued)}${poolChips(n)}` : unk3(why)}`, n ? `${label}: ${totalWhy(n)}` : `${label}: ${why}`) : '';
   const off = order.filter(x => (h?.unsynced ?? []).includes(x)), on = order.filter(x => !off.includes(x));

@@ -146,6 +146,8 @@ test('unknown forms: no headcount yet, a project absent from the count, home b\'
   assert.match(none, /class="mono wq" title="not counted yet: the dashboard waits for its first count">\?/);
   assert.match(none, /class="wktot" title="Total: not counted yet/);
   assert.match(text(rowOf(workersBox(null, { project: 'all', order: ORDER }))), /^Total 3 projects$/);
+  let early = ''; assert.doesNotThrow(() => { early = workersList(null, { project: 'prism', order: ORDER }); }, 'the list opened while the first strip answer is still on its way');
+  assert.equal((early.match(/class="mono wq" title="not counted yet: the dashboard waits for its first count">/g) || []).length, 12, 'Total and the three projects, three marks each');
   const absent = rowOf(workersBox(H, { now: NOW, project: 'kestrel', order: [...ORDER, 'kestrel'] }));
   assert.match(absent, /class="mono wq" title="kestrel is not in the last count yet">\?/);
   assert.match(workersList(H, { now: NOW, order: [...ORDER, 'kestrel'] }), /data-pick="kestrel"[\s\S]*?title="kestrel is not in the last count yet">\?/);
