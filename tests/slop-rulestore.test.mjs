@@ -104,6 +104,19 @@ test('S3 row 3: Undo restores the earlier bytes and adds a decision; the history
   assert.equal((await act(f, { act: 'undo', id: 'K16', dec: decisions(f.pa.state)[0].id })).status, 400, 'found has no earlier state');
 }));
 
+test('S3: a level set for a rule with levels of its own: the Linters card shows it, and Undo goes back to its file\'s levels with no entry left', () => withStore(async (f, dir) => {
+  await act(f, { act: 'found' });
+  const was = ovText(dir), seen = async () => { const part = await rulesPart(f), lv = part.linters.tools.find(t => t.tool === 'eslint').levels; return { level: part.table.find(r => r.id === 'LJ').level, card: Object.keys(lv).filter(l => lv[l].includes('no-console')) }; };
+  assert.deepEqual(await seen(), { level: 'WARN (8 kinds BLOCK)', card: ['BLOCK'] });
+  const sw = await f.post('/api/guarantor', { project: 'kestrel', id: 'LJ', from: 'on', was: 'WARN (8 kinds BLOCK)', to: 'on', level: 'WARN', why: 'a trial' });
+  assert.equal(sw.status, 200, JSON.stringify(sw.data));
+  assert.deepEqual(await seen(), { level: 'WARN', card: ['WARN'] });
+  const r = await act(f, { act: 'undo', id: 'LJ', dec: sw.data.decision, why: 'the trial is over' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(ovText(dir), was); assert.deepEqual(await seen(), { level: 'WARN (8 kinds BLOCK)', card: ['BLOCK'] });
+  assert.equal(decisions(f.pa.state).at(-1).data.choice, `undo ${sw.data.decision}: WARN -> WARN (8 kinds BLOCK)`);
+}));
+
 // fixer.test.mjs's slop proposal: a pattern rule from a register row (the card guarantorAnswer checks), kept where the route reads it
 const ROW = { id: 'D-no-pyautogui', source: 'CLAUDE.md', class: 'mechanical', text: 'No `pyautogui` import in the repository.' };
 const RULE = { id: 'P-no-pyautogui', level: 'BLOCK', kind: 'pattern', title: 'pyautogui imported', patterns: ['(?<=^|\\n)\\s*(?:import|from)\\s+pyautogui\\b'], rule: 'D-no-pyautogui',

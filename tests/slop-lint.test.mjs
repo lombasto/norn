@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { loadRules, effectiveRules, slopCheck, explainOf, replay, budget, budgetLines, PROVE, KIND_PARAMS } from '../engine/lib/slop/check.mjs';
+import { loadRules, effectiveRules, ruleTable, slopCheck, explainOf, replay, budget, budgetLines, PROVE, KIND_PARAMS } from '../engine/lib/slop/check.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { noToolRules } from './helpers/slop.mjs';
+import { noToolRules, NO_TOOL } from './helpers/slop.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
 import { LINTERS } from '../engine/lib/slop/lang/index.mjs';
 
@@ -170,4 +170,30 @@ test('LR: the head\'s clippy log at {git}/norn/clippy/<head>.log names a touched
   const r = slopCheck({ repo, base: 'main', rules: [LR], tool: clippy });
   assert.deepEqual(r.blocks.map(b => [b.rule, b.file, b.line, b.level]), [['LR/clippy::needless_return', 'crate/src/lib.rs', 2, 'BLOCK']]);
   assert.match(explainOf('LR/clippy::needless_return').fix, /\(clippy: https:\/\/rust-lang\.github\.io\/rust-clippy\/master\/index\.html#needless_return\)$/);
+});
+
+// 24 December: the table said WARN for LR and LP, whose findings all came as BLOCK, and a level set for LR, LP, LJ or LS changed that word alone
+test('the level on the rule table is the level of the findings; one set for the project is the level of every finding of the rule, whatever its file gives each kind', () => {
+  const repo = repoOf({ 'a.mjs': 'export const a = 1;\n', 'b.mjs': 'export const b = 1;\n', 'pkg/pyproject.toml': PYPROJECT, 'pkg/a.py': 'X = 1\n', 'lib.rs': 'pub fn f() {}\n' },
+    { 'a.mjs': 'export const a = c;\nconsole.log(a);\n', 'b.mjs': 'export const b = );\n', 'pkg/a.py': 'import os\n# X = 2\nX = 1\n', 'lib.rs': 'pub fn f() { return; }\n' });
+  const out = { clippy: 'warning: unneeded `return` statement\n --> lib.rs:1:14\n  |\n  = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_return\n',
+    eslint: JSON.stringify([{ filePath: 'a.mjs', messages: [msg('no-undef', 1, "'c' is not defined."), msg('no-console', 2, 'Unexpected console statement.')] }, { filePath: 'b.mjs', messages: [{ ruleId: null, fatal: true, severity: 2, message: 'Unexpected token )', line: 1, column: 18 }] }]),
+    ruff: JSON.stringify([ruffHit('pkg/a.py', 1, 'F401', '`os` imported but unused'), ruffHit('pkg/a.py', 2, 'ERA001', 'Found commented-out code')]),
+    sarif: JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'gitleaks' } }, results: [{ ruleId: 'a-token', message: { text: 'a secret' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'a.mjs' }, region: { startLine: 1 } } }] }] }] }) };
+  // the levels of LJ, LP, LR and LS under one overrides.json: as the table says them, and as each finding of the branch has it; log false: no clippy log for the head
+  const levels = (over, log = true) => {
+    const d = mkTmp('meta-slop-lint-level-'), four = r => /^L[JPRS]$/.test(r.id);
+    put(d, { 'rules/slop/overrides.json': JSON.stringify(over) });
+    const got = slopCheck({ repo, base: 'main', rules: effectiveRules({ projectDir: d }).filter(four), tool: (run, side) => (side === 'base' ? NO_TOOL(run) : log || run.tool !== 'clippy' ? out[run.tool] : null) });
+    return { table: Object.fromEntries(ruleTable({ projectDir: d }).filter(four).map(r => [r.id, r.level])), found: Object.fromEntries(got.findings.map(f => [f.rule, `${f.level}${f.shadow ? ' watch' : ''}`])) };
+  };
+  assert.deepEqual(levels({}), { table: { LJ: 'WARN (8 kinds BLOCK)', LP: 'BLOCK (ERA001 BLOCK watch)', LR: 'BLOCK (no-evidence WARN)', LS: 'BLOCK' },
+    found: { 'LJ/no-undef': 'WARN watch', 'LJ/no-console': 'BLOCK', 'LJ/parse': 'BLOCK', 'LP/F401': 'BLOCK', 'LP/ERA001': 'BLOCK watch', 'LR/clippy::needless_return': 'BLOCK', 'LS/a-token': 'BLOCK' } });
+  const warn = { level: 'WARN' };
+  assert.deepEqual(levels({ LJ: warn, LP: warn, LR: warn, LS: warn }), { table: { LJ: 'WARN', LP: 'WARN', LR: 'WARN', LS: 'WARN' },
+    found: { 'LJ/no-undef': 'WARN watch', 'LJ/no-console': 'WARN', 'LJ/parse': 'WARN', 'LP/F401': 'WARN', 'LP/ERA001': 'WARN watch', 'LR/clippy::needless_return': 'WARN', 'LS/a-token': 'WARN' } });
+  // a kind its file keeps in watch stays there at a new level, and the table says it; a level the patch itself gives one kind wins over its level for all
+  assert.deepEqual(levels({ LJ: { level: 'BLOCK' }, LP: { level: 'TREND', params: { levels: { F401: 'WARN' } } }, LR: { level: 'BLOCK' } }, false),
+    { table: { LJ: 'BLOCK watch (8 kinds BLOCK)', LP: 'TREND (F401 WARN)', LR: 'BLOCK', LS: 'BLOCK' },
+      found: { 'LJ/no-undef': 'BLOCK watch', 'LJ/no-console': 'BLOCK', 'LJ/parse': 'BLOCK', 'LP/F401': 'WARN', 'LP/ERA001': 'TREND watch', 'LR/no-evidence': 'BLOCK', 'LS/a-token': 'BLOCK' } });
 });

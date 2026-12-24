@@ -20,7 +20,7 @@ import { sizeOfNumstat, sizeLine } from './measure.mjs';
 import { subdirOf, inDir } from '../monorepo.mjs';
 
 export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | meter [--json] | daily | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
-  + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json] | rule <id> [--to on|watch|off] [--level L] [--exclude glob,... | none] [--params JSON] --why W [--as ROLE]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
+  + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json] | rule <id> [--to on|watch|off] [--level L | none] [--exclude glob,... | none] [--params JSON] --why W [--as ROLE]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
   + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
 const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], meter: ['json!'], daily: [], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
 
@@ -73,7 +73,7 @@ function rulesCmd(f, project, state, out) {
 
 // slop-rules-ui S2 (RM-39): `norn slop rule <id>` - the controller's path to what Slop > Rules' switch does, so no hand edit of
 // overrides.json is left: the same check (overridePlan), the decision first (by --as or META_ROLE; records.mjs refuses a loosening from any
-// role but the owner's and the controller's), then the file. --exclude none: back to the rule file's own list. --params: any parameter
+// role but the owner's and the controller's), then the file. --level none, --exclude none: back to the rule file's own. --params: any parameter
 // of the kind as JSON ({ "shadow_langs": ["js"] }, null = the file's own), the controller's promotion of a language (rules/README.md)
 function ruleCmd(f, project, state, { env, out, err }) {
   if (!project?.project_dir || !state) { err('error: rule needs --project (a rule changes in its project folder, the decision in its state)'); return 2; }
@@ -83,19 +83,18 @@ function ruleCmd(f, project, state, { env, out, err }) {
   if (f.exclude) params = { ...params, exclude: f.exclude === 'none' ? null : f.exclude.split(',').map(s => s.trim()).filter(Boolean) };
   const change = { ...(f.to ? { state: f.to } : {}), ...(f.level ? { level: f.level } : {}), ...(Object.keys(params).length ? { params } : {}) };
   if (!Object.keys(change).length) { err('error: rule wants --to, --level, --exclude or --params'); return 2; }
-  const word = s => (s.state === 'off' ? 'off' : s.state === 'watch' ? `${s.level} watch` : s.level);
   let s, d;
   try {
     s = overridePlan(project.project_dir, f.rule, change);
     // S4: nothing changes, but the published copy is behind the folder (the first copy, a P- file Install wrote before S4): the copy only,
     // no decision (the folder's entries are backed by theirs, or by Slop > Rules' Record as found - K29 reads those)
-    if (s.same && s.copy?.changed) { atomicWrite(s.copy.file, s.copy.after); out(`slop rule ${f.rule}: ${word(s.to)} already; wrote ${s.copy.file}, the folder as it is (commit it in a PR)`); return 0; }
-    if (s.same) { err(`error: ${f.rule} is ${word(s.to)} already`); return 2; }
-    d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${f.rule}`, choice: `${word(s.from)} -> ${word(s.to)}`, why: f.why.slice(0, 600), slop_rule: { id: f.rule, from: s.from, to: s.to, before: s.before, after: s.after } } });
+    if (s.same && s.copy?.changed) { atomicWrite(s.copy.file, s.copy.after); out(`slop rule ${f.rule}: ${s.now} already; wrote ${s.copy.file}, the folder as it is (commit it in a PR)`); return 0; }
+    if (s.same) { err(`error: ${f.rule} is ${s.now} already`); return 2; }
+    d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${f.rule}`, choice: `${s.was} -> ${s.now}`, why: f.why.slice(0, 600), slop_rule: { id: f.rule, from: s.from, to: s.to, before: s.before, after: s.after } } });
   } catch (e) { err(`error: ${e.message}`); return 2; }
   atomicWrite(s.file, s.after, { dir: true });
   if (s.copy?.changed) atomicWrite(s.copy.file, s.copy.after);   // S4: the published copy beside the patch (overridePlan made both)
-  out(`slop rule ${f.rule}: ${word(s.from)} -> ${word(s.to)} (${d.id}); wrote ${s.file}${s.copy?.changed ? ` and ${s.copy.file} (commit it in a PR: the PR job reads it at the merge base)` : ''}`);
+  out(`slop rule ${f.rule}: ${s.was} -> ${s.now} (${d.id}); wrote ${s.file}${s.copy?.changed ? ` and ${s.copy.file} (commit it in a PR: the PR job reads it at the merge base)` : ''}`);
   return 0;
 }
 

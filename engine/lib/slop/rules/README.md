@@ -24,18 +24,19 @@ fixed or waived (`norn rec add waiver`).
 `overrides.json` may set `enabled`, `level`, `shadow` and `params` (only the parameters listed for that kind in
 `KIND_PARAMS`, `engine/lib/slop/check.mjs`). It never replaces a rule's text: patterns, ast-grep match data, lint rules and fixtures stay
 those of the rule file. A parameter replaces the rule file's value whole: an `exclude` names the file's own globs too. `files` and
-`exclude` are lists of globs; a string does not load.
+`exclude` are lists of globs; a string does not load. A `level` is the level of every finding of the rule, also of the kinds its file gives
+levels of their own (`levels`, K4's `tests_level`); one kind keeps another level only where `params` names it (`levels` is merged by name).
 
 ```json
 { "K16": { "level": "WARN" }, "K11": { "enabled": false }, "LJ": { "params": { "levels": { "no-undef": "BLOCK" } } }, "K12": { "params": { "exclude": ["**/vendor/**", "**/third_party/**", "gen/**"] } } }
 ```
 
 **One writer, one record** (slop-rules-ui S2). Norn writes `overrides.json` in one place, `overridePlan` (`check.mjs`): the switch of
-Slop › Rules and of a slop row on Docs › Guarantors (`POST /api/guarantor`), `norn slop rule <id> [--to on|watch|off] [--level L]
+Slop › Rules and of a slop row on Docs › Guarantors (`POST /api/guarantor`), `norn slop rule <id> [--to on|watch|off] [--level L | none]
 [--exclude glob,... | none] [--params JSON] --why W --as controller`, and the Install of a slop guarantor proposal. Each change is checked
 as the loader checks it, then the patched rule whole, then (when its parameters change) its own fixture, where code can run it: not a
 tool rule (its answer is recorded), a model rule or a machine rule. A key equal to the rule file's leaves the patch, so a rule changed
-back leaves no entry. The decision comes first (lane `slop-rules`, `data.slop_rule`: the rule, its state before and after, the whole
+back leaves no entry (`--level none`, and a button on the page, for a file with more than one level). The decision comes first (lane `slop-rules`, `data.slop_rule`: the rule, its state before and after, the whole
 file before and after, the why), then the file. Only the owner (the dashboard) or the controller loosens a rule - off, watch, a lower
 level, a new `exclude` - the record refuses it from any other role. The same plan carries the project's published copy
 (`slop-rules.json`, below "Rules on the PR job"), and each writer writes it beside the patch; until that copy's PR lands, a change holds

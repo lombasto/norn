@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto';
 import { CHECKS } from './instrchecks.mjs';
 import { HINT_FIX, TIGHTEN_FIX, hintSlopId } from './instructions.mjs';
 import { ADVICE_FIX } from './advice.mjs';
-import { lintersView } from './slop/linters.mjs';
 import { placeOf } from './advisory.mjs';
 import { LIVE } from './runchain.mjs';
 import { localDay, localMidnight } from './clock.mjs';
@@ -136,7 +135,7 @@ export function rankRows(rows) {
 
 /**
  * guardView(rows with first_seen / new (crossings), { rules (the rule ledger counts), now, days = 30 }) ->
- * { types: [{ type, label, tab, open, warn, new }], rows (ranked), trend: { days, series: [{ key, label, points }] }, ledger, linters (slop/linters.mjs), total, new }
+ * { types: [{ type, label, tab, open, warn, new }], rows (ranked), trend: { days, series: [{ key, label, points }] }, ledger, total, new }
  * The trend counts, per type and day, the findings open now that were first seen on or before that day: how the open pile grew. Its days
  * are the reader's (clock.mjs): by UTC days its last one was tomorrow every evening.
  */
@@ -155,5 +154,5 @@ export function guardView(rows, { rules = null, now = Date.now(), days = 30, slo
     const firsts = rows.filter(x => x.type === type).map(x => (x.first_seen ? Date.parse(x.first_seen) : now));
     return { key: type, label, points: axis.map(d => ({ x: d.day, y: firsts.filter(t => t < d.end).length })) };
   });
-  return { types, rows: ranked, trend: { days: axis.map(d => d.day), series }, ledger: rules ? { ...rules } : null, linters: lintersView(rows), total: rows.length, new: types.reduce((n, t) => n + t.new, 0) };
+  return { types, rows: ranked, trend: { days: axis.map(d => d.day), series }, ledger: rules ? { ...rules } : null, total: rows.length, new: types.reduce((n, t) => n + t.new, 0) };
 }

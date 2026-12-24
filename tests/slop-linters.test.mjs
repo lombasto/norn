@@ -45,9 +45,8 @@ test('lintersView (S2): a could-not-run row lands under its tool with its why; i
   assert.deepEqual(t.open.ids, ['S-f1', 'S-f2']);
 });
 
-test('guard view + Rules part (S3): linters rides the guard view into the rules part; the page renders it in the Rules view; four views', () => {
-  const g = { ...guardView(ROWS()), project: 'demo' };
-  assert.equal(g.linters.tools[0].tool, 'eslint');
+test('guard view + Rules part (S3): the rules part carries linters (routes/slop.mjs ruleRows makes them, with the rule table); the page renders it in the Rules view; four views', () => {
+  const g = { ...guardView(ROWS()), linters: lintersView(ROWS()), project: 'demo' };
   const P = guardPart(g, 'rules');
   assert.deepEqual(P.rules.linters, g.linters);
   assert.equal(GUARD_SUBS.length, 4);

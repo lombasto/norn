@@ -283,11 +283,11 @@ test('H1 the ledger reads the register: a row is a rule (its id; one with no mus
   assert.match(found.places[1].file, /rules\/slop\/register\.json$/);
 });
 
-// M2, a model rule at level WARN, was said to hold the lane's merge
+// M2, a model rule at level WARN, was said to hold the lane's merge; LR (WARN in its file, every clippy diagnostic BLOCK) to hold nothing
 test('a slop guarantor below BLOCK carries its level, and Docs > Guarantors says that its finding holds no merge', () => {
-  const L = view(withRegister([{ ...ROWS[0], guarantor: { kind: 'slop', ids: ['K16', 'M2'] } }])).rules;
-  assert.deepEqual(L.rules.find(r => r.id === 'D-lean').register.ids, [{ id: 'K16', on: true, gone: false }, { id: 'M2', on: true, gone: false, level: 'WARN' }]);
-  assert.deepEqual(guarantorsPart({ rules: L }).guarantors.map(g => [g.id, g.what]), [['K16', "a new finding holds the lane's merge"], ['M2', 'nothing: a new finding is reported and holds no merge (level WARN)']]);
+  const L = view(withRegister([{ ...ROWS[0], guarantor: { kind: 'slop', ids: ['K16', 'LR', 'M2'] } }])).rules;
+  assert.deepEqual(L.rules.find(r => r.id === 'D-lean').register.ids, [{ id: 'K16', on: true, gone: false }, { id: 'LR', on: true, gone: false }, { id: 'M2', on: true, gone: false, level: 'WARN' }]);
+  assert.deepEqual(guarantorsPart({ rules: L }).guarantors.map(g => [g.id, g.what]), [['K16', "a new finding holds the lane's merge"], ['LR', "a new finding holds the lane's merge"], ['M2', 'nothing: a new finding is reported and holds no merge (level WARN)']]);
 });
 
 test('H1 drift: a moved sentence is followed (no finding), an edited one is row-rotten with the drafted quote, an id that resolves to nothing is guarantor-gone', () => {

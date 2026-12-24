@@ -32,6 +32,7 @@ import { NID } from './nid.mjs';
 import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered, suiteFile } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
+import { kindLevels } from './slop/kinds.mjs';
 import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
 import { breakChecks } from './slop/host.mjs';
 import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
@@ -247,7 +248,7 @@ function guarantorOf(g, { p, files, slop }) {
   // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
   const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
-    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && r.level !== 'BLOCK' ? { level: r.level } : {}) }; }   // a shadow rule reports, never holds: watch; one below BLOCK holds nothing either: its level
+    if (g.kind === 'slop') { const r = slop.on.get(id), ks = r ? kindLevels(r) : []; return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && !ks.some(k => k.level === 'BLOCK' && !k.shadow) ? { level: ks[0].level } : {}) }; }   // a shadow rule reports, never holds: watch; one with no finding at BLOCK holds nothing either: its level
     if (g.kind === 'hook' && /^PH-/.test(id)) {
       const m = ph(), r = m === 'bad' ? null : m.get(id);
       return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOn(p.policy)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
@@ -288,11 +289,10 @@ export function guarantorSwitch(p, id, to, { from, was, level, exclude } = {}) {
 // overridePlan, the one writer of overrides.json. o.from / o.was: the state and level the page showed (stale = 409). The decision it takes
 // is records.mjs's data.slop_rule (only the owner or the controller loosens one); { slop } holds it, the caller writes it first, then
 // file and (S4) copy, the project's published slop-rules.json
-const slopWord = s => (s.state === 'off' ? 'off' : s.state === 'watch' ? `${s.level} watch` : s.level);
 function slopSwitch(p, id, to, { from, was, level, exclude }) {
   const s = overridePlan(p.project_dir, id, { state: to, ...(level !== undefined ? { level } : {}), ...(exclude !== undefined ? { params: { exclude } } : {}) }, { seen: { ...(from !== undefined ? { state: from } : {}), ...(was !== undefined ? { level: was } : {}) } });
-  if (s.same) throw Object.assign(new Error(`${id} is ${s.to.state} ${s.to.level} already`), { stale: true });
-  return { id, from: s.from.state, to: s.to.state, file: s.file, text: s.after, copy: s.copy?.changed ? s.copy : null, choice: `${slopWord(s.from)} -> ${slopWord(s.to)}`, slop: { id, from: s.from, to: s.to, before: s.before, after: s.after } };
+  if (s.same) throw Object.assign(new Error(`${id} is ${s.now} already`), { stale: true });
+  return { id, from: s.from.state, to: s.to.state, file: s.file, text: s.after, copy: s.copy?.changed ? s.copy : null, choice: `${s.was} -> ${s.now}`, slop: { id, from: s.from, to: s.to, before: s.before, after: s.after } };
 }
 /** the slop rules of a project: on (enabled, by id) and known (every id, a disabled one too) */
 function slopRules(projectDir) {

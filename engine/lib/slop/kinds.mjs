@@ -51,6 +51,11 @@ function lintSide(ctx, side, tool, own = null) {
  */
 const subLevel = (rule, sub, toolLevel) => ({ sub, level: rule.levels?.[sub] ?? rule.levels?.[toolLevel] ?? rule.levels?.['*'] ?? rule.level,
   shadow: (rule.shadow_rules || []).includes(sub) || (!(sub in (rule.levels || {})) && (rule.shadow_rules || []).includes('*')) });
+const TESTS_ONLY = 'tests-only export';
+/** the kinds of finding a rule's data gives a level or a watch by name, '*' (every other one) first: a lint rule's sub-rules, K4's test-only exports */
+export const kindsOf = rule => [...new Set(['*', ...Object.keys(rule.levels || {}), ...(rule.shadow_rules || [])]), ...(rule.tests_level ? [TESTS_ONLY] : [])];
+/** what the findings of each kind get, by the same reading as the detectors -> [{ sub, level, shadow }] */
+export const kindLevels = (rule, kinds = kindsOf(rule)) => kinds.map(k => (k === TESTS_ONLY ? { sub: k, level: rule.tests_level, shadow: false } : subLevel(rule, k)));
 export function lint(rule, ctx) {
   const got = both(side => {
     const by = lintSide(ctx, side, rule.tool, LINTERS[rule.tool]?.fromFile ? rule : null);
@@ -58,7 +63,7 @@ export function lint(rule, ctx) {
     if (by === null) return side === 'head' && rule.source === 'log' ? [{ file: '*', line: 0, snippet: 'no-evidence', msg: `no ${rule.tool} evidence for this head (no log at ${rule.log.join(', ')})`, ...subLevel(rule, 'no-evidence') }] : null;
     return sideFiles(rule, ctx, side).flatMap(({ e, text }) => (by.get(e.path) || []).flatMap(x => {
       // a file that does not parse has no lint findings: it is ONE BLOCK, of the first held lint rule that reads it (SPEC 1.3 F6, 3.4: LJ/parse)
-      const f = x.rule === PARSE ? (ctx.lintRules.find(r => !r.shadow && ctx.inFiles(r, e.path)) === rule ? { msg: `does not parse: ${x.msg}`, level: 'BLOCK', sub: PARSE } : null)
+      const f = x.rule === PARSE ? (ctx.lintRules.find(r => !r.shadow && ctx.inFiles(r, e.path)) === rule ? { msg: `does not parse: ${x.msg}`, level: rule.levels?.[PARSE] ?? 'BLOCK', sub: PARSE } : null)
         : { msg: x.msg, ...subLevel(rule, x.rule, x.level) };
       // quote: false (a secrets scan): the line is never quoted - the fingerprint takes its hash, so a waiver still follows the line
       return f ? [{ file: e.path, line: x.line, snippet: rule.quote === false ? `${x.rule} line ${crypto.createHash('sha256').update(lineText(text, x.line)).digest('hex').slice(0, 16)}` : lineText(text, x.line) + ' ' + x.msg, ...f }] : [];
