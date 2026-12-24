@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { code, codeLoad, CODE_SUBS, mapMessage } from '../engine/dash/pages/code.mjs';
+import { setPauses } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mapData } from '../engine/lib/codemapdata.mjs';
@@ -98,7 +99,7 @@ test('K3 Growth: lines per top-level area over 26 weeks and the 10 fastest-growi
   assert.match(h, /id="code-fastest"[^]*engine\/f0\.mjs[^]*\+100/);
   // +1,064 of a file with 2,927 lines added and 1,863 deleted stood under "the most lines added"
   assert.match(h, /id="code-fastest"><h3>Fastest growing <span class="mute small">lines grown over 26 weeks, net<\/span>/);
-  assert.match(code(base({ sub: 'growth', days: null })), /id="code-growth"[^]*not built yet<\/span> the growth over time [^]*the next tick starts it\)/, 'an index with no such part: said, no empty chart, and it comes though main stands still');
+  assert.match(code(base({ sub: 'growth', days: null })), /id="code-growth"[^]*not built yet<\/span> the growth over time [^]*the next tick<\/span> starts it\)/, 'an index with no such part: said, no empty chart, and it comes though main stands still');
 });
 
 test('K4 Heat: the three outlier lists, size, growth and churn charts; the oversized fixture file is past the fence', () => {
@@ -259,18 +260,33 @@ test('code-heat S3 codeAt: part=heat carries the top functions (null with no sto
 
 // the tick starts what was never built though main stands still (codeindex.test.mjs tickCode): the banner said "when the sha moves" above a
 // body that said "the next tick starts it"
+const UNBUILT = sub => code(base({ sub, index: null, total: null, list: null, days: null, rank: null, map: null, areas: null, summary_switch: 'on' })).replace(/<[^>]+>/g, '');
+const signalsSay = state => { const err = []; assert.equal(codeCmd(['signals', 'a.mjs', '--state', state], { out: () => {}, err: s => err.push(s), where: f => ({ project: null, state: f.state }) }), 2); return err; };
 test('nothing built yet: every view, the map\'s frame and `norn code signals` say the next tick starts it, and none that main has to move first', () => {
-  const said = sub => code(base({ sub, index: null, total: null, list: null, days: null, rank: null, map: null, areas: null, summary_switch: 'on' })).replace(/<[^>]+>/g, '');
   for (const sub of ['files', 'growth', 'heat', 'map']) {
-    assert.match(said(sub), /No code index yet\. norn code history builds it from git; the next tick starts it\./, sub);
-    assert.doesNotMatch(said(sub), /moves|is newer/, sub);
+    assert.match(UNBUILT(sub), /No code index yet\. norn code history builds it from git; the next tick starts it\./, sub);
+    assert.doesNotMatch(UNBUILT(sub), /moves|is newer/, sub);
   }
-  assert.match(said('heat'), /the ranked readings \(`norn code rank --write`; the next tick after the index starts it\)/, 'it ranks the index: one tick later');
-  assert.match(said('map'), /the import-graph map \(`norn code history` or `norn code map` draws it from the code graph; the next tick starts it\)[^]*the areas' inputs \(`norn code summary` reads them; the next tick starts it\)/);
-  const state = path.join(mkTmp('meta-code-none-'), 'state'), err = [];
+  assert.match(UNBUILT('heat'), /the ranked readings \(`norn code rank --write`; once the index is there, the next tick starts it\)/, 'it ranks the index: one tick later');
+  assert.match(UNBUILT('map'), /the import-graph map \(`norn code history` or `norn code map` draws it from the code graph; the next tick starts it\)[^]*the areas' inputs \(`norn code summary` reads them; the next tick starts it\)/);
+  const state = path.join(mkTmp('meta-code-none-'), 'state');
   assert.equal(graphMapPage(state).body, 'No graph map yet: `norn code history` draws it (the next tick starts it).');
-  assert.equal(codeCmd(['signals', 'a.mjs', '--state', state], { out: () => {}, err: s => err.push(s), where: f => ({ project: null, state: f.state }) }), 2);
-  assert.deepEqual(err, ['error: code signals: none stored yet (`norn code history` writes them; the next tick starts it)']);
+  assert.deepEqual(signalsSay(state), ['error: code signals: none stored yet (`norn code history` writes them; the next tick starts it)']);
+});
+
+// a tick ends before every step under Pause everything, the code index included: the page promised the next one all the same
+test('nothing built yet under Pause everything: the first tick after the pause starts it, on every view and in `norn code signals`', t => {
+  setPauses([{ project: 'kestrel', pause: 'all' }]); t.after(() => setPauses([]));
+  for (const sub of ['files', 'growth', 'heat', 'map']) {
+    assert.match(UNBUILT(sub), /No code index yet\. norn code history builds it from git; the first tick after the pause starts it\./, sub);
+    assert.doesNotMatch(UNBUILT(sub), /next tick/, sub);
+  }
+  assert.match(UNBUILT('files'), /the file index \(`norn code history` writes it; the first tick after the pause starts it\)/);
+  assert.match(UNBUILT('heat'), /the ranked readings \(`norn code rank --write`; once the index is there, the first tick after the pause starts it\)/);
+  assert.match(UNBUILT('map'), /draws it from the code graph; the first tick after the pause starts it\)[^]*reads them; the first tick after the pause starts it\)/);
+  const state = path.join(mkTmp('meta-code-paused-'), 'state'); fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'all', by: 'owner', why: 'a long build', at: '2026-12-23T10:00:00Z' }));
+  assert.deepEqual(signalsSay(state), ['error: code signals: none stored yet (`norn code history` writes them; the first tick after the pause starts it)']);
 });
 
 test('K3 Map: the import-graph map in an iframe sandboxed to scripts only on /code-map/; none drawn: the not-built text and no iframe; n/a: the reason', () => {

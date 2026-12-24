@@ -44,6 +44,7 @@ import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { fail } from './clierr.mjs';
+import { pauseFiles, readPause, stopsTick } from './pausemode.mjs';
 import { foldable } from './codeusestore.mjs';
 import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
 import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
@@ -152,7 +153,7 @@ function signalsCmd(f, state, { out, err }) {
   if (top === null ? !f._.length : f._.length || !(Number.isInteger(top) && top > 0)) return fail(err, 'code signals: name files, or --top N (N > 0)', CODE_USAGE);
   let s;
   try { s = readSignals(state); } catch (e) { err(`error: code signals: ${e.message}`); return 2; }
-  if (!s) { err('error: code signals: none stored yet (`norn code history` writes them; the next tick starts it)'); return 2; }
+  if (!s) { err(`error: code signals: none stored yet (\`norn code history\` writes them; the ${stopsTick(readPause(pauseFiles(state))) ? 'first tick after the pause' : 'next tick'} starts it)`); return 2; }
   const head = { sha: s.sha, at: s.at, basis: s.basis, window: s.window, fixes: s.fixes }, na = s.fixes.status === 'measured' ? null : `n/a (${s.fixes.reason})`;
   const stamp = `${s.basis} from git at ${s.sha}, ${s.at.slice(0, 16)}Z · window ${s.window.days} days (${s.window.from} to ${s.window.to}) · ${s.landings} landings, ${s.batches_skipped} batches skipped`;
   if (top) {

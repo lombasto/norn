@@ -75,7 +75,7 @@
 <script type="module">
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl, pageFn, pageState, pageQuery, selectPage } from '/ui.mjs';
 import { rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
-import { esc, fmtTime, setHomeNames, setModelAliases } from '/cells.mjs';
+import { esc, fmtTime, setHomeNames, setModelAliases, setPauses } from '/cells.mjs';
 import { useCounter } from '/usecount.mjs';
 // RM-a-95 S2: the page's own use (the page it rendered, the action it ran) leaves at most every 15 minutes and at pagehide. A keepalive
 // fetch, not sendBeacon: the post must carry the token header, and keepalive lets the last one outlive the page. Its own poster renews a stale token
@@ -178,7 +178,7 @@ async function header(g = get, keep = false) {
   if (same) { statusLine(ov); return ov; }
   S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; pausePaint(); reachPaint(); paintStrip(); paintNav(); paintStripCards(); $('#nver').outerHTML = renderVersion(ov.version); cwin.count(S.needs);
   document.title = pageTitle(S.needs, S.project, look());
-  statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
+  statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {}); setPauses(ov.headcount?.norn.projects ?? [], document.querySelectorAll('[data-next-tick]'));
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs; $('#needs-btn').innerHTML = needsMark(S.needs); $('#needs-btn').setAttribute('aria-label', `${S.needs} need you`);   // META-CONTROLLER C2: phone header; cw-looks B8: the bar's bell + count (the words cut the wordmark), the words its name
   return ov;

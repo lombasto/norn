@@ -74,6 +74,12 @@ export const projTag = (ctx, p) => ctx.project === 'all' && p ? `<span class="id
 let HOME_NAMES = Object.create(null);
 export const setHomeNames = m => { HOME_NAMES = Object.assign(Object.create(null), m); };
 export const homeName = id => HOME_NAMES[id] || id;
+// When a project's tick next starts something. Under its "Pause everything" a tick ends before every step (pausemode.mjs stopsTick), and Slop said "the next tick starts the
+// fixer" below that header. index.html hands in the pauses of each strip answer with the words that stand on the page (words): a pause alone paints no page again
+let PAUSES = new Map();
+const tickWords = p => (PAUSES.get(p) === 'all' ? 'the first tick after the pause' : 'the next tick');
+export const nextTick = p => `<span data-next-tick="${esc(p)}">${tickWords(p)}</span>`;
+export const setPauses = (projects, words = []) => { PAUSES = new Map(projects.map(x => [x.project, x.pause])); for (const w of words) w.textContent = tickWords(w.dataset.nextTick); };
 export const homeChip = x => (x?.home ? `<span class="chip onhome" title="${esc(HOME_NAMES[x.home] ? `home ${x.home} (${HOME_NAMES[x.home]})` : `home ${x.home}`)}">on ${esc(homeName(x.home))}</span> ` : '');
 export const pendingChips = x => (x?.pending || []).map(e => `<span class="chip pending" title="written here, applied once home ${esc(e.primary)} relays it">${esc(`${PAST[e.ev] ?? e.ev} on ${e.home}, pending ${e.primary}`)}</span>`).join(' ');
 /** the worst of { page: 'ok'|'warn'|'bad'|null } states; null when none is known */

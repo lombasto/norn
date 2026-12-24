@@ -76,7 +76,8 @@ setup --apply` beside it) is taken the same way. No restart.
   Check-ins box (status time in local time, check-ins on / paused, tick running, live, on one line; Pause / Resume, Run tick now);
   the cog (Settings, with Look and Theme inside). On a phone the Workers box takes a header row of its own (its list a sheet from
   the bottom) and the Check-ins box sits behind More. Every time on the dashboard
-  is the browser's local time (`cells.mjs` `fmtTime` / `fmtDate`). The tab title shows `(n)` when something needs you.
+  is the browser's local time (`cells.mjs` `fmtTime` / `fmtDate`). What the next tick starts reads "the first tick after the pause" while its
+  project is under Pause everything (`cells.mjs` `nextTick`; each strip answer words the open page again). The tab title shows `(n)` when something needs you.
 - The controller window (`cwindow.mjs`, no page since X2c): the controller chat and the check-in thread beside every page - docked on a desktop at the first open, a bar above the tabs on a phone.
   Its inbox panel (Needs you, Now, Orders, Resolved) answers questions; under all projects the window shows the panel only, every project's questions.
 - Tests: the suite, its cases (`&case=` opens one), sort and search; Code: the code map (`&file=` opens one file). Both read a file's text from `GET /api/source`.

@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record, roleAddr, KINDS, loadState } from '../engine/lib/records.mjs';
 import { renderStatus, stripPainter, renderVersion, keysOf, refetchFor, STRIP_FILES } from '../engine/dash/shell.mjs';
-import { fmtTime } from '../engine/dash/cells.mjs';
+import { fmtTime, setPauses } from '../engine/dash/cells.mjs';
 import { nornVersion } from '../engine/lib/version.mjs';
 import { noteSkip } from '../engine/lib/gate.mjs';
 import { execFileSync } from 'node:child_process';
@@ -114,10 +114,11 @@ test('the browser: the page\'s clock draws the strip again, with no request', { 
   } finally { await pg?.close(); await f.done(); }
 });
 
-// the shell's own lines run over fakes, with no browser: index.html's keyed(), typing() and dayTurn, the one paint when this PC's day changes. after(ms, key): the clock
-// goes on, a key is pressed then or not, and the page's clock beats -> what it painted
+// the shell's own lines run over fakes, with no browser: cut(a, z) = index.html from a to the first z after it
+const SHELL = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8'), cut = (a, z) => SHELL.slice(SHELL.indexOf(a), SHELL.indexOf(z, SHELL.indexOf(a)) + z.length);
+// keyed(), typing() and dayTurn, the one paint when this PC's day changes. after(ms, key): the clock goes on, a key is pressed then or not, and the page's clock
+// beats -> what it painted
 function shellDay({ box = null, words = false, dirty = false } = {}) {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8'), cut = (a, z) => src.slice(src.indexOf(a), src.indexOf(z, src.indexOf(a)) + z.length);
   let clock = Date.parse('2026-12-23T12:00:00Z'), painted = []; const S = { setDirty: dirty }, put = x => () => { painted.push(x); };
   const turn = vm.runInNewContext([cut('const keyed =', '};'), cut('function dayTurn()', '\n}'), 'dayTurn'].join('\n'), { S, document: { activeElement: box }, unsaved: () => words, sched: { poke: k => painted.push(k) },
     cwin: { feedPoke: put("the window's feed"), inboxPoke: put('its panel') }, chatView: { day: put('its thread') }, Date: class extends Date { static now() { return clock; } } });
@@ -137,6 +138,16 @@ test('the paint of a new day waits for a key pressed a moment ago and for words 
   assert.deepEqual(next({ box }).after(NEXT_DAY), DAY_PAINT);
   const p = next({ box }); assert.deepEqual([p.after(NEXT_DAY, true), p.after(3999), p.after(1)], [[], [], DAY_PAINT], 'four seconds after the last key');
   assert.deepEqual([next({ words: true }).after(NEXT_DAY), next({ dirty: true }).after(NEXT_DAY)], [[], []], 'words in a box, a changed setting');
+});
+
+// a pause changes no read of the page, so nothing paints it again, and a page can come before its strip: Slop said "the next tick starts the fixer" under "Pause everything"
+test('Pause everything begins and ends: each strip answer words "the next tick" on the open page', async t => {
+  t.after(() => setPauses([]));
+  const words = { dataset: { nextTick: 'kestrel' }, textContent: 'the next tick' }, none = { setAttribute() {} }, does = 'pauseWords paintWorkers statusLine needsCount pausePaint reachPaint paintStrip paintNav paintStripCards renderVersion pageTitle look needsMark setHomeNames setModelAliases';
+  const header = vm.runInNewContext(`${cut('async function header(', '\n}')}\nheader`, { ...Object.fromEntries(does.split(' ').map(k => [k, () => {}])), S: { project: 'kestrel' }, $: () => none, cwin: { count() {} }, setPauses,
+    document: { querySelectorAll: s => (s === '[data-next-tick]' ? [words] : []) } });
+  const said = async pause => { await header(async () => ({ headcount: { norn: { projects: [{ project: 'kestrel', pause }] } } })); return words.textContent; };
+  assert.deepEqual([await said('all'), await said('checkins'), await said(null)], ['the first tick after the pause', 'the next tick', 'the next tick']);
 });
 
 // a time of the day is printed without its day, and a page whose reads all answer 304 is not painted again: past midnight yesterday's "19:01" read as today's

@@ -14,7 +14,7 @@
 //              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason. Under it a card per area: what it is for, as a
 //              model wrote it from the headers (code-heat S11, lib/codesummary.mjs), each sentence's sources opening the file drawer.
 // No index yet: the parts say what writes it, never a number. Click handlers are data-act names (SHELL wires them).
-import { esc, fin, int, chip, fmtTime, fmtDate, filterChips } from '../cells.mjs';
+import { esc, fin, int, chip, fmtTime, fmtDate, filterChips, nextTick } from '../cells.mjs';
 import { timeChart, outliers } from '../widgets.mjs';
 import { pickSub, subviewPage } from '../subviews.mjs';
 import { fileTable, codeView, codeHead } from '../testparts.mjs';
@@ -22,7 +22,7 @@ import { fileTable, codeView, codeHead } from '../testparts.mjs';
 export const CODE_SUBS = [['files', 'Files'], ['growth', 'Growth'], ['heat', 'Heat'], ['map', 'Map']];
 export const CODE_CAP = 40;
 const SORTS = [['importance', 'importance'], ['fix_first', 'fix first'], ['lines', 'lines'], ['tokens', 'tokens'], ['growth', 'growth'], ['churn', 'churn'], ['fan_in', 'fan-in'], ['file', 'file']];
-const notYet = what => `<p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> ${esc(what)} <span class="mute">(\`norn code history\` writes it; the next tick starts it)</span></p>`;
+const notYet = (what, d) => `<p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> ${esc(what)} <span class="mute">(\`norn code history\` writes it; ${nextTick(d.project)} starts it)</span></p>`;
 const SPARK = '▁▂▃▄▅▆▇█';
 const spark = xs => { const lo = Math.min(...xs), hi = Math.max(...xs); return xs.map(v => SPARK[hi > lo ? Math.min(7, Math.floor(8 * (v - lo) / (hi - lo))) : 0]).join(''); };
 const signed = n => (n > 0 ? `+${int(n)}` : int(n));
@@ -64,7 +64,7 @@ const sizeWords = s => `${int(s.files)} files · ${int(s.lines)} lines · ${fin(
 const sizeRow = s => (s ? `<p class="small" id="code-size">${esc(sizeWords(s))}</p>` : '');
 function codeFiles(d, { now } = {}) {
   const l = d.list;
-  if (!l) return `<div class="card" id="code-files">${notYet('the file index')}</div>`;
+  if (!l) return `<div class="card" id="code-files">${notYet('the file index', d)}</div>`;
   const sorts = filterChips('sort', SORTS.map(([k, text]) => ({ act: 'code-sort', data: { sort: k }, on: l.sort === k, text })));
   const folder = `<select id="code-folder" data-act="code-folder" aria-label="folder"><option value=""${l.folder ? '' : ' selected'}>all</option>${l.folders.map(([f, n]) => `<option value="${esc(f)}"${l.folder === f ? ' selected' : ''}>${esc(f)} (${int(n)})</option>`).join('')}</select>`;
   const more = l.matched > l.shown ? ` · <button class="lnk" data-act="code-more" data-limit="${l.shown + CODE_CAP}">show more</button>` : '';
@@ -136,7 +136,7 @@ const AREA_COLS = [{ key: 'area', label: 'area', html: r => `<span class="mono s
   { key: 'per_line', label: 'tokens a line', num: true, html: tokCell(r => int(r.per_line)) }, { key: 'tests_pct', label: 'tests', num: true, html: tokCell(r => `${int(r.tests_pct)} %`) },
   { key: 'w1m', label: 'x a 1M window', num: true, html: tokCell(r => xw(r.w1m)) }];
 function codeGrowth(d) {
-  if (!d.days) return `<div class="card" id="code-growth">${notYet('the growth over time')}</div>`;
+  if (!d.days) return `<div class="card" id="code-growth">${notYet('the growth over time', d)}</div>`;
   const fast = d.fastest || [], sizes = d.sizes || [];
   const areaTable = !sizes.length ? '' : `<div class="tablecard" id="code-areas"><h3>Per area <span class="mute small">the chart's areas now${fin(sizes[0].tokens) ? '' : ` · tokens ${TOK_NOT_YET} (\`norn code history\` counts them)`}</span></h3>${fileTable(sizes, AREA_COLS, { id: 'code-area-rows' })}</div>`;
   return `<div class="card" id="code-growth">${timeChart(d.areas || [], { days: d.days, fmt: int, unit: 'lines', id: 'code-growth', title: 'lines per top-level area, per week' })}</div>${areaTable}
@@ -178,7 +178,7 @@ function rankWords(R, now) {
 }
 function codeRank(d, now) {
   const R = d.rank;
-  if (!R) return '<div class="card" id="code-heat-rank"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the ranked readings <span class="mute">(`norn code rank --write`; the next tick after the index starts it)</span></p></div>';
+  if (!R) return `<div class="card" id="code-heat-rank"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the ranked readings <span class="mute">(\`norn code rank --write\`; once the index is there, ${nextTick(d.project)} starts it)</span></p></div>`;
   const on = READINGS.includes(d.reading) ? d.reading : null, hit = on ? R.rows.filter(r => r.readings.includes(on)) : R.rows, shown = hit.slice(0, d.limit || CODE_CAP);
   const chips = filterChips('reading', [{ act: 'code-reading', data: { reading: '' }, on: !on, text: 'all', n: R.rows.length }, ...READINGS.map(k => ({ act: 'code-reading', data: { reading: k }, on: on === k, text: k, n: R.rows.filter(r => r.readings.includes(k)).length }))]);
   const more = hit.length > shown.length ? ` · <button class="lnk" data-act="code-more" data-limit="${shown.length + CODE_CAP}">show more</button>` : '';
@@ -196,7 +196,7 @@ const codeSessions = (ss, now) => (!ss ? '' : `<div class="tablecard" id="code-h
 const OUT = [['size', 'Biggest', 'lines now'], ['growth', 'Fastest growing', 'lines grown over 26 weeks, net'], ['churn', 'Most churned', 'lines added + deleted in 90 days']];
 function codeHeat(d, { now } = {}) {
   const head = codeTime(d.time, now) + codeRank(d, now) + codeSessions(d.sessions, now);
-  if (!d.index) return `${head}<div class="card" id="code-heat-index">${notYet('the outlier lists')}</div>`;
+  if (!d.index) return `${head}<div class="card" id="code-heat-index">${notYet('the outlier lists', d)}</div>`;
   return head + OUT.map(([k, title, what]) => `<div class="tablecard" id="code-heat-${k}"><h3>${esc(title)} <span class="mute small">${esc(what)} · past the fence = an outlier (Q3 + 1.5 IQR)</span></h3>
     ${outliers(d[k] || [], { fmt: int, unit: 'lines', top: 10, id: `code-heat-${k}-chart`, act: 'code-file' }) || '<p class="small mute" style="padding:0 12px">no file</p>'}</div>`).join('');
 }
@@ -207,7 +207,7 @@ function codeHeat(d, { now } = {}) {
 const mapTheme = () => (typeof document === 'undefined' ? 'system' : ['light', 'dark'].find(t => document.documentElement.classList.contains(t)) ?? 'system');
 function codeMap(d, { now } = {}) {
   const g = d.map;
-  if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the next tick starts it)</span></p></div>' + areaCards(d);
+  if (!g) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(\`norn code history\` or \`norn code map\` draws it from the code graph; ${nextTick(d.project)} starts it)</span></p></div>${areaCards(d)}`;
   if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>${areaCards(d)}`;
   return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${fmtTime(g.at, now)} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use${g.use?.where ? ` on ${esc(g.use.where)}` : ''} · click one: what depends on it</p>
     <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>${areaCards(d)}`;
@@ -232,7 +232,7 @@ function areaCard(a, on) {
 function areaCards(d) {
   const head = '<h3>What each area is for <span class="mute small">a model\'s summary per area, from the headers, exports and importers of its files, never their code; every sentence checked against the lines it cites</span></h3>';
   if (d.areas_error) return `<div class="card" id="code-summaries">${head}<p class="small">${chip('bad', 'cannot read')} ${esc(d.areas_error)}</p></div>`;
-  if (!d.areas) return `<div class="card" id="code-summaries">${head}<p class="small mute"><span class="chip idle">not read yet</span> the areas' inputs <span class="mute">(\`norn code summary\` reads them${d.summary_switch === 'on' ? '; the next tick starts it' : ''})</span></p></div>`;
+  if (!d.areas) return `<div class="card" id="code-summaries">${head}<p class="small mute"><span class="chip idle">not read yet</span> the areas' inputs <span class="mute">(\`norn code summary\` reads them${d.summary_switch === 'on' ? `; ${nextTick(d.project)} starts it` : ''})</span></p></div>`;
   const rows = [...d.areas].sort((x, y) => (y.lines ?? 0) - (x.lines ?? 0) || (x.id < y.id ? -1 : 1));
   return `<div id="code-summaries">${head}${rows.length ? rows.map(a => areaCard(a, d.summary_switch === 'on')).join('') : '<p class="small mute">no area with code</p>'}</div>`;
 }
@@ -252,7 +252,7 @@ export function mapMessage(e, frameWindow) {
 const CODE_PART = { files: codeFiles, growth: codeGrowth, heat: codeHeat, map: codeMap };
 /** the Code page: d = codeLoad's answer (the summary + the open view's part + the open file), ctx: { now } */
 export function code(d, ctx = {}) {
-  const lead = d.index ? '' : '<div class="banner" id="code-scope">No code index yet. <span class="mono">norn code history</span> builds it from git; the next tick starts it.</div>';
+  const lead = d.index ? '' : `<div class="banner" id="code-scope">No code index yet. <span class="mono">norn code history</span> builds it from git; ${nextTick(d.project)} starts it.</div>`;
   return subviewPage('code', { title: 'Code', lead, numbers: codeNumbers(d), views: CODE_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : CODE_PART[d.sub](d, ctx) + codeFile(d) });
 }
 /** the page's data: the summary, the open view's part (Files: its cap, sort and folder) and the open file (ctx.file, the URL's &file=):

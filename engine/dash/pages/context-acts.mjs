@@ -16,7 +16,7 @@
 // run drafts a proposal, nothing is installed before its card's Install); on 200 the Docs part is dropped so the row comes back with its
 // run; a refusal (one proposal at a time, a row with a guarantor) shown by its message.
 import { ctxView } from './context.mjs';
-import { esc } from '../cells.mjs';
+import { esc, nextTick } from '../cells.mjs';
 // the switch's question in the card's own words: a proposal card installs or discards (H6b), the register draft applies or discards; only a
 // guarantor row that has a state reads "Switch <id> <from> -> <to>"
 const switchWords = (id, from, to) => (from === 'proposed' ? (to === 'discard' ? `Discard the proposed guarantor ${id}` : `Install ${id} ${to === 'on' ? 'on' : 'off (watch)'}`)
@@ -49,7 +49,7 @@ export const acts = {
       .then(() => c.render(), e => { b.disabled = false; c.err(e.message); }); },
   'doc-fix': (b, { S, post, err }) => { const box = b.closest('.dfix'); b.disabled = true;
     post('/api/fixall', { project: S.project, id: b.dataset.id, ...(b.dataset.way ? { way: b.dataset.way } : {}) })
-      .then(r => { if (box) box.innerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: the next tick starts the fixer; apply its change from the fixer's card in Slop</span>`; },
+      .then(r => { if (box) box.innerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: ${nextTick(S.project)} starts the fixer; apply its change from the fixer's card in Slop</span>`; },
         e => { b.disabled = false; err(e.message); }); },
   'doc-curate': (b, { S, post, err }) => { b.disabled = true;
     post('/api/fixall', { project: S.project, curate: b.dataset.file, ...(b.dataset.tap ? { tap: true } : {}) })

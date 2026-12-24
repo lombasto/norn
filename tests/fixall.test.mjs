@@ -9,6 +9,7 @@ import { CHECKS } from '../engine/lib/instrchecks.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { guardSummary, fixSheet, fixPick, fixOne } from '../engine/dash/guardparts.mjs';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
+import { setPauses } from '../engine/dash/cells.mjs';
 import { renderRecord } from '../engine/dash/pages/ledger.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -98,11 +99,23 @@ test('the Slop page: Fix all (n) in the action line; the sheet: ticks, two butto
   assert.match(say(sent), /DEC-9 \+ DIR-4: 3 finding\(s\)\. Nothing is edited; the next tick starts the fixer, and each run's card is where you apply\./);
 });
 
-test('Send to the fixer from the Docs reader: the next tick starts it, no check-in', async () => {
+// the Docs reader's fix button tapped -> the words that take its place
+async function docFix() {
   const { acts } = await import('../engine/dash/pages/context-acts.mjs'), box = {};
   acts['doc-fix']({ dataset: { id: 'A-3' }, closest: () => box }, { S: { project: 'kestrel' }, post: async () => ({ id: 'DEC-9', directive: 'DIR-4' }), err: assert.fail });
   await new Promise(r => setImmediate(r));
-  assert.equal(box.innerHTML.replace(/<[^>]+>/g, ''), "sent DEC-9 + DIR-4: the next tick starts the fixer; apply its change from the fixer's card in Slop");
+  return box.innerHTML.replace(/<[^>]+>/g, '');
+}
+test('Send to the fixer from the Docs reader: the next tick starts it, no check-in', async () => {
+  assert.equal(await docFix(), "sent DEC-9 + DIR-4: the next tick starts the fixer; apply its change from the fixer's card in Slop");
+});
+
+// Slop said "the next tick starts the fixer" below a header that said "Pause everything": a paused tick ends before it starts anything
+test('a fix sent under Pause everything: the first tick after the pause starts the fixer, in Slop and in the Docs reader', async t => {
+  setPauses([{ project: 'kestrel', pause: 'all' }]); t.after(() => setPauses([]));
+  const g = view(), html = renderTab('slop', { ...guardSummary(g), limit: 40, sub: 'fix', fix: { batches: [], nb: 0, n: 0 }, parts_loading: false, sheet: fixSheet(g), sheet_sent: { id: 'DEC-9', directive: 'DIR-4', n: 3 } }, { project: 'kestrel' });
+  assert.match(html.replace(/<[^>]+>/g, ''), /Nothing is edited; the first tick after the pause starts the fixer, and each run's card is where you apply\./);
+  assert.equal(await docFix(), "sent DEC-9 + DIR-4: the first tick after the pause starts the fixer; apply its change from the fixer's card in Slop");
 });
 
 test('after a Send: the sent findings are not offered again, the summary and the page say they are with the fixer', () => {

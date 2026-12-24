@@ -2,7 +2,7 @@
 // parts), its sub-views To fix / Per type / Rules / By age, the Fix all sheet, the fixer's result cards (the Inbox shows the same cards) and the slop meter's gauge.
 // readable-text S6: a finding's texts (its why, its rule's what / why / what to do, a decline's reason) go through the one inline renderer
 // with the page's keys (px = pageProse), so an id, a path or a figure in them reads as on the Inbox; every id chip is prose.mjs idChip.
-import { esc, int, plural, chip, goAttrs, filterChips, fmtDate } from '../cells.mjs';
+import { esc, int, plural, chip, goAttrs, filterChips, fmtDate, nextTick } from '../cells.mjs';
 import { bars, stack, lines } from '../widgets.mjs';
 import { subviewPage, subMore } from '../subviews.mjs';
 import { GUARD_SUBS } from '../guardparts.mjs';
@@ -114,11 +114,11 @@ function fixerWords(x) {
     failed: [chip('bad', 'failed'), `${run} failed: ${esc(f.fail)} (Discard it on its card)`], declined: [chip('idle', 'declined'), `${run} declined every finding with a reason (Close its card; accept or re-scope each on its row)`], starting: [chip('prov', 'with the fixer'), 'the engine starts the fixer'] }[f.at];
   return w ? `${w[0]} ${esc(x.id)} + ${esc(x.directive)}: ${int(x.open)} finding(s), ${w[1]}` : `${chip('ok', 'sent')} ${esc(x.id)} + ${esc(x.directive)}: ${int(x.open)} finding(s)`;
 }
-function fixAll(sh, sent, sel = null) {
+function fixAll(project, sh, sent, sel = null) {
   const of = k => sh.items.filter(i => i.kind === k), n = k => of(k).reduce((a, i) => a + i.n, 0);
   const on = sh.items.reduce((a, i) => a + ((i.kind === 'call' ? sel?.picks?.[i.key] : sel?.keys ? sel.keys.has(i.key) : i.tick) ? i.n : 0), 0);
   const sec = k => (of(k).length ? `<h3 class="fxhead" id="fixall-${k}">${FX_HEAD[k]} <span class="mute small">${int(n(k))}</span></h3><ul class="fxlist">${of(k).map(i => fixItem(i, sel)).join('')}</ul>` : '');
-  const done = sent ? `<p class="small" id="fixall-sent">${chip('ok', 'sent')} ${esc(sent.id)} + ${esc(sent.directive)}: ${int(sent.n)} finding(s)${sent.again ? ' (sent already: no second record)' : ''}. Nothing is edited; the next tick starts the fixer, and each run's card is where you apply.</p>` : '';
+  const done = sent ? `<p class="small" id="fixall-sent">${chip('ok', 'sent')} ${esc(sent.id)} + ${esc(sent.directive)}: ${int(sent.n)} finding(s)${sent.again ? ' (sent already: no second record)' : ''}. Nothing is edited; ${nextTick(project)} starts the fixer, and each run's card is where you apply.</p>` : '';
   return `<section class="card fixall" id="fixall"><h2>Fix all <span class="mute small">${int(sh.ticked)} ticked of ${int(n('ready') + n('drafts') + n('call'))} · nothing is edited when you tap</span></h2>
     <p class="small">The fixer drafts every change. You get <b>one card per run</b> with the exact text, and you apply it there.</p>
     ${sec('ready')}${sec('drafts')}${sec('call')}${sh.items.length ? '' : `<p class="mute">${chip('ok', 'all clear')} nothing to fix or decide</p>`}
@@ -246,7 +246,7 @@ export function slopPage(d, ctx) {
     ${rulesTable(P.table, P.files)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels, px)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters, px)}`
     : `<section class="card" id="slop-trend-card"><h2>Open findings by age <span class="mute small">the findings open now, per type, counted from the day each was first seen · last ${int(P.trend?.days?.length ?? 30)} days</span> ${AGE_HELP}</h2>
     ${P.trend?.series?.length ? lines(P.trend.series, { days: P.trend.days, id: 'slop-trend', title: 'findings open now, by the day first seen', unit: 'findings' }) : '<p class="small mute">No open finding.</p>'}</section>${structureCard(P.structure)}`;
-  if (d.sheet) return fixAll(d.sheet, d.sheet_sent, d.sheet_sel);
+  if (d.sheet) return fixAll(ctx.project, d.sheet, d.sheet_sent, d.sheet_sel);
   const act = fixBtn || sentLine ? `<div class="slop-act" id="slop-act">${fixBtn}${sentLine}</div>` : '';
   return subviewPage('slop', { title: 'Slop', lead: `${meterGauge(d.meter)}${(d.errors || []).length ? `<div class="small mute" id="slop-errors">${d.errors.map(esc).join(' · ')}</div>` : ''}${act}${cards}`, views: GUARD_SUBS.map(([k, label]) => [k, label, d.counts?.[k]]), active: d.sub, body, loading: d.parts_loading || !P });
 }
