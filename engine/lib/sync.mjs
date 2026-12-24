@@ -364,7 +364,7 @@ function homesOfCfg(cfg, m, ft, o) {
 export const alertLimits = pol => { const P = withDefaults({ policy: pol || {} }).policy;
   return { unacked_min: P.mail.unacked_alert_min, urgent_min: P.mail.urgent_alert_min, heartbeat_min: P.sync.heartbeat_min, fetch_min: P.sync.tick_fetch_min }; };
 const minsSince = (iso, now) => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 60000)) : null; };
-const oldest = rows => rows.length ? { count: rows.length, oldest_min: Math.max(...rows.map(r => r.age_min)) } : { count: 0, oldest_min: null };
+const unacked = rows => ({ count: rows.length, unread: rows.filter(r => r.state === 'queued').length, oldest_min: rows.length ? Math.max(...rows.map(r => r.age_min)) : null });
 // why a mail is not acked yet, from the sender's side (listMail's where: S1 receipts)
 function mailWhy(r, dest) {
   if (r.state === 'delivered') return `delivered at ${dest}${r.delivered_to ? ` (${r.delivered_to})` : ''}, not acked`;
@@ -374,7 +374,7 @@ function mailWhy(r, dest) {
 }
 /**
  * homesStatus(state, { now, polledAt?, pushedAt?: { h: iso }, ownPushedAt?, gone?: [h], limits? }): per home of this synced dir (own first)
- * { home, own, last_push, last_poll, heartbeat_min, holds (of our shared logs, by log), ours (our last seq, by log), unread_there, waiting_here, gone }
+ * { home, own, last_push, last_poll, heartbeat_min, holds (of our shared logs, by log), ours (our last seq, by log), unacked_there, waiting_here (each { count, unread, oldest_min }: a mail is read at its delivery), gone }
  * and broken: [{ rule: heartbeat | mail, home, id?, unread? (nobody there took the mail), age_min, what (one line), why }]. polledAt = this home's last fetch (else its own seen.json). Solo: none.
  */
 export function homesStatus(state, o = {}) {
@@ -392,7 +392,7 @@ export function homesStatus(state, o = {}) {
     const seen = readJsonS(path.join(state, 'homes', h, 'seen.json')), poll = seen?.polled_at ?? null, age = minsSince(poll, now), isGone = gone.includes(h);
     const there = mails.filter(r => mine(r) && destOf(r) === h), here = mails.filter(r => !mine(r) && homeOfId(r.id, bare) === h && destOf(r) === home.id);
     out.homes.push({ home: h, own: false, last_push: o.pushedAt?.[h] ?? null, last_poll: poll, heartbeat_min: age, holds: seen?.held?.[home.id] ?? null, ours,
-      unread_there: oldest(there), waiting_here: oldest(here), gone: isGone });
+      unacked_there: unacked(there), waiting_here: unacked(here), gone: isGone });
     if (isGone) continue;
     if (late(minsSince(poll, asOf), L.heartbeat_min)) out.broken.push({ rule: 'heartbeat', home: h, age_min: age, what: `home ${h}: heartbeat ${age} min old`, why: `home ${h}: heartbeat ${age} min old (last polled ${poll}; limit ${L.heartbeat_min}): it fetches nothing, so it reads no mail` });
     for (const r of there) {

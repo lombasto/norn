@@ -171,10 +171,9 @@ A lane whose branch is predicted to conflict with another home's open branch car
   ledger dir; remove it once the id is unique). Any other refusal (the remote was busy with another push, or unreachable) keeps the
   commit local and the next pass pushes it.
 - **Status and alerts.** `norn sync status [--json]` shows the last publish and fetch, then one row per home: last push, last poll
-  (its heartbeat: the time it last polled the ledger, rounded to 5 min), how much of our mail log it holds, our mail unread there
-  (with the oldest age) and its mail waiting here. It exits 1 on a broken rule, named on a `broken:` line: a home whose heartbeat is
-  older than `policy.sync.heartbeat_min` (30 min), or a mail of ours
-  that home has not acked after `policy.mail.unacked_alert_min`
+  (its heartbeat: the time it last polled the ledger, rounded to 5 min), how many entries of our mail log it has, our mail not
+  acknowledged there (how many of them unread, and the oldest age) and its mail waiting here. It exits 1 on a broken rule. A
+  `broken:` line names a silent home. A `late:` line names a mail of ours that home has not acked after `policy.mail.unacked_alert_min`
   (30 min; URGENT: `policy.mail.urgent_alert_min`, 10). The tick tells the owner once per broken rule (one notice per mail, one per
   silence of a home), with the reason: not fetched there yet, there but unread, or read and not acked. The digest has a row for a
   silent home and one row for all the mails a home has not acked in time. A home on an older Norn publishes no poll time: its row

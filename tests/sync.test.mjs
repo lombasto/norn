@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { ledgerConfig, ledgerFiles } from '../engine/lib/ledger.mjs';
 import { publishHome, fetchHomes, syncStatus, syncStep, publishDue, HOME_FILES } from '../engine/lib/sync.mjs';
 import { sendMail, listMail } from '../engine/lib/mail.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { homeCaps } from '../engine/lib/homecaps.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -390,6 +391,21 @@ test('norn sync status: one row per home; exit 1 naming home b when its heartbea
   r = run();
   assert.equal(r.status, 0, 'a home on the old version breaks no rule');
   assert.match(r.stdout, /demo home b: .*last poll unknown/);
+});
+
+// "our mail unread there 112" and 112 lines "broken: ..." while 97 of the 112 were delivered there, only not acknowledged, and the sync worked; "holds mail 2451 of our 2451" counted log entries
+test('norn sync status: mail another home has not acknowledged is called that, the unread ones apart, each on a `late:` line; the exit code stays 1', () => {
+  const { a, b } = mailHomes(), now = Date.now(), old = { now: () => new Date(now - 40 * 60000) };
+  const mail = subject => record(a.st, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller@a', to: 'role:controller@b', subject, body: 'x' } }, old).id;
+  const taken = mail('one'); fs.copyFileSync(path.join(a.st, 'mail.jsonl'), path.join(b.st, 'homes', 'a', 'mail.jsonl'));
+  record(b.st, { kind: 'mail', ev: 'deliver', id: taken, by: 'controller', data: { via: 'cli' } }, old); fs.copyFileSync(path.join(b.st, 'mail.jsonl'), path.join(a.st, 'homes', 'b', 'mail.jsonl'));
+  const unread = mail('two');
+  fetchedAt(a, now); seenAt(a, 'b', now - 2 * 60000, { a: { 'mail.jsonl': 2 } });
+  const r = spawnSync(process.execPath, [META, 'sync', 'status', '--machine', a.mf], { env: { ...process.env, META_ROOT: a.meta, META_STATE: '', META_PROJECT: '' }, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^demo home b: .*, has 2 of our mail log's 2 entries, our mail not acknowledged there 2 \(1 of them unread, oldest 40 min\), waiting here 0$/m);
+  assert.deepEqual(r.stdout.split('\n').filter(l => /^(late|broken): /.test(l)).map(l => l.replace(/ \(at b, .*\)/, '')), [
+    `late: demo ${taken} to role:controller@b unacked 40 min (limit 30): delivered at b, not acked`, `late: demo ${unread} to role:controller@b unacked 40 min (limit 30): b holds it; nobody there has read it: its controller runs norn mail check`]);
 });
 
 test('tickFetch: a stale own poll (or none) runs one fetch pass; a fresh one none; sync off none', async () => {
