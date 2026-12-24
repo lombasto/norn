@@ -39,7 +39,7 @@ test('every check declares its kind of fix where it is written - none is guessed
   assert.deepEqual(KIND_ORDER, FIX_KINDS, 'the page orders the kinds as the checks declare them');
   for (const [n, c] of Object.entries(CHECKS)) { okFix(c.fix, `check ${n}`); if (c.info) assert.ok(FIX_KINDS.includes(c.info), `check ${n} info rows`); }
   for (const [k, f] of Object.entries(HINT_FIX)) { okFix(f, `hint ${k}`); assert.ok(f.title, `hint ${k} title`); }
-  for (const k of ['missing-path', 'unknown-command', 'stale-citation', 'directive-clash', 'duplicate']) assert.ok(HINT_FIX[k], `hint kind ${k}`);
+  assert.deepEqual(Object.keys(HINT_FIX), ['missing-path', 'unknown-command', 'stale-citation', 'duplicate'], 'the hint kinds');
   for (const k of ['superseded', 'duplicate', 'stale', 'one-role', 'large', 'dropped-but-used']) { okFix(TIGHTEN_FIX[k], `tighten ${k}`); assert.ok(TIGHTEN_FIX[k].title); }
   assert.equal(TIGHTEN_FIX.lean, undefined, 'no lean class: what a lean launch saves is the Context advisory (ctxitems flagsOf)');
   okFix(ADVICE_FIX, 'model advice'); okFix(SLOP_FIX, 'code (slop) blocks');

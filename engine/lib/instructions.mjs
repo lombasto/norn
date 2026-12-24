@@ -21,7 +21,6 @@ import { atomicWrite } from './atomic.mjs';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates } from './setup.mjs';
 import { loadState } from './records.mjs';
-import { ordersInForce } from './inforce.mjs';
 import { NID } from './nid.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
@@ -357,7 +356,6 @@ export function dailyCost(rows, sessions, { policy = null } = {}) {
 export const HINT_FIX = {
   'missing-path': { kind: 'drafts', title: 'Names a path that does not exist' }, 'unknown-command': { kind: 'drafts', title: 'Names a norn command that does not exist' },
   'stale-citation': { kind: 'drafts', title: 'Cites a revoked or superseded record' }, duplicate: { kind: 'drafts', title: 'The same paragraph twice' },
-  'directive-clash': { kind: 'call', ways: ['Follow the newer directive', 'Keep this line'], title: 'Says the opposite of a newer directive' },
 };
 /** the top-level norn commands: the keys of every command module's COMMANDS (engine/bin/cmd/*.mjs, the table norn.mjs merges; W9B)
  *  and `help`, the one name the help frame answers itself. Loaded with require so lint stays synchronous: an import would await norn.mjs's
@@ -368,7 +366,6 @@ export function knownCommands() {
   return new Set([...names, 'help']);
 }
 
-const NEG = /\b(never|no longer|don'?t|do not|stop|not|without|forbid(?:den)?|ban(?:ned)?|instead of)\b/i;
 const paraNorm = s => s.replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '').replace(/\s+/g, ' ').trim().toLowerCase();
 /** the lines of text outside fenced code: [{ n (1-based), text }] */
 const proseLines = text => { let fence = false; return String(text).split(/\r?\n/).map((t, i) => ({ n: i + 1, t })).filter(({ t }) => { if (/^\s*(```|~~~)/.test(t)) { fence = !fence; return false; } return !fence; }).map(({ n, t }) => ({ n, text: t })); };
@@ -386,8 +383,7 @@ function pathCandidate(tok, vars) {
 
 /**
  * Read-only hints over the hand-written rows (a generated target is linted through its source): missing-path, unknown-command,
- * duplicate (a paragraph of >= 120 chars in two files), stale-citation (a DIR- / DEC- id that was revoked / superseded / overruled),
- * directive-clash (a directive in force newer than the file shares a `term` with a line of opposite polarity - never / always).
+ * duplicate (a paragraph of >= 120 chars in two files), stale-citation (a DIR- / DEC- id that was revoked / superseded / overruled).
  * o: { project, commands (Set), home, repo (projectFiles: a path written from its package, "readers/mesh.py" in a module table, is one of them by its ending) }
  * -> [{ id, path, kind, line, text }]
  */
@@ -396,8 +392,7 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home, 
   home = fwd(home || process.env.USERPROFILE || process.env.HOME || '');
   const vars = { home, root: p.root, meta: p.meta, project_dir: p.project_dir, state: p.state, dev: p.dev, name: p.name };
   const bases = [p.root, p.project_dir, p.meta, p.dev, home].filter(Boolean);
-  const items = p.state ? loadState(p.state).items : {}, directives = ordersInForce(items, Date.now());
-  const paras = new Map();
+  const items = p.state ? loadState(p.state).items : {}, paras = new Map();
   for (const r of files) {
     const text = readText(r.path) || '', lines = proseLines(text), hint = (kind, line, t, x = {}) => hints.push({ id: r.id, places: [placeOf(r.path, line)], kind, text: t, ...x });
     const seen = new Set();
@@ -418,13 +413,6 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home, 
       for (const m of l.matchAll(CITES)) {
         const it = items[m[1]];
         if (it && ['revoked', 'superseded', 'overruled'].includes(it.state)) hint('stale-citation', n, `cites ${m[1]}, which is ${it.state}${it.superseded_by ? ` (by ${it.superseded_by})` : ''}`);
-      }
-      const ts = Date.parse(r.changed ?? '');
-      for (const d of directives) {
-        if (!Number.isFinite(ts) || !(Date.parse(d.created) > ts)) continue;
-        const terms = [...String(d.data?.text || '').matchAll(/`([^`\n]{3,})`|"([^"\n]{3,})"/g)].map(m => (m[1] || m[2]).toLowerCase());
-        const t = terms.find(x => l.toLowerCase().includes(x));
-        if (t && NEG.test(d.data.text) !== NEG.test(l)) hint('directive-clash', n, `"${l.trim().slice(0, 120)}" vs the newer ${d.id} (${String(d.created).slice(0, 10)}): ${String(d.data.text).replace(/\s+/g, ' ').slice(0, 160)}`);
       }
     }
     // paragraphs (blank-line separated, outside fences) for the duplicate check

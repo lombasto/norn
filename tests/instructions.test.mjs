@@ -30,7 +30,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), META = path.join(HERE
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
 const fwd = p => p.replace(/\\/g, '/');
 const DUP = 'Every lane writes only its own NOTES file and ends it with exactly one end marker; the launcher records the run, never the agent itself, and the check-in reads it back.';
-const OLD = new Date(Date.now() - 3 * 86400000);
 
 /** a fixture project: repo (CLAUDE.md importing AGENTS.md, GEMINI.md, a nested CLAUDE.md, a repo agent), a home (user files), the
  * project dir (rules, checkin_extra, an agent + a skill for norn gen) and a state with directives. */
@@ -47,8 +46,7 @@ function fx() {
   w(path.join(home, '.gemini', 'GEMINI.md'), '# user gemini\n');
   w(path.join(pd, 'rules', 'DECISION-RULES.md'), '# Decide\n' + 'x'.repeat(400) + '\n');
   w(path.join(pd, 'rules', 'CHECKIN-x.md'), '# Check-in extra\n');
-  const other = w(path.join(pd, 'rules', 'other.md'), `# Other\n\n${DUP}\n\nAlways run \`uv sync\` before a test.\n`);
-  fs.utimesSync(other, OLD, OLD);
+  w(path.join(pd, 'rules', 'other.md'), `# Other\n\n${DUP}\n`);
   w(path.join(pd, 'agents', 'implementer.md'), '---\nname: implementer\n---\nImplement the brief.\n');
   w(path.join(pd, 'skills', 'foo', 'SKILL.md'), '---\nname: foo\ndescription: Use when testing foo things\n---\nThe whole foo skill body, long enough to cost more than its description does in a session.\n');
   const pf = w(path.join(pd, 'project.json'), JSON.stringify({ schema: 1, name: 'kestrel', title: 'K', root: fwd(repo),
@@ -57,7 +55,7 @@ function fx() {
     install: { agents: '${project_dir}/agents', skills: '${project_dir}/skills' } }, null, 1));
   const p = { ...loadProject(pf, { home: fwd(home), meta: fwd(base) }), state: fwd(state) };
   const machine = { home: fwd(home), claude: { config_dir: fwd(path.join(home, '.claude')) }, codex: null, projects: [] };
-  return { state, base, repo, home, pd, p, machine, other };
+  return { state, base, repo, home, pd, p, machine };
 }
 const byName = (rows, rel) => rows.find(r => r.path.toLowerCase().endsWith(rel.toLowerCase()));
 
@@ -181,12 +179,11 @@ test('"today" is the day of this PC: the evening counts with its morning, the ni
   } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
 });
 
-test('lint hints (read-only): a missing path, an unknown norn command, a duplicated paragraph, a stale DIR citation, a clash with a newer directive', () => {
+test('lint hints (read-only): a missing path, an unknown norn command, a duplicated paragraph, a stale DIR citation', () => {
   const f = fx();
   const d1 = record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'check in every 15 min', via: 'chat' } });
   const d2 = record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'check in every 30 min', via: 'chat' } });
   record(f.state, { kind: 'directive', ev: 'supersede', id: d1.id, by: 'owner', data: { by: d2.id, why: 'slower' } });
-  record(f.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'Never run `uv sync` in the main tree.', via: 'chat' } });
   const before = fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8');
   const rows = discover(f.p, { home: f.home, machine: f.machine });
   const hints = lint(rows, { project: f.p, commands: knownCommands() });
@@ -197,8 +194,6 @@ test('lint hints (read-only): a missing path, an unknown norn command, a duplica
   assert.equal(of('repo/CLAUDE.md', 'duplicate').length, 1); assert.match(of('repo/CLAUDE.md', 'duplicate')[0].text, /other\.md/);
   assert.equal(of('rules/other.md', 'duplicate').length, 1);
   assert.equal(of('repo/CLAUDE.md', 'stale-citation').length, 1); assert.match(of('repo/CLAUDE.md', 'stale-citation')[0].text, /DIR-1.*superseded.*DIR-2/);
-  const clash = of('rules/other.md', 'directive-clash');
-  assert.equal(clash.length, 1); assert.match(clash[0].text, /uv sync/); assert.match(clash[0].text, /DIR-3/);
   assert.ok(!hints.some(h => h.kind === 'unknown-command' && /norn gen/.test(h.text)), 'norn gen exists');
   assert.ok(!hints.some(h => /docs\/real\.md/.test(h.text)), 'an existing path is no hint');
   assert.equal(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8'), before, 'lint edits nothing');
