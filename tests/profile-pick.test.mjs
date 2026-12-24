@@ -96,10 +96,10 @@ test('the profile bar says what Fill in puts into the form on this PC, at the co
   assert.equal(here.shown, `At most 1 Claude worker on Opus 5.5, no Codex runs, check-ins on Sonnet 5.5, weekly stop at 50 % (no effect with API billing).${tick}`, 'the default, before a pick');
   assert.equal(here.pick('heavy', 'cheap'), `At most 3 Claude workers on Opus 5.5, at most 5 Codex runs, check-ins on Sonnet 5.5, weekly stop at 95 % (no effect with API billing).${tick}`);
   const plan = await says(RETIRED);
-  assert.equal(plan.pick('solo', 'balanced'), `At most 2 Claude workers on Sonnet 5.5, Opus 5.5 for planning and critical work, at most 1 Codex run, check-ins on Sonnet 5.5, weekly stop at 80 %.${tick}`);
+  assert.equal(plan.pick('solo', 'balanced'), `At most 2 Claude workers on Sonnet 5.5 (Opus 5.5 for critical-path implementation and planning), at most 1 Codex run, check-ins on Sonnet 5.5, weekly stop at 80 %.${tick}`);
   assert.equal(plan.pick('solo', 'quality'), `At most 2 Claude workers on Opus 5.5, at most 1 Codex run, check-ins on Opus 5.5, weekly stop at 80 %.${tick}`);
   const none = profileSays(profileChanges(getProfile('heavy'), { found: ['claude'] }));
-  assert.equal(none, 'At most 3 Claude workers on Opus 5.5, no Codex runs, check-ins on Opus 5.5, weekly stop at 95 %.', 'a PC without Codex');
+  assert.equal(none, 'At most 3 Claude workers on Opus 5.5 (Sonnet 5.5 for review, diagnosis, images, and docs), no Codex runs, check-ins on Opus 5.5, weekly stop at 95 %.', 'a PC without Codex: the classes of its runs go to Claude');
 });
 
 test('Save writes only the keys the owner changed: no defaults, no unchanged value written over the project', async () => {

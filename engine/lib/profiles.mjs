@@ -80,13 +80,15 @@ export function profileChanges(p, o = {}) {
 
 /**
  * What a profile's values (profileChanges, profileBudget) put in, in words made from the values: a sentence kept by hand promised Sonnet where the
- * worker minimum makes it Opus, Codex runs on a PC without Codex and a check-in interval that no profile sets. o: { cat (the model names), api (API
- * billing: no weekly limit to stop at), anyPc (this PC is not looked at: Codex if it is there, the model or the worker minimum) }
+ * worker minimum makes it Opus, Codex runs on a PC without Codex and a check-in interval that no profile sets. The default model is not every worker's:
+ * a work class whose row gives it another Claude model is named beside it. o: { cat (the model names), api (API billing: no weekly limit to stop at),
+ * anyPc (this PC is not looked at: Codex if it is there, the model or the worker minimum) }
  */
 export function profileSays(v, { cat = BUILT_IN, api = false, anyPc = false } = {}) {
-  const most = (n, what) => `at most ${n} ${what}${n === 1 ? '' : 's'}`, name = m => modelInfo(cat, m).label, plan = v['policy.executors.planning.model'];
-  const s = [`${most(v.max_claude_workers, 'Claude worker')} on ${name(v.claude_model)}${anyPc ? ' or the worker minimum' : ''}`,
-    ...(plan && plan === v['policy.executors.critical_implementation.model'] && plan !== v.claude_model ? [`${name(plan)} for planning and critical work`] : []),
+  const most = (n, what) => `at most ${n} ${what}${n === 1 ? '' : 's'}`, name = m => modelInfo(cat, m).label, own = c => v[`policy.executors.${c}.model`];
+  const other = Object.keys(WORK_CLASSES).filter(c => own(c) && own(c) !== v.claude_model && modelInfo(cat, own(c)).harness === 'claude');
+  const besides = [...Map.groupBy(other, own)].map(([m, cs]) => `${name(m)} for ${new Intl.ListFormat('en').format(cs.map(c => WORK_CLASSES[c].toLowerCase()))}`);
+  const s = [`${most(v.max_claude_workers, 'Claude worker')} on ${name(v.claude_model)}${anyPc ? ' or the worker minimum' : ''}${besides.length ? ` (${besides.join(', ')})` : ''}`,
     v.max_codex ? `${most(v.max_codex, 'Codex run')}${anyPc ? ' if Codex is installed' : ''}` : 'no Codex runs',
     `check-ins on ${name(v.checkin_model)}`, `weekly stop at ${v.weekly_stop_pct} %${api ? ' (no effect with API billing)' : ''}`].join(', ');
   return `${s[0].toUpperCase()}${s.slice(1)}.`;
