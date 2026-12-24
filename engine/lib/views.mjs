@@ -71,7 +71,7 @@ export function renderDirectives(st, now = Date.now()) {
     const x = d.data;
     const tags = [d.created, x.via, x.scope?.length ? `scope ${x.scope.join(', ')}` : null, x.expires_utc ? `expires ${x.expires_utc}` : null].filter(Boolean).join(', ');
     const end = d.state === 'superseded' ? ` - superseded${d.supersede.by ? ` by ${d.supersede.by}` : ''}: ${d.supersede.why}`
-      : d.state === 'done' ? ` - done ${d.done.refs.join(', ')}` : d.state === 'revoked' ? ' - revoked' : over.has(d.id) ? ` - over: ${over.get(d.id)}` : '';
+      : d.state === 'done' ? ` - done ${d.done.refs.join(', ')}` : d.state === 'revoked' ? ' - revoked' : over.has(d.id) ? ` - over: ${over.get(d.id).why}` : '';
     return `- ${d.id} (${tags}): ${x.text.replace(/\r?\n/g, ' ')}${end}`;
   };
   const active = ds.filter(d => d.state === 'active' && !over.has(d.id)), ended = ds.filter(d => over.has(d.id)), closed = ds.filter(d => d.state !== 'active');

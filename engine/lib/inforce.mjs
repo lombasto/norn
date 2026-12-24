@@ -5,7 +5,7 @@
 // / revoke still take it; an order of a lane that is opened again binds again, and so does a Fix all once the owner approves more runs.
 // Pure, and so are its two imports: views.mjs and dupdirs.mjs read it.
 import { localDay } from './clock.mjs';
-import { LIVE } from './runchain.mjs';
+import { LIVE, endAt } from './runchain.mjs';
 
 const bareLane = s => String(s).replace(/^L:/, '').split('/').pop();   // a scope names a lane with or without its home
 const briefName = r => String(r.data.brief ?? '').split(/[\\/]/).pop();
@@ -23,9 +23,11 @@ export function fixOrder(d, items) {
     approved: taps.reduce((n, t) => n + (Number(t?.data?.runs) || 1), 0), verdicts, waiting: runs.filter(r => r.end && r.state !== 'cancelled' && !judged.has(r.id)) };
 }
 const fixerDone = f => f.ran.length >= f.approved && !f.waiting.length && !f.runs.some(r => LIVE.includes(r.state) || r.state === 'lost');   // a lost run may come back, or be started again
+const fixerEnd = f => Date.parse([...f.verdicts.map(v => v.created), ...f.runs.map(r => endAt(r) ?? '')].sort().at(-1));   // its last verdict; a killed run waits for none
 
-/** the active orders that are over at `now` (ms), of the folded items ({ id: item } or a list) -> Map id -> why, in words */
-export function ordersOver(items, now) {
+/** the active orders that are over at `now` (ms), of the folded items ({ id: item } or a list) -> Map id -> { why (in words), end (ms): it was in force until then }.
+ *  With `closed` the ones somebody closed are judged as well: an order revoked a month after it ran out was in force until it ran out */
+export function ordersOver(items, now, { closed = false } = {}) {
   const all = Object.values(items || {}), lanes = new Map(), out = new Map();   // lanes: a lane's name -> the lanes of that name, one a home
   for (const i of all) if (i.kind === 'lane') { const n = bareLane(i.id); lanes.set(n, [...(lanes.get(n) ?? []), i]); }
   // when the lanes of a name ended (ms); null while one is open, or where there is none. A lane another home took over (its lane of that name was made after the first one's last work) does not count:
@@ -37,12 +39,13 @@ export function ordersOver(items, now) {
     return ls.length && ls.every(l => l.state === 'archived') ? Math.max(...ls.map(l => last(l, ev => ev === 'archive'))) : null;
   };
   let fixer = null;   // the items on the fixer's lanes, taken out once: every Fix all goes over them more than once
-  for (const d of all) if (d.kind === 'directive' && d.state === 'active') {
-    const { expires_utc: end, scope, fixall } = d.data ?? {};
-    if (end && Date.parse(end) <= now) out.set(d.id, `ran out ${localDay(end)}`);
+  for (const d of all) if (d.kind === 'directive' && (closed || d.state === 'active')) {
+    const { expires_utc: until, scope, fixall } = d.data ?? {}, over = (why, end) => out.set(d.id, { why, end });
+    const ends = (scope ?? []).map(s => laneEnd(bareLane(s))), f = fixall && fixOrder(d, fixer ??= all.filter(i => String(i.data?.lane ?? '').startsWith('fixall')));
+    if (until && Date.parse(until) <= now) over(`ran out ${localDay(until)}`, Date.parse(until));
     // a lane's end ends the orders given before it. DIR-b-43 was given three days after its lane was archived, and read as over from its first minute
-    else if (scope?.length && scope.every(s => laneEnd(bareLane(s)) > Date.parse(d.created))) out.set(d.id, scope.length === 1 ? `its lane ${bareLane(scope[0])} is archived` : 'its lanes are archived');
-    else if (fixall && fixerDone(fixOrder(d, fixer ??= all.filter(i => String(i.data?.lane ?? '').startsWith('fixall'))))) out.set(d.id, 'its fixer runs are done, their results decided');
+    else if (ends.length && ends.every(t => t > Date.parse(d.created))) over(ends.length === 1 ? `its lane ${bareLane(scope[0])} is archived` : 'its lanes are archived', Math.max(...ends));
+    else if (f && fixerDone(f)) over('its fixer runs are done, their results decided', fixerEnd(f));
   }
   return out;
 }

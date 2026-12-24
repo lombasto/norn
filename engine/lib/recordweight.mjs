@@ -1,9 +1,11 @@
 // Record weight (UI redesign 2026-11-20, the Records page): how much each directive and decision matters NOW - where it is cited
 // (other records, runs, run notes, ledger lines), the runs / lanes / records that cite it, its edits and supersedes, its conflicts
-// (a possible duplicate directive, an owner overrule), its age and how long it stood in force, and its recorded violations (only
-// what a guard or Norn's scope hook wrote down, citing it - nothing is guessed). Pure over the folded items and the texts the caller
-// read (the dash reads the ledger, the notes and the refusals on fs.promises). Node built-ins only.
+// (a possible duplicate directive, an owner overrule), its age and how long it stood in force (an order that ended by itself: until
+// that end, inforce.mjs), and its recorded violations (only what a guard or Norn's scope hook wrote down, citing it - nothing is
+// guessed). Pure over the folded items and the texts the caller read (the dash reads the ledger, the notes and the refusals on
+// fs.promises). Node built-ins only.
 import { dupPairs, tokensOf } from './dupdirs.mjs';
+import { ordersOver } from './inforce.mjs';
 import { NID } from './nid.mjs';
 
 const ID = new RegExp(`\\b(?:${NID('DIR')}|${NID('DEC')})\\b`, 'g');   // DIR-a-5 too: a home's ids (NID)
@@ -37,10 +39,10 @@ const ledgerIds = new WeakMap(), idsOfLines = ls => ledgerIds.get(ls) ?? ledgerI
 export function recordWeights(items, { ledger = [], notes = [], refusals = [], now = Date.now(), cache = new Map() } = {}) {
   const all = Object.values(items || {}), out = {};
   keep(cache, all);
-  const targets = all.filter(i => i.kind === 'directive' || i.kind === 'decision');
+  const targets = all.filter(i => i.kind === 'directive' || i.kind === 'decision'), over = ordersOver(items, now, { closed: true });
   for (const t of targets) out[t.id] = { cited: { records: 0, runs: 0, notes: 0, ledger: 0, total: 0 }, by: { runs: new Set(), lanes: new Set(), records: new Set(), notes: new Set() },
     edits: (t.history || []).filter(h => h.ev !== 'create').length, supersedes: [], superseded_by: t.superseded_by ?? null, conflicts: [], violations: [],
-    age_days: ageOf(t.created, now), stood_days: ageOf(t.created, endOf(t) ?? now) };
+    age_days: ageOf(t.created, now), stood_days: ageOf(t.created, Math.min(over.get(t.id)?.end ?? now, endOf(t) ?? now)) };
   const hit = (id, f) => { const w = out[id]; if (w) f(w); };
   for (const i of all) {
     const lane = i.kind === 'lane' ? String(i.id).replace(/^L:/, '') : i.data?.lane ?? null;
