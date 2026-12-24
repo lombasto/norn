@@ -1,4 +1,4 @@
-// The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of every file the agents read and the project's
+// The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of the instruction files the scan finds and the project's
 // own docs (docparts.mjs), and the open file Rendered or Source with its paragraph strip and its findings. ui.mjs keeps the dispatch line.
 import { renderMarkdown, renderUnits } from '../docs.mjs';
 import { esc, fin, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
@@ -10,7 +10,7 @@ import { SEV_CHIP, baseName } from '../cards.mjs';
 import { idChip, pageProse, proseLine } from '../prose.mjs';
 
 // META-UX-BUILD S3 (REPORT s.2): Docs = the one reader. doc-findings-view H3 (PLAN-HOMES s.3): one subviewPage, three views (&sub=):
-// Files = the side list of every file the agents read + the project's own docs as a tree by home (docparts.mjs; each group capped, "show
+// Files = the side list of the instruction files the scan finds + the project's own docs as a tree by home (docparts.mjs; each group capped, "show
 // more"; in a folder: each folder once, its files one indent under it) and the open file Rendered or Source; Rules = every rule once
 // (part=rules); Guarantors = every check that backs a rule once (part=guarantors). The summary numbers sit once under the view switch.
 // A wide screen shows list + reader; a phone shows the list, a tap opens the reader with Back (index.html: the file is in the URL, &doc=).
@@ -41,7 +41,7 @@ function docsFiles(d, ctx) {
     <ul>${rows(g)}</ul>${subMore(g.rows.length, g.n)}</div>`;
   const list = `<div class="card doclist" id="docs-list" role="navigation" aria-label="Files">${(d.groups || []).map(grp).join('') || '<p class="small mute">no files yet</p>'}</div>`;
   const reader = !d.file ? '<p class="small mute" id="docs-none">Pick a file on the left.</p>' : d.parts_loading ? `<p class="small mute" id="docs-loading">${chip('idle', 'loading')} the file ...</p>` : d.doc ? docReader(d.doc, ctx, d) : '';
-  return `<div class="small mute" id="docs-files-lead">every file the agents read, and the project's own docs · ${int(d.files ?? 0)} files · by home: every run, in a folder, on demand, then the rest</div>
+  return `<div class="small mute" id="docs-files-lead">the instruction files the scan finds, and the project's own docs · ${int(d.files ?? 0)} files · by home: every run, in a folder, on demand, then the rest</div>
    <div class="docsplit${d.picked ? ' picked' : ''}" id="docs-split">${list}<section class="docread" id="docs-reader">${reader}</section></div>`;
 }
 // Rules: every rule once (docparts rulesPart; broken first, then unchecked, then most tokens per day). Its home is a chip that opens the
