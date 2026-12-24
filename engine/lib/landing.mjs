@@ -18,7 +18,8 @@ import { openProjectPrs, fwd, s7 } from './mergeland.mjs';
 import { checkinPolicy, isMergeRun, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { landableRun } from './deliverables.mjs';
-import { triedMerge } from './dlvwhy.mjs';
+import { triedMerges } from './dlvwhy.mjs';
+import { RESULT_OUTCOMES } from './result.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
 import { landedMerge } from './intents.mjs';
@@ -116,7 +117,7 @@ export async function landPass(o) {
     const last = loadLand(stateDir, r.id), same = last?.tip === r.tip;
     const lr = landing(r.lane);
     if (same && !(last.due && !lr.length)) {   // tried at this tip: the run it asked for (or a no-gate note) is the answer until the tip moves; only an ask that is due goes on, and is made again below
-      const next = lr.find(x => x.state === 'running') ?? lr[0] ?? triedMerge(runs.filter(x => x.data?.lane === r.lane), r.done_utc);
+      const next = lr.find(x => x.state === 'running') ?? lr[0] ?? triedMerges(runs.filter(x => x.data?.lane === r.lane), r.done_utc)[0];
       if (last.status !== 'landed') out.skips[r.branch] = failSkip(r, last.status, last.why, next ? runWords(next) : last.words ?? NO_RUN);
       continue;
     }
@@ -209,10 +210,11 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
 /** The run that can bring a failed landing's work to main, asked for through the CLI -> { stage, words (for the skip), note (for the pass's log), run, brief, due }. A conflict takes the resolve
  *  run: main merged into the lane branch, settled and pushed, and the queue lands that tip. A MERGE would settle it in its merge worktree, which nobody pushes, and open the pull
  *  request of a branch that conflicts as before. A red check, a slop block or a refused PR takes the MERGE run with the failure in its brief.
- *  One run for each DONE of the work: the queue's own update moves a waiting branch's tip whenever main moves, and a slop block that only the owner can waive got a new MERGE each time. None on
+ *  One run for each DONE of the work: the queue's own update moves a waiting branch's tip whenever main moves, and a slop block that only the owner can waive got a new MERGE each time. One that a
+ *  usage limit, a login, a crash or a lost PC cut off said nothing of the work and does not count (its queued retry is withdrawn by the try at the next tip); a killed one does. None on
  *  a held lane, whose holder may be at work in the folder a resolve run works in. An ask that waits for that, or was refused but not for good, is due: the next pass makes it again */
 function askFor({ stateDir, project, row: r, runs, held, cli }, f) {
-  const ran = triedMerge(runs.filter(x => x.data?.lane === r.lane), r.done_utc);
+  const ran = triedMerges(runs.filter(x => x.data?.lane === r.lane), r.done_utc).find(x => x.state === 'killed' || RESULT_OUTCOMES.includes(x.end?.outcome));
   if (ran) return { words: runWords(ran) };
   let stage = f.kind === 'conflict' ? 'resolve' : 'MERGE', brief, q;
   if (held) return { words: `its ${stage} run waits for the end of the hold on its lane (${holdWho(held)}, until ${hhmm(held.until)})`, due: true };

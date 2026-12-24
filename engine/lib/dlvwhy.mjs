@@ -32,9 +32,9 @@ function openPr(p, m, merges, asked) {
   if (!p.auto && p.state !== 'closed' && m?.kind === 'look') return { kind: 'pr', skip: 'look', text: `${n} open${p.draft ? ' (draft)' : ''}: waits for the look verdict (${m.why})`, warn: false, url: p.url };
   return { kind: 'pr', text: `${n}${w.what}${p.state === 'closed' && asked ? ` (asked ${asked})` : w.who === 'norn' && p.wait ? ` (${p.wait})` : ''}`, warn: p.state === 'closed' || w.ask === 'merge' || / checks red\b/.test(w.what), url: p.url };
 }
-/** the newest landing run (MERGE, resolve) of these runs of one lane that ran since its work was last DONE and is over | undefined */
-export const triedMerge = (runs, done_utc) => runs.filter(r => isLandingStage(r.data?.stage) && ['exited', 'lost', 'killed'].includes(r.state) && Date.parse(r.created) >= (Date.parse(done_utc ?? '') || 0))
-  .sort((a, b) => idNum(b.id) - idNum(a.id))[0];
+/** the landing runs (MERGE, resolve) of these runs of one lane that ran since its work was last DONE and are over, newest first */
+export const triedMerges = (runs, done_utc) => runs.filter(r => isLandingStage(r.data?.stage) && ['exited', 'lost', 'killed'].includes(r.state) && Date.parse(r.created) >= (Date.parse(done_utc ?? '') || 0))
+  .sort((a, b) => idNum(b.id) - idNum(a.id));
 export function whyNotMerged(row, { items = {}, queue = [], readNotes = () => null, mq = {}, fill = {}, merges = true } = {}) {
   if (!row || row.state !== 'done' || row.superseded || row.dropped || row.record_state === 'parked') return null;
   if (row.pr?.url) return openPr(row.pr, mqWhyOf(mq, row), merges, row.asked);
@@ -45,7 +45,7 @@ export function whyNotMerged(row, { items = {}, queue = [], readNotes = () => nu
   if (run) return { kind: 'merging', text: `merging now as ${run.id}`, warn: false, run: run.id };
   const q = landing.find(r => r.state === 'queued'), m = mqWhyOf(mq, row);
   if (q) { const pos = queue.find(x => x.id === q.id)?.position ?? null, w = fill[q.id]?.why; return { kind: 'queued', text: `merge queued as ${q.id}${pos ? ` (#${pos})` : ''}${w ? `, waits: ${w}` : ''}${m ? ` - ${m.why}` : ''}`, warn: false, run: q.id, position: pos }; }   // merge-slot: the fill's why (mqwhy.mjs loadFillWhy)
-  const last = triedMerge(landing, row.done_utc);
+  const [last] = triedMerges(landing, row.done_utc);
   if (last?.end?.outcome === 'stopped') {
     const line = stoppedLine(last.data.notes ? readNotes(last.data.notes) : null) || last.end.why || 'no STOPPED line in its notes';
     return { kind: 'stopped', text: `merge stopped by ${last.id}: ${line}`, warn: true, run: last.id };

@@ -61,7 +61,8 @@ function fixture(mode, branch = 'feat/x', { lane = 'x', outcome = 'done', byHand
     return { pass, saved: loadLand(state, id), why: pass.skips[branch]?.why, merges };
   };
   // a landing run of the lane that ran and ended without a commit, its base the branch's tip
-  const ran = (stage, outcome, head = tip) => { const n = rec('run', 'start', { lane, stage, kind: 'worker', executor: 'fake', worktree: root, base: tip }); rec('run', 'end', { outcome, exit: 0, head, branch }, n); return n; };
+  const ran = (stage, outcome, head = tip) => { const n = rec('run', 'start', { lane, stage, kind: 'worker', executor: 'fake', worktree: root, base: tip });
+    if (outcome === 'killed') rec('run', 'kill', { why: 'not now', intent: { kind: 'cancelled' } }, n, 'controller'); else rec('run', 'end', { outcome, exit: outcome === 'crash' ? 1 : 0, head, branch }, n); return n; };
   return { follower, land, state, run, tip, rec, ran };
 }
 
@@ -121,6 +122,17 @@ test('one landing run for each DONE: at a tip that only the queue moved, a faile
     assert.ok(b.why.endsWith(`; its ${stage} ${n} ended stopped`), b.why);
     assert.equal((await f.land(none, { tip: B })).why, b.why, `${mode}: the same words at the next pass`);
     assert.equal((await f.land(undefined, { tip: C, done_utc: new Date(Date.now() + 60000).toISOString() })).saved.queued, 'RUN-90', `${mode}: finished again, it may have its next run`);
+  }
+});
+
+// a usage limit or a crash says nothing of the work. Norn queues such a run again, but the next tip's own try withdraws whatever is queued: with the limit counted as this DONE's one run,
+// nobody was asked any more
+test('a landing run that was cut off is no answer, the next tip asks again; one that somebody killed is', async () => {
+  for (const [end, asks] of [['limit', true], ['crash', true], ['killed', false]]) {
+    const f = fixture('red'); let asked = 0;
+    await f.land(); f.ran('MERGE', end);
+    const { saved } = await f.land(() => (asked++, queuedRun('RUN-91')), { tip: 'b'.repeat(40) });
+    assert.deepEqual([asked, saved.queued], asks ? [1, 'RUN-91'] : [0, null], end);
   }
 });
 
