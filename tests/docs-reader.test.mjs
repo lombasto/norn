@@ -263,6 +263,7 @@ test('S5: "Curate this file" in the head; Norn\'s prompts and home files say so 
   const own = head({ ...SECT, id: 's1' });
   assert.match(own, /<button class="ghost" id="doc-curate" data-act="doc-curate" data-file="s1" title="a read-only fixer run drafts this file[^"]*whole change by your rulings; you apply or discard its one card in Slop">Curate this file<\/button><\/div>$/);
   assert.match(head({ ...SECT, key: 'doc-0' }), /data-act="doc-curate" data-file="doc-0"/, 'a project doc');
+  assert.deepEqual([1, 2, 1200].map(lines => head({ ...SECT, lines }).match(/[\d,]+ lines?\b/)?.[0]), ['1 line', '2 lines', '1,200 lines']);
   for (const [flag, says] of [['norn_file', "one of Norn's prompts"], ['machine_only', 'your own home file'], ['generated', 'a role file Norn generates']]) {
     const h = head({ ...SECT, id: 's1', [flag]: true });
     assert.match(h, /data-act="doc-curate" data-file="s1" data-tap="1"/, `${flag}: the tap is his own`);
