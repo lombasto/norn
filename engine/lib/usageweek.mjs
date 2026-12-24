@@ -71,7 +71,7 @@ function txHead(file, cache) {
  * The ONE cell sum (PLAN-effort 3.4: dyn-effort S4's `norn pick --report` calls it, no second sum). facts: one per run, as usageWeek builds
  * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (its project's and its round's id | null), turns (the
  * requests of its own thread, no subagent's; null: not known), main_read (the cache reads of those), effort_ran, churn (null: not read) }); keyOf(fact) -> a plain object.
- * -> [{ key, runs, running, pieces (runcount.mjs: a hand-off chain inside the cell is one),
+ * -> [{ key, runs, running, pieces (runcount.mjs: runs of the cell that continue one another are one),
  * tokens, usd (null: none of its runs was measured), pct, other_tokens, turns, turns_med, turns_max (of the runs whose turns are known; null none), ctx_mean (the cache reads
  * of those turns / their number), churn (its facts' summed; null: none read), outcomes, merged, per_done ($ of
  * all its runs / its done runs), per_merged, families, effort_differs }] in first-seen order

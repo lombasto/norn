@@ -307,7 +307,7 @@ export function formatSavings(s) {
     }
     if (one) out.push(`  ${plural(one, 'unit')} of one session: ${NONE}`);
     const c = p.counts, ref = Object.entries(c.refused).map(([w, n]) => `${n} ${w}`).join(', '), ru = Object.entries(c.alarms.ruled).map(([w, n]) => `${n} ${w}`).join(', ');
-    out.push(`  counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${ref || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${c.alarms.raised} usage alarms${ru ? ` (rulings: ${ru})` : ''} · ${c.pieces} pieces of work, ${c.chained} continued by hand-off`, '');
+    out.push(`  counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${ref || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${c.alarms.raised} usage alarms${ru ? ` (rulings: ${ru})` : ''} · ${c.pieces} pieces of work, ${c.chained} continued in a later run`, '');
   }
   out.push(`how this is estimated: ${s.method}`);
   return out.join('\n');

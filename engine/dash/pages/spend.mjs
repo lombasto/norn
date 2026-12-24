@@ -276,7 +276,7 @@ function savedLine(s) {
 }
 function counted(c) {
   const kv = o => Object.entries(o).map(([w, n]) => `${n} ${w}`).join(', '), ruled = kv(c.alarms.ruled);
-  return `Counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${kv(c.refused) || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${plural(c.alarms.raised, 'usage alarm')}${ruled ? ` (rulings: ${ruled})` : ''} · ${plural(c.pieces, 'piece')} of work, ${c.chained} continued by hand-off`;
+  return `Counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${kv(c.refused) || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${plural(c.alarms.raised, 'usage alarm')}${ruled ? ` (rulings: ${ruled})` : ''} · ${plural(c.pieces, 'piece')} of work, ${c.chained} continued in a later run`;
 }
 // the Saved view: the sentence, four figures (the base .subsum grid: 2 x 2 on a phone), the what-if as ONE labelled sentence (no saving Norn
 // made: NOTES-S1 Open), the lane and stage table largest saving first (stacked rows on a phone), the counts, how this is estimated

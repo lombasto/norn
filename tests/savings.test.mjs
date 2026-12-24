@@ -124,7 +124,7 @@ test('`net` = `saved` - check-in cost, negative shown as it is', () => {
   close(p.checkins.usd, (40 + 20000 + 4000000) / 1e6); assert.equal(p.checkins.ticks, 1);
   for (const k of ['low', 'central', 'high']) close(p.net[k], p.saved[k] - p.checkins.usd, k);
   assert.ok(p.net.central < 0);
-  assert.match(formatSavings(s), /check-ins cost \$4\.02 \(1\) · net about -\$4 \(/);
+  assert.match(formatSavings(s), /check-ins cost \$4\.02 \(1\) · net about -\$4 \([^]* · 2 pieces of work, 1 continued in a later run\n/);
   assert.deepEqual(p.counts, { pieces: 2, chained: 1, auto_resumes: 1, refused: { cap: 1 }, slop_resumes: 0, orders: { no_new_step: 1, handoff: 0 }, alarms: { raised: 1, ruled: { mail: 1 } } });
 });
 
