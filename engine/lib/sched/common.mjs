@@ -39,11 +39,13 @@ const readOwner = f => (o, io = realIo) => ownerOf(io.read ? io.read(f(o)) : nul
 export { readOwner };
 // the scheduled command of a job (o.job): one tick over every project in machine.json (the default), or one beat (norn beat)
 export const jobArgv = o => [o.node, `${o.meta}/engine/bin/norn.mjs`, ...(o.job === 'beat' ? ['beat'] : ['tick', '--reason', 'schedule'])];
+// a step that ends in `|| true` may fail: the shell's own words, so the line norn sched show prints is the one to type
+export const MAY_FAIL = ['||', 'true'];
 export function steps(list, io) {
   for (const c of list) {
     if (c[0] === 'rm') { io.rm(c[1]); continue; }
-    const r = io.run(c[0], c.slice(1));
-    if (r.status !== 0) throw new Error(`${c.join(' ')} -> exit ${r.status}: ${String(r.stderr || '').trim()}`);
+    const may = c.at(-2) === MAY_FAIL[0], r = io.run(c[0], c.slice(1, may ? -2 : undefined));
+    if (r.status !== 0 && !may) throw new Error(`${c.join(' ')} -> exit ${r.status}: ${String(r.stderr || '').trim()}`);
   }
 }
 // default install = write the files, run the install steps; remove = the remove steps

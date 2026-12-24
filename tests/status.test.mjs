@@ -315,6 +315,25 @@ test('scheduler install / remove go through the injected runner (cron keeps fore
   assert.ok(calls.includes('systemctl --user enable --now norn-tick.timer') && calls.includes('systemctl --user disable --now norn-tick.timer'));
 });
 
+// INJECTED CALLS ONLY (no macOS machine). launchctl as its manual says: a job that is loaded stays as it is under a second load, with exit 0
+const launchd = ({ miss = 0 } = {}) => {   // miss: the exit code of an unload with nothing to unload
+  const files = {}, loaded = {}, minutes = f => Number(files[f].match(/<key>StartInterval<\/key><integer>(\d+)</)[1]) / 60;
+  return { files, loaded, io: { write: (f, c) => { files[f] = c; }, rm: f => { delete files[f]; }, exists: f => f in files, read: f => files[f] ?? null,
+    run: (cmd, args) => { const f = args.at(-1), job = path.posix.basename(f, '.plist'), had = job in loaded;
+      if (args[0] === 'list') return { status: had ? 0 : 113, stdout: '' };
+      if (args[0] === 'unload') { delete loaded[job]; return { status: had ? 0 : miss, stdout: '', stderr: '' }; }
+      if (!had) loaded[job] = minutes(f);
+      return { status: 0, stdout: '' }; } } };
+};
+test('macOS (injected calls only): an install over a loaded job unloads it first, so the new interval is in force at once; a first install has nothing to unload and goes through', () => {
+  const a = adapterFor('launchd');
+  for (const miss of [0, 5]) {
+    const m = launchd({ miss });
+    a.install(SCHED, m.io); assert.deepEqual(m.loaded, { 'norn-tick': 15 }, `first install, unload exits ${miss}`);
+    a.install({ ...SCHED, interval_min: 30 }, m.io); assert.deepEqual(m.loaded, { 'norn-tick': 30 }, 'the loaded job runs at the new interval');
+  }
+});
+
 test('status: CI main line from gh run list, cached 10 min, a gh failure reads unknown', () => {
   const t = tmp('meta-ci-');
   const now = new Date('2026-11-08T12:00:00Z');
