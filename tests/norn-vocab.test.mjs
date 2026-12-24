@@ -15,7 +15,7 @@ test('the Norn look: no Norn name in the bar or More; the three Norns on the sta
   }
   assert.deepEqual([...BAR.map(b => b[0]), ...MORE.flatMap(([, ids]) => ids), COG], TABS.map(t => t[0]), 'the bar + More + the cog order is the page order');
   const s = { now: '2026-11-17T00:00:00Z', needs_you: 1, running: 1, usage: { weeklyUsed: 40, weeklyStopPct: 95 },
-    strip: { landed_today: 2, parked: 0, queued: 3 }, checkin: { every_min: 30, next: '2026-11-17T00:30:00Z' } };
+    strip: { landed_today: 2, parked: 0, queued: 3 }, checkin: { run: null, due: null } };
   const h = renderStatus(s, { look: 'norn', project: 'x', now: Date.parse(s.now) });
   for (const [tone, name] of [['urd', 'Urd'], ['verd', 'Verdandi'], ['skuld', 'Skuld']]) assert.ok(h.includes(`<span class="np tone-${tone}"><b>${name}</b>`), name);
   assert.match(h, /tone-verd[^]*href="\?project=x&amp;tab=runs"/); assert.match(h, /tone-skuld[^]*data-act="cw-panel"/);   // questions are answered in the controller window's panel (DEC-a-903)

@@ -396,7 +396,7 @@ test('S6 (j) a check-in that crashes is run again on the first member left: fall
   const { readGate, noteCheckin } = await import('../engine/lib/gate.mjs');
   const d = sandbox();
   const id = ckRun(d, 'mode: crash\n', [seat(d, 'm-two', 'mode: done\n'), seat(d, 'm-three', 'mode: done\n')]);
-  noteCheckin(d.state, { run: id, start: loadState(d.state).items[id].created, live: { band: 1 }, budget: { max_codex: 2 }, forced: true, quiet_n: 1, mail: ['mail:MAIL-1'] });
+  noteCheckin(d.state, { run: id, start: loadState(d.state).items[id].created, live: { band: 1 }, budget: { max_codex: 2 }, forced: true, quiet_n: 1, mail: ['mail:MAIL-1'], due: '2030-01-10T13:00:00.000Z' });
   assert.equal((await d.end(id)).data.outcome, 'crash');
   const fb = await reRunOf(d, id);
   assert.equal(fb.data.kind, 'checkin'); assert.equal(fb.data.model, 'm-two');
@@ -404,7 +404,7 @@ test('S6 (j) a check-in that crashes is run again on the first member left: fall
   assert.deepEqual(spec.seats_left.map(s => s.model), ['m-three']);
   assert.equal((await d.end(fb.id)).data.outcome, 'done');
   const g = readGate(d.state);
-  assert.equal(g.run, fb.id); assert.deepEqual(g.live, { band: 1 }); assert.deepEqual(g.caps, { max_codex: 2 }); assert.equal(g.quiet_n, 1); assert.deepEqual(g.mail, ['mail:MAIL-1']);
+  assert.equal(g.run, fb.id); assert.deepEqual(g.live, { band: 1 }); assert.deepEqual(g.caps, { max_codex: 2 }); assert.equal(g.quiet_n, 1); assert.deepEqual(g.mail, ['mail:MAIL-1']); assert.equal(g.last.due, '2030-01-10T13:00:00.000Z');
   assert.equal(reRuns(d, fb.id), 0, 'it ended done: no third run');
 });
 

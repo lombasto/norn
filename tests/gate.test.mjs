@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record, loadState, readEvents, recordsFile } from '../engine/lib/records.mjs';
-import { checkinGate, noteCheckin, notePaused, gateFile, actionsOf, bookkeepingIds, endOf, rateBand, wakeClass, GATE_DEFAULTS } from '../engine/lib/gate.mjs';
+import { checkinGate, noteCheckin, noteSkip, notePaused, dueIn, gateFile, actionsOf, bookkeepingIds, endOf, rateBand, wakeClass, GATE_DEFAULTS } from '../engine/lib/gate.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -366,6 +366,20 @@ test('gate: quiet backoff - an idle forced tick doubles the next window (60 -> 1
   assert.equal(gateAt(forcedBase(0).state, 61, { budget: { ...B, checkin_quiet_max_min: 60 } }).run, true);
   assert.equal(gateAt(forcedBase(0).state, 359, { budget: { ...B, checkin_max_quiet_min: 360 } }).run, false, 'NORN-WATCH S2: 360 stays 360');
   assert.match(gateAt(forcedBase(0).state, 361, { budget: { ...B, checkin_max_quiet_min: 360 } }).why, /max quiet 360\)/);
+});
+
+// the dashboard said "next check-in 16:34" at 19:04: the last start + an interval that no tick keeps. The gate names the time itself
+test('gate: every verdict says when the next check-in comes at the latest: a skip the forced one of this quiet window, a check-in the end of its own; a skip that knows none says so', () => {
+  const due = (min, o) => { const d = gateAt(s.state, min, o).due; return d === undefined ? null : (Date.parse(d) - T0) / 60000; }, kept = () => dueIn(fs.readFileSync(gateFile(s.state), 'utf8'));
+  let s = base();
+  assert.deepEqual([due(20), due(59), due(61)], [60, 60, 61 + 60], 'two skips name the same forced one; it runs at 61, the next an hour later');
+  worker(s.state, 30); assert.equal(due(31), 31 + 60, 'a change brings one now');
+  assert.equal(due(31, { budget: { ...B, checkin_gate: false } }), null, 'the gate is off: every tick runs one');
+  s = base(); noteCheckin(s.state, { run: s.c.id, start: new Date(T0).toISOString(), live: LIVE, budget: B, forced: true, quiet_n: 1 });
+  assert.deepEqual([due(100), due(241)], [240, 241 + 240], 'an idle forced one: the window it doubled to');
+  const g = gateAt(s.state, 100); noteSkip(s.state, g.why, g.due); assert.equal(kept(), g.due);
+  noteSkip(s.state, 'no seat is free'); assert.equal(kept(), null);
+  assert.deepEqual(['', '{ "last": ', '{}'].map(dueIn), [null, null, null], 'no file, a torn one, one of an older Norn');
 });
 
 test('tick: the gate\'s forced / quiet_n reach the next baseline (gate.json)', async () => {

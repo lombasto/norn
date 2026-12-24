@@ -119,7 +119,9 @@ function fields(s, ctx) {
   // rate-override S3 (DEC-b-200): a lift in force keeps the measured rate and says until when the hold is lifted (who: the Pause menu)
   const usage = u.billing?.type === 'api' ? esc(u.billing.label ?? 'API billing')
     : `usage <b>${pct(u.weeklyUsed)}</b>${besideWeekly(u.models)} of ${pct(u.weeklyStopPct, 0)}${fin(u.rate) ? ` · ${u.rate.toFixed(2)} %/h of ${fin(u.cap) ? u.cap.toFixed(2) : '-'}` : ''}${u.lift ? ` · hold lifted until <b>${esc(fmtTime(u.lift.until, ctx.now))}</b>` : ''}`;
-  const checkin = s.pause?.checkins ? 'check-ins paused' : ck.next ? `next check-in <b>${esc(fmtTime(ck.next, ctx.now))}</b>` : fin(ck.every_min) ? `check-in every ${int(ck.every_min)} min` : 'next check-in -';
+  // due: the latest time (a change brings one at the next tick); past = no tick has come since
+  const due = ck.due ? `<b>${esc(fmtTime(ck.due, ctx.now))}</b>` : null;
+  const checkin = s.pause?.checkins ? 'check-ins paused' : ck.run ? 'check-in <b>running</b>' : !due ? 'next check-in: not known yet' : Date.parse(ck.due) > ctx.now ? `next check-in by ${due}` : `check-in due since ${due}`;
   // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)
   const m = s.slop, turn = fin(m?.delta) && Math.round(m.delta) ? ` ${m.delta > 0 ? '↑' : '↓'}${int(Math.abs(Math.round(m.delta)))}` : '';
   return { running: `${who}<b>${int(s.running)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,

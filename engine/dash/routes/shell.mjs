@@ -28,6 +28,7 @@ import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
 import { shapeWaits } from '../../lib/runasks.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
+import { gateFile, dueIn } from '../../lib/gate.mjs';
 import { LIFT_MIN } from '../../lib/ratelift.mjs';
 
 // model-limits S2e: the reading's model readings ({ family, label, pct, stale (S7e: rated off an older week's calibration; true only) }: STATUS's
@@ -60,33 +61,34 @@ export default cx => {
       guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
   }
   // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed today (deliverables.mjs landedSince),
-  // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the next check-in (the last check-in's
-  // start + the cadence; null = not known). lane-state S5: running and parked are counted from the lanes' states (laneCounts over
+  // Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the check-in (run: one that runs now; due: the latest
+  // time of the next, as the last tick left it in the gate file; null = not known). It was the last start + the interval in the settings,
+  // which no tick keeps: a project where nothing changes gets none, and its strip named a time hours past. lane-state S5: running and
+  // parked are counted from the lanes' states (laneCounts over
   // lanesState, the kept answer the Lanes rows read: no row is built) - the lane records' own "parked" counted a lane
   // that runs or has landed since, and the old Overview counted its table's runs where the strip counted lanes
   // strip-speed S1 (RM-b-82): a project's item counts once per fold - st(p) is a new object after any append (the store's memo), so a
   // WeakMap on it never answers from before a write; the walk over every item and its history was 20 ms of each warm answer
-  const itemCounts = new WeakMap(), evTs = (i, ev) => { for (let k = i.history.length - 1; k >= 0; k--) if (i.history[k].ev === ev) return i.history[k].ts ?? null; return null; };
+  const itemCounts = new WeakMap();
   function countsOf(p) {
     const s = st(p); let c = itemCounts.get(s); if (c) return c;
     c = { questions: 0, queued: 0, ck: null };
     for (const i of Object.values(s.items)) {
       if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
       else if (i.kind === 'run') {
-        if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!c.ck || t > c.ck)) c.ck = t; continue; }
+        if (i.data.kind === 'checkin') { if (i.state === 'running') c.ck = i.id; continue; }
         if (i.state === 'queued' && i.data.role !== 'helper') c.queued++;
       }
     }
     itemCounts.set(s, c); return c;
   }
-  function stripOf(ps, m) {
+  async function stripOf(ps) {
     const day = new Date(); day.setHours(0, 0, 0, 0);
     const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), ws = ps.map(worldOf), n = { ...laneCounts(ws.flatMap(w => lanesState(w))), questions: 0, queued: 0 };
-    let ck = null;
-    for (const c of cs) { n.questions += c.questions; n.queued += c.queued; if (c.ck && (!ck || c.ck > ck)) ck = c.ck; }
-    const every = m.policy?.cadence?.checkin_interval_min ?? null;
+    for (const c of cs) { n.questions += c.questions; n.queued += c.queued; }
+    const dues = (await Promise.all(ps.map(p => readA(gateFile(p.state), '')))).map(dueIn).filter(Boolean).sort();
     return { landed_today: ps.reduce((a, p, i) => a + landedSince(Object.values(ws[i].dlvs), runsOf(st(p)), day.getTime()), 0), ...n,
-      checkin: { every_min: every, next: Number.isFinite(every) && ck ? new Date(Date.parse(ck) + every * 60000).toISOString() : null } };
+      checkin: { run: cs.find(c => c.ck)?.ck ?? null, due: dues[0] ?? null } };
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
   // run tree: it took 40-60 s on a big project), the needs-you count (terms.mjs), usage vs the guard and the hourly cap, the next
@@ -102,7 +104,7 @@ export default cx => {
     let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
-    const strip = stripOf(ps, m), names = await homeNamesOf();   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
+    const strip = await stripOf(ps), names = await homeNamesOf();   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs, running, home_names: names,
       model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(names), reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)

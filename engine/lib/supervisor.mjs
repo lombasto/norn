@@ -625,7 +625,7 @@ function fallback(why) {
   logLine(`check-in on ${spec.executor} ${why} -> run again on ${next.executor} ${id}`);
   try {
     const g = readGate(state);
-    if (g?.run === run) noteCheckin(state, { run: id, start: loadState(state).items[id]?.created, live: g.live, budget: g.caps, forced: g.forced, quiet_n: g.quiet_n, mail: g.mail });
+    if (g?.run === run) noteCheckin(state, { run: id, start: loadState(state).items[id]?.created, live: g.live, budget: g.caps, forced: g.forced, quiet_n: g.quiet_n, mail: g.mail, due: g.last?.due });
   } catch (e) { logLine(`gate baseline not moved: ${e.message}`); }
 }
 

@@ -835,7 +835,7 @@ function tickPass(o, g = {}) {
       quiet: fs.existsSync(quietFlag(p)) };
     const gate = checkinGate({ state, budget: B, policy: p.policy, live, probes: gateProbes(p, machine), levelOf: lane => laneLevel(cp, lane), ...(o.now ? { now: o.now() } : {}) });
     if (!gate.run) {
-      noteSkip(state, gate.why);
+      noteSkip(state, gate.why, gate.due);
       tickLog(state, `${tag}: skip: ${gate.why}`);
       return { code: 0, msg: `${tag}: ${s.line}; skip: ${gate.why}` };
     }
@@ -848,7 +848,7 @@ function tickPass(o, g = {}) {
         const args = [META_CMD, 'tick', '--reason', 'debounce', '--at', db.until, ...(p.file ? ['--project', p.file] : []), '--state', state];
         try { (o.spawnTick || (a => spawn(process.execPath, a, { detached: true, stdio: 'ignore', windowsHide: true }).unref()))(args); } catch (e) { tickLog(state, `${tag}: debounce tick failed: ${e.message}`); }
       }
-      noteSkip(state, why); tickLog(state, `${tag}: skip: ${why}`);
+      noteSkip(state, why, db.until); tickLog(state, `${tag}: skip: ${why}`);
       return { code: 0, msg: `${tag}: ${s.line}; skip: ${why}` };
     }
     // CHECKIN-V2 piece 2 (GT-3 ruling): a MINOR wake runs the reduced prompt on checkin_minor_model / _effort ('' = the full tick)
@@ -871,7 +871,8 @@ function tickPass(o, g = {}) {
       ...(o.hbMs ? { hbMs: o.hbMs } : {}), staleMs,
     });
     fs.writeFileSync(path.join(state, 'last-tick.txt'), start);
-    noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail });
+    noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail,
+      due: gate.due ?? (machine.scheduler?.interval_min > 0 ? new Date(nowMs + machine.scheduler.interval_min * 60000).toISOString() : null) });   // the gate is off: the next tick runs one
     const msg = `check-in ${r.run} ${executor} ${model} ${effort} supervisor pid ${r.pid} (gate: ${gate.cls ? gate.cls + ' ' : ''}${gate.why})${passed.length ? ` (passed over ${passed.map(x => `${x.name}: ${x.why}`).join('; ')})` : ''}`;
     tickLog(state, `${tag}: ${msg}`);
     return { code: 0, msg: `${tag}: ${s.line}; ${msg}` };

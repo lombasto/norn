@@ -17,7 +17,7 @@ window's bar carries the one needs-you count. The strip's needs count and slow w
 `question`, the act `cw-panel`), and a MAIL chip opens Records with Mail on. A page with views (Slop, Context, Tests) shows its view switch on its own title
 line, never as a row under the bar. One run URL: `?tab=runs&run=RUN-n` opens that run's feed; every Feed link goes there.
 The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree) shows the page's
-running count (its cap, reserve and merge slot are the Workers box's, never repeated), usage vs the weekly guard and the hourly cap, the next check-in and the needs-you count; in the norn look as the three Norns.
+running count (its cap, reserve and merge slot are the Workers box's, never repeated), usage vs the weekly guard and the hourly cap, the next check-in (its latest time, as the last tick's gate said: a change brings it sooner) and the needs-you count; in the norn look as the three Norns.
 The bar paints from the static page list before any fetch. `ui.mjs` registers each page in `PAGES` with its loader, renderer,
 stream keys, project scope and any page query, selection and action handlers. `shell.mjs` derives `PAGE_KEYS` and builds the
 counted action table (`pageActions` rejects duplicate names). A `pulse` refreshes the strip only; a record refetches the open
