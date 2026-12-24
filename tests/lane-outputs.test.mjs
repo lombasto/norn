@@ -265,7 +265,7 @@ test('applyRulings: an answered ask that names a stage brief is written into the
 // ---------- the dashboard's parts ----------
 test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; fileViewer per kind', () => {
   const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: { ...ownerSummary(NOTES), file: 'NOTES-S1.md', at: '2026-11-19T09:00:00Z', run: 'RUN-1' }, status_line: 'last line', cutoff: ['Measure'],
-    plan: { run: 'RUN-1', title: 'Decide: audit plan', open: 1, stages: [{ key: 'S1', title: 'outputs', where: 'on the roadmap as RM-40, horizon next', by: 'dashboard', at: '2026-11-19T10:00:00Z' }] },
+    plan: { run: 'RUN-1', title: 'Plan of audit', open: 1, stages: [{ key: 'S1', title: 'outputs', where: 'on the roadmap as RM-40, horizon next', by: 'dashboard', at: '2026-11-19T10:00:00Z' }] },
     asks: [{ id: 'Q-3', title: 'audit: S1', open: false, state: 'answered', answer: { choice: 'default', text: 'details', by: 'owner', at: '2026-11-19T11:00:00Z' } }],
     prs: [{ number: 12, url: 'https://github.com/o/r/pull/12', state: 'merged', merged_at: '2026-11-19T12:00:00Z', dlv: 'DLV-1', branch: 'norn/audit' }],
     outputs: [{ group: 'report', label: 'Report', files: [{ rel: 'AUDIT.md', path: '/s/notes/audit/AUDIT.md', size: 2048, mtime: '2026-11-19T09:00:00Z', run: 'RUN-1' }] }], written: [] };
