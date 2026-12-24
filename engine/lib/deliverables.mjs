@@ -447,7 +447,7 @@ export function handDeliverable(stateDir, { repo, branch, tip, title = null, bri
 
 // the merge rehearsal in a few words (META-DLV-R2): clean | conflict: a, b, c +n | '' (none: merged, or git failed)
 // MERGE-FIRST (4): the merge backlog = the finished work not on its way to main yet - DONE, not merged, open (not parked, not
-// superseded) and no PR opened. The Lanes, Plan and Overview pages show it; over policy.merge.backlog_max the digest tells the check-in
+// superseded) and no PR opened. The Lanes page and norn plan show it; over policy.merge.backlog_max the digest tells the check-in
 // to land work before it starts new lanes (digest row 0c).
 /** -> { n, oldest_h, ids, max, over (n > max), text ("done, not merged: 4 (oldest 13h)": the one count every page shows) }; max = backlogMax(policy) */
 export function mergeBacklog(rows = [], { now = Date.now(), max = POLICY_DEFAULTS.merge.backlog_max } = {}) {

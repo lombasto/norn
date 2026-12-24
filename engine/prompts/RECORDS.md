@@ -101,7 +101,7 @@ expires by age. A timestamped anonymous marker expires after 10 s. Reapers seria
 While holding the lock, append one line with
 fsync; regenerate views atomically (temp + rename, the dashboard's `atomic()` today). A view whose hash differs from the last
 generated hash is NOT overwritten: the dashboard Inbox shows it as a needs-you item ("Let Norn take it back" = a .bak of the hand
-text, then regenerated; "Keep my version" = recorded in views/kept.json, never overwritten). Every tick renders the views again too
-(an order runs out with the day, an item turns idle) and writes a view only when its text differs.
+text, then regenerated; "Keep my version" = recorded in views/kept.json, never overwritten). A tick renders the views again too, unless
+everything is paused or a check-in runs (an order runs out with the day, an item turns idle), and writes a view only when its text differs.
 
 Never hand-edit a generated view; never infer state from prose.

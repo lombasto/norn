@@ -1,7 +1,7 @@
 // The run RESULT (gap #3): the ONLY source of a worker run's outcome. Each run has its own directory <state>/results/RUN-n/ (the
 // supervisor passes it as META_RESULT_DIR and the file as META_RESULT, and makes it writable for a sandboxed executor); the worker
 // writes it with `norn done`: result.json { run, outcome done | stopped | handoff, why (stopped), summary?, look? (done: the picture proof
-// of a look item, META-CATCH S2: an absolute image path), checklist? { done, total, not_done, not_stated } (lane-state S4a: what the
+// of a look item, META-CATCH S2: an absolute image path), stated? { done, total, not_done, not_stated } (lane-state S4a: what the
 // run's notes state of its brief's checklist at this moment - the run's end record keeps it, so its count is never read from notes a
 // later stage wrote into), at } and, for a hand-off,
 // HANDOFF.md (the text the auto-resume hands the next run). A run that wrote no result ends `no-result`: nothing is inferred from its
