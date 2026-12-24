@@ -26,7 +26,7 @@ import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
-import { answerOf, carries, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
+import { answerOf, carries, lastEv, mergeLatch, mergeRounds, ownSays } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { isWork } from './gate.mjs';
 import { intentWords } from './stopintent.mjs';
@@ -123,16 +123,15 @@ function heirOf(r, ix) {
 const namedOf = (r, ix) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWork(x.data)).map(x => became(x, ix)).find(Boolean) ?? null;
 /** the run that went on with r's work: the one that took its place, or - r left nothing behind (empty) - the one its review names; null: none */
 export const wentOnAs = (r, items, empty) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (empty ? namedOf(r, ix) : null); };
-// the pull request a merge or resolve run was for, by its deliverable; null: another kind of stage, or none on record
-const mergedPr = (r, dlvs) => (carries(r.data?.stage) ? answerOf(r, dlvsOf(dlvs, r.data.lane))?.pr.n ?? null : null);
+// did the lane's work land between the starts of a and b? Then two merge runs are of two pieces of work. Their PR numbers do not tell: a run whose branch has one open opens none
+const landedBetween = (a, b, dlvs) => dlvsOf(dlvs, a.data.lane).some(d => mergeRounds(d).some(m => Date.parse(m.merged_at) > Date.parse(a.created) && Date.parse(m.merged_at) < Date.parse(b.created)));
 function followedOf(r, ix, dlvs) {
   const goesOn = (kind, how, x) => ({ kind, id: x.id, outcome: x.end?.outcome ?? x.state, words: `${how} by ${x.id} (${x.end?.outcome ?? x.state})` });
   const heir = heirOf(r, ix), by = endEv(r)?.data?.intent;
   if (heir) return goesOn(heir.kind, heir.kind, heir.x);
   const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWork(x.data)).map(x => became(x, ix)).find(Boolean) : null;
-  // every merge run of a lane has one stage name: RUN-1922 opened PR #321 and read "followed by RUN-1949", which opened #328
-  const pr = later && mergedPr(r, dlvs), to = pr && mergedPr(later, dlvs);
-  if (later && !(to && pr !== to)) return goesOn('later', 'followed', later);
+  // every merge run of a lane has one stage name: RUN-1922 took PR #321 to main and read "followed by RUN-1949", the merge of #328
+  if (later && !(carries(r.data.stage) && landedBetween(r, later, dlvs))) return goesOn('later', 'followed', later);
   const ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
   if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}` };
   if (r.landed) return { kind: 'landed', id: null, outcome: null, words: `ruled landed: ${r.landed.why ?? ''}`.trim() };
