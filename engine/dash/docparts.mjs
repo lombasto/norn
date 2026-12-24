@@ -115,20 +115,21 @@ function coldOf(h, row) {
   const s = ss.filter(x => x[0] <= h.line).at(-1); return !s || s[3] === null || s[3] === undefined ? null : s[3] === 1;
 }
 const baseOf = p => String(p ?? '').replace(/\\/g, '/').split('/').at(-1);
+// a rule's guarantor in one word: on when one of its checks is, else the state nearest to it that one of them has
+const ruleState = ids => ['on', 'watch', 'off', 'gone'].find(s => ids.some(i => guarantorState(i) === s));
+// a register row's guarantor (g); needs = the kind of check it names with no check yet (it read "hook · off", as if a hook were switched off)
+const guarOf = reg => (reg?.ids?.length ? { g: { kind: reg.guarantor.kind, ids: reg.ids.map(i => i.id), state: ruleState(reg.ids) } } : reg?.guarantor?.kind ? { needs: reg.guarantor.kind } : reg ? { propose: true } : {});
 /** one ledger rule -> its Rules row (compact: 300 of them stay under the `other` budget's 100 kB, so a field at its default is left out -
  * g / found / tokens_day / cold null, breaks 0 or not measured, said 0, homes 1). H6c: propose = a register row with no guarantor (the
- * one row `norn register propose` takes: an unregistered R- rule has no row to propose for); needs = the kind of check its register row names
- * with no check yet (it read "hook · off", as if a hook were switched off) */
+ * one row `norn register propose` takes: an unregistered R- rule has no row to propose for) */
 function ruleRow(r, byId) {
   const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
   const t = String(r.text ?? ''), reg = r.register, homes = (r.homes || []).length || 1, cold = coldOf(h, row);
   return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
-    deliver: deliverOf(h, row, byId), ...(reg?.ids?.length ? { g: { kind: reg.guarantor.kind, ids: reg.ids.map(i => i.id), state: ruleState(reg.ids) } } : reg?.guarantor?.kind ? { needs: reg.guarantor.kind } : reg ? { propose: true } : {}),
+    deliver: deliverOf(h, row, byId), ...guarOf(reg),
     ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
     ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(r.breaks > 0 ? { breaks: r.breaks } : {}) };
 }
-// a rule's guarantor in one word: on when one of its checks is, else the state nearest to it that one of them has
-const ruleState = ids => ['on', 'watch', 'off', 'gone'].find(s => ids.some(i => guarantorState(i) === s));
 const costlyIds = rs => new Set(rs.filter(r => r.tokens_day > 0).sort((a, b) => b.tokens_day - a.tokens_day).slice(0, COSTLY_N).map(r => r.id));
 /** the rows of one filter chip: unchecked (no guarantor that is on), broken lately (a break in 30 days, the ledger's breaks join), costly (the COSTLY_N most tokens
  * per day), cold (its section cold); all = every row */

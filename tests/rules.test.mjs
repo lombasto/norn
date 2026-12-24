@@ -12,9 +12,8 @@ import { instructionsView } from '../engine/lib/instructions.mjs';
 import { repeats, onceTracked } from '../engine/lib/rules.mjs';
 import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { rulesPart, docsList } from '../engine/dash/docparts.mjs';
+import { rulesPart, docsList, guarantorsPart } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
-import { guarantorsPart } from '../engine/dash/docparts.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 after(cleanTmp);
