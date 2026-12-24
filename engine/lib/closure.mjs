@@ -10,9 +10,10 @@
 //   dropped           a drop ruling (the run event `drop`), or its deliverable dropped or superseded                    ring, muted
 //   closed            ruled landed, its deliverable merged (not reverted since), or closed by the scan (below)           check in a ring, green
 //   lost              own commits exist and are on no branch (a reset, a deleted branch)                                 triangle, red
-//   off-main          own commits not on main, no PR / run / pushed deliverable has them, no drop ruling                        triangle, red
+//   off-main          own commits not on main, no open PR / run / pushed deliverable has them, no drop ruling; or reverted there   triangle, red
 //   carried           own commits not on main, something carries them (a live run on the lane / worktree, an open PR,   arrow in a ring, blue
-//                     a deliverable awaiting merge whose branch origin has, a later run whose start chains from this run's end commit)
+//                     a deliverable whose branch origin has: awaiting its merge, or held back - then the words say it is parked or refused, and why -
+//                     a later run whose start chains from this run's end commit)
 //   waits-for-review  ended without DONE, no acted review, its lane not archived, its work not on main (branches.mjs runOnMain)   words only
 //   closed            made no commit (of its own), or all own commits on main; reviewed, DONE or landed; no dirt         check in a ring, green
 //   unknown           no start commit recorded (or no git facts for it yet): what closed would be, never green          words only
@@ -26,7 +27,7 @@ import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
-import { answerOf, carries, landedBetween, lastEv, mergeLatch, ownSays } from './dlvmerge.mjs';
+import { answerOf, carries, landedBetween, lastEv, mergeLatch, ownSays, prWaits, wontLand } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { isWork } from './gate.mjs';
 import { intentWords } from './stopintent.mjs';
@@ -73,7 +74,7 @@ const whyOf = r => { const h = endEv(r); return h ? { ev: h.ev, by: h.by ?? null
 // dash-speed S1a: the records indexed once per items object, so a closure per lane and per run is a few Map lookups, not a scan of every
 // record (O(lanes x items) made /api/lanes take seconds). Keyed by the object itself: the records fold makes a new one on every change.
 // Each list keeps the order its old filter + stable sort gave: the original order inside one id number.
-const INDEX = new WeakMap(), FACTS = new WeakMap(), ROWS = new WeakMap(), DLVS = new WeakMap();
+const INDEX = new WeakMap(), FACTS = new WeakMap(), ROWS = new WeakMap(), DLVS = new WeakMap(), REVERTS = new WeakMap();
 const push = (m, k, r) => (m.get(k) || m.set(k, []).get(k)).push(r);
 const firstBy = (xs, f) => { const m = new Map(); xs.forEach((x, i) => { const k = f(x); if (k !== undefined && !m.has(k)) m.set(k, [i, x]); }); return m; };
 function indexOf(items) {
@@ -101,6 +102,8 @@ const citedOf = (ix, ctx) => ctx.cited || (ix.cited ??= actedOn(ix.all));
 const wtsOf = facts => { const ws = facts?.worktrees || []; if (!FACTS.has(ws)) FACTS.set(ws, firstBy(ws, w => key(w.path))); return FACTS.get(ws); };
 /** the deliverables of a lane, oldest first (answerOf's order) */
 const dlvsOf = (dlvs, lane) => { const ds = dlvs || []; if (!DLVS.has(ds)) { const m = new Map(); for (const d of ds) if (d.data?.lane) push(m, d.data.lane, d); m.forEach(xs => xs.sort((a, b) => idNum(a.id) - idNum(b.id))); DLVS.set(ds, m); } return DLVS.get(ds).get(lane) ?? []; };
+/** a merge of the lane was reverted: there alone may commits that git finds on main (its ancestry says yes after a revert too) be off it again */
+const reverts = (dlvs, lane) => { const ds = dlvs || []; if (!REVERTS.has(ds)) REVERTS.set(ds, new Set(ds.filter(d => d.history.some(h => h.ev === 'revert')).map(d => d.data?.lane))); return REVERTS.get(ds).has(lane); };
 /** the deliverable that answers for run r (dlvmerge.mjs answerOf), asked with its lane's runs as the lane row asks */
 const answerIn = (r, { ix, dlvs, scan }) => answerOf(r, dlvsOf(dlvs, r.data?.lane), { scan, runs: ix.byLane.get(r.data?.lane) ?? [] });
 /** the branch rows by name and by lane name: [index, row] of the first of each */
@@ -123,6 +126,9 @@ function heirOf(r, ix) {
 }
 // the later work run of its lane that its review names: the one that went on, of another stage (RUN-1152 stopped, the check-in queued RUN-1154 and cited it)
 const namedOf = (r, ix, fits = Boolean) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWork(x.data)).map(x => became(x, ix)).find(x => x && fits(x)) ?? null;
+/** run r's n commits off main that nothing carries, in the words of the lane row (lanestate.mjs whereOf) and the Runs page. Owner 2026-12-02 (MAIL-a-558): plain words - what is missing and
+ *  the act, never "nothing carries them". Half a stage waits for its next session: a hand-off its limit stopped read "open a pull request, or drop them" */
+export const uncarried = (r, n) => (r.end?.outcome === 'handoff' ? `${plural(n, 'commit')} on its branch, not on main yet: its next session goes on from them` : `${plural(n, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`);
 /** the run that went on with r's work: the one that took its place, or the one its review names that fits (fits: run -> bool; null: none may, as when r left commits behind); null: none */
 export const wentOnAs = (r, items, fits = null) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (fits && namedOf(r, ix, fits)); };
 function followedOf(r, ix, dlvs, now) {
@@ -156,17 +162,20 @@ const dlvOf = (r, dlvs) => { const b = r.end?.branch, lane = r.data?.lane; retur
 // work-order W5 (PLAN 5.2): a deliverable carries only a branch origin has - the scan's row of it says local when only this machine has
 // it (no row, no scan yet: not known as unpushed). Its push is the run's end's step (lanes.mjs landLane), the tick's the sweep
 const unpushed = (d, rows) => !!d?.data?.branch && rowsOf(rows).name.get(d.data.branch)?.[1]?.where === 'local';
-// what carries own commits that are not on main: a live run on the lane / worktree; an open PR; a pushed deliverable awaiting merge; a
-// later run whose start commit chains from this run's end commit (the records' base -> end.head chain: no git here)
-function carrierOf(r, { ix, branch, dlvs, live, rows, scan }) {
+// what carries own commits that are not on main: a live run on the lane / worktree; the deliverable that has them (a: the one that answers for r, else the lane's newest), as the lane row
+// asks it (lanestate.mjs keptOf, prWaits): held back, by its open PR, or awaiting its merge; a later run whose start commit chains from this run's end commit (the records' base ->
+// end.head chain: no git here). A PR closed without a merge carries nothing -> { kind, id, words } | { id: null, words: why nothing does } | null
+function carrierOf(r, { ix, a, branch, dlvs, live, rows, pr_rows }) {
   const lane = r.data?.lane, wt = wkOf(ix, r), rn = numOf(ix, r);
   // the newest live run on its lane or worktree (both lists newest first; a tie in id number goes to the earlier record)
   const lv = [...(lane ? ix.byLane.get(lane) || [] : []), ...(wt ? ix.byWt.get(wt) || [] : [])].filter(x => x.id !== r.id && isLive(x, live))
     .reduce((a, x) => (!a || ix.num.get(x) > ix.num.get(a) || (ix.num.get(x) === ix.num.get(a) && ix.pos.get(x) < ix.pos.get(a)) ? x : a), null);
   if (lv) return { kind: 'run', id: lv.id, words: `${lv.id} (${lv.state}) works on them` };
-  const a = answerIn(r, { ix, dlvs, scan }), pr = branch?.pr?.state === 'open' ? branch.pr.number : a && !a.merged && !a.dropped ? a.pr.n : null;
+  const mine = a && !a.merged && !a.dropped ? a : null, d = mine?.d ?? dlvOf(r, dlvs), no = d && wontLand(d);
+  if (no) return { kind: 'deliverable', id: d.id, words: `${d.id} is ${no.kind}: ${no.why ?? 'no reason given'}` };
+  const p = pr_rows?.[d?.id], shut = p?.state === 'closed' ? p.number : null, pr = [branch?.pr?.state === 'open' ? branch.pr.number : null, mine?.pr.n].find(n => n != null && n !== shut);
   if (pr != null) return { kind: 'pr', id: pr, words: `pull request #${pr} is open for them` };
-  const d = dlvOf(r, dlvs);
+  if (shut != null) return { id: null, words: `PR #${shut}${prWaits(p).what}` };
   if (d && !unpushed(d, rows)) return { kind: 'deliverable', id: d.id, words: `${d.id} waits for its merge` };
   let head = r.end?.head, by = null;
   for (const x of ix.endedAsc) if (ix.num.get(x) > rn && head && x.data?.base === head && x.end?.head) { by = x; head = x.end.head; }
@@ -175,13 +184,12 @@ function carrierOf(r, { ix, branch, dlvs, live, rows, scan }) {
 
 /**
  * runClosure(run, { items (loadState().items, object or array), facts (branches.json), rows (branchesView rows), dlvs (deliverable records),
- * now, live (Set of live run ids, optional: a running / queued record counts as live anyway), cited (actedOn(items), optional), home
- * (homeOf(state); null = a solo dir) }) ->
+ * pr_rows (GitHub's answers for their PRs: deliverables.mjs prRows), now, live (Set of live run ids, optional: a running / queued record counts as live anyway), cited (actedOn(items),
+ * optional), home (homeOf(state); null = a solo dir) }) ->
  * { state, mark, words, why, reviewed, followed, own, branch, detached (its end names a commit and no branch: a merge run's worktree; false
  * beside a null branch: none on record), worktree, carried_by, checked_at } | null (the run has not ended).
  */
-const NO_CARRIER = 'no pull request, no run - open a pull request, or drop them';
-export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = [], now = Date.now(), live = null, cited = null, home = null } = {}) {
+export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = [], pr_rows = null, now = Date.now(), live = null, cited = null, home = null } = {}) {
   if (!run || !ENDED.includes(run.state)) return null;
   const ix = indexOf(items), rk = reviewKind(run, citedOf(ix, { cited })), rh = lastEv(run, ['review']);
   const reviewed = { kind: rk, by: rh ? rh.run ?? rh.by ?? null : null, refs: run.review?.refs || [] };
@@ -192,26 +200,24 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const liveIn = wtRuns.find(x => isLive(x, live)) || null, newestEnded = wtRuns.find(x => ENDED.includes(x.state));
   const worktree = wk ? { path: run.data.worktree, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null, live: liveIn?.id ?? null } : null;
   const at = Date.parse(facts?.at ?? ''), checked_at = Number.isFinite(at) ? { at: facts.at, age_ms: now - at, stale: now - at > CHECK_STALE_MS } : null;
-  const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { ix, branch: row, dlvs, live, rows, scan: own }) : null;
   const done = run.end?.outcome === 'done', drop = run.drop || null, followed = followedOf(run, ix, dlvs, now);
+  // its deliverable's answer, unless the scan's own is final (its commits on main by name and no merge of the lane reverted, or none made and nothing to review)
+  const onMain = own.on_main === 'yes', a = (onMain && !reverts(dlvs, run.data?.lane)) || madeNone(run, own, rk === 'acted') ? null
+    : answerIn(run, { ix, dlvs, scan: own });
+  const offMain = own.n > 0 && own.on_main === 'no', by = offMain ? carrierOf(run, { ix, a, branch: row, dlvs, live, rows, pr_rows }) : null, carried_by = by?.id != null ? by : null;
   // "nothing followed" is a word for work a badly ended run left open. RUN-2059 ended DONE, RUN-2064 merged it, and its row said it too
   const settled = state => done || ['closed', 'dropped', 'carried'].includes(state);
   const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followed.kind === 'nothing' && settled(state) ? { ...followed, words: '' } : followed, own, branch, detached: !bname && !!run.end?.head, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
   if (run.landed) return out('closed', `ruled landed: ${run.landed.why ?? 'no reason given'}`);
-  // its deliverable's answer, unless the scan's own is final (its commits on main by name, or none made and nothing to review)
-  const a = own.on_main === 'yes' || madeNone(run, own, rk === 'acted') ? null
-    : answerIn(run, { ix, dlvs, scan: own });
   if (a?.reverted) return out('off-main', `${a.pr.n != null ? `PR #${a.pr.n} merged` : 'merged on main'}, then reverted on main (${String(a.reverted.data?.commit ?? '?').slice(0, 7)})`);
   // nothing read of its own commits, and a later run's deliverable: RUN-303, killed 15 s after its start, read "landed as PR #29", the work of RUN-307
-  if (a?.merged) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : own.on_main === 'unknown' && !a.own ? 'its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
-  if (a?.dropped) return out('dropped', a.d.state === 'superseded' ? `${a.d.id} superseded by ${a.dropped.data?.by ?? 'other work'}: ${a.dropped.data?.why ?? 'no reason given'}` : `${a.d.id} dropped: ${a.dropped.data?.why ?? 'no reason given'}`);
+  if (a?.merged && !onMain) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : own.on_main === 'unknown' && !a.own ? 'its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
+  if (a?.dropped && !onMain) return out('dropped', a.d.state === 'superseded' ? `${a.d.id} superseded by ${a.dropped.data?.by ?? 'other work'}: ${a.dropped.data?.why ?? 'no reason given'}` : `${a.d.id} dropped: ${a.dropped.data?.why ?? 'no reason given'}`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
-  // owner 2026-12-02 (MAIL-a-558): plain words - what is missing and the act, never "nothing carries them"
-  const local = offMain && !carried_by ? dlvOf(run, dlvs) : null;
-  if (offMain && !carried_by) return out('off-main', `${plural(own.n, 'commit')} not on main: ${local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : NO_CARRIER}`);
-  if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main: ${carried_by.words}`);
+  const local = offMain && !by ? dlvOf(run, dlvs) : null, why = by?.words ?? (local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : null);
+  if (offMain) return out(carried_by ? 'carried' : 'off-main', why ? `${plural(own.n, 'commit')} not on main: ${why}` : uncarried(run, own.n));
   // merge-credit MC1-r2: work on main (branches.mjs runOnMain, the one answer) landed: nothing to review
   if (!done && rk !== 'acted') {
     const on = runOnMain(facts?.runs?.[run.id], run); if (on) return out('closed', on);

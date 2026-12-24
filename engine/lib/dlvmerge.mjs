@@ -123,6 +123,7 @@ function tookOn(r, runs) {
 /** the deliverable that answers for run r, and where in its history that begins: after the create / done that names r, else at the `pr` event of the PR that r, or a run that took its commits
  *  on, opened (no create / done names a stopped stage), else after the done that names the nearest later run -> { d, at (an index of its history), own: it names r itself } | null */
 function answering(r, dlvs, runs) {
+  if (!dlvs.length) return null;   // the lane of the check-ins: 1,232 runs, no deliverable
   let d = null, di = -1;
   for (const x of dlvs) {
     const i = (x.history ?? []).findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));

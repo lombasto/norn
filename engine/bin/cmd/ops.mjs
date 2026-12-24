@@ -29,7 +29,7 @@ import { adapterFor, schedState, liveName, schedApply, schedJobs, realIo } from 
 import { writeDash, clearDash, dashRestart, restartLine, DashError } from '../../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, liveNow } from '../../lib/liveusage.mjs';
-import { deliverableConfig, loadDeliverables } from '../../lib/deliverables.mjs';
+import { deliverableConfig, loadDeliverables, prRows } from '../../lib/deliverables.mjs';
 import { fixFacts } from '../../lib/prcache.mjs';
 import { readiness } from '../../lib/runs.mjs';
 import { firstReason } from '../../lib/waitwords.mjs';
@@ -287,7 +287,7 @@ export function s5Cmd(argv, env, out, err, { io = realIo } = {}) {   // io: the 
     // RM-46 S3: --homes adds the other homes' runs from their copies (read-only: never queued here, never reviewed here); lane = this home's form (b/x)
     if (flags.homes) items.push(...copyItems(state, 'run').filter(i => !flags.lane || i.data.lane === flags.lane));
     // run-closure S3: each ended run's closure (closure.mjs) from the records and branches.json - no git here
-    const facts = readBranches(state), dlvs = Object.values(loadDeliverables(state)), home = homeOf(state), cctx = { items: st0.items, facts, dlvs, cited: actedOn(Object.values(st0.items)), home,
+    const facts = readBranches(state), dlvs = Object.values(loadDeliverables(state)), home = homeOf(state), cctx = { items: st0.items, facts, dlvs, pr_rows: prRows(state, dlvs), cited: actedOn(Object.values(st0.items)), home,
       rows: branchesView({ facts, items: st0.items, dlvs, project: project?.name ?? null, home: home?.id ?? null }).rows };
     const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
     if (flags.json) out(JSON.stringify(items.map(({ history: _history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));

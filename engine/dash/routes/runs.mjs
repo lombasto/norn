@@ -163,12 +163,12 @@ export default cx => {
     const text = await readA(branchesFile(p.state), 'null'), s = st(p), items = s.items, runs = runsOf(s).filter(r => r.state === 'running'), live = new Set(runs.filter(r => hbAge(p)(r.id) < STALE_MS).map(r => r.id)), dlvs = Object.values(loadDeliverables(p.state));
     const wts = Object.values(items).filter(i => i.kind === 'lane' && i.state !== 'archived' && i.data?.worktree).map(i => i.data.worktree);
     await prime({ stats: wts });
-    const key = [text, [...live].sort().join(' '), JSON.stringify(dlvs), wts.map(w => (existsS(w) ? 1 : 0)).join('')].join('\n'), m = ctxMemo.get(p.state);
-    if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, now: Date.now() };
+    const key = [text, [...live].sort().join(' '), JSON.stringify(dlvs), wts.map(w => (existsS(w) ? 1 : 0)).join('')].join('\n'), m = ctxMemo.get(p.state), pr_rows = lanes().worldOf(p).dlv_rows.rows;   // GitHub's answers, as the Lanes rows have them: their own memo, never this one's minute
+    if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, pr_rows, now: Date.now() };
     let facts = null; try { facts = JSON.parse(text); } catch { facts = null; }
     // dash-process P5: its paths' canonical keys read on fs.promises first - keyed sync inside the build they were 2.2 s of 248 s of loop
     const view = branchesView({ facts, items, live, dlvs, project: p.name, home: homeIdOf(p.state)?.id ?? null, exists: existsS, keys: facts ? await viewKeysA(facts, items) : undefined });
-    const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
+    const cx = { items, facts, view, rows: view.rows, dlvs, pr_rows, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
   // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only

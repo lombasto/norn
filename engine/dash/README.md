@@ -120,8 +120,9 @@ setup --apply` beside it) is taken the same way. No restart.
 - Where the work is (run-closure S4, look C): every ended worker run carries its closure (`engine/lib/closure.mjs`, from the records
   and the cached `branches.json`; no git in a poll). Runs shows two columns after `lane · stage`: `ahead / behind` (its branch against
   main, or "branch gone") and `work`, the verdict as a mark and words (`cells.mjs` `closureCell`): check in a ring = closed (made no
-  commit, or its commits are on main), arrow in a ring = carried (a run, an open PR or a deliverable carries commits not on main),
-  triangle = lost or off main (needs a look), square = uncommitted files (never the check, even at 0 ahead), the muted ring =
+  commit, or its commits are on main), arrow in a ring = carried (a run, an open PR or a deliverable carries commits not on main; the
+  words say when that deliverable is parked or refused, and why), triangle = lost or off main (needs a look; a PR closed without a
+  merge, or a merge reverted on main, leaves the work there), square = uncommitted files (never the check, even at 0 ahead), the muted ring =
   dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
   ended · who reviewed it and what that review names (or waits for review) · what followed (its run id opens that run; that nothing
   did is said only of a badly ended run whose work is open); the drawer's Result adds own commits, branch ("none": a merge run's

@@ -100,6 +100,11 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     // the Runs row of the finished lane's run offers Archive lane (posts /api/lane/archive, runs-acts.mjs)
     const html2 = renderTab('runs', (await f.get('/api/agents?project=kestrel&window=2h')).data, { now: Date.now(), projects: [], runsView: runsViewOf(new URLSearchParams()) });
     assert.match(cell(rowOf(html2, r7), 'work'), /data-act="run-lane-archive" data-project="kestrel" data-lane="ready"/);
+    // the lanes' GitHub answers reach the runs too: the off-main run's pull request, closed without a merge
+    const S = f.pa.state, url = 'https://github.com/o/r/pull/5', d = record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/old', lane: 'old', run: r5, delivers: 'x', tip: H } }).id;
+    record(S, { kind: 'deliverable', ev: 'pr', id: d, by: 'launcher', data: { url, number: 5, head: 'norn/old', base: 'main' } });
+    fs.writeFileSync(path.join(S, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'CLOSED', closed_at: new Date().toISOString() } }));
+    assert.equal((await f.get(`/api/run?project=kestrel&run=${r5}`)).data.run.closure.words, '2 commits not on main: PR #5 closed without a merge: reopen, park or drop it');
   } finally { await f.done(); }
 });
 

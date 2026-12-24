@@ -34,7 +34,7 @@ import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { endWords, loadRoadmap, shownWord } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
-import { actedOn, madeNone, reviewKind } from './closure.mjs';
+import { actedOn, madeNone, reviewKind, uncarried } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { ofPlan } from './proposals.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
@@ -338,8 +338,7 @@ function whereOf(r, s, self = false) {
   const dis = ['no', 'gone'].includes(g.on_main) ? stopOf(r) : null;
   if (dis?.data?.intent?.kind === 'discarded') return rec('dropped', `dropped - ${intentWords(dis.data.intent)} (${plural(own, 'commit')} off main${g.on_main === 'no' && branch ? `, kept on branch ${branch}` : ''})`, dis.ts, { tone: 'muted' });
   if (g.on_main === 'gone') return git('gone', `${plural(own, 'commit')} on no branch (reset or deleted)`, { tone: 'red' });
-  if (g.on_main === 'no' && r.end?.outcome === 'handoff') return git('off', `${plural(own, 'commit')} on its branch, not on main yet: its next session goes on from them`, { tone: 'amber', next: true });
-  if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
+  if (g.on_main === 'no') return git('off', uncarried(r, own), { tone: r.end?.outcome === 'handoff' ? 'amber' : 'red' });
   // no scan will ever answer for a run whose start or end commit no record holds: the controller rules on it, nobody waits for a scan
   const lacks = !r.data?.base ? 'start' : !r.end?.head && !g.left ? 'end' : null;
   if (lacks) return git('unchecked', `its ${lacks} commit is not on record, so git cannot tell: norn runs drop or landed rules it`, { tone: 'amber', never: true });

@@ -174,6 +174,29 @@ test('a stopped run whose merge run opened the pull request: that one is open fo
   assert.deepEqual(says(run('RUN-71', { stage: 'S2', outcome: 'done' })), ['off-main', '2 commits not on main: no pull request, no run - open a pull request, or drop them'], 'the merge run was for RUN-71');
 });
 
+// DLV-b-303 stood parked for 206 min on 12 December: "waits for its merge" on the Runs page, "its merge is parked by the controller" on the lane. 9 more parks of another project read the same
+test('commits off main whose deliverable nothing merges say so: parked, refused, its pull request closed without a merge; a hand-off nobody went on from has its next session to come', () => {
+  const r = run('RUN-60', { outcome: 'done' }), no = { own: 2, on_main: 'no', how: null, took: null, reachable: true }, f = facts({ 'RUN-60': no, 'RUN-61': no }), row = (number, state) => ({ number, state, at: AT });
+  const pr = n => later(1, 'pr', { number: n, url: `https://example.test/pull/${n}` }), park = later(2, 'park', { why: 'the owner looks at it first' }), refuse = later(2, 'refuse', { tip: H, why: 'a test is red' });
+  const says = (d, pr_rows = {}, x = r) => { const c = close(x, { items: items(x), facts: f, dlvs: d ? [d] : [], pr_rows }); return [c.state, c.words]; };
+  assert.deepEqual(says(dl('DLV-1', 'open', 'RUN-60', [pr(5)]), { 'DLV-1': row(5, 'open') }), ['carried', '2 commits not on main: pull request #5 is open for them']);
+  assert.deepEqual(says(dl('DLV-1', 'parked', 'RUN-60', [pr(5), park]), { 'DLV-1': row(5, 'open') }), ['carried', '2 commits not on main: DLV-1 is parked: the owner looks at it first']);
+  assert.deepEqual(says(dl('DLV-1', 'open', 'RUN-60', [refuse])), ['carried', '2 commits not on main: DLV-1 is refused: a test is red']);
+  assert.deepEqual(says(dl('DLV-1', 'parked', 'RUN-60', [park]), {}, run('RUN-61')), ['carried', '2 commits not on main: DLV-1 is parked: the owner looks at it first'], 'the lane\'s deliverable, for a stopped run no event names');
+  assert.deepEqual(says(dl('DLV-1', 'open', 'RUN-60', [pr(5)]), { 'DLV-1': row(5, 'closed') }), ['off-main', '2 commits not on main: PR #5 closed without a merge: reopen, park or drop it']);
+  assert.deepEqual(says(dl('DLV-1', 'open', 'RUN-60', [pr(5), pr(6)]), { 'DLV-1': row(6, 'open') }), ['carried', '2 commits not on main: pull request #6 is open for them'], 'closed, and a second one opened');
+  assert.deepEqual(says(null, {}, run('RUN-61', { outcome: 'handoff' })), ['off-main', '2 commits on its branch, not on main yet: its next session goes on from them'], 'a hand-off refused by the session limit');
+});
+
+// git ancestry still says yes after a revert, so the scan's yes hid the one event that knows
+test('a run whose merge was reverted is off main, also where the scan finds its commits on main, until a later merge brings them back', () => {
+  const r = run('RUN-60', { outcome: 'done' }), f = facts({ 'RUN-60': { own: 2, on_main: 'yes', how: 'on main', took: { sha: 'c'.repeat(40), at: AT, pr: 9 }, reachable: true } });
+  const says = (...evs) => { const c = close(r, { items: items(r), facts: f, dlvs: [dl('DLV-1', 'open', 'RUN-60', evs)] }); return [c.state, c.words]; }, revert = later(2, 'revert', { how: 'git', commit: 'abc1234def' });
+  assert.deepEqual(says(merged), ['closed', '2 commits on main, taken by PR #9']);
+  assert.deepEqual(says(merged, revert), ['off-main', 'PR #9 merged, then reverted on main (abc1234)']);
+  assert.deepEqual(says(merged, revert, later(3, 'merged', { how: 'pr', pr: 12 })), ['closed', '2 commits on main, taken by PR #9'], 'brought back');
+});
+
 // 366 of the 366 DONE runs whose own diff had files got a deliverable, at most 166 s after their end; 41 changed nothing (both projects, to 22 December)
 test('until a scan has read a done run its own end speaks: nothing changed made no commit, a change is a delivery on its way for 5 min, then not checked', () => {
   const r = (files, head = files ? H : B) => { const x = run('RUN-9', { outcome: 'done', head }); x.end.own_diff = { files }; return x; }, at = m => Date.parse(AT) + m * 60e3;
