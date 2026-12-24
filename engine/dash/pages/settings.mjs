@@ -94,9 +94,10 @@ function peersPane(d) {
   return `<div class="srow" id="set-routing-peers" data-basic="1" data-search="routing other projects compare copy model effort ${esc(ps.map(q => q.name).join(' '))}" data-mod="0"><div class="sl"><b>Other projects</b><span class="help">Each project keeps its own routing.</span><ul class="small routing-peers">${ps.map(li).join('')}</ul></div>
     <div class="sc"><label>Copy model and effort from <select data-set-copy data-copy="${esc(fill)}">${ps.map(q => `<option value="${esc(q.name)}">${esc(q.name)}</option>`).join('')}</select></label><button class="ghost" data-act="set-copy">Fill in</button><span class="small mute" id="set-copy-note" role="status"></span></div></div>`;
 }
-// the tick's interval is no setting: the OS scheduler of this PC has it, one for all projects (machine.json scheduler)
-const tickRow = d => `<div class="srow" id="set-tick" data-basic="1" data-search="scheduled tick check-in interval minutes how often norn sched install every" data-mod="0"><div class="sl"><b>Scheduled tick</b> <span class="tag">machine · all projects</span> ${d.tick_min ? `every <b>${esc(d.tick_min)} min</b>` : 'interval not known'}
-      <span class="help">Each tick looks at every project and starts a check-in when one is due. Another interval: norn sched install --every &lt;min&gt;</span></div></div>`;
+// the tick's interval is no setting: one for all projects of this PC, in machine.json scheduler. The number is there without a tick too (setup
+// without the scheduler, norn sched remove), and only the OS knows whether one is installed: the row claims the number, not a tick that runs
+const tickRow = d => `<div class="srow" id="set-tick" data-basic="1" data-search="scheduled tick check-in interval minutes how often norn sched install every" data-mod="0"><div class="sl"><b>Scheduled tick</b> <span class="tag">machine · all projects</span> ${d.tick_min ? `interval <b>${esc(d.tick_min)} min</b>` : 'interval not known'}
+      <span class="help">Once it is installed (norn sched show says whether it is), each tick looks at every project and starts a check-in when one is due. Another interval: norn sched install --every &lt;min&gt;</span></div></div>`;
 function filesPane(d) {
   const tg = d.targets.map(t => `<div class="item">${t.exists ? chip('ok', `${t.markers.length} markers`) : chip('bad', 'missing')}<span class="mono small">${esc(t.file)}</span>${t.markers.length ? `<span class="small mute">${esc(t.markers.join(', '))}</span>` : ''}</div>`).join('');
   return `<div class="ssub" id="sub-files-sources"><h3>Source files <span class="help">every key keeps one home; the tag on each row says which file</span></h3>

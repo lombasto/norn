@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { SECTIONS, sectionOf, settingsFor, settingsView, withDefaults, getPath } from '../engine/lib/policy.mjs';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
-import { matchText, searchText, levelCounts, setHead } from '../engine/dash/pages/settings.mjs';
+import { matchText, searchText, levelCounts, setHead, settings } from '../engine/dash/pages/settings.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -142,6 +142,15 @@ test('a Settings save of a project policy key reaches the pages that read it, wi
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(await max(), was + 7);
   } finally { await f.done(); }
+});
+
+// machine.json has the interval on a PC that has no tick at all: setup without the scheduler, the try-it profile and norn sched remove leave it there
+const tickPane = tick_min => settings({ project: 'kestrel', version: 'v1', sections: SECTIONS.filter(c => c.id === 'checkins'), settings: [], tick_min }, { setCat: 'checkins' });
+const tickText = html => unesc(html.slice(html.indexOf('id="set-tick"')).match(/>([\s\S]*?)<\/div><\/div>/)[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+test('the Scheduled tick row says its interval and never that a tick runs: that is so once it is installed, and norn sched show says whether it is', () => {
+  const rest = 'Once it is installed (norn sched show says whether it is), each tick looks at every project and starts a check-in when one is due. Another interval: norn sched install --every <min>';
+  assert.equal(tickText(tickPane(30)), `Scheduled tick machine · all projects interval 30 min ${rest}`);
+  assert.equal(tickText(tickPane(null)), `Scheduled tick machine · all projects interval not known ${rest}`, 'no machine.json');
 });
 
 // settings-models S1: the Basic / All bar is the first thing on Settings, with the counts Basic hides; the page and its rows name the project
