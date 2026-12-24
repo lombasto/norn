@@ -62,7 +62,7 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     // a stopped, reviewed run with no commit: the check, "made no commit", the review ref and its follower (a button that opens it)
     const r = rowOf(html, r3), work = cell(r, 'work');
     assert.match(work, /data-shape="check-ring"/); assert.match(work, /made no commit/);
-    assert.match(cell(r, 'pace'), /duplicate of <a class="rid r-run"[^>]*>RUN-1<\/a>[^]*reviewed <a class="rid r-dec"[^>]*>DEC-1<\/a>[^]*data-act="run-open" data-run="RUN-4"/);
+    assert.match(cell(r, 'pace'), /duplicate of <a class="rid r-run"[^>]*>RUN-1<\/a>[^]*reviewed by a check-in \(names <a class="rid r-dec"[^>]*>DEC-1<\/a>\)[^]*data-act="run-open" data-run="RUN-4"/);
     assert.match(cell(r, 'ahead \/ behind'), /\+0 \/ -2/);
     // off main, nothing after it: the triangle, counted under "need a look"
     assert.match(cell(rowOf(html, r5), 'work'), /data-shape="triangle"[^]*2 commits not on main/);

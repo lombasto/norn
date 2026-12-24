@@ -131,7 +131,7 @@ test('run-closure S4: the Result block says reviewed, followed, own commits, bra
   const doc = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet: det(c) }));
   const res = doc.match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
   assert.match(res, /work<\/span><span><span class="closure c-carried"><svg[^]*carried by RUN-9/);
-  assert.match(res, /reviewed<\/span><span>reviewed DEC-737/);
+  assert.match(res, /reviewed<\/span><span>reviewed by RUN-8 \(names DEC-737\)</);
   assert.match(res, /followed<\/span><span>followed by <button class="lnk" data-act="run-open" data-run="RUN-9"/);
   assert.match(res, /own commits<\/span><span>3 commits, not on main/);
   assert.match(res, /branch<\/span><span><span class="mono">norn\/old · \+7 \/ -0 · PR #12 \(open\)/);
@@ -141,8 +141,19 @@ test('run-closure S4: the Result block says reviewed, followed, own commits, bra
   assert.doesNotMatch(fresh, /checked \d/, 'fresh facts: no age line');
   // while the details load: the row's work / reviewed / followed and the loading line, nothing drawn from a key the row does not carry
   const wait = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' })).match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
-  assert.match(wait, /reviewed<\/span><span>reviewed DEC-737[^]*followed<\/span><span>followed by[^]*rd-loading/);
+  assert.match(wait, /reviewed<\/span><span>reviewed by RUN-8 [^]*followed<\/span><span>followed by[^]*rd-loading/);
   assert.deepEqual(['undefined', 'own commits', 'worktree', '>branch<', 'checked'].filter(x => wait.includes(x)), [], 'loading: none of the loaded facts');
+});
+
+// the drawer of RUN-2079 said "reviewed RUN-2079": the ids its review names, read as the runs it reviewed, and the reviewer was never named
+test('reviewed says who did it and what else that review names: never the run itself, nor what the followed words name', () => {
+  const said = (by, refs, followed = { kind: 'later', id: 'RUN-9', words: 'followed by RUN-9 (done)' }) => { const d = data();
+    d.tree[1] = { ...d.tree[1], closure: { state: 'closed', mark: null, words: '1 commit on main', reviewed: { kind: 'acted', by, refs }, followed, own: { n: 1, on_main: 'yes' }, branch: null, worktree: null } };
+    return docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' })).match(/<span class="mute">reviewed<\/span><span>([^<]*)</)[1].replace('&#39;', "'"); };
+  assert.equal(said('launcher', ['RUN-1']), "reviewed by Norn's rule", 'the end of a routine run');
+  assert.equal(said('RUN-8', ['RUN-1', 'RUN-7', 'RUN-9']), 'reviewed by RUN-8 (names RUN-7)');
+  assert.equal(said('RUN-8', ['DEC-7'], { kind: 'ruling', id: 'DEC-7', words: 'ruled in DEC-7' }), 'reviewed by RUN-8');
+  assert.deepEqual([said('controller', ['DEC-7']), said('checkin', [])], ['reviewed by the controller (names DEC-7)', 'reviewed by a check-in']);
 });
 
 // runs-size S2b round 2: the row's children are cut to { id, kind, state }; a loaded drawer's Facts list each subagent's words from the details
@@ -242,7 +253,7 @@ test('readable-text S4: the closure line, the alarm cards\' measured / compared 
   const h = renderTab('runs', d, S4_CTX), line = cell(rowOf(h, 'RUN-1'), 'pace');
   assert.match(line, /<span class="prose pinline"><span class="ppath" data-path="tests\/dash-latency\.test\.mjs" data-project="kestrel" data-line="82">/, 'the why: a path chip with its line');
   assert.match(line, /<span class="pop pmono">!==<\/span>/, '2 !== 1 as written');
-  assert.match(line, /<span class="mute"><span class="prose pinline">reviewed <a class="rid r-dec" href="#" data-rid="DEC-737" data-project="kestrel">DEC-737<\/a><\/span><\/span>/, 'reviewed: the record a chip');
+  assert.match(line, /<span class="mute"><span class="prose pinline">reviewed by <a class="rid r-run"[^>]*>RUN-8<\/a> \(names <a class="rid r-dec" href="#" data-rid="DEC-737" data-project="kestrel">DEC-737<\/a>\)<\/span><\/span>/, 'reviewed: who did it and the record, a chip each');
   assert.match(line, /followed by <button class="lnk" data-act="run-open" data-run="RUN-9"/, 'what followed keeps its run button');
   const card = docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-2' })).match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
   assert.match(card, /measured<\/span><span><span class="prose pinline">no commit for <span class="pv">52\u00a0min<\/span> in <span class="ppath" data-path="engine\/lib\/guard\.mjs"/);

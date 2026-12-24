@@ -121,8 +121,8 @@ setup --apply` beside it) is taken the same way. No restart.
   commit, or its commits are on main), arrow in a ring = carried (a run, an open PR or a deliverable carries commits not on main),
   triangle = lost or off main (needs a look), square = uncommitted files (never the check, even at 0 ahead), the muted ring =
   dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
-  ended · reviewed by which refs (or waits for review) · what followed (its run id opens that run); the drawer's Result adds own
-  commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
+  ended · who reviewed it and what that review names (or waits for review) · what followed (its run id opens that run); the drawer's
+  Result adds own commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
   and stays listed whatever the window (at most 50, oldest first, then "n more").
 - Every status a run has (runs-look S1, DIR-a-112): `runShowsOf` is the run's statuses, its primary (running, queued, finished, failed)
   first and "need a look" after it when it needs one (`lookOf`: a stalled or slow pace, a usage alarm, a dirty / lost / off-main

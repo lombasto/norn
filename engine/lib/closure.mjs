@@ -129,8 +129,8 @@ function followedOf(r, ix) {
   if (heir) return goesOn(heir.kind, heir.kind, heir.x);
   const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWorker(x)).map(x => became(x, ix)).find(Boolean) : null;
   if (later) return goesOn('later', 'followed', later);
-  const h = lastEv(r, ['review']), ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
-  if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}${h?.run ? ` (review by ${h.run})` : ''}` };
+  const ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
+  if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}` };
   if (r.landed) return { kind: 'landed', id: null, outcome: null, words: `ruled landed: ${r.landed.why ?? ''}`.trim() };
   if (r.drop) return { kind: 'drop', id: null, outcome: null, words: `dropped: ${r.drop.why ?? ''}`.trim() };
   if (by) return { kind: 'meant', id: by.ruling ?? null, outcome: null, words: intentWords(by) };   // it waits, or it is over: its stopper said which

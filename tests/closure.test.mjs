@@ -139,7 +139,7 @@ test('the other fields: why, followed (resume first), branch, worktree, checked_
   assert.equal(c.reviewed.by, 'RUN-90'); assert.deepEqual(c.reviewed.refs, ['DEC-7']);
   assert.equal(runClosure(run('RUN-52', { state: 'running' }), { items: {} }), null);
   const lone = run('RUN-53', { lane: 'y', review: acted });
-  assert.equal(close(lone, { items: items(lone), facts: facts({}) }).followed.words, 'ruled in DEC-7 (review by RUN-90)');
+  assert.equal(close(lone, { items: items(lone), facts: facts({}) }).followed.words, 'ruled in DEC-7', 'who ruled so stands beside it (reviewed.by)');
 });
 
 // 22 December: the lane row asked the deliverables, the Runs page the scan alone: 446 of 2,180 ended runs read "landed" on one page and "not checked

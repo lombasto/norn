@@ -133,12 +133,18 @@ function items(n) {
 // launcher is the default: not named). A hand-off and what came next follow
 const stopWords = s => !s ? '' : s.ev === 'pause' ? s.says : s.ev === 'lost' && !s.says ? `lost: ${s.why ?? 'no heartbeat'}` : [s.says ?? s.why, s.by && s.by !== 'launcher' ? `by ${s.by}` : null].filter(Boolean).join(' · ');
 const whyEnded = (n, px) => [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, n.handoff ? hoChip(n.handoff, n.id) : ''].filter(Boolean).join(' ');
-// run-closure S4: an ended worker's closure line (closure.mjs): why it ended · reviewed by which refs (or "waits for review") · what followed
-const reviewWords = c => c.reviewed.kind !== 'none' ? `reviewed ${[...(c.reviewed.refs.length ? c.reviewed.refs : [c.reviewed.by])].filter(Boolean).join(', ')}`.trim() : c.state === 'waits-for-review' ? 'waits for review' : '';
+// run-closure S4: an ended worker's closure line (closure.mjs): why it ended · who reviewed it (or "waits for review") · what followed. The ids alone read as
+// what the run reviewed: "reviewed RUN-2079" stood on RUN-2079. The launcher closes a routine end by Norn's own rule (checkins.mjs handleRoutineEnds)
+const REVIEWER = { launcher: "Norn's rule", controller: 'the controller', checkin: 'a check-in' };
+function reviewWords({ id, closure: { state, reviewed: { kind, by, refs }, followed } }) {
+  if (kind === 'none') return state === 'waits-for-review' ? 'waits for review' : '';
+  const names = refs.filter(x => ![id, by, followed.id].includes(x));   // what followed is named beside it
+  return `reviewed${by ? ` by ${REVIEWER[by] ?? by}` : ''}${names.length ? ` (names ${names.join(', ')})` : ''}`;
+}
 const runBtn = (id, n) => `<button class="lnk" data-act="run-open" data-run="${esc(id)}" data-project="${esc(n.project)}" title="Open ${esc(id)}">${esc(id)}</button>`;
 const followedHtml = (c, n) => { const w = c.followed.words, id = c.followed.id; if (!id || !RUN_ID.test(id) || !w.includes(id)) return esc(w); const [a, ...b] = w.split(id); return `${esc(a)}${runBtn(id, n)}${esc(b.join(id))}`; };
 const closureLine = (n, px) => { const c = n.closure;
-  return [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, reviewWords(c) && `<span class="mute">${proseLine(reviewWords(c), px)}</span>`, `<span class="mute">${followedHtml(c, n)}</span>`].filter(Boolean).join(' · ')
+  return [stopWords(n.stop) && `<span>${proseLine(stopWords(n.stop), px)}</span>`, reviewWords(n) && `<span class="mute">${proseLine(reviewWords(n), px)}</span>`, `<span class="mute">${followedHtml(c, n)}</span>`].filter(Boolean).join(' · ')
     + (n.handoff && c.followed.kind !== 'resumed' ? ` ${hoChip(n.handoff, n.id)}` : ''); };
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
@@ -236,7 +242,7 @@ const wtWords = w => `${w.path} · ${!w.exists ? 'gone' : w.dirty == null ? 'not
 // check time come from the loaded details only (dc, runDoc) - while they load or failed to, S2a's line stands where they go
 function closureKv(n, dc) {
   const c = n.closure, kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '';
-  return kv('work', closureCell(c)) + kv('reviewed', esc(reviewWords(c) || 'not reviewed')) + kv('followed', followedHtml(c, n)) + (!dc ? '' : kv('own commits', esc(ownWords(dc.own)))
+  return kv('work', closureCell(c)) + kv('reviewed', esc(reviewWords(n) || 'not reviewed')) + kv('followed', followedHtml(c, n)) + (!dc ? '' : kv('own commits', esc(ownWords(dc.own)))
     + kv('branch', dc.branch ? `<span class="mono">${esc(branchWords(dc.branch))}</span>` : 'none') + kv('worktree', dc.worktree ? `<span class="mono">${esc(wtWords(dc.worktree))}</span>` : 'none')
     + kv('checked', dc.checked_at?.stale ? esc(`checked ${fmtMin(dc.checked_at.age_ms / 60000)} ago`) : ''));
 }
