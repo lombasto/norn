@@ -139,7 +139,7 @@ test('a run that is stopped keeps what it had cost: its heartbeat carries the es
   fs.writeFileSync(brief, `mode: sleep\nms: 30000\nctx_dir: ${path.join(projects, 'C--wt')}\nctx_steps: 20000,25000\nctx_ms: 100\n`);
   const r = startRun({ state, locksDir: locks, executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(t, 'NOTES.md'), hbMs: 100, staleMs: 3000, projectsDir: projects, ctx_from: project(t, {}),
     policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {}, brief });
-  const beat = () => { try { return JSON.parse(fs.readFileSync(hbPath(state, r.run), 'utf8')).cost_est_usd; } catch { return null; } };
+  const beat = () => { try { return JSON.parse(fs.readFileSync(hbPath(state, r.run), 'utf8')).cost_est_usd; } catch { return null; /* no beat yet, or one half written: the loop reads again */ } };
   for (const t0 = performance.now(); beat() !== spent([20000, 25000]) && performance.now() - t0 < 20000;) await sleep(50);
   assert.equal(beat(), spent([20000, 25000]), 'both requests are in the beat');
   stopRun({ state, locksDir: locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' }, why: 'test' });
