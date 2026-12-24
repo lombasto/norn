@@ -108,9 +108,11 @@ function filesPane(d) {
    <div class="ssub" id="sub-files-targets"><h3>Policy targets <span class="help">generated lines (&lt;!-- policy:key --&gt;) rewritten on Save</span></h3>${tg || '<span class="mute">none</span>'}</div>`;
 }
 // META-NOTIFY-SETUP R1: the Notifications row (machine.json notify; changed with norn setup --notify) + "send a test"
-// what is sent, by its senders: a merge and the PR of a merge run (class merge), the tick's alerts (bin/cmd/ops.mjs) and its own PRs (landing.mjs, class fyi), a chat approval that ran out (class ask). No code sends one for a question, a red main or a run that failed
+// what is sent, by its senders: a merge and the PR of a merge run (class merge), the tick's alerts (bin/cmd/ops.mjs; the ones about another PC are sync.mjs syncAlerts and mail.mjs arrivalNotices, which the mail poll sends too) and its own PRs (landing.mjs, class fyi),
+// a chat approval that ran out (class ask), the first clean-up (bin/cmd/clean.mjs). No code sends one for a question, a red main or a run that failed
 const PING_EVENTS = [['Merged work, a PR that a merge run opened', 'at once'],
-  ['A login needed, all queued work held, a run that does not pause, lost runs, a stuck item, a damaged record file, mail with no answer', 'at once, high'], ['A chat approval you did not answer in time', 'at once']];
+  ['A login needed, a vendor outage, all queued work held, a run that does not pause, lost runs, a stuck item, a damaged record file', 'at once, high'],
+  ['Another PC gone quiet, urgent mail from it, mail to it with no answer', 'at once, high'], ['A chat approval you did not answer in time, the first clean-up of old files (the day before)', 'at once']];
 function notifyPane(d) {
   const n = d.notify || { backend: 'none' }, on = n.backend && n.backend !== 'none';
   const what = { ntfy: 'ntfy (phone app)', toast: 'desktop toast (Windows)', desktop: 'desktop notification', pushover: 'Pushover' }[n.backend] || 'off';
