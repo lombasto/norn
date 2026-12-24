@@ -194,13 +194,19 @@ test('laneLine sums a lane\'s two stages and keeps the range', () => {
   assert.equal(laneLine(p, 'nope'), 'nope: no ended work run with a transcript in this reading');
 });
 
-test('runLine of a unit\'s first session and of a one-session unit reads none: no hand-off', () => {
+// RUN-2050 handed its work to RUN-2059 and read "none: no hand-off": every first session did
+test('runLine: only a unit of one session reads none: no hand-off; the first of more reads its own part of the plain session, less the hand-off it wrote', () => {
   const dir = mkTmp('savings-runline-'), t = transcript(path.join(dir, 't', 'o.jsonl'), [[310, 0, 20000, 10, 1000], [320, 20000, 5000, 10, 1000]]);
   const p = savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-30', { from: 300, to: 350, lane: 'other', transcript: t })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
-  assert.equal(runLine(p, 'RUN-1'), 'RUN-1 (build | S1, session 1 of 3): cost $0.24 · none: no hand-off');
+  assert.equal(runLine(p, 'RUN-1'), 'RUN-1 (build | S1, session 1 of 3): cost $0.24; its calls in one plain session about $0.24 ($0.24 to $0.24): saved about $0.00 ($0.00 to $0.00)');
   assert.equal(runLine(p, 'RUN-30'), 'RUN-30 (other | S1, session 1 of 1): cost $0.24 · none: no hand-off');
   const r = p.units.find(u => u.lane === 'build').per_run[1];
   assert.equal(runLine(p, 'RUN-2'), `RUN-2 (build | S1, session 2 of 3): cost $0.22; its calls in one plain session about $0.11 (${usd(r.plain_low)} to ${usd(r.plain_high)}): saved about -$0.11 (${usd(r.plain_low - r.actual_usd)} to ${usd(r.plain_high - r.actual_usd)})`);
+  // the second call writes the hand-off, the third ends the run: $0.07 of its $0.25, which one plain session does not spend
+  const wrote = transcript(path.join(dir, 't', 'w.jsonl'), [[410, 0, 20000, 10, 1000], [420, 20000, 5000, 10, 1000, [['Write', path.join(dir, 'HANDOFF.md'), 'ok']]], [430, 26010, 0, 10, 50]]);
+  const next = transcript(path.join(dir, 't', 'n.jsonl'), [[510, 0, 15000, 10, 500]]), o = { lane: 'hand' };
+  const q = savingsOf([{ project: 'p', items: [run('RUN-41', { ...o, from: 400, to: 450, outcome: 'handoff', transcript: wrote }), run('RUN-42', { ...o, from: 500, to: 550, resume_of: 'RUN-41', transcript: next })] }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
+  assert.equal(runLine(q, 'RUN-41'), 'RUN-41 (hand | S1, session 1 of 2): cost $0.25; its calls in one plain session about $0.18 ($0.18 to $0.25): saved about -$0.07 (-$0.07 to $0.00)');
 });
 
 // RUN-1582 read "session 2 of 18" and a saving: it was the lane's second merge of that week, and no merge goes on with another one's work

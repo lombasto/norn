@@ -264,7 +264,7 @@ function keysTable(w) {
 // savings S2 (RM-b-23, SAVINGS.md 7.2 / 7.3): what the hand-offs saved against one plain session per task, from the reading the tick
 // stored (/api/usage part.savings; none yet = not measured, never a zero). Always "about", always the range, the check-in cost and the
 // net beside the saving; a negative net as it is, in the warning colour (Q-b-14). The words are norn savings' (lib/savings.mjs formatSavings).
-const whole = v => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, signed = v => (Math.round(v) > 0 ? '+' : '') + whole(v), range = (x, f = whole) => `${f(x.low)} to ${f(x.high)}`;
+const whole = v => `${Math.round(v) < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, signed = v => (Math.round(v) > 0 ? '+' : '') + whole(v), range = (x, f = whole) => `${f(x.low)} to ${f(x.high)}`;
 function savedLine(s) {
   if (!s) return 'Hand-offs: not measured yet (the tick writes it)';
   if (!s.runs) return `Hand-offs, last ${s.days} days: no ended work run with a transcript${s.unmeasured ? ` · not measured (${s.unmeasured})` : ''}`;

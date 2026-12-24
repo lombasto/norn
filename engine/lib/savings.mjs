@@ -243,7 +243,7 @@ export function tickSavings(p, state, o = {}) {
 }
 
 // ---------- the words (SAVINGS.md 7.2 / 7.3: always "about", always the range, the check-ins and the net beside the saving) ----------
-const usd2 = v => `${v < 0 ? '-' : ''}$${Math.abs(v).toFixed(2)}`, usd0 = v => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, sgn = v => (Math.round(v) > 0 ? '+' : '') + usd0(v);
+const usd2 = v => `${Number(v.toFixed(2)) < 0 ? '-' : ''}$${Math.abs(v).toFixed(2)}`, usd0 = v => `${Math.round(v) < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, sgn = v => (Math.round(v) > 0 ? '+' : '') + usd0(v);
 const k = v => `${Math.round(v / 1000)}k`;
 const rng = (x, f = usd0) => `${f(x.low)} to ${f(x.high)}`;
 const NONE = 'none: no hand-off', plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -266,7 +266,8 @@ export function laneLine(p, lane) {
   return `${head}. As one plain session per stage about ${w.plain} (${w.range}); hand-offs saved about ${w.saved} (${w.saved_range}). Context peaked at ${w.peak}; one session would have reached ${w.plain_peak}.`;
 }
 /**
- * a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual; a first session carries nothing, so it saves none.
+ * a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual. A first session carries nothing over, but one plain session would not have
+ * written its hand-off: the lines of a unit's runs add up to what the unit saved.
  * ended: the run's end time, given by the dashboard, whose reading (p.at, the tick's, hourly) can be older than the run: a run in no unit that
  * ended after it is not read yet, never "not in this reading" (SAVINGS.md 7.3). The CLI reads afresh and passes none.
  */
@@ -275,7 +276,7 @@ export function runLine(p, id, ended) {
   if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : Date.parse(ended) > Date.parse(p.at) ? `${id}: not read yet (the tick reads the savings hourly)`
     : `${id}: not in this reading (no ended work run with a transcript)`;
   const i = u.per_run.findIndex(r => r.id === id), r = u.per_run[i], head = `${id} (${placeOf(u)}, session ${i + 1} of ${u.sessions}): cost ${usd2(r.actual_usd)}`;
-  if (i === 0) return `${head} · ${NONE}`;
+  if (u.sessions === 1) return `${head} · ${NONE}`;
   const lo = r.plain_low - r.actual_usd, hi = r.plain_high - r.actual_usd;
   return `${head}; its calls in one plain session about ${usd2(r.plain_usd)} (${usd2(r.plain_low)} to ${usd2(r.plain_high)}): saved about ${usd2(r.plain_usd - r.actual_usd)} (${usd2(lo)} to ${usd2(hi)})`;
 }
