@@ -267,6 +267,7 @@ carries `file`; xunit2 has no `file` and gives no row). In the workflow, two add
 - The runner is another machine: its times are never in one median with this machine's. The Tests tab shows them apart (Suite: CI
   last and CI runs per test; the test's drawer: its CI runs; Run time: the last CI run of main, its slowest files and tests first).
   pytest writes one time per case, setup and teardown included: no split is shown.
-- `times.json` (the fastest-first order of `norn tests run`) reads this machine's `ran` rows of the cache log only, never a CI row.
+- `times.json` (the fastest-first order of `norn tests run`) reads this machine's `ran` rows of the cache log only, never a CI row. It
+  also holds how many cases and test files `cases.json` has: the two numbers at the top of the Tests tab.
 - A project with no time at all says why in one line on Suite (no run here and no CI run read; or its workflow uploads no
   `norn-junit` artifact) instead of a row of zeros per test.

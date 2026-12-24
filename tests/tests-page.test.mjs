@@ -10,8 +10,8 @@ import { tukey } from '../engine/dash/widgets.mjs';
 process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
 const A = 'tests/a.test.mjs::alpha: checks one thing', B = 'tests/b.test.mjs::beta: never ran';
-const GIT = { at: '2026-11-22T10:00:00Z', points: [{ day: '2026-11-21', sha: 'a', tests: 3, test_lines: 40, code_lines: 100, test_files: 2 }, { day: '2026-11-22', sha: 'b', tests: 4, test_lines: 50, code_lines: 100, test_files: 2 }] };
-const base = o => ({ project: 'kestrel', suite: 'node:test', git: GIT, advisories: null, alerts: [], commands: { for: 'norn tests for' }, ...o });
+const GIT = { at: '2026-11-22T10:00:00Z', points: [{ day: '2026-11-21', sha: 'a', tests: 3, test_lines: 40, code_lines: 100, test_files: 2 }, { day: '2026-11-22', sha: 'b', tests: 4, test_lines: 50, code_lines: 100, test_files: 3 }] };
+const base = o => ({ project: 'kestrel', suite: 'node:test', git: GIT, index: { tests: 50, test_files: 2 }, advisories: null, alerts: [], commands: { for: 'norn tests for' }, ...o });
 const row = (id, o) => ({ id, file: id.split('::')[0], name: id.split('::')[1], desc: id.split(': ')[1], line: 3, lines: 5, last: null, median: null, runs: 0, at: null, ...o });
 const LIST = { at: '2026-11-22T10:00:00Z', sha: 'abc123', total: 50, files: 2, sort: 'slowest', q: '', limit: 2, matched: 50, shown: 2, rows: [row(A, { last: 12, median: 11, runs: 9 }), row(B)] };
 
@@ -28,6 +28,13 @@ test('T4 Suite: the case list with lines, last and median; "not run here yet"; s
   assert.match(tests(base({ sub: 'suite', list: { ...LIST, q: 'zzz', rows: [], matched: 0, shown: 0 } })), /value="zzz"[^]*no test matches/);
   assert.match(tests(base({ sub: 'suite', list: null })), /id="tests-list"[^]*not measured yet[^]*norn tests index/);
   assert.equal(TESTS_CAP, 40);
+});
+
+test('the tests and the test files at the top are the same number in all three views, the index\'s; with no index they are git\'s, and say so', () => {
+  const tiles = o => [...tests(base(o), { now: 0 }).matchAll(/<div class="subnum[^"]*"><b class="mono">([^<]*)<\/b><span class="small mute">([^<]*)<\/span>/g)].slice(0, 2).map(m => `${m[1]} ${m[2]}`);
+  const views = [{ sub: 'suite', list: LIST }, { sub: 'impact', impact: null, lanes: [], picked: null, files: [], uncovered: [] }, { sub: 'runtime', rows: [], words: '', settings: [], medians: [], case_days: 7 }];
+  for (const v of views) assert.deepEqual(tiles(v), ['50 tests', '2 test files'], v.sub);
+  assert.deepEqual(tiles({ ...views[1], index: null }), ['4 test cases (git)', '3 test files (git)']);
 });
 
 test('T5 the test detail: its runs newest first, its file\'s sole-guard sources, its alert; Source opens the viewer at its line', () => {

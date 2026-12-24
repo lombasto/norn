@@ -12,7 +12,7 @@ import { fail } from './clierr.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { advisory, crossings, placeOf, placeText } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
-import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE } from './testtimes.mjs';
+import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE, TIMES_FILE } from './testtimes.mjs';
 import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads, redLines, endLogs } from './testcache.mjs';
 import { buildIndex, writeIndex, median, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
@@ -68,11 +68,11 @@ const grepCounts = (repo, sha, pattern) => {
   try { out = git(repo, ['grep', '-I', '-c', '-E', pattern, sha]); } catch (e) { if (e.status !== 1) throw e; }   // 1 = no match
   return out.split('\n').filter(Boolean).map(l => { const m = l.slice(sha.length + 1).match(/^(.*):(\d+)$/); return m ? [m[1], Number(m[2])] : null; }).filter(Boolean);
 };
-/** the numbers of one commit: { tests (cases), test_lines, code_lines, test_files } */
+/** the numbers of one commit: { tests (cases), test_lines, code_lines, test_files (the files that hold a case: a helper under tests/ is none) } */
 function countAt(repo, sha) {
   const r = { tests: 0, test_lines: 0, code_lines: 0, test_files: 0 };
-  for (const [p, n] of grepCounts(repo, sha, '')) { const k = classify(p); if (k === 'test') { r.test_lines += n; r.test_files++; } else if (k === 'code') r.code_lines += n; }
-  for (const [p, n] of grepCounts(repo, sha, TEST_CASE)) if (classify(p) === 'test') r.tests += n;
+  for (const [p, n] of grepCounts(repo, sha, '')) { const k = classify(p); if (k === 'test') r.test_lines += n; else if (k === 'code') r.code_lines += n; }
+  for (const [p, n] of grepCounts(repo, sha, TEST_CASE)) if (classify(p) === 'test') { r.tests += n; r.test_files++; }
   return r;
 }
 /** tests vs code over the first-parent history of ref: one point per day, the last `points` days that have commits -> [{ day, sha, ... }] */
@@ -323,14 +323,15 @@ export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {})
 // 'tests' (the server lists them: the tab links, never copies).
 const read = (state, f) => readJson(path.join(state, 'tests', f));
 /** the files the summary + a part read, for the dash to prime on fs.promises (off the sync path) */
-export const testsFiles = (state, sub = null) => [...['git-history.json', 'advisories.json', ...(['suite', 'case'].includes(sub) ? [CASES_FILE] : []), ...(['impact', 'case'].includes(sub) ? [IMPACT_FILE] : [])].map(f => path.join(state, 'tests', f)),
+export const testsFiles = (state, sub = null) => [...['git-history.json', 'advisories.json', TIMES_FILE, ...(['suite', 'case'].includes(sub) ? [CASES_FILE] : []), ...(['impact', 'case'].includes(sub) ? [IMPACT_FILE] : [])].map(f => path.join(state, 'tests', f)),
   ...(['suite', 'case', 'runtime'].includes(sub) ? [casesFile(cacheDirOf(state)), junitMemoFile(state)] : [])];
 /** which suite the project folder holds ('node:test' | 'pytest' | false = neither; null = no project folder), off the sync path */
 export const suiteOf = project => (project?.root ? fs.promises.access(path.join(projectHome(project), 'tests')).then(() => suiteKind(projectHome(project)) ?? false, () => false) : Promise.resolve(null));
-/** the Tests tab's summary: small files only; a missing file = null (not there yet). suite = suiteOf's answer.
- *  guardview reads advisories from it (the merge check's findings are Slop rows) */
+/** the Tests tab's summary: small files only; a missing file = null (not there yet). suite = suiteOf's answer; index = the index's counts
+ *  { tests, test_files }, for all three views. guardview reads advisories from it (the merge check's findings are Slop rows) */
 export function testsView(state, suite = null) {
-  return { suite, git: read(state, 'git-history.json'), advisories: read(state, 'advisories.json'), commands: { history: 'norn tests history', for: 'norn tests for' } };
+  const t = read(state, TIMES_FILE);
+  return { suite, git: read(state, 'git-history.json'), index: t?.test_files ? { tests: t.tests, test_files: t.test_files } : null, advisories: read(state, 'advisories.json'), commands: { history: 'norn tests history', for: 'norn tests for' } };
 }
 // SPEC dash-owner-1123 s.1: per-case times come from the machine's case log (testcache cases.jsonl), this project's rows only (a run's
 // state folder is the project's; a hand run has none) and only the ids its cases.json knows. A row with `ci` ran on a CI runner

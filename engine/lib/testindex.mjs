@@ -14,8 +14,9 @@
 //                NORN-IMPACT-READS: a non-code file a fresh stored pass recorded reading (testcache recordedReads, DEC-a-658) lists that test
 //                too, as a read edge like a header's; recorded = { file: { test: { basis: 'recorded', key, at } } } says which edges these are.
 //                Every test row's basis is 'inferred' (static: imports, not a coverage run).
-//   times.json   { files: [{ file, ms }] } - the median of each file's last 5 `ran` rows in the machine's cache log (testpolicy: fastest-first):
-//                this machine's runs only; a CI runner's times (ciwatch.mjs ciJunit) are case-log rows marked ci, never read here.
+//   times.json   { tests, test_files, files: [{ file, ms }] } - how many cases and test files cases.json holds (the page's summary reads them
+//                here: cases.json is megabytes), and the median of each file's last 5 `ran` rows in the machine's cache log (testpolicy:
+//                fastest-first): this machine's runs only; a CI runner's times (ciwatch.mjs ciJunit) are case-log rows marked ci, never read here.
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
 import { depsOf, readsFiles } from './testcache.mjs';
@@ -135,7 +136,8 @@ export function buildIndex({ ix, tests, code = [], log = [], sha = null, now = D
     tests: { ...Object.fromEntries([...tests].sort().map(t => [t, { runner: 'node:test', basis: 'inferred', dir: '.' }])), ...(gp?.tests ?? {}) },
     uncovered: [...new Set([...node.uncovered.filter(f => !(f in sources)), ...(gp?.uncovered ?? [])])].sort(),
     ...(graph ? { graph: gp ? { ...gp.graph, ...(gp.partial.length ? { partial: gp.partial } : {}) } : { na: graph.na } } : {}) };
-  return { cases: { at, sha, files: { ...files, ...(gp?.files ?? {}) }, cases: [...cases, ...(gp?.cases ?? [])] }, impact, times: { at, sha, ...timesOf(log, tests) } };
+  const held = { files: { ...files, ...(gp?.files ?? {}) }, cases: [...cases, ...(gp?.cases ?? [])] };
+  return { cases: { at, sha, ...held }, impact, times: { at, sha, tests: held.cases.length, test_files: Object.keys(held.files).length, ...timesOf(log, tests) } };
 }
 /** write the index into <state>/tests/ */
 export function writeIndex(dir, idx) {

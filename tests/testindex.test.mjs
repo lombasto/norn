@@ -71,6 +71,7 @@ test('T1 norn tests index: cases.json (id, line, span, desc), impact.json = the 
   assert.deepEqual(im.sources, { 'engine/a.mjs': ['tests/one.test.mjs'], 'engine/b.mjs': ['tests/one.test.mjs', 'tests/three.test.mjs', 'tests/two.test.mjs'], 'engine/c.mjs': ['tests/two.test.mjs'] });
   assert.deepEqual([im.suite, im.sha, im.uncovered], ['node:test', w.sha, ['engine/d.mjs']]);
   assert.deepEqual(w.read('times.json').files, [{ file: 'tests/one.test.mjs', ms: 40 }, { file: 'tests/two.test.mjs', ms: 7 }], 'the median of the last 5 ran rows; reused rows and other repos\' files left out');
+  assert.deepEqual([w.read('times.json').tests, w.read('times.json').test_files], [5, 3], 'the index\'s counts, for the page\'s summary: every file, timed or not');
 });
 
 test('RM-a-55 buildIndex: one index - node cases carry runner node:test, a pytest / cargo part joins cases, sources and tests rows (all inferred); a graph n/a is said, never guessed', () => {

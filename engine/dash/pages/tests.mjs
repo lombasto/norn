@@ -24,8 +24,8 @@ const srcBtn = (file, line, label) => `<button class="lnk mono small" data-act="
 const ratio = g => `${(g.test_lines / (g.code_lines || 1)).toFixed(2)}:1`;
 const runLink = id => `<button class="lnk mono" ${goAttrs({ tab: 'runs', jump: `node-${id}` })} title="open it on the Runs page">${esc(id)}</button>`;
 function testsNumbers(d) {
-  const gl = (d.git?.points || []).at(-1), al = (d.alerts || []).length, adv = d.advisories, l = d.list;
-  return [{ n: l ? int(l.total) : gl ? int(gl.tests) : '-', label: l ? 'tests' : 'test cases (git)' }, { n: l ? int(l.files) : gl ? int(gl.test_files) : '-', label: 'test files' }, { n: gl ? ratio(gl) : '-', label: 'test lines per code line' },
+  const gl = (d.git?.points || []).at(-1), al = (d.alerts || []).length, adv = d.advisories, c = d.index ?? gl;
+  return [{ n: c ? int(c.tests) : '-', label: d.index ? 'tests' : 'test cases (git)' }, { n: c ? int(c.test_files) : '-', label: d.index ? 'test files' : 'test files (git)' }, { n: gl ? ratio(gl) : '-', label: 'test lines per code line' },
     al ? { n: int(al), label: 'alerts: they need you', cls: 'warn' } : { n: adv ? int(adv.list.length) : '-', label: 'last merge check findings' }];
 }
 function testsAlerts(d) {
