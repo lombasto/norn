@@ -880,6 +880,18 @@ function resolveWorktree(repo, branch, lane, git) {
   return { path: p, exists: fs.existsSync(p) };
 }
 
+// why deliverable row has nothing that a resolve run could do | null
+function noResolve(id, row, cfg) {
+  if (!row) return `${id} does not exist`;
+  if (!row.lane) return `${id} has no lane: a resolve run runs on a lane (rule it by hand)`;   // no-shim S3d: never its branch's last segment
+  if (row.dropped) return `${id} is dropped (${row.dropped.why}): nothing to resolve`;
+  if (row.state !== 'done') return `${id} is ${row.state}: nothing to resolve`;
+  if (row.superseded) return `${id} is superseded by ${row.superseded.by}: nothing to resolve`;
+  if (row.native) return `${id} ${row.branch} is native-touching (${row.native_files.join(', ')}): its rebase / resolve is controller / door work (the door flow), not a resolve run`;
+  if (!row.resolve) return `${id} ${row.branch}: nothing to resolve (merge rehearsal ${rehearsalWord(row) || 'unknown'}, ${row.behind ?? '?'} behind, limit ${cfg.resolve_behind})`;
+  if (row.branch_exists === false) return `${id} ${row.branch}: the branch is gone (only its recorded tip is left)`;
+  return null;
+}
 /**
  * A DONE deliverable that conflicts with main, or is more than resolve_behind commits behind, gets a ready resolve brief and the
  * `norn run` argv that dispatches it (its own worktree, one writer, --queue). Native-touching branches are refused: controller /
@@ -889,14 +901,8 @@ function resolveWorktree(repo, branch, lane, git) {
 export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.now(), git = makeGit(), executor = 'claude' } = {}) {
   const cfg = deliverableConfig(project);
   const row = deliverablesView({ stateDir, project, now: nowMs, git }).rows.find(r => r.id === id);
-  if (!row) return { refused: `${id} does not exist` };
-  if (!row.lane) return { refused: `${id} has no lane: a resolve run runs on a lane (rule it by hand)` };   // no-shim S3d: never its branch's last segment
-  if (row.dropped) return { refused: `${id} is dropped (${row.dropped.why}): nothing to resolve` };
-  if (row.state !== 'done') return { refused: `${id} is ${row.state}: nothing to resolve` };
-  if (row.superseded) return { refused: `${id} is superseded by ${row.superseded.by}: nothing to resolve` };
-  if (row.native) return { refused: `${id} ${row.branch} is native-touching (${row.native_files.join(', ')}): its rebase / resolve is controller / door work (the door flow), not a resolve run` };
-  if (!row.resolve) return { refused: `${id} ${row.branch}: nothing to resolve (merge rehearsal ${rehearsalWord(row) || 'unknown'}, ${row.behind ?? '?'} behind, limit ${cfg.resolve_behind})` };
-  if (row.branch_exists === false) return { refused: `${id} ${row.branch}: the branch is gone (only its recorded tip is left)` };
+  const none = noResolve(id, row, cfg);
+  if (none) return { refused: none };
   const live = liveResolve(stateDir, id);
   if (live) return { refused: `${id} already has a live resolve run ${live.id} (${live.state}); one writer per deliverable` };
   const { lane } = row;
