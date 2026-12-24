@@ -36,7 +36,7 @@ import { endWords, loadRoadmap, shownWord } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, madeNone, reviewKind, uncarried } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
-import { ofPlan } from './proposals.mjs';
+import { ofPlan, planHold } from './proposals.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
@@ -768,7 +768,7 @@ function settled(c, w, at, wr) {
   if (ask?.yours) return c.out('waits-you', `Waits for you: ${ask.words}; ${full}`, 'you', ask.q.created);
   // a finished plan goes on inside its lane: the tick queues its next open stage by itself (proposals.mjs tickProposals), right after it wrote what it found on the way to main (looked). Until
   // then "Finished: S3, S4 landed ... - Norn archives it in 7 days" stood over a lane whose S5 it queued 4 min later (2 December)
-  if (l?.state === 'active' && !holdOf(l, now) && !stopsTick(s.pause) && ts(s.looked) < ts(end) && !s.runs.some(x => LIVE.includes(x.state)) && ofPlan(wr, s.runs))
+  if (!planHold(null, l, {}, now) && !stopsTick(s.pause) && ts(s.looked) < ts(end) && !s.runs.some(x => LIVE.includes(x.state)) && ofPlan(wr, s.runs))
     return idle(LANE_WORDS.idle(`${full}; Norn queues the plan's next stage at its next tick, if one is left`), 'Norn');
   // a dropped work is finished whatever the roadmap says: the ruling closed the lane's part (lane-words; C1 round 2 R4.1, stuck-rule).
   // Else a next stage known - a brief written and not queued, or the roadmap's - keeps the lane idle, and so does a roadmap not read

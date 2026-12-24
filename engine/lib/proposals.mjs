@@ -111,10 +111,10 @@ export const queueArgv = (p, s) => ['run', '--queue', '--executor', p.executor |
 
 /** what holds the first open stage of plan p on its lane record, as the tick has it and the opened lane row says it; null = nothing: the tick queues it once no run is live on the
  *  lane. The owner approved an ACTIVE lane; a parked or archived one waits, and so does one held by `norn lane claim` until the hold ends or is released: the holder works the lane
- *  by hand. A stage whose run was withdrawn holds the plan: someone stopped it on purpose, so the rest waits for a ruling (norn proposal rule) */
-export function planHold(p, lane, items) {
+ *  by hand. A stage whose run was withdrawn holds the plan: someone stopped it on purpose, so the rest waits for a ruling (norn proposal rule). p null: the lane alone is asked (lanestate.mjs) */
+export function planHold(p, lane, items, now = Date.now()) {
   if (lane?.state !== 'active') return `the lane is ${lane?.state ?? 'not on record'}`;
-  const h = holdOf(lane), brief = p.stages.find(x => x.state === 'open')?.brief, w = brief && Object.values(items).find(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, brief));
+  const h = holdOf(lane, now), brief = p?.stages.find(x => x.state === 'open')?.brief, w = brief && Object.values(items).find(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, brief));
   return h ? `${holdWho(h)} holds the lane until ${hhmm(h.until)}` : w ? `${w.id} was withdrawn, the controller decides` : null;
 }
 
