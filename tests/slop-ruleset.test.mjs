@@ -247,6 +247,8 @@ test('S2: a level set for a rule whose kinds have levels of their own is a chang
   assert.deepEqual([entry('LR'), levels()], [{ level: 'WARN' }, ['BLOCK', 'WARN']], 'the record holds the kind that loses most');
   assert.equal(rule('controller', 'LR', '--level', 'BLOCK'), 0, last()); assert.deepEqual(entry('LR'), { level: 'BLOCK' }, 'no-evidence too');
   assert.equal(rule('checkin', 'LR', '--level', 'none'), 2, 'back to its file: no-evidence from BLOCK to WARN');
+  assert.equal(rule('checkin', 'LJ', '--params', '{"shadow_rules":["no-console","*"]}'), 2, 'a kind of finding that holds a merge put in watch'); assert.match(last(), /only the owner or the controller changes the parameters of a slop rule/);
+  assert.equal(entry('LJ'), undefined, 'refused: nothing written'); assert.equal(rule('controller', 'LJ', '--params', '{"shadow_rules":["no-console","*"]}'), 0, last());
   assert.equal(rule('controller', 'LR', '--level', 'none'), 0, last()); assert.match(last(), /^slop rule LR: BLOCK -> BLOCK \(no-evidence WARN\) \(DEC-/);
   assert.equal(entry('LR'), undefined, 'the rule file\'s own levels: no entry');
   assert.equal(rule('controller', 'LS', '--level', 'WARN'), 0, last()); assert.equal(rule('controller', 'LS', '--level', 'BLOCK'), 0, last());
