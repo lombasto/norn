@@ -15,9 +15,12 @@ import { idChip, pageProse, proseLine } from '../prose.mjs';
 // (part=rules); Guarantors = every check that backs a rule once (part=guarantors). The summary numbers sit once under the view switch.
 // A wide screen shows list + reader; a phone shows the list, a tap opens the reader with Back (index.html: the file is in the URL, &doc=).
 const NOT_MEASURED = 'not measured';
+// a project without a register: its rules have checks that nothing ties to them, so the page says that and not "none" (summary.unchecked null)
+const NO_REGISTER = 'no register says yet which check backs which rule', noRegister = d => d.summary?.unchecked === null;
 function docsNumbers(s) {
   if (!s) return [];
-  return [{ n: fin(s.worker_files) ? tk(s.worker_files) : NOT_MEASURED, label: 'tokens of instruction files a worker starts with' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor that is on', cls: s.unchecked ? 'warn' : '' },
+  return [{ n: fin(s.worker_files) ? tk(s.worker_files) : NOT_MEASURED, label: 'tokens of instruction files a worker starts with' }, { n: int(s.rules), label: 'rules' },
+    s.unchecked === null ? { n: 'not known', label: 'which check backs which rule: no register says it yet' } : { n: int(s.unchecked), label: 'rules with no guarantor that is on', cls: s.unchecked ? 'warn' : '' },
     { n: s.broken === null || s.broken === undefined ? NOT_MEASURED : int(s.broken), label: 'rules broken in 30 days' }];
 }
 const docsWait = d => (d.pending ? `<div class="small" id="docs-pending" style="margin:0 0 6px">${chip('run', 'refreshing')} <span class="mute">the first scan of the instruction files is running: they join this list when it lands</span></div>`
@@ -48,7 +51,7 @@ function docsFiles(d, ctx) {
 // reader at the line (the Files view, &doc= + &line=: the line drawn in focus); delivery in words; its guarantor or none (DEC-b-303: an
 // unregistered rule is unchecked, its found enforcement shown as found, not registered). At 390 px the table is stacked rows (context.css).
 // broken by state: null = no rule's guarantor leaves a record (not measured), 0 = measured and none broke
-const SHOW_EMPTY = { unchecked: 'every rule has a guarantor that is on', broken: c => (c.broken === null || c.broken === undefined ? 'not measured: no rule has a hook or slop guarantor that leaves a record' : 'no rule broke in 30 days'), costly: 'no rule costs tokens per day yet (no file loads measured)', cold: 'no rule sits in a cold section' };
+const SHOW_EMPTY = { unchecked: c => (c.unchecked === null ? NO_REGISTER : 'every rule has a guarantor that is on'), broken: c => (c.broken === null || c.broken === undefined ? 'not measured: no rule has a hook or slop guarantor that leaves a record' : 'no rule broke in 30 days'), costly: 'no rule costs tokens per day yet (no file loads measured)', cold: 'no rule sits in a cold section' };
 // H6c: a register row with no guarantor offers "Propose a guarantor" (data-act rule-propose: POST /api/docs/propose, ONE read-only run); once
 // asked, the row shows where its proposal is (d.proposals, docparts proposeStates): its run queued / running, its answer being checked, the
 // card to decide on Guarantors, or the last answer that kept none (the act again). One proposal at a time: while one is in flight the act on
@@ -63,7 +66,7 @@ function proposeCell(r, x, live) {
 const NEEDS = { hook: 'a hook', slop: 'a slop rule', test: 'a test', ci: 'a CI job' };
 function guarCell(r, d = {}) {
   if (r.g) return `${chip(r.g.state === 'on' ? 'ok' : 'warn', `${r.g.kind} · ${r.g.state}`)} <span class="small mono">${esc(r.g.ids.join(', '))}</span>`;
-  return `${chip('warn', 'none')}${r.needs ? ` <span class="small mute" title="the register names the kind of check, and no check yet">needs ${NEEDS[r.needs]}</span>` : ''}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}${r.propose ? proposeCell(r, d.proposals?.[r.id], d.live) : ''}`;
+  return `${d.unknown ? chip('idle', 'not known') : chip('warn', 'none')}${r.needs ? ` <span class="small mute" title="the register names the kind of check, and no check yet">needs ${NEEDS[r.needs]}</span>` : ''}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}${r.propose ? proposeCell(r, d.proposals?.[r.id], d.live) : ''}`;
 }
 const homeChip = r => (r.home.key ? `<button class="lnk dhome" ${goAttrs({ tab: 'docs', ins: r.home.key, line: r.home.line })} title="open it in the reader at its line">${chip('idle', `${r.home.name}${r.home.line ? `:${r.home.line}` : ''}`)}</button>`
   : chip('idle', r.home.name || 'no home'));
@@ -75,12 +78,12 @@ const ruleTr = d => r => `<tr class="drule" id="drule-${esc(r.id)}"><td class="d
 function docsRules(d, want) {
   const P = d.rules;
   if (!P) return `<p class="small mute" id="docs-rules-none">${d.pending ? 'the first scan is running: the rules come with it' : 'The rule ledger is not scanned yet.'}</p>`;
-  const show = RULE_SHOW.some(([k]) => k === want) ? want : 'all', xs = showRules(P.rules, show);
+  const show = RULE_SHOW.some(([k]) => k === want) ? want : 'all', uncounted = P.counts[show] === null, xs = uncounted ? [] : showRules(P.rules, show);
   const live = Object.values(d.proposals || {}).find(x => LIVE.includes(x.state))?.run ?? null;   // H6c: the one proposal in flight
   const chips = filterChips('Show rules', RULE_SHOW.map(([k, w]) => ({ act: 'docs-show', data: { show: k }, text: w, n: P.counts[k] ?? undefined, on: k === show, title: P.counts[k] === null ? NOT_MEASURED : undefined })));
   return `${draftCard(d.draft)}<div class="filters" id="docs-rule-show">${chips}</div>
-   <div class="tablecard" id="docs-rules"><h3>Rules <span class="mute small">every rule once · its home opens the reader at its line · ${show === 'all' ? `${int(P.n)} rules` : `${int(xs.length)} ${esc(RULE_SHOW.find(([k]) => k === show)[1])}`}</span></h3>
-   ${xs.length ? `<div class="inswrap"><table class="instab drules" id="docs-rules-table"><thead><tr><th>rule</th><th>home</th><th>delivered</th><th>guarantor</th><th>breaks 30 d</th><th>tokens / day</th></tr></thead><tbody>${xs.map(ruleTr({ proposals: d.proposals, live })).join('')}</tbody></table></div>`
+   <div class="tablecard" id="docs-rules"><h3>Rules <span class="mute small">every rule once · its home opens the reader at its line${uncounted ? '' : ` · ${show === 'all' ? `${int(P.n)} rules` : `${int(xs.length)} ${esc(RULE_SHOW.find(([k]) => k === show)[1])}`}`}</span></h3>
+   ${xs.length ? `<div class="inswrap"><table class="instab drules" id="docs-rules-table"><thead><tr><th>rule</th><th>home</th><th>delivered</th><th>guarantor</th><th>breaks 30 d</th><th>tokens / day</th></tr></thead><tbody>${xs.map(ruleTr({ proposals: d.proposals, live, unknown: noRegister(d) })).join('')}</tbody></table></div>`
     : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc((typeof SHOW_EMPTY[show] === 'function' ? SHOW_EMPTY[show](P.counts) : SHOW_EMPTY[show]) ?? 'no rule')}</p>`}
    ${P.n > P.rules.length ? `<p class="small mute" style="padding:0 12px">showing ${int(P.rules.length)} of ${int(P.n)} rules</p>` : ''}</div>`;
 }
@@ -119,9 +122,9 @@ function docsGuarantors(d, now) {
   const tr = g => `<tr class="dguar" id="dguar-${esc(`${g.kind}-${g.id}`)}"><td><b>${esc(g.kind)}</b> <span class="mono small">${esc(g.id)}</span>${g.unexplained ? ` ${chip('warn', 'no rule explains it')}` : ''}</td>
     <td class="small" data-k="stops">${esc(g.what)}</td><td class="small" data-k="binds">${esc(g.binds)}</td><td data-k="state">${chip(G_CHIP[g.state] ?? 'idle', g.state)}${switchOf(g)}</td>
     <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small" data-k="stopped">${stoppedOf(g)}</td><td class="small mute" data-k="last fired">${g.last ? esc(fmtTime(g.last, now)) : g.stopped === null ? NOT_MEASURED : G_NONE}</td></tr>`;
-  return `${(d.proposals || []).map(proposalCard).join('')}<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${int(G.length)} checks</span></h3>
+  return `${(d.proposals || []).map(proposalCard).join('')}<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${noRegister(d) ? NO_REGISTER : `${int(G.length)} checks`}</span></h3>
    ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>stopped, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
-    : '<p class="small mute" style="padding:0 12px">no register row names a guarantor yet</p>'}</div>`;
+    : noRegister(d) ? '' : '<p class="small mute" style="padding:0 12px">no register row names a guarantor yet</p>'}</div>`;
 }
 
 // META-TEND P5 (REPORT 5.3 view 4): per file - a strip of its paragraphs (width = tokens) coloured by age, with read and cite marks.

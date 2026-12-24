@@ -92,6 +92,8 @@ export const RULES_CAP = 300, COSTLY_N = 20, BACKS_CAP = 20;
 const live = v => (v?.rules?.rules || []).filter(r => r.state !== 'retired');
 // broken is measured once any rule carries the breaks join's number (a hook or slop guarantor leaves a record); none: null, not 0
 const brokenOf = (rs, n) => (rs.some(r => Number.isFinite(r.breaks)) ? n : null);
+// unchecked is known once the project has a register: without one nothing says which check backs which rule, and a hook may well hold one: null, not every rule
+const uncheckedOf = (rs, n) => (!rs.length || rs.some(r => r.register || r.unregistered) ? n : null);
 /** row id -> the live rules with a home in it */
 export function rulesPerRow(v) {
   const n = new Map();
@@ -102,13 +104,13 @@ const tokensOf = t => Math.ceil(String(t ?? '').length / 4);
 /** the tokens of instruction files (the CLAUDE.md chain + the memory) in the first request of the newest measured worker session; null = none measured.
  *  The scan's own files give no such number: AGENTS.md is for Codex, CLAUDE.md for Claude, the memory for check-ins and the chat, so no run loads their sum */
 const workerFiles = v => { const ps = v.measured?.parts?.worker?.parts; return ps ? ps.filter(p => p.key === 'claude_md' || p.key === 'memory').reduce((n, p) => n + (p.tokens || 0), 0) : null; };
-/** the summary numbers of the page: workerFiles, rules, rules with no guarantor that is on, rules broken in 30 days (the ledger's
- *  breaks join; null while no rule's guarantor leaves a record) */
+/** the summary numbers of the page: workerFiles, rules, rules with no guarantor that is on (null: no register), rules broken in 30 days (the
+ *  ledger's breaks join; null while no rule's guarantor leaves a record) */
 export function docsSummary(v) {
   if (!v) return null;
   const rs = live(v);
   return { worker_files: workerFiles(v), rules: rs.length,
-    unchecked: rs.filter(r => !r.register?.on).length, broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
+    unchecked: uncheckedOf(rs, rs.filter(r => !r.register?.on).length), broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
 }
 /** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */
 const waitsIn = r => (r.folder ? `${fwd(r.folder).replace(/\/$/, '')}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
@@ -169,13 +171,13 @@ export function showRules(rows, show) {
   return rows;
 }
 /** GET /api/docs?part=rules: { rules: [row] (each rule once; broken first, then unchecked, then most tokens per day; capped at RULES_CAP),
- *  n (the full count), counts: { <show>: n | null (not measured) } over every rule } */
+ *  n (the full count), counts: { <show>: n | null (not measured; unchecked: no register) } over every rule } */
 const brokenFirst = (a, b) => (b.breaks ?? 0) - (a.breaks ?? 0), uncheckedFirst = (a, b) => (a.g?.state === 'on') - (b.g?.state === 'on'), costlyFirst = (a, b) => (b.tokens_day ?? -1) - (a.tokens_day ?? -1);
 const ruleOrder = (a, b) => brokenFirst(a, b) || uncheckedFirst(a, b) || costlyFirst(a, b) || a.id.localeCompare(b.id);
 export function rulesPart(v, { cap = RULES_CAP } = {}) {
   const byId = new Map((v?.rows || []).map(r => [r.id, r])), seen = new Set();
   const rows = live(v).filter(r => !seen.has(r.id) && seen.add(r.id)).map(r => ruleRow(r, byId)).sort(ruleOrder);
-  const counts = Object.fromEntries(RULE_SHOW.map(([k]) => [k, k === 'broken' ? brokenOf(live(v), showRules(rows, k).length) : showRules(rows, k).length]));
+  const known = { broken: brokenOf, unchecked: uncheckedOf }, counts = Object.fromEntries(RULE_SHOW.map(([k]) => { const n = showRules(rows, k).length; return [k, known[k] ? known[k](live(v), n) : n]; }));
   return { rules: rows.slice(0, cap), n: rows.length, counts };
 }
 // a guarantor's kind -> what it stops and who it binds (PLAN-HOMES s.4); a hook's own words come from lib/scope.mjs HOOK_RULES or a PH- rule file's explain (o.what)

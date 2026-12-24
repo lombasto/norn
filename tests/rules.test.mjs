@@ -99,7 +99,7 @@ test('a rule is enforced by the test file it names, not by a conftest.py or a he
   git(f.repo, 'add', '-A'); git(f.repo, 'commit', '-qm', 'paint');
   const v = view(f), rows = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}).split('<tr class="drule"');
   const said = t => rows.find(x => x.includes(t)).match(/data-k="guarantor">([^]*?)<\/td>/)[1].replace(/<[^>]+>/g, '');
-  assert.deepEqual(Object.keys(names).map(said), ['none', 'none', ...Object.values(names).slice(2).map(n => `none found, not registered: test ${n}`)]);
+  assert.deepEqual(Object.keys(names).map(said), ['not known', 'not known', ...Object.values(names).slice(2).map(n => `not known found, not registered: test ${n}`)]);
 });
 
 // two and four different orders stood on the Slop page as "the same rule in 2 / 4 places", with the fix "keep it in <the first>; replace each copy by a pointer": all they shared was the

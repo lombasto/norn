@@ -183,6 +183,19 @@ test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what t
   assert.match(html, /id="drule-D-rule-3">[^]*?slop · off/);
 });
 
+// a project with no register read "105 rules with no guarantor that is on", "0 checks" and "none" at every rule, while a hook that holds one of them had stopped 30 commands
+test('without a rule register the tile, each row, the chip "unchecked" and Guarantors say that no register says which check backs which rule, not that no check is on; with one they count', () => {
+  const v = scan(10), bare = { ...v, rules: { ...v.rules, advisories: [], rules: v.rules.rules.map(({ register: _r, unregistered: _u, ...r }) => r) } }, text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const said = x => { const page = (sub, docShow) => renderTab('docs', { ...docsList({ v: x }), sub, rules: rulesPart(x), guarantors: guarantorsPart(x).guarantors }, { docShow }), all = page('rules');
+    const cell = id => text(all.match(new RegExp(`id="drule-${id}">[^]*?data-k="guarantor">([^]*?)</td>`))[1]), less = page('rules', 'unchecked'), guar = page('guarantors').match(/id="docs-guarantors">([^]*)/)[1];
+    return { tile: text(all.match(/id="docs-sum"([^]*?)rules broken/)[1]).match(/ 10 rules (.*) not measured$/)[1], rows: ['R-00000001', 'R-00000007'].map(cell), chip: text(less.match(/<button[^>]*data-show="unchecked"[^]*?<\/button>/)[0]),
+      list: text(less.match(/id="docs-rules">([^]*)/)[1]).split(' its home opens the reader at its line')[1].split(' rule home ')[0].trim(), guarantors: text(guar).split(' check stops ')[0] }; };
+  const why = 'no register says yet which check backs which rule';
+  assert.deepEqual(said(bare), { tile: 'not known which check backs which rule: no register says it yet', rows: ['not known', 'not known found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked', list: why, guarantors: `Guarantors every check that backs a rule, once · ${why}` });
+  assert.deepEqual(said(v), { tile: '8 rules with no guarantor that is on', rows: ['none', 'none found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked 8', list: '· 8 unchecked', guarantors: 'Guarantors every check that backs a rule, once · 4 checks' });
+  assert.equal(docsSummary({ ...bare, rules: { ...bare.rules, rules: [] } }).unchecked, 0, 'no rule at all: none is unchecked');
+});
+
 // "not measured" stood for a count of 0: the light-tests hook had refused nothing in 30 days, as its own row on Guarantors said
 test('breaks 30 d: a rule whose check stopped nothing says 0, one whose check only watches what it saw, a rule that no record can speak for says not measured', () => {
   const v = scan(7); for (const [id, breaks, would] of [['D-rule-0', 0, 0], ['D-rule-3', 2, 1], ['D-rule-6', 0, 12]]) Object.assign(v.rules.rules.find(r => r.id === id), { breaks, would });
