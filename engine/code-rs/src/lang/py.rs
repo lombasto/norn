@@ -1,13 +1,14 @@
 // Python (SPEC code-graph 4.1). Roots per pyproject.toml ([tool.maturin] python-source, [tool.setuptools.packages.find] where,
-// else src/ when it holds a package, else the pyproject folder), then the repo root, then --python-root; a folder holding
-// conftest.py is a root for its own loose modules. The importing file's own project's roots come first. `import a.b.c` is
+// else src/ when it holds a package, else the pyproject folder), then the repo root. The folders a start puts on sys.path are roots
+// for the files under them, with no pyproject.toml to name them: one holding conftest.py, and one holding a package or tests/ that is
+// no package itself. The importing file's own project's roots come first. `import a.b.c` is
 // PathFinder's rule per root: one hit `probed`, several `ambiguous` (nearest first, the rest in alts), plus a `package-init` edge
 // to each ancestor __init__.py; relative imports are `exact`. A Rust extension module resolves through maturin `module-name`
 // (`native`, `config`) or a `#[pymodule] fn` of that name (`native`, `name`). Anything else is `external` with its top name.
 use super::{lc, matches, pos, text, Ctx, Lang, Out};
 use crate::paths::{basename, dirname, join, under};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tree_sitter::{Language, Node, Query, Tree};
 
 pub struct Py;
@@ -186,7 +187,8 @@ struct Resolver<'a> {
     /// pyproject dir -> its roots
     projects: Vec<(String, Vec<String>)>,
     global: Vec<String>,
-    conftest_dirs: Vec<String>,
+    /// the folders pytest, a script or `python -m` puts on sys.path: roots for the files under them alone
+    start_dirs: HashSet<String>,
     /// maturin module-name -> its crate's lib file
     maturin: HashMap<String, String>,
     /// #[pymodule] fn name -> the Rust files defining it
@@ -258,12 +260,19 @@ impl<'a> Resolver<'a> {
         }
         let mut global: Vec<String> = projects.iter().flat_map(|(_, r)| r.clone()).collect();
         global.push(String::new());
-        global.extend(ctx.python_roots.iter().cloned());
-        let conftest_dirs = ctx
+        // a project folder in a repo of several often has no pyproject.toml: its tests import its packages all the same, because pytest
+        // and the scripts start in it
+        let start_dirs = ctx
             .files
             .keys()
-            .filter(|f| basename(f) == "conftest.py")
-            .map(|f| dirname(f).to_string())
+            .flat_map(|f| {
+                let (name, dir, up) = (basename(f), dirname(f), dirname(dirname(f)));
+                let holds = name == "__init__.py" || basename(dir) == "tests" && f.ends_with(".py");
+                let start = holds && !up.is_empty() && !ctx.is_file(&format!("{up}/__init__.py"));
+                [(name == "conftest.py").then_some(dir), start.then_some(up)]
+            })
+            .flatten()
+            .map(str::to_string)
             .collect();
         let mut pymodules: HashMap<String, Vec<String>> = HashMap::new();
         for (f, facts) in ctx.sources("rs") {
@@ -280,30 +289,26 @@ impl<'a> Resolver<'a> {
             ctx,
             projects,
             global,
-            conftest_dirs,
+            start_dirs,
             maturin,
             pymodules,
         }
     }
 
-    /// the root order for one importing file: its own project's roots, its conftest folders (nearest first), then the rest
+    /// the root order for one importing file: its own project's roots, the start folders above it (nearest first), then the rest
     fn roots_for(&self, from: &str) -> Vec<String> {
         let own = self
             .projects
             .iter()
             .filter(|(d, _)| under(from, d))
             .max_by_key(|(d, _)| d.len());
-        let mut conf: Vec<&String> = self
-            .conftest_dirs
-            .iter()
-            .filter(|d| under(from, d))
-            .collect();
-        conf.sort_by_key(|d| std::cmp::Reverse(d.len()));
+        let mut start: Vec<&String> = self.start_dirs.iter().filter(|d| under(from, d)).collect();
+        start.sort_by_key(|d| std::cmp::Reverse(d.len()));
         let mut v: Vec<String> = vec![];
         for r in own
             .into_iter()
             .flat_map(|(_, r)| r.iter())
-            .chain(conf)
+            .chain(start)
             .chain(self.global.iter())
         {
             if !v.contains(r) {

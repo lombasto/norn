@@ -1,5 +1,5 @@
 // norn-code: the code graph's indexer (SPEC code-graph, docs/code-graph.md). `norn-code index --repo D --state S [--at REV]
-// [--worktree] [--exclude GLOB]... [--python-root DIR]...` parses blobs whose facts for this grammar are not in the store yet
+// [--worktree] [--exclude GLOB]...` parses blobs whose facts for this grammar are not in the store yet
 // (tree-sitter, in parallel), resolves imports over the whole tree, and writes the tree's snapshot; it prints one JSON line with
 // the commit, the tree, what it parsed and reused and where the time went. `--worktree` resolves uncommitted work over HEAD's tree
 // in memory and prints the snapshot instead of storing it. `norn-code query` answers symbols (one file or many), defs by body hash, refs, calls and callers over a commit
@@ -32,12 +32,11 @@ struct Args {
     at: Option<String>,
     worktree: bool,
     exclude: Vec<String>,
-    python_roots: Vec<String>,
 }
 
 fn args(v: &[String]) -> Result<Args, String> {
-    let (mut repo, mut state, mut at, mut worktree, mut exclude, mut python_roots) =
-        (None, None, None, false, vec![], vec![]);
+    let (mut repo, mut state, mut at, mut worktree, mut exclude) =
+        (None, None, None, false, vec![]);
     let mut it = v.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -47,7 +46,6 @@ fn args(v: &[String]) -> Result<Args, String> {
             "--at" => at = Some(val()?),
             "--worktree" => worktree = true,
             "--exclude" => exclude.push(val()?),
-            "--python-root" => python_roots.push(val()?.trim_matches('/').to_string()),
             x => return Err(format!("unknown argument {x}")),
         }
     }
@@ -60,7 +58,6 @@ fn args(v: &[String]) -> Result<Args, String> {
         at,
         worktree,
         exclude,
-        python_roots,
     })
 }
 
@@ -245,7 +242,7 @@ fn index(a: &Args) -> Result<Built, String> {
         .collect();
 
     let t = Instant::now();
-    let ctx = Ctx::new(&files, &first_party, &text, &a.python_roots);
+    let ctx = Ctx::new(&files, &first_party, &text);
     let mut out = Out::default();
     for l in LANGS {
         l.resolve(&ctx, &mut out);
@@ -739,7 +736,7 @@ fn main() {
             }
             _ => Err(QUERY_USAGE.into()),
         },
-        _ => Err(format!("usage: norn-code index --repo D --state S [--at REV] [--worktree] [--exclude GLOB]... [--python-root DIR]...  |  {QUERY_USAGE}  |  {GRADE_USAGE}  |  norn-code version")),
+        _ => Err(format!("usage: norn-code index --repo D --state S [--at REV] [--worktree] [--exclude GLOB]...  |  {QUERY_USAGE}  |  {GRADE_USAGE}  |  norn-code version")),
     };
     match r {
         Ok(j) => println!("{j}"),
