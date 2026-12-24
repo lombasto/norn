@@ -153,6 +153,23 @@ test('scan: the pull requests are asked again once main moved; past the newest 3
   assert.deepEqual([prs[1], prs[2], prs[3], prs[4], prs[303]], ['open', 'merged', undefined, 'merged', 'merged']);
 });
 
+// 22 December: 58 branches read "-" beside a merged pull request older than the newest 300, and one read the pull request of another branch of its lane
+test('scan + view: a branch in no list has its own pull request asked for once, by its name; what GitHub did not answer reads not read, never none', async () => {
+  const repo = path.join(mkTmp('brv-prn-'), 'repo'); fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); commit(repo, 'a.txt', 'a\n', 'a'); g(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
+  for (const b of ['norn/old', 'norn/none', 'norn/x303']) g(repo, 'branch', b);
+  const pr = (number, headRefName) => ({ number, state: 'MERGED', headRefName, headRefOid: String(number).padStart(40, '0'), url: `https://github.com/o/r/pull/${number}` }), newest = Array.from({ length: 300 }, (_, i) => pr(303 - i, `norn/x${303 - i}`));
+  let asked = [], up = true; const memo = {};
+  const gh = async args => { const at = args.indexOf('--head'), head = at > 0 ? args[at + 1] : null; if (head) asked.push(head); return !up ? null : JSON.stringify(head === 'norn/old' ? [pr(2, 'norn/old')] : head ? [] : args.includes('open') ? [] : newest); };
+  const scan = async () => { asked = []; const facts = await scanBranches(repo, { gh, memo }), v = branchesView({ facts, project: 'p', now: NOW });
+    return [Object.fromEntries(v.rows.map(r => [r.name.slice(5), r.pr ? `#${r.pr.number} ${r.pr.state}` : r.pr_unread ? 'not read' : 'none'])), asked.sort(), facts.prs?.some(p => p.number === 2) ?? null]; };
+  up = false; assert.deepEqual(await scan(), [{ old: 'not read', none: 'not read', x303: 'not read' }, [], null], 'no list at all');
+  up = true; commit(repo, 'b.txt', 'b\n', 'b');
+  assert.deepEqual(await scan(), [{ old: '#2 merged', none: 'none', x303: '#303 merged' }, ['norn/none', 'norn/old'], false], 'the list stays the newest ones: the controller\'s wait tells what appears in it as news');
+  commit(repo, 'c.txt', 'c\n', 'c'); g(repo, 'branch', 'norn/late');
+  assert.deepEqual((await scan())[1], ['norn/late'], 'an answer is kept');
+});
+
 test('refreshBranches: of two scans that overlap the one that started later stays, whichever ends last', async () => {
   const f = setup(), t = Date.now();
   await refreshBranches(f.project, { gh: null, now: t });
@@ -171,6 +188,13 @@ test('view: a branch whose record has its tip merged awaits nothing; a PR in no 
   assert.deepEqual(view([{ number: 9, state: 'open', head: 'norn/other', sha: null, url: null }]), { one: ['stale', 'merged'], two: ['awaiting merge', null], three: ['awaiting merge', 'merged'] },
     'three: a later DONE went out after its merge, so its new work waits');
   assert.equal(view([]).two[1], 'open', 'a PR newer than every one listed was opened after the list was read');
+});
+
+test('view: the pull request of a row is its own branch\'s, never the one of its lane\'s other branch', () => {
+  const tip = { sha: 'a'.repeat(40), last: NOW - DAY, author: 'ann', subject: 'feat: x' }, ref = name => ({ name, local: tip, remote: null, merged: false, how: null, ahead: 1, behind: 0 });
+  const facts = { at: new Date(NOW).toISOString(), main: 'main', refs: [ref('norn/cap'), ref('norn/cap-s1b')], worktrees: [], prs: [] };
+  const items = { 'L:cap': { id: 'L:cap', kind: 'lane', state: 'archived', data: {}, history: [] } }, dlvs = [{ id: 'DLV-1', kind: 'deliverable', state: 'open', data: { branch: 'norn/cap-s1b', lane: 'cap' }, history: [{ ev: 'pr', data: { url: 'https://github.com/o/r/pull/284', number: 284 } }, { ev: 'merged', data: { pr: 284 } }] }];
+  assert.deepEqual(Object.fromEntries(branchesView({ facts, items, dlvs, project: 'p', now: NOW }).rows.map(r => [r.name, [r.pr?.number ?? null, r.dlv.id, r.dlv.via]])), { 'norn/cap': [null, 'DLV-1', 'lane'], 'norn/cap-s1b': [284, 'DLV-1', 'branch'] });
 });
 
 // stat-dirty S2: a file written with CRLF under `eol=lf`, added, then turned back to LF is ` M` to `git status` beside an empty `git diff`:
@@ -277,7 +301,7 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
     { project: 'p', name: 'norn/a', kind: 'branch', where: 'both', diverged: false, ahead: 2, behind: 1, last: NOW - DAY, author: 'ann', subject: 'feat: a', merged: false, how: null,
       worktree: { path: 'C:/x/wt/a', dirty: 3, missing: false, primary: false }, lane: { name: 'a', state: 'active' }, run: { id: 'RUN-4', state: 'running', outcome: null }, dlv: null, pr: { number: 7, state: 'open', url: 'https://github.com/o/r/pull/7' }, state: 'in progress', why: 'a run is running or queued on it', acts: [] },
     { project: 'p', name: 'hand/b', kind: 'branch', where: 'remote', diverged: false, ahead: 1, behind: 0, last: NOW - 3 * DAY, author: 'bob', subject: 'wip', merged: false, how: null,
-      worktree: null, lane: null, run: null, dlv: null, pr: null, state: 'unknown', why: 'not part of a lane', acts: ['pr', 'adopt'], pr_new: 'https://github.com/o/r/compare/main...hand/b?expand=1' },
+      worktree: null, lane: null, run: null, dlv: null, pr: null, pr_unread: true, state: 'unknown', why: 'not part of a lane', acts: ['pr', 'adopt'], pr_new: 'https://github.com/o/r/compare/main...hand/b?expand=1' },
     { project: 'p', name: 'norn/c', kind: 'branch', where: 'local', diverged: false, ahead: 0, behind: 5, last: NOW - 20 * DAY, author: 'ann', subject: 'feat: c', merged: true, how: 'on main',
       worktree: null, lane: null, run: null, dlv: { id: 'DLV-9', via: 'name', branch: 'feat/c' }, pr: null, state: 'stale', why: 'its work is on main, no open lane: prunable', acts: ['delete'] },
   ];
@@ -294,6 +318,7 @@ test('Lanes page: 3 sub-views; Branches lists rows with state chips, filters and
   assert.match(html, /href="https:\/\/github.com\/o\/r\/compare\/main...hand\/b\?expand=1"/);
   assert.match(html, /DLV-9<\/span> <span class="mute">tracked as feat\/c/);
   assert.match(html, /3 uncommitted/);
+  assert.deepEqual([...html.matchAll(/<td data-label="PR">(.*?)<\/td>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim()), ['#7 open', 'not read', '-'], 'none is not the same as not read');
   // filters: only unknown, origin only
   const f2 = renderTab('lanes', d, { project: 'p', now: NOW, br: { states: new Set(['unknown']), where: 'remote', lane: '' } });
   assert.ok(f2.includes('hand/b') && !f2.includes('norn/a</b>') && !f2.includes('norn/c</b>'));

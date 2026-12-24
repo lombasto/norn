@@ -29,6 +29,7 @@ import { removeWorktreeDir } from './mergewt.mjs';
 
 export const BRANCHES_TTL_MS = 10 * 60000;
 const PR_LIST = 300;   // how many pull requests one `gh pr list` answers
+const PR_ASK = 100;    // how many branches in no list one scan asks for by name
 export const STALE_DAYS = 14;
 const DAY = 864e5;
 const lines = s => String(s ?? '').split(/\r?\n/).filter(Boolean);
@@ -90,14 +91,41 @@ const ghA = run('gh', 30000);
 async function pool(xs, fn, n = POOL) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => { while (i < xs.length) { const x = xs[i++]; await fn(x); } })); }
 
 /**
+ * The pull requests of a repo as GitHub last answered, kept in the scan's memo: prs = the newest PR_LIST whatever their state, and every open one once there are more than that (pr_cut):
+ * an older PR may still be open (one repo's #53 was the one open PR and in no list). One that fell out of the newest and is not open keeps its last answer. pr_older { branch: its
+ * newest | null } = each branch of `by` (a Map by name) in none of them, asked for by its name once, PR_ASK a scan: 58 read "-" beside a merged one. Those stay out of the list: the
+ * controller's wait tells what appears there as news (wake.mjs).
+ * -> fn(branch) = { pr } | { pr_unread: true } (GitHub has not answered for it) | {} (the list holds it, or it has none).
+ */
+async function readPrs(repo, github, by, { gh, memo, mainSha, now, prTtlMs }) {
+  const list = async (...of) => { try { return JSON.parse(await gh(['pr', 'list', '--repo', github, ...of, '--json', 'number,state,headRefName,headRefOid,url'], repo))
+    .map(p => ({ number: p.number, state: String(p.state || '').toLowerCase(), head: p.headRefName ?? '', sha: p.headRefOid ?? null, url: p.url ?? null })); } catch { return null; /* no answer: what it last said stays */ } };
+  const older = memo.pr_older ||= {}; let newest = null;
+  if (gh && (memo.pr_main !== mainSha || !(now - (memo.pr_ts ?? -Infinity) < prTtlMs && now >= (memo.pr_ts ?? 0)))) {
+    const of = state => list('--state', state, '--limit', String(PR_LIST));
+    newest = await of('all'); const cut = newest?.length === PR_LIST, open = cut ? await of('open') : [];
+    Object.assign(memo, { pr_ts: now, pr_main: mainSha });
+    if (newest) {
+      const was = new Map((memo.prs || []).filter(p => !open || p.state !== 'open').map(p => [p.number, p]));
+      for (const p of [...open || [], ...newest]) was.set(p.number, p);
+      Object.assign(memo, { prs: [...was.values()].sort((a, b) => b.number - a.number), pr_cut: cut });
+    }
+  }
+  const listed = new Set((memo.prs || []).map(p => p.head)), kept = n => n in older && older[n]?.state !== 'open'; let up = !!newest && memo.pr_cut;
+  await pool([...by.keys()].filter(n => !listed.has(n) && !kept(n)).slice(0, PR_ASK), async n => { const xs = up ? await list('--head', n, '--state', 'all', '--limit', '1') : null; if (xs) older[n] = xs[0] ?? null; else up = false; });
+  for (const n of Object.keys(older)) if (!by.has(n) || listed.has(n)) delete older[n];
+  return n => (listed.has(n) ? {} : older[n] ? { pr: older[n] } : !memo.prs || (memo.pr_cut && !(n in older)) ? { pr_unread: true } : {});
+}
+
+/**
  * scanBranches(repo, { main, remote, git, gh, memo, now, prTtlMs, progress }) -> facts { at, repo, main, main_sha, refs [{ name, local, remote,
- * ahead, behind, merged, how }], worktrees [{ path, branch, head, dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
+ * ahead, behind, merged, how, pr / pr_unread (readPrs) }], worktrees [{ path, branch, head, dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
  * local / remote: { sha, last (ms), author, subject } | null. git / gh: (args, cwd) -> Promise<stdout | null>.
  * Merged, per distinct tip: an ancestor of main (ahead 0, from the one for-each-ref); else a merged PR whose head is this very tip; else
  * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch); else, only merge commits ahead (cherry empty), merging it
  * into main gives main's own tree (`git merge-tree`: 'merge commits only, main unchanged'). memo (mutated, persisted by the caller): { merged:
  * { sha: how } (main only grows: kept while the tip exists), not: { sha: main sha } (asked again when main moves), prs, pr_ts + pr_main
- * (the list is asked again after prTtlMs, and at once when main moved: a merge is what moved it) }.
+ * (the list is asked again after prTtlMs, and at once when main moved: a merge is what moved it), pr_cut + pr_older (readPrs) }.
  * progress(): called after each cherry answer, so a long first scan keeps what it learned when it is stopped.
  */
 export async function scanBranches(repo, { main = 'main', remote = 'origin', git = gitA, gh = ghA, memo = {}, now = Date.now(), prTtlMs = BRANCHES_TTL_MS, progress = () => {} } = {}) {
@@ -114,20 +142,6 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   const [raw, wraw, top, url] = await Promise.all([G(['for-each-ref', `--format=${fmt}`, 'refs/heads', `refs/remotes/${remote}`]), G(['worktree', 'list', '--porcelain']),
     G(['rev-parse', '--show-toplevel']), G(['remote', 'get-url', remote])]);
   const github = githubRepo(url?.trim());
-  if (github && gh && (memo.pr_main !== mainSha || !(now - (memo.pr_ts ?? -Infinity) < prTtlMs && now >= (memo.pr_ts ?? 0)))) {
-    const list = async state => { try { const xs = JSON.parse(await gh(['pr', 'list', '--repo', github, '--state', state, '--limit', String(PR_LIST), '--json', 'number,state,headRefName,headRefOid,url'], repo)); return Array.isArray(xs) ? xs : null; } catch { return null; /* gh gave no answer: the last lists stay */ } };
-    // the newest whatever their state, and every open one once there are more than that: an older PR may still be open (one repo's #53 was the one
-    // open PR and in no list). One that fell out of the newest and is not open keeps its last answer
-    const newest = await list('all'), open = newest?.length === PR_LIST ? await list('open') : [];
-    Object.assign(memo, { pr_ts: now, pr_main: mainSha });
-    if (newest) {
-      const by = new Map((memo.prs || []).filter(p => !open || p.state !== 'open').map(p => [p.number, p]));
-      for (const p of [...open || [], ...newest]) by.set(p.number, { number: p.number, state: String(p.state || '').toLowerCase(), head: p.headRefName ?? '', sha: p.headRefOid ?? null, url: p.url ?? null });
-      memo.prs = [...by.values()].sort((a, b) => b.number - a.number);
-    }
-    memo.prs ??= null;
-  }
-  const prMerged = new Set((github ? memo.prs || [] : []).filter(p => p.state === 'merged' && p.sha).map(p => p.sha));
   const by = new Map();
   for (const l of lines(raw)) {
     const [s, ref, ts, author, ab, ...subj] = l.split('\t');
@@ -139,7 +153,8 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     row.ab[s] = { ahead: Number.isFinite(ahead) ? ahead : null, behind: Number.isFinite(behind) ? behind : null };
     by.set(name, row);
   }
-  const rows = [...by.values()], how = new Map();
+  const rows = [...by.values()], how = new Map(), prOf = github ? await readPrs(repo, github, by, { gh, memo, mainSha, now, prTtlMs }) : () => ({});
+  const prMerged = new Set((github ? [...memo.prs || [], ...Object.values(memo.pr_older)] : []).filter(p => p?.state === 'merged' && p.sha).map(p => p.sha));
   for (const r of rows) for (const x of [r.local, r.remote].filter(Boolean)) {
     if (!mainSha) how.set(x.sha, null);
     else if (r.ab[x.sha]?.ahead === 0) how.set(x.sha, 'on main');
@@ -163,7 +178,7 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   }).finally(() => trial?.done());
   const refs = rows.map(r => {
     const tip = r.local || r.remote, ab = r.ab[tip.sha] || {}, hs = [r.local, r.remote].filter(Boolean).map(x => how.get(x.sha) ?? null);
-    return { name: r.name, local: r.local, remote: r.remote, ahead: ab.ahead ?? null, behind: ab.behind ?? null, merged: hs.every(Boolean), how: hs.find(Boolean) ?? null };
+    return { name: r.name, local: r.local, remote: r.remote, ahead: ab.ahead ?? null, behind: ab.behind ?? null, merged: hs.every(Boolean), how: hs.find(Boolean) ?? null, ...prOf(r.name) };
   });
   const tips = new Set(refs.flatMap(r => [r.local?.sha, r.remote?.sha]).filter(Boolean));   // a long-lived memo stays small
   for (const k of ['merged', 'not']) for (const s of Object.keys(memo[k])) if (!tips.has(s)) delete memo[k][s];
@@ -369,7 +384,8 @@ export function spawnRefresh(p, state, { spawnFn } = {}) {
  * branchesView({ facts, items (loadState().items), live (Set of live run ids), dlvs (loadDeliverables() values), project (name), home (the home id: lane L:b/x is x), now,
  * staleDays, exists (path -> bool), keys (path -> pathKey, from viewKeysA) }) -> { at, error, rows, counts { state: n } }. A row: name, kind branch|worktree, where local|remote|both,
  * diverged, tip, ahead, behind, last, author, subject, merged, how, worktree { path, dirty, missing, primary } | null, lane { name, state } | null,
- * run (the lane's / worktree's newest run) | null, dlv { id, via branch|lane|name } | null, pr { number, state (null: no list and no record says), url } | null, live (a running / queued
+ * run (the lane's / worktree's newest run) | null, dlv { id, via branch|lane|name } | null, pr { number, state (null: no list and no record says), url } | null (this very
+ * branch's, never the one of the lane's other branch; pr_unread: GitHub was not read for it), live (a running / queued
  * run on it: its id) | null, dropped { why, dec } | null (a `norn branches drop` ruling on this tip), state, why, acts.
  */
 export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], project = null, home = null, now = Date.now(), staleDays = STALE_DAYS, exists = p => fs.existsSync(p), keys = new Map() } = {}) {
@@ -433,13 +449,13 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const wtGone = l?.rec && l.rec.state !== 'archived' && l.rec.data?.worktree && r.local && !exists(l.rec.data.worktree);
     const lost = !l ? null : !l.rec ? `lane ${l.name} has runs but no LANE record` : lr && (lr.state === 'lost' || (lr.state === 'running' && !live.has(lr.id))) ? `lane ${l.name}'s last run ${lr.id} is lost`
       : wtGone ? `lane ${l.name}'s worktree ${fwd(l.rec.data.worktree)} is gone` : null;
-    const dv = dlvOf(r.name, l?.name), pr = prOf.get(r.name) || (dv && recordPr(dv.d)) || null, landed = landedAt(dv, tip.sha), dropped = droppedOf(r.name, tip.sha);
+    const dv = dlvOf(r.name, l?.name), pr = prOf.get(r.name) || r.pr || (dv?.via === 'branch' && recordPr(dv.d)) || null, landed = landedAt(dv, tip.sha), dropped = droppedOf(r.name, tip.sha);
     const f = { merged: r.merged, live: live1, lane: lane && lane.state !== 'gone' ? lane : null, lost, landed, dropped, done: lr?.end?.outcome === 'done', dlv: !!dv, last: tip.last };
     const s = branchState(f, { now, staleDays });
     return { name: r.name, kind: 'branch', where: r.local && r.remote ? 'both' : r.local ? 'local' : 'remote', diverged: !!(r.local && r.remote && r.local.sha !== r.remote.sha),
       tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how,
       worktree: wt ? { path: wt.path, dirty: wt.dirty, missing: wt.missing, primary: wt.primary, head: wt.head } : null, lane, run: runBrief(lr || wr),
-      dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? null, url: pr.url ?? null } : null,
+      dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? null, url: pr.url ?? null } : null, pr_unread: !pr && !!r.pr_unread,
       live: liveOf(lrs)?.id ?? null, dropped, ...s };
   });
   // detached worktrees (merge worktrees under state/<p>/mq, a hand checkout): one row each, with the run that used it
@@ -568,6 +584,6 @@ export function branchLines(v, { now = Date.now() } = {}) {
   const pad = (s, n) => String(s ?? '-').padEnd(n).slice(0, Math.max(n, String(s ?? '-').length));
   return v.rows.map(x => [pad(x.state, 14), pad(x.name, 44), pad(x.where, 6), pad(x.lane ? `${x.lane.name} (${x.lane.state})` : 'no lane', 28),
     pad(x.ahead === null ? '-' : `+${x.ahead}/-${x.behind}`, 10), pad(age(x.last, now), 5), pad(x.author, 14),
-    x.worktree ? `wt ${x.worktree.missing ? 'missing' : `${x.worktree.dirty ?? '?'} dirty`}` : '', x.pr ? `PR #${x.pr.number} ${x.pr.state ?? '(state not read)'}` : '', x.dlv ? `${x.dlv.id}${x.dlv.via !== 'branch' ? ` (tracked as ${x.dlv.branch})` : ''}` : '', `- ${x.why}`]
+    x.worktree ? `wt ${x.worktree.missing ? 'missing' : `${x.worktree.dirty ?? '?'} dirty`}` : '', x.pr ? `PR #${x.pr.number} ${x.pr.state ?? '(state not read)'}` : x.pr_unread ? 'PR not read' : '', x.dlv ? `${x.dlv.id}${x.dlv.via !== 'branch' ? ` (tracked as ${x.dlv.branch})` : ''}` : '', `- ${x.why}`]
     .filter(Boolean).join(' ').trimEnd());
 }
