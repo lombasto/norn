@@ -8,10 +8,12 @@
 //   the sweep:      the tick kills a process whose command line names a folder of Norn's scratch home (scratch.mjs) only on the
 //                   evidence of derelictVerdict - its parent dead or its dir deleted, no live run owns it, older than 2 h - and records
 //                   each kill with that evidence (<state>/derelicts.jsonl + tick.log). The listing and the kill are injectable.
+//                   So does Norn's own helper of a bounded child 2 h after the limit it ends at, whatever folder it names: its parent
+//                   was killed before it ran, and the clean-up leaves a lane's folder that a running program names.
 // derelictVerdict is pure (a process row + its facts -> { kill, why }): the proc-hygiene lane's sweep uses the same rule.
 import fs from 'node:fs';
 import path from 'node:path';
-import { listProcs } from './strays.mjs';
+import { helperLimit, listProcs } from './strays.mjs';
 import { inTemp, machineTemp } from './scratch.mjs';
 import { runFacts, projectStates } from './runfacts.mjs';
 import { killTree } from './killtree.mjs';
@@ -60,18 +62,19 @@ export function testDirOf(cmd, tmpRoots = tempRoots(), { win = process.platform 
 
 /**
  * THE evidence rule (pure). p: { pid, ppid, name, created (ms), cmd }; f: { now, dir (the test dir its command line names, or null),
- * dirGone, parentDead, owner (what live run owns it, or null), hours (default DERELICT_HOURS) } -> { kill, why }. Kill only when ALL
- * hold: it names a test dir, no live run owns it, it is older than `hours`, and its parent is dead or its dir deleted.
+ * limit (Norn's own helper's: strays.mjs helperLimit, or null), dirGone, parentDead, owner (what live run owns it, or null), hours (default
+ * DERELICT_HOURS) } -> { kill, why }. Kill only when ALL hold: it names a test dir or is that helper, no live run owns it, it is older than
+ * `hours` (the helper: past its limit), and its parent is dead or its dir deleted.
  */
 export function derelictVerdict(p, f) {
-  const hours = f.hours ?? DERELICT_HOURS;
-  if (!f.dir) return { kill: false, why: 'names no test temp dir' };
+  const hours = +((f.hours ?? DERELICT_HOURS) + (f.limit ?? 0) / 3600e3).toFixed(2);
+  if (!f.dir && !f.limit) return { kill: false, why: 'names no test temp dir' };
   if (f.owner) return { kill: false, why: `owned by ${f.owner}` };
   if (!Number.isFinite(p.created)) return { kill: false, why: 'start time unknown' };
   const h = (f.now - p.created) / 3600e3;
   if (h < hours) return { kill: false, why: `${h.toFixed(1)} h old (< ${hours} h)` };
-  if (!f.parentDead && !f.dirGone) return { kill: false, why: `its parent ${p.ppid} lives and ${f.dir} exists` };
-  return { kill: true, why: [f.parentDead ? `parent ${p.ppid} gone` : null, f.dirGone ? `${f.dir} deleted` : null, 'no live run owns it', `${h.toFixed(1)} h old`].filter(Boolean).join('; ') };
+  if (!f.parentDead && !f.dirGone) return { kill: false, why: `its parent ${p.ppid} lives${f.dir ? ` and ${f.dir} exists` : ''}` };
+  return { kill: true, why: [f.parentDead ? `parent ${p.ppid} gone` : null, f.dirGone ? `${f.dir} deleted` : null, f.limit ? `Norn's own helper, which ends at its limit of ${f.limit / 1000} s` : null, 'no live run owns it', `${h.toFixed(1)} h old`].filter(Boolean).join('; ') };
 }
 
 /** the facts of every process row: [{ p, f }]. live: the pids of live runs (supervisor + executor, runfacts.mjs); self: this process
@@ -89,7 +92,7 @@ export function derelictFacts(procs, { live = new Set(), now = Date.now(), tmpRo
     const dir = testDirOf(p.cmd, tmpRoots, win === undefined ? {} : { win }), par = byPid.get(p.ppid);
     // a parent younger than the child holds a reused pid: the real parent is gone
     const parentDead = !(p.ppid > 1) || !par || (Number.isFinite(par.created) && Number.isFinite(p.created) && par.created > p.created);
-    return { p, f: { now, dir, dirGone: !!dir && !exists(dir), parentDead, owner: ownerOf(p) } };
+    return { p, f: { now, dir, limit: helperLimit(p), dirGone: !!dir && !exists(dir), parentDead, owner: ownerOf(p) } };
   });
 }
 
