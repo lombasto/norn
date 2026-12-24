@@ -37,7 +37,7 @@ const fileRow = (r, { now, rules, linked, findings }) => ({ key: r.id, name: r.n
   ...(r.load === 'on-read' ? { folder: fwd(r.folder ?? '').replace(/\/$/, '') || '.' } : {}), ...(r.index?.when ? { when: r.index.when.slice(0, 120) } : {}), ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
 // the note beside a name: what its group's heading leaves open - the CLIs of a file a run gets by itself, the one kind of check-in that reads a prompt
 const byCli = r => ['session', 'on-read'].includes(groupOf(r)) || ((r.harness || []).length === 1 && r.harness[0] !== 'claude');
-const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', r.load === 'checkin' && tickOf(r) ? `${tickOf(r)}check-ins` : '', byCli(r) ? (r.harness || []).map(cliWord).join(', ') : ''].filter(Boolean).join(', ');
+const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', r.load === 'checkin' && tickOf(r) ? `${tickOf(r)}check-ins` : '', alsoOpened(r), byCli(r) ? (r.harness || []).map(cliWord).join(', ') : ''].filter(Boolean).join(', ');
 
 /**
  * docsList({ v (the instruction view or null while the first scan runs), docs (project docs [{ i, tab, path, exists }]), limit })
@@ -123,6 +123,8 @@ export function whoLoads(r) {
   if (r.load === 'on-read') return `every ${cli}run that reads in ${waitsIn(r)}`;
   return `every ${r.load === 'chat' ? 'chat ' : cli}${r.load === 'role' ? `${r.role ?? 'role'} ` : ''}session${all(s => s.memory) ? ' with memory on' : ''}${all(s => s.part === 'description') ? ' (its description)' : ''}`;
 }
+/** beside a file the check-ins load: the worker runs that opened it ('' = none). A brief names the project's rules, so the check-ins are not all who get them */
+export const alsoOpened = r => (r.load === 'checkin' && r.worker_opens ? `opened by ${r.worker_opens.n} worker run${r.worker_opens.n === 1 ? '' : 's'} in ${r.worker_opens.days} d` : '');
 /** a file's measured loads in words, from the row's record (instructions.mjs measuredClass) */
 export const gotIt = n => `${n.loaded} of ${n.runs} runs got it in ${n.days} days`;
 // how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs; a
@@ -133,7 +135,7 @@ function deliverOf(h, row, byId) {
   if (!row) return String(h?.path ?? '').startsWith('records:') ? 'a record: on demand' : 'no run loads its file';
   if (row.load === 'on-read') return `when working in ${waitsIn(row)}${row.record ? ` (${gotIt(row.record)})` : ''}`;
   if (row.load === 'role') return `${row.role ?? 'a role'}'s runs`;
-  return ['session', 'checkin'].includes(row.load) ? whoLoads(row) : DELIVER[row.load] ?? row.load ?? 'not loaded';
+  return ['session', 'checkin'].includes(row.load) ? [whoLoads(row), alsoOpened(row)].filter(Boolean).join('; ') : DELIVER[row.load] ?? row.load ?? 'not loaded';
 }
 // cold: the home line's section names paths and none was touched in the window (the scan's S4 measures); null = not measurable
 function coldOf(h, row) {

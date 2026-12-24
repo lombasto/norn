@@ -154,12 +154,13 @@ test('who loads a file: a Rules row and the list name the CLI, the full or the m
   const at = (cls, ...specs) => ({ load: cls, loads: specs.map(s => ({ class: cls, ...s })), harness: specs.flatMap(s => s.families || []) });
   const files = [['CLAUDE.md', at('session', { families: ['claude'] }), 'every Claude session'], ['AGENTS.md', at('session', { families: ['codex'] }, { families: ['agy'] }), 'every Codex or Antigravity session'],
     ['MEMORY.md', { ...at('session', { families: ['claude'], memory: true }), kind: 'memory', where: 'home' }, 'every Claude session with memory on'], ['SKILL.md', { ...at('session', { families: ['claude'], part: 'description' }), kind: 'skill' }, 'every Claude session (its description)'],
-    ['CHECKIN.md', at('checkin', { tick: 'major' }), 'every full check-in'], ['CHECKIN-MINOR.md', at('checkin', { tick: 'minor' }), 'every minor check-in'], ['RULES.md', at('checkin', {}), 'every check-in']];
+    ['CHECKIN.md', at('checkin', { tick: 'major' }), 'every full check-in'], ['CHECKIN-MINOR.md', at('checkin', { tick: 'minor' }), 'every minor check-in'], ['RULES.md', at('checkin', {}), 'every check-in'],
+    ['READ-WHOLE.md', { ...at('checkin', { tick: 'major' }), worker_opens: { n: 366, days: 30 } }, 'every full check-in; opened by 366 worker runs in 30 d'], ['ONE.md', { ...at('checkin', { tick: 'major' }), worker_opens: { n: 1, days: 30 } }, 'every full check-in; opened by 1 worker run in 30 d']];   // check-ins alone got it, said the page; the briefs name it
   const rows = files.map(([name, x], i) => ({ id: `w${i}`, name, path: `C:/p/${name}`, exists: true, tokens: 900, loads_day: 1, ...x }));
   const rules = rows.map(r => ({ id: `R-${r.name}`, text: `a rule of ${r.name}`, home: { path: r.path, line: 3, row: r.id }, homes: [], enforcement: { kind: 'prose' }, repeats: 0, state: 'prose' })), v = { rows, findings: [], rules: { rules, advisories: [], cards: [] } };
   assert.deepEqual(Object.fromEntries(rulesPart(v).rules.map(r => [r.home.name, r.deliver])), Object.fromEntries(files.map(([name, , who]) => [name, who])));
   const said = renderTab('docs', { ...docsList({ v }), sub: 'files' }, {}).match(/id="docs-list"[^]*?<\/section>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  for (const w of ['Every run loads, by CLI 2', 'CLAUDE.md (Claude)', 'AGENTS.md (Codex, Antigravity)', 'CHECKIN.md (full check-ins)', 'CHECKIN-MINOR.md (minor check-ins)', 'RULES.md ~900', 'MEMORY.md (user)']) assert.ok(said.includes(w), `${w} in: ${said}`);
+  for (const w of ['Every run loads, by CLI 2', 'CLAUDE.md (Claude)', 'AGENTS.md (Codex, Antigravity)', 'CHECKIN.md (full check-ins)', 'CHECKIN-MINOR.md (minor check-ins)', 'RULES.md ~900', 'READ-WHOLE.md (full check-ins, opened by 366 worker runs in 30 d)', 'MEMORY.md (user)']) assert.ok(said.includes(w), `${w} in: ${said}`);
 });
 
 // "Never commit to the main branch" was said to be "not loaded: it generates a file", at ~0 tokens a day: it is in the prompt of every implementer run

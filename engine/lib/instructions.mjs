@@ -552,7 +552,7 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
   if (p.state) {
     const h = home || machine?.home || '';
     v.evidence = readEvidence(v.rows, p, { items, projectsDir: machine?.claude?.projects_dir || path.join(h, '.claude', 'projects'), now });
-    for (const r of v.rows) { const e = v.evidence.files[r.id]; if (e) { r.reads = e.reads; r.read_last = e.last; r.cites = e.cites.length; } }
+    for (const r of v.rows) { const e = v.evidence.files[r.id]; if (e) { r.reads = e.reads; r.read_last = e.last; r.cites = e.cites.length; if (e.workers) r.worker_opens = { n: e.workers, days: v.evidence.window_days }; } }
     v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, claude: measured?.claude_version });
     v.findings.push(...v.evidence.advisories, ...v.audits.advisories);
   }

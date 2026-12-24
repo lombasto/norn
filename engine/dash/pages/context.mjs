@@ -7,7 +7,7 @@ import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from
 import { bars, stack, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, listedFiles, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
-import { whoLoads, ROLE_LABEL } from '../docparts.mjs';
+import { whoLoads, alsoOpened, ROLE_LABEL } from '../docparts.mjs';
 import { SEV_CHIP, auditCard, enforceCard } from '../cards.mjs';
 import { pageProse, proseLine } from '../prose.mjs';
 
@@ -84,7 +84,7 @@ function ctxFile(d, now) {
   const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = a 7th of the tokens the runs of the last 7 days loaded, or size x loads per day for a file their requests do not show; today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it, a file in a folder when a run first reads there: neither has a figure for today. Measured = the skills list and MCP servers in the newest first request of each role.</div></details>`;
   const rows = shown.map(r => `<tr id="ins-row-${esc(r.id)}"${hot.has(r.id) ? ' class="ins-hot"' : ''}>
     <td><button class="lnk" data-ins="${esc(r.id)}"${r.exists ? '' : ' disabled'}>${esc(r.name)}</button>${r.exists || r.generated ? '' : ` ${chip('bad', 'missing')}`}${r.generated ? ` ${chip(DRIFT_CHIP[r.drift] ?? 'idle', `generated · ${r.drift || '?'}`)}` : ''}${r.stale ? ` ${chip('warn', `${r.stale} stale`)}` : ''}${r.findings ? ` ${chip('warn', `${r.findings} finding${r.findings > 1 ? 's' : ''}`)}` : ''}${insRuleChips(r.rules)}<div class="inspath mute">${esc(r.path)}</div></td>
-    <td>${chip(INS_CHIP[r.load] ?? 'idle', loadWord(r))}</td><td class="num">${tk(r.tokens)}</td><td class="num">${perDay(r) ? tk(perDay(r)) : NO_COST(r) ? `<span class="small mute">${NO_COST(r)}</span>` : dash}</td>
+    <td>${chip(INS_CHIP[r.load] ?? 'idle', loadWord(r))}${alsoOpened(r) ? `<div class="small mute">${esc(alsoOpened(r))}</div>` : ''}</td><td class="num">${tk(r.tokens)}</td><td class="num">${perDay(r) ? tk(perDay(r)) : NO_COST(r) ? `<span class="small mute">${NO_COST(r)}</span>` : dash}</td>
     <td class="num insopt">${r.cost_today ? `${tk(r.cost_today)}${r.via ? ' <span class="mute small">via</span>' : ''}<div class="small mute">${int(r.loads_today)} load(s)</div>` : dash}</td>
     <td class="insopt">${r.changed ? `${esc(fmtTime(r.changed, now))} <span class="small mute">${esc(r.changed_by)}</span>` : dash}</td></tr>`).join('');
   const mrows = meas.map(m => `<tr class="ctxmeas"><td>${esc(m.name)}<div class="inspath mute">${esc(m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', '))}</div></td><td>${chip('idle', 'measured')}</td><td class="num">${tk(m.tokens)}</td><td class="num">${dash}</td><td class="num insopt">${dash}</td><td class="insopt">${dash}</td></tr>`).join('');
@@ -98,7 +98,7 @@ function ctxFile(d, now) {
 function ctxWorst(worst) {
   if (!worst.length) return `<div class="card" id="ins-worst">${chip('ok', 'all clear')} <b>No file needs attention.</b></div>`;
   const li = worst.map(({ r, adv, day }, i) => `<li class="insworst"><div class="insworsthead"><span class="insrank">${i + 1}</span> <button class="lnk" data-ins="${esc(r.id)}"${r.exists ? '' : ' disabled'}><b>${esc(r.name)}</b></button>
-    <span class="small mute">${day ? `${tk(day)} tokens / day` : `${tk(r.tokens)} tokens`} · ${esc(loadWord(r))}</span></div>
+    <span class="small mute">${day ? `${tk(day)} tokens / day` : `${tk(r.tokens)} tokens`} · ${esc([loadWord(r), alsoOpened(r)].filter(Boolean).join('; '))}</span></div>
     <ul class="insadv">${adv.map(a => `<li>${chip(a.sev, a.sev === 'bad' ? 'fix' : a.sev === 'warn' ? 'improve' : 'minor')} ${esc(a.text)}${a.go ? ` <button class="lnk" ${goAttrs({ tab: a.go, sub: 'fix', finding: a.finding })}>in Slop</button>` : ''}</li>`).join('')}</ul></li>`).join('');
   return `<div class="tablecard" id="ins-worst"><h3>Look at these first</h3><ol class="insworstlist">${li}</ol></div>`;
 }

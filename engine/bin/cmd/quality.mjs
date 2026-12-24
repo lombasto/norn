@@ -536,7 +536,7 @@ export function tokensCmd(argv, env, out, err) {
     const now = flags.now ? Date.parse(flags.now) : Date.now();
     if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
     const { state } = where(flags, env), m = machineOf(flags, env);
-    const files = sessionTranscripts(state, loadState(state).items, { projectsDir: projectsDirOf(m.machine, env), now, days });
+    const files = [...sessionTranscripts(state, loadState(state).items, { projectsDir: projectsDirOf(m.machine, env), now, days }).keys()];
     const turns = files.flatMap(turnsOf), c = checkOf(turns), w = c.verdict === 'drift' ? refit(turns) : null;
     if (flags.json) { out(JSON.stringify({ days, transcripts: files.length, ...c, refit: w, weights: TOKEN_WEIGHTS, version: TOKENS_V }, null, 1)); return 0; }
     out(`${files.length} transcripts of the last ${days} days, ${turns.length} turns (counter ${TOKENS_V})`);

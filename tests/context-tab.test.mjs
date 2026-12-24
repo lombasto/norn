@@ -178,10 +178,13 @@ test('Per file: the map groups are its filter chips; every block and every name 
 
 test('Per file: who loads a file - its chip, its line under "Look at these first" and its advice name the CLI, the full or the minor check-ins', () => {
   const rows = [row('cx', 'AGENTS.md', 'session', 4000, { loads: [{ class: 'session', families: ['codex'] }, { class: 'session', families: ['agy'] }] }), row('full', 'CHECKIN.md', 'checkin', 12000, { stale: 5, loads: [{ class: 'checkin', tick: 'major' }] }),
-    row('minor', 'CHECKIN-MINOR.md', 'checkin', 1100, { loads: [{ class: 'checkin', tick: 'minor' }] }), row('both', 'RULES.md', 'checkin', 500, { loads: [{ class: 'checkin' }] }), row('chat', 'CHAT.md', 'chat', 3400, { loads: [{ class: 'chat' }] })];
+    row('minor', 'CHECKIN-MINOR.md', 'checkin', 1100, { loads: [{ class: 'checkin', tick: 'minor' }] }), row('both', 'RULES.md', 'checkin', 500, { loads: [{ class: 'checkin' }] }), row('chat', 'CHAT.md', 'chat', 3400, { loads: [{ class: 'chat' }] }),
+    row('whole', 'READ-WHOLE.md', 'checkin', 900, { stale: 1, worker_opens: { n: 366, days: 30 }, loads: [{ class: 'checkin', tick: 'major' }] })];
   const html = renderTab('context', { ...summary(), sub: 'file', rows, parts_loading: false }), chip = id => html.match(new RegExp(`<tr id="ins-row-${id}"[^]*?</td>\\s*<td><span class="chip[^"]*">([^<]*)</span>`))?.[1];
   assert.deepEqual(['cx', 'full', 'minor', 'both', 'chat'].map(chip), ['every Codex or Antigravity session', 'every full check-in', 'every minor check-in', 'every check-in', 'chat']);
   const worst = html.match(/id="ins-worst"[^]*?<\/ol>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(html, /<tr id="ins-row-whole"[^]*?>every full check-in<\/span><div class="small mute">opened by 366 worker runs in 30 d<\/div><\/td>/, 'the workers that open it, under its chip');
+  assert.match(worst, /READ-WHOLE\.md ~[\d.k]+ tokens(?: \/ day)? · every full check-in; opened by 366 worker runs in 30 d /);
   assert.match(worst, /CHECKIN\.md ~[\d.]+k tokens \/ day · every full check-in /); assert.match(worst, /every Codex or Antigravity session loads it at ~4\.0k tokens \(budget 3\.0k\)/);
 });
 // Context said ~1.9k tokens a day for a memory file and the Docs reader ~5.6k: one multiplied the size it has now, the other read what the runs loaded
