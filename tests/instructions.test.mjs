@@ -172,8 +172,10 @@ test('"today" is the day of this PC: the evening counts with its morning, the ni
     // on a day with 5 check-ins and 4 such starts)
     const chat = (kind, ts) => ({ kind, ts, seg: 1, ...(kind === 'start' ? { executor: 'claude' } : {}) });
     w(threadFile(f.state), [chat('start', '2026-12-23T05:50:00Z'), chat('session', '2026-12-24T00:30:00Z'), chat('turn', '2026-12-24T00:31:00Z'), chat('turn', '2026-12-24T00:40:00Z'), chat('start', '2026-12-24T01:00:00Z'), chat('start', '2026-12-24T01:02:00Z')].map(l => JSON.stringify(l) + '\n').join(''));
+    const saved = new Date('2026-12-24T01:20:00Z'); fs.utimesSync(path.join(f.repo, 'CLAUDE.md'), saved, saved);
     const at = now => instructionsView(f.p, { home: f.home, machine: f.machine, git: false, standing: null, now: Date.parse(now) }), v = at('2026-12-24T01:26:00Z'), loads = x => byName(x.rows, 'repo/CLAUDE.md').loads_day;
     assert.deepEqual([v.day, v.sessions], ['2026-12-23', 4]); assert.match(formatInstructions(v), /^Instructions of kestrel - 2026-12-23: .* loaded today by 4 session\(s\)/);
+    assert.match(formatInstructions(v), / 2026-12-23 .*\/repo\/CLAUDE\.md$/m, 'changed at 19:20 of that day, not on the 24th');
     assert.equal(loads(v), 0.14, 'the 22nd is one of the seven days before: 1 session / 7');
     assert.equal(loads(at('2027-03-15T05:30:00Z')), 0.14, 'half an hour after midnight, the day before has 23 hours: it is not skipped');
   } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }

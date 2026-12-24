@@ -615,7 +615,7 @@ const callsText = (d, of) => `${d.calls} calls in ${d.sessions} of ${of} session
 /** the view as text (norn instructions) */
 export function formatInstructions(v) {
   const rows = [['load', 'harness', 'size', 'today', 'changed', 'gen', 'hints', 'file'],
-    ...v.rows.map(r => [loadText(r), r.harness.join(',') || 'any', k(r.tokens), r.cost_today ? k(r.cost_today) + (r.via ? ' via' : '') : '-', (r.changed || '-').slice(0, 10),
+    ...v.rows.map(r => [loadText(r), r.harness.join(',') || 'any', k(r.tokens), r.cost_today ? k(r.cost_today) + (r.via ? ' via' : '') : '-', r.changed ? localDay(r.changed) : '-',
       r.generated ? (r.drift || 'yes') : '-', String(r.hints || '-'), r.path])];
   const w = rows[0].map((_, i) => Math.max(...rows.map(c => c[i].length)));
   const table = rows.map(c => c.map((s, i) => (i === c.length - 1 ? s : s.padEnd(w[i]))).join('  ').trimEnd());
