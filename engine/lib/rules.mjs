@@ -5,7 +5,7 @@
 // slop / tests check reports; null = unknown, said plainly). The repeat detector clusters the same correction said 2-3+ times
 // (directives the owner still means, once per supersede chain, none Norn wrote; overruled decisions; feedback memories) into ONE ranked
 // approval card with a drafted enforcement, or, when they are near copies of one directive, a card to fold them; Norn never installs
-// a hook, test or gate itself. Drift: a rule that names a hook none of which exists, a policy-generated line the policy now
+// a hook, test or gate itself. Drift: a rule that says it is enforced and nothing names by what, a policy-generated line the policy now
 // contradicts, a line marked as the policy's that the policy does not write, a rule pointing at a path that is gone. State per rule:
 // prose -> repeated (n) -> enforced -> retired (gone from the files since a remembered scan: <state>/instructions/rules.json, a cache,
 // not a record). Every finding is an advisory record.
@@ -114,6 +114,8 @@ export function enforcers(p, { home = '', files = null } = {}) {
   const st = p.state;
   out.gates.push({ kind: 'gate', name: 'norn slop check', re: /\bslop[- ]check\b|\bnorn slop\b/i, path: st ? fwd(path.join(st, 'slop', 'report.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'slop', 'report.json')); return j?.at ? { at: j.at, what: 'the daily slop check' } : null; } });
   out.gates.push({ kind: 'gate', name: 'norn tests check', re: /\btests check\b/i, path: st ? fwd(path.join(st, 'tests', 'advisories.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'tests', 'advisories.json')); return j?.at ? { at: j.at, what: 'the last merge tests check' } : null; } });
+  // the lock every start takes (a second writer is refused, exit 3); a refusal leaves no record, so when it last stopped one is not known
+  out.gates.push({ kind: 'gate', name: 'norn run: one writer per worktree', re: /\bone writer per (?:work)?tree\b/i, path: fwd(path.join(import.meta.dirname, 'wtlock.mjs')), fired: () => null });
   return out;
 }
 /** the newest finished CI run of main (<state>/ci-main.json) -> { at, what } | null */
@@ -368,7 +370,7 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
       why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
     for (const l of ls) {
       if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
-        why: `says it is enforced (a hook / deny rule / gate) but no hook, deny rule, test or gate for it exists: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'add the enforcement it names, or drop the claim', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } }));
+        why: `says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'name what enforces it (a register row, or the check in the line), or drop the claim', kind: 'call', ways: ['Name what enforces it', 'Drop the claim'] } }));
       const k = policyMark(l.raw);
       // the context lines alone: the checkin and executors lines also follow the machine's budget and accounts, so one that differs contradicts no policy
       if (k?.startsWith('context.') && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],

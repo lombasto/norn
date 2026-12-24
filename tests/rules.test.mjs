@@ -11,6 +11,7 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { instructionsView } from '../engine/lib/instructions.mjs';
 import { repeats, onceTracked } from '../engine/lib/rules.mjs';
 import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
+import { guardRows } from '../engine/lib/guardview.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { rulesPart, docsList, guarantorsPart } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
@@ -100,6 +101,17 @@ test('drift: a rule that says a hook with none found, a policy line the policy c
   const more = w(path.join(f.repo, 'rules', 'more.md'), fs.readFileSync(path.join(f.repo, 'rules', 'common.md'), 'utf8').split('\n')[2] + '\n');
   f.p.rules_read_whole.push(more);
   assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['more.md:1', 'common.md:3']]]);
+});
+
+test('a line that says it is enforced: the writer lock of a worktree is known as what enforces it; a claim the scan finds nothing for says that nothing names it, not that nothing exists', () => {
+  const f = fx();
+  fs.appendFileSync(path.join(f.repo, 'AGENTS.md'), '- ONE writer per worktree is enforced by "norn run"; never bypass it.\n');   // 10
+  const v = view(f), claims = v.rules.advisories.filter(a => a.key === 'rule-drift-claim');
+  assert.deepEqual(claims.map(a => a.places[0].line), [6]);
+  assert.match(claims[0].why, /^says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "A hook blocks this/);
+  assert.deepEqual(guardRows({ ins: v }).filter(r => r.batch === 'rule-drift-claim|call').map(r => [r.title, r.ways]), [['Says it is enforced, nothing names by what', ['Name what enforces it', 'Drop the claim']]]);
+  const r = v.rules.rules.find(x => /ONE writer/.test(x.text));
+  assert.deepEqual([r.state, r.enforcement.kind, r.enforcement.target, path.basename(r.enforcement.path), r.fired], ['enforced', 'gate', 'norn run: one writer per worktree', 'wtlock.mjs', null]);
 });
 
 test('hole 4 asks git history: a path once tracked and deleted is gone (medium); a path never tracked is "path not found" (low, its own key + label)', () => {
