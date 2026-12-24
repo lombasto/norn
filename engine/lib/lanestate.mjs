@@ -34,7 +34,7 @@ import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { endWords, loadRoadmap } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
-import { actedOn, reviewKind } from './closure.mjs';
+import { actedOn, madeNone, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
@@ -252,15 +252,20 @@ function tookBy(m, g, r) {
 //   where: dropped | landed | pr | dlv | reverted | off | gone | none | nocommit | review | unchecked
 // a delivery also says where it is on the PR track (S2b: the Lanes row's pips are this, never a second read of the deliverable):
 // track { step: done | pr | merged | installed | dropped | superseded | reverted, pr, url, install (the project's target is an install: a fourth pip) }
+// self: asked of the run itself (the stage before, a plan's stage), a run that made no commit has none (closure.mjs madeNone). Asked for its lane, the deliverable goes on to answer for such a
+// run: the branch still waits for its merge, or landed with the runs before it - "B2 landed as PR #352" stood on four open lanes whose newest run was a resolve or an accepted commit
 const gitAge = (s, end) => (!s.git ? 'no git facts read' : ts(s.git.at) < ts(end) ? `git facts from ${localTime(s.git.at)}, the run ended ${localTime(end)}` : 'the scan has no answer for this run');
-function whereOf(r, s) {
+function whereOf(r, s, self = false) {
   laneStateCounts.work++;
   const end = endOf(r), at = s.git?.at ?? null, g = s.git && ts(at) >= ts(end) ? s.git.runs[r.id] ?? null : null, own = g?.own ?? null, done = r.end?.outcome === 'done', branch = r.end?.branch ?? r.data?.branch ?? null;
   const from = (key, src) => (where, what, at, o = {}) => ({ where, what, key, src, at, since: at, ...o }), rec = from('work', 'records'), dlv = from('delivery', 'records');
+  // a run is ruled when its review cites a decision or a directive, or acted at all - it cites more than the run and its reviewer, or a
+  // decision / directive names the run (closure.mjs reviewKind, the one copy); the ruling's id is said where there is one
+  const ruling = (r.review?.refs || []).find(x => RULING.test(x)) ?? null, ruled = !!ruling || reviewKind(r, s.cited) === 'acted', none = madeNone(r, g, ruled);
   if (r.drop) return rec('dropped', `dropped - ${whyOf(r.drop.why)}${branch ? ` (kept on branch ${branch})` : ''}`, lastEv(r, ['drop']).ts, { tone: 'muted' });
   if (r.landed) return rec('landed', 'landed on main', lastEv(r, ['landed']).ts, { tone: 'green', tail: `; ruled: ${whyOf(r.landed.why)}` });
   // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
-  const a = answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
+  const a = self && none ? null : answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
   if (a) {
     const { d, merged: m, reverted: rv } = a, by = m ? tookBy(m, g, r) : null;
     // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
@@ -274,6 +279,7 @@ function whereOf(r, s) {
     const late = a.opened ? row?.late?.[a.opened.url] : null;
     if (late) return { ...dlv('landed', `landed as PR #${a.opened.n}`, late.at, { by: 'dlv', tone: 'green', ...track('merged', a.opened) }), src: 'github' };
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
+    if (m && self && g?.on_main === 'none') return dlv('none', `made no commit; its lane landed ${n != null ? `as PR #${n}` : 'on main'}`, m.ts, { tone: 'green' });   // stopped, not reviewed yet: the Runs page's words
     if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && by.words ? `; ${by.words}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
     if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(a.dropped?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, a.dropped?.ts ?? end, { tone: 'muted', ...track('dropped') });
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
@@ -299,16 +305,14 @@ function whereOf(r, s) {
   if (own1 === 'none') return rec('none', 'no commit', end, { tone: 'green' });
   if (own1 === 'due') return dlv('dlv', 'its delivery is being recorded', end, { tone: 'blue', until: ts(end) + DELIVERY_MS });
   if (!g) return git('unchecked', `not checked against git yet (${gitAge(s, end)})`, { tone: 'amber' });
-  // a run is ruled when its review cites a decision or a directive, or acted at all - it cites more than the run and its reviewer, or a
-  // decision / directive names the run (closure.mjs reviewKind, the one copy); the ruling's id is said where there is one
-  const ruling = (r.review?.refs || []).find(x => RULING.test(x)) ?? null, ruled = !!ruling || reviewKind(r, s.cited) === 'acted', how = `, ${outcomeWord(r)}${ruling ? `; ${ruling}` : ''}`;
+  const how = `, ${outcomeWord(r)}${ruling ? `; ${ruling}` : ''}`;
   // merge-credit MC1: a no-result run left no words to review - its work on main (branches.mjs runOnMain) is all there is: landed
   if (g.on_main === 'yes' && !done && !ruled && !(r.end?.outcome === 'no-result' && runOnMain(g, r))) return git('review', `its ${plural(own, 'commit')} are on main (${g.how ?? 'on main'}); waits for the check-in's review`);
   // a git landing names what took it: the PR, else the commit on main (8 characters)
   const took = g.took?.pr != null ? `PR #${g.took.pr}` : g.took?.sha ? String(g.took.sha).slice(0, 8) : null;
   if (g.on_main === 'yes') return git('landed', took ? `landed as ${took}` : 'landed on main', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: done ? (ruling ? `; ${ruling}` : '') : how });
   // a run that ended without DONE before it made a commit is closed once ruled: nothing of it is off main (rate-override, RUN-b-1505)
-  if (g.on_main === 'none' && (done || ruled)) return done ? git('none', 'no commit', { tone: 'green' }) : git('none', 'made no commit', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: how, ruled: true });
+  if (none) return done ? git('none', 'no commit', { tone: 'green' }) : git('none', 'made no commit', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: how, ruled: true });
   // S4b: a run stopped from outside before it made a commit. "killed" alone read as work at risk (Sappers RUN-1062: killed 18 s in).
   // Its worktree, read by the same scan after its end, says what is left: clean or gone = nothing lost (nothing: no commit and no
   // file is positive evidence); uncommitted files are named, with the scan's time. A worktree the scan has no row for says neither
@@ -334,16 +338,17 @@ const dirtyWords = (wt, name, at) => `${plural(wt.dirty, 'uncommitted file')} in
 /** 2.5 rules 3 and 4 alone: where a run's work is by the records (a ruling on the run, the deliverable that answers for it), no scan
  *  asked - lanepaths.mjs tickPaths reads it for the work it must never push (where: dropped) */
 export const workByRecords = (r, dlvs) => whereOf(r, { dlvs, git: null, dlv_rows: null });
-/** run -> where its work is, over the world its lane's state reads (a plan's stage rows: laneout.mjs stageWhere) */
-export const workOn = world => { const ix = indexOf(world); return r => whereOf(r, laneSnap(world, r.data?.lane, ix)); };
+/** run -> where its own work is, over the world its lane's state reads (a plan's stage rows: laneout.mjs stageWhere) */
+export const workOn = world => { const ix = indexOf(world); return r => whereOf(r, laneSnap(world, r.data?.lane, ix), true); };
 // a where as the reason's full line (its stage and run named), and as a fact's words (the fact carries its run)
 const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tail ?? '') : w.where === 'none' ? `${did(r, 'done')}, no commit` : w.what);
-/** the same of a landed lane, by the work the merge brought (dlvmerge.mjs landedRuns: the merge's round, without the runs that only carried it to main), the last three runs of it by
- *  name: "resolve landed as PR #352 (RUN-2072)" stood for stage B2 on 19 of 93 archived lanes (November and December) */
+/** the same of a landed lane, by the work the merge brought (dlvmerge.mjs landedRuns: the merge's round, without the runs that only carried it to main, and without one that made no commit
+ *  where another did), the last three runs of it by name: "resolve landed as PR #352 (RUN-2072)" stood for stage B2 on 19 of 93 archived lanes (November and December) */
 function landedLine(c, r, w) {
   if (!w.round) return fullOf(r, w);
-  const ids = mergeRounds(w.round.d, c.s.dlv_rows?.rows[w.round.d.id]?.late).find(x => x.seq === w.round.seq)?.runs ?? [], all = ids.includes(r.id) ? ids : [...ids, r.id], of = landedRuns(all, id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
-  c.told = all.map(id => c.byId[id]).filter(Boolean);
+  const ids = mergeRounds(w.round.d, c.s.dlv_rows?.rows[w.round.d.id]?.late).find(x => x.seq === w.round.seq)?.runs ?? [], all = ids.includes(r.id) ? ids : [...ids, r.id], work = landedRuns(all, id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
+  const made = work.filter(x => whereOf(x, c.s, true).where !== 'none'), of = made.length ? made : work;
+  c.told = all.map(id => c.byId[id]).filter(x => x && (of.includes(x) || !work.includes(x)));
   const last = of.slice(-3), names = xs => [...new Set(xs.map(x => x.data.stage))], more = names(of).length - names(last).length;
   return last.length ? `${names(last).join(', ')}${more ? ` and ${more} earlier` : ''} ${w.what} (${last.map(x => x.id).join(', ')}${w.tail ?? ''})` : fullOf(r, w);
 }
@@ -425,7 +430,7 @@ function beside(c) {
   // "before that: RUN-2064 (MERGE)" stood for a run that came after the one the line names, "before that: RUN-1112 (S1)" for the named one itself: 4 of 14 lanes (23 December)
   const told = [r, build, ...c.told].filter(Boolean), from = Math.min(...told.map(x => (x.state === 'queued' ? Infinity : ts(lastEv(x, ['start'])?.ts ?? x.created))));
   const bf = r ? work.findLast(x => !LIVE.includes(x.state) && ts(endOf(x)) <= from && !carries(x.data?.stage) && !told.some(t => t.data?.stage === x.data?.stage)) : null;
-  if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
+  if (bf) { const w = whereOf(bf, s, true); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
   for (const n of c.next) { const x = n.run, on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F(n.carries ? 'next' : 'after', x, at, 'records', `in lane ${x.data.lane}, ${x.state} since ${hhmm(at)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why)}`, 'muted');
   for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${whoAnswers(q, s.now)} ${q.id} "${q.data?.title ?? ''}"`);

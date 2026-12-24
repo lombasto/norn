@@ -244,8 +244,10 @@ export function stageWhere(s, { items = {}, R = { items: {} }, work = () => null
   if (!r) return { ...s, where: `queued as ${s.ref ?? '?'}` };
   const live = { queued: `queued as ${r.id}`, running: `building (${r.id})` }[r.state], o = outcomeOf(r);
   if (live || !o) return { ...s, where: live ?? `${r.state} (${r.id})` };   // a withdrawn entry never ran
-  const place = PLACE[work(r)?.where];
-  return { ...s, where: place ? `${place} (${r.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
+  // a run that made no commit says nothing of the stage's work where an earlier run of the stage landed: that one is named. One that was stopped is not done
+  const at = x => work(x)?.where, none = at(r) === 'none', by = none && r.data?.stage ? laneRuns(r.data.lane, items).find(x => x.data.stage === r.data.stage && outcomeOf(x) && at(x) === 'landed') ?? r : r;
+  const place = none && by === r && o !== 'done' ? null : PLACE[at(by)];
+  return { ...s, where: place ? `${place} (${by.id})` : o === 'done' ? `built (${r.id})` : `${r.id} ended ${o}` };
 }
 /** the plan's decision: the 'Decide: <lane> plan' card's stages with who picked each and when (the decision records) and where each is now */
 export function lanePlan(prop, { items = {}, R = { items: {} }, work } = {}) {

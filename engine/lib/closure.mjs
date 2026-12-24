@@ -61,6 +61,10 @@ export const reviewKind = (r, cited = new Set()) => {
   return (r.review.refs || []).every(x => own.has(x)) ? 'empty' : 'acted';
 };
 
+/** the scan (g: its line of run r) counted no commit of r's own, and nobody has to look at r: it ended DONE, or its review acted. Its lane's deliverable does not answer for it then, asked of the
+ *  run itself, here or by the lane rule (lanestate.mjs whereOf): a probe stage read "landed on main (its last commit 6d08b1b)", the next stage's commit, beside "made no commit" here (23 December) */
+export const madeNone = (r, g, acted) => g?.on_main === 'none' && (r.end?.outcome === 'done' || acted);
+
 const isLive = (r, live) => !!r && (LIVE.includes(r.state) || !!live?.has(r.id));
 // the end reason as the Runs row says it today (agents.mjs stopOf): the last end / lost / kill event
 const whyOf = r => { const h = endEv(r); return h ? { ev: h.ev, by: h.by ?? null, outcome: h.data?.outcome ?? null, why: h.data?.why ?? null } : null; };
@@ -188,7 +192,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
   if (run.landed) return out('closed', `ruled landed: ${run.landed.why ?? 'no reason given'}`);
   // its deliverable's answer, unless the scan's own is final (its commits on main by name, or none made and nothing to review)
-  const a = own.on_main === 'yes' || (own.on_main === 'none' && (done || rk === 'acted')) ? null
+  const a = own.on_main === 'yes' || madeNone(run, own, rk === 'acted') ? null
     : answerOf(run, dlvsOf(dlvs, run.data?.lane), { gone: own.on_main === 'gone', runs: ix.byLaneStage.get(run.data?.lane)?.get(run.data?.stage) ?? [] });
   if (a?.reverted) return out('off-main', `${a.pr.n != null ? `PR #${a.pr.n} merged` : 'merged on main'}, then reverted on main (${String(a.reverted.data?.commit ?? '?').slice(0, 7)})`);
   if (a?.merged) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);

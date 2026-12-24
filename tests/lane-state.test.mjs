@@ -32,7 +32,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
-import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld } from '../engine/lib/lanestate.mjs';
+import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld, workOn } from '../engine/lib/lanestate.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { claimFree } from '../engine/lib/tick.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
@@ -93,6 +93,7 @@ const holdAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n
 const RED12 = 'PR #12: checks red, the controller queues its fix run';
 const REFUSED1 = 'its merge is refused by the controller until a newer done commit is accepted: the empty file is not handled';
 const HELD_UP = '2 commits on norn/b/x not pushed because of 1 uncommitted file in wt/x';
+const NO_COMMIT = { own: 0, on_main: 'none', how: null, took: null, reachable: true };
 const landed418 = b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {}); };
 // 65: a stage done and its PR #352 open, a second run (how) that only brings it to main, then the merge -> that run
 const carried = (b, stage, how) => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { stage, h: -10 })); b.pr(d, 352, -8); const r2 = b.run('x', 'done', { stage: how, h: -5 }); b.done(d, r2, -4.4); b.merged(d, 352, -3); return r2; };
@@ -634,6 +635,23 @@ export const SCENARIOS = [
     b.done(d, b.run('x', 'done', { stage: 'B2', h: -10 }), -9.4); const m2 = b.run('x', 'done', { stage: 'MERGE', h: -8 }); b.pr(d, 8, -7.4); const r5 = b.run('x', 'done', { stage: 'resolve', h: -5 }); b.done(d, r5, -4.4); b.merged(d, 8, -3);
     scan(b, { [m1]: [0, 'none'], [m2]: [0, 'none'], [r5]: [1, 'yes'] }); b.stages('x', []); },
     row('finished', 'Finished: B2 landed as PR #8 (RUN-3)', 'Norn', 'RUN-5', 'resolve', 'today', [['delivery', 'RUN-5', 'landed as PR #8'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
+  // two projects, 23 December: "before that: RUN-b-1947 (S0) done, landed on main (its last commit 6d08b1b)" named the next stage's commit (66a), "RUN-1968 done, landed as PR #332" the run's before it
+  // (66b). Neither had made one, and the Runs page said so
+  ['66a a probe stage that made no commit, then one whose merge git found', b => { b.lane('x'); const r1 = b.run('x', 'done', { stage: 'S0', h: -12 }), r2 = b.run('x', 'done', { h: -10, head: '6d08b1b' }); b.mergedGit(b.dlv('x', r2), '6d08b1b');
+    b.git(-5, { [r1]: NO_COMMIT, [r2]: { own: 4, on_main: 'yes', how: 'on main', took: { sha: '7ecb520d', at: iso(-6), pr: 553 }, reachable: true } }); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #553 (RUN-2)', 'Norn', 'RUN-2', 'S1', 'today', [['delivery', 'RUN-2', 'landed as PR #553'], IN7, ['before', 'RUN-1', 'done, no commit']], ['archive'])],
+  ['66b a stage that only looked after the one PR #7 landed, then S2', b => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { h: -12 }), { h: -11.4 }), r2 = b.run('x', 'done', { stage: 'S1b', h: -11 }); b.done(d, r2, -10.4); b.pr(d, 7, -10); b.merged(d, 7, -9.5);
+    b.done(d, b.run('x', 'done', { stage: 'S2', h: -8 }), -7.4); b.pr(d, 8, -7); b.merged(d, 8, -6); scan(b, { 'RUN-1': [1, 'yes'], [r2]: [0, 'none'], 'RUN-3': [1, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: S2 landed as PR #8 (RUN-3)', 'Norn', 'RUN-3', 'S2', 'today', [['delivery', 'RUN-3', 'landed as PR #8'], IN7, ['before', 'RUN-2', 'done, no commit']], ['archive'])],
+  ['66c the merge\'s own line names the stage that made a commit', b => { b.lane('x'); const r1 = b.run('x', 'done', { stage: 'S0', h: -12 }), d = b.dlv('x', r1, { h: -11.4 }), r2 = b.run('x', 'done', { h: -10 }); b.done(d, r2, -9.4); b.pr(d, 5); b.merged(d, 5);
+    scan(b, { [r1]: [0, 'none'], [r2]: [2, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #5 (RUN-2)', 'Norn', 'RUN-2', 'S1', 'today', [['delivery', 'RUN-2', 'landed as PR #5'], IN7, ['before', 'RUN-1', 'done, no commit']], ['archive'])],
+  // the lane's own line goes on to ask the deliverable for such a run: the branch still waits for its merge (66d), or landed with a stopped run's commit that the stage's second run accepted (66e)
+  ['66d S1 waits for its merge, S2 made no commit', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { checks: 'pending' }); scan(b, { [r1]: [2, 'no'], [r2]: [0, 'none'] }); },
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, PR #7: checks running, merges when they pass']])],
+  ['66e S1 stopped after its commit, its second run accepted that commit and made none', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'the wording is mine', h: -10 }), r2 = b.run('x', 'done', { h: -8 }), d = b.dlv('x', r2, { h: -7.4 }); b.pr(d, 344, -7); b.merged(d, 344, -6);
+    scan(b, { [r1]: [1, 'yes'], [r2]: [0, 'none'] }); b.review(r1, ['DEC-1']); b.stages('x', []); },
+    row('finished', 'Finished: S1 landed as PR #344 (RUN-2)', 'Norn', 'RUN-2', 'S1', 'today', [['delivery', 'RUN-2', 'landed as PR #344'], IN7], ['archive'])],
   // ---- S7 (DEC-b-328, the owner's answers of 5 December). LANE-TRUTH (Q-b-122 b, lane-truth rm29): a lane the check-in or the controller
   // parked after its PR merged moves to Norn and asks nothing (only those two may park: records.mjs refuses the owner's role); its PR
   // still open, the park is its parker's to lift (7a)
@@ -869,7 +887,8 @@ const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) l
   '32b finished: RUN-1 (S1) landed as PR #553', '32c finished: RUN-1 (S1) landed on main (merge 7ecb520)', '32d finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
   '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '47f finished: RUN-1 (S1) landed as PR #9', '48c idle: RUN-1 (S1) landed as PR #418',
   '48c2 waits-you: RUN-1 (S1) landed as PR #418', '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
-  '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9', '65d finished: RUN-2 (S2) landed as PR #8', '65e finished: RUN-5 (resolve) landed as PR #8'];
+  '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9', '65d finished: RUN-2 (S2) landed as PR #8', '65e finished: RUN-5 (resolve) landed as PR #8',
+  '66a finished: RUN-2 (S1) landed as PR #553', '66b finished: RUN-3 (S2) landed as PR #8', '66c finished: RUN-2 (S1) landed as PR #5', '66e finished: RUN-2 (S1) landed as PR #344'];
 test('lane claim: a claim is released as landed exactly where nothing is left but a next stage or an answer after a landing of its subject run (check 4, claims)', () => {
   const sts = SCENARIOS.map(([name, build, , lane = 'x']) => [name.split(' ')[0], laneState(laneSnap(laneFixture(build).world, lane))]);
   assert.deepEqual(sts.filter(([, st]) => claimFree(st)).map(([n, st]) => `${n} ${st.state}: ${claimFree(st)}`), FREED);
@@ -1054,6 +1073,15 @@ test('a stopped run whose stage a later run went on with names that run, and a w
   for (const then of [undefined, next('done', 'S2')]) assert.equal(says(gone, then), 'stopped: withdrawn for good - a slot for lane y');
   assert.equal(says(hand, next('done', 'MERGE'), 'MERGE'), 'stopped: paused until resumed by hand - a slot for lane y');
   assert.equal(says({ kind: 'discarded', ruling: 'DEC-7' }, next('done')), 'stopped: discarded by DEC-7 - a slot for lane y');
+});
+
+// the lane rule had the deliverable answer for a run that made no commit, the Runs page did not: 336 runs of two projects read "landed" by the one and "made no commit" by the other (23 December)
+test('a run that made no commit: a plan\'s stage (workOn) and the Runs page say so, whatever its lane\'s deliverable says; not reviewed yet, both add that its lane landed', () => {
+  const { items, dlvs, git, ...w } = laneFixture(b => { b.lane('x'); const r1 = b.run('x', 'done', { h: -12, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' }), r2 = b.run('x', 'stopped', { stage: 'S2', why: 'moot', h: -11, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' }), r3 = b.run('x', 'stopped', { stage: 'S3', why: 'moot', h: -10, data: { base: 'aaaaaaa' }, head: 'aaaaaaa' });
+    const r4 = b.run('x', 'done', { stage: 'S4', h: -9, data: { base: 'aaaaaaa' }, head: 'ccccccc' }), d = b.dlv('x', r1, { h: -8.4 }); b.done(d, r4, -8.3); b.pr(d, 7, -8); b.merged(d, 7, -7); b.review(r2, ['DEC-1'], -6);
+    b.git(-5, { [r1]: NO_COMMIT, [r2]: NO_COMMIT, [r3]: NO_COMMIT, [r4]: { own: 1, on_main: 'yes', how: 'on main', took: { sha: 'ddddddd', at: iso(-7), pr: 7 }, reachable: true } }); }).world;
+  const work = workOn({ ...w, items, dlvs, git }), page = r => runClosure(r, { items, facts: git, dlvs: Object.values(dlvs), now: NOW }).words;
+  assert.deepEqual(['RUN-1', 'RUN-2', 'RUN-3', 'RUN-4'].map(id => [work(items[id]).what, page(items[id])]), [['no commit', 'made no commit'], ['made no commit', 'made no commit'], ['made no commit; its lane landed as PR #7', 'made no commit; its lane landed as PR #7'], ['landed as PR #7', '1 commit on main, taken by PR #7']]);
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold
