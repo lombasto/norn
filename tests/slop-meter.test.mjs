@@ -48,6 +48,9 @@ test('signals: a hit and a near miss each', () => {
   // S3 a god file vs the same lines split in three
   assert.ok(sig({ 'god.mjs': lines(900) }, 'S3').parts.god.value > 0.9);
   assert.equal(sig({ 'a.mjs': lines(300), 'b.mjs': lines(300), 'c.mjs': lines(300) }, 'S3').parts.god.value, 0);
+  // S3, S4 count no blank line: "god file: 1500 lines" stood on a file the Code page gives 1,526 lines, so the words say it
+  assert.match(sig({ 'god.mjs': lines(900, i => `export const v${i} = ${i};\n`) }, 'S3').offenders[0].what, /^god file: 900 lines \(blank ones left out\), \d+ tokens$/);
+  assert.equal(sig({ 'a.mjs': 'export const a = 1;\n\n\n' }, 'S4').offenders[0].what, 'tiny file: 1 line (blank ones left out)');
   // S9 near-duplicates (renamed) vs two different bodies
   assert.equal(sig({ 'a.mjs': long('sumA'), 'b.mjs': long('sumB', 'rows', 'acc') }, 'S9').n, 2);
   assert.equal(sig({ 'a.mjs': long('sumA'), 'b.mjs': 'export function other(t) {\n  const parts = String(t).split(/,/).map(s => s.trim()).filter(Boolean);\n  while (parts.length > 3) parts.pop();\n  return parts.join(" + ") || null;\n}\n' }, 'S9').n, 0);

@@ -174,6 +174,7 @@ export function nearDups(fns, mh, seed) {
 
 // ---------- the signals: each -> { parts: { key: value }, offenders: [{ file, line, what, n }], mass (the sum of every item's n) } ----------
 const off = (file, line, what, n = 1) => ({ file, line, what, n });
+const sizeOf = f => `${f.lines} line${f.lines === 1 ? '' : 's'} (blank ones left out)`;   // the Code page counts them: both numbers stand for one file
 const words = s => (s.toLowerCase().match(/[a-z]{3,}/g) || []);
 const identWords = s => (s.match(/[A-Za-z_$][\w$]*/g) || []).flatMap(id => id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[\s_$]+/)).map(w => w.toLowerCase()).filter(w => w.length >= 3);
 const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"\n]+)['"]/g;
@@ -187,13 +188,13 @@ function signals(files, fns, git, cfg, rules) {
   // S3 god files: the token share of files past the line or token limit, and the Gini of the file sizes
   const god = files.filter(f => f.lines > cfg.god.lines || f.tokens > cfg.god.tokens), sizes = files.map(f => f.tokens).sort((a, b) => a - b);
   const gini = sizes.length > 1 && T ? (2 * sizes.reduce((n, x, i) => n + (i + 1) * x, 0)) / (sizes.length * T) - (sizes.length + 1) / sizes.length : 0;
-  S.S3 = { parts: { god: T ? god.reduce((n, f) => n + f.tokens, 0) / T : 0, gini }, offenders: god.map(f => off(f.file, 1, `god file: ${f.lines} lines, ${f.tokens} tokens`, f.tokens)), mass: god.reduce((n, f) => n + f.tokens, 0) };
+  S.S3 = { parts: { god: T ? god.reduce((n, f) => n + f.tokens, 0) / T : 0, gini }, offenders: god.map(f => off(f.file, 1, `god file: ${sizeOf(f)}, ${f.tokens} tokens`, f.tokens)), mass: god.reduce((n, f) => n + f.tokens, 0) };
   // S4 fragmentation: tiny files, one-export modules, the mean relative import fan-out
   const js = files.filter(f => f.js), tiny = files.filter(f => f.lines < cfg.tiny_lines);
   const exportsN = f => exportsOf(f.code).length + [...f.code.matchAll(/^export\s*\{([^}]*)\}/gm)].reduce((n, m) => n + m[1].split(',').filter(x => x.trim()).length, 0);
   const fan = f => [...f.text.matchAll(IMPORT_SPEC)].filter(m => m[1].startsWith('.')).length;
   S.S4 = { parts: { tiny: files.length ? tiny.length / files.length : null, single: js.length ? js.filter(f => exportsN(f) === 1).length / js.length : null, fanout: js.length ? js.reduce((n, f) => n + fan(f), 0) / js.length : null },
-    offenders: tiny.map(f => off(f.file, 1, `tiny file: ${f.lines} lines`)), mass: tiny.length };
+    offenders: tiny.map(f => off(f.file, 1, `tiny file: ${sizeOf(f)}`)), mass: tiny.length };
   // S5 functions: density and the median body size (shown, weight 0)
   const bodyT = fns.map(f => count(f.body, TOKEN)).sort((a, b) => a - b);
   S.S5 = { parts: { density: per10k(fns.length, T), median: bodyT.length ? bodyT[bodyT.length >> 1] : null }, offenders: [], mass: 0 };
