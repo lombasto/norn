@@ -37,16 +37,22 @@ export function folderOf(paths) {
   return dirs[0].slice(0, n).join('/');
 }
 
-/**
- * the breaks join: ledger rules + the records -> the same rules, each whose guarantor leaves a record (a hook: scope refusals; slop: the
- * stored checks' findings, one per fingerprint) with breaks (stopped in `days`), would (a watch hook / shadow slop finding: would have
- * stopped), last { run, at } (the newest break) and broke (its runs, capped). A rule no record can speak for keeps no breaks: not measured.
- */
-export function joinBreaks(rules, { refusals = [], checks = [], now = Date.now(), days = BREAK_DAYS } = {}) {
+/** what each guarantor's own record holds of the last `days` -> Map(id -> [{ run, at, would (a watch hook / a shadow slop finding) }]): a hook's
+ *  scope refusals, a slop rule's new findings in the stored checks, one per fingerprint */
+export function firedOf({ refusals = [], checks = [], now = Date.now(), days = BREAK_DAYS } = {}) {
   const since = now - days * DAY, ev = new Map(), put = (id, e) => { if (!ev.has(id)) ev.set(id, []); ev.get(id).push(e); };
   for (const r of refusals) if (r?.rule && Date.parse(r.at) >= since) put(r.rule, { run: r.run ?? null, at: r.at, would: !!r.watch });
   const fps = new Set();
   for (const c of checks) if (Date.parse(c?.at) >= since) for (const f of c.findings || []) if (f.new !== false && f.rule && !fps.has(f.fp)) { fps.add(f.fp); put(String(f.rule).split('/')[0], { run: c.run ?? c.branch ?? null, at: c.at, would: !!f.shadow }); }
+  return ev;
+}
+/**
+ * the breaks join: ledger rules + the records (firedOf) -> the same rules, each whose guarantor leaves a record (a hook, a slop rule) with
+ * breaks (stopped in `days`), would (would have stopped), last { run, at } (the newest break) and broke (its runs, capped). A rule no record
+ * can speak for keeps no breaks: not measured.
+ */
+export function joinBreaks(rules, records = {}) {
+  const ev = firedOf(records);
   return rules.map(r => {
     const g = r.register?.guarantor;
     if (!g?.ids?.length || !['hook', 'slop'].includes(g.kind)) return r;

@@ -156,15 +156,18 @@ const switchTo = (x, fixed) => (!['hook', 'slop'].includes(x.kind) || x.state ==
 // one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, the rule among those it backs
 const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, mode?, state (guarantorState), to (the switch: null =
- *  none), watched (a hook row: its watch refusals in 30 days; null: not this record), rules (ids, BACKS_CAP), n, blocked, would, fired (null:
- *  not measured), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory - is a row with that
- *  mark) }. o: { what (a hook id's words: HOOK_RULES' what, a PH- file's explain), watched ({ id: n }), fixed (hook ids with no switch) } */
-export function guarantorsPart(v, { what = {}, watched = {}, fixed = [] } = {}) {
+ *  none), rules (ids, BACKS_CAP), n, stopped / would (what it stopped and would have stopped in 30 days, a slop rule's findings; null: it leaves
+ *  no record), last (the newest of them), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory -
+ *  is a row with that mark) }. o: { what (a hook id's words: HOOK_RULES' what, a PH- file's explain), fired (homes.mjs firedOf), fixed (hook ids
+ *  with no switch) } */
+export function guarantorsPart(v, { what = {}, fired = new Map(), fixed = [] } = {}) {
   const m = new Map();
-  const at = (kind, id, x = {}) => { const k = `${kind}:${id}`; if (!m.has(k)) m.set(k, { kind, id, what: (kind === 'hook' && what[id]) || G_WHAT[kind] || kind, binds: G_BINDS[kind] ?? '', on: false, gone: false, rules: [], n: 0, blocked: null, would: null, fired: null, ...x }); return m.get(k); };
+  const at = (kind, id, x = {}) => { const k = `${kind}:${id}`; if (!m.has(k)) m.set(k, { kind, id, what: (kind === 'hook' && what[id]) || G_WHAT[kind] || kind, binds: G_BINDS[kind] ?? '', on: false, gone: false, rules: [], n: 0, ...x }); return m.get(k); };
   for (const r of live(v)) if (r.register?.guarantor?.kind) for (const i of r.register.ids || []) backs(at(r.register.guarantor.kind, i.id), i, r.id);
   for (const a of v?.rules?.advisories || []) if (a.key === 'enforcement-unexplained' && a.subject) at(a.surface, a.subject, { unexplained: true, on: true });
-  for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed); x.watched = x.kind === 'hook' ? watched[x.id] ?? 0 : null; }
+  for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed);
+    const es = ['hook', 'slop'].includes(x.kind) ? fired.get(x.id) ?? [] : null;
+    Object.assign(x, { stopped: es && es.filter(e => !e.would).length, would: es && es.filter(e => e.would).length, last: es?.map(e => e.at).sort().at(-1) ?? null }); }
   return { guarantors: [...m.values()].sort((a, b) => b.n - a.n || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)) };
 }
 /** H6c: where each register row's guarantor proposal is, for its Docs > Rules row -> { <row>: { state, run?, id?, why? } }. runs: the propose

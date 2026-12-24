@@ -1,7 +1,7 @@
 // The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of every file the agents read and the project's
 // own docs (docparts.mjs), and the open file Rendered or Source with its paragraph strip and its findings. ui.mjs keeps the dispatch line.
 import { renderMarkdown, renderUnits } from '../docs.mjs';
-import { esc, fin, int, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
+import { esc, fin, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
 import { subMore, subviewPage } from '../subviews.mjs';
 import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules, whoLoads, gotIt } from '../docparts.mjs';
 import { LIVE } from '../../lib/runchain.mjs';
@@ -25,7 +25,7 @@ const docsWait = d => (d.pending ? `<div class="small" id="docs-pending" style="
 const viewCount = (d, k) => (k === 'files' ? d.files : k === 'rules' ? d.summary?.rules : undefined);
 export function docs(d, ctx) {
   const now = ctx.now ?? Date.now(), sub = DOCS_SUBS.some(([k]) => k === d.sub) ? d.sub : 'files';
-  const body = sub === 'rules' ? docsRules(d, ctx.docShow) : sub === 'guarantors' ? docsGuarantors(d) : docsFiles(d, { ...ctx, now });
+  const body = sub === 'rules' ? docsRules(d, ctx.docShow) : sub === 'guarantors' ? docsGuarantors(d, now) : docsFiles(d, { ...ctx, now });
   return subviewPage('docs', { title: 'Docs', lead: docsWait(d), numbers: docsNumbers(d.summary), views: DOCS_SUBS.map(([k, label]) => [k, label, viewCount(d, k)]), active: sub, body });
 }
 // Files: the tree by home - a group per home, an in-a-folder file under its folder's line (one indent level); a row shows tokens, age, its
@@ -81,12 +81,14 @@ function docsRules(d, want) {
     : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc((typeof SHOW_EMPTY[show] === 'function' ? SHOW_EMPTY[show](P.counts) : SHOW_EMPTY[show]) ?? 'no rule')}</p>`}
    ${P.n > P.rules.length ? `<p class="small mute" style="padding:0 12px">showing ${int(P.rules.length)} of ${int(P.n)} rules</p>` : ''}</div>`;
 }
-// Guarantors: every check that backs a rule, once - what it stops, who it binds, its state (on / watch / off / gone), the rules it backs;
-// blocked and last fired wait for their record (not measured). A check no rule explains is a row with that mark. H4b: a hook row's
-// "would have stopped N in 30 days" (its watch refusals) and its switch (data-act guarantor-switch: POST /api/guarantor, the owner's why
-// asked first); off is watch for a PH- rule, so it keeps measuring.
+// Guarantors: every check that backs a rule, once - what it stops, who it binds, its state (on / watch / off / gone), the rules it backs, what
+// it stopped (a watching hook: would have stopped) or found (a slop rule) in 30 days and when last; a test or a CI job leaves no record: not
+// measured. A check no rule explains is a row with that mark. H4b: its switch (data-act guarantor-switch: POST /api/guarantor, the owner's
+// why asked first); off is watch for a PH- rule, so it keeps measuring.
 const G_CHIP = { on: 'ok', watch: 'warn', off: 'idle', gone: 'bad' };
-const wouldOf = g => (g.watched === null ? `<span class="mute">${NOT_MEASURED}</span>` : g.watched ? `would have stopped ${int(g.watched)} in 30 days` : '<span class="mute">none in 30 days</span>');
+const G_NONE = 'none in 30 days';
+const stoppedOf = g => { const said = g.kind === 'slop' ? [g.stopped + g.would && plural(g.stopped + g.would, 'new finding')] : [g.stopped && `stopped ${int(g.stopped)}`, g.would && `would have stopped ${int(g.would)}`];
+  return said.some(Boolean) ? `${said.filter(Boolean).join(', ')} in 30 days` : `<span class="mute">${g.stopped === null ? NOT_MEASURED : G_NONE}</span>`; };
 const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${g.to === 'on' ? '' : '; it keeps recording what it would have stopped'}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');
 // doc-findings-view H6 (PLAN-HOMES s.4): a checked guarantor proposal is ONE card above the table - the rule, the guarantor in plain words,
 // its fixture result, "would have stopped N of the last 50 merges" (a slop rule), Install off (watch) / Install on (only an exact-match hard
@@ -104,14 +106,14 @@ function draftCard(r) {
   <ul>${r.sample.map(tr).join('')}</ul>${r.dropped.length ? `<p class="small mute">dropped: ${esc(r.dropped.slice(0, 5).map(x => `${x.id} (${x.why})`).join('; '))}</p>` : ''}
   <p class="small mute">Apply adds the rows to the project's register (Norn's file); nothing in the repository changes.</p><div class="row">${actBtn('register', 'drafted', 'apply')} ${actBtn('register', 'drafted', 'discard')}</div></div>`;
 }
-function docsGuarantors(d) {
+function docsGuarantors(d, now) {
   const G = d.guarantors;
   if (!G) return `<p class="small mute" id="docs-guar-none">${d.pending ? 'the first scan is running: the guarantors come with it' : 'The rule ledger is not scanned yet.'}</p>`;
   const tr = g => `<tr class="dguar" id="dguar-${esc(`${g.kind}-${g.id}`)}"><td><b>${esc(g.kind)}</b> <span class="mono small">${esc(g.id)}</span>${g.unexplained ? ` ${chip('warn', 'no rule explains it')}` : ''}</td>
     <td class="small" data-k="stops">${esc(g.what)}</td><td class="small" data-k="binds">${esc(g.binds)}</td><td data-k="state">${chip(G_CHIP[g.state] ?? 'idle', g.state)}${switchOf(g)}</td>
-    <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small" data-k="would have">${wouldOf(g)}</td><td class="small mute" data-k="last fired">${NOT_MEASURED}</td></tr>`;
+    <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small" data-k="stopped">${stoppedOf(g)}</td><td class="small mute" data-k="last fired">${g.last ? esc(fmtTime(g.last, now)) : g.stopped === null ? NOT_MEASURED : G_NONE}</td></tr>`;
   return `${(d.proposals || []).map(proposalCard).join('')}<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${int(G.length)} checks</span></h3>
-   ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>would have, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
+   ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>stopped, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
     : '<p class="small mute" style="padding:0 12px">no register row names a guarantor yet</p>'}</div>`;
 }
 

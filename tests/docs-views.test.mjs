@@ -14,6 +14,9 @@ import { renderTab, loadTab, pageState, pageQuery } from '../engine/dash/ui.mjs'
 import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
 import { pageActions } from '../engine/dash/shell.mjs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
+import { refusalsFile } from '../engine/lib/scope.mjs';
+import { slopLogs } from '../engine/lib/slop/host.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -183,10 +186,10 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
     rule('D-no-stash', reg('PH-no-stash', { on: false, mode: 'watch' })), rule('D-own', reg('PH-own', { on: true, mode: 'on' })), rule('D-browser', reg('H-tests-browser', { on: true })),
     rule('D-scope', reg('H-push-main', { on: false })), rule('D-lost', reg('PH-lost', { on: false, gone: true })),
     { id: 'D-k', text: 'k', home, homes: [home], enforcement: { kind: 'slop', target: 'K2', path: null, guarantor: true }, fired: null, repeats: 0, cluster: null, state: 'enforced', register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: true, ids: [{ id: 'K2', on: true, gone: false }] } }] } };
-  const G = guarantorsPart(v, { what: { 'PH-no-stash': 'git stash is refused: its list is shared by every worktree' }, watched: { 'PH-no-stash': 3 } }).guarantors, by = id => G.find(g => g.id === id);
+  const G = guarantorsPart(v, { what: { 'PH-no-stash': 'git stash is refused: its list is shared by every worktree' }, fired: new Map([['PH-no-stash', [1, 2, 3].map(d => ({ at: `2026-12-0${d}T00:00:00Z`, would: true }))]]) }).guarantors, by = id => G.find(g => g.id === id);
   assert.deepEqual(Object.fromEntries(G.map(g => [g.id, g.state])), { 'PH-no-stash': 'watch', 'PH-own': 'on', 'H-tests-browser': 'on', 'H-push-main': 'off', 'PH-lost': 'gone', K2: 'on' });
-  assert.equal(by('PH-no-stash').what, 'git stash is refused: its list is shared by every worktree'); assert.equal(by('PH-no-stash').watched, 3);
-  assert.equal(by('PH-own').watched, 0, 'a hook row with no watch refusal: 0'); assert.equal(by('K2').watched, null, 'a slop row: not this record');
+  assert.equal(by('PH-no-stash').what, 'git stash is refused: its list is shared by every worktree'); assert.deepEqual([by('PH-no-stash').stopped, by('PH-no-stash').would, by('PH-no-stash').last], [0, 3, '2026-12-03T00:00:00Z']);
+  assert.deepEqual([by('PH-own'), by('K2')].map(g => [g.stopped, g.would, g.last]), [[0, 0, null], [0, 0, null]], 'a hook and a slop rule with nothing on record: 0');
   const html = renderTab('docs', { ...docsList({ v }), sub: 'guarantors', guarantors: G }, {});
   const row = id => html.match(new RegExp(`<tr class="dguar" id="dguar-[a-z]+-${id}">[^]*?</tr>`))[0];
   assert.match(row('PH-no-stash'), /data-k="state"><span class="chip [a-z]+">watch</);
@@ -202,6 +205,30 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
   assert.match(row('K2'), /data-act="guarantor-switch" data-id="K2" data-from="on" data-to="watch"/);
   const w = guarantorsPart({ rows: [], findings: [], rules: { advisories: [], cards: [], rules: [{ ...v.rules.rules.at(-1), register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: false, ids: [{ id: 'K2', on: false, gone: false, mode: 'watch' }] } }] } }).guarantors[0];
   assert.deepEqual([w.state, w.to], ['watch', 'on'], 'a slop rule in watch (shadow) reads watch and switches on');
+});
+
+// every row said "last fired: not measured", and a hook that had stopped 25 commands said "none in 30 days": the scope refusals and the stored slop
+// checks hold both numbers
+test('Guarantors: what a check stopped or found in 30 days and when last, from the refusals and the stored checks; "not measured" only for one that leaves no record', async () => {
+  const f = await fixture({ dash: { insTtlMs: 864e5 } });
+  try {
+    const now = Date.now(), ago = d => new Date(now - d * 864e5).toISOString(), lines = (file, xs) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, xs.map(x => JSON.stringify(x) + '\n').join('')); };
+    const at = { path: 'C:/p/CLAUDE.md', line: 3, row: 'r-root', kind: 'repo' }, rule = (kind, id, x = { on: true }) => ({ id: `D-${id}`, text: id, home: at, homes: [at], enforcement: { kind, target: id }, repeats: 0, state: 'enforced',
+      register: { class: 'mechanical', guarantor: { kind, ids: [id] }, how: null, on: !!x.on, ids: [{ id, on: false, gone: false, ...x }] } });
+    const v = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: [rule('hook', 'H-tests-direct'), rule('hook', 'H-full-suite'), rule('hook', 'PH-own', { mode: 'watch' }), rule('slop', 'K16'), rule('test', 'tests/x.test.mjs')] } };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ v, paras: [], ages: [], at: ago(0), hash: 'h' }));
+    const no = (rule, d, x = {}) => ({ at: ago(d), run: 'RUN-7', lane: 'gen', tool: 'Bash', target: 'node --test', rule, why: 'x', ...x });
+    lines(refusalsFile(f.pa.state), [no('H-tests-direct', 40), no('H-tests-direct', 12), no('PH-own', 5, { watch: true }), no('H-tests-direct', 3), no(undefined, 1)]);
+    const check = (d, ...fps) => ({ branch: 'norn/a/gen', lane: 'gen', run: 'RUN-8', at: ago(d), findings: fps.map(fp => ({ rule: 'K16/shim', level: 'BLOCK', fp, new: true })) });
+    lines(slopLogs(f.pa.state)[0], [check(9, 'one'), check(8, 'one', 'two'), check(2, 'one')]);
+    const html = renderTab('docs', { ...docsList({ v }), sub: 'guarantors', ...(await f.get('/api/docs?project=kestrel&part=guarantors')).data }, { now });
+    const said = id => { const tr = html.split('<tr class="dguar"').find(x => x.includes(`>${id}</span>`)), cell = k => tr.match(new RegExp(`data-k="${k}">([^]*?)</td>`))?.[1].replace(/<[^>]+>/g, ''); return [cell('stopped'), cell('last fired')]; };
+    assert.deepEqual(said('H-tests-direct'), ['stopped 2 in 30 days', fmtTime(ago(3), now)]);
+    assert.deepEqual(said('H-full-suite'), ['none in 30 days', 'none in 30 days']);
+    assert.deepEqual(said('PH-own'), ['would have stopped 1 in 30 days', fmtTime(ago(5), now)]);
+    assert.deepEqual(said('K16'), ['2 new findings in 30 days', fmtTime(ago(8), now)], 'a finding seen again counts once');
+    assert.deepEqual(said('tests/x.test.mjs'), ['not measured', 'not measured']);
+  } finally { await f.done(); }
 });
 
 test('both parts under the `other` budget (100 kB) on a 300-rule fixture, with the full count', () => {
