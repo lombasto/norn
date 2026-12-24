@@ -95,6 +95,19 @@ test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step
   assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H }), []);
 });
 
+// the holder's accept at the done tip is its word to land the work under the hold (landing.mjs), and a branch that is not on GitHub cannot land: 53 of 58 such accepts were followed by a release
+// that only let Norn push (15 to 18 December)
+test('a held lane\'s branch is pushed once its holder accepted that tip, and no merge step is queued; a commit after it is the holder\'s again', () => {
+  const r = rig(), a = r.lane('a', 1), look = ms => tickPaths(r.state, { project: r.project, now: ms, cli: () => assert.fail('a run was asked for') }).map(x => [x.id, x.act]);
+  rec(r.state, { kind: 'lane', ev: 'claim', id: 'L:a', by: 'controller', data: { until: new Date(T0 + 9 * H).toISOString().replace(/\.\d{3}Z$/, 'Z') } });
+  assert.deepEqual([look(T0 + 2 * H), r.onOrigin(a.branch)], [[['L:a', 'held']], null]);
+  rec(r.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip: a.head } });
+  assert.deepEqual([look(T0 + 3 * H), r.onOrigin(a.branch)], [[['L:a', 'pushed']], a.head]);
+  assert.equal(JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths.a.state, 'pr');
+  later(r, a, 1, T0 + 4 * H);
+  assert.deepEqual([look(T0 + 6 * H), r.onOrigin(a.branch)], [[['L:a', 'held']], a.head], 'the accept was for the tip before');
+});
+
 // stat-dirty S1 (RUN-b-2687): the lane's commit took a CRLF file under eol=lf (git stores LF), then the worker turned it back to LF:
 // `git status` says ` M` (the index holds the CRLF size) beside an empty `git diff`. Nothing is uncommitted, so the end pushes
 test('a worktree whose only status line is a size-only file: landLane pushes the branch and the lane is not at_risk', () => {

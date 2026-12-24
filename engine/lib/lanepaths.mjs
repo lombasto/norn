@@ -17,6 +17,7 @@ import { LIVE } from './runchain.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
 import { landableRun, onRuledDone, droppedIn, deliverableConfig } from './deliverables.mjs';
+import { verdictOf } from './dlvmerge.mjs';
 
 // Queued, withdrawn and filled entries never touch the worktree (a filled entry's run has its own record). Withdrawing or re-queuing
 // the next stage before a DONE run's push must not hide that run from tickPaths or followerPrs. Only a running run holds the path.
@@ -112,9 +113,10 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     if (drop) { set({ state: 'dropped', why: drop }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));
     if (live) { set({ state: 'staged', merge: live.id }); continue; }
-    // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it
-    const h = holdOf(holds[l.id], now);
-    if (h) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
+    // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it. The holder's accept of this tip is its word to land it (landing.mjs), and what is not on
+    // GitHub cannot land: 53 of 58 such accepts were followed by a release that only let Norn push (15 to 18 December)
+    const openOne = () => dlvs.find(d => d.state === 'open' && d.data.lane === name && (!d.data.branch || d.data.branch === branch)), h = holdOf(holds[l.id], now), word = h && openOne() ? verdictOf(openOne()) : null;
+    if (h && !(word?.ev === 'accept' && word.tip === tip)) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
     // Sappers fault 7: only a DONE run's work takes the path to main - a later STOPPED run's commits under a no-commit DONE started elsewhere are not
     // pushed nor staged; a close-out started at them, or a ruling counting them done, makes them its work (landableRun)
     const landable = landableRun(work, decisions);
@@ -136,7 +138,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     }
     // ruling-lands S1: no DONE end wrote the ruled tip's deliverable `done`, so the tick does, before it reads the open deliverable
     if (ruling && !dry && onRuledDone(state, r.id, { tip, ruling, git })) dlvs = readDlvs();
-    const open = dlvs.find(d => d.state === 'open' && d.data.lane === name && (!d.data.branch || d.data.branch === branch));
+    const open = openOne();
     if (open) { set({ state: 'pr', dlv: open.id, pr: open.data.pr ?? null, risk }); continue; }
     const tried = merges.at(-1);
     const stuck = why => { set({ state: 'stuck', why, risk }); found('stuck'); };
