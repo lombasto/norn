@@ -151,9 +151,23 @@ test('every branch on main, and the newest stage stopped or handed off with noth
   assert.deepEqual(at(S2of('stopped', { head: BASE })), [10, 'started', 'RUN-2 ended stopped 0 d ago'], 'a plan that stopped without a commit');
   assert.deepEqual(at(S2of('stopped'), { merged: 0.2 }), shipped, 'its lane merged after it');
   assert.deepEqual(at({ ...S2of('stopped', { head: BASE }), data: { lane: 'b', stage: 'S2', base: BASE } }, { dlv: { state: 'done', merges: [], superseded: { by: 'DLV-9', at: iso(NOW - 0.2 * DAY) } } }), shipped, 'the work of the item reached main after it by another deliverable');
-  assert.deepEqual(at({ ...S2of('stopped'), state: 'killed' }), shipped, 'a killed run says nothing of its stage');
+  const cut = { ...S2of('stopped'), state: 'killed' }; cut.history = [cut.history[0], { ev: 'kill', ts: iso(NOW - 0.4 * DAY), by: 'controller', data: { why: 'a slot for lane y', intent: { kind: 'paused', hand: true } } }];
+  assert.deepEqual(at(cut), shipped, 'a run stopped from outside says nothing of its stage');
   for (const step of ['MERGE', 'resolve']) assert.deepEqual(at(ended('RUN-2', step, 'stopped', { start: 1, end: 0.4, head: BASE })), shipped, 'a merge step that found nothing left to do');
   assert.deepEqual(at(S2of('stopped', { base: null }), { shas: { [HEAD]: true } }), shipped, 'an old run without its start on record, its commit on main');
+});
+
+// 24 December: "RUN-1 was killed", "S1 killed" stood on the Roadmap for a run the controller had paused; its Runs row and its lane's line say stopped ("killed" had read as work discarded, RM-a-134)
+test('a run stopped from outside reads stopped in the why, on the stage and on the time line, as on the Runs page; one that died reads lost', () => {
+  const at = (state, ...evs) => { const r = run('RUN-1', 'a', { stage: 'S1', state, start: 2 }), h = { claimed: null, drift: [], idle: null, gone: [] }, n = node(['lane:a'], ['S1 plan', 'S2 build']);
+    Object.assign(r, { history: [r.history[0], ...evs.map(([ev, data]) => ({ ev, ts: iso(NOW - DAY), by: 'controller', data }))], end: state === 'exited' ? { outcome: 'crash', outcome_source: 'sweep' } : undefined });
+    const d = derive(n, W({ items: [r] })), row = roadmapPage({ project: 'p', generated: iso(NOW), themes: [rmSlim({ id: 'RM-1', kind: 'theme', title: 'T', state: 'open', counts: {}, children: [{ ...n, ...d, flags: h, children: [] }] })], unplaced: [], counts: {} }, { project: 'p', rm: {}, now: NOW });
+    return [d.why, /<i><\/i>S1<small>([^<]*)</.exec(row)[1], /title="(RUN-1 [a-z]+) /.exec(row)[1], /class="rmtlw"><b class="sg-[a-z]+">([^<]*)</.exec(row)[1], show(n, d).find(l => /- S1/.test(l)).trim()]; };
+  const said = ['RUN-1 ended stopped 1 d ago', 'stopped', 'RUN-1 stopped', 'stopped', '- S1 (a): stopped RUN-1'];
+  assert.deepEqual(at('killed', ['kill', { why: 'a slot for lane y', intent: { kind: 'paused', hand: true } }]), said);
+  assert.deepEqual(at('exited', ['lost', { why: 'its claim was taken over' }], ['end', { outcome: 'crash' }]), said, 'Norn stopped it itself, and the sweep closed it');
+  assert.deepEqual(at('exited', ['lost', { why: 'heartbeat 878 s old', supervisor_pid: 41312 }], ['end', { outcome: 'crash' }])[0], 'RUN-1 ended crash 1 d ago', 'a death the sweep found, from before it wrote causes');
+  assert.deepEqual(at('lost', ['lost', { why: 'heartbeat 400 s old', cause: 'reboot' }]), ['RUN-1 was lost 1 d ago', 'lost', 'RUN-1 lost', 'lost', '- S1 (a): lost RUN-1']);
 });
 
 test('a stopped stage whose work is NOT on main reads as today: stopped, row 10, its run named, one stopped in a row', () => {

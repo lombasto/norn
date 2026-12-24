@@ -32,7 +32,7 @@ import { loadDeliverables, prRows } from './deliverables.mjs';
 import { readBranches, runOnMain, builtThere } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
-import { endWords, loadRoadmap } from './roadmap.mjs';
+import { endWords, loadRoadmap, shownWord } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, madeNone, reviewKind } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
@@ -42,7 +42,7 @@ import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
 import { answerOf, mergeLatch, mergeRounds, landedRuns, carries, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
-import { CONTINUES, LIVE, endMs, runEnd } from './runchain.mjs';
+import { CONTINUES, LIVE, endMs, runEnd, stopOf } from './runchain.mjs';
 import { workOf, workSince } from './runcount.mjs';
 
 const BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
@@ -369,10 +369,6 @@ const pausedOf = r => (r.pause && (r.state === 'lost' || (r.end?.outcome === 'ha
 export const pauseSays = r => { const p = pausedOf(r); return p ? `paused by ${byWho(p.by)}: ${whyOf(p.data?.why)}` : null; };
 // a run's outcome as a word: a hand-off is said "handed off" (lane-words)
 const outcomeWord = r => (r.end?.outcome === 'handoff' ? 'handed off' : r.end?.outcome ?? r.state);
-// S4b: the event that stopped a run from outside, with who, why and the intent it carries (stopintent.mjs stopIntent): its kill, or Norn's
-// own `lost` - the one with no cause. null = it ended by itself, or died (a `lost` with a cause is nobody's stop). Exported for the
-// Runs row (S5: dash/server.mjs stopSaid), which says the intent of the same event: one rule for "was this run stopped from outside"
-export const stopOf = r => (r.state === 'killed' ? lastEv(r, ['kill']) : r.state === 'lost' || r.end?.outcome_source === 'sweep' ? [lastEv(r, ['lost'])].find(l => l?.data?.why && !l.data.cause) ?? null : null);
 // what an intent names, as the reader knows it: the run with its stage (an audit has none: its kind), the question with its title
 const refTag = (i, s) => { const x = s.refs?.[i.run ?? i.q]; return !x ? '' : i.run ? ` (${x.data?.stage ?? x.data?.kind ?? 'run'})` : ` "${x.data?.title ?? ''}"`; };
 const intentSays = (i, s) => intentWords(i, refTag(i, s));
@@ -531,7 +527,7 @@ function away(c) {
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);
   const on = landedThere(a, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
-  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(last.end?.outcome ?? last.state)} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
+  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(shownWord(last))} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
 }
 
 // the tick's rule in words: when it archives the lane - by the calendar the date is read on ("in 1 day (21 Dec)" stood there on 21 December) - and the next moment these words change

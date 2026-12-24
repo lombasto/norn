@@ -67,7 +67,7 @@ const DEAD = [
   ['engine/dash/widgets.mjs', [/\bcuts\b/]],
   ['engine/lib/purpose.mjs', [/no PR yet/]],   // laneOutput says the kind and the link, never where the work is
   ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/, 'stepsOf', 'stepsMemo', 'closOf', 'closMemo', /\blaneClosure\b/, /\bl\.steps\b/,
-    // S5: the Overview's row, the strip's counts, /api/lane and a run node's stop (stopSaid: the intent of lanestate.mjs stopOf's event)
+    // S5: the Overview's row, the strip's counts, /api/lane and a run node's stop (stopSaid: the intent of runchain.mjs stopOf's event)
     /\bline:\s*'Running'/, /kind === 'lane' && \w+\.state === 'parked'/, 'lanesRunning', /\blaneState\(/, /\bstop: stopOf\(/,
     // S6: the server's own PR rows (deliverables.mjs prRows builds them for every reader)
     /dl\.val\.rows\.filter\(r => r\.pr\)/]],

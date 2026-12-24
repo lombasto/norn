@@ -16,7 +16,7 @@ import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, revi
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { linkTip, chain } from './after.mjs';
 import { readBranches, runOnMain } from './branches.mjs';
-import { LIVE, runEnd, runEndMs } from './runchain.mjs';
+import { LIVE, runEnd, runEndMs, stopOf } from './runchain.mjs';
 import { workSince } from './runcount.mjs';
 import { asksOwner } from './qshown.mjs';
 import { shapeWaits } from './runasks.mjs';
@@ -116,10 +116,13 @@ const NOT_STARTED = ['queued', 'withdrawn', 'filled'];
 /** when a run stopped, else when it was made. A crash the sweep closed days later stopped when it was lost: by the sweep's time it came after the run that finished the stage, and the stage read crash */
 export const runTs = r => runEndMs(r) || Date.parse(r.created);
 const runWord = r => r.state === 'running' ? 'live' : r.state === 'exited' ? (r.end?.outcome || 'ended') : r.state;
-export const endWords = w => (w === 'handoff' ? 'handed off' : ['killed', 'lost', 'withdrawn'].includes(w) ? `was ${w}` : `ended ${w}`);   // how a run, or a stage's last one, ended
-const SPOKEN = ['live', 'done', 'stopped', 'handoff'];   // a run that is at it, or whose worker said how the stage stands; the others fell over
+/** the word a reader sees of run r: one stopped from outside reads stopped, as on the Runs page ("RUN-1 was killed" stood on a run the controller had paused). The rules below read
+ * runWord: such a stop says nothing of the stage */
+export const shownWord = r => (r.state === 'killed' || stopOf(r) ? 'stopped' : runWord(r));
+export const endWords = w => (w === 'handoff' ? 'handed off' : ['lost', 'withdrawn'].includes(w) ? `was ${w}` : `ended ${w}`);   // how a run, or a stage's last one, ended (shownWord)
+const SPOKEN = ['live', 'done', 'stopped', 'handoff'];   // a run that is at it, or whose worker said how the stage stands; the others fell over, or were stopped from outside
 // one time-line stretch per started run (S2 view): its start event (else created) -> its end / lost / kill event (live: open), the run word
-const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : runEnd(r)?.ts ?? null, state: runWord(r) });
+const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.ts ?? r.created, to: r.state === 'running' ? null : runEnd(r)?.ts ?? null, state: shownWord(r) });
 // stage-landed S1 (DIR-b-36): a run that ended without DONE (stopped / handoff / no-result: often only because a waiver or the push was the
 // controller's) whose work then reached main LANDED - its stage reads done. The world's facts, in order: its work is on main (branches.mjs
 // runOnMain: the scan's fact, W.scan, by any route, merge-credit MC1; no scan line: its end head on main, W.sha), else a deliverable of its lane
@@ -130,7 +133,7 @@ const spanOf = r => ({ run: r.id, from: r.history?.find(x => x.ev === 'start')?.
 // a stopped plan, a limit or a no-result done. Head other than base AND the branches scan not saying 0 own commits (W.own); no line in the
 // scan = the record alone; unknown base / head = not proven. -> { after, how, ts } | null
 const landedRun = (r, on, branches, W) => {
-  const end = runTs(r), after = runWord(r);
+  const end = runTs(r), after = shownWord(r);
   if (on) return { after, how: on, ts: end + 1 };
   for (const b of branches) {
     const t = b.on_main && b.dlv && W.dlvById[b.dlv]?.lane === r.data?.lane ? [...b.merges, b.on_main_ts].filter(x => x > end).sort((x, y) => x - y)[0] : null;
@@ -158,7 +161,7 @@ const builds = (x, W) => !carries(x.data?.stage) && classOfRun(x.data).class !==
  *  stage the item does not declare, that is also the lane's next DONE run that builds when r names no stage, and the one its review names when r left no commit. "next: C" stood on finished
  *  items for 6 to 35 days (23 December). runs: the item's, declared: the words of its declared stages */
 const settledBy = (r, by, runs, branches, W, declared) => {
-  const o = (how, ts = null) => ({ after: runWord(r), how, ts });
+  const o = (how, ts = null) => ({ after: shownWord(r), how, ts });
   if (r.drop) return { ...o(r.drop.why), dropped: true };
   if (r.landed) return o(r.landed.why, Date.parse(lastEv(r, ['landed'])?.ts) || null);
   const on = by && landedRun(r, runOnMain(W.scan(by.id), by, W.sha), branches, W); if (on) return on;
@@ -284,10 +287,10 @@ export function derive(node, W, kids = []) {
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
-    const k = rowKey(r), s = sm.get(k) || { lane: laneOf(r), runs: 0 }, was = W.items[s.run], state = runWord(r); s.runs++;
+    const k = rowKey(r), s = sm.get(k) || { lane: laneOf(r), runs: 0 }, was = W.items[s.run]; s.runs++;
     // one that fell over and added nothing says nothing against the DONE before it (RUN-140 crashed two seconds after RUN-138 had finished the stage, on the same commit)
-    if (s.state === 'done' && !SPOKEN.includes(state) && (madeCommit(r, W.own(r.id)) === false || (r.end?.head && r.end.head === was?.end?.head))) continue;
-    s.key = stageKey(r) ?? r.id; s.state = state; s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
+    if (s.state === 'done' && !SPOKEN.includes(runWord(r)) && (madeCommit(r, W.own(r.id)) === false || (r.end?.head && r.end.head === was?.end?.head))) continue;
+    s.key = stageKey(r) ?? r.id; s.state = shownWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
   }
   const ran = [...sm.values()];
   for (const s of ran) { const o = settled.get(s.run); if (o) { s.state = o.dropped ? 'dropped' : 'done'; s.settled = o; } else if (s.state === 'done' && open.has(s.run)) s.on_main = false; }
@@ -300,7 +303,7 @@ export function derive(node, W, kids = []) {
     return { key: d.key, lane: d.lane, runs: ps.reduce((n, s) => n + s.runs, 0), state: 'planned', ...(ps.length ? { parts: partWords(ps) } : {}) };
   });
   // the newest stage whose worker said how it stands: stopped or handed off with nothing merged since, the item is not finished either. A stop with no start on record says nothing once its commit is on main
-  const said = ran.filter(s => s.settled || SPOKEN.includes(s.state)).reduce((a, s) => (a && Date.parse(a.ts) >= Date.parse(s.ts) ? a : s), null), by = said && W.items[said.run];
+  const said = ran.filter(s => s.settled || SPOKEN.includes(runWord(W.items[s.run]))).reduce((a, s) => (a && Date.parse(a.ts) >= Date.parse(s.ts) ? a : s), null), by = said && W.items[said.run];
   const halted = ['stopped', 'handoff'].includes(said?.state) && !isLandingStage(by.data.stage) && ![...merges, ...branches.map(b => b.on_main_ts)].some(t => t > Date.parse(said.ts)) && !(madeCommit(by, W.own(by.id)) === null && W.sha(by.end?.head) === true);
   // done and left are of the item's own stages: a merge, a resolve and a fix of a red check only brought them to main (landedRuns, as the lane rule). RM-89 read "5/9 stages DONE" with 3 of 7 done
   const stages = [...ran, ...planned], finished = !planned.length && !halted && !ran.some(s => s.on_main === false), own = landedRuns(stages, s => W.items[s.run]?.data?.stage);
@@ -337,7 +340,7 @@ export function derive(node, W, kids = []) {
   else if ((started.length || onMain) && left.length) {
     row = 10; status = 'started';   // "building" is said of an item with a run live or queued and of nothing else: 22 items read so while nothing ran (23 December)
     const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], next = openStages({ stages })[0], onWords = onMain ? `${plural(B.length, 'branch')} on main` : null;
-    why = left.some(s => s.run && s.run === newest.id) ? `${newest.id} ${endWords(runWord(newest))} ${ago(runTs(newest))} d ago`
+    why = left.some(s => s.run && s.run === newest.id) ? `${newest.id} ${endWords(shownWord(newest))} ${ago(runTs(newest))} d ago`
       : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}${next.parts ? ` (${next.parts})` : ''}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
   }
   else if (done.length) {   // MC2: a stage DONE whose work is known not on main (reach's open) is built, every such run named

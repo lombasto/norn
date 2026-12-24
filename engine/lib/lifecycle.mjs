@@ -33,9 +33,9 @@ import { runsOf } from './delegate.mjs';
 import { fwd, pathKey } from './config.mjs';
 import { CI_FIX_LANE } from './usageguard.mjs';
 import { autoMergeOn } from './policy.mjs';
-import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, stopOf, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
+import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
 import { readBranches } from './branches.mjs';
-import { LIVE } from './runchain.mjs';
+import { LIVE, stopOf } from './runchain.mjs';
 
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
 

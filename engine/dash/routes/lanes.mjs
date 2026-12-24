@@ -13,11 +13,12 @@ import { authFile, readAuth } from '../../lib/authguard.mjs';
 import { sweptCpu } from '../../lib/cpu.mjs';
 import { intentWords } from '../../lib/stopintent.mjs';
 import { isMergeStage } from '../../lib/usageguard.mjs';
+import { stopOf } from '../../lib/runchain.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
-import { lanesState, lanesLapse, laneNeedsOf, runFiles, workOn, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
+import { lanesState, lanesLapse, laneNeedsOf, runFiles, workOn, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
 import { lanePolicy } from '../../lib/lifecycle.mjs';
 import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
@@ -60,7 +61,7 @@ export const laneCounts = sts => ({ running: sts.filter(s => s.state === 'runnin
 const pauseSaid = r => { const says = r?.history && r.state === 'lost' ? pauseSays(r) : null, pe = says ? r.history.findLast(h => h.ev === 'pause') : null;
   return says ? { ev: pe.ev, by: pe.by ?? null, why: pe.data?.why ?? null, says } : null; };
 /** lane-state S5 (CHECK-C2 section 3 item 8; the owner read the Runs list): a run stopped from outside - its kill, or Norn's own stop
- *  (lanestate.mjs stopOf: the event the lane line reads) - says what is meant by its stop, in the words of that event's intent
+ *  (runchain.mjs stopOf: the event the lane line reads) - says what is meant by its stop, in the words of that event's intent
  *  (stopintent.mjs intentWords), then the free why: "stopped: paused until RUN-7 ends - the audit goes first". Never a bare "killed", which
  *  read as work discarded. A record older than S4b holds no intent and says so, never a guessed one. A paused run the sweep recorded
  *  lost says its pause in its lane's words (S7, Q-b-127 a: lanestate.mjs pauseSays), never "lost: heartbeat n s old". followed: what
@@ -68,7 +69,7 @@ const pauseSaid = r => { const says = r?.history && r.state === 'lost' ? pauseSa
  *  node's stop { ev, by, why, says } | null (it ended by itself, or died: agents.mjs stopOf has its end) */
 export function stopSaid(r, followed = null) {
   const pz = pauseSaid(r); if (pz) return pz;
-  const ev = r?.history ? stoppedBy(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null, waits = ['paused', 'blocked'].includes(i?.kind);
+  const ev = r?.history ? stopOf(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null, waits = ['paused', 'blocked'].includes(i?.kind);
   // a later merge run of a lane lands other work: it does no stage again
   const over = (waits || i?.kind === 'withdrawn') && ['resumed', 'later'].includes(followed?.kind) && !isMergeStage(r.data?.stage) ? `${{ done: 'done again by', queued: 'queued again as' }[followed.outcome] ?? 'started again as'} ${followed.id}` : waits && r.drop ? 'dropped later' : null;
   return ev ? { ev: ev.ev, by: ev.by ?? null, why, says: i ? `stopped${over ? `; ${over}` : `: ${intentWords(i)}`}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `stopped${why ? `: ${why}` : ''} (no intent recorded)` } : null;

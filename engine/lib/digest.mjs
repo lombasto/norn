@@ -37,14 +37,14 @@ import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mj
 import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
-import { laneWorld, lanesState, stopOf } from './lanestate.mjs';
+import { laneWorld, lanesState } from './lanestate.mjs';
 import { notesDirOf } from './laneout.mjs';
 import { readSync } from './claims.mjs';
 import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
-import { LIVE, endEv, runEnd } from './runchain.mjs';
+import { LIVE, endEv, runEnd, stopOf } from './runchain.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
 import { branchesView, readBranches, runOnMain } from './branches.mjs';
