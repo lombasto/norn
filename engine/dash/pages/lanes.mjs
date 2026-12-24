@@ -255,12 +255,15 @@ function row(l, ctx, up = null) {
 // or running (GET /api/lanes planned: planned.mjs plannedRows), never a LANE record, so no strip, track or action. Horizon now is drawn;
 // next, no horizon and later each fold under one line with its count, in the roadmap's order (plannedRows); under All projects each
 // horizon by project, then place. Each row: S2's item chip (the generic id chip's jump: a planned row is no lane to come back to), the
-// title, its lanes as L: chips (group in the title), its next stage and why it has not started. Both order lines say what decides the
-// order; S6 (5.3 step 2): the launcher binds Planned's (a first run past place 3 needs --why), so it is the start order and its first
-// startable row (plannedRows next, one per project) is marked next
+// title, its lanes as L: chips (group in the title), its next stage and why it has not started. S6 (5.3 step 2): the launcher binds the
+// order (a first run past place 3 needs --why), so it is the start order and its first startable row (plannedRows next, one per
+// project) is marked next
 const PLAN_HZ = [['now', 'now'], ['next', 'next'], ['none', 'no horizon'], ['later', 'later']], hzOf = r => (PLAN_HZ.some(h => h[0] === r.horizon) ? r.horizon : 'none');
-const ORDER_LINE = { waiting: 'in fill order: a fix for a red main, then priority (landing first), then oldest', planned: 'in start order: horizon now first, then the roadmap\'s order. Not queued: the controller or a check-in starts it; a first run past place 3 needs a why' };
-const orderLine = k => (ORDER_LINE[k] ? `<p class="lorder small mute">${esc(ORDER_LINE[k])}</p>` : '');
+const PLAN_ORDER = 'in start order: horizon now first, then the roadmap\'s order. Not queued: the controller or a check-in starts it; a first run past place 3 needs a why';
+// what decides the order of the group under it. A queued lane of Waiting stands at its place in the fill order, any other where the answer has it
+// (lanes.mjs sortLanes): eleven lanes with nothing queued stood under "in fill order" for two days (23 December)
+const orderLine = w => `<p class="lorder small mute">${esc(w)}</p>`, FILL_ORDER = 'in fill order: a fix for a red main, then priority (landing first), then oldest';
+const waitOrder = rs => { const n = rs.filter(l => l.position).length; return !n ? 'none is queued: newest activity first' : n === rs.length ? FILL_ORDER : `the queued ones first, ${FILL_ORDER}; then the others, newest activity first`; };
 const planStage = r => (r.stage ? `${r.stage} next${r.left > 1 ? `, ${plural(r.left, 'stage')} left` : ''}` : 'no stage named');
 // lanes-planned S4 (PLAN 5.4, DEC-b-345): the horizon select (lanes-acts.mjs planHz posts it); only for one project, as the Roadmap draws no
 // edit under All projects (pages/roadmap.mjs rmEditOf). "none" is the empty value: the route stores an empty horizon as null
@@ -274,7 +277,7 @@ function planRow(r, ctx) {
 }
 /** the Planned group: null = the roadmap tree is not in yet (the server's planned), [] = no section */
 function plannedGroup(pl, ctx) {
-  const head = n => `<h2 class="lgh" id="lg-planned">Planned <b>${n}</b></h2>${orderLine('planned')}`;
+  const head = n => `<h2 class="lgh" id="lg-planned">Planned <b>${n}</b></h2>${orderLine(PLAN_ORDER)}`;
   if (pl === null) return `<section class="lgroup g-planned" aria-labelledby="lg-planned">${head('?')}<p class="small mute lplan-none">The roadmap is not read yet.</p></section>`;
   if (!pl?.length) return '';
   const by = PLAN_HZ.map(([h, w]) => [h, w, pl.filter(r => hzOf(r) === h).sort((a, b) => a.project.localeCompare(b.project) || a.place - b.place)]), rows = rs => rs.map(r => planRow(r, ctx)).join('');
@@ -334,10 +337,10 @@ export function lanes(d, ctx) {
   const kind = ctx.laneType ?? null, typeOf = l => l.lane_type?.type ?? 'no type', shown = all.filter(l => show.has(l.st.group));
   const kinds = [...new Set([...shown.map(typeOf), ...(kind ? [kind] : [])])].sort();
   const rows = shown.filter(l => !kind || typeOf(l) === kind);
-  // Waiting = the queued lanes in the order they will start (their place in the fill order; none last)
+  // Waiting: the queued lanes in the order they will start (their place in the fill order), then the others (waitOrder says so)
   const fill = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity);
   const groups = LANE_SHOW.filter(([k]) => show.has(k)).map(([k, w]) => { if (k === 'planned') return plannedGroup(d.planned, ctx); const rs = rows.filter(l => l.st.group === k); if (k === 'waiting') rs.sort(fill);
-    return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${orderLine(k)}${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
+    return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${k === 'waiting' ? orderLine(waitOrder(rs)) : ''}${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
   const link = ([k, w]) => `<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="${show.has(k)}">${esc(w)} <b>${n(k)}</b></button>`;
   const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's line says what it is doing, why, and who moves it next, whatever executor owns its runs. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = finished before today, or idle too long. <b>Waiting</b> = the lanes that wait to start or go on, the queued ones in the order they start. <b>Planned</b> = roadmap items with work left and no run queued or running. They are not lanes yet. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs by stage, each stage oldest first (joined = the next session after a hand-off, a gap = another round or a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
   return `${backlogLine(d.backlog)}

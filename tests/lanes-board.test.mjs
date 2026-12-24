@@ -239,7 +239,7 @@ const groupHtml = (h, k) => { const i = h.indexOf(`<section class="lgroup g-${k}
 const text = h => h.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
 
 test('lanes-planned S3: Planned after Waiting with its count and order line; now drawn, next / no horizon / later folded with counts; each row the item chip and its L: chips', () => {
-  const rows = [ROW('w', { group: 'waiting', state: 'held' }), ROW('l', { group: 'land', state: 'landing' })], h = lanes({ lanes: rows, planned: PLANNED }, ctx());
+  const rows = [ROW('w', { group: 'waiting', state: 'held' }, { position: 1 }), ROW('l', { group: 'land', state: 'landing' })], h = lanes({ lanes: rows, planned: PLANNED }, ctx());
   assert.deepEqual([...h.matchAll(/<section class="lgroup g-(\w+)"/g)].map(m => m[1]), ['waiting', 'planned', 'land'], 'Planned right after Waiting');
   const g = groupHtml(h, 'planned');
   // S6 (5.3 step 2): the order binds, so the heading says start order and the first startable row is marked next
@@ -257,6 +257,15 @@ test('lanes-planned S3: Planned after Waiting with its count and order line; now
   assert.match(g, /id="plan-p\.RM-14"[^]*?no stage named - no lane yet/);
   assert.doesNotMatch(g, /class="rowacts"|class="lstrip|class="ltrack/, 'no LANE record: no action, strip or track');
   assert.match(lanes({ lanes: [] }, ctx()), /<b>Planned<\/b> = roadmap items with work left and no run queued or running\. They are not lanes yet\./, 'the help line of 5.1');
+});
+
+// eleven lanes with nothing queued stood under "in fill order: ... then priority (landing first), then oldest", newest activity first (23 December)
+test('the page: the line over Waiting says the order its rows stand in - the fill order of the queued ones, newest activity first for the rest', () => {
+  const queued = (n, position) => ROW(n, { group: 'waiting', state: 'held', run: 'RUN-1' }, { position }), idle = n => ROW(n, { group: 'waiting', state: 'idle' });
+  const over = rows => { const g = groupHtml(lanes({ lanes: rows }, ctx()), 'waiting'); return [g.match(/<p class="lorder small mute">([^<]*)<\/p>/)[1], [...g.matchAll(/id="lane-(\w+)"/g)].map(m => m[1])]; };
+  assert.deepEqual(over([idle('c'), idle('a'), idle('b')]), ['none is queued: newest activity first', ['c', 'a', 'b']]);
+  assert.deepEqual(over([queued('b', 2), queued('a', 1)]), ['in fill order: a fix for a red main, then priority (landing first), then oldest', ['a', 'b']]);
+  assert.deepEqual(over([idle('d'), queued('b', 2), idle('c'), queued('a', 1)]), ['the queued ones first, in fill order: a fix for a red main, then priority (landing first), then oldest; then the others, newest activity first', ['a', 'b', 'd', 'c']]);
 });
 
 test('lanes-planned S3: the Planned chip hides and shows the group (on by default, in &show=); the text filter reads title, id and lanes; null = not read yet; never "No LANE records." alone', () => {
