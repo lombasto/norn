@@ -200,15 +200,18 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
     { id: 'D-k', text: 'k', home, homes: [home], enforcement: { kind: 'slop', target: 'K2', path: null, guarantor: true }, fired: null, repeats: 0, cluster: null, state: 'enforced', register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: true, ids: [{ id: 'K2', on: true, gone: false }] } }] } };
   const G = guarantorsPart(v, { what: { 'PH-no-stash': 'git stash is refused: its list is shared by every worktree' }, fired: new Map([['PH-no-stash', [1, 2, 3].map(d => ({ at: `2026-12-0${d}T00:00:00Z`, would: true }))]]) }).guarantors, by = id => G.find(g => g.id === id);
   assert.deepEqual(Object.fromEntries(G.map(g => [g.id, g.state])), { 'PH-no-stash': 'watch', 'PH-own': 'on', 'H-tests-browser': 'on', 'H-push-main': 'off', 'PH-lost': 'gone', K2: 'on' });
-  assert.equal(by('PH-no-stash').what, 'git stash is refused: its list is shared by every worktree'); assert.deepEqual([by('PH-no-stash').stopped, by('PH-no-stash').would, by('PH-no-stash').last], [0, 3, '2026-12-03T00:00:00Z']);
+  assert.deepEqual([by('PH-no-stash').stopped, by('PH-no-stash').would, by('PH-no-stash').last], [0, 3, '2026-12-03T00:00:00Z']);
   assert.deepEqual([by('PH-own'), by('K2')].map(g => [g.stopped, g.would, g.last]), [[0, 0, null], [0, 0, null]], 'a hook and a slop rule with nothing on record: 0');
   const html = renderTab('docs', { ...docsList({ v }), sub: 'guarantors', guarantors: G }, {});
   const row = id => html.match(new RegExp(`<tr class="dguar" id="dguar-[a-z]+-${id}">[^]*?</tr>`))[0];
   assert.match(row('PH-no-stash'), /data-k="state"><span class="chip [a-z]+">watch</);
-  assert.match(row('PH-no-stash'), /git stash is refused: its list is shared by every worktree/);
   assert.match(row('PH-no-stash'), /would have stopped 3 in 30 days/);
   assert.match(row('PH-lost'), /data-k="state"><span class="chip [a-z]+">gone</);
   assert.match(row('H-push-main'), /data-k="state"><span class="chip [a-z]+">off</);
+  // "a new finding holds the lane's merge" stood beside "watch": such a check holds nothing
+  const stops = id => row(id).match(/data-k="stops">([^<]*)</)[1];
+  assert.deepEqual(['PH-own', 'PH-no-stash', 'H-push-main', 'PH-lost'].map(stops), ['the scope hook refuses the act and tells the run why', 'nothing while in watch; when on: git stash is refused: its list is shared by every worktree',
+    'nothing while off; when on: the scope hook refuses the act and tells the run why', 'nothing: the check is gone']);
   // the switch: a PH- row on <-> watch, a built-in one on <-> off, a slop rule on <-> watch (slop-rules-ui S2: the same act, the route's slop branch); a gone one none
   assert.match(row('PH-no-stash'), /data-act="guarantor-switch" data-id="PH-no-stash" data-from="watch" data-to="on"/);
   assert.match(row('PH-own'), /data-act="guarantor-switch" data-id="PH-own" data-from="on" data-to="watch"/);
@@ -219,7 +222,7 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
   assert.equal(tip('H-tests-browser'), 'switch H-tests-browser off: one file and one decision with your why; off, it records nothing', 'a built-in hook that is off is not asked at all');
   assert.match(row('K2'), /data-act="guarantor-switch" data-id="K2" data-from="on" data-to="watch"/);
   const inWatch = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: [{ ...v.rules.rules.at(-1), register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: false, ids: [{ id: 'K2', on: false, gone: false, mode: 'watch' }] } }] } }, w = guarantorsPart(inWatch).guarantors[0];
-  assert.deepEqual([w.state, w.to], ['watch', 'on'], 'a slop rule in watch (shadow) reads watch and switches on');
+  assert.deepEqual([w.state, w.to, w.what], ['watch', 'on', "nothing while in watch; when on: a new finding holds the lane's merge"], 'a slop rule in watch (shadow) reads watch and switches on');
   const rules = renderTab('docs', { ...docsList({ v: inWatch }), sub: 'rules', rules: rulesPart(inWatch) }, {});
   assert.match(rules, /id="drule-D-k">[^]*?>slop · watch<\/span> <span class="small mono">K2</, 'the Rules row says watch too, not off');
   assert.match(rules.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), / 1 rules with no guarantor that is on /);

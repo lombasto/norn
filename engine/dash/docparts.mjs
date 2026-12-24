@@ -156,7 +156,15 @@ export const guarantorState = x => (x.gone ? 'gone' : x.mode === 'watch' ? 'watc
 // the server's list from scope.mjs HOOK_RULES)
 const switchTo = (x, fixed) => (!['hook', 'slop'].includes(x.kind) || x.state === 'gone' || x.unexplained || fixed.includes(x.id) ? null : x.kind === 'slop' ? (x.state === 'on' ? 'watch' : 'on') : /^PH-/.test(x.id) ? (x.state === 'watch' ? 'on' : 'watch') : x.state === 'on' ? 'off' : 'on');
 // one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, a slop rule's level below BLOCK, the rule among those it backs
-const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; if (i.level) x.what = `nothing: a new finding is reported and holds no merge (level ${i.level})`; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
+const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; if (i.level) x.level = i.level; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
+// what a check stops now: one in watch, off or gone stops nothing ("a new finding holds the lane's merge" stood beside "watch"), so its words say
+// what it does when on; the register does not carry the level of a slop rule that is off, so its row says no more
+const stopsOf = x => {
+  const w = x.level ? `a new finding is reported and holds no merge (level ${x.level})` : x.what;
+  if (x.state === 'gone') return 'nothing: the check is gone';
+  if (x.state === 'on') return x.level ? `nothing: ${w}` : w;
+  return x.state === 'off' && x.kind === 'slop' ? 'nothing while off' : `nothing while ${x.state === 'watch' ? 'in watch' : 'off'}; when on: ${w}`;
+};
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, mode?, state (guarantorState), to (the switch: null =
  *  none), rules (ids, BACKS_CAP), n, stopped / would (what it stopped and would have stopped in 30 days, a slop rule's findings; null: it leaves
  *  no record), last (the newest of them), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory -
@@ -167,7 +175,7 @@ export function guarantorsPart(v, { what = {}, fired = new Map(), fixed = [] } =
   const at = (kind, id, x = {}) => { const k = `${kind}:${id}`; if (!m.has(k)) m.set(k, { kind, id, what: (kind === 'hook' && what[id]) || G_WHAT[kind] || kind, binds: G_BINDS[kind] ?? '', on: false, gone: false, rules: [], n: 0, ...x }); return m.get(k); };
   for (const r of live(v)) if (r.register?.guarantor?.kind) for (const i of r.register.ids || []) backs(at(r.register.guarantor.kind, i.id), i, r.id);
   for (const a of v?.rules?.advisories || []) if (a.key === 'enforcement-unexplained' && a.subject) at(a.surface, a.subject, { unexplained: true, on: true });
-  for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed);
+  for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed); x.what = stopsOf(x);
     const es = ['hook', 'slop'].includes(x.kind) ? fired.get(x.id) ?? [] : null;
     Object.assign(x, { stopped: es && es.filter(e => !e.would).length, would: es && es.filter(e => e.would).length, last: es?.map(e => e.at).sort().at(-1) ?? null }); }
   return { guarantors: [...m.values()].sort((a, b) => b.n - a.n || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)) };
