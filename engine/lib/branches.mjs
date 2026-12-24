@@ -126,7 +126,7 @@ async function readPrs(repo, github, by, { gh, memo, mainSha, now, prTtlMs }) {
  * Merged, per distinct tip: an ancestor of main (ahead 0, from the one for-each-ref); else a merged PR whose head is this very tip; else
  * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch); else, only merge commits ahead (cherry empty), merging it
  * into main gives main's own tree (`git merge-tree`: 'merge commits only, main unchanged'). A detached worktree's commit: an ancestor of main, or one
- * with the very files main had once (the merge queue's own merge of main into a branch whose pull request landed). memo (mutated, persisted by the caller): { merged:
+ * with the very files main had where it left main's line or since (the merge queue's own merge of main into a branch whose pull request landed). memo (mutated, persisted by the caller): { merged:
  * { sha: how } (main only grows: kept while the tip exists), not: { sha: main sha } (asked again when main moves), prs, pr_ts + pr_main
  * (the list is asked again after prTtlMs, and at once when main moved: a merge is what moved it), pr_cut + pr_older (readPrs) }.
  * progress(): called after each cherry answer, so a long first scan keeps what it learned when it is stopped.
@@ -186,8 +186,11 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   const tips = new Set(refs.flatMap(r => [r.local?.sha, r.remote?.sha]).filter(Boolean));   // a long-lived memo stays small
   for (const k of ['merged', 'not']) for (const s of Object.keys(memo[k])) if (!tips.has(s)) delete memo[k][s];
   const primary = fwd(top?.trim() || repo), worktrees = worktreeList(wraw).filter(w => !w.bare);
-  let trees;   // the tree of each commit on main's own line, asked once and only for a detached commit off main
-  const wasMain = async s => (await (trees ??= G(['log', '--first-parent', '--format=%T', mainRef]).then(o => new Set(lines(o))))).has((await G(['rev-parse', `${s}^{tree}`]))?.trim());
+  // whether a detached commit off main holds the very files main had where the two parted, or at a commit of main's own line since. The files main had before that are what a revert
+  // gives back: such a worktree read "prunable" with its work nowhere else
+  const wasMain = async s => { const from = (await G(['merge-base', s, mainRef]))?.trim(); if (!from) return false;
+    const [own, ...had] = [...lines(await G(['rev-parse', `${s}^{tree}`, `${from}^{tree}`])), ...lines(await G(['log', '--first-parent', '--format=%T', `${from}..${mainRef}`]))];
+    return had.includes(own); };
   await pool(worktrees, async w => {
     if (!w.branch && w.head && mainRef) w.merged = (await G(['merge-base', '--is-ancestor', w.head, mainRef])) !== null || await wasMain(w.head);
     w.missing = w.prunable || !(await fs.promises.access(w.path).then(() => true, () => false));

@@ -214,20 +214,22 @@ test('scan: a size-only file (line ends turned back) is not dirty - dirty 0 and 
   assert.deepEqual([by.wt.dirty, by.wt.files], [1, ['g.txt']], JSON.stringify(by.wt));
 });
 
-// 23 December: three clean worktrees whose commit, or the same files, was on main stood in every digest as "commit or rule it by hand; never delete"
-test('scan + view + unclosedWork: a clean detached worktree at a commit of main, or with the very files of one, holds no work; one with a commit or a file of its own does', async () => {
+// 23 December: three clean worktrees whose commit, or the same files, was on main stood in every digest as "commit or rule it by hand; never delete".
+// 24 December: one that held a revert read "prunable" by the same rule: the files a revert gives back are files main had before it
+test('scan + view + unclosedWork: a clean detached worktree at a commit of main, or with the very files of one since, holds no work; one with a commit, a revert or a file of its own does', async () => {
   const root = mkTmp('brv-det-'), repo = path.join(root, 'repo'), at = n => path.join(root, n); fs.mkdirSync(repo);
-  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); const first = commit(repo, 'a.txt', 'a', 'a'), second = commit(repo, 'b.txt', 'b', 'b'); commit(repo, 'c.txt', 'c', 'c');
-  const own = tree => g(repo, 'commit-tree', tree + '^{tree}', '-p', first, '-m', 'merge: main into norn/x');   // a commit main never got
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); const first = commit(repo, 'a.txt', 'a', 'a'), second = commit(repo, 'b.txt', 'b', 'b'), third = commit(repo, 'c.txt', 'c', 'c');
+  const own = (tree, ...on) => g(repo, 'commit-tree', tree + '^{tree}', ...on.flatMap(p => ['-p', p]), '-m', 'merge: main into norn/x');   // a commit main never got
   g(repo, 'checkout', '-q', '-b', 'norn/x', first); const x = commit(repo, 'x.txt', 'x', 'feat: x'); g(repo, 'checkout', '-q', 'main');
-  for (const [n, sha] of [['on-main', first], ['same-files', own(second)], ['own-commit', own(x)], ['own-file', second]]) g(repo, 'worktree', 'add', '-q', '--detach', at(n), sha);
+  for (const [n, sha] of [['on-main', first], ['same-files', own(second, first)], ['took-main', own(third, first, third)], ['own-commit', own(x, first)], ['reverts-c', own(second, third)], ['own-file', second]]) g(repo, 'worktree', 'add', '-q', '--detach', at(n), sha);
   fs.writeFileSync(path.join(at('own-file'), 'wip.txt'), 'wip');
   const v = branchesView({ facts: await scanBranches(repo, { gh: null }), project: 'p', now: NOW });
   assert.deepEqual(Object.fromEntries(v.rows.filter(r => r.kind === 'worktree').map(r => [r.name, [r.state, r.why]])), {
     '(detached) on-main': ['stale', 'its work is on main: prunable'], '(detached) same-files': ['stale', 'its work is on main: prunable'],
+    '(detached) took-main': ['stale', 'its work is on main: prunable'], '(detached) reverts-c': ['unknown', 'a detached worktree no run names'],
     '(detached) own-commit': ['unknown', 'a detached worktree no run names'], '(detached) own-file': ['unknown', 'a detached worktree no run names'] });
   assert.deepEqual(unclosedWork(v, { now: NOW }).filter(r => r.kind === 'worktree').map(r => [r.name, r.why]),
-    [['(detached) own-file', '1 uncommitted file, detached HEAD; nothing carries it'], ['(detached) own-commit', 'detached HEAD; nothing carries it']]);
+    [['(detached) own-file', '1 uncommitted file, detached HEAD; nothing carries it'], ['(detached) own-commit', 'detached HEAD; nothing carries it'], ['(detached) reverts-c', 'detached HEAD; nothing carries it']]);
 });
 
 // lane-state S4b (CHECK-C2.md section 3, item 5): "dirty" names what is uncommitted and branches.json stays small - a line per dirty worktree
