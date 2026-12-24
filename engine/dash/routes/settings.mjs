@@ -266,7 +266,7 @@ export default cx => {
     if (topic && !TOPIC.test(topic)) throw fail(400, 'doorbell topic: 1-64 letters, digits, _ or -');
     const bare = data.bare === true, apply = route === '/api/sync/apply';
     const r = await syncWork('join', { home: data.home, remote, topic, machineFile, metaRoot: metaRootDir, projects: bare ? [p] : cx.projects, bare, dry: !apply, by: 'dashboard', iCheckedPrivate: data.checked === true });
-    if (apply && !r.refused.length && !cx.syncL) { try { cx.startSyncLoop(JSON.parse(await fs.promises.readFile(machineFile, 'utf8'))); } catch { /* the tick syncs every 15 min */ } }
+    if (apply && !r.refused.length && !cx.syncL) { try { cx.startSyncLoop(JSON.parse(await fs.promises.readFile(machineFile, 'utf8'))); } catch { /* the next tick syncs */ } }
     return { ok: !r.refused.length, refused: r.refused, lines: r.lines, noop: !!r.noop, dry: !!r.dry };
   }
   // the Settings save path (the Settings tab, and the advice card's one tap with the version it read just now)

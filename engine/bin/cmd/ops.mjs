@@ -24,7 +24,7 @@ import { renderDigest } from '../../lib/views.mjs';
 import { bootText } from '../../lib/mcp.mjs';
 import { tick, tickLog } from '../../lib/tick.mjs';
 import { beat } from '../../lib/beat.mjs';
-import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } from '../../lib/policy.mjs';
+import { applySettings, floorChanges, merged, split, writeBudget, capsMissing, POLICY_DEFAULTS } from '../../lib/policy.mjs';
 import { adapterFor, schedState, liveName, schedApply, schedJobs, realIo } from '../../lib/sched/index.mjs';
 import { writeDash, clearDash, dashRestart, restartLine, DashError } from '../../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
@@ -51,7 +51,7 @@ export const S5_USAGE = {
   branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
   boot: 'norn boot --role controller|checkin [--project <name | project.json> | --state D]    (usage-context S6: the norn_boot text - the role pack + the state digest - for a session off the MCP; the tick keeps the controller one in <state>/CONTROLLER.rendered.md; read-only)',
   digest: 'norn digest [--project F | --state D] [--json | --hook]    (NORN-WATCH S1: the level-triggered resume digest; --hook = a SessionStart hook payload; read-only)',
-  sched: 'norn sched show|install [--every <min>]|remove [--machine F]    (the machine scheduler, D13: the tick every scheduler.interval_min min (--every sets it, 5 to 120) and the beat every budget beat_min min, 0 = no beat; install / remove touch the real OS scheduler)',
+  sched: 'norn sched show|install [--every <min>]|remove [--machine F]    (the machine scheduler, D13: the tick every scheduler.interval_min min (--every sets it, 5 to 120; over 20 on a machine with a synced project: every home needs policy.sync.heartbeat_min at least 10 min above it) and the beat every budget beat_min min, 0 = no beat; install / remove touch the real OS scheduler)',
 };
 
 const S5_FLAGS = ['role', 'for', 'project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!', 'every'];
@@ -101,6 +101,9 @@ export function s5Cmd(argv, env, out, err, { io = realIo } = {}) {   // io: the 
           // machine.json follows the tick's own task: a tick that was not installed leaves the old interval, a beat that fails after it does not
           if (o.job === 'tick' && (sc.name !== was.name || every !== was.interval_min)) updateMachine(m.mf, raw => ({ scheduler: { ...raw.scheduler, name: sc.name, interval_min: every } }));
         }
+        // a home with no open dashboard polls the ledger with its tick alone, and its stamp (rounded down to 5 min) reaches the others a minute or two later
+        const lim = every + 10;
+        if (pos[0] === 'install' && m.machine.ledger?.home_id && lim > POLICY_DEFAULTS.sync.heartbeat_min) out(`note: a tick every ${every} min: set policy.sync.heartbeat_min (Settings: Tell me: a home silent after) to ${lim} or more on every home of a synced project, or a healthy home with no open dashboard is told as silent between two of its ticks`);
         return 0;
       }
       throw new RunError(`sched needs show | install | remove (got ${pos[0]})`);

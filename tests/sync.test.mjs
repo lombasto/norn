@@ -404,13 +404,17 @@ test('tickFetch: a stale own poll (or none) runs one fetch pass; a fresh one non
   assert.deepEqual(real.homes, ['a'], 'the default pass is the real fetch');
 });
 
-// a home with no open dashboard polls with its tick, every 15 min, its stamp is rounded down to 5 min and arrives a minute or two later: with a limit of 15 min a healthy one
-// was told as silent up to 24 times a day ("heartbeat 16 min old: it fetches nothing")
+// a home with no open dashboard polls with its tick (every 15 min, or what norn sched install --every set there), its stamp is rounded down to 5 min and arrives a minute or two
+// later: with a limit of 15 min a healthy one was told as silent up to 24 times a day ("heartbeat 16 min old: it fetches nothing"). The texts say the limit: the interval + 10 min
 test('syncAlerts: a home that polls with its tick only is never silent between two ticks; one that missed a tick is told once per episode; unknown is never told', async () => {
-  const { syncAlerts } = await import('../engine/lib/sync.mjs');
+  const { syncAlerts, alertLimits } = await import('../engine/lib/sync.mjs');
   const { a } = mailHomes(), T = T0 + 3600e3;
   seenAt(a, 'b', T - (15 + 5 + 4) * 60000);
   assert.deepEqual(syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() }), []);
+  for (const every of [30, 60, 120]) {
+    seenAt(a, 'b', T - (every + 5 + 4) * 60000);
+    assert.deepEqual(syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString(), limits: { ...alertLimits(), heartbeat_min: every + 10 } }), [], `a tick every ${every} min`);
+  }
   seenAt(a, 'b', T - 31 * 60000);
   const [n] = syncAlerts(a.st, { now: T, polledAt: new Date(T).toISOString() });
   assert.match(n.title, /home b: heartbeat 31 min old/);
