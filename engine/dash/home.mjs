@@ -6,7 +6,7 @@
 // one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; chatHead its head (the picker and the session's numbers, X2b); sideBox and the rows the inbox panel's Now and Orders views. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
-import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
+import { dwarfName, runWho, fmtTime, plural } from './cells.mjs';   // DWARVES 3.3: who ran a run
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons; B5: the run rows', the options' star
 import { picStrip } from './pics.mjs';   // pictures-view S2: the one picture strip (a line's, a question's, an option's)
@@ -28,8 +28,8 @@ const tool = n => String(n ?? 'tool').replace(/^mcp__norn__/, '');
 const startTs = r => r.history?.find(h => h.ev === 'start')?.ts ?? null;
 
 // ---------- META-HOME-POLISH R1: a check-in event is ONE line from the records it wrote, never its ledger prose ----------
-const FACT_KEYS = ['reviewed', 'ruled', 'dispatched', 'asked', 'landed'];
-/** items (the fold's: records + runs) -> Map run id -> [[history event, its item]] for every event stamped with a run, in ONE pass.
+const FACT_KEYS = ['reviewed', 'ruled', 'alarms', 'dispatched', 'asked', 'landed'];
+/** items (the fold's: records + runs, and the guard's) -> Map run id -> [[history event, its item]] for every event stamped with a run, in ONE pass.
  * home-speed S1: the Home asked checkinFacts per check-in line of the ledger's tail (up to 400), each a scan of every history event:
  * most of a live answer's time. */
 export function stampedBy(items = []) {
@@ -38,9 +38,9 @@ export function stampedBy(items = []) {
   return m;
 }
 /**
- * The facts one check-in run left in the records fold: every history event stamped run = that check-in. items: the fold's items
- * (records + runs). -> { reviewed, ruled, dispatched, asked, landed } (ids, in record order, once). A check-in reviewing an earlier
- * check-in is bookkeeping, not counted.
+ * The facts one check-in run left in the records: every history event stamped run = that check-in. items: the fold's items (records +
+ * runs) and the guard's, whose log is its own. -> { reviewed, ruled (decisions), alarms (the guard's it ruled), dispatched, asked, landed }
+ * (ids, in record order, once). A check-in reviewing an earlier check-in is bookkeeping, not counted.
  */
 export const checkinFacts = (run, items = []) => factsOf(run ? stampedBy(items).get(run) : []);
 function factsOf(stamped = []) {
@@ -55,14 +55,15 @@ function factsOf(stamped = []) {
       else if (h.ev === 'landed') add('landed', it.id);
     } else if (h.ev === 'create' && it.kind === 'decision') add('ruled', it.id);
     else if (h.ev === 'create' && it.kind === 'question') add('asked', it.id);
+    else if (h.ev === 'rule' && it.kind === 'guard') add('alarms', it.id);
   }
   return f;
 }
 const ids3 = ids => ids.slice(0, 3).join(', ') + (ids.length > 3 ? ` +${ids.length - 3}` : '');
-/** facts -> the one line ("reviewed RUN-31 · ruled DEC-9 · dispatched RUN-41"), "nothing to rule" when it wrote nothing; null without facts. */
+/** facts -> the one line ("reviewed RUN-31 · ruled DEC-9 · ruled 2 alarms · dispatched RUN-41"), "nothing to rule" when it wrote nothing; null without facts. */
 export function checkinLine(f) {
   if (!f) return null;
-  const parts = FACT_KEYS.filter(k => (f[k] || []).length).map(k => `${k} ${ids3(f[k])}`);
+  const parts = FACT_KEYS.filter(k => (f[k] || []).length).map(k => (k === 'alarms' ? `ruled ${plural(f.alarms.length, 'alarm')}` : `${k} ${ids3(f[k])}`));
   return parts.length ? parts.join(' · ') : 'nothing to rule';
 }
 // the check-in run that wrote a ledger line: the latest one started by the line's minute (+1, the ledger is minute-precise). The check-in types
@@ -137,8 +138,8 @@ export function chatFold() {
   } };
 }
 /**
- * One time-ordered thread. o: { thread (chat lines), runs (run items of the records fold), items (all items of the fold, for the
- * check-in facts; default runs), merges (dlvmerge.mjs mergeNews), opened (Map run id -> the PR it opened), ledger (ledger entries: kind and ts are read), needs (inbox rows),
+ * One time-ordered thread. o: { thread (chat lines), runs (run items of the records fold), items (all items of the fold and the guard's, for
+ * the check-in facts; default runs), merges (dlvmerge.mjs mergeNews), opened (Map run id -> the PR it opened), ledger (ledger entries: kind and ts are read), needs (inbox rows),
  * count (the newest N, default 300) } -> [{ key, ts, cat, kind, ... }]. Check-in runs are not items (their ledger line is, with the facts line of the run that wrote it);
  * helpers neither; a merge is its deliverable's recorded merge, never the end of a MERGE run (a run like any other: it opened the PR, a median 68 min before the merge on
  * 21 December); only what needs you now (no answered-not-applied rows).

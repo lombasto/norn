@@ -18,6 +18,7 @@ import { mergeRounds, mergeNews } from '../../lib/dlvmerge.mjs';
 import { LIVE } from '../../lib/runchain.mjs';
 import { lanesState, stateLine } from '../../lib/lanestate.mjs';
 import { ordersInForce } from '../../lib/inforce.mjs';
+import { guards } from '../../lib/guard.mjs';
 import { readAuth, loginCommand } from '../../lib/authguard.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { readdirA } from '../../lib/fsnap.mjs';
@@ -177,7 +178,7 @@ export default cx => {
     // a card with no created time sits in the thread at its record's last event
     const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
     const world = cx.use('lanes').worldOf(p), merges = mergeNews(Object.values(world.dlvs).flatMap(d => mergeRounds(d, world.dlv_rows.rows[d.id]?.late)), id => s.items[id]?.data?.stage);
-    const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), merges, opened: openedBy(p.state), ledger: await ledgerOf(p), needs });
+    const events = homeEvents({ thread: lines, runs, items: [...Object.values(s.items), ...guards(p.state)], merges, opened: openedBy(p.state), ledger: await ledgerOf(p), needs });
     const gone = Object.fromEntries(lines.flatMap((l, i) => { const w = l.kind === 'done' && l.undo ? undoGone(l.undo, s.items) : null; return w ? [[i, w]] : []; }));   // by thread line, of the whole thread: the window loads cards older than the events
     // home-speed S1: each dwarf of the thread once (its rows carry the id): name and look, as crew.mjs dwarfOf gives them
     const byId = new Map(runs.map(r => [r.id, r])), dwarves = {};

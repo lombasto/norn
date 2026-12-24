@@ -1,5 +1,5 @@
 // META-HOME-POLISH R1 (DIR-17 follow-up): the chat Home reads at a glance. A check-in event is ONE line built from the record facts
-// the check-in wrote (reviewed runs, DECs ruled, runs dispatched, questions asked, "nothing to rule"), never the ledger prose; a tap
+// the check-in wrote (reviewed runs, DECs and alarms ruled, runs dispatched, questions asked, "nothing to rule"), never the ledger prose; a tap
 // expands the full ledger text. The Home opens on the viewer's last pick, else the first project that needs you, else the first one.
 // A live chat line repaints only the thread (no header fetch - /api/strip - no page). The README's picture is the Home.
 import test from 'node:test';
@@ -10,6 +10,7 @@ import { homeEvents, renderThread, checkinFacts, checkinLine, checkinFull, pickP
 import { parseLedgerLine } from '../engine/dash/ledger.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { icon } from '../engine/dash/icons.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { ENGINE, fixture } from './helpers/dash-fixture.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
@@ -34,10 +35,10 @@ const ITEMS = [
 ];
 const PROSE = 'DIR-3 (owner: keep the API stable) -> reviewed RUN-31 tide-api DONE (DLV-2) and RUN-33 charts DONE; a long paragraph of rationale nobody reads at a glance';
 
-test('checkinFacts: the records one check-in run wrote, grouped (reviewed / ruled / dispatched / asked / landed); a check-in reviewing a check-in is not counted', () => {
-  assert.deepEqual(checkinFacts('RUN-40', ITEMS), { reviewed: ['RUN-31', 'RUN-33'], ruled: ['DEC-9'], dispatched: ['RUN-41', 'RUN-42'], asked: ['Q-4'], landed: ['RUN-33'] });
-  assert.deepEqual(checkinFacts('RUN-50', ITEMS), { reviewed: [], ruled: [], dispatched: [], asked: [], landed: [] });
-  assert.deepEqual(checkinFacts('RUN-99', []), { reviewed: [], ruled: [], dispatched: [], asked: [], landed: [] });
+test('checkinFacts: the records one check-in run wrote, grouped (reviewed / ruled / alarms / dispatched / asked / landed); a check-in reviewing a check-in is not counted', () => {
+  assert.deepEqual(checkinFacts('RUN-40', ITEMS), { reviewed: ['RUN-31', 'RUN-33'], ruled: ['DEC-9'], alarms: [], dispatched: ['RUN-41', 'RUN-42'], asked: ['Q-4'], landed: ['RUN-33'] });
+  assert.deepEqual(checkinFacts('RUN-50', ITEMS), { reviewed: [], ruled: [], alarms: [], dispatched: [], asked: [], landed: [] });
+  assert.deepEqual(checkinFacts('RUN-99', []), { reviewed: [], ruled: [], alarms: [], dispatched: [], asked: [], landed: [] });
 });
 
 test('checkinLine: one short line from the facts; "nothing to rule" when the check-in wrote nothing; long id lists are cut with +n', () => {
@@ -45,6 +46,24 @@ test('checkinLine: one short line from the facts; "nothing to rule" when the che
   assert.equal(checkinLine(checkinFacts('RUN-50', ITEMS)), 'nothing to rule');
   assert.equal(checkinLine({ reviewed: ['RUN-1', 'RUN-2', 'RUN-3', 'RUN-4', 'RUN-5'], ruled: [], dispatched: [], asked: [], landed: [] }), 'reviewed RUN-1, RUN-2, RUN-3 +2');
   assert.equal(checkinLine(null), null, 'no check-in run found: no facts line');
+});
+
+// RUN-1960 ruled an alarm of the guard and nothing else, and its row read "nothing to rule": 10 of the 24 check-ins on that page did (23 December)
+test('a check-in that ruled alarms says how many, beside its decisions; an alarm it did not rule is not its work', () => {
+  const grd = (n, by) => ({ id: `GRD-${n}`, kind: 'guard', state: 'closed', data: { run: 'RUN-31', cls: 'tool-spam' }, history: [h('create', T(-9), 'launcher', null), ...(by ? [h('rule', T(1), 'checkin', by, { action: 'let-run' })] : []), h('close', T(20), 'launcher', null)] });
+  const said = run => checkinLine(checkinFacts(run, [...ITEMS, grd(7, 'RUN-50'), grd(8, 'RUN-50'), grd(9, 'RUN-40'), grd(10)]));
+  assert.equal(said('RUN-50'), 'ruled 2 alarms');
+  assert.equal(said('RUN-40'), 'reviewed RUN-31, RUN-33 · ruled DEC-9 · ruled 1 alarm · dispatched RUN-41, RUN-42 · asked Q-4 · landed RUN-33');
+});
+test('GET /api/home: the row of a check-in that only ruled alarms says so (the guard keeps them in a log of its own)', async () => {
+  const f = await fixture();
+  try {
+    const rec = (e, run = null) => record(f.pa.state, e, { views: false, run }).id, ck = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin' } });
+    for (const cls of ['tool-spam', 'runaway']) { const id = rec({ kind: 'guard', ev: 'create', by: 'launcher', data: { run: 'RUN-2', cls, why: 'half of what it reads is tool output' } }); rec({ kind: 'guard', ev: 'rule', id, by: 'checkin', data: { action: 'let-run', why: 'its own source files' } }, ck); }
+    rec({ kind: 'run', ev: 'end', id: ck, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    fs.appendFileSync(path.join(f.pa.root, 'progress.md'), `- meta ${new Date().toISOString().slice(0, 16)}Z: both alarms let run\n`);
+    assert.equal((await f.get('/api/home?project=kestrel')).data.events.find(e => e.ckrun === ck).line, 'ruled 2 alarms');
+  } finally { await f.done(); }
 });
 
 test('homeEvents: a check-in ledger line is matched to the check-in run that wrote it, whose own time and facts line the row carries; its full text comes from checkinFull (the expand, home-speed S1)', () => {
