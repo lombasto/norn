@@ -120,7 +120,7 @@ function ruleRow(r, byId) {
   const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
   const t = String(r.text ?? ''), reg = r.register, homes = (r.homes || []).length || 1, cold = coldOf(h, row);
   return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
-    deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on } } : reg ? { propose: true } : {}),
+    deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on, ...(!reg.on && reg.ids?.some(i => guarantorState(i) === 'watch') ? { watch: true } : {}) } } : reg ? { propose: true } : {}),
     ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
     ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(r.breaks > 0 ? { breaks: r.breaks } : {}) };
 }

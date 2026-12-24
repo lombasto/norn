@@ -17,7 +17,7 @@ import { idChip, pageProse, proseLine } from '../prose.mjs';
 const NOT_MEASURED = 'not measured';
 function docsNumbers(s) {
   if (!s) return [];
-  return [{ n: fin(s.worker_files) ? tk(s.worker_files) : NOT_MEASURED, label: 'tokens of instruction files a worker starts with' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor', cls: s.unchecked ? 'warn' : '' },
+  return [{ n: fin(s.worker_files) ? tk(s.worker_files) : NOT_MEASURED, label: 'tokens of instruction files a worker starts with' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor that is on', cls: s.unchecked ? 'warn' : '' },
     { n: s.broken === null || s.broken === undefined ? NOT_MEASURED : int(s.broken), label: 'rules broken in 30 days' }];
 }
 const docsWait = d => (d.pending ? `<div class="small" id="docs-pending" style="margin:0 0 6px">${chip('run', 'refreshing')} <span class="mute">the first scan of the instruction files is running: they join this list when it lands</span></div>`
@@ -61,7 +61,7 @@ function proposeCell(r, x, live) {
   return ` <button class="lnk small" data-act="rule-propose" data-id="${esc(r.id)}"${live ? ` disabled title="${esc(`${live} is proposing for another rule: one proposal at a time`)}"` : ' title="one read-only run proposes a check for this rule; its card comes on Guarantors and nothing is installed before you decide"'}>Propose a guarantor</button>${last}`;
 }
 function guarCell(r, d = {}) {
-  if (r.g) return `${chip(r.g.on ? 'ok' : 'warn', `${r.g.kind} · ${r.g.on ? 'on' : 'off'}`)}${r.g.ids.length ? ` <span class="small mono">${esc(r.g.ids.join(', '))}</span>` : ''}`;
+  if (r.g) return `${chip(r.g.on ? 'ok' : 'warn', `${r.g.kind} · ${r.g.on ? 'on' : r.g.watch ? 'watch' : 'off'}`)}${r.g.ids.length ? ` <span class="small mono">${esc(r.g.ids.join(', '))}</span>` : ''}`;
   return `${chip('warn', 'none')}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}${r.propose ? proposeCell(r, d.proposals?.[r.id], d.live) : ''}`;
 }
 const homeChip = r => (r.home.key ? `<button class="lnk dhome" ${goAttrs({ tab: 'docs', ins: r.home.key, line: r.home.line })} title="open it in the reader at its line">${chip('idle', `${r.home.name}${r.home.line ? `:${r.home.line}` : ''}`)}</button>`

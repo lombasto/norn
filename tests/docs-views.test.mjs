@@ -203,8 +203,11 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
   assert.match(row('H-tests-browser'), /data-act="guarantor-switch" data-id="H-tests-browser" data-from="on" data-to="off"/);
   assert.doesNotMatch(row('PH-lost'), /guarantor-switch/);
   assert.match(row('K2'), /data-act="guarantor-switch" data-id="K2" data-from="on" data-to="watch"/);
-  const w = guarantorsPart({ rows: [], findings: [], rules: { advisories: [], cards: [], rules: [{ ...v.rules.rules.at(-1), register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: false, ids: [{ id: 'K2', on: false, gone: false, mode: 'watch' }] } }] } }).guarantors[0];
+  const inWatch = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: [{ ...v.rules.rules.at(-1), register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: false, ids: [{ id: 'K2', on: false, gone: false, mode: 'watch' }] } }] } }, w = guarantorsPart(inWatch).guarantors[0];
   assert.deepEqual([w.state, w.to], ['watch', 'on'], 'a slop rule in watch (shadow) reads watch and switches on');
+  const rules = renderTab('docs', { ...docsList({ v: inWatch }), sub: 'rules', rules: rulesPart(inWatch) }, {});
+  assert.match(rules, /id="drule-D-k">[^]*?>slop · watch<\/span> <span class="small mono">K2</, 'the Rules row says watch too, not off');
+  assert.match(rules.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), / 1 rules with no guarantor that is on /);
 });
 
 // every row said "last fired: not measured", and a hook that had stopped 25 commands said "none in 30 days": the scope refusals and the stored slop
