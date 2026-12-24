@@ -58,7 +58,7 @@ setup --apply` beside it) is taken the same way. No restart.
   `Total` = all projects). Beside them, when another home is synced, the synced sessions (`syncedArea`, header-agents S8): a sync mark
   and `Synced sessions` (with the count), then a line for each of the two first homes - running first (the busiest first), then stale,
   then idle - with its mark, name, the n/max of its busiest project (that project's max there, else that home's machine cap; the bare
-  count when it published no caps), the project and its lane at work (`idle` when none), the age of its numbers (amber with a `stale` tag
+  count when it published no caps), the project and its lane at work (`idle` when none), when it was last seen (amber with a `stale` tag
   when stale); the other homes are `+n more`, amber with `n stale` when a hidden one is stale. Then the totals line is named after this
   home instead of `Total`. Below 1280 px the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge;
   on a phone it leaves the closed box. A click on a home's line (or its row in the open list) opens that home's panel (`homePanel`, S9:

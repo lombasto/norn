@@ -180,7 +180,8 @@ export function homesOf(h, o = {}) {
       age: age === null ? null : ageShort(age), stale: !!x.stale, why, unknown: `${name}'s heartbeat is not known (an older Norn there): these are the numbers of its last copy` };
   }).sort((a, b) => rankOf(a) - rankOf(b) || b.running - a.running || String(a.home).localeCompare(String(b.home)));
 }
-const ageCell = (b, suffix = '') => (b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}"${b.why ? ` title="${esc(b.why)}"` : ''}>${esc(b.age + suffix)}</span>`);
+// the age of a home's numbers: its last poll of the ledger. A bare "12m" read as the end of "idle 12m", for a home whose last run was 11 days ago
+const ageCell = b => (b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}"${b.why ? ` title="${esc(b.why)}"` : ''}>seen ${esc(b.age)} ago</span>`);
 const runMk = n => (n ? mk('running', 'running') : mk('idle', 'idle'));
 const nMax = (n, max) => (max === null ? String(n) : `${n}/${max}`);
 // a lane of another home is stored under its home's prefix (b/code-use): the line already names the home
@@ -331,7 +332,7 @@ export function workersList(h, o = {}) {
   const total = order.length > 1 ? opt('all', ' fix', `<span></span><span class="who"><span class="nm">${esc(label)}</span><span class="mute">all ${order.length} projects</span></span>${n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(segsOfTotal(n), tp.cap) : ''}</span>${num(nOf(n.merge))}${num(n.queued)}${poolChips(n)}` : unk3(why)}`, n ? `${label}: ${totalWhy(n)}` : `${label}: ${why}`) : '';
   const off = order.filter(x => (h?.unsynced ?? []).includes(x)), on = order.filter(x => !off.includes(x));
   const covers = !off.length ? 'Its work on every project.' : !on.length ? 'No project is synced: its work is not known.' : `Its work on ${on.join(', ')} only: ${off.length > 3 ? 'the other projects are' : `${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'}`} not synced.`;
-  const homeRow = x => `<button type="button" class="lr fix info wsh" data-home="${esc(x.home)}" aria-haspopup="dialog" title="${esc(`${homeWords(x)} - click to open ${x.name}'s panel`)}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x, ' ago')}${x.stale ? '<span class="wtag">stale</span>' : ''}</span><span class="wn">${nb(nMax(allWorkers(x.r), x.cap))}${cells(segsOfRow(x.r), x.cap ?? allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</button>`
+  const homeRow = x => `<button type="button" class="lr fix info wsh" data-home="${esc(x.home)}" aria-haspopup="dialog" title="${esc(`${homeWords(x)} - click to open ${x.name}'s panel`)}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x)}${x.stale ? '<span class="wtag">stale</span>' : ''}</span><span class="wn">${nb(nMax(allWorkers(x.r), x.cap))}${cells(segsOfRow(x.r), x.cap ?? allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</button>`
     + x.projects.map(p => `<div class="lr fix info wsj"><span></span><span class="who"><span class="nm">${esc(p.project)}</span><span class="mute">${esc(p.runs.length ? p.runs.map(r => laneW(x, r)).join(', ') : 'idle')}</span></span><span class="wn">${nb(nMax(p.n, p.max))}${cells(segsOfRow(p.r), p.max ?? p.n)}</span>${num(p.merge)}${num(p.queued)}</div>`).join('')
     + staleNote(x);
   const home = bs.length ? `<div class="wsyncl" role="group" aria-label="Synced sessions"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span>Synced sessions</span></div>${bs.map(homeRow).join('')}<div class="wnote">${esc(covers)}</div></div>` : '';
