@@ -97,6 +97,14 @@ export function locReport(repo, { since = null, until = null, ref = null } = {})
   return { ref, head, ...(snaps.get(head) || snapshot(repo, head)), series, landings: landings(repo, ref, since) };
 }
 
+/** what every "7 d" of the daily report compares with: the series' point nearest to seven days before now. A past day's point is taken at that day's END, so in a day's first
+ *  minutes it is the eighth day back, late in it the seventh; a younger repo: its first day; null: no day before today */
+export function weekAgo(series, now) {
+  const off = p => Math.abs(localMidnight(`${p.day} 00:00`, 1) - (now - 7 * 864e5)), past = series.filter(p => p.day < localDay(now));
+  return past.reduce((a, p) => (off(p) < off(a) ? p : a), past[0]) ?? null;
+}
+export const againstWords = then => (then ? `the change is against the end of ${then.day}` : 'nothing earlier to compare with');
+
 export const num = n => n.toLocaleString('en-US');
 /** "+1,204 (+6.0 %)": the absolute change always beside the percentage */
 export const delta = (now, then) => `${now - then >= 0 ? '+' : ''}${num(now - then)}${then ? ` (${now - then >= 0 ? '+' : ''}${(100 * (now - then) / then).toFixed(1)} %)` : ''}`;
