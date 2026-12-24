@@ -1156,7 +1156,7 @@ test('nothing runs or is queued and the controller has asked since the last run 
   assert.match(all.own, /S1 landed as PR #8 \(RUN-3\); [^;]*which colour[^;]* is open - you or the controller moves it next$/, 'its own question is what it waits for');
   for (const [what, more] of [['a queued run', b => b.queue('off')], ['an answer', b => b.answer('Q-1', 'a')], ['a run since', b => b.run('off', 'stopped', { why: 'red test', h: -5 })]])
     assert.match(rows(more).x, /S1 landed as PR #7 \(RUN-2\) - the controller moves it next$/, what);
-  // a later question on a lane that still has a planned stage is about that lane's own work: it holds no other lane
+  // a later question on an open lane is about that lane: it holds no other
   const two = rows(b => b.asks('x', 'which word for the drag?', -10));
   assert.equal(two.new, all.new, 'still the question about what runs next');
   assert.match(two.x, /; Q-3 "which word for the drag\?" is open; /, 'its own lane names it');

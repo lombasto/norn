@@ -320,7 +320,7 @@ test('a question every idle lane waits for is one row under Needs you, counted o
   const b = draw(); assert.doesNotMatch(b.h, /g-needs/, 'answered: no row'); assert.deepEqual(b.open, ['nothing open', 'nothing open']);
   const own = record(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'reef', title: 'Which reef?', options: [{ key: 'a', text: 'north' }, { key: 'b', text: 'south' }] } }).id, c = draw(), needs = groupHtml(c.h, 'needs');
   assert.deepEqual([c.groups, [...needs.matchAll(/<article [^>]*id="([^"]+)"/g)].map(m => m[1])], [['needs', 'waiting'], ['lane-reef']], 'a lane that asks it is its row: no second one');
-  assert.match(needs, /Needs you <b>1<\/b>/); assert.deepEqual(c.open.map(o => o.split(' ')[0]), [own, own]); assert.equal(c.open[1], `${own} open question: every idle lane waits for it`);
+  assert.match(needs, /Needs you <b>1<\/b>/); assert.match(c.open[0], new RegExp(`^${own} open question`)); assert.equal(c.open[1], 'nothing open', 'it is about that lane: no other waits for it');
 });
 
 test('lanes-planned S3: the Planned chip hides and shows the group (on by default, in &show=); the text filter reads title, id and lanes; null = not read yet; never "No LANE records." alone', () => {
