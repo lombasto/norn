@@ -154,6 +154,8 @@ test('unknown forms: no headcount yet, a project absent from the count, home b\'
   const noAge = workersBox(hc(THREE, { homes: [homeB({ polled_at: null, stale: false })] }), { project: 'prism', order: ORDER });
   assert.match(noAge, /class="wsh"[\s\S]*?class="mono wq" title="laptop&#39;s heartbeat is not known \(an older Norn there\)[^"]*">\?/);
   assert.match(text(rowOf(workersBox(H, { now: NOW, project: null, order: [] }))), /^no project yet$/);
+  const empty = workersBox(null, { project: null, order: [], open: true });   // an install without a project: no count is on its way
+  assert.doesNotMatch(empty, /waits for its first count/); assert.match(empty, /title="Total: not counted: no project yet"/); assert.match(text(empty), /outside Norn: not counted: no project yet/);
   assert.match(rowOf(workersBox(hc([row('averyveryverylongname')]), { project: 'averyveryverylongname', order: ['averyveryverylongname'] })), /<span class="nm">averyveryve…<\/span>/);
   assert.deepEqual([ageShort(90e3), ageShort(96 * 60e3), ageShort(3 * 86400e3)], ['1m', '1h36', '3d']);
 });

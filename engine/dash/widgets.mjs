@@ -236,7 +236,8 @@ export function allPanel(h, o = {}) {
     + `${panelHead(`<b>Synced sessions</b><span class="mute">${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}</span>`, false)}${bs.map(row).join('')}</div>`;
 }
 const rowOf = (h, name) => h?.norn?.projects?.find(r => r.project === name) ?? null;
-const NOT_YET = 'not counted yet: the dashboard waits for its first count';
+// why nothing is counted. An install without a project (an empty order) asks for no count: none is on its way
+const uncounted = o => (o.order?.length === 0 ? 'not counted: no project yet' : 'not counted yet: the dashboard waits for its first count');
 const cut = s => (s.length > 12 ? s.slice(0, 11) + '…' : s);
 // header-agents S6 (SPEC section 3, the merged S3): the split by kind and why queued work waits, in words - each list row's tooltip, the
 // phone sheet's visible line under a row with queued work, Total's tooltip and the list's foot line. The reasons follow the fill's own
@@ -272,7 +273,7 @@ const hm = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ?
  *  answer (the refresher samples each minute; the headcount carries no sample time, dash-speed S11) */
 export function outsideWords(x, o = {}) {
   const at = o.now ?? Date.now();
-  if (!x) return `outside Norn: ${NOT_YET}`;
+  if (!x) return `outside Norn: ${uncounted(o)}`;
   if (!('unknown' in x)) return `outside Norn: Claude ${x.claude}, Codex ${x.codex}${x.agy ? `, Antigravity ${x.agy}` : ''} at ${hm(at)}`;
   const failed = /^the sample failed: ([\s\S]*)$/.exec(x.unknown);
   return `outside Norn: ${failed ? `sample failed at ${hm(at)}: ${failed[1]}` : x.unknown}`;
@@ -285,7 +286,7 @@ export function footWords(h, o = {}) {
 /** the closed box: legend Workers, the harness-agnostic totals line (named after this home while other homes are synced) and the combobox
  *  row (the picked project, Total, or no project yet), the synced sessions beside them; o.panel (a home id or 'all'): that open panel */
 export function workersBox(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, why = n ? null : uncounted(o);
   const self = h?.homes?.length && h.me ? h.me.name || `Home ${h.me.home}` : label;
   const tp = n ? totalPool(n) : null;
   const tot = n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(segsOfTotal(n), tp.cap) : ''}</span>${st('merge', nb(nOf(n.merge)), 'px')}${st('queue', nb(n.queued))}`
@@ -318,7 +319,7 @@ export const listOpts = (order = [], label = 'Total') => [...(order.length > 1 ?
  *  (every other home, ranked, a row each and a row per synced project under it: n/max and its lanes at work; the phone's form of the
  *  box's area), the foot line, the foot */
 export function workersList(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, bs = homesOf(h, o), opts = listOpts(order, label), why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, bs = homesOf(h, o), opts = listOpts(order, label), why = n ? null : uncounted(o);
   const tp = n ? totalPool(n) : null;
   const opt = (id, cls, inner, title) => { const i = opts.findIndex(x => x.id === id); return `<div class="lr${cls}${i === o.active ? ' act' : ''}" role="option" id="wk-opt-${i}" data-pick="${esc(id)}" aria-selected="${id === pick}"${title ? ` title="${esc(title)}"` : ''}>${inner}</div>`; };
   const num = v => `<span class="n mono">${esc(v)}</span>`, unk3 = w => `<span class="wn">${unk(w)}</span>${['', ''].map(() => `<span class="n">${unk(w)}</span>`).join('')}`;

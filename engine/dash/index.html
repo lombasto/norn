@@ -293,6 +293,7 @@ document.addEventListener('focusout', e => { if (S.tab === 'docs' && !e.relatedT
 // UI redesign item 2: Settings is an overlay (#setview) over the page you were on - the header's cog, any "Settings" link or a
 // setting's own link opens it; the page under it keeps its state, and Close (Esc) puts that page's URL back (S.setFrom)
 function settingsOpen(q) {
+  if (!S.project) { err('Settings need a project: add one first.'); return; }
   if (S.moreOpen) moreShow(false, false); if (S.tab !== 'settings') S.setFrom = location.search;
   S.tab = 'settings'; if (q) { S.setQ = q; S.jump = 'set-' + q; }
   history.pushState(null, '', `?project=${encodeURIComponent(S.project)}&tab=settings${q ? '&setq=' + encodeURIComponent(q) : ''}`); render();

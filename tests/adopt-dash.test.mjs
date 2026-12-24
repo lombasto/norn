@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
 import { runEnded, waitFor, stateBusy } from './helpers/wait.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { which } from '../engine/lib/paths.mjs';
 import { loadMachine, loadProject } from '../engine/lib/config.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
@@ -94,6 +95,16 @@ test("the file's dashboard helper: requests after the loop stalled past the serv
       assert.equal((await d.post('/api/no-such-route', {})).status, 404);
     }
   } finally { await d.close(); }
+});
+
+test('the browser: an install without a project opens on Add a project, and the cog says that Settings need one', { skip: skipWhy, timeout: 180000 }, async () => {
+  const d = await dash(sandbox()), pg = await openPage([1440, 900]);
+  try {
+    await pg.go(d.url + '/');
+    assert.equal(await pg.ev(`(document.querySelector('#adopt-add h1') ?? document.querySelector('#error')).textContent`), 'Add a project');
+    await pg.ev(`document.querySelector('#tab-settings').click()`);
+    assert.deepEqual(JSON.parse(await pg.ev(`JSON.stringify([document.querySelector('#setview').hidden, document.querySelector('#error').textContent])`)), [true, 'Settings need a project: add one first.']);
+  } finally { await pg.close(); await d.close(); }
 });
 
 // ---------- the routes ----------
@@ -306,7 +317,7 @@ test('the step is derived from the data, never stored: add -> scan -> reading ->
 });
 
 test('screen 1 Add a project: a path box + the repos found (registered ones marked); with zero projects it says so', () => {
-  const h = renderAdopt('add', { project: null, repos: [{ name: 'tide', path: 'C:/code/tide', registered: null, note: 'beside your projects' }, { name: 'other', path: 'C:/code/other', registered: 'other' }], projects: [] });
+  const h = renderAdopt('add', { project: null, repos: [{ name: 'tide', path: 'C:/code/tide', registered: null }, { name: 'other', path: 'C:/code/other', registered: 'other' }], projects: [] });
   assert.match(h, /id="adopt-add"/); assert.match(h, /Add a project/);
   assert.match(h, /No project yet/, 'zero projects: one line naming what is missing');
   assert.match(h, /<input[^>]+data-adopt="root"/); assert.match(h, /data-act="adopt-scan"[^>]*>Look at it</);
@@ -314,6 +325,21 @@ test('screen 1 Add a project: a path box + the repos found (registered ones mark
   assert.doesNotMatch(h, /data-act="adopt-use" data-root="C:\/code\/other"/, 'a registered repo is not offered again');
   assert.match(h, /already a project/);
   assert.match(h, /writes nothing into your repository/);
+  // the list of a first project comes from the home folder and its code folders: there is no other project it could stand beside
+  assert.match(h, /or pick one found in your home folder:/); assert.doesNotMatch(h, /beside your/);
+  assert.match(renderAdopt('add', { project: null, repos: [], projects: [] }), /No git repository was found in your home folder\./);
+  assert.match(renderAdopt('add', { project: null, repos: [{ name: 'tide', path: 'C:/code/tide', registered: null }], projects: [{ name: 'other' }] }), /or pick one found beside your other projects:/);
+  assert.match(renderAdopt('scan', { ...BASE, project: null }), /a project\.json in Norn's projects folder, outside the repository/);
+});
+
+test('screen 5 Set up: the first lane has a branch and a worktree in the repository; a draft from the facts skipped the reading; how to draft again', () => {
+  const lane = { name: 'export-to-csv', task: 'Export to CSV', worktree: 'C:/code/tide-wt/export-to-csv', branch: 'norn/export-to-csv', brief: 'C:/p/briefs/export-to-csv.md', exists: true };
+  const done = (P, o) => renderAdopt('done', { ...BASE, proposal: { ...PROP, state: 'applied', ...P }, ...o }), h = done({}, { lane });
+  assert.match(h, /No file of your repository was changed; the first lane has a branch and a worktree of its own\.</);
+  assert.match(done({}, {}), /No file of your repository was changed\.</, 'no first task: no lane to name');
+  assert.match(h, /<li class="">Reading: skipped<\/li>/); assert.match(renderAdopt('review', { ...BASE, proposal: PROP }), /Reading: skipped/);
+  assert.match(done({ draft: { source: 'RUN-3', n: 1 } }, {}), /<li class="done">&#10003; Reading<\/li>/);
+  assert.match(h, /Draft again any time: below, or later from Add a project\./, 'the Overview it named is not a page');
 });
 
 test('screen 4 Review: a rail of parts, one card per part with Approve / Skip, a row per line (tick, text, source), the claimed chip, a sticky Apply bar', () => {
