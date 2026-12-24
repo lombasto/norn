@@ -15,6 +15,7 @@ import { record, loadState, fold, readEvents, recordsFile } from '../engine/lib/
 import { parseAfter } from '../engine/lib/after.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { beat } from '../engine/lib/beat.mjs';
+import { s5Cmd } from '../engine/bin/cmd/ops.mjs';
 import { ADAPTERS, adapterFor, beatName, schedName, schedJobs, schedApply, beatSchedLines } from '../engine/lib/sched/index.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -162,4 +163,19 @@ test('norn sched: the beat is a second task beside the tick, its cadence from th
   assert.deepEqual(beatSchedLines({ machine, meta, budget: {}, io: io(['norn-tick-1', beatName(meta)]) }), [`ok scheduler: beat '${beatName(meta)}' every 1 min`]);
   assert.deepEqual(beatSchedLines({ machine, meta, budget: { beat_min: 0 }, io: io(['norn-tick-1']) }), ['note scheduler: no beat (beat_min 0): a merge waits for the next tick']);
   assert.deepEqual(beatSchedLines({ machine, meta, budget: {}, io: io([]) }), []);
+});
+
+// Settings, the check-in times and the next plain install read the tick's interval from machine.json: it is the one the installed tick runs at
+test('norn sched install --every: the beat\'s step fails after the tick\'s: machine.json holds the interval of the tick that is installed; a tick that fails leaves the old one', () => {
+  for (const kind of Object.keys(ADAPTERS)) for (const [fails, min] of [['beat', 30], ['tick', 15]]) {
+    const root = mkTmp('meta-beat-sched-'), mf = path.join(root, 'local', 'machine.json'), names = { tick: 'norn-tick-1', beat: beatName(fwd(root)) }, said = [];
+    fs.mkdirSync(path.dirname(mf));
+    fs.writeFileSync(mf, JSON.stringify({ schema: 1, home: fwd(root), node: '/n/node', claude: { exe: '/n/claude', config_dir: '/h/c', projects_dir: '/h/c/p' }, codex: null, git: { exe: '/n/git' },
+      scheduler: { kind, name: names.tick, interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [{ name: 'x', config: '${norn}/local/x.json' }] }));
+    fs.writeFileSync(path.join(root, 'local', 'budget.json'), JSON.stringify({ max_claude_workers: 1, max_codex: 1, weekly_stop_pct: 50, usage_rate_cap_pct_per_h: 1 }));
+    const fakeOs = { run: (cmd, args, input = '') => ({ status: [...args, input].join(' ').includes(names[fails]) ? 1 : 0, stdout: '', stderr: 'refused' }), write: () => {}, rm: () => {}, exists: () => false, read: () => null };
+    assert.throws(() => s5Cmd(['sched', 'install', '--every', '30'], { META_ROOT: root }, s => said.push(s), () => {}, { io: fakeOs }), /refused/, kind);
+    assert.deepEqual(said, fails === 'beat' ? [`scheduler ${kind} 'norn-tick-1' installed (every 30 min)`] : [], kind);
+    assert.equal(JSON.parse(fs.readFileSync(mf, 'utf8')).scheduler.interval_min, min, `${kind}: the ${fails}'s step failed`);
+  }
 });

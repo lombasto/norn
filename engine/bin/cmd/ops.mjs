@@ -25,7 +25,7 @@ import { bootText } from '../../lib/mcp.mjs';
 import { tick, tickLog } from '../../lib/tick.mjs';
 import { beat } from '../../lib/beat.mjs';
 import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } from '../../lib/policy.mjs';
-import { adapterFor, schedState, liveName, schedApply, schedJobs } from '../../lib/sched/index.mjs';
+import { adapterFor, schedState, liveName, schedApply, schedJobs, realIo } from '../../lib/sched/index.mjs';
 import { writeDash, clearDash, dashRestart, restartLine, DashError } from '../../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, liveNow } from '../../lib/liveusage.mjs';
@@ -70,7 +70,7 @@ function s5Flags(argv) {
   return { flags, pos };
 }
 
-export function s5Cmd(argv, env, out, err) {
+export function s5Cmd(argv, env, out, err, { io = realIo } = {}) {   // io: the OS scheduler that norn sched asks and changes
   const [cmd, ...rest] = argv;
   try {
     const { flags, pos } = s5Flags(rest);
@@ -86,18 +86,21 @@ export function s5Cmd(argv, env, out, err) {
       // work-order W4: every job of this install, the tick and the beat (schedJobs); show / install / remove act on each
       const jobs = schedJobs({ ...m.machine, scheduler: sc }, { node: m.machine.node, meta: m.root.replace(/\\/g, '/'), home: m.machine.home }, m.budget);
       if (pos[0] === 'show' || !pos.length) {
-        for (const o of jobs) { const p = a.plan(o); for (const f of p.files) out(`=== ${f.path}\n${f.content}`); for (const c of p.install) out('$ ' + c.join(' ')); const s = schedState(a, o); out(`${o.job} installed: ${s.installed && !s.foreign ? 'yes' : s.foreign ? `no (task '${o.name}' belongs to the install at ${s.owner})` : 'no'}${o.interval_min ? '' : ' (every 0 min: off)'}`); }
+        for (const o of jobs) { const p = a.plan(o); for (const f of p.files) out(`=== ${f.path}\n${f.content}`); for (const c of p.install) out('$ ' + c.join(' ')); const s = schedState(a, o, io); out(`${o.job} installed: ${s.installed && !s.foreign ? 'yes' : s.foreign ? `no (task '${o.name}' belongs to the install at ${s.owner})` : 'no'}${o.interval_min ? '' : ' (every 0 min: off)'}`); }
         return 0;
       }
       // OOTB F-4: never install over / remove the task of ANOTHER install (schtasks /F would overwrite it)
-      if (['install', 'remove'].includes(pos[0])) for (const o of jobs) { const s = schedState(a, o); if (s.foreign) throw new RunError(`task '${o.name}' belongs to the install at ${s.owner}, not this one (${o.meta}): rerun norn setup to derive this install's own task name`); }
+      if (['install', 'remove'].includes(pos[0])) for (const o of jobs) { const s = schedState(a, o, io); if (s.foreign) throw new RunError(`task '${o.name}' belongs to the install at ${s.owner}, not this one (${o.meta}): rerun norn setup to derive this install's own task name`); }
       if (pos[0] === 'install' && !m.machine.projects.length) throw new RunError('no project registered: add a project first (norn project new --root <repo>)');
       // META-OOTB F-3: no unattended check-ins before the caps are set (unset = no limit); one line, no usage text
       const miss = pos[0] === 'install' ? capsMissing(m.budget) : [];
       if (miss.length) { err(`error: no caps set in ${m.budgetFile.replace(/\\/g, '/')} (missing ${miss.join(', ')}): run norn setup (writes the starter caps when the file is absent) or set them in the dashboard Settings (Workers & budget), then sched install again`); return 2; }
       if (['install', 'remove'].includes(pos[0])) {
-        for (const o of jobs) for (const l of schedApply(pos[0], a, o, sc.kind)) out(l);
-        if (sc.name !== was.name || every !== was.interval_min) updateMachine(m.mf, raw => ({ scheduler: { ...raw.scheduler, name: sc.name, interval_min: every } }));   // after the install: one that failed changes nothing
+        for (const o of jobs) {
+          for (const l of schedApply(pos[0], a, o, sc.kind, io)) out(l);
+          // machine.json follows the tick's own task: a tick that was not installed leaves the old interval, a beat that fails after it does not
+          if (o.job === 'tick' && (sc.name !== was.name || every !== was.interval_min)) updateMachine(m.mf, raw => ({ scheduler: { ...raw.scheduler, name: sc.name, interval_min: every } }));
+        }
         return 0;
       }
       throw new RunError(`sched needs show | install | remove (got ${pos[0]})`);
