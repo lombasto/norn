@@ -55,14 +55,15 @@ function sketch(f) {
   const S = f.pa.state;
   record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'sketch' } });
   record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'sketch', stage: 'plan', agent: 'planner', notes: path.join(S, 'notes', 'sketch', 'NOTES.md') } });
+  return () => { fs.mkdirSync(path.join(S, 'notes', 'sketch'), { recursive: true }); fs.writeFileSync(path.join(S, 'notes', 'sketch', 'PLAN.md'), '# plan\n'); };
 }
 
 test('the Lanes rows: a type chip naming its signal and the output in words; the type filter', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
-    drivers(f); sketch(f);
+    drivers(f); const writes = sketch(f);
     const { data } = await f.get('/api/lanes?project=kestrel'), by = n => data.lanes.find(l => l.name === n), det = async n => (await f.get(`/api/lane?project=kestrel&lane=${n}`)).data;   // lanes-size S1: the output comes with the lane's details
-    const sketchDet = await det('sketch'), genDet = await det('gen');
+    const empty = await det('sketch'); writes(); const sketchDet = await det('sketch'), genDet = await det('gen');
     assert.deepEqual(by('sketch').lane_type, { type: 'design', signal: `${by('sketch').run}: agent planner` });
     assert.equal(sketchDet.output.kind, 'documents');
     assert.match(sketchDet.output.text, /^documents → (.+\/)?notes\/sketch\/ \(not in git; backed up only if the ledger is on\)$/);
@@ -70,16 +71,17 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
     // where the output goes, never whether it is merged (that is the lane's state, its delivery fact): no "· no PR yet" after it
     assert.match(genDet.output.text, /^code → PR to [^·]+$/);
     assert.equal(by('seabed').lane_type.type, null, 'a run with no stage, brief, item or commit: no type');
-    // a code lane with a PR (the deliverables cache's row: its link), rendered; a row's story is drawn open with its details loaded
-    const lanes = data.lanes, gd = { ...genDet, output: { kind: 'code', text: 'code → PR to example/kestrel', href: 'https://github.com/example/kestrel/pull/18' } }, dets = { gen: gd, sketch: sketchDet };
+    // a row's story is drawn open with its details loaded
+    const lanes = data.lanes, dets = { gen: genDet, sketch: sketchDet };
     const ALL = LANE_SHOW.map(g => g[0]), html = renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL });
     const row = n => renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL, laneOpen: new Set([`kestrel:${n}`]), laneDetail: `kestrel:${n}`, laneDet: dets[n] ?? null }).match(new RegExp(`id="lane-${n}"[^]*?</article>`))?.[0];
     // the type is a quiet word by the name (its signal the title); "no type" shows once, as a filter count (SPEC 4.2 item 4)
     assert.match(row('gen'), /<span class="ltype small mute" title="type from RUN-\d+: stage S1">build<\/span>/);
-    // ui-pass S4: where the output goes is the story's Landed line - the PR track of the state's delivery fact when it has one (the PR said
-    // once), else the words; gen has no deliverable record, so no delivery fact: the output's words, linked
+    // ui-pass S4: the story's Landed line = the PR track of the state's delivery fact when it has one (the PR said once), else the folder its
+    // documents are in; gen has no deliverable record and no PR, and says that - where its code would go is not what landed
     assert.ok(!by('gen').said.some(x => x.key === 'delivery'), 'gen delivered nothing yet');
-    assert.match(row('gen'), /<div class="ls-landed"><dt>Landed<\/dt><dd><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel<\/a>/);
+    assert.match(row('gen'), /<div class="ls-landed"><dt>Landed<\/dt><dd><span class="mute">no pull request on record<\/span><\/dd>/);
+    dets.sketch = empty; assert.match(row('sketch'), /<dt>Landed<\/dt><dd><span class="mute">no pull request on record<\/span><\/dd>/, 'no document written yet: none landed'); dets.sketch = sketchDet;
     assert.match(row('sketch'), /title="type from RUN-\d+: agent planner">design<\/span>[^]*<span class="lane-out">documents → [^<]*notes\/sketch\/ \(not in git; backed up only if the ledger is on\)<\/span>/);
     assert.doesNotMatch(row('seabed'), /no type/, 'no amber "no type" chip on the row');
     assert.match(html, /data-type="no type" aria-pressed="false">no type <b>2<\/b>/, 'seabed and render, counted once in the filter');

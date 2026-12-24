@@ -139,7 +139,7 @@ test('cutoffOf: the CLI\'s "Background tasks still running ... stopping them" li
   assert.equal(cutoffOf('exit=0'), null);
 });
 
-test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / dropped; every PR of the lane, newest first', () => {
+test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / dropped; every PR of the lane, newest first, and what is on main with no PR on record', () => {
   const items = { 'RUN-5': { id: 'RUN-5', kind: 'run', state: 'queued', data: { lane: 'a' }, history: [] }, 'RUN-6': { id: 'RUN-6', kind: 'run', state: 'exited', end: { outcome: 'done' }, data: { lane: 'a-s2' }, history: [{ ev: 'end', ts: 'x' }] } };
   const R = { items: { 'RM-40': { id: 'RM-40', horizon: 'next' } } };
   assert.equal(stageWhere({ key: 'S1', state: 'queue', ref: 'RUN-5' }, { items }).where, 'queued as RUN-5');
@@ -156,6 +156,8 @@ test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / d
   assert.equal(stageWhere({ key: 'S4', state: 'drop' }).where, 'dropped');
   const rows = [{ id: 'DLV-1', lane: 'a', branch: 'norn/a', state: 'merged', prs: [{ number: 12, state: 'merged', merged_at: 't' }, { number: 9, state: 'closed' }] }, { id: 'DLV-2', lane: 'a', branch: 'norn/ci-fix', state: 'done', prs: [{ number: 14, url: 'u', state: 'open' }] }, { id: 'DLV-3', lane: 'b', prs: [{ number: 1 }] }];
   assert.deepEqual(lanePrs(rows, 'a').map(p => [p.number, p.state, p.dlv]), [[14, 'open', 'DLV-2'], [12, 'merged', 'DLV-1'], [9, 'closed', 'DLV-1']]);
+  // the work of 37 archived lanes is on main with no PR on record: git found it there, and no event names the PR that brought it
+  assert.deepEqual(lanePrs(['merged', 'installed', 'reverted', 'done'].map((state, i) => ({ id: `DLV-${4 + i}`, lane: 'c', branch: 'norn/c', state, prs: [] })), 'c'), ['DLV-4', 'DLV-5'].map(dlv => ({ on_main: true, dlv, branch: 'norn/c' })));
 });
 
 // ---------- the asks reach the Inbox ----------

@@ -217,9 +217,11 @@ export function laneAsks(items, lane, ix = laneIndex(items)) {
       ...(a ? { answer: { choice: a.data?.choice ?? null, text: o?.text ?? a.data?.text ?? null, by: a.by, at: a.ts } } : {}) };
   });
 }
-/** every PR of the lane's deliverables, newest first (deliverables rows' prs): [{ number, url, state, merged_at, dlv, branch }] */
+/** every PR of the lane's deliverables, newest first (deliverables rows' prs): [{ number, url, state, merged_at, dlv, branch }]; one that is on main with no
+ *  PR on record (git found its work there): { on_main: true, dlv, branch } - no commit: 3 of 51 were found by another commit than the record's */
 export function lanePrs(rows, lane) {
-  return rows.filter(r => r.lane === lane).flatMap(r => (r.prs ?? []).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
+  const how = r => (r.prs?.length ? r.prs : ['merged', 'installed'].includes(r.state) ? [{ on_main: true }] : []);
+  return rows.filter(r => r.lane === lane).flatMap(r => how(r).map(x => ({ ...x, dlv: r.id, branch: r.branch })))
     .sort((a, b) => (b.number ?? 0) - (a.number ?? 0));
 }
 // where a stage's work is once its run ended, by the lane rule's place (lanestate.mjs workOn); another place = built, or how the run ended

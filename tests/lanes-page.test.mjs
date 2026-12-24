@@ -415,7 +415,7 @@ test('S4 a lane with no run says so in words: committed by hand once its PRs are
     assert.match(lineOf(x, 'Decided'), /data-act="lane-detail"/, `${n}: a row whose details are not loaded offers to load them`);
   }
   const bare = expOf(storyOf([BARE], ['bare'], { ...HAND_DET, lane: 'bare', prs: [] }), 'bare');
-  assert.match(lineOf(bare, 'Ran'), /nothing built yet/); assert.match(lineOf(bare, 'Landed'), /^<span class="mute">no pull request<\/span>$/, 'loaded, and the lane has none');
+  assert.match(lineOf(bare, 'Ran'), /nothing built yet/); assert.match(lineOf(bare, 'Landed'), /^<span class="mute">no pull request on record<\/span>$/, 'loaded, and the records hold none');
   assert.match(lineOf(bare, 'Open'), /nothing open/);
 });
 
@@ -452,15 +452,16 @@ test('S4 the browser at 390 px: a click on the chevron opens the lane\'s story i
 // ui-pass S4 round 2: the live trial - a dashboard that has just started has no deliverables answer yet (GET /api/lanes backlog.pending,
 // server.mjs deliverablesOf, ~1 min): Landed must not say "nothing landed" / "no PR yet" about work that merged hours before. S2b: Landed
 // is the delivery fact of the lane's state, read from the records - it waits for no child's answer, so it is the same while pending
-const OUT = { text: 'code → PR to norn-public' }, QUIET_DET = { project: 'k', lane: 'bare', dir: '/s/notes/bare', outputs: [], written: [], asks: [], prs: [], output: OUT };   // lanes-size S1: the output comes with the details
-test('S4 r2 Landed needs no deliverables answer: the delivery fact\'s track while it is pending too; with no such fact where the output goes, never nothing landed or no PR yet', () => {
+const OUT = { kind: 'code', text: 'code → PR to kestrel/prism' }, QUIET_DET = { project: 'k', lane: 'bare', dir: '/s/notes/bare', outputs: [], written: [], asks: [], prs: [], output: OUT };   // lanes-size S1: the output comes with the details
+test('S4 r2 Landed needs no deliverables answer: the delivery fact\'s track while it is pending too; with no such fact and no pull request it says so, never where code would go', () => {
   const merged = lane('stage-landed', 'today', { said: [dlvFact('merged', 374, 'green', 'landed as PR #374')] });
   const quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [] }), none = lane('typeless', 'waiting', { run: null, run_state: null, runs: [] });
   const at = (rows, backlog, det = null) => renderTab('lanes', { lanes: rows, backlog }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(rows.map(l => `k:${l.name}`)), laneDetail: det && `k:${det.lane}`, laneDet: det });
   for (const backlog of [{ pending: true }, { pending: false, n: 0, text: 'done, not merged: 0' }]) {
     const h = at([merged, quiet, none], backlog), w = backlog.pending ? 'pending' : 'answered';
     assert.match(lineOf(expOf(h, 'stage-landed'), 'Landed'), /^<span class="ltrack"[^>]*aria-label="PR track: merged \(PR #374\)"/, `${w}: the merged PR, from the delivery fact`);
-    assert.equal(lineOf(expOf(at([merged, quiet, none], backlog, QUIET_DET), 'bare'), 'Landed'), '<span class="lane-out">code → PR to norn-public</span>', `${w}: no delivery fact - where its output goes, and no word of a PR`);
+    assert.equal(lineOf(expOf(at([merged, quiet, none], backlog, QUIET_DET), 'bare'), 'Landed'), '<span class="mute">no pull request on record</span>', `${w}: no delivery fact and no PR - a lane that made no commit read "code → PR to" its repository`);
+    assert.equal(lineOf(expOf(at([quiet], backlog, { ...QUIET_DET, prs: [{ on_main: true, dlv: 'DLV-4', branch: 'norn/bare' }] }), 'bare'), 'Landed').replace(/<[^>]+>/g, ''), 'DLV-4 on main, no pull request on record', `${w}: git found its work on main, and no record names a PR`);
     assert.equal(lineOf(expOf(h, 'typeless'), 'Landed'), '<span class="mute">not loaded</span>', `${w}: no fact, no output, its PRs not loaded - nothing is claimed`);
     for (const n of ['bare', 'typeless']) assert.equal(lineOf(expOf(h, n), 'Ran'), '<span class="mute">no run</span>', `${w} ${n}: by hand or nothing built is not known before its PRs are loaded`);
     assert.doesNotMatch(h, /no PR yet|nothing landed/, `${w}: no row states it, open or closed`);

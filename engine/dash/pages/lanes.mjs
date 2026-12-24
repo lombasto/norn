@@ -62,9 +62,6 @@ export const laneWhy = d => !d ? '' : !d.sources.length ? `<div class="lane-why"
 const rmHead = l => { const rm = l.rm || [], more = rm.slice(1); if (!rm.length) return '';
   return ` <a class="rid r-rm lane-rm" data-rid="${esc(rm[0].id)}" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" href="?project=${esc(encodeURIComponent(l.project))}&amp;tab=roadmap#rm-${esc(rm[0].id)}" title="${esc(rm[0].title)}">${esc(rm[0].id)}</a>${
     more.length ? `<span class="lane-rm-more small mute" title="${esc(more.map(s => `${s.id}: ${s.title}`).join('\n'))}">+${more.length}</span>` : ''}`; };
-// where the output goes (laneOutput: a PR to the repo, or the notes) is the story's Landed line when the lane's state has no delivery
-// fact (ui-pass S4: a deliverable's PR is said once, by its track). A merge queued or running is the state line's (lane-state S6)
-const laneOut = o => (!o ? '' : o.href ? `<a class="lane-out" href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.text)}</a>` : `<span class="lane-out">${esc(o.text)}</span>`);
 export const laneAge = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
 
 // ---------- the state shapes (DESIGN.md: play / check / arrows / stop / pause / ! / ring), drawn in currentColor ----------
@@ -192,9 +189,10 @@ const laneUsd = l => { const u = l.usd; return u?.runs || u?.no_cost ? `<span cl
 // savings S3b (SAVINGS.md 7.2): the lane's savings line under the $ figure - GET /api/lane's saved, worded by the route (savings.mjs laneLine);
 // none (no reading, an old one, a lane at another home) and before the details load: nothing
 const laneSaved = (s, now) => (s ? `<div class="ls-saved small mute" title="${esc(`the hand-off savings, from the tick's hourly reading: read ${fmtMin((now - Date.parse(s.at)) / 60e3)} ago`)}">${esc(s.line)}</div>` : '');
-// Landed = the track of the state's delivery fact (lanestate.mjs: read from the records, so it needs no child's answer), else where the
-// lane's output goes; then the lane's other PRs (GET /api/lane: a list, not state). A lane with no run says so; "committed by hand"
-// only once its PRs are loaded and there is one. With none of these the line says what the loaded list says, "no pull request", and
+// Landed = the track of the state's delivery fact (lanestate.mjs: read from the records, so it needs no child's answer), else the folder of
+// a design or audit lane that holds documents (where a code lane's work would go is not what landed: a lane stopped before its first commit
+// read "code → PR to" its repository); then the lane's other PRs and what is on main without one (GET /api/lane: a list, not state). A lane with no run says so; "committed by hand"
+// only once its PRs are loaded and there is one. With none of these the line says what the loaded list says, "no pull request on record", and
 // before it is loaded only that: "nothing landed" was a claim no source made, beside a `before` fact that reads "landed as PR #8"
 function story(l, ctx) {
   const d = ctx.laneDetail === laneKey(l.project, l.name) ? ctx.laneDet : undefined, det = d && !d.error ? d : null, now = ctx.now, px = pageProse(ctx, l.project);
@@ -206,8 +204,8 @@ function story(l, ctx) {
   const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.home ? `<span class="mute">${l.runs_total ? `${plural(l.runs_total, 'run')} at home ${esc(l.home)}, none here` : `no run here: a lane of home ${esc(l.home)}`}</span>`
     : prs.length ? '<span>no run: committed by hand</span>' : `<span class="mute">${det ? 'nothing built yet' : 'no run'}</span>`;
   const dv = trackOf(l), mine = dv && prs.find(p => p.number === dv.pr), more = prs.filter(p => p !== mine);
-  const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(det?.output),
-    ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || (there?.('not listed here') ?? `<span class="mute">${det ? 'no pull request' : unread}</span>`);   // another PR's chip already says merged: the time alone
+  const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : det?.output?.kind === 'documents' && det.outputs.length ? `<span class="lane-out">${esc(det.output.text)}</span>` : '',
+    ...more.map(p => p.on_main ? `${idChip(p.dlv, px)} on main, no pull request on record` : `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || (there?.('not listed here') ?? `<span class="mute">${det ? 'no pull request on record' : unread}</span>`);   // another PR's chip already says merged: the time alone
   const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';

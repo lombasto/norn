@@ -129,7 +129,7 @@ export default cx => {
     const w = { now, home, items: s.items, holds: {}, conflicts: {}, live, policy: lanePolicy(policyOf(p).policy), pause: pauseOfP(p), needs: laneNeeds.get(p.name) ?? laneNeedsOf(Object.values(s.items), now),   // before the first Inbox of this project: laneWorld's
       dlvs, away: Object.keys(away).length ? away : NO_AWAY,
       git: keepW(p, 'git', text, () => { let br = null; try { br = JSON.parse(text); } catch { /* not scanned yet, or torn mid-write: not read */ }
-        return br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null; }),
+        return br?.at ? { at: br.at, github: br.github ?? null, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null; }),
       // GitHub's answer per deliverable with a PR, each as old as the tick's ask (deliverables.mjs prRows: STATUS.md and every reader of a
       // state dir get the same rows, S6); install / installed = the project's target is an install and its receipt has this work (the
       // deliverables child's rows, git: the PR track's fourth pip, lanestate.mjs whereOf) - a row with no PR state is "not read"
@@ -182,8 +182,8 @@ export default cx => {
   // one lane's { driver, lane_type, output } from the kept map m; o: the shared inputs, built by the caller on its first miss only
   const purposeOf = (p, m, lane, dl, o) => { let c = m.by.get(lane); if (c) return c; const dv = dl.filter(r => r.lane === lane), O = o();
     const lane_type = laneType(lane, { ...O, commits: dv.map(r => r.subject).filter(Boolean) });
-    m.by.set(lane, c = { driver: laneDriver(lane, O), lane_type, output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, lane, O.ix), repo: p.root ? path.basename(p.root) : null }) }); return c; };
-  const purposeIn = p => { let o = null; return () => (o ??= { items: st(p).items, ix: ixOf(p), roadmap: loadRoadmap(p.state), briefTitle: briefHead, briefsDir: briefsDirOf(p), project: p.name }); };
+    m.by.set(lane, c = { driver: laneDriver(lane, O), lane_type, output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, lane, O.ix), repo: O.repo }) }); return c; };
+  const purposeIn = p => { let o = null; return () => (o ??= { items: st(p).items, ix: ixOf(p), roadmap: loadRoadmap(p.state), briefTitle: briefHead, briefsDir: briefsDirOf(p), project: p.name, repo: worldOf(p).git?.github ?? null }); };
   function withDriver(p, rows) {
     const m = drvOf(p), dl = deliverablesOf(p).rows || [], o = purposeIn(p);
     return rows.map(l => { const c = purposeOf(p, m, l.name, dl, o); return { ...l, driver: c.driver, lane_type: c.lane_type, output: c.output }; });
