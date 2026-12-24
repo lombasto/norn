@@ -114,7 +114,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const live = merges.find(m => LIVE.includes(m.state));
     if (live) { set({ state: 'staged', merge: live.id }); continue; }
     // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it. The holder's accept of this tip is its word to land it (landing.mjs), and what is not on
-    // GitHub cannot land: 53 of 58 such accepts were followed by a release that only let Norn push (15 to 18 December)
+    // GitHub cannot land: 52 of 58 such accepts were followed by a release that only let Norn push (15 to 18 December)
     const openOne = () => dlvs.find(d => d.state === 'open' && d.data.lane === name && (!d.data.branch || d.data.branch === branch)), h = holdOf(holds[l.id], now), word = h && openOne() ? verdictOf(openOne()) : null;
     if (h && !(word?.ev === 'accept' && word.tip === tip)) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
     // Sappers fault 7: only a DONE run's work takes the path to main - a later STOPPED run's commits under a no-commit DONE started elsewhere are not
