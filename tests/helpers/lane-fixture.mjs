@@ -15,6 +15,7 @@ import { loadDeliverables, prRows } from '../../engine/lib/deliverables.mjs';
 import { lanePolicy } from '../../engine/lib/lifecycle.mjs';
 import { laneNeedsOf, lanePathsFile } from '../../engine/lib/lanestate.mjs';
 import { prFile } from '../../engine/lib/prcache.mjs';
+import { loadMqWhy, noteMqWhy } from '../../engine/lib/mqwhy.mjs';
 import { hbPath } from '../../engine/lib/heartbeat.mjs';
 import { parsePause } from '../../engine/lib/pausemode.mjs';
 import { mkTmp } from './tmp.mjs';
@@ -116,6 +117,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     path: (lane, r, stateOf, why, { h = -0.1, again = false } = {}) => { w.paths = { at: iso(h), paths: { [lane]: { lane, run: r, state: stateOf, why, ...(again ? { again } : {}) } } }; fs.writeFileSync(lanePathsFile(state), JSON.stringify(w.paths)); },
     /** the tick looked at the lanes' ways to main at h and found nothing on them (lane-paths.json's own time) */
     looked: h => { w.paths = { at: iso(h), paths: {} }; fs.writeFileSync(lanePathsFile(state), JSON.stringify(w.paths)); },
+    /** what the merge queue's look at h found in the way of a deliverable's branch (mqwhy.mjs: mq/why.json) */
+    skip: (d, kind, why, h = -0.1) => { const { branch, tip } = loadDeliverables(state)[d].data; noteMqWhy(state, { [branch]: { tip, kind, why } }, { now: NOW + h * H }); },
     /** the project's policy (its lane rules: idle_lanes.hours, done_lanes.archive_days) */
     policy: p => { policy = p; },
     /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable; a
@@ -153,5 +156,5 @@ export function laneFixture(build, { home = 'b' } = {}) {
   // the roadmap's lanes as items a STATUS.md caller derives (roadItems): one item per stage left, linked to its lane (roadmapLeft reads them back)
   const roadItems = w.roadmap && Object.entries(w.roadmap).flatMap(([l, left]) => left.map((x, i) => ({ id: x.item ?? `RM-${l}-${i}`, links: [`lane:${l}`], status: 'building', stages: [{ key: x.stage, state: 'planned' }] })));
   const dlvs = loadDeliverables(state);
-  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), probe: null, holds: {}, conflicts: {} } };
+  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state), ...w, needs: { ...laneNeedsOf(Object.values(st.items), NOW), ...w.needs }, policy: lanePolicy(policy), probe: null, holds: {}, conflicts: {} } };
 }

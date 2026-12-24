@@ -2,14 +2,15 @@
 // sat DONE on home b with "not pushed" only in the mergeq command output and nothing on their Lanes rows. One store per state dir,
 // <state>/mq/why.json { branch: { tip, kind, why, by, at } }, written by the step that skipped the branch: the merge leader's queue pass
 // (mergeq.mjs: the update, the landing) and a follower's PR step (mergeland.mjs followerPrs: its refusals). Read by
-// dlvwhy.mjs whyNotMerged - the deliverable's why_not, the words its Deliverables row says. An entry counts only at
-// the tip it was written for: a moved branch reads nothing until the next pass judges it again.
+// dlvwhy.mjs whyNotMerged - the deliverable's why_not, the words its Deliverables row says - and by the lane's line (lanestate.mjs skipOf).
+// An entry counts only at the tip it was written for: a moved branch reads nothing until the next pass judges it again.
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
+import { readJsonS } from './fsnap.mjs';
 
-const mqWhyFile = state => path.join(state, 'mq', 'why.json');
-export const loadMqWhy = state => { try { return JSON.parse(fs.readFileSync(mqWhyFile(state), 'utf8')); } catch { return {}; } };
+export const mqWhyFile = state => path.join(state, 'mq', 'why.json');
+export const loadMqWhy = state => readJsonS(mqWhyFile(state)) ?? {};
 
 /** note what one pass found: edits { branch: { tip, kind, why } | null (judged, nothing holds it) }; branches not named keep their entry.
  *  kind: unpushed | slop | conflict | gate | busy | door | held | failed | no-check (no check for the repo) | not-done (no DONE run's commits)

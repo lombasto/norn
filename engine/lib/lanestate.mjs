@@ -41,6 +41,7 @@ import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyIte
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
 import { answerOf, mergeLatch, mergeRounds, landedRuns, carries, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
+import { loadMqWhy } from './mqwhy.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, LIVE, endMs, runEnd, stopOf } from './runchain.mjs';
 import { workOf, workSince } from './runcount.mjs';
@@ -180,6 +181,11 @@ function keptOf(d, n = null) {
   const parked = no.kind === 'parked', e = lastEv(d, [parked ? 'park' : 'refuse']), by = byWho(e.by);
   return { words: LANE_WORDS.set(`${n == null ? 'its merge' : `PR #${n}`} is ${no.kind}`, by, parked ? 'it is unparked' : 'a newer done commit is accepted', no.why), who: parked ? mover(by) : 'the controller', at: e.ts, parked };
 }
+// what the merge queue found in the way of deliverable d (mqwhy.mjs, the words of its Deliverables row) -> { words, who } | null. "awaits its merge - Norn merges it by itself" stood for
+// 656 min over a conflict no run was queued for (2 December). A look from before the deliverable's last event, or before a run of the lane was queued or ended, saw another moment; and a hold is
+// said from the lane's record, which knows when it ends. A list of slop findings has 1,100 characters: the line holds its head
+const NORN_CLEARS = ['busy', 'unpushed', 'after'];
+const skipOf = (d, s) => { const e = s.mq?.[d.data?.branch]; return e && e.kind !== 'held' && ts(e.at) >= Math.max(ts(d.updated), ...workOf(s.runs).map(r => ts(endOf(r)))) ? { words: `its merge is held up: ${short(e.why, 300)}`, who: NORN_CLEARS.includes(e.kind) ? 'Norn' : 'the controller' } : null; };
 const WAIT_IDS = new RegExp(`\\b(?:${['RUN', 'DLV', 'Q'].map(NID).join('|')})\\b`, 'g');
 // what the lane's queued runs wait for, by each id their walk rows name -> { id: { run: the run it is now (after.mjs follow: a queue entry starts under a new
 // id, a hand-off goes on in another), kept: why nothing merges its work (keptOf), q: the question } }
@@ -192,7 +198,7 @@ function waitsOf(world, ix, runs) {
   return out;
 }
 /** world (PLAN 2.1), lane name -> the one lane's slice: its record, runs oldest first, deliverables, the git / queue / live facts of its
- *  runs, the PR rows of its deliverables, its questions, another home's copies of its runs and deliverables (away, their git lines too; mine: this home's runs on the lane
+ *  runs, the PR rows of its deliverables, the merge queue's word on their branches (mq), its questions, another home's copies of its runs and deliverables (away, their git lines too; mine: this home's runs on the lane
  *  of the same name; copied: that home's newest record here), the tick's archive
  *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none), the auth episodes (world.auth: authguard.mjs
  *  readAuth - LC2: an open one words a run that ended auth); a source the caller did not read stays null.
@@ -215,7 +221,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [], halt: ix.halt,
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, [...ids, ...(away?.runs ?? []).map(r => r.id)]), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null, waits: waitsOf(world, ix, runs),
-    dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
+    dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null, mq: pick(world.mq, dlvs.map(d => d.data.branch)),
     // the tick's last look at the way of the lane's work to main (lanepaths.mjs tickPaths); a run queued since is the step after it, and that look says nothing of it
     path: runs.some(r => ts(r.created) > ts(world.paths?.at)) ? null : world.paths?.paths?.[lane] ?? null, looked: world.paths?.at ?? null,
     live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, mine: home === here ? [] : ix.runs.get(laneNameIn(lane, home)) ?? [], copied: ix.copied.get(home) ?? null, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
@@ -297,6 +303,8 @@ function whereOf(r, s, self = false) {
     // the tick found its branch cannot go on to main: a file nobody committed lies beside it, or a rule holds it back. Somebody has to clear that; only a push it tries again is Norn's
     const held = n == null && s.path?.run === r.id && ['at_risk', 'stuck'].includes(s.path.state) ? s.path : null;
     if (held) return dlv('dlv', `its merge is held up: ${held.why}${held.again ? '; Norn tries again at its next tick' : ''}`, end, { tone: 'amber', mover: held.again ? 'Norn' : 'the controller', ...track('done') });
+    const skip = n == null ? skipOf(d, s) : null;
+    if (skip) return dlv('dlv', skip.words, end, { tone: skip.who === 'Norn' ? 'blue' : 'amber', mover: skip.who, skip: true, ...track('done') });
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
     // what the open PR waits for and who moves it (dlvmerge.mjs prWaits). The fact's time is when GitHub gave the answer (the tick's ask), never when a reader
     // rebuilt its rows: an answer read 5 min after the PR merged is as old as it is (C3 3.1, PR #501)
@@ -606,8 +614,8 @@ function queued(c) {
     progressOf(c, build);
     if (w.until) c.until.push(w.until);
     if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}), ...(w.parked ? { parked: true } : {}) });
-    // parked by hand, or refused: nothing merges it, whatever is queued for it, and whoever holds it moves it
-    const kept = w.where === 'dlv' && w.mover ? w : null;
+    // parked by hand, or refused: nothing merges it, whatever is queued for it, and whoever holds it moves it. What the merge queue met (skip) is this merge's to clear
+    const kept = w.where === 'dlv' && w.mover && !w.skip ? w : null;
     return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is queued${kept ? `; ${kept.what}` : ''}`, kept?.mover ?? 'Norn', at);
   }
   const ho = handoffOf(r, byId, { now });
@@ -815,7 +823,7 @@ export function archiveHeld(s, onMain = []) {
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
 // words read (late or not, talked, stale or not), never by its ages: a heartbeat ticking recomputes nothing
 const MEMO = new WeakMap();
-const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.auth, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
+const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.mq, w.roadmap, w.notes, w.briefs, w.away, w.auth, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
   JSON.stringify([w.pause ?? null, w.needs ?? null, Object.entries(w.live || {}).map(([id, v]) => [id, !!v.late, v.talked ?? null, (v.hb_age_ms ?? 0) > STALE_MS])])];
 /** world -> one laneState per lane record, in the records' order (an archived lane only with all: its state is one line, asked for
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:
@@ -884,7 +892,7 @@ export function laneWorld(state, extra = {}) {
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   const dlvs = loadDeliverables(state);
-  return { now, home: homeOf(state), items, dlvs, dlv_rows: { rows: prRows(state, dlvs) },
+  return { now, home: homeOf(state), items, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state),
     git: br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null,
     paths: readJsonS(lanePathsFile(state)), probe: readJsonS(laneRulesFile(state)), queue: null,
     pause: quiet(() => readPause(pauseFiles(state))), roadmap: road, needs, holds: {}, conflicts: {}, auth: readAuth(state),

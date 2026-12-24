@@ -112,7 +112,8 @@ export async function landPass(o) {
     if (landable?.why) { skip(r, 'not-done', `not landed: ${landable.why}`); continue; }
     const last = loadLand(stateDir, r.id);
     if (last?.tip === r.tip) {   // tried at this tip: its fallback MERGE (or a no-gate note) is the answer until the tip moves
-      if (last.status !== 'landed') out.skips[r.branch] = { tip: r.tip, kind: LAND_KIND[last.status] ?? last.status, why: `${LAND_WORDS[last.status] ?? last.status} at ${s7(r.tip)}: ${last.why}${last.queued ? `; ${[runs.find(x => x.id === last.queued)?.data?.stage, last.queued].filter(Boolean).join(' ')} is queued` : '; none queued'}` };
+      const next = runs.find(x => x.id === last.queued && x.state === 'queued');
+      if (last.status !== 'landed') out.skips[r.branch] = { tip: r.tip, kind: LAND_KIND[last.status] ?? last.status, why: `${LAND_WORDS[last.status] ?? last.status} at ${s7(r.tip)}: ${last.why}; ${next ? `its ${next.data.stage} ${next.id} is queued` : 'no MERGE queued'}` };
       continue;
     }
     if (git(cfg.repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/${cfg.remote}/${r.branch}`], { allowFail: true })?.trim() !== r.tip) { skip(r, 'unpushed', `not pushed at ${s7(r.tip)}: the tick's path to main pushes it`); continue; }

@@ -17,6 +17,7 @@ import { stopOf } from '../../lib/runchain.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
+import { mqWhyFile, loadMqWhy } from '../../lib/mqwhy.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
 import { lanesState, lanesLapse, laneNeedsOf, runFiles, workOn, stateLine, queueOfWalk, roadmapLeft, laneRulesFile, lanePathsFile, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
@@ -137,6 +138,7 @@ export default cx => {
       dlv_rows: keepW(p, 'dlv_rows', prKey, () => { const rows = prRows(p.state, dlvs);
         for (const r of dl?.val?.rows ?? []) if (r.pr) rows[r.id] = { ...rows[r.id], install: r.target === 'install', installed: r.state === 'installed' };
         return { rows }; }),
+      mq: keepW(p, 'mq', readText(mqWhyFile(p.state)), () => loadMqWhy(p.state)),
       // the fill walk's rows, asked for only while a lane has a queued run (planOf notes that a page wants the plan; the refresher runs it)
       queue: pl?.upnext ? keepW(p, 'queue', plans.get(p.name).at, () => queueOfWalk(plans.get(p.name).at, pl.upnext)) : null,
       roadmap: tree && !tree.error ? keepW(p, 'roadmap', tree, () => roadmapLeft(itemsOf(tree), home?.id ?? null)) : null,
@@ -375,8 +377,8 @@ export default cx => {
       'POST /api/lane/archive': ({ data }) => { const p = cx.projectOf(data);   // item 9: work not on main needs the owner's override (records.mjs)
         return rec(p, { kind: 'lane', ev: data.unarchive === true ? 'unarchive' : 'archive', id: laneId(String(data.lane), p.state), by: 'dashboard', data: data.override ? { override: String(data.override) } : {} }); },
     },
-    // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
-    prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state), collideFile(p.state)], stats: [briefsDirOf(p)] }),
+    // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the merge queue's words, the lane rules and paths, the branch scan, the overlap, the briefs folder
+    prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), mqWhyFile(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state), collideFile(p.state)], stats: [briefsDirOf(p)] }),
     sig: async p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-', lanes: await clockSig(p) }),   // the stream's `derived` parts dlv, plan (their content hashes) and lanes
     share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, planDue, refreshPlan },
   };
