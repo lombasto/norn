@@ -87,9 +87,9 @@ setup --apply` beside it) is taken the same way. No restart.
   of runs that wait for other runs, landing next (finished work heading to main, in merge order).
 - Spend: one screen - the last 24 h, the window total, runs, the guard and the top 5 spenders; Details opens the drawer with every
   breakdown (by lane, lane and stage, agent CLI, day, kind of work, check-ins, tokens) and the forecast (from `norn plan`). The
-  advice icon shows the open model-advice cards. With API billing, the last 24 h of spend against the daily cap:
-  ~ marks a sum with an estimate in it (a run at work, or one cut off before the CLI wrote its cost), and a sum says how many runs
-  recorded no cost.
+  advice icon shows the open model-advice cards. With API billing, which has no weekly limit, the last 24 h of spend against the
+  daily cap in place of every % of the week: ~ marks a sum with an estimate in it (a run at work, or one cut off before the CLI
+  wrote its cost), and a sum says how many runs recorded no cost.
 - Roadmap (`norn road`): themes and items with a status derived from the linked lanes, runs and records (never typed); a tree
   or a board, filters, and the unplaced work that has no item yet.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane),

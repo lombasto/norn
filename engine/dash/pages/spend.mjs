@@ -52,20 +52,24 @@ export function spendGroup(rows, keys) {
   }
   return [...m.values()].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.codex - a.codex || b.agy - a.agy || String(keys.map(x => a[x])).localeCompare(String(keys.map(x => b[x]))));
 }
+// API billing has no weekly limit, so the page shows, explains and asks for no share of one
+const weekly = ctx => ctx.strip?.usage?.billing?.type !== 'api';
 const pct2 = n => (fin(n) ? `${n < 0.1 && n > 0 ? n.toFixed(3) : n.toFixed(2)} %` : '-');
 const ofWeek = n => (fin(n) ? `${pct2(n)} of week` : '% of week not known');
+const share = (n, plan) => (plan ? `${ofWeek(n)} · ` : '');   // before the next figure of a line
 const fmtS = s => (fin(s) ? (s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`) : '-');
+/** maxPct: the share bar's scale; null = no weekly limit: no such column */
 function spendTable(id, title, note, rows, keys, maxPct) {
   const head = keys.map(k => `<th>${esc(k === 'executor' ? 'agent CLI' : k)}</th>`).join('');
   const body = rows.map(g => `<tr>${keys.map((k, i) => `<td>${i ? esc(g[k]) : `<b>${esc(g[k])}</b>`}</td>`).join('')}
     <td class="mono">${g.runs}${g.running ? ' ' + chip('running', g.running + ' live') : ''}</td>
     <td class="small">${g.executors.map(e => chip(exClass(e), e)).join(' ')}</td>
     <td class="mono">${mTok(g.cache_read)}</td><td class="mono">${mTok(g.cache_create)}</td><td class="mono">${mTok(g.input)}</td><td class="mono">${mTok(g.output)}</td>
-    <td style="width:16%">${fin(g.pct) ? `<span class="mono">${pct2(g.pct)}</span>${meter(g.pct, maxPct)}` : dash}</td>
+    ${maxPct === null ? '' : `<td style="width:16%">${fin(g.pct) ? `<span class="mono">${pct2(g.pct)}</span>${meter(g.pct, maxPct)}` : dash}</td>`}
     <td class="mono">${g.codex ? mTok(g.codex) : dash}</td><td class="mono">${g.agy + g.provider ? mTok(g.agy + g.provider) : dash}</td></tr>`).join('')
-    || `<tr><td colspan="${keys.length + 9}" class="mute">No runs in the window.</td></tr>`;
+    || `<tr><td colspan="${keys.length + (maxPct === null ? 8 : 9)}" class="mute">No runs in the window.</td></tr>`;
   return `<div class="tablecard" id="${esc(id)}"><h3>${esc(title)} <span class="mute small">${esc(note)}</span></h3><table><thead><tr>${head}<th>runs</th><th>agent CLIs</th>
-    <th>cache read</th><th>cache write</th><th>input</th><th>output</th><th>% of weekly Claude limit</th><th>Codex tokens</th><th>Antigravity / other tokens</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    <th>cache read</th><th>cache write</th><th>input</th><th>output</th>${maxPct === null ? '' : '<th>% of weekly Claude limit</th>'}<th>Codex tokens</th><th>Antigravity / other tokens</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 const $usd = v => `$${(Number(v) || 0).toFixed(2)}`;
 // gap #9: API billing - the project's $ per lane today / last 7 days, the dashboard chats on their own line (ended runs = the CLI's
@@ -90,7 +94,7 @@ const staleChip = x => (x.stale ? ' ' + chip('warn', 'stale') : '');
 const guardStop = (ms = [], stop) => (ms.length ? `weekly${ms.map(x => ` · ${esc(x.label)} ${pct(x.pct)}${staleChip(x)}`).join('')} of ${esc(stop)} %` : `of the ${esc(stop)} % stop`);
 // the four tiles. API billing: dollars (the last 24 h is the strip's, every project) against the daily cap; a plan: % of the week
 function tiles(p, u) {
-  const api = u?.billing?.type === 'api', b = u?.billing || {}, cap = fin(b.cap) && b.cap > 0 ? b.cap : null, t = p.totals, l24 = p.secondary?.last24h, hp = p.headline ? p.headline.pct : t.claude.pct;
+  const api = u?.billing?.type === 'api', b = u?.billing || {}, cap = fin(b.cap) && b.cap > 0 ? b.cap : null, t = p.totals, l24 = p.secondary?.last24h, hp = api ? null : p.headline ? p.headline.pct : t.claude.pct;
   const live = (p.rows || []).reduce((n, r) => n + (r.running || 0), 0), wk = spent(p.spend ?? {}, 'week'), out = n => (n ? ` · ${noCost(n)}` : '');
   const day = api ? { n: $24h(b), label: `last 24 h · every project${cap ? ` · cap ${$usd(cap)}` : ''}${out(b.no_cost_runs)}`, cls: cap && b.usd >= cap ? 'warn' : '' }
     : { n: fin(l24?.pct) ? pct2(l24.pct) : mTok(l24?.cache_read ?? 0), label: `last 24 h · ${fin(l24?.pct) ? 'of the week' : 'cache read'} · ${plural(l24?.runs ?? 0, 'run')}` };
@@ -102,58 +106,58 @@ function tiles(p, u) {
   const runs = { n: int(t.claude.runs + t.codex.runs + (t.agy?.runs ?? 0) + t.provider.runs), label: `runs · ${winWords(p)}${live ? ` · ${live} live` : ''}${t.codex.runs ? ` · ${t.codex.runs} Codex` : ''}${t.agy?.runs ? ` · ${t.agy.runs} Antigravity` : ''}` };
   return [['24h', day], ['total', total], ['runs', runs], ['guard', guard]].map(([k, x]) => `<div class="subnum ${x.cls ?? ''}" id="spend-${k}"><b class="mono">${esc(x.n)}</b><span class="small mute">${x.html ?? esc(x.label)}</span></div>`).join('');
 }
-// META-GUARD R1 item 2: the top 5 spenders of the week (why = turns x average context size, its tooltip); a run id opens its run
-function topList(w, project) {
+// META-GUARD R1 item 2: the top 5 spenders of the week (why = turns x average context size, its tooltip); a run id opens its run. A plan: % of the week; API billing: $ at list price
+function topList(w, project, plan) {
   if (!w || w.error) return `<p class="small mute">${esc(w?.error ?? 'not counted yet')}</p>`;
-  const top = (w.top || []).map(t => `<li title="${esc(t.why)}"><span class="id" role="button" tabindex="0" data-feed="${esc(t.id)}" data-project="${esc(project)}">${esc(t.id)}</span> <b>${esc(t.lane)}</b> ${esc(t.stage)} ${chip(t.outcome === 'done' ? 'done' : t.state === 'running' ? 'running' : 'idle', t.outcome ?? t.state)} <span class="mono">${pcA(t.pct)}</span> · ${mTok(t.cache_read)} cache read</li>`).join('');
+  const top = (w.top || []).map(t => `<li title="${esc(t.why)}"><span class="id" role="button" tabindex="0" data-feed="${esc(t.id)}" data-project="${esc(project)}">${esc(t.id)}</span> <b>${esc(t.lane)}</b> ${esc(t.stage)} ${chip(t.outcome === 'done' ? 'done' : t.state === 'running' ? 'running' : 'idle', t.outcome ?? t.state)} <span class="mono">${plan ? pcA(t.pct) : $usd(t.usd)}</span> · ${mTok(t.cache_read)} cache read</li>`).join('');
   return `<ol id="spend-top" class="small">${top || '<li class="mute">none</li>'}</ol>`;
 }
-const ckLine = c => (c.ticks ? `<b>${int(c.last24h.ticks)}</b> in 24 h · ${ofWeek(c.last24h.pct)} · ${c.ticks_per_day.toFixed(1)} a day · ${fmtS(c.mean_s)} each · ${pct2(c.pct_per_day)} of the week a day`
+const ckLine = (c, plan) => (c.ticks ? `<b>${int(c.last24h.ticks)}</b> in 24 h · ${share(c.last24h.pct, plan)}${c.ticks_per_day.toFixed(1)} a day · ${fmtS(c.mean_s)} each${plan ? ` · ${pct2(c.pct_per_day)} of the week a day` : ''}`
   : '<span class="mute">none measured in this window</span>');
-function checkinsView(p) {
+function checkinsView(p, plan) {
   const c = p.checkins, pt = c.per_tick, l24 = c.last24h;
   return `<section class="card" id="spend-ck"><h2>Check-ins</h2>${c.ticks ? `<div class="kv">
-     <span class="mute small">last 24 h</span><div><span class="big">${l24.ticks}</span> check-ins · ${mTok(l24.cache_read)} cache read · ${mTok(l24.cache_create)} cache write · <b>${ofWeek(l24.pct)}</b></div>
+     <span class="mute small">last 24 h</span><div><span class="big">${l24.ticks}</span> check-ins · ${mTok(l24.cache_read)} cache read · ${mTok(l24.cache_create)} cache write${plan ? ` · <b>${ofWeek(l24.pct)}</b>` : ''}</div>
      <span class="mute small">check-ins per day</span><div><b>${c.ticks_per_day.toFixed(1)}</b> <span class="mute">(${c.ticks} in ${(c.days ?? p.days).toFixed(1)} days)</span> · ${fmtS(c.mean_s)} each on average</div>
-     <span class="mute small">per check-in, on average</span><div class="mono">${mTok(pt.cache_read)} cache read · ${mTok(pt.cache_create)} cache write · ${int(pt.input)} input · ${mTok(pt.output)} output · ${ofWeek(pt.pct)}</div>
-     <span class="mute small">% of week per day</span><div><b>${pct2(c.pct_per_day)}</b></div></div>` : '<div class="small mute">No check-in with measured usage in this window.</div>'}</section>`;
+     <span class="mute small">per check-in, on average</span><div class="mono">${mTok(pt.cache_read)} cache read · ${mTok(pt.cache_create)} cache write · ${int(pt.input)} input · ${mTok(pt.output)} output${plan ? ` · ${ofWeek(pt.pct)}` : ''}</div>
+     ${plan ? `<span class="mute small">% of week per day</span><div><b>${pct2(c.pct_per_day)}</b></div>` : ''}</div>` : '<div class="small mute">No check-in with measured usage in this window.</div>'}</section>`;
 }
 // the tokens behind the numbers: the account (every Claude session since the reset) vs the runs Norn started, the rolling and 24 h
 // windows, the four token types, Codex and other providers apart, the scale (list-price $ per 1 % of the week) and what was counted
 // usage-context S1d: the account cache keeps 10 days - a window reaching past them prices only their runs and says where they start
 const pricedNote = (p, ctx) => (p.priced ? ` · priced from ${esc(fmtTime(p.priced.from, ctx.now))}; ${plural(p.priced.before, 'run')} before it unpriced` : '');
 // the runs outside the Claude plan and their tokens; a CLI that reports none (tokens null) is said so, never as 0k
-const planLine = (x, whose) => `${plural(x.runs, 'run')}${!x.runs ? '' : fin(x.tokens) ? ` · ${mTok(x.tokens)} tokens${x.unmeasured ? ` · ${x.unmeasured} without a token count` : ''}` : ' · tokens not known'} <span class="small mute">(${whose}: not in the Claude %)</span>`;
+const planLine = (x, whose, plan) => `${plural(x.runs, 'run')}${!x.runs ? '' : fin(x.tokens) ? ` · ${mTok(x.tokens)} tokens${x.unmeasured ? ` · ${x.unmeasured} without a token count` : ''}` : ' · tokens not known'} <span class="small mute">(${whose}${plan ? ': not in the Claude %' : ''})</span>`;
 function tokensView(p, ctx, u) {
-  const t = p.totals, k = p.calib, sec = p.secondary, A = p.account, hp = p.headline ? p.headline.pct : t.claude.pct, rf = ctx.refresh || {}, out = A ? A.outside : null;
-  const acctRows = A ? `<span class="mute small">account, since the weekly reset</span><div class="mono"><b>${ofWeek(A.pct)}</b> <span class="small mute">every Claude session on your account</span> · ${int(A.messages)} messages · ${mTok(A.cache_read)} cache read · <span class="mute">cache age ${fmtS(A.age_s)}: counted ${esc(fmtTime(A.at, ctx.now))}${rf.running ? ', refreshing' : ''}</span></div>
+  const plan = weekly(ctx), t = p.totals, k = p.calib, sec = p.secondary, A = p.account, hp = p.headline ? p.headline.pct : t.claude.pct, rf = ctx.refresh || {}, out = A ? A.outside : null;
+  const acctRows = !plan ? '' : A ? `<span class="mute small">account, since the weekly reset</span><div class="mono"><b>${ofWeek(A.pct)}</b> <span class="small mute">every Claude session on your account</span> · ${int(A.messages)} messages · ${mTok(A.cache_read)} cache read · <span class="mute">cache age ${fmtS(A.age_s)}: counted ${esc(fmtTime(A.at, ctx.now))}${rf.running ? ', refreshing' : ''}</span></div>
      <span class="mute small">runs Norn started</span><div class="mono">${ofWeek(t.claude.pct)} · ${plural(t.claude.runs, 'run')}</div>
      <span class="mute small">outside runs (interactive)</span><div class="mono"><b>${ofWeek(out.pct)}</b> · ${$usd(out.usd)} at list price${out.split ? ` · hand sessions ${$usd(out.split.hand)} · Norn chat ${$usd(out.split.chat)} · elsewhere ${$usd(out.split.elsewhere)}` : ''}${out.clamped ? ` <span class="small">(reads 0: Norn's runs count ${out.raw_pct.toFixed(2)} % more than the account shows)</span>` : ''}</div>`
     : `<span class="mute small">account: n/a</span><div class="small mute">${rf.running ? 'counting your whole account (the first count reads every Claude session file: minutes)' : 'this provider has no account-wide count'}</div>`;
-  const secRows = sec ? `<span class="mute small">rolling ${sec.rolling.days} days</span><div class="mono" id="spend-rolling">${ofWeek(sec.rolling.pct)} · ${plural(sec.rolling.runs, 'run')} · ${mTok(sec.rolling.cache_read)} cache read</div>
-     <span class="mute small">last 24 h</span><div class="mono" id="spend-24h-tok">${ofWeek(sec.last24h.pct)} · ${plural(sec.last24h.runs, 'run')} · ${mTok(sec.last24h.cache_read)} cache read</div>` : '';
-  return `${u?.billing?.type === 'api' ? `<section class="card" id="spend-burn"><h2>Last 24 h <span class="mute small">API billing, against the daily cap</span></h2>${apiBurn(u.billing)}</section>` : ''}
-   <section class="card" id="spend-summary"><h2>${fin(hp) ? `<b>${pct2(hp)}</b> of your weekly Claude limit` : 'Weekly share not known: set it in Settings > Usage calibration'} <span class="mute small">${A ? 'your whole Claude account' : 'the runs Norn started'}, ${esc(p.window === 'week' ? `since the weekly reset ${fmtTime(p.since, ctx.now)}` : `the last ${p.days} days`)}${p.next_reset ? ` · next reset ${esc(fmtTime(p.next_reset, ctx.now))}` : ''}${pricedNote(p, ctx)}</span></h2>
-     <div class="kv" id="spend-account">${acctRows}</div><div class="kv">${secRows}<span class="mute small">Claude tokens</span><div class="mono">${plural(t.claude.runs, 'run')} · ${mTok(t.claude.cache_read)} cache read · ${mTok(t.claude.cache_create)} cache write · ${mTok(t.claude.input)} input · ${mTok(t.claude.output)} output</div>
-     <span class="mute small">Codex tokens</span><div class="mono">${planLine(t.codex, 'own plan')}</div>
-     <span class="mute small">Antigravity tokens</span><div class="mono">${planLine(t.agy, 'own quota')}</div>
-     <span class="mute small">other providers</span><div class="mono">${planLine(t.provider, 'their own plans or your API keys')}</div>
+  const secRows = sec ? `<span class="mute small">rolling ${sec.rolling.days} days</span><div class="mono" id="spend-rolling">${share(sec.rolling.pct, plan)}${plural(sec.rolling.runs, 'run')} · ${mTok(sec.rolling.cache_read)} cache read</div>
+     <span class="mute small">last 24 h</span><div class="mono" id="spend-24h-tok">${share(sec.last24h.pct, plan)}${plural(sec.last24h.runs, 'run')} · ${mTok(sec.last24h.cache_read)} cache read</div>` : '';
+  return `${!plan ? `<section class="card" id="spend-burn"><h2>Last 24 h <span class="mute small">API billing, against the daily cap</span></h2>${apiBurn(u.billing)}</section>` : ''}
+   <section class="card" id="spend-summary"><h2>${!plan ? 'Tokens' : fin(hp) ? `<b>${pct2(hp)}</b> of your weekly Claude limit` : 'Weekly share not known: set it in Settings > Usage calibration'} <span class="mute small">${plan && A ? 'your whole Claude account' : 'the runs Norn started'}, ${esc(p.window === 'week' ? `since the weekly reset ${fmtTime(p.since, ctx.now)}` : `the last ${p.days} days`)}${p.next_reset ? ` · next reset ${esc(fmtTime(p.next_reset, ctx.now))}` : ''}${pricedNote(p, ctx)}</span></h2>
+     ${acctRows && `<div class="kv" id="spend-account">${acctRows}</div>`}<div class="kv">${secRows}<span class="mute small">Claude tokens</span><div class="mono">${plural(t.claude.runs, 'run')} · ${mTok(t.claude.cache_read)} cache read · ${mTok(t.claude.cache_create)} cache write · ${mTok(t.claude.input)} input · ${mTok(t.claude.output)} output</div>
+     <span class="mute small">Codex tokens</span><div class="mono">${planLine(t.codex, 'own plan', plan)}</div>
+     <span class="mute small">Antigravity tokens</span><div class="mono">${planLine(t.agy, 'own quota', plan)}</div>
+     <span class="mute small">other providers</span><div class="mono">${planLine(t.provider, 'their own plans or your API keys', plan)}</div>
      <span class="mute small">not measured</span><div class="small">${plural(t.unmeasured, 'run')}</div>
-     <span class="mute small">scale</span><div class="small">${fin(k.usd_per_pct) ? `${$usd(k.usd_per_pct)} at list price = 1 % of your week` : 'not set: enter the % from your claude.ai usage page in Settings > Usage calibration (or norn calib --pct N)'}
-       <div class="mute">each token at its model's list price for its type (input, output, cache read, 5-min / 1-h cache write)${fin(t.claude.usd) ? ` · the runs Norn started: ${$usd(t.claude.usd)}` : ''}</div></div>
+     ${!plan ? '' : `<span class="mute small">scale</span><div class="small">${fin(k.usd_per_pct) ? `${$usd(k.usd_per_pct)} at list price = 1 % of your week` : 'not set: enter the % from your claude.ai usage page in Settings > Usage calibration (or norn calib --pct N)'}
+       <div class="mute">each token at its model's list price for its type (input, output, cache read, 5-min / 1-h cache write)${fin(t.claude.usd) ? ` · the runs Norn started: ${$usd(t.claude.usd)}` : ''}</div></div>`}
      <span class="mute small">counted</span><div class="small mute">${plural(p.cost.runs, 'run')} in ${p.cost.ms.toFixed(1)} ms · ${mTok(p.cost.bytesRead)} bytes of session files read</div></div></section>`;
 }
 // META-GUARD R1 item 2: where the week's tokens went - per lane + stage, how the runs ended, the merges their work landed in, tokens per merge
-function stageCard(w) {
+function stageCard(w, plan) {
   if (!w || w.error) return w?.error ? `<div class="tablecard" id="spend-stage"><h3>Lane and stage</h3><div class="small mute">${esc(w.error)}</div></div>` : '';
   const body = (w.rows || []).map(r => `<tr><td><b>${esc(r.lane)}</b></td><td>${esc(r.stage)}</td><td class="mono">${r.runs}${r.running ? ' ' + chip('running', r.running + ' live') : ''}</td>
     <td class="mono">${mTok(r.tokens?.input)}</td><td class="mono">${mTok(r.tokens?.cache_create)}</td><td class="mono">${mTok(r.tokens?.cache_read)}</td><td class="mono">${mTok(r.tokens?.output)}</td>
-    <td class="mono">${pcA(r.pct)}</td><td class="small">${r.outcomes.done} done · ${r.outcomes.stopped} stopped · ${r.outcomes.handoff} handoff</td><td class="mono">${r.merged}</td>
-    <td class="mono small">${r.per_merged ? `${mTok(r.per_merged.cache_read)} cache read · ${mTok(r.per_merged.output)} out${fin(r.per_merged.pct) ? ' · ' + pcA(r.per_merged.pct) : ''}` : dash}</td></tr>`).join('')
-    || '<tr><td colspan="11" class="mute">No runs in the window.</td></tr>';
-  return `<div class="tablecard" id="spend-stage"><h3>Lane and stage <span class="mute small">${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · ${plural(w.totals.runs, 'run')} · ${fin(w.totals.pct) ? pcA(w.totals.pct) + ' of the week' : '% of the week not known'} · ${plural(w.totals.merged, 'merge')} into main</span></h3>
+    ${plan ? `<td class="mono">${pcA(r.pct)}</td>` : ''}<td class="small">${r.outcomes.done} done · ${r.outcomes.stopped} stopped · ${r.outcomes.handoff} handoff</td><td class="mono">${r.merged}</td>
+    <td class="mono small">${r.per_merged ? `${mTok(r.per_merged.cache_read)} cache read · ${mTok(r.per_merged.output)} out${plan && fin(r.per_merged.pct) ? ' · ' + pcA(r.per_merged.pct) : ''}` : dash}</td></tr>`).join('')
+    || `<tr><td colspan="${plan ? 11 : 10}" class="mute">No runs in the window.</td></tr>`;
+  return `<div class="tablecard" id="spend-stage"><h3>Lane and stage <span class="mute small">${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · ${plural(w.totals.runs, 'run')} · ${!plan ? '' : fin(w.totals.pct) ? pcA(w.totals.pct) + ' of the week · ' : '% of the week not known · '}${plural(w.totals.merged, 'merge')} into main</span></h3>
    ${w.counts ? `<p class="small" id="spend-counts" style="padding:0 12px">${esc(w.counts.text)}</p>` : ''}
-   <table><thead><tr><th>lane</th><th>stage</th><th>runs</th><th>input</th><th>cache write</th><th>cache read</th><th>output</th><th>~% of week</th><th>how the runs ended</th><th>merges</th><th>tokens per merge</th></tr></thead><tbody>${body}</tbody></table></div>`;
+   <table><thead><tr><th>lane</th><th>stage</th><th>runs</th><th>input</th><th>cache write</th><th>cache read</th><th>output</th>${plan ? '<th>~% of week</th>' : ''}<th>how the runs ended</th><th>merges</th><th>tokens per merge</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 // META-TEND P2 (REPORT 4.3): what each kind of work costs - per FINISHED task (a stage that reached DONE; its resumes, hand-offs and
 // fix rounds counted in), by kind of work, by model, and the full class x executor x model x effort grid; the week's Fable runs (Q4).
@@ -250,16 +254,16 @@ export function forecastCard(f, now = Date.now(), models = []) {
 // executor table, grouped by the CLI whose plan runs the model - one table, the S7c columns that fit (no token split: the CLI table has it;
 // norn usage --week --by model has every column)
 const KEY_CLIS = ['claude', 'codex', 'agy'];
-function keysTable(w) {
+function keysTable(w, plan) {
   if (!w || w.error || !w.models) return '';
   const cli = m => (KEY_CLIS.includes(m.cli) ? m.cli : 'other'), groups = [...KEY_CLIS, 'other'].map(c => [c, w.models.filter(m => cli(m) === c)]).filter(([, ms]) => ms.length);
   const row = m => `<tr><td><b>${esc(m.key.label ?? '-')}</b></td><td>${m.key.window === '1m' ? '1M' : esc(m.key.window)}</td><td>${esc(m.key.effort ?? '-')}</td><td class="mono">${m.runs}</td>
     <td class="mono">${fin(m.turns) ? int(m.turns) : dash}</td><td class="mono">${fin(m.ctx_mean) ? mTok(m.ctx_mean) : dash}</td><td class="mono">${fin(m.usd) ? $usd(m.usd) : dash}</td>
-    <td class="mono">${pcA(m.pct)}</td><td class="mono">${fin(m.per_done) ? $usd(m.per_done) : dash}</td><td class="small">${m.outcomes.done} done · ${m.outcomes.stopped} stopped · ${m.outcomes.handoff} handoff</td></tr>`;
-  const body = groups.map(([c, ms]) => `<tr class="spend-keycli"><td colspan="10">${chip(exClass(c), c)}</td></tr>${ms.map(row).join('')}`).join('')
-    || '<tr><td colspan="10" class="mute">No runs in the window.</td></tr>';
+    ${plan ? `<td class="mono">${pcA(m.pct)}</td>` : ''}<td class="mono">${fin(m.per_done) ? $usd(m.per_done) : dash}</td><td class="small">${m.outcomes.done} done · ${m.outcomes.stopped} stopped · ${m.outcomes.handoff} handoff</td></tr>`;
+  const cols = plan ? 10 : 9, body = groups.map(([c, ms]) => `<tr class="spend-keycli"><td colspan="${cols}">${chip(exClass(c), c)}</td></tr>${ms.map(row).join('')}`).join('')
+    || `<tr><td colspan="${cols}" class="mute">No runs in the window.</td></tr>`;
   return `<div class="tablecard" id="spend-keys"><h3>By model version <span class="mute small">each agent CLI's model, context window and effort, ${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · turns and context: the runs' own, not their subagents' · every column: norn usage --week --by model</span></h3>
-   <table><thead><tr><th>model</th><th>window</th><th>effort</th><th>runs</th><th>turns</th><th>context per turn</th><th>$ at list price</th><th>~% of week</th><th>$ per done task</th><th>how the runs ended</th></tr></thead><tbody>${body}</tbody></table></div>`;
+   <table><thead><tr><th>model</th><th>window</th><th>effort</th><th>runs</th><th>turns</th><th>context per turn</th><th>$ at list price</th>${plan ? '<th>~% of week</th>' : ''}<th>$ per done task</th><th>how the runs ended</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 // savings S2 (RM-b-23, SAVINGS.md 7.2 / 7.3): what the hand-offs saved against one plain session per task, from the reading the tick
 // stored (/api/usage part.savings; none yet = not measured, never a zero). Always "about", always the range, the check-in cost and the
@@ -295,24 +299,24 @@ function savedView(s, ctx) {
    <details class="spend-method"><summary>How this is estimated</summary><p class="small">${esc(s.method)}</p></details></section>`;
 }
 // the drawer's one view per project (maxPct: the lane table's bar scale, the window's biggest lane)
-const maxPct = rows => Math.max(0.01, ...spendGroup(rows, ['lane']).map(g => g.pct ?? 0));
+const maxPct = (p, ctx) => (weekly(ctx) ? Math.max(0.01, ...spendGroup(p.rows || [], ['lane']).map(g => g.pct ?? 0)) : null);
 const VIEW = {
-  lane: p => apiSpend(p.spend) + spendTable('spend-lane', 'By lane', `each line of work, ${winWords(p)}`, spendGroup(p.rows || [], ['lane']), ['lane'], maxPct(p.rows || [])),
-  stage: p => stageCard(p.week),
-  cli: p => spendTable('spend-executor', 'By agent CLI', 'fake = the free rehearsal', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])) + keysTable(p.week),
-  day: (p, ctx) => spendTable('spend-day', 'By day', `the day the run started · from ${fmtTime(p.since, ctx.now)} on`, spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p.rows || [])),
+  lane: (p, ctx) => apiSpend(p.spend) + spendTable('spend-lane', 'By lane', `each line of work, ${winWords(p)}`, spendGroup(p.rows || [], ['lane']), ['lane'], maxPct(p, ctx)),
+  stage: (p, ctx) => stageCard(p.week, weekly(ctx)),
+  cli: (p, ctx) => spendTable('spend-executor', 'By agent CLI', 'fake = the free rehearsal', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p, ctx)) + keysTable(p.week, weekly(ctx)),
+  day: (p, ctx) => spendTable('spend-day', 'By day', `the day the run started · from ${fmtTime(p.since, ctx.now)} on`, spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p, ctx)),
   work: p => classCard(p.classes, p.advice),
-  checkins: p => checkinsView(p) + replayCard(p.replay),
+  checkins: (p, ctx) => checkinsView(p, weekly(ctx)) + replayCard(p.replay),
   saved: (p, ctx) => savedView(p.savings, ctx),
   tokens: (p, ctx) => tokensView(p, ctx, ctx.strip?.usage),
   forecast: (p, ctx, d) => forecastCard((d.forecasts || {})[p.project], ctx.now, ctx.strip?.usage?.models) || '<p class="small mute" id="spend-noforecast">No forecast for this project.</p>',
   advice: (p, ctx) => adviceStrip(p.advice, ctx),
 };
-const HELP = `<details class="lhelp"><summary aria-label="About these numbers">?</summary><div class="small">"% of week" = the share of your weekly Claude usage limit, estimated from token counts (Tokens: the scale). Token types: input (new text sent), output (text written), cache write (context stored for reuse), cache read (stored context re-read on every turn, usually the biggest). k = thousand, M = million tokens. Codex, Antigravity and other providers have their own plans: token totals only.</div></details>`;
+const help = plan => `<details class="lhelp"><summary aria-label="About these numbers">?</summary><div class="small">${plan ? '"% of week" = the share of your weekly Claude usage limit, estimated from token counts (Tokens: the scale). ' : ''}Token types: input (new text sent), output (text written), cache write (context stored for reuse), cache read (stored context re-read on every turn, usually the biggest). k = thousand, M = million tokens. Codex, Antigravity and other providers have their own plans: token totals only.</div></details>`;
 function drawer(parts, open, d, ctx) {
   const n = parts.reduce((a, p) => a + (p.advice?.cards?.length || 0), 0), multi = ctx.project === 'all';
   const chips = filterChips('Breakdown', SPEND_VIEWS.map(([k, text]) => ({ act: 'sub', data: { sub: k }, text, on: k === open, ...(k === 'advice' ? { n } : {}) })), 'spend-views');
-  return `<aside class="drawer spend-drawer" id="spend-drawer" aria-label="Spend details"><div class="dh"><b>Spend details</b>${HELP}<span class="spacer"></span>${closeBtn('type="button" id="spend-close" data-act="sub" data-sub=""')}</div>
+  return `<aside class="drawer spend-drawer" id="spend-drawer" aria-label="Spend details"><div class="dh"><b>Spend details</b>${help(weekly(ctx))}<span class="spacer"></span>${closeBtn('type="button" id="spend-close" data-act="sub" data-sub=""')}</div>
    ${chips}<div class="spend-dbody" id="spend-view-${esc(open)}">${parts.map(p => (multi ? `<h3>${esc(p.project)}</h3>` : '') + VIEW[open](p, ctx, d)).join('') || '<p class="mute">No project.</p>'}</div></aside>`;
 }
 const BULB = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-2.6 8.2c.4.3.6.7.6 1.2v.6h4v-.6c0-.5.2-.9.6-1.2A4.5 4.5 0 0 0 8 1.5zM6 13.6h4M6.6 15h2.8" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>';
@@ -323,8 +327,8 @@ export function spend(d, ctx) {
   const icon = `<button type="button" class="ghost spend-adv" id="spend-adv" data-act="sub" data-sub="advice" aria-pressed="${open === 'advice'}" title="${esc(plural(cards.length, 'open advice card'))}" aria-label="Advice: ${cards.length} open">${BULB}<span class="obadge${hot ? ' hot' : ''}">${int(cards.length)}</span></button>`;
   const head = `<div class="phead pagehead" id="spend-head"><h2 class="ptitle">Spend</h2>${icon}<span class="spacer"></span><button type="button" id="spend-more" data-act="sub" data-sub="${open ? '' : 'lane'}" aria-expanded="${!!open}" aria-controls="spend-drawer">Details</button></div>`;
   const part = p => `<section class="spend-part" id="spend-p-${esc(p.project)}">${multi ? `<h3>${esc(p.project)}</h3>` : ''}<div class="subsum spend-sum">${tiles(p, u)}</div>
-   <div class="grid2 spend-grid"><section class="card" id="spend-topcard"><h2>Top 5 spenders <span class="mute small">${esc(p.week?.window === 'week' ? 'since the weekly reset' : 'last 7 days')}</span></h2>${topList(p.week, p.project)}</section>
-   <section class="card" id="spend-checkins"><h2>Check-ins <button type="button" class="lnk small" data-act="sub" data-sub="checkins">details</button></h2><div class="small">${ckLine(p.checkins)}</div></section></div></section>`;
+   <div class="grid2 spend-grid"><section class="card" id="spend-topcard"><h2>Top 5 spenders <span class="mute small">${esc(p.week?.window === 'week' ? 'since the weekly reset' : 'last 7 days')}</span></h2>${topList(p.week, p.project, weekly(ctx))}</section>
+   <section class="card" id="spend-checkins"><h2>Check-ins <button type="button" class="lnk small" data-act="sub" data-sub="checkins">details</button></h2><div class="small">${ckLine(p.checkins, weekly(ctx))}</div></section></div></section>`;
   const saved = `<p class="small" id="spend-saved">${parts.map(p => (multi ? `<b>${esc(p.project)}</b>: ` : '') + savedLine(p.savings)).join('<br>')}</p>`;   // savings S2: one line under the title
   return head + (parts.length ? saved : '') + (parts.map(part).join('') || '<p class="mute">No project.</p>') + (open ? drawer(parts, open, d, c) : '');
 }

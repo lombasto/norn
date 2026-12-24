@@ -98,6 +98,23 @@ test('Spend: By day says from when its first day counts: the window starts in th
   assert.match(words('day', fixed()), /By day the day the run started · from 12-16 20:00 on /);
 });
 
+// the Tokens view read "none weekly: API billing has no weekly limit" and right below it "Weekly share not known: set it in Settings > Usage calibration"
+test('Spend under API billing: no share of a weekly limit is shown, asked for or called unknown, also with an old calibration; the top spenders show dollars', () => {
+  const pct = 0.3, t = { input: 10, cache_create: 1e4, cache_read: 3e6, output: 5e3 }, outcomes = { done: 2, stopped: 0, handoff: 0 };
+  const part = fixed({ calib: { usd_per_pct: 2 }, headline: { source: 'runs', provider: null, pct }, secondary: { rolling: { days: 7, pct, runs: 2, cache_read: 3e6 }, last24h: { pct, runs: 1, cache_read: 1e6 } },
+    rows: [{ day: '2026-12-23', lane: 'build', executor: 'claude', family: 'claude', runs: 2, running: 0, tokens: 3e6, ...t, pct }],
+    checkins: { ticks: 14, days: 7, ticks_per_day: 2, mean_s: 60, pct_per_day: pct, per_tick: { ...t, pct }, last24h: { ticks: 2, ...t, pct } },
+    week: { window: 'rolling', totals: { runs: 2, pct, merged: 1 }, counts: { text: '2 runs as 2 pieces of work' }, rows: [{ lane: 'build', stage: 'S1', runs: 2, running: 0, pct, merged: 1, tokens: t, outcomes, per_merged: { cache_read: 3e6, output: 5e3, pct } }],
+      top: [{ id: 'RUN-7', lane: 'build', stage: 'S1', state: 'exited', outcome: 'done', pct, usd: 0.6, cache_read: 3e6, why: '30 turns x ~100k context' }],
+      models: [{ key: { label: 'Opus 5.5', window: 'std', effort: 'medium' }, cli: 'claude', runs: 2, turns: 30, ctx_mean: 1e5, usd: 0.6, pct, per_done: 0.3, outcomes }] } });
+  const api = { billing: { type: 'api', usd: 3, cap: 20, runs: 2, ended_usd: 3, live_usd: 0 } }, SHARE = /of (the |your )?week\b|weekly (share|Claude)|claude\.ai usage page|Claude %/i;
+  for (const sub of [null, 'lane', 'stage', 'cli', 'day', 'checkins', 'tokens']) { assert.match(words(sub, part), SHARE, `${sub}: a plan's page shows it`); assert.doesNotMatch(words(sub, part, api), SHARE, `${sub}`); }
+  assert.match(words(null, part, api), /RUN-7 build S1 done \$0\.60 · 3\.0M cache read .*Check-ins details 2 in 24 h · 2\.0 a day · 60 s each/);
+  assert.match(words('checkins', part, api), /last 24 h 2 check-ins · 3\.0M cache read · 10k cache write check-ins per day 2\.0 \(14 in 7\.0 days\) · 60 s each on average per check-in, on average 3\.0M cache read · 10k cache write · 10 input · 5k output/);
+  assert.match(words('tokens', part, api), /none weekly: API billing has no weekly limit Tokens the runs Norn started, the last 7 days rolling 7 days 2 runs · 3\.0M cache read last 24 h 1 run · 1\.0M cache read Claude tokens 2 runs /);
+  assert.match(words('lane', part, api), /By lane .* input output Codex tokens Antigravity \/ other tokens build 2 claude 3\.0M 10k 0k 5k - -/);
+});
+
 test('spendGroup: Claude types and % summed per key, Codex / provider tokens apart, executors listed', () => {
   const rows = [
     { lane: 'gen', stage: 'S1', executor: 'claude', day: 'd1', family: 'claude', runs: 2, running: 1, tokens: 160, cache_read: 100, cache_create: 10, input: 0, output: 50, weighted: 2850, pct: 0.5 },
