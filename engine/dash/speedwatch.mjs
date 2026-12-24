@@ -12,8 +12,8 @@
 // over it (its own code blocked the loop); a late tick with almost none is the machine's other work starving it: `starved` in GET
 // /api/speed, no breach (Q-b-156, DEC-b-356). A stall row names the refresher step in flight beside the requests. A breach clears
 // after clear_h of windows that judged it under (a route nobody asks is not under), and an open row carries its value now and its worst.
-// slow-now S1 (RM-b-22, TRIAGE-P9 2 (b)): the strip says "slow:" only for a breach over NOW on a judged window (strip(): over_now); an
-// open breach under now, or on a thin window, keeps its row and its clear clock without the header word. A path's warm-up answer is out
+// slow-now S1 (RM-b-22, TRIAGE-P9 2 (b)): the strip says "slow:" only for a time over NOW on a judged window (strip(): over_now); an open
+// breach under now or on a thin window, and a size or a count over now, keep their row and their clear clock without the header word. A path's warm-up answer is out
 // of the p95 as it is out of the counts, and a thin window (fewer answers than the open test needs) neither clears nor keeps (judge()).
 // perf-decay D3: decay is measured. The daily bench (engine/bin/dash-bench.mjs) appends its rows to dash-bench.jsonl beside the breach
 // log; decay() reads them and opens `decay <route>` (an event breach) for a route over its own 7-day median or its budget (decayOf).
@@ -104,13 +104,14 @@ function judgeBench(rows, { budgets: B = BUDGETS, time = true } = {}) {
   }
   return out;
 }
-/** slow-now S2: the leading open breach (breaches() rows): over now first, then furthest over its limit; null with none. The one home of
- *  that order: strip() names it only when over now, the Inbox's speed card (routes/inbox.mjs) leads with it either way. bs is not sorted
- *  in place: the card lists the others in the order breaches() gave them */
-export function leadOf(bs) {
-  const ratio = b => (b.limit ? b.value / b.limit : b.value > 0 ? Infinity : 0);
-  return [...bs].sort((a, b) => b.over_now - a.over_now || ratio(b) - ratio(a))[0] ?? null;
-}
+const isTime = b => b.unit === 'ms', overBy = b => b.value / (b.limit || 1);
+/** the order of the open breaches (breaches() rows), the worst first: over now, then a time before a size or a count (one log read over a
+ *  budget of 0 is not what makes a page slow), then furthest over its limit. The one home of that order: leadOf, and the fix lane's
+ *  target, the first that names a cause (routes/speed.mjs) */
+export const worse = (a, b) => b.over_now - a.over_now || isTime(b) - isTime(a) || overBy(b) - overBy(a);
+/** slow-now S2: the leading open breach; null with none. strip() names it only when it is a time over now, the Inbox's speed card
+ *  (routes/inbox.mjs) leads with it either way. bs is not sorted in place: the card lists the others in the order breaches() gave them */
+export const leadOf = bs => [...bs].sort(worse)[0] ?? null;
 /** the watcher. o: { file (the breach log, null = memory only), clock (ms, the test's), evalMs (0 = the caller evaluates),
  *  tickClock (the ticker's performance.now, the test's: it plants a stall of a known size where a loaded runner adds its own), cpuClock
  *  (the main thread's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
@@ -307,14 +308,14 @@ export function speedwatch(o = {}) {
   const starvedView = t => { const ls = loop.filter(x => x.at > t - B.process.loop_over_h * H); return { n: ls.reduce((a, x) => a + x.starved, 0), max_ms: ls.length ? r1(Math.max(...ls.map(x => x.starved_max))) : null, h: B.process.loop_over_h }; };
   /** D5: each tab's click-to-paint over keep_h (the window's p95 is its budget row): the day's figure beside the same tab's GET p95 */
   const paintView = t => [...paints].map(([tab, all]) => { const xs = all.filter(x => x.at > t - B.paint.keep_h * H).map(x => x.ms); return { tab, n: xs.length, p95_ms: r1(pct(xs, 0.95)) }; }).filter(p => p.n);
-  /** the strip's word (slow-now S1, RM-b-22): 'slow' only for an open breach over NOW on a judged window (over_now: a route's p95 with
-   *  min_answers answers past their warm-up, a process budget its own over, an event breach while open); an open breach that is not over
-   *  now keeps its row (breaches, GET /api/speed, the Inbox) and its clear clock, without the header word ("slow:" stood 6 days without a
-   *  break: 24 h after any breach, with the value of the first cold answers after a restart). worst: of the breaches over now the one
-   *  furthest over its limit (leadOf); with none, null and state 'ok' */
+  /** the strip's word (slow-now S1, RM-b-22): 'slow' only for a time over NOW on a judged window (over_now: a route's p95 with
+   *  min_answers answers past their warm-up, a loop budget its own over, an event breach while open); an open breach that is not over
+   *  now, a size and a count keep their row (breaches, GET /api/speed, the Inbox) and their clear clock, without the header word ("slow:"
+   *  stood 6 days without a break: 24 h after any breach, with the value of the first cold answers after a restart; and read "slow: other
+   *  2" for two log reads). worst: of the times over now the one furthest over its limit (leadOf); with none, null and state 'ok' */
   function strip() {
-    const worst = leadOf(breaches());
-    return { state: worst?.over_now ? 'slow' : 'ok', worst: worst?.over_now ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
+    const b = leadOf(breaches()), slow = !!b?.over_now && isTime(b);
+    return { state: slow ? 'slow' : 'ok', worst: slow ? { budget: b.budget, route: b.route, value: b.value, worst: b.worst, limit: b.limit, unit: b.unit, since: b.since } : null };
   }
   /** D2: what the open breaches can name as their cause: the census and this process's own stalls over the window */
   const causes = () => { const t = now(); return { census: census(t), stalls: ownStalls.filter(s => s.t > t - win) }; };

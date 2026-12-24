@@ -130,11 +130,10 @@ function fields(s, ctx) {
   return { running: `${who}<b>${int(s.running)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
     slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '', slow: slowWord(s.speed) };
 }
-// dash-speed S2: the speed breach over now furthest over its budget (speedwatch.mjs strip), "slow: lanes 2.3 s (budget 0.2 s)"; both in seconds from
-// a value of 1 s up, else both in ms (a 331 ms loop in seconds read "0.3 s (budget 0.3 s)")
-const amount = (v, unit, s) => (unit === 'ms' ? (s ? `${(v / 1000).toFixed(1)} s` : `${int(Math.round(v))} ms`) : unit === 'n' ? int(v) : `${v} ${esc(unit)}`);
-const slowWord = sp => { const w = sp?.worst; if (!w) return '';
-  return `slow: <b>${esc(w.route ? w.route.replace(/^\/api\//, '') : w.budget.replace(/_/g, ' '))}</b> ${amount(w.value, w.unit, w.value >= 1000)} (budget ${amount(w.limit, w.unit, w.value >= 1000)})`; };
+// dash-speed S2: the time over now furthest over its budget (speedwatch.mjs strip: never a size or a count), "slow: lanes 2.3 s (budget 0.2 s)"; both in
+// seconds from a value of 1 s up, else both in ms (a 331 ms loop in seconds read "0.3 s (budget 0.3 s)")
+const slowWord = sp => { const w = sp?.worst; if (!w) return ''; const ms = v => (w.value >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${int(Math.round(v))} ms`);
+  return `slow: <b>${esc(w.route ? w.route.replace(/^\/api\//, '') : w.budget.replace(/_/g, ' '))}</b> ${ms(w.value)} (budget ${ms(w.limit)})`; };
 /** s: the /api/strip answer (null = not come yet); ctx: { look, project, now } */
 export function renderStatus(s, ctx = {}) {
   const f = fields(s, { now: ctx.now ?? Date.now(), project: ctx.project }), st = s?.strip, slop = f.slop ? `<a href="${href(ctx.project, 'slop')}" data-tab="slop" id="strip-slop" title="the slop meter: 0-100, higher is sloppier; the arrow is the change in 7 days">${f.slop}</a>` : '', scope = ` title="counts for ${esc(scopeWords(ctx))}; usage: your Claude account (every project)"`, link = (id, html) => `<a href="${href(ctx.project, id)}" data-tab="${id}">${html}</a>`,

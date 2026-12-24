@@ -15,8 +15,8 @@ import cp from 'node:child_process';
 import dc from 'node:diagnostics_channel';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
-import { causeOf } from '../engine/lib/speedfix.mjs';
+import { speedwatch, countsOf, cmdOf, leadOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { causeOf, breachWords } from '../engine/lib/speedfix.mjs';
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
@@ -232,7 +232,7 @@ test('event() opens a non-budget breach in dash-speed.jsonl; it clears after cle
     assert.deepEqual(sw.view().open.map(b => [b.budget, b.value, b.limit, b.since]), [['parity', 1, 0, new Date(t).toISOString()]]);
     const sw2 = speedwatch({ file, evalMs: 0, clock: () => t }); await sw2.ready;
     assert.deepEqual(sw2.breaches().map(b => b.budget), ['parity'], 'a restart reads it back open');
-    assert.equal(sw2.strip().state, 'slow', 'an event breach has no window: open is over now'); await sw2.stop();
+    assert.equal(sw2.breaches()[0].over_now, true, 'an event breach has no window: open is over now'); await sw2.stop();
     t += 20 * 60 * MIN; sw.event('parity', { value: 1, limit: 0, unit: 'n', project: 'kestrel' }); sw.evaluate();
     t += 20 * 60 * MIN; sw.evaluate(); await sw.flushed();
     assert.deepEqual(sw.breaches().map(b => b.budget), ['parity'], 'a new event keeps it open past 24 h from its open');
@@ -447,13 +447,27 @@ test('judged-under windows for clear_h clear it, with thin windows between them'
   } finally { await sw.stop(); }
 });
 
-test('a process budget over now still says slow', async () => {
+// live: "slow: other 2 (budget 0)" was two log reads, while the loop had been blocked 59 times and a route took 3x its time: a count over a budget of 0 was infinitely
+// far over it, so it always led
+test('only a time over now puts "slow" in the header: log reads over a budget of 0 do not, alone or beside a slow route; the Inbox says what they count', async () => {
+  const { sw, ask, word, next } = slowNow(), read = () => { for (let i = 0; i < 3; i++) sw.answer('other', { ms: 5, bytes: 100, starts: 0, log_reads: 2 }, '/api/x'); };
+  try {
+    read(); sw.evaluate(QUIET);
+    assert.deepEqual(sw.breaches().map(b => [b.budget, b.over_now]), [['other log_reads', true]]);
+    assert.deepEqual([word(), breachWords(leadOf(sw.breaches()))], ['ok', 'other: 2 log reads (budget 0)']);
+    next(); read(); ask(N + 1, 60); sw.evaluate(QUIET);
+    assert.deepEqual([word(), leadOf(sw.breaches()).budget], [P95, P95], '60 ms over a budget of 50 leads two log reads over one of 0');
+    for (const v of sw.evaluate(QUIET).filter(x => x.unit === 'n')) assert.match(breachWords({ ...v, value: 2, worst: 5, limit: 1 }), /^(\/api\/[\w/]+|other|The dashboard): 2 [a-z ]+s now, worst 5 \(budget 1\)$/, v.budget);
+  } finally { await sw.stop(); }
+});
+
+test('a process budget over now says slow when it is a time; memory over its own does not', async () => {
   let rss = 500;
   const { sw, isOpen, word } = slowNow({ memory: () => ({ rss: rss * 1048576, heapUsed: 0 }) });
   try {
     for (let i = 0; i < 3; i++) sw.evaluate(QUIET);
-    assert.equal(word(), 'rss_mb', 'over its own rss_samples now: slow');
-    rss = 160; sw.evaluate(QUIET); assert.equal(word(), 'ok', 'under now: no word'); assert.ok(isOpen('rss_mb'));
+    assert.deepEqual([word(), leadOf(sw.breaches())?.budget], ['ok', 'rss_mb'], 'memory over now: the Inbox leads with it, the header does not call it slow');
+    rss = 160; sw.evaluate(QUIET); assert.ok(isOpen('rss_mb'));
     sw.evaluate({ count: 0, p99: 0, max: 300, over: 1 }); assert.equal(word(), 'loop_max_ms', "the loop's own block over now: slow");
   } finally { await sw.stop(); }
 });

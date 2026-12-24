@@ -32,10 +32,12 @@ export function openBreaches(file) {
   const ratio = b => (b.limit ? b.worst / b.limit : 0);
   return [...foldSpeed(t).open.values()].sort((a, b) => ratio(b) - ratio(a)).map(b => ({ budget: b.budget, route: b.route ?? null, value: b.value, worst: b.worst, limit: b.limit, unit: b.unit, since: b.since }));
 }
-/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)" */
+// what a count (unit n) counts
+const COUNTED = { starts: 'process start', log_reads: 'log read', loop_over: 'stall', lock_sleeps: 'lock wait', parity: 'store drift' };
+/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/guard: 2 process starts (budget 0)" */
 export function breachWords(b) {
-  const u = b.unit === 'n' || !b.unit ? '' : ' ' + b.unit;
-  return `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${u}${b.worst > b.value ? ` now, worst ${b.worst}${u}` : ''} (budget ${b.limit}${u})`;
+  const who = b.route ?? 'The dashboard', k = b.budget.replace(`${b.route} `, ''), of = COUNTED[k], u = b.unit === 'n' || !b.unit ? '' : ' ' + b.unit;
+  return `${who}${of ? `: ${b.value} ${of}${b.value === 1 ? '' : 's'}` : ` ${k} ${b.value}${u}`}${b.worst > b.value ? ` now, worst ${b.worst}${u}` : ''} (budget ${b.limit}${u})`;
 }
 
 // a refresher step's module (server.mjs refresh: `agents`, `spend`, then per project `deliverables <p>`, `plan <p>` and `<route module> <p>`)
