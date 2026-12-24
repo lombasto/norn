@@ -100,6 +100,9 @@ const SLOP1 = `slop BLOCK at abc1234: 8 open slop BLOCK finding(s) at abc1234 - 
 const landed418 = b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {}); };
 // 65: a stage done and its PR #352 open, a second run (how) that only brings it to main, then the merge -> that run
 const carried = (b, stage, how) => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { stage, h: -10 })); b.pr(d, 352, -8); const r2 = b.run('x', 'done', { stage: how, h: -5 }); b.done(d, r2, -4.4); b.merged(d, 352, -3); return r2; };
+// 33c: S1 landed as PR #4, S2 stopped at commit head (it started at c1), and a merge run that opened PR #5 -> the stopped run
+const stopThenMerge = (b, head) => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { h: -40 }), { h: -39.4 }); b.pr(d, 4, -39); b.merged(d, 4, -38);
+  const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'culprit not named', h: -5, data: { base: 'c1' }, head }); b.pr(d, 5, -3.6, b.run('x', 'done', { stage: 'MERGE', h: -4, end: -3.5 })); b.prRow(d, { checks: 'pending' }); return r2; };
 // 64: lane y's S1 done with a deliverable, and lane x's S2 queued behind it with the walk's one term
 const doneY = b => { b.lane('y'); return b.dlv('y', b.run('y', 'done')); }, waitsY = (b, term) => { b.lane('x'); b.walk(b.queue('x', { stage: 'S2' }), false, [term]); };
 const HELD64 = (why, who) => row('held', `Queued: RUN-2 (stage S2), ${why}`, who, 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', why]]);
@@ -381,6 +384,15 @@ export const SCENARIOS = [
     b.git(-1, { [r3]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); },
   row('finished', 'Finished: dropped - DEC-a-840: S2 dropped, PR #363 closed (kept on branch norn/b/x)', 'Norn', 'RUN-3', 'MERGE', 'old',
     [['delivery', 'RUN-2', 'dropped - DEC-a-840: S2 dropped, PR #363 closed (kept on branch norn/b/x)'], IN(5, 8), ['before', 'RUN-1', 'done, landed as PR #352']], ['archive'])],
+  // 2 and 10 December, two projects: no event names a stopped stage, the `pr` event names the merge run that took its commits to PR #75. The line said "no pull request, no run - open a pull request,
+  // or drop them" for the 230 min that PR stood open and merged by itself
+  ['33c a stopped stage whose merge run opened its pull request', b => { const r2 = stopThenMerge(b, 'c2'); scan(b, { 'RUN-1': [2, 'yes'], [r2]: [2, 'no'] }); },
+    row('landing', 'RUN-2 stopped: culprit not named; its merge RUN-3 done: PR #5: checks running, merges when they pass', 'Norn', 'RUN-3', 'MERGE', 'land', [['delivery', 'RUN-2', 'PR #5: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #4']])],
+  ['33d the same, the stopped stage made no commit: the pull request is not its work', b => { const r2 = stopThenMerge(b, 'c1'); scan(b, { 'RUN-1': [2, 'yes'], [r2]: [0, 'none'] }); },
+    row('stopped', "RUN-2 stopped: culprit not named; its merge RUN-3 done; it made no commit; waits for the controller's ruling", 'the controller', 'RUN-3', 'MERGE', 'stopped', [['work', 'RUN-2', "it made no commit; waits for the controller's ruling"], ['before', 'RUN-1', 'done, landed as PR #4']])],
+  // 5 December: no `merged` event ever named PR #486, for no done came after the round before it: git's own line tells of its merge
+  ['33e the stopped stage\'s commits on main, its pull request\'s merge on no record', b => { const r2 = stopThenMerge(b, 'c2'); b.review(r2, ['DEC-1'], -3.9); b.stages('x', []); b.git(-1, { [r2]: { own: 2, on_main: 'yes', how: 'on main', took: { sha: 'c5', at: iso(-2), pr: 5 }, reachable: true } }); },
+    row('finished', 'Finished: S2 landed as PR #5 (RUN-2, stopped; DEC-1)', 'Norn', 'RUN-3', 'MERGE', 'today', [['work', 'RUN-2', 'landed as PR #5 (stopped; DEC-1)'], IN7, ['before', 'RUN-1', 'done, landed as PR #4']], ['archive'])],
   // F5 (capacity-ux): RUN-1 is named by DLV-1, superseded; the later DLV-2's merge is RUN-2's alone
   ['34 two deliverables: RUN-1\'s superseded by the one RUN-2 landed', b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); const d1 = b.dlv('x', r1, { h: -69 });
     const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.supersede(d1, d2, 'ruled: PR #284 carries it', -46); b.stages('x', []); b.git(-1, {}); },
@@ -908,7 +920,7 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
 // which claims the lane again (48c2 the owner's, 48c3, 48c4 one the controller may rule)
 const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) landed as PR #9 (its branch was rewritten before the merge)', '6b idle: RUN-1 (S1) landed on main (stopped; DEC-b-9)',
   '8 finished: RUN-1 (S1) landed as PR #12', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '31d idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (its last commit 8e221c6)',
-  '32b finished: RUN-1 (S1) landed as PR #553', '32c finished: RUN-1 (S1) landed on main (merge 7ecb520)', '32d finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
+  '32b finished: RUN-1 (S1) landed as PR #553', '32c finished: RUN-1 (S1) landed on main (merge 7ecb520)', '32d finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '33e finished: RUN-2 (S2) landed as PR #5 (stopped; DEC-1)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
   '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '47f finished: RUN-1 (S1) landed as PR #9', '48c idle: RUN-1 (S1) landed as PR #418',
   '48c2 waits-you: RUN-1 (S1) landed as PR #418', '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
   '65a finished: RUN-2 (resolve) landed as PR #352', '65b idle: RUN-2 (fixci-pr352-r2) landed as PR #352', '65c idle: RUN-5 (S5) landed as PR #9', '65d finished: RUN-2 (S2) landed as PR #8', '65e finished: RUN-5 (resolve) landed as PR #8',
@@ -949,7 +961,7 @@ test('lane claim: a claim is released as landed exactly where nothing is left bu
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
   '9 off-main, the controller: unreviewed run', '12e landing, the controller: unreviewed run', '12f landing, the controller: unreviewed run', '12i landing, the controller: unreviewed run', '12j landing, the controller: unreviewed run', '12q landing, the controller: unreviewed run', '12t landing, the controller: unreviewed run', '12z landing, the controller: unreviewed run', '12y stopped, the controller: unreviewed run', '14e handoff, the controller: unreviewed run', '14f handoff, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
-  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the controller: parked lane', '45b parked, the controller: parked lane', '45c parked, the controller: parked lane',
+  '27 blocked, the controller: unreviewed run', '33d stopped, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the controller: parked lane', '45b parked, the controller: parked lane', '45c parked, the controller: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '48f parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',

@@ -2,11 +2,12 @@
 // rule of a deliverable record (landedOf), and the verdict facts at its done tip (doneTipOf, verdictOf, wontLand: intents.mjs reads them,
 // and runs.mjs imports intents.mjs). Kept apart from deliverables.mjs
 // so after.mjs (`--after dlv:`) and records.mjs (the lane archive guard) use the same rule without an import cycle: this module
-// imports git helpers, path spelling and the run's end time (runchain.mjs, a leaf) only, never the records.
+// imports git helpers, path spelling, the run's end time and the work runs of a list (runchain.mjs, runcount.mjs: leaves) only, never the records.
 import { scanRepo, makeGit, pruneCache, workOnMain, contentOnMain, goneTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { idNum } from './nid.mjs';
 import { endMs } from './runchain.mjs';
+import { workOf } from './runcount.mjs';
 
 export const fwd = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
 export const sameRepo = (a, b) => pathKey(a) === pathKey(b);   // the same repo in any spelling (8.3 short name, link, case)
@@ -113,17 +114,25 @@ export function landedOf(it) {
   return !m ? null : { how: m.how ?? 'git', pr: m.pr ?? null, words: m.pr ? `PR #${m.pr}` : m.how === 'ruling' ? 'ruled merged' : 'on main' };
 }
 
-/** the deliverable that answers for run r, and where in its history that begins: after the create / done that names r, else at the `pr` event of the PR r opened, else after the done that names the
- *  nearest later run -> { d, at (an index of its history), own: it names r itself } | null */
-function answering(r, dlvs) {
+/** the runs that took r's commits on: the merge and resolve runs of its lane after it, up to the next build. Those of a run that made no commit carry another's */
+function tookOn(r, runs) {
+  if (r.end?.head && r.end.head === r.data?.base) return [];
+  const later = workOf(runs).filter(x => idNum(x.id) > idNum(r.id)), next = Math.min(...later.filter(x => !carries(x.data?.stage)).map(x => idNum(x.id)));
+  return later.filter(x => idNum(x.id) < next).map(x => x.id);
+}
+/** the deliverable that answers for run r, and where in its history that begins: after the create / done that names r, else at the `pr` event of the PR that r, or a run that took its commits
+ *  on, opened (no create / done names a stopped stage), else after the done that names the nearest later run -> { d, at (an index of its history), own: it names r itself } | null */
+function answering(r, dlvs, runs) {
   let d = null, di = -1;
   for (const x of dlvs) {
     const i = (x.history ?? []).findIndex(h => ['create', 'done'].includes(h.ev) && h.data?.run && idNum(h.data.run) >= idNum(r.id));
     if (i >= 0 && (!d || idNum(x.history[i].data.run) <= idNum(d.history[di].data.run))) { d = x; di = i; }
   }
   if (d?.history[di].data.run === r.id) return { d, at: di + 1, own: true };
-  const opened = x => (x.history ?? []).findIndex(h => h.ev === 'pr' && h.data?.run === r.id), byPr = dlvs.findLast(x => opened(x) >= 0);
-  return byPr ? { d: byPr, at: opened(byPr), own: true } : d && { d, at: di + 1, own: false };
+  const by = [r.id, ...tookOn(r, runs)], opened = x => (x.history ?? []).findIndex(h => h.ev === 'pr' && by.includes(h.data?.run)), pr = dlvs.findLast(x => opened(x) >= 0);
+  // the done of the run that took them on begins the round, also where its PR was recorded only after the merge (PR #82, 20 November)
+  if (!pr || (d === pr && di < opened(pr) && by.includes(d.history[di].data.run))) return d && { d, at: di + 1, own: false };
+  return { d: pr, at: opened(pr), own: pr.history[opened(pr)].data.run === r.id };
 }
 /** the round a deliverable's history begins with (rest: from `at` on): up to the next stage's done after a merge that stands - one the owner ruled still open does not
  *  -> { evs, merged: its last merge that stands | null } */
@@ -141,21 +150,23 @@ function roundPrs({ evs, merged }) {
  * of its lane (r's commits went out under that done) - never a newer deliverable over the one that names r (C1 F5, capacity-ux: RUN-b-633 is
  * DLV-b-7's, superseded, and read "landed as PR #284" from DLV-b-108). It answers from that event on (claim-orphan's guard, here once) and only
  * up to the next stage's done after a merge: a PR opened before r's done, or merged for a later stage, is another stage's.
- * gone: git has r's commits on no branch (reset, or rewritten before the merge). A later run's deliverable then answers only when a later run of
+ * scan: git's line of r (branches.json runs), null = none. Its commits on no branch (gone: reset, or rewritten before the merge): a later run's deliverable then answers only when a later run of
  * r's own stage ended done (runs: the lane's) - another stage's merge does not carry commits somebody threw away; a ruling on it (dropped,
- * superseded) stands for them all.
+ * superseded) stands for them all. Its commits on main: a later run's deliverable that is not merged has nothing to say of them.
  * A MERGE run is named by no create / done but by the `pr` event of the PR it opened: that deliverable is its own. The nearest later run's answered, the next stage's: 56 of the 65
- * merge runs of one project that opened a PR showed another one, or none (22 December).
+ * merge runs of one project that opened a PR showed another one, or none (22 December). It answers for the stopped build before it too: "no pull request, no run - open a pull
+ * request, or drop them" stood for 230 min over the commits of PR #75, open and merging by itself (2 December).
  * The lane rows (lanestate.mjs whereOf) and the Runs page (closure.mjs runClosure) both ask here: each had its own reading, and 446 of 2,180 runs
  * read "landed" on one page and "not checked against git yet" on the other (22 December).
  * -> { d, own: it names r itself, merged, reverted (events | null; reverted: after that merge; a merge the owner ruled still open is none), pr: { n, url } (nulls: none),
  *  opened: { n, url } of the PR opened for r's own round, before the next stage's done | null, dropped: 'drop' | 'supersede' event | null } | null */
-export function answerOf(r, dlvs, { gone = false, runs = [] } = {}) {
-  const found = answering(r, dlvs);
+export function answerOf(r, dlvs, { scan = null, runs = [] } = {}) {
+  const found = answering(r, dlvs, runs), on = scan?.on_main;
   if (!found) return null;
   const { d, at, own } = found, dropped = { dropped: lastEv(d, ['drop']), superseded: lastEv(d, ['supersede']) }[d.state] ?? null;
-  if (gone && !own && !dropped && !runs.some(x => idNum(x.id) > idNum(r.id) && x.data?.stage === r.data?.stage && x.end?.outcome === 'done')) return null;
+  if (on === 'gone' && !own && !dropped && !runs.some(x => idNum(x.id) > idNum(r.id) && x.data?.stage === r.data?.stage && x.end?.outcome === 'done')) return null;
   const round = roundIn(d.history.slice(at)), { merged } = round, rv = round.evs.findLast(h => h.ev === 'revert');
+  if (on === 'yes' && !own && !dropped && !merged) return null;
   return { d, own, merged, reverted: merged && rv && Date.parse(rv.ts) > Date.parse(merged.ts) ? rv : null, ...roundPrs(round), dropped };
 }
 

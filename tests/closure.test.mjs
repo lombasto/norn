@@ -165,6 +165,15 @@ test('its deliverable answers for a run whose commits the scan finds on no branc
   assert.deepEqual([c.state, c.words], ['closed', 'landed as PR #9 (its branch was rewritten before the merge)'], 'a later run of its own stage took them there');
 });
 
+// 2 December: RUN-555, the merge run after the stopped RUN-532, opened PR #75 for its commits, and RUN-532 read "no pull request, no run - open a pull request, or drop them" for 230 min
+test('a stopped run whose merge run opened the pull request: that one is open for its commits, until another build ran between them', () => {
+  const r = run('RUN-70', { review: acted }), m = run('RUN-72', { stage: 'MERGE', outcome: 'done' }), f = facts({ 'RUN-70': { own: 2, on_main: 'no', how: null, took: null, reachable: true } });
+  const d = dl('DLV-1', 'open', 'RUN-60', [later(1, 'merged', { how: 'pr', pr: 74 }), later(2, 'pr', { run: 'RUN-72', number: 75, url: 'https://example.test/pull/75' })]);
+  const says = (...more) => { const c = close(r, { items: items(r, m, ...more), facts: f, dlvs: [d] }); return [c.state, c.words]; };
+  assert.deepEqual(says(), ['carried', '2 commits not on main: pull request #75 is open for them']);
+  assert.deepEqual(says(run('RUN-71', { stage: 'S2', outcome: 'done' })), ['off-main', '2 commits not on main: no pull request, no run - open a pull request, or drop them'], 'the merge run was for RUN-71');
+});
+
 // 366 of the 366 DONE runs whose own diff had files got a deliverable, at most 166 s after their end; 41 changed nothing (both projects, to 22 December)
 test('until a scan has read a done run its own end speaks: nothing changed made no commit, a change is a delivery on its way for 5 min, then not checked', () => {
   const r = (files, head = files ? H : B) => { const x = run('RUN-9', { outcome: 'done', head }); x.end.own_diff = { files }; return x; }, at = m => Date.parse(AT) + m * 60e3;

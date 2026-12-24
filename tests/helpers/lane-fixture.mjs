@@ -91,7 +91,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     answer: (q, choice, h = -0.5) => rec({ kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice, text: `${choice}, please`, via: 'dashboard' } }, h),
     dlv: (lane, r, { h = -9, branch = `norn/b/${lane}` } = {}) => rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', run: r, delivers: lane } }, h).id,
     done: (d, r, h, tip = 'def5678') => dlvEv('done', d, { run: r, tip }, h),
-    pr: (d, n, h = -8) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n }, h),
+    /** PR #n opened: by the tick, or by the run named (a merge run) */
+    pr: (d, n, h = -8, by = null) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n, ...(by ? { run: by } : {}) }, h),
     merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h),
     /** merged by git with no PR (the tick's latch: how git, and the branch's own last commit as the merge commit), a deliverable ruled dropped, one superseded by another */
     mergedGit: (d, commit, h = -6) => dlvEv('merged', d, { how: 'git', tip: commit, merge_commit: commit }, h),

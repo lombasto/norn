@@ -276,7 +276,7 @@ function whereOf(r, s, self = false) {
   const maker = self && none && r.data?.stage && !carries(r.data.stage) ? s.runs.findLast(x => x.data?.stage === r.data.stage && idNum(x.id) < idNum(r.id) && s.git.runs[x.id]?.own) : null;
   if (maker) return { ...whereOf(maker, s, true), made_by: maker.id };
   // then the deliverable that answers for it (dlvmerge.mjs answerOf, the one rule: the Runs page's closure asks it too)
-  const a = self && none ? null : answerOf(r, s.dlvs, { gone: g?.on_main === 'gone', runs: s.runs });
+  const a = self && none ? null : answerOf(r, s.dlvs, { scan: g, runs: s.runs });
   if (a) {
     const { d, merged: m, reverted: rv } = a, by = m ? tookBy(m, g, r) : null;
     // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
