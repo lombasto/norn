@@ -164,7 +164,7 @@ function indexOf(world) {
   // the other homes' copies by lane (records.mjs copyItems has put each one's lane in this home's form: a/x)
   for (const [h, a] of Object.entries(world.away || {})) for (const k of ['runs', 'dlvs']) for (const x of a[k] || []) {
     laneStateCounts.scans++;
-    ix.copied.set(h, Math.max(ix.copied.get(h) ?? 0, ts(x.updated)));   // the newest record of that home this machine holds
+    ix.copied.set(h, Math.max(ix.copied.get(h) ?? 0, ts(x.updated)));   // the newest change of a run or a deliverable of that home this machine holds
     if (x.data?.lane) (ix.away.get(x.data.lane) ?? ix.away.set(x.data.lane, { runs: [], dlvs: [] }).get(x.data.lane))[k].push(x);
   }
   return ix;
@@ -225,7 +225,7 @@ function waitOn(world, ix, id) {
 }
 /** world (PLAN 2.1), lane name -> the one lane's slice: its record, runs oldest first, deliverables, the git / queue / live facts of its
  *  runs, the PR rows of its deliverables, the merge queue's word on their branches (mq), its questions, another home's copies of its runs and deliverables (away, their git lines too; mine: this home's runs on the lane
- *  of the same name; copied: that home's newest record here), the tick's archive
+ *  of the same name; copied: the newest change of its runs and deliverables here), the tick's archive
  *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none), the auth episodes (world.auth: authguard.mjs
  *  readAuth - LC2: an open one words a run that ended auth); a source the caller did not read stays null.
  *  ix: the world's index, when the caller asks for many lanes; waits: what its queued runs and its finished work wait for (waitsOf), of a lane that is only waited for (queued false) its finished work alone */
@@ -561,8 +561,8 @@ function away(c) {
   const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
   const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), here = live.length ? null : wentOnHere(c, last);
   if (here) return here;
-  // what that home is to move rests on this machine's copy of its records: once that is a day old the line says how old, and until then it can change
-  const age = () => { const old = !!s.copied && now - s.copied > D; if (s.copied && !old) c.until.push(s.copied + D); return old ? ` (home ${h}'s newest record here: ${dayWord(s.copied)})` : ''; };
+  // what that home is to move rests on this machine's copy of its runs and deliverables: once none of them has changed for a day the line says since when, and until then it can change
+  const age = () => { const old = !!s.copied && now - s.copied > D; if (s.copied && !old) c.until.push(s.copied + D); return old ? ` (no run or delivery has moved there since ${dayWord(s.copied)})` : ''; };
   for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age()}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);
   const on = landedThere(a, s.git);
