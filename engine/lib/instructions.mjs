@@ -36,7 +36,7 @@ import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { tokensOf, TOKEN_METHOD } from './tokens.mjs';
-import { localDay, localMidnight } from './clock.mjs';
+import { dayWord, localDay, localMidnight, localTime } from './clock.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ENGINE = path.join(HERE, '..');
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -581,7 +581,8 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
 const CONFLICT_CHECKS = new Set([6, 11, 13]);
 const mapState = (r, conflict) => (r.generated && !['ok', 'same'].includes(r.drift) ? 'generated-stale' : conflict.has(fwd(r.path).toLowerCase()) ? 'conflict' : r.stale ? 'stale' : 'fresh');
 /** { files, open, by_severity, fixed, since, memory { role: on | off } }; remember: keep the scan's finding keys in <state>/instructions-scan.json
- * (a cache, not a record): "fixed" = the keys of the last scan that changed and are gone now */
+ * (a cache, not a record), written when they changed. fixed = how many of the findings before the last change are gone now, since = the scan that
+ * first had those (null: no change seen yet) - days ago, while the last scan is minutes old */
 function managedLine(p, v, { remember, now }) {
   const keys = [...new Set(v.findings.map(f => f.id))].sort(), sev = {};
   for (const f of v.findings) sev[f.severity] = (sev[f.severity] || 0) + 1;
@@ -614,7 +615,7 @@ export function formatInstructions(v) {
     `(${v.method})`, '', ...formatMeasured(v.measured), ...formatDropped(v.suggest), ...table, '', 'Standing context per role from the files alone (tokens one session of it loads before any work):',
     ...v.standing.map(s => `  ${s.label.padEnd(32)} ${k(s.tokens).padStart(8)}   ${s.sessions} session(s) today`), '',
     `Hints (${v.hints.length}, read-only - nothing is edited):`, ...v.hints.map(h => `  ${h.kind.padEnd(16)} ${h.places.map(placeText).join(', ')}  ${h.text}`), '',
-    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open, ${v.managed.fixed} fixed since the last scan; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}`).join(', ')}`] : []),
+    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open${v.managed.since ? `, ${v.managed.fixed} fixed since ${dayWord(v.managed.since)} ${localTime(v.managed.since)}` : ''}; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}`).join(', ')}`] : []),
     ...(v.findings || []).map(f => `  C${String(f.check).padEnd(3)} ${f.severity.padEnd(6)} ${f.places.map(placeText).join(', ')}  ${f.why}  -> ${f.fix.action}`)].join('\n');
 }
 

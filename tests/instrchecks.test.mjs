@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { discover, matches, instructionsView, sessionsOn, harnessRows } from '../engine/lib/instructions.mjs';
+import { discover, matches, instructionsView, formatInstructions, sessionsOn, harnessRows } from '../engine/lib/instructions.mjs';
 import { staticChecks, CHECKS, memoryDir } from '../engine/lib/instrchecks.mjs';
 import { memoryOf, MEMORY_DEFAULT, memoryEnv, launchParts } from '../engine/lib/launchpolicy.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
@@ -15,6 +15,7 @@ import { MORE } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { TIERS } from '../engine/lib/advisory.mjs';
 
+process.env.TZ = 'UTC';   // the managed line says local time: pin the zone these expectations are written in
 after(cleanTmp);
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
 const fwd = p => p.replace(/\\/g, '/');
@@ -189,14 +190,14 @@ test('check 23 sits on the adapter that holds the rules, at its family line (bug
   assert.match(by(f, 23).find(x => /Claude Code/.test(x.why)).places[0].file, /harness\/claude\.mjs$/);
 });
 
-test('Context (the checks page, Per file) shows findings in place (severity chips, counts, fix) and the managed line; fixed since last scan', () => {
+test('Context (the checks page, Per file) shows findings in place (severity chips, counts, fix) and the managed line: how many of the findings before the last change are gone, and since when', () => {
   const { p, home, repo } = fx();
-  const v = instructionsView(p, { home, git: false, standing: null, remember: true });
+  const scan = at => instructionsView(p, { home, git: false, standing: null, remember: true, now: Date.parse(at) }), v = scan('2026-11-14T10:00:00Z');
   assert.ok(v.findings.length > 10 && v.managed.files === v.rows.length);
   assert.equal(v.managed.memory.worker, 'off');
   const html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');   // META-UX-BUILD S4: the checks page + Per file
   assert.match(html, /id="ins-managed"/);
-  assert.match(html, /files scanned/);
+  assert.match(html, /files scanned/); assert.doesNotMatch(html, /fixed since/, 'the first scan has nothing to compare with');
   assert.match(html, /memory loaded by/);
   assert.match(html, /chip bad">high/);
   assert.match(html, /id="ins-findings"/);
@@ -211,8 +212,13 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
   assert.match(html, new RegExp(`id="ins-row-${r1.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${r1.findings} finding`));
   assert.ok(html.includes(v.findings[0].fix.action.slice(0, 20).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')));
   fs.writeFileSync(path.join(repo, 'AGENTS.md'), '# Agents\nRun the tests.\n');
-  const v2 = instructionsView(p, { home, git: false, standing: null, remember: true });
+  const v2 = scan('2026-11-20T10:00:00Z'), v3 = scan('2026-12-01T10:00:00Z');   // v3: nothing changed since v2
   assert.ok(v2.managed.fixed > 0 && v2.managed.open < v.managed.open);
+  // "2 fixed since the last scan (2026-12-08 18:11Z)" stood on a page whose last scan was minutes old: the time is that of the findings compared with
+  for (const x of [v2, v3]) {
+    assert.match(renderTab('context', { ...x, sub: 'checks' }, {}), new RegExp(` · ${x.managed.fixed} fixed since (?:2026-)?11-14 10:00 · memory loaded by `));
+    assert.match(formatInstructions(x), new RegExp(`findings open, ${x.managed.fixed} fixed since 14 Nov 10:00; memory: `));
+  }
 });
 
 // META-TEND P1-VISUAL (REPORT 5.3 views 2, 3, 5): the shared stack / bars widgets and the three pictures on real view data

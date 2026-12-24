@@ -10,7 +10,7 @@ import { insViewFile } from './ctxitems.mjs';
 
 /** one scan -> { at, hash, v, paras: [[row id, paragraphs]], ages: [[row id, lineAges runs]] }; written to the state (tmp + rename; a read-only state keeps none) */
 export function insScan({ project, machine = null, budget = {}, home = '' }) {
-  const v = instructionsView(project, { machine: machine?.claude ? machine : null, budget, home, remember: true });   // META-PRACTICE-P1: findings fixed since the last scan
+  const v = instructionsView(project, { machine: machine?.claude ? machine : null, budget, home, remember: true });   // remember: the scan's findings are kept, the next one counts those that are gone
   const paras = [...v.paras], ages = [...v.ages], content = JSON.stringify({ v, paras, ages }), at = new Date().toISOString();
   const h = createHash('sha256').update(content).digest('hex');
   if (project.state) {
