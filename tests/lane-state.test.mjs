@@ -837,12 +837,13 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
   assert.deepEqual([2, 8, -1].map(h => { const st = due(h); return [st.facts.find(f => f.key === 'rule').words, stateLine(st).split(' - ')[1], st.valid_until == null ? null : (Date.parse(st.valid_until) - NOW) / H]; }),
     [['the lane archives today at 20:00', 'Norn archives it today at 20:00', 2], ['the lane archives in 1 day (4 Dec)', 'Norn archives it in 1 day (4 Dec)', 6], ['the lane archives at the next tick', 'Norn archives it at the next tick', null]]);
   // ... on the reader's calendar: 02:00Z on 4 December is 20:00 on the 3rd in UTC-6 (23 December: "today at 07:58Z" stood there for 01:58 the next morning), and
-  // so is the day a lane was archived
+  // so is the day a lane was archived. Its line gives the whole recorded reason ("... archived 7 d after its end (policy.done_lanes.archive_days) ..." stood on 137 rows) and names who did it as every other line does
   process.env.TZ = 'America/Chicago';
   try {
     assert.deepEqual([8, 14].map(h => stateLine(due(h)).split(' - ')[1]), ['Norn archives it today at 20:00', 'Norn archives it in 1 day (4 Dec)']);
-    const gone = laneFixture(b => { b.lane('x'); record(b.state, { kind: 'lane', ev: 'archive', id: 'L:x', by: 'tick', data: { why: 'done' } }, { views: false, now: () => new Date('2026-12-03T01:01:50Z') }); });
-    assert.match(laneState(laneSnap(gone.world, 'x')).reason, /^Archived 2026-12-02 by tick: /);
+    const why = 'created by check-in RUN-9, which ended with no run on it (its work went to another lane or nowhere) - by the tick';
+    const gone = by => laneFixture(b => { b.lane('x'); record(b.state, { kind: 'lane', ev: 'archive', id: 'L:x', by, data: { why } }, { views: false, now: () => new Date('2026-12-03T01:01:50Z') }); });
+    assert.deepEqual(['tick', 'checkin', 'owner'].map(by => laneState(laneSnap(gone(by).world, 'x')).reason), ['Norn', 'the check-in', 'you'].map(who => `Archived 2026-12-02 by ${who}: ${why}`));
   } finally { process.env.TZ = 'UTC'; }
   // F5: an older run whose own deliverable is neither merged, dropped nor superseded keeps the lane idle - a later deliverable's merge is not its
   const two = laneState(laneSnap(laneFixture(b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); b.dlv('x', r1, { h: -69 });

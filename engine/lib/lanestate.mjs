@@ -482,7 +482,7 @@ export function laneState(s) {
     return { lane: s.lane, home: s.home, state, reason: ask ? `${reason}; ${ask.id} "${ask.data?.title ?? ''}" is open` : reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: needs ? 'needs' : group,
       since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? new Date(Math.min(...due)).toISOString() : null, ...(halt ? { halt: { id: halt.id, title: halt.data?.title ?? '' } } : {}) };
   };
-  if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', `Archived ${localDay(a.ts)} by ${a.by}: ${whyOf(a.data?.why)}`, 'nobody', a.ts); }
+  if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', LANE_WORDS.set(`Archived ${localDay(a.ts)}`, byNorn(byWho(a.by)), null, a.data?.why), 'nobody', a.ts); }
   return !r ? noRun(c) : r.state === 'running' ? running(c) : r.state === 'queued' ? queued(c) : ended(c);
 }
 

@@ -108,7 +108,7 @@ test('check 3 over the server: each /api/lanes row\'s st is laneState over the s
       parkd: ['parked', 'the controller', 'parked', []], gone: ['archived', 'nobody', 'archived', []], mine: ['waits-you', 'you', 'needs', ['answer']] });
     assert.equal(by('fresh').st.reason, 'No run yet'); assert.equal(by('parkd').st.reason, 'Parked by the controller: owner call');
     assert.match(by('seabed').st.reason, /^RUN-1 stopped: red test; /); assert.equal(by('mine').st.reason, `Waits for you: ${q} "which door"`);
-    assert.match(by('gone').st.reason, /^Archived \d{4}-\d\d-\d\d by controller: no reason given$/);
+    assert.match(by('gone').st.reason, /^Archived \d{4}-\d\d-\d\d by the controller: no reason given$/);
     for (const l of rows) { assert.equal(l.line, stateLine(l.st), l.name); assert.equal(l.run, l.st.run, l.name); for (const k of GONE) assert.ok(!(k in l), `${l.name} has no ${k}`); }
   } finally { await f.done(); }
 });
