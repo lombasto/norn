@@ -111,11 +111,12 @@ const STATE_NOTE = /still connecting|not yet connected|failed to connect|needs? 
 function classify(s, role) {
   const t = s.trimStart();
   if (t.startsWith('<system-reminder>')) {
-    const body = t.replace('<system-reminder>', '');
-    if (/Codebase and user instructions are shown below/.test(t)) {
+    // the memory is one of the instruction files; Claude Code sends it in a reminder of its own since 2.1.348
+    const body = t.replace('<system-reminder>', ''), own = body.trimStart().startsWith('Auto-memory is shown below');
+    if (own || /Codebase and user instructions are shown below/.test(t)) {
       return t.split(/(?=^Contents of .+ \()/m).map(p => {
         const m = p.match(/^Contents of (.+?) \(/);
-        return m ? seg(isMemory(m[1]) ? 'memory' : 'claude_md', 'instruction file', m[1], p, { fixed: true }) : seg('claude_md', 'prompt part', 'instructions header', p);
+        return m ? seg(isMemory(m[1]) ? 'memory' : 'claude_md', 'instruction file', m[1], p, { fixed: true }) : own ? seg('memory', 'prompt part', 'memory header', p) : seg('claude_md', 'prompt part', 'instructions header', p);
       });
     }
     if (/The following skills are available/.test(t)) return skillLines(s);
@@ -256,7 +257,7 @@ export const setHash = set => createHash('sha256').update(JSON.stringify([set.me
 export const ctxStoreDir = state => path.join(state, 'context-items');
 /** the record format: 2 = S3 (calls by item + the cost of one standing token); 3 = S4 (DEC-b-236: one item per tool loaded up front -
  *  an older record's set holds them as one block, so its run is measured once more); 4 = the files a run got when it first read in their
- *  folder (nested) */
+ *  folder (nested), and MEMORY.md an instruction file also when it came in a reminder of its own */
 export const STORE_V = 4;
 /** state -> { runs: Map(run id -> record), set(hash) -> set | null, put(record, set|null) }; a read-only state keeps nothing */
 export function openStore(state) {

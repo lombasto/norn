@@ -99,6 +99,16 @@ test('items: every kind of PLAN 2.2 is an item with a name and a source; the ite
   for (const t of ['q'.repeat(50), 'c'.repeat(50), 'h'.repeat(50), 'start.sh', 'Fast search']) assert.ok(!json.includes(t), `no text: ${t.slice(0, 12)}`);
 });
 
+test('items: the memory is an instruction file also in a reminder of its own (as Claude Code sends it since 2.1.348)', () => {
+  const h = homeWith(), hd = head(h), c = hd.messages[0].content, all = c[0].text, at = all.indexOf(`Contents of ${path.join(h.home, '.claude', 'projects')}`), inventory = inventoryOf(h.home);
+  c.splice(0, 1, { type: 'text', text: all.slice(0, at) + '</system-reminder>\n' }, { type: 'text', text: '<system-reminder>\nAuto-memory is shown below.\n\n' + all.slice(at) });
+  const set = itemsOf(hd, { inventory }), was = itemsOf(head(h), { inventory }), files = s => s.items.filter(x => x.kind === 'instruction file').map(x => [x.name, x.source, x.part]);
+  assert.deepEqual(files(set), files(was), 'the same four files, wherever the memory rides');
+  assert.deepEqual(set.items.filter(x => x.part === 'memory').map(x => [x.kind, path.basename(x.name)]), [['prompt part', 'memory header'], ['instruction file', 'MEMORY.md']]);
+  assert.ok(!set.items.some(x => /Auto-memory/.test(x.name)), 'not a reminder of the harness');
+  assert.equal(tokensFor(set, 22002).reduce((n, x) => n + x.tokens, 0), 22002);
+});
+
 test('items: the agent types are items when their list shares one reminder with the deferred tools (as Claude Code 2.1.3xx sends it)', () => {
   const h = homeWith(), hd = head(h), sys = hd.messages[1].content[0];
   sys.text = sys.text.replace(DEFERRED + AGENTS, DEFERRED.replace('</system-reminder>\n', '') + AGENTS.replace('<system-reminder>\n', ''));
