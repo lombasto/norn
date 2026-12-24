@@ -7,7 +7,7 @@ import path from 'node:path';
 import { existsS, readText, readJsonS, readdirA, statS, prime } from '../../lib/fsnap.mjs';
 import { placeFiles } from '../../lib/advisory.mjs';
 import { HOOK_RULES, hookRules } from '../../lib/scope.mjs';
-import { slopLogs } from '../../lib/slop/host.mjs';
+import { slopLogs, breakChecks } from '../../lib/slop/host.mjs';
 import { logRows } from '../../lib/slop/store.mjs';
 import { firedOf } from '../../lib/slop/homes.mjs';
 import { registerDraftCard, registerDraftFile, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
@@ -47,10 +47,11 @@ export default cx => {
   }
   const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what])), HOOK_FIXED = Object.keys(HOOK_RULES).filter(id => !HOOK_RULES[id].policy);
   // doc-findings-view H4b: a PH- row's words are its file's explain (a file that does not load: the kind's words; the hook refuses naming it);
-  // what a check stopped or found, and when last: the refusals and the stored slop checks, both logs followed in memory
+  // what a check stopped or found, and when last: the refusals and the stored slop checks, both logs followed in memory. The checks as the ledger
+  // counts them (breakChecks: without what came to main as it was): one rule had 97 here and 11 on Docs > Rules
   const ownWhat = p => { try { return Object.fromEntries(hookRules(p.project_dir).map(r => [r.id, r.explain])); } catch { return {}; /* see above */ } };
   async function guarantorsAt(p, v) {
-    const [refusals, [checks]] = await Promise.all([refusedOf(p), logRows(slopLogs(p.state).slice(0, 1))]);
+    const [refusals, [rows]] = await Promise.all([refusedOf(p), logRows(slopLogs(p.state).slice(0, 1))]), checks = breakChecks(p.state, { checks: rows, facts: cx.use('lanes').worldOf(p) });
     return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, fired: firedOf({ refusals, checks }), fixed: HOOK_FIXED }).guarantors;
   }
   async function docsAt(p, url) {

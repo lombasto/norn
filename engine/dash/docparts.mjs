@@ -170,9 +170,9 @@ const stopsOf = x => {
   return x.state === 'off' && x.kind === 'slop' ? 'nothing while off' : `nothing while ${x.state === 'watch' ? 'in watch' : 'off'}; when on: ${w}`;
 };
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, mode?, state (guarantorState), to (the switch: null =
- *  none), rules (ids, BACKS_CAP), n, stopped / would (what it stopped and would have stopped in 30 days, a slop rule's findings; null: it leaves
- *  no record), last (the newest of them), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory -
- *  is a row with that mark) }. o: { what (a hook id's words: HOOK_RULES' what, a PH- file's explain), fired (homes.mjs firedOf), fixed (hook ids
+ *  none), rules (ids, BACKS_CAP), n, stopped / would (what it stopped and would have stopped in 30 days, a slop rule's breaks and a watching
+ *  one's findings; null: it leaves no record), last (the newest of them), unexplained? }] (each check once; a check no rule explains - the
+ *  enforcement-unexplained advisory - is a row with that mark) }. o: { what (a hook id's words: HOOK_RULES' what, a PH- file's explain), fired (homes.mjs firedOf), fixed (hook ids
  *  with no switch) } */
 export function guarantorsPart(v, { what = {}, fired = new Map(), fixed = [] } = {}) {
   const m = new Map();

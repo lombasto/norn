@@ -237,25 +237,29 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
 });
 
 // every row said "last fired: not measured", and a hook that had stopped 25 commands said "none in 30 days": the scope refusals and the stored slop
-// checks hold both numbers
+// checks hold both numbers. K2: a finding that came to main as it was is none, as on Docs > Rules (one rule's check said 97 here and 11 there)
 test('Guarantors: what a check stopped or found in 30 days and when last, from the refusals and the stored checks; "not measured" only for one that leaves no record', async () => {
   const f = await fixture({ dash: { insTtlMs: 864e5 } });
   try {
     const now = Date.now(), ago = d => new Date(now - d * 864e5).toISOString(), lines = (file, xs) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, xs.map(x => JSON.stringify(x) + '\n').join('')); };
     const at = { path: 'C:/p/CLAUDE.md', line: 3, row: 'r-root', kind: 'repo' }, rule = (kind, id, x = { on: true }) => ({ id: `D-${id}`, text: id, home: at, homes: [at], enforcement: { kind, target: id }, repeats: 0, state: 'enforced',
       register: { class: 'mechanical', guarantor: { kind, ids: [id] }, how: null, on: !!x.on, ids: [{ id, on: false, gone: false, ...x }] } });
-    const v = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: [rule('hook', 'H-tests-direct'), rule('hook', 'H-full-suite'), rule('hook', 'PH-own', { mode: 'watch' }), rule('slop', 'K16'), rule('test', 'tests/x.test.mjs')] } };
+    const v = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: [rule('hook', 'H-tests-direct'), rule('hook', 'H-full-suite'), rule('hook', 'PH-own', { mode: 'watch' }), rule('slop', 'K16'), rule('slop', 'K2'), rule('slop', 'K22', { mode: 'watch' }), rule('test', 'tests/x.test.mjs')] } };
     fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ v, paras: [], ages: [], at: ago(0), hash: 'h' }));
     const no = (rule, d, x = {}) => ({ at: ago(d), run: 'RUN-7', lane: 'gen', tool: 'Bash', target: 'node --test', rule, why: 'x', ...x });
     lines(refusalsFile(f.pa.state), [no('H-tests-direct', 40), no('H-tests-direct', 12), no('PH-own', 5, { watch: true }), no('H-tests-direct', 3), no(undefined, 1)]);
     const check = (d, ...fps) => ({ branch: 'norn/a/gen', lane: 'gen', run: 'RUN-8', at: ago(d), findings: fps.map(fp => ({ rule: 'K16/shim', level: 'BLOCK', fp, new: true })) });
-    lines(slopLogs(f.pa.state)[0], [check(9, 'one'), check(8, 'one', 'two'), check(2, 'one')]);
+    const landed = (d, ...fps) => ({ ...check(d), branch: 'feat/landed', findings: [...fps.map(fp => ({ rule: 'K2', level: 'BLOCK', fp, new: true })), { rule: 'K22', level: 'BLOCK', fp: 'seen', new: true, shadow: true }] });
+    lines(slopLogs(f.pa.state)[0], [check(9, 'one'), landed(9, 'fixed', 'in-1', 'in-2'), check(8, 'one', 'two'), landed(7, 'in-1', 'in-2'), check(2, 'one')]);
+    fs.writeFileSync(path.join(f.pa.state, 'branches.json'), JSON.stringify({ at: ago(1), refs: [{ name: 'feat/landed', merged: true }] }));
     const html = renderTab('docs', { ...docsList({ v }), sub: 'guarantors', ...(await f.get('/api/docs?project=kestrel&part=guarantors')).data }, { now });
     const said = id => { const tr = html.split('<tr class="dguar"').find(x => x.includes(`>${id}</span>`)), cell = k => tr.match(new RegExp(`data-k="${k}">([^]*?)</td>`))?.[1].replace(/<[^>]+>/g, ''); return [cell('stopped'), cell('last fired')]; };
     assert.deepEqual(said('H-tests-direct'), ['stopped 2 in 30 days', fmtTime(ago(3), now)]);
     assert.deepEqual(said('H-full-suite'), ['none in 30 days', 'none in 30 days']);
     assert.deepEqual(said('PH-own'), ['would have stopped 1 in 30 days', fmtTime(ago(5), now)]);
-    assert.deepEqual(said('K16'), ['2 new findings in 30 days', fmtTime(ago(8), now)], 'a finding seen again counts once');
+    assert.deepEqual(said('K16'), ['2 breaks in 30 days', fmtTime(ago(8), now)], 'a finding seen again counts once');
+    assert.deepEqual(said('K2'), ['1 break in 30 days', fmtTime(ago(9), now)], 'the two that came to main as they were stopped nobody');
+    assert.deepEqual(said('K22'), ['1 new finding in 30 days', fmtTime(ago(9), now)], 'a watching rule holds nothing: what it found came to main, and still counts');
     assert.deepEqual(said('tests/x.test.mjs'), ['not measured', 'not measured']);
   } finally { await f.done(); }
 });

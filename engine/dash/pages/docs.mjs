@@ -83,12 +83,12 @@ function docsRules(d, want) {
    ${P.n > P.rules.length ? `<p class="small mute" style="padding:0 12px">showing ${int(P.rules.length)} of ${int(P.n)} rules</p>` : ''}</div>`;
 }
 // Guarantors: every check that backs a rule, once - what it stops, who it binds, its state (on / watch / off / gone), the rules it backs, what
-// it stopped (a watching hook: would have stopped) or found (a slop rule) in 30 days and when last; a test or a CI job leaves no record: not
-// measured. A check no rule explains is a row with that mark. H4b: its switch (data-act guarantor-switch: POST /api/guarantor, the owner's
-// why asked first); off is watch for a PH- rule, so it keeps measuring.
+// it stopped (a watching hook: would have stopped) or a slop rule's breaks, as Rules counts them (a watching one: its new findings), in 30 days
+// and when last; a test or a CI job leaves no record: not measured. A check no rule explains is a row with that mark. H4b: its switch (data-act
+// guarantor-switch: POST /api/guarantor, the owner's why asked first); off is watch for a PH- rule, so it keeps measuring.
 const G_CHIP = { on: 'ok', watch: 'warn', off: 'idle', gone: 'bad' };
 const G_NONE = 'none in 30 days';
-const stoppedOf = g => { const said = g.kind === 'slop' ? [g.stopped + g.would && plural(g.stopped + g.would, 'new finding')] : [g.stopped && `stopped ${int(g.stopped)}`, g.would && `would have stopped ${int(g.would)}`];
+const stoppedOf = g => { const said = g.kind === 'slop' ? [g.stopped && plural(g.stopped, 'break'), g.would && plural(g.would, 'new finding')] : [g.stopped && `stopped ${int(g.stopped)}`, g.would && `would have stopped ${int(g.would)}`];
   return said.some(Boolean) ? `${said.filter(Boolean).join(', ')} in 30 days` : `<span class="mute">${g.stopped === null ? NOT_MEASURED : G_NONE}</span>`; };
 const SWITCH_THEN = { watch: '; it keeps recording what it would have stopped', off: '; off, it records nothing' };
 const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${SWITCH_THEN[g.to] ?? ''}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');

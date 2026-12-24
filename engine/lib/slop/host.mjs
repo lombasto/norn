@@ -84,7 +84,7 @@ export function openHolds(state, { facts = null, now = Date.now() } = {}) {
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
 export const slopChecks = state => jsonLines(readText(checksFile(state)));
 const lastChecks = checks => { const last = new Map(); for (const c of checks) if (c.branch) last.set(c.branch, c); return last; };
-const blocksOf = c => c.findings.filter(f => f.level === 'BLOCK').map(f => f.fp);
+const blocksOf = c => c.findings.filter(f => f.level === 'BLOCK' && !f.shadow).map(f => f.fp);   // what held the merge: a rule in watch holds nothing
 /** the branches that are over, by their last stored check -> Map(branch -> { how: branchEnd's word, fps: the BLOCK findings it ended with }) */
 function endedChecks(checks, facts) {
   const end = branchEnd(facts), out = new Map();
