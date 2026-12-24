@@ -13,6 +13,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { graphAt, cycles, symbols, callers, references, LOAD_KINDS } from './codegraph.mjs';
 import { readSignals } from './codesignals.mjs';
+import { warnFile } from './codewarn.mjs';
 import { cmp as byPath, r1 } from './codemapgraph.mjs';
 import { testsFor, IMPACT_FILE } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
@@ -24,7 +25,6 @@ import { blobs } from './slop/check.mjs';
 import { classOf } from './slop/classes.mjs';
 import { isJs } from './slop/scan.mjs';
 import { readRank, RANK } from './coderank.mjs';
-import { warnFile } from './codewarn.mjs';
 
 // the one place for the targets' thresholds (the ratchets themselves are measure.mjs's CAPS and FILE_CAP)
 export const TARGET_LIMITS = Object.freeze({
