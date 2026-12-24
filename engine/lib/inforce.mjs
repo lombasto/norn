@@ -1,6 +1,6 @@
 // Which of the owner's orders (directives) still bind. A record leaves the state `active` only when somebody writes done, supersede or revoke, and
 // nobody does so for an order that ends by itself: one with an expiry that has passed, one whose lanes (scope) were all archived after it was given,
-// or a Fix all whose fixer runs are done and decided. On 2026-12-22 that was 38 of one project's 56 active orders, and every check-in read all 56
+// or a Fix all whose fixer runs are done and decided. On 2026-12-22 that was 44 of one project's 56 active orders, and every check-in read all 56
 // as binding. Such an order is over: no reader that tells an agent or the owner what binds lists it. The record stays `active`, so done / supersede
 // / revoke still take it; an order of a lane that is opened again binds again, and so does a Fix all once the owner approves more runs.
 // Pure, and so are its two imports: views.mjs and dupdirs.mjs read it.
