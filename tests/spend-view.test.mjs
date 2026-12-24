@@ -115,6 +115,25 @@ test('Spend: every check-in is counted; its tokens are the measured ones\', and 
   assert.match(words('checkins', rolled([], {}), API), /No check-in in this window\.$/);
 });
 
+// two Claude runs whose transcripts were gone read "0.00 % of your weekly Claude limit" and "0k cache read" beside "not measured 2 runs"
+test('Spend: what Claude runs that nobody measured used is not known, never 0k or 0.00 %; no run in the window is a true 0', () => {
+  const runs = [claudeRun('RUN-1', 2), claudeRun('RUN-2', 30)], scaled = rolled(runs, {}, { usdPerPct: 10 }), bare = rolled(runs, {});
+  for (const p of [scaled, bare]) for (const sub of [null, 'tokens']) assert.doesNotMatch(words(sub, p), /\b0k (cache|input|output)|0\.00 %/, `${sub} ${p.calib.usd_per_pct}`);
+  for (const p of [scaled, bare]) assert.match(words(null, p), / - last 24 h · tokens not known · 1 run - tokens not known · Norn runs · last 7 days 2 runs · last 7 days /);
+  assert.match(words('tokens', scaled), /Weekly share not known: none of these runs was measured the runs Norn started, the last 7 days .* rolling 7 days % of week not known · 2 runs · tokens not known last 24 h % of week not known · 1 run · tokens not known Claude tokens 2 runs · tokens not known Codex tokens 0 runs .* not measured 2 runs /);
+  assert.match(words('tokens', bare), /Weekly share not known: set it in Settings > Usage calibration /, 'no scale: that is the reason');
+  assert.match(words('tokens', bare, API), / Tokens the runs Norn started, the last 7 days rolling 7 days 2 runs · tokens not known last 24 h 1 run · tokens not known Claude tokens 2 runs · tokens not known /);
+  const tick = rolled([claudeRun('RUN-1', 2, 'checkin')], {}, { usdPerPct: 10 });
+  assert.match(words(null, tick), /Check-ins details 1 in 24 h · % of week not known · 0\.1 a day · 60 s each$/);
+  assert.match(words('checkins', tick), /last 24 h 1 check-in · tokens not known .* per check-in, on average tokens not known % of week per day not known$/);
+  const some = rolled([...runs, claudeRun('RUN-3', 3)], { 'RUN-3': [2e6, 0, 0, 0] }, { usdPerPct: 10 });
+  assert.match(words(null, some), / 0\.050 % last 24 h · of the week · 2 runs · 1 not measured /);
+  assert.match(words('tokens', some), /0\.050 % of your weekly Claude limit .* rolling 7 days 0\.050 % of week · 3 runs · 2\.0M cache read · 2 not measured last 24 h 0\.050 % of week · 2 runs · 2\.0M cache read · 1 not measured Claude tokens 3 runs · 2\.0M cache read /);
+  const none = rolled([], {}, { usdPerPct: 10 });
+  assert.match(words(null, none), / 0\.00 % last 24 h · of the week · 0 runs 0\.00 % of the week · Norn runs · last 7 days 0 runs · last 7 days /);
+  assert.match(words('tokens', none), /0\.00 % of your weekly Claude limit .* rolling 7 days 0\.00 % of week · 0 runs · 0k cache read last 24 h 0\.00 % of week · 0 runs · 0k cache read Claude tokens 0 runs · 0k cache read /);
+});
+
 test('Spend: By day says from when its first day counts: the window starts in the middle of it', () => {
   assert.match(words('day', fixed()), /By day the day the run started · from 12-16 20:00 on /);
 });

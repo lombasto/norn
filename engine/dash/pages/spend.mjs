@@ -57,6 +57,9 @@ const weekly = ctx => ctx.strip?.usage?.billing?.type !== 'api';
 const pct2 = n => (fin(n) ? `${n < 0.1 && n > 0 ? n.toFixed(3) : n.toFixed(2)} %` : '-');
 const ofWeek = n => (fin(n) ? `${pct2(n)} of week` : '% of week not known');
 const share = (n, plan) => (plan ? `${ofWeek(n)} · ` : '');   // before the next figure of a line
+const unread = n => (n ? ` · ${n} not measured` : '');   // the runs that a figure in front of it leaves out
+/** x's tokens in words(x), and the out runs they leave out; its sums null = none of its runs was measured: said so, never as 0k */
+const tokWords = (x, words, out) => (fin(x?.cache_read) ? words(x) + unread(out) : 'tokens not known');
 const fmtS = s => (fin(s) ? (s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`) : '-');
 // a row's runs, the live ones named, and how the others ended: the parts add up to the runs (other: a crash, a killed or a nudged run)
 const nRuns = r => `${r.runs}${r.running ? ' ' + chip('running', r.running + ' live') : ''}`;
@@ -99,10 +102,12 @@ const guardStop = (ms = [], stop) => (ms.length ? `weekly${ms.map(x => ` · ${es
 function tiles(p, u) {
   const api = u?.billing?.type === 'api', b = u?.billing || {}, cap = fin(b.cap) && b.cap > 0 ? b.cap : null, t = p.totals, l24 = p.secondary?.last24h, hp = api ? null : p.headline ? p.headline.pct : t.claude.pct;
   const live = (p.rows || []).reduce((n, r) => n + (r.running || 0), 0), wk = spent(p.spend ?? {}, 'week'), out = n => (n ? ` · ${noCost(n)}` : '');
+  const used = (week, read) => (fin(week) ? [pct2(week), 'of the week'] : [mTok(read), fin(read) ? 'cache read' : 'tokens not known']);
+  const [n24, of24] = used(l24?.pct, l24?.cache_read), [nAll, ofAll] = used(hp, t.claude.cache_read);
   const day = api ? { n: $24h(b), label: `last 24 h · every project${cap ? ` · cap ${$usd(cap)}` : ''}${out(b.no_cost_runs)}`, cls: cap && b.usd >= cap ? 'warn' : '' }
-    : { n: fin(l24?.pct) ? pct2(l24.pct) : mTok(l24?.cache_read ?? 0), label: `last 24 h · ${fin(l24?.pct) ? 'of the week' : 'cache read'} · ${plural(l24?.runs ?? 0, 'run')}` };
+    : { n: n24, label: `last 24 h · ${of24} · ${plural(l24?.runs ?? 0, 'run')}${fin(l24?.cache_read) ? unread(l24.unmeasured) : ''}` };
   const total = api && p.spend && !p.spend.error ? { n: wk.n, label: `last 7 days · this project${out(wk.out)}` }
-    : { n: fin(hp) ? pct2(hp) : mTok(t.claude.cache_read), label: `${fin(hp) ? 'of the week' : 'cache read'} · ${p.account ? 'whole account' : 'Norn runs'} · ${winWords(p)}` };
+    : { n: nAll, label: `${ofAll} · ${p.account ? 'whole account' : 'Norn runs'} · ${winWords(p)}` };
   const g = u?.guard, guard = { n: g === 'STOP' ? 'stop' : g === 'ok' ? 'ok' : '-', cls: g === 'STOP' ? 'warn' : g === 'ok' ? 'ok' : '',
     ...(!api && fin(u?.weeklyStopPct) ? { html: `guard · ${fin(u?.weeklyUsed) ? `${u.weeklyUsed.toFixed(1)} %` : '-'} ${guardStop(u.models, u.weeklyStopPct)}` }   // html: the stale chips
       : { label: api ? (cap ? `guard · daily cap ${$usd(cap)}` : 'guard · no daily cap') : 'guard · weekly stop not set' }) };
@@ -115,18 +120,15 @@ function topList(w, project, plan) {
   const top = (w.top || []).map(t => `<li title="${esc(t.why)}"><span class="id" role="button" tabindex="0" data-feed="${esc(t.id)}" data-project="${esc(project)}">${esc(t.id)}</span> <b>${esc(t.lane)}</b> ${esc(t.stage)} ${chip(t.outcome === 'done' ? 'done' : t.state === 'running' ? 'running' : 'idle', t.outcome ?? t.state)} <span class="mono">${plan ? pcA(t.pct) : $usd(t.usd)}</span> · ${mTok(t.cache_read)} cache read</li>`).join('');
   return `<ol id="spend-top" class="small">${top || '<li class="mute">none</li>'}</ol>`;
 }
-const unread = n => (n ? ` · ${n} not measured` : '');   // the runs that a figure in front of it leaves out
-const ckLine = (c, plan) => (c.ticks ? `<b>${int(c.last24h.ticks)}</b> in 24 h · ${share(c.last24h.pct, plan)}${c.ticks_per_day.toFixed(1)} a day · ${fmtS(c.mean_s)} each${plan ? ` · ${pct2(c.pct_per_day)} of the week a day${unread(c.unmeasured)}` : ''}`
+const ckLine = (c, plan) => (c.ticks ? `<b>${int(c.last24h.ticks)}</b> in 24 h · ${share(c.last24h.pct, plan)}${c.ticks_per_day.toFixed(1)} a day · ${fmtS(c.mean_s)} each${plan && fin(c.pct_per_day) ? ` · ${pct2(c.pct_per_day)} of the week a day${unread(c.unmeasured)}` : ''}`
   : '<span class="mute">none in this window</span>');
-/** x's tokens in words(x), and the out runs they leave out; its sums null = none of its runs was measured: said so, never as 0k */
-const tokWords = (x, words, out) => (fin(x?.cache_read) ? words(x) + unread(out) : 'tokens not known');
 function checkinsView(p, plan) {
   const c = p.checkins, l24 = c.last24h;
   return `<section class="card" id="spend-ck"><h2>Check-ins</h2>${c.ticks ? `<div class="kv">
      <span class="mute small">last 24 h</span><div><span class="big">${l24.ticks}</span> check-in${l24.ticks === 1 ? '' : 's'} · ${tokWords(l24, x => `${mTok(x.cache_read)} cache read · ${mTok(x.cache_create)} cache write${plan ? ` · <b>${ofWeek(x.pct)}</b>` : ''}`, l24.unmeasured)}</div>
      <span class="mute small">check-ins per day</span><div><b>${c.ticks_per_day.toFixed(1)}</b> <span class="mute">(${c.ticks} in ${(c.days ?? p.days).toFixed(1)} days)</span> · ${fmtS(c.mean_s)} each on average</div>
      <span class="mute small">per check-in, on average</span><div class="mono">${tokWords(c.per_tick, x => `${mTok(x.cache_read)} cache read · ${mTok(x.cache_create)} cache write · ${int(x.input)} input · ${mTok(x.output)} output${plan ? ` · ${ofWeek(x.pct)}` : ''}`, c.unmeasured)}</div>
-     ${plan ? `<span class="mute small">% of week per day</span><div><b>${pct2(c.pct_per_day)}</b>${unread(c.unmeasured)}</div>` : ''}</div>` : '<div class="small mute">No check-in in this window.</div>'}</section>`;
+     ${plan ? `<span class="mute small">% of week per day</span><div>${fin(c.pct_per_day) ? `<b>${pct2(c.pct_per_day)}</b>${unread(c.unmeasured)}` : 'not known'}</div>` : ''}</div>` : '<div class="small mute">No check-in in this window.</div>'}</section>`;
 }
 // the tokens behind the numbers: the account (every Claude session since the reset) vs the runs Norn started, the rolling and 24 h
 // windows, the four token types, Codex and other providers apart, the scale (list-price $ per 1 % of the week) and what was counted
@@ -140,11 +142,12 @@ function tokensView(p, ctx, u) {
      <span class="mute small">runs Norn started</span><div class="mono">${ofWeek(t.claude.pct)} · ${plural(t.claude.runs, 'run')}</div>
      <span class="mute small">outside runs (interactive)</span><div class="mono"><b>${ofWeek(out.pct)}</b> · ${$usd(out.usd)} at list price${out.split ? ` · hand sessions ${$usd(out.split.hand)} · Norn chat ${$usd(out.split.chat)} · elsewhere ${$usd(out.split.elsewhere)}` : ''}${out.clamped ? ` <span class="small">(reads 0: Norn's runs count ${out.raw_pct.toFixed(2)} % more than the account shows)</span>` : ''}</div>`
     : `<span class="mute small">account: n/a</span><div class="small mute">${rf.running ? 'counting your whole account (the first count reads every Claude session file: minutes)' : 'this provider has no account-wide count'}</div>`;
-  const secRows = sec ? `<span class="mute small">rolling ${sec.rolling.days} days</span><div class="mono" id="spend-rolling">${share(sec.rolling.pct, plan)}${plural(sec.rolling.runs, 'run')} · ${mTok(sec.rolling.cache_read)} cache read</div>
-     <span class="mute small">last 24 h</span><div class="mono" id="spend-24h-tok">${share(sec.last24h.pct, plan)}${plural(sec.last24h.runs, 'run')} · ${mTok(sec.last24h.cache_read)} cache read</div>` : '';
+  const read = s => `${plural(s.runs, 'run')} · ${tokWords(s, x => `${mTok(x.cache_read)} cache read`, s.unmeasured)}`;
+  const secRows = sec ? `<span class="mute small">rolling ${sec.rolling.days} days</span><div class="mono" id="spend-rolling">${share(sec.rolling.pct, plan)}${read(sec.rolling)}</div>
+     <span class="mute small">last 24 h</span><div class="mono" id="spend-24h-tok">${share(sec.last24h.pct, plan)}${read(sec.last24h)}</div>` : '';
   return `${!plan ? `<section class="card" id="spend-burn"><h2>Last 24 h <span class="mute small">API billing, against the daily cap</span></h2>${apiBurn(u.billing)}</section>` : ''}
-   <section class="card" id="spend-summary"><h2>${!plan ? 'Tokens' : fin(hp) ? `<b>${pct2(hp)}</b> of your weekly Claude limit` : 'Weekly share not known: set it in Settings > Usage calibration'} <span class="mute small">${plan && A ? 'your whole Claude account' : 'the runs Norn started'}, ${esc(p.window === 'week' ? `since the weekly reset ${fmtTime(p.since, ctx.now)}` : `the last ${p.days} days`)}${p.next_reset ? ` · next reset ${esc(fmtTime(p.next_reset, ctx.now))}` : ''}${pricedNote(p, ctx)}</span></h2>
-     ${acctRows && `<div class="kv" id="spend-account">${acctRows}</div>`}<div class="kv">${secRows}<span class="mute small">Claude tokens</span><div class="mono">${plural(t.claude.runs, 'run')} · ${mTok(t.claude.cache_read)} cache read · ${mTok(t.claude.cache_create)} cache write · ${mTok(t.claude.input)} input · ${mTok(t.claude.output)} output</div>
+   <section class="card" id="spend-summary"><h2>${!plan ? 'Tokens' : fin(hp) ? `<b>${pct2(hp)}</b> of your weekly Claude limit` : `Weekly share not known: ${fin(k.usd_per_pct) ? 'none of these runs was measured' : 'set it in Settings > Usage calibration'}`} <span class="mute small">${plan && A ? 'your whole Claude account' : 'the runs Norn started'}, ${esc(p.window === 'week' ? `since the weekly reset ${fmtTime(p.since, ctx.now)}` : `the last ${p.days} days`)}${p.next_reset ? ` · next reset ${esc(fmtTime(p.next_reset, ctx.now))}` : ''}${pricedNote(p, ctx)}</span></h2>
+     ${acctRows && `<div class="kv" id="spend-account">${acctRows}</div>`}<div class="kv">${secRows}<span class="mute small">Claude tokens</span><div class="mono">${plural(t.claude.runs, 'run')} · ${tokWords(t.claude, x => `${mTok(x.cache_read)} cache read · ${mTok(x.cache_create)} cache write · ${mTok(x.input)} input · ${mTok(x.output)} output`)}</div>
      <span class="mute small">Codex tokens</span><div class="mono">${planLine(t.codex, 'own plan', plan)}</div>
      <span class="mute small">Antigravity tokens</span><div class="mono">${planLine(t.agy, 'own quota', plan)}</div>
      <span class="mute small">other providers</span><div class="mono">${planLine(t.provider, 'their own plans or your API keys', plan)}</div>

@@ -108,6 +108,13 @@ test('kill criterion: runs and plan % equal costRollup over the same window (cos
   }
 });
 
+// before the first account cache no Claude run is measured: the roll-up said 0.00 % and the table nothing, so "DISAGREE: a second accounting path" stood under it
+test('cvWindow: Claude runs that nobody measured have no plan % on either side: the check agrees', () => {
+  const w = cvWindow([part(fixture())], { ...O, days: 7 });
+  assert.deepEqual([w.totals.plan_pct, w.rollup.plan_pct, w.check.plan_pct], [null, null, true]);
+  assert.match(renderWindow(w), /Totals: 11 runs, plan % - - costRollup 11 runs, - % \(agree\)/);
+});
+
 // usage-context S1d (DEC-b-525): the account cache keeps 10 days, so a Claude run that started before its span is counted "before the price
 // window" - never a $0 or a - row - a row's $ / run is over its priced runs only, and the head line names the window's start and the runs left out
 test('S1d: a run that started before the account cache\'s span is before the price window; $ / run over priced runs; the head line says so', () => {

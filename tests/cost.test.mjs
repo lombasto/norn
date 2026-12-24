@@ -224,6 +224,8 @@ test('costRollup: a CLI that reports no tokens counts under the other providers;
   assert.deepEqual(costRollup(runs.slice(0, 2), o).totals.provider, { runs: 2, tokens: null, unmeasured: 2 });
   for (const x of ['grok', 'claude']) assert.deepEqual([row(x).tokens, row(x).cache_read, row(x).output, row(x).usd, row(x).pct], [null, null, null, null, null], x);
   assert.deepEqual([r.totals.claude.runs, r.secondary.rolling.runs, r.secondary.last24h.runs], [1, 1, 1], 'the crash is one Claude run in every window');
+  for (const s of [r.totals.claude, r.secondary.rolling, r.secondary.last24h]) assert.deepEqual([s.cache_read, s.usd, s.pct], [null, null, null], 'and what it used is not known in any of them');
+  assert.deepEqual([r.totals.claude.tokens, r.headline.pct], [null, null]);
 });
 
 // usage-priced S1 (DEC-a-879): the meter is priced spend, so the % follows the dollars, not the cache reads

@@ -27,8 +27,6 @@ const zero = () => ({ cache_read: 0, cache_create: 0, input: 0, output: 0, think
 const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const add = (a, b) => { for (const k of SUMS) a[k] += b[k]; return a; };
 const sum4 = t => t.cache_read + t.cache_create + t.input + t.output;
-/** s, the sums of n runs of which out were not measured: null where none was (what they used is not known), never 0; no run at all = a true 0 */
-const known = (s, n, out) => (n && out === n ? { ...s, ...Object.fromEntries(SUMS.filter(k => k in s).map(k => [k, null])) } : s);
 
 /** An API usage object (transcript message / CLI final json) on model -> { cache_read, cache_create, input, output, thinking, weighted, usd (list
  *  price, livecost.usageUsd; aggregate: a sum of many calls, so no long-prompt tier) }. thinking (usage-context S7c, PLAN-effort 3.3) is the part
@@ -210,13 +208,13 @@ export function costRollup(items, o = {}) {
   const since = week ? weekStart(resetMs, now) : rollSince, winDays = week ? Math.max((now - since) / DAY, 1 / 24) : days;
   const stats = { bytesRead: 0 }, rows = new Map();
   const ck = { ticks: 0, unmeasured: 0, ...zero(), dur: [], last24h: { ticks: 0, unmeasured: 0, ...zero() } };
-  const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, cache_read: 0, usd: 0 }, last24h: { runs: 0, cache_read: 0, usd: 0 } };
+  const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, unmeasured: 0, cache_read: 0, usd: 0 }, last24h: { runs: 0, unmeasured: 0, cache_read: 0, usd: 0 } };
   for (const r of items.filter(hasRun)) {
     const c = Date.parse(r.created);
     if (!(c >= Math.min(since, rollSince))) continue;
     const d = r.data || {}, u = usageOfRun(r, { ...o, stats });
     if (u.family === 'claude') for (const [s, from] of [[sec.rolling, rollSince], [sec.last24h, now - DAY]]) if (c >= from) {   // secondary rows: Claude spend, rolling N days + 24 h
-      s.runs++; if (u.tokens) { s.cache_read += u.tokens.cache_read; s.usd += u.tokens.usd; }
+      s.runs++; if (u.tokens) { s.cache_read += u.tokens.cache_read; s.usd += u.tokens.usd; } else s.unmeasured++;
     }
     if (!(c >= since)) continue;
     const harness = runHarness(d, r.end) ?? 'unknown';
@@ -238,35 +236,38 @@ export function costRollup(items, o = {}) {
     if (x.unmeasured === x.runs) x.tokens = null;
     if (x.tokens === null || !claudeTranscript(x.harness)) for (const k of SUMS) x[k] = null;
   }
-  const claude = out.filter(x => x.family === 'claude'), tot = add(zero(), claude.reduce((a, x) => add(a, x), zero()));
   const pctOf = usd => (perPct && usd !== null ? usd / perPct : null);
+  /** the sums s of its runs (or ticks), and their share of the week: null, never 0, where none of them was measured; no run at all = a true 0 */
+  const known = s => { const none = s.unmeasured > 0 && s.unmeasured === (s.runs ?? s.ticks);
+    return { ...s, ...(none ? Object.fromEntries(SUMS.filter(k => k in s).map(k => [k, null])) : {}), pct: none ? null : pctOf(s.usd) }; };
+  const claude = out.filter(x => x.family === 'claude'), count = k => claude.reduce((a, x) => a + x[k], 0), tot = known({ runs: count('runs'), unmeasured: count('unmeasured'), ...claude.reduce(add, zero()) });
   for (const x of claude) x.pct = pctOf(x.usd);
   // the runs outside the Claude plan: Codex's, Antigravity's, every other CLI's and provider's; tokens null = none of them was measured
   const plan = is => { const xs = out.filter(x => is(x.family)), sum = k => xs.reduce((a, x) => a + x[k], 0), runs = sum('runs'), unmeasured = sum('unmeasured');
     return { runs, tokens: runs && unmeasured === runs ? null : sum('tokens'), unmeasured }; };
   const per = (s, n) => (n ? { ...Object.fromEntries(SUMS.map(k => [k, s[k] / n])), pct: pctOf(s.usd / n) } : null);
   // account headline (META-OPS-R3): o.account = the provider's account usage since the same reset (readAccountUsage), or none
-  const runsPct = pctOf(tot.usd), A = o.account;
+  const A = o.account;
   let account = null;
   if (A && perPct) {
     const raw = A.usd - tot.usd;
     account = { provider: A.provider, cache_read: A.cache_read, usd: A.usd, messages: A.messages, files: A.files, at: A.at, age_s: A.age_s, pct: A.usd / perPct,
       outside: { usd: Math.max(0, raw), pct: Math.max(0, raw) / perPct, raw_usd: raw, raw_pct: raw / perPct, clamped: raw < 0 } };
   }
-  const headline = account ? { source: 'account', provider: account.provider, pct: account.pct } : { source: 'runs', provider: null, pct: runsPct };
-  const meanS = ck.dur.length ? ck.dur.reduce((a, b) => a + b, 0) / ck.dur.length : null, read = ck.ticks - ck.unmeasured, ck24 = known(ck.last24h, ck.last24h.ticks, ck.last24h.unmeasured);
+  const headline = account ? { source: 'account', provider: account.provider, pct: account.pct } : { source: 'runs', provider: null, pct: tot.pct };
+  const meanS = ck.dur.length ? ck.dur.reduce((a, b) => a + b, 0) / ck.dur.length : null, read = ck.ticks - ck.unmeasured;
   return {
     project: o.project ?? null, now: new Date(now).toISOString(), since: new Date(since).toISOString(), days,
     window: week ? 'week' : 'rolling', next_reset: week ? new Date(since + WEEK).toISOString() : null,
-    secondary: { rolling: { ...sec.rolling, pct: pctOf(sec.rolling.usd) }, last24h: { ...sec.last24h, pct: pctOf(sec.last24h.usd) } },
+    secondary: { rolling: known(sec.rolling), last24h: known(sec.last24h) },
     headline, account,
     calib: { usd_per_pct: perPct },
     rows: out.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.tokens - a.tokens),
-    totals: { claude: { runs: claude.reduce((a, x) => a + x.runs, 0), ...tot, tokens: sum4(tot), pct: runsPct },
+    totals: { claude: { ...tot, tokens: tot.usd === null ? null : sum4(tot) },
       codex: plan(f => f === 'codex'), agy: plan(f => f === 'agy'), provider: plan(f => !['claude', 'codex', 'agy'].includes(f)), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
     checkins: { ticks: ck.ticks, unmeasured: ck.unmeasured, ticks_per_day: ck.ticks / winDays, days: winDays, mean_s: meanS, per_tick: per(ck, read),
       pct_per_day: read ? pctOf(ck.usd / winDays) : null,
-      last24h: { ...ck24, pct: pctOf(ck24.usd) } },
+      last24h: known(ck.last24h) },
     cost: { runs: out.reduce((a, x) => a + x.runs, 0), bytesRead: stats.bytesRead, ms: Number(process.hrtime.bigint() - t0) / 1e6 },
   };
 }
