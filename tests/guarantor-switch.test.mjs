@@ -64,6 +64,7 @@ test('the scope guard of a project in a subfolder of its repository: Settings an
     const r = await send('/api/settings', 'off'); assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(policyOf(f).dod?.scope, 'off', 'off in words: the folder alone does not say it'); assert.deepEqual((await row()).says, ['off', 'on', true]);
     await send('/api/settings', 'on'); assert.deepEqual((await row()).says, ['on', 'on', false]);
+    assert.equal(policyOf(f).dod, undefined, 'back to nothing stored: a stored "on" reads the same here and guards the check-ins too, which the folder alone does not');
     const alpha = { subdir: 'apps/alpha', policy: {} };
     assert.deepEqual(guarantorSwitch(alpha, 'H-rm-outside', 'off', { from: 'on' }), { id: 'H-rm-outside', from: 'on', to: 'off', key, value: 'off' });
     assert.throws(() => guarantorSwitch({ policy: {} }, 'H-rm-outside', 'off'), /H-rm-outside is off already/);

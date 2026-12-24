@@ -466,6 +466,8 @@ export async function writeBudgetAsync(file,budget,updated){const next=split(upd
 const parts=k=>k.split('.');
 export function getPath(o,k){let x=o;for(const p of parts(k)){if(x===null||typeof x!=='object')return undefined;x=x[p];}return x;}
 function setPath(o,k,v){const ps=parts(k);let x=o;for(const p of ps.slice(0,-1)){if(x[p]===null||typeof x[p]!=='object'||Array.isArray(x[p]))x[p]={};x=x[p];}x[ps.at(-1)]=v;}
+/** k out of o, with each object that this leaves empty; the first one (the policy) stays */
+function dropPath(o,k){const ps=parts(k);for(let n=ps.length;n>1;n--){const up=getPath(o,ps.slice(0,n-1).join('.'));if(!up||(n<ps.length&&Object.keys(up[ps[n-1]]).length))return;delete up[ps[n-1]];}}
 function merge(d,v){if(d===null||typeof d!=='object'||Array.isArray(d))return v===undefined?structuredClone(d):v;const o={...structuredClone(d)};for(const [k,x] of Object.entries(v??{}))o[k]=merge(d[k],x);return o;}
 // pr-ask S4 (DEC-a-706): the ONE reader of policy.pr.auto_merge (merge-land, the tick); missing = the default (on)
 // dwarves S1b (owner Q-b-25): the ONE reader of policy.crew.reserved_help (runs.mjs withDwarf); missing = the default (on)
@@ -513,8 +515,9 @@ function check(s,v){
 }
 // META-PROFILE-BUG R1: what a save writes = the raw {...budget, policy} with ONLY the changed keys set (value as validated in `updated`,
 // skipped when it equals the value in force): defaults are never written out over the project's own values.
-export function onlyChanged(b,changes,updated,extra={}){const f=withDefaults(b,extra.own),out={...structuredClone(b),policy:structuredClone(b.policy??{})};
-  for(const k of Object.keys(changes)){const v=getPath(updated,k);if(JSON.stringify(getPath(f,k))===JSON.stringify(v))continue;setPath(out,k,v);}
+// A value that is the project's own default (extra.own) goes back to nothing stored: in words it can say more (scope.mjs: a stored guard binds the check-ins too).
+export function onlyChanged(b,changes,updated,extra={}){const f=withDefaults(b,extra.own),out={...structuredClone(b),policy:structuredClone(b.policy??{})},same=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+  for(const k of Object.keys(changes)){const v=getPath(updated,k);if(same(getPath(f,k),v))continue;if(extra.own&&same(getPath({policy:extra.own},k),v))dropPath(out,k);else setPath(out,k,v);}
   return out;}
 // Returns the new merged {...budget, policy} object (input untouched); 400 on unknown key, bad value or broken cross-field rule.
 // The worker floor: a worker setting this save sets below the floor in force after it is refused (the keys it leaves alone are raised by
