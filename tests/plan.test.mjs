@@ -159,9 +159,9 @@ test('loadPlan: the lanes\' states come from one laneWorld of the state dir - a 
   const a1 = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'adopt', stage: 'A1', worktree: t, brief: 'b' } }).id;
   record(state, { kind: 'run', ev: 'end', id: a1, by: 'launcher', data: { exit: 0, outcome: 'done' } });
   const m = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'adopt', stage: 'MERGE', brief: 'b' } }).id;
-  const p = loadPlan({ state });
-  assert.deepEqual(p.upnext.map(u => [u.id, u.land_words]), [[m, `${a1} done (A1); its merge ${m} is queued`]]);
-  assert.ok(formatPlan(p).includes(`(${m}) [${a1} done (A1); its merge ${m} is queued]`), 'the text prints the words in the Up next line');
+  const p = loadPlan({ state }), words = `${a1} done (A1); its merge ${m} is queued, withdrawn: queue spec missing`;   // this fixture writes no spec, and the lane line names what holds a queued merge
+  assert.deepEqual(p.upnext.map(u => [u.id, u.land_words]), [[m, words]]);
+  assert.ok(formatPlan(p).includes(`(${m}) [${words}]`), 'the text prints the words in the Up next line');
 });
 
 test('forecast arithmetic: rate vs cap, weekly vs the stop, "lasts to the reset" or the stop time, queued cost vs headroom', () => {
