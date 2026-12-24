@@ -28,6 +28,7 @@ import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
 import { atomicWriteAsync } from '../../lib/atomic.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
+import { ordersInForce } from '../../lib/inforce.mjs';
 import { GUARD_PARTS, unknownPart, guardSummary, guardPart, guardHead, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
@@ -91,23 +92,25 @@ export default cx => {
     const hist = await slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length }).catch(() => null);
     return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist, meter, targets };
   }
-  // Fix all sent and not done yet: every ACTIVE directive a Send wrote (data.fixall) holds its findings. Those rows are marked sent
-  // (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the directive is closed or the findings
-  // are fixed. Without this a sent sheet came back whole once the tab was left (the sent state lived only in the page).
+  // Fix all sent and not done yet: every order a Send wrote (data.fixall) holds its findings while it is in force (lib/inforce.mjs). Those
+  // rows are marked sent (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the fixer runs it
+  // approved are done and decided, or the findings are fixed; what is open after that is offered again. Without this a sent sheet came
+  // back whole once the tab was left (the sent state lived only in the page).
+  const fixOrders = p => ordersInForce(st(p).items, Date.now()).filter(i => i.data?.fixall && Array.isArray(i.data.findings));
   function fixSent(p, rows) {
-    const live = Object.values(st(p).items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && Array.isArray(i.data.findings));
+    const live = fixOrders(p);
     if (!live.length) return { rows, sent: [], cards: [] };
     track(keepFindings(p.state, st(p).items, rows)).catch(() => { /* read-only state: the fixer waits for the next draw */ });   // S7: the rows `norn fix start` briefs, on fs.promises (not awaited: the answer needs none of it)
     const items = st(p).items, batch = fixBatch(policyOf(p).policy), cards = fixCards(items, { batch, root: p.root });
     const by = new Map();
     for (const d of live) for (const id of d.data.findings) if (!by.has(id)) by.set(id, d.data.fixall);
     const out = rows.map(r => (by.has(r.id) ? { ...r, sent: by.get(r.id) } : r));
-    // S7: where each directive's fixer is - queued / running (its run), a card to decide (ready / failed), the rest left, or starting
+    // S7: where each directive's fixer is - queued / running (its run), a card to decide (ready / failed / declined), or starting
     const sent = live.map(d => {
       const pl = fixPlan(d, items, { batch, readBrief: readRunBrief }), c = cards.filter(x => x.directive === d.id), run = pl.live ? items[pl.live] : null;
-      const at = run ? (run.state === 'queued' ? 'queued' : 'running') : c.some(x => x.state === 'ready') ? 'card' : c.some(x => x.state === 'failed') ? 'failed' : c.length ? 'declined' : pl.next ? 'starting' : pl.left.length ? 'rest' : 'done';
+      const at = run ? (run.state === 'queued' ? 'queued' : 'running') : c.some(x => x.state === 'ready') ? 'card' : c.some(x => x.state === 'failed') ? 'failed' : c.length ? 'declined' : pl.next ? 'starting' : 'done';
       return { id: d.data.fixall, directive: d.id, n: d.data.findings.length, open: out.filter(r => r.sent === d.data.fixall).length, at: d.created ?? null,
-        fixer: { at, run: pl.live ?? c[0]?.run ?? null, left: pl.left.length, more: pl.more, approved: pl.approved, ran: pl.runs.length } };
+        fixer: { at, run: pl.live ?? c[0]?.run ?? null } };
     }).filter(x => x.open > 0 || ['card', 'failed', 'declined'].includes(x.fixer.at));
     return { rows: out, sent, cards };
   }
@@ -215,8 +218,7 @@ export default cx => {
           if ((!f.id && !/^doc-\d+$/.test(f.key ?? '')) || f.image || f.code || !f.sections) throw fail(400, 'Curate takes an instruction file of the scan or a project doc (a markdown file)');
           const own = curateGuard(f);   // Q3 A: the owner's home files and Norn's prompts are shown, and sent only on his own tap
           if (own && data.tap !== true) throw fail(403, `${path.basename(String(f.path))} is ${own}: it is curated only on your own tap`);
-          const row = curateRow(f, { keep: (s, text) => keepSection(text, s) }), items = Object.values(st(p).items);
-          const wasDir = items.find(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && (i.data.findings || []).includes(row.id));
+          const row = curateRow(f, { keep: (s, text) => keepSection(text, s) }), wasDir = fixOrders(p).find(i => i.data.findings.includes(row.id));
           if (wasDir) return { ok: true, id: wasDir.data.fixall, directive: wasDir.id, n: 1, again: true };
           const u = await fixUsage(p), name = String(f.path).split('\\').join('/'), cf = row.curate.findings.length;
           const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: FIX_LANE, question: `Curate ${name} on ${p.name}: ${row.curate.sections.length} section(s), ${cf} finding(s)`,
@@ -233,7 +235,7 @@ export default cx => {
         let x; try { x = data.id ? fixOne(g, { id: String(data.id), way: data.way ?? null }) : fixPick(g, { keys: data.keys, picks: data.picks }); } catch (e) { throw fail(e.status ?? 400, e.message); }
         const items = Object.values(st(p).items);   // the same open set sent again (a second tap): the pair it wrote, no second pair
         const was = items.find(i => i.kind === 'decision' && i.state === 'in-force' && i.data.lane === 'fixall' && i.data.set === x.set);
-        const wasDir = was && items.find(i => i.kind === 'directive' && i.state === 'active' && i.data.fixall === was.id);
+        const wasDir = was && fixOrders(p).find(i => i.data.fixall === was.id);
         if (wasDir) return { ok: true, id: was.id, directive: wasDir.id, n: x.ids.length, again: true };
         const u = await fixUsage(p), ways = x.picks.map(q => `${q.key}: ${q.way} (${q.ids.length})`).join('; ');
         const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall', question: `Fix all on ${p.name}: ${x.ids.length} finding(s) in ${x.batches} batch(es)`,

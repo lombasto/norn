@@ -30,6 +30,21 @@ test('the rule: an order is over once its expiry passed or every lane it was giv
   assert.deepEqual([ordersInForce(undefined, NOW), ordersOver(null, NOW).size], [[], 0]);
 });
 
+// A Fix all (data.fixall = its decision) asks for no more than the fixer runs the owner's taps approved. On 2026-12-23 6 of the 18 orders "in force"
+// of one project were Fix alls whose runs had ended and been decided up to five weeks before: some of their findings had gone to no run, so no tap
+// had given the last verdict that closes the record.
+test('a Fix all is over once the fixer runs its taps approved have ended and each result has its verdict; one more approved run and it binds again', () => {
+  const dec = (id, data) => ({ id, kind: 'decision', state: 'in-force', created: '2026-12-01T00:00:00Z', data });
+  const order = (n, runs, ...rest) => [dir(`DIR-${n}`, { fixall: `DEC-${n}`, findings: ['F-1', 'F-2'] }), dec(`DEC-${n}`, { lane: 'fixall', runs }), ...rest];
+  const run = (n, end = { outcome: 'done' }) => ({ id: `RUN-${n}`, kind: 'run', state: end ? 'exited' : 'running', created: '2026-12-01T01:00:00Z', ...(end ? { end } : {}), data: { lane: 'fixall', brief: `C:\\s\\fixer\\DIR-${n}-20261201T010000.brief.md` } });
+  const said = n => dec(`DEC-${n}0`, { lane: 'fixall-result', directive: `DIR-${n}`, run: `RUN-${n}`, choice: 'discard', ids: ['F-1'] });
+  const items = fold(...order(1, 1), ...order(2, 1, run(2, null)), ...order(3, 1, run(3)), ...order(4, 1, run(4), said(4)), ...order(5, 2, run(5), said(5)), ...order(6, 1, run(6, { outcome: 'crash' }), said(6)));
+  assert.deepEqual([...ordersOver(items, NOW)], [['DIR-4', 'its fixer runs are done, their results decided']],
+    'binds: no run yet, a run at work, a result that waits on its card, a second approved run to come, a crash (the tick starts it again)');
+  items['DEC-7'] = dec('DEC-7', { lane: 'fixall', rest_of: 'DIR-4', runs: 1 });
+  assert.equal(ordersOver(items, NOW).size, 0, 'the owner sends the fixer for the rest');
+});
+
 test('the readers: a new order that says the same as one that is over is no duplicate; DIRECTIVES.md lists what is over apart, with the reason', () => {
   const text = 'never merge a stage before its checks are green', items = fold(lane('L:done', 'archived'), dir('DIR-1', { text, scope: ['done'] }), dir('DIR-2', { text: 'keep it short' }));
   assert.equal(dupOf(items, text, NOW), null);

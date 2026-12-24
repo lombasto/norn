@@ -89,7 +89,7 @@ function mailTable(m, d, ctx) {
     ${more ? `<div style="padding:10px 14px"><button class="ghost" data-act="sub-more">Show older (${int(Math.min(SUB_CAP, left))} more of ${int(left)})</button></div>` : ''}</div>`;
 }
 const HELP = `<details class="lhelp"><summary aria-label="About the records">?</summary><div class="small">Only <b>active</b> directives and <b>in-force</b> decisions bind the check-in.
-  A directive is <b>over</b> once its expiry has passed or the lanes it was given to are archived: it binds nobody, though nobody closed it.
+  A directive is <b>over</b> once its expiry has passed, the lanes it was given to are archived or, for a Fix all, its fixer runs are done and their results decided: it binds nobody, though nobody closed it.
   <b>Weight</b>: <b>cited</b> counts the other records, runs, run notes and ledger lines that name the record; <b>conflicts</b> are possible duplicate directives and owner overrules;
   <b>stood</b> is how long it was in force; a <b>violation</b> shows only where a guard or Norn's scope hook recorded one citing it. Tap an id for who cites it.
   <b>Mail</b> is what the agents wrote to each other, newest first: to read, nothing to answer.</div></details>`;

@@ -403,6 +403,11 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
     assert.equal((await f.post('/api/fixresult', { project: 'kestrel', run: run.id, choice: 'discard' })).status, 409, 'decided once');
     assert.equal((await f.get('/api/inbox?project=kestrel')).data.items.filter(x => x.type === 'fixresult').length, 0, 'the card leaves');
     if (sent.data.n > 1) {
+      // its one approved run is decided: the Fix all is over. Its other findings are offered again; until 2026-12-23 they stayed with it for weeks, as "n left: send the fixer for the rest" with nothing to tap
+      const s3 = (await f.get('/api/guard?project=kestrel&part=summary')).data, sh3 = (await f.get('/api/guard?project=kestrel&part=sheet')).data.sheet;
+      assert.deepEqual([s3.sent, keys.filter(k => !sh3.items.some(i => i.key === k))], [[], []]);
+      const anew = await f.post('/api/fixall', { project: 'kestrel', sig: sh3.sig, keys, picks: {} });
+      assert.deepEqual([anew.status, anew.data.again, anew.data.directive === dir], [200, false, false], 'the same findings sent anew: an order of its own');
       const rest = await f.post('/api/fixall', { project: 'kestrel', rest: dir });
       assert.equal(rest.status, 200, JSON.stringify(rest.data));
       assert.deepEqual([rest.data.left, rest.data.runs], [sent.data.n - 1, Math.ceil((sent.data.n - 1) / 40)]);

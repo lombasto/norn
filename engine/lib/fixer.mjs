@@ -13,6 +13,7 @@ import { parseAudit } from './audit.mjs';
 import { readJsonS, readText as snapText } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
 import { LIVE, endEv } from './runchain.mjs';
+import { fixOrder } from './inforce.mjs';
 import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
@@ -30,13 +31,6 @@ export const fixBatch = pol => Math.max(1, Number(pol?.fixer?.batch) || 40);
 /** the runs a send of n findings needs */
 export const runsFor = (n, batch) => Math.max(1, Math.ceil(n / batch));
 
-/** the fixer runs of directive id (oldest first): lane fixall, the brief named <DIR>-<stamp>.brief.md */
-// a queued run that the fill started is 'filled' (the started run is its own record) and a withdrawn one never ran: neither counts
-export const fixRuns = (items, id) => Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === FIX_LANE && !['filled', 'withdrawn'].includes(i.state) && path.basename(fwd(i.data.brief)).startsWith(`${id}-`)).sort(byCreated);
-
-/** the decisions on directive id's results (lane fixall-result: apply / skip / discard), oldest first */
-const verdicts = (items, id) => Object.values(items).filter(i => i.kind === 'decision' && i.data?.lane === 'fixall-result' && i.data.directive === id).sort(byCreated);
-
 /** a run's batch: the ids its brief names (the brief is the record of what ran) */
 export const briefIds = text => [...String(text ?? '').matchAll(/^- id: (\S+)/gm)].map(m => m[1]);
 
@@ -46,18 +40,14 @@ export const briefIds = text => [...String(text ?? '').matchAll(/^- id: (\S+)/gm
  * readBrief(run) -> the brief text of a run (its batch)
  */
 export function fixPlan(dir, items, { batch = 40, readBrief = () => '' } = {}) {
-  const ids = dir.data.findings || [], dec = items[dir.data.fixall];
-  const extra = Object.values(items).filter(i => i.kind === 'decision' && i.data?.lane === FIX_LANE && i.data.rest_of === dir.id && i.state === 'in-force');
-  const approved = (Number(dec?.data?.runs) || 1) + extra.reduce((n, d) => n + (Number(d.data.runs) || 1), 0);
-  const runs = fixRuns(items, dir.id), live = runs.find(r => LIVE.includes(r.state)) ?? null;
+  const ids = dir.data.findings || [], { runs, live, ran, approved, verdicts: vs } = fixOrder(dir, items);
   // a verdict's open ids (hunks that did not apply) go back to the rest: a later batch can take them
-  const vs = verdicts(items, dir.id), reopen = r => new Set(vs.filter(v => v.data.run === r.id).flatMap(v => v.data.open || []));
-  const took = new Set(runs.filter(r => r.end?.outcome !== 'crash' && r.state !== 'cancelled').flatMap(r => { const o = reopen(r); return briefIds(readBrief(r)).filter(x => !o.has(x)); }));
+  const reopen = r => new Set(vs.filter(v => v.data.run === r.id).flatMap(v => v.data.open || []));
+  const took = new Set(ran.flatMap(r => { const o = reopen(r); return briefIds(readBrief(r)).filter(x => !o.has(x)); }));
   const resolved = new Set(vs.flatMap(v => v.data.ids || []));
   const left = ids.filter(x => !took.has(x) && !resolved.has(x));
-  const counted = runs.filter(r => r.end?.outcome !== 'crash' && r.state !== 'cancelled').length;
-  const next = !live && dir.state === 'active' && left.length && counted < approved ? left.slice(0, batch) : null;
-  return { id: dir.id, dec: dec?.id ?? null, ids, approved, runs: runs.map(r => r.id), live: live?.id ?? null, done: [...took], resolved: [...resolved], left, next, more: left.length ? runsFor(left.length, batch) : 0 };
+  const next = !live && dir.state === 'active' && left.length && ran.length < approved ? left.slice(0, batch) : null;
+  return { id: dir.id, dec: items[dir.data.fixall]?.id ?? null, ids, approved, runs: runs.map(r => r.id), live: live?.id ?? null, done: [...took], resolved: [...resolved], left, next, more: left.length ? runsFor(left.length, batch) : 0 };
 }
 
 /** a path as the brief lists it: relative to the project root when it lies under it (the diff headers use it), else as it is */
@@ -334,8 +324,8 @@ export function fixCards(items, { batch = 40, readNotes = readText, readBrief = 
   fixCardsBuilds.n++;
   const out = [], all = Object.values(items);
   for (const d of all.filter(i => i.kind === 'directive' && i.data?.fixall)) {
-    const plan = fixPlan(d, items, { batch, readBrief }), judged = new Set(verdicts(items, d.id).map(v => v.data.run));
-    for (const r of fixRuns(items, d.id).filter(x => x.end && !judged.has(x.id) && x.state !== 'cancelled')) {
+    const plan = fixPlan(d, items, { batch, readBrief });
+    for (const r of fixOrder(d, items).waiting) {
       const bt = readBrief(r), ids = briefIds(bt), rows = briefRows(bt), files = new Map();
       const at = f => (path.isAbsolute(f) || /^[A-Za-z]:[\\/]/.test(f) ? f : root ? path.join(root, f) : f);   // a hunk's file: the brief lists it relative to the root
       const res = fixResult(r.data.notes ? readNotes(r.data.notes) : '', ids, { rows, readFile: f => readFile(at(f)) });

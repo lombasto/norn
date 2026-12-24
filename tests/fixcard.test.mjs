@@ -39,7 +39,7 @@ test('a run with no parsable hunk: the card says failed, Discard only; the Slop 
   const page = inboxPanel('needs', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: bad }] }, { project: 'kestrel' });
   assert.match(page, /failed: no parsable hunk/);
   assert.doesNotMatch(page, /data-choice="apply"/); assert.match(page, /data-choice="discard"/);
-  const g = { project: 'kestrel', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 4, open: 4, fixer: { at: 'failed', run: 'RUN-7', left: 4, more: 0 } }], fixcards: [bad] };
+  const g = { project: 'kestrel', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 4, open: 4, fixer: { at: 'failed', run: 'RUN-7' } }], fixcards: [bad] };
   const s = guardSummary(g);
   assert.equal(s.fixcards.length, 1, 'the summary carries the cards');
   const slop = renderTab('slop', { ...s, limit: 40, sub: 'fix', fix: { batches: [], nb: 0, n: 0 }, parts_loading: false }, { project: 'kestrel' });
@@ -49,12 +49,11 @@ test('a run with no parsable hunk: the card says failed, Discard only; the Slop 
 });
 
 test('the Slop line says where each Fix all is', () => {
-  const at = (x, extra = {}) => renderTab('slop', { ...guardSummary({ project: 'k', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 9, open: 9, fixer: { at: x, run: 'RUN-7', left: 9, more: 1, ...extra } }] }), limit: 40, sub: 'fix', fix: { batches: [], nb: 0, n: 0 }, parts_loading: false }, { project: 'k' });
+  const at = x => renderTab('slop', { ...guardSummary({ project: 'k', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 9, open: 9, fixer: { at: x, run: 'RUN-7' } }] }), limit: 40, sub: 'fix', fix: { batches: [], nb: 0, n: 0 }, parts_loading: false }, { project: 'k' });
   assert.match(at('queued'), /fixer RUN-7 queued/);
   assert.match(at('running'), /fixer RUN-7 running/);
   assert.match(at('card'), /RUN-7 drafted: apply on its card/);
   assert.match(at('starting'), /the engine starts the fixer/);
-  assert.match(at('rest'), /9 left: send the fixer for the rest/);
 });
 
 test('phone: the card in the Inbox, no sideways scroll, Apply and Discard reachable; Skip this file takes the file out of Apply all n', { timeout: 240000 }, async t => {

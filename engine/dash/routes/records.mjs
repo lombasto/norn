@@ -60,7 +60,7 @@ export default cx => {
     recordsBuilds.n++; recordsBuilds.why = [...recordsBuilds.why, moved].slice(-20);
     if (!tokenCaches.has(p.name)) tokenCaches.set(p.name, new Map());
     const W = recordWeights(S.items, { ledger, notes: notes.list, refusals: refused, cache: tokenCaches.get(p.name) });
-    const over = ordersOver(S.items, Date.now());   // an active order that is over (its expiry passed, its lanes archived) binds nobody: with the ended ones
+    const over = ordersOver(S.items, Date.now());   // an active order that is over (lib/inforce.mjs) binds nobody: with the ended ones
     const rows = Object.values(S.items).filter(i => KINDS.includes(i.kind)).reverse().sort((a, b) => (String(a.created) < String(b.created)) - (String(a.created) > String(b.created)))
       .map(i => { const row = rowOf(p, S, W, i, over.get(i.id)), force = IN_FORCE.includes(i.state) && !over.has(i.id); return { row, group: force ? 'force' : 'ended', lane: row.data.lane ?? null, cited: row.weight?.cited ?? 0, stood: force ? null : row.weight?.stood_days }; });
     const v = { S, ledger, notes: notes.sig, refused, W, rows }; kept.set(p.name, v); return v;
