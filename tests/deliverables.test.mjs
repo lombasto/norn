@@ -7,7 +7,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, makeGit } from '../engine/lib/dlvgit.mjs';
-import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, onRunDone, deliversOf, askDeliverable, closeLandedQuestions, landableRun, resolveDeliverable } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, onRunDone, deliversOf, askDeliverable, closeLandedQuestions, landableRun, resolveDeliverable, AUTO_FILE } from '../engine/lib/deliverables.mjs';
+import { renderDeliverable } from '../engine/dash/ui.mjs';
 import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -105,6 +106,21 @@ test('the PR norn merge-land opened shows on its row and listing line; the newes
   const p7 = row().pr;
   assert.deepEqual({ url: p7.url, number: p7.number, state: p7.state, stuck: p7.stuck }, { url: 'https://github.com/o/r/pull/7', number: 7, state: 'open', stuck: false });
   assert.match(formatDeliverable(row()), /fix\/b +PR #7 \| +clean \| docs b$/, 'RM-b-69 S2: a young open PR is the ask itself - not DUE');
+});
+
+// "merged ... PR #333 auto-merge on", "merged ... PR #179 auto-merge refused (... not merged)", and in the drawer "PR #333 merged: merges when its checks pass", on 23 merged rows for good: GitHub's answer
+// for a merged PR keeps its auto-merge, and Norn keeps its last ask
+test('a merged PR waits for nothing: the listing and the drawer say no more what it waited for', () => {
+  const { repo } = fixture(), state = tmp('state'), p = { ...project(repo, tmp('doors')), state }, url = 'https://github.com/o/r/pull/7';
+  const id = mkDlv(state, { repo, branch: 'fix/b', delivers: 'docs b', done_utc: at(-30).toISOString() }).id, ev = (ev, data, h) => record(state, { kind: 'deliverable', ev, id, by: 'launcher', data: { url, ...data } }, { now: () => at(h), views: false });
+  const put = (f, x) => fs.writeFileSync(path.join(state, f), JSON.stringify(x ? { [url]: x } : {})), refused = { at: at(-1).toISOString(), on: false, why: 'a check failed: not merged' };
+  const says = (state, auto, ask) => { put('deliverables-pr.json', state && { at: at(-2).toISOString(), state, merged_at: state === 'MERGED' ? at(-2).toISOString() : null, draft: false, auto }); put(AUTO_FILE, ask);
+    const r = deliverablesView({ stateDir: p.state, project: p, now: NOW }).rows[0]; return [/PR #7([^|]*?) \|/.exec(formatDeliverable(r))[1], /pull request<\/span><div>(?:<span[^>]*>)?([^<]*)/.exec(renderDeliverable(r, { now: NOW }))[1].trim()]; };
+  ev('pr', { number: 7 }, -3);
+  assert.deepEqual(says('OPEN', true, null), [' auto-merge on', 'PR #7 open: merges when its checks pass']);
+  assert.deepEqual(says('OPEN', false, refused), [' auto-merge refused (a check failed: not merged)', 'PR #7 open: auto-merge refused (a check failed: not merged)']);
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'merge b', 'fix/b'); ev('merged', { how: 'pr', pr: 7, merged_at: at(-2).toISOString() }, -1);
+  for (const [answer, auto, ask] of [['MERGED', true, null], ['MERGED', false, refused], [null, false, refused]]) assert.deepEqual(says(answer, auto, ask), ['', 'PR #7 merged'], `${answer} auto ${auto}`);
 });
 
 test('lane-outputs item 6: every PR of a deliverable, newest first, with the GitHub state and merge date (the tick asks, the view reads); a closed PR is never asked again', () => {

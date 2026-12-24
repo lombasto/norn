@@ -107,8 +107,8 @@ function prsOf(it, merged, prs, tries) {
     const url = h.data.url;
     if (seen.has(url)) continue;
     seen.add(url);
-    const c = prs[url];
-    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state: c ? prWord(c) : named.has(url) || (merged && i === 0) ? 'merged' : i ? 'ended' : 'open', merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null, ...autoOf(c, tries[url]) });
+    const c = prs[url], state = c ? prWord(c) : named.has(url) || (merged && i === 0) ? 'merged' : i ? 'ended' : 'open';
+    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state, merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null, ...autoOf(state, c, tries[url]) });
   }
   return out;
 }
@@ -116,8 +116,10 @@ function prsOf(it, merged, prs, tries) {
 // took), refused (Norn's last ask, in GitHub's words, unless GitHub says it is on). c = the cached answer, t = Norn's last ask (AUTO_FILE).
 // look-pr S4: held (a try Norn wrote held: the controller's or the look verdict holds it, mergeland.mjs holdAutoMerge) is no refusal -
 // GitHub was never asked: held = the hold's why, refused null. wait: what Norn itself waits for before it asks. Both are of the head they were
-// asked for, and of the checks they were asked over: a fix run's push, or a failed check run again (rerunOf), leaves its "concluded FAILURE" behind before the tick asks again
-const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto, off = !auto && !!t && !t.on, here = off && !t.held && !(t.head && c?.head && t.head !== c.head) && !rerunOf(c, t);
+// asked for, and of the checks they were asked over: a fix run's push, or a failed check run again (rerunOf), leaves its "concluded FAILURE" behind before the tick asks again.
+// An ended PR waits for nothing: GitHub keeps the auto-merge of a merged PR, and Norn its last ask ("merged ... PR #333 auto-merge on" on 23 rows)
+const autoOf = (state, c, t) => { if (state !== 'open' && state !== 'approved') return { draft: false, auto: false, held: null, refused: null, wait: null };
+  const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto, off = !auto && !!t && !t.on, here = off && !t.held && !(t.head && c?.head && t.head !== c.head) && !rerunOf(c, t);
   return { draft: !!c?.draft, auto, held: off && t.held ? t.why : null, refused: (here && t.why) || null, wait: (here && t.wait) || null }; };
 // a PR that ended before t: GitHub's merged / closed answer (deliverables-pr.json), or the `merged` event the tick latched for it
 const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'MERGED' ? c.merged_at : c?.state === 'CLOSED' ? c.closed_at : null;
@@ -125,14 +127,15 @@ const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'M
 const doneUtcOf = it => { const e = lastEv(it, ['done']); return e?.data?.done_utc || e?.ts || it.data.done_utc || it.created; };
 // the PR a deliverable's row answers for: its last PR, unless it merged or closed before the last DONE (land-reuse, DEC-b-56: an earlier
 // round's, ci-fix - in prs, not the row's pr, so the queue lands the new round and why_not claims no open PR); its state from the
-// tick's GitHub answer (RM-b-69 S2; no answer yet: open) -> { pr, c: that answer | undefined } | null
-function lastPr(it, prs, tries) {
+// tick's GitHub answer (RM-b-69 S2; no answer yet: open; landed: it merged with its deliverable, prsOf's rule) -> { pr, c: that answer | undefined } | null
+function lastPr(it, prs, tries, landed = false) {
   const e = lastEv(it, ['pr']), url = e?.data?.url;
   if (!url || prEnded(it, url, prs, Date.parse(doneUtcOf(it)))) return null;
   const c = prs[url];
   // A merged PR that did not deliver this DONE belongs in history only. It must not stand in the way of the next PR.
   if (c?.state === 'MERGED' && mergeLatch(it)?.merged?.data?.url !== url) return null;
-  return { pr: { url, number: e.data.number ?? null, state: c ? prWord(c) : 'open', since: e.ts, checks: c?.checks ?? null, at: c?.at ?? null, ...autoOf(c, tries[url]) }, c };
+  const state = c ? prWord(c) : landed ? 'merged' : 'open';
+  return { pr: { url, number: e.data.number ?? null, state, since: e.ts, checks: c?.checks ?? null, at: c?.at ?? null, ...autoOf(state, c, tries[url]) }, c };
 }
 /** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
  *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
@@ -228,8 +231,8 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const dropEv = it.state === 'dropped' ? lastEv(it, ['drop']) : null, dropped = dropEv ? { why: dropEv.data.why, by: dropEv.by, at: dropEv.ts } : null, ended = !!(supEv || dropEv);
     // the PR norn merge-land opened (lastPr), since = merge-land's record of it, stuck = open past policy.pr.stuck_h. Of a landed deliverable a PR GitHub
     // was never asked about merged with it (prsOf's rule), and an ended one waits for no PR: 43 rows read "merged ... PR open (stuck)", 22 December
-    const lp = lastPr(it, prCache, tries)?.pr, landed = !!(m || supEv);
-    const pr = lp ? { ...lp, state: landed && !lp.at ? 'merged' : lp.state, stuck: !landed && !ended && ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
+    const landed = !!(m || supEv), lp = lastPr(it, prCache, tries, landed)?.pr;
+    const pr = lp ? { ...lp, stuck: !landed && !ended && ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
     const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
