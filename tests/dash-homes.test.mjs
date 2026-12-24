@@ -100,6 +100,19 @@ test('GET /api/branches on home b: a branch belongs to its own lane L:b/x, which
   } finally { await f.done(); }
 });
 
+// the list held every home's open lanes by their record id, and each pick was an HTTP 500: a lane's folder goes by its own name (49 lanes, 45 of them another home's, 24 December)
+test('Tests > Impact offers this home\'s open lanes by their own name; one whose folder no rule names is refused in words, never an HTTP error', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const R = e => record(f.pa.state, e, { views: false }), at = async q => { const r = await f.get('/api/tests?project=kestrel&part=impact' + q); return [r.status, r.data]; };
+    for (const name of ['x', 'done']) R({ kind: 'lane', ev: 'create', by: 'controller', data: { name } });
+    R({ kind: 'lane', ev: 'archive', id: 'L:a/done', by: 'controller', data: { why: 'landed' } });
+    assert.deepEqual((await at(''))[1].lanes, ['gen', 'render', 'seabed', 'x'], 'its lanes from before the homes (L:gen) and since (L:a/x); not the archived one, not b/slop');
+    const [status, { picked }] = await at('&lane=x');
+    assert.equal(status, 200); assert.equal(picked.lane, 'x'); assert.match(picked.error, /^kestrel has no lane_defaults\.worktree in its project\.json: add one/);
+  } finally { await f.done(); }
+});
+
 test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
