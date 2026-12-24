@@ -11,9 +11,10 @@ import { cleanTmp } from './helpers/tmp.mjs';
 import { useFile } from '../engine/lib/codeusestore.mjs';
 import { foldedUse } from './helpers/usestore-fixture.mjs';
 
+process.env.TZ = 'UTC';   // the head prints the reader's own days (cells.mjs fmtDate): pin the zone these expectations are written in
 after(cleanTmp);
 
-const TEXT = Array.from({ length: 8 }, (_, i) => `const l${i + 1} = ${i + 1};`).join('\n') + '\n';
+const TEXT =Array.from({ length: 8 }, (_, i) => `const l${i + 1} = ${i + 1};`).join('\n') + '\n';
 const USE = { measured: true, source: 'node', runs: 1234, called_in: 9, calls: 41, since: '2026-11-27T08:00:00.000Z', stale: false, max: 40, lines: [[2, 2, 40], [3, 4, 1], [5, 6, 0]], fns: [] };
 /** the use cell of line n in a codeView's HTML */
 const cell = (h, n) => h.match(new RegExp(`<tr id="srcl-${n}"[^>]*><td class="ln mute">${n}</td>(<td class="cu"[^]*?</td>)<td class="lt">`))?.[1];
@@ -45,6 +46,8 @@ test('use stale: no bar, the head says the counts start again; measured: what th
   assert.doesNotMatch(codeView({ file: 'a.mjs', text: TEXT, use: u }), /class="cub|class="cu0/);
   assert.match(codeHead({ file: 'a.mjs', lines: 9, use: u }), /changed since it was counted: line counts start again/);
   assert.match(codeHead({ file: 'a.mjs', lines: 9, use: USE }), /use in the last 7 days · 1,234 runs · counted since 2026-11-27/);
+  process.env.TZ = 'America/Chicago';   // the count began at 19:01 on 23 December; the head said the 24th
+  try { assert.match(codeHead({ file: 'a.mjs', lines: 9, use: { ...USE, since: '2026-12-24T01:01:09.851Z' } }), /counted since 2026-12-23</); } finally { process.env.TZ = 'UTC'; }
   assert.doesNotMatch(codeHead({ file: 'a.mjs', lines: 9 }), /use in|not measured/, 'no use given (loading): nothing said');
 });
 
