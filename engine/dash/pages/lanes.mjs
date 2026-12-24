@@ -111,7 +111,7 @@ export function strip(l) {
   const more = moreRuns(l);
   return `<ol class="lstrip" aria-label="${esc(`Runs of ${l.name}, by stage, oldest first`)}">${more > 0 ? `<li class="bmore small mute" title="${more} more run${more === 1 ? '' : 's'} before these">+${more}</li>` : ''}${rs.map((r, i) =>
     `<li class="bd t-${RUN_TOKEN[r.cls] ?? 'idle'}${joined(r, i, rs) ? ' cont' : ''}" title="${esc(beadTip(r))}"><span class="sr">${esc(beadTip(r))}</span>${shape(RUN_TOKEN[r.cls] ?? 'idle')}${r.helpers ? `<b class="hc">${r.helpers}</b>` : ''}</li>`).join('')}${
-    l.ask ? `<li class="bd t-needs ask" title="${esc(`${l.ask}: an open question parks the lane`)}"><span class="sr">${esc(`${l.ask}: open question`)}</span>${shape('needs')}</li>` : ''}</ol>`;
+    l.ask ? `<li class="bd t-needs ask" title="${esc(`${l.ask}: open question`)}"><span class="sr">${esc(`${l.ask}: open question`)}</span>${shape('needs')}</li>` : ''}</ol>`;
 }
 // ---------- the PR track: done -> PR -> merged (-> installed, only when the project's target is an install), with the PR number.
 // d = the track of the state's delivery fact (lanestate.mjs: { step, pr, url, install }): the delivery of the state's own run, so a
@@ -209,8 +209,9 @@ function story(l, ctx) {
   const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
-  const asks = det ? det.asks.filter(a => a.open).length : saidOf(l, 'ask').length, pick = det?.plan?.open ?? 0;
-  const h = l.st.halt, open = [l.ask ? `${idChip(l.ask, px)} open question` : '', h && h.id !== l.ask ? `${idChip(h.id, px, { title: h.title })} open question: every idle lane waits for it` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for your answer, in the controller window's inbox">${plural(asks, 'open ruling')}</button>` : '',
+  // the questions beside the one the line names first (l.ask): "Q-81 open question · 1 open ruling" read as two
+  const beside = x => !l.ask || !new RegExp(`\\b${l.ask}\\b`).test(x), asks = (det ? det.asks.filter(a => a.open).map(a => a.id) : saidOf(l, 'ask').map(f => f.words)).filter(beside).length, pick = det?.plan?.open ?? 0;
+  const h = l.st.halt, open = [l.ask ? `${idChip(l.ask, px)} open question` : '', h && h.id !== l.ask ? `${idChip(h.id, px, { title: h.title })} open question: every idle lane waits for it` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for an answer, in the controller window's inbox">${plural(asks, `${l.ask ? 'more ' : ''}open question`)}</button>` : '',
     pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
   return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', (laneUsd(l) || there?.('not counted here') || '<span class="mute">no Claude spend</span>') + laneSaved(det?.saved, now ?? Date.now()))}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;

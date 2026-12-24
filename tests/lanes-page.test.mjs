@@ -393,7 +393,7 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.doesNotMatch(dec, /Q-81/, 'an open question is not decided');
   const open = lineOf(x, 'Open');
   assert.match(open, /<a class="rid r-q" href="#" data-rid="Q-81"[^>]*>Q-81<\/a> open question/, 'Open: the open question');
-  assert.match(open, /1 open ruling\b/); assert.match(open, /1 stage to pick/);
+  assert.match(open, />Q-81<\/a> open question · 1 stage to pick$/, 'one question is said once: "Q-81 open question · 1 open ruling" read as two');
   assert.ok(h.indexOf('class="lboard"') < h.indexOf('id="lane-det"'), 'Details no longer renders above the board');
   assert.match(x, /<section class="lane-det" id="lane-det">[^]*id="lane-findings"[^]*every<\/strong> pytest line[^]*id="lane-follow"[^]*S2<\/b> xdist[^]*id="lane-outputs"/, 'findings, the plan and outputs inside the open row');
   assert.doesNotMatch(x, /Rulings asked on this lane/, 'the rulings are the Decided line, not a second list');

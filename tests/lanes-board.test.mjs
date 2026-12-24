@@ -223,11 +223,12 @@ test('the page: Archive leads, primary, iff st.acts holds archive; otherwise the
   assert.deepEqual(actsOf(rowHtml(h, 'd')).map(x => x[0]), ['Feed', 'Stop']);
 });
 
-test('the page: an open row\'s story counts the open rulings from its ask facts (said) and says a lane at another home runs there', () => {
-  const asks = ROW('a', { group: 'needs', state: 'waits-you' }, { said: [{ key: 'ask', tone: 'needs', words: 'Q-1 open' }, { key: 'ask', tone: 'needs', words: 'Q-2 open' }] });
+test('the page: an open row\'s story counts the questions beside the one it names from its ask facts (said), and says a lane at another home runs there', () => {
+  const ask = q => ({ key: 'ask', tone: 'needs', words: `the lane asks you ${q} "which"` }), asks = ROW('a', { group: 'needs', state: 'waits-you' }, { ask: 'Q-2', said: [ask('Q-12'), ask('Q-2')] });
   const away = ROW('b', { group: 'away', state: 'away', reason: 'At home b: no run of it known here' }, { home: 'b' });
   const h = lanes({ lanes: [asks, away] }, ctx({ laneOpen: new Set(['p:a', 'p:b']) }));
-  assert.match(rowHtml(h, 'a'), /2 open rulings/);
+  assert.match(rowHtml(h, 'a'), />Q-2<\/a> open question · <button [^>]*>1 more open question<\/button><\/dd>/);
+  assert.match(rowHtml(h, 'a'), /<li class="bd t-needs ask" title="Q-2: open question">/, 'a question parks no lane by itself: a running lane has one too');
   assert.match(rowHtml(h, 'b'), /no run here: a lane of home b/); assert.match(rowHtml(h, 'b'), /At home b: no run of it known here/, 'the facts line says st.reason');
 });
 
