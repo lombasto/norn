@@ -111,6 +111,9 @@ test('draftFacts: six parts from the facts; the profile is never decided; every 
   assert.deepEqual(d.parts.map(p => p.id), ['profile', 'commands', 'rules', 'instructions', 'roadmap', 'first']);
   const P = id => d.parts.find(p => p.id === id);
   assert.equal(P('profile').pick, true); assert.ok(P('profile').lines.some(l => l.id === 'try-it'));
+  assert.deepEqual(P('profile').lines.map(l => l.text), ['Try it: At most 1 Claude worker on Sonnet 5.5 or the worker minimum, no Codex runs, check-ins on Sonnet 5.5, weekly stop at 50 %.',
+    'Solo: At most 2 Claude workers on Sonnet 5.5 or the worker minimum, at most 1 Codex run if Codex is installed, check-ins on Sonnet 5.5, weekly stop at 80 %.',
+    'Heavy (overnight): At most 3 Claude workers on Opus 5.5 or the worker minimum, at most 5 Codex runs if Codex is installed, check-ins on Opus 5.5, weekly stop at 95 %.'], 'what Apply writes: no check-in interval, no word on the scheduled tick');
   assert.deepEqual(P('commands').lines.map(l => l.text), ['npm test', 'npm run lint']);
   assert.equal(P('roadmap').lines.length, 3);
   assert.equal(P('roadmap').lines[0].legacy.word, 'IN PROGRESS'); assert.deepEqual(P('roadmap').lines[0].links, ['branch:feat/sync']);

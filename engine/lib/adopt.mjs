@@ -19,7 +19,7 @@ import { normSubdir, subdirOf } from './monorepo.mjs';
 import { githubRepo } from './overlap.mjs';
 import { slugOf, repoFacts } from './gitfacts.mjs';
 import { profileCaps } from './setup.mjs';
-import { loadProfiles, getProfile } from './profiles.mjs';
+import { loadProfiles, getProfile, profileLine } from './profiles.mjs';
 import { lineAt } from './slop/scan.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
 
@@ -213,7 +213,7 @@ export const PARTS = ['profile', 'commands', 'rules', 'instructions', 'roadmap',
 const PART_TITLE = { profile: 'Caps profile', commands: 'Test, lint and build commands', rules: 'Project rules', instructions: 'Agent instructions (AGENTS.md etc.)',
   roadmap: 'Roadmap', first: 'First task' };
 /** the caps profiles (engine/presets/profiles, F-6) as the lines of the profile part */
-const profileLines = () => loadProfiles().profiles.map(x => ({ id: x.name, text: `${x.label || x.name}: ${x.summary || ''}`.trim(), source: `profile data ${x.name}.json`, ...(x.default ? { default: true } : {}) }));
+const profileLines = () => loadProfiles().profiles.map(x => ({ id: x.name, text: `${x.label}: ${profileLine(x)}`, source: `profile data ${x.name}.json`, ...(x.default ? { default: true } : {}) }));
 export const RULES_FILE = 'rules/RULES.md';
 const RULES_HEAD = '# Project rules\n\nEvery worker reads this file whole. Drafted from the repository; it is yours to edit.\n\n';
 /**

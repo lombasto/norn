@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { genWhyNot } from '../../lib/setup.mjs';
 import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from '../../lib/profiles.mjs';
-import { billingChoices } from '../../lib/billing.mjs';
+import { billingChoices, isApi } from '../../lib/billing.mjs';
 import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
 import { settingsView, applySettings, generatedLines, policyMark, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, isSetting, WORK_CLASSES } from '../../lib/policy.mjs';
@@ -138,7 +138,8 @@ export default cx => {
   const CODEX_EX = ['codex-sol', 'codex-astra'];
   // foundOf alone for Context's setup gaps (dash-speed S11g): they need no agents, whose folder exExtra reads sync
   const foundOf = (p, s) => { const gone = retiredExecutors(s.budget); return ['claude', ...CODEX_EX.filter(x => machine.codex?.exe && p.executors?.[x]?.enabled !== false && !gone.includes(x))]; };
-  const profileFor = (p, s = settingsState(p)) => ({ found: foundOf(p, s), agents: exExtra(p).agents, floor: floorOf(s.budget) });   // the worker floor: a profile is raised to it (profiles.mjs)
+  // the worker floor: a profile is raised to it; the model names and the billing are for its words (profiles.mjs)
+  const profileFor = (p, s = settingsState(p)) => { const x = exExtra(p); return { found: foundOf(p, s), agents: x.agents, floor: floorOf(s.budget), cat: x.catalogue, api: isApi(s.budget) }; };
   const capsRec = i => i.kind === 'decision' && i.state !== 'overruled' && /caps profile$/.test(i.data?.question ?? '');
   // dash-speed S11g: the profile in force once per fold and settings version (WeakMap on the fold, as ranByClass): every item was walked
   // on each call, and the strip (setupOf) and Settings ask it on every answer

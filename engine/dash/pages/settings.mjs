@@ -365,12 +365,14 @@ function billingBar(d) {
     <button class="ghost" data-act="set-billing">Fill in</button>
     <span class="small mute" id="set-billing-note">${cur ? `In force: <b>${esc(cur.label)}</b>. ` : 'Not set: Norn treats the account as a plan with a weekly limit. '}${esc(pick.summary)}</span></div>`;
 }
+/** what the profile picked fills in at the cost level picked: index.html writes it again at each pick */
+export const profileNote = $ => JSON.parse($('[data-set-profile]').dataset.says)[$('[data-set-profile]').value][$('[data-set-cost]').value];
 function profileBar(d) {
   const now = `<p class="small" id="set-profile-now" style="margin:0 0 6px;flex-basis:100%">In force: <b>${esc(profileWords(d.profile_now))}</b></p>`;
-  const ps = d.profiles || [], opt = p => `<option value="${esc(p.name)}" title="${esc(p.summary)}">${esc(p.label)}${p.default ? ' (default)' : ''}</option>`;
-  return `<div class="sprofile card" id="set-profile">${now}${ps.length ? `<label>Start from a profile <select data-set-profile data-profiles="${esc(JSON.stringify(Object.fromEntries(ps.map(p => [p.name, p.changes]))))}">${ps.map(opt).join('')}</select></label>
+  const ps = d.profiles || [], per = k => esc(JSON.stringify(Object.fromEntries(ps.map(p => [p.name, p[k]])))), opt = p => `<option value="${esc(p.name)}">${esc(p.label)}${p.default ? ' (default)' : ''}</option>`;
+  return `<div class="sprofile card" id="set-profile">${now}${ps.length ? `<label>Start from a profile <select data-set-profile data-says="${per('says')}" data-profiles="${per('changes')}">${ps.map(opt).join('')}</select></label>
     <label>cost <select data-set-cost><option value="cheap">cheap</option><option value="balanced" selected>balanced</option><option value="quality">quality</option></select></label>
-    <button class="ghost" data-act="set-profile">Fill in</button>` : ''}<span class="small mute" id="set-profile-note">${ps.length ? esc(ps[0].summary) : ''}</span>
+    <button class="ghost" data-act="set-profile">Fill in</button>` : ''}<span class="small mute" id="set-profile-note">${ps.length ? esc(ps[0].says.balanced) : ''}</span>
     ${billingBar(d)}</div>`;
 }
 // settings-models S1: the one Basic rule - a row is Basic when the server marks it; a section is when it is marked or holds a Basic row.

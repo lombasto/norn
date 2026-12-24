@@ -12,7 +12,8 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { adoptStart, adoptDecide, adoptApply } from '../engine/lib/adopt.mjs';
 import { renderTab, loadTab, stripCards } from '../engine/dash/ui.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { getProfile, profileBudget } from '../engine/lib/profiles.mjs';
+import { getProfile, profileBudget, profileChanges, profileSays } from '../engine/lib/profiles.mjs';
+import { profileNote } from '../engine/dash/pages/settings.mjs';
 
 // Codex is installed (machine.codex.exe), Codex is open (max_codex 2) and codex-astra is retired (max_astra 0): the norn machine
 const RETIRED = { ...budget0, max_codex: 2, max_sol: 2, max_astra: 0 };
@@ -81,6 +82,24 @@ test('a profile never re-enables a retired executor (cap 0 while Codex is open) 
   } finally { await f.done(); }
   const off = await fx({ ...budget0, max_codex: 0, max_sol: 0, max_astra: 0 });   // Codex not on yet (the starter caps): a profile turns it on
   try { assert.equal(heavy((await off.get('/api/settings?project=kestrel')).data).max_astra, 5); } finally { await off.done(); }
+});
+
+// "One Claude worker on Sonnet" where the worker minimum fills in Opus, "up to five Codex runs" on a PC without Codex, "check-ins every 15 min" that no profile sets
+test('the profile bar says what Fill in puts into the form on this PC, at the cost level picked, and that the scheduled tick stays', async () => {
+  const says = async budget => { const f = await fx(budget); try {
+    const html = renderTab('settings', await loadTab('settings', 'kestrel', getUi(f)), { now: Date.now(), project: 'kestrel' }), un = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+    const all = un(html.match(/data-set-profile data-says="([^"]*)"/)?.[1] ?? '{}'), pick = (name, cost) => profileNote(q => (q === '[data-set-cost]' ? { value: cost } : { value: name, dataset: { says: all } }));
+    return { shown: un(html.match(/id="set-profile-note">([^<]*)</)[1]), pick };
+  } finally { await f.done(); } };
+  const tick = ' The scheduled tick stays as it is.';
+  const here = await says({ ...budget0, max_codex: 0, max_sol: 0, max_astra: 0, worker_min_model: 'claude-opus-5-5', billing: 'api' });
+  assert.equal(here.shown, `At most 1 Claude worker on Opus 5.5, no Codex runs, check-ins on Sonnet 5.5, weekly stop at 50 % (no effect with API billing).${tick}`, 'the default, before a pick');
+  assert.equal(here.pick('heavy', 'cheap'), `At most 3 Claude workers on Opus 5.5, at most 5 Codex runs, check-ins on Sonnet 5.5, weekly stop at 95 % (no effect with API billing).${tick}`);
+  const plan = await says(RETIRED);
+  assert.equal(plan.pick('solo', 'balanced'), `At most 2 Claude workers on Sonnet 5.5, Opus 5.5 for planning and critical work, at most 1 Codex run, check-ins on Sonnet 5.5, weekly stop at 80 %.${tick}`);
+  assert.equal(plan.pick('solo', 'quality'), `At most 2 Claude workers on Opus 5.5, at most 1 Codex run, check-ins on Opus 5.5, weekly stop at 80 %.${tick}`);
+  const none = profileSays(profileChanges(getProfile('heavy'), { found: ['claude'] }));
+  assert.equal(none, 'At most 3 Claude workers on Opus 5.5, no Codex runs, check-ins on Opus 5.5, weekly stop at 95 %.', 'a PC without Codex');
 });
 
 test('Save writes only the keys the owner changed: no defaults, no unchanged value written over the project', async () => {

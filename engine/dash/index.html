@@ -83,7 +83,7 @@ const useP = createPost({ fetch: (u, o) => fetch(u, { ...o, keepalive: true }), 
 addEventListener('pagehide', useCount.hide);
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
-import { matchText, setHead, SETK, valueOf, changed, invalidateReview, tickWords } from '/pages/settings.mjs';
+import { matchText, setHead, SETK, valueOf, changed, invalidateReview, tickWords, profileNote } from '/pages/settings.mjs';
 import { LANE_SHOW } from '/pages/lanes.mjs';
 import { laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
 import { runLoad } from '/pages/runs-acts.mjs';
@@ -677,7 +677,7 @@ document.addEventListener('input', e => { if (e.target.matches('[data-filter],[d
   if (e.target.matches('[data-set-search]')) { S.setQ = e.target.value; setFilter(); } if (e.target.matches(SETK)) dirty(); });
 document.addEventListener('change', e => {
   if (e.target.matches('[data-set-billing]')) { const o = e.target.selectedOptions[0]; $('#set-billing-note').textContent = o ? o.title : ''; }
-  if (e.target.matches('[data-set-profile]')) { const o = e.target.selectedOptions[0]; $('#set-profile-note').textContent = o ? o.title : ''; }
+  if (e.target.matches('[data-set-profile], [data-set-cost]')) $('#set-profile-note').textContent = profileNote($);
   if (e.target.matches('[data-filter-state]')) applyFilters();
   if (e.target.matches(SETK)) dirty();
   if (e.target.dataset.act) ACTS[e.target.dataset.act](e.target, C, e);

@@ -96,6 +96,9 @@ node engine/bin/norn.mjs smoke
    | `solo` | 2 | 1 if Codex was found | Sonnet, medium, every 15 min | 80 % | on |
    | `heavy` | 3 | 5 if Codex was found | Opus, medium, every 15 min | 95 % | on |
 
+   The interval is that of a new machine: one that `local/machine.json` already holds stays until
+   `norn sched install --every <min>` sets another.
+
 3. Should Norn read the repo with an agent to draft its setup? `--read` is one read-only agent run on the human's account (at most
    15 minutes; the text of the files it reads goes to that model's provider, the same one their workers use). `--no-read` drafts
    from what git shows (free, nothing leaves the machine). Use `--read` only on a clear yes.
