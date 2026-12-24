@@ -26,7 +26,7 @@ import { readCpu, cpuLogFile } from '../../lib/cpu.mjs';
 import { RunRefused, RunError } from '../../lib/runerrors.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchpolicy.mjs';
 import { setupOf, keepUsed, setupLines, setupDecision } from '../../lib/ctxsetup.mjs';
-import { insViewFile } from '../../lib/ctxitems.mjs';
+import { insViewFile, openStore, claudeVersion } from '../../lib/ctxitems.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../../lib/models.mjs';
 import { atomicWrite } from '../../lib/atomic.mjs';
 import { withDefaults } from '../../lib/policy.mjs';
@@ -156,9 +156,9 @@ export function auditCmd(argv, env, out, err) {
     const mf = flags.machine || path.join(metaRoot(env), 'local', 'machine.json');
     const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: metaRoot(env) }) : null;
     const p = { ...project, state }, home = machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
-    const rows = discover(p, { home, machine });
+    const rows = discover(p, { home, machine }), claude = claudeVersion(openStore(state).runs.values());
     if (verb === 'list') {
-      const items = loadState(state).items, v = auditsView(p, items, { rows, cards: openCards(state, items), machine });
+      const items = loadState(state).items, v = auditsView(p, items, { rows, cards: openCards(state, items), claude });
       if (flags.json) { out(JSON.stringify(v, null, 1)); return 0; }
       out(`${v.rule.mode}: ${v.rule.why}`);
       for (const t of v.triggers) out(`trigger ${t.key}: ${t.why}`);
@@ -174,7 +174,7 @@ export function auditCmd(argv, env, out, err) {
     fs.writeFileSync(brief, `# Audit of ${project.name} (read-only, the vendor prompt audit)\n\nprompt: ${auditPrompt(scope)}\n\nscope (${scope.length} files):\n${scope.map(f => `- ${f}`).join('\n')}\n`);
     const o = runSpec({ executor: 'claude', lane: 'audit', stage: 'audit', brief, worktree: project.root, notes, model: AUDIT_MODEL, effort: AUDIT_EFFORT, machine: flags.machine, budget: flags.budget, as: flags.as }, env, w);
     const r = startRun({ ...o, kind: 'audit', readonly: true, promptText: auditPrompt(scope), ...(flags.queue ? { queue: true } : {}) });
-    writeStamp(state, { ...auditStamp(p, rows, { machine, run: r.run }), scope });
+    writeStamp(state, { ...auditStamp(p, rows, { claude, run: r.run }), scope });
     out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} audit of ${project.name}: ${scope.length} steering files, read-only, ${AUDIT_MODEL} ${AUDIT_EFFORT}; report -> ${notes.replace(/\\/g, '/')}`);
     return 0;
   } catch (e) {

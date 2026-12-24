@@ -468,6 +468,13 @@ test('the load record (S4): a nested CLAUDE.md takes its class from context-brea
   assert.equal(rules.record, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
 });
 
+test('check 23 names the version the newest session ran on, not the one setup found once', () => {
+  const f = fx(), machine = { ...f.machine, claude: { ...f.machine.claude, version: '2.1.330' } };
+  const whys = standing => instructionsView(f.p, { home: f.home, machine, git: false, ages: false, standing }).findings.filter(x => x.check === 23 && / is installed; /.test(x.why)).map(x => x.why.split(';')[0]);
+  assert.deepEqual(whys({ ...MEAS([]), claude_version: '2.1.357' }), ['Claude Code 2.1.357 is installed']);
+  assert.deepEqual(whys(null), [], 'no session measured: nothing known');
+});
+
 // doc-findings-view H2 (PLAN-HOMES s.2): the three homes - every run (session), in a folder (on-read: a nested CLAUDE.md with its folder,
 // a .claude/rules file with paths), on demand (a docs/agents note with its index line in a session file).
 test('H2 homes: a nested file is on-read with its folder; a docs/agents note is kind note with its index line or none; an @-imported note loads at start', () => {

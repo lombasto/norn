@@ -8,7 +8,8 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
-import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, flagLines, ADVISE } from '../engine/lib/ctxitems.mjs';
+import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, flagLines, ADVISE, claudeVersion } from '../engine/lib/ctxitems.mjs';
+import { measuredStanding } from '../engine/lib/instructions.mjs';
 import { splitParts, standingRuns, standingSummary, toolsUsed } from '../engine/lib/standing.mjs';
 import { memoryBlock } from '../engine/lib/lessons.mjs';
 import { tokensOf } from '../engine/lib/tokens.mjs';
@@ -204,6 +205,13 @@ test('store: one record per ended run and each item set once; a second rebuild r
   const c = readsUnder(pdir, rebuild), w3 = path.join(pdir, 'proj-x', 'w3.jsonl');
   assert.ok(c.reads > 0); assert.equal(readsUnder(w3, rebuild).reads, 0, 'and after it is recorded, not again');
   assert.equal(c.out.length, 3);
+  assert.equal(measuredStanding({ state: st }, { machine: { claude: { projects_dir: pdir } }, home: h.home, now: Date.parse('2026-11-13T12:00:00Z') }).claude_version, '2.1.334', 'the version of the sessions rides in the summary');
+});
+
+test('claudeVersion: the version the newest Claude session ran on, from the rows or the records', () => {
+  const r = (created, version, family = 'claude') => ({ created, version, family });
+  assert.equal(claudeVersion([r('2026-12-23T23:05:00Z', '2.1.357'), r('2026-11-24T09:00:00Z', '2.1.330'), r('2026-12-24T01:00:00Z', null), r('2026-12-24T02:00:00Z', '1.0.9', 'codex')]), '2.1.357');
+  assert.equal(claudeVersion([]), null);
 });
 
 // Claude Code writes a folder's CLAUDE.md into the session when it first reads there: a nested_memory entry after the first request

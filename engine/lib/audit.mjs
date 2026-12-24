@@ -35,7 +35,7 @@ export function auditScope(rows, p) {
 /** the run's prompt: the vendor command, the scope named (a request that names files = the scope, Step 0) */
 export const auditPrompt = files => [AUDIT_CMD, ...files.map(f => (/\s/.test(f) ? `"${f}"` : f))].join(' ');
 
-/** what a trigger compares: every policy key that names a model, the harness version, the size of each scoped file */
+/** what a trigger compares: every policy key that names a model, the harness version (claude: ctxitems claudeVersion), the size of each scoped file */
 export function policyModels(policy, pre = '', out = {}) {
   for (const [k, v] of Object.entries(policy || {})) {
     const key = pre ? `${pre}.${k}` : k;
@@ -44,8 +44,8 @@ export function policyModels(policy, pre = '', out = {}) {
   }
   return out;
 }
-export function auditStamp(p, rows, { machine = null, now = Date.now(), run = null } = {}) {
-  return { at: new Date(now).toISOString(), run, models: policyModels(p.policy), harness: machine?.claude?.version ?? null,
+export function auditStamp(p, rows, { claude = null, now = Date.now(), run = null } = {}) {
+  return { at: new Date(now).toISOString(), run, models: policyModels(p.policy), harness: claude,
     sizes: Object.fromEntries(rows.filter(r => r.exists).map(r => [fwd(r.path).toLowerCase(), r.tokens])) };
 }
 export function writeStamp(state, stamp) { atomicWrite(path.join(auditsDir(state), 'stamp.json'), JSON.stringify(stamp, null, 1), { dir: true }); }
@@ -67,15 +67,14 @@ export const auditFiles = (p, items) => [path.join(auditsDir(p.state), 'stamp.js
 export const readStamp = state => (state ? readJson(path.join(auditsDir(state), 'stamp.json')) : null);
 
 /** -> [{ key, why }]: the events that call for an audit now (empty = none) */
-export function auditTriggers(p, { rows = [], cards = [], machine = null, stamp = null } = {}) {
+export function auditTriggers(p, { rows = [], cards = [], claude = null, stamp = null } = {}) {
   const out = [];
   if (!stamp) out.push({ key: 'never', why: 'this project was never audited (an adopted project gets one)' });
   else {
     const now = policyModels(p.policy), was = stamp.models || {};
     const moved = [...new Set([...Object.keys(now), ...Object.keys(was)])].filter(k => now[k] !== was[k]).sort();
     if (moved.length) out.push({ key: 'model', why: `a model changed in policy: ${moved.map(k => `${k} ${was[k] ?? '(none)'} -> ${now[k] ?? '(none)'}`).join(', ')}` });
-    const v = machine?.claude?.version;
-    if (v && stamp.harness && v !== stamp.harness) out.push({ key: 'harness', why: `the harness was updated: Claude Code ${stamp.harness} -> ${v}` });
+    if (claude && stamp.harness && claude !== stamp.harness) out.push({ key: 'harness', why: `the harness was updated: Claude Code ${stamp.harness} -> ${claude}` });
   }
   for (const c of cards.filter(x => x.rule)) out.push({ key: 'repeat', why: `a repeated correction names a rule already written (${c.id}): ${c.why}`.slice(0, 300) });
   for (const r of rows.filter(x => x.exists && !x.generated && ['session', 'checkin', 'chat', 'role'].includes(x.load))) {
@@ -205,7 +204,7 @@ export function stopRule(audits) {
 }
 /** the Audits view: { runs [{ id, created, state, outcome, scope, hunks, accepted, declined, open, watch }], cards (open hunks), advisories (watch alarms), triggers, rule, command };
  *  readNotes(file) -> a report's text or null (the dash hands in the texts it read after their stats) */
-export function auditsView(p, items, { rows = [], cards = [], machine = null, readNotes = readText } = {}) {
+export function auditsView(p, items, { rows = [], cards = [], claude = null, readNotes = readText } = {}) {
   auditWalks.n++;
   const runs = Object.values(items).filter(i => i.kind === 'run' && i.data?.kind === 'audit' && i.data?.lane !== 'fixall').sort((a, b) => String(a.created).localeCompare(String(b.created)));
   const audits = runs.map(r => {
@@ -217,6 +216,6 @@ export function auditsView(p, items, { rows = [], cards = [], machine = null, re
     why: `after hunk ${h.id} (${h.decision}): ${h.watch.alarms.map(x => x.why).join('; ')}`.slice(0, 300), source: `${SOURCE}, watch after apply`, fix: { tier: 'card', action: 'read the run / correction; if the hunk caused it, revert the hunk', kind: 'call', ways: ['Revert the hunk', 'Keep it'] } })));
   return { runs: audits.map(({ hunks, ...a }) => ({ ...a, watch: hunks.filter(h => h.watch).map(h => ({ id: h.id, ...h.watch })) })),
     cards: audits.flatMap(a => a.hunks.filter(h => h.status === 'open')), advisories,
-    triggers: auditTriggers(p, { rows, cards, machine, stamp: readStamp(p.state) }), rule: stopRule(audits),
+    triggers: auditTriggers(p, { rows, cards, claude, stamp: readStamp(p.state) }), rule: stopRule(audits),
     command: `norn audit start --project ${p.name}` };
 }

@@ -280,6 +280,14 @@ export function openStore(state) {
   };
 }
 
+/** the runs' records or measured rows -> the Claude Code version the newest session ran on (null: none measured): what is installed here -
+ *  machine.json keeps what setup found once (it said 2.1.330 a month after the sessions ran on 2.1.357) */
+export function claudeVersion(runs) {
+  let last = null;
+  for (const r of runs) if (r.version && r.family === 'claude' && (!last || r.created > last.created)) last = r;
+  return last?.version ?? null;
+}
+
 // ---------- S3: an item's calls in a run's calls by key (standing.mjs useOf: tool:<name>, skill:<skill>, agent:<type>, mcp:<server>) ----------
 // an MCP server is named "claude.ai Lantern" by its instructions and claude_ai_Lantern by mcp__<server>__: compared folded
 const srvKey = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_');

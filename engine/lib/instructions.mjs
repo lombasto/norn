@@ -25,7 +25,7 @@ import { ordersInForce } from './inforce.mjs';
 import { NID } from './nid.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
-import { openStore, inventoryOf, flagsOf } from './ctxitems.mjs';
+import { openStore, inventoryOf, flagsOf, claudeVersion } from './ctxitems.mjs';
 import { placeFiles, placeText, placeOf } from './advisory.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
@@ -455,7 +455,8 @@ export function loadsPerDay(rows, p, now = Date.now(), days = 7) {
 }
 const tailCache = new Map();
 export const TREND_DAYS = 30;
-/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days, + used (what each role called: toolsUsed).
+/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days, + used (what each role called: toolsUsed),
+ *  + claude_version (the newest session's).
  *  context-breakdown S2: through the project's item store (ctxitems openStore) - an ended run on record is not read again, so a rebuild
  *  reads only the runs that are new or still running; the items' sources from this home's inventory (o.inventory: a test's own) */
 export function measuredStanding(p, { machine = null, home, now = Date.now(), days = 7, inventory } = {}) {
@@ -468,7 +469,7 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
   // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 days
   const sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
   const flags = Object.fromEntries(Object.entries(sum.items || {}).map(([k, it]) => [k, flagsOf(k, it, { fresh: sigs[k]?.find(x => x.now)?.fresh ?? null })]).filter(([, f]) => f.length));
-  return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }), sigs, flags };
+  return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }), sigs, flags, claude_version: claudeVersion(runs) };
 }
 const med = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b), m = v.length >> 1; return !v.length ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 /** context-breakdown S7 (PLAN 4.5): the window's runs per role key and launch_sig (the run record's; kept state, no transcript) -> { key: [{ sig,
@@ -536,7 +537,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
     checkins: p.state ? checkinDays(p.state, { now }) : [] };   // META-CHECKIN-DIET R1: per day check-ins: n (m mechanical, k minor, j full)
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys
   const items = p.state ? loadState(p.state).items : {};
-  v.findings = staticChecks(rows, { project: p, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), items, harness: harnessRows(), versions: { claude: machine?.claude?.version } });
+  v.findings = staticChecks(rows, { project: p, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), items, harness: harnessRows(), versions: { claude: measured?.claude_version } });
   // a finding counts on its own row and on every file it has a place in (a rule copy's file lists the finding too)
   const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), rowsOf = f => [...new Set([f.row, ...placeFiles(f).map(x => rowAt.get(x))].filter(Boolean))];
   const fc = new Map();
@@ -557,7 +558,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
     const h = home || machine?.home || '';
     v.evidence = readEvidence(v.rows, p, { items, projectsDir: machine?.claude?.projects_dir || path.join(h, '.claude', 'projects'), now });
     for (const r of v.rows) { const e = v.evidence.files[r.id]; if (e) { r.reads = e.reads; r.read_last = e.last; r.cites = e.cites.length; } }
-    v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, machine });
+    v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, claude: measured?.claude_version });
     v.findings.push(...v.evidence.advisories, ...v.audits.advisories);
     for (const a of [...v.evidence.advisories, ...v.audits.advisories]) for (const id of rowsOf(a)) { const r = v.rows.find(x => x.id === id); if (r) r.findings = (r.findings || 0) + 1; }
   }
