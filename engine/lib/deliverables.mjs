@@ -276,7 +276,7 @@ const NOT_DELIVERING = ['checkin', 'fake', 'audit'];
 // a resume (--parent RUN-n: the lane's first run handed off) delivers like any worker - its DONE is often the lane's only one; a
 // helper (role helper, under a parent) never does. A parent alone used to exclude the run, so a lane finished by a resume never
 // reached the merge queue.
-const isDeliveringRun = r => r?.kind === 'run' && r.end?.outcome === 'done' && !NOT_DELIVERING.includes(r.data?.kind) && r.data?.role !== 'helper';
+export const mayDeliver = r => r?.kind === 'run' && !NOT_DELIVERING.includes(r.data?.kind) && r.data?.role !== 'helper';
 const isMainBranch = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
 const endTs = r => endAt(r) ?? r.updated;
 const runNum = id => Number(String(id).replace(/\D/g, ''));
@@ -347,7 +347,7 @@ function wtBranch(wt, git) {
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */
 export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   const items = loadState(stateDir).items, r = items[runId];
-  return isDeliveringRun(r) ? writeDone(stateDir, items, r, wtBranch(r.data.worktree, git), { now, git }) : null;
+  return mayDeliver(r) && r.end?.outcome === 'done' ? writeDone(stateDir, items, r, wtBranch(r.data.worktree, git), { now, git }) : null;
 }
 // ruling-lands S1 (RM-a-86): the owner's ruling alone carries a lane - a stopped run whose tip a decision counts done (landableRun's ruling)
 // takes the path to main with no CLOSE or MERGE run after it, so its deliverable needs the `done` at that tip a DONE end would have written.

@@ -19,7 +19,7 @@ const ref = (name, o = {}) => ({ name, local: { sha: H, last: Date.now() - 3600e
 // the scene, on the fixture's kestrel (RUN-1 seabed ended unreviewed, RUN-2 render running):
 // RUN-3 gen S1 stopped + reviewed, no commit; RUN-4 gen S1 running (its follower); RUN-5 old S2 2 commits off main, ended 3 days ago;
 // RUN-6 seabed reviewed, its worktree 0 ahead with 6 uncommitted files; RUN-7 lane ready ended DONE, no commit, clean, merged, no roadmap item;
-// RUN-8 and RUN-9 runs of another program (kind cli): old S1 crashed with no commit, reviewed; old S3 2 commits off main, ended 3 days ago
+// RUN-8 and RUN-9 runs of another program (kind cli): old S1 crashed with no commit, reviewed; old S3 2 commits off main, ended 3 days ago; RUN-10 an audit, ended DONE
 function scene(f) {
   const S = f.pa.state, wt = n => path.join(f.root, 'wt', n).split(path.sep).join('/');
   const run = (lane, stage, by = { kind: 'worker', executor: 'claude' }) => record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { ...by, lane, stage, base: B, worktree: wt(lane) } }).id, cli = { kind: 'cli', executor: 'grok-astra' };
@@ -35,13 +35,14 @@ function scene(f) {
   const r8 = run('old', 'S1', cli); end(r8, { outcome: 'crash', head: B, branch: 'norn/old' });
   record(S, { kind: 'run', ev: 'review', id: r8, by: 'checkin', data: { refs: ['DEC-1'], why: 'ok' } });
   const r9 = run('old', 'S3', cli); end(r9, { outcome: 'stopped', why: 'red test', head: H, branch: 'norn/old' });
+  const r10 = run('fixall', 'fixer', { kind: 'audit', executor: 'claude' }); end(r10, { outcome: 'done', head: B, branch: 'main' });
   // RUN-5 and RUN-9 ended 3 days ago: their events moved back in the log
   const file = path.join(S, 'runs.jsonl'), old = new Date(Date.now() - 3 * 864e5).toISOString();
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').map(l => ([r5, r9].some(id => l.includes(`"id":"${id}"`)) ? l.replace(/"ts":"[^"]+"/, `"ts":"${old}"`) : l)).join('\n'));
   fs.writeFileSync(branchesFile(S), JSON.stringify({ at: new Date().toISOString(), main: 'main', refs: [ref('norn/gen'), ref('norn/seabed'), ref('norn/ready'), ref('norn/old', { ahead: 3, behind: 286, merged: false, how: null })],
     worktrees: [['gen', 'norn/gen', 0], ['seabed', 'norn/seabed', 6], ['ready', 'norn/ready', 0], ['old', 'norn/old', 0]].map(([l, b, dirty]) => ({ path: wt(l), branch: b, dirty, missing: false, primary: false, head: B })),
-    prs: [], runs: { [r3]: { own: 0, on_main: 'none' }, [r5]: { own: 2, on_main: 'no', reachable: true }, [r6]: { own: 0, on_main: 'none' }, [r7]: { own: 0, on_main: 'none' }, [r8]: { own: 0, on_main: 'none' }, [r9]: { own: 2, on_main: 'no', reachable: true } } }));
-  return { r3, r4, r5, r6, r7, r8, r9 };
+    prs: [], runs: { [r3]: { own: 0, on_main: 'none' }, [r5]: { own: 2, on_main: 'no', reachable: true }, [r6]: { own: 0, on_main: 'none' }, [r7]: { own: 0, on_main: 'none' }, [r8]: { own: 0, on_main: 'none' }, [r9]: { own: 2, on_main: 'no', reachable: true }, [r10]: { own: 0, on_main: 'none' } } }));
+  return { r3, r4, r5, r6, r7, r8, r9, r10 };
 }
 const rowOf = (html, id) => html.match(new RegExp(`<tr class="rrow[^"]*" id="node-${id}"[^]*?<!--/row-->`))?.[0] ?? '';
 const cell = (row, label) => row.match(new RegExp(`<td[^>]*data-label="${label}"[^]*?</td>`))?.[0] ?? '';
@@ -50,7 +51,7 @@ const laneRow = (html, name) => html.match(new RegExp(`<article class="lrow[^"]*
 test('the payloads, the Runs row and the need-a-look rows past the window, the Lanes row and Archive first on a finished lane', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
-    const { r3, r4, r5, r6, r7, r8, r9 } = scene(f);
+    const { r3, r4, r5, r6, r7, r8, r9, r10 } = scene(f);
     const a = (await f.get('/api/agents?project=kestrel&window=2h')).data, node = id => a.tree.find(n => n.id === id);
     assert.equal(node(r3).closure.state, 'closed'); assert.equal(node(r4).closure, undefined, 'a running run has no closure');
     assert.equal(node(r6).closure.state, 'dirty');
@@ -58,6 +59,8 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     assert.ok(!a.tree.some(n => n.look_more), "fewer than 50 look rows: no n more");
     // a run of another program has its closure like a Claude run: RUN-b-3402 stopped, went on and landed, and its row said "failed" with an empty work cell
     assert.deepEqual([node(r8).closure?.state, runStateOf(node(r8))], ['closed', 'finished'], 'the crashed cli run'); assert.equal(node(r9)?.closure.state, 'off-main', 'the cli run off main, past the window');
+    // an audit reads only, and the next one answers another question: 31 of the 34 of another project would read "followed by" it
+    assert.equal(node(r10).state, 'exited'); assert.equal(node(r10).closure, undefined, 'an audit has no work to tell of');
     // runs-size S2b: an ended row's closure is what the closed row paints (its mark, words, review, follower, ahead / behind); its own
     // commits, worktree, check time and the branch's name are GET /api/run's, the drawer's load
     for (const id of [r3, r5, r6]) assert.deepEqual(Object.keys(node(id).closure).sort(), ['branch', 'followed', 'mark', 'reviewed', 'state', 'words'], `${id}: the closed row's closure`);

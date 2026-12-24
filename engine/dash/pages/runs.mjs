@@ -25,7 +25,7 @@ export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['help
 export const RUNS_WINDOWS = [['2h', '2 h'], ['12h', '12 h'], ['24h', '24 h'], ['today', 'all today']];   // the server's RUN_WINDOWS
 const endedIn = k => `ended ${k === 'today' ? 'today' : `in the last ${RUNS_WINDOWS.find(w => w[0] === k)[1]}`}`;
 const RUN_FAILED = ['crash', 'stopped', 'no-result', 'limit', 'auth'];   // an end outcome that did not finish the work
-// what became of a run that ended badly, by its closure (closure.mjs; a helper, a check-in or another home's run has none): a run that went on from it, a
+// what became of a run that ended badly, by its closure (closure.mjs; a helper, a check-in, an audit or another home's run has none): a run that went on from it, a
 // ruling, its stopper's own word, its work landed or dropped. 198 of 202 "failed" runs had one (22 December); the outcome chip still says how it ended
 const settled = c => !!c && (['closed', 'dropped'].includes(c.state) || !['nothing', undefined].includes(c.followed?.kind));
 /** a tree root's (or a queue entry's) state: running / queued / failed (lost, killed or a failed outcome, and nothing came of it) / finished */

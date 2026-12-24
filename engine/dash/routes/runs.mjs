@@ -18,9 +18,8 @@ import { STALE_MS, hbPath } from '../../lib/heartbeat.mjs';
 import { noteCpuA, cpuLogFile, loadPath, cpuTotals, busyPct } from '../../lib/cpu.mjs';
 import { parseIntent } from '../../lib/stopintent.mjs';
 import { isWorker, speedWords } from '../../lib/speed.mjs';
-import { isWork } from '../../lib/gate.mjs';
 import { subListA, subOneA, subRows, teamSpeedA } from '../../lib/subagents.mjs';
-import { loadDeliverables } from '../../lib/deliverables.mjs';
+import { loadDeliverables, mayDeliver } from '../../lib/deliverables.mjs';
 import { fixFacts } from '../../lib/prcache.mjs';
 import { lanesState, takenOver } from '../../lib/lanestate.mjs';
 import { agentsTree, primeAgents, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../../lib/agents.mjs';
@@ -145,7 +144,7 @@ export default cx => {
     const speedOf = id => { const s = sp.get(id), w = s?.last10 ?? s; return s?.requests ? { line: speedWords(w), rolling: !!s.last10, tok_s: w.tok_s, pct: w.pct } : null; };
     // lane_acts: what can be done to the run's lane (lanestate.mjs `acts`; an archived lane has no row here and no act) - its
     // finished run row offers Archive lane: an act, never advice
-    const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = r && isWork(r.data) ? runClosure(r, cx) : null;
+    const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = mayDeliver(r) ? runClosure(r, cx) : null;
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
     // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in is no work run.
     // runs-size S2b: only GET /api/run hands in sv (DEC-b-575: the drawer's answer says it; no /api/agents row carries it)
@@ -175,7 +174,7 @@ export default cx => {
   // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only
   // (no transcript): oldest first, at most LOOK_MAX; the last one listed carries look_more (the page's "n more": the client keeps only the tree)
   const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;
-  const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => isWork(r.data) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
+  const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => mayDeliver(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
     .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
       effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r, c.followed) ?? stopOf(r), started: r.created, ended: endedAt(r),
       project: p.name, children: [], closure: c, look: true, ...said(r) }));
