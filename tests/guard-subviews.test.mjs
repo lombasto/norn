@@ -127,14 +127,14 @@ test('RM-42 S2 row 5: Slop > By age carries the structure series as one chart be
   assert.equal(structureOf({ ...structDays(), '2026-11-14': { structure: zero } }).days[0], '2026-11-16', 'a day that measured no function is no point of the line');
   const none = structureOf({ '2026-11-15': { structure: zero }, '2026-11-16': { loc: { totals: { code: 70896, tests: 104187 } }, structure: null } });
   const page = renderTab('slop', { ...guardSummary(bigGuard()), limit: SUB_CAP, sub: 'age', age: { trend: bigGuard().trend, structure: none }, parts_loading: false }, {});
-  assert.match(page, /id="slop-structure-card">[^]*<p class="small mute">Not measured: this counts the functions of JavaScript code files, and this project has none\. Test lines per code line on 2026-11-16: 1\.47\.<\/p>/);
+  assert.match(page, /id="slop-structure-card">[^]*<p class="small mute">Not measured: this counts the functions of JavaScript code files, and this project has none\. Test lines per code line on 2026-11-16: 1\.47 \(non-blank lines\)\.<\/p>/, 'the Tests page counts every line: 1.50 of the same commit');
   assert.doesNotMatch(page, /id="slop-structure"|id="slop-structure-now"|No point yet/);
   const g = { ...bigGuard(), structure: S }, s = guardSummary(g);
   assert.equal(s.structure, undefined, 'the summary carries no series');
   assert.equal(guardPart(g, 'age').age.structure, S);
   const html = renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', ...guardPart(g, 'age'), parts_loading: false }, { project: 'kestrel' });
   assert.ok(html.indexOf('id="slop-trend"') < html.indexOf('id="slop-structure"'), 'the age chart, then the structure chart');
-  assert.match(html, /id="slop-structure-now">2026-12-06: 488 of 16,974 functions over a cap · summed excess 11,268 · files over 1,500 code lines: <span class="mono">routes\/runs\.mjs<\/span> 1,681 · test lines per code line 1\.14</);
+  assert.match(html, /id="slop-structure-now">2026-12-06: 488 of 16,974 functions over a cap · summed excess 11,268 · files over 1,500 code lines: <span class="mono">routes\/runs\.mjs<\/span> 1,681 · test lines per code line 1\.14 \(non-blank lines\)</);
   assert.match(html, /id="slop-structure-help"/);
   assert.equal((html.match(/data-act="sub"/g) || []).length, 4, 'four views, no fifth');
   assert.match(renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', age: { trend: g.trend, structure: null }, parts_loading: false }, {}), /id="slop-structure-card">[^]*No point yet/);

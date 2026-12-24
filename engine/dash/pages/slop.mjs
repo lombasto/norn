@@ -140,16 +140,18 @@ function slopTypes(P, total, fresh) {
 // RM-42 S2: By age's structure chart (guardparts.mjs structureOf: the daily's series) - functions over a cap per day, one line per cap,
 // and the last day's numbers under it. It shows numbers only: nothing holds a merge by them.
 const STRUCT_HELP = '<details class="lhelp" id="slop-structure-help"><summary aria-label="About this chart">?</summary><div class="small">Once a day the daily report measures every JavaScript code file: the functions over a cap (complexity 20, lines 80 of its own code, depth 4, params 6), their summed excess over the caps and the files over 1,500 code lines. A day it missed is filled from git. Numbers only: nothing holds a merge by them.</div></details>';
+/** the count is named: the Tests page has a ratio of the same name over every line of the files */
+const perCode = v => `${esc(v.toFixed(2))} (non-blank lines)`;
 /** the card's line when there is no series to draw */
 const noStructure = S => (!S ? 'No point yet: the next daily report stores one.' : S.error ? `The series could not be read: ${esc(S.error)}`
-  : `Not measured: this counts the functions of JavaScript code files, and this project has none.${S.tests_per_code === null ? '' : ` Test lines per code line on ${esc(S.day)}: ${esc(S.tests_per_code.toFixed(2))}.`}`);
+  : `Not measured: this counts the functions of JavaScript code files, and this project has none.${S.tests_per_code === null ? '' : ` Test lines per code line on ${esc(S.day)}: ${perCode(S.tests_per_code)}.`}`);
 function structureCard(S) {
   const head = sub => `<h2>Structure over time <span class="mute small">${sub}</span> ${STRUCT_HELP}</h2>`;
   if (!S || S.error || S.none) return `<section class="card" id="slop-structure-card">${head('')}<p class="small mute">${noStructure(S)}</p></section>`;
   const l = S.last, files = l.files_over.length ? l.files_over.map(f => `<span class="mono">${esc(shortPath(f.file))}</span> ${int(f.lines)}`).join(', ') : 'none';
   return `<section class="card" id="slop-structure-card">${head(`functions over a cap, per day · since ${esc(S.days[0])}`)}
     ${S.days.length > 1 ? lines(S.series, { days: S.days, id: 'slop-structure', title: 'functions over a cap, per day', unit: 'functions' }) : ''}
-    <p class="small sstruct" id="slop-structure-now">${esc(l.day)}: ${int(l.over_any)} of ${int(l.functions)} functions over a cap · summed excess ${int(l.excess)} · files over 1,500 code lines: ${files}${l.tests_per_code === null ? '' : ` · test lines per code line ${esc(l.tests_per_code.toFixed(2))}`}</p></section>`;
+    <p class="small sstruct" id="slop-structure-now">${esc(l.day)}: ${int(l.over_any)} of ${int(l.functions)} functions over a cap · summed excess ${int(l.excess)} · files over 1,500 code lines: ${files}${l.tests_per_code === null ? '' : ` · test lines per code line ${perCode(l.tests_per_code)}`}</p></section>`;
 }
 const AGE_HELP = '<details class="lhelp" id="slop-trend-help"><summary aria-label="About this chart">?</summary><div class="small">Each line climbs on the day a finding still open today was first seen. Fixed findings are not in it, so it is not the open count over time: a flat line means nothing still open is that old.</div></details>';
 // slop-rules-ui S1 (RM-39): the rule table - every rule of the project, an off one too: its level built-in / here / on the PR job (a patch
