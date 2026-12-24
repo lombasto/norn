@@ -322,3 +322,16 @@ test('H5 the breaks join: a hook rule\'s refusals in 30 days are its breaks (wat
   assert.equal(P.rules[0].breaks, 2);
   assert.ok(typeof v.rules.folders === 'object');
 });
+
+test('breaks 30 d of a slop rule: what its check stopped - a block that came to main as it was is none (a waiver let it in, or the check was wrong); one fixed, one still open and one of a dropped lane are', () => {
+  const row = { id: 'D-commands', source: 'AGENTS.md', text: 'Never name a command that does not exist.', class: 'mechanical', guarantor: { kind: 'slop', ids: ['K9'] } };
+  const f = withRegister([row], '- Never name a command that does not exist.\n'), at = d => new Date(Date.now() - d * 864e5).toISOString();
+  const check = (d, run, branch, lane, ...fps) => JSON.stringify({ branch, lane, run, at: at(d), findings: fps.map(fp => ({ rule: 'K9', level: 'BLOCK', file: 'docs/a.md', line: 1, fp, new: true })) });
+  w(path.join(f.state, 'slop', 'checks.jsonl'), [check(9, 'RUN-1', 'feat/landed', 'landed', 'fixed', 'in-1', 'in-2'), check(8, 'RUN-2', 'feat/landed', 'landed', 'in-1', 'in-2'),
+    check(7, 'RUN-3', 'feat/dropped', 'dropped', 'never-in'), check(6, 'RUN-4', 'feat/open', 'open', 'open')].join('\n') + '\n');
+  w(path.join(f.state, 'branches.json'), JSON.stringify({ at: at(1), refs: [{ name: 'feat/landed', merged: true }, { name: 'feat/dropped', merged: false }, { name: 'feat/open', merged: false }] }));
+  for (const n of ['landed', 'dropped', 'open']) record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
+  for (const n of ['landed', 'dropped']) record(f.state, { kind: 'lane', ev: 'archive', id: `L:${n}`, by: 'owner', data: { why: 'over', override: 'a test' } });
+  const r = view(f).rules.rules.find(x => x.id === 'D-commands');
+  assert.deepEqual([r.breaks, r.broke], [3, ['RUN-4', 'RUN-3', 'RUN-1']]);
+});

@@ -33,7 +33,7 @@ import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
 import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
-import { slopChecks } from './slop/host.mjs';
+import { breakChecks } from './slop/host.mjs';
 import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -400,7 +400,7 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
       places: [placeOf(abs, s.line)], why: `a sentence of ${src} no register row covers: "${s.text.slice(0, 160)}"`, source: REG_SOURCE,
       fix: { tier: 'card', action: 'add a row (its class and guarantor), or quote it in the prose list if it states no rule', kind: 'call', ways: ['Add a row', 'It is prose'] } }));
   // H5: the breaks join, a hard stop's mark (the heading above its home line), the folders the rules' paths share
-  joinBreaks(rules, { refusals: p.state ? refusals(p.state) : [], checks: p.state ? slopChecks(p.state) : [], now }).forEach((r, i) => { rules[i] = r; });
+  joinBreaks(rules, { refusals: p.state ? refusals(p.state) : [], checks: p.state ? breakChecks(p.state) : [], now }).forEach((r, i) => { rules[i] = r; });
   const heads = new Map(), headOf = h => { const k = lc(h.path); if (!heads.has(k)) heads.set(k, (readText(h.path) ?? '').split(/\r?\n/)); return heads.get(k).slice(0, h.line).reverse().find(l => /^#{1,6}\s/.test(l)) ?? ''; };
   for (const r of rules) if (r.home?.line && !String(r.home.path).startsWith('records:') && HARD_RE.test(headOf(r.home))) r.hard = true;
   const folders = {};

@@ -1,7 +1,7 @@
 // META-SLOP-A (REVIEW-FABLE 2.5 "he returns data, Norn writes"): the ONE writer of SloppaChoppa. The checks, the line counts and
 // the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/ (hostRate the owner's thumbs):
 //   holds.json   { [branch]: { lane, run, base, head, at, blocks } } - a branch whose last check had BLOCK findings; read through openHolds, which leaves out
-//                the ones that are over (branchOver); a clean check drops an entry, the daily the ended ones
+//                the ones that are over (branchEnd); a clean check drops an entry, the daily the ended ones
 //   series.json  { days: { YYYY-MM-DD: { loc, sweep, meter?, structure? } } } - the daily points (trends); a day no daily ran is filled from git
 //                ({ loc, structure?, filled: true }); structure (RM-42 S2): the functions over each cap, the summed excess, the files over the file cap
 //   landings.jsonl one point per landing on main { sha, day, branch, item, subject, code_net, tests_net, moves } (S4: which merge moved it; S2: moves by kind)
@@ -55,14 +55,16 @@ export function branchFacts(state) {
   const b = readBranches(state);
   return { home: homeOf(state), items: loadState(state).items, dlvs: loadDeliverables(state), git: b?.at ? { at: b.at, branches: b.refs ?? [] } : null };
 }
-/** branchFacts -> (branch, { lane, at }: its hold or its stored check) -> true: its lane is archived, or since that check its work came to main (the scan found it there, its
- *  deliverable landed) or was dropped. Its lane = the one whose record names the branch, else the one the check was stored with. What no file answers ends nothing */
-export function branchOver({ home, items, dlvs, git }) {
+/** branchFacts -> (branch, { lane, at }: its hold or its stored check) -> how the branch ended: 'main' (since that check its work came to main: the scan found it there, or its
+ *  deliverable landed) | 'over' (the work was dropped, or the lane is archived) | null. Its lane = the one whose record names the branch, else the one the check was stored with.
+ *  What no file answers ends nothing */
+export function branchEnd({ home, items, dlvs, git }) {
   const lanes = Map.groupBy(Object.values(items).filter(i => i.kind === 'lane' && i.data?.branch), l => l.data.branch), merged = new Set((git?.branches ?? []).filter(r => r.merged).map(r => r.name));
   const ends = Map.groupBy(Object.values(dlvs).filter(d => d.state === 'dropped' || landedOf(d)), d => d.data.branch), endedAt = d => { const e = lastEv(d, ['merged', 'supersede', 'drop']); return e.data?.merged_at ?? e.ts; };
   return (branch, { lane, at }) => {
-    const since = t => Date.parse(t) >= Date.parse(at);
-    return (lanes.get(branch) ?? [items[laneIdIn(lane, home?.id)]]).every(l => l?.state === 'archived') || (merged.has(branch) && since(git.at)) || (ends.get(branch) ?? []).some(d => since(endedAt(d)));
+    const since = t => Date.parse(t) >= Date.parse(at), ended = (ends.get(branch) ?? []).filter(d => since(endedAt(d)));
+    if ((merged.has(branch) && since(git.at)) || ended.some(landedOf)) return 'main';
+    return ended.length || (lanes.get(branch) ?? [items[laneIdIn(lane, home?.id)]]).every(l => l?.state === 'archived') ? 'over' : null;
   };
 }
 // the stored blocks repeat a finding at every line it stands on (87 findings of one branch were 283 blocks): one finding, with every place
@@ -73,11 +75,19 @@ const once = blocks => [...Map.groupBy(blocks, b => b.fp).values()].map(([b, ...
 export function openHolds(state, { facts = null, now = Date.now() } = {}) {
   const held = Object.entries(slopHolds(state));
   if (!held.length) return [];
-  const over = branchOver(facts ?? branchFacts(state));
-  return held.filter(([branch, h]) => !over(branch, h)).map(([branch, h]) => ({ branch, lane: h.lane, run: h.run, blocks: once(unwaived(state, h.blocks, { now })) })).filter(h => h.blocks.length);
+  const end = branchEnd(facts ?? branchFacts(state));
+  return held.filter(([branch, h]) => !end(branch, h)).map(([branch, h]) => ({ branch, lane: h.lane, run: h.run, blocks: once(unwaived(state, h.blocks, { now })) })).filter(h => h.blocks.length);
 }
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
 export const slopChecks = state => jsonLines(readText(checksFile(state)));
+const lastChecks = checks => { const last = new Map(); for (const c of checks) if (c.branch) last.set(c.branch, c); return last; };
+/** slopChecks for whoever counts how often a rule was broken (Docs > Rules, a proposal's brief, the daily's "Breaches in 7 d"): without the BLOCK findings that came to main as
+ *  they were. Nobody had to fix those: a waiver let them in, or the check was wrong (87 of a rule's 98 "breaks" were one branch's "is not a norn command", of commands that exist) */
+export function breakChecks(state) {
+  const checks = slopChecks(state), end = branchEnd(branchFacts(state)), letIn = new Map();
+  for (const [branch, c] of lastChecks(checks)) if (end(branch, c) === 'main') letIn.set(branch, new Set(c.findings.filter(f => f.level === 'BLOCK').map(f => f.fp)));
+  return checks.map(c => (letIn.get(c.branch)?.size ? { ...c, findings: c.findings.filter(f => !letIn.get(c.branch).has(f.fp)) } : c));
+}
 
 // The same diff and selected rules, plus the routed voice when required. Unknown bases never prove a check.
 export function storedCheck(state, { branch, base, head, hash, voice = null }) {
@@ -100,9 +110,7 @@ export function voiceReadsToday(state, now = Date.now()) {
 }
 /** the unrated model findings of each branch's last check: [{ branch, run, findings }]; checks / rated (ratedOf): the dashboard's kept rows (store.mjs), else read */
 export function voiceFindings(state, { checks = slopChecks(state), rated = slopRatings(state) } = {}) {
-  const last = new Map();
-  for (const c of checks) if (c.branch) last.set(c.branch, c);
-  return [...last.values()].map(c => ({ branch: c.branch, run: c.run, findings: c.findings.filter(f => f.voice && !rated.has(f.fp)) })).filter(b => b.findings.length);
+  return [...lastChecks(checks).values()].map(c => ({ branch: c.branch, run: c.run, findings: c.findings.filter(f => f.voice && !rated.has(f.fp)) })).filter(b => b.findings.length);
 }
 /** per model rule: { rule, title, level, shadow, rated, up, precision (null: none rated), suggest: 'BLOCK' | 'TREND' | null } */
 export function voicePrecision(state, rules, { rated = slopRatings(state) } = {}) {
@@ -174,7 +182,7 @@ export function hostWrite(state, payload) {
     for (const [d, p] of Object.entries(payload.fill || {})) s.days[d] = fillDay(s.days[d], p);
     s.days[payload.day] = payload.point;
     writeJ(path.join(dir, 'series.json'), s);
-    const held = Object.entries(slopHolds(state)), over = branchOver(branchFacts(state)), stay = held.filter(([b, h]) => !over(b, h));
+    const held = Object.entries(slopHolds(state)), end = branchEnd(branchFacts(state)), stay = held.filter(([b, h]) => !end(b, h));
     if (stay.length < held.length) writeJ(holdsFile(state), Object.fromEntries(stay));
     return { file: path.join(dir, 'REPORT.md') };
   }

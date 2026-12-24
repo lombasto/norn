@@ -10,7 +10,7 @@ import { measuredStanding, instructionsView, formatInstructions, formatSuggest, 
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile, PROPOSE_STAGE, REGISTER_STAGE, KIND_WORDS, jobFile, keepStamp, answerPrompt,
   floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun, openDrafts, draftAnswered } from '../../lib/fixer.mjs';
-import { slopChecks } from '../../lib/slop/host.mjs';
+import { breakChecks } from '../../lib/slop/host.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/slop/register.mjs';
 import { guarantorKind } from '../../lib/slop/homes.mjs';
 import { effectiveRules, replay } from '../../lib/slop/check.mjs';
@@ -292,7 +292,7 @@ function proposeStart({ w, flags, env, out }, id) {
   // with no guarantor id, or one of another kind: not measured (null), never "none recorded"
   const g = row.guarantor, ids = g?.ids || [], since = Date.now() - 30 * DAY, kindOf = ids.length ? g.kind : null;
   const breaks = kindOf === 'hook' ? refusals(state, { since }).filter(x => ids.includes(x.rule)).map(x => ({ run: x.run, at: x.at, tool: x.tool, target: x.target, watch: !!x.watch }))
-    : kindOf === 'slop' ? slopBreaks(slopChecks(state), ids, since) : null;
+    : kindOf === 'slop' ? slopBreaks(breakChecks(state), ids, since) : null;
   const floor = floorOf(budgetOf(flags, env)), kind = guarantorKind(row.text);
   const text = guarantorBrief({ project: project.name, row: input.row, places: input.places, breaks, root: project.root, floor });
   const brief = path.join(fixerDir(state), `G-${id.replace(/[^\w-]/g, '_')}-${stampNow()}.brief.md`);

@@ -49,7 +49,7 @@ export function firedOf({ refusals = [], checks = [], now = Date.now(), days = B
 
 /**
  * the breaks join: ledger rules + the records -> the same rules, each whose guarantor leaves a record (a hook: scope refusals; slop: the
- * stored checks' findings, one per fingerprint) with breaks (stopped in `days`), would (a watch hook / shadow slop finding: would have
+ * findings of host.mjs breakChecks, one per fingerprint) with breaks (stopped in `days`), would (a watch hook / shadow slop finding: would have
  * stopped), last { run, at } (the newest break) and broke (its runs, capped). A rule no record can speak for keeps no breaks: not measured.
  */
 export function joinBreaks(rules, records = {}) {

@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { locReport, num, delta } from './loc.mjs';
 import { CLASSES, APART } from './classes.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
-import { hostWrite, slopReport, slopDir, openHolds, findingLine, meterSeries, slopChecks, slopLandings, slopSeries } from './host.mjs';
+import { hostWrite, slopReport, slopDir, openHolds, findingLine, meterSeries, slopChecks, breakChecks, slopLandings, slopSeries } from './host.mjs';
 import { activeWaivers } from './waivers.mjs';
 import { spawnOutside } from '../jobguard.mjs';
 import { slopOn } from '../policy.mjs';
@@ -124,7 +124,7 @@ export function registerDrift({ repo, state, projectDir, tip, now = Date.now() }
   try {
     if (!loadRegister(projectDir)) return { error: 'no register (rules/slop/register.json in the project folder)' };
     const { moves, texts, reg } = followRegister({ repo, projectDir, tip });
-    const ps = projectSlop({ state, projectDir }), week = slopChecks(state).filter(c => Date.parse(c.at) > now - 7 * 864e5);
+    const ps = projectSlop({ state, projectDir }), week = breakChecks(state).filter(c => Date.parse(c.at) > now - 7 * 864e5);
     return { ...drift(reg, texts, week), followed: moves, due: tip ? dueDeferrals(repo, tip, ps.rules.find(r => r.id === 'K22'), ps.resolve) : [] };
   } catch (e) { return { error: `could not run: ${String(e.message).split('\n')[0].slice(0, 300)}` }; }
 }
