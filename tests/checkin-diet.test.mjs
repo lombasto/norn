@@ -14,6 +14,7 @@ import { applySettings, withDefaults, settingsFor, sectionOf } from '../engine/l
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
+process.env.TZ = 'UTC';   // the rows per day are days of this PC: pin the zone these expectations are written in
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const T0 = Date.parse('2026-11-08T10:00:00Z');
 const at = min => () => new Date(T0 + min * 60000);
@@ -167,6 +168,23 @@ test('a norn command its caller cuts off says so first; one that answers keeps i
   assert.equal(cut.code, 1); assert.match(cut.out, /^norn run had no answer after 2 s: stopped/);
   assert.deepEqual(metaCli(quick)(['deliverables']), { code: 3, stdout: '{}\n', out: '{}\na warning' });
   assert.ok(RUN_CLI_MS > CLI_MS);
+});
+
+// the oldest row was a cut day shown as a whole one (now minus 7 x 24 h: 38 of the 41 check-ins of 17 December), and its days were UTC days
+test('Check-ins per day: today so far and the 7 whole days before it, in this PC\'s days', () => {
+  process.env.TZ = 'America/Chicago';   // UTC-6, and UTC-5 up to 1 November 2026
+  try {
+    const rows = (now, checkins, routine = []) => { const state = path.join(mkTmp('meta-diet-w-'), 'state', 'demo'), ev = (ts, o) => record(state, { kind: 'run', by: 'launcher', ...o }, { now: () => new Date(ts), run: null });
+      for (const ts of checkins) ev(ts, { ev: 'start', data: { kind: 'checkin', executor: 'fake', lane: 'checkin', tick_class: 'major' } });
+      for (const ts of routine) { const { id } = ev(ts, { ev: 'start', data: { kind: 'worker', executor: 'claude', lane: 'a', stage: 'MERGE' } });
+        ev(ts, { ev: 'end', id, data: { outcome: 'done', exit: 0 } }); ev(ts, { ev: 'review', id, data: { refs: [id], routine: 'merge_done', why: 'x' } }); }
+      return checkinDays(state, { now: Date.parse(now) }).map(x => [x.day, x.full, x.mechanical]); };
+    // 23 December 19:00: the first day is 16 December, from its 00:00 on
+    assert.deepEqual(rows('2026-12-24T01:00:00Z', ['2026-12-16T05:59:00Z', '2026-12-16T06:01:00Z', '2026-12-17T01:30:00Z', '2026-12-24T00:30:00Z'], ['2026-12-16T05:58:00Z', '2026-12-16T06:02:00Z', '2026-12-24T00:31:00Z']),
+      [['2026-12-23', 1, 1], ['2026-12-16', 2, 1]]);
+    // 2 November 23:30, the day after the clocks went back: 7 x 24 h before it is 27 October already
+    assert.deepEqual(rows('2026-11-03T05:30:00Z', ['2026-10-26T13:00:00Z']), [['2026-10-26', 1, 0]]);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('settings: the policy.checkin rows (checkins/schedule) save, lane globs are accepted, unknown routine kinds refused; per-day count', () => {

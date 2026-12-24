@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
+import { localDay, localMidnight } from './clock.mjs';
 import { readEvents, recordsFile, fold, record, loadState, homeOf, roleAddrIn, RUN_ID_RE } from './records.mjs';
 import { endOf, isWork } from './gate.mjs';
 import { isMergeStage } from './usageguard.mjs';
@@ -122,20 +123,21 @@ export function debounceOf(gate, { runEvs, minutes, now = Date.now(), minor = []
 }
 
 // ---------- the dashboard line ----------
-/** routine reviews by the launcher per day: { day: n } */
+/** routine reviews by the launcher per day of this PC: { day: n } */
 export function mechanicalByDay(state, { since = 0 } = {}) {
   const out = {};
-  for (const e of readEvents(recordsFile(state, 'run'))) if (e.ev === 'review' && e.by === 'launcher' && e.data?.routine && Date.parse(e.ts) >= since) out[e.ts.slice(0, 10)] = (out[e.ts.slice(0, 10)] || 0) + 1;
+  for (const e of readEvents(recordsFile(state, 'run'))) if (e.ev === 'review' && e.by === 'launcher' && e.data?.routine && Date.parse(e.ts) >= since) { const d = localDay(e.ts); out[d] = (out[d] || 0) + 1; }
   return out;
 }
-/** the dashboard line per day: [{ day, n, mechanical, minor, full }] (n = model check-ins + mechanical ends), newest first */
+/** the dashboard line per day of this PC: [{ day, n, mechanical, minor, full }] (n = model check-ins + mechanical ends), newest first: today so far and
+ * the `days` whole days before it (counted back from today's noon: a day of 23 or 25 hours moves no date). A window of 7 x 24 hours cut its first day */
 export function checkinDays(state, { now = Date.now(), days = 7 } = {}) {
-  const since = now - days * 86400e3, by = {}, row = d => (by[d] ??= { day: d, n: 0, mechanical: 0, minor: 0, full: 0 });
+  const since = localMidnight(localMidnight(now) + (0.5 - days) * 86400e3), by = {}, row = d => (by[d] ??= { day: d, n: 0, mechanical: 0, minor: 0, full: 0 });
   for (const r of Object.values(fold(readEvents(recordsFile(state, 'run'))).items)) {
     if (r.kind !== 'run' || r.data?.kind !== 'checkin') continue;
     const t = Date.parse(r.created);
     if (t < since || t > now) continue;
-    row(r.created.slice(0, 10))[r.data.tick_class === 'minor' ? 'minor' : 'full']++;
+    row(localDay(r.created))[r.data.tick_class === 'minor' ? 'minor' : 'full']++;
   }
   for (const [d, n] of Object.entries(mechanicalByDay(state, { since }))) row(d).mechanical += n;
   return Object.values(by).map(x => ({ ...x, n: x.mechanical + x.minor + x.full })).sort((a, b) => b.day.localeCompare(a.day));
