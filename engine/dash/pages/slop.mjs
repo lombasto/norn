@@ -189,9 +189,8 @@ const thumbs = p => (p.precision === null ? '<span class="mute">none rated</span
 function rulesTable(rows = [], F = null) {
   if (!rows.length) return '';
   const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length).length;
-  const here = r => (r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level);
   const row = r => `<tr id="slop-rule-${esc(r.id)}"${r.patch.length ? ' class="patched"' : ''}><td><b class="mono">${esc(r.id)}</b> ${esc(r.title)} <span class="small mute">${esc(r.kind)} · ${esc(r.source)}</span></td>
-    <td>${chip(RULE_STATE[r.state], here(r))}${r.levels === here(r) ? '' : ` <span class="small">${esc(r.levels)}</span>`}${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}${ruleEdited(r, F)}${ruleSet(r)}${ruleHist(r, F)}</td>
+    <td>${chip(RULE_STATE[r.state], r.here)}${r.levels === r.here ? '' : ` <span class="small">${esc(r.levels)}</span>`}${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}${ruleEdited(r, F)}${ruleSet(r)}${ruleHist(r, F)}</td>
     <td class="small">${int(r.found)} new in 30 d${r.waivers ? ` · ${plural(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}</td></tr>`;
   return `<h3>The rules <span class="mute small">${plural(rows.length, 'rule')} · ${int(rows.length - own)} built-in, ${int(own)} project · ${int(patched)} patched</span> ${RULES_HELP}</h3>${storeLine(rows, F)}<div class="tablecard"><table id="slop-ruletable" class="srules"><thead><tr><th>Rule</th><th>Level</th><th>30 days</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
 }

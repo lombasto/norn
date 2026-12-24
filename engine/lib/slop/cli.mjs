@@ -61,9 +61,9 @@ function rulesCmd(f, project, state, out) {
   const pd = project?.project_dir ?? null, reads = state ? { checks: slopChecks(state), waivers: activeWaivers(state), precision: voicePrecision(state, effectiveRules({ projectDir: pd }).filter(r => r.kind === 'model')) } : {};
   const copy = pd ? mainCopy(project) : null, rows = ruleTable({ projectDir: pd, ...reads, copy });
   if (f.json) { out(JSON.stringify({ project: project?.name ?? null, rows }, null, 1)); return 0; }
-  const here = r => (r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level), wi = Math.max(...rows.map(r => r.id.length)), wl = Math.max(...rows.map(r => here(r).length));
+  const wi = Math.max(...rows.map(r => r.id.length)), wl = Math.max(...rows.map(r => r.here.length));
   const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, thumbs = p => (p.precision === null ? 'none rated' : `${Math.round(p.precision * 100)} % of ${p.rated} rated right${p.suggest ? `: may go to ${p.suggest}` : ''}`);
-  for (const r of rows) out(`${r.id.padEnd(wi)}  ${here(r).padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}${r.copy === 'differs' ? ' · differs from slop-rules.json at main' : ''}`);
+  for (const r of rows) out(`${r.id.padEnd(wi)}  ${r.here.padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}${r.copy === 'differs' ? ' · differs from slop-rules.json at main' : ''}`);
   const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length), differ = rows.filter(r => r.copy === 'differs').map(r => r.id);
   const reach = copy ? `the PR job runs slop-rules.json at main${differ.length ? `; ${differ.length} differ from it (${differ.join(' ')}): they hold here until the copy's PR lands` : ', the same as the project folder'}`
     : 'a patch and a P- rule hold on this machine only: the PR job runs the built-in files, another home its own copy of the project folder';

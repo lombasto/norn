@@ -130,8 +130,8 @@ test('row 5: the "In a project rule?" column of rules/README.md equals PROJECT_K
 
 // a rules part as the route answers it: two rows of the table, the model one with its thumbs
 const tablePart = () => ({ ledger: null, rows: [], n: 0, linters: null, table: [
-  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', patch: ['level'], params: KIND_PARAMS.pattern, pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 3, waivers: 1 },
-  { id: 'M1', title: 'a catch that hides a failure', kind: 'model', source: 'built-in', level: 'WARN', base: 'WARN', state: 'watch', patch: [], params: KIND_PARAMS.model, pr: 'WARN watch', holds: 'every check', levels: 'WARN watch', found: 0, waivers: 0, precision: { rated: 20, up: 18, precision: 0.9, suggest: 'BLOCK' } }] });
+  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', here: 'WARN', patch: ['level'], params: KIND_PARAMS.pattern, pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 3, waivers: 1 },
+  { id: 'M1', title: 'a catch that hides a failure', kind: 'model', source: 'built-in', level: 'WARN', base: 'WARN', state: 'watch', here: 'WARN watch', patch: [], params: KIND_PARAMS.model, pr: 'WARN watch', holds: 'every check', levels: 'WARN watch', found: 0, waivers: 0, precision: { rated: 20, up: 18, precision: 0.9, suggest: 'BLOCK' } }] });
 
 test('row 6: Slop > Rules shows the table; the second-voice card is gone, its numbers are in the model rows', () => {
   const html = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(), parts_loading: false }, { project: 'kestrel' });
@@ -268,8 +268,8 @@ test('S2: each row of Slop > Rules carries its Change - the other states and lev
   const row = id => { const s = all.slice(all.indexOf(`id="slop-rule-${id}"`)); return s.slice(0, s.indexOf('</tr>')); }, offers = id => [...row(id).matchAll(/data-level="(\w+)"/g)].map(m => m[1]);
   assert.deepEqual(['LR', 'LP', 'K2', 'LJ', 'K1'].map(id => [id, ...offers(id)]), [['LR', 'BLOCK', 'WARN', 'TREND', 'LIST'], ['LP', 'WARN', 'TREND', 'LIST'], ['K2', 'WARN', 'TREND', 'LIST'], ['LJ', 'BLOCK', 'TREND', 'LIST', 'none'], ['K1', 'BLOCK', 'TREND', 'LIST']]);
   assert.match(row('LJ'), /data-level="none">the file&#39;s own levels</);
-  assert.match(all, /Its level is the one its findings get; brackets name the kinds of finding with another level\./, 'the table\'s help reads the brackets');
-  assert.deepEqual(['K2', 'LR'].map(id => row(id).replace(/<details[^]*/, '').replace(/^[^]*<\/td>/, '').replace(/<[^>]+>/g, '').trim()), ['BLOCK', 'BLOCK (no-evidence WARN)'], 'an unpatched row says its level once');
+  assert.match(all, /Its level is the one its findings get; brackets name the kinds of finding with another level, and the languages in whose files it only watches\./, 'the table\'s help reads the brackets');
+  assert.deepEqual(['K2', 'LR'].map(id => row(id).replace(/<details[^]*/, '').replace(/^[^]*<\/td>/, '').replace(/<[^>]+>/g, '').trim()), ['BLOCK (watch in py, rs, ts)', 'BLOCK (no-evidence WARN)'], 'an unpatched row says its level once');
 });
 
 // ---------- slop-rules-ui S4: the published copy (slop-rules.json) - read at the merge base, guarded by K29, a row on the list ----------
@@ -317,7 +317,7 @@ test('S4 row 3: the copy and the folder disagreeing is a row on norn slop rules 
   const copy = renderRulesCopy({ K16: { level: 'WARN' }, K22: { shadow: true }, K12: { params: { exclude: ['**/vendor/**', 'gen/**'] } }, K2: { level: 'WARN' } }, { 'P-hide': rawRule('P-hide'), 'P-gone': { ...rawRule('P-retired'), id: 'P-gone' } });
   const rows = byId(ruleTable({ projectDir: PROJ, copy })), pick = id => { const r = rows.get(id); return [r.copy, r.pr, r.holds, r.levels]; };
   assert.deepEqual(pick('K16'), ['same', 'WARN', 'every check', 'BLOCK built-in, WARN here, WARN on the PR job'], 'the copy carries the patch: the PR job runs it too');
-  assert.deepEqual(pick('K11').slice(0, 3), ['differs', 'BLOCK', 'this machine'], 'off in the folder, not in the copy');
+  assert.deepEqual(pick('K11').slice(0, 3), ['differs', 'BLOCK (watch in ts, py, rs)', 'this machine'], 'off in the folder, not in the copy');
   assert.equal(rows.get('K2').copy, 'differs'); assert.equal(rows.get('K2').pr, 'WARN'); assert.match(rows.get('K2').levels, /, WARN on the PR job$/);
   assert.deepEqual(pick('P-hide'), ['same', 'BLOCK', 'every check', 'BLOCK here, BLOCK on the PR job'], 'a P- rule in the copy runs on the PR job');
   assert.deepEqual(pick('P-retired'), ['differs', null, 'this machine', 'BLOCK here, not on the PR job']);

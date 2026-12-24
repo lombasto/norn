@@ -177,14 +177,15 @@ function levelsLine(r, b, patched, pr) {
 }
 /**
  * slop-rules-ui S1 (RM-39): every rule of a project as `norn slop rules` and Slop > Rules show it, a disabled one too. A row: { id, title,
- * kind, source (built-in | project), level (here, levelText), base (its file's), state (on | watch | off), patch (the keys overrides.json
- * sets, a param by its name), params (the keys its kind lets a project patch), pr (what the PR job runs; null = not run there), holds
- * (this machine | every check | the PR job), levels (the three in one line), copy (S4: same | differs from slop-rules.json at main; null =
- * no copy), found (distinct new findings in 30 days, its sub-rules' too), waivers (the active ones naming it), precision? (a model rule's
- * thumbs) }. The PR job (pr.yml: --ci, no --project) runs the built-ins as their files say, minus the machine rules - or, once the
- * project publishes its copy (S4: copy = its text at main, what a PR's merge base holds), the copy's patch and P- rules. A rule whose
- * folder entry or P- file differs from the copy holds here only until the copy lands; a P- rule only the copy has is a row (off here).
- * checks / waivers / precision / copy are the caller's reads (host.mjs, waivers.mjs, runend.mjs copyAtMain).
+ * kind, source (built-in | project), level (here, levelText), base (its file's), state (on | watch | off), here (the level in words with
+ * that state and the languages in watch), patch (the keys overrides.json sets, a param by its name), params (the keys its kind lets a
+ * project patch), pr (what the PR job runs; null = not run there), holds (this machine | every check | the PR job), levels (the three in
+ * one line), copy (S4: same | differs from slop-rules.json at main; null = no copy), found (distinct new findings in 30 days, its
+ * sub-rules' too), waivers (the active ones naming it), precision? (a model rule's thumbs) }. The PR job (pr.yml: --ci, no --project) runs
+ * the built-ins as their files say, minus the machine rules - or, once the project publishes its copy (S4: copy = its text at main, what a
+ * PR's merge base holds), the copy's patch and P- rules. A rule whose folder entry or P- file differs from the copy holds here only until
+ * the copy lands; a P- rule only the copy has is a row (off here). checks / waivers / precision / copy are the caller's reads (host.mjs,
+ * waivers.mjs, runend.mjs copyAtMain).
  */
 export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], waivers = [], precision = [], copy = null, now = Date.now() } = {}) {
   const { rules, base, patch } = ruleSet({ projectDir, dir }), since = now - 30 * 864e5, found = new Map(), waived = new Map(), thumbs = new Map(precision.map(p => [p.rule, p]));
@@ -197,12 +198,12 @@ export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], wai
   const rows = rules.map(r => {
     const b = base.get(r.id), p = patch.get(r.id), keys = p ? Object.keys(p).flatMap(k => (k === 'params' ? Object.keys(p.params || {}) : [k])) : [];
     const project = r.id.startsWith('P-'), t = thumbs.get(r.id), d = pub && differs(r.id), ran = r.machine ? null : pub ? job.get(r.id) : project ? null : b, pr = ran ? levelWord(ran) : null;
-    return { id: r.id, title: r.title ?? '', kind: r.kind, source: project ? 'project' : 'built-in', level: levelText(r), base: levelText(b), state: stateOf(r),
+    return { id: r.id, title: r.title ?? '', kind: r.kind, source: project ? 'project' : 'built-in', level: levelText(r), base: levelText(b), state: stateOf(r), here: levelWord(r),
       patch: keys, params: KIND_PARAMS[r.kind] ?? [], pr, holds: (pub ? d || !pr : project || r.machine || keys.length) ? 'this machine' : 'every check', levels: levelsLine(r, b, keys.length > 0, pr),
       copy: pub ? (d ? 'differs' : 'same') : null, ...counts(r), ...(r.kind === 'model' && t ? { precision: { rated: t.rated, up: t.up, precision: t.precision, suggest: t.suggest } } : {}) };
   });
   const gone = pub ? Object.keys(pub.rules).filter(id => !base.has(id)).map(id => job.get(id)) : [];
-  return [...rows, ...gone.map(r => ({ id: r.id, title: r.title ?? '', kind: r.kind, source: 'project', level: levelText(r), base: levelText(r), state: 'off', patch: [], params: KIND_PARAMS[r.kind] ?? [],
+  return [...rows, ...gone.map(r => ({ id: r.id, title: r.title ?? '', kind: r.kind, source: 'project', level: levelText(r), base: levelText(r), state: 'off', here: 'off', patch: [], params: KIND_PARAMS[r.kind] ?? [],
     pr: levelWord(r), holds: 'the PR job', levels: `not in the project folder, ${levelWord(r)} on the PR job`, copy: 'differs', ...counts(r) }))];
 }
 

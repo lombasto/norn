@@ -147,7 +147,7 @@ test('S3 row 4: a P- file replaced by a second proposal keeps its earlier text i
 
 // the page: the notice with its Accept, a row's history with its Undo, the one Record as found before the first run (data-act slop-store)
 const tablePart = files => ({ ledger: null, rows: [], n: 0, linters: null, table: [
-  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', patch: ['level'], params: [], pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 0, waivers: 0 }],
+  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', here: 'WARN', patch: ['level'], params: [], pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 0, waivers: 0 }],
   files: { ...files, edited: files.notices.length ? { K11: { file: 'overrides.json', at: '2026-12-06T02:10:00Z' } } : {}, made: { K11: 'DEC-b-351' },
     history: { K11: [{ dec: 'DEC-b-400', at: '2026-12-06T03:00:00Z', by: 'dashboard', what: 'found', from: 'no patch', to: '{"level":"WARN"}', why: 'first run', cite: 'DEC-b-351', undo: false },
       { dec: 'DEC-b-401', at: '2026-12-06T11:00:00Z', by: 'controller', what: 'change', from: '{"level":"WARN"}', to: 'no patch', why: 'back', undo: true }] } } });
