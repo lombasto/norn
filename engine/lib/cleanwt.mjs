@@ -143,7 +143,7 @@ function folderSays(x, wt, facts) {
 const newestIn = dir => fs.readdirSync(dir, { withFileTypes: true }).reduce((n, e) => { const f = path.join(dir, e.name); return Math.max(n, e.isDirectory() ? newestIn(f) : e.isFile() ? fs.lstatSync(f).mtimeMs : 0); }, fs.lstatSync(dir).mtimeMs);
 // a program started from the folder, or with a path in it, can keep no file of it open, and the folder would move from under it. By the last two names: a temp folder has two spellings on Windows
 function programIn(x, dir) {
-  x.running ??= (x.procs ?? listProcs)();   // one listing a pass
+  if (!x.running?.length) x.running = (x.procs ?? listProcs)();   // one listing a pass; one that gave no answer (its time limit, on a PC under load) is asked for again at the next folder
   const end = norm(dir).split('/').slice(-2).join('/'), p = x.running.find(p => norm(p.cmd).split(end).slice(1).some(rest => !/^[\w.-]/.test(rest)));
   return p ? `the running program ${p.name} (${p.pid}) names it` : x.running.length ? null : 'the running programs could not be listed';
 }

@@ -195,6 +195,15 @@ test('a lane\'s temp folder goes a day after the lane, a check-in\'s a day after
   assert.equal(trees(), before, 'the landed one is off git\'s list too, the new one is on it'); for (const f of [path.join(own('changed'), 'new.txt'), path.join(own('filled'), 'late.txt'), path.join(own('moved'), 'new.txt'), path.join(at('over'), 'copy', 'x.txt')].slice(0, win ? 4 : 3)) assert.ok(has(f), f);
 });
 
+// 24 December: on a PC under load the pass's one list ran into its time limit, and 20 folders in a row were judged for ten minutes and left
+test('a list of the running programs that gave no answer is asked for again at the next folder; one that came serves the whole pass', () => {
+  const S = mkTmp('clean-blind-', 'proj'), base = path.dirname(path.dirname(S)), repo = path.join(base, 'repo'), pf = path.join(base, 'project.json'), answers = [[], [], [{ pid: 7, name: 'x.exe', cmd: 'x' }]]; let asked = 0;
+  fastRepo(repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }], { autocrlf: false }); fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(repo) }));
+  for (const n of ['a', 'b', 'c', 'd', 'e']) { for (const [ev, data, days] of [['create', { name: n }, 9], ['archive', { why: 'over' }, 2]]) record(S, { kind: 'lane', ev, id: `L:${n}`, by: 'migration', data }, { views: false, now: () => new Date(T0 - days * DAY) }); put(path.join(S, 'tmp', n), 'x.txt'); }
+  const r = cleanPass(loadProject(pf, { meta: fwd(base) }), { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, apply: true, by: 'tick', machine: { procs: () => answers[asked++] } });
+  const blind = 'the running programs could not be listed'; assert.deepEqual([r.rows.map(x => [x.act, x.why]), asked], [[['left', blind], ['left', blind], ['gone', null], ['gone', null], ['gone', null]], 3]);
+});
+
 test('a lane\'s folder on a drive that is not plugged in keeps git\'s entry; it goes when the drive is back', () => {
   const S = mkTmp('clean-away-', 'proj'), base = path.dirname(path.dirname(S)), repo = path.join(base, 'repo'), pf = path.join(base, 'project.json'), wt = path.join(base, 'drive', 'far'), entries = () => git(repo, 'worktree', 'list').split('\n').length;
   fastRepo(repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }], { autocrlf: false }); git(repo, 'worktree', 'add', '-q', '-b', 'norn/far', wt, 'main'); fs.utimesSync(path.join(wt, '.git'), new Date(T0 - 9 * DAY), new Date(T0 - 9 * DAY));
