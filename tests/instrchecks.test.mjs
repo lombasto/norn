@@ -163,6 +163,16 @@ test('prose checks 14-19 and agents / hooks / harness checks 21-23 (keys only, n
   assert.ok(!f.some(x => x.check === 20), 'check 20 is P5');
 });
 
+// the worked example in prompts/CHECKIN.md stood among "3 history lines", and its three lane names were to be deleted: another project has closed lanes of those names
+test('checks 16 and 17 leave out an indented example under a list item, but no nested list; the count says what it counts', () => {
+  const { p, repo, home, items } = fx();
+  w(path.join(repo, 'AGENTS.md'), ['# Agents', '- Write ids bare (RUN-146). Example:', '', '      RUN-146 measured old-lane-7.', '      - old-lane-7: 2.4 s on 2026-01-02', '', '      Briefs: `notes/old-lane-7/`',
+    '  An open question is no longer asked twice.', '', '  - after a blank line, but no example: old-lane-7', ''].join('\n'));
+  const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items }), at = n => by(f, n).filter(x => fwd(x.places[0].file).endsWith('/repo/AGENTS.md')).map(x => [x.places.map(y => y.line), x.why]);
+  assert.deepEqual(at(16), [[[2, 8], '2 line(s) with a date, a run id, "was X" or "no longer" in an always-loaded file']]);
+  assert.deepEqual(at(17), [[[10], 'names lane old-lane-7, which the records show closed']]);
+});
+
 test('home checks 24-28 (H2): a rule in a note, a note no index names, an @-imported note, a misplaced nested rule, nested delivery not measured', () => {
   const root = mkTmp('meta-homechk-'), state = mkTmp('meta-homechk-state-'), home = mkTmp('meta-homechk-home-');
   w(path.join(root, 'CLAUDE.md'), '# Root\n@docs/agents/c.md\n\n- `docs/agents/a.md`: read it before you touch the queue.\n');

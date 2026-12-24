@@ -28,7 +28,7 @@ import { openStore, inventoryOf, flagsOf, claudeVersion } from './ctxitems.mjs';
 import { placeFiles, placeText, placeOf } from './advisory.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
-import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
+import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened, proseLines } from './instrchecks.mjs';
 import { memoryOf, roleOfSpec } from './launchpolicy.mjs';
 import { ruleLedger, rowCounts } from './rules.mjs';
 import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
@@ -368,8 +368,6 @@ export function knownCommands() {
 }
 
 const paraNorm = s => s.replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '').replace(/\s+/g, ' ').trim().toLowerCase();
-/** the lines of text outside fenced code: [{ n (1-based), text }] */
-const proseLines = text => { let fence = false; return String(text).split(/\r?\n/).map((t, i) => ({ n: i + 1, t })).filter(({ t }) => { if (/^\s*(```|~~~)/.test(t)) { fence = !fence; return false; } return !fence; }).map(({ n, t }) => ({ n, text: t })); };
 
 function pathCandidate(tok, vars) {
   let t = tok.replace(/^[('"]+/, '').replace(/[.,:;)!'"]+$/, '').replace(/:\d+(?:-\d+)?$/, '').replace(/\\/g, '/');

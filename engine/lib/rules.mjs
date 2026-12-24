@@ -23,7 +23,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
 import { atomicWrite } from './atomic.mjs';
-import { frontOf } from './instrchecks.mjs';
+import { frontOf, proseLines } from './instrchecks.mjs';
 import { generatedLines, merged, policyMark } from './policy.mjs';
 import { executorExtra } from './executors.mjs';
 import { readText, readTextA } from './fsnap.mjs';
@@ -50,7 +50,6 @@ const words = s => String(s).toLowerCase().match(/[a-z0-9]+/g) || [];
 const content = s => new Set(words(s).filter(x => x.length >= 4 && !STOP.has(x)).map(x => x.replace(/(?:ing|ed|es|s)$/, '')));
 const jac = (a, b) => { let n = 0; for (const x of a) if (b.has(x)) n++; return { n, j: n / ((a.size + b.size - n) || 1) }; };
 const clean = l => l.replace(/<!--[\s\S]*?-->/g, '').replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
-const proseLines = text => { let fence = false; const out = []; String(text).split(/\r?\n/).forEach((t, i) => { if (/^\s*(```|~~~)/.test(t)) { fence = !fence; return; } if (!fence) out.push({ n: i + 1, text: t }); }); return out; };
 // the declared home: the root instruction files first, then rules, prompts, skills / agents, user files, memory, directives last
 const HOME_RANK = { repo: 0, import: 1, rule: 2, rules: 2, checkin_extra: 3, prompt: 3, agent: 4, skill: 4, user: 5, memory: 6, 'memory-topic': 7, directive: 8 };
 const rank = h => (HOME_RANK[h.kind] ?? (String(h.kind).endsWith('-source') ? 3 : 5));
