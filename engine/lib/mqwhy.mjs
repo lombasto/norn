@@ -3,7 +3,8 @@
 // <state>/mq/why.json { branch: { tip, kind, why, by, at } }, written by the step that skipped the branch: the merge leader's queue pass
 // (mergeq.mjs: the update, the landing) and a follower's PR step (mergeland.mjs followerPrs: its refusals). Read by
 // dlvwhy.mjs whyNotMerged - the deliverable's why_not, the words its Deliverables row says - and by the lane's line (lanestate.mjs skipOf).
-// An entry counts only at the tip it was written for: a moved branch reads nothing until the next pass judges it again.
+// On the row an entry counts only at the tip it was written for (mqWhyOf): a moved branch reads nothing until the next pass judges it again. The
+// lane's line knows no tip: there it counts until the lane's next record, so after a commit made by hand it stands until that pass (one tick).
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
