@@ -885,7 +885,6 @@ function tickPass(o, g = {}) {
       policy: { auto_resume_handoff: false, trigger_on_exit: false }, tick: null, budget: B, paused, ...(o.ledger ? { git_ledger: o.ledger } : {}), projectsDir: machine.claude?.projects_dir,
       ...(o.hbMs ? { hbMs: o.hbMs } : {}), staleMs,
     });
-    fs.writeFileSync(path.join(state, 'last-tick.txt'), start);
     noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail, due: by(gate.due) });
     const msg = `check-in ${r.run} ${executor} ${model} ${effort} supervisor pid ${r.pid} (gate: ${gate.cls ? gate.cls + ' ' : ''}${gate.why})${passed.length ? ` (passed over ${passed.map(x => `${x.name}: ${x.why}`).join('; ')})` : ''}`;
     tickLog(state, `${tag}: ${msg}`);

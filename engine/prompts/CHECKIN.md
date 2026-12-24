@@ -6,8 +6,9 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 
 ## 1. Read (in this order, nothing else unless a step needs it)
 - STATUS {{status}}, once, whole; do not grep it again (fresh, from "norn status"; its "## Records" block lists open /
-  answered-unapplied questions, directives in force, parked lanes, unreviewed runs; "## Runs" shows running, NEW and unreviewed runs
-  in full, every other run on one line, paths relative to STATE) and the BUDGET file {{budget}} (a cap of 0 = dispatch nothing on that executor).
+  answered-unapplied questions, directives in force, parked lanes, unreviewed runs; "## Runs" shows the runs of the last 12 h:
+  running, NEW and unreviewed ones in full, every other on one line, paths relative to STATE) and the BUDGET file {{budget}} (a cap
+  of 0 = dispatch nothing on that executor).
 - LEDGER {{ledger}}, once, its LAST 40 lines.
 - Rules, whole: {{rules}}
 - Records: the "## Records" block (ids + states, RECORDS.md). Do not re-ask a subject that has an open Q; never read or edit the generated views.

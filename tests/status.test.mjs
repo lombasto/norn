@@ -75,6 +75,12 @@ function project(t, extra = {}) {
     rules_read_whole: [rules], checkin_extra: extraF, checkin: { cwd: root, add_dirs: [t] }, views: {}, ...extra };
 }
 
+// a check-in that started at ms and ended a minute later
+function checkinAt(state, ms) {
+  const { id } = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin' } }, { now: () => new Date(ms) });
+  record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { now: () => new Date(ms + 60000) });
+}
+
 function startPools(state) {
   for (const [kind, executor, harness] of [['codex', 'codex-sol', 'codex'], ['agy', 'agy', 'agy'], ['provider', 'acme', 'codex'], ['provider', 'beta', 'agy']])
     record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind, executor, harness, lane: executor } });
@@ -98,7 +104,7 @@ test('status strip: stored provider harnesses do not add to Codex or agy counts'
   } finally { await f.done(); }
 });
 
-test('status: runs of all projects vs caps, NEW since the last tick, Records block, lost sweep', async () => {
+test('status: runs of all projects vs caps, NEW since the last check-in, Records block, lost sweep', async () => {
   const t = tmp('meta-st2-');
   const p = project(t);
   const other = path.join(t, 'state', 'other'); fs.mkdirSync(other, { recursive: true });
@@ -109,7 +115,7 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   record(p.state, { kind: 'run', ev: 'end', id: ended.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
   const dead = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'z', worktree: t, brief: 'b' } }, { now: () => new Date(Date.now() - 600000) });
   record(p.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'pick one', lane: 'y', options: [], blocks: [] } });
-  fs.writeFileSync(path.join(p.state, 'last-tick.txt'), new Date(Date.now() - 3600000).toISOString());
+  checkinAt(p.state, Date.now() - 3600000);
   const s = buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 3 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json') });
   assert.match(s.text, /^- claude workers alive: 1 \/ cap 3$/m);
   assert.match(s.text, /^- codex exec runs: 0 \/ cap 2$/m);
@@ -138,6 +144,24 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   assert.match(s2.text, new RegExp(`^- DIR-\\d+ active: ${'x'.repeat(80)}\\r?$`, 'm'));
   assert.match(s2.text, /^- directives in force: 1 \(listed under ## Records; [^)]*\); 2 more are over, /m, 'one ran out, one was given to a lane that is archived');
   assert.doesNotMatch(s2.text, /ran out long ago|for a lane that is archived/, 'what binds nobody is not listed as binding');
+});
+
+// the header said "since the last tick 12-23 17:05" for hours: that was the last check-in, the tick ran every 15 min; and "full: ... unreviewed" over 3 of 10 unreviewed runs
+test('STATUS ## Runs: the header names the 12 h it looks back and the last check-in, whose start decides what is NEW; an older unreviewed run stands under ## Records', () => {
+  const t = tmp('meta-st-runs-'), p = project(t), T = Date.parse('2026-12-07T12:00:00Z'), h = 3600000;
+  const ended = ago => { const r = record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'w', worktree: t, brief: 'b' } }, { now: () => new Date(T - (ago + 1) * h) });
+    record(p.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { now: () => new Date(T - ago * h) }); return r.id; };
+  const old = ended(20), before = ended(5), after = ended(3);
+  const st = () => buildStatus({ state: p.state, project: 'demo', budget: readBudget(), projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'), now: new Date(T) }).text;
+  const head = last => `## Runs (running, or touched in the last 12 h; NEW = ended since the last check-in ${last}; in full: running, NEW, unreviewed; an older unreviewed run: ## Records; paths relative to STATE; caps count the live runs of every project)`;
+  const runs = text => text.split('\r\n## Runs')[1].split('\r\n- claude workers')[0].split('\r\n').filter(l => l.includes(' w claude: ')).map(l => l.split(' w claude: ')[0]);
+  assert.ok(st().includes(head('(none yet)')), st().match(/^## Runs.*$/m)[0]);
+  assert.deepEqual(runs(st()), [`- NEW **${before}**`, `- NEW **${after}**`]);
+  checkinAt(p.state, T - 4.5 * h);
+  assert.ok(st().includes(head('2026-12-07T07:30Z')), st().match(/^## Runs.*$/m)[0]);
+  assert.deepEqual(runs(st()), [`- **${before}**`, `- NEW **${after}**`]);
+  assert.match(st(), new RegExp(`^- ${old} exited unreviewed w done\\r?$`, 'm'));
+  assert.match(fs.readFileSync(path.join(HERE, '..', 'engine', 'prompts', 'CHECKIN.md'), 'utf8'), /"## Runs" shows the runs of the last 12 h:/, 'the prompt says the same');
 });
 
 test('STATUS prints the speed reading\'s verdict with its age under the workers line; no reading, no line', () => {
@@ -207,7 +231,6 @@ test('tick: PAUSED exits first; dry tick launches the check-in as RUN kind check
   r = tick({ ...base, fakeMs: 1500 });
   assert.equal(r.code, 0, r.msg); assert.match(r.msg, /RUN-1/);
   assert.ok(fs.existsSync(path.join(p.state, 'STATUS.md')));
-  assert.ok(fs.existsSync(path.join(p.state, 'last-tick.txt')));
   const run = loadState(p.state).items['RUN-1'];
   assert.equal(run.data.kind, 'checkin'); assert.equal(run.data.executor, 'fake'); assert.equal(run.data.lane, 'checkin');
   assert.equal(run.data.worktree, p.root);
