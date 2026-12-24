@@ -22,7 +22,7 @@ import { asksOwner } from './qshown.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { wentOnAs } from './closure.mjs';
 import { openStages } from './planned.mjs';
-import { dayWord } from './clock.mjs';
+import { dayWord, localDay } from './clock.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -374,7 +374,7 @@ export function detect(node, d, W) {
   const drift = [];
   if (d.evidence && word && LEGACY_WORDS[word] && LEGACY_WORDS[word] !== (d.status === 'started' ? 'building' : d.status)) drift.push(`legacy says ${word}; records say ${d.status} (${d.why})`);
   if (d.evidence && node.caveat && d.last_evidence && Date.parse(node.caveat.ts) < Date.parse(d.last_evidence))
-    drift.push(`caveat "${node.caveat.text}" is older than the newest evidence (${d.last_evidence.slice(0, 10)})`);
+    drift.push(`caveat "${node.caveat.text}" is older than the newest evidence (${localDay(d.last_evidence)})`);
   let idle = null;
   if (d.phase === 'present' && !d.live.length && !d.queued.length && d.last_evidence) {
     const days = (W.now - Date.parse(d.last_evidence)) / DAY, max = node.horizon === 'now' ? W.idle.now : W.idle.days;
@@ -556,7 +556,7 @@ export function buildTree({ stateDir, project = {}, now, git, memo = null, maxAg
 
 // ---------- rendering ----------
 const flagWords = n => [n.flags.claimed, ...n.flags.drift.map(x => 'drift: ' + x), n.flags.idle !== null ? `idle ${n.flags.idle} d` : null,
-  n.flags.gone.length ? 'link gone: ' + n.flags.gone.join(', ') : null, n.caveat ? `caveat (${n.caveat.by}, ${n.caveat.ts.slice(0, 10)}): ${n.caveat.text}` : null].filter(Boolean);
+  n.flags.gone.length ? 'link gone: ' + n.flags.gone.join(', ') : null, n.caveat ? `caveat (${n.caveat.by}, ${localDay(n.caveat.ts)}): ${n.caveat.text}` : null].filter(Boolean);
 const head = tr => `${tr.title}: ${tr.counts.items} items - past ${tr.counts.past} / present ${tr.counts.present} / future ${tr.counts.future}; live ${tr.counts.live}; `
   + `drift ${tr.counts.drift}; claimed ${tr.counts.claimed}; idle ${tr.counts.idle}; link gone ${tr.counts.gone}; unplaced ${tr.counts.unplaced}`;
 

@@ -1,6 +1,6 @@
 // The Roadmap page (moved from ui.mjs, ui-context-docs): the tree with a NOW line, the three Norns board, the edit drawer and the
 // hash helpers index.html routes with. ui.mjs keeps the dispatch line.
-import { esc, plural, fmtTime, homeChip, pendingChips } from '../cells.mjs';
+import { esc, plural, fmtTime, fmtDate, homeChip, pendingChips } from '../cells.mjs';
 import { idChip, pageProse, proseLine } from '../prose.mjs';
 
 // ---------- the Roadmap tab (META-ROADMAP S2, SPEC sec. 4 option A; owner Q-17): the tree with a NOW line ----------
@@ -48,7 +48,7 @@ export function rmMatch(i, f = {}, theme = null) {
 }
 const rmFiltered = f => !!(f.scope || f.theme || f.status || f.live || f.drift || String(f.q || '').trim());
 const rmAgo = (iso, now) => { if (!iso) return ''; const d = (now - Date.parse(iso)) / 864e5; return d < 1 ? `${Math.max(1, Math.round(d * 24))} h ago` : `${Math.round(d)} d ago`; };
-const rmDay = iso => (iso ? new Date(iso).toISOString().slice(5, 10) : '');
+const rmDay = t => (t ? fmtDate(new Date(t).toISOString()).slice(5) : '');   // the reader's day, 11-17
 const rmFlat = (ns, depth = 0) => ns.flatMap(n => [...(n.kind === 'item' ? [{ ...n, depth }] : []), ...rmFlat(n.children || [], n.kind === 'item' ? depth + 1 : depth)]);
 // readable-text S6: an item's free texts (its why, a drift line, an unplaced row's why) go through the inline renderer with the page's keys
 // of the item's project (ctx.project: under All projects each project's own); its ids are prose.mjs's idChip
@@ -111,7 +111,7 @@ function rmLegend() {
 }
 // road-hardening S4: under All projects (ctx.rmPid = the project) RM ids repeat across projects, so a DOM id carries the project, and no edit button is drawn
 const rmDom = (ctx, id) => esc((ctx.rmPid ? ctx.rmPid + '.' : '') + id), rmEditOf = (n, ctx) => (ctx.rmPid ? '' : rmEditBtn(n));
-const rmHead = (i, ctx, par, compact) => `<div class="rmh">${rmChip(i)}${par}<b class="rmt">${esc(i.title)}</b><span class="id">${esc(i.id)}</span>${homeChip(i)}${pendingChips(i)}${i.horizon && i.phase !== 'past' ? `<span class="tg tg-hz">${esc(i.horizon)}</span>` : ''}${rmLive(i, ctx)}${(i.flags?.drift || []).length ? '<span class="chip bad">drift</span>' : ''}${i.stuck?.flag ? `<span class="chip bad" title="${esc('stuck since ' + i.stuck.flag.ts.slice(0, 16) + 'Z: ' + i.stuck.flag.why.join(', ') + ' - further rounds wait for an approach review')}">stuck</span>` : ''}${compact ? '' : rmProg(i)}${rmEditOf(i, ctx)}</div>`;
+const rmHead = (i, ctx, par, compact) => `<div class="rmh">${rmChip(i)}${par}<b class="rmt">${esc(i.title)}</b><span class="id">${esc(i.id)}</span>${homeChip(i)}${pendingChips(i)}${i.horizon && i.phase !== 'past' ? `<span class="tg tg-hz">${esc(i.horizon)}</span>` : ''}${rmLive(i, ctx)}${(i.flags?.drift || []).length ? '<span class="chip bad">drift</span>' : ''}${i.stuck?.flag ? `<span class="chip bad" title="${esc('stuck since ' + fmtTime(i.stuck.flag.ts, ctx.now) + ': ' + i.stuck.flag.why.join(', ') + ' - further rounds wait for an approach review')}">stuck</span>` : ''}${compact ? '' : rmProg(i)}${rmEditOf(i, ctx)}</div>`;
 // stuck-rule S4a (RM-37): the item's $ over its ended runs on the muted line, the split in its title; none priced reads $?, never $0
 const rmUsd = c => (c.usd_runs ? '$' + c.usd.toFixed(0) : '$?');
 const rmCost = i => { const c = i.cost, s = i.stuck?.cost;
@@ -142,7 +142,7 @@ function rmTheme(t, d, ctx, nThemes) {
   const open = filtered || deep(f.item) >= 0 || live > 0 || (nThemes <= 5 && (c.present || 0) > 0);
   const rows = (xs, compact) => xs.map(i => rmRow(i, ctx, win, compact)).join('');
   const fold = (xs, ph, isOpen) => (xs.length ? `<details class="rmfold f-${ph}"${isOpen ? ' open' : ''}><summary>${rmFoldText(xs, ph) || plural(xs.length, 'item')}${ph === 'past' ? `<span class="mute small"> · latest ${rmAgo(xs[0].last, now) || 'n/a'}</span>` : ''}</summary>${rows(xs, true)}</details>` : '');
-  const winText = win ? `time line ${rmDay(new Date(win.t0).toISOString())} to now` : 'no run yet';
+  const winText = win ? `time line ${rmDay(win.t0)} to now` : 'no run yet';
   return `<details class="rmth" id="rmt-${rmDom(ctx, t.id)}"${open ? ' open' : ''}><summary><span class="tw"></span><b>${esc(t.title)}</b><span class="id">${esc(t.id)}</span>${t.state === 'dropped' ? '<span class="chip idle">dropped</span>' : ''}${rmEditOf(t, ctx)}
     <span class="rmthread mini" aria-hidden="true"><i class="th-past" style="flex:${(c.past || 0) / tot}"></i><i class="th-present" style="flex:${(c.present || 0) / tot}"></i><i class="th-future" style="flex:${(c.future || 0) / tot}"></i></span>
     <span class="small mute">${c.past || 0} was · <b class="c-now">${c.present || 0} is</b> · ${c.future || 0} shall be · ${winText}</span>${live ? `<span class="chip running">${live} live</span>` : ''}</summary>

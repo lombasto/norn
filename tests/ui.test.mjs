@@ -1,6 +1,7 @@
 // S7 dashboard UI (META-GENERAL-DESIGN 7, 12-S7): every tab renders from the S6 /api endpoints on fixture state; server-side
 // render check of the ids; no "undefined" / "NaN" in any tab; section-7 rules (status = text + colour, one 15 s tick, badge).
 // Temp dirs only; the server binds 127.0.0.1 on a random port; no real claude / codex.
+process.env.TZ = 'UTC';   // the pages print the reader's own day and time: pin the zone these expectations are written in
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -182,6 +183,19 @@ test('roadmap time line on every row: first activity -> now, run stretches by ru
   assert.match(row('RM-3'), /<b class="rmt">Building thing with a long title that must wrap and never be cut by the time line<\/b>/, 'the title is whole');
 });
 
+// 23 December: a run of the evening stood under the next day (the UTC one) on 95 of the 307 items of two projects
+test('roadmap days and times are the reader\'s own: the time line, its bars, a record without a run, stuck since', () => {
+  const eve = rmItem('RM-3', 'Evening work', 'present', 'started', { spans: [{ run: 'RUN-2', from: '2030-01-06T03:00:00.000Z', to: '2030-01-07T04:00:00.000Z', state: 'done' }], last: '2030-01-07T04:00:00.000Z' });
+  const old = rmItem('RM-2', 'A record alone', 'past', 'shipped', { last: '2030-01-08T02:00:00.000Z' }); eve.stuck = { runs: 3, days: 2, stopped_row: 3, flag: { ts: '2030-01-08T03:30:00.000Z', why: ['3 stopped in a row'] } };
+  const tr = { ...rmTree(), themes: [rmSlim({ id: 'RM-1', kind: 'theme', title: 'Core', state: 'open', children: [eve, old], counts: { past: 1, present: 1, future: 0 } })] };
+  process.env.TZ = 'America/Chicago';
+  try {
+    const h = renderTab('roadmap', tr, { project: 'p', look: 'norn', rm: {}, now: Date.parse(RNOW) });
+    assert.deepEqual([/time line \S+ to now/, /1 run since [\d-]+/, /RUN-2 done \S+ to \S+(?=")/, /evidence [\d-]+/, /stuck since [\d-]+ [\d:]+: /].map(re => re.exec(h)?.[0]),
+      ['time line 01-05 to now', '1 run since 01-05', 'RUN-2 done 01-05 to 01-06', 'evidence 01-07', 'stuck since 01-07 21:30: ']);
+  } finally { process.env.TZ = 'UTC'; }
+});
+
 test('roadmap row content and filters: status word, live pill to the feed, links as id chips (DLV -> drawer), stages, drift; theme / status / live / drift / text', () => {
   const h = rmRender(), r3 = h.slice(h.indexOf('id="rm-RM-3"'));
   assert.match(r3, /<span class="chip running">building<\/span>/); assert.match(r3, /data-feed="RUN-3" data-project="p"/);
@@ -259,7 +273,7 @@ test('roadmap row: a stuck item shows the stuck chip (since + why + the review i
   const tr = rmTree(), it = tr.themes[0].children.find(i => i.id === 'RM-3');
   it.stuck = { runs: 9, days: 4, stopped_row: 3, flag: { ts: rd(2), why: ['3 stopped in a row'] } };
   const h = renderTab('roadmap', tr, { project: 'p', look: 'norn', rm: {}, now: Date.parse(RNOW) }), r3 = h.slice(h.indexOf('id="rm-RM-3"'), h.indexOf('id="rm-RM-4"'));
-  assert.match(r3, /<span class="chip bad" title="stuck since 2030-01-08T12:00Z: 3 stopped in a row - further rounds wait for an approach review">stuck<\/span>/);
+  assert.match(r3, /<span class="chip bad" title="stuck since 01-08 12:00: 3 stopped in a row - further rounds wait for an approach review">stuck<\/span>/);
   assert.match(r3, /9 rounds, 4 days, 3 stopped in a row/);
   const r2 = h.slice(h.indexOf('id="rm-RM-2"'), h.indexOf('id="rm-RM-3"'));
   assert.doesNotMatch(r2, />stuck</); assert.doesNotMatch(r2, /stopped in a row/);

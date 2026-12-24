@@ -1,6 +1,7 @@
 // META-ROADMAP S1 (DIR-11; SPEC sec. 1-3, 6): roadmap records (kind item, RM-n, roadmap.jsonl, structure only), the derived
 // status (rule rows 1-14, first match wins), the drift detectors D1-D5, the generated view with its hand-edit guard, `norn road`.
 // Synthetic records only (never a project's own text); temp dirs only.
+process.env.TZ = 'UTC';   // the roadmap's words say this PC's day (clock.mjs): pin the zone these expectations are written in
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, loadState, readEvents, recordsFile, fold, RecordError } from '../engine/lib/records.mjs';
-import { loadRoadmap, foldRoadmap, childrenOf, derive, worldOf, detect, unplacedOf, goneLinks, buildTree, renderTree, renderRoadmapView,
+import { loadRoadmap, foldRoadmap, childrenOf, derive, worldOf, detect, unplacedOf, goneLinks, buildTree, renderItem, renderTree, renderRoadmapView,
   ROADMAP_HEADER, writeRoadmapView, checkLinks, RoadmapError, linkForm, world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { roadmap as roadmapPage } from '../engine/dash/pages/roadmap.mjs';
@@ -295,6 +296,13 @@ test('D2 contradiction: the legacy word disagrees with the derived status, or th
   const old = flagsOf(node(['lane:a'], { caveat: { text: 'default off', by: 'checkin', ts: iso(NOW - 5 * DAY) } }), W({ items: [r] }));
   assert.match(old.drift[0], /caveat "default off" is older than the newest evidence/);
   assert.deepEqual(flagsOf(node(['lane:a'], { caveat: { text: 'default off', by: 'checkin', ts: iso(NOW - DAY) } }), W({ items: [r] })).drift, []);
+  // the days are the reader's: a caveat of the evening of 4 January and a run that ended on the evening of the 7th, both past midnight in UTC
+  process.env.TZ = 'America/Chicago';
+  try {
+    const n = node(['lane:a'], { caveat: { text: 'default off', by: 'checkin', ts: '2030-01-05T03:00:00Z' } }), w = W({ items: [runRec('RUN-1', 'a', { start: 3, end: 2.4 })] }), d = derive(n, w), f = detect(n, d, w);
+    assert.deepEqual(renderItem({ ...n, ...d, flags: f, children: [] }).filter(l => l.includes('caveat')).map(l => l.trim()),
+      ['! drift: caveat "default off" is older than the newest evidence (2030-01-07)', '! caveat (checkin, 2030-01-04): default off']);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('D3 unplaced: recent / live lanes, DONE-not-merged DLVs and active directives that no item links', () => {
