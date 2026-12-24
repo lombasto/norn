@@ -126,6 +126,8 @@ test('triggers: never audited; a policy model change; a harness update; a repeat
   assert.deepEqual(t.map(x => x.key), ['model', 'harness', 'repeat', 'budget', 'grown']);
   assert.match(t[0].why, /checkin_model claude-opus-5 -> claude-opus-5-5/);
   assert.match(t[1].why, /2\.1\.300 -> 2\.1\.314/);
+  // "CHECKIN.md loads per checkin", with only minor check-ins that day, which load CHECKIN-MINOR.md
+  assert.equal(auditTriggers(p, { rows: [{ path: 'C:/n/CHECKIN.md', exists: true, load: 'checkin', tokens: 12367 }], stamp: { ...stamp, models: policyModels(p.policy) } })[0].why, 'CHECKIN.md costs ~12367 tokens at each load (budget 3000)');
   assert.equal(auditTriggers(p, { stamp: { ...stamp, models: policyModels(p.policy), harness: '2.1.314' }, claude: '2.1.314' }).length, 0, 'nothing moved = no trigger');
 });
 

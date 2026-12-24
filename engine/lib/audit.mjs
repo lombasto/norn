@@ -16,7 +16,7 @@ import { BUILT_IN } from './models.mjs';
 
 export const AUDIT_CMD = '/doctor prompt-audit';
 export const AUDIT_MODEL = BUILT_IN.defaults.claude, AUDIT_EFFORT = 'high';   // REPORT 3.3: Opus at high, not xhigh
-export const AUDIT_BUDGET_TOKENS = 3000;   // a file every session (or a role) loads, past this = a trigger
+export const AUDIT_BUDGET_TOKENS = 3000;   // a file a session, a check-in, the chat or a role loads by itself, past this = a trigger
 export const WATCH_RUNS = 5;
 export const STOP_RULE_MIN = 3;
 const SOURCE = 'REPORT meta-practice s.3.3 (the vendor prompt audit: /doctor prompt-audit)';
@@ -79,7 +79,7 @@ export function auditTriggers(p, { rows = [], cards = [], claude = null, stamp =
   for (const c of cards.filter(x => x.rule)) out.push({ key: 'repeat', why: `a repeated correction names a rule already written (${c.id}): ${c.why}`.slice(0, 300) });
   for (const r of rows.filter(x => x.exists && !x.generated && ['session', 'checkin', 'chat', 'role'].includes(x.load))) {
     const was = stamp?.sizes?.[fwd(r.path).toLowerCase()];
-    if (r.tokens > AUDIT_BUDGET_TOKENS) out.push({ key: 'budget', why: `${path.posix.basename(fwd(r.path))} loads ${r.load === 'session' ? 'every session' : `per ${r.load}`} at ~${r.tokens} tokens (budget ${AUDIT_BUDGET_TOKENS})` });
+    if (r.tokens > AUDIT_BUDGET_TOKENS) out.push({ key: 'budget', why: `${path.posix.basename(fwd(r.path))} costs ~${r.tokens} tokens at each load (budget ${AUDIT_BUDGET_TOKENS})` });
     else if (was && r.tokens > was * 4 / 3) out.push({ key: 'grown', why: `${path.posix.basename(fwd(r.path))} grew by more than a third since the last audit (~${was} -> ~${r.tokens} tokens)` });
   }
   return out;
