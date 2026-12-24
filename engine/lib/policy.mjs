@@ -3,7 +3,7 @@
 // view {...budget, policy}; a key starting "policy." is project scope, every other key is machine scope (split() undoes the merge).
 // Prompt files that must carry a number get a GENERATED line marked `<!-- policy:<key> -->` (rewriteMarked), never a hand copy.
 // META-EXEC-S1: configured claude-compatible executors (extra.providers = their names) join the executor dropdowns; every executor has
-// allowed work classes (policy.allowed_classes.<name>, the rank) and a class -> executor pairing it does not allow is refused (400).
+// allowed work classes (policy.allowed_classes.<name>, the rank) and a save that makes a class -> executor pairing it does not allow is refused (400).
 import { PROVIDER_CLASSES, PROVIDER_CAP_DEFAULT, capKey, BUILTIN } from './executors.mjs';
 import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow, checkinJudged } from './floor.mjs';
 import { checkinBar } from './harness/index.mjs';
@@ -322,7 +322,7 @@ export const SECTIONS=[
     {id:'session',label:'Session',help:'Executors, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
     {id:'acting',label:'Acting',help:'How long a chat act holds a lane, and whether shell / file edits are off, ask, or on.'}]},
   {id:'advanced',label:'Advanced',help:'Rarely changed: executor permissions, harness wiring, fixed and dangerous values.',subs:[
-    {id:'classes',label:'Allowed work classes',help:'Which classes each executor may be given; routing offers only allowed executors.'},
+    {id:'classes',label:'Allowed work classes',help:'Which classes each executor may be given. The routing rows offer only the executors allowed for their class; one that is set already stays.'},
     {id:'harness',label:'Harness',help:'The launch profile of each role: what its runs load at start (full = everything the user setup loads; lean = only Norn\'s MCP server).'},
     {id:'danger',label:'Danger zone',help:'A wrong value here skews the usage gate or breaks the one-writer rule.',danger:true}]},
   {id:'voice',label:'Slop voice',help:'SloppaChoppa on the Slop page: his pop-ups and how often (DEC-264), and his header bubble\'s colour.',subs:[
@@ -428,8 +428,8 @@ const capRows=(pv,caps)=>pv.map(n=>[n,capKey(n)]).filter(([,k])=>!SETTINGS.some(
   `Concurrent ${n} runs machine-wide (own-account executor, lane runs + norn delegate helpers); unset = ${capOf(caps,n)}.`,String(capOf(caps,n)),'Its own account\'s rate limits; more = more parallel provider runs.',['norn run (exit 4 past the cap)']));
 const isCapRow=(k,pv)=>pv.some(n=>capKey(n)===k)&&!SETTINGS.some(s=>s.key===k);
 const rankRows=(pv,extra)=>rankNames(pv,extra).map(n=>S('ranks',`policy.allowed_classes.${n}`,`${n}: allowed work classes`,{type:'classes',options:ALL_CLASSES},
-  `Work classes ${n} may be given (comma list; hover the field for the names). Class dropdowns offer only allowed executors.`,
-  pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work; a class -> executor pairing outside this list is refused.',['norn delegate (delegate.mjs)','norn mcp (mcp.mjs: a dispatch by class)','the second voice (slop/voice.mjs)','a Settings save (policy.mjs)']));
+  `Work classes ${n} may be given (comma list; hover the field for the names). For another class norn delegate refuses it, a start that names no executor passes it over, and a Save here does not route the class to it. norn run does not ask this list.`,
+  pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work.',['norn delegate (delegate.mjs)','norn mcp (mcp.mjs: a dispatch by class)','the second voice (slop/voice.mjs)','a Settings save (policy.mjs)']));
 // the per-project rows above by the form of their keys: isSetting's caller (the profile in force, asked for on every strip answer) must
 // not read a project's agents folder, as the project's extra does (executors.mjs roleAgents)
 const PROJECT_ROW=new RegExp(`^(max_[a-z0-9_-]+|${SHARE_KEY}\\..+|policy\\.allowed_classes\\..+)$`);
@@ -522,15 +522,17 @@ export function applySettings(b,changes,extra={}){const out=applySettingsRaw(b,c
   return out;}
 function applySettingsRaw(b,changes,extra={}){const all=settingsFor(extra),pv=extra.providers||[];
   if(changes===null||typeof changes!=='object'||Array.isArray(changes)||!Object.keys(changes).length)throw fail('changes must be a non-empty object');
-  const out=structuredClone(b);out.policy=merge(POLICY_DEFAULTS,out.policy);
+  const out=structuredClone(b);out.policy=merge(POLICY_DEFAULTS,out.policy);const was=structuredClone(out.policy);
   for(const [k,v] of Object.entries(changes)){const s=all.find(x=>x.key===k);if(!s)throw fail('Unknown setting '+k);check(s,v);setPath(out,k,v);}
   if(out.max_astra>out.max_codex||out.max_sol>out.max_codex)throw fail('Astra and Sol caps must fit inside the Codex total');
   {const sp=sharesProblem(out);if(sp)throw fail(`Capacity: ${sp}`);}
-  for(const [k,e] of Object.entries(out.policy.executors)){const ok=allowedClasses(out.policy,e.executor,pv);   // allowed_classes govern the work classes; the summary row is one call without tools (codesummary.mjs)
-    if(Object.hasOwn(WORK_CLASSES,k)&&!ok.includes(k))throw fail(`${e.executor} is not allowed to do ${(WORK_CLASSES[k]??k).toLowerCase()} work (its allowed classes: ${ok.join(', ')||'none'}) - pick another executor or widen ${e.executor}'s allowed classes first`);}
-  {const rd=String(out.policy.slop?.voice_reader??'default').split(' ')[0];   // the second voice's named reader: a known executor allowed to do review (voice.mjs voiceRoute never routes another)
-    if(rd!=='default'){if(![...rankNames(pv,extra),...Object.keys(BUILTIN)].includes(rd))throw fail(`policy.slop.voice_reader: ${rd} is not an executor of this project`);
-      const ok=allowedClasses(out.policy,rd,pv);if(!ok.includes('review'))throw fail(`policy.slop.voice_reader: ${rd} is not allowed to do review work (its allowed classes: ${ok.join(', ')||'none'}) - pick another reader or widen ${rd}'s allowed classes first`);}}
+  // a pairing outside the lists is refused when this save makes it, not when it stood before: one routing row set by hand in project.json refused every Save of its project
+  const may=(ex,pol=out.policy)=>allowedClasses(pol,ex,pv),refused=(cls,ex,had)=>!may(ex).includes(cls)&&!(ex===had&&!may(ex,was).includes(cls)),classes=ex=>may(ex).join(', ')||'none';
+  for(const [k,e] of Object.entries(out.policy.executors))   // allowed_classes govern the work classes; the summary row is one call without tools (codesummary.mjs)
+    if(Object.hasOwn(WORK_CLASSES,k)&&refused(k,e.executor,was.executors[k]?.executor))throw fail(`${e.executor} is not allowed to do ${WORK_CLASSES[k].toLowerCase()} work (its allowed classes: ${classes(e.executor)}) - pick another executor or widen ${e.executor}'s allowed classes first`);
+  {const [had,rd]=[was,out.policy].map(p=>String(p.slop?.voice_reader??'default').split(' ')[0]);   // the second voice's named reader: a known executor allowed to do review (voice.mjs voiceRoute never routes another)
+    if(rd!=='default'){if(rd!==had&&![...rankNames(pv,extra),...Object.keys(BUILTIN)].includes(rd))throw fail(`policy.slop.voice_reader: ${rd} is not an executor of this project`);
+      if(refused('review',rd,had))throw fail(`policy.slop.voice_reader: ${rd} is not allowed to do review work (its allowed classes: ${classes(rd)}) - pick another reader or widen ${rd}'s allowed classes first`);}}
   {const v=out.policy.voice;if(!(v.mood_uneasy<v.mood_angry&&v.mood_angry<v.mood_furious))throw fail(`policy.voice: the mood edges must rise (yellow ${v.mood_uneasy} < orange ${v.mood_angry} < red ${v.mood_furious}, % of the top end)`);}   // RM-b-33: moodBand counts edges reached
   for(const [a,c] of Object.entries(out.policy.context))if(!(c.no_new_step_k<=c.handoff_k&&c.handoff_k<=c.hard_max_k))throw fail(`context.${a}: no-new-step <= hand-off <= hard max`);
   return out;
