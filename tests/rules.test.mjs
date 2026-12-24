@@ -90,6 +90,18 @@ test('the rule ledger: one home per rule, its enforcement linked to the real fil
   assert.ok(!v.rules.advisories.some(a => a.key === 'enforcement-unexplained' && /uv sync/.test(a.why)));
 });
 
+// one of "3 enforced" rules was a part of a sentence on a font folder: "found, not registered: test tests/conftest.py", and no test is in that file
+test('a rule is enforced by the test file it names, not by a conftest.py or a helper beside the tests: no suite runs those', () => {
+  const f = fx(), md = path.join(f.repo, 'AGENTS.md'), names = { 'The font folder must be set before a window opens': 'tests/conftest.py', 'Every clock must be a fake one': 'tests/helpers/testkit.mjs',
+    'A painted label must fit its box': 'tests/test_paint.py', 'Colours must come from the palette': 'src/paint.test.ts', 'A redraw must never move the camera': 'crates/a/src/paint_test.rs' };
+  for (const n of Object.values(names)) w(path.join(f.repo, n), 'x\n');
+  w(md, fs.readFileSync(md, 'utf8') + Object.entries(names).map(([t, n]) => `- ${t}: \`${n.replace(/\//g, '\\')}\`.\n`).join(''));
+  git(f.repo, 'add', '-A'); git(f.repo, 'commit', '-qm', 'paint');
+  const v = view(f), rows = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}).split('<tr class="drule"');
+  const said = t => rows.find(x => x.includes(t)).match(/data-k="guarantor">([^]*?)<\/td>/)[1].replace(/<[^>]+>/g, '');
+  assert.deepEqual(Object.keys(names).map(said), ['none', 'none', ...Object.values(names).slice(2).map(n => `none found, not registered: test ${n}`)]);
+});
+
 // two and four different orders stood on the Slop page as "the same rule in 2 / 4 places", with the fix "keep it in <the first>; replace each copy by a pointer": all they shared was the
 // relay's header in front of the owner's words
 test('the same rule in several places: an order is compared by the owner\'s words, not by the header it was relayed with; a true copy is still found, between two orders and in a file', () => {

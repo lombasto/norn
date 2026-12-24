@@ -30,7 +30,7 @@ import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch, machineMade, APPROVAL_RE } from './dupdirs.mjs';
 import { NID } from './nid.mjs';
 import { ordersInForce } from './inforce.mjs';
-import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
+import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered, suiteFile } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
 import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
 import { breakChecks } from './slop/host.mjs';
@@ -97,7 +97,6 @@ function groups(lines) {
 }
 
 // ---------- what can enforce a rule ----------
-const testFile = f => /(?:^|\/)tests?\/|\.test\.|_test\.|(?:^|\/)test_/.test(f);
 const LINT_TOOLS = ['clippy', 'eslint', 'ruff', 'markdownlint', 'rustfmt', 'prettier', 'fmt --check'];
 /** { hooks, deny, githooks, tests, ci (workflow text), gates } of a project (hook / deny values are matched, never shown) */
 export function enforcers(p, { home = '', files = null } = {}) {
@@ -112,7 +111,7 @@ export function enforcers(p, { home = '', files = null } = {}) {
     for (const n of es.filter(n => !n.endsWith('.sample'))) out.githooks.push({ kind: 'git-hook', name: `git ${n} hook`, match: n.toLowerCase(), path: fwd(path.join(d, n)) });
   }
   const ls = files ?? [];
-  out.tests = ls.filter(x => testFile(x) && /test/i.test(path.posix.basename(x))).map(f => ({ kind: 'test', name: f, match: f.toLowerCase(), base: path.posix.basename(f).toLowerCase(), path: fwd(path.join(root, f)) }));
+  out.tests = ls.filter(suiteFile).map(f => ({ kind: 'test', name: f, match: f.toLowerCase(), base: path.posix.basename(f).toLowerCase(), path: fwd(path.join(root, f)) }));
   out.ci = ls.filter(f => /^\.github\/workflows\/.+\.ya?ml$/.test(f)).map(f => readText(path.join(root, f)) || '').join('\n').toLowerCase();
   // Norn's own gates: a record of each run exists in the state
   const st = p.state;

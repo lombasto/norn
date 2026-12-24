@@ -17,7 +17,7 @@ import { fixOrder } from './inforce.mjs';
 import { atomicWrite, atomicWriteAsync } from './atomic.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
-import { loadRegister, registerFile, rowLine, uncovered, sentences, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
+import { loadRegister, registerFile, rowLine, uncovered, sentences, suiteFile, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
 import { HARD_RE, guarantorKind, newFindings } from './slop/homes.mjs';
 
 export const FIX_LANE = 'fixall';
@@ -544,12 +544,13 @@ export function draftId(text, taken) {
   taken.add(id); return id;
 }
 const FOUND_KIND = { test: 'test', lint: 'ci', hook: 'hook', deny: 'hook' };
-// a found link: an id the brief may name (known[kind]) that the sentence names in backticks, or the ledger's found enforcement of that line.
-// The ledger is line-grained (a rule = a line with a must / never word), the draft sentence-grained: only a line's one starting sentence
-// (alone) owns its found enforcement; with two or more the run classes each, or a history sentence beside a rule gets its test (DEC-b-373)
+// a found link: an id the brief may name (known[kind]; of the test files, one a suite runs) that the sentence names in backticks, or the
+// ledger's found enforcement of that line. The ledger is line-grained (a rule = a line with a must / never word), the draft sentence-grained:
+// only a line's one starting sentence (alone) owns its found enforcement; with two or more the run classes each, or a history sentence beside
+// a rule gets its test (DEC-b-373)
 function foundLink(s, source, rules, known, alone) {
   const named = [...String(s.text).matchAll(/`([^`\n]+)`/g)].map(m => m[1].trim());
-  for (const k of GUARANTOR_KINDS) { const ids = (known[k] || []).filter(id => named.includes(id)); if (ids.length) return { kind: k, ids }; }
+  for (const k of GUARANTOR_KINDS) { const ids = (known[k] || []).filter(id => named.includes(id) && (k !== 'test' || suiteFile(id))); if (ids.length) return { kind: k, ids }; }
   const r = alone && rules.find(x => x.unregistered && (x.homes || [x.home]).some(h => h && fwd(h.path).toLowerCase().endsWith(fwd(source).toLowerCase()) && h.line === s.line));
   const k = FOUND_KIND[r?.enforcement?.kind], id = r?.enforcement?.target;
   return k && (known[k] || []).includes(id) ? { kind: k, ids: [id] } : null;

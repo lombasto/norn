@@ -551,6 +551,12 @@ test('H6e: the ledger is line-grained, the draft sentence-grained - a ledger rul
   assert.deepEqual(d.items.map(x => [x.line, x.text]), [[3, 'Ranges are tested.'], [3, 'Code-made ranges never draw cheap.'], [3, 'Also fixed: x now calls y.']], 'three sentences on the ledger line: none takes its guarantor, the run classes them');
 });
 
+test('the register draft fills a row with the test its sentence names; one that names a conftest.py goes to the run, which says how it guards or that it does not', () => {
+  const known = { hook: [], slop: [], test: ['tests/conftest.py', 'tests/test_plots.py'], ci: [] };
+  const d = registerDraft({ files: [{ source: 'CLAUDE.md', side: 'repo', text: 'Fonts come from `tests/conftest.py`.\n\nPlots are held by `tests/test_plots.py`.\n' }], known });
+  assert.deepEqual([d.filled.map(w => w.how), d.items.map(x => x.text)], [['found by the scan: test tests/test_plots.py'], ['Fonts come from `tests/conftest.py`.']]);
+});
+
 // ---------- doc-findings-view H6b: the launcher - `norn register draft | propose <row>` start the read-only run on the fixer's queue path;
 // its end is `norn fix keep RUN-n` (the tick spawns it once): the answer checked by code, ONE card kept; the run held to the worker floor ----------
 const H6B_CLAUDE = ['# Rules', '', 'Run tests only through `norn tests run`, never with node --test.', '', 'Never use `git stash` in any worktree.', '', 'This file was split on 3 December 2026.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
