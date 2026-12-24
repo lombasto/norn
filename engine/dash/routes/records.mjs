@@ -19,7 +19,7 @@ export default cx => {
   const NOTES_MAX = 400, noteIds = new Map(), NOTE_IDS = new RegExp(`\\b${NID('(?:DIR|DEC)')}\\b`, 'g');   // path -> { m: mtime, text: the DIR / DEC ids it names, DIR-a-12 too (NID) }
   // the notes files of those runs, each once per lane that shares it (a lane's runs write into its one NOTES.md), once per fold (runsOf's array is the fold's, frozen); sig = each file's mtime, what the
   // ids were read from
-  const noteFiles = new WeakMap(), fwd = f => f.replace(/\\/g, '/');
+  const noteFiles = new WeakMap(), fwd = f => f.replace(/\\/g, '/').replace(/^[a-z]:/, d => d.toUpperCase());   // c:/x and C:/x are one file
   async function noteTexts(runs) {
     let xs = noteFiles.get(runs);
     if (!xs) noteFiles.set(runs, xs = [...new Map(runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX).map(r => [`${r.data.lane}|${fwd(r.data.notes)}`, r.data])).values()]);

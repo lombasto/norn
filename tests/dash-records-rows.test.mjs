@@ -114,7 +114,7 @@ test('a notes file counts once, whatever number of runs share it; a run cites a 
   try {
     fs.writeFileSync(notes, 'kept to DIR-1, and to DIR-1 again\n');
     const run = (lane, o = {}) => record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, notes, ...o } }, { views: false }).id;
-    const own = run('gen', { q: 'per DIR-1' }); run('gen'); run('gen', { notes: fwd }); run('render');
+    const own = run('gen', { q: 'per DIR-1' }); run('gen'); run('gen', { notes: fwd }); run('gen', { notes: fwd[0].toLowerCase() + fwd.slice(1) }); run('render');
     const { cited, by } = (await f.get('/api/record?project=kestrel&id=DIR-1')).data.record.weight;
     assert.deepEqual(cited, { records: 1, runs: 1, notes: 1, ledger: 0, total: 3 });
     assert.deepEqual([by.runs, by.lanes, by.notes], [[own], ['gen', 'render'], [fwd]], 'the lanes that share the file and its path stay listed');
