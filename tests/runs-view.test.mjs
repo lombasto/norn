@@ -125,6 +125,12 @@ test('the filters: state, kind, project and lane; the view round-trips through t
   assert.match(html, /data-act="runs-window" data-window="24h" aria-pressed="true"/);
   assert.deepEqual([...html.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]), ['RUN-2', 'RUN-5']);
   assert.match(html, /the runs that ended in the last 24 h/, 'the ? popover names the window');
+  // "all today" is no length: "the runs that ended in the last all today" stood in the popover, the chip's hover and the empty table
+  const today = d => renderTab('runs', { tree: [], ...d }, { now: Date.parse('2026-12-01T12:00:00Z'), projects: [], runsView: runsViewOf(new URLSearchParams('window=today')) }), day = today({});
+  assert.match(day, /then the runs that ended today\. A row opens/); assert.match(day, /No run is running or queued, and none ended today\./);
+  assert.deepEqual([...day.matchAll(/data-act="runs-window"[^>]*title="([^"]*)"/g)].map(m => m[1]), ['the runs that ended in the last 2 h', 'the runs that ended in the last 12 h', 'the runs that ended in the last 24 h', 'the runs that ended today']);
+  const wait = today({ parts_loading: true });
+  assert.match(wait, /loading the ended runs/); assert.doesNotMatch(wait, /none ended|No runs under/, 'the ended runs are not here yet');
   const none = renderTab('runs', { tree: [{ ...roots[0], children: [] }] }, { now: Date.now(), projects: [], runsView: runsViewOf(new URLSearchParams('lane=zzz')) });
   assert.match(none, /No runs under these filters\./);
   assert.doesNotMatch(none, /data-group="proj"/, 'one project: no project chips');

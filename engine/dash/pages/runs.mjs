@@ -23,6 +23,7 @@ export const runLane = n => n.kind === 'checkin' ? 'check-in' : !n.lane ? dash
 export const RUNS_STATES = [['running', 'running'], ['look', 'need a look'], ['queued', 'queued'], ['finished', 'finished'], ['failed', 'failed']];
 export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['helper', 'helper']];
 export const RUNS_WINDOWS = [['2h', '2 h'], ['12h', '12 h'], ['24h', '24 h'], ['today', 'all today']];   // the server's RUN_WINDOWS
+const endedIn = k => `ended ${k === 'today' ? 'today' : `in the last ${RUNS_WINDOWS.find(w => w[0] === k)[1]}`}`;
 const RUN_FAILED = ['crash', 'stopped', 'no-result', 'limit', 'auth'];   // an end outcome that did not finish the work
 // what became of a run that ended badly, by its closure (closure.mjs; a helper, a check-in or another home's run has none): a run that went on from it, a
 // ruling, its stopper's own word, its work landed or dropped. 198 of 202 "failed" runs had one (22 December); the outcome chip still says how it ended
@@ -362,7 +363,7 @@ export function runs(d, ctx) {
     return c ? { ...n, lane_card: { ...c, stage: n.progress ? [n.stage, n.id].filter(Boolean).join(' · ') : null } } : n; };
   // the live part (running + queue) and the history part (the ended runs in the window) may both name a run: history wins
   const seen = new Map(); for (const n of [...(d.tree || []).map(placed(d.dwarves)).map(carded(d.lane_cards)), ...(d.ended || []).map(placed(d.ended_dwarves)).map(carded(d.ended_lane_cards))]) seen.set(`${n.project}|${n.id}`, n);
-  const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = (RUNS_WINDOWS.find(w => w[0] === (d.window ?? v.window)) ?? RUNS_WINDOWS[0])[1];
+  const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = endedIn(d.window ?? v.window);
   const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, picked = pick ? drawerRun(pick, all, ctx, placed) : null;
   const cks = shown.filter(n => runKindOf(n) === 'checkin' && !['running', 'queued'].includes(runStateOf(n))), fold = cks.length > 1 && !v.ck;
   // the age column's one shared axis: 0 .. the widest track (2x the largest budget shown); every bar is drawn on its scale
@@ -372,12 +373,12 @@ export function runs(d, ctx) {
   // projects (when the tree spans more than one), the lane box
   const chips = (group, l, of) => filterChips(group, l.map(([k, t]) => ({ act: 'runs-show', data: { group, show: k }, text: t, n: all.filter(n => [of(n)].flat().includes(k)).length, on: v[group].has(k) })));
   const projs = [...new Set(all.map(n => n.project).filter(Boolean))].sort();
-  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order, then the runs that ended in the last ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order, then the runs that ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
   const bar = `<div class="filters runs-filters">${chips('state', RUNS_STATES, runShowsOf)}${chips('kind', RUNS_KINDS, runKindOf)}
-    ${filterChips('window', RUNS_WINDOWS.map(([k, t]) => ({ act: 'runs-window', data: { window: k }, text: t, on: k === v.window, title: `ended runs from the last ${t}` })))}
+    ${filterChips('window', RUNS_WINDOWS.map(([k, t]) => ({ act: 'runs-window', data: { window: k }, text: t, on: k === v.window, title: `the runs that ${endedIn(k)}` })))}
     ${projs.length > 1 ? chips('proj', projs.map(p => [p, p]), n => n.project) : ''}<input type="search" data-runs-lane aria-label="Filter by lane" placeholder="lane" value="${esc(v.lane)}">${help}</div>`;
   const msg = t => `<tr class="rnone"><td colspan="${COLS.length}" class="small mute">${esc(t)}</td></tr>`;
-  const empty = shown.length ? '' : msg(all.length ? 'No runs under these filters.' : `No running, queued or recent (${win}) sessions.`);
+  const empty = shown.length || (loading && !d.ended) ? '' : msg(all.length ? 'No runs under these filters.' : `No run is running or queued, and none ${win}.`);
   const more = Math.max(0, ...all.map(n => n.look_more ?? 0)), lookMore = more ? msg(`${more} more ended runs need a look (older)`) : '';
   const wait = loading ? msg(d.ended ? 'refreshing the ended runs ...' : 'loading the ended runs ...') : '';
   // the shared axis: a second head row, the axis under the age head (the head names stay plain text)
