@@ -56,10 +56,10 @@ export const CONTEXT_SUBS = [['role', 'Per role'], ['file', 'Per file'], ['growt
 export const ITEM_ROLES = ['chat', 'checkin', 'worker', 'merge'];
 export const contextParts = sub => (sub === 'file' ? ['files'] : sub === 'checks' ? INS_PARTS.filter(k => !['hints', 'suggest', 'items'].includes(k)) : sub === 'role' ? ITEM_ROLES.map(r => `items&role=${r}`) : []);
 const tk = n => (!Number.isFinite(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
-// Per file: which files to look at first, and what to do about each. A file's cost per day = its standing tokens x its loads per day
-// (the file map's measure); its problems = what the checks found. Advice is plain: one line per problem, the worst first.
+// Per file: which files to look at first, and what to do about each. A file's cost per day = the scan's tokens_day, the figure the Docs
+// reader prints too; its problems = what the checks found. Advice is plain: one line per problem, the worst first.
 export const FILE_BUDGET = 3000;   // a file every session loads, past this many tokens, is a candidate to slim (audit.mjs AUDIT_BUDGET_TOKENS)
-export const perDay = r => Math.round((r.standing_tokens ?? r.tokens ?? 0) * (r.loads_day || 0));
+export const perDay = r => r.tokens_day ?? 0;
 /** a file row -> [{ sev: bad | warn | idle, text, go?, finding? (the Slop row it opens at) }] (empty = nothing to do); days = the view's
  *  stale_days (r.stale counts paragraphs by age or by a cited record: no measure says whether a run read one) */
 export function fileAdvice(r, days = 30) {

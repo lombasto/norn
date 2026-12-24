@@ -815,7 +815,7 @@ export function coldWindow(p, { items = {}, projectsDir = null, now = Date.now()
 // and takes its share of runs from it (K of N runs got it), never promoted to every session (doc-findings-view H2).
 const SEEN_KINDS = new Set(['repo', 'user', 'rule', 'memory', 'import']);
 const claudeOnly = r => r.loads.length > 0 && r.loads.every(s => (s.families || []).length && s.families.every(f => f === 'claude'));
-/** measured (standingSummary + window_days) -> { runs, days, files: Map(touchKey -> { loaded, tokens_day, roles { key: loaded_in } }) } | null (no item record) */
+/** measured (standingSummary + window_days) -> { runs, days, files: Map(touchKey -> { loaded, tokens (of all those loads), roles { key: loaded_in } }) } | null (no item record) */
 export function fileLoads(measured, p = {}) {
   const roles = Object.entries(measured?.items || {}), runs = roles.reduce((n, [, x]) => n + (x.runs || 0), 0);
   if (!runs) return null;

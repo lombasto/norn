@@ -43,7 +43,7 @@ export function context(d, ctx) {
   return subviewPage('context', { title: 'Context', lead: insRefreshing(d, now), numbers: contextNumbers(d), views: CONTEXT_SUBS.map(([k, label]) => [k, label, k === 'file' ? d.counts?.files : undefined]), active: d.sub, body: d.parts_loading && d.sub !== 'role' ? '' : body, loading: d.parts_loading && d.sub !== 'role' });   // Per role paints at once; only its items wait
 }
 // Per file (UI redesign 2026-11-20: Files and the file map are ONE view): the files to look at first, then one card - the map's groups
-// as filter chips, the chosen group's blocks (each named, sized by tokens x loads per day; a tap opens the file in Docs) and the same
+// as filter chips, the chosen group's blocks (each named, sized by tokens per day; a tap opens the file in Docs) and the same
 // files in the table under them. The skills list and the MCP servers join "every run" as measured rows: no file, so no link.
 // The chosen group lives here (one per page): pages/context-acts.mjs flips it, a stream repaint keeps it.
 export const ctxView = { show: 'all' };
@@ -58,8 +58,9 @@ export function filesOf(rows, show) {
   const xs = listedFiles(rows).sort((a, b) => perDay(b) - perDay(a) || (b.tokens ?? 0) - (a.tokens ?? 0));
   return show === 'top' ? xs.filter(r => perDay(r) > 0).slice(0, TOP_N) : SHOW_LOADS[show] ? xs.filter(r => SHOW_LOADS[show].includes(r.load)) : xs;
 }
-// a file's cost in words: the size a session loads x its loads; nothing counts its loads (null): how often a run opened it, or not measured
-const costWords = r => (fin(r.loads_day) ? `${tk(r.standing_tokens ?? r.tokens)} tokens x ${r.loads_day} loads/day = ${tk(perDay(r))} / day` : `${tk(r.tokens)} tokens · ${r.load === 'on-demand' ? `opened ${int(r.reads || 0)}x in 30 d` : 'loads not measured'}`);
+// a file's cost in words: the size a session loads, its loads and its tokens a day (what the runs loaded: no product of the first two when
+// the file changed in the 7 days, or a run loads it in more than one form); nothing counts its loads (null): how often a run opened it, or not measured
+const costWords = r => (fin(r.loads_day) ? `${tk(r.standing_tokens ?? r.tokens)} tokens · ${r.loads_day} loads/day · ${tk(perDay(r))} / day` : `${tk(r.tokens)} tokens · ${r.load === 'on-demand' ? `opened ${int(r.reads || 0)}x in 30 d` : 'loads not measured'}`);
 const NO_COST = r => (r.load === 'on-demand' && r.reads ? `opened ${int(r.reads)}x` : r.load === 'on-read' && !fin(r.loads_day) ? 'not measured' : null);
 // one group's blocks: sized by tokens per day; a group nothing loaded today (on demand) by size, and its line says how often a run opened one
 function fmGroup(name, xs) {
@@ -78,7 +79,7 @@ function ctxFile(d, now) {
   const mblk = meas.length ? `<div class="fmgroup"><div class="small"><b>measured</b> <span class="mute">skills and MCP servers, per session</span></div><div class="fmblocks">${meas.map(m => `<span class="fmblk st-measured" style="flex-basis:${(100 * m.tokens / meas.reduce((n, x) => n + x.tokens, 0)).toFixed(2)}%" title="${esc(`${m.name} · ${tk(m.tokens)} tokens per session · ${m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', ')}`)}">${esc(m.name)}</span>`).join('')}</div></div>` : '';
   const n = k => all.filter(r => r.exists && stOf(r) === k).length;
   const legend = `<div class="stklegend small">${Object.entries(MAP_STATE).map(([k, w]) => `<span><i class="stkdot st-${k}"></i>${esc(w)} <b>${int(n(k))}</b></span>`).join('')}</div>`;
-  const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = size x loads per day (last 7 days); today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it, a file in a folder when a run first reads there: neither has a figure for today. Measured = the skills list and MCP servers in the newest first request of each role.</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = the tokens the runs of the last 7 days loaded, or size x loads per day for a file their requests do not show; today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it, a file in a folder when a run first reads there: neither has a figure for today. Measured = the skills list and MCP servers in the newest first request of each role.</div></details>`;
   const rows = shown.map(r => `<tr id="ins-row-${esc(r.id)}"${hot.has(r.id) ? ' class="ins-hot"' : ''}>
     <td><button class="lnk" data-ins="${esc(r.id)}"${r.exists ? '' : ' disabled'}>${esc(r.name)}</button>${r.exists || r.generated ? '' : ` ${chip('bad', 'missing')}`}${r.generated ? ` ${chip(DRIFT_CHIP[r.drift] ?? 'idle', `generated · ${r.drift || '?'}`)}` : ''}${r.stale ? ` ${chip('warn', `${r.stale} stale`)}` : ''}${r.findings ? ` ${chip('warn', `${r.findings} finding${r.findings > 1 ? 's' : ''}`)}` : ''}${insRuleChips(r.rules)}<div class="inspath mute">${esc(r.path)}</div></td>
     <td>${chip(INS_CHIP[r.load] ?? 'idle', loadWord(r))}</td><td class="num">${tk(r.tokens)}</td><td class="num">${perDay(r) ? tk(perDay(r)) : NO_COST(r) ? `<span class="small mute">${NO_COST(r)}</span>` : dash}</td>
